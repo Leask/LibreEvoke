@@ -9,10 +9,13 @@
 #include "access/tableam.h"
 #include "access/xloginsert.h"
 #include "catalog/index.h"
+#include "catalog/pg_class.h"
 #include "catalog/storage.h"
+#include "commands/defrem.h"
 #include "fmgr.h"
 #include "funcapi.h"
 #include "miscadmin.h"
+#include "nodes/parsenodes.h"
 #include "storage/bufmgr.h"
 #include "storage/bufpage.h"
 #include "storage/itemptr.h"
@@ -833,6 +836,40 @@ psql_bm25s_am_load_payload(
 }
 
 static void
+psql_bm25s_am_require_index_relation(Relation indexRelation)
+{
+    Oid am_oid;
+
+    am_oid = get_am_oid("psql_bm25s", false);
+    if (indexRelation->rd_rel->relkind != RELKIND_INDEX ||
+        indexRelation->rd_rel->relam != am_oid)
+    {
+        ereport(ERROR, (errmsg("relation is not a psql_bm25s index")));
+    }
+}
+
+static text *
+psql_bm25s_am_describe_relation(Relation indexRelation)
+{
+    psql_bm25s_am_meta_page meta;
+    BlockNumber pages;
+    char *result;
+
+    psql_bm25s_am_read_meta(indexRelation, &meta);
+    pages = RelationGetNumberOfBlocks(indexRelation);
+    result = psprintf(
+        "psql_bm25s_access_index(type=%s, docs=%u, bytes=%llu, pages=%u, stale=%s)",
+        format_type_be(meta.source_type),
+        meta.num_docs,
+        (unsigned long long) meta.index_bytes_len,
+        pages,
+        (meta.flags & PSQL_BM25S_AM_FLAG_STALE) != 0 ? "true" : "false"
+    );
+
+    return cstring_to_text(result);
+}
+
+static void
 psql_bm25s_am_mark_stale(Relation indexRelation)
 {
     psql_bm25s_am_payload payload;
@@ -1562,6 +1599,7 @@ psql_bm25s_index_value(PG_FUNCTION_ARGS)
     psql_bm25s_init_reloptions();
     memset(&payload, 0, sizeof(payload));
     indexRelation = index_open(index_oid, AccessShareLock);
+    psql_bm25s_am_require_index_relation(indexRelation);
     psql_bm25s_am_load_payload(indexRelation, false, &payload);
     index_close(indexRelation, AccessShareLock);
 
@@ -1578,25 +1616,52 @@ psql_bm25s_index_describe(PG_FUNCTION_ARGS)
 {
     Oid index_oid = PG_GETARG_OID(0);
     Relation indexRelation;
-    psql_bm25s_am_meta_page meta;
-    BlockNumber pages;
-    char *result;
+    text *result;
 
     psql_bm25s_init_reloptions();
     indexRelation = index_open(index_oid, AccessShareLock);
-    psql_bm25s_am_read_meta(indexRelation, &meta);
-    pages = RelationGetNumberOfBlocks(indexRelation);
+    psql_bm25s_am_require_index_relation(indexRelation);
+    result = psql_bm25s_am_describe_relation(indexRelation);
     index_close(indexRelation, AccessShareLock);
 
-    result = psprintf(
-        "psql_bm25s_access_index(type=%s, docs=%u, bytes=%llu, pages=%u, stale=%s)",
-        format_type_be(meta.source_type),
-        meta.num_docs,
-        (unsigned long long) meta.index_bytes_len,
-        pages,
-        (meta.flags & PSQL_BM25S_AM_FLAG_STALE) != 0 ? "true" : "false"
-    );
-    PG_RETURN_TEXT_P(cstring_to_text(result));
+    PG_RETURN_TEXT_P(result);
+}
+
+PG_FUNCTION_INFO_V1(psql_bm25s_refresh_index);
+Datum
+psql_bm25s_refresh_index(PG_FUNCTION_ARGS)
+{
+    Oid index_oid = PG_GETARG_OID(0);
+    Relation indexRelation;
+    ReindexStmt stmt;
+    ReindexParams params;
+    char persistence;
+    text *result;
+
+    psql_bm25s_init_reloptions();
+    indexRelation = index_open(index_oid, AccessShareLock);
+    psql_bm25s_am_require_index_relation(indexRelation);
+    persistence = indexRelation->rd_rel->relpersistence;
+    index_close(indexRelation, AccessShareLock);
+
+    memset(&stmt, 0, sizeof(stmt));
+    stmt.type = T_ReindexStmt;
+    stmt.kind = REINDEX_OBJECT_INDEX;
+    stmt.relation = NULL;
+    stmt.name = NULL;
+    stmt.params = NIL;
+
+    memset(&params, 0, sizeof(params));
+    params.options = 0;
+    params.tablespaceOid = InvalidOid;
+
+    reindex_index(&stmt, index_oid, false, persistence, &params);
+
+    indexRelation = index_open(index_oid, AccessShareLock);
+    result = psql_bm25s_am_describe_relation(indexRelation);
+    index_close(indexRelation, AccessShareLock);
+
+    PG_RETURN_TEXT_P(result);
 }
 
 PG_FUNCTION_INFO_V1(psql_bm25s_search_ids);
@@ -1629,6 +1694,7 @@ psql_bm25s_search_ids(PG_FUNCTION_ARGS)
         state = palloc0(sizeof(*state));
 
         indexRelation = index_open(index_oid, AccessShareLock);
+        psql_bm25s_am_require_index_relation(indexRelation);
         heapRelation = table_open(indexRelation->rd_index->indrelid, AccessShareLock);
         query_ids = psql_bm25s_am_read_query_ids(query_array, &query_len);
         psql_bm25s_am_prepare_search_state(
@@ -1714,6 +1780,7 @@ psql_bm25s_search_tokens(PG_FUNCTION_ARGS)
         memset(&payload, 0, sizeof(payload));
         psql_bm25s_index_init(&index);
         indexRelation = index_open(index_oid, AccessShareLock);
+        psql_bm25s_am_require_index_relation(indexRelation);
         heapRelation = table_open(indexRelation->rd_index->indrelid, AccessShareLock);
         psql_bm25s_am_load_payload(indexRelation, false, &payload);
         if (payload.meta.source_type != TEXTARRAYOID)

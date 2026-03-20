@@ -74,6 +74,11 @@ RETURNS text
 AS 'MODULE_PATHNAME', 'psql_bm25s_index_describe'
 LANGUAGE C STABLE PARALLEL SAFE;
 
+CREATE FUNCTION psql_bm25s_refresh_index(index_name regclass)
+RETURNS text
+AS 'MODULE_PATHNAME', 'psql_bm25s_refresh_index'
+LANGUAGE C VOLATILE PARALLEL UNSAFE;
+
 CREATE FUNCTION psql_bm25s_to_bytea(index_value psql_bm25s_index)
 RETURNS bytea
 AS 'MODULE_PATHNAME', 'psql_bm25s_to_bytea'

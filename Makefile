@@ -11,6 +11,7 @@ OBJS = \
     src/psql_bm25s_storage.o
 
 DATA = sql/psql_bm25s--0.1.0.sql
+REGRESS = psql_bm25s_integration
 
 PG_CPPFLAGS = -I$(CURDIR)/src
 

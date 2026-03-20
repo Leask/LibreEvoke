@@ -1,30 +1,166 @@
 # psql_bm25s
 
-`psql_bm25s` is a PostgreSQL extension that ports the core `bm25s`
-indexing and retrieval logic into a PostgreSQL-native package.
+`psql_bm25s` is a PostgreSQL extension that ports the core indexing and
+retrieval logic from [`bm25s`](https://github.com/xhluca/bm25s) into a
+PostgreSQL-native implementation.
 
-This first iteration preserves the upstream scoring semantics:
+The goal of this project is to preserve the upstream BM25S scoring
+behavior, data layout, and efficiency characteristics while making the
+index persistent inside PostgreSQL and manageable through normal
+PostgreSQL DDL.
+
+## Upstream Origin
+
+This project is a port of the `bm25s` library from:
+
+- `git@github.com:xhluca/bm25s.git`
+- <https://github.com/xhluca/bm25s>
+
+The port keeps the core retrieval semantics aligned with upstream:
 
 - BM25 methods: `robertson`, `lucene`, `atire`, `bm25l`, `bm25+`
 - eager sparse scoring
 - CSC-style postings layout
-- top-k retrieval on precomputed scores
-- optional non-occurrence correction for `bm25l` and `bm25+`
+- top-k retrieval over precomputed sparse scores
+- non-occurrence correction for `bm25l` and `bm25+`
 
-## Project Layout
+The extension does not reimplement the upstream Python surface area. It
+focuses on the BM25S core, binary storage, and PostgreSQL integration.
 
-- `src/psql_bm25s_core.c`
-  Pure C implementation of the indexing and retrieval core.
-- `src/psql_bm25s_storage.c`
-  Stable little-endian binary format for persistence and replication.
-- `src/psql_bm25s_pg.c`
-  PostgreSQL wrapper functions and extension type bindings.
-- `tests/test_main.c`
-  Standalone unit tests for the core and storage layers.
+## Current Status
 
-## Build
+The extension is now usable as a real PostgreSQL index access method for
+array-valued token corpora:
 
-Build the standalone unit tests:
+- `CREATE INDEX USING psql_bm25s` works
+- supported indexed column types:
+  - `text[]`
+  - `int4[]`
+- SQL search entry points are implemented:
+  - `psql_bm25s_search_tokens(regclass, text[], ...)`
+  - `psql_bm25s_search_ids(regclass, int4[], ...)`
+- direct builder and top-k APIs are also available for standalone values:
+  - `psql_bm25s_build_tokens(jsonb, ...)`
+  - `psql_bm25s_build_ids(jsonb, ...)`
+  - `psql_bm25s_topk_tokens(psql_bm25s_index, text[], ...)`
+  - `psql_bm25s_topk_ids(psql_bm25s_index, int4[], ...)`
+- custom type round-trip is implemented:
+  - text I/O
+  - binary I/O
+  - `bytea` conversion helpers
+- index introspection helpers are implemented:
+  - `psql_bm25s_index_value(regclass)`
+  - `psql_bm25s_index_describe(regclass)`
+  - `psql_bm25s_describe(psql_bm25s_index)`
+- rebuild helper is implemented:
+  - `psql_bm25s_refresh_index(regclass)`
+
+The current query model is function-driven. The extension stores the
+BM25 payload in a native PostgreSQL index relation, but retrieval is
+performed through the `psql_bm25s_search_*` SQL functions. The planner
+does not yet use this access method through ordinary SQL operators,
+because the AM does not implement `amgettuple` or `amgetbitmap`.
+
+## Design
+
+The implementation is split into four layers.
+
+### 1. BM25 core
+
+`src/psql_bm25s_core.c` contains the pure C implementation of the BM25S
+indexing and retrieval logic. This layer is responsible for:
+
+- term statistics
+- document length normalization
+- sparse postings and score storage
+- top-k retrieval
+- method-specific scoring behavior
+
+This is the layer that is intended to remain semantically closest to the
+upstream `bm25s` project.
+
+### 2. Stable binary storage
+
+`src/psql_bm25s_storage.c` defines a stable little-endian serialized
+format for the in-memory BM25 index. That format is used both for the
+standalone `psql_bm25s_index` SQL type and for the payload stored inside
+the PostgreSQL index relation.
+
+### 3. PostgreSQL type and function bindings
+
+`src/psql_bm25s_pg.c` exposes the serialized index as the
+`psql_bm25s_index` SQL type and implements standalone builders,
+describers, and top-k APIs.
+
+This layer is useful for:
+
+- correctness testing against upstream behavior
+- round-trip testing
+- direct SQL experimentation without building a table index
+
+### 4. PostgreSQL index access method
+
+`src/psql_bm25s_am.c` implements the `psql_bm25s` access method.
+
+The access method stores:
+
+- a metadata page with source type, document count, byte sizes, and
+  stale flags
+- a `doc_id -> ctid` mapping
+- the serialized BM25 payload produced by the core layer
+
+This lets PostgreSQL persist the BM25 index as a normal index relation
+instead of backend-local state.
+
+## Replication and Durability
+
+The current design is compatible with PostgreSQL physical durability and
+physical replication:
+
+- index pages are persisted as ordinary PostgreSQL index storage
+- new pages are WAL-logged during writes
+- the index survives restart, crash recovery, base backup, and physical
+  streaming replication like other PostgreSQL indexes
+
+Logical replication follows normal PostgreSQL index behavior:
+
+- table changes replicate
+- index relations do not replicate as logical data objects
+- the index should be created or rebuilt on the subscriber side
+
+This is an important difference from the earlier prototype, which stored
+the BM25 blob as a table value. The current implementation is a native
+index relation.
+
+## Staleness and Refresh
+
+BM25 scoring depends on global corpus statistics, so incremental tuple
+maintenance is not exact in the same way as B-tree maintenance.
+
+Current behavior:
+
+- `INSERT` and `UPDATE` mark the BM25 index as `stale=true`
+- search functions refuse to query a stale index
+- `psql_bm25s_refresh_index(regclass)` rebuilds the index
+- `REINDEX INDEX` also rebuilds the index and produces the same result
+
+Known limitation:
+
+- PostgreSQL index AM callbacks do not provide an immediate delete path
+  that lets this extension eagerly invalidate corpus statistics on
+  `DELETE`
+- deleted tuples are filtered at query time via heap visibility checks
+- exact post-delete corpus statistics still require a rebuild
+
+In practice, this means the extension currently fails safe for
+`INSERT`/`UPDATE`, and remains visibility-correct for deleted rows, but
+exact BM25 statistics after deletes are still a maintenance concern.
+
+## What Is Tested
+
+### Unit tests
+
+Standalone unit tests cover the core and binary storage layers:
 
 ```bash
 cmake -S . -B build
@@ -32,43 +168,96 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-Build the PostgreSQL extension against PostgreSQL 17:
+### PostgreSQL integration tests
+
+`pg_regress` coverage currently includes:
+
+- extension installation
+- `CREATE INDEX USING psql_bm25s`
+- `text[]` and `int4[]` indexing
+- live search through `psql_bm25s_search_tokens` and
+  `psql_bm25s_search_ids`
+- `psql_bm25s_index` text round-trip
+- `psql_bm25s_index` binary and `bytea` round-trip
+- stale marking after `INSERT`
+- rebuild through `psql_bm25s_refresh_index`
+
+Run the PostgreSQL build and regression tests with:
 
 ```bash
 make PG_CONFIG=/opt/homebrew/opt/postgresql@17/bin/pg_config
+make install PG_CONFIG=/opt/homebrew/opt/postgresql@17/bin/pg_config
+make installcheck PG_CONFIG=/opt/homebrew/opt/postgresql@17/bin/pg_config
 ```
 
-## SQL Surface
+## Example
 
-Current SQL entry points:
+```sql
+CREATE EXTENSION psql_bm25s;
 
-- `psql_bm25s_build_ids(jsonb, ...)`
-- `psql_bm25s_build_tokens(jsonb, ...)`
-- `psql_bm25s_topk_ids(psql_bm25s_index, int4[], ...)`
-- `psql_bm25s_topk_tokens(psql_bm25s_index, text[], ...)`
+CREATE TABLE docs (
+    id bigint primary key,
+    tokens text[] not null
+);
 
-The corpus builders currently accept `jsonb` arrays of arrays so variable-
-length token lists can be passed without forcing rectangular PostgreSQL
-arrays.
+CREATE INDEX docs_bm25_idx
+    ON docs USING psql_bm25s (tokens)
+    WITH (
+        method = 'lucene',
+        idf_method = 'lucene',
+        k1 = 1.5,
+        b = 0.75,
+        delta = 0.5
+    );
 
-## Replication Notes
+SELECT d.id, h.score
+FROM psql_bm25s_search_tokens(
+    'docs_bm25_idx'::regclass,
+    ARRAY['bird', 'cat'],
+    10,
+    NULL
+) AS h
+JOIN docs AS d ON d.ctid = h.ctid
+ORDER BY h.score DESC, d.id;
+```
 
-The index is stored as a PostgreSQL varlena value of type
-`psql_bm25s_index`, backed by a stable binary format:
+If the table changes and the index becomes stale:
 
-- It is safe for normal heap/TOAST persistence.
-- It is copied by PostgreSQL WAL during physical replication.
-- It is treated as regular table data for logical replication.
+```sql
+SELECT psql_bm25s_refresh_index('docs_bm25_idx'::regclass);
+```
 
-This avoids backend-local or process-local index state that would not
-survive replication or restart.
+## File Layout
 
-## Next Step
+- `src/psql_bm25s_core.c`: BM25S core port
+- `src/psql_bm25s_storage.c`: serialized binary format
+- `src/psql_bm25s_pg.c`: SQL type and standalone function bindings
+- `src/psql_bm25s_am.c`: PostgreSQL access method implementation
+- `tests/test_main.c`: standalone unit tests
+- `sql/psql_bm25s--0.1.0.sql`: extension SQL definitions
+- `sql/psql_bm25s_integration.sql`: `pg_regress` integration test
 
-The core and binary storage unit tests are in place. The next iteration
-should add PostgreSQL-side integration tests that exercise:
+## Implementation State
 
-- extension install and SQL wrappers
-- round-trip storage in real tables
-- search correctness from SQL
-- replica behavior under actual PostgreSQL replication
+Implemented:
+
+- faithful BM25 core port
+- stable serialization
+- PostgreSQL custom type bindings
+- native PostgreSQL access method
+- persistence, restart, and physical replication compatibility
+- function-based search APIs over stored BM25 indexes
+- stale detection and explicit rebuild helper
+- unit tests and PostgreSQL integration tests
+
+Not yet implemented:
+
+- planner-integrated operator semantics
+- index scans through `amgettuple` or `amgetbitmap`
+- exact incremental maintenance for corpus-statistics-changing writes
+- delete-triggered eager invalidation
+- replication-specific end-to-end test automation
+
+This is a usable extension for controlled environments and further
+integration work, but it is not yet a fully transparent drop-in text
+search index in the PostgreSQL planner.
