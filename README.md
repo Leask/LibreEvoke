@@ -182,13 +182,27 @@ ctest --test-dir build --output-on-failure
 - stale marking after `INSERT`
 - rebuild through `psql_bm25s_refresh_index`
 
-Run the PostgreSQL build and regression tests with:
+For Linux and other Unix-like environments, build against the target
+PostgreSQL installation by using the matching `pg_config`.
+
+If `pg_config` is already on `PATH`, use:
 
 ```bash
-make PG_CONFIG=/opt/homebrew/opt/postgresql@17/bin/pg_config
-make install PG_CONFIG=/opt/homebrew/opt/postgresql@17/bin/pg_config
-make installcheck PG_CONFIG=/opt/homebrew/opt/postgresql@17/bin/pg_config
+make
+make install
+make installcheck
 ```
+
+If `pg_config` is not on `PATH`, pass it explicitly:
+
+```bash
+make PG_CONFIG=/path/to/pg_config
+make install PG_CONFIG=/path/to/pg_config
+make installcheck PG_CONFIG=/path/to/pg_config
+```
+
+You will need the PostgreSQL server development headers for the target
+major version installed on the build machine.
 
 ## Example
 

@@ -1,7 +1,7 @@
 EXTENSION = psql_bm25s
 MODULE_big = psql_bm25s
 
-PG_CONFIG ?= /opt/homebrew/opt/postgresql@17/bin/pg_config
+PG_CONFIG ?= pg_config
 PGXS := $(shell $(PG_CONFIG) --pgxs)
 
 OBJS = \
