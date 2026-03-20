@@ -1,0 +1,417 @@
+#include "psql_bm25s_core.h"
+#include "psql_bm25s_storage.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define ASSERT_TRUE(expr)                                                       \
+    do                                                                          \
+    {                                                                           \
+        if (!(expr))                                                            \
+        {                                                                       \
+            fprintf(stderr, "assertion failed at %s:%d: %s\n",                  \
+                    __FILE__, __LINE__, #expr);                                 \
+            exit(1);                                                            \
+        }                                                                       \
+    } while (0)
+
+#define ASSERT_STATUS_OK(expr)                                                  \
+    do                                                                          \
+    {                                                                           \
+        psql_bm25s_status _status = (expr);                                     \
+        if (_status != PSQL_BM25S_OK)                                           \
+        {                                                                       \
+            fprintf(stderr, "unexpected status at %s:%d: %s (%s)\n",            \
+                    __FILE__, __LINE__, #expr, psql_bm25s_strerror(_status));   \
+            exit(1);                                                            \
+        }                                                                       \
+    } while (0)
+
+static void
+assert_float_close(float actual, float expected)
+{
+    float diff = fabsf(actual - expected);
+    if (diff > 1e-5f)
+    {
+        fprintf(stderr,
+                "float mismatch: expected %.8f, got %.8f\n",
+                expected,
+                actual);
+        exit(1);
+    }
+}
+
+static void
+assert_uint32_array(
+    const uint32_t *actual,
+    const uint32_t *expected,
+    size_t len
+)
+{
+    size_t i;
+
+    for (i = 0; i < len; i++)
+    {
+        if (actual[i] != expected[i])
+        {
+            fprintf(stderr,
+                    "uint32 mismatch at %zu: expected %u, got %u\n",
+                    i,
+                    expected[i],
+                    actual[i]);
+            exit(1);
+        }
+    }
+}
+
+static void
+assert_uint64_array(
+    const uint64_t *actual,
+    const uint64_t *expected,
+    size_t len
+)
+{
+    size_t i;
+
+    for (i = 0; i < len; i++)
+    {
+        if (actual[i] != expected[i])
+        {
+            fprintf(stderr,
+                    "uint64 mismatch at %zu: expected %llu, got %llu\n",
+                    i,
+                    (unsigned long long) expected[i],
+                    (unsigned long long) actual[i]);
+            exit(1);
+        }
+    }
+}
+
+static void
+assert_float_array(
+    const float *actual,
+    const float *expected,
+    size_t len
+)
+{
+    size_t i;
+
+    for (i = 0; i < len; i++)
+    {
+        assert_float_close(actual[i], expected[i]);
+    }
+}
+
+static psql_bm25s_doc_ids
+make_doc(uint32_t *ids, size_t len)
+{
+    psql_bm25s_doc_ids doc;
+
+    doc.token_ids = ids;
+    doc.len = len;
+    return doc;
+}
+
+static void
+test_lucene_index_layout(void)
+{
+    uint32_t doc0[] = {0, 0, 1};
+    uint32_t doc1[] = {1, 2};
+    uint32_t doc2[] = {0, 2, 2};
+    uint32_t doc3[] = {3};
+    psql_bm25s_doc_ids docs[] = {
+        make_doc(doc0, 3),
+        make_doc(doc1, 2),
+        make_doc(doc2, 3),
+        make_doc(doc3, 1)
+    };
+    psql_bm25s_params params = {
+        .k1 = 1.5f,
+        .b = 0.75f,
+        .delta = 0.5f,
+        .method = PSQL_BM25S_METHOD_LUCENE,
+        .idf_method = PSQL_BM25S_METHOD_LUCENE
+    };
+    psql_bm25s_index index;
+    float expected_data[] = {
+        0.35775340f,
+        0.24109468f,
+        0.24109468f,
+        0.29185143f,
+        0.29185143f,
+        0.35775340f,
+        0.64211881f
+    };
+    uint32_t expected_indices[] = {0, 2, 0, 1, 1, 2, 3};
+    uint64_t expected_indptr[] = {0, 2, 4, 6, 7, 7};
+
+    psql_bm25s_index_init(&index);
+    ASSERT_STATUS_OK(psql_bm25s_build_index_from_ids(
+        docs,
+        4,
+        &params,
+        true,
+        &index
+    ));
+
+    ASSERT_TRUE(index.num_docs == 4);
+    ASSERT_TRUE(index.vocab_size == 5);
+    ASSERT_TRUE(index.has_empty_token);
+    ASSERT_TRUE(index.empty_token_id == 4);
+    assert_float_array(index.data, expected_data, 7);
+    assert_uint32_array(index.indices, expected_indices, 7);
+    assert_uint64_array(index.indptr, expected_indptr, 6);
+    ASSERT_TRUE(index.nonoccurrence == NULL);
+
+    psql_bm25s_index_free(&index);
+}
+
+static void
+test_bm25plus_scores_and_weight_mask(void)
+{
+    uint32_t doc0[] = {0, 0, 1};
+    uint32_t doc1[] = {1, 2};
+    uint32_t doc2[] = {0, 2, 2};
+    uint32_t doc3[] = {3};
+    uint32_t query[] = {0, 2};
+    float weight_mask[] = {1.0f, 0.0f, 1.0f, 0.0f};
+    psql_bm25s_doc_ids docs[] = {
+        make_doc(doc0, 3),
+        make_doc(doc1, 2),
+        make_doc(doc2, 3),
+        make_doc(doc3, 1)
+    };
+    psql_bm25s_params params = {
+        .k1 = 1.5f,
+        .b = 0.75f,
+        .delta = 0.5f,
+        .method = PSQL_BM25S_METHOD_BM25PLUS,
+        .idf_method = PSQL_BM25S_METHOD_BM25PLUS
+    };
+    psql_bm25s_index index;
+    float *scores = NULL;
+    psql_bm25s_topk_result topk;
+    float expected_nonocc[] = {
+        0.45814538f,
+        0.45814538f,
+        0.45814538f,
+        0.80471897f,
+        0.0f
+    };
+    uint32_t expected_doc_ids[] = {2, 0};
+    float expected_scores[] = {2.89537597f, 2.09860134f};
+
+    psql_bm25s_index_init(&index);
+    memset(&topk, 0, sizeof(topk));
+    ASSERT_STATUS_OK(psql_bm25s_build_index_from_ids(
+        docs,
+        4,
+        &params,
+        true,
+        &index
+    ));
+    assert_float_array(index.nonoccurrence, expected_nonocc, 5);
+
+    ASSERT_STATUS_OK(psql_bm25s_scores_from_ids(
+        &index,
+        query,
+        2,
+        weight_mask,
+        &scores
+    ));
+    ASSERT_STATUS_OK(psql_bm25s_topk(scores, index.num_docs, 2, true, &topk));
+    assert_uint32_array(topk.doc_ids, expected_doc_ids, 2);
+    assert_float_array(topk.scores, expected_scores, 2);
+
+    free(scores);
+    psql_bm25s_topk_result_free(&topk);
+    psql_bm25s_index_free(&index);
+}
+
+static void
+test_token_index_and_query_mapping(void)
+{
+    const char *doc0[] = {"cat", "cat", "feline"};
+    const char *doc1[] = {"dog", "friend"};
+    const char *doc2[] = {"cat", "bird", "bird"};
+    psql_bm25s_doc_tokens docs[] = {
+        {.tokens = doc0, .len = 3},
+        {.tokens = doc1, .len = 2},
+        {.tokens = doc2, .len = 3}
+    };
+    const char *query_tokens[] = {"bird", "cat", "missing"};
+    psql_bm25s_params params = {
+        .k1 = 1.5f,
+        .b = 0.75f,
+        .delta = 0.5f,
+        .method = PSQL_BM25S_METHOD_LUCENE,
+        .idf_method = PSQL_BM25S_METHOD_LUCENE
+    };
+    psql_bm25s_index index;
+    uint32_t *query_ids = NULL;
+    size_t query_len = 0;
+    float *scores = NULL;
+    psql_bm25s_topk_result topk;
+
+    psql_bm25s_index_init(&index);
+    memset(&topk, 0, sizeof(topk));
+    ASSERT_STATUS_OK(psql_bm25s_build_index_from_tokens(
+        docs,
+        3,
+        &params,
+        &index
+    ));
+    ASSERT_TRUE(index.vocab != NULL);
+    ASSERT_TRUE(index.has_empty_token == false);
+
+    ASSERT_STATUS_OK(psql_bm25s_query_token_ids(
+        &index,
+        query_tokens,
+        3,
+        &query_ids,
+        &query_len
+    ));
+    ASSERT_TRUE(query_len == 2);
+    ASSERT_STATUS_OK(psql_bm25s_scores_from_ids(
+        &index,
+        query_ids,
+        query_len,
+        NULL,
+        &scores
+    ));
+    ASSERT_STATUS_OK(psql_bm25s_topk(scores, index.num_docs, 2, true, &topk));
+    ASSERT_TRUE(topk.doc_ids[0] == 2);
+    ASSERT_TRUE(topk.doc_ids[1] == 0);
+
+    free(query_ids);
+    free(scores);
+    psql_bm25s_topk_result_free(&topk);
+    psql_bm25s_index_free(&index);
+}
+
+static void
+test_serialization_roundtrip(void)
+{
+    uint32_t doc0[] = {0, 0, 1};
+    uint32_t doc1[] = {1, 2};
+    uint32_t doc2[] = {0, 2, 2};
+    uint32_t doc3[] = {3};
+    psql_bm25s_doc_ids docs[] = {
+        make_doc(doc0, 3),
+        make_doc(doc1, 2),
+        make_doc(doc2, 3),
+        make_doc(doc3, 1)
+    };
+    psql_bm25s_params params = {
+        .k1 = 1.5f,
+        .b = 0.75f,
+        .delta = 0.5f,
+        .method = PSQL_BM25S_METHOD_BM25L,
+        .idf_method = PSQL_BM25S_METHOD_BM25L
+    };
+    psql_bm25s_index original;
+    psql_bm25s_index restored;
+    uint8_t *bytes = NULL;
+    size_t len = 0;
+    uint32_t query[] = {0, 2};
+    float *scores_a = NULL;
+    float *scores_b = NULL;
+
+    psql_bm25s_index_init(&original);
+    psql_bm25s_index_init(&restored);
+    ASSERT_STATUS_OK(psql_bm25s_build_index_from_ids(
+        docs,
+        4,
+        &params,
+        true,
+        &original
+    ));
+    ASSERT_STATUS_OK(psql_bm25s_serialize_index(&original, &bytes, &len));
+    ASSERT_STATUS_OK(psql_bm25s_deserialize_index(bytes, len, &restored));
+
+    ASSERT_TRUE(restored.num_docs == original.num_docs);
+    ASSERT_TRUE(restored.vocab_size == original.vocab_size);
+    ASSERT_TRUE(restored.data_len == original.data_len);
+    assert_float_array(restored.data, original.data, original.data_len);
+    assert_uint32_array(restored.indices, original.indices, original.data_len);
+    assert_uint64_array(restored.indptr, original.indptr, original.vocab_size + 1);
+    assert_float_array(
+        restored.nonoccurrence,
+        original.nonoccurrence,
+        original.vocab_size
+    );
+
+    ASSERT_STATUS_OK(psql_bm25s_scores_from_ids(
+        &original,
+        query,
+        2,
+        NULL,
+        &scores_a
+    ));
+    ASSERT_STATUS_OK(psql_bm25s_scores_from_ids(
+        &restored,
+        query,
+        2,
+        NULL,
+        &scores_b
+    ));
+    assert_float_array(scores_a, scores_b, original.num_docs);
+
+    free(bytes);
+    free(scores_a);
+    free(scores_b);
+    psql_bm25s_index_free(&original);
+    psql_bm25s_index_free(&restored);
+}
+
+static void
+test_topk_numpy_compatible_shape(void)
+{
+    float scores[] = {1.0f, 5.0f, 3.0f, 2.0f, 4.0f};
+    psql_bm25s_topk_result sorted_result;
+    psql_bm25s_topk_result unsorted_result;
+    uint32_t expected_ids[] = {1, 4, 2};
+    float expected_scores[] = {5.0f, 4.0f, 3.0f};
+    size_t i;
+
+    memset(&sorted_result, 0, sizeof(sorted_result));
+    memset(&unsorted_result, 0, sizeof(unsorted_result));
+
+    ASSERT_STATUS_OK(psql_bm25s_topk(scores, 5, 3, true, &sorted_result));
+    assert_uint32_array(sorted_result.doc_ids, expected_ids, 3);
+    assert_float_array(sorted_result.scores, expected_scores, 3);
+
+    ASSERT_STATUS_OK(psql_bm25s_topk(scores, 5, 3, false, &unsorted_result));
+    ASSERT_TRUE(unsorted_result.len == 3);
+    for (i = 0; i < 3; i++)
+    {
+        bool seen = false;
+        size_t j;
+
+        for (j = 0; j < 3; j++)
+        {
+            if (unsorted_result.doc_ids[i] == expected_ids[j])
+            {
+                seen = true;
+            }
+        }
+        ASSERT_TRUE(seen);
+    }
+
+    psql_bm25s_topk_result_free(&sorted_result);
+    psql_bm25s_topk_result_free(&unsorted_result);
+}
+
+int
+main(void)
+{
+    test_lucene_index_layout();
+    test_bm25plus_scores_and_weight_mask();
+    test_token_index_and_query_mapping();
+    test_serialization_roundtrip();
+    test_topk_numpy_compatible_shape();
+    puts("all unit tests passed");
+    return 0;
+}

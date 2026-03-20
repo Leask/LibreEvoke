@@ -1,0 +1,1822 @@
+#include "postgres.h"
+
+#include <float.h>
+
+#include "access/amapi.h"
+#include "access/genam.h"
+#include "access/reloptions.h"
+#include "access/table.h"
+#include "access/tableam.h"
+#include "access/xloginsert.h"
+#include "catalog/index.h"
+#include "catalog/storage.h"
+#include "fmgr.h"
+#include "funcapi.h"
+#include "miscadmin.h"
+#include "storage/bufmgr.h"
+#include "storage/bufpage.h"
+#include "storage/itemptr.h"
+#include "utils/array.h"
+#include "utils/builtins.h"
+#include "utils/rel.h"
+#include "utils/selfuncs.h"
+
+#include "psql_bm25s_core.h"
+#include "psql_bm25s_storage.h"
+
+#define PSQL_BM25S_AM_MAGIC UINT32_C(0x53323542)
+#define PSQL_BM25S_AM_VERSION 1
+
+#define PSQL_BM25S_AM_PAGE_META 1
+#define PSQL_BM25S_AM_PAGE_DATA 2
+
+#define PSQL_BM25S_AM_FLAG_STALE UINT16_C(0x0001)
+
+typedef struct psql_bm25s_doc_tokens_builder
+{
+    psql_bm25s_doc_tokens *docs;
+    size_t len;
+    size_t capacity;
+} psql_bm25s_doc_tokens_builder;
+
+typedef struct psql_bm25s_doc_ids_builder
+{
+    psql_bm25s_doc_ids *docs;
+    size_t len;
+    size_t capacity;
+} psql_bm25s_doc_ids_builder;
+
+typedef struct psql_bm25s_tid_builder
+{
+    ItemPointerData *tids;
+    size_t len;
+    size_t capacity;
+} psql_bm25s_tid_builder;
+
+typedef struct psql_bm25s_am_build_state
+{
+    Oid source_type;
+    psql_bm25s_doc_tokens_builder token_docs;
+    psql_bm25s_doc_ids_builder id_docs;
+    psql_bm25s_tid_builder tids;
+    double index_tuples;
+} psql_bm25s_am_build_state;
+
+typedef struct psql_bm25s_am_options
+{
+    int32 varlena_header_;
+    int method;
+    int idf_method;
+    double k1;
+    double b;
+    double delta;
+    bool create_empty_token;
+} psql_bm25s_am_options;
+
+typedef struct psql_bm25s_am_meta_page
+{
+    uint32 magic;
+    uint16 version;
+    uint16 page_kind;
+    uint16 flags;
+    uint16 reserved16;
+    Oid source_type;
+    uint32 num_docs;
+    uint64 tid_bytes_len;
+    uint64 index_bytes_len;
+} psql_bm25s_am_meta_page;
+
+typedef struct psql_bm25s_am_data_page
+{
+    uint32 magic;
+    uint16 version;
+    uint16 page_kind;
+    uint32 used_bytes;
+} psql_bm25s_am_data_page;
+
+typedef struct psql_bm25s_am_payload
+{
+    psql_bm25s_am_meta_page meta;
+    ItemPointerData *doc_tids;
+    uint8_t *index_bytes;
+    size_t index_bytes_len;
+} psql_bm25s_am_payload;
+
+typedef struct psql_bm25s_search_state
+{
+    ItemPointerData *tids;
+    psql_bm25s_topk_result topk;
+    size_t pos;
+} psql_bm25s_search_state;
+
+static relopt_kind psql_bm25s_relopt_kind = RELOPT_KIND_LOCAL;
+static bool psql_bm25s_relopts_initialized = false;
+
+static const relopt_enum_elt_def psql_bm25s_method_members[] = {
+    {"robertson", PSQL_BM25S_METHOD_ROBERTSON},
+    {"lucene", PSQL_BM25S_METHOD_LUCENE},
+    {"atire", PSQL_BM25S_METHOD_ATIRE},
+    {"bm25l", PSQL_BM25S_METHOD_BM25L},
+    {"bm25+", PSQL_BM25S_METHOD_BM25PLUS},
+    {NULL, 0}
+};
+
+static const relopt_parse_elt psql_bm25s_relopt_elems[] = {
+    {"method", RELOPT_TYPE_ENUM, offsetof(psql_bm25s_am_options, method)},
+    {"idf_method", RELOPT_TYPE_ENUM, offsetof(psql_bm25s_am_options, idf_method)},
+    {"k1", RELOPT_TYPE_REAL, offsetof(psql_bm25s_am_options, k1)},
+    {"b", RELOPT_TYPE_REAL, offsetof(psql_bm25s_am_options, b)},
+    {"delta", RELOPT_TYPE_REAL, offsetof(psql_bm25s_am_options, delta)},
+    {
+        "create_empty_token",
+        RELOPT_TYPE_BOOL,
+        offsetof(psql_bm25s_am_options, create_empty_token)
+    }
+};
+
+static void
+psql_bm25s_builder_tokens_free(psql_bm25s_doc_tokens_builder *builder)
+{
+    size_t i;
+
+    if (builder == NULL)
+    {
+        return;
+    }
+
+    for (i = 0; i < builder->len; i++)
+    {
+        size_t j;
+
+        for (j = 0; j < builder->docs[i].len; j++)
+        {
+            if (builder->docs[i].tokens[j] != NULL)
+            {
+                pfree((void *) builder->docs[i].tokens[j]);
+            }
+        }
+        if (builder->docs[i].tokens != NULL)
+        {
+            pfree((void *) builder->docs[i].tokens);
+        }
+    }
+    if (builder->docs != NULL)
+    {
+        pfree(builder->docs);
+    }
+    memset(builder, 0, sizeof(*builder));
+}
+
+static void
+psql_bm25s_builder_ids_free(psql_bm25s_doc_ids_builder *builder)
+{
+    size_t i;
+
+    if (builder == NULL)
+    {
+        return;
+    }
+
+    for (i = 0; i < builder->len; i++)
+    {
+        if (builder->docs[i].token_ids != NULL)
+        {
+            pfree(builder->docs[i].token_ids);
+        }
+    }
+    if (builder->docs != NULL)
+    {
+        pfree(builder->docs);
+    }
+    memset(builder, 0, sizeof(*builder));
+}
+
+static void
+psql_bm25s_tid_builder_free(psql_bm25s_tid_builder *builder)
+{
+    if (builder == NULL)
+    {
+        return;
+    }
+
+    if (builder->tids != NULL)
+    {
+        pfree(builder->tids);
+    }
+    memset(builder, 0, sizeof(*builder));
+}
+
+static void
+psql_bm25s_ensure_doc_tokens_capacity(psql_bm25s_doc_tokens_builder *builder)
+{
+    if (builder->len == builder->capacity)
+    {
+        size_t new_capacity = builder->capacity == 0 ? 8 : builder->capacity * 2;
+
+        if (builder->docs == NULL)
+        {
+            builder->docs = palloc(sizeof(*builder->docs) * new_capacity);
+        }
+        else
+        {
+            builder->docs = repalloc(
+                builder->docs,
+                sizeof(*builder->docs) * new_capacity
+            );
+        }
+        builder->capacity = new_capacity;
+    }
+}
+
+static void
+psql_bm25s_ensure_doc_ids_capacity(psql_bm25s_doc_ids_builder *builder)
+{
+    if (builder->len == builder->capacity)
+    {
+        size_t new_capacity = builder->capacity == 0 ? 8 : builder->capacity * 2;
+
+        if (builder->docs == NULL)
+        {
+            builder->docs = palloc(sizeof(*builder->docs) * new_capacity);
+        }
+        else
+        {
+            builder->docs = repalloc(
+                builder->docs,
+                sizeof(*builder->docs) * new_capacity
+            );
+        }
+        builder->capacity = new_capacity;
+    }
+}
+
+static void
+psql_bm25s_ensure_tid_capacity(psql_bm25s_tid_builder *builder)
+{
+    if (builder->len == builder->capacity)
+    {
+        size_t new_capacity = builder->capacity == 0 ? 8 : builder->capacity * 2;
+
+        if (builder->tids == NULL)
+        {
+            builder->tids = palloc(sizeof(*builder->tids) * new_capacity);
+        }
+        else
+        {
+            builder->tids = repalloc(
+                builder->tids,
+                sizeof(*builder->tids) * new_capacity
+            );
+        }
+        builder->capacity = new_capacity;
+    }
+}
+
+static void
+psql_bm25s_am_payload_free(psql_bm25s_am_payload *payload)
+{
+    if (payload == NULL)
+    {
+        return;
+    }
+
+    if (payload->doc_tids != NULL)
+    {
+        pfree(payload->doc_tids);
+    }
+    if (payload->index_bytes != NULL)
+    {
+        pfree(payload->index_bytes);
+    }
+    memset(payload, 0, sizeof(*payload));
+}
+
+static void
+psql_bm25s_init_reloptions(void)
+{
+    if (psql_bm25s_relopts_initialized)
+    {
+        return;
+    }
+
+    psql_bm25s_relopt_kind = add_reloption_kind();
+    add_enum_reloption(
+        psql_bm25s_relopt_kind,
+        "method",
+        "BM25 variant used when building the index",
+        (relopt_enum_elt_def *) psql_bm25s_method_members,
+        PSQL_BM25S_METHOD_LUCENE,
+        NULL,
+        AccessExclusiveLock
+    );
+    add_enum_reloption(
+        psql_bm25s_relopt_kind,
+        "idf_method",
+        "BM25 IDF variant used when building the index",
+        (relopt_enum_elt_def *) psql_bm25s_method_members,
+        PSQL_BM25S_METHOD_LUCENE,
+        NULL,
+        AccessExclusiveLock
+    );
+    add_real_reloption(
+        psql_bm25s_relopt_kind,
+        "k1",
+        "BM25 k1 parameter",
+        1.5,
+        0.0,
+        DBL_MAX,
+        AccessExclusiveLock
+    );
+    add_real_reloption(
+        psql_bm25s_relopt_kind,
+        "b",
+        "BM25 b parameter",
+        0.75,
+        0.0,
+        DBL_MAX,
+        AccessExclusiveLock
+    );
+    add_real_reloption(
+        psql_bm25s_relopt_kind,
+        "delta",
+        "BM25 delta parameter",
+        0.5,
+        0.0,
+        DBL_MAX,
+        AccessExclusiveLock
+    );
+    add_bool_reloption(
+        psql_bm25s_relopt_kind,
+        "create_empty_token",
+        "Create an empty token for integer-token indexes",
+        true,
+        AccessExclusiveLock
+    );
+
+    psql_bm25s_relopts_initialized = true;
+}
+
+void
+_PG_init(void)
+{
+    psql_bm25s_init_reloptions();
+}
+
+static bytea *
+psql_bm25s_amoptions(Datum reloptions, bool validate)
+{
+    psql_bm25s_init_reloptions();
+    return (bytea *) build_reloptions(
+        reloptions,
+        validate
+        ,
+        psql_bm25s_relopt_kind,
+        sizeof(psql_bm25s_am_options),
+        psql_bm25s_relopt_elems,
+        lengthof(psql_bm25s_relopt_elems)
+    );
+}
+
+static void
+psql_bm25s_am_read_params(
+    Relation indexRelation,
+    psql_bm25s_params *params_out,
+    bool *create_empty_token_out
+)
+{
+    psql_bm25s_am_options *options;
+
+    Assert(params_out != NULL);
+    Assert(create_empty_token_out != NULL);
+
+    params_out->method = PSQL_BM25S_METHOD_LUCENE;
+    params_out->idf_method = PSQL_BM25S_METHOD_LUCENE;
+    params_out->k1 = 1.5f;
+    params_out->b = 0.75f;
+    params_out->delta = 0.5f;
+    *create_empty_token_out = true;
+
+    options = (psql_bm25s_am_options *) indexRelation->rd_options;
+    if (options == NULL)
+    {
+        return;
+    }
+
+    params_out->method = (psql_bm25s_method) options->method;
+    params_out->idf_method = (psql_bm25s_method) options->idf_method;
+    params_out->k1 = (float) options->k1;
+    params_out->b = (float) options->b;
+    params_out->delta = (float) options->delta;
+    *create_empty_token_out = options->create_empty_token;
+}
+
+static Oid
+psql_bm25s_am_source_type(Relation indexRelation)
+{
+    if (indexRelation->rd_att->natts != 1)
+    {
+        ereport(ERROR, (errmsg("psql_bm25s supports exactly one indexed column")));
+    }
+
+    return TupleDescAttr(indexRelation->rd_att, 0)->atttypid;
+}
+
+static void
+psql_bm25s_am_validate_source_type(Oid source_type)
+{
+    if (source_type != INT4ARRAYOID && source_type != TEXTARRAYOID)
+    {
+        ereport(
+            ERROR,
+            (errmsg("psql_bm25s indexes require int4[] or text[] input"))
+        );
+    }
+}
+
+static void
+psql_bm25s_am_append_tid(
+    psql_bm25s_tid_builder *builder,
+    const ItemPointerData *tid
+)
+{
+    psql_bm25s_ensure_tid_capacity(builder);
+    builder->tids[builder->len++] = *tid;
+}
+
+static void
+psql_bm25s_am_append_id_doc(
+    psql_bm25s_doc_ids_builder *builder,
+    ArrayType *array
+)
+{
+    Datum *datums;
+    bool *nulls;
+    int nelems;
+    int i;
+    psql_bm25s_doc_ids doc = {0};
+
+    deconstruct_array(
+        array,
+        INT4OID,
+        4,
+        true,
+        TYPALIGN_INT,
+        &datums,
+        &nulls,
+        &nelems
+    );
+
+    if (nelems > 0)
+    {
+        doc.token_ids = palloc(sizeof(*doc.token_ids) * (size_t) nelems);
+    }
+    doc.len = (size_t) nelems;
+
+    for (i = 0; i < nelems; i++)
+    {
+        if (nulls[i])
+        {
+            ereport(ERROR, (errmsg("indexed int4[] documents cannot contain NULLs")));
+        }
+        doc.token_ids[i] = (uint32_t) DatumGetInt32(datums[i]);
+    }
+
+    if (datums != NULL)
+    {
+        pfree(datums);
+    }
+    if (nulls != NULL)
+    {
+        pfree(nulls);
+    }
+
+    psql_bm25s_ensure_doc_ids_capacity(builder);
+    builder->docs[builder->len++] = doc;
+}
+
+static void
+psql_bm25s_am_append_token_doc(
+    psql_bm25s_doc_tokens_builder *builder,
+    ArrayType *array
+)
+{
+    Datum *datums;
+    bool *nulls;
+    int nelems;
+    int i;
+    psql_bm25s_doc_tokens doc = {0};
+
+    deconstruct_array(
+        array,
+        TEXTOID,
+        -1,
+        false,
+        TYPALIGN_INT,
+        &datums,
+        &nulls,
+        &nelems
+    );
+
+    if (nelems > 0)
+    {
+        doc.tokens = palloc(sizeof(*doc.tokens) * (size_t) nelems);
+    }
+    doc.len = (size_t) nelems;
+
+    for (i = 0; i < nelems; i++)
+    {
+        if (nulls[i])
+        {
+            ereport(ERROR, (errmsg("indexed text[] documents cannot contain NULLs")));
+        }
+        doc.tokens[i] = TextDatumGetCString(datums[i]);
+    }
+
+    if (datums != NULL)
+    {
+        pfree(datums);
+    }
+    if (nulls != NULL)
+    {
+        pfree(nulls);
+    }
+
+    psql_bm25s_ensure_doc_tokens_capacity(builder);
+    builder->docs[builder->len++] = doc;
+}
+
+static void
+psql_bm25s_am_build_callback(
+    Relation indexRelation,
+    ItemPointer tid,
+    Datum *values,
+    bool *isnull,
+    bool tupleIsAlive,
+    void *state
+)
+{
+    psql_bm25s_am_build_state *build_state = state;
+    ArrayType *array;
+
+    (void) indexRelation;
+
+    if (!tupleIsAlive || isnull[0])
+    {
+        return;
+    }
+
+    array = DatumGetArrayTypeP(values[0]);
+    psql_bm25s_am_append_tid(&build_state->tids, tid);
+    if (build_state->source_type == INT4ARRAYOID)
+    {
+        psql_bm25s_am_append_id_doc(&build_state->id_docs, array);
+    }
+    else
+    {
+        psql_bm25s_am_append_token_doc(&build_state->token_docs, array);
+    }
+    build_state->index_tuples += 1.0;
+}
+
+static void
+psql_bm25s_am_write_new_page(Relation indexRelation, const void *contents, Size len)
+{
+    Buffer buffer;
+    Page page;
+
+    buffer = ReadBufferExtended(indexRelation, MAIN_FORKNUM, P_NEW, RBM_NORMAL, NULL);
+    LockBuffer(buffer, BUFFER_LOCK_EXCLUSIVE);
+    page = BufferGetPage(buffer);
+    PageInit(page, BLCKSZ, 0);
+    memcpy(PageGetContents(page), contents, len);
+    MarkBufferDirty(buffer);
+    if (RelationNeedsWAL(indexRelation))
+    {
+        log_newpage_buffer(buffer, true);
+    }
+    UnlockReleaseBuffer(buffer);
+}
+
+static void
+psql_bm25s_am_write_relation(
+    Relation indexRelation,
+    Oid source_type,
+    const ItemPointerData *doc_tids,
+    size_t num_docs,
+    const uint8_t *index_bytes,
+    size_t index_bytes_len,
+    uint16 flags
+)
+{
+    psql_bm25s_am_meta_page meta;
+    size_t tid_bytes_len;
+    size_t payload_len;
+    uint8_t *payload = NULL;
+    size_t payload_offset = 0;
+    const Size header_size = MAXALIGN(sizeof(psql_bm25s_am_data_page));
+    const Size max_payload = BLCKSZ - SizeOfPageHeaderData - header_size;
+
+    tid_bytes_len = sizeof(*doc_tids) * num_docs;
+    payload_len = tid_bytes_len + index_bytes_len;
+
+    memset(&meta, 0, sizeof(meta));
+    meta.magic = PSQL_BM25S_AM_MAGIC;
+    meta.version = PSQL_BM25S_AM_VERSION;
+    meta.page_kind = PSQL_BM25S_AM_PAGE_META;
+    meta.flags = flags;
+    meta.source_type = source_type;
+    meta.num_docs = (uint32) num_docs;
+    meta.tid_bytes_len = tid_bytes_len;
+    meta.index_bytes_len = index_bytes_len;
+
+    if (payload_len > 0)
+    {
+        payload = palloc(payload_len);
+        if (tid_bytes_len > 0)
+        {
+            memcpy(payload, doc_tids, tid_bytes_len);
+        }
+        memcpy(payload + tid_bytes_len, index_bytes, index_bytes_len);
+    }
+
+    RelationTruncate(indexRelation, 0);
+
+    psql_bm25s_am_write_new_page(indexRelation, &meta, sizeof(meta));
+
+    while (payload_offset < payload_len)
+    {
+        psql_bm25s_am_data_page page_header;
+        char page_contents[BLCKSZ - SizeOfPageHeaderData];
+        size_t chunk_len = Min((size_t) max_payload, payload_len - payload_offset);
+
+        memset(page_contents, 0, sizeof(page_contents));
+        memset(&page_header, 0, sizeof(page_header));
+        page_header.magic = PSQL_BM25S_AM_MAGIC;
+        page_header.version = PSQL_BM25S_AM_VERSION;
+        page_header.page_kind = PSQL_BM25S_AM_PAGE_DATA;
+        page_header.used_bytes = (uint32) chunk_len;
+
+        memcpy(page_contents, &page_header, sizeof(page_header));
+        memcpy(
+            page_contents + header_size,
+            payload + payload_offset,
+            chunk_len
+        );
+        psql_bm25s_am_write_new_page(
+            indexRelation,
+            page_contents,
+            header_size + chunk_len
+        );
+        payload_offset += chunk_len;
+    }
+
+    if (payload != NULL)
+    {
+        pfree(payload);
+    }
+}
+
+static void
+psql_bm25s_am_read_meta(
+    Relation indexRelation,
+    psql_bm25s_am_meta_page *meta_out
+)
+{
+    Buffer buffer;
+    Page page;
+    psql_bm25s_am_meta_page *meta;
+
+    if (RelationGetNumberOfBlocks(indexRelation) == 0)
+    {
+        ereport(ERROR, (errmsg("psql_bm25s index relation is empty")));
+    }
+
+    buffer = ReadBufferExtended(indexRelation, MAIN_FORKNUM, 0, RBM_NORMAL, NULL);
+    LockBuffer(buffer, BUFFER_LOCK_SHARE);
+    page = BufferGetPage(buffer);
+    meta = (psql_bm25s_am_meta_page *) PageGetContents(page);
+
+    if (meta->magic != PSQL_BM25S_AM_MAGIC ||
+        meta->version != PSQL_BM25S_AM_VERSION ||
+        meta->page_kind != PSQL_BM25S_AM_PAGE_META)
+    {
+        UnlockReleaseBuffer(buffer);
+        ereport(ERROR, (errmsg("invalid psql_bm25s index metapage")));
+    }
+
+    *meta_out = *meta;
+    UnlockReleaseBuffer(buffer);
+}
+
+static void
+psql_bm25s_am_load_payload(
+    Relation indexRelation,
+    bool allow_stale,
+    psql_bm25s_am_payload *payload_out
+)
+{
+    BlockNumber nblocks;
+    uint8_t *payload_bytes = NULL;
+    size_t payload_len;
+    size_t payload_offset = 0;
+    BlockNumber blkno;
+
+    memset(payload_out, 0, sizeof(*payload_out));
+    psql_bm25s_am_read_meta(indexRelation, &payload_out->meta);
+
+    if (!allow_stale &&
+        (payload_out->meta.flags & PSQL_BM25S_AM_FLAG_STALE) != 0)
+    {
+        ereport(
+            ERROR,
+            (errmsg("psql_bm25s index is stale"),
+             errhint("Run REINDEX INDEX on this index before querying it."))
+        );
+    }
+
+    if (payload_out->meta.tid_bytes_len !=
+        (uint64) payload_out->meta.num_docs * sizeof(ItemPointerData))
+    {
+        ereport(ERROR, (errmsg("invalid psql_bm25s index TID map length")));
+    }
+
+    payload_len = (size_t) (
+        payload_out->meta.tid_bytes_len +
+        payload_out->meta.index_bytes_len
+    );
+
+    if (payload_len > 0)
+    {
+        payload_bytes = palloc(payload_len);
+    }
+
+    nblocks = RelationGetNumberOfBlocks(indexRelation);
+    for (blkno = 1; blkno < nblocks; blkno++)
+    {
+        Buffer buffer;
+        Page page;
+        psql_bm25s_am_data_page *page_header;
+        const char *page_data;
+        Size header_size = MAXALIGN(sizeof(psql_bm25s_am_data_page));
+
+        buffer = ReadBufferExtended(
+            indexRelation,
+            MAIN_FORKNUM,
+            blkno,
+            RBM_NORMAL,
+            NULL
+        );
+        LockBuffer(buffer, BUFFER_LOCK_SHARE);
+        page = BufferGetPage(buffer);
+        page_header = (psql_bm25s_am_data_page *) PageGetContents(page);
+
+        if (page_header->magic != PSQL_BM25S_AM_MAGIC ||
+            page_header->version != PSQL_BM25S_AM_VERSION ||
+            page_header->page_kind != PSQL_BM25S_AM_PAGE_DATA)
+        {
+            UnlockReleaseBuffer(buffer);
+            pfree(payload_bytes);
+            ereport(ERROR, (errmsg("invalid psql_bm25s index data page")));
+        }
+
+        if (page_header->used_bytes >
+            (uint32) (BLCKSZ - SizeOfPageHeaderData - header_size) ||
+            payload_offset + page_header->used_bytes > payload_len)
+        {
+            UnlockReleaseBuffer(buffer);
+            pfree(payload_bytes);
+            ereport(ERROR, (errmsg("corrupt psql_bm25s index payload")));
+        }
+
+        page_data = (const char *) PageGetContents(page) + header_size;
+        memcpy(
+            payload_bytes + payload_offset,
+            page_data,
+            page_header->used_bytes
+        );
+        payload_offset += page_header->used_bytes;
+        UnlockReleaseBuffer(buffer);
+    }
+
+    if (payload_offset != payload_len)
+    {
+        if (payload_bytes != NULL)
+        {
+            pfree(payload_bytes);
+        }
+        ereport(ERROR, (errmsg("truncated psql_bm25s index payload")));
+    }
+
+    if (payload_out->meta.num_docs > 0)
+    {
+        size_t tid_bytes_len = (size_t) payload_out->meta.tid_bytes_len;
+
+        payload_out->doc_tids = palloc(tid_bytes_len);
+        memcpy(payload_out->doc_tids, payload_bytes, tid_bytes_len);
+    }
+
+    payload_out->index_bytes_len = (size_t) payload_out->meta.index_bytes_len;
+    if (payload_out->index_bytes_len > 0)
+    {
+        payload_out->index_bytes = palloc(payload_out->index_bytes_len);
+        memcpy(
+            payload_out->index_bytes,
+            payload_bytes + payload_out->meta.tid_bytes_len,
+            payload_out->index_bytes_len
+        );
+    }
+
+    if (payload_bytes != NULL)
+    {
+        pfree(payload_bytes);
+    }
+}
+
+static void
+psql_bm25s_am_mark_stale(Relation indexRelation)
+{
+    psql_bm25s_am_payload payload;
+
+    if (RelationGetNumberOfBlocks(indexRelation) == 0)
+    {
+        return;
+    }
+
+    memset(&payload, 0, sizeof(payload));
+    psql_bm25s_am_load_payload(indexRelation, true, &payload);
+    if ((payload.meta.flags & PSQL_BM25S_AM_FLAG_STALE) != 0)
+    {
+        psql_bm25s_am_payload_free(&payload);
+        return;
+    }
+
+    psql_bm25s_am_write_relation(
+        indexRelation,
+        payload.meta.source_type,
+        payload.doc_tids,
+        payload.meta.num_docs,
+        payload.index_bytes,
+        payload.index_bytes_len,
+        payload.meta.flags | PSQL_BM25S_AM_FLAG_STALE
+    );
+    psql_bm25s_am_payload_free(&payload);
+}
+
+static void
+psql_bm25s_am_get_stats(
+    Relation indexRelation,
+    IndexBulkDeleteResult *stats
+)
+{
+    psql_bm25s_am_meta_page meta;
+
+    if (RelationGetNumberOfBlocks(indexRelation) == 0)
+    {
+        memset(stats, 0, sizeof(*stats));
+        stats->num_pages = 0;
+        return;
+    }
+
+    psql_bm25s_am_read_meta(indexRelation, &meta);
+    stats->num_pages = RelationGetNumberOfBlocks(indexRelation);
+    stats->num_index_tuples = meta.num_docs;
+}
+
+static IndexBuildResult *
+psql_bm25s_am_build_common(
+    Relation heapRelation,
+    Relation indexRelation,
+    IndexInfo *indexInfo
+)
+{
+    Oid source_type;
+    psql_bm25s_am_build_state build_state;
+    psql_bm25s_params params;
+    bool create_empty_token;
+    psql_bm25s_index index;
+    psql_bm25s_status status;
+    uint8_t *index_bytes = NULL;
+    size_t index_bytes_len = 0;
+    double heap_tuples;
+    IndexBuildResult *result;
+
+    psql_bm25s_init_reloptions();
+    memset(&build_state, 0, sizeof(build_state));
+    source_type = psql_bm25s_am_source_type(indexRelation);
+    psql_bm25s_am_validate_source_type(source_type);
+    build_state.source_type = source_type;
+    psql_bm25s_am_read_params(indexRelation, &params, &create_empty_token);
+    psql_bm25s_index_init(&index);
+
+    heap_tuples = table_index_build_scan(
+        heapRelation,
+        indexRelation,
+        indexInfo,
+        true,
+        true,
+        psql_bm25s_am_build_callback,
+        &build_state,
+        NULL
+    );
+
+    if (source_type == INT4ARRAYOID)
+    {
+        status = psql_bm25s_build_index_from_ids(
+            build_state.id_docs.docs,
+            build_state.id_docs.len,
+            &params,
+            create_empty_token,
+            &index
+        );
+    }
+    else
+    {
+        status = psql_bm25s_build_index_from_tokens(
+            build_state.token_docs.docs,
+            build_state.token_docs.len,
+            &params,
+            &index
+        );
+    }
+
+    psql_bm25s_builder_ids_free(&build_state.id_docs);
+    psql_bm25s_builder_tokens_free(&build_state.token_docs);
+    if (status != PSQL_BM25S_OK)
+    {
+        psql_bm25s_tid_builder_free(&build_state.tids);
+        ereport(ERROR, (errmsg("failed to build bm25 index: %s",
+                               psql_bm25s_strerror(status))));
+    }
+
+    status = psql_bm25s_serialize_index(&index, &index_bytes, &index_bytes_len);
+    if (status != PSQL_BM25S_OK)
+    {
+        psql_bm25s_index_free(&index);
+        psql_bm25s_tid_builder_free(&build_state.tids);
+        ereport(ERROR, (errmsg("failed to serialize bm25 index: %s",
+                               psql_bm25s_strerror(status))));
+    }
+
+    psql_bm25s_am_write_relation(
+        indexRelation,
+        source_type,
+        build_state.tids.tids,
+        build_state.tids.len,
+        index_bytes,
+        index_bytes_len,
+        0
+    );
+
+    free(index_bytes);
+    psql_bm25s_index_free(&index);
+    psql_bm25s_tid_builder_free(&build_state.tids);
+
+    result = palloc0(sizeof(*result));
+    result->heap_tuples = heap_tuples;
+    result->index_tuples = build_state.index_tuples;
+    return result;
+}
+
+static IndexBuildResult *
+psql_bm25s_ambuild(
+    Relation heapRelation,
+    Relation indexRelation,
+    IndexInfo *indexInfo
+)
+{
+    return psql_bm25s_am_build_common(heapRelation, indexRelation, indexInfo);
+}
+
+static void
+psql_bm25s_ambuildempty(Relation indexRelation)
+{
+    psql_bm25s_init_reloptions();
+    psql_bm25s_am_write_relation(
+        indexRelation,
+        psql_bm25s_am_source_type(indexRelation),
+        NULL,
+        0,
+        NULL,
+        0,
+        PSQL_BM25S_AM_FLAG_STALE
+    );
+}
+
+static bool
+psql_bm25s_aminsert(
+    Relation indexRelation,
+    Datum *values,
+    bool *isnull,
+    ItemPointer heap_tid,
+    Relation heapRelation,
+    IndexUniqueCheck checkUnique,
+    bool indexUnchanged,
+    IndexInfo *indexInfo
+)
+{
+    (void) values;
+    (void) isnull;
+    (void) heap_tid;
+    (void) heapRelation;
+    (void) checkUnique;
+    (void) indexUnchanged;
+    (void) indexInfo;
+
+    psql_bm25s_init_reloptions();
+    psql_bm25s_am_mark_stale(indexRelation);
+    return false;
+}
+
+static IndexBulkDeleteResult *
+psql_bm25s_ambulkdelete(
+    IndexVacuumInfo *info,
+    IndexBulkDeleteResult *stats,
+    IndexBulkDeleteCallback callback,
+    void *callback_state
+)
+{
+    (void) callback;
+    (void) callback_state;
+
+    psql_bm25s_init_reloptions();
+    if (stats == NULL)
+    {
+        stats = palloc0(sizeof(*stats));
+    }
+
+    if (!info->analyze_only)
+    {
+        psql_bm25s_am_mark_stale(info->index);
+    }
+
+    psql_bm25s_am_get_stats(info->index, stats);
+    stats->estimated_count = info->estimated_count;
+    return stats;
+}
+
+static IndexBulkDeleteResult *
+psql_bm25s_amvacuumcleanup(
+    IndexVacuumInfo *info,
+    IndexBulkDeleteResult *stats
+)
+{
+    psql_bm25s_init_reloptions();
+    if (stats == NULL)
+    {
+        stats = palloc0(sizeof(*stats));
+    }
+
+    psql_bm25s_am_get_stats(info->index, stats);
+    stats->estimated_count = info->estimated_count;
+    return stats;
+}
+
+static bool
+psql_bm25s_amcanreturn(Relation indexRelation, int attno)
+{
+    (void) indexRelation;
+    (void) attno;
+    return false;
+}
+
+static void
+psql_bm25s_amcostestimate(
+    PlannerInfo *root,
+    IndexPath *path,
+    double loop_count,
+    Cost *indexStartupCost,
+    Cost *indexTotalCost,
+    Selectivity *indexSelectivity,
+    double *indexCorrelation,
+    double *indexPages
+)
+{
+    GenericCosts costs = {0};
+
+    genericcostestimate(root, path, loop_count, &costs);
+    *indexStartupCost = costs.indexStartupCost;
+    *indexTotalCost = costs.indexTotalCost;
+    *indexSelectivity = costs.indexSelectivity;
+    *indexCorrelation = costs.indexCorrelation;
+    *indexPages = costs.numIndexPages;
+}
+
+static bool
+psql_bm25s_amvalidate(Oid opclassoid)
+{
+    (void) opclassoid;
+    return true;
+}
+
+static IndexScanDesc
+psql_bm25s_ambeginscan(Relation indexRelation, int nkeys, int norderbys)
+{
+    return RelationGetIndexScan(indexRelation, nkeys, norderbys);
+}
+
+static void
+psql_bm25s_amrescan(
+    IndexScanDesc scan,
+    ScanKey keys,
+    int nkeys,
+    ScanKey orderbys,
+    int norderbys
+)
+{
+    scan->numberOfKeys = nkeys;
+    scan->numberOfOrderBys = norderbys;
+    scan->keyData = keys;
+    scan->orderByData = orderbys;
+}
+
+static void
+psql_bm25s_amendscan(IndexScanDesc scan)
+{
+    IndexScanEnd(scan);
+}
+
+static uint32_t *
+psql_bm25s_am_read_query_ids(ArrayType *array, size_t *query_len_out)
+{
+    Datum *datums;
+    bool *nulls;
+    int nelems;
+    int i;
+    uint32_t *query_ids;
+
+    if (ARR_NDIM(array) != 1)
+    {
+        ereport(ERROR, (errmsg("query ids must be a one-dimensional int4[]")));
+    }
+
+    deconstruct_array(
+        array,
+        INT4OID,
+        4,
+        true,
+        TYPALIGN_INT,
+        &datums,
+        &nulls,
+        &nelems
+    );
+
+    query_ids = palloc(sizeof(*query_ids) * Max(nelems, 1));
+    for (i = 0; i < nelems; i++)
+    {
+        if (nulls[i])
+        {
+            ereport(ERROR, (errmsg("query ids cannot contain NULL elements")));
+        }
+        query_ids[i] = (uint32_t) DatumGetInt32(datums[i]);
+    }
+
+    if (datums != NULL)
+    {
+        pfree(datums);
+    }
+    if (nulls != NULL)
+    {
+        pfree(nulls);
+    }
+
+    *query_len_out = (size_t) nelems;
+    return query_ids;
+}
+
+static char **
+psql_bm25s_am_read_query_tokens(ArrayType *array, size_t *query_len_out)
+{
+    Datum *datums;
+    bool *nulls;
+    int nelems;
+    int i;
+    char **tokens;
+
+    if (ARR_NDIM(array) != 1)
+    {
+        ereport(ERROR, (errmsg("query tokens must be a one-dimensional text[]")));
+    }
+
+    deconstruct_array(
+        array,
+        TEXTOID,
+        -1,
+        false,
+        TYPALIGN_INT,
+        &datums,
+        &nulls,
+        &nelems
+    );
+
+    tokens = palloc(sizeof(*tokens) * Max(nelems, 1));
+    for (i = 0; i < nelems; i++)
+    {
+        if (nulls[i])
+        {
+            ereport(ERROR, (errmsg("query tokens cannot contain NULL elements")));
+        }
+        tokens[i] = TextDatumGetCString(datums[i]);
+    }
+
+    if (datums != NULL)
+    {
+        pfree(datums);
+    }
+    if (nulls != NULL)
+    {
+        pfree(nulls);
+    }
+
+    *query_len_out = (size_t) nelems;
+    return tokens;
+}
+
+static float *
+psql_bm25s_am_read_weight_mask(ArrayType *array, uint32_t expected_len)
+{
+    Datum *datums;
+    bool *nulls;
+    int nelems;
+    int i;
+    float *weights;
+
+    if (array == NULL)
+    {
+        return NULL;
+    }
+
+    if (ARR_NDIM(array) != 1)
+    {
+        ereport(ERROR, (errmsg("weight_mask must be a one-dimensional real[]")));
+    }
+
+    deconstruct_array(
+        array,
+        FLOAT4OID,
+        4,
+        true,
+        TYPALIGN_INT,
+        &datums,
+        &nulls,
+        &nelems
+    );
+
+    if (nelems != (int) expected_len)
+    {
+        ereport(ERROR, (errmsg("weight_mask length must equal number of indexed documents")));
+    }
+
+    weights = palloc(sizeof(*weights) * expected_len);
+    for (i = 0; i < nelems; i++)
+    {
+        if (nulls[i])
+        {
+            ereport(ERROR, (errmsg("weight_mask cannot contain NULL elements")));
+        }
+        weights[i] = DatumGetFloat4(datums[i]);
+    }
+
+    if (datums != NULL)
+    {
+        pfree(datums);
+    }
+    if (nulls != NULL)
+    {
+        pfree(nulls);
+    }
+
+    return weights;
+}
+
+static bool
+psql_bm25s_am_tid_visible(Relation heapRelation, const ItemPointerData *tid)
+{
+    ItemPointerData heap_tid = *tid;
+    bool all_dead = false;
+
+    return table_index_fetch_tuple_check(
+        heapRelation,
+        &heap_tid,
+        GetActiveSnapshot(),
+        &all_dead
+    );
+}
+
+static void
+psql_bm25s_am_collect_visible_hits(
+    Relation heapRelation,
+    const ItemPointerData *doc_tids,
+    const psql_bm25s_topk_result *ranked,
+    size_t requested_k,
+    psql_bm25s_search_state *state_out
+)
+{
+    size_t i;
+    size_t visible = 0;
+    size_t alloc_len = Min(requested_k, ranked->len);
+
+    memset(state_out, 0, sizeof(*state_out));
+    if (alloc_len == 0)
+    {
+        return;
+    }
+
+    state_out->tids = palloc(sizeof(*state_out->tids) * alloc_len);
+    state_out->topk.doc_ids = malloc(sizeof(*state_out->topk.doc_ids) * alloc_len);
+    state_out->topk.scores = malloc(sizeof(*state_out->topk.scores) * alloc_len);
+    if (state_out->topk.doc_ids == NULL || state_out->topk.scores == NULL)
+    {
+        if (state_out->topk.doc_ids != NULL)
+        {
+            free(state_out->topk.doc_ids);
+        }
+        if (state_out->topk.scores != NULL)
+        {
+            free(state_out->topk.scores);
+        }
+        if (state_out->tids != NULL)
+        {
+            pfree(state_out->tids);
+        }
+        ereport(ERROR, (errmsg("out of memory while building visible hit list")));
+    }
+
+    for (i = 0; i < ranked->len && visible < requested_k; i++)
+    {
+        uint32_t doc_id = ranked->doc_ids[i];
+
+        if (!psql_bm25s_am_tid_visible(heapRelation, &doc_tids[doc_id]))
+        {
+            continue;
+        }
+
+        state_out->tids[visible] = doc_tids[doc_id];
+        state_out->topk.doc_ids[visible] = doc_id;
+        state_out->topk.scores[visible] = ranked->scores[i];
+        visible++;
+    }
+
+    state_out->topk.len = visible;
+}
+
+static void
+psql_bm25s_am_prepare_search_state(
+    Relation indexRelation,
+    Relation heapRelation,
+    Oid expected_source_type,
+    const uint32_t *query_ids,
+    size_t query_len,
+    ArrayType *weight_mask_array,
+    size_t requested_k,
+    psql_bm25s_search_state *state_out
+)
+{
+    psql_bm25s_am_payload payload;
+    psql_bm25s_index index;
+    float *scores = NULL;
+    float *weight_mask = NULL;
+    psql_bm25s_topk_result ranked = {0};
+    psql_bm25s_status status;
+    size_t rank_k;
+
+    memset(state_out, 0, sizeof(*state_out));
+    psql_bm25s_index_init(&index);
+    memset(&payload, 0, sizeof(payload));
+
+    psql_bm25s_am_load_payload(indexRelation, false, &payload);
+    if (payload.meta.source_type != expected_source_type)
+    {
+        psql_bm25s_am_payload_free(&payload);
+        ereport(ERROR, (errmsg("query function does not match indexed column type")));
+    }
+
+    status = psql_bm25s_deserialize_index(
+        payload.index_bytes,
+        payload.index_bytes_len,
+        &index
+    );
+    if (status != PSQL_BM25S_OK)
+    {
+        psql_bm25s_am_payload_free(&payload);
+        ereport(ERROR, (errmsg("failed to deserialize bm25 index: %s",
+                               psql_bm25s_strerror(status))));
+    }
+
+    weight_mask = psql_bm25s_am_read_weight_mask(weight_mask_array, index.num_docs);
+    status = psql_bm25s_scores_from_ids(
+        &index,
+        query_ids,
+        query_len,
+        weight_mask,
+        &scores
+    );
+    if (status != PSQL_BM25S_OK)
+    {
+        psql_bm25s_index_free(&index);
+        psql_bm25s_am_payload_free(&payload);
+        if (weight_mask != NULL)
+        {
+            pfree(weight_mask);
+        }
+        ereport(ERROR, (errmsg("failed to score query: %s",
+                               psql_bm25s_strerror(status))));
+    }
+
+    rank_k = Min((size_t) index.num_docs, Max(requested_k, (size_t) 1));
+    status = psql_bm25s_topk(scores, index.num_docs, rank_k, true, &ranked);
+    if (status != PSQL_BM25S_OK)
+    {
+        psql_bm25s_index_free(&index);
+        psql_bm25s_am_payload_free(&payload);
+        if (weight_mask != NULL)
+        {
+            pfree(weight_mask);
+        }
+        free(scores);
+        ereport(ERROR, (errmsg("failed to compute top-k: %s",
+                               psql_bm25s_strerror(status))));
+    }
+
+    psql_bm25s_am_collect_visible_hits(
+        heapRelation,
+        payload.doc_tids,
+        &ranked,
+        requested_k,
+        state_out
+    );
+
+    if (state_out->topk.len < requested_k && rank_k < index.num_docs)
+    {
+        psql_bm25s_topk_result_free(&ranked);
+        memset(&ranked, 0, sizeof(ranked));
+        status = psql_bm25s_topk(
+            scores,
+            index.num_docs,
+            index.num_docs,
+            true,
+            &ranked
+        );
+        if (status != PSQL_BM25S_OK)
+        {
+            psql_bm25s_index_free(&index);
+            psql_bm25s_am_payload_free(&payload);
+            if (weight_mask != NULL)
+            {
+                pfree(weight_mask);
+            }
+            free(scores);
+            ereport(ERROR, (errmsg("failed to expand top-k result: %s",
+                                   psql_bm25s_strerror(status))));
+        }
+
+        if (state_out->tids != NULL)
+        {
+            pfree(state_out->tids);
+        }
+        psql_bm25s_topk_result_free(&state_out->topk);
+        memset(state_out, 0, sizeof(*state_out));
+        psql_bm25s_am_collect_visible_hits(
+            heapRelation,
+            payload.doc_tids,
+            &ranked,
+            requested_k,
+            state_out
+        );
+    }
+
+    psql_bm25s_topk_result_free(&ranked);
+    psql_bm25s_index_free(&index);
+    psql_bm25s_am_payload_free(&payload);
+    if (weight_mask != NULL)
+    {
+        pfree(weight_mask);
+    }
+    free(scores);
+}
+
+PG_FUNCTION_INFO_V1(psql_bm25s_handler);
+Datum
+psql_bm25s_handler(PG_FUNCTION_ARGS)
+{
+    IndexAmRoutine *amroutine = makeNode(IndexAmRoutine);
+
+    psql_bm25s_init_reloptions();
+    amroutine->amstrategies = 0;
+    amroutine->amsupport = 0;
+    amroutine->amoptsprocnum = 0;
+    amroutine->amcanorder = false;
+    amroutine->amcanorderbyop = false;
+    amroutine->amcanbackward = false;
+    amroutine->amcanunique = false;
+    amroutine->amcanmulticol = false;
+    amroutine->amoptionalkey = true;
+    amroutine->amsearcharray = false;
+    amroutine->amsearchnulls = false;
+    amroutine->amstorage = true;
+    amroutine->amclusterable = false;
+    amroutine->ampredlocks = false;
+    amroutine->amcanparallel = false;
+    amroutine->amcanbuildparallel = false;
+    amroutine->amcaninclude = false;
+    amroutine->amusemaintenanceworkmem = true;
+    amroutine->amsummarizing = false;
+    amroutine->amparallelvacuumoptions = 0;
+    amroutine->amkeytype = InvalidOid;
+
+    amroutine->ambuild = psql_bm25s_ambuild;
+    amroutine->ambuildempty = psql_bm25s_ambuildempty;
+    amroutine->aminsert = psql_bm25s_aminsert;
+    amroutine->aminsertcleanup = NULL;
+    amroutine->ambulkdelete = psql_bm25s_ambulkdelete;
+    amroutine->amvacuumcleanup = psql_bm25s_amvacuumcleanup;
+    amroutine->amcanreturn = psql_bm25s_amcanreturn;
+    amroutine->amcostestimate = psql_bm25s_amcostestimate;
+    amroutine->amoptions = psql_bm25s_amoptions;
+    amroutine->amproperty = NULL;
+    amroutine->ambuildphasename = NULL;
+    amroutine->amvalidate = psql_bm25s_amvalidate;
+    amroutine->amadjustmembers = NULL;
+    amroutine->ambeginscan = psql_bm25s_ambeginscan;
+    amroutine->amrescan = psql_bm25s_amrescan;
+    amroutine->amgettuple = NULL;
+    amroutine->amgetbitmap = NULL;
+    amroutine->amendscan = psql_bm25s_amendscan;
+    amroutine->ammarkpos = NULL;
+    amroutine->amrestrpos = NULL;
+    amroutine->amestimateparallelscan = NULL;
+    amroutine->aminitparallelscan = NULL;
+    amroutine->amparallelrescan = NULL;
+
+    PG_RETURN_POINTER(amroutine);
+}
+
+PG_FUNCTION_INFO_V1(psql_bm25s_index_value);
+Datum
+psql_bm25s_index_value(PG_FUNCTION_ARGS)
+{
+    Oid index_oid = PG_GETARG_OID(0);
+    Relation indexRelation;
+    psql_bm25s_am_payload payload;
+    bytea *result;
+
+    psql_bm25s_init_reloptions();
+    memset(&payload, 0, sizeof(payload));
+    indexRelation = index_open(index_oid, AccessShareLock);
+    psql_bm25s_am_load_payload(indexRelation, false, &payload);
+    index_close(indexRelation, AccessShareLock);
+
+    result = (bytea *) palloc(VARHDRSZ + payload.index_bytes_len);
+    SET_VARSIZE(result, VARHDRSZ + payload.index_bytes_len);
+    memcpy(VARDATA(result), payload.index_bytes, payload.index_bytes_len);
+    psql_bm25s_am_payload_free(&payload);
+    PG_RETURN_BYTEA_P(result);
+}
+
+PG_FUNCTION_INFO_V1(psql_bm25s_index_describe);
+Datum
+psql_bm25s_index_describe(PG_FUNCTION_ARGS)
+{
+    Oid index_oid = PG_GETARG_OID(0);
+    Relation indexRelation;
+    psql_bm25s_am_meta_page meta;
+    BlockNumber pages;
+    char *result;
+
+    psql_bm25s_init_reloptions();
+    indexRelation = index_open(index_oid, AccessShareLock);
+    psql_bm25s_am_read_meta(indexRelation, &meta);
+    pages = RelationGetNumberOfBlocks(indexRelation);
+    index_close(indexRelation, AccessShareLock);
+
+    result = psprintf(
+        "psql_bm25s_access_index(type=%s, docs=%u, bytes=%llu, pages=%u, stale=%s)",
+        format_type_be(meta.source_type),
+        meta.num_docs,
+        (unsigned long long) meta.index_bytes_len,
+        pages,
+        (meta.flags & PSQL_BM25S_AM_FLAG_STALE) != 0 ? "true" : "false"
+    );
+    PG_RETURN_TEXT_P(cstring_to_text(result));
+}
+
+PG_FUNCTION_INFO_V1(psql_bm25s_search_ids);
+Datum
+psql_bm25s_search_ids(PG_FUNCTION_ARGS)
+{
+    FuncCallContext *funcctx;
+    psql_bm25s_search_state *state;
+
+    if (SRF_IS_FIRSTCALL())
+    {
+        MemoryContext oldcontext;
+        Oid index_oid = PG_GETARG_OID(0);
+        ArrayType *query_array = PG_GETARG_ARRAYTYPE_P(1);
+        int32 k = PG_GETARG_INT32(2);
+        ArrayType *weight_mask = PG_ARGISNULL(3) ? NULL : PG_GETARG_ARRAYTYPE_P(3);
+        Relation indexRelation;
+        Relation heapRelation;
+        size_t query_len;
+        uint32_t *query_ids;
+
+        psql_bm25s_init_reloptions();
+        if (k < 0)
+        {
+            ereport(ERROR, (errmsg("k must be non-negative")));
+        }
+
+        funcctx = SRF_FIRSTCALL_INIT();
+        oldcontext = MemoryContextSwitchTo(funcctx->multi_call_memory_ctx);
+        state = palloc0(sizeof(*state));
+
+        indexRelation = index_open(index_oid, AccessShareLock);
+        heapRelation = table_open(indexRelation->rd_index->indrelid, AccessShareLock);
+        query_ids = psql_bm25s_am_read_query_ids(query_array, &query_len);
+        psql_bm25s_am_prepare_search_state(
+            indexRelation,
+            heapRelation,
+            INT4ARRAYOID,
+            query_ids,
+            query_len,
+            weight_mask,
+            (size_t) k,
+            state
+        );
+        pfree(query_ids);
+        table_close(heapRelation, AccessShareLock);
+        index_close(indexRelation, AccessShareLock);
+
+        funcctx->user_fctx = state;
+        if (get_call_result_type(fcinfo, NULL, &funcctx->tuple_desc) !=
+            TYPEFUNC_COMPOSITE)
+        {
+            ereport(ERROR, (errmsg("could not resolve result record type")));
+        }
+        BlessTupleDesc(funcctx->tuple_desc);
+        MemoryContextSwitchTo(oldcontext);
+    }
+
+    funcctx = SRF_PERCALL_SETUP();
+    state = funcctx->user_fctx;
+
+    if (state->pos < state->topk.len)
+    {
+        Datum values[3];
+        bool nulls[3] = {false, false, false};
+        HeapTuple tuple;
+        size_t pos = state->pos++;
+
+        values[0] = ItemPointerGetDatum(&state->tids[pos]);
+        values[1] = Int32GetDatum((int32) state->topk.doc_ids[pos]);
+        values[2] = Float4GetDatum(state->topk.scores[pos]);
+        tuple = heap_form_tuple(funcctx->tuple_desc, values, nulls);
+        SRF_RETURN_NEXT(funcctx, HeapTupleGetDatum(tuple));
+    }
+
+    SRF_RETURN_DONE(funcctx);
+}
+
+PG_FUNCTION_INFO_V1(psql_bm25s_search_tokens);
+Datum
+psql_bm25s_search_tokens(PG_FUNCTION_ARGS)
+{
+    FuncCallContext *funcctx;
+    psql_bm25s_search_state *state;
+
+    if (SRF_IS_FIRSTCALL())
+    {
+        MemoryContext oldcontext;
+        Oid index_oid = PG_GETARG_OID(0);
+        ArrayType *query_array = PG_GETARG_ARRAYTYPE_P(1);
+        int32 k = PG_GETARG_INT32(2);
+        ArrayType *weight_mask = PG_ARGISNULL(3) ? NULL : PG_GETARG_ARRAYTYPE_P(3);
+        Relation indexRelation;
+        Relation heapRelation;
+        psql_bm25s_am_payload payload;
+        psql_bm25s_index index;
+        char **query_tokens;
+        const char **query_tokens_const;
+        size_t query_len;
+        uint32_t *query_ids = NULL;
+        size_t query_id_len = 0;
+        psql_bm25s_status status;
+        size_t i;
+
+        psql_bm25s_init_reloptions();
+        if (k < 0)
+        {
+            ereport(ERROR, (errmsg("k must be non-negative")));
+        }
+
+        funcctx = SRF_FIRSTCALL_INIT();
+        oldcontext = MemoryContextSwitchTo(funcctx->multi_call_memory_ctx);
+        state = palloc0(sizeof(*state));
+
+        memset(&payload, 0, sizeof(payload));
+        psql_bm25s_index_init(&index);
+        indexRelation = index_open(index_oid, AccessShareLock);
+        heapRelation = table_open(indexRelation->rd_index->indrelid, AccessShareLock);
+        psql_bm25s_am_load_payload(indexRelation, false, &payload);
+        if (payload.meta.source_type != TEXTARRAYOID)
+        {
+            psql_bm25s_am_payload_free(&payload);
+            table_close(heapRelation, AccessShareLock);
+            index_close(indexRelation, AccessShareLock);
+            ereport(ERROR, (errmsg("query function does not match indexed column type")));
+        }
+
+        status = psql_bm25s_deserialize_index(
+            payload.index_bytes,
+            payload.index_bytes_len,
+            &index
+        );
+        if (status != PSQL_BM25S_OK)
+        {
+            psql_bm25s_am_payload_free(&payload);
+            table_close(heapRelation, AccessShareLock);
+            index_close(indexRelation, AccessShareLock);
+            ereport(ERROR, (errmsg("failed to deserialize bm25 index: %s",
+                                   psql_bm25s_strerror(status))));
+        }
+
+        query_tokens = psql_bm25s_am_read_query_tokens(query_array, &query_len);
+        query_tokens_const = palloc(sizeof(*query_tokens_const) * Max(query_len, 1));
+        for (i = 0; i < query_len; i++)
+        {
+            query_tokens_const[i] = query_tokens[i];
+        }
+
+        status = psql_bm25s_query_token_ids(
+            &index,
+            query_tokens_const,
+            query_len,
+            &query_ids,
+            &query_id_len
+        );
+        if (status != PSQL_BM25S_OK)
+        {
+            for (i = 0; i < query_len; i++)
+            {
+                pfree(query_tokens[i]);
+            }
+            pfree(query_tokens);
+            pfree(query_tokens_const);
+            psql_bm25s_index_free(&index);
+            psql_bm25s_am_payload_free(&payload);
+            table_close(heapRelation, AccessShareLock);
+            index_close(indexRelation, AccessShareLock);
+            ereport(ERROR, (errmsg("failed to map query tokens: %s",
+                                   psql_bm25s_strerror(status))));
+        }
+
+        psql_bm25s_am_prepare_search_state(
+            indexRelation,
+            heapRelation,
+            TEXTARRAYOID,
+            query_ids,
+            query_id_len,
+            weight_mask,
+            (size_t) k,
+            state
+        );
+
+        for (i = 0; i < query_len; i++)
+        {
+            pfree(query_tokens[i]);
+        }
+        pfree(query_tokens);
+        pfree(query_tokens_const);
+        free(query_ids);
+        psql_bm25s_index_free(&index);
+        psql_bm25s_am_payload_free(&payload);
+        table_close(heapRelation, AccessShareLock);
+        index_close(indexRelation, AccessShareLock);
+
+        funcctx->user_fctx = state;
+        if (get_call_result_type(fcinfo, NULL, &funcctx->tuple_desc) !=
+            TYPEFUNC_COMPOSITE)
+        {
+            ereport(ERROR, (errmsg("could not resolve result record type")));
+        }
+        BlessTupleDesc(funcctx->tuple_desc);
+        MemoryContextSwitchTo(oldcontext);
+    }
+
+    funcctx = SRF_PERCALL_SETUP();
+    state = funcctx->user_fctx;
+
+    if (state->pos < state->topk.len)
+    {
+        Datum values[3];
+        bool nulls[3] = {false, false, false};
+        HeapTuple tuple;
+        size_t pos = state->pos++;
+
+        values[0] = ItemPointerGetDatum(&state->tids[pos]);
+        values[1] = Int32GetDatum((int32) state->topk.doc_ids[pos]);
+        values[2] = Float4GetDatum(state->topk.scores[pos]);
+        tuple = heap_form_tuple(funcctx->tuple_desc, values, nulls);
+        SRF_RETURN_NEXT(funcctx, HeapTupleGetDatum(tuple));
+    }
+
+    SRF_RETURN_DONE(funcctx);
+}

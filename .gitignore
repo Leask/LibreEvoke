@@ -1,0 +1,7 @@
+/build/
+/build_tmp/
+/*.o
+/*.so
+/*.dylib
+/results/
+/upstream_bm25s/

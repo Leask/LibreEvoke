@@ -1,0 +1,4 @@
+comment = 'Faithful BM25S port for PostgreSQL'
+default_version = '0.1.0'
+module_pathname = '$libdir/psql_bm25s'
+relocatable = true

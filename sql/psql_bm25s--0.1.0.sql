@@ -1,0 +1,170 @@
+CREATE TYPE psql_bm25s_index;
+
+CREATE FUNCTION psql_bm25s_handler(internal)
+RETURNS index_am_handler
+AS 'MODULE_PATHNAME', 'psql_bm25s_handler'
+LANGUAGE C;
+
+CREATE FUNCTION psql_bm25s_in(cstring)
+RETURNS psql_bm25s_index
+AS 'MODULE_PATHNAME', 'psql_bm25s_in'
+LANGUAGE C IMMUTABLE PARALLEL SAFE;
+
+CREATE FUNCTION psql_bm25s_out(psql_bm25s_index)
+RETURNS cstring
+AS 'MODULE_PATHNAME', 'psql_bm25s_out'
+LANGUAGE C IMMUTABLE PARALLEL SAFE;
+
+CREATE FUNCTION psql_bm25s_recv(internal)
+RETURNS psql_bm25s_index
+AS 'MODULE_PATHNAME', 'psql_bm25s_recv'
+LANGUAGE C IMMUTABLE PARALLEL SAFE;
+
+CREATE FUNCTION psql_bm25s_send(psql_bm25s_index)
+RETURNS bytea
+AS 'MODULE_PATHNAME', 'psql_bm25s_send'
+LANGUAGE C IMMUTABLE PARALLEL SAFE;
+
+CREATE TYPE psql_bm25s_index (
+    INPUT = psql_bm25s_in,
+    OUTPUT = psql_bm25s_out,
+    RECEIVE = psql_bm25s_recv,
+    SEND = psql_bm25s_send,
+    INTERNALLENGTH = variable,
+    STORAGE = extended,
+    ALIGNMENT = int4
+);
+
+CREATE TYPE psql_bm25s_result AS (
+    doc_ids int4[],
+    scores real[]
+);
+
+CREATE TYPE psql_bm25s_hit AS (
+    ctid tid,
+    doc_id int4,
+    score real
+);
+
+CREATE ACCESS METHOD psql_bm25s TYPE INDEX HANDLER psql_bm25s_handler;
+
+COMMENT ON ACCESS METHOD psql_bm25s IS
+'BM25S index access method backed by a serialized eager sparse index';
+
+CREATE OPERATOR CLASS psql_bm25s_text_array_ops
+DEFAULT FOR TYPE text[] USING psql_bm25s AS
+    STORAGE text[];
+
+CREATE OPERATOR CLASS psql_bm25s_int4_array_ops
+DEFAULT FOR TYPE int4[] USING psql_bm25s AS
+    STORAGE int4[];
+
+CREATE FUNCTION psql_bm25s_describe(index_value psql_bm25s_index)
+RETURNS text
+AS 'MODULE_PATHNAME', 'psql_bm25s_describe'
+LANGUAGE C IMMUTABLE PARALLEL SAFE;
+
+CREATE FUNCTION psql_bm25s_index_value(index_name regclass)
+RETURNS psql_bm25s_index
+AS 'MODULE_PATHNAME', 'psql_bm25s_index_value'
+LANGUAGE C STABLE PARALLEL SAFE;
+
+CREATE FUNCTION psql_bm25s_index_describe(index_name regclass)
+RETURNS text
+AS 'MODULE_PATHNAME', 'psql_bm25s_index_describe'
+LANGUAGE C STABLE PARALLEL SAFE;
+
+CREATE FUNCTION psql_bm25s_to_bytea(index_value psql_bm25s_index)
+RETURNS bytea
+AS 'MODULE_PATHNAME', 'psql_bm25s_to_bytea'
+LANGUAGE C IMMUTABLE PARALLEL SAFE;
+
+CREATE FUNCTION psql_bm25s_from_bytea(raw bytea)
+RETURNS psql_bm25s_index
+AS 'MODULE_PATHNAME', 'psql_bm25s_from_bytea'
+LANGUAGE C IMMUTABLE PARALLEL SAFE;
+
+CREATE CAST (psql_bm25s_index AS bytea)
+WITH FUNCTION psql_bm25s_to_bytea(psql_bm25s_index)
+AS ASSIGNMENT;
+
+CREATE CAST (bytea AS psql_bm25s_index)
+WITH FUNCTION psql_bm25s_from_bytea(bytea)
+AS ASSIGNMENT;
+
+CREATE FUNCTION psql_bm25s_build_ids(
+    corpus jsonb,
+    method text DEFAULT 'lucene',
+    idf_method text DEFAULT NULL,
+    k1 real DEFAULT 1.5,
+    b real DEFAULT 0.75,
+    delta real DEFAULT 0.5,
+    create_empty_token boolean DEFAULT true
+)
+RETURNS psql_bm25s_index
+AS 'MODULE_PATHNAME', 'psql_bm25s_build_ids'
+LANGUAGE C IMMUTABLE PARALLEL SAFE;
+
+CREATE FUNCTION psql_bm25s_build_tokens(
+    corpus jsonb,
+    method text DEFAULT 'lucene',
+    idf_method text DEFAULT NULL,
+    k1 real DEFAULT 1.5,
+    b real DEFAULT 0.75,
+    delta real DEFAULT 0.5
+)
+RETURNS psql_bm25s_index
+AS 'MODULE_PATHNAME', 'psql_bm25s_build_tokens'
+LANGUAGE C IMMUTABLE PARALLEL SAFE;
+
+CREATE FUNCTION psql_bm25s_num_docs(index_value psql_bm25s_index)
+RETURNS int4
+AS 'MODULE_PATHNAME', 'psql_bm25s_num_docs'
+LANGUAGE C IMMUTABLE PARALLEL SAFE;
+
+CREATE FUNCTION psql_bm25s_vocab_size(index_value psql_bm25s_index)
+RETURNS int4
+AS 'MODULE_PATHNAME', 'psql_bm25s_vocab_size'
+LANGUAGE C IMMUTABLE PARALLEL SAFE;
+
+CREATE FUNCTION psql_bm25s_topk_ids(
+    index_value psql_bm25s_index,
+    query_ids int4[],
+    k int4 DEFAULT 10,
+    sorted boolean DEFAULT true,
+    weight_mask real[] DEFAULT NULL
+)
+RETURNS psql_bm25s_result
+AS 'MODULE_PATHNAME', 'psql_bm25s_topk_ids'
+LANGUAGE C IMMUTABLE PARALLEL SAFE;
+
+CREATE FUNCTION psql_bm25s_topk_tokens(
+    index_value psql_bm25s_index,
+    query_tokens text[],
+    k int4 DEFAULT 10,
+    sorted boolean DEFAULT true,
+    weight_mask real[] DEFAULT NULL
+)
+RETURNS psql_bm25s_result
+AS 'MODULE_PATHNAME', 'psql_bm25s_topk_tokens'
+LANGUAGE C IMMUTABLE PARALLEL SAFE;
+
+CREATE FUNCTION psql_bm25s_search_ids(
+    index_name regclass,
+    query_ids int4[],
+    k int4 DEFAULT 10,
+    weight_mask real[] DEFAULT NULL
+)
+RETURNS SETOF psql_bm25s_hit
+AS 'MODULE_PATHNAME', 'psql_bm25s_search_ids'
+LANGUAGE C STABLE PARALLEL SAFE;
+
+CREATE FUNCTION psql_bm25s_search_tokens(
+    index_name regclass,
+    query_tokens text[],
+    k int4 DEFAULT 10,
+    weight_mask real[] DEFAULT NULL
+)
+RETURNS SETOF psql_bm25s_hit
+AS 'MODULE_PATHNAME', 'psql_bm25s_search_tokens'
+LANGUAGE C STABLE PARALLEL SAFE;
