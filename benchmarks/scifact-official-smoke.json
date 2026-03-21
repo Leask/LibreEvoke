@@ -1,0 +1,17 @@
+{
+  "created_at": "2026-03-20 21:22:33",
+  "official_source": "https://github.com/xhluca/bm25-benchmarks (BM25S single-threaded table)",
+  "paths": [
+    "ids"
+  ],
+  "results": {
+    "scifact": {
+      "dataset": "scifact",
+      "error": "there is no parameter $1\nLINE 1: EXECUTE bench_search_ids($1)\n                                 ^",
+      "official_qps": 1317.12,
+      "traceback": "Traceback (most recent call last):\n  File \"/Users/leask/Documents/II/psql_bm25s/scripts/benchmark_beir_official.py\", line 575, in main\n    payload['results'][dataset] = run_dataset(\n                                  ~~~~~~~~~~~^\n        dataset,\n        ^^^^^^^^\n    ...<2 lines>...\n        args.top_k,\n        ^^^^^^^^^^^\n    )\n    ^\n  File \"/Users/leask/Documents/II/psql_bm25s/scripts/benchmark_beir_official.py\", line 490, in run_dataset\n    'psql_bm25s_ids': benchmark_postgres_ids(\n                      ~~~~~~~~~~~~~~~~~~~~~~^\n        dataset,\n        ^^^^^^^^\n    ...<2 lines>...\n        top_k,\n        ^^^^^^\n    ),\n    ^\n  File \"/Users/leask/Documents/II/psql_bm25s/scripts/benchmark_beir_official.py\", line 301, in benchmark_postgres_ids\n    cur.execute('EXECUTE bench_search_ids(%s)', (query_ids,))\n    ~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/private/tmp/psql_bm25s_beir_venv/lib/python3.14/site-packages/psycopg/cursor.py\", line 117, in execute\n    raise ex.with_traceback(None)\npsycopg.errors.UndefinedParameter: there is no parameter $1\nLINE 1: EXECUTE bench_search_ids($1)\n                                 ^\n",
+      "wall_time_s": 2.6180083749932237
+    }
+  },
+  "top_k": 1000
+}

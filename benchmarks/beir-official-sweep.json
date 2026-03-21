@@ -1,0 +1,97 @@
+{
+  "created_at": "2026-03-20 21:23:16",
+  "official_source": "https://github.com/xhluca/bm25-benchmarks (BM25S single-threaded table)",
+  "paths": [
+    "ids"
+  ],
+  "results": {
+    "arguana": {
+      "dataset": "arguana",
+      "official_qps": 573.91,
+      "psql_bm25s_ids": {
+        "build_bytes": 5947392,
+        "build_ms": 96.35316699859686,
+        "query": {
+          "avg_ms": 0.777915949739233,
+          "count": 1406,
+          "p50_ms": 0.7239374972414225,
+          "p95_ms": 1.0002502567658667,
+          "qps": 1285.485919571661
+        }
+      },
+      "stats": {
+        "documents": 8674,
+        "queries": 1406,
+        "query_tokens": 176684,
+        "tokens": 947471,
+        "vocab_size": 22713
+      },
+      "upstream_bm25s": {
+        "build_ms": 258.28049999836367,
+        "query": {
+          "count": 1406,
+          "qps": 1737.761741866098,
+          "total_ms": 809.0867499995511
+        }
+      },
+      "wall_time_s": 4.948827207990689
+    },
+    "climate-fever": {
+      "dataset": "climate-fever",
+      "error": "invalid memory alloc request size 1889867718",
+      "official_qps": 13.09,
+      "psql_bm25s_ids": {
+        "build_bytes": 1899151360,
+        "build_ms": 17727.86158300005,
+        "query": {
+          "avg_ms": 9.49367123975643,
+          "count": 1535,
+          "p50_ms": 8.999709010822698,
+          "p95_ms": 11.94737121113576,
+          "qps": 105.33332940920924
+        }
+      },
+      "stats": {
+        "documents": 5416593,
+        "queries": 1535,
+        "query_tokens": 21728,
+        "tokens": 318190131,
+        "vocab_size": 3115002
+      },
+      "traceback": "Traceback (most recent call last):\n  File \"/Users/leask/Documents/II/psql_bm25s/scripts/benchmark_beir_official.py\", line 566, in main\n        continue\n    \n    ...<4 lines>...\n        payload['results'][dataset] = run_dataset(\n        ^\n  File \"/Users/leask/Documents/II/psql_bm25s/scripts/benchmark_beir_official.py\", line 481, in run_dataset\n    'psql_bm25s_ids': benchmark_postgres_ids(\n                      ~~~~~~~~~~~~~~~~~~~~~~^\n        dataset,\n        ^^^^^^^^\n    ...<2 lines>...\n        top_k,\n        ^^^^^^\n    ),\n    ^\n  File \"/Users/leask/Documents/II/psql_bm25s/scripts/benchmark_beir_official.py\", line 266, in benchmark_postgres_ids\n    cur.execute(\n    ~~~~~~~~~~~^\n        \"\"\"\n        ^^^\n    ...<10 lines>...\n        \"\"\"\n        ^^^\n    )\n    ^\n  File \"/private/tmp/psql_bm25s_beir_venv/lib/python3.14/site-packages/psycopg/cursor.py\", line 117, in execute\n    raise ex.with_traceback(None)\npsycopg.errors.InternalError_: invalid memory alloc request size 1889867718\n",
+      "upstream_bm25s": {
+        "build_ms": 109583.16833300341,
+        "query": {
+          "count": 1535,
+          "qps": 44.32943397639846,
+          "total_ms": 34627.105791994836
+        }
+      },
+      "wall_time_s": 544.6625925000117
+    },
+    "dbpedia-entity": {
+      "dataset": "dbpedia-entity",
+      "official_qps": 13.44,
+      "psql_bm25s_ids": {
+        "build_bytes": 1072111616,
+        "build_ms": 7931.501749990275,
+        "query": {
+          "avg_ms": 7.16214793290419,
+          "count": 400,
+          "p50_ms": 6.52545849152375,
+          "p95_ms": 7.623783651797565,
+          "qps": 139.6229189019988
+        }
+      },
+      "stats": {
+        "documents": 4635922,
+        "queries": 400,
+        "query_tokens": 1786,
+        "tokens": 162336259,
+        "vocab_size": 2744583
+      },
+      "wall_time_s": 224.47573595799622
+    }
+  },
+  "top_k": 1000
+}

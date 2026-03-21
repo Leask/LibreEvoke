@@ -1,0 +1,33 @@
+{
+  "created_at": "2026-03-20 22:03:52",
+  "official_source": "https://github.com/xhluca/bm25-benchmarks (BM25S single-threaded table)",
+  "paths": [
+    "ids"
+  ],
+  "results": {
+    "scifact": {
+      "dataset": "scifact",
+      "official_qps": 1317.12,
+      "psql_bm25s_ids": {
+        "build_bytes": 4259840,
+        "build_ms": 56.83220797800459,
+        "query": {
+          "avg_ms": 0.402920529692589,
+          "count": 300,
+          "p50_ms": 0.3991250123362988,
+          "p95_ms": 0.42828095465665683,
+          "qps": 2481.8789967415087
+        }
+      },
+      "stats": {
+        "documents": 5183,
+        "queries": 300,
+        "query_tokens": 2816,
+        "tokens": 812074,
+        "vocab_size": 26559
+      },
+      "wall_time_s": 0.6006850419798866
+    }
+  },
+  "top_k": 1000
+}
