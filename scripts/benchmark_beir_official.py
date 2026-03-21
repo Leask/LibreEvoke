@@ -122,6 +122,63 @@ def combine_doc_text(row: dict[str, Any]) -> str:
     return title or text
 
 
+def ensure_database(db_name: str) -> None:
+    with psycopg.connect(PG_DSN, autocommit=True) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                'SELECT EXISTS ('
+                'SELECT 1 FROM pg_database WHERE datname = %s'
+                ')',
+                (db_name,),
+            )
+            if cur.fetchone()[0]:
+                return
+            cur.execute(
+                sql.SQL('CREATE DATABASE {}').format(
+                    sql.Identifier(db_name)
+                )
+            )
+
+
+def prepare_benchmark_schema(cur: psycopg.Cursor[Any], reuse_db: bool) -> None:
+    if not reuse_db:
+        cur.execute('DROP SCHEMA IF EXISTS bench CASCADE')
+        cur.execute('CREATE SCHEMA bench')
+        return
+    cur.execute('CREATE SCHEMA IF NOT EXISTS bench')
+
+
+def extension_is_current(cur: psycopg.Cursor[Any]) -> bool:
+    cur.execute(
+        """
+        SELECT
+            EXISTS (
+                SELECT 1
+                FROM pg_proc
+                WHERE proname = 'psql_bm25s_search_ids_result'
+            )
+            AND EXISTS (
+                SELECT 1
+                FROM pg_proc
+                WHERE proname = 'psql_bm25s_search_tokens_result'
+            )
+        """
+    )
+    return bool(cur.fetchone()[0])
+
+
+def ensure_extension(cur: psycopg.Cursor[Any], reuse_db: bool) -> None:
+    if not reuse_db:
+        cur.execute('DROP EXTENSION IF EXISTS psql_bm25s CASCADE')
+        cur.execute('CREATE EXTENSION psql_bm25s')
+        return
+    cur.execute('CREATE EXTENSION IF NOT EXISTS psql_bm25s')
+    if extension_is_current(cur):
+        return
+    cur.execute('DROP EXTENSION psql_bm25s CASCADE')
+    cur.execute('CREATE EXTENSION psql_bm25s')
+
+
 def merge_cqadupstack(data_path: Path) -> None:
     corpus_path = data_path / 'corpus.jsonl'
     if not corpus_path.exists():
@@ -236,30 +293,7 @@ def benchmark_postgres_ids(
     reuse_db: bool,
 ) -> dict[str, Any]:
     db_name = f'{DB_PREFIX}{dataset.replace("-", "_")}'
-
-    with psycopg.connect(PG_DSN, autocommit=True) as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                'SELECT EXISTS ('
-                'SELECT 1 FROM pg_database WHERE datname = %s'
-                ')',
-                (db_name,),
-            )
-            exists = cur.fetchone()[0]
-            if exists and not reuse_db:
-                cur.execute(
-                    sql.SQL('DROP DATABASE {}').format(
-                        sql.Identifier(db_name)
-                    )
-                )
-                exists = False
-            if not exists:
-                cur.execute(
-                    sql.SQL('CREATE DATABASE {}').format(
-                        sql.Identifier(db_name)
-                    )
-                )
-
+    ensure_database(db_name)
     db_dsn = conninfo.make_conninfo(
         PG_DSN,
         dbname=db_name,
@@ -267,8 +301,8 @@ def benchmark_postgres_ids(
     )
     with psycopg.connect(db_dsn, autocommit=True) as conn:
         with conn.cursor() as cur:
-            cur.execute('CREATE EXTENSION IF NOT EXISTS psql_bm25s')
-            cur.execute('CREATE SCHEMA IF NOT EXISTS bench')
+            ensure_extension(cur, reuse_db)
+            prepare_benchmark_schema(cur, reuse_db)
             cur.execute(
                 'CREATE TABLE IF NOT EXISTS bench.docs_ids ('
                 'id integer PRIMARY KEY, '
@@ -314,11 +348,14 @@ def benchmark_postgres_ids(
 
             latencies_ms: list[float] = []
             query_sql = """
-                SELECT count(*), sum(score)
-                FROM public.psql_bm25s_search_ids(
+                SELECT
+                    coalesce(array_length(doc_ids, 1), 0),
+                    coalesce(doc_ids[1], 0),
+                    coalesce(scores[1], 0::real)
+                FROM public.psql_bm25s_search_ids_result(
                     'bench.docs_ids_bm25_idx'::regclass,
-                    %s,
-                    %s,
+                    %s::int4[],
+                    %s::int4,
                     NULL
                 )
             """
@@ -349,29 +386,7 @@ def maybe_benchmark_postgres_text(
     def decode(ids: list[int]) -> list[str]:
         return [vocab_by_id[token_id] for token_id in ids]
 
-    with psycopg.connect(PG_DSN, autocommit=True) as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                'SELECT EXISTS ('
-                'SELECT 1 FROM pg_database WHERE datname = %s'
-                ')',
-                (db_name,),
-            )
-            exists = cur.fetchone()[0]
-            if exists and not reuse_db:
-                cur.execute(
-                    sql.SQL('DROP DATABASE {}').format(
-                        sql.Identifier(db_name)
-                    )
-                )
-                exists = False
-            if not exists:
-                cur.execute(
-                    sql.SQL('CREATE DATABASE {}').format(
-                        sql.Identifier(db_name)
-                    )
-                )
-
+    ensure_database(db_name)
     db_dsn = conninfo.make_conninfo(
         PG_DSN,
         dbname=db_name,
@@ -379,8 +394,8 @@ def maybe_benchmark_postgres_text(
     )
     with psycopg.connect(db_dsn, autocommit=True) as conn:
         with conn.cursor() as cur:
-            cur.execute('CREATE EXTENSION IF NOT EXISTS psql_bm25s')
-            cur.execute('CREATE SCHEMA IF NOT EXISTS bench')
+            ensure_extension(cur, reuse_db)
+            prepare_benchmark_schema(cur, reuse_db)
             cur.execute(
                 'CREATE TABLE IF NOT EXISTS bench.docs_tokens ('
                 'id integer PRIMARY KEY, '
@@ -425,11 +440,14 @@ def maybe_benchmark_postgres_text(
 
             latencies_ms: list[float] = []
             query_sql = """
-                SELECT count(*), sum(score)
-                FROM public.psql_bm25s_search_tokens(
+                SELECT
+                    coalesce(array_length(doc_ids, 1), 0),
+                    coalesce(doc_ids[1], 0),
+                    coalesce(scores[1], 0::real)
+                FROM public.psql_bm25s_search_tokens_result(
                     'bench.docs_tokens_bm25_idx'::regclass,
-                    %s,
-                    %s,
+                    %s::text[],
+                    %s::int4,
                     NULL
                 )
             """
@@ -565,14 +583,15 @@ def run_dataset(
         'dataset': dataset,
         'official_qps': OFFICIAL_QPS[dataset],
         'stats': dataset_stats(corpus_tokenized, query_ids),
-        'psql_bm25s_ids': benchmark_postgres_ids(
+    }
+    if path_mode in ('ids', 'both'):
+        result['psql_bm25s_ids'] = benchmark_postgres_ids(
             dataset,
             corpus_tokenized.ids,
             query_ids,
             top_k,
             reuse_db,
-        ),
-    }
+        )
     if not skip_upstream:
         result['upstream_bm25s'] = benchmark_upstream(
             corpus_ids,
@@ -580,7 +599,7 @@ def run_dataset(
             query_ids,
             top_k,
         )
-    if path_mode == 'both':
+    if path_mode in ('text', 'both'):
         result['psql_bm25s_text'] = maybe_benchmark_postgres_text(
             dataset,
             corpus_tokenized.ids,
@@ -615,8 +634,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         '--path-mode',
         default='ids',
-        choices=['ids', 'both'],
-        help='Benchmark ids only or ids plus text.',
+        choices=['ids', 'text', 'both'],
+        help='Benchmark ids only, text only, or both ids and text.',
     )
     parser.add_argument(
         '--datasets-dir',
@@ -663,7 +682,12 @@ def main() -> int:
     args = parse_args()
     output_path = args.output or make_output_path(DEFAULT_RESULTS_DIR)
     payload = load_existing_results(output_path)
-    payload['paths'] = ['ids'] if args.path_mode == 'ids' else ['ids', 'text']
+    if args.path_mode == 'ids':
+        payload['paths'] = ['ids']
+    elif args.path_mode == 'text':
+        payload['paths'] = ['text']
+    else:
+        payload['paths'] = ['ids', 'text']
     payload['top_k'] = args.top_k
 
     for dataset in args.datasets:

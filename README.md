@@ -63,6 +63,13 @@ performed through the `psql_bm25s_search_*` SQL functions. The planner
 does not yet use this access method through ordinary SQL operators,
 because the AM does not implement `amgettuple` or `amgetbitmap`.
 
+For SQL ergonomics, the set-returning `psql_bm25s_search_*` entry points
+are useful when the result needs to be joined back to table rows inside
+PostgreSQL. For lower-overhead client consumption, the
+`psql_bm25s_search_*_result` entry points avoid per-row SRF
+materialization and are the preferred interface for high-throughput
+benchmarking.
+
 ## Design
 
 The implementation is split into four layers.
