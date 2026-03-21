@@ -115,4 +115,14 @@ psql_bm25s_status psql_bm25s_topk(
     psql_bm25s_topk_result *result_out
 );
 
+psql_bm25s_status psql_bm25s_topk_subset(
+    const float *scores,
+    const uint32_t *candidate_doc_ids,
+    size_t num_candidate_doc_ids,
+    size_t k,
+    bool sorted,
+    bool positive_only,
+    psql_bm25s_topk_result *result_out
+);
+
 #endif

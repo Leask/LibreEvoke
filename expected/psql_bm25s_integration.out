@@ -99,6 +99,18 @@ ORDER BY score DESC, id;
   2 |         0
 (3 rows)
 
+SELECT *
+FROM public.psql_bm25s_search_tokens_result(
+    'bm25_it.docs_tokens_bm25_idx'::regclass,
+    ARRAY['bird','cat','missing'],
+    3,
+    NULL
+);
+ doc_ids |         scores          
+---------+-------------------------
+ {2,0,1} | {0.8190589,0.3412417,0}
+(1 row)
+
 CREATE TABLE docs_ids (
     id int primary key,
     token_ids int4[] not null
@@ -140,6 +152,18 @@ ORDER BY score DESC, id;
   2 | 1.8808074
 (3 rows)
 
+SELECT *
+FROM public.psql_bm25s_search_ids_result(
+    'bm25_it.docs_ids_bm25_idx'::regclass,
+    ARRAY[0,2],
+    3,
+    NULL
+);
+ doc_ids |             scores             
+---------+--------------------------------
+ {2,0,1} | {2.895376,2.0986013,1.8808074}
+(1 row)
+
 INSERT INTO docs_ids VALUES (5, ARRAY[0,4]);
 SELECT public.psql_bm25s_index_describe('bm25_it.docs_ids_bm25_idx'::regclass);
                             psql_bm25s_index_describe                            
@@ -156,6 +180,15 @@ FROM public.psql_bm25s_search_ids(
 ) h
 JOIN bm25_it.docs_ids d ON d.ctid = h.ctid
 ORDER BY score DESC, id;
+ERROR:  psql_bm25s index is stale
+HINT:  Run REINDEX INDEX on this index before querying it.
+SELECT *
+FROM public.psql_bm25s_search_ids_result(
+    'bm25_it.docs_ids_bm25_idx'::regclass,
+    ARRAY[0,2],
+    3,
+    NULL
+);
 ERROR:  psql_bm25s index is stale
 HINT:  Run REINDEX INDEX on this index before querying it.
 SELECT public.psql_bm25s_refresh_index('bm25_it.docs_ids_bm25_idx'::regclass);

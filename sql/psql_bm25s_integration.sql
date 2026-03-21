@@ -71,6 +71,14 @@ FROM public.psql_bm25s_search_tokens(
 JOIN bm25_it.docs_tokens d ON d.ctid = h.ctid
 ORDER BY score DESC, id;
 
+SELECT *
+FROM public.psql_bm25s_search_tokens_result(
+    'bm25_it.docs_tokens_bm25_idx'::regclass,
+    ARRAY['bird','cat','missing'],
+    3,
+    NULL
+);
+
 CREATE TABLE docs_ids (
     id int primary key,
     token_ids int4[] not null
@@ -105,6 +113,14 @@ FROM public.psql_bm25s_search_ids(
 JOIN bm25_it.docs_ids d ON d.ctid = h.ctid
 ORDER BY score DESC, id;
 
+SELECT *
+FROM public.psql_bm25s_search_ids_result(
+    'bm25_it.docs_ids_bm25_idx'::regclass,
+    ARRAY[0,2],
+    3,
+    NULL
+);
+
 INSERT INTO docs_ids VALUES (5, ARRAY[0,4]);
 SELECT public.psql_bm25s_index_describe('bm25_it.docs_ids_bm25_idx'::regclass);
 
@@ -117,6 +133,14 @@ FROM public.psql_bm25s_search_ids(
 ) h
 JOIN bm25_it.docs_ids d ON d.ctid = h.ctid
 ORDER BY score DESC, id;
+
+SELECT *
+FROM public.psql_bm25s_search_ids_result(
+    'bm25_it.docs_ids_bm25_idx'::regclass,
+    ARRAY[0,2],
+    3,
+    NULL
+);
 
 SELECT public.psql_bm25s_refresh_index('bm25_it.docs_ids_bm25_idx'::regclass);
 SELECT public.psql_bm25s_index_describe('bm25_it.docs_ids_bm25_idx'::regclass);

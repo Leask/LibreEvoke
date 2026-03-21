@@ -12,6 +12,7 @@
 #include "catalog/pg_class.h"
 #include "catalog/storage.h"
 #include "commands/defrem.h"
+#include "executor/tuptable.h"
 #include "fmgr.h"
 #include "funcapi.h"
 #include "miscadmin.h"
@@ -128,6 +129,10 @@ typedef struct psql_bm25s_am_cache_entry
     ItemPointerData *doc_tids;
     psql_bm25s_index index;
     psql_bm25s_am_vocab_item *sorted_vocab;
+    float *score_workspace;
+    uint32_t *touched_doc_ids;
+    size_t touched_doc_capacity;
+    size_t touched_doc_len;
 } psql_bm25s_am_cache_entry;
 
 typedef struct psql_bm25s_am_cache_state
@@ -137,6 +142,13 @@ typedef struct psql_bm25s_am_cache_state
     size_t len;
     size_t capacity;
 } psql_bm25s_am_cache_state;
+
+typedef struct psql_bm25s_am_visibility_ctx
+{
+    IndexFetchTableData *fetch;
+    Snapshot snapshot;
+    TupleTableSlot *slot;
+} psql_bm25s_am_visibility_ctx;
 
 static relopt_kind psql_bm25s_relopt_kind = RELOPT_KIND_LOCAL;
 static bool psql_bm25s_relopts_initialized = false;
@@ -236,6 +248,27 @@ psql_bm25s_am_cache_entry_reset(psql_bm25s_am_cache_entry *entry)
     entry->mcxt = NULL;
     entry->doc_tids = NULL;
     entry->sorted_vocab = NULL;
+    entry->score_workspace = NULL;
+    entry->touched_doc_ids = NULL;
+    entry->touched_doc_capacity = 0;
+    entry->touched_doc_len = 0;
+}
+
+static void
+psql_bm25s_am_search_state_reset(psql_bm25s_search_state *state)
+{
+    if (state == NULL)
+    {
+        return;
+    }
+
+    if (state->tids != NULL)
+    {
+        pfree(state->tids);
+        state->tids = NULL;
+    }
+    psql_bm25s_topk_result_free(&state->topk);
+    state->pos = 0;
 }
 
 static void
@@ -1735,25 +1768,77 @@ psql_bm25s_am_read_weight_mask(ArrayType *array, uint32_t expected_len)
 }
 
 static bool
-psql_bm25s_am_tid_visible(Relation heapRelation, const ItemPointerData *tid)
+psql_bm25s_am_tid_visible(
+    psql_bm25s_am_visibility_ctx *visibility,
+    const ItemPointerData *tid
+)
 {
     ItemPointerData heap_tid = *tid;
+    bool call_again = false;
     bool all_dead = false;
 
-    return table_index_fetch_tuple_check(
-        heapRelation,
-        &heap_tid,
-        GetActiveSnapshot(),
-        &all_dead
+    table_index_fetch_reset(visibility->fetch);
+    do
+    {
+        if (table_index_fetch_tuple(
+                visibility->fetch,
+                &heap_tid,
+                visibility->snapshot,
+                visibility->slot,
+                &call_again,
+                &all_dead))
+        {
+            ExecClearTuple(visibility->slot);
+            return true;
+        }
+        ExecClearTuple(visibility->slot);
+    } while (call_again);
+
+    return false;
+}
+
+static void
+psql_bm25s_am_visibility_begin(
+    Relation heapRelation,
+    psql_bm25s_am_visibility_ctx *visibility_out
+)
+{
+    memset(visibility_out, 0, sizeof(*visibility_out));
+    visibility_out->fetch = table_index_fetch_begin(heapRelation);
+    visibility_out->snapshot = GetActiveSnapshot();
+    visibility_out->slot = MakeSingleTupleTableSlot(
+        RelationGetDescr(heapRelation),
+        &TTSOpsBufferHeapTuple
     );
 }
 
 static void
+psql_bm25s_am_visibility_end(psql_bm25s_am_visibility_ctx *visibility)
+{
+    if (visibility == NULL)
+    {
+        return;
+    }
+
+    if (visibility->slot != NULL)
+    {
+        ExecDropSingleTupleTableSlot(visibility->slot);
+        visibility->slot = NULL;
+    }
+    if (visibility->fetch != NULL)
+    {
+        table_index_fetch_end(visibility->fetch);
+        visibility->fetch = NULL;
+    }
+    visibility->snapshot = NULL;
+}
+
+static void
 psql_bm25s_am_collect_visible_hits(
-    Relation heapRelation,
     const ItemPointerData *doc_tids,
     const psql_bm25s_topk_result *ranked,
     size_t requested_k,
+    psql_bm25s_am_visibility_ctx *visibility,
     psql_bm25s_search_state *state_out
 )
 {
@@ -1791,7 +1876,7 @@ psql_bm25s_am_collect_visible_hits(
     {
         uint32_t doc_id = ranked->doc_ids[i];
 
-        if (!psql_bm25s_am_tid_visible(heapRelation, &doc_tids[doc_id]))
+        if (!psql_bm25s_am_tid_visible(visibility, &doc_tids[doc_id]))
         {
             continue;
         }
@@ -1806,8 +1891,327 @@ psql_bm25s_am_collect_visible_hits(
 }
 
 static void
-psql_bm25s_am_prepare_search_state(
+psql_bm25s_am_cache_reset_sparse_workspace(psql_bm25s_am_cache_entry *entry)
+{
+    size_t i;
+
+    if (entry == NULL || entry->score_workspace == NULL)
+    {
+        return;
+    }
+
+    for (i = 0; i < entry->touched_doc_len; i++)
+    {
+        entry->score_workspace[entry->touched_doc_ids[i]] = 0.0f;
+    }
+    entry->touched_doc_len = 0;
+}
+
+static void
+psql_bm25s_am_cache_ensure_sparse_workspace(
+    psql_bm25s_am_cache_entry *entry
+)
+{
+    MemoryContext oldcontext;
+    size_t score_bytes;
+    size_t touched_bytes;
+
+    if (entry == NULL)
+    {
+        ereport(ERROR, (errmsg("psql_bm25s cache entry is missing")));
+    }
+
+    if (entry->score_workspace == NULL)
+    {
+        score_bytes = sizeof(*entry->score_workspace) * entry->index.num_docs;
+        oldcontext = MemoryContextSwitchTo(entry->mcxt);
+        entry->score_workspace = palloc0(score_bytes);
+        MemoryContextSwitchTo(oldcontext);
+    }
+
+    if (entry->touched_doc_capacity < entry->index.num_docs)
+    {
+        touched_bytes = sizeof(*entry->touched_doc_ids) * entry->index.num_docs;
+        oldcontext = MemoryContextSwitchTo(entry->mcxt);
+        if (entry->touched_doc_ids == NULL)
+        {
+            entry->touched_doc_ids = palloc(touched_bytes);
+        }
+        else
+        {
+            entry->touched_doc_ids = repalloc(entry->touched_doc_ids, touched_bytes);
+        }
+        MemoryContextSwitchTo(oldcontext);
+        entry->touched_doc_capacity = entry->index.num_docs;
+    }
+}
+
+static void
+psql_bm25s_am_init_search_result(
+    size_t requested_k,
+    psql_bm25s_search_state *state_out
+)
+{
+    memset(state_out, 0, sizeof(*state_out));
+    if (requested_k == 0)
+    {
+        return;
+    }
+
+    state_out->tids = palloc(sizeof(*state_out->tids) * requested_k);
+    state_out->topk.doc_ids = malloc(sizeof(*state_out->topk.doc_ids) * requested_k);
+    state_out->topk.scores = malloc(sizeof(*state_out->topk.scores) * requested_k);
+    if (state_out->topk.doc_ids == NULL || state_out->topk.scores == NULL)
+    {
+        psql_bm25s_am_search_state_reset(state_out);
+        ereport(ERROR, (errmsg("out of memory while building search result")));
+    }
+}
+
+static void
+psql_bm25s_am_append_search_hit(
+    psql_bm25s_search_state *state,
+    size_t pos,
+    const ItemPointerData *tid,
+    uint32_t doc_id,
+    float score
+)
+{
+    state->tids[pos] = *tid;
+    state->topk.doc_ids[pos] = doc_id;
+    state->topk.scores[pos] = score;
+}
+
+static bool
+psql_bm25s_am_can_use_sparse_path(
     const psql_bm25s_am_cache_entry *entry,
+    ArrayType *weight_mask_array
+)
+{
+    return entry->index.nonoccurrence == NULL && weight_mask_array == NULL;
+}
+
+static void
+psql_bm25s_am_prepare_search_state_sparse(
+    psql_bm25s_am_cache_entry *entry,
+    Relation heapRelation,
+    const uint32_t *query_ids,
+    size_t query_len,
+    size_t requested_k,
+    psql_bm25s_search_state *state_out
+)
+{
+    psql_bm25s_topk_result ranked = {0};
+    psql_bm25s_am_visibility_ctx visibility = {0};
+    uint32_t *filtered_ids = NULL;
+    size_t filtered_len = 0;
+    size_t visible = 0;
+    size_t wanted_k;
+    size_t i;
+    psql_bm25s_status status;
+
+    wanted_k = Min(requested_k, (size_t) entry->index.num_docs);
+    memset(state_out, 0, sizeof(*state_out));
+    if (wanted_k == 0)
+    {
+        return;
+    }
+
+    psql_bm25s_am_visibility_begin(heapRelation, &visibility);
+    psql_bm25s_am_cache_ensure_sparse_workspace(entry);
+    psql_bm25s_am_cache_reset_sparse_workspace(entry);
+
+    if (query_len > 0)
+    {
+        filtered_ids = malloc(sizeof(*filtered_ids) * query_len);
+        if (filtered_ids == NULL)
+        {
+            ereport(ERROR, (errmsg("out of memory while filtering query ids")));
+        }
+    }
+
+    for (i = 0; i < query_len; i++)
+    {
+        if (query_ids[i] < entry->index.vocab_size)
+        {
+            filtered_ids[filtered_len++] = query_ids[i];
+        }
+    }
+
+    for (i = 0; i < filtered_len; i++)
+    {
+        uint32_t token_id = filtered_ids[i];
+        uint64_t start = entry->index.indptr[token_id];
+        uint64_t end = entry->index.indptr[token_id + 1];
+        uint64_t j;
+
+        for (j = start; j < end; j++)
+        {
+            uint32_t doc_id = entry->index.indices[j];
+
+            if (entry->score_workspace[doc_id] == 0.0f)
+            {
+                entry->touched_doc_ids[entry->touched_doc_len++] = doc_id;
+            }
+            entry->score_workspace[doc_id] += entry->index.data[j];
+        }
+    }
+
+    status = psql_bm25s_topk_subset(
+        entry->score_workspace,
+        entry->touched_doc_ids,
+        entry->touched_doc_len,
+        wanted_k,
+        true,
+        true,
+        &ranked
+    );
+    if (status != PSQL_BM25S_OK)
+    {
+        free(filtered_ids);
+        ereport(ERROR, (errmsg("failed to compute sparse top-k: %s",
+                               psql_bm25s_strerror(status))));
+    }
+
+    psql_bm25s_am_init_search_result(wanted_k, state_out);
+    for (i = 0; i < ranked.len && visible < wanted_k; i++)
+    {
+        uint32_t doc_id = ranked.doc_ids[i];
+
+        if (!psql_bm25s_am_tid_visible(&visibility, &entry->doc_tids[doc_id]))
+        {
+            continue;
+        }
+
+        psql_bm25s_am_append_search_hit(
+            state_out,
+            visible,
+            &entry->doc_tids[doc_id],
+            doc_id,
+            ranked.scores[i]
+        );
+        visible++;
+    }
+
+    if (visible < wanted_k)
+    {
+        uint32_t doc_id;
+
+        for (doc_id = 0;
+             doc_id < entry->index.num_docs && visible < wanted_k;
+             doc_id++)
+        {
+            if (entry->score_workspace[doc_id] > 0.0f)
+            {
+                continue;
+            }
+            if (!psql_bm25s_am_tid_visible(&visibility, &entry->doc_tids[doc_id]))
+            {
+                continue;
+            }
+
+            psql_bm25s_am_append_search_hit(
+                state_out,
+                visible,
+                &entry->doc_tids[doc_id],
+                doc_id,
+                0.0f
+            );
+            visible++;
+        }
+    }
+
+    state_out->topk.len = visible;
+    psql_bm25s_am_visibility_end(&visibility);
+    psql_bm25s_am_cache_reset_sparse_workspace(entry);
+    psql_bm25s_topk_result_free(&ranked);
+    free(filtered_ids);
+}
+
+static ArrayType *
+psql_bm25s_am_int4_array_from_result(const psql_bm25s_topk_result *result)
+{
+    Datum *values;
+    size_t i;
+    ArrayType *array;
+
+    if (result->len == 0)
+    {
+        return construct_empty_array(INT4OID);
+    }
+
+    values = palloc(sizeof(*values) * result->len);
+    for (i = 0; i < result->len; i++)
+    {
+        values[i] = Int32GetDatum((int32) result->doc_ids[i]);
+    }
+    array = construct_array(
+        values,
+        (int) result->len,
+        INT4OID,
+        4,
+        true,
+        TYPALIGN_INT
+    );
+    pfree(values);
+    return array;
+}
+
+static ArrayType *
+psql_bm25s_am_float4_array_from_result(const psql_bm25s_topk_result *result)
+{
+    Datum *values;
+    size_t i;
+    ArrayType *array;
+
+    if (result->len == 0)
+    {
+        return construct_empty_array(FLOAT4OID);
+    }
+
+    values = palloc(sizeof(*values) * result->len);
+    for (i = 0; i < result->len; i++)
+    {
+        values[i] = Float4GetDatum(result->scores[i]);
+    }
+    array = construct_array(
+        values,
+        (int) result->len,
+        FLOAT4OID,
+        4,
+        true,
+        TYPALIGN_INT
+    );
+    pfree(values);
+    return array;
+}
+
+static Datum
+psql_bm25s_am_make_topk_record(
+    FunctionCallInfo fcinfo,
+    const psql_bm25s_topk_result *result
+)
+{
+    TupleDesc tupdesc;
+    HeapTuple tuple;
+    Datum values[2];
+    bool nulls[2] = {false, false};
+
+    if (get_call_result_type(fcinfo, NULL, &tupdesc) != TYPEFUNC_COMPOSITE)
+    {
+        ereport(ERROR, (errmsg("could not resolve result record type")));
+    }
+
+    BlessTupleDesc(tupdesc);
+    values[0] = PointerGetDatum(psql_bm25s_am_int4_array_from_result(result));
+    values[1] = PointerGetDatum(psql_bm25s_am_float4_array_from_result(result));
+    tuple = heap_form_tuple(tupdesc, values, nulls);
+    return HeapTupleGetDatum(tuple);
+}
+
+static void
+psql_bm25s_am_prepare_search_state(
+    psql_bm25s_am_cache_entry *entry,
     Relation heapRelation,
     const uint32_t *query_ids,
     size_t query_len,
@@ -1819,6 +2223,7 @@ psql_bm25s_am_prepare_search_state(
     float *scores = NULL;
     float *weight_mask = NULL;
     psql_bm25s_topk_result ranked = {0};
+    psql_bm25s_am_visibility_ctx visibility = {0};
     psql_bm25s_status status;
     size_t rank_k;
 
@@ -1826,6 +2231,19 @@ psql_bm25s_am_prepare_search_state(
     if (entry == NULL)
     {
         ereport(ERROR, (errmsg("psql_bm25s cache entry is missing")));
+    }
+
+    if (psql_bm25s_am_can_use_sparse_path(entry, weight_mask_array))
+    {
+        psql_bm25s_am_prepare_search_state_sparse(
+            entry,
+            heapRelation,
+            query_ids,
+            query_len,
+            requested_k,
+            state_out
+        );
+        return;
     }
 
     weight_mask = psql_bm25s_am_read_weight_mask(
@@ -1868,11 +2286,12 @@ psql_bm25s_am_prepare_search_state(
                                psql_bm25s_strerror(status))));
     }
 
+    psql_bm25s_am_visibility_begin(heapRelation, &visibility);
     psql_bm25s_am_collect_visible_hits(
-        heapRelation,
         entry->doc_tids,
         &ranked,
         requested_k,
+        &visibility,
         state_out
     );
 
@@ -1905,14 +2324,15 @@ psql_bm25s_am_prepare_search_state(
         psql_bm25s_topk_result_free(&state_out->topk);
         memset(state_out, 0, sizeof(*state_out));
         psql_bm25s_am_collect_visible_hits(
-            heapRelation,
             entry->doc_tids,
             &ranked,
             requested_k,
+            &visibility,
             state_out
         );
     }
 
+    psql_bm25s_am_visibility_end(&visibility);
     psql_bm25s_topk_result_free(&ranked);
     if (weight_mask != NULL)
     {
@@ -2140,7 +2560,56 @@ psql_bm25s_search_ids(PG_FUNCTION_ARGS)
         SRF_RETURN_NEXT(funcctx, HeapTupleGetDatum(tuple));
     }
 
+    psql_bm25s_am_search_state_reset(state);
+    pfree(state);
+    funcctx->user_fctx = NULL;
     SRF_RETURN_DONE(funcctx);
+}
+
+PG_FUNCTION_INFO_V1(psql_bm25s_search_ids_result);
+Datum
+psql_bm25s_search_ids_result(PG_FUNCTION_ARGS)
+{
+    Oid index_oid = PG_GETARG_OID(0);
+    ArrayType *query_array = PG_GETARG_ARRAYTYPE_P(1);
+    int32 k = PG_GETARG_INT32(2);
+    ArrayType *weight_mask = PG_ARGISNULL(3) ? NULL : PG_GETARG_ARRAYTYPE_P(3);
+    Relation indexRelation;
+    Relation heapRelation;
+    psql_bm25s_am_cache_entry *entry;
+    size_t query_len;
+    uint32_t *query_ids;
+    psql_bm25s_search_state state;
+    Datum record;
+
+    psql_bm25s_init_reloptions();
+    if (k < 0)
+    {
+        ereport(ERROR, (errmsg("k must be non-negative")));
+    }
+
+    memset(&state, 0, sizeof(state));
+    indexRelation = index_open(index_oid, AccessShareLock);
+    psql_bm25s_am_require_index_relation(indexRelation);
+    entry = psql_bm25s_am_get_cached_index(indexRelation, INT4ARRAYOID);
+    heapRelation = table_open(indexRelation->rd_index->indrelid, AccessShareLock);
+    query_ids = psql_bm25s_am_read_query_ids(query_array, &query_len);
+    psql_bm25s_am_prepare_search_state(
+        entry,
+        heapRelation,
+        query_ids,
+        query_len,
+        weight_mask,
+        (size_t) k,
+        &state
+    );
+    pfree(query_ids);
+    table_close(heapRelation, AccessShareLock);
+    index_close(indexRelation, AccessShareLock);
+
+    record = psql_bm25s_am_make_topk_record(fcinfo, &state.topk);
+    psql_bm25s_am_search_state_reset(&state);
+    PG_RETURN_DATUM(record);
 }
 
 PG_FUNCTION_INFO_V1(psql_bm25s_search_tokens);
@@ -2248,5 +2717,84 @@ psql_bm25s_search_tokens(PG_FUNCTION_ARGS)
         SRF_RETURN_NEXT(funcctx, HeapTupleGetDatum(tuple));
     }
 
+    psql_bm25s_am_search_state_reset(state);
+    pfree(state);
+    funcctx->user_fctx = NULL;
     SRF_RETURN_DONE(funcctx);
+}
+
+PG_FUNCTION_INFO_V1(psql_bm25s_search_tokens_result);
+Datum
+psql_bm25s_search_tokens_result(PG_FUNCTION_ARGS)
+{
+    Oid index_oid = PG_GETARG_OID(0);
+    ArrayType *query_array = PG_GETARG_ARRAYTYPE_P(1);
+    int32 k = PG_GETARG_INT32(2);
+    ArrayType *weight_mask = PG_ARGISNULL(3) ? NULL : PG_GETARG_ARRAYTYPE_P(3);
+    Relation indexRelation;
+    Relation heapRelation;
+    psql_bm25s_am_cache_entry *entry;
+    char **query_tokens;
+    size_t query_len;
+    uint32_t *query_ids = NULL;
+    size_t query_id_len = 0;
+    psql_bm25s_status status;
+    size_t i;
+    psql_bm25s_search_state state;
+    Datum record;
+
+    psql_bm25s_init_reloptions();
+    if (k < 0)
+    {
+        ereport(ERROR, (errmsg("k must be non-negative")));
+    }
+
+    memset(&state, 0, sizeof(state));
+    indexRelation = index_open(index_oid, AccessShareLock);
+    psql_bm25s_am_require_index_relation(indexRelation);
+    entry = psql_bm25s_am_get_cached_index(indexRelation, TEXTARRAYOID);
+    heapRelation = table_open(indexRelation->rd_index->indrelid, AccessShareLock);
+    query_tokens = psql_bm25s_am_read_query_tokens(query_array, &query_len);
+    status = psql_bm25s_am_query_token_ids_cached(
+        entry,
+        query_tokens,
+        query_len,
+        &query_ids,
+        &query_id_len
+    );
+    if (status != PSQL_BM25S_OK)
+    {
+        for (i = 0; i < query_len; i++)
+        {
+            pfree(query_tokens[i]);
+        }
+        pfree(query_tokens);
+        table_close(heapRelation, AccessShareLock);
+        index_close(indexRelation, AccessShareLock);
+        ereport(ERROR, (errmsg("failed to map query tokens: %s",
+                               psql_bm25s_strerror(status))));
+    }
+
+    psql_bm25s_am_prepare_search_state(
+        entry,
+        heapRelation,
+        query_ids,
+        query_id_len,
+        weight_mask,
+        (size_t) k,
+        &state
+    );
+
+    for (i = 0; i < query_len; i++)
+    {
+        pfree(query_tokens[i]);
+    }
+    pfree(query_tokens);
+    free(query_ids);
+    table_close(heapRelation, AccessShareLock);
+    index_close(indexRelation, AccessShareLock);
+
+    record = psql_bm25s_am_make_topk_record(fcinfo, &state.topk);
+    psql_bm25s_am_search_state_reset(&state);
+    PG_RETURN_DATUM(record);
 }

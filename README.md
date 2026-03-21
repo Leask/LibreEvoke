@@ -39,6 +39,8 @@ array-valued token corpora:
 - SQL search entry points are implemented:
   - `psql_bm25s_search_tokens(regclass, text[], ...)`
   - `psql_bm25s_search_ids(regclass, int4[], ...)`
+  - `psql_bm25s_search_tokens_result(regclass, text[], ...)`
+  - `psql_bm25s_search_ids_result(regclass, int4[], ...)`
 - direct builder and top-k APIs are also available for standalone values:
   - `psql_bm25s_build_tokens(jsonb, ...)`
   - `psql_bm25s_build_ids(jsonb, ...)`
@@ -111,6 +113,11 @@ The access method stores:
 
 This lets PostgreSQL persist the BM25 index as a normal index relation
 instead of backend-local state.
+
+For query performance, the access method also keeps a backend-local cache
+of the deserialized BM25 payload, token lookup structures, and sparse
+query workspaces so repeated searches do not re-read and re-decode the
+index on every call.
 
 ## Replication and Durability
 
