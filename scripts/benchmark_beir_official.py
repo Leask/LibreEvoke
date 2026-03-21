@@ -553,6 +553,7 @@ def run_dataset(
     datasets_dir: Path,
     top_k: int,
     reuse_db: bool,
+    skip_upstream: bool,
 ) -> dict[str, Any]:
     corpus_ids, corpus_texts, query_texts = load_dataset(dataset, datasets_dir)
     corpus_tokenized, query_ids, vocab_by_id = tokenize_dataset(
@@ -564,12 +565,6 @@ def run_dataset(
         'dataset': dataset,
         'official_qps': OFFICIAL_QPS[dataset],
         'stats': dataset_stats(corpus_tokenized, query_ids),
-        'upstream_bm25s': benchmark_upstream(
-            corpus_ids,
-            corpus_tokenized,
-            query_ids,
-            top_k,
-        ),
         'psql_bm25s_ids': benchmark_postgres_ids(
             dataset,
             corpus_tokenized.ids,
@@ -578,6 +573,13 @@ def run_dataset(
             reuse_db,
         ),
     }
+    if not skip_upstream:
+        result['upstream_bm25s'] = benchmark_upstream(
+            corpus_ids,
+            corpus_tokenized,
+            query_ids,
+            top_k,
+        )
     if path_mode == 'both':
         result['psql_bm25s_text'] = maybe_benchmark_postgres_text(
             dataset,
@@ -649,6 +651,11 @@ def parse_args() -> argparse.Namespace:
         action='store_true',
         help='Reuse loaded benchmark databases when they already exist.',
     )
+    parser.add_argument(
+        '--skip-upstream',
+        action='store_true',
+        help='Skip the local upstream bm25s rerun and compare only to official QPS.',
+    )
     return parser.parse_args()
 
 
@@ -673,6 +680,7 @@ def main() -> int:
                 args.datasets_dir,
                 args.top_k,
                 args.reuse_db,
+                args.skip_upstream,
             )
             payload['results'][dataset]['wall_time_s'] = (
                 time.perf_counter() - started
