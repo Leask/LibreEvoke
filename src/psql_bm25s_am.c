@@ -192,6 +192,18 @@ psql_bm25s_am_checked_mul_size(size_t a, size_t b, size_t *out)
 }
 
 static void
+psql_bm25s_am_oom(void)
+{
+    ereport(
+        ERROR,
+        (
+            errcode(ERRCODE_OUT_OF_MEMORY),
+            errmsg("out of memory")
+        )
+    );
+}
+
+static void
 psql_bm25s_am_cache_init(void)
 {
     if (psql_bm25s_am_cache.mcxt != NULL)
@@ -481,11 +493,11 @@ psql_bm25s_am_payload_free(psql_bm25s_am_payload *payload)
 
     if (payload->doc_tids != NULL)
     {
-        pfree(payload->doc_tids);
+        free(payload->doc_tids);
     }
     if (payload->index_bytes != NULL)
     {
-        pfree(payload->index_bytes);
+        free(payload->index_bytes);
     }
     memset(payload, 0, sizeof(*payload));
 }
@@ -809,14 +821,12 @@ psql_bm25s_am_write_relation(
 {
     psql_bm25s_am_meta_page meta;
     size_t tid_bytes_len;
-    size_t payload_len;
-    uint8_t *payload = NULL;
-    size_t payload_offset = 0;
+    size_t tid_bytes_offset = 0;
+    size_t index_bytes_offset = 0;
     const Size header_size = MAXALIGN(sizeof(psql_bm25s_am_data_page));
     const Size max_payload = BLCKSZ - SizeOfPageHeaderData - header_size;
 
     tid_bytes_len = sizeof(*doc_tids) * num_docs;
-    payload_len = tid_bytes_len + index_bytes_len;
 
     memset(&meta, 0, sizeof(meta));
     meta.magic = PSQL_BM25S_AM_MAGIC;
@@ -828,50 +838,60 @@ psql_bm25s_am_write_relation(
     meta.tid_bytes_len = tid_bytes_len;
     meta.index_bytes_len = index_bytes_len;
 
-    if (payload_len > 0)
-    {
-        payload = palloc(payload_len);
-        if (tid_bytes_len > 0)
-        {
-            memcpy(payload, doc_tids, tid_bytes_len);
-        }
-        memcpy(payload + tid_bytes_len, index_bytes, index_bytes_len);
-    }
-
     RelationTruncate(indexRelation, 0);
 
     psql_bm25s_am_write_new_page(indexRelation, &meta, sizeof(meta));
 
-    while (payload_offset < payload_len)
+    while (tid_bytes_offset < tid_bytes_len ||
+           index_bytes_offset < index_bytes_len)
     {
         psql_bm25s_am_data_page page_header;
         char page_contents[BLCKSZ - SizeOfPageHeaderData];
-        size_t chunk_len = Min((size_t) max_payload, payload_len - payload_offset);
+        size_t chunk_len = 0;
 
         memset(page_contents, 0, sizeof(page_contents));
         memset(&page_header, 0, sizeof(page_header));
         page_header.magic = PSQL_BM25S_AM_MAGIC;
         page_header.version = PSQL_BM25S_AM_VERSION;
         page_header.page_kind = PSQL_BM25S_AM_PAGE_DATA;
+
+        if (tid_bytes_offset < tid_bytes_len)
+        {
+            size_t available = (size_t) max_payload - chunk_len;
+            size_t copy_len = Min(available, tid_bytes_len - tid_bytes_offset);
+
+            memcpy(
+                page_contents + header_size + chunk_len,
+                ((const char *) doc_tids) + tid_bytes_offset,
+                copy_len
+            );
+            chunk_len += copy_len;
+            tid_bytes_offset += copy_len;
+        }
+
+        if (chunk_len < (size_t) max_payload &&
+            index_bytes_offset < index_bytes_len)
+        {
+            size_t available = (size_t) max_payload - chunk_len;
+            size_t copy_len = Min(available, index_bytes_len - index_bytes_offset);
+
+            memcpy(
+                page_contents + header_size + chunk_len,
+                index_bytes + index_bytes_offset,
+                copy_len
+            );
+            chunk_len += copy_len;
+            index_bytes_offset += copy_len;
+        }
+
         page_header.used_bytes = (uint32) chunk_len;
 
         memcpy(page_contents, &page_header, sizeof(page_header));
-        memcpy(
-            page_contents + header_size,
-            payload + payload_offset,
-            chunk_len
-        );
         psql_bm25s_am_write_new_page(
             indexRelation,
             page_contents,
             header_size + chunk_len
         );
-        payload_offset += chunk_len;
-    }
-
-    if (payload != NULL)
-    {
-        pfree(payload);
     }
 }
 
@@ -915,9 +935,9 @@ psql_bm25s_am_load_payload(
 )
 {
     BlockNumber nblocks;
-    uint8_t *payload_bytes = NULL;
-    size_t payload_len;
-    size_t payload_offset = 0;
+    size_t tid_bytes_len;
+    size_t tid_bytes_offset = 0;
+    size_t index_bytes_offset = 0;
     BlockNumber blkno;
 
     memset(payload_out, 0, sizeof(*payload_out));
@@ -939,14 +959,25 @@ psql_bm25s_am_load_payload(
         ereport(ERROR, (errmsg("invalid psql_bm25s index TID map length")));
     }
 
-    payload_len = (size_t) (
-        payload_out->meta.tid_bytes_len +
-        payload_out->meta.index_bytes_len
-    );
+    tid_bytes_len = (size_t) payload_out->meta.tid_bytes_len;
+    payload_out->index_bytes_len = (size_t) payload_out->meta.index_bytes_len;
 
-    if (payload_len > 0)
+    if (tid_bytes_len > 0)
     {
-        payload_bytes = palloc(payload_len);
+        payload_out->doc_tids = malloc(tid_bytes_len);
+        if (payload_out->doc_tids == NULL)
+        {
+            psql_bm25s_am_oom();
+        }
+    }
+    if (payload_out->index_bytes_len > 0)
+    {
+        payload_out->index_bytes = malloc(payload_out->index_bytes_len);
+        if (payload_out->index_bytes == NULL)
+        {
+            psql_bm25s_am_payload_free(payload_out);
+            psql_bm25s_am_oom();
+        }
     }
 
     nblocks = RelationGetNumberOfBlocks(indexRelation);
@@ -974,61 +1005,108 @@ psql_bm25s_am_load_payload(
             page_header->page_kind != PSQL_BM25S_AM_PAGE_DATA)
         {
             UnlockReleaseBuffer(buffer);
-            pfree(payload_bytes);
+            psql_bm25s_am_payload_free(payload_out);
             ereport(ERROR, (errmsg("invalid psql_bm25s index data page")));
         }
 
         if (page_header->used_bytes >
-            (uint32) (BLCKSZ - SizeOfPageHeaderData - header_size) ||
-            payload_offset + page_header->used_bytes > payload_len)
+            (uint32) (BLCKSZ - SizeOfPageHeaderData - header_size))
         {
             UnlockReleaseBuffer(buffer);
-            pfree(payload_bytes);
+            psql_bm25s_am_payload_free(payload_out);
             ereport(ERROR, (errmsg("corrupt psql_bm25s index payload")));
         }
 
         page_data = (const char *) PageGetContents(page) + header_size;
-        memcpy(
-            payload_bytes + payload_offset,
-            page_data,
-            page_header->used_bytes
-        );
-        payload_offset += page_header->used_bytes;
+        if (tid_bytes_offset < tid_bytes_len)
+        {
+            size_t copy_len = Min(
+                (size_t) page_header->used_bytes,
+                tid_bytes_len - tid_bytes_offset
+            );
+            size_t remaining = (size_t) page_header->used_bytes - copy_len;
+
+            memcpy(
+                ((char *) payload_out->doc_tids) + tid_bytes_offset,
+                page_data,
+                copy_len
+            );
+            tid_bytes_offset += copy_len;
+            page_data += copy_len;
+
+            if (remaining > 0)
+            {
+                if (index_bytes_offset + remaining > payload_out->index_bytes_len)
+                {
+                    UnlockReleaseBuffer(buffer);
+                    psql_bm25s_am_payload_free(payload_out);
+                    ereport(ERROR, (errmsg("corrupt psql_bm25s index payload")));
+                }
+                memcpy(
+                    payload_out->index_bytes + index_bytes_offset,
+                    page_data,
+                    remaining
+                );
+                index_bytes_offset += remaining;
+            }
+        }
+        else
+        {
+            if (index_bytes_offset + page_header->used_bytes >
+                payload_out->index_bytes_len)
+            {
+                UnlockReleaseBuffer(buffer);
+                psql_bm25s_am_payload_free(payload_out);
+                ereport(ERROR, (errmsg("corrupt psql_bm25s index payload")));
+            }
+            memcpy(
+                payload_out->index_bytes + index_bytes_offset,
+                page_data,
+                page_header->used_bytes
+            );
+            index_bytes_offset += page_header->used_bytes;
+        }
         UnlockReleaseBuffer(buffer);
     }
 
-    if (payload_offset != payload_len)
+    if (tid_bytes_offset != tid_bytes_len ||
+        index_bytes_offset != payload_out->index_bytes_len)
     {
-        if (payload_bytes != NULL)
-        {
-            pfree(payload_bytes);
-        }
+        psql_bm25s_am_payload_free(payload_out);
         ereport(ERROR, (errmsg("truncated psql_bm25s index payload")));
     }
+}
 
-    if (payload_out->meta.num_docs > 0)
+static void
+psql_bm25s_am_set_meta_flags(
+    Relation indexRelation,
+    uint16 flags
+)
+{
+    Buffer buffer;
+    Page page;
+    psql_bm25s_am_meta_page *meta;
+
+    buffer = ReadBufferExtended(indexRelation, MAIN_FORKNUM, 0, RBM_NORMAL, NULL);
+    LockBuffer(buffer, BUFFER_LOCK_EXCLUSIVE);
+    page = BufferGetPage(buffer);
+    meta = (psql_bm25s_am_meta_page *) PageGetContents(page);
+
+    if (meta->magic != PSQL_BM25S_AM_MAGIC ||
+        meta->version != PSQL_BM25S_AM_VERSION ||
+        meta->page_kind != PSQL_BM25S_AM_PAGE_META)
     {
-        size_t tid_bytes_len = (size_t) payload_out->meta.tid_bytes_len;
-
-        payload_out->doc_tids = palloc(tid_bytes_len);
-        memcpy(payload_out->doc_tids, payload_bytes, tid_bytes_len);
+        UnlockReleaseBuffer(buffer);
+        ereport(ERROR, (errmsg("invalid psql_bm25s index metapage")));
     }
 
-    payload_out->index_bytes_len = (size_t) payload_out->meta.index_bytes_len;
-    if (payload_out->index_bytes_len > 0)
+    meta->flags = flags;
+    MarkBufferDirty(buffer);
+    if (RelationNeedsWAL(indexRelation))
     {
-        payload_out->index_bytes = palloc(payload_out->index_bytes_len);
-        memcpy(
-            payload_out->index_bytes,
-            payload_bytes + payload_out->meta.tid_bytes_len,
-            payload_out->index_bytes_len
-        );
+        log_newpage_buffer(buffer, true);
     }
-
-    if (payload_bytes != NULL)
-    {
-        pfree(payload_bytes);
-    }
+    UnlockReleaseBuffer(buffer);
 }
 
 static psql_bm25s_am_cache_entry *
@@ -1211,31 +1289,23 @@ psql_bm25s_am_describe_relation(Relation indexRelation)
 static void
 psql_bm25s_am_mark_stale(Relation indexRelation)
 {
-    psql_bm25s_am_payload payload;
+    psql_bm25s_am_meta_page meta;
 
     if (RelationGetNumberOfBlocks(indexRelation) == 0)
     {
         return;
     }
 
-    memset(&payload, 0, sizeof(payload));
-    psql_bm25s_am_load_payload(indexRelation, true, &payload);
-    if ((payload.meta.flags & PSQL_BM25S_AM_FLAG_STALE) != 0)
+    psql_bm25s_am_read_meta(indexRelation, &meta);
+    if ((meta.flags & PSQL_BM25S_AM_FLAG_STALE) != 0)
     {
-        psql_bm25s_am_payload_free(&payload);
         return;
     }
 
-    psql_bm25s_am_write_relation(
+    psql_bm25s_am_set_meta_flags(
         indexRelation,
-        payload.meta.source_type,
-        payload.doc_tids,
-        payload.meta.num_docs,
-        payload.index_bytes,
-        payload.index_bytes_len,
-        payload.meta.flags | PSQL_BM25S_AM_FLAG_STALE
+        meta.flags | PSQL_BM25S_AM_FLAG_STALE
     );
-    psql_bm25s_am_payload_free(&payload);
 }
 
 static void
@@ -1922,6 +1992,17 @@ psql_bm25s_index_value(PG_FUNCTION_ARGS)
     psql_bm25s_am_require_index_relation(indexRelation);
     psql_bm25s_am_load_payload(indexRelation, false, &payload);
     index_close(indexRelation, AccessShareLock);
+
+    if (payload.index_bytes_len > (size_t) (MaxAllocSize - VARHDRSZ))
+    {
+        psql_bm25s_am_payload_free(&payload);
+        ereport(
+            ERROR,
+            (
+                errmsg("psql_bm25s index value is too large to return as bytea")
+            )
+        );
+    }
 
     result = (bytea *) palloc(VARHDRSZ + payload.index_bytes_len);
     SET_VARSIZE(result, VARHDRSZ + payload.index_bytes_len);
