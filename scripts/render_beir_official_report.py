@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import statistics
 from pathlib import Path
 
 
@@ -32,11 +33,12 @@ def fmt_bytes(value: int | None) -> str:
     return f'{value:,}'
 
 
-def build_overview(results: dict) -> dict[str, int]:
+def build_overview(results: dict) -> dict[str, int | float | None]:
     total = len(results)
     passed = 0
     failed = 0
     errors = 0
+    ratios = []
 
     for entry in results.values():
         if 'error' in entry:
@@ -49,6 +51,8 @@ def build_overview(results: dict) -> dict[str, int]:
             .get('query', {})
             .get('qps')
         )
+        if ids is not None and official not in (None, 0):
+            ratios.append(ids / official)
         if ids is not None and official is not None and ids >= official:
             passed += 1
         else:
@@ -59,6 +63,9 @@ def build_overview(results: dict) -> dict[str, int]:
         'passed': passed,
         'failed': failed,
         'errors': errors,
+        'ratio_min': min(ratios) if ratios else None,
+        'ratio_median': statistics.median(ratios) if ratios else None,
+        'ratio_max': max(ratios) if ratios else None,
     }
 
 
@@ -162,6 +169,9 @@ def render_report(payload: dict, source_path: Path) -> str:
         f'- official target passed: `{overview["passed"]}`',
         f'- below official target: `{overview["failed"]}`',
         f'- benchmark errors: `{overview["errors"]}`',
+        f'- minimum ids/official ratio: `{fmt_ratio(overview["ratio_min"], 1.0)}`',
+        f'- median ids/official ratio: `{fmt_ratio(overview["ratio_median"], 1.0)}`',
+        f'- maximum ids/official ratio: `{fmt_ratio(overview["ratio_max"], 1.0)}`',
         '',
         '## Query Summary',
         '',

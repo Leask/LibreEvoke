@@ -38,7 +38,6 @@
     },
     "climate-fever": {
       "dataset": "climate-fever",
-      "error": "invalid memory alloc request size 1889867718",
       "official_qps": 13.09,
       "psql_bm25s_ids": {
         "build_bytes": 1899151360,
@@ -58,7 +57,6 @@
         "tokens": 318190131,
         "vocab_size": 3115002
       },
-      "traceback": "Traceback (most recent call last):\n  File \"/Users/leask/Documents/II/psql_bm25s/scripts/benchmark_beir_official.py\", line 566, in main\n        continue\n    \n    ...<4 lines>...\n        payload['results'][dataset] = run_dataset(\n        ^\n  File \"/Users/leask/Documents/II/psql_bm25s/scripts/benchmark_beir_official.py\", line 481, in run_dataset\n    'psql_bm25s_ids': benchmark_postgres_ids(\n                      ~~~~~~~~~~~~~~~~~~~~~~^\n        dataset,\n        ^^^^^^^^\n    ...<2 lines>...\n        top_k,\n        ^^^^^^\n    ),\n    ^\n  File \"/Users/leask/Documents/II/psql_bm25s/scripts/benchmark_beir_official.py\", line 266, in benchmark_postgres_ids\n    cur.execute(\n    ~~~~~~~~~~~^\n        \"\"\"\n        ^^^\n    ...<10 lines>...\n        \"\"\"\n        ^^^\n    )\n    ^\n  File \"/private/tmp/psql_bm25s_beir_venv/lib/python3.14/site-packages/psycopg/cursor.py\", line 117, in execute\n    raise ex.with_traceback(None)\npsycopg.errors.InternalError_: invalid memory alloc request size 1889867718\n",
       "upstream_bm25s": {
         "build_ms": 109583.16833300341,
         "query": {
@@ -68,6 +66,29 @@
         }
       },
       "wall_time_s": 544.6625925000117
+    },
+    "cqadupstack": {
+      "dataset": "cqadupstack",
+      "official_qps": 170.91,
+      "psql_bm25s_ids": {
+        "build_bytes": 226123776,
+        "build_ms": 2571.9622500182595,
+        "query": {
+          "avg_ms": 1.8440329773000312,
+          "count": 13145,
+          "p50_ms": 1.8237920012325048,
+          "p95_ms": 2.2898248047567904,
+          "qps": 542.2896511667406
+        }
+      },
+      "stats": {
+        "documents": 457199,
+        "queries": 13145,
+        "query_tokens": 81016,
+        "tokens": 44857487,
+        "vocab_size": 873200
+      },
+      "wall_time_s": 707.3235653330048
     },
     "dbpedia-entity": {
       "dataset": "dbpedia-entity",
@@ -91,6 +112,259 @@
         "vocab_size": 2744583
       },
       "wall_time_s": 224.47573595799622
+    },
+    "fever": {
+      "dataset": "fever",
+      "official_qps": 20.19,
+      "psql_bm25s_ids": {
+        "build_bytes": 1899126784,
+        "build_ms": 21674.197042011656,
+        "query": {
+          "avg_ms": 8.223995607753523,
+          "count": 6666,
+          "p50_ms": 7.98043749819044,
+          "p95_ms": 9.66047975816764,
+          "qps": 121.59539568056279
+        }
+      },
+      "stats": {
+        "documents": 5416568,
+        "queries": 6666,
+        "query_tokens": 38915,
+        "tokens": 318184332,
+        "vocab_size": 3115013
+      },
+      "wall_time_s": 661.4514882920193
+    },
+    "fiqa": {
+      "dataset": "fiqa",
+      "official_qps": 717.78,
+      "psql_bm25s_ids": {
+        "build_bytes": 29999104,
+        "build_ms": 303.37179100024514,
+        "query": {
+          "avg_ms": 0.919367084726993,
+          "count": 648,
+          "p50_ms": 0.8828959980746731,
+          "p95_ms": 1.116054586600512,
+          "qps": 1087.704809768071
+        }
+      },
+      "stats": {
+        "documents": 57638,
+        "queries": 648,
+        "query_tokens": 5139,
+        "tokens": 5189073,
+        "vocab_size": 59853
+      },
+      "wall_time_s": 17.625182791001862
+    },
+    "hotpotqa": {
+      "dataset": "hotpotqa",
+      "official_qps": 20.88,
+      "psql_bm25s_ids": {
+        "build_bytes": 1111736320,
+        "build_ms": 10575.028291990748,
+        "query": {
+          "avg_ms": 8.832818643115449,
+          "count": 7405,
+          "p50_ms": 8.64787501632236,
+          "p95_ms": 10.53007539594546,
+          "qps": 113.21414379762327
+        }
+      },
+      "stats": {
+        "documents": 5233329,
+        "queries": 7405,
+        "query_tokens": 81134,
+        "tokens": 169530288,
+        "vocab_size": 2549160
+      },
+      "wall_time_s": 406.7171458340017
+    },
+    "msmarco": {
+      "dataset": "msmarco",
+      "official_qps": 12.2,
+      "psql_bm25s_ids": {
+        "build_bytes": 2130583552,
+        "build_ms": 26105.991667020135,
+        "query": {
+          "avg_ms": 11.806645136096222,
+          "count": 6980,
+          "p50_ms": 11.502437482704408,
+          "p95_ms": 14.075697245425541,
+          "qps": 84.69806523977924
+        }
+      },
+      "stats": {
+        "documents": 8841823,
+        "queries": 6980,
+        "query_tokens": 31024,
+        "tokens": 340859911,
+        "vocab_size": 1431983
+      },
+      "wall_time_s": 678.9454530830262
+    },
+    "nfcorpus": {
+      "dataset": "nfcorpus",
+      "official_qps": 1196.16,
+      "psql_bm25s_ids": {
+        "build_bytes": 3219456,
+        "build_ms": 59.30925000575371,
+        "query": {
+          "avg_ms": 0.3456217526053093,
+          "count": 323,
+          "p50_ms": 0.31154201133176684,
+          "p95_ms": 0.5253128096228465,
+          "qps": 2893.3364073932376
+        }
+      },
+      "stats": {
+        "documents": 3633,
+        "queries": 323,
+        "query_tokens": 886,
+        "tokens": 614081,
+        "vocab_size": 19117
+      },
+      "wall_time_s": 3.6207107919908594
+    },
+    "nq": {
+      "dataset": "nq",
+      "official_qps": 41.85,
+      "psql_bm25s_ids": {
+        "build_bytes": 957800448,
+        "build_ms": 8265.790500008734,
+        "query": {
+          "avg_ms": 4.733157172330144,
+          "count": 3452,
+          "p50_ms": 4.571917001157999,
+          "p95_ms": 5.4736376376240505,
+          "qps": 211.27546869686935
+        }
+      },
+      "stats": {
+        "documents": 2681468,
+        "queries": 3452,
+        "query_tokens": 21779,
+        "tokens": 148249812,
+        "vocab_size": 892745
+      },
+      "wall_time_s": 279.17374429199845
+    },
+    "quora": {
+      "dataset": "quora",
+      "official_qps": 272.04,
+      "psql_bm25s_ids": {
+        "build_bytes": 36208640,
+        "build_ms": 342.5027500197757,
+        "query": {
+          "avg_ms": 1.7785039278358454,
+          "count": 10000,
+          "p50_ms": 1.7761040071491152,
+          "p95_ms": 2.075421146582812,
+          "qps": 562.2703353918594
+        }
+      },
+      "stats": {
+        "documents": 522931,
+        "queries": 10000,
+        "query_tokens": 67570,
+        "tokens": 4202151,
+        "vocab_size": 65377
+      },
+      "wall_time_s": 33.90052258298965
+    },
+    "scidocs": {
+      "dataset": "scidocs",
+      "official_qps": 767.05,
+      "psql_bm25s_ids": {
+        "build_bytes": 17334272,
+        "build_ms": 181.85679099406116,
+        "query": {
+          "avg_ms": 0.6849683864274994,
+          "count": 1000,
+          "p50_ms": 0.6710000161547214,
+          "p95_ms": 0.8079805877059697,
+          "qps": 1459.921391723741
+        }
+      },
+      "stats": {
+        "documents": 25657,
+        "queries": 1000,
+        "query_tokens": 7812,
+        "tokens": 3211248,
+        "vocab_size": 58804
+      },
+      "wall_time_s": 30.867849417001707
+    },
+    "scifact": {
+      "dataset": "scifact",
+      "official_qps": 1317.12,
+      "psql_bm25s_ids": {
+        "build_bytes": 4259840,
+        "build_ms": 49.84629197861068,
+        "query": {
+          "avg_ms": 0.4349381832677561,
+          "count": 300,
+          "p50_ms": 0.415687492932193,
+          "p95_ms": 0.5486985566676595,
+          "qps": 2299.177304891581
+        }
+      },
+      "stats": {
+        "documents": 5183,
+        "queries": 300,
+        "query_tokens": 2816,
+        "tokens": 812074,
+        "vocab_size": 26559
+      },
+      "wall_time_s": 0.6318020420148969
+    },
+    "trec-covid": {
+      "dataset": "trec-covid",
+      "official_qps": 85.64,
+      "psql_bm25s_ids": {
+        "build_bytes": 106110976,
+        "build_ms": 1193.1611250038259,
+        "query": {
+          "avg_ms": 1.9285800616489723,
+          "count": 50,
+          "p50_ms": 1.3746875047218055,
+          "p95_ms": 1.915342014399357,
+          "qps": 518.5161974271274
+        }
+      },
+      "stats": {
+        "documents": 171332,
+        "queries": 50,
+        "query_tokens": 404,
+        "tokens": 20231413,
+        "vocab_size": 174893
+      },
+      "wall_time_s": 37.0468638339953
+    },
+    "webis-touche2020": {
+      "dataset": "webis-touche2020",
+      "official_qps": 60.59,
+      "psql_bm25s_ids": {
+        "build_bytes": 338108416,
+        "build_ms": 4545.556124998257,
+        "query": {
+          "avg_ms": 4.822508530567723,
+          "count": 49,
+          "p50_ms": 2.024041983531788,
+          "p95_ms": 2.6886422012466937,
+          "qps": 207.36096030964956
+        }
+      },
+      "stats": {
+        "documents": 382545,
+        "queries": 49,
+        "query_tokens": 246,
+        "tokens": 74180347,
+        "vocab_size": 354228
+      },
+      "wall_time_s": 156.27435949997744
     }
   },
   "top_k": 1000
