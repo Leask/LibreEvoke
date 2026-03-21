@@ -9,7 +9,8 @@ current project reference:
 
 - `official-beir-ids-current-2026-03-21.json`
   Current official upstream-aligned BEIR run on `localhost` for the
-  `ids` path, using the lower-overhead result API.
+  `ids` path, using the lower-overhead result API. This file now
+  contains a complete `15/15` official-subset result set.
 
 ## `diagnostics/`
 
@@ -30,6 +31,6 @@ useful context:
 
 - `official-beir-ids-legacy-2026-03-20.json`
 
-This archived file is currently retained because it contains the last
-successful full-suite `fever` measurement, while the current canonical
-rerun hit a local invalid benchmark-database state on that dataset.
+This archived file is no longer part of the current project-status
+story. It is retained only as historical provenance for the earlier
+benchmark harness and earlier full-suite runs.
