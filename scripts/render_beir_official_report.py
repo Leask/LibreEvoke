@@ -19,10 +19,47 @@ def fmt_ratio(numerator: float | None, denominator: float | None) -> str:
     return f'{numerator / denominator:.2f}x'
 
 
+def fmt_delta(value: float | None, baseline: float | None) -> str:
+    if value is None or baseline is None:
+        return 'n/a'
+    delta = value - baseline
+    return f'{delta:+.2f}'
+
+
 def fmt_bytes(value: int | None) -> str:
     if value is None:
         return 'n/a'
     return f'{value:,}'
+
+
+def build_overview(results: dict) -> dict[str, int]:
+    total = len(results)
+    passed = 0
+    failed = 0
+    errors = 0
+
+    for entry in results.values():
+        if 'error' in entry:
+            errors += 1
+            continue
+
+        official = entry.get('official_qps')
+        ids = (
+            entry.get('psql_bm25s_ids', {})
+            .get('query', {})
+            .get('qps')
+        )
+        if ids is not None and official is not None and ids >= official:
+            passed += 1
+        else:
+            failed += 1
+
+    return {
+        'total': total,
+        'passed': passed,
+        'failed': failed,
+        'errors': errors,
+    }
 
 
 def build_summary_rows(results: dict) -> list[str]:
@@ -30,7 +67,8 @@ def build_summary_rows(results: dict) -> list[str]:
     for dataset, entry in results.items():
         if 'error' in entry:
             rows.append(
-                '| {dataset} | {official} | error | error | error | error | error |'.format(
+                '| {dataset} | {official} | error | error | error | error | '
+                'error | error |'.format(
                     dataset=dataset,
                     official=fmt_float(entry.get('official_qps')),
                 )
@@ -50,15 +88,19 @@ def build_summary_rows(results: dict) -> list[str]:
         )
         rows.append(
             '| {dataset} | {official} | {upstream} | {ids} | {ids_official} | '
-            '{ids_upstream} | {status} |'.format(
+            '{ids_gap} | {ids_upstream} | {status} |'.format(
                 dataset=dataset,
                 official=fmt_float(official),
                 upstream=fmt_float(upstream),
                 ids=fmt_float(ids),
                 ids_official=fmt_ratio(ids, official),
+                ids_gap=fmt_delta(ids, official),
                 ids_upstream=fmt_ratio(ids, upstream),
-                status='pass' if ids is not None and official is not None and ids >= official
-                else 'fail',
+                status=(
+                    'pass'
+                    if ids is not None and official is not None and ids >= official
+                    else 'fail'
+                ),
             )
         )
     return rows
@@ -97,6 +139,7 @@ def build_error_rows(results: dict) -> list[str]:
 
 def render_report(payload: dict, source_path: Path) -> str:
     results = payload.get('results', {})
+    overview = build_overview(results)
 
     lines = [
         '# Official BEIR Performance Comparison',
@@ -113,11 +156,19 @@ def render_report(payload: dict, source_path: Path) -> str:
         '',
         f'- `{payload.get("top_k", "n/a")}`',
         '',
+        'Coverage summary:',
+        '',
+        f'- datasets covered: `{overview["total"]}`',
+        f'- official target passed: `{overview["passed"]}`',
+        f'- below official target: `{overview["failed"]}`',
+        f'- benchmark errors: `{overview["errors"]}`',
+        '',
         '## Query Summary',
         '',
         '| Dataset | Official BM25S QPS | Local upstream QPS | '
-        'Local psql_bm25s ids QPS | ids vs official | ids vs local upstream | Status |',
-        '| --- | ---: | ---: | ---: | ---: | ---: | --- |',
+        'Local psql_bm25s ids QPS | ids vs official | gap vs official | '
+        'ids vs local upstream | Status |',
+        '| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |',
     ]
     lines.extend(build_summary_rows(results))
 

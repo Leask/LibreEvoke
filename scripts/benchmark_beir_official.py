@@ -17,7 +17,7 @@ from typing import Any
 
 import bm25s
 import psycopg
-from psycopg import sql
+from psycopg import conninfo, sql
 
 try:
     import beir.util
@@ -230,37 +230,63 @@ def benchmark_postgres_ids(
     corpus_id_tokens: list[list[int]],
     query_id_tokens: list[list[int]],
     top_k: int,
+    reuse_db: bool,
 ) -> dict[str, Any]:
     db_name = f'{DB_PREFIX}{dataset.replace("-", "_")}'
 
     with psycopg.connect(PG_DSN, autocommit=True) as conn:
         with conn.cursor() as cur:
             cur.execute(
-                sql.SQL('DROP DATABASE IF EXISTS {}').format(
-                    sql.Identifier(db_name)
+                'SELECT EXISTS ('
+                'SELECT 1 FROM pg_database WHERE datname = %s'
+                ')',
+                (db_name,),
+            )
+            exists = cur.fetchone()[0]
+            if exists and not reuse_db:
+                cur.execute(
+                    sql.SQL('DROP DATABASE {}').format(
+                        sql.Identifier(db_name)
+                    )
                 )
-            )
-            cur.execute(
-                sql.SQL('CREATE DATABASE {}').format(sql.Identifier(db_name))
-            )
+                exists = False
+            if not exists:
+                cur.execute(
+                    sql.SQL('CREATE DATABASE {}').format(
+                        sql.Identifier(db_name)
+                    )
+                )
 
-    db_dsn = PG_DSN.replace('dbname=postgres', f'dbname={db_name}')
+    db_dsn = conninfo.make_conninfo(
+        PG_DSN,
+        dbname=db_name,
+        application_name='psql_bm25s_bench',
+    )
     with psycopg.connect(db_dsn, autocommit=True) as conn:
         with conn.cursor() as cur:
-            cur.execute('CREATE EXTENSION psql_bm25s')
-            cur.execute('CREATE SCHEMA bench')
+            cur.execute('CREATE EXTENSION IF NOT EXISTS psql_bm25s')
+            cur.execute('CREATE SCHEMA IF NOT EXISTS bench')
             cur.execute(
-                'CREATE TABLE bench.docs_ids ('
+                'CREATE TABLE IF NOT EXISTS bench.docs_ids ('
                 'id integer PRIMARY KEY, '
                 'token_ids int4[] NOT NULL'
                 ')'
             )
 
-            with cur.copy(
-                'COPY bench.docs_ids (id, token_ids) FROM STDIN'
-            ) as copy:
-                for doc_id, token_ids in enumerate(corpus_id_tokens, start=1):
-                    copy.write_row((doc_id, token_ids))
+            cur.execute('SELECT count(*) FROM bench.docs_ids')
+            loaded_rows = cur.fetchone()[0]
+            if loaded_rows != len(corpus_id_tokens):
+                cur.execute('TRUNCATE bench.docs_ids')
+                with cur.copy(
+                    'COPY bench.docs_ids (id, token_ids) FROM STDIN'
+                ) as copy:
+                    for doc_id, token_ids in enumerate(
+                        corpus_id_tokens,
+                        start=1,
+                    ):
+                        copy.write_row((doc_id, token_ids))
+
+            cur.execute('DROP INDEX IF EXISTS bench.docs_ids_bm25_idx')
 
             started = time.perf_counter()
             cur.execute(
@@ -313,6 +339,7 @@ def maybe_benchmark_postgres_text(
     query_id_tokens: list[list[int]],
     vocab_by_id: list[str],
     top_k: int,
+    reuse_db: bool,
 ) -> dict[str, Any]:
     db_name = f'{DB_PREFIX}{dataset.replace("-", "_")}_text'
 
@@ -322,31 +349,56 @@ def maybe_benchmark_postgres_text(
     with psycopg.connect(PG_DSN, autocommit=True) as conn:
         with conn.cursor() as cur:
             cur.execute(
-                sql.SQL('DROP DATABASE IF EXISTS {}').format(
-                    sql.Identifier(db_name)
+                'SELECT EXISTS ('
+                'SELECT 1 FROM pg_database WHERE datname = %s'
+                ')',
+                (db_name,),
+            )
+            exists = cur.fetchone()[0]
+            if exists and not reuse_db:
+                cur.execute(
+                    sql.SQL('DROP DATABASE {}').format(
+                        sql.Identifier(db_name)
+                    )
                 )
-            )
-            cur.execute(
-                sql.SQL('CREATE DATABASE {}').format(sql.Identifier(db_name))
-            )
+                exists = False
+            if not exists:
+                cur.execute(
+                    sql.SQL('CREATE DATABASE {}').format(
+                        sql.Identifier(db_name)
+                    )
+                )
 
-    db_dsn = PG_DSN.replace('dbname=postgres', f'dbname={db_name}')
+    db_dsn = conninfo.make_conninfo(
+        PG_DSN,
+        dbname=db_name,
+        application_name='psql_bm25s_bench',
+    )
     with psycopg.connect(db_dsn, autocommit=True) as conn:
         with conn.cursor() as cur:
-            cur.execute('CREATE EXTENSION psql_bm25s')
-            cur.execute('CREATE SCHEMA bench')
+            cur.execute('CREATE EXTENSION IF NOT EXISTS psql_bm25s')
+            cur.execute('CREATE SCHEMA IF NOT EXISTS bench')
             cur.execute(
-                'CREATE TABLE bench.docs_tokens ('
+                'CREATE TABLE IF NOT EXISTS bench.docs_tokens ('
                 'id integer PRIMARY KEY, '
                 'tokens text[] NOT NULL'
                 ')'
             )
 
-            with cur.copy(
-                'COPY bench.docs_tokens (id, tokens) FROM STDIN'
-            ) as copy:
-                for doc_id, token_ids in enumerate(corpus_id_tokens, start=1):
-                    copy.write_row((doc_id, decode(token_ids)))
+            cur.execute('SELECT count(*) FROM bench.docs_tokens')
+            loaded_rows = cur.fetchone()[0]
+            if loaded_rows != len(corpus_id_tokens):
+                cur.execute('TRUNCATE bench.docs_tokens')
+                with cur.copy(
+                    'COPY bench.docs_tokens (id, tokens) FROM STDIN'
+                ) as copy:
+                    for doc_id, token_ids in enumerate(
+                        corpus_id_tokens,
+                        start=1,
+                    ):
+                        copy.write_row((doc_id, decode(token_ids)))
+
+            cur.execute('DROP INDEX IF EXISTS bench.docs_tokens_bm25_idx')
 
             started = time.perf_counter()
             cur.execute(
@@ -461,6 +513,7 @@ def run_dataset(
     path_mode: str,
     datasets_dir: Path,
     top_k: int,
+    reuse_db: bool,
 ) -> dict[str, Any]:
     corpus_ids, corpus_texts, query_texts = load_dataset(dataset, datasets_dir)
     corpus_tokenized, query_ids, vocab_by_id = tokenize_dataset(
@@ -483,6 +536,7 @@ def run_dataset(
             corpus_tokenized.ids,
             query_ids,
             top_k,
+            reuse_db,
         ),
     }
     if path_mode == 'both':
@@ -492,6 +546,7 @@ def run_dataset(
             query_ids,
             vocab_by_id,
             top_k,
+            reuse_db,
         )
 
     del corpus_ids
@@ -550,6 +605,11 @@ def parse_args() -> argparse.Namespace:
         action='store_true',
         help='Stop immediately when a dataset benchmark fails.',
     )
+    parser.add_argument(
+        '--reuse-db',
+        action='store_true',
+        help='Reuse loaded benchmark databases when they already exist.',
+    )
     return parser.parse_args()
 
 
@@ -573,6 +633,7 @@ def main() -> int:
                 args.path_mode,
                 args.datasets_dir,
                 args.top_k,
+                args.reuse_db,
             )
             payload['results'][dataset]['wall_time_s'] = (
                 time.perf_counter() - started
