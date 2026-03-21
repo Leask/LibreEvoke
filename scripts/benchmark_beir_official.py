@@ -7,7 +7,9 @@ import gc
 import json
 import math
 import os
+import shutil
 import statistics
+import subprocess
 import sys
 import time
 import traceback
@@ -74,6 +76,7 @@ DEFAULT_RESULTS_DIR = Path('benchmarks')
 DEFAULT_DATASETS_DIR = Path('/tmp/psql_bm25s_beir')
 PG_DSN = os.environ.get('PSQL_BM25S_BENCH_DSN', 'dbname=postgres')
 DB_PREFIX = 'psql_bm25s_official_'
+ARIA2C = shutil.which('aria2c')
 
 
 @dataclass
@@ -449,9 +452,7 @@ def load_dataset(
     dataset: str,
     datasets_dir: Path,
 ) -> tuple[list[str], list[str]]:
-    data_path = Path(
-        beir.util.download_and_unzip(BASE_URL.format(dataset), str(datasets_dir))
-    )
+    data_path = download_and_unpack_dataset(dataset, datasets_dir)
     if dataset == 'cqadupstack':
         merge_cqadupstack(data_path)
 
@@ -463,6 +464,44 @@ def load_dataset(
     corpus_texts = [combine_doc_text(row) for row in corpus.values()]
     query_texts = list(queries.values())
     return corpus_ids, corpus_texts, query_texts
+
+
+def download_and_unpack_dataset(dataset: str, datasets_dir: Path) -> Path:
+    url = BASE_URL.format(dataset)
+    datasets_dir.mkdir(parents=True, exist_ok=True)
+    zip_path = datasets_dir / f'{dataset}.zip'
+    data_path = datasets_dir / dataset
+
+    if not zip_path.exists() and ARIA2C is None:
+        return Path(beir.util.download_and_unzip(url, str(datasets_dir)))
+
+    if ARIA2C is not None and not data_path.exists():
+        subprocess.run(
+            [
+                ARIA2C,
+                '--allow-overwrite=false',
+                '--auto-file-renaming=false',
+                '--continue=true',
+                '--file-allocation=none',
+                '--max-connection-per-server=16',
+                '--min-split-size=16M',
+                '--split=16',
+                '--summary-interval=5',
+                '--dir',
+                str(datasets_dir),
+                '--out',
+                zip_path.name,
+                url,
+            ],
+            check=True,
+        )
+        beir.util.unzip(str(zip_path), str(datasets_dir))
+        return data_path
+
+    if not data_path.exists():
+        beir.util.unzip(str(zip_path), str(datasets_dir))
+
+    return data_path
 
 
 def tokenize_dataset(
