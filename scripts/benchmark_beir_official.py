@@ -1,0 +1,607 @@
+#!/usr/bin/env python3
+
+from __future__ import annotations
+
+import argparse
+import gc
+import json
+import math
+import os
+import statistics
+import sys
+import time
+import traceback
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any
+
+import bm25s
+import psycopg
+from psycopg import sql
+
+try:
+    import beir.util
+    from beir.datasets.data_loader import GenericDataLoader
+    import Stemmer
+except ImportError as exc:  # pragma: no cover - runtime dependency check
+    raise SystemExit(
+        'This script requires optional benchmark dependencies. '
+        'Install them in the benchmark environment with:\n'
+        '  pip install beir PyStemmer tqdm\n'
+        f'Import error: {exc}'
+    ) from exc
+
+
+BASE_URL = (
+    'https://public.ukp.informatik.tu-darmstadt.de/thakur/BEIR/datasets/{}.zip'
+)
+OFFICIAL_QPS = {
+    'arguana': 573.91,
+    'climate-fever': 13.09,
+    'cqadupstack': 170.91,
+    'dbpedia-entity': 13.44,
+    'fever': 20.19,
+    'fiqa': 717.78,
+    'hotpotqa': 20.88,
+    'msmarco': 12.20,
+    'nfcorpus': 1196.16,
+    'nq': 41.85,
+    'quora': 272.04,
+    'scidocs': 767.05,
+    'scifact': 1317.12,
+    'trec-covid': 85.64,
+    'webis-touche2020': 60.59,
+}
+OFFICIAL_ORDER = [
+    'arguana',
+    'climate-fever',
+    'cqadupstack',
+    'dbpedia-entity',
+    'fever',
+    'fiqa',
+    'hotpotqa',
+    'msmarco',
+    'nfcorpus',
+    'nq',
+    'quora',
+    'scidocs',
+    'scifact',
+    'trec-covid',
+    'webis-touche2020',
+]
+TOP_K = 1000
+DEFAULT_RESULTS_DIR = Path('benchmarks')
+DEFAULT_DATASETS_DIR = Path('/tmp/psql_bm25s_beir')
+PG_DSN = os.environ.get('PSQL_BM25S_BENCH_DSN', 'dbname=postgres')
+DB_PREFIX = 'psql_bm25s_official_'
+
+
+@dataclass
+class QueryStats:
+    avg_ms: float
+    p50_ms: float
+    p95_ms: float
+    qps: float
+    count: int
+
+
+def percentile(values: list[float], q: float) -> float:
+    if not values:
+        return math.nan
+    if len(values) == 1:
+        return values[0]
+    index = (len(values) - 1) * q
+    lower = math.floor(index)
+    upper = math.ceil(index)
+    if lower == upper:
+        return values[lower]
+    weight = index - lower
+    return values[lower] * (1.0 - weight) + values[upper] * weight
+
+
+def summarize_latencies(latencies_ms: list[float]) -> QueryStats:
+    ordered = sorted(latencies_ms)
+    avg_ms = statistics.fmean(latencies_ms)
+    return QueryStats(
+        avg_ms=avg_ms,
+        p50_ms=percentile(ordered, 0.50),
+        p95_ms=percentile(ordered, 0.95),
+        qps=1000.0 / avg_ms if avg_ms > 0 else math.nan,
+        count=len(latencies_ms),
+    )
+
+
+def combine_doc_text(row: dict[str, Any]) -> str:
+    title = (row.get('title') or '').strip()
+    text = (row.get('text') or '').strip()
+    if title and text:
+        return f'{title}\n{text}'
+    return title or text
+
+
+def merge_cqadupstack(data_path: Path) -> None:
+    corpus_path = data_path / 'corpus.jsonl'
+    if not corpus_path.exists():
+        corpus_files = sorted(data_path.glob('*/corpus.jsonl'))
+        with corpus_path.open('w', encoding='utf-8') as handle:
+            for file in corpus_files:
+                corpus_name = file.parent.name
+                with file.open('r', encoding='utf-8') as src:
+                    for line in src:
+                        row = json.loads(line)
+                        row['_id'] = f'{corpus_name}_{row["_id"]}'
+                        handle.write(json.dumps(row))
+                        handle.write('\n')
+
+    queries_path = data_path / 'queries.jsonl'
+    if not queries_path.exists():
+        query_files = sorted(data_path.glob('*/queries.jsonl'))
+        with queries_path.open('w', encoding='utf-8') as handle:
+            for file in query_files:
+                corpus_name = file.parent.name
+                with file.open('r', encoding='utf-8') as src:
+                    for line in src:
+                        row = json.loads(line)
+                        row['_id'] = f'{corpus_name}_{row["_id"]}'
+                        handle.write(json.dumps(row))
+                        handle.write('\n')
+
+    qrels_path = data_path / 'qrels' / 'test.tsv'
+    qrels_path.parent.mkdir(parents=True, exist_ok=True)
+    if not qrels_path.exists():
+        qrel_files = sorted(data_path.glob('*/qrels/test.tsv'))
+        with qrels_path.open('w', encoding='utf-8') as handle:
+            handle.write('query-id\tcorpus-id\tscore\n')
+            for file in qrel_files:
+                corpus_name = file.parent.parent.name
+                with file.open('r', encoding='utf-8') as src:
+                    next(src)
+                    for line in src:
+                        qid, cid, score = line.rstrip('\n').split('\t')
+                        handle.write(
+                            f'{corpus_name}_{qid}\t{corpus_name}_{cid}\t{score}\n'
+                        )
+
+
+def make_output_path(results_dir: Path) -> Path:
+    stamp = time.strftime('%Y%m%d-%H%M%S')
+    return results_dir / f'beir-official-{stamp}.json'
+
+
+def load_existing_results(output_path: Path) -> dict[str, Any]:
+    if output_path.exists():
+        return json.loads(output_path.read_text(encoding='utf-8'))
+
+    return {
+        'created_at': time.strftime('%Y-%m-%d %H:%M:%S'),
+        'official_source': (
+            'https://github.com/xhluca/bm25-benchmarks '
+            '(BM25S single-threaded table)'
+        ),
+        'top_k': TOP_K,
+        'paths': [],
+        'results': {},
+    }
+
+
+def persist_results(output_path: Path, payload: dict[str, Any]) -> None:
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_text(
+        json.dumps(payload, indent=2, sort_keys=True),
+        encoding='utf-8',
+    )
+
+
+def benchmark_upstream(
+    corpus_ids: list[str],
+    corpus_tokenized: Any,
+    query_ids: list[list[int]],
+    top_k: int,
+) -> dict[str, Any]:
+    retriever = bm25s.BM25(method='lucene', idf_method='lucene')
+
+    started = time.perf_counter()
+    retriever.index(corpus_tokenized, leave_progress=False)
+    build_ms = (time.perf_counter() - started) * 1000.0
+
+    started = time.perf_counter()
+    retriever.retrieve(
+        query_ids,
+        corpus=corpus_ids,
+        k=top_k,
+        return_as='tuple',
+        n_threads=1,
+    )
+    query_ms = (time.perf_counter() - started) * 1000.0
+    qps = len(query_ids) / (query_ms / 1000.0)
+
+    return {
+        'build_ms': build_ms,
+        'query': {
+            'count': len(query_ids),
+            'total_ms': query_ms,
+            'qps': qps,
+        },
+    }
+
+
+def benchmark_postgres_ids(
+    dataset: str,
+    corpus_id_tokens: list[list[int]],
+    query_id_tokens: list[list[int]],
+    top_k: int,
+) -> dict[str, Any]:
+    db_name = f'{DB_PREFIX}{dataset.replace("-", "_")}'
+
+    with psycopg.connect(PG_DSN, autocommit=True) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                sql.SQL('DROP DATABASE IF EXISTS {}').format(
+                    sql.Identifier(db_name)
+                )
+            )
+            cur.execute(
+                sql.SQL('CREATE DATABASE {}').format(sql.Identifier(db_name))
+            )
+
+    db_dsn = PG_DSN.replace('dbname=postgres', f'dbname={db_name}')
+    with psycopg.connect(db_dsn, autocommit=True) as conn:
+        with conn.cursor() as cur:
+            cur.execute('CREATE EXTENSION psql_bm25s')
+            cur.execute('CREATE SCHEMA bench')
+            cur.execute(
+                'CREATE TABLE bench.docs_ids ('
+                'id integer PRIMARY KEY, '
+                'token_ids int4[] NOT NULL'
+                ')'
+            )
+
+            with cur.copy(
+                'COPY bench.docs_ids (id, token_ids) FROM STDIN'
+            ) as copy:
+                for doc_id, token_ids in enumerate(corpus_id_tokens, start=1):
+                    copy.write_row((doc_id, token_ids))
+
+            started = time.perf_counter()
+            cur.execute(
+                """
+                CREATE INDEX docs_ids_bm25_idx
+                ON bench.docs_ids USING psql_bm25s (token_ids)
+                WITH (
+                    method = 'lucene',
+                    idf_method = 'lucene',
+                    k1 = 1.5,
+                    b = 0.75,
+                    delta = 0.5,
+                    create_empty_token = true
+                )
+                """
+            )
+            build_ms = (time.perf_counter() - started) * 1000.0
+            cur.execute(
+                "SELECT pg_relation_size('bench.docs_ids_bm25_idx'::regclass)"
+            )
+            build_bytes = cur.fetchone()[0]
+
+            latencies_ms: list[float] = []
+            query_sql = """
+                SELECT count(*), sum(score)
+                FROM public.psql_bm25s_search_ids(
+                    'bench.docs_ids_bm25_idx'::regclass,
+                    %s,
+                    %s,
+                    NULL
+                )
+            """
+            for query_ids in query_id_tokens:
+                started = time.perf_counter()
+                cur.execute(query_sql, (query_ids, top_k))
+                cur.fetchone()
+                latencies_ms.append((time.perf_counter() - started) * 1000.0)
+
+            query = asdict(summarize_latencies(latencies_ms))
+            return {
+                'build_ms': build_ms,
+                'build_bytes': build_bytes,
+                'query': query,
+            }
+
+
+def maybe_benchmark_postgres_text(
+    dataset: str,
+    corpus_id_tokens: list[list[int]],
+    query_id_tokens: list[list[int]],
+    vocab_by_id: list[str],
+    top_k: int,
+) -> dict[str, Any]:
+    db_name = f'{DB_PREFIX}{dataset.replace("-", "_")}_text'
+
+    def decode(ids: list[int]) -> list[str]:
+        return [vocab_by_id[token_id] for token_id in ids]
+
+    with psycopg.connect(PG_DSN, autocommit=True) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                sql.SQL('DROP DATABASE IF EXISTS {}').format(
+                    sql.Identifier(db_name)
+                )
+            )
+            cur.execute(
+                sql.SQL('CREATE DATABASE {}').format(sql.Identifier(db_name))
+            )
+
+    db_dsn = PG_DSN.replace('dbname=postgres', f'dbname={db_name}')
+    with psycopg.connect(db_dsn, autocommit=True) as conn:
+        with conn.cursor() as cur:
+            cur.execute('CREATE EXTENSION psql_bm25s')
+            cur.execute('CREATE SCHEMA bench')
+            cur.execute(
+                'CREATE TABLE bench.docs_tokens ('
+                'id integer PRIMARY KEY, '
+                'tokens text[] NOT NULL'
+                ')'
+            )
+
+            with cur.copy(
+                'COPY bench.docs_tokens (id, tokens) FROM STDIN'
+            ) as copy:
+                for doc_id, token_ids in enumerate(corpus_id_tokens, start=1):
+                    copy.write_row((doc_id, decode(token_ids)))
+
+            started = time.perf_counter()
+            cur.execute(
+                """
+                CREATE INDEX docs_tokens_bm25_idx
+                ON bench.docs_tokens USING psql_bm25s (tokens)
+                WITH (
+                    method = 'lucene',
+                    idf_method = 'lucene',
+                    k1 = 1.5,
+                    b = 0.75,
+                    delta = 0.5
+                )
+                """
+            )
+            build_ms = (time.perf_counter() - started) * 1000.0
+            cur.execute(
+                "SELECT pg_relation_size('bench.docs_tokens_bm25_idx'::regclass)"
+            )
+            build_bytes = cur.fetchone()[0]
+
+            latencies_ms: list[float] = []
+            query_sql = """
+                SELECT count(*), sum(score)
+                FROM public.psql_bm25s_search_tokens(
+                    'bench.docs_tokens_bm25_idx'::regclass,
+                    %s,
+                    %s,
+                    NULL
+                )
+            """
+            for query_ids in query_id_tokens:
+                query_tokens = decode(query_ids)
+                started = time.perf_counter()
+                cur.execute(query_sql, (query_tokens, top_k))
+                cur.fetchone()
+                latencies_ms.append((time.perf_counter() - started) * 1000.0)
+
+            query = asdict(summarize_latencies(latencies_ms))
+            return {
+                'build_ms': build_ms,
+                'build_bytes': build_bytes,
+                'query': query,
+            }
+
+
+def load_dataset(
+    dataset: str,
+    datasets_dir: Path,
+) -> tuple[list[str], list[str]]:
+    data_path = Path(
+        beir.util.download_and_unzip(BASE_URL.format(dataset), str(datasets_dir))
+    )
+    if dataset == 'cqadupstack':
+        merge_cqadupstack(data_path)
+
+    split = 'dev' if dataset == 'msmarco' else 'test'
+    corpus, queries, _ = GenericDataLoader(data_folder=str(data_path)).load(
+        split=split
+    )
+    corpus_ids = list(corpus.keys())
+    corpus_texts = [combine_doc_text(row) for row in corpus.values()]
+    query_texts = list(queries.values())
+    return corpus_ids, corpus_texts, query_texts
+
+
+def tokenize_dataset(
+    corpus_texts: list[str],
+    query_texts: list[str],
+) -> tuple[Any, list[list[int]], list[str]]:
+    tokenizer = bm25s.tokenization.Tokenizer(
+        stopwords='en',
+        stemmer=Stemmer.Stemmer('english'),
+    )
+    corpus_tokenized = tokenizer.tokenize(
+        corpus_texts,
+        update_vocab=True,
+        return_as='tuple',
+    )
+    query_ids = tokenizer.tokenize(
+        query_texts,
+        update_vocab=False,
+        return_as='ids',
+    )
+
+    vocab_by_id = [''] * len(corpus_tokenized.vocab)
+    for token, token_id in corpus_tokenized.vocab.items():
+        vocab_by_id[token_id] = token
+
+    return corpus_tokenized, query_ids, vocab_by_id
+
+
+def dataset_stats(
+    corpus_tokenized: Any,
+    query_ids: list[list[int]],
+) -> dict[str, Any]:
+    num_docs = len(corpus_tokenized.ids)
+    num_tokens = sum(len(doc_ids) for doc_ids in corpus_tokenized.ids)
+    num_queries = len(query_ids)
+    num_query_tokens = sum(len(ids) for ids in query_ids)
+    return {
+        'documents': num_docs,
+        'queries': num_queries,
+        'tokens': num_tokens,
+        'query_tokens': num_query_tokens,
+        'vocab_size': len(corpus_tokenized.vocab),
+    }
+
+
+def run_dataset(
+    dataset: str,
+    path_mode: str,
+    datasets_dir: Path,
+    top_k: int,
+) -> dict[str, Any]:
+    corpus_ids, corpus_texts, query_texts = load_dataset(dataset, datasets_dir)
+    corpus_tokenized, query_ids, vocab_by_id = tokenize_dataset(
+        corpus_texts,
+        query_texts,
+    )
+
+    result = {
+        'dataset': dataset,
+        'official_qps': OFFICIAL_QPS[dataset],
+        'stats': dataset_stats(corpus_tokenized, query_ids),
+        'upstream_bm25s': benchmark_upstream(
+            corpus_ids,
+            corpus_tokenized,
+            query_ids,
+            top_k,
+        ),
+        'psql_bm25s_ids': benchmark_postgres_ids(
+            dataset,
+            corpus_tokenized.ids,
+            query_ids,
+            top_k,
+        ),
+    }
+    if path_mode == 'both':
+        result['psql_bm25s_text'] = maybe_benchmark_postgres_text(
+            dataset,
+            corpus_tokenized.ids,
+            query_ids,
+            vocab_by_id,
+            top_k,
+        )
+
+    del corpus_ids
+    del corpus_texts
+    del query_texts
+    del corpus_tokenized
+    del query_ids
+    del vocab_by_id
+    gc.collect()
+
+    return result
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description='Benchmark official upstream BEIR datasets.'
+    )
+    parser.add_argument(
+        '--datasets',
+        nargs='*',
+        default=OFFICIAL_ORDER,
+        choices=OFFICIAL_ORDER,
+        help='Datasets to benchmark. Defaults to the full official list.',
+    )
+    parser.add_argument(
+        '--path-mode',
+        default='ids',
+        choices=['ids', 'both'],
+        help='Benchmark ids only or ids plus text.',
+    )
+    parser.add_argument(
+        '--datasets-dir',
+        type=Path,
+        default=DEFAULT_DATASETS_DIR,
+        help='Directory used to cache BEIR dataset downloads.',
+    )
+    parser.add_argument(
+        '--output',
+        type=Path,
+        default=None,
+        help='JSON file for progressive benchmark results.',
+    )
+    parser.add_argument(
+        '--top-k',
+        type=int,
+        default=TOP_K,
+        help='Top-k used for retrieval benchmarking.',
+    )
+    parser.add_argument(
+        '--resume',
+        action='store_true',
+        help='Skip datasets already present in the output file.',
+    )
+    parser.add_argument(
+        '--stop-on-error',
+        action='store_true',
+        help='Stop immediately when a dataset benchmark fails.',
+    )
+    return parser.parse_args()
+
+
+def main() -> int:
+    args = parse_args()
+    output_path = args.output or make_output_path(DEFAULT_RESULTS_DIR)
+    payload = load_existing_results(output_path)
+    payload['paths'] = ['ids'] if args.path_mode == 'ids' else ['ids', 'text']
+    payload['top_k'] = args.top_k
+
+    for dataset in args.datasets:
+        if args.resume and dataset in payload['results']:
+            print(f'Skipping completed dataset: {dataset}', file=sys.stderr)
+            continue
+
+        print(f'=== {dataset} ===', file=sys.stderr)
+        started = time.perf_counter()
+        try:
+            payload['results'][dataset] = run_dataset(
+                dataset,
+                args.path_mode,
+                args.datasets_dir,
+                args.top_k,
+            )
+            payload['results'][dataset]['wall_time_s'] = (
+                time.perf_counter() - started
+            )
+        except Exception as exc:  # pragma: no cover - benchmark failure path
+            payload['results'][dataset] = {
+                'dataset': dataset,
+                'official_qps': OFFICIAL_QPS[dataset],
+                'error': str(exc),
+                'traceback': traceback.format_exc(),
+                'wall_time_s': time.perf_counter() - started,
+            }
+            persist_results(output_path, payload)
+            print(
+                f'Benchmark failed for {dataset}: {exc}',
+                file=sys.stderr,
+            )
+            if args.stop_on_error:
+                raise
+
+        persist_results(output_path, payload)
+        print(
+            json.dumps(payload['results'][dataset], indent=2, sort_keys=True),
+            file=sys.stderr,
+        )
+
+    print(json.dumps(payload, indent=2, sort_keys=True))
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
