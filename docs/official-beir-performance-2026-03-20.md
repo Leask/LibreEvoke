@@ -22,6 +22,34 @@ Coverage summary:
 - median ids/official ratio: `3.42x`
 - maximum ids/official ratio: `10.39x`
 
+This document reflects the last full 15-dataset official sweep. It has
+not been fully rerun after the most recent sparse-path optimization
+follow-up.
+
+## Current HEAD Spot-Check
+
+The latest `HEAD` was rerun on `scifact` only, using the same
+official-style harness and settings as the sweep. The original sweep
+recorded:
+
+- `scifact` ids QPS: `2299.18`
+- `scifact` ids build ms: `49.846`
+
+Three current-`HEAD` reruns produced:
+
+| Run | Build ms | Avg ms | P95 ms | QPS |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 45.662 | 0.4247 | 0.5644 | 2354.77 |
+| 2 | 46.955 | 0.3628 | 0.4485 | 2756.71 |
+| 3 | 49.508 | 0.3639 | 0.4594 | 2747.97 |
+
+Median current-`HEAD` result:
+
+- build: `46.955 ms`
+- query: `2747.97 QPS`
+- delta vs sweep `scifact`: `+19.5%`
+- ratio vs official upstream `scifact`: `2.09x`
+
 ## Query Summary
 
 | Dataset | Official BM25S QPS | Local upstream QPS | Local psql_bm25s ids QPS | ids vs official | gap vs official | ids vs local upstream | Status |

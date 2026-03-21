@@ -1,6 +1,7 @@
 # BEIR SciFact Performance
 
 Date: 2026-03-20
+Updated: 2026-03-21
 
 ## Scope
 
@@ -31,6 +32,40 @@ Compared paths:
 
 The PostgreSQL side used a fresh benchmark database on the local
 instance.
+
+## Current HEAD Spot-Check
+
+After the later sparse-path and visibility-path follow-up work, the
+official-style `scifact` benchmark was rerun on the current `HEAD`
+three times with the same settings used by
+`scripts/benchmark_beir_official.py`:
+
+- top-k: `1000`
+- measured queries: `300`
+- path: `psql_bm25s ids`
+- benchmark style: official-comparison harness, local PostgreSQL only
+
+The original full official sweep recorded `2299.18 QPS` for
+`psql_bm25s ids` on `scifact`. The three current-`HEAD` spot-check runs
+produced:
+
+| Run | Build ms | Avg ms | P50 ms | P95 ms | QPS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 45.662 | 0.4247 | 0.4098 | 0.5644 | 2354.77 |
+| 2 | 46.955 | 0.3628 | 0.3551 | 0.4485 | 2756.71 |
+| 3 | 49.508 | 0.3639 | 0.3570 | 0.4594 | 2747.97 |
+
+Using the median of those three reruns:
+
+| Metric | Sweep baseline | Current HEAD median | Delta |
+| --- | ---: | ---: | ---: |
+| Build ms | 49.846 | 46.955 | 1.06x faster |
+| Avg latency | 0.4349 ms | 0.3639 ms | 1.20x faster |
+| QPS | 2299.18 | 2747.97 | +448.79 |
+
+That puts the current `HEAD` at about `1.20x` the previous `scifact`
+official-sweep baseline and about `2.09x` the official upstream
+reference (`1317.12 QPS`).
 
 ## Before And After Optimization
 
@@ -104,6 +139,12 @@ benchmark-harness result, not a universal conclusion. The important
 result is that the PostgreSQL integration overhead is no longer the
 dominant limiter on this workload.
 
+The follow-up `scifact` reruns also show that there was still a smaller,
+but real, amount of fixed query overhead left after the first cache
+rewrite. The sparse candidate-only top-k path and the lower-overhead
+visibility fetch path recovered another roughly `20%` on this official
+comparison workload.
+
 ## Remaining Caveats
 
 1. This is still a single-machine, warm-cache benchmark.
@@ -123,6 +164,8 @@ On BEIR `scifact`:
 - `psql_bm25s text[]` improved by about 98x
 - the PostgreSQL query path is no longer obviously bottlenecked by
   repeated index reload and deserialization
+- the later sparse-path follow-up improved the official-harness
+  `scifact` ids path from `2299.18 QPS` to a `2747.97 QPS` 3-run median
 
 The next meaningful performance step is no longer “make single-query
 search much faster”. It should be one of:
