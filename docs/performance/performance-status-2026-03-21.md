@@ -2,13 +2,15 @@
 
 Date: 2026-03-21
 
-Commit under test:
+Current benchmark/reference commits:
 
-- `92f4d7c`
+- extension/query-path state under measurement: `92f4d7c`
+- benchmark harness hardening for rerun/resume: `065a882`
 
 Primary benchmark raw data:
 
 - `benchmarks/canonical/official-beir-ids-current-2026-03-21.json`
+- `benchmarks/canonical/official-beir-text-current-2026-03-21.json`
 - `benchmarks/diagnostics/scifact-ids-spotcheck-2026-03-21.json`
 - `benchmarks/diagnostics/scifact-text-spotcheck-2026-03-21.json`
 - `benchmarks/diagnostics/scifact-upstream-spotcheck-2026-03-21.json`
@@ -19,49 +21,31 @@ Historical provenance:
 
 ## Executive Summary
 
-This project now has one complete current benchmark story for the
-performance-critical path that matters most today:
+This project now has two complete current canonical benchmark stories on
+`localhost` against the official upstream BEIR subset list:
 
-- official upstream-aligned BEIR suite
-- current `HEAD`
-- `localhost`
-- PostgreSQL 17.9
-- `int4[]` / `ids` query path
-- lower-overhead `psql_bm25s_search_ids_result(...)` API
-- `top_k = 1000`
-
-On that canonical benchmark, `psql_bm25s` now covers all 15 official
-BEIR subsets and beats the public upstream single-threaded BM25S
-baseline on all 15 of them.
+- `ids` path: `15/15` official datasets above the public upstream BM25S
+  baseline
+- `text[]` path: `15/15` official datasets above the public upstream
+  BM25S baseline
 
 Current official-baseline comparison:
 
-- minimum ratio vs official public baseline: `1.33x`
-- median ratio vs official public baseline: `3.03x`
-- maximum ratio vs official public baseline: `17.69x`
+| Path | Datasets | Min ratio | Median ratio | Max ratio |
+| --- | ---: | ---: | ---: | ---: |
+| `ids` | 15/15 | `1.33x` | `3.03x` | `17.69x` |
+| `text[]` | 15/15 | `1.05x` | `2.60x` | `8.72x` |
 
-The lowest current ratios are:
+The practical read is now clear:
 
-- `scifact`: `1.33x`
-- `scidocs`: `1.37x`
-- `fiqa`: `1.54x`
-- `webis-touche2020`: `1.70x`
+- both canonical paths beat the public upstream target on the full
+  official suite
+- `ids` is still the better performance path and has the larger safety
+  margin
+- `text[]` is now benchmark-closed relative to the public target, but
+  it runs closer to the floor and pays materially higher build-path cost
 
-The largest corpora are also comfortably above the public target:
-
-- `msmarco`: `8.26x`
-- `fever`: `7.37x`
-- `climate-fever`: `6.51x`
-- `hotpotqa`: `5.58x`
-- `nq`: `5.24x`
-
-The canonical `ids` run built about `9.16 GiB` of index data across the
-15 official datasets and spent about `177.6 seconds` in total index
-build time.
-
-The same-machine diagnostic spot-check on BEIR `scifact` explains the
-remaining integration cost more honestly than the public upstream table
-does:
+Representative same-machine `scifact` spot-check:
 
 - local upstream `bm25s`: `3179.18 QPS`
 - local `psql_bm25s ids`: `3249.22 QPS`
@@ -75,14 +59,13 @@ That means:
 - the remaining performance loss is mostly PostgreSQL integration
   overhead, not BM25 scoring math
 
-The short practical read is:
+The most decision-useful conclusion is:
 
-- `int4[]` plus `psql_bm25s_search_ids_result(...)` is ready to be
-  treated as meeting the public upstream performance target
-- `text[]` looks viable and competitive, but it does not yet have a full
-  15-dataset official rerun
-- the current benchmark story is strong for the `ids` path and still
-  incomplete for full-suite `text[]`
+- public official target: met on both `ids` and `text[]`
+- highest-throughput recommendation today: still `int4[]` plus
+  `psql_bm25s_search_ids_result(...)`
+- strongest remaining caveat: `text[]` is now acceptable and benchmarked
+  end to end, but it still has less headroom and more build overhead
 
 ## Scope And Benchmark Policy
 
@@ -95,8 +78,9 @@ These are the numbers that should be cited for current project status:
 - official BEIR subset list from upstream `bm25-benchmarks`
 - current `HEAD` on `localhost`
 - PostgreSQL 17.9
-- query path: `ids`
-- SQL surface: `psql_bm25s_search_ids_result(...)`
+- query paths: `ids` and `text[]`
+- SQL surface: `psql_bm25s_search_ids_result(...)` and
+  `psql_bm25s_search_tokens_result(...)`
 - top-k: `1000`
 
 This is the strongest current answer to:
@@ -108,12 +92,13 @@ These numbers are important for engineering judgment, but they are not
 the primary ship criterion:
 
 - same-machine `scifact` spot-checks
-- `text[]` spot-checks
 - local upstream reruns
+- cross-path observations where `ids` and `text[]` were collected in
+  separate long benchmark runs
 
 This is the strongest current answer to:
 "How much performance is still left on the table relative to pure
-upstream on the same machine?"
+upstream and relative to the cheaper `ids` path?"
 
 ### 3. Archive
 
@@ -141,7 +126,7 @@ Important environment note:
 - large gaps vs public upstream README numbers are often dominated by
   environment differences, not by algorithmic superiority
 
-## Canonical Official BEIR Result
+## Canonical Official BEIR Result: `ids`
 
 Reference source:
 
@@ -163,7 +148,7 @@ Current status:
 - current benchmark-environment failures: `0`
 - current measurements below official target: `0`
 
-### Official BEIR Table
+### Official BEIR Table: `ids`
 
 | Dataset | Official QPS | Current ids QPS | Ratio | Build ms | Index bytes | Status |
 | --- | ---: | ---: | ---: | ---: | ---: | --- |
@@ -183,59 +168,87 @@ Current status:
 | `trec-covid` | 85.64 | 188.37 | 2.20x | 2,388.12 | 106,110,976 | pass |
 | `webis-touche2020` | 60.59 | 103.15 | 1.70x | 7,203.63 | 338,108,416 | pass |
 
-### Current Canonical Read
+### Current Canonical Read: `ids`
 
-The official-table conclusion is now simple:
+`ids` remains the strongest path in the project.
 
-- the current `ids` path passes `15/15`
-- the current lower bound is still above target at `1.33x`
-- there is no remaining current canonical benchmark failure to explain
-
-The most useful low-end reference points are:
-
-- `scifact` at `1.33x`
-- `scidocs` at `1.37x`
-- `fiqa` at `1.54x`
-- `webis-touche2020` at `1.70x`
-
-These matter more than the maximum-ratio rows, because they define the
-practical safety margin against the official baseline.
-
-The build/storage cost is also clear enough to be actionable:
-
+- lower bound: `scifact` at `1.33x`
+- next closest rows: `scidocs` at `1.37x`, `fiqa` at `1.54x`
 - total canonical build time: about `177.6 seconds`
 - total canonical stored index size: about `9.16 GiB`
-- dominant build/storage workloads:
-  - `msmarco`: `2.13 GiB`, `54.7 s`
-  - `climate-fever`: `1.90 GiB`, `20.3 s`
-  - `fever`: `1.90 GiB`, `31.0 s`
-  - `hotpotqa`: `1.11 GiB`, `24.4 s`
-  - `dbpedia-entity`: `1.07 GiB`, `9.9 s`
 
-That means the project's query story is strong, but large-corpus build
-cost is still a real part of the operational profile and should not be
-hidden behind QPS-only summaries.
+Largest `ids` build/storage workloads:
 
-### `fever` Status
+- `msmarco`: `2.13 GiB`, `54.7 s`
+- `climate-fever`: `1.90 GiB`, `20.3 s`
+- `fever`: `1.90 GiB`, `31.0 s`
+- `hotpotqa`: `1.11 GiB`, `24.4 s`
+- `dbpedia-entity`: `1.07 GiB`, `9.9 s`
 
-`fever` is now back in the canonical set.
+## Canonical Official BEIR Result: `text[]`
 
-The earlier missing row was a benchmark-environment problem caused by an
-invalid local PostgreSQL benchmark database left behind by an interrupted
-run. That state was cleaned up, `fever` was rerun successfully, and the
-current canonical result is:
+Method:
 
-- `148.83 QPS`
-- `7.37x` the official public baseline
-- `1,899,126,784` bytes of index storage
-- `31.0 s` build time
+- datasets: all 15 official BEIR subsets
+- path: `text[]`
+- query API: `psql_bm25s_search_tokens_result(...)`
+- top-k: `1000`
+- benchmark database: local PostgreSQL instance
+- warm-cache, single-client function-call benchmark
 
-There is no current evidence of a `fever`-specific retrieval or
-throughput regression.
+Current status:
+
+- datasets attempted: `15`
+- current valid measurements: `15`
+- current benchmark-environment failures: `0`
+- current measurements below official target: `0`
+
+### Official BEIR Table: `text[]`
+
+| Dataset | Official QPS | Current text QPS | Ratio | Build ms | Index bytes | Status |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| `arguana` | 573.91 | 602.43 | 1.05x | 125.14 | 6,184,960 | pass |
+| `climate-fever` | 13.09 | 53.43 | 4.08x | 105,603.47 | 1,938,309,120 | pass |
+| `cqadupstack` | 170.91 | 388.60 | 2.27x | 7,359.28 | 237,551,616 | pass |
+| `dbpedia-entity` | 13.44 | 117.22 | 8.72x | 22,977.62 | 1,107,836,928 | pass |
+| `fever` | 20.19 | 137.58 | 6.81x | 62,807.24 | 1,938,284,544 | pass |
+| `fiqa` | 717.78 | 794.43 | 1.11x | 777.59 | 30,695,424 | pass |
+| `hotpotqa` | 20.88 | 102.91 | 4.93x | 29,183.01 | 1,144,209,408 | pass |
+| `msmarco` | 12.20 | 51.38 | 4.21x | 114,013.69 | 2,147,868,672 | pass |
+| `nfcorpus` | 1196.16 | 1834.45 | 1.53x | 85.26 | 3,424,256 | pass |
+| `nq` | 41.85 | 198.47 | 4.74x | 26,200.29 | 968,310,784 | pass |
+| `quora` | 272.04 | 498.26 | 1.83x | 554.27 | 36,896,768 | pass |
+| `scidocs` | 767.05 | 1728.96 | 2.25x | 370.02 | 17,973,248 | pass |
+| `scifact` | 1317.12 | 2795.01 | 2.12x | 96.88 | 4,538,368 | pass |
+| `trec-covid` | 85.64 | 287.02 | 3.35x | 2,319.58 | 108,158,976 | pass |
+| `webis-touche2020` | 60.59 | 157.71 | 2.60x | 8,754.58 | 342,736,896 | pass |
+
+### Current Canonical Read: `text[]`
+
+`text[]` now also passes the public target on the full suite, but the
+margin is thinner and the build path is heavier.
+
+- lower bound: `arguana` at `1.05x`
+- next closest rows: `fiqa` at `1.11x`, `nfcorpus` at `1.53x`
+- median ratio: `2.60x`
+- total canonical build time: about `381.2 seconds`
+- total canonical stored index size: about `9.35 GiB`
+
+Largest `text[]` build/storage workloads:
+
+- `msmarco`: `2.15 GiB`, `114.0 s`
+- `climate-fever`: `1.94 GiB`, `105.6 s`
+- `fever`: `1.94 GiB`, `62.8 s`
+- `hotpotqa`: `1.14 GiB`, `29.2 s`
+- `dbpedia-entity`: `1.11 GiB`, `23.0 s`
+
+This is the main reason `text[]` should now be described as "good
+enough and fully benchmarked against the public target", not as the
+fastest path in the system.
 
 ## Same-Machine `scifact` Spot-Check
 
-This is the most useful current diagnostic comparison for integration
+This is still the most useful diagnostic comparison for integration
 overhead:
 
 - same machine
@@ -256,11 +269,36 @@ What this means:
 
 - the `ids` path is already close enough to treat as solved for this
   representative workload
-- the `text[]` path is no longer dramatically behind, but it still pays
-  a measurable PostgreSQL/text-handling tax
-- the public upstream baseline is a weaker reference than the
-  same-machine upstream spot-check when the question is "what overhead is
-  left in the PostgreSQL wrapper?"
+- the `text[]` path is no longer missing benchmark coverage, but it
+  still pays a measurable PostgreSQL/text-handling tax
+- the public official baseline is much easier to satisfy than true
+  same-machine upstream parity
+
+## Benchmark Reliability Note
+
+The final `text[]` canonical set is complete and successful, but one
+real harness reliability issue did show up during collection:
+
+- the first `dbpedia-entity` `text[]` full-sweep run hit a transient
+  PostgreSQL error:
+  `could not read blocks ... Bad address`
+- the failing relation was `bench.docs_tokens`, not the serialized BM25
+  index relation itself
+- the table remained readable afterward
+- an isolated manual `CREATE INDEX` rerun succeeded
+- a dataset-only rerun also succeeded and produced the final canonical
+  row
+
+To make long-running sweeps recoverable, the benchmark harness now:
+
+- reruns failed datasets under `--resume` instead of treating any
+  present row as complete
+- supports `--retry-failures N`, which resets the affected benchmark DBs
+  before retry
+
+This issue should be treated as a benchmark-infrastructure reliability
+problem under long macOS runs, not as current evidence of a deterministic
+BM25 scoring or storage regression.
 
 ## What Performance Claims Are Justified Today
 
@@ -268,34 +306,34 @@ What this means:
 
 Yes.
 
-This is now a strong claim, not a provisional one. The current official
-localhost-aligned `ids` run covers all 15 official datasets and all 15
-beat the public upstream baseline.
+This is now a strong claim. The current official localhost-aligned
+`ids` run covers all 15 official datasets and all 15 beat the public
+upstream baseline.
 
-### 2. Same-machine parity with pure upstream for the `ids` path
+### 2. Public upstream target for the `text[]` path
 
-Mostly yes, based on the current representative `scifact` spot-check.
+Also yes.
 
-That is a much stricter test than the public official table. On that
-test, `psql_bm25s ids` is at `1.02x` local upstream throughput.
+This is new. The current official localhost-aligned `text[]` run also
+covers all 15 official datasets and all 15 beat the public upstream
+baseline.
 
-### 3. Full-suite official claim for the `text[]` path
+### 3. Same-machine parity with pure upstream
 
-Not yet.
+- `ids`: mostly yes on the current representative `scifact` spot-check
+- `text[]`: close, but not equal
 
-The `text[]` path looks good on representative diagnostics, but it does
-not yet have a full 15-dataset official rerun using the cleaned-up
-current harness. That means it should be described as promising and
-competitive, not yet as fully benchmark-closed in the same way as
-`ids`.
+This is a stricter question than the public official table, and it is
+still the right one when deciding whether obvious PostgreSQL wrapper
+overhead remains.
 
 ### 4. Native planner/operator performance
 
 Not yet.
 
-The current canonical benchmark measures the function-call query API.
-That is the right surface for the current project state, but it is not
-the same thing as final planner-driven operator/index-scan performance.
+The canonical benchmark still measures the function-call query API. That
+is the right surface for current project status, but it is not the same
+thing as final planner-driven operator/index-scan performance.
 
 ## Where Performance Is Still Lost
 
@@ -336,11 +374,12 @@ reuse and result-path cleanup.
 
 If someone only reads a few numbers, the most decision-useful ones are:
 
-1. Canonical `ids` ratio vs official baseline.
-   This is the project-level "are we already good enough?" metric.
+1. Canonical `ids` and `text[]` ratio vs official baseline.
+   This answers "are we already good enough?" for both supported public
+   query paths.
 
 2. Same-machine `scifact` vs local upstream.
-   This is the best current measure of remaining wrapper overhead.
+   This is still the best measure of remaining wrapper overhead.
 
 3. Build bytes and build time on the largest corpora.
    These are the most important numbers for operational planning.
@@ -355,20 +394,21 @@ If performance is the main concern today:
 
 - prefer `int4[]`
 - prefer `psql_bm25s_search_ids_result(...)`
-- treat `text[]` as competitive but still more overhead-sensitive
+- treat `text[]` as fully benchmarked and acceptable, but still not the
+  first choice for maximum throughput
 - do not use older SRF-based numbers as current references
 
 If the main requirement is "match or beat the public upstream benchmark
 table":
 
-- the `ids` path already satisfies that requirement
+- both `ids` and `text[]` now satisfy that requirement
 
 If the main requirement is "match pure upstream locally on every path":
 
 - `ids` is already close enough to treat as largely solved on current
   evidence
-- `text[]` still deserves one full official-suite rerun and possibly
-  more hot-path trimming
+- `text[]` is substantially better than before, but still carries a real
+  integration tax
 
 ## Retired Material
 

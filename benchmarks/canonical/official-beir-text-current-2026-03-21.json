@@ -326,6 +326,29 @@
         "vocab_size": 174893
       },
       "wall_time_s": 25.61984554200899
+    },
+    "webis-touche2020": {
+      "dataset": "webis-touche2020",
+      "official_qps": 60.59,
+      "psql_bm25s_text": {
+        "build_bytes": 342736896,
+        "build_ms": 8754.57579200156,
+        "query": {
+          "avg_ms": 6.340883510681439,
+          "count": 49,
+          "p50_ms": 2.1693330199923366,
+          "p95_ms": 3.177083400078117,
+          "qps": 157.70672940379131
+        }
+      },
+      "stats": {
+        "documents": 382545,
+        "queries": 49,
+        "query_tokens": 246,
+        "tokens": 74180347,
+        "vocab_size": 354228
+      },
+      "wall_time_s": 95.22609008397558
     }
   },
   "top_k": 1000

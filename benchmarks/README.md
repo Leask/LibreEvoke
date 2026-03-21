@@ -11,6 +11,10 @@ current project reference:
   Current official upstream-aligned BEIR run on `localhost` for the
   `ids` path, using the lower-overhead result API. This file now
   contains a complete `15/15` official-subset result set.
+- `official-beir-text-current-2026-03-21.json`
+  Current official upstream-aligned BEIR run on `localhost` for the
+  `text[]` path. This file also contains a complete `15/15`
+  official-subset result set.
 
 ## `diagnostics/`
 
