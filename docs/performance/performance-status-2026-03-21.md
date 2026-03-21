@@ -11,6 +11,8 @@ Primary benchmark raw data:
 
 - `benchmarks/canonical/official-beir-ids-current-2026-03-21.json`
 - `benchmarks/canonical/official-beir-text-current-2026-03-21.json`
+- `benchmarks/diagnostics/official-beir-local-upstream-current-2026-03-21.json`
+- `benchmarks/diagnostics/official-beir-local-machine-comparison-current-2026-03-21.json`
 - `benchmarks/diagnostics/scifact-ids-spotcheck-2026-03-21.json`
 - `benchmarks/diagnostics/scifact-text-spotcheck-2026-03-21.json`
 - `benchmarks/diagnostics/scifact-upstream-spotcheck-2026-03-21.json`
@@ -21,13 +23,15 @@ Historical provenance:
 
 ## Executive Summary
 
-This project now has two complete current canonical benchmark stories on
+This project now has two complete current benchmark stories on
 `localhost` against the official upstream BEIR subset list:
 
 - `ids` path: `15/15` official datasets above the public upstream BM25S
   baseline
 - `text[]` path: `15/15` official datasets above the public upstream
   BM25S baseline
+- full same-machine upstream rerun: all 15 official datasets rerun
+  locally for apples-to-apples comparison
 
 Current official-baseline comparison:
 
@@ -45,27 +49,32 @@ The practical read is now clear:
 - `text[]` is now benchmark-closed relative to the public target, but
   it runs closer to the floor and pays materially higher build-path cost
 
-Representative same-machine `scifact` spot-check:
+Current same-machine full-suite comparison:
 
-- local upstream `bm25s`: `3179.18 QPS`
-- local `psql_bm25s ids`: `3249.22 QPS`
-- local `psql_bm25s text`: `2905.68 QPS`
+| Path | Datasets >= local upstream | Min ratio | Median ratio | Max ratio |
+| --- | ---: | ---: | ---: | ---: |
+| `ids` | `8/15` | `0.29x` | `1.88x` | `4.46x` |
+| `text[]` | `8/15` | `0.37x` | `1.33x` | `3.66x` |
 
 That means:
 
-- `ids` is already at local upstream parity on a representative workload
-- `text[]` is still below local upstream, but only by about `9%` on that
-  spot-check
-- the remaining performance loss is mostly PostgreSQL integration
-  overhead, not BM25 scoring math
+- the public official table is the right answer to "did we clear the
+  published target?"
+- the same-machine full-suite run is the right answer to "how much
+  PostgreSQL integration overhead is still visible locally?"
+- `psql_bm25s` is not universally faster than local upstream on every
+  workload
+- the remaining losses are concentrated on lighter or very high-QPS
+  workloads where fixed PostgreSQL overhead dominates
 
 The most decision-useful conclusion is:
 
 - public official target: met on both `ids` and `text[]`
 - highest-throughput recommendation today: still `int4[]` plus
   `psql_bm25s_search_ids_result(...)`
-- strongest remaining caveat: `text[]` is now acceptable and benchmarked
-  end to end, but it still has less headroom and more build overhead
+- strongest remaining caveat: the public ratios can overstate how far
+  ahead the project is, because same-machine local-upstream comparison is
+  materially tighter
 
 ## Scope And Benchmark Policy
 
@@ -91,13 +100,15 @@ This is the strongest current answer to:
 These numbers are important for engineering judgment, but they are not
 the primary ship criterion:
 
-- same-machine `scifact` spot-checks
-- local upstream reruns
+- full same-machine local-upstream rerun on the official 15-dataset set
+- merged local-machine comparison for `ids`, `text[]`, and upstream
+- older same-machine `scifact` spot-checks kept only as supporting
+  diagnostics
 - cross-path observations where `ids` and `text[]` were collected in
   separate long benchmark runs
 
 This is the strongest current answer to:
-"How much performance is still left on the table relative to pure
+"How much performance is still left on the table relative to local
 upstream and relative to the cheaper `ids` path?"
 
 ### 3. Archive
@@ -246,33 +257,59 @@ This is the main reason `text[]` should now be described as "good
 enough and fully benchmarked against the public target", not as the
 fastest path in the system.
 
-## Same-Machine `scifact` Spot-Check
+## Same-Machine Full-Suite Comparison
 
-This is still the most useful diagnostic comparison for integration
-overhead:
+This is now the primary diagnostic comparison for integration overhead:
 
 - same machine
-- same dataset
+- same official 15-dataset BEIR subset list
 - same top-k (`1000`)
-- current lower-overhead result API
+- local upstream rerun, not just the public published table
 
-These three spot-checks were collected in separate runs, so they should
-be read as representative rather than bit-for-bit synchronized.
+Reference report:
 
-| Path | Build ms | Avg ms | P50 ms | P95 ms | QPS | Vs official | Vs local upstream |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| upstream `bm25s` | 206.02 | n/a | n/a | n/a | 3179.18 | 2.41x | 1.00x |
-| `psql_bm25s ids` | 64.57 | 0.3078 | 0.3007 | 0.3696 | 3249.22 | 2.47x | 1.02x |
-| `psql_bm25s text` | 101.31 | 0.3442 | 0.3214 | 0.3982 | 2905.68 | 2.21x | 0.91x |
+- `docs/performance/local-machine-comparison-2026-03-21.md`
 
-What this means:
+Summary:
 
-- the `ids` path is already close enough to treat as solved for this
-  representative workload
-- the `text[]` path is no longer missing benchmark coverage, but it
-  still pays a measurable PostgreSQL/text-handling tax
-- the public official baseline is much easier to satisfy than true
-  same-machine upstream parity
+| Path | Datasets >= local upstream | Min ratio vs local upstream | Median ratio | Max ratio |
+| --- | ---: | ---: | ---: | ---: |
+| `ids` | `8/15` | `0.29x` | `1.88x` | `4.46x` |
+| `text[]` | `8/15` | `0.37x` | `1.33x` | `3.66x` |
+
+This replaces the older `scifact` spot-check as the main efficiency
+reference, because it covers the whole official suite instead of a
+single representative dataset.
+
+The same seven datasets are below local upstream on both PostgreSQL
+paths:
+
+- `arguana`
+- `fiqa`
+- `nfcorpus`
+- `scidocs`
+- `scifact`
+- `trec-covid`
+- `webis-touche2020`
+
+The same eight datasets are above local upstream on both PostgreSQL
+paths:
+
+- `climate-fever`
+- `cqadupstack`
+- `dbpedia-entity`
+- `fever`
+- `hotpotqa`
+- `msmarco`
+- `nq`
+- `quora`
+
+This is a more useful statement than the older spot-check claim:
+
+- public-target success is real and complete
+- same-machine local-upstream superiority is workload-dependent
+- the remaining cost is still concentrated in PostgreSQL-side query
+  integration, especially on lighter workloads
 
 ## Benchmark Reliability Note
 
@@ -320,12 +357,21 @@ baseline.
 
 ### 3. Same-machine parity with pure upstream
 
-- `ids`: mostly yes on the current representative `scifact` spot-check
-- `text[]`: close, but not equal
+Not universally.
 
 This is a stricter question than the public official table, and it is
 still the right one when deciding whether obvious PostgreSQL wrapper
 overhead remains.
+
+Current full-suite answer:
+
+- `ids`: `8/15` datasets at or above local upstream, median `1.88x`, but
+  with real losses down to `0.29x`
+- `text[]`: `8/15` datasets at or above local upstream, median `1.33x`,
+  but with real losses down to `0.37x`
+
+So the project cannot honestly claim blanket same-machine upstream
+dominance today.
 
 ### 4. Native planner/operator performance
 
@@ -378,8 +424,8 @@ If someone only reads a few numbers, the most decision-useful ones are:
    This answers "are we already good enough?" for both supported public
    query paths.
 
-2. Same-machine `scifact` vs local upstream.
-   This is still the best measure of remaining wrapper overhead.
+2. Same-machine full-suite comparison vs local upstream.
+   This is now the best measure of remaining wrapper overhead.
 
 3. Build bytes and build time on the largest corpora.
    These are the most important numbers for operational planning.
@@ -405,10 +451,9 @@ table":
 
 If the main requirement is "match pure upstream locally on every path":
 
-- `ids` is already close enough to treat as largely solved on current
-  evidence
-- `text[]` is substantially better than before, but still carries a real
-  integration tax
+- neither path does this universally today
+- `ids` is the stronger local-efficiency path
+- `text[]` is viable, but still carries a more visible integration tax
 
 ## Retired Material
 
@@ -420,6 +465,7 @@ performance story:
 - old pre-result-API BEIR reports
 - old partial official BEIR reruns
 - older public-upstream comparison docs that predate the current harness
+- old single-dataset `scifact` spot-checks as the main efficiency claim
 
 Those artifacts were useful during iteration, but they are no longer the
 best reference for current project status.

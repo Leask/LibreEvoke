@@ -19,14 +19,22 @@ current project reference:
 ## `diagnostics/`
 
 These files are still useful, but they are diagnostic spot-checks
-rather than the main ship criterion:
+and same-machine analysis artifacts rather than the main ship criterion:
+
+- `official-beir-local-upstream-current-2026-03-21.json`
+  Full local rerun of upstream `bm25s` on the official 15-dataset BEIR
+  subset list. This is the main same-machine upstream reference.
+- `official-beir-local-machine-comparison-current-2026-03-21.json`
+  Merged same-machine comparison file combining local upstream,
+  canonical `ids`, and canonical `text[]` results.
 
 - `scifact-ids-spotcheck-2026-03-21.json`
 - `scifact-text-spotcheck-2026-03-21.json`
 - `scifact-upstream-spotcheck-2026-03-21.json`
 
-These files explain same-machine behavior on BEIR `scifact` and help
-separate "meets public target" from "matches pure upstream locally".
+The full local-machine files are now the preferred reference when the
+question is "how close are we to local upstream?". The older `scifact`
+spot-checks are kept as supporting diagnostics only.
 
 ## `archive/`
 
