@@ -1,0 +1,102 @@
+{
+  "created_at": "2026-03-21 12:19:36",
+  "official_source": "https://github.com/xhluca/bm25-benchmarks (BM25S single-threaded table)",
+  "paths": [
+    "ids"
+  ],
+  "results": {
+    "arguana": {
+      "dataset": "arguana",
+      "official_qps": 573.91,
+      "psql_bm25s_ids": {
+        "build_bytes": 5947392,
+        "build_ms": 94.98650001478381,
+        "query": {
+          "avg_ms": 0.933537225998742,
+          "count": 1406,
+          "p50_ms": 0.8504790021106601,
+          "p95_ms": 1.443541252228897,
+          "qps": 1071.1945620916756
+        }
+      },
+      "stats": {
+        "documents": 8674,
+        "queries": 1406,
+        "query_tokens": 176684,
+        "tokens": 947471,
+        "vocab_size": 22713
+      },
+      "wall_time_s": 2.950843791011721
+    },
+    "climate-fever": {
+      "dataset": "climate-fever",
+      "official_qps": 13.09,
+      "psql_bm25s_ids": {
+        "build_bytes": 1899151360,
+        "build_ms": 21884.12920900737,
+        "query": {
+          "avg_ms": 12.358092177046482,
+          "count": 1535,
+          "p50_ms": 10.984041990013793,
+          "p95_ms": 24.613083209260363,
+          "qps": 80.9186390321127
+        }
+      },
+      "stats": {
+        "documents": 5416593,
+        "queries": 1535,
+        "query_tokens": 21728,
+        "tokens": 318190131,
+        "vocab_size": 3115002
+      },
+      "wall_time_s": 419.12595833299565
+    },
+    "cqadupstack": {
+      "dataset": "cqadupstack",
+      "official_qps": 170.91,
+      "psql_bm25s_ids": {
+        "build_bytes": 226123776,
+        "build_ms": 2640.4782089812215,
+        "query": {
+          "avg_ms": 2.442286873476126,
+          "count": 13145,
+          "p50_ms": 2.1040000137872994,
+          "p95_ms": 4.163125000195578,
+          "qps": 409.4523091698447
+        }
+      },
+      "stats": {
+        "documents": 457199,
+        "queries": 13145,
+        "query_tokens": 81016,
+        "tokens": 44857487,
+        "vocab_size": 873200
+      },
+      "wall_time_s": 344.74217020801734
+    },
+    "dbpedia-entity": {
+      "dataset": "dbpedia-entity",
+      "official_qps": 13.44,
+      "psql_bm25s_ids": {
+        "build_bytes": 1072111616,
+        "build_ms": 16115.94779099687,
+        "query": {
+          "avg_ms": 4.605885200435296,
+          "count": 400,
+          "p50_ms": 3.588812513044104,
+          "p95_ms": 8.693562480038963,
+          "qps": 217.11353116345396
+        }
+      },
+      "stats": {
+        "documents": 4635922,
+        "queries": 400,
+        "query_tokens": 1786,
+        "tokens": 162336259,
+        "vocab_size": 2744583
+      },
+      "wall_time_s": 281.0442546250124
+    }
+  },
+  "top_k": 1000
+}

@@ -1,0 +1,339 @@
+{
+  "created_at": "2026-03-21 12:56:12",
+  "official_source": "https://github.com/xhluca/bm25-benchmarks (BM25S single-threaded table)",
+  "paths": [
+    "ids"
+  ],
+  "results": {
+    "arguana": {
+      "dataset": "arguana",
+      "official_qps": 573.91,
+      "psql_bm25s_ids": {
+        "build_bytes": 5947392,
+        "build_ms": 74.68958300887607,
+        "query": {
+          "avg_ms": 0.8962764053646565,
+          "count": 1406,
+          "p50_ms": 0.730041996575892,
+          "p95_ms": 1.3895419979235157,
+          "qps": 1115.727239961363
+        }
+      },
+      "stats": {
+        "documents": 8674,
+        "queries": 1406,
+        "query_tokens": 176684,
+        "tokens": 947471,
+        "vocab_size": 22713
+      },
+      "wall_time_s": 2.5977664169913623
+    },
+    "climate-fever": {
+      "dataset": "climate-fever",
+      "official_qps": 13.09,
+      "psql_bm25s_ids": {
+        "build_bytes": 1899151360,
+        "build_ms": 20293.114416999742,
+        "query": {
+          "avg_ms": 11.740398094177865,
+          "count": 1535,
+          "p50_ms": 10.380332998465747,
+          "p95_ms": 24.180716794217005,
+          "qps": 85.17598738801763
+        }
+      },
+      "stats": {
+        "documents": 5416593,
+        "queries": 1535,
+        "query_tokens": 21728,
+        "tokens": 318190131,
+        "vocab_size": 3115002
+      },
+      "wall_time_s": 464.57385270801024
+    },
+    "cqadupstack": {
+      "dataset": "cqadupstack",
+      "official_qps": 170.91,
+      "psql_bm25s_ids": {
+        "build_bytes": 226123776,
+        "build_ms": 2423.1183340016287,
+        "query": {
+          "avg_ms": 1.9303193510479562,
+          "count": 13145,
+          "p50_ms": 1.7515000072307885,
+          "p95_ms": 3.647199808619916,
+          "qps": 518.0489950831749
+        }
+      },
+      "stats": {
+        "documents": 457199,
+        "queries": 13145,
+        "query_tokens": 81016,
+        "tokens": 44857487,
+        "vocab_size": 873200
+      },
+      "wall_time_s": 112.82983704202343
+    },
+    "dbpedia-entity": {
+      "dataset": "dbpedia-entity",
+      "official_qps": 13.44,
+      "psql_bm25s_ids": {
+        "build_bytes": 1072111616,
+        "build_ms": 9894.593499979237,
+        "query": {
+          "avg_ms": 4.205486770297284,
+          "count": 400,
+          "p50_ms": 3.271416499046609,
+          "p95_ms": 8.184254454681646,
+          "qps": 237.7846025013914
+        }
+      },
+      "stats": {
+        "documents": 4635922,
+        "queries": 400,
+        "query_tokens": 1786,
+        "tokens": 162336259,
+        "vocab_size": 2744583
+      },
+      "wall_time_s": 211.697010917007
+    },
+    "fever": {
+      "dataset": "fever",
+      "error": "connection failed: connection to server on socket \"/tmp/.s.PGSQL.5432\" failed: FATAL:  cannot connect to invalid database \"psql_bm25s_official_fever\"\nHINT:  Use DROP DATABASE to drop invalid databases.",
+      "official_qps": 20.19,
+      "traceback": "Traceback (most recent call last):\n  File \"/Users/leask/Documents/II/psql_bm25s/scripts/benchmark_beir_official.py\", line 678, in main\n    return parser.parse_args()\n                               \n  File \"/Users/leask/Documents/II/psql_bm25s/scripts/benchmark_beir_official.py\", line 565, in run_dataset\n    }\n      \n  File \"/Users/leask/Documents/II/psql_bm25s/scripts/benchmark_beir_official.py\", line 279, in benchmark_postgres_ids\n    'build_ms': build_ms,\n  File \"/Users/leask/Documents/II/psql_bm25s/.bench-venv/lib/python3.12/site-packages/psycopg/connection.py\", line 122, in connect\n    raise last_ex.with_traceback(None)\npsycopg.OperationalError: connection failed: connection to server on socket \"/tmp/.s.PGSQL.5432\" failed: FATAL:  cannot connect to invalid database \"psql_bm25s_official_fever\"\nHINT:  Use DROP DATABASE to drop invalid databases.\n",
+      "wall_time_s": 167.71016683301423
+    },
+    "fiqa": {
+      "dataset": "fiqa",
+      "official_qps": 717.78,
+      "psql_bm25s_ids": {
+        "build_bytes": 29999104,
+        "build_ms": 487.72029200335965,
+        "query": {
+          "avg_ms": 0.9073933904823835,
+          "count": 648,
+          "p50_ms": 0.8616459817858413,
+          "p95_ms": 1.263864798238501,
+          "qps": 1102.0578400602913
+        }
+      },
+      "stats": {
+        "documents": 57638,
+        "queries": 648,
+        "query_tokens": 5139,
+        "tokens": 5189073,
+        "vocab_size": 59853
+      },
+      "wall_time_s": 9.055417833995307
+    },
+    "hotpotqa": {
+      "dataset": "hotpotqa",
+      "official_qps": 20.88,
+      "psql_bm25s_ids": {
+        "build_bytes": 1111736320,
+        "build_ms": 24388.236875005532,
+        "query": {
+          "avg_ms": 8.585258235205826,
+          "count": 7405,
+          "p50_ms": 7.878500007791445,
+          "p95_ms": 15.877800015732642,
+          "qps": 116.47873280028666
+        }
+      },
+      "stats": {
+        "documents": 5233329,
+        "queries": 7405,
+        "query_tokens": 81134,
+        "tokens": 169530288,
+        "vocab_size": 2549160
+      },
+      "wall_time_s": 295.6587223749957
+    },
+    "msmarco": {
+      "dataset": "msmarco",
+      "official_qps": 12.2,
+      "psql_bm25s_ids": {
+        "build_bytes": 2130583552,
+        "build_ms": 54716.7409590038,
+        "query": {
+          "avg_ms": 9.921633976062674,
+          "count": 6980,
+          "p50_ms": 7.437228996423073,
+          "p95_ms": 20.96264412393791,
+          "qps": 100.78984997961419
+        }
+      },
+      "stats": {
+        "documents": 8841823,
+        "queries": 6980,
+        "query_tokens": 31024,
+        "tokens": 340859911,
+        "vocab_size": 1431983
+      },
+      "wall_time_s": 694.5277925829869
+    },
+    "nfcorpus": {
+      "dataset": "nfcorpus",
+      "official_qps": 1196.16,
+      "psql_bm25s_ids": {
+        "build_bytes": 3219456,
+        "build_ms": 68.77650000387803,
+        "query": {
+          "avg_ms": 0.20496440556148304,
+          "count": 323,
+          "p50_ms": 0.16208397573791444,
+          "p95_ms": 0.30142909672576934,
+          "qps": 4878.895910051224
+        }
+      },
+      "stats": {
+        "documents": 3633,
+        "queries": 323,
+        "query_tokens": 886,
+        "tokens": 614081,
+        "vocab_size": 19117
+      },
+      "wall_time_s": 0.9436725410050713
+    },
+    "nq": {
+      "dataset": "nq",
+      "official_qps": 41.85,
+      "psql_bm25s_ids": {
+        "build_bytes": 957800448,
+        "build_ms": 22020.496625016676,
+        "query": {
+          "avg_ms": 4.559725095239508,
+          "count": 3452,
+          "p50_ms": 3.9112500089686364,
+          "p95_ms": 7.967104356794147,
+          "qps": 219.31146705401832
+        }
+      },
+      "stats": {
+        "documents": 2681468,
+        "queries": 3452,
+        "query_tokens": 21779,
+        "tokens": 148249812,
+        "vocab_size": 892745
+      },
+      "wall_time_s": 219.04941641600453
+    },
+    "quora": {
+      "dataset": "quora",
+      "official_qps": 272.04,
+      "psql_bm25s_ids": {
+        "build_bytes": 36208640,
+        "build_ms": 770.2519169833977,
+        "query": {
+          "avg_ms": 1.8786184162658173,
+          "count": 10000,
+          "p50_ms": 1.7587295005796477,
+          "p95_ms": 2.7078812359832227,
+          "qps": 532.306077350039
+        }
+      },
+      "stats": {
+        "documents": 522931,
+        "queries": 10000,
+        "query_tokens": 67570,
+        "tokens": 4202151,
+        "vocab_size": 65377
+      },
+      "wall_time_s": 26.648605958005646
+    },
+    "scidocs": {
+      "dataset": "scidocs",
+      "official_qps": 767.05,
+      "psql_bm25s_ids": {
+        "build_bytes": 17334272,
+        "build_ms": 424.79520800407045,
+        "query": {
+          "avg_ms": 0.9484642472234555,
+          "count": 1000,
+          "p50_ms": 0.6485204939963296,
+          "p95_ms": 1.8904916534665956,
+          "qps": 1054.3359994089508
+        }
+      },
+      "stats": {
+        "documents": 25657,
+        "queries": 1000,
+        "query_tokens": 7812,
+        "tokens": 3211248,
+        "vocab_size": 58804
+      },
+      "wall_time_s": 5.5115406660188455
+    },
+    "scifact": {
+      "dataset": "scifact",
+      "official_qps": 1317.12,
+      "psql_bm25s_ids": {
+        "build_bytes": 4259840,
+        "build_ms": 1368.972083000699,
+        "query": {
+          "avg_ms": 0.5726229194745732,
+          "count": 300,
+          "p50_ms": 0.4206459998385981,
+          "p95_ms": 1.438325323397294,
+          "qps": 1746.3499381365646
+        }
+      },
+      "stats": {
+        "documents": 5183,
+        "queries": 300,
+        "query_tokens": 2816,
+        "tokens": 812074,
+        "vocab_size": 26559
+      },
+      "wall_time_s": 3.936042500019539
+    },
+    "trec-covid": {
+      "dataset": "trec-covid",
+      "official_qps": 85.64,
+      "psql_bm25s_ids": {
+        "build_bytes": 106110976,
+        "build_ms": 2388.1232919811737,
+        "query": {
+          "avg_ms": 5.308576741372235,
+          "count": 50,
+          "p50_ms": 2.743979508522898,
+          "p95_ms": 6.007730957935562,
+          "qps": 188.3744078156636
+        }
+      },
+      "stats": {
+        "documents": 171332,
+        "queries": 50,
+        "query_tokens": 404,
+        "tokens": 20231413,
+        "vocab_size": 174893
+      },
+      "wall_time_s": 25.44728579200455
+    },
+    "webis-touche2020": {
+      "dataset": "webis-touche2020",
+      "official_qps": 60.59,
+      "psql_bm25s_ids": {
+        "build_bytes": 338108416,
+        "build_ms": 7203.629833005834,
+        "query": {
+          "avg_ms": 9.69443281658697,
+          "count": 49,
+          "p50_ms": 1.865541998995468,
+          "p95_ms": 3.216575202532108,
+          "qps": 103.15198618830192
+        }
+      },
+      "stats": {
+        "documents": 382545,
+        "queries": 49,
+        "query_tokens": 246,
+        "tokens": 74180347,
+        "vocab_size": 354228
+      },
+      "wall_time_s": 87.56437025000923
+    }
+  },
+  "top_k": 1000
+}
