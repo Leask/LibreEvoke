@@ -140,6 +140,39 @@ def ensure_database(db_name: str) -> None:
             )
 
 
+def drop_database_if_exists(db_name: str) -> None:
+    with psycopg.connect(PG_DSN, autocommit=True) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                'SELECT EXISTS ('
+                'SELECT 1 FROM pg_database WHERE datname = %s'
+                ')',
+                (db_name,),
+            )
+            if not cur.fetchone()[0]:
+                return
+            cur.execute(
+                sql.SQL('DROP DATABASE {} WITH (FORCE)').format(
+                    sql.Identifier(db_name)
+                )
+            )
+
+
+def benchmark_db_names(dataset: str, path_mode: str) -> list[str]:
+    base_name = f'{DB_PREFIX}{dataset.replace("-", "_")}'
+    names: list[str] = []
+    if path_mode in ('ids', 'both'):
+        names.append(base_name)
+    if path_mode in ('text', 'both'):
+        names.append(f'{base_name}_text')
+    return names
+
+
+def reset_benchmark_databases(dataset: str, path_mode: str) -> None:
+    for db_name in benchmark_db_names(dataset, path_mode):
+        drop_database_if_exists(db_name)
+
+
 def prepare_benchmark_schema(cur: psycopg.Cursor[Any], reuse_db: bool) -> None:
     if not reuse_db:
         cur.execute('DROP SCHEMA IF EXISTS bench CASCADE')
@@ -250,6 +283,10 @@ def persist_results(output_path: Path, payload: dict[str, Any]) -> None:
         json.dumps(payload, indent=2, sort_keys=True),
         encoding='utf-8',
     )
+
+
+def result_is_success(result: dict[str, Any]) -> bool:
+    return 'error' not in result
 
 
 def benchmark_upstream(
@@ -620,6 +657,41 @@ def run_dataset(
     return result
 
 
+def run_dataset_with_retries(
+    dataset: str,
+    path_mode: str,
+    datasets_dir: Path,
+    top_k: int,
+    reuse_db: bool,
+    skip_upstream: bool,
+    retry_failures: int,
+) -> dict[str, Any]:
+    max_attempts = retry_failures + 1
+    for attempt in range(1, max_attempts + 1):
+        try:
+            result = run_dataset(
+                dataset,
+                path_mode,
+                datasets_dir,
+                top_k,
+                reuse_db,
+                skip_upstream,
+            )
+            if attempt > 1:
+                result['retry_attempts'] = attempt - 1
+            return result
+        except Exception:
+            if attempt >= max_attempts:
+                raise
+            reset_benchmark_databases(dataset, path_mode)
+            gc.collect()
+            print(
+                f'Retrying {dataset} after benchmark failure '
+                f'(attempt {attempt + 1}/{max_attempts})',
+                file=sys.stderr,
+            )
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description='Benchmark official upstream BEIR datasets.'
@@ -675,6 +747,12 @@ def parse_args() -> argparse.Namespace:
         action='store_true',
         help='Skip the local upstream bm25s rerun and compare only to official QPS.',
     )
+    parser.add_argument(
+        '--retry-failures',
+        type=int,
+        default=0,
+        help='Retry a failed dataset this many times after resetting its benchmark DBs.',
+    )
     return parser.parse_args()
 
 
@@ -692,19 +770,28 @@ def main() -> int:
 
     for dataset in args.datasets:
         if args.resume and dataset in payload['results']:
-            print(f'Skipping completed dataset: {dataset}', file=sys.stderr)
-            continue
+            if result_is_success(payload['results'][dataset]):
+                print(
+                    f'Skipping completed dataset: {dataset}',
+                    file=sys.stderr,
+                )
+                continue
+            print(
+                f'Rerunning failed dataset: {dataset}',
+                file=sys.stderr,
+            )
 
         print(f'=== {dataset} ===', file=sys.stderr)
         started = time.perf_counter()
         try:
-            payload['results'][dataset] = run_dataset(
+            payload['results'][dataset] = run_dataset_with_retries(
                 dataset,
                 args.path_mode,
                 args.datasets_dir,
                 args.top_k,
                 args.reuse_db,
                 args.skip_upstream,
+                args.retry_failures,
             )
             payload['results'][dataset]['wall_time_s'] = (
                 time.perf_counter() - started
