@@ -69,6 +69,17 @@ The extension now implements `amgettuple` for ordered scans, but it
 still does not implement `amgetbitmap`, `@@`, or a broader boolean
 query/operator family.
 
+The `<=>` path is opt-in. It is used only when a query explicitly asks
+for ordered retrieval through expressions such as:
+
+- `ORDER BY token_ids <=> ARRAY[...] ASC LIMIT k`
+- `ORDER BY tokens <=> ARRAY[...] ASC LIMIT k`
+
+It does not replace or slow down the existing function-driven retrieval
+paths. `psql_bm25s_search_ids_result(...)`,
+`psql_bm25s_search_tokens_result(...)`, and the corresponding SRF search
+functions continue to use their original execution paths.
+
 For SQL ergonomics, the set-returning `psql_bm25s_search_*` entry points
 are useful when the result needs to be joined back to table rows inside
 PostgreSQL. For lower-overhead client consumption, the

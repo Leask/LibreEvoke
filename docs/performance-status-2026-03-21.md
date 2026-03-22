@@ -17,6 +17,15 @@ This report focuses on only two comparisons:
 The public upstream numbers are listed for context. All speed ratios in
 the tables below are computed only against local upstream `bm25s`.
 
+This report covers the existing high-throughput PostgreSQL query APIs:
+
+- `psql_bm25s_search_ids_result(...)`
+- `psql_bm25s_search_tokens_result(...)`
+
+It does not use the newer SQL-native ordered-scan path based on
+`ORDER BY ... <=> ...`. That path is optional and is only triggered when
+queries explicitly use `<=>`.
+
 ## Scope
 
 Benchmark scope:
@@ -114,3 +123,6 @@ dataset.
   the answer is not yet.
 - If throughput is the priority today, the recommended path is still
   `int4[]` plus `psql_bm25s_search_ids_result(...)`.
+- The newer `<=>` path should be read as a SQL integration feature, not
+  as the main benchmark path. It is only used when queries explicitly
+  ask for `ORDER BY column <=> query ASC LIMIT k`.

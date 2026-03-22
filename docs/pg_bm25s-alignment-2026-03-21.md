@@ -99,6 +99,10 @@ Same-machine localhost benchmark, `scifact`.
 The alignment result is clear:
 
 - The native `<=>` path works correctly.
+- It is only used when queries explicitly contain
+  `ORDER BY ... <=> ... ASC LIMIT ...`.
+- It does not change the execution path of
+  `psql_bm25s_search_*_result(...)` or `psql_bm25s_search_*`.
 - The planner does use the `psql_bm25s` index for ordinary
   `ORDER BY ... LIMIT ...` queries on the tested datasets.
 - But the native ordered scan is slower than the existing
