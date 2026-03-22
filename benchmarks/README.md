@@ -27,6 +27,13 @@ and same-machine analysis artifacts rather than the main ship criterion:
 - `official-beir-local-machine-comparison-current-2026-03-21.json`
   Merged same-machine comparison file combining local upstream,
   canonical `ids`, and canonical `text[]` results.
+- `pg-bm25s-focused-comparison-2026-03-21.json`
+  Focused same-machine PostgreSQL-native `pg_bm25s` benchmark set on the
+  subset that completed cleanly and remained practical to compare on
+  localhost.
+- `pg-extension-focused-comparison-current-2026-03-21.json`
+  Merged implementation-comparison file combining local upstream,
+  canonical `ids`, canonical `text[]`, and focused `pg_bm25s` results.
 
 - `scifact-ids-spotcheck-2026-03-21.json`
 - `scifact-text-spotcheck-2026-03-21.json`
