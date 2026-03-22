@@ -10,6 +10,7 @@ add_library(
     psql_bm25s_core
     STATIC
     src/psql_bm25s_core.c
+    src/psql_bm25s_query.c
     src/psql_bm25s_storage.c
 )
 target_include_directories(psql_bm25s_core PUBLIC src)

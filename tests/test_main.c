@@ -1,4 +1,5 @@
 #include "psql_bm25s_core.h"
+#include "psql_bm25s_query.h"
 #include "psql_bm25s_storage.h"
 
 #include <math.h>
@@ -404,6 +405,78 @@ test_topk_numpy_compatible_shape(void)
     psql_bm25s_topk_result_free(&unsorted_result);
 }
 
+static void
+test_query_parser_basic_terms(void)
+{
+    psql_bm25s_query query;
+
+    psql_bm25s_query_init(&query);
+    ASSERT_STATUS_OK(psql_bm25s_parse_query_string("cat bird", &query));
+
+    ASSERT_TRUE(query.len == 2);
+    ASSERT_TRUE(query.terms[0].kind == PSQL_BM25S_QUERY_TERM);
+    ASSERT_TRUE(query.terms[0].occur == PSQL_BM25S_QUERY_SHOULD);
+    ASSERT_TRUE(query.terms[0].len == 1);
+    ASSERT_TRUE(strcmp(query.terms[0].tokens[0], "cat") == 0);
+    ASSERT_TRUE(query.terms[1].kind == PSQL_BM25S_QUERY_TERM);
+    ASSERT_TRUE(query.terms[1].occur == PSQL_BM25S_QUERY_SHOULD);
+    ASSERT_TRUE(strcmp(query.terms[1].tokens[0], "bird") == 0);
+
+    psql_bm25s_query_free(&query);
+}
+
+static void
+test_query_parser_occurs_prefix_and_phrase(void)
+{
+    psql_bm25s_query query;
+
+    psql_bm25s_query_init(&query);
+    ASSERT_STATUS_OK(psql_bm25s_parse_query_string(
+        "+must -omit pref* \"exact phrase here\"",
+        &query
+    ));
+
+    ASSERT_TRUE(query.len == 4);
+
+    ASSERT_TRUE(query.terms[0].occur == PSQL_BM25S_QUERY_MUST);
+    ASSERT_TRUE(query.terms[0].kind == PSQL_BM25S_QUERY_TERM);
+    ASSERT_TRUE(strcmp(query.terms[0].tokens[0], "must") == 0);
+
+    ASSERT_TRUE(query.terms[1].occur == PSQL_BM25S_QUERY_MUST_NOT);
+    ASSERT_TRUE(query.terms[1].kind == PSQL_BM25S_QUERY_TERM);
+    ASSERT_TRUE(strcmp(query.terms[1].tokens[0], "omit") == 0);
+
+    ASSERT_TRUE(query.terms[2].occur == PSQL_BM25S_QUERY_SHOULD);
+    ASSERT_TRUE(query.terms[2].kind == PSQL_BM25S_QUERY_PREFIX);
+    ASSERT_TRUE(strcmp(query.terms[2].tokens[0], "pref") == 0);
+
+    ASSERT_TRUE(query.terms[3].occur == PSQL_BM25S_QUERY_SHOULD);
+    ASSERT_TRUE(query.terms[3].kind == PSQL_BM25S_QUERY_PHRASE);
+    ASSERT_TRUE(query.terms[3].len == 3);
+    ASSERT_TRUE(strcmp(query.terms[3].tokens[0], "exact") == 0);
+    ASSERT_TRUE(strcmp(query.terms[3].tokens[1], "phrase") == 0);
+    ASSERT_TRUE(strcmp(query.terms[3].tokens[2], "here") == 0);
+
+    psql_bm25s_query_free(&query);
+}
+
+static void
+test_query_parser_invalid_inputs(void)
+{
+    psql_bm25s_query query;
+
+    psql_bm25s_query_init(&query);
+    ASSERT_TRUE(psql_bm25s_parse_query_string("+", &query) ==
+                PSQL_BM25S_ERR_INVALID);
+    ASSERT_TRUE(psql_bm25s_parse_query_string("\"unterminated", &query) ==
+                PSQL_BM25S_ERR_INVALID);
+    ASSERT_TRUE(psql_bm25s_parse_query_string("*", &query) ==
+                PSQL_BM25S_ERR_INVALID);
+    ASSERT_TRUE(psql_bm25s_parse_query_string("\"   \"", &query) ==
+                PSQL_BM25S_ERR_INVALID);
+    psql_bm25s_query_free(&query);
+}
+
 int
 main(void)
 {
@@ -412,6 +485,9 @@ main(void)
     test_token_index_and_query_mapping();
     test_serialization_roundtrip();
     test_topk_numpy_compatible_shape();
+    test_query_parser_basic_terms();
+    test_query_parser_occurs_prefix_and_phrase();
+    test_query_parser_invalid_inputs();
     puts("all unit tests passed");
     return 0;
 }
