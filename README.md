@@ -80,6 +80,20 @@ paths. `psql_bm25s_search_ids_result(...)`,
 `psql_bm25s_search_tokens_result(...)`, and the corresponding SRF search
 functions continue to use their original execution paths.
 
+The semantic boundary is important:
+
+- `psql_bm25s_search_ids_result(...)` and
+  `psql_bm25s_search_tokens_result(...)` are the canonical exact BM25
+  query APIs
+- `ORDER BY ... <=> ...` uses true BM25 ordering only when PostgreSQL
+  chooses a `psql_bm25s` index scan
+- if `<=>` is evaluated outside the `psql_bm25s` access method, the
+  fallback operator function is only a simplified overlap-based distance,
+  not a full BM25 computation
+
+So `<=>` is a planner/operator integration surface, not the canonical
+definition of BM25 query semantics in all execution contexts.
+
 For SQL ergonomics, the set-returning `psql_bm25s_search_*` entry points
 are useful when the result needs to be joined back to table rows inside
 PostgreSQL. For lower-overhead client consumption, the
@@ -146,7 +160,10 @@ index on every call.
 
 For ordinary SQL, the access method can also serve ordered scans through
 `<=>`. That path reuses the same cached index core and returns tuples in
-BM25 rank order directly through PostgreSQL's index-scan API.
+BM25 rank order directly through PostgreSQL's index-scan API. Outside an
+actual `psql_bm25s` index scan, `<=>` falls back to a simplified
+overlap-based operator implementation and should not be treated as
+semantically identical to `psql_bm25s_search_*_result(...)`.
 
 ## Replication and Durability
 

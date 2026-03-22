@@ -103,6 +103,13 @@ The alignment result is clear:
   `ORDER BY ... <=> ... ASC LIMIT ...`.
 - It does not change the execution path of
   `psql_bm25s_search_*_result(...)` or `psql_bm25s_search_*`.
+- `psql_bm25s_search_*_result(...)` remains the canonical exact BM25
+  API.
+- `<=>` is only semantically aligned with exact BM25 when PostgreSQL
+  actually runs the `psql_bm25s` index AM ordered-scan path.
+- Outside that access-method path, `<=>` falls back to a simplified
+  overlap-based distance operator and should not be treated as fully
+  equivalent to `psql_bm25s_search_*_result(...)`.
 - The planner does use the `psql_bm25s` index for ordinary
   `ORDER BY ... LIMIT ...` queries on the tested datasets.
 - But the native ordered scan is slower than the existing

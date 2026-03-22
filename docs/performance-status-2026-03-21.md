@@ -26,6 +26,16 @@ It does not use the newer SQL-native ordered-scan path based on
 `ORDER BY ... <=> ...`. That path is optional and is only triggered when
 queries explicitly use `<=>`.
 
+That distinction is semantic as well as performance-related:
+
+- the `_result(...)` APIs are the canonical exact BM25 query paths used
+  for the benchmark numbers in this report
+- `<=>` only aligns to the same BM25 ordering when PostgreSQL executes a
+  real `psql_bm25s` index scan
+- outside that access-method path, `<=>` falls back to a simplified
+  overlap-based operator implementation and is not the canonical BM25
+  API
+
 ## Scope
 
 Benchmark scope:
