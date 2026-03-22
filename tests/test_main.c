@@ -1,6 +1,7 @@
 #include "psql_bm25s_core.h"
 #include "psql_bm25s_query.h"
 #include "psql_bm25s_storage.h"
+#include "psql_bm25s_text.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -477,6 +478,66 @@ test_query_parser_invalid_inputs(void)
     psql_bm25s_query_free(&query);
 }
 
+static void
+test_text_normalize_token(void)
+{
+    const char *stopwords[] = {"the", "and"};
+    psql_bm25s_text_options options;
+    char *token = NULL;
+    bool keep = false;
+
+    psql_bm25s_text_options_init(&options);
+    options.stopwords = stopwords;
+    options.num_stopwords = 2;
+
+    ASSERT_STATUS_OK(psql_bm25s_normalize_token(
+        "Cat",
+        &options,
+        &token,
+        &keep
+    ));
+    ASSERT_TRUE(keep);
+    ASSERT_TRUE(strcmp(token, "cat") == 0);
+    free(token);
+
+    ASSERT_STATUS_OK(psql_bm25s_normalize_token(
+        "The",
+        &options,
+        &token,
+        &keep
+    ));
+    ASSERT_TRUE(!keep);
+    ASSERT_TRUE(token == NULL);
+}
+
+static void
+test_text_normalize_query(void)
+{
+    const char *stopwords[] = {"the"};
+    psql_bm25s_text_options options;
+    psql_bm25s_query query;
+
+    psql_bm25s_text_options_init(&options);
+    options.stopwords = stopwords;
+    options.num_stopwords = 1;
+
+    psql_bm25s_query_init(&query);
+    ASSERT_STATUS_OK(psql_bm25s_parse_query_string(
+        "+Cat \"The Bird\" -And",
+        &query
+    ));
+    ASSERT_STATUS_OK(psql_bm25s_normalize_query(&query, &options));
+
+    ASSERT_TRUE(query.len == 3);
+    ASSERT_TRUE(strcmp(query.terms[0].tokens[0], "cat") == 0);
+    ASSERT_TRUE(query.terms[1].kind == PSQL_BM25S_QUERY_PHRASE);
+    ASSERT_TRUE(query.terms[1].len == 1);
+    ASSERT_TRUE(strcmp(query.terms[1].tokens[0], "bird") == 0);
+    ASSERT_TRUE(strcmp(query.terms[2].tokens[0], "and") == 0);
+
+    psql_bm25s_query_free(&query);
+}
+
 int
 main(void)
 {
@@ -488,6 +549,8 @@ main(void)
     test_query_parser_basic_terms();
     test_query_parser_occurs_prefix_and_phrase();
     test_query_parser_invalid_inputs();
+    test_text_normalize_token();
+    test_text_normalize_query();
     puts("all unit tests passed");
     return 0;
 }

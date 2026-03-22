@@ -12,6 +12,7 @@ add_library(
     src/psql_bm25s_core.c
     src/psql_bm25s_query.c
     src/psql_bm25s_storage.c
+    src/psql_bm25s_text.c
 )
 target_include_directories(psql_bm25s_core PUBLIC src)
 target_compile_options(

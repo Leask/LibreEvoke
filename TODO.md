@@ -24,6 +24,8 @@ replacing it with a slower architecture.
 
 ## Stage 1: Query Foundation
 
+Status: completed
+
 Goal:
 
 - add an internal query AST
@@ -51,6 +53,8 @@ Performance gate:
 - unit tests and integration tests must stay green
 
 ## Stage 2: Query Tokenization / Normalization
+
+Status: in progress
 
 Goal:
 
