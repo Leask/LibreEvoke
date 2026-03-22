@@ -51,14 +51,6 @@ CREATE ACCESS METHOD psql_bm25s TYPE INDEX HANDLER psql_bm25s_handler;
 COMMENT ON ACCESS METHOD psql_bm25s IS
 'BM25S index access method backed by a serialized eager sparse index';
 
-CREATE OPERATOR CLASS psql_bm25s_text_array_ops
-DEFAULT FOR TYPE text[] USING psql_bm25s AS
-    STORAGE text[];
-
-CREATE OPERATOR CLASS psql_bm25s_int4_array_ops
-DEFAULT FOR TYPE int4[] USING psql_bm25s AS
-    STORAGE int4[];
-
 CREATE FUNCTION psql_bm25s_describe(index_value psql_bm25s_index)
 RETURNS text
 AS 'MODULE_PATHNAME', 'psql_bm25s_describe'
@@ -78,6 +70,38 @@ CREATE FUNCTION psql_bm25s_refresh_index(index_name regclass)
 RETURNS text
 AS 'MODULE_PATHNAME', 'psql_bm25s_refresh_index'
 LANGUAGE C VOLATILE PARALLEL UNSAFE;
+
+CREATE FUNCTION psql_bm25s_score_ids_op(doc_ids int4[], query_ids int4[])
+RETURNS float8
+AS 'MODULE_PATHNAME', 'psql_bm25s_score_ids_op'
+LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+
+CREATE FUNCTION psql_bm25s_score_tokens_op(doc_tokens text[], query_tokens text[])
+RETURNS float8
+AS 'MODULE_PATHNAME', 'psql_bm25s_score_tokens_op'
+LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+
+CREATE OPERATOR <=> (
+    LEFTARG = int4[],
+    RIGHTARG = int4[],
+    PROCEDURE = psql_bm25s_score_ids_op
+);
+
+CREATE OPERATOR <=> (
+    LEFTARG = text[],
+    RIGHTARG = text[],
+    PROCEDURE = psql_bm25s_score_tokens_op
+);
+
+CREATE OPERATOR CLASS psql_bm25s_text_array_ops
+DEFAULT FOR TYPE text[] USING psql_bm25s AS
+    OPERATOR 1 <=> (text[], text[]) FOR ORDER BY pg_catalog.float_ops,
+    STORAGE text[];
+
+CREATE OPERATOR CLASS psql_bm25s_int4_array_ops
+DEFAULT FOR TYPE int4[] USING psql_bm25s AS
+    OPERATOR 1 <=> (int4[], int4[]) FOR ORDER BY pg_catalog.float_ops,
+    STORAGE int4[];
 
 CREATE FUNCTION psql_bm25s_to_bytea(index_value psql_bm25s_index)
 RETURNS bytea

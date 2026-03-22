@@ -150,6 +150,33 @@ typedef struct psql_bm25s_am_visibility_ctx
     TupleTableSlot *slot;
 } psql_bm25s_am_visibility_ctx;
 
+typedef struct psql_bm25s_am_scan_opaque
+{
+    psql_bm25s_am_cache_entry *entry;
+    Relation heap_relation;
+    bool heap_relation_owned;
+    psql_bm25s_am_visibility_ctx visibility;
+    psql_bm25s_topk_result ranked;
+    bool initialized;
+    bool use_sparse;
+    size_t ranked_pos;
+    uint32_t next_zero_doc_id;
+} psql_bm25s_am_scan_opaque;
+
+static void psql_bm25s_am_scan_opaque_reset(
+    psql_bm25s_am_scan_opaque *opaque
+);
+static void psql_bm25s_am_scan_init(
+    IndexScanDesc scan,
+    psql_bm25s_am_scan_opaque *opaque
+);
+static bool psql_bm25s_am_scan_next_hit(
+    psql_bm25s_am_scan_opaque *opaque,
+    ItemPointerData *tid_out,
+    uint32_t *doc_id_out,
+    float *score_out
+);
+
 static relopt_kind psql_bm25s_relopt_kind = RELOPT_KIND_LOCAL;
 static bool psql_bm25s_relopts_initialized = false;
 static psql_bm25s_am_cache_state psql_bm25s_am_cache = {0};
@@ -1590,7 +1617,15 @@ psql_bm25s_amvalidate(Oid opclassoid)
 static IndexScanDesc
 psql_bm25s_ambeginscan(Relation indexRelation, int nkeys, int norderbys)
 {
-    return RelationGetIndexScan(indexRelation, nkeys, norderbys);
+    IndexScanDesc scan = RelationGetIndexScan(indexRelation, nkeys, norderbys);
+
+    scan->opaque = palloc0(sizeof(psql_bm25s_am_scan_opaque));
+    if (norderbys > 0)
+    {
+        scan->xs_orderbyvals = palloc0(sizeof(Datum) * (size_t) norderbys);
+        scan->xs_orderbynulls = palloc0(sizeof(bool) * (size_t) norderbys);
+    }
+    return scan;
 }
 
 static void
@@ -1602,16 +1637,73 @@ psql_bm25s_amrescan(
     int norderbys
 )
 {
+    psql_bm25s_am_scan_opaque *opaque = scan->opaque;
+
+    if (opaque != NULL)
+    {
+        psql_bm25s_am_scan_opaque_reset(opaque);
+    }
     scan->numberOfKeys = nkeys;
     scan->numberOfOrderBys = norderbys;
     scan->keyData = keys;
     scan->orderByData = orderbys;
 }
 
+static bool
+psql_bm25s_amgettuple(IndexScanDesc scan, ScanDirection direction)
+{
+    psql_bm25s_am_scan_opaque *opaque = scan->opaque;
+    ItemPointerData tid;
+    uint32_t doc_id;
+    float score;
+
+    if (!ScanDirectionIsForward(direction))
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("psql_bm25s ordered scans only support forward direction")
+            )
+        );
+    }
+    if (opaque == NULL)
+    {
+        ereport(ERROR, (errmsg("psql_bm25s scan state is missing")));
+    }
+    if (!opaque->initialized)
+    {
+        psql_bm25s_am_scan_init(scan, opaque);
+    }
+    if (!psql_bm25s_am_scan_next_hit(opaque, &tid, &doc_id, &score))
+    {
+        return false;
+    }
+
+    ItemPointerCopy(&tid, &scan->xs_heaptid);
+    scan->xs_recheck = false;
+    scan->xs_recheckorderby = false;
+    if (scan->numberOfOrderBys > 0 && scan->xs_orderbyvals != NULL &&
+        scan->xs_orderbynulls != NULL)
+    {
+        scan->xs_orderbyvals[0] = Float8GetDatum(-(double) score);
+        scan->xs_orderbynulls[0] = false;
+    }
+
+    (void) doc_id;
+    return true;
+}
+
 static void
 psql_bm25s_amendscan(IndexScanDesc scan)
 {
-    IndexScanEnd(scan);
+    psql_bm25s_am_scan_opaque *opaque = scan->opaque;
+
+    if (opaque != NULL)
+    {
+        psql_bm25s_am_scan_opaque_reset(opaque);
+        pfree(opaque);
+        scan->opaque = NULL;
+    }
 }
 
 static uint32_t *
@@ -1767,6 +1859,12 @@ psql_bm25s_am_read_weight_mask(ArrayType *array, uint32_t expected_len)
     return weights;
 }
 
+static void psql_bm25s_am_visibility_begin_with_snapshot(
+    Relation heapRelation,
+    Snapshot snapshot,
+    psql_bm25s_am_visibility_ctx *visibility_out
+);
+
 static bool
 psql_bm25s_am_tid_visible(
     psql_bm25s_am_visibility_ctx *visibility,
@@ -1803,9 +1901,23 @@ psql_bm25s_am_visibility_begin(
     psql_bm25s_am_visibility_ctx *visibility_out
 )
 {
+    psql_bm25s_am_visibility_begin_with_snapshot(
+        heapRelation,
+        GetActiveSnapshot(),
+        visibility_out
+    );
+}
+
+static void
+psql_bm25s_am_visibility_begin_with_snapshot(
+    Relation heapRelation,
+    Snapshot snapshot,
+    psql_bm25s_am_visibility_ctx *visibility_out
+)
+{
     memset(visibility_out, 0, sizeof(*visibility_out));
     visibility_out->fetch = table_index_fetch_begin(heapRelation);
-    visibility_out->snapshot = GetActiveSnapshot();
+    visibility_out->snapshot = snapshot;
     visibility_out->slot = MakeSingleTupleTableSlot(
         RelationGetDescr(heapRelation),
         &TTSOpsBufferHeapTuple
@@ -2128,6 +2240,454 @@ psql_bm25s_am_prepare_search_state_sparse(
     free(filtered_ids);
 }
 
+static void
+psql_bm25s_am_scan_opaque_reset(psql_bm25s_am_scan_opaque *opaque)
+{
+    if (opaque == NULL)
+    {
+        return;
+    }
+
+    psql_bm25s_am_visibility_end(&opaque->visibility);
+    psql_bm25s_topk_result_free(&opaque->ranked);
+    if (opaque->heap_relation_owned && opaque->heap_relation != NULL)
+    {
+        table_close(opaque->heap_relation, AccessShareLock);
+    }
+    if (opaque->use_sparse && opaque->entry != NULL)
+    {
+        psql_bm25s_am_cache_reset_sparse_workspace(opaque->entry);
+    }
+
+    memset(opaque, 0, sizeof(*opaque));
+}
+
+static Datum
+psql_bm25s_am_score_overlap_int4(ArrayType *doc_array, ArrayType *query_array)
+{
+    Datum *doc_datums = NULL;
+    Datum *query_datums = NULL;
+    bool *doc_nulls = NULL;
+    bool *query_nulls = NULL;
+    int doc_nelems = 0;
+    int query_nelems = 0;
+    int i;
+    int overlap = 0;
+
+    if (ARR_NDIM(doc_array) != 1 || ARR_NDIM(query_array) != 1)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("bm25 distance operator requires one-dimensional int4[] values")
+            )
+        );
+    }
+
+    deconstruct_array(
+        doc_array,
+        INT4OID,
+        4,
+        true,
+        TYPALIGN_INT,
+        &doc_datums,
+        &doc_nulls,
+        &doc_nelems
+    );
+    deconstruct_array(
+        query_array,
+        INT4OID,
+        4,
+        true,
+        TYPALIGN_INT,
+        &query_datums,
+        &query_nulls,
+        &query_nelems
+    );
+
+    for (i = 0; i < query_nelems; i++)
+    {
+        int j;
+
+        if (query_nulls[i])
+        {
+            continue;
+        }
+
+        for (j = 0; j < doc_nelems; j++)
+        {
+            if (doc_nulls[j])
+            {
+                continue;
+            }
+            if (DatumGetInt32(doc_datums[j]) == DatumGetInt32(query_datums[i]))
+            {
+                overlap++;
+                break;
+            }
+        }
+    }
+
+    if (doc_datums != NULL)
+    {
+        pfree(doc_datums);
+    }
+    if (doc_nulls != NULL)
+    {
+        pfree(doc_nulls);
+    }
+    if (query_datums != NULL)
+    {
+        pfree(query_datums);
+    }
+    if (query_nulls != NULL)
+    {
+        pfree(query_nulls);
+    }
+
+    return Float8GetDatum(-(double) overlap);
+}
+
+static Datum
+psql_bm25s_am_score_overlap_text(ArrayType *doc_array, ArrayType *query_array)
+{
+    Datum *doc_datums = NULL;
+    Datum *query_datums = NULL;
+    bool *doc_nulls = NULL;
+    bool *query_nulls = NULL;
+    int doc_nelems = 0;
+    int query_nelems = 0;
+    int i;
+    int overlap = 0;
+
+    if (ARR_NDIM(doc_array) != 1 || ARR_NDIM(query_array) != 1)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("bm25 distance operator requires one-dimensional text[] values")
+            )
+        );
+    }
+
+    deconstruct_array(
+        doc_array,
+        TEXTOID,
+        -1,
+        false,
+        TYPALIGN_INT,
+        &doc_datums,
+        &doc_nulls,
+        &doc_nelems
+    );
+    deconstruct_array(
+        query_array,
+        TEXTOID,
+        -1,
+        false,
+        TYPALIGN_INT,
+        &query_datums,
+        &query_nulls,
+        &query_nelems
+    );
+
+    for (i = 0; i < query_nelems; i++)
+    {
+        int j;
+        text *query_text;
+
+        if (query_nulls[i])
+        {
+            continue;
+        }
+
+        query_text = DatumGetTextPP(query_datums[i]);
+        for (j = 0; j < doc_nelems; j++)
+        {
+            text *doc_text;
+
+            if (doc_nulls[j])
+            {
+                continue;
+            }
+
+            doc_text = DatumGetTextPP(doc_datums[j]);
+            if (VARSIZE_ANY_EXHDR(doc_text) == VARSIZE_ANY_EXHDR(query_text) &&
+                memcmp(
+                    VARDATA_ANY(doc_text),
+                    VARDATA_ANY(query_text),
+                    VARSIZE_ANY_EXHDR(doc_text)
+                ) == 0)
+            {
+                overlap++;
+                break;
+            }
+        }
+    }
+
+    if (doc_datums != NULL)
+    {
+        pfree(doc_datums);
+    }
+    if (doc_nulls != NULL)
+    {
+        pfree(doc_nulls);
+    }
+    if (query_datums != NULL)
+    {
+        pfree(query_datums);
+    }
+    if (query_nulls != NULL)
+    {
+        pfree(query_nulls);
+    }
+
+    return Float8GetDatum(-(double) overlap);
+}
+
+static void
+psql_bm25s_am_scan_init(IndexScanDesc scan, psql_bm25s_am_scan_opaque *opaque)
+{
+    Oid source_type;
+    ArrayType *query_array;
+    size_t query_len = 0;
+    size_t token_query_len = 0;
+    uint32_t *query_ids = NULL;
+    char **query_tokens = NULL;
+    uint32_t *mapped_query_ids = NULL;
+    size_t mapped_query_len = 0;
+    size_t i;
+    psql_bm25s_status status;
+
+    if (scan->numberOfOrderBys != 1 || scan->orderByData == NULL)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("psql_bm25s ordered scans require exactly one ORDER BY clause")
+            )
+        );
+    }
+    if ((scan->orderByData[0].sk_flags & SK_ISNULL) != 0)
+    {
+        ereport(ERROR, (errmsg("psql_bm25s ORDER BY query cannot be NULL")));
+    }
+
+    source_type = psql_bm25s_am_source_type(scan->indexRelation);
+    psql_bm25s_am_validate_source_type(source_type);
+    opaque->entry = psql_bm25s_am_get_cached_index(scan->indexRelation, source_type);
+    opaque->heap_relation = scan->heapRelation;
+    opaque->heap_relation_owned = false;
+    if (opaque->heap_relation == NULL)
+    {
+        opaque->heap_relation = table_open(
+            scan->indexRelation->rd_index->indrelid,
+            AccessShareLock
+        );
+        opaque->heap_relation_owned = true;
+    }
+    psql_bm25s_am_visibility_begin_with_snapshot(
+        opaque->heap_relation,
+        scan->xs_snapshot != NULL ? scan->xs_snapshot : GetActiveSnapshot(),
+        &opaque->visibility
+    );
+
+    query_array = DatumGetArrayTypeP(scan->orderByData[0].sk_argument);
+    if (source_type == INT4ARRAYOID)
+    {
+        query_ids = psql_bm25s_am_read_query_ids(query_array, &query_len);
+    }
+    else
+    {
+        query_tokens = psql_bm25s_am_read_query_tokens(query_array, &query_len);
+        token_query_len = query_len;
+        status = psql_bm25s_am_query_token_ids_cached(
+            opaque->entry,
+            query_tokens,
+            query_len,
+            &mapped_query_ids,
+            &mapped_query_len
+        );
+        if (status != PSQL_BM25S_OK)
+        {
+            ereport(ERROR, (errmsg("failed to map query tokens: %s",
+                                   psql_bm25s_strerror(status))));
+        }
+        query_ids = mapped_query_ids;
+        query_len = mapped_query_len;
+    }
+
+    opaque->use_sparse = psql_bm25s_am_can_use_sparse_path(opaque->entry, NULL);
+    if (opaque->use_sparse)
+    {
+        uint32_t *filtered_ids = NULL;
+        size_t filtered_len = 0;
+
+        psql_bm25s_am_cache_ensure_sparse_workspace(opaque->entry);
+        psql_bm25s_am_cache_reset_sparse_workspace(opaque->entry);
+        if (query_len > 0)
+        {
+            filtered_ids = malloc(sizeof(*filtered_ids) * query_len);
+            if (filtered_ids == NULL)
+            {
+                ereport(ERROR, (errmsg("out of memory while filtering query ids")));
+            }
+        }
+
+        for (i = 0; i < query_len; i++)
+        {
+            if (query_ids[i] < opaque->entry->index.vocab_size)
+            {
+                filtered_ids[filtered_len++] = query_ids[i];
+            }
+        }
+
+        for (i = 0; i < filtered_len; i++)
+        {
+            uint32_t token_id = filtered_ids[i];
+            uint64_t start = opaque->entry->index.indptr[token_id];
+            uint64_t end = opaque->entry->index.indptr[token_id + 1];
+            uint64_t j;
+
+            for (j = start; j < end; j++)
+            {
+                uint32_t doc_id = opaque->entry->index.indices[j];
+
+                if (opaque->entry->score_workspace[doc_id] == 0.0f)
+                {
+                    opaque->entry->touched_doc_ids[
+                        opaque->entry->touched_doc_len++
+                    ] = doc_id;
+                }
+                opaque->entry->score_workspace[doc_id] +=
+                    opaque->entry->index.data[j];
+            }
+        }
+
+        status = psql_bm25s_topk_subset(
+            opaque->entry->score_workspace,
+            opaque->entry->touched_doc_ids,
+            opaque->entry->touched_doc_len,
+            opaque->entry->touched_doc_len,
+            true,
+            true,
+            &opaque->ranked
+        );
+        free(filtered_ids);
+        if (status != PSQL_BM25S_OK)
+        {
+            ereport(ERROR, (errmsg("failed to compute ordered sparse scan: %s",
+                                   psql_bm25s_strerror(status))));
+        }
+    }
+    else
+    {
+        float *scores = NULL;
+
+        status = psql_bm25s_scores_from_ids(
+            &opaque->entry->index,
+            query_ids,
+            query_len,
+            NULL,
+            &scores
+        );
+        if (status != PSQL_BM25S_OK)
+        {
+            ereport(ERROR, (errmsg("failed to score ordered scan: %s",
+                                   psql_bm25s_strerror(status))));
+        }
+
+        status = psql_bm25s_topk(
+            scores,
+            opaque->entry->index.num_docs,
+            opaque->entry->index.num_docs,
+            true,
+            &opaque->ranked
+        );
+        free(scores);
+        if (status != PSQL_BM25S_OK)
+        {
+            ereport(ERROR, (errmsg("failed to rank ordered scan: %s",
+                                   psql_bm25s_strerror(status))));
+        }
+    }
+
+    if (query_tokens != NULL)
+    {
+        for (i = 0; i < token_query_len; i++)
+        {
+            if (query_tokens[i] != NULL)
+            {
+                pfree(query_tokens[i]);
+            }
+        }
+        pfree(query_tokens);
+    }
+    if (mapped_query_ids != NULL)
+    {
+        free(mapped_query_ids);
+    }
+    else if (query_ids != NULL)
+    {
+        pfree(query_ids);
+    }
+
+    opaque->initialized = true;
+}
+
+static bool
+psql_bm25s_am_scan_next_hit(
+    psql_bm25s_am_scan_opaque *opaque,
+    ItemPointerData *tid_out,
+    uint32_t *doc_id_out,
+    float *score_out
+)
+{
+    while (opaque->ranked_pos < opaque->ranked.len)
+    {
+        size_t pos = opaque->ranked_pos++;
+        uint32_t doc_id = opaque->ranked.doc_ids[pos];
+
+        if (!psql_bm25s_am_tid_visible(&opaque->visibility,
+                                       &opaque->entry->doc_tids[doc_id]))
+        {
+            continue;
+        }
+
+        *tid_out = opaque->entry->doc_tids[doc_id];
+        *doc_id_out = doc_id;
+        *score_out = opaque->ranked.scores[pos];
+        return true;
+    }
+
+    if (!opaque->use_sparse)
+    {
+        return false;
+    }
+
+    while (opaque->next_zero_doc_id < opaque->entry->index.num_docs)
+    {
+        uint32_t doc_id = opaque->next_zero_doc_id++;
+
+        if (opaque->entry->score_workspace[doc_id] > 0.0f)
+        {
+            continue;
+        }
+        if (!psql_bm25s_am_tid_visible(&opaque->visibility,
+                                       &opaque->entry->doc_tids[doc_id]))
+        {
+            continue;
+        }
+
+        *tid_out = opaque->entry->doc_tids[doc_id];
+        *doc_id_out = doc_id;
+        *score_out = 0.0f;
+        return true;
+    }
+
+    return false;
+}
+
 static ArrayType *
 psql_bm25s_am_int4_array_from_result(const psql_bm25s_topk_result *result)
 {
@@ -2341,6 +2901,26 @@ psql_bm25s_am_prepare_search_state(
     free(scores);
 }
 
+PG_FUNCTION_INFO_V1(psql_bm25s_score_ids_op);
+Datum
+psql_bm25s_score_ids_op(PG_FUNCTION_ARGS)
+{
+    ArrayType *doc_array = PG_GETARG_ARRAYTYPE_P(0);
+    ArrayType *query_array = PG_GETARG_ARRAYTYPE_P(1);
+
+    PG_RETURN_DATUM(psql_bm25s_am_score_overlap_int4(doc_array, query_array));
+}
+
+PG_FUNCTION_INFO_V1(psql_bm25s_score_tokens_op);
+Datum
+psql_bm25s_score_tokens_op(PG_FUNCTION_ARGS)
+{
+    ArrayType *doc_array = PG_GETARG_ARRAYTYPE_P(0);
+    ArrayType *query_array = PG_GETARG_ARRAYTYPE_P(1);
+
+    PG_RETURN_DATUM(psql_bm25s_am_score_overlap_text(doc_array, query_array));
+}
+
 PG_FUNCTION_INFO_V1(psql_bm25s_handler);
 Datum
 psql_bm25s_handler(PG_FUNCTION_ARGS)
@@ -2348,11 +2928,11 @@ psql_bm25s_handler(PG_FUNCTION_ARGS)
     IndexAmRoutine *amroutine = makeNode(IndexAmRoutine);
 
     psql_bm25s_init_reloptions();
-    amroutine->amstrategies = 0;
+    amroutine->amstrategies = 1;
     amroutine->amsupport = 0;
     amroutine->amoptsprocnum = 0;
     amroutine->amcanorder = false;
-    amroutine->amcanorderbyop = false;
+    amroutine->amcanorderbyop = true;
     amroutine->amcanbackward = false;
     amroutine->amcanunique = false;
     amroutine->amcanmulticol = false;
@@ -2385,7 +2965,7 @@ psql_bm25s_handler(PG_FUNCTION_ARGS)
     amroutine->amadjustmembers = NULL;
     amroutine->ambeginscan = psql_bm25s_ambeginscan;
     amroutine->amrescan = psql_bm25s_amrescan;
-    amroutine->amgettuple = NULL;
+    amroutine->amgettuple = psql_bm25s_amgettuple;
     amroutine->amgetbitmap = NULL;
     amroutine->amendscan = psql_bm25s_amendscan;
     amroutine->ammarkpos = NULL;

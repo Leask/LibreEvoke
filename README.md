@@ -41,6 +41,9 @@ array-valued token corpora:
   - `psql_bm25s_search_ids(regclass, int4[], ...)`
   - `psql_bm25s_search_tokens_result(regclass, text[], ...)`
   - `psql_bm25s_search_ids_result(regclass, int4[], ...)`
+- native ordered retrieval is implemented through `<=>`:
+  - `ORDER BY token_ids <=> ARRAY[...] ASC LIMIT k`
+  - `ORDER BY tokens <=> ARRAY[...] ASC LIMIT k`
 - direct builder and top-k APIs are also available for standalone values:
   - `psql_bm25s_build_tokens(jsonb, ...)`
   - `psql_bm25s_build_ids(jsonb, ...)`
@@ -57,18 +60,22 @@ array-valued token corpora:
 - rebuild helper is implemented:
   - `psql_bm25s_refresh_index(regclass)`
 
-The current query model is function-driven. The extension stores the
-BM25 payload in a native PostgreSQL index relation, but retrieval is
-performed through the `psql_bm25s_search_*` SQL functions. The planner
-does not yet use this access method through ordinary SQL operators,
-because the AM does not implement `amgettuple` or `amgetbitmap`.
+The current query model is mixed:
+
+- function-driven retrieval through `psql_bm25s_search_*`
+- native ranked index scans through `<=>` plus `ORDER BY ... ASC LIMIT k`
+
+The extension now implements `amgettuple` for ordered scans, but it
+still does not implement `amgetbitmap`, `@@`, or a broader boolean
+query/operator family.
 
 For SQL ergonomics, the set-returning `psql_bm25s_search_*` entry points
 are useful when the result needs to be joined back to table rows inside
 PostgreSQL. For lower-overhead client consumption, the
 `psql_bm25s_search_*_result` entry points avoid per-row SRF
-materialization and are the preferred interface for high-throughput
-benchmarking.
+materialization and remain the preferred interface for high-throughput
+benchmarking. The `<=>` path is mainly for SQL-native ranked retrieval
+and planner integration, not the fastest benchmark path.
 
 ## Design
 
@@ -125,6 +132,10 @@ For query performance, the access method also keeps a backend-local cache
 of the deserialized BM25 payload, token lookup structures, and sparse
 query workspaces so repeated searches do not re-read and re-decode the
 index on every call.
+
+For ordinary SQL, the access method can also serve ordered scans through
+`<=>`. That path reuses the same cached index core and returns tuples in
+BM25 rank order directly through PostgreSQL's index-scan API.
 
 ## Replication and Durability
 
@@ -191,6 +202,7 @@ ctest --test-dir build --output-on-failure
 - `text[]` and `int4[]` indexing
 - live search through `psql_bm25s_search_tokens` and
   `psql_bm25s_search_ids`
+- native ordered scans through `ORDER BY ... <=> ... ASC LIMIT ...`
 - `psql_bm25s_index` text round-trip
 - `psql_bm25s_index` binary and `bytea` round-trip
 - stale marking after `INSERT`

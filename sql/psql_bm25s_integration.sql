@@ -79,6 +79,23 @@ FROM public.psql_bm25s_search_tokens_result(
     NULL
 );
 
+SET enable_seqscan = off;
+SET enable_sort = off;
+
+EXPLAIN (COSTS OFF)
+SELECT id
+FROM bm25_it.docs_tokens
+ORDER BY tokens <=> ARRAY['bird','cat','missing']::text[] ASC
+LIMIT 3;
+
+SELECT id
+FROM bm25_it.docs_tokens
+ORDER BY tokens <=> ARRAY['bird','cat','missing']::text[] ASC
+LIMIT 3;
+
+RESET enable_sort;
+RESET enable_seqscan;
+
 CREATE TABLE docs_ids (
     id int primary key,
     token_ids int4[] not null
@@ -121,6 +138,23 @@ FROM public.psql_bm25s_search_ids_result(
     NULL
 );
 
+SET enable_seqscan = off;
+SET enable_sort = off;
+
+EXPLAIN (COSTS OFF)
+SELECT id
+FROM bm25_it.docs_ids
+ORDER BY token_ids <=> ARRAY[0,2]::int4[] ASC
+LIMIT 3;
+
+SELECT id
+FROM bm25_it.docs_ids
+ORDER BY token_ids <=> ARRAY[0,2]::int4[] ASC
+LIMIT 3;
+
+RESET enable_sort;
+RESET enable_seqscan;
+
 INSERT INTO docs_ids VALUES (5, ARRAY[0,4]);
 SELECT public.psql_bm25s_index_describe('bm25_it.docs_ids_bm25_idx'::regclass);
 
@@ -154,3 +188,20 @@ FROM public.psql_bm25s_search_ids(
 ) h
 JOIN bm25_it.docs_ids d ON d.ctid = h.ctid
 ORDER BY score DESC, id;
+
+SET enable_seqscan = off;
+SET enable_sort = off;
+
+EXPLAIN (COSTS OFF)
+SELECT id
+FROM bm25_it.docs_ids
+ORDER BY token_ids <=> ARRAY[0,2]::int4[] ASC
+LIMIT 3;
+
+SELECT id
+FROM bm25_it.docs_ids
+ORDER BY token_ids <=> ARRAY[0,2]::int4[] ASC
+LIMIT 3;
+
+RESET enable_sort;
+RESET enable_seqscan;
