@@ -34,6 +34,12 @@ and same-machine analysis artifacts rather than the main ship criterion:
 - `pg-extension-focused-comparison-current-2026-03-21.json`
   Merged implementation-comparison file combining local upstream,
   canonical `ids`, canonical `text[]`, and focused `pg_bm25s` results.
+- `native-orderby-focus-topk1000-2026-03-21.json`
+  Focused localhost benchmark comparing the native `<=>` ordered-scan
+  path with the existing `_result(...)` APIs at `top_k = 1000`.
+- `native-orderby-focus-topk10-2026-03-21.json`
+  Focused localhost benchmark comparing the same paths at `top_k = 10`
+  to show how the ordered-scan overhead behaves at smaller limits.
 
 - `scifact-ids-spotcheck-2026-03-21.json`
 - `scifact-text-spotcheck-2026-03-21.json`
