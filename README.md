@@ -68,8 +68,8 @@ The current query model is mixed:
 - native ranked index scans through `<=>` plus `ORDER BY ... ASC LIMIT k`
 
 The extension now implements `amgettuple` for ordered scans, but it
-still does not implement `amgetbitmap`, `@@`, or a broader boolean
-query/operator family.
+still does not implement `amgetbitmap`, `@@`, highlighting, or exact
+phrase execution.
 
 The `<=>` path is opt-in. It is used only when a query explicitly asks
 for ordered retrieval through expressions such as:
@@ -92,7 +92,9 @@ The semantic boundary is important:
   conservative:
   - exact token matching only
   - no implicit case folding or stemming yet
-  - simple optional terms only in the current stage
+  - supported clauses are `term`, `+required`, `-excluded`, and
+    `prefix*`
+  - phrase queries are parsed but not executed yet
 - `ORDER BY ... <=> ...` uses true BM25 ordering only when PostgreSQL
   chooses a `psql_bm25s` index scan
 - if `<=>` is evaluated outside the `psql_bm25s` access method, the
@@ -107,8 +109,11 @@ are useful when the result needs to be joined back to table rows inside
 PostgreSQL. For lower-overhead client consumption, the
 `psql_bm25s_search_*_result` entry points avoid per-row SRF
 materialization and remain the preferred interface for high-throughput
-benchmarking. The `<=>` path is mainly for SQL-native ranked retrieval
-and planner integration, not the fastest benchmark path.
+benchmarking. The raw-query result path is built on the same cached core
+and is intended as the canonical SQL convenience surface for `text[]`
+indexes, but the array-based `_result(...)` interfaces remain the most
+explicit retrieval APIs. The `<=>` path is mainly for SQL-native ranked
+retrieval and planner integration, not the fastest benchmark path.
 
 ## Design
 
@@ -240,6 +245,7 @@ ctest --test-dir build --output-on-failure
   `psql_bm25s_search_ids`
 - live raw-query search through `psql_bm25s_search_query` and
   `psql_bm25s_search_query_result`
+- boolean raw-query clauses for required, excluded, and prefix terms
 - native ordered scans through `ORDER BY ... <=> ... ASC LIMIT ...`
 - `psql_bm25s_index` text round-trip
 - `psql_bm25s_index` binary and `bytea` round-trip

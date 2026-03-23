@@ -100,7 +100,23 @@ FROM public.psql_bm25s_search_query_result(
 SELECT *
 FROM public.psql_bm25s_search_query_result(
     'bm25_it.docs_tokens_bm25_idx'::regclass,
-    '+bird',
+    '+cat -bird',
+    3,
+    NULL
+);
+
+SELECT *
+FROM public.psql_bm25s_search_query_result(
+    'bm25_it.docs_tokens_bm25_idx'::regclass,
+    'bi* cat',
+    3,
+    NULL
+);
+
+SELECT *
+FROM public.psql_bm25s_search_query_result(
+    'bm25_it.docs_tokens_bm25_idx'::regclass,
+    '"bird cat"',
     3,
     NULL
 );

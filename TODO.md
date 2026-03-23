@@ -87,7 +87,7 @@ Performance gate:
 
 ## Stage 3: Canonical Raw-Query Search APIs
 
-Status: completed (simple-term slice)
+Status: completed
 
 Goal:
 
@@ -125,10 +125,10 @@ Current notes:
 - current semantics are conservative:
   - exact token matching only
   - no implicit case folding or stemming yet
-  - only simple optional terms are executed in Stage 3
-- richer boolean and prefix semantics move to Stage 4
 
 ## Stage 4: Boolean Query Semantics
+
+Status: completed
 
 Goal:
 
@@ -152,6 +152,16 @@ Deliverables:
 - boolean query execution over the cached index
 - correctness tests
 - benchmark check on representative workloads
+
+Current notes:
+
+- supported raw-query clauses now include:
+  - `term`
+  - `+required`
+  - `-excluded`
+  - `prefix*`
+- phrase queries are still parsed but not executed yet; they remain a
+  later stage because exact phrase support needs a more careful design
 
 ## Stage 5: SQL Surface
 
@@ -233,10 +243,6 @@ For each stage:
 
 ## Current Priority Order
 
-1. Stage 1: Query Foundation
-2. Stage 2: Query Tokenization / Normalization
-3. Stage 3: Canonical Raw-Query Search APIs
-4. Stage 4: Boolean Query Semantics
-5. Stage 5: SQL Surface
-6. Stage 6: Highlight / Snippets
-7. Stage 7: Phrase Support Review
+1. Stage 5: SQL Surface
+2. Stage 6: Highlight / Snippets
+3. Stage 7: Phrase Support Review

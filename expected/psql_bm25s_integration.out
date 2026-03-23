@@ -142,11 +142,35 @@ FROM public.psql_bm25s_search_query_result(
 SELECT *
 FROM public.psql_bm25s_search_query_result(
     'bm25_it.docs_tokens_bm25_idx'::regclass,
-    '+bird',
+    '+cat -bird',
     3,
     NULL
 );
-ERROR:  raw query API does not yet support required or excluded terms
+ doc_ids |   scores    
+---------+-------------
+ {0}     | {0.3412417}
+(1 row)
+
+SELECT *
+FROM public.psql_bm25s_search_query_result(
+    'bm25_it.docs_tokens_bm25_idx'::regclass,
+    'bi* cat',
+    3,
+    NULL
+);
+ doc_ids |         scores          
+---------+-------------------------
+ {2,0,1} | {0.8190589,0.3412417,0}
+(1 row)
+
+SELECT *
+FROM public.psql_bm25s_search_query_result(
+    'bm25_it.docs_tokens_bm25_idx'::regclass,
+    '"bird cat"',
+    3,
+    NULL
+);
+ERROR:  raw query API does not yet support phrase queries
 SET enable_seqscan = off;
 SET enable_sort = off;
 EXPLAIN (COSTS OFF)
