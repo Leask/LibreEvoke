@@ -54,7 +54,7 @@ Performance gate:
 
 ## Stage 2: Query Tokenization / Normalization
 
-Status: in progress
+Status: completed (lowercase/stopword slice; stemming deferred)
 
 Goal:
 
@@ -96,6 +96,10 @@ Current notes:
   - configurable raw-query variants:
     - `psql_bm25s_search_query_cfg(...)`
     - `psql_bm25s_search_query_result_cfg(...)`
+  - configurable document-level helpers:
+    - `psql_bm25s_match_query_tokens(...)`
+    - `psql_bm25s_highlight_tokens_cfg(...)`
+    - `psql_bm25s_snippet_tokens_cfg(...)`
 - the current helper slice supports:
   - ASCII lowercasing
   - stopword filtering
@@ -309,4 +313,6 @@ For each stage:
 
 ## Current Priority Order
 
-1. Stage 2: Query Tokenization / Normalization
+1. future work: stemming / language-specific normalization
+2. future work: richer raw-query language only if it stays on the
+   existing C retrieval core

@@ -150,7 +150,7 @@ FROM public.psql_bm25s_search_query_result_cfg(
     3,
     NULL,
     true,
-    NULL
+    NULL::text[]
 );
 
 SELECT id
@@ -231,11 +231,27 @@ SELECT public.psql_bm25s_normalize_tokens(
     ARRAY['the']::text[]
 );
 
+SELECT public.psql_bm25s_match_query_tokens(
+    ARRAY['cat','bird','bird']::text[],
+    'CAT and BIRD',
+    true,
+    ARRAY['and']::text[]
+);
+
 SELECT public.psql_bm25s_highlight_tokens(
     ARRAY['cat','bird','bird']::text[],
     'bi* cat',
     '<mark>',
     '</mark>'
+);
+
+SELECT public.psql_bm25s_highlight_tokens_cfg(
+    ARRAY['cat','bird','bird']::text[],
+    'CAT and BIRD',
+    '<mark>',
+    '</mark>',
+    true,
+    ARRAY['and']::text[]
 );
 
 SELECT public.psql_bm25s_snippet_tokens(
@@ -244,6 +260,16 @@ SELECT public.psql_bm25s_snippet_tokens(
     4,
     '<mark>',
     '</mark>'
+);
+
+SELECT public.psql_bm25s_snippet_tokens_cfg(
+    ARRAY['zero','one','two','cat','bird','three','four']::text[],
+    '"CAT BIRD"',
+    4,
+    '<mark>',
+    '</mark>',
+    true,
+    NULL::text[]
 );
 
 SET enable_seqscan = off;

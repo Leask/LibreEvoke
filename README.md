@@ -47,9 +47,13 @@ array-valued token corpora:
   - `psql_bm25s_search_query_result_cfg(regclass, text, ..., lowercase, stopwords)`
 - SQL document-match predicate is implemented for `text[]`:
   - `tokens @@ 'query text'`
+- explicit configurable document-match helper is implemented for `text[]`:
+  - `psql_bm25s_match_query_tokens(text[], text, ..., lowercase, stopwords)`
 - token-stream highlight helpers are implemented:
   - `psql_bm25s_highlight_tokens(text[], text, ...)`
   - `psql_bm25s_snippet_tokens(text[], text, ...)`
+  - `psql_bm25s_highlight_tokens_cfg(text[], text, ..., lowercase, stopwords)`
+  - `psql_bm25s_snippet_tokens_cfg(text[], text, ..., lowercase, stopwords)`
 - explicit text preprocessing helpers are implemented:
   - `psql_bm25s_tokenize_text(text, ...)`
   - `psql_bm25s_normalize_tokens(text[], ...)`
@@ -127,6 +131,16 @@ The semantic boundary is important:
     client-side preprocessing
   - they do not change the default semantics of
     `psql_bm25s_search_query_result(...)`
+- `psql_bm25s_match_query_tokens(...)`,
+  `psql_bm25s_highlight_tokens_cfg(...)`, and
+  `psql_bm25s_snippet_tokens_cfg(...)` expose the same optional query
+  normalization controls for explicit document-level text processing:
+  - `lowercase = false` by default
+  - `stopwords = NULL` by default
+  - the existing `@@`, `psql_bm25s_highlight_tokens(...)`, and
+    `psql_bm25s_snippet_tokens(...)` behavior remains unchanged
+  - these cfg/helper variants are document-level utilities, not ranking
+    APIs
 - `tokens @@ 'query text'` is a local document-match predicate for
   `text[]`, not a BM25 ranking surface:
   - it evaluates one parsed query against one document
