@@ -343,6 +343,22 @@ SELECT public.psql_bm25s_tokenize_text(
     true
 );
 
+SELECT public.psql_bm25s_normalize_tokens(
+    ARRAY['CAFÉ','Straße','Über']::text[],
+    true,
+    NULL::text[],
+    false,
+    true
+);
+
+SELECT public.psql_bm25s_tokenize_text(
+    'Crème brûlée façade',
+    true,
+    NULL::text[],
+    false,
+    true
+);
+
 CREATE TABLE docs_tokens_stem (
     id int primary key,
     tokens text[] not null
@@ -405,6 +421,85 @@ WHERE public.psql_bm25s_match_query_tokens(
     true
 )
 ORDER BY id;
+
+CREATE TABLE docs_tokens_fold (
+    id int primary key,
+    tokens text[] not null
+);
+
+INSERT INTO docs_tokens_fold VALUES
+    (
+        1,
+        public.psql_bm25s_tokenize_text(
+            'Café crème',
+            true,
+            NULL::text[],
+            false,
+            true
+        )
+    ),
+    (
+        2,
+        public.psql_bm25s_tokenize_text(
+            'Straße Berlin',
+            true,
+            NULL::text[],
+            false,
+            true
+        )
+    ),
+    (
+        3,
+        public.psql_bm25s_tokenize_text(
+            'Resume writing',
+            true,
+            NULL::text[],
+            false,
+            true
+        )
+    );
+
+CREATE INDEX docs_tokens_fold_bm25_idx
+    ON docs_tokens_fold USING psql_bm25s (tokens)
+    WITH (method = 'lucene', idf_method = 'lucene', k1 = 1.5, b = 0.75, delta = 0.5);
+
+SELECT id
+FROM public.psql_bm25s_search_query_cfg(
+    'bm25_it.docs_tokens_fold_bm25_idx'::regclass,
+    'cafe',
+    2,
+    NULL,
+    true,
+    NULL::text[],
+    false,
+    true
+) h
+JOIN bm25_it.docs_tokens_fold d ON d.ctid = h.ctid
+WHERE score > 0
+ORDER BY id;
+
+SELECT id
+FROM bm25_it.docs_tokens_fold
+WHERE public.psql_bm25s_match_query_tokens(
+    tokens,
+    'strasse',
+    true,
+    NULL::text[],
+    false,
+    true
+)
+ORDER BY id;
+
+SELECT public.psql_bm25s_highlight_tokens_cfg(
+    ARRAY['cafe','creme']::text[],
+    'CAFÉ',
+    '<mark>',
+    '</mark>',
+    true,
+    NULL::text[],
+    false,
+    true
+);
 
 SET enable_seqscan = off;
 SET enable_sort = off;

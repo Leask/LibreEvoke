@@ -104,9 +104,12 @@ Current notes:
   - ASCII lowercasing
   - stopword filtering
   - optional English Porter stemming
+  - optional Latin-script diacritic folding for broader multilingual
+    normalization
 - it still does not provide:
   - multilingual stemming
-  - language-specific stemming selection
+  - language-specific stemming selection outside the current English
+    slice
 
 ## Stage 3: Canonical Raw-Query Search APIs
 

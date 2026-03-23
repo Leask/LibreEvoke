@@ -257,7 +257,8 @@ CREATE FUNCTION psql_bm25s_search_query_cfg(
     weight_mask real[] DEFAULT NULL,
     lowercase boolean DEFAULT false,
     stopwords text[] DEFAULT NULL,
-    stem_english boolean DEFAULT false
+    stem_english boolean DEFAULT false,
+    fold_diacritics boolean DEFAULT false
 )
 RETURNS SETOF psql_bm25s_hit
 AS 'MODULE_PATHNAME', 'psql_bm25s_search_query_cfg'
@@ -270,7 +271,8 @@ CREATE FUNCTION psql_bm25s_search_query_result_cfg(
     weight_mask real[] DEFAULT NULL,
     lowercase boolean DEFAULT false,
     stopwords text[] DEFAULT NULL,
-    stem_english boolean DEFAULT false
+    stem_english boolean DEFAULT false,
+    fold_diacritics boolean DEFAULT false
 )
 RETURNS psql_bm25s_result
 AS 'MODULE_PATHNAME', 'psql_bm25s_search_query_result_cfg'
@@ -280,7 +282,8 @@ CREATE FUNCTION psql_bm25s_normalize_tokens(
     tokens text[],
     lowercase boolean DEFAULT true,
     stopwords text[] DEFAULT NULL,
-    stem_english boolean DEFAULT false
+    stem_english boolean DEFAULT false,
+    fold_diacritics boolean DEFAULT false
 )
 RETURNS text[]
 AS 'MODULE_PATHNAME', 'psql_bm25s_normalize_tokens_sql'
@@ -290,7 +293,8 @@ CREATE FUNCTION psql_bm25s_tokenize_text(
     input_text text,
     lowercase boolean DEFAULT true,
     stopwords text[] DEFAULT NULL,
-    stem_english boolean DEFAULT false
+    stem_english boolean DEFAULT false,
+    fold_diacritics boolean DEFAULT false
 )
 RETURNS text[]
 AS 'MODULE_PATHNAME', 'psql_bm25s_tokenize_text_sql'
@@ -301,7 +305,8 @@ CREATE FUNCTION psql_bm25s_match_query_tokens(
     query_text text,
     lowercase boolean DEFAULT false,
     stopwords text[] DEFAULT NULL,
-    stem_english boolean DEFAULT false
+    stem_english boolean DEFAULT false,
+    fold_diacritics boolean DEFAULT false
 )
 RETURNS boolean
 AS 'MODULE_PATHNAME', 'psql_bm25s_match_query_tokens'
@@ -324,7 +329,8 @@ CREATE FUNCTION psql_bm25s_highlight_tokens_cfg(
     end_tag text DEFAULT '</b>',
     lowercase boolean DEFAULT false,
     stopwords text[] DEFAULT NULL,
-    stem_english boolean DEFAULT false
+    stem_english boolean DEFAULT false,
+    fold_diacritics boolean DEFAULT false
 )
 RETURNS text
 AS 'MODULE_PATHNAME', 'psql_bm25s_highlight_tokens_cfg'
@@ -349,7 +355,8 @@ CREATE FUNCTION psql_bm25s_snippet_tokens_cfg(
     end_tag text DEFAULT '</b>',
     lowercase boolean DEFAULT false,
     stopwords text[] DEFAULT NULL,
-    stem_english boolean DEFAULT false
+    stem_english boolean DEFAULT false,
+    fold_diacritics boolean DEFAULT false
 )
 RETURNS text
 AS 'MODULE_PATHNAME', 'psql_bm25s_snippet_tokens_cfg'

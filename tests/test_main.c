@@ -750,6 +750,52 @@ test_text_tokenize_text_with_stemming(void)
     psql_bm25s_text_tokens_free(tokens, len);
 }
 
+static void
+test_text_normalize_token_with_diacritic_folding(void)
+{
+    psql_bm25s_text_options options;
+    char *token = NULL;
+    bool keep = false;
+
+    psql_bm25s_text_options_init(&options);
+    options.fold_diacritics = true;
+
+    ASSERT_STATUS_OK(psql_bm25s_normalize_token(
+        "Stra\303\237e",
+        &options,
+        &token,
+        &keep
+    ));
+    ASSERT_TRUE(keep);
+    ASSERT_TRUE(strcmp(token, "strasse") == 0);
+    free(token);
+}
+
+static void
+test_text_tokenize_text_with_diacritic_folding(void)
+{
+    psql_bm25s_text_options options;
+    char **tokens = NULL;
+    size_t len = 0;
+
+    psql_bm25s_text_options_init(&options);
+    options.fold_diacritics = true;
+
+    ASSERT_STATUS_OK(psql_bm25s_tokenize_text(
+        "\303\234ber caf\303\251 fa\303\247ade",
+        &options,
+        &tokens,
+        &len
+    ));
+
+    ASSERT_TRUE(len == 3);
+    ASSERT_TRUE(strcmp(tokens[0], "uber") == 0);
+    ASSERT_TRUE(strcmp(tokens[1], "cafe") == 0);
+    ASSERT_TRUE(strcmp(tokens[2], "facade") == 0);
+
+    psql_bm25s_text_tokens_free(tokens, len);
+}
+
 int
 main(void)
 {
@@ -770,6 +816,8 @@ main(void)
     test_text_normalize_token_with_stemming();
     test_text_normalize_query_with_stemming();
     test_text_tokenize_text_with_stemming();
+    test_text_normalize_token_with_diacritic_folding();
+    test_text_tokenize_text_with_diacritic_folding();
     puts("all unit tests passed");
     return 0;
 }
