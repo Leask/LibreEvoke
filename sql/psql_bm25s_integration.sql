@@ -537,7 +537,8 @@ CREATE INDEX docs_ids_bm25_idx
         k1 = 1.5,
         b = 0.75,
         delta = 0.5,
-        create_empty_token = true
+        create_empty_token = true,
+        auto_maintain = false
     );
 
 SELECT public.psql_bm25s_index_describe('bm25_it.docs_ids_bm25_idx'::regclass);
@@ -627,3 +628,74 @@ LIMIT 3;
 
 RESET enable_sort;
 RESET enable_seqscan;
+
+CREATE TABLE docs_ids_auto (
+    id int primary key,
+    token_ids int4[] not null
+);
+
+INSERT INTO docs_ids_auto VALUES
+    (1, ARRAY[0,0,1]),
+    (2, ARRAY[1,2]),
+    (3, ARRAY[0,2,2]),
+    (4, ARRAY[3]);
+
+CREATE INDEX docs_ids_auto_bm25_idx
+    ON docs_ids_auto USING psql_bm25s (token_ids)
+    WITH (
+        method = 'bm25+',
+        idf_method = 'bm25+',
+        k1 = 1.5,
+        b = 0.75,
+        delta = 0.5,
+        create_empty_token = true
+    );
+
+INSERT INTO docs_ids_auto VALUES (5, ARRAY[0,4]);
+SELECT public.psql_bm25s_index_describe(
+    'bm25_it.docs_ids_auto_bm25_idx'::regclass
+);
+
+SELECT id, score
+FROM public.psql_bm25s_search_ids(
+    'bm25_it.docs_ids_auto_bm25_idx'::regclass,
+    ARRAY[0,2],
+    3,
+    NULL
+) h
+JOIN bm25_it.docs_ids_auto d ON d.ctid = h.ctid
+ORDER BY score DESC, id;
+
+SELECT *
+FROM public.psql_bm25s_search_ids_result(
+    'bm25_it.docs_ids_auto_bm25_idx'::regclass,
+    ARRAY[0,2],
+    3,
+    NULL
+);
+
+UPDATE docs_ids_auto
+SET token_ids = ARRAY[0,2,2,4]
+WHERE id = 2;
+
+SELECT public.psql_bm25s_index_describe(
+    'bm25_it.docs_ids_auto_bm25_idx'::regclass
+);
+
+SELECT id, score
+FROM public.psql_bm25s_search_ids(
+    'bm25_it.docs_ids_auto_bm25_idx'::regclass,
+    ARRAY[0,2],
+    3,
+    NULL
+) h
+JOIN bm25_it.docs_ids_auto d ON d.ctid = h.ctid
+ORDER BY score DESC, id;
+
+SELECT *
+FROM public.psql_bm25s_search_ids_result(
+    'bm25_it.docs_ids_auto_bm25_idx'::regclass,
+    ARRAY[0,2],
+    3,
+    NULL
+);

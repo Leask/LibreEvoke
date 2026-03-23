@@ -73,8 +73,9 @@ array-valued token corpora:
   - `psql_bm25s_index_value(regclass)`
   - `psql_bm25s_index_describe(regclass)`
   - `psql_bm25s_describe(psql_bm25s_index)`
-- rebuild helper is implemented:
+- rebuild and maintenance helpers are implemented:
   - `psql_bm25s_refresh_index(regclass)`
+  - automatic statement-end rebuild for `INSERT` and `UPDATE`
 
 The current query model is mixed:
 
@@ -272,15 +273,23 @@ This is an important difference from the earlier prototype, which stored
 the BM25 blob as a table value. The current implementation is a native
 index relation.
 
-## Staleness and Refresh
+## Automatic Maintenance, Staleness, and Refresh
 
 BM25 scoring depends on global corpus statistics, so incremental tuple
 maintenance is not exact in the same way as B-tree maintenance.
 
 Current behavior:
 
-- `INSERT` and `UPDATE` mark the BM25 index as `stale=true`
-- search functions refuse to query a stale index
+- default indexes use `auto_maintain = true`
+- with `auto_maintain = true`, `INSERT` and `UPDATE` trigger a
+  statement-end full rebuild of the BM25 index
+- this keeps the query path exact for inserts and updates without
+  requiring manual refresh
+- backend-local caches are invalidated through a persisted cache epoch,
+  so repeated queries safely reload the rebuilt index state
+- `auto_maintain = false` keeps the old manual mode:
+  - `INSERT` and `UPDATE` mark the index as `stale=true`
+  - search functions refuse to query a stale index
 - `psql_bm25s_refresh_index(regclass)` rebuilds the index
 - `REINDEX INDEX` also rebuilds the index and produces the same result
 
@@ -293,8 +302,50 @@ Known limitation:
 - exact post-delete corpus statistics still require a rebuild
 
 In practice, this means the extension currently fails safe for
-`INSERT`/`UPDATE`, and remains visibility-correct for deleted rows, but
-exact BM25 statistics after deletes are still a maintenance concern.
+`DELETE`, remains exact after `INSERT`/`UPDATE` in the default
+maintenance mode, and still offers an explicit manual mode when write
+latency matters more than automatic freshness.
+
+## Index Maintenance Benchmark
+
+`scripts/benchmark_auto_maintenance.py` compares the default automatic
+maintenance mode against the legacy manual stale/refresh mode on a local
+PostgreSQL 17 instance with:
+
+- 5,000 initial documents
+- 100 inserted documents
+- 100 updated documents
+- 200 measured queries
+- `top_k = 20`
+
+Representative results from the current implementation:
+
+- query throughput stayed in the same range:
+  - manual mode before writes: `23.2k QPS`
+  - automatic mode before writes: `24.0k QPS`
+  - automatic mode after insert: `22.4k QPS`
+  - automatic mode after update: `22.4k QPS`
+- the query hot path did not require any SQL/SPI fallback or extra
+  per-query rebuild work
+- write cost increased sharply, by design:
+  - manual mode insert batch: `2.57 ms`
+  - automatic mode insert batch: `787.57 ms`
+  - manual mode update batch: `2.32 ms`
+  - automatic mode update batch: `825.57 ms`
+- manual mode still fails safe after writes:
+  - query after insert: `psql_bm25s index is stale`
+  - query after update: `psql_bm25s index is stale`
+
+This is the intended first-stage tradeoff:
+
+- preserve the existing fast query path
+- accept slower write-side maintenance
+- keep replication-safe ordinary index storage
+- leave delete-heavy exact maintenance for a later index-format revision
+
+The benchmark summary is recorded in
+`docs/index-maintenance-2026-03-23.md`, with raw data in
+`benchmarks/diagnostics/auto-maintenance-2026-03-23.json`.
 
 ## What Is Tested
 
@@ -326,7 +377,8 @@ ctest --test-dir build --output-on-failure
 - native ordered scans through `ORDER BY ... <=> ... ASC LIMIT ...`
 - `psql_bm25s_index` text round-trip
 - `psql_bm25s_index` binary and `bytea` round-trip
-- stale marking after `INSERT`
+- automatic index maintenance after `INSERT` on default indexes
+- manual stale marking with `auto_maintain = false`
 - rebuild through `psql_bm25s_refresh_index`
 
 For Linux and other Unix-like environments, build against the target
@@ -382,7 +434,22 @@ JOIN docs AS d ON d.ctid = h.ctid
 ORDER BY h.score DESC, d.id;
 ```
 
-If the table changes and the index becomes stale:
+By default, `INSERT` and `UPDATE` are reflected automatically through a
+statement-end rebuild.
+
+If you prefer the old explicit-refresh behavior:
+
+```sql
+CREATE INDEX docs_bm25_idx
+    ON docs USING psql_bm25s (tokens)
+    WITH (
+        method = 'lucene',
+        idf_method = 'lucene',
+        auto_maintain = false
+    );
+```
+
+If a manual-mode index becomes stale after table changes:
 
 ```sql
 SELECT psql_bm25s_refresh_index('docs_bm25_idx'::regclass);
@@ -415,12 +482,13 @@ Implemented:
 - raw-query parsing, boolean grouping, phrase verification, and
   configurable query normalization
 - token-stream highlight and snippet helpers
+- automatic insert/update maintenance with explicit manual-mode opt-out
 - stale detection and explicit rebuild helper
 - unit tests and PostgreSQL integration tests
 
 Not yet implemented:
 
-- exact incremental maintenance for corpus-statistics-changing writes
+- exact delete-driven corpus-statistics maintenance
 - delete-triggered eager invalidation
 - generic filtered ranked scans beyond the current `@@`-centered path
 - prepared or index-bound query values for repeated-search efficiency

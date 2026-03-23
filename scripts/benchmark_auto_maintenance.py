@@ -1,0 +1,253 @@
+from __future__ import annotations
+
+import json
+import random
+import statistics
+import time
+from dataclasses import dataclass
+
+import psycopg
+
+
+DB_NAME = 'psql_bm25s_auto_maintenance_bench'
+DOC_COUNT = 5000
+DOC_LEN = 24
+VOCAB_SIZE = 4000
+QUERY_COUNT = 200
+TOP_K = 20
+INSERT_COUNT = 100
+UPDATE_COUNT = 100
+SEED = 20260323
+
+
+@dataclass
+class QueryStats:
+    avg_ms: float
+    p50_ms: float
+    p95_ms: float
+    qps: float
+
+
+def random_doc(rng: random.Random, doc_len: int) -> list[int]:
+    return [rng.randrange(VOCAB_SIZE) for _ in range(doc_len)]
+
+
+def make_docs(count: int, rng: random.Random) -> list[tuple[int, list[int]]]:
+    return [(i + 1, random_doc(rng, DOC_LEN)) for i in range(count)]
+
+
+def make_queries(count: int, rng: random.Random) -> list[list[int]]:
+    queries: list[list[int]] = []
+    for _ in range(count):
+        query_len = rng.randint(2, 5)
+        queries.append([rng.randrange(VOCAB_SIZE) for _ in range(query_len)])
+    return queries
+
+
+def measure_query(
+    cur: psycopg.Cursor,
+    index_name: str,
+    queries: list[list[int]],
+) -> QueryStats:
+    latencies_ms: list[float] = []
+    for query in queries:
+        start = time.perf_counter()
+        cur.execute(
+            '''
+            SELECT *
+            FROM public.psql_bm25s_search_ids_result(
+                %s::regclass,
+                %s::int4[],
+                %s,
+                NULL
+            )
+            ''',
+            (index_name, query, TOP_K),
+        )
+        cur.fetchone()
+        latencies_ms.append((time.perf_counter() - start) * 1000.0)
+
+    total_ms = sum(latencies_ms)
+    return QueryStats(
+        avg_ms=total_ms / len(latencies_ms),
+        p50_ms=statistics.median(latencies_ms),
+        p95_ms=sorted(latencies_ms)[int(len(latencies_ms) * 0.95) - 1],
+        qps=(len(latencies_ms) * 1000.0) / total_ms,
+    )
+
+
+def insert_rows(cur: psycopg.Cursor, table_name: str, rows: list[tuple[int, list[int]]]) -> float:
+    start = time.perf_counter()
+    cur.executemany(
+        f'INSERT INTO {table_name} (id, token_ids) VALUES (%s, %s)',
+        rows,
+    )
+    return (time.perf_counter() - start) * 1000.0
+
+
+def update_rows(
+    cur: psycopg.Cursor,
+    table_name: str,
+    rows: list[tuple[list[int], int]]
+) -> float:
+    start = time.perf_counter()
+    cur.executemany(
+        f'UPDATE {table_name} SET token_ids = %s WHERE id = %s',
+        rows,
+    )
+    return (time.perf_counter() - start) * 1000.0
+
+
+def setup_table(cur: psycopg.Cursor, table_name: str, docs: list[tuple[int, list[int]]], auto_maintain: bool) -> None:
+    cur.execute(f'DROP TABLE IF EXISTS {table_name} CASCADE')
+    cur.execute(
+        f'''
+        CREATE TABLE {table_name} (
+            id int PRIMARY KEY,
+            token_ids int4[] NOT NULL
+        )
+        '''
+    )
+    cur.executemany(
+        f'INSERT INTO {table_name} (id, token_ids) VALUES (%s, %s)',
+        docs,
+    )
+    if auto_maintain:
+        cur.execute(
+            f'''
+            CREATE INDEX {table_name}_bm25_idx
+                ON {table_name} USING psql_bm25s (token_ids)
+                WITH (method = 'lucene', idf_method = 'lucene')
+            '''
+        )
+    else:
+        cur.execute(
+            f'''
+            CREATE INDEX {table_name}_bm25_idx
+                ON {table_name} USING psql_bm25s (token_ids)
+                WITH (
+                    method = 'lucene',
+                    idf_method = 'lucene',
+                    auto_maintain = false
+                )
+            '''
+        )
+
+
+def main() -> None:
+    rng = random.Random(SEED)
+    docs = make_docs(DOC_COUNT, rng)
+    queries = make_queries(QUERY_COUNT, rng)
+    insert_rows_data = [
+        (DOC_COUNT + i + 1, random_doc(rng, DOC_LEN))
+        for i in range(INSERT_COUNT)
+    ]
+    update_rows_data = [
+        (
+            random_doc(rng, DOC_LEN),
+            rng.randint(1, DOC_COUNT + INSERT_COUNT),
+        )
+        for _ in range(UPDATE_COUNT)
+    ]
+
+    with psycopg.connect('dbname=postgres', autocommit=True) as conn:
+        with conn.cursor() as cur:
+            cur.execute(f'DROP DATABASE IF EXISTS {DB_NAME}')
+            cur.execute(f'CREATE DATABASE {DB_NAME}')
+
+    with psycopg.connect(f'dbname={DB_NAME}') as conn:
+        with conn.cursor() as cur:
+            cur.execute('CREATE EXTENSION psql_bm25s')
+            setup_table(cur, 'docs_manual', docs, auto_maintain=False)
+            setup_table(cur, 'docs_auto', docs, auto_maintain=True)
+            conn.commit()
+
+            manual_before = measure_query(cur, 'docs_manual_bm25_idx', queries)
+            auto_before = measure_query(cur, 'docs_auto_bm25_idx', queries)
+
+            manual_insert_ms = insert_rows(cur, 'docs_manual', insert_rows_data)
+            auto_insert_ms = insert_rows(cur, 'docs_auto', insert_rows_data)
+            conn.commit()
+
+            manual_insert_error = None
+            try:
+                cur.execute(
+                    '''
+                    SELECT *
+                    FROM public.psql_bm25s_search_ids_result(
+                        'docs_manual_bm25_idx'::regclass,
+                        %s::int4[],
+                        %s,
+                        NULL
+                    )
+                    ''',
+                    (queries[0], TOP_K),
+                )
+                cur.fetchone()
+            except Exception as exc:  # pragma: no cover
+                manual_insert_error = str(exc).splitlines()[0]
+                conn.rollback()
+
+            cur.execute(
+                "SELECT public.psql_bm25s_refresh_index('docs_manual_bm25_idx'::regclass)"
+            )
+            manual_after_insert = measure_query(cur, 'docs_manual_bm25_idx', queries)
+            auto_after_insert = measure_query(cur, 'docs_auto_bm25_idx', queries)
+
+            manual_update_ms = update_rows(cur, 'docs_manual', update_rows_data)
+            auto_update_ms = update_rows(cur, 'docs_auto', update_rows_data)
+            conn.commit()
+
+            manual_update_error = None
+            try:
+                cur.execute(
+                    '''
+                    SELECT *
+                    FROM public.psql_bm25s_search_ids_result(
+                        'docs_manual_bm25_idx'::regclass,
+                        %s::int4[],
+                        %s,
+                        NULL
+                    )
+                    ''',
+                    (queries[0], TOP_K),
+                )
+                cur.fetchone()
+            except Exception as exc:  # pragma: no cover
+                manual_update_error = str(exc).splitlines()[0]
+                conn.rollback()
+
+            cur.execute(
+                "SELECT public.psql_bm25s_refresh_index('docs_manual_bm25_idx'::regclass)"
+            )
+            manual_after_update = measure_query(cur, 'docs_manual_bm25_idx', queries)
+            auto_after_update = measure_query(cur, 'docs_auto_bm25_idx', queries)
+
+    with psycopg.connect('dbname=postgres', autocommit=True) as conn:
+        with conn.cursor() as cur:
+            cur.execute(f'DROP DATABASE IF EXISTS {DB_NAME}')
+
+    result = {
+        'doc_count': DOC_COUNT,
+        'insert_count': INSERT_COUNT,
+        'update_count': UPDATE_COUNT,
+        'query_count': QUERY_COUNT,
+        'top_k': TOP_K,
+        'manual_before': manual_before.__dict__,
+        'auto_before': auto_before.__dict__,
+        'manual_insert_ms': manual_insert_ms,
+        'auto_insert_ms': auto_insert_ms,
+        'manual_query_after_insert': manual_insert_error,
+        'manual_after_insert_refresh': manual_after_insert.__dict__,
+        'auto_after_insert': auto_after_insert.__dict__,
+        'manual_update_ms': manual_update_ms,
+        'auto_update_ms': auto_update_ms,
+        'manual_query_after_update': manual_update_error,
+        'manual_after_update_refresh': manual_after_update.__dict__,
+        'auto_after_update': auto_after_update.__dict__,
+    }
+    print(json.dumps(result, indent=2, sort_keys=True))
+
+
+if __name__ == '__main__':
+    main()
