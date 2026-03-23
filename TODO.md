@@ -183,10 +183,15 @@ Current notes:
   - `+required`
   - `-excluded`
   - `prefix*`
-  - uppercase boolean aliases:
+  - precedence-aware boolean syntax:
     - `AND`
     - `OR`
     - `NOT`
+    - parenthesized grouping
+- backward-compatible whitespace and `+` / `-` syntax is still
+  supported for the legacy convenience surface
+- grouped boolean execution now stays on the C retrieval core and uses a
+  bounded verification path when exact heap checks are required
 
 ## Stage 5: SQL Surface
 

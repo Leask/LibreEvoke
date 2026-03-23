@@ -106,19 +106,19 @@ The semantic boundary is important:
   conservative:
   - exact token matching only
   - no implicit case folding or stemming yet
-  - supported clauses are `term`, `+required`, `-excluded`, and
-    `prefix*`
-  - uppercase boolean aliases are also supported:
-    `AND`, `OR`, `NOT`
-  - phrase queries now execute through a bounded verification path over
-    BM25-ranked candidates
-  - this phrase path is exact for returned hits, but intentionally
-    slower than non-phrase raw-query retrieval because it fetches and
-    verifies candidate rows from the heap
+  - legacy raw-query syntax is still supported:
+    `term`, `+required`, `-excluded`, and `prefix*`
+  - explicit boolean syntax now uses a real precedence-aware AST:
+    `AND`, `OR`, `NOT`, and parenthesized grouping
+  - whitespace-separated legacy terms still behave like the older
+    BM25-oriented convenience surface, which is kept for compatibility
+  - grouped boolean and phrase queries execute through an exact bounded
+    verification path over BM25-ranked candidates
+  - this verification path is exact for returned hits, but
+    intentionally slower than simple non-phrase raw-query retrieval
+    because it fetches and verifies candidate rows from the heap
   - the canonical high-throughput APIs remain the array-based
     `_result(...)` entry points
-  - `AND` / `OR` / `NOT` are explicit aliases for the existing flat
-    query model, not a separate precedence-aware boolean AST
 - `psql_bm25s_search_query_cfg(...)` and
   `psql_bm25s_search_query_result_cfg(...)` expose optional query-time
   normalization without changing the default raw-query semantics:
@@ -152,8 +152,7 @@ The semantic boundary is important:
   `text[]`, not a BM25 ranking surface:
   - it evaluates one parsed query against one document
   - it supports `term`, `+required`, `-excluded`, `prefix*`, phrase,
-    and uppercase `AND` / `OR` / `NOT` aliases
-    matching
+    precedence-aware `AND` / `OR` / `NOT`, and parenthesized grouping
   - it does not depend on corpus statistics
   - standalone `WHERE tokens @@ 'query text'` predicates can now use the
     `psql_bm25s` index through normal PostgreSQL scan planning

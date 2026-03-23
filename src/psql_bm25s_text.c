@@ -2,6 +2,7 @@
 #include "psql_bm25s_stem.h"
 
 #include <ctype.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -234,6 +235,7 @@ psql_bm25s_normalize_query(
 )
 {
     psql_bm25s_query_term *terms;
+    size_t *old_to_new;
     size_t out_len = 0;
     size_t i;
 
@@ -243,6 +245,14 @@ psql_bm25s_normalize_query(
     }
 
     terms = query->terms;
+    old_to_new = malloc(
+        sizeof(*old_to_new) * (query->len > 0 ? query->len : (size_t) 1)
+    );
+    if (old_to_new == NULL)
+    {
+        return PSQL_BM25S_ERR_NOMEM;
+    }
+
     for (i = 0; i < query->len; i++)
     {
         psql_bm25s_query_term *term = &terms[i];
@@ -263,6 +273,7 @@ psql_bm25s_normalize_query(
             );
             if (status != PSQL_BM25S_OK)
             {
+                free(old_to_new);
                 return status;
             }
 
@@ -277,10 +288,12 @@ psql_bm25s_normalize_query(
         term->len = out_tokens;
         if (term->len > 0)
         {
+            old_to_new[i] = out_len;
             terms[out_len++] = *term;
         }
         else
         {
+            old_to_new[i] = SIZE_MAX;
             free(term->tokens);
         }
     }
@@ -301,6 +314,9 @@ psql_bm25s_normalize_query(
             query->terms = shrunk;
         }
     }
+
+    psql_bm25s_query_rewrite_terms(query, old_to_new, i);
+    free(old_to_new);
 
     return PSQL_BM25S_OK;
 }

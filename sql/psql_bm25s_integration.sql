@@ -138,6 +138,22 @@ FROM public.psql_bm25s_search_query_result(
 );
 
 SELECT *
+FROM public.psql_bm25s_search_query_result(
+    'bm25_it.docs_tokens_bm25_idx'::regclass,
+    'cat OR bird AND missing',
+    3,
+    NULL
+);
+
+SELECT *
+FROM public.psql_bm25s_search_query_result(
+    'bm25_it.docs_tokens_bm25_idx'::regclass,
+    'cat AND (bird OR dog)',
+    3,
+    NULL
+);
+
+SELECT *
 FROM public.psql_bm25s_search_query_result_cfg(
     'bm25_it.docs_tokens_bm25_idx'::regclass,
     'CAT and BIRD',
@@ -192,6 +208,21 @@ ORDER BY id;
 SELECT id
 FROM bm25_it.docs_tokens
 WHERE tokens @@ 'cat AND NOT bird'
+ORDER BY id;
+
+SELECT id
+FROM bm25_it.docs_tokens
+WHERE tokens @@ 'cat OR bird AND missing'
+ORDER BY id;
+
+SELECT id
+FROM bm25_it.docs_tokens
+WHERE tokens @@ 'cat AND (bird OR dog)'
+ORDER BY id;
+
+SELECT id
+FROM bm25_it.docs_tokens
+WHERE tokens @@ 'NOT bird'
 ORDER BY id;
 
 SET enable_seqscan = off;

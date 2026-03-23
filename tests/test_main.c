@@ -468,24 +468,40 @@ test_query_parser_textual_boolean_aliases(void)
 
     psql_bm25s_query_init(&query);
     ASSERT_STATUS_OK(psql_bm25s_parse_query_string(
-        "cat AND bird OR NOT omit pref*",
+        "cat OR bird AND fish",
         &query
     ));
 
-    ASSERT_TRUE(query.len == 4);
-    ASSERT_TRUE(query.terms[0].occur == PSQL_BM25S_QUERY_MUST);
+    ASSERT_TRUE(psql_bm25s_query_uses_boolean_ast(&query));
+    ASSERT_TRUE(query.len == 3);
+    ASSERT_TRUE(query.root != NULL);
+    ASSERT_TRUE(query.root->kind == PSQL_BM25S_QUERY_NODE_OR);
+    ASSERT_TRUE(query.root->left != NULL);
+    ASSERT_TRUE(query.root->left->kind == PSQL_BM25S_QUERY_NODE_TERM);
+    ASSERT_TRUE(query.root->right != NULL);
+    ASSERT_TRUE(query.root->right->kind == PSQL_BM25S_QUERY_NODE_AND);
     ASSERT_TRUE(strcmp(query.terms[0].tokens[0], "cat") == 0);
-    ASSERT_TRUE(query.terms[1].occur == PSQL_BM25S_QUERY_MUST);
     ASSERT_TRUE(strcmp(query.terms[1].tokens[0], "bird") == 0);
-    ASSERT_TRUE(query.terms[2].occur == PSQL_BM25S_QUERY_MUST_NOT);
+    ASSERT_TRUE(strcmp(query.terms[2].tokens[0], "fish") == 0);
+    psql_bm25s_query_free(&query);
+
+    psql_bm25s_query_init(&query);
+    ASSERT_STATUS_OK(psql_bm25s_parse_query_string(
+        "cat AND (bird OR NOT omit)",
+        &query
+    ));
+    ASSERT_TRUE(psql_bm25s_query_uses_boolean_ast(&query));
+    ASSERT_TRUE(query.len == 3);
+    ASSERT_TRUE(query.root != NULL);
+    ASSERT_TRUE(query.root->kind == PSQL_BM25S_QUERY_NODE_AND);
+    ASSERT_TRUE(strcmp(query.terms[0].tokens[0], "cat") == 0);
+    ASSERT_TRUE(strcmp(query.terms[1].tokens[0], "bird") == 0);
     ASSERT_TRUE(strcmp(query.terms[2].tokens[0], "omit") == 0);
-    ASSERT_TRUE(query.terms[3].occur == PSQL_BM25S_QUERY_SHOULD);
-    ASSERT_TRUE(query.terms[3].kind == PSQL_BM25S_QUERY_PREFIX);
-    ASSERT_TRUE(strcmp(query.terms[3].tokens[0], "pref") == 0);
     psql_bm25s_query_free(&query);
 
     psql_bm25s_query_init(&query);
     ASSERT_STATUS_OK(psql_bm25s_parse_query_string("cat and bird", &query));
+    ASSERT_TRUE(!psql_bm25s_query_uses_boolean_ast(&query));
     ASSERT_TRUE(query.len == 3);
     ASSERT_TRUE(strcmp(query.terms[1].tokens[0], "and") == 0);
     psql_bm25s_query_free(&query);
@@ -508,6 +524,8 @@ test_query_parser_invalid_inputs(void)
     ASSERT_TRUE(psql_bm25s_parse_query_string("cat AND", &query) ==
                 PSQL_BM25S_ERR_INVALID);
     ASSERT_TRUE(psql_bm25s_parse_query_string("OR cat", &query) ==
+                PSQL_BM25S_ERR_INVALID);
+    ASSERT_TRUE(psql_bm25s_parse_query_string("(cat OR bird", &query) ==
                 PSQL_BM25S_ERR_INVALID);
     psql_bm25s_query_free(&query);
 }
@@ -535,6 +553,11 @@ test_query_parser_simple_term_detection(void)
     psql_bm25s_query_init(&query);
     ASSERT_STATUS_OK(psql_bm25s_parse_query_string("\"cat bird\"", &query));
     ASSERT_TRUE(!psql_bm25s_query_is_simple_term_query(&query));
+    psql_bm25s_query_free(&query);
+
+    psql_bm25s_query_init(&query);
+    ASSERT_STATUS_OK(psql_bm25s_parse_query_string("cat OR bird", &query));
+    ASSERT_TRUE(psql_bm25s_query_is_simple_term_query(&query));
     psql_bm25s_query_free(&query);
 }
 
@@ -594,6 +617,34 @@ test_text_normalize_query(void)
     ASSERT_TRUE(query.terms[1].len == 1);
     ASSERT_TRUE(strcmp(query.terms[1].tokens[0], "bird") == 0);
     ASSERT_TRUE(strcmp(query.terms[2].tokens[0], "and") == 0);
+
+    psql_bm25s_query_free(&query);
+}
+
+static void
+test_text_normalize_boolean_query(void)
+{
+    const char *stopwords[] = {"the"};
+    psql_bm25s_text_options options;
+    psql_bm25s_query query;
+
+    psql_bm25s_text_options_init(&options);
+    options.stopwords = stopwords;
+    options.num_stopwords = 1;
+
+    psql_bm25s_query_init(&query);
+    ASSERT_STATUS_OK(psql_bm25s_parse_query_string(
+        "Cat AND (The OR Bird)",
+        &query
+    ));
+    ASSERT_TRUE(psql_bm25s_query_uses_boolean_ast(&query));
+    ASSERT_STATUS_OK(psql_bm25s_normalize_query(&query, &options));
+
+    ASSERT_TRUE(query.len == 2);
+    ASSERT_TRUE(strcmp(query.terms[0].tokens[0], "cat") == 0);
+    ASSERT_TRUE(strcmp(query.terms[1].tokens[0], "bird") == 0);
+    ASSERT_TRUE(query.root != NULL);
+    ASSERT_TRUE(query.root->kind == PSQL_BM25S_QUERY_NODE_AND);
 
     psql_bm25s_query_free(&query);
 }
@@ -714,6 +765,7 @@ main(void)
     test_query_parser_simple_term_detection();
     test_text_normalize_token();
     test_text_normalize_query();
+    test_text_normalize_boolean_query();
     test_text_tokenize_text();
     test_text_normalize_token_with_stemming();
     test_text_normalize_query_with_stemming();

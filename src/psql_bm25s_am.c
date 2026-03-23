@@ -206,8 +206,10 @@ static void psql_bm25s_am_scan_init_query_match_ordered(
     IndexScanDesc scan,
     psql_bm25s_am_scan_opaque *opaque
 );
-static bool psql_bm25s_am_query_has_phrase(
-    const psql_bm25s_query *query
+static void psql_bm25s_am_init_ranked_from_doc_ids(
+    const uint32_t *doc_ids,
+    size_t doc_len,
+    psql_bm25s_topk_result *ranked_out
 );
 static void psql_bm25s_am_prepare_phrase_query_search_state(
     psql_bm25s_am_cache_entry *entry,
@@ -215,6 +217,17 @@ static void psql_bm25s_am_prepare_phrase_query_search_state(
     Relation heapRelation,
     const psql_bm25s_query *query,
     const psql_bm25s_am_query_plan *plan,
+    ArrayType *weight_mask_array,
+    size_t requested_k,
+    psql_bm25s_search_state *state_out
+);
+static void psql_bm25s_am_prepare_verified_query_search_state(
+    psql_bm25s_am_cache_entry *entry,
+    Relation indexRelation,
+    Relation heapRelation,
+    const psql_bm25s_query *query,
+    const uint32_t *query_ids,
+    size_t query_len,
     ArrayType *weight_mask_array,
     size_t requested_k,
     psql_bm25s_search_state *state_out
@@ -3494,6 +3507,232 @@ psql_bm25s_am_expand_query_term_ids(
 }
 
 static psql_bm25s_status
+psql_bm25s_am_append_query_ids(
+    uint32_t **query_ids,
+    size_t *query_len,
+    size_t *query_capacity,
+    const uint32_t *term_ids,
+    size_t term_len
+)
+{
+    uint32_t *resized;
+    size_t new_len;
+    size_t bytes;
+    size_t new_capacity;
+
+    if (term_len == 0)
+    {
+        return PSQL_BM25S_OK;
+    }
+
+    new_len = *query_len + term_len;
+    if (new_len > *query_capacity)
+    {
+        new_capacity = *query_capacity == 0 ? term_len : *query_capacity * 2;
+        while (new_capacity < new_len)
+        {
+            new_capacity *= 2;
+        }
+
+        if (!psql_bm25s_am_checked_mul_size(
+                new_capacity,
+                sizeof(**query_ids),
+                &bytes))
+        {
+            return PSQL_BM25S_ERR_RANGE;
+        }
+
+        resized = realloc(*query_ids, bytes);
+        if (resized == NULL)
+        {
+            return PSQL_BM25S_ERR_NOMEM;
+        }
+
+        *query_ids = resized;
+        *query_capacity = new_capacity;
+    }
+
+    memcpy(
+        &(*query_ids)[*query_len],
+        term_ids,
+        sizeof(*term_ids) * term_len
+    );
+    *query_len = new_len;
+    return PSQL_BM25S_OK;
+}
+
+static psql_bm25s_status
+psql_bm25s_am_collect_positive_query_ids_ast(
+    const psql_bm25s_am_cache_entry *entry,
+    const psql_bm25s_query *query,
+    const psql_bm25s_query_node *node,
+    bool negated,
+    uint32_t **query_ids,
+    size_t *query_len,
+    size_t *query_capacity
+)
+{
+    psql_bm25s_status status;
+
+    if (node == NULL)
+    {
+        return PSQL_BM25S_OK;
+    }
+
+    if (node->kind == PSQL_BM25S_QUERY_NODE_TERM)
+    {
+        uint32_t *term_ids = NULL;
+        size_t term_len = 0;
+
+        if (negated || node->term_index >= query->len)
+        {
+            return PSQL_BM25S_OK;
+        }
+
+        status = psql_bm25s_am_expand_query_term_ids(
+            entry,
+            &query->terms[node->term_index],
+            &term_ids,
+            &term_len
+        );
+        if (status != PSQL_BM25S_OK)
+        {
+            return status;
+        }
+
+        status = psql_bm25s_am_append_query_ids(
+            query_ids,
+            query_len,
+            query_capacity,
+            term_ids,
+            term_len
+        );
+        free(term_ids);
+        return status;
+    }
+
+    if (node->kind == PSQL_BM25S_QUERY_NODE_NOT)
+    {
+        return psql_bm25s_am_collect_positive_query_ids_ast(
+            entry,
+            query,
+            node->left,
+            !negated,
+            query_ids,
+            query_len,
+            query_capacity
+        );
+    }
+
+    status = psql_bm25s_am_collect_positive_query_ids_ast(
+        entry,
+        query,
+        node->left,
+        negated,
+        query_ids,
+        query_len,
+        query_capacity
+    );
+    if (status != PSQL_BM25S_OK)
+    {
+        return status;
+    }
+
+    return psql_bm25s_am_collect_positive_query_ids_ast(
+        entry,
+        query,
+        node->right,
+        negated,
+        query_ids,
+        query_len,
+        query_capacity
+    );
+}
+
+static psql_bm25s_status
+psql_bm25s_am_collect_positive_query_ids(
+    const psql_bm25s_am_cache_entry *entry,
+    const psql_bm25s_query *query,
+    uint32_t **query_ids_out,
+    size_t *query_len_out
+)
+{
+    uint32_t *query_ids = NULL;
+    size_t query_len = 0;
+    size_t query_capacity = 0;
+    size_t i;
+    psql_bm25s_status status;
+
+    *query_ids_out = NULL;
+    *query_len_out = 0;
+    if (entry == NULL || query == NULL)
+    {
+        return PSQL_BM25S_ERR_INVALID;
+    }
+
+    if (psql_bm25s_query_uses_boolean_ast(query))
+    {
+        status = psql_bm25s_am_collect_positive_query_ids_ast(
+            entry,
+            query,
+            query->root,
+            false,
+            &query_ids,
+            &query_len,
+            &query_capacity
+        );
+        if (status != PSQL_BM25S_OK)
+        {
+            free(query_ids);
+            return status;
+        }
+    }
+    else
+    {
+        for (i = 0; i < query->len; i++)
+        {
+            uint32_t *term_ids = NULL;
+            size_t term_len = 0;
+
+            if (query->terms[i].occur == PSQL_BM25S_QUERY_MUST_NOT)
+            {
+                continue;
+            }
+
+            status = psql_bm25s_am_expand_query_term_ids(
+                entry,
+                &query->terms[i],
+                &term_ids,
+                &term_len
+            );
+            if (status != PSQL_BM25S_OK)
+            {
+                free(query_ids);
+                return status;
+            }
+
+            status = psql_bm25s_am_append_query_ids(
+                &query_ids,
+                &query_len,
+                &query_capacity,
+                term_ids,
+                term_len
+            );
+            free(term_ids);
+            if (status != PSQL_BM25S_OK)
+            {
+                free(query_ids);
+                return status;
+            }
+        }
+    }
+
+    *query_ids_out = query_ids;
+    *query_len_out = query_len;
+    return PSQL_BM25S_OK;
+}
+
+static psql_bm25s_status
 psql_bm25s_am_build_query_plan(
     const psql_bm25s_am_cache_entry *entry,
     const psql_bm25s_query *query,
@@ -3845,6 +4084,8 @@ psql_bm25s_am_prepare_raw_query_search_state_with_options(
     psql_bm25s_query query;
     psql_bm25s_am_query_plan plan;
     char **query_tokens = NULL;
+    uint32_t *query_ids = NULL;
+    size_t query_id_len = 0;
     psql_bm25s_status status;
     size_t i;
 
@@ -3879,41 +4120,39 @@ psql_bm25s_am_prepare_raw_query_search_state_with_options(
     }
     else
     {
-        status = psql_bm25s_am_build_query_plan(entry, &query, &plan);
-        if (status != PSQL_BM25S_OK)
+        if (psql_bm25s_query_uses_boolean_ast(&query))
         {
-            psql_bm25s_query_free(&query);
-            ereport(ERROR, (errmsg("failed to plan raw query: %s",
-                                   psql_bm25s_strerror(status))));
-        }
+            status = psql_bm25s_am_collect_positive_query_ids(
+                entry,
+                &query,
+                &query_ids,
+                &query_id_len
+            );
+            if (status != PSQL_BM25S_OK)
+            {
+                psql_bm25s_query_free(&query);
+                ereport(ERROR, (errmsg("failed to plan boolean raw query: %s",
+                                       psql_bm25s_strerror(status))));
+            }
+            if (query_id_len == 0)
+            {
+                free(query_ids);
+                psql_bm25s_query_free(&query);
+                ereport(
+                    ERROR,
+                    (
+                        errmsg("raw query API requires at least one positive term")
+                    )
+                );
+            }
 
-        if (plan.positive_clause_count == 0)
-        {
-            psql_bm25s_am_query_plan_free(&plan);
-            psql_bm25s_query_free(&query);
-            ereport(ERROR, (errmsg("raw query API requires at least one positive term")));
-        }
-
-        if (psql_bm25s_am_query_has_phrase(&query))
-        {
-            psql_bm25s_am_prepare_phrase_query_search_state(
+            psql_bm25s_am_prepare_verified_query_search_state(
                 entry,
                 indexRelation,
                 heapRelation,
                 &query,
-                &plan,
-                weight_mask,
-                requested_k,
-                state_out
-            );
-        }
-        else if (plan.must_clause_count == 0 && !plan.has_must_not)
-        {
-            psql_bm25s_am_prepare_search_state(
-                entry,
-                heapRelation,
-                plan.positive_ids,
-                plan.positive_len,
+                query_ids,
+                query_id_len,
                 weight_mask,
                 requested_k,
                 state_out
@@ -3921,17 +4160,66 @@ psql_bm25s_am_prepare_raw_query_search_state_with_options(
         }
         else
         {
-            psql_bm25s_am_prepare_filtered_query_search_state(
-                entry,
-                heapRelation,
-                &plan,
-                weight_mask,
-                requested_k,
-                state_out
-            );
+            status = psql_bm25s_am_build_query_plan(entry, &query, &plan);
+            if (status != PSQL_BM25S_OK)
+            {
+                psql_bm25s_query_free(&query);
+                ereport(ERROR, (errmsg("failed to plan raw query: %s",
+                                       psql_bm25s_strerror(status))));
+            }
+
+            if (plan.positive_clause_count == 0)
+            {
+                psql_bm25s_am_query_plan_free(&plan);
+                psql_bm25s_query_free(&query);
+                ereport(
+                    ERROR,
+                    (
+                        errmsg("raw query API requires at least one positive term")
+                    )
+                );
+            }
+
+            if (psql_bm25s_query_has_phrase(&query))
+            {
+                psql_bm25s_am_prepare_phrase_query_search_state(
+                    entry,
+                    indexRelation,
+                    heapRelation,
+                    &query,
+                    &plan,
+                    weight_mask,
+                    requested_k,
+                    state_out
+                );
+            }
+            else if (plan.must_clause_count == 0 && !plan.has_must_not)
+            {
+                psql_bm25s_am_prepare_search_state(
+                    entry,
+                    heapRelation,
+                    plan.positive_ids,
+                    plan.positive_len,
+                    weight_mask,
+                    requested_k,
+                    state_out
+                );
+            }
+            else
+            {
+                psql_bm25s_am_prepare_filtered_query_search_state(
+                    entry,
+                    heapRelation,
+                    &plan,
+                    weight_mask,
+                    requested_k,
+                    state_out
+                );
+            }
         }
     }
 
+    free(query_ids);
     psql_bm25s_am_query_plan_free(&plan);
     psql_bm25s_query_free(&query);
 }
@@ -4056,61 +4344,130 @@ psql_bm25s_am_mark_query_term_matches(
 }
 
 static bool
-psql_bm25s_am_doc_matches_query(
+psql_bm25s_am_doc_matches_query_node(
     char **doc_tokens,
     size_t doc_len,
-    const psql_bm25s_query *query
+    const psql_bm25s_query *query,
+    const psql_bm25s_query_node *node
 )
 {
-    bool has_must = false;
-    bool has_should = false;
-    bool should_matched = false;
-    size_t i;
-
-    if (query == NULL || query->len == 0)
+    if (query == NULL || node == NULL)
     {
         return false;
     }
 
-    for (i = 0; i < query->len; i++)
+    if (node->kind == PSQL_BM25S_QUERY_NODE_TERM)
     {
-        const psql_bm25s_query_term *term = &query->terms[i];
-        bool matched = psql_bm25s_am_mark_query_term_matches(
+        if (node->term_index >= query->len)
+        {
+            return false;
+        }
+
+        return psql_bm25s_am_mark_query_term_matches(
             doc_tokens,
             doc_len,
-            term,
+            &query->terms[node->term_index],
             NULL
         );
-
-        if (term->occur == PSQL_BM25S_QUERY_MUST_NOT)
-        {
-            if (matched)
-            {
-                return false;
-            }
-            continue;
-        }
-
-        if (term->occur == PSQL_BM25S_QUERY_MUST)
-        {
-            has_must = true;
-            if (!matched)
-            {
-                return false;
-            }
-            continue;
-        }
-
-        has_should = true;
-        should_matched = should_matched || matched;
     }
 
-    if (has_must)
+    if (node->kind == PSQL_BM25S_QUERY_NODE_NOT)
     {
-        return true;
+        return !psql_bm25s_am_doc_matches_query_node(
+            doc_tokens,
+            doc_len,
+            query,
+            node->left
+        );
     }
 
-    return has_should && should_matched;
+    if (node->kind == PSQL_BM25S_QUERY_NODE_AND)
+    {
+        return psql_bm25s_am_doc_matches_query_node(
+                   doc_tokens,
+                   doc_len,
+                   query,
+                   node->left
+               ) &&
+               psql_bm25s_am_doc_matches_query_node(
+                   doc_tokens,
+                   doc_len,
+                   query,
+                   node->right
+               );
+    }
+
+    return psql_bm25s_am_doc_matches_query_node(
+               doc_tokens,
+               doc_len,
+               query,
+               node->left
+           ) ||
+           psql_bm25s_am_doc_matches_query_node(
+               doc_tokens,
+               doc_len,
+               query,
+               node->right
+           );
+}
+
+static bool
+psql_bm25s_am_doc_matches_query(
+    char **doc_tokens,
+    size_t doc_len,
+    const psql_bm25s_query *query,
+    bool *marks
+)
+{
+    if (query == NULL || query->root == NULL)
+    {
+        return false;
+    }
+
+    if (marks != NULL && psql_bm25s_query_uses_boolean_ast(query))
+    {
+        size_t i;
+
+        for (i = 0; i < query->len; i++)
+        {
+            const psql_bm25s_query_term *term = &query->terms[i];
+
+            (void) psql_bm25s_am_mark_query_term_matches(
+                doc_tokens,
+                doc_len,
+                term,
+                marks
+            );
+        }
+    }
+    else if (marks != NULL)
+    {
+        size_t i;
+
+        for (i = 0; i < query->len; i++)
+        {
+            const psql_bm25s_query_term *term = &query->terms[i];
+
+            if (term->occur == PSQL_BM25S_QUERY_MUST_NOT)
+            {
+                continue;
+            }
+
+            (void) psql_bm25s_am_mark_query_term_matches(
+                doc_tokens,
+                doc_len,
+                term,
+                marks
+            );
+        }
+    }
+
+    return psql_bm25s_am_doc_matches_query_node(
+        doc_tokens,
+        doc_len,
+        query,
+        query->root
+    );
 }
 
 static void
@@ -4121,29 +4478,7 @@ psql_bm25s_am_mark_query_matches(
     bool *marks
 )
 {
-    size_t i;
-
-    if (query == NULL || marks == NULL)
-    {
-        return;
-    }
-
-    for (i = 0; i < query->len; i++)
-    {
-        const psql_bm25s_query_term *term = &query->terms[i];
-
-        if (term->occur == PSQL_BM25S_QUERY_MUST_NOT)
-        {
-            continue;
-        }
-
-        (void) psql_bm25s_am_mark_query_term_matches(
-            doc_tokens,
-            doc_len,
-            term,
-            marks
-        );
-    }
+    (void) psql_bm25s_am_doc_matches_query(doc_tokens, doc_len, query, marks);
 }
 
 static void
@@ -4246,27 +4581,6 @@ psql_bm25s_am_render_highlighted_tokens(
 }
 
 static bool
-psql_bm25s_am_query_has_phrase(const psql_bm25s_query *query)
-{
-    size_t i;
-
-    if (query == NULL)
-    {
-        return false;
-    }
-
-    for (i = 0; i < query->len; i++)
-    {
-        if (query->terms[i].kind == PSQL_BM25S_QUERY_PHRASE)
-        {
-            return true;
-        }
-    }
-
-    return false;
-}
-
-static bool
 psql_bm25s_am_fetch_doc_tokens_for_tid(
     Relation heapRelation,
     TupleTableSlot *slot,
@@ -4351,7 +4665,11 @@ psql_bm25s_am_collect_verified_hits(
             continue;
         }
 
-        if (psql_bm25s_am_doc_matches_query(doc_tokens, doc_len, query))
+        if (psql_bm25s_am_doc_matches_query(
+                doc_tokens,
+                doc_len,
+                query,
+                NULL))
         {
             psql_bm25s_am_append_search_hit(
                 state_out,
@@ -4371,12 +4689,13 @@ psql_bm25s_am_collect_verified_hits(
 }
 
 static void
-psql_bm25s_am_prepare_phrase_query_search_state(
+psql_bm25s_am_prepare_verified_query_search_state(
     psql_bm25s_am_cache_entry *entry,
     Relation indexRelation,
     Relation heapRelation,
     const psql_bm25s_query *query,
-    const psql_bm25s_am_query_plan *plan,
+    const uint32_t *query_ids,
+    size_t query_len,
     ArrayType *weight_mask_array,
     size_t requested_k,
     psql_bm25s_search_state *state_out
@@ -4385,9 +4704,12 @@ psql_bm25s_am_prepare_phrase_query_search_state(
     float *scores = NULL;
     float *weight_mask = NULL;
     psql_bm25s_topk_result ranked = {0};
+    uint32_t *all_doc_ids = NULL;
     psql_bm25s_status status;
     size_t rank_k;
     AttrNumber attnum;
+    size_t bytes;
+    size_t i;
 
     memset(state_out, 0, sizeof(*state_out));
     if (requested_k == 0)
@@ -4406,14 +4728,52 @@ psql_bm25s_am_prepare_phrase_query_search_state(
         );
     }
 
+    if (query_len == 0)
+    {
+        if (!psql_bm25s_am_checked_mul_size(
+                entry->index.num_docs,
+                sizeof(*all_doc_ids),
+                &bytes))
+        {
+            psql_bm25s_am_oom();
+        }
+        all_doc_ids = malloc(bytes);
+        if (all_doc_ids == NULL)
+        {
+            psql_bm25s_am_oom();
+        }
+        for (i = 0; i < entry->index.num_docs; i++)
+        {
+            all_doc_ids[i] = (uint32_t) i;
+        }
+
+        psql_bm25s_am_init_ranked_from_doc_ids(
+            all_doc_ids,
+            entry->index.num_docs,
+            &ranked
+        );
+        free(all_doc_ids);
+        psql_bm25s_am_collect_verified_hits(
+            entry,
+            heapRelation,
+            attnum,
+            query,
+            &ranked,
+            requested_k,
+            state_out
+        );
+        psql_bm25s_topk_result_free(&ranked);
+        return;
+    }
+
     weight_mask = psql_bm25s_am_read_weight_mask(
         weight_mask_array,
         entry->index.num_docs
     );
     status = psql_bm25s_scores_from_ids(
         &entry->index,
-        plan->positive_ids,
-        plan->positive_len,
+        query_ids,
+        query_len,
         weight_mask,
         &scores
     );
@@ -4423,7 +4783,7 @@ psql_bm25s_am_prepare_phrase_query_search_state(
         {
             pfree(weight_mask);
         }
-        ereport(ERROR, (errmsg("failed to score phrase query: %s",
+        ereport(ERROR, (errmsg("failed to score verified query: %s",
                                psql_bm25s_strerror(status))));
     }
 
@@ -4442,7 +4802,7 @@ psql_bm25s_am_prepare_phrase_query_search_state(
             pfree(weight_mask);
         }
         free(scores);
-        ereport(ERROR, (errmsg("failed to rank phrase query candidates: %s",
+        ereport(ERROR, (errmsg("failed to rank verified query candidates: %s",
                                psql_bm25s_strerror(status))));
     }
 
@@ -4474,7 +4834,7 @@ psql_bm25s_am_prepare_phrase_query_search_state(
                 pfree(weight_mask);
             }
             free(scores);
-            ereport(ERROR, (errmsg("failed to expand phrase query candidates: %s",
+            ereport(ERROR, (errmsg("failed to expand verified query candidates: %s",
                                    psql_bm25s_strerror(status))));
         }
 
@@ -4501,6 +4861,31 @@ psql_bm25s_am_prepare_phrase_query_search_state(
         pfree(weight_mask);
     }
     free(scores);
+}
+
+static void
+psql_bm25s_am_prepare_phrase_query_search_state(
+    psql_bm25s_am_cache_entry *entry,
+    Relation indexRelation,
+    Relation heapRelation,
+    const psql_bm25s_query *query,
+    const psql_bm25s_am_query_plan *plan,
+    ArrayType *weight_mask_array,
+    size_t requested_k,
+    psql_bm25s_search_state *state_out
+)
+{
+    psql_bm25s_am_prepare_verified_query_search_state(
+        entry,
+        indexRelation,
+        heapRelation,
+        query,
+        plan->positive_ids,
+        plan->positive_len,
+        weight_mask_array,
+        requested_k,
+        state_out
+    );
 }
 
 static void
@@ -4545,6 +4930,116 @@ psql_bm25s_am_init_ranked_from_doc_ids(
     }
 
     ranked_out->len = doc_len;
+}
+
+static void
+psql_bm25s_am_collect_candidate_ids_from_query_ids(
+    psql_bm25s_am_cache_entry *entry,
+    const uint32_t *query_ids,
+    size_t query_len,
+    bool all_docs_if_empty,
+    uint32_t **candidate_ids_out,
+    size_t *candidate_len_out
+)
+{
+    uint32_t *candidate_ids = NULL;
+    size_t candidate_len = 0;
+    size_t bytes = 0;
+    size_t i;
+
+    *candidate_ids_out = NULL;
+    *candidate_len_out = 0;
+    if (entry == NULL)
+    {
+        return;
+    }
+
+    if (query_len == 0)
+    {
+        if (!all_docs_if_empty || entry->index.num_docs == 0)
+        {
+            return;
+        }
+
+        if (!psql_bm25s_am_checked_mul_size(
+                entry->index.num_docs,
+                sizeof(*candidate_ids),
+                &bytes))
+        {
+            psql_bm25s_am_oom();
+        }
+        candidate_ids = malloc(bytes);
+        if (candidate_ids == NULL)
+        {
+            psql_bm25s_am_oom();
+        }
+        for (i = 0; i < entry->index.num_docs; i++)
+        {
+            candidate_ids[i] = (uint32_t) i;
+        }
+
+        *candidate_ids_out = candidate_ids;
+        *candidate_len_out = entry->index.num_docs;
+        return;
+    }
+
+    psql_bm25s_am_cache_ensure_sparse_workspace(entry);
+    psql_bm25s_am_cache_reset_sparse_workspace(entry);
+
+    for (i = 0; i < query_len; i++)
+    {
+        uint32_t token_id = query_ids[i];
+        uint64_t start;
+        uint64_t end;
+        uint64_t pos;
+
+        if (token_id >= entry->index.vocab_size)
+        {
+            continue;
+        }
+
+        start = entry->index.indptr[token_id];
+        end = entry->index.indptr[token_id + 1];
+        for (pos = start; pos < end; pos++)
+        {
+            uint32_t doc_id = entry->index.indices[pos];
+
+            if (entry->score_workspace[doc_id] != 0.0f)
+            {
+                continue;
+            }
+
+            entry->score_workspace[doc_id] = 1.0f;
+            entry->touched_doc_ids[entry->touched_doc_len++] = doc_id;
+        }
+    }
+
+    if (entry->touched_doc_len > 0)
+    {
+        if (!psql_bm25s_am_checked_mul_size(
+                entry->touched_doc_len,
+                sizeof(*candidate_ids),
+                &bytes))
+        {
+            psql_bm25s_am_cache_reset_sparse_workspace(entry);
+            psql_bm25s_am_oom();
+        }
+        candidate_ids = malloc(bytes);
+        if (candidate_ids == NULL)
+        {
+            psql_bm25s_am_cache_reset_sparse_workspace(entry);
+            psql_bm25s_am_oom();
+        }
+
+        for (i = 0; i < entry->touched_doc_len; i++)
+        {
+            candidate_ids[candidate_len++] = entry->touched_doc_ids[i];
+        }
+    }
+
+    psql_bm25s_am_cache_reset_sparse_workspace(entry);
+    *candidate_ids_out = candidate_ids;
+    *candidate_len_out = candidate_len;
 }
 
 static void
@@ -4761,7 +5256,11 @@ psql_bm25s_am_filter_phrase_candidate_ids(
             continue;
         }
 
-        if (psql_bm25s_am_doc_matches_query(doc_tokens, doc_len, query))
+        if (psql_bm25s_am_doc_matches_query(
+                doc_tokens,
+                doc_len,
+                query,
+                NULL))
         {
             verified_ids[verified_len++] = doc_id;
         }
@@ -4784,6 +5283,8 @@ psql_bm25s_am_scan_init_query_match(
     Snapshot snapshot;
     psql_bm25s_query query;
     psql_bm25s_am_query_plan plan;
+    uint32_t *filter_query_ids = NULL;
+    size_t filter_query_len = 0;
     uint32_t *candidate_ids = NULL;
     size_t candidate_len = 0;
 
@@ -4844,22 +5345,48 @@ psql_bm25s_am_scan_init_query_match(
         return;
     }
 
-    if (psql_bm25s_am_build_query_plan(opaque->entry, &query, &plan) !=
-        PSQL_BM25S_OK)
+    if (psql_bm25s_query_uses_boolean_ast(&query))
     {
-        psql_bm25s_query_free(&query);
-        psql_bm25s_am_query_plan_free(&plan);
-        ereport(ERROR, (errmsg("failed to plan @@ query")));
+        if (psql_bm25s_am_collect_positive_query_ids(
+                opaque->entry,
+                &query,
+                &filter_query_ids,
+                &filter_query_len) != PSQL_BM25S_OK)
+        {
+            psql_bm25s_query_free(&query);
+            psql_bm25s_am_query_plan_free(&plan);
+            ereport(ERROR, (errmsg("failed to plan boolean @@ query")));
+        }
+        psql_bm25s_am_collect_candidate_ids_from_query_ids(
+            opaque->entry,
+            filter_query_ids,
+            filter_query_len,
+            true,
+            &candidate_ids,
+            &candidate_len
+        );
+    }
+    else
+    {
+        if (psql_bm25s_am_build_query_plan(opaque->entry, &query, &plan) !=
+            PSQL_BM25S_OK)
+        {
+            psql_bm25s_query_free(&query);
+            psql_bm25s_am_query_plan_free(&plan);
+            ereport(ERROR, (errmsg("failed to plan @@ query")));
+        }
+
+        psql_bm25s_am_collect_query_candidate_ids(
+            opaque->entry,
+            &plan,
+            &candidate_ids,
+            &candidate_len
+        );
     }
 
-    psql_bm25s_am_collect_query_candidate_ids(
-        opaque->entry,
-        &plan,
-        &candidate_ids,
-        &candidate_len
-    );
-
-    if (candidate_len > 0 && psql_bm25s_am_query_has_phrase(&query))
+    if (candidate_len > 0 &&
+        (psql_bm25s_query_uses_boolean_ast(&query) ||
+         psql_bm25s_query_has_phrase(&query)))
     {
         uint32_t *verified_ids = NULL;
         size_t verified_len = 0;
@@ -4867,13 +5394,14 @@ psql_bm25s_am_scan_init_query_match(
 
         if (attnum <= 0)
         {
+            free(filter_query_ids);
             free(candidate_ids);
             psql_bm25s_query_free(&query);
             psql_bm25s_am_query_plan_free(&plan);
             ereport(
                 ERROR,
                 (
-                    errmsg("phrase @@ scans require a simple indexed text[] column")
+                    errmsg("grouped and phrase @@ scans require a simple indexed text[] column")
                 )
             );
         }
@@ -4900,6 +5428,7 @@ psql_bm25s_am_scan_init_query_match(
         &opaque->ranked
     );
 
+    free(filter_query_ids);
     free(candidate_ids);
     psql_bm25s_query_free(&query);
     psql_bm25s_am_query_plan_free(&plan);
@@ -5099,6 +5628,8 @@ psql_bm25s_am_scan_init_query_match_ordered(
     ArrayType *query_array;
     psql_bm25s_query query;
     psql_bm25s_am_query_plan plan;
+    uint32_t *filter_query_ids = NULL;
+    size_t filter_query_len = 0;
     uint32_t *candidate_ids = NULL;
     size_t candidate_len = 0;
     char **query_tokens = NULL;
@@ -5175,23 +5706,52 @@ psql_bm25s_am_scan_init_query_match_ordered(
         return;
     }
 
-    status = psql_bm25s_am_build_query_plan(opaque->entry, &query, &plan);
-    if (status != PSQL_BM25S_OK)
+    if (psql_bm25s_query_uses_boolean_ast(&query))
     {
-        psql_bm25s_query_free(&query);
-        psql_bm25s_am_query_plan_free(&plan);
-        ereport(ERROR, (errmsg("failed to plan filtered ordered scan: %s",
-                               psql_bm25s_strerror(status))));
+        status = psql_bm25s_am_collect_positive_query_ids(
+            opaque->entry,
+            &query,
+            &filter_query_ids,
+            &filter_query_len
+        );
+        if (status != PSQL_BM25S_OK)
+        {
+            psql_bm25s_query_free(&query);
+            psql_bm25s_am_query_plan_free(&plan);
+            ereport(ERROR, (errmsg("failed to plan grouped ordered scan: %s",
+                                   psql_bm25s_strerror(status))));
+        }
+        psql_bm25s_am_collect_candidate_ids_from_query_ids(
+            opaque->entry,
+            filter_query_ids,
+            filter_query_len,
+            true,
+            &candidate_ids,
+            &candidate_len
+        );
+    }
+    else
+    {
+        status = psql_bm25s_am_build_query_plan(opaque->entry, &query, &plan);
+        if (status != PSQL_BM25S_OK)
+        {
+            psql_bm25s_query_free(&query);
+            psql_bm25s_am_query_plan_free(&plan);
+            ereport(ERROR, (errmsg("failed to plan filtered ordered scan: %s",
+                                   psql_bm25s_strerror(status))));
+        }
+
+        psql_bm25s_am_collect_query_candidate_ids(
+            opaque->entry,
+            &plan,
+            &candidate_ids,
+            &candidate_len
+        );
     }
 
-    psql_bm25s_am_collect_query_candidate_ids(
-        opaque->entry,
-        &plan,
-        &candidate_ids,
-        &candidate_len
-    );
-
-    if (candidate_len > 0 && psql_bm25s_am_query_has_phrase(&query))
+    if (candidate_len > 0 &&
+        (psql_bm25s_query_uses_boolean_ast(&query) ||
+         psql_bm25s_query_has_phrase(&query)))
     {
         uint32_t *verified_ids = NULL;
         size_t verified_len = 0;
@@ -5199,13 +5759,14 @@ psql_bm25s_am_scan_init_query_match_ordered(
         attnum = scan->indexRelation->rd_index->indkey.values[0];
         if (attnum <= 0)
         {
+            free(filter_query_ids);
             free(candidate_ids);
             psql_bm25s_query_free(&query);
             psql_bm25s_am_query_plan_free(&plan);
             ereport(
                 ERROR,
                 (
-                    errmsg("phrase @@ scans require a simple indexed text[] column")
+                    errmsg("grouped and phrase @@ scans require a simple indexed text[] column")
                 )
             );
         }
@@ -5262,6 +5823,7 @@ psql_bm25s_am_scan_init_query_match_ordered(
         }
     }
     pfree(query_tokens);
+    free(filter_query_ids);
     free(query_ids);
     free(candidate_ids);
     psql_bm25s_query_free(&query);
@@ -5304,7 +5866,8 @@ psql_bm25s_match_query_tokens_op(PG_FUNCTION_ARGS)
     matched = psql_bm25s_am_doc_matches_query(
         doc_tokens,
         doc_len,
-        &query
+        &query,
+        NULL
     );
 
     psql_bm25s_am_free_query_tokens(doc_tokens, doc_len);
@@ -5346,7 +5909,12 @@ psql_bm25s_match_query_tokens(PG_FUNCTION_ARGS)
         stopwords_array,
         &query
     );
-    matched = psql_bm25s_am_doc_matches_query(doc_tokens, doc_len, &query);
+    matched = psql_bm25s_am_doc_matches_query(
+        doc_tokens,
+        doc_len,
+        &query,
+        NULL
+    );
 
     psql_bm25s_am_free_query_tokens(doc_tokens, doc_len);
     psql_bm25s_query_free(&query);
