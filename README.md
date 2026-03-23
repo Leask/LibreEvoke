@@ -114,9 +114,10 @@ The semantic boundary is important:
   - it does not depend on corpus statistics
   - standalone `WHERE tokens @@ 'query text'` predicates can now use the
     `psql_bm25s` index through normal PostgreSQL scan planning
-  - current planner integration covers predicate scans only; combining
-    `@@` with ordered BM25 scans in the same access-method path is still
-    future work
+  - `WHERE tokens @@ ... ORDER BY tokens <=> ... ASC LIMIT k` can now
+    execute as a single `psql_bm25s` index scan for `text[]`
+  - `@@` remains a boolean filter surface; it does not define BM25
+    ranking by itself
 - `psql_bm25s_highlight_tokens(...)` and
   `psql_bm25s_snippet_tokens(...)` are post-retrieval helpers over
   `text[]` token streams:

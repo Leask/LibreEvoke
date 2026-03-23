@@ -163,7 +163,7 @@ Current notes:
 
 ## Stage 5: SQL Surface
 
-Status: in progress
+Status: completed
 
 Goal:
 
@@ -204,8 +204,11 @@ Current notes:
   implemented:
   - PostgreSQL can use `psql_bm25s` through plain index scans or bitmap
     index scans for `WHERE tokens @@ 'query text'`
-- combining `@@` filtering with ordered BM25 scans in a single
-  access-method path is still future work
+- `@@` can also combine with native ordered BM25 scans for `text[]`:
+  - `WHERE tokens @@ ... ORDER BY tokens <=> ARRAY[...] ASC LIMIT k`
+    can execute through one `psql_bm25s` index scan
+- a stricter raw-query `<=>` surface is still optional future work, not
+  a blocker for the current SQL surface
 
 ## Stage 6: Highlight / Snippets
 
@@ -288,4 +291,4 @@ For each stage:
 
 ## Current Priority Order
 
-1. Stage 5: SQL Surface
+1. Stage 2: Query Tokenization / Normalization

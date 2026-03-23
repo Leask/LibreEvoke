@@ -168,6 +168,25 @@ WHERE tokens @@ 'cat';
 RESET enable_bitmapscan;
 RESET enable_seqscan;
 
+SET enable_seqscan = off;
+SET enable_bitmapscan = off;
+
+EXPLAIN (COSTS OFF)
+SELECT id
+FROM bm25_it.docs_tokens
+WHERE tokens @@ 'cat'
+ORDER BY tokens <=> ARRAY['bird','cat','missing']::text[] ASC
+LIMIT 2;
+
+SELECT id
+FROM bm25_it.docs_tokens
+WHERE tokens @@ 'cat'
+ORDER BY tokens <=> ARRAY['bird','cat','missing']::text[] ASC
+LIMIT 2;
+
+RESET enable_bitmapscan;
+RESET enable_seqscan;
+
 SELECT public.psql_bm25s_highlight_tokens(
     ARRAY['cat','bird','bird']::text[],
     'bi* cat',
