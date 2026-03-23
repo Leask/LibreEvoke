@@ -449,6 +449,10 @@ The list below is ordered by a combination of:
 - performance impact
 - implementation risk and difficulty
 
+Recent comparative studies against VectorChord-BM25 and ParadeDB refined
+these priorities. The list below keeps only ideas that improve
+`psql_bm25s` without abandoning its current `bm25s`-aligned core.
+
 ### 1. Stronger differential fuzzing and randomized correctness tests
 
 Priority: highest  
@@ -465,7 +469,23 @@ This should compare indexed paths against brute-force or index-disabled
 reference execution across randomized insert, delete, refresh, filter,
 and phrase scenarios.
 
-### 2. Broader filtered ranked scans inside the access method
+### 2. Prepared and index-bound query values
+
+Priority: very high  
+Difficulty: medium  
+Why next:
+
+- it is the cleanest API improvement suggested by both ParadeDB and
+  VectorChord-BM25
+- it can reduce repeated parsing and marshalling on repeated searches
+- it makes corpus-dependent BM25 semantics more explicit
+- it creates a better foundation for future SQL/operator work
+
+The goal is to add prepared query values and explicit index-bound query
+objects without changing the canonical exact BM25 path. The
+`_result(...)` family should remain the ground-truth retrieval API.
+
+### 3. Broader filtered ranked scans and clearer Top-K diagnostics
 
 Priority: very high  
 Difficulty: medium to high  
@@ -476,22 +496,12 @@ Why next:
 - it extends work that already exists for `@@` plus ordered `<=>` scans
 - it can improve `ORDER BY ... LIMIT k` correctness and efficiency when
   extra quals are present
+- ParadeDB in particular shows the value of making Top-K requirements
+  and filtered fast paths visible to users
 
 The goal is to broaden filtering inside the native AM/executor path
-without falling back to SQL/SPI-heavy execution.
-
-### 3. Prepared or index-bound query values
-
-Priority: high  
-Difficulty: medium  
-Why it matters:
-
-- it can reduce repeated parsing and marshalling on repeated searches
-- it makes corpus-dependent BM25 semantics more explicit
-- it creates a cleaner foundation for future SQL/operator work
-
-This should remain an additive API. The canonical exact BM25 path should
-still be the `_result(...)` family.
+without falling back to SQL/SPI-heavy execution, and to expose clearer
+introspection for when ordered and filtered ranked scans are active.
 
 ### 4. Better native APIs for pretokenized corpora
 
@@ -507,22 +517,25 @@ Why it matters:
 This should be optional. `int4[]` and `text[]` should remain the simple
 default APIs.
 
-### 5. Richer language-aware normalization
+### 5. Richer tokenizer and normalization profiles
 
 Priority: medium  
 Difficulty: medium to high  
 Why later:
 
 - it is useful, but less central than retrieval-path and API work
+- ParadeDB demonstrates real value in richer tokenizer configuration and
+  query-time preprocessing
 - language-specific stemming and stopword handling expand the surface
-  area quickly
+  area quickly, so this must remain incremental
 
 The likely direction is incremental expansion beyond the current
-English + Latin-diacritic slice, while keeping external tokenizer
-ecosystems optional rather than mandatory.
+English + Latin-diacritic slice, along with cleaner tokenizer-profile
+style APIs. External tokenizer ecosystems should remain optional rather
+than mandatory.
 
-### 6. Faster phrase-heavy workloads through a future index-format
-revision
+### 6. Future index-format research for mutable and phrase-heavy
+workloads
 
 Priority: medium  
 Difficulty: high  
@@ -532,11 +545,14 @@ Why later:
 - its main cost is bounded heap verification, not correctness
 - improving phrase throughput significantly likely requires positional
   storage or another format-level change
+- ParadeDB's segment-oriented write path shows that mutable storage is a
+  real but separate design problem from the current extension
 
 If a future v2 storage engine is explored, it is also the right point to
-evaluate mutable sealed/growing segments or block-max pruning ideas.
-That should be treated as explicit research, not as a silent replacement
-for the current `bm25s`-aligned core.
+evaluate positional storage for phrase-heavy queries, mutable
+sealed/growing segments, or block-max style pruning ideas. That should be
+treated as explicit research, not as a silent replacement for the
+current `bm25s`-aligned core.
 
 ### 7. Richer presentation helpers beyond token-stream output
 
