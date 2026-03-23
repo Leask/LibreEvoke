@@ -462,6 +462,36 @@ test_query_parser_occurs_prefix_and_phrase(void)
 }
 
 static void
+test_query_parser_textual_boolean_aliases(void)
+{
+    psql_bm25s_query query;
+
+    psql_bm25s_query_init(&query);
+    ASSERT_STATUS_OK(psql_bm25s_parse_query_string(
+        "cat AND bird OR NOT omit pref*",
+        &query
+    ));
+
+    ASSERT_TRUE(query.len == 4);
+    ASSERT_TRUE(query.terms[0].occur == PSQL_BM25S_QUERY_MUST);
+    ASSERT_TRUE(strcmp(query.terms[0].tokens[0], "cat") == 0);
+    ASSERT_TRUE(query.terms[1].occur == PSQL_BM25S_QUERY_MUST);
+    ASSERT_TRUE(strcmp(query.terms[1].tokens[0], "bird") == 0);
+    ASSERT_TRUE(query.terms[2].occur == PSQL_BM25S_QUERY_MUST_NOT);
+    ASSERT_TRUE(strcmp(query.terms[2].tokens[0], "omit") == 0);
+    ASSERT_TRUE(query.terms[3].occur == PSQL_BM25S_QUERY_SHOULD);
+    ASSERT_TRUE(query.terms[3].kind == PSQL_BM25S_QUERY_PREFIX);
+    ASSERT_TRUE(strcmp(query.terms[3].tokens[0], "pref") == 0);
+    psql_bm25s_query_free(&query);
+
+    psql_bm25s_query_init(&query);
+    ASSERT_STATUS_OK(psql_bm25s_parse_query_string("cat and bird", &query));
+    ASSERT_TRUE(query.len == 3);
+    ASSERT_TRUE(strcmp(query.terms[1].tokens[0], "and") == 0);
+    psql_bm25s_query_free(&query);
+}
+
+static void
 test_query_parser_invalid_inputs(void)
 {
     psql_bm25s_query query;
@@ -474,6 +504,10 @@ test_query_parser_invalid_inputs(void)
     ASSERT_TRUE(psql_bm25s_parse_query_string("*", &query) ==
                 PSQL_BM25S_ERR_INVALID);
     ASSERT_TRUE(psql_bm25s_parse_query_string("\"   \"", &query) ==
+                PSQL_BM25S_ERR_INVALID);
+    ASSERT_TRUE(psql_bm25s_parse_query_string("cat AND", &query) ==
+                PSQL_BM25S_ERR_INVALID);
+    ASSERT_TRUE(psql_bm25s_parse_query_string("OR cat", &query) ==
                 PSQL_BM25S_ERR_INVALID);
     psql_bm25s_query_free(&query);
 }
@@ -675,6 +709,7 @@ main(void)
     test_topk_numpy_compatible_shape();
     test_query_parser_basic_terms();
     test_query_parser_occurs_prefix_and_phrase();
+    test_query_parser_textual_boolean_aliases();
     test_query_parser_invalid_inputs();
     test_query_parser_simple_term_detection();
     test_text_normalize_token();

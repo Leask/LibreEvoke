@@ -183,6 +183,10 @@ Current notes:
   - `+required`
   - `-excluded`
   - `prefix*`
+  - uppercase boolean aliases:
+    - `AND`
+    - `OR`
+    - `NOT`
 
 ## Stage 5: SQL Surface
 

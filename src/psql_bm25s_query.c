@@ -136,6 +136,36 @@ psql_bm25s_copy_span(const char *start, size_t len)
     return copy;
 }
 
+static bool
+psql_bm25s_match_keyword(
+    const char *cursor,
+    const char *keyword,
+    const char **end_out
+)
+{
+    const char *end;
+    size_t keyword_len;
+
+    end = cursor;
+    while (*end != '\0' && !isspace((unsigned char) *end))
+    {
+        end++;
+    }
+
+    keyword_len = strlen(keyword);
+    if ((size_t) (end - cursor) != keyword_len ||
+        memcmp(cursor, keyword, keyword_len) != 0)
+    {
+        return false;
+    }
+
+    if (end_out != NULL)
+    {
+        *end_out = end;
+    }
+    return true;
+}
+
 static psql_bm25s_status
 psql_bm25s_split_phrase(
     const char *start,
@@ -224,6 +254,10 @@ psql_bm25s_parse_query_string(
 {
     const char *cursor;
     psql_bm25s_query query = {0};
+    psql_bm25s_query_occur next_occur = PSQL_BM25S_QUERY_SHOULD;
+    bool expect_term = true;
+    size_t last_term_index = 0;
+    bool has_last_term = false;
 
     if (input == NULL || query_out == NULL)
     {
@@ -244,7 +278,50 @@ psql_bm25s_parse_query_string(
             break;
         }
 
-        term.occur = PSQL_BM25S_QUERY_SHOULD;
+        if (*cursor != '+' && *cursor != '-')
+        {
+            const char *keyword_end = NULL;
+
+            if (psql_bm25s_match_keyword(cursor, "AND", &keyword_end))
+            {
+                if (!has_last_term || expect_term)
+                {
+                    psql_bm25s_query_free(&query);
+                    return PSQL_BM25S_ERR_INVALID;
+                }
+                if (query.terms[last_term_index].occur !=
+                    PSQL_BM25S_QUERY_MUST_NOT)
+                {
+                    query.terms[last_term_index].occur =
+                        PSQL_BM25S_QUERY_MUST;
+                }
+                next_occur = PSQL_BM25S_QUERY_MUST;
+                expect_term = true;
+                cursor = keyword_end;
+                continue;
+            }
+            if (psql_bm25s_match_keyword(cursor, "OR", &keyword_end))
+            {
+                if (!has_last_term || expect_term)
+                {
+                    psql_bm25s_query_free(&query);
+                    return PSQL_BM25S_ERR_INVALID;
+                }
+                next_occur = PSQL_BM25S_QUERY_SHOULD;
+                expect_term = true;
+                cursor = keyword_end;
+                continue;
+            }
+            if (psql_bm25s_match_keyword(cursor, "NOT", &keyword_end))
+            {
+                next_occur = PSQL_BM25S_QUERY_MUST_NOT;
+                expect_term = true;
+                cursor = keyword_end;
+                continue;
+            }
+        }
+
+        term.occur = next_occur;
         if (*cursor == '+')
         {
             term.occur = PSQL_BM25S_QUERY_MUST;
@@ -343,6 +420,17 @@ psql_bm25s_parse_query_string(
             psql_bm25s_query_free(&query);
             return status;
         }
+
+        has_last_term = true;
+        last_term_index = query.len - 1;
+        expect_term = false;
+        next_occur = PSQL_BM25S_QUERY_SHOULD;
+    }
+
+    if (expect_term && query.len > 0)
+    {
+        psql_bm25s_query_free(&query);
+        return PSQL_BM25S_ERR_INVALID;
     }
 
     *query_out = query;

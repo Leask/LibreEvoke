@@ -108,6 +108,8 @@ The semantic boundary is important:
   - no implicit case folding or stemming yet
   - supported clauses are `term`, `+required`, `-excluded`, and
     `prefix*`
+  - uppercase boolean aliases are also supported:
+    `AND`, `OR`, `NOT`
   - phrase queries now execute through a bounded verification path over
     BM25-ranked candidates
   - this phrase path is exact for returned hits, but intentionally
@@ -115,6 +117,8 @@ The semantic boundary is important:
     verifies candidate rows from the heap
   - the canonical high-throughput APIs remain the array-based
     `_result(...)` entry points
+  - `AND` / `OR` / `NOT` are explicit aliases for the existing flat
+    query model, not a separate precedence-aware boolean AST
 - `psql_bm25s_search_query_cfg(...)` and
   `psql_bm25s_search_query_result_cfg(...)` expose optional query-time
   normalization without changing the default raw-query semantics:
@@ -147,7 +151,8 @@ The semantic boundary is important:
 - `tokens @@ 'query text'` is a local document-match predicate for
   `text[]`, not a BM25 ranking surface:
   - it evaluates one parsed query against one document
-  - it supports `term`, `+required`, `-excluded`, `prefix*`, and phrase
+  - it supports `term`, `+required`, `-excluded`, `prefix*`, phrase,
+    and uppercase `AND` / `OR` / `NOT` aliases
     matching
   - it does not depend on corpus statistics
   - standalone `WHERE tokens @@ 'query text'` predicates can now use the
