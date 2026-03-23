@@ -160,8 +160,6 @@ Current notes:
   - `+required`
   - `-excluded`
   - `prefix*`
-- phrase queries are still parsed but not executed yet; they remain a
-  later stage because exact phrase support needs a more careful design
 
 ## Stage 5: SQL Surface
 
@@ -242,6 +240,8 @@ Current notes:
 
 ## Stage 7: Phrase Support Review
 
+Status: completed (bounded verification slice)
+
 Goal:
 
 - decide whether exact phrase semantics need positional index support
@@ -256,6 +256,21 @@ Decision rule:
 
 - do not bolt on a globally slow phrase design just to match features
 
+Current notes:
+
+- exact phrase support is now implemented for
+  `psql_bm25s_search_query(...)` and
+  `psql_bm25s_search_query_result(...)` on `text[]` indexes
+- the current design is a bounded verification path:
+  - score candidate documents through the normal cached BM25 index
+  - fetch candidate rows from the heap
+  - verify exact phrase semantics against the indexed `text[]` column
+- this keeps phrase support out of the non-phrase hot paths
+- it is exact for returned hits, but it is not meant to be the new
+  benchmark path for generic retrieval
+- a future index-format revision can still add positional storage if we
+  need faster phrase-heavy workloads
+
 ## Commit / Validation Discipline
 
 For each stage:
@@ -269,4 +284,3 @@ For each stage:
 ## Current Priority Order
 
 1. Stage 5: SQL Surface
-2. Stage 7: Phrase Support Review

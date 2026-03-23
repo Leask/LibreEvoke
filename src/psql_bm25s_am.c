@@ -197,6 +197,19 @@ static bool psql_bm25s_am_scan_next_hit(
     uint32_t *doc_id_out,
     float *score_out
 );
+static bool psql_bm25s_am_query_has_phrase(
+    const psql_bm25s_query *query
+);
+static void psql_bm25s_am_prepare_phrase_query_search_state(
+    psql_bm25s_am_cache_entry *entry,
+    Relation indexRelation,
+    Relation heapRelation,
+    const psql_bm25s_query *query,
+    const psql_bm25s_am_query_plan *plan,
+    ArrayType *weight_mask_array,
+    size_t requested_k,
+    psql_bm25s_search_state *state_out
+);
 
 static relopt_kind psql_bm25s_relopt_kind = RELOPT_KIND_LOCAL;
 static bool psql_bm25s_relopts_initialized = false;
@@ -1850,6 +1863,54 @@ psql_bm25s_am_read_query_tokens(ArrayType *array, size_t *query_len_out)
     return tokens;
 }
 
+static char **
+psql_bm25s_am_read_doc_tokens(ArrayType *array, size_t *doc_len_out)
+{
+    Datum *datums;
+    bool *nulls;
+    int nelems;
+    int i;
+    char **tokens;
+
+    if (ARR_NDIM(array) != 0 && ARR_NDIM(array) != 1)
+    {
+        ereport(ERROR, (errmsg("document tokens must be a one-dimensional text[]")));
+    }
+
+    deconstruct_array(
+        array,
+        TEXTOID,
+        -1,
+        false,
+        TYPALIGN_INT,
+        &datums,
+        &nulls,
+        &nelems
+    );
+
+    tokens = palloc(sizeof(*tokens) * Max(nelems, 1));
+    for (i = 0; i < nelems; i++)
+    {
+        if (nulls[i])
+        {
+            ereport(ERROR, (errmsg("document tokens cannot contain NULL elements")));
+        }
+        tokens[i] = TextDatumGetCString(datums[i]);
+    }
+
+    if (datums != NULL)
+    {
+        pfree(datums);
+    }
+    if (nulls != NULL)
+    {
+        pfree(nulls);
+    }
+
+    *doc_len_out = (size_t) nelems;
+    return tokens;
+}
+
 static float *
 psql_bm25s_am_read_weight_mask(ArrayType *array, uint32_t expected_len)
 {
@@ -3150,14 +3211,52 @@ psql_bm25s_am_expand_query_term_ids(
 
     *token_ids_out = NULL;
     *len_out = 0;
-    if (entry == NULL || term == NULL || term->tokens == NULL || term->len != 1)
+    if (entry == NULL || term == NULL || term->tokens == NULL || term->len == 0)
     {
         return PSQL_BM25S_ERR_INVALID;
     }
 
     if (term->kind == PSQL_BM25S_QUERY_PHRASE)
     {
-        return PSQL_BM25S_ERR_INVALID;
+        for (i = 0; i < term->len; i++)
+        {
+            size_t pos = psql_bm25s_am_vocab_lower_bound(entry, term->tokens[i]);
+
+            if (pos >= entry->index.vocab_size ||
+                strcmp(entry->sorted_vocab[pos].token, term->tokens[i]) != 0)
+            {
+                continue;
+            }
+
+            if (len == capacity)
+            {
+                size_t bytes;
+                uint32_t *resized;
+
+                capacity = capacity == 0 ? term->len : capacity * 2;
+                if (!psql_bm25s_am_checked_mul_size(
+                        capacity,
+                        sizeof(*token_ids),
+                        &bytes))
+                {
+                    free(token_ids);
+                    return PSQL_BM25S_ERR_RANGE;
+                }
+                resized = realloc(token_ids, bytes);
+                if (resized == NULL)
+                {
+                    free(token_ids);
+                    return PSQL_BM25S_ERR_NOMEM;
+                }
+                token_ids = resized;
+            }
+
+            token_ids[len++] = entry->sorted_vocab[pos].token_id;
+        }
+
+        *token_ids_out = token_ids;
+        *len_out = len;
+        return PSQL_BM25S_OK;
     }
 
     lower = psql_bm25s_am_vocab_lower_bound(entry, term->tokens[0]);
@@ -3247,12 +3346,6 @@ psql_bm25s_am_build_query_plan(
     {
         const psql_bm25s_query_term *term = &query->terms[i];
         psql_bm25s_status status;
-
-        if (term->kind == PSQL_BM25S_QUERY_PHRASE)
-        {
-            psql_bm25s_am_query_plan_free(&plan);
-            ereport(ERROR, (errmsg("raw query API does not yet support phrase queries")));
-        }
 
         plan.clauses[i].occur = term->occur;
         status = psql_bm25s_am_expand_query_term_ids(
@@ -3567,6 +3660,7 @@ psql_bm25s_am_prepare_filtered_query_search_state(
 static void
 psql_bm25s_am_prepare_raw_query_search_state(
     psql_bm25s_am_cache_entry *entry,
+    Relation indexRelation,
     Relation heapRelation,
     text *query_text,
     ArrayType *weight_mask,
@@ -3626,7 +3720,20 @@ psql_bm25s_am_prepare_raw_query_search_state(
             ereport(ERROR, (errmsg("raw query API requires at least one positive term")));
         }
 
-        if (plan.must_clause_count == 0 && !plan.has_must_not)
+        if (psql_bm25s_am_query_has_phrase(&query))
+        {
+            psql_bm25s_am_prepare_phrase_query_search_state(
+                entry,
+                indexRelation,
+                heapRelation,
+                &query,
+                &plan,
+                weight_mask,
+                requested_k,
+                state_out
+            );
+        }
+        else if (plan.must_clause_count == 0 && !plan.has_must_not)
         {
             psql_bm25s_am_prepare_search_state(
                 entry,
@@ -3935,6 +4042,262 @@ psql_bm25s_am_render_highlighted_tokens(
     result = cstring_to_text_with_len(buffer.data, buffer.len);
     pfree(buffer.data);
     return result;
+}
+
+static bool
+psql_bm25s_am_query_has_phrase(const psql_bm25s_query *query)
+{
+    size_t i;
+
+    if (query == NULL)
+    {
+        return false;
+    }
+
+    for (i = 0; i < query->len; i++)
+    {
+        if (query->terms[i].kind == PSQL_BM25S_QUERY_PHRASE)
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+static bool
+psql_bm25s_am_fetch_doc_tokens_for_tid(
+    Relation heapRelation,
+    TupleTableSlot *slot,
+    AttrNumber attnum,
+    const ItemPointerData *tid,
+    char ***doc_tokens_out,
+    size_t *doc_len_out
+)
+{
+    bool found;
+    bool isnull = false;
+    Datum datum;
+    ItemPointerData fetch_tid;
+
+    *doc_tokens_out = NULL;
+    *doc_len_out = 0;
+
+    ExecClearTuple(slot);
+    fetch_tid = *tid;
+    found = table_tuple_fetch_row_version(
+        heapRelation,
+        &fetch_tid,
+        GetActiveSnapshot(),
+        slot
+    );
+    if (!found)
+    {
+        return false;
+    }
+
+    datum = slot_getattr(slot, attnum, &isnull);
+    if (isnull)
+    {
+        ereport(ERROR, (errmsg("indexed text[] column unexpectedly returned NULL")));
+    }
+
+    *doc_tokens_out = psql_bm25s_am_read_doc_tokens(
+        DatumGetArrayTypeP(datum),
+        doc_len_out
+    );
+    return true;
+}
+
+static void
+psql_bm25s_am_collect_verified_hits(
+    const psql_bm25s_am_cache_entry *entry,
+    Relation heapRelation,
+    AttrNumber attnum,
+    const psql_bm25s_query *query,
+    const psql_bm25s_topk_result *ranked,
+    size_t requested_k,
+    psql_bm25s_search_state *state_out
+)
+{
+    size_t i;
+    size_t accepted = 0;
+    TupleTableSlot *slot;
+
+    if (requested_k == 0)
+    {
+        return;
+    }
+
+    psql_bm25s_am_init_search_result(requested_k, state_out);
+    slot = table_slot_create(heapRelation, NULL);
+    for (i = 0; i < ranked->len && accepted < requested_k; i++)
+    {
+        uint32_t doc_id = ranked->doc_ids[i];
+        char **doc_tokens = NULL;
+        size_t doc_len = 0;
+
+        if (!psql_bm25s_am_fetch_doc_tokens_for_tid(
+                heapRelation,
+                slot,
+                attnum,
+                &entry->doc_tids[doc_id],
+                &doc_tokens,
+                &doc_len))
+        {
+            continue;
+        }
+
+        if (psql_bm25s_am_doc_matches_query(doc_tokens, doc_len, query))
+        {
+            psql_bm25s_am_append_search_hit(
+                state_out,
+                accepted,
+                &entry->doc_tids[doc_id],
+                doc_id,
+                ranked->scores[i]
+            );
+            accepted++;
+        }
+
+        psql_bm25s_am_free_query_tokens(doc_tokens, doc_len);
+    }
+
+    ExecDropSingleTupleTableSlot(slot);
+    state_out->topk.len = accepted;
+}
+
+static void
+psql_bm25s_am_prepare_phrase_query_search_state(
+    psql_bm25s_am_cache_entry *entry,
+    Relation indexRelation,
+    Relation heapRelation,
+    const psql_bm25s_query *query,
+    const psql_bm25s_am_query_plan *plan,
+    ArrayType *weight_mask_array,
+    size_t requested_k,
+    psql_bm25s_search_state *state_out
+)
+{
+    float *scores = NULL;
+    float *weight_mask = NULL;
+    psql_bm25s_topk_result ranked = {0};
+    psql_bm25s_status status;
+    size_t rank_k;
+    AttrNumber attnum;
+
+    memset(state_out, 0, sizeof(*state_out));
+    if (requested_k == 0)
+    {
+        return;
+    }
+
+    attnum = indexRelation->rd_index->indkey.values[0];
+    if (attnum <= 0)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("phrase retrieval requires a simple indexed text[] column")
+            )
+        );
+    }
+
+    weight_mask = psql_bm25s_am_read_weight_mask(
+        weight_mask_array,
+        entry->index.num_docs
+    );
+    status = psql_bm25s_scores_from_ids(
+        &entry->index,
+        plan->positive_ids,
+        plan->positive_len,
+        weight_mask,
+        &scores
+    );
+    if (status != PSQL_BM25S_OK)
+    {
+        if (weight_mask != NULL)
+        {
+            pfree(weight_mask);
+        }
+        ereport(ERROR, (errmsg("failed to score phrase query: %s",
+                               psql_bm25s_strerror(status))));
+    }
+
+    rank_k = Min((size_t) entry->index.num_docs, Max(requested_k, (size_t) 1));
+    status = psql_bm25s_topk(
+        scores,
+        entry->index.num_docs,
+        rank_k,
+        true,
+        &ranked
+    );
+    if (status != PSQL_BM25S_OK)
+    {
+        if (weight_mask != NULL)
+        {
+            pfree(weight_mask);
+        }
+        free(scores);
+        ereport(ERROR, (errmsg("failed to rank phrase query candidates: %s",
+                               psql_bm25s_strerror(status))));
+    }
+
+    psql_bm25s_am_collect_verified_hits(
+        entry,
+        heapRelation,
+        attnum,
+        query,
+        &ranked,
+        requested_k,
+        state_out
+    );
+
+    if (state_out->topk.len < requested_k && rank_k < entry->index.num_docs)
+    {
+        psql_bm25s_topk_result_free(&ranked);
+        memset(&ranked, 0, sizeof(ranked));
+        status = psql_bm25s_topk(
+            scores,
+            entry->index.num_docs,
+            entry->index.num_docs,
+            true,
+            &ranked
+        );
+        if (status != PSQL_BM25S_OK)
+        {
+            if (weight_mask != NULL)
+            {
+                pfree(weight_mask);
+            }
+            free(scores);
+            ereport(ERROR, (errmsg("failed to expand phrase query candidates: %s",
+                                   psql_bm25s_strerror(status))));
+        }
+
+        if (state_out->tids != NULL)
+        {
+            pfree(state_out->tids);
+        }
+        psql_bm25s_topk_result_free(&state_out->topk);
+        memset(state_out, 0, sizeof(*state_out));
+        psql_bm25s_am_collect_verified_hits(
+            entry,
+            heapRelation,
+            attnum,
+            query,
+            &ranked,
+            requested_k,
+            state_out
+        );
+    }
+
+    psql_bm25s_topk_result_free(&ranked);
+    if (weight_mask != NULL)
+    {
+        pfree(weight_mask);
+    }
+    free(scores);
 }
 
 PG_FUNCTION_INFO_V1(psql_bm25s_score_ids_op);
@@ -4658,6 +5021,7 @@ psql_bm25s_search_query(PG_FUNCTION_ARGS)
         heapRelation = table_open(indexRelation->rd_index->indrelid, AccessShareLock);
         psql_bm25s_am_prepare_raw_query_search_state(
             entry,
+            indexRelation,
             heapRelation,
             query_text,
             weight_mask,
@@ -4727,6 +5091,7 @@ psql_bm25s_search_query_result(PG_FUNCTION_ARGS)
     heapRelation = table_open(indexRelation->rd_index->indrelid, AccessShareLock);
     psql_bm25s_am_prepare_raw_query_search_state(
         entry,
+        indexRelation,
         heapRelation,
         query_text,
         weight_mask,

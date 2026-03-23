@@ -166,11 +166,15 @@ FROM public.psql_bm25s_search_query_result(
 SELECT *
 FROM public.psql_bm25s_search_query_result(
     'bm25_it.docs_tokens_bm25_idx'::regclass,
-    '"bird cat"',
+    '"cat bird"',
     3,
     NULL
 );
-ERROR:  raw query API does not yet support phrase queries
+ doc_ids |   scores    
+---------+-------------
+ {2}     | {0.8190589}
+(1 row)
+
 SELECT id
 FROM bm25_it.docs_tokens
 WHERE tokens @@ 'cat'

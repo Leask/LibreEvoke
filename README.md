@@ -100,7 +100,13 @@ The semantic boundary is important:
   - no implicit case folding or stemming yet
   - supported clauses are `term`, `+required`, `-excluded`, and
     `prefix*`
-  - phrase queries are parsed but not executed yet
+  - phrase queries now execute through a bounded verification path over
+    BM25-ranked candidates
+  - this phrase path is exact for returned hits, but intentionally
+    slower than non-phrase raw-query retrieval because it fetches and
+    verifies candidate rows from the heap
+  - the canonical high-throughput APIs remain the array-based
+    `_result(...)` entry points
 - `tokens @@ 'query text'` is a local document-match predicate for
   `text[]`, not a BM25 ranking surface:
   - it evaluates one parsed query against one document
