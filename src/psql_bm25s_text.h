@@ -10,6 +10,7 @@
 typedef struct psql_bm25s_text_options
 {
     bool lowercase;
+    bool stem_english;
     const char * const *stopwords;
     size_t num_stopwords;
 } psql_bm25s_text_options;

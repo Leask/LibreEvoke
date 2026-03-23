@@ -9,7 +9,8 @@ OBJS = \
     src/psql_bm25s_pg.o \
     src/psql_bm25s_core.o \
     src/psql_bm25s_query.o \
-    src/psql_bm25s_storage.o
+    src/psql_bm25s_storage.o \
+    src/psql_bm25s_stem.o
 OBJS += src/psql_bm25s_text.o
 
 DATA = sql/psql_bm25s--0.1.0.sql

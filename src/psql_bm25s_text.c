@@ -1,4 +1,5 @@
 #include "psql_bm25s_text.h"
+#include "psql_bm25s_stem.h"
 
 #include <ctype.h>
 #include <stdlib.h>
@@ -90,7 +91,7 @@ psql_bm25s_normalize_token(
     }
 
     memcpy(token, input, len + 1);
-    if (effective_options->lowercase)
+    if (effective_options->lowercase || effective_options->stem_english)
     {
         for (i = 0; i < len; i++)
         {
@@ -104,6 +105,11 @@ psql_bm25s_normalize_token(
         free(token);
         *token_out = NULL;
         return PSQL_BM25S_OK;
+    }
+
+    if (effective_options->stem_english)
+    {
+        psql_bm25s_stem_english_porter(token);
     }
 
     *token_out = token;
