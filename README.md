@@ -408,17 +408,144 @@ Implemented:
 - native PostgreSQL access method
 - persistence, restart, and physical replication compatibility
 - function-based search APIs over stored BM25 indexes
+- planner-visible operator surfaces through `@@` and `<=>`
+- native ordered scans through `amgettuple` and predicate scans through
+  `amgetbitmap`
+- combined `@@` filtering plus ordered `<=>` scans for `text[]`
+- raw-query parsing, boolean grouping, phrase verification, and
+  configurable query normalization
+- token-stream highlight and snippet helpers
 - stale detection and explicit rebuild helper
 - unit tests and PostgreSQL integration tests
 
 Not yet implemented:
 
-- planner-integrated operator semantics
-- index scans through `amgettuple` or `amgetbitmap`
 - exact incremental maintenance for corpus-statistics-changing writes
 - delete-triggered eager invalidation
+- generic filtered ranked scans beyond the current `@@`-centered path
+- prepared or index-bound query values for repeated-search efficiency
+- optional sparse term-frequency input type for pretokenized corpora
+- richer multilingual normalization beyond the current English +
+  Latin-diacritic slice
+- phrase-optimized positional storage
+- raw-text fragment extraction beyond the current token-stream
+  presentation helpers
 - replication-specific end-to-end test automation
 
 This is a usable extension for controlled environments and further
 integration work, but it is not yet a fully transparent drop-in text
 search index in the PostgreSQL planner.
+
+## Future Work
+
+The staged feature-completion roadmap for `psql_bm25s` is complete. The
+remaining work is future-oriented rather than unfinished core
+functionality.
+
+The list below is ordered by a combination of:
+
+- relevance to the current architecture
+- likely user-visible value
+- performance impact
+- implementation risk and difficulty
+
+### 1. Stronger differential fuzzing and randomized correctness tests
+
+Priority: highest  
+Difficulty: low to medium  
+Why first:
+
+- it is the safest next investment before deeper AM work
+- it directly protects ranked scans, phrase verification, and filtered
+  retrieval from planner/executor edge-case regressions
+- it improves confidence without changing query semantics or hot-path
+  performance
+
+This should compare indexed paths against brute-force or index-disabled
+reference execution across randomized insert, delete, refresh, filter,
+and phrase scenarios.
+
+### 2. Broader filtered ranked scans inside the access method
+
+Priority: very high  
+Difficulty: medium to high  
+Why next:
+
+- it is the most valuable performance-facing SQL improvement still close
+  to the current design
+- it extends work that already exists for `@@` plus ordered `<=>` scans
+- it can improve `ORDER BY ... LIMIT k` correctness and efficiency when
+  extra quals are present
+
+The goal is to broaden filtering inside the native AM/executor path
+without falling back to SQL/SPI-heavy execution.
+
+### 3. Prepared or index-bound query values
+
+Priority: high  
+Difficulty: medium  
+Why it matters:
+
+- it can reduce repeated parsing and marshalling on repeated searches
+- it makes corpus-dependent BM25 semantics more explicit
+- it creates a cleaner foundation for future SQL/operator work
+
+This should remain an additive API. The canonical exact BM25 path should
+still be the `_result(...)` family.
+
+### 4. Better native APIs for pretokenized corpora
+
+Priority: high  
+Difficulty: medium  
+Why it matters:
+
+- large pretokenized corpora are awkward when represented only as
+  repeated-token arrays
+- an optional sparse term-frequency SQL type could reduce ingestion
+  overhead and make external preprocessing pipelines cleaner
+
+This should be optional. `int4[]` and `text[]` should remain the simple
+default APIs.
+
+### 5. Richer language-aware normalization
+
+Priority: medium  
+Difficulty: medium to high  
+Why later:
+
+- it is useful, but less central than retrieval-path and API work
+- language-specific stemming and stopword handling expand the surface
+  area quickly
+
+The likely direction is incremental expansion beyond the current
+English + Latin-diacritic slice, while keeping external tokenizer
+ecosystems optional rather than mandatory.
+
+### 6. Faster phrase-heavy workloads through a future index-format
+revision
+
+Priority: medium  
+Difficulty: high  
+Why later:
+
+- current phrase support is exact and usable
+- its main cost is bounded heap verification, not correctness
+- improving phrase throughput significantly likely requires positional
+  storage or another format-level change
+
+If a future v2 storage engine is explored, it is also the right point to
+evaluate mutable sealed/growing segments or block-max pruning ideas.
+That should be treated as explicit research, not as a silent replacement
+for the current `bm25s`-aligned core.
+
+### 7. Richer presentation helpers beyond token-stream output
+
+Priority: lower  
+Difficulty: medium  
+Why last:
+
+- current highlight/snippet helpers already cover the token-stream case
+- raw-text fragment extraction is useful, but it is less central than
+  ranking correctness, ranked-scan behavior, and query/API work
+
+Any expansion here should avoid polluting the retrieval hot path.
