@@ -24,9 +24,11 @@
 #include "storage/itemptr.h"
 #include "utils/array.h"
 #include "utils/builtins.h"
+#include "utils/catcache.h"
 #include "utils/memutils.h"
 #include "utils/rel.h"
 #include "utils/selfuncs.h"
+#include "utils/syscache.h"
 
 #include "psql_bm25s_core.h"
 #include "psql_bm25s_query.h"
@@ -679,12 +681,42 @@ psql_bm25s_am_payload_free(psql_bm25s_am_payload *payload)
 }
 
 static bool
+psql_bm25s_am_relation_has_explicit_reloptions(Relation relation)
+{
+    HeapTuple tuple;
+    Datum datum;
+    bool isnull = true;
+    bool has_options = false;
+
+    tuple = SearchSysCache1(RELOID, ObjectIdGetDatum(RelationGetRelid(relation)));
+    if (!HeapTupleIsValid(tuple))
+    {
+        return false;
+    }
+
+    datum = SysCacheGetAttr(RELOID, tuple, Anum_pg_class_reloptions, &isnull);
+    if (!isnull)
+    {
+        ArrayType *options = DatumGetArrayTypeP(datum);
+
+        has_options = ARR_NDIM(options) > 0 && ArrayGetNItems(
+            ARR_NDIM(options),
+            ARR_DIMS(options)
+        ) > 0;
+    }
+
+    ReleaseSysCache(tuple);
+    return has_options;
+}
+
+static bool
 psql_bm25s_am_auto_maintain_enabled(Relation indexRelation)
 {
     psql_bm25s_am_options *options;
 
     options = (psql_bm25s_am_options *) indexRelation->rd_options;
-    if (options == NULL)
+    if (options == NULL ||
+        !psql_bm25s_am_relation_has_explicit_reloptions(indexRelation))
     {
         return true;
     }
@@ -843,7 +875,8 @@ psql_bm25s_am_read_params(
     *auto_maintain_out = true;
 
     options = (psql_bm25s_am_options *) indexRelation->rd_options;
-    if (options == NULL)
+    if (options == NULL ||
+        !psql_bm25s_am_relation_has_explicit_reloptions(indexRelation))
     {
         return;
     }

@@ -106,6 +106,17 @@ assert_float_array(
     }
 }
 
+static void
+assert_uint32_array_present(
+    const uint32_t *actual,
+    const uint32_t *expected,
+    size_t len
+)
+{
+    ASSERT_TRUE(actual != NULL);
+    assert_uint32_array(actual, expected, len);
+}
+
 static psql_bm25s_doc_ids
 make_doc(uint32_t *ids, size_t len)
 {
@@ -148,6 +159,9 @@ test_lucene_index_layout(void)
     };
     uint32_t expected_indices[] = {0, 2, 0, 1, 1, 2, 3};
     uint64_t expected_indptr[] = {0, 2, 4, 6, 7, 7};
+    uint32_t expected_doc_lengths[] = {3, 2, 3, 1};
+    uint32_t expected_doc_frequencies[] = {2, 2, 2, 1, 0};
+    uint32_t expected_term_frequencies[] = {2, 1, 1, 1, 1, 2, 1};
 
     psql_bm25s_index_init(&index);
     ASSERT_STATUS_OK(psql_bm25s_build_index_from_ids(
@@ -165,6 +179,17 @@ test_lucene_index_layout(void)
     assert_float_array(index.data, expected_data, 7);
     assert_uint32_array(index.indices, expected_indices, 7);
     assert_uint64_array(index.indptr, expected_indptr, 6);
+    assert_uint32_array_present(index.doc_lengths, expected_doc_lengths, 4);
+    assert_uint32_array_present(
+        index.doc_frequencies,
+        expected_doc_frequencies,
+        5
+    );
+    assert_uint32_array_present(
+        index.term_frequencies,
+        expected_term_frequencies,
+        7
+    );
     ASSERT_TRUE(index.nonoccurrence == NULL);
 
     psql_bm25s_index_free(&index);
@@ -339,6 +364,21 @@ test_serialization_roundtrip(void)
     assert_float_array(restored.data, original.data, original.data_len);
     assert_uint32_array(restored.indices, original.indices, original.data_len);
     assert_uint64_array(restored.indptr, original.indptr, original.vocab_size + 1);
+    assert_uint32_array_present(
+        restored.term_frequencies,
+        original.term_frequencies,
+        original.data_len
+    );
+    assert_uint32_array_present(
+        restored.doc_lengths,
+        original.doc_lengths,
+        original.num_docs
+    );
+    assert_uint32_array_present(
+        restored.doc_frequencies,
+        original.doc_frequencies,
+        original.vocab_size
+    );
     assert_float_array(
         restored.nonoccurrence,
         original.nonoccurrence,

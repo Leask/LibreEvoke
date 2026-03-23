@@ -278,7 +278,8 @@ index relation.
 BM25 scoring depends on global corpus statistics, so incremental tuple
 maintenance is not exact in the same way as B-tree maintenance.
 
-Current behavior:
+Current behavior on `main` and the current `v2/index-maintenance`
+branch:
 
 - default indexes use `auto_maintain = true`
 - with `auto_maintain = true`, `INSERT` and `UPDATE` trigger a
@@ -312,6 +313,94 @@ In practice, this means the extension currently fails safe for
 runs in the default maintenance mode, and still offers an explicit
 manual mode when write latency matters more than automatic freshness.
 
+## V2 Index Storage Direction
+
+The `v2/index-maintenance` branch is the current design track for making
+`psql_bm25s` friendlier to database workloads with frequent inserts,
+updates, and deletes.
+
+This work is intentionally framed as a storage and maintenance evolution,
+not as a replacement of the `bm25s`-aligned BM25 contract.
+
+### Design invariants
+
+The v2 work keeps these rules fixed:
+
+- BM25 query semantics must stay aligned with the current core:
+  - same BM25 variants
+  - same corpus-statistics-driven ranking semantics
+  - no approximate query answers in the canonical `_result(...)` path
+- query throughput remains the top priority
+- if a tradeoff is necessary, write-side maintenance may get slower
+  before the read path is allowed to regress
+- physical durability and physical replication must continue to work via
+  ordinary PostgreSQL index storage and WAL
+- the hot query path must remain native C code without SQL/SPI fallback
+
+### Why a new storage direction is needed
+
+The current serialized index stores precomputed BM25 weights in CSC form.
+That is excellent for read-mostly workloads, but it makes exact
+automatic maintenance expensive because insert, update, and delete all
+change corpus-wide statistics.
+
+For a database workload with frequent row churn, the long-term goal is a
+storage layout that can absorb changes automatically without forcing a
+manual refresh and without giving up the current query-speed advantage.
+
+### V2 milestone 1: exact-stats storage foundation
+
+This first v2 milestone is already implemented on the branch.
+
+It adds exact corpus-statistics payload to the serialized index format:
+
+- per-posting term frequency
+- per-document document length
+- per-term document frequency
+
+The current storage version is now `2`, and the deserializer accepts
+both version `1` and version `2` payloads.
+
+Important scope boundary:
+
+- the query path still uses the existing precomputed CSC BM25 data
+- the new exact-stats payload is not yet used to answer queries
+- the current maintenance strategy is still statement-end full rebuild
+  for `INSERT` / `UPDATE`, plus vacuum-driven exact delete maintenance
+
+So this milestone is a foundation step:
+
+- it preserves the current fast query path
+- it preserves current semantics
+- it increases the stored information needed for future exact
+  maintenance work
+
+Representative size impact from the current integration corpus:
+
+- `text[]` example index: `186 -> 246` bytes
+- `int4[]` example index: `172 -> 236` bytes
+
+### Planned v2 stages
+
+The current working plan is:
+
+1. exact-stats storage foundation
+   - status: completed on `v2/index-maintenance`
+2. safer maintenance scheduling and dirty-state control
+   - reduce rebuild amplification only when correctness and cache
+     invalidation remain explicit
+3. immutable base index plus mergeable delta design
+   - the leading candidate for future automatic maintenance
+   - preferred over fully mutable postings because it has the best
+     chance of protecting read performance
+4. threshold merge / consolidation and delete-aware compaction
+   - keep delta growth bounded so query throughput remains predictable
+5. replication, crash-recovery, and restart validation for the new
+   format
+
+The current branch is only at stage 1. It is not yet a mutable-segment
+engine.
+
 ## Index Maintenance Benchmark
 
 `scripts/benchmark_auto_maintenance.py` compares the default automatic
@@ -325,36 +414,41 @@ PostgreSQL 17 instance with:
 - 200 measured queries
 - `top_k = 20`
 
-Representative results from the current implementation:
+Representative results from the current `v2/index-maintenance`
+checkpoint:
 
 - query throughput stayed in the same range:
-  - manual mode before writes: `20.6k QPS`
-  - automatic mode before writes: `20.3k QPS`
-  - automatic mode after insert: `22.2k QPS`
-  - automatic mode after update: `18.6k QPS`
-  - automatic mode after delete + vacuum: `17.4k QPS`
+  - manual mode before writes: `20.5k QPS`
+  - automatic mode before writes: `20.5k QPS`
+  - automatic mode after insert: `20.5k QPS`
+  - automatic mode after update: `21.0k QPS`
+  - automatic mode after delete: `22.7k QPS`
+  - automatic mode after delete + vacuum: `11.4k QPS`
 - the query hot path did not require any SQL/SPI fallback or extra
   per-query rebuild work
 - maintenance cost increased sharply, by design:
-  - manual mode insert batch: `2.29 ms`
-  - automatic mode insert batch: `854.64 ms`
-  - manual mode update batch: `2.44 ms`
-  - automatic mode update batch: `794.87 ms`
-  - manual mode vacuum after deletes: `4.75 ms`
-  - automatic mode vacuum after deletes: `26.40 ms`
+  - manual mode insert batch: `2.55 ms`
+  - automatic mode insert batch: `915.54 ms`
+  - manual mode update batch: `2.38 ms`
+  - automatic mode update batch: `910.14 ms`
+  - manual mode delete batch: `0.77 ms`
+  - automatic mode delete batch: `0.64 ms`
+  - manual mode vacuum after deletes: `4.66 ms`
+  - automatic mode vacuum after deletes: `24.99 ms`
 - manual mode still fails safe after writes:
   - query after insert: `psql_bm25s index is stale`
   - query after update: `psql_bm25s index is stale`
   - query after delete + vacuum: `psql_bm25s index is stale`
 
-This is the intended first-stage tradeoff:
+This is still the intended first-stage tradeoff:
 
 - preserve the existing fast query path
 - accept slower write-side and vacuum-side maintenance
 - keep replication-safe ordinary index storage
 - keep delete semantics visibility-correct immediately and exact after
   vacuum
-- leave immediate delete-time exact maintenance for a later design step
+- add the exact-stats payload required for future v2 maintenance work
+  without regressing the read path
 
 The benchmark summary is recorded in
 `docs/index-maintenance-2026-03-23.md`, with raw data in
@@ -504,6 +598,9 @@ Implemented:
 
 Not yet implemented:
 
+- a true v2 mutable-maintenance path beyond full rebuilds
+- base-plus-delta segment maintenance
+- threshold merge / consolidation for delta maintenance
 - immediate delete-driven corpus-statistics maintenance without vacuum
 - delete-triggered eager invalidation before vacuum
 - generic filtered ranked scans beyond the current `@@`-centered path
@@ -537,7 +634,28 @@ Recent comparative studies against VectorChord-BM25 and ParadeDB refined
 these priorities. The list below keeps only ideas that improve
 `psql_bm25s` without abandoning its current `bm25s`-aligned core.
 
-### 1. Stronger differential fuzzing and randomized correctness tests
+### 1. V2 index maintenance for mutable database workloads
+
+Priority: highest  
+Difficulty: high  
+Why first:
+
+- this is now the most important architectural gap for database-style
+  workloads with frequent churn
+- the current branch already has the exact-stats storage foundation
+- it is the most likely place to improve write behavior without giving
+  up the current query-speed advantage
+
+The preferred direction remains:
+
+- immutable base index
+- small delta segment
+- threshold merge / consolidation
+
+This must stay `bm25s`-aligned at the ranking-semantic level and should
+only proceed if `_result(...)` query performance remains first-class.
+
+### 2. Stronger differential fuzzing and randomized correctness tests
 
 Priority: highest  
 Difficulty: low to medium  
@@ -553,7 +671,7 @@ This should compare indexed paths against brute-force or index-disabled
 reference execution across randomized insert, delete, refresh, filter,
 and phrase scenarios.
 
-### 2. Prepared and index-bound query values
+### 3. Prepared and index-bound query values
 
 Priority: very high  
 Difficulty: medium  
@@ -569,7 +687,7 @@ The goal is to add prepared query values and explicit index-bound query
 objects without changing the canonical exact BM25 path. The
 `_result(...)` family should remain the ground-truth retrieval API.
 
-### 3. Broader filtered ranked scans and clearer Top-K diagnostics
+### 4. Broader filtered ranked scans and clearer Top-K diagnostics
 
 Priority: very high  
 Difficulty: medium to high  
@@ -587,7 +705,7 @@ The goal is to broaden filtering inside the native AM/executor path
 without falling back to SQL/SPI-heavy execution, and to expose clearer
 introspection for when ordered and filtered ranked scans are active.
 
-### 4. Better native APIs for pretokenized corpora
+### 5. Better native APIs for pretokenized corpora
 
 Priority: high  
 Difficulty: medium  
@@ -601,7 +719,7 @@ Why it matters:
 This should be optional. `int4[]` and `text[]` should remain the simple
 default APIs.
 
-### 5. Richer tokenizer and normalization profiles
+### 6. Richer tokenizer and normalization profiles
 
 Priority: medium  
 Difficulty: medium to high  
@@ -618,7 +736,7 @@ English + Latin-diacritic slice, along with cleaner tokenizer-profile
 style APIs. External tokenizer ecosystems should remain optional rather
 than mandatory.
 
-### 6. Future index-format research for mutable and phrase-heavy
+### 7. Future index-format research for phrase-heavy
 workloads
 
 Priority: medium  
@@ -629,16 +747,15 @@ Why later:
 - its main cost is bounded heap verification, not correctness
 - improving phrase throughput significantly likely requires positional
   storage or another format-level change
-- ParadeDB's segment-oriented write path shows that mutable storage is a
-  real but separate design problem from the current extension
+- mutable storage is now its own top-priority v2 workstream above
+- phrase-heavy optimization remains a separate format question
 
-If a future v2 storage engine is explored, it is also the right point to
-evaluate positional storage for phrase-heavy queries, mutable
-sealed/growing segments, or block-max style pruning ideas. That should be
-treated as explicit research, not as a silent replacement for the
-current `bm25s`-aligned core.
+If a future format revision is explored for phrase-heavy workloads, it
+is the right point to evaluate positional storage or block-max style
+pruning ideas. That should remain explicit research, not a silent
+replacement for the current `bm25s`-aligned core.
 
-### 7. Richer presentation helpers beyond token-stream output
+### 8. Richer presentation helpers beyond token-stream output
 
 Priority: lower  
 Difficulty: medium  

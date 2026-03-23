@@ -4,10 +4,11 @@
 #include <string.h>
 
 #define PSQL_BM25S_MAGIC 0x424D3235U
-#define PSQL_BM25S_STORAGE_VERSION 1U
+#define PSQL_BM25S_STORAGE_VERSION 2U
 #define PSQL_BM25S_FLAG_HAS_NONOCCURRENCE 0x0001U
 #define PSQL_BM25S_FLAG_HAS_VOCAB 0x0002U
 #define PSQL_BM25S_FLAG_HAS_EMPTY_TOKEN 0x0004U
+#define PSQL_BM25S_FLAG_HAS_EXACT_STATS 0x0008U
 #define PSQL_BM25S_HEADER_SIZE 48U
 
 static void
@@ -141,7 +142,8 @@ psql_bm25s_parse_header(
 
     magic = psql_bm25s_read_u32_le(bytes);
     version = psql_bm25s_read_u16_le(bytes + 4);
-    if (magic != PSQL_BM25S_MAGIC || version != PSQL_BM25S_STORAGE_VERSION)
+    if (magic != PSQL_BM25S_MAGIC ||
+        (version != 1U && version != PSQL_BM25S_STORAGE_VERSION))
     {
         return PSQL_BM25S_ERR_FORMAT;
     }
@@ -198,6 +200,12 @@ psql_bm25s_serialize_index(
     {
         flags |= PSQL_BM25S_FLAG_HAS_EMPTY_TOKEN;
     }
+    if (index->term_frequencies != NULL &&
+        index->doc_lengths != NULL &&
+        index->doc_frequencies != NULL)
+    {
+        flags |= PSQL_BM25S_FLAG_HAS_EXACT_STATS;
+    }
 
     if (!psql_bm25s_checked_mul_size(
             (size_t) index->data_len,
@@ -228,6 +236,33 @@ psql_bm25s_serialize_index(
         if (!psql_bm25s_checked_mul_size(
                 (size_t) index->vocab_size,
                 sizeof(*index->nonoccurrence),
+                &chunk) ||
+            !psql_bm25s_checked_add_size(len, chunk, &len))
+        {
+            return PSQL_BM25S_ERR_RANGE;
+        }
+    }
+    if ((flags & PSQL_BM25S_FLAG_HAS_EXACT_STATS) != 0)
+    {
+        if (!psql_bm25s_checked_mul_size(
+                (size_t) index->data_len,
+                sizeof(*index->term_frequencies),
+                &chunk) ||
+            !psql_bm25s_checked_add_size(len, chunk, &len))
+        {
+            return PSQL_BM25S_ERR_RANGE;
+        }
+        if (!psql_bm25s_checked_mul_size(
+                (size_t) index->num_docs,
+                sizeof(*index->doc_lengths),
+                &chunk) ||
+            !psql_bm25s_checked_add_size(len, chunk, &len))
+        {
+            return PSQL_BM25S_ERR_RANGE;
+        }
+        if (!psql_bm25s_checked_mul_size(
+                (size_t) index->vocab_size,
+                sizeof(*index->doc_frequencies),
                 &chunk) ||
             !psql_bm25s_checked_add_size(len, chunk, &len))
         {
@@ -283,6 +318,24 @@ psql_bm25s_serialize_index(
     {
         psql_bm25s_write_u64_le(ptr, index->indptr[i]);
         ptr += sizeof(uint64_t);
+    }
+    if ((flags & PSQL_BM25S_FLAG_HAS_EXACT_STATS) != 0)
+    {
+        for (i = 0; i < index->data_len; i++)
+        {
+            psql_bm25s_write_u32_le(ptr, index->term_frequencies[i]);
+            ptr += sizeof(uint32_t);
+        }
+        for (i = 0; i < index->num_docs; i++)
+        {
+            psql_bm25s_write_u32_le(ptr, index->doc_lengths[i]);
+            ptr += sizeof(uint32_t);
+        }
+        for (i = 0; i < index->vocab_size; i++)
+        {
+            psql_bm25s_write_u32_le(ptr, index->doc_frequencies[i]);
+            ptr += sizeof(uint32_t);
+        }
     }
     if (index->nonoccurrence != NULL)
     {
@@ -409,6 +462,84 @@ psql_bm25s_deserialize_index(
         ptr += sizeof(uint64_t);
     }
     remaining -= chunk;
+
+    if ((flags & PSQL_BM25S_FLAG_HAS_EXACT_STATS) != 0)
+    {
+        if (!psql_bm25s_checked_mul_size(
+                (size_t) index_out->data_len,
+                sizeof(*index_out->term_frequencies),
+                &chunk) ||
+            chunk > remaining)
+        {
+            psql_bm25s_index_free(index_out);
+            return PSQL_BM25S_ERR_FORMAT;
+        }
+        if (chunk > 0)
+        {
+            index_out->term_frequencies = malloc(chunk);
+            if (index_out->term_frequencies == NULL)
+            {
+                psql_bm25s_index_free(index_out);
+                return PSQL_BM25S_ERR_NOMEM;
+            }
+            for (i = 0; i < index_out->data_len; i++)
+            {
+                index_out->term_frequencies[i] = psql_bm25s_read_u32_le(ptr);
+                ptr += sizeof(uint32_t);
+            }
+            remaining -= chunk;
+        }
+
+        if (!psql_bm25s_checked_mul_size(
+                (size_t) index_out->num_docs,
+                sizeof(*index_out->doc_lengths),
+                &chunk) ||
+            chunk > remaining)
+        {
+            psql_bm25s_index_free(index_out);
+            return PSQL_BM25S_ERR_FORMAT;
+        }
+        if (chunk > 0)
+        {
+            index_out->doc_lengths = malloc(chunk);
+            if (index_out->doc_lengths == NULL)
+            {
+                psql_bm25s_index_free(index_out);
+                return PSQL_BM25S_ERR_NOMEM;
+            }
+            for (i = 0; i < index_out->num_docs; i++)
+            {
+                index_out->doc_lengths[i] = psql_bm25s_read_u32_le(ptr);
+                ptr += sizeof(uint32_t);
+            }
+            remaining -= chunk;
+        }
+
+        if (!psql_bm25s_checked_mul_size(
+                (size_t) index_out->vocab_size,
+                sizeof(*index_out->doc_frequencies),
+                &chunk) ||
+            chunk > remaining)
+        {
+            psql_bm25s_index_free(index_out);
+            return PSQL_BM25S_ERR_FORMAT;
+        }
+        if (chunk > 0)
+        {
+            index_out->doc_frequencies = malloc(chunk);
+            if (index_out->doc_frequencies == NULL)
+            {
+                psql_bm25s_index_free(index_out);
+                return PSQL_BM25S_ERR_NOMEM;
+            }
+            for (i = 0; i < index_out->vocab_size; i++)
+            {
+                index_out->doc_frequencies[i] = psql_bm25s_read_u32_le(ptr);
+                ptr += sizeof(uint32_t);
+            }
+            remaining -= chunk;
+        }
+    }
 
     if ((flags & PSQL_BM25S_FLAG_HAS_NONOCCURRENCE) != 0)
     {

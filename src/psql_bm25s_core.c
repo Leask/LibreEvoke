@@ -144,6 +144,9 @@ psql_bm25s_index_free(psql_bm25s_index *index)
     free(index->data);
     free(index->indices);
     free(index->indptr);
+    free(index->term_frequencies);
+    free(index->doc_lengths);
+    free(index->doc_frequencies);
     free(index->nonoccurrence);
 
     if (index->vocab != NULL)
@@ -594,11 +597,13 @@ psql_bm25s_build_csc(
     const float *scores,
     const uint32_t *rows,
     const uint32_t *cols,
+    const uint32_t *term_freqs,
     uint64_t data_len,
     uint32_t n_cols,
     float **data_out,
     uint32_t **indices_out,
-    uint64_t **indptr_out
+    uint64_t **indptr_out,
+    uint32_t **term_freqs_out
 )
 {
     uint64_t *col_counts = NULL;
@@ -606,6 +611,7 @@ psql_bm25s_build_csc(
     uint64_t *indptr = NULL;
     float *sorted_data = NULL;
     uint32_t *sorted_indices = NULL;
+    uint32_t *sorted_term_freqs = NULL;
     size_t bytes;
     uint64_t i;
     uint64_t acc = 0;
@@ -613,6 +619,10 @@ psql_bm25s_build_csc(
     *data_out = NULL;
     *indices_out = NULL;
     *indptr_out = NULL;
+    if (term_freqs_out != NULL)
+    {
+        *term_freqs_out = NULL;
+    }
 
     if (!psql_bm25s_checked_mul_size(
             n_cols,
@@ -688,6 +698,32 @@ psql_bm25s_build_csc(
             free(sorted_data);
             return PSQL_BM25S_ERR_NOMEM;
         }
+
+        if (term_freqs_out != NULL)
+        {
+            if (!psql_bm25s_checked_mul_size(
+                    (size_t) data_len,
+                    sizeof(*sorted_term_freqs),
+                    &bytes))
+            {
+                free(col_counts);
+                free(heads);
+                free(indptr);
+                free(sorted_data);
+                free(sorted_indices);
+                return PSQL_BM25S_ERR_RANGE;
+            }
+            sorted_term_freqs = malloc(bytes);
+            if (sorted_term_freqs == NULL)
+            {
+                free(col_counts);
+                free(heads);
+                free(indptr);
+                free(sorted_data);
+                free(sorted_indices);
+                return PSQL_BM25S_ERR_NOMEM;
+            }
+        }
     }
 
     for (i = 0; i < data_len; i++)
@@ -709,6 +745,10 @@ psql_bm25s_build_csc(
         uint64_t pos = heads[col];
         sorted_data[pos] = scores[i];
         sorted_indices[pos] = rows[i];
+        if (sorted_term_freqs != NULL && term_freqs != NULL)
+        {
+            sorted_term_freqs[pos] = term_freqs[i];
+        }
         heads[col]++;
     }
 
@@ -718,6 +758,10 @@ psql_bm25s_build_csc(
     *data_out = sorted_data;
     *indices_out = sorted_indices;
     *indptr_out = indptr;
+    if (term_freqs_out != NULL)
+    {
+        *term_freqs_out = sorted_term_freqs;
+    }
     return PSQL_BM25S_OK;
 }
 
@@ -741,6 +785,8 @@ psql_bm25s_build_index_internal(
     float *scores = NULL;
     uint32_t *doc_indices = NULL;
     uint32_t *voc_indices = NULL;
+    uint32_t *term_frequencies = NULL;
+    uint32_t *doc_lengths = NULL;
     size_t i;
     size_t bytes;
     uint64_t array_size = 0;
@@ -760,6 +806,18 @@ psql_bm25s_build_index_internal(
         return PSQL_BM25S_ERR_NOMEM;
     }
 
+    if (!psql_bm25s_checked_mul_size(num_docs, sizeof(*doc_lengths), &bytes))
+    {
+        status = PSQL_BM25S_ERR_RANGE;
+        goto cleanup;
+    }
+    doc_lengths = calloc(num_docs, sizeof(*doc_lengths));
+    if (doc_lengths == NULL)
+    {
+        status = PSQL_BM25S_ERR_NOMEM;
+        goto cleanup;
+    }
+
     if (!psql_bm25s_checked_mul_size(vocab_size, sizeof(*doc_frequencies), &bytes))
     {
         status = PSQL_BM25S_ERR_RANGE;
@@ -777,6 +835,7 @@ psql_bm25s_build_index_internal(
         size_t j;
 
         total_doc_len += (double) docs[i].len;
+        doc_lengths[i] = (uint32_t) docs[i].len;
         status = psql_bm25s_count_doc_terms(
             docs[i].token_ids,
             docs[i].len,
@@ -904,6 +963,21 @@ psql_bm25s_build_index_internal(
             status = PSQL_BM25S_ERR_NOMEM;
             goto cleanup;
         }
+
+        if (!psql_bm25s_checked_mul_size(
+                (size_t) array_size,
+                sizeof(*term_frequencies),
+                &bytes))
+        {
+            status = PSQL_BM25S_ERR_RANGE;
+            goto cleanup;
+        }
+        term_frequencies = malloc(bytes);
+        if (term_frequencies == NULL)
+        {
+            status = PSQL_BM25S_ERR_NOMEM;
+            goto cleanup;
+        }
     }
 
     for (i = 0; i < num_docs; i++)
@@ -934,6 +1008,7 @@ psql_bm25s_build_index_internal(
             scores[cursor] = (float) score;
             doc_indices[cursor] = (uint32_t) i;
             voc_indices[cursor] = token_id;
+            term_frequencies[cursor] = doc_terms[i].terms[j].tf;
             cursor++;
         }
     }
@@ -945,8 +1020,12 @@ psql_bm25s_build_index_internal(
     index_out->data_len = array_size;
     index_out->has_empty_token = create_empty_token && has_empty_token;
     index_out->empty_token_id = empty_token_id;
+    index_out->doc_lengths = doc_lengths;
+    index_out->doc_frequencies = doc_frequencies;
     index_out->nonoccurrence = nonoccurrence;
     index_out->vocab = vocab;
+    doc_lengths = NULL;
+    doc_frequencies = NULL;
     nonoccurrence = NULL;
     vocab = NULL;
 
@@ -954,11 +1033,13 @@ psql_bm25s_build_index_internal(
         scores,
         doc_indices,
         voc_indices,
+        term_frequencies,
         array_size,
         vocab_size,
         &index_out->data,
         &index_out->indices,
-        &index_out->indptr
+        &index_out->indptr,
+        &index_out->term_frequencies
     );
     if (status != PSQL_BM25S_OK)
     {
@@ -981,6 +1062,8 @@ cleanup:
     free(scores);
     free(doc_indices);
     free(voc_indices);
+    free(term_frequencies);
+    free(doc_lengths);
     if (vocab != NULL)
     {
         uint32_t j;

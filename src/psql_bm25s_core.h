@@ -55,6 +55,9 @@ typedef struct psql_bm25s_index
     float *data;
     uint32_t *indices;
     uint64_t *indptr;
+    uint32_t *term_frequencies;
+    uint32_t *doc_lengths;
+    uint32_t *doc_frequencies;
     float *nonoccurrence;
     char **vocab;
 } psql_bm25s_index;

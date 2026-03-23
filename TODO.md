@@ -1,20 +1,34 @@
-# Index Maintenance TODO
+# V2 Index Maintenance TODO
 
 Date: 2026-03-23
+Branch: `v2/index-maintenance`
 
-This is a temporary focused roadmap for index maintenance work.
+This is a focused roadmap for the v2 index-storage work. It replaces the
+older maintenance TODO and is intentionally narrower.
 
 ## Goal
 
-Make `psql_bm25s` reflect table changes automatically without requiring a
-manual rebuild, while keeping query throughput as the highest priority.
+Make `psql_bm25s` reflect database inserts, updates, and deletes
+automatically without requiring manual rebuilds, while keeping query
+throughput as the highest-priority constraint.
 
-The intended tradeoff is:
+The guiding tradeoff is:
 
-- query performance must remain the top priority
-- write-side maintenance is allowed to be slower
-- physical replication safety must be preserved
-- logical replication should continue to follow normal PostgreSQL rules
+- query performance must stay first
+- write-side maintenance may be slower if necessary
+- exact BM25 semantics must remain aligned with the current core
+- physical durability and physical replication safety must be preserved
+
+## Invariants
+
+These points are not negotiable for v2:
+
+- keep the current canonical exact BM25 query path in native C
+- do not fall back to SQL/SPI in the hot retrieval path
+- do not silently change BM25 scoring semantics
+- keep the index as ordinary PostgreSQL index storage with WAL
+- prefer immutable or append-friendly structures over fully mutable
+  postings if that helps preserve read performance
 
 ## Stage 1
 
@@ -22,50 +36,51 @@ Status: completed
 
 Scope:
 
-- add statement-end automatic rebuild for `INSERT` / `UPDATE`
-- keep the old manual behavior available via reloption
-- add explicit cache-epoch invalidation so backend-local query caches are
-  rebuilt safely after automatic maintenance
-- keep delete visibility-correctness unchanged
+- add exact corpus-statistics payload to the serialized index format
+- keep the current query path unchanged
+- prove that the new format still passes unit and PostgreSQL integration
+  tests
 
-Acceptance:
+Delivered:
 
-- default indexes no longer require manual refresh after `INSERT` / `UPDATE`
-- `auto_maintain = false` keeps the old stale/refresh behavior
-- query-path benchmarks stay effectively unchanged
+- storage version `2`
+- serialized per-posting term frequencies
+- serialized per-document document lengths
+- serialized per-term document frequencies
+- backward-compatible deserialization of version `1` and `2`
+- fix for relation-option default handling during `CREATE INDEX`
 
-Result:
+Observed result:
 
-- implemented with default `auto_maintain = true`
-- query-path benchmark stayed in the same range across both insert and
-  update maintenance checks
-- write cost increased sharply because the current maintenance strategy
-  is a full rebuild after each write statement
-- exact delete-driven corpus statistics remain a later stage
+- the branch is green again:
+  - `ctest --test-dir build_tmp --output-on-failure`
+  - `make installcheck PG_CONFIG=/opt/homebrew/opt/postgresql@17/bin/pg_config`
+- direct builder payloads and index-relation payloads now agree again
+- query throughput stayed in the same range on the maintenance
+  checkpoint benchmark
+- on-disk index payload size increased, as expected
 
 ## Stage 2
 
-Status: in progress
+Status: pending
 
 Scope:
 
-- improve delete-driven maintenance so exact corpus statistics do not lag
-  indefinitely behind heap visibility
-- investigate safe automatic maintenance paths for delete-heavy workloads
-  without sacrificing query throughput
+- define a safe dirty-state model for automatic maintenance beyond
+  statement-end full rebuild
+- keep cache invalidation and visibility semantics explicit
 
 Candidates:
 
-- statement-level delete maintenance hooks
-- internal deferred rebuild scheduling
-- vacuum-driven exact maintenance improvements
+- threshold-based rebuild scheduling
+- persisted maintenance-state metadata
+- explicit transition rules between exact, dirty, and merged states
 
-Progress so far:
+Acceptance:
 
-- ordinary `VACUUM` now rebuilds `auto_maintain = true` indexes
-- delete-driven corpus statistics become exact automatically after
-  vacuum
-- immediate post-delete exact maintenance is still not implemented
+- no hidden semantic drift for canonical queries
+- no accidental stale reads after write-side maintenance
+- no measurable regression in the current fast query path
 
 ## Stage 3
 
@@ -73,17 +88,21 @@ Status: pending
 
 Scope:
 
-- reduce the write amplification of full rebuilds
-- keep the query path fast by avoiding hot-path SQL/SPI execution
+- prototype immutable base index plus mergeable delta segment storage
+- keep exact query semantics while avoiding full rebuild on every write
 
 Candidates:
 
-- mutable delta segment
-- immutable base plus mergeable delta design
-- background or threshold-based consolidation
+- append-only delta postings
+- delete bitmap or tombstone tracking
+- bounded query-time combination of base and delta
 
-This stage should only proceed if it does not compromise the current
-query-speed advantage.
+Acceptance:
+
+- automatic writes no longer require full rebuild for every insert or
+  update
+- canonical `_result(...)` queries remain exact
+- query throughput stays competitive with the current branch
 
 ## Stage 4
 
@@ -91,8 +110,38 @@ Status: pending
 
 Scope:
 
-- benchmark read/write tradeoffs more systematically
-- validate replication, restart, and crash-recovery behavior under the
-  new maintenance flow
-- decide whether the default maintenance mode should remain full rebuild
-  or move to a future mutable-segment design
+- add threshold merge / consolidation
+- bound delta growth so read performance stays predictable
+
+Candidates:
+
+- merge on delta document count
+- merge on delta byte size
+- merge on deleted-document ratio
+- merge on vacuum or explicit maintenance trigger
+
+Acceptance:
+
+- read latency remains stable as writes accumulate
+- merge policy is visible and testable
+- large delete batches do not permanently degrade query speed
+
+## Stage 5
+
+Status: pending
+
+Scope:
+
+- benchmark read/write tradeoffs across the v2 path
+- validate restart, crash recovery, and replication behavior under the
+  new layout
+
+Required validation:
+
+- focused query-throughput comparison against the pre-v2 branch
+- insert/update/delete-heavy benchmarks
+- restart and crash-recovery smoke tests
+- physical replication semantics review
+
+The branch should not move past stage 5 without proving that the v2
+design still protects the current read-path advantage.

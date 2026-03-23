@@ -587,65 +587,18 @@ psql_bm25s_validate_serialized_bytes(
     psql_bm25s_index_free(&index);
 }
 
-static int
-psql_bm25s_hex_nibble(char c)
-{
-    if (c >= '0' && c <= '9')
-    {
-        return c - '0';
-    }
-    if (c >= 'a' && c <= 'f')
-    {
-        return 10 + (c - 'a');
-    }
-    if (c >= 'A' && c <= 'F')
-    {
-        return 10 + (c - 'A');
-    }
-    return -1;
-}
-
 PG_FUNCTION_INFO_V1(psql_bm25s_in);
 Datum
 psql_bm25s_in(PG_FUNCTION_ARGS)
 {
-    const char *input = PG_GETARG_CSTRING(0);
-    const char *ptr = input;
-    size_t hex_len;
-    size_t byte_len;
     bytea *result;
-    size_t i;
 
-    if (ptr[0] == '\\' && ptr[1] == 'x')
-    {
-        ptr += 2;
-    }
-
-    hex_len = strlen(ptr);
-    if ((hex_len % 2) != 0)
-    {
-        ereport(ERROR, (errmsg("invalid psql_bm25s_index hex input")));
-    }
-
-    byte_len = hex_len / 2;
-    result = (bytea *) palloc(VARHDRSZ + byte_len);
-    SET_VARSIZE(result, VARHDRSZ + byte_len);
-
-    for (i = 0; i < byte_len; i++)
-    {
-        int hi = psql_bm25s_hex_nibble(ptr[i * 2]);
-        int lo = psql_bm25s_hex_nibble(ptr[i * 2 + 1]);
-
-        if (hi < 0 || lo < 0)
-        {
-            ereport(ERROR, (errmsg("invalid psql_bm25s_index hex input")));
-        }
-
-        ((uint8_t *) VARDATA(result))[i] = (uint8_t) ((hi << 4) | lo);
-    }
+    result = DatumGetByteaPP(
+        DirectFunctionCall1(byteain, CStringGetDatum(PG_GETARG_CSTRING(0)))
+    );
 
     psql_bm25s_validate_serialized_bytes(
-        (const uint8_t *) VARDATA(result),
+        (const uint8_t *) VARDATA_ANY(result),
         (size_t) VARSIZE_ANY_EXHDR(result)
     );
     PG_RETURN_BYTEA_P(result);
@@ -656,24 +609,14 @@ Datum
 psql_bm25s_out(PG_FUNCTION_ARGS)
 {
     bytea *raw = PG_GETARG_BYTEA_PP(0);
-    const uint8_t *bytes = (const uint8_t *) VARDATA_ANY(raw);
-    size_t len = (size_t) VARSIZE_ANY_EXHDR(raw);
-    char *result;
-    static const char hex[] = "0123456789abcdef";
-    size_t i;
 
-    psql_bm25s_validate_serialized_bytes(bytes, len);
-
-    result = palloc(len * 2 + 3);
-    result[0] = '\\';
-    result[1] = 'x';
-    for (i = 0; i < len; i++)
-    {
-        result[2 + i * 2] = hex[bytes[i] >> 4];
-        result[3 + i * 2] = hex[bytes[i] & 0x0F];
-    }
-    result[len * 2 + 2] = '\0';
-    PG_RETURN_CSTRING(result);
+    psql_bm25s_validate_serialized_bytes(
+        (const uint8_t *) VARDATA_ANY(raw),
+        (size_t) VARSIZE_ANY_EXHDR(raw)
+    );
+    PG_RETURN_CSTRING(
+        DatumGetCString(DirectFunctionCall1(byteaout, PG_GETARG_DATUM(0)))
+    );
 }
 
 PG_FUNCTION_INFO_V1(psql_bm25s_describe);
@@ -712,22 +655,12 @@ PG_FUNCTION_INFO_V1(psql_bm25s_recv);
 Datum
 psql_bm25s_recv(PG_FUNCTION_ARGS)
 {
-    StringInfo buf = (StringInfo) PG_GETARG_POINTER(0);
-    int len = buf->len - buf->cursor;
     bytea *result;
 
-    if (len < 0)
-    {
-        ereport(ERROR, (errmsg("invalid psql_bm25s_index binary input")));
-    }
-
-    result = (bytea *) palloc(VARHDRSZ + (size_t) len);
-    SET_VARSIZE(result, VARHDRSZ + (size_t) len);
-    pq_copymsgbytes(buf, VARDATA(result), len);
-    pq_getmsgend(buf);
+    result = DatumGetByteaPP(DirectFunctionCall1(bytearecv, PG_GETARG_DATUM(0)));
 
     psql_bm25s_validate_serialized_bytes(
-        (const uint8_t *) VARDATA(result),
+        (const uint8_t *) VARDATA_ANY(result),
         (size_t) VARSIZE_ANY_EXHDR(result)
     );
     PG_RETURN_BYTEA_P(result);
@@ -738,16 +671,15 @@ Datum
 psql_bm25s_send(PG_FUNCTION_ARGS)
 {
     bytea *raw = PG_GETARG_BYTEA_PP(0);
-    StringInfoData buf;
 
     psql_bm25s_validate_serialized_bytes(
         (const uint8_t *) VARDATA_ANY(raw),
         (size_t) VARSIZE_ANY_EXHDR(raw)
     );
-
-    pq_begintypsend(&buf);
-    pq_sendbytes(&buf, VARDATA_ANY(raw), VARSIZE_ANY_EXHDR(raw));
-    PG_RETURN_BYTEA_P(pq_endtypsend(&buf));
+    PG_RETURN_BYTEA_P(DatumGetByteaPP(DirectFunctionCall1(
+        byteasend,
+        PG_GETARG_DATUM(0)
+    )));
 }
 
 PG_FUNCTION_INFO_V1(psql_bm25s_to_bytea);

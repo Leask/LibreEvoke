@@ -16,7 +16,7 @@ CREATE INDEX docs_tokens_bm25_idx
 SELECT public.psql_bm25s_index_describe('bm25_it.docs_tokens_bm25_idx'::regclass);
                            psql_bm25s_index_describe                           
 -------------------------------------------------------------------------------
- psql_bm25s_access_index(type=text[], docs=4, bytes=186, pages=2, stale=false)
+ psql_bm25s_access_index(type=text[], docs=4, bytes=246, pages=2, stale=false)
 (1 row)
 
 SELECT public.psql_bm25s_describe(public.psql_bm25s_index_value('bm25_it.docs_tokens_bm25_idx'::regclass));
@@ -758,7 +758,7 @@ CREATE INDEX docs_ids_bm25_idx
 SELECT public.psql_bm25s_index_describe('bm25_it.docs_ids_bm25_idx'::regclass);
                             psql_bm25s_index_describe                             
 ----------------------------------------------------------------------------------
- psql_bm25s_access_index(type=integer[], docs=4, bytes=172, pages=2, stale=false)
+ psql_bm25s_access_index(type=integer[], docs=4, bytes=236, pages=2, stale=false)
 (1 row)
 
 SELECT id, score
@@ -820,7 +820,7 @@ INSERT INTO docs_ids VALUES (5, ARRAY[0,4]);
 SELECT public.psql_bm25s_index_describe('bm25_it.docs_ids_bm25_idx'::regclass);
                             psql_bm25s_index_describe                            
 ---------------------------------------------------------------------------------
- psql_bm25s_access_index(type=integer[], docs=4, bytes=172, pages=2, stale=true)
+ psql_bm25s_access_index(type=integer[], docs=4, bytes=236, pages=2, stale=true)
 (1 row)
 
 SELECT id, score
@@ -846,13 +846,13 @@ HINT:  Run REINDEX INDEX on this index before querying it.
 SELECT public.psql_bm25s_refresh_index('bm25_it.docs_ids_bm25_idx'::regclass);
                              psql_bm25s_refresh_index                             
 ----------------------------------------------------------------------------------
- psql_bm25s_access_index(type=integer[], docs=5, bytes=200, pages=2, stale=false)
+ psql_bm25s_access_index(type=integer[], docs=5, bytes=280, pages=2, stale=false)
 (1 row)
 
 SELECT public.psql_bm25s_index_describe('bm25_it.docs_ids_bm25_idx'::regclass);
                             psql_bm25s_index_describe                             
 ----------------------------------------------------------------------------------
- psql_bm25s_access_index(type=integer[], docs=5, bytes=200, pages=2, stale=false)
+ psql_bm25s_access_index(type=integer[], docs=5, bytes=280, pages=2, stale=false)
 (1 row)
 
 SELECT id, score
@@ -923,7 +923,7 @@ SELECT public.psql_bm25s_index_describe(
 );
                             psql_bm25s_index_describe                             
 ----------------------------------------------------------------------------------
- psql_bm25s_access_index(type=integer[], docs=5, bytes=200, pages=2, stale=false)
+ psql_bm25s_access_index(type=integer[], docs=5, bytes=280, pages=2, stale=false)
 (1 row)
 
 SELECT id, score
@@ -962,7 +962,7 @@ SELECT public.psql_bm25s_index_describe(
 );
                             psql_bm25s_index_describe                             
 ----------------------------------------------------------------------------------
- psql_bm25s_access_index(type=integer[], docs=4, bytes=172, pages=2, stale=false)
+ psql_bm25s_access_index(type=integer[], docs=4, bytes=236, pages=2, stale=false)
 (1 row)
 
 SELECT id, score
@@ -1001,7 +1001,7 @@ SELECT public.psql_bm25s_index_describe(
 );
                             psql_bm25s_index_describe                             
 ----------------------------------------------------------------------------------
- psql_bm25s_access_index(type=integer[], docs=4, bytes=192, pages=2, stale=false)
+ psql_bm25s_access_index(type=integer[], docs=4, bytes=264, pages=2, stale=false)
 (1 row)
 
 SELECT id, score
