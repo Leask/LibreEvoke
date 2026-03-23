@@ -28,4 +28,13 @@ psql_bm25s_status psql_bm25s_normalize_query(
     const psql_bm25s_text_options *options
 );
 
+psql_bm25s_status psql_bm25s_tokenize_text(
+    const char *input,
+    const psql_bm25s_text_options *options,
+    char ***tokens_out,
+    size_t *len_out
+);
+
+void psql_bm25s_text_tokens_free(char **tokens, size_t len);
+
 #endif

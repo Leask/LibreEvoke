@@ -48,6 +48,9 @@ array-valued token corpora:
 - token-stream highlight helpers are implemented:
   - `psql_bm25s_highlight_tokens(text[], text, ...)`
   - `psql_bm25s_snippet_tokens(text[], text, ...)`
+- explicit text preprocessing helpers are implemented:
+  - `psql_bm25s_tokenize_text(text, ...)`
+  - `psql_bm25s_normalize_tokens(text[], ...)`
 - native ordered retrieval is implemented through `<=>`:
   - `ORDER BY token_ids <=> ARRAY[...] ASC LIMIT k`
   - `ORDER BY tokens <=> ARRAY[...] ASC LIMIT k`
@@ -106,6 +109,13 @@ The semantic boundary is important:
     verifies candidate rows from the heap
   - the canonical high-throughput APIs remain the array-based
     `_result(...)` entry points
+- `psql_bm25s_tokenize_text(...)` and
+  `psql_bm25s_normalize_tokens(...)` are explicit preprocessing helpers:
+  - they support ASCII lowercasing and stopword filtering
+  - they are intended for ingestion, generated columns, and explicit
+    client-side preprocessing
+  - they do not change the default semantics of
+    `psql_bm25s_search_query_result(...)`
 - `tokens @@ 'query text'` is a local document-match predicate for
   `text[]`, not a BM25 ranking surface:
   - it evaluates one parsed query against one document

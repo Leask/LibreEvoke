@@ -564,6 +564,33 @@ test_text_normalize_query(void)
     psql_bm25s_query_free(&query);
 }
 
+static void
+test_text_tokenize_text(void)
+{
+    const char *stopwords[] = {"and"};
+    psql_bm25s_text_options options;
+    char **tokens = NULL;
+    size_t len = 0;
+
+    psql_bm25s_text_options_init(&options);
+    options.stopwords = stopwords;
+    options.num_stopwords = 1;
+
+    ASSERT_STATUS_OK(psql_bm25s_tokenize_text(
+        "Cat, and dog! \316\262eta",
+        &options,
+        &tokens,
+        &len
+    ));
+
+    ASSERT_TRUE(len == 3);
+    ASSERT_TRUE(strcmp(tokens[0], "cat") == 0);
+    ASSERT_TRUE(strcmp(tokens[1], "dog") == 0);
+    ASSERT_TRUE(strcmp(tokens[2], "\316\262eta") == 0);
+
+    psql_bm25s_text_tokens_free(tokens, len);
+}
+
 int
 main(void)
 {
@@ -578,6 +605,7 @@ main(void)
     test_query_parser_simple_term_detection();
     test_text_normalize_token();
     test_text_normalize_query();
+    test_text_tokenize_text();
     puts("all unit tests passed");
     return 0;
 }

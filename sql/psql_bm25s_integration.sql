@@ -187,6 +187,18 @@ LIMIT 2;
 RESET enable_bitmapscan;
 RESET enable_seqscan;
 
+SELECT public.psql_bm25s_tokenize_text(
+    'Cat, and dog!',
+    true,
+    ARRAY['and']::text[]
+);
+
+SELECT public.psql_bm25s_normalize_tokens(
+    ARRAY['Cat','The','Bird']::text[],
+    true,
+    ARRAY['the']::text[]
+);
+
 SELECT public.psql_bm25s_highlight_tokens(
     ARRAY['cat','bird','bird']::text[],
     'bi* cat',

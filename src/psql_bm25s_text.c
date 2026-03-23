@@ -4,6 +4,22 @@
 #include <stdlib.h>
 #include <string.h>
 
+static char *
+psql_bm25s_text_copy_span(const char *start, size_t len)
+{
+    char *copy;
+
+    copy = malloc(len + 1);
+    if (copy == NULL)
+    {
+        return NULL;
+    }
+
+    memcpy(copy, start, len);
+    copy[len] = '\0';
+    return copy;
+}
+
 void
 psql_bm25s_text_options_init(psql_bm25s_text_options *options)
 {
@@ -92,6 +108,117 @@ psql_bm25s_normalize_token(
 
     *token_out = token;
     return PSQL_BM25S_OK;
+}
+
+static bool
+psql_bm25s_text_is_token_byte(unsigned char c)
+{
+    return isalnum(c) || c >= 128;
+}
+
+psql_bm25s_status
+psql_bm25s_tokenize_text(
+    const char *input,
+    const psql_bm25s_text_options *options,
+    char ***tokens_out,
+    size_t *len_out
+)
+{
+    const char *cursor;
+    char **tokens = NULL;
+    size_t token_len = 0;
+
+    if (input == NULL || tokens_out == NULL || len_out == NULL)
+    {
+        return PSQL_BM25S_ERR_INVALID;
+    }
+
+    *tokens_out = NULL;
+    *len_out = 0;
+
+    cursor = input;
+    while (*cursor != '\0')
+    {
+        const char *start;
+        char *raw = NULL;
+        char *normalized = NULL;
+        bool keep = false;
+        char **resized;
+        psql_bm25s_status status;
+
+        while (*cursor != '\0' &&
+               !psql_bm25s_text_is_token_byte((unsigned char) *cursor))
+        {
+            cursor++;
+        }
+        if (*cursor == '\0')
+        {
+            break;
+        }
+
+        start = cursor;
+        while (*cursor != '\0' &&
+               psql_bm25s_text_is_token_byte((unsigned char) *cursor))
+        {
+            cursor++;
+        }
+
+        raw = psql_bm25s_text_copy_span(start, (size_t) (cursor - start));
+        if (raw == NULL)
+        {
+            psql_bm25s_text_tokens_free(tokens, token_len);
+            return PSQL_BM25S_ERR_NOMEM;
+        }
+
+        status = psql_bm25s_normalize_token(
+            raw,
+            options,
+            &normalized,
+            &keep
+        );
+        free(raw);
+        if (status != PSQL_BM25S_OK)
+        {
+            psql_bm25s_text_tokens_free(tokens, token_len);
+            return status;
+        }
+        if (!keep)
+        {
+            continue;
+        }
+
+        resized = realloc(tokens, sizeof(*tokens) * (token_len + 1));
+        if (resized == NULL)
+        {
+            free(normalized);
+            psql_bm25s_text_tokens_free(tokens, token_len);
+            return PSQL_BM25S_ERR_NOMEM;
+        }
+
+        tokens = resized;
+        tokens[token_len++] = normalized;
+    }
+
+    *tokens_out = tokens;
+    *len_out = token_len;
+    return PSQL_BM25S_OK;
+}
+
+void
+psql_bm25s_text_tokens_free(char **tokens, size_t len)
+{
+    size_t i;
+
+    if (tokens == NULL)
+    {
+        return;
+    }
+
+    for (i = 0; i < len; i++)
+    {
+        free(tokens[i]);
+    }
+    free(tokens);
 }
 
 psql_bm25s_status

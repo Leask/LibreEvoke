@@ -54,7 +54,7 @@ Performance gate:
 
 ## Stage 2: Query Tokenization / Normalization
 
-Status: completed (foundation only)
+Status: in progress
 
 Goal:
 
@@ -84,6 +84,22 @@ Performance gate:
 
 - benchmark current `_result(...)` APIs before and after
 - no meaningful regression on representative same-machine workloads
+
+Current notes:
+
+- the current reusable text layer now includes:
+  - token normalization
+  - raw text tokenization
+  - SQL helpers:
+    - `psql_bm25s_tokenize_text(...)`
+    - `psql_bm25s_normalize_tokens(...)`
+- the current helper slice supports:
+  - ASCII lowercasing
+  - stopword filtering
+- it still does not provide:
+  - stemming
+  - configurable query-time normalization inside the canonical raw-query
+    APIs
 
 ## Stage 3: Canonical Raw-Query Search APIs
 

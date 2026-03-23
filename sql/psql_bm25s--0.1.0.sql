@@ -250,6 +250,24 @@ RETURNS psql_bm25s_result
 AS 'MODULE_PATHNAME', 'psql_bm25s_search_query_result'
 LANGUAGE C STABLE PARALLEL SAFE;
 
+CREATE FUNCTION psql_bm25s_normalize_tokens(
+    tokens text[],
+    lowercase boolean DEFAULT true,
+    stopwords text[] DEFAULT NULL
+)
+RETURNS text[]
+AS 'MODULE_PATHNAME', 'psql_bm25s_normalize_tokens_sql'
+LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+
+CREATE FUNCTION psql_bm25s_tokenize_text(
+    input_text text,
+    lowercase boolean DEFAULT true,
+    stopwords text[] DEFAULT NULL
+)
+RETURNS text[]
+AS 'MODULE_PATHNAME', 'psql_bm25s_tokenize_text_sql'
+LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+
 CREATE FUNCTION psql_bm25s_highlight_tokens(
     doc_tokens text[],
     query_text text,

@@ -2911,6 +2911,62 @@ psql_bm25s_am_float4_array_from_result(const psql_bm25s_topk_result *result)
     return array;
 }
 
+static ArrayType *
+psql_bm25s_am_text_array_from_cstrings(char **tokens, size_t len)
+{
+    Datum *values;
+    size_t i;
+    ArrayType *array;
+
+    if (len == 0)
+    {
+        return construct_empty_array(TEXTOID);
+    }
+
+    values = palloc(sizeof(*values) * len);
+    for (i = 0; i < len; i++)
+    {
+        values[i] = CStringGetTextDatum(tokens[i]);
+    }
+    array = construct_array(
+        values,
+        (int) len,
+        TEXTOID,
+        -1,
+        false,
+        TYPALIGN_INT
+    );
+    pfree(values);
+    return array;
+}
+
+static void
+psql_bm25s_am_read_text_options(
+    bool lowercase,
+    ArrayType *stopwords_array,
+    psql_bm25s_text_options *options_out,
+    char ***stopwords_out,
+    size_t *num_stopwords_out
+)
+{
+    psql_bm25s_text_options_init(options_out);
+    options_out->lowercase = lowercase;
+    *stopwords_out = NULL;
+    *num_stopwords_out = 0;
+
+    if (stopwords_array == NULL)
+    {
+        return;
+    }
+
+    *stopwords_out = psql_bm25s_am_read_query_tokens(
+        stopwords_array,
+        num_stopwords_out
+    );
+    options_out->stopwords = (const char * const *) *stopwords_out;
+    options_out->num_stopwords = *num_stopwords_out;
+}
+
 static Datum
 psql_bm25s_am_make_topk_record(
     FunctionCallInfo fcinfo,
@@ -5408,6 +5464,121 @@ psql_bm25s_snippet_tokens(PG_FUNCTION_ARGS)
     psql_bm25s_query_free(&query);
 
     PG_RETURN_TEXT_P(result);
+}
+
+PG_FUNCTION_INFO_V1(psql_bm25s_normalize_tokens_sql);
+Datum
+psql_bm25s_normalize_tokens_sql(PG_FUNCTION_ARGS)
+{
+    ArrayType *token_array = PG_GETARG_ARRAYTYPE_P(0);
+    bool lowercase = PG_GETARG_BOOL(1);
+    ArrayType *stopwords_array = PG_ARGISNULL(2) ? NULL : PG_GETARG_ARRAYTYPE_P(2);
+    char **tokens;
+    char **stopwords = NULL;
+    char **normalized_tokens;
+    size_t token_len = 0;
+    size_t stopword_len = 0;
+    size_t normalized_len = 0;
+    size_t i;
+    psql_bm25s_text_options options;
+    ArrayType *result;
+
+    tokens = psql_bm25s_am_read_doc_tokens(token_array, &token_len);
+    psql_bm25s_am_read_text_options(
+        lowercase,
+        stopwords_array,
+        &options,
+        &stopwords,
+        &stopword_len
+    );
+
+    normalized_tokens = palloc(sizeof(*normalized_tokens) * Max(token_len, 1));
+    for (i = 0; i < token_len; i++)
+    {
+        char *normalized = NULL;
+        bool keep = false;
+        psql_bm25s_status status;
+
+        status = psql_bm25s_normalize_token(
+            tokens[i],
+            &options,
+            &normalized,
+            &keep
+        );
+        if (status != PSQL_BM25S_OK)
+        {
+            psql_bm25s_am_free_query_tokens(tokens, token_len);
+            psql_bm25s_am_free_query_tokens(stopwords, stopword_len);
+            pfree(normalized_tokens);
+            ereport(ERROR, (errmsg("failed to normalize tokens: %s",
+                                   psql_bm25s_strerror(status))));
+        }
+        if (keep)
+        {
+            normalized_tokens[normalized_len++] = normalized;
+        }
+    }
+
+    result = psql_bm25s_am_text_array_from_cstrings(
+        normalized_tokens,
+        normalized_len
+    );
+
+    for (i = 0; i < normalized_len; i++)
+    {
+        free(normalized_tokens[i]);
+    }
+    pfree(normalized_tokens);
+    psql_bm25s_am_free_query_tokens(tokens, token_len);
+    psql_bm25s_am_free_query_tokens(stopwords, stopword_len);
+
+    PG_RETURN_ARRAYTYPE_P(result);
+}
+
+PG_FUNCTION_INFO_V1(psql_bm25s_tokenize_text_sql);
+Datum
+psql_bm25s_tokenize_text_sql(PG_FUNCTION_ARGS)
+{
+    text *input = PG_GETARG_TEXT_PP(0);
+    bool lowercase = PG_GETARG_BOOL(1);
+    ArrayType *stopwords_array = PG_ARGISNULL(2) ? NULL : PG_GETARG_ARRAYTYPE_P(2);
+    char **tokens = NULL;
+    char **stopwords = NULL;
+    size_t token_len = 0;
+    size_t stopword_len = 0;
+    psql_bm25s_text_options options;
+    psql_bm25s_status status;
+    ArrayType *result;
+    char *input_cstr;
+
+    psql_bm25s_am_read_text_options(
+        lowercase,
+        stopwords_array,
+        &options,
+        &stopwords,
+        &stopword_len
+    );
+
+    input_cstr = text_to_cstring(input);
+    status = psql_bm25s_tokenize_text(
+        input_cstr,
+        &options,
+        &tokens,
+        &token_len
+    );
+    pfree(input_cstr);
+    if (status != PSQL_BM25S_OK)
+    {
+        psql_bm25s_am_free_query_tokens(stopwords, stopword_len);
+        ereport(ERROR, (errmsg("failed to tokenize text: %s",
+                               psql_bm25s_strerror(status))));
+    }
+
+    result = psql_bm25s_am_text_array_from_cstrings(tokens, token_len);
+    psql_bm25s_text_tokens_free(tokens, token_len);
+    psql_bm25s_am_free_query_tokens(stopwords, stopword_len);
+
+    PG_RETURN_ARRAYTYPE_P(result);
 }
 
 PG_FUNCTION_INFO_V1(psql_bm25s_handler);
