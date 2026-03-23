@@ -54,7 +54,7 @@ Performance gate:
 
 ## Stage 2: Query Tokenization / Normalization
 
-Status: completed (lowercase/stopword slice; stemming deferred)
+Status: completed (English stemming slice included)
 
 Goal:
 
@@ -103,9 +103,10 @@ Current notes:
 - the current helper slice supports:
   - ASCII lowercasing
   - stopword filtering
+  - optional English Porter stemming
 - it still does not provide:
-  - stemming
-  - stemming-aware query-time normalization
+  - multilingual stemming
+  - language-specific stemming selection
 
 ## Stage 3: Canonical Raw-Query Search APIs
 
@@ -146,7 +147,7 @@ Current notes:
   `psql_bm25s_search_query_result(...)`
 - current semantics are conservative:
   - exact token matching only
-  - no implicit case folding or stemming yet
+  - no implicit case folding or stemming by default
 
 ## Stage 4: Boolean Query Semantics
 
@@ -313,6 +314,6 @@ For each stage:
 
 ## Current Priority Order
 
-1. future work: stemming / language-specific normalization
+1. future work: richer language-aware normalization beyond English
 2. future work: richer raw-query language only if it stays on the
    existing C retrieval core

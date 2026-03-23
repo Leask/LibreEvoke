@@ -231,6 +231,13 @@ SELECT public.psql_bm25s_normalize_tokens(
     ARRAY['the']::text[]
 );
 
+SELECT public.psql_bm25s_normalize_tokens(
+    ARRAY['Running','runs','THE']::text[],
+    true,
+    ARRAY['the']::text[],
+    true
+);
+
 SELECT public.psql_bm25s_match_query_tokens(
     ARRAY['cat','bird','bird']::text[],
     'CAT and BIRD',
@@ -271,6 +278,76 @@ SELECT public.psql_bm25s_snippet_tokens_cfg(
     true,
     NULL::text[]
 );
+
+SELECT public.psql_bm25s_tokenize_text(
+    'Running, runs! THE',
+    true,
+    ARRAY['the']::text[],
+    true
+);
+
+CREATE TABLE docs_tokens_stem (
+    id int primary key,
+    tokens text[] not null
+);
+
+INSERT INTO docs_tokens_stem VALUES
+    (
+        1,
+        public.psql_bm25s_tokenize_text(
+            'Running with dogs',
+            true,
+            NULL::text[],
+            true
+        )
+    ),
+    (
+        2,
+        public.psql_bm25s_tokenize_text(
+            'He runs daily',
+            true,
+            NULL::text[],
+            true
+        )
+    ),
+    (
+        3,
+        public.psql_bm25s_tokenize_text(
+            'Bird song',
+            true,
+            NULL::text[],
+            true
+        )
+    );
+
+CREATE INDEX docs_tokens_stem_bm25_idx
+    ON docs_tokens_stem USING psql_bm25s (tokens)
+    WITH (method = 'lucene', idf_method = 'lucene', k1 = 1.5, b = 0.75, delta = 0.5);
+
+SELECT id
+FROM public.psql_bm25s_search_query_cfg(
+    'bm25_it.docs_tokens_stem_bm25_idx'::regclass,
+    'running',
+    2,
+    NULL,
+    true,
+    NULL::text[],
+    true
+) h
+JOIN bm25_it.docs_tokens_stem d ON d.ctid = h.ctid
+WHERE score > 0
+ORDER BY id;
+
+SELECT id
+FROM bm25_it.docs_tokens_stem
+WHERE public.psql_bm25s_match_query_tokens(
+    tokens,
+    'running',
+    true,
+    NULL::text[],
+    true
+)
+ORDER BY id;
 
 SET enable_seqscan = off;
 SET enable_sort = off;

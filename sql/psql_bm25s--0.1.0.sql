@@ -256,7 +256,8 @@ CREATE FUNCTION psql_bm25s_search_query_cfg(
     k int4 DEFAULT 10,
     weight_mask real[] DEFAULT NULL,
     lowercase boolean DEFAULT false,
-    stopwords text[] DEFAULT NULL
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT false
 )
 RETURNS SETOF psql_bm25s_hit
 AS 'MODULE_PATHNAME', 'psql_bm25s_search_query_cfg'
@@ -268,7 +269,8 @@ CREATE FUNCTION psql_bm25s_search_query_result_cfg(
     k int4 DEFAULT 10,
     weight_mask real[] DEFAULT NULL,
     lowercase boolean DEFAULT false,
-    stopwords text[] DEFAULT NULL
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT false
 )
 RETURNS psql_bm25s_result
 AS 'MODULE_PATHNAME', 'psql_bm25s_search_query_result_cfg'
@@ -277,26 +279,29 @@ LANGUAGE C STABLE PARALLEL SAFE;
 CREATE FUNCTION psql_bm25s_normalize_tokens(
     tokens text[],
     lowercase boolean DEFAULT true,
-    stopwords text[] DEFAULT NULL
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT false
 )
 RETURNS text[]
 AS 'MODULE_PATHNAME', 'psql_bm25s_normalize_tokens_sql'
-LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+LANGUAGE C IMMUTABLE PARALLEL SAFE;
 
 CREATE FUNCTION psql_bm25s_tokenize_text(
     input_text text,
     lowercase boolean DEFAULT true,
-    stopwords text[] DEFAULT NULL
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT false
 )
 RETURNS text[]
 AS 'MODULE_PATHNAME', 'psql_bm25s_tokenize_text_sql'
-LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+LANGUAGE C IMMUTABLE PARALLEL SAFE;
 
 CREATE FUNCTION psql_bm25s_match_query_tokens(
     doc_tokens text[],
     query_text text,
     lowercase boolean DEFAULT false,
-    stopwords text[] DEFAULT NULL
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT false
 )
 RETURNS boolean
 AS 'MODULE_PATHNAME', 'psql_bm25s_match_query_tokens'
@@ -318,7 +323,8 @@ CREATE FUNCTION psql_bm25s_highlight_tokens_cfg(
     start_tag text DEFAULT '<b>',
     end_tag text DEFAULT '</b>',
     lowercase boolean DEFAULT false,
-    stopwords text[] DEFAULT NULL
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT false
 )
 RETURNS text
 AS 'MODULE_PATHNAME', 'psql_bm25s_highlight_tokens_cfg'
@@ -342,7 +348,8 @@ CREATE FUNCTION psql_bm25s_snippet_tokens_cfg(
     start_tag text DEFAULT '<b>',
     end_tag text DEFAULT '</b>',
     lowercase boolean DEFAULT false,
-    stopwords text[] DEFAULT NULL
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT false
 )
 RETURNS text
 AS 'MODULE_PATHNAME', 'psql_bm25s_snippet_tokens_cfg'

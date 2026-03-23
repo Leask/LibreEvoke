@@ -2943,6 +2943,7 @@ psql_bm25s_am_text_array_from_cstrings(char **tokens, size_t len)
 static void
 psql_bm25s_am_read_text_options(
     bool lowercase,
+    bool stem_english,
     ArrayType *stopwords_array,
     psql_bm25s_text_options *options_out,
     char ***stopwords_out,
@@ -2951,6 +2952,7 @@ psql_bm25s_am_read_text_options(
 {
     psql_bm25s_text_options_init(options_out);
     options_out->lowercase = lowercase;
+    options_out->stem_english = stem_english;
     *stopwords_out = NULL;
     *num_stopwords_out = 0;
 
@@ -2963,7 +2965,7 @@ psql_bm25s_am_read_text_options(
         stopwords_array,
         num_stopwords_out
     );
-    if (lowercase)
+    if (lowercase || stem_english)
     {
         size_t i;
 
@@ -3255,6 +3257,7 @@ static void
 psql_bm25s_am_parse_raw_query_pg_options(
     text *query_text,
     bool lowercase,
+    bool stem_english,
     ArrayType *stopwords_array,
     psql_bm25s_query *query_out
 )
@@ -3265,6 +3268,7 @@ psql_bm25s_am_parse_raw_query_pg_options(
 
     psql_bm25s_am_read_text_options(
         lowercase,
+        stem_english,
         stopwords_array,
         &options,
         &stopwords,
@@ -5316,6 +5320,7 @@ psql_bm25s_match_query_tokens(PG_FUNCTION_ARGS)
     ArrayType *doc_array;
     text *query_text;
     bool lowercase;
+    bool stem_english;
     ArrayType *stopwords_array;
     char **doc_tokens;
     size_t doc_len = 0;
@@ -5331,11 +5336,13 @@ psql_bm25s_match_query_tokens(PG_FUNCTION_ARGS)
     query_text = PG_GETARG_TEXT_PP(1);
     lowercase = PG_GETARG_BOOL(2);
     stopwords_array = PG_ARGISNULL(3) ? NULL : PG_GETARG_ARRAYTYPE_P(3);
+    stem_english = PG_ARGISNULL(4) ? false : PG_GETARG_BOOL(4);
 
     doc_tokens = psql_bm25s_am_read_doc_tokens(doc_array, &doc_len);
     psql_bm25s_am_parse_raw_query_pg_options(
         query_text,
         lowercase,
+        stem_english,
         stopwords_array,
         &query
     );
@@ -5402,6 +5409,7 @@ psql_bm25s_highlight_tokens_cfg(PG_FUNCTION_ARGS)
     text *start_tag_text;
     text *end_tag_text;
     bool lowercase;
+    bool stem_english;
     ArrayType *stopwords_array;
     char **doc_tokens;
     size_t doc_len = 0;
@@ -5423,6 +5431,7 @@ psql_bm25s_highlight_tokens_cfg(PG_FUNCTION_ARGS)
     end_tag_text = PG_GETARG_TEXT_PP(3);
     lowercase = PG_GETARG_BOOL(4);
     stopwords_array = PG_ARGISNULL(5) ? NULL : PG_GETARG_ARRAYTYPE_P(5);
+    stem_english = PG_ARGISNULL(6) ? false : PG_GETARG_BOOL(6);
 
     doc_tokens = psql_bm25s_am_read_doc_tokens(doc_array, &doc_len);
     marks = palloc0(sizeof(*marks) * Max(doc_len, 1));
@@ -5431,6 +5440,7 @@ psql_bm25s_highlight_tokens_cfg(PG_FUNCTION_ARGS)
     psql_bm25s_am_parse_raw_query_pg_options(
         query_text,
         lowercase,
+        stem_english,
         stopwords_array,
         &query
     );
@@ -5525,6 +5535,7 @@ psql_bm25s_snippet_tokens_cfg(PG_FUNCTION_ARGS)
     text *start_tag_text;
     text *end_tag_text;
     bool lowercase;
+    bool stem_english;
     ArrayType *stopwords_array;
     char **doc_tokens;
     size_t doc_len = 0;
@@ -5549,6 +5560,7 @@ psql_bm25s_snippet_tokens_cfg(PG_FUNCTION_ARGS)
     end_tag_text = PG_GETARG_TEXT_PP(4);
     lowercase = PG_GETARG_BOOL(5);
     stopwords_array = PG_ARGISNULL(6) ? NULL : PG_GETARG_ARRAYTYPE_P(6);
+    stem_english = PG_ARGISNULL(7) ? false : PG_GETARG_BOOL(7);
 
     if (max_tokens <= 0)
     {
@@ -5562,6 +5574,7 @@ psql_bm25s_snippet_tokens_cfg(PG_FUNCTION_ARGS)
     psql_bm25s_am_parse_raw_query_pg_options(
         query_text,
         lowercase,
+        stem_english,
         stopwords_array,
         &query
     );
@@ -5596,9 +5609,10 @@ PG_FUNCTION_INFO_V1(psql_bm25s_normalize_tokens_sql);
 Datum
 psql_bm25s_normalize_tokens_sql(PG_FUNCTION_ARGS)
 {
-    ArrayType *token_array = PG_GETARG_ARRAYTYPE_P(0);
-    bool lowercase = PG_GETARG_BOOL(1);
-    ArrayType *stopwords_array = PG_ARGISNULL(2) ? NULL : PG_GETARG_ARRAYTYPE_P(2);
+    ArrayType *token_array;
+    bool lowercase;
+    ArrayType *stopwords_array;
+    bool stem_english;
     char **tokens;
     char **stopwords = NULL;
     char **normalized_tokens;
@@ -5609,9 +5623,20 @@ psql_bm25s_normalize_tokens_sql(PG_FUNCTION_ARGS)
     psql_bm25s_text_options options;
     ArrayType *result;
 
+    if (PG_ARGISNULL(0) || PG_ARGISNULL(1))
+    {
+        PG_RETURN_NULL();
+    }
+
+    token_array = PG_GETARG_ARRAYTYPE_P(0);
+    lowercase = PG_GETARG_BOOL(1);
+    stopwords_array = PG_ARGISNULL(2) ? NULL : PG_GETARG_ARRAYTYPE_P(2);
+    stem_english = PG_ARGISNULL(3) ? false : PG_GETARG_BOOL(3);
+
     tokens = psql_bm25s_am_read_doc_tokens(token_array, &token_len);
     psql_bm25s_am_read_text_options(
         lowercase,
+        stem_english,
         stopwords_array,
         &options,
         &stopwords,
@@ -5665,9 +5690,10 @@ PG_FUNCTION_INFO_V1(psql_bm25s_tokenize_text_sql);
 Datum
 psql_bm25s_tokenize_text_sql(PG_FUNCTION_ARGS)
 {
-    text *input = PG_GETARG_TEXT_PP(0);
-    bool lowercase = PG_GETARG_BOOL(1);
-    ArrayType *stopwords_array = PG_ARGISNULL(2) ? NULL : PG_GETARG_ARRAYTYPE_P(2);
+    text *input;
+    bool lowercase;
+    ArrayType *stopwords_array;
+    bool stem_english;
     char **tokens = NULL;
     char **stopwords = NULL;
     size_t token_len = 0;
@@ -5677,8 +5703,19 @@ psql_bm25s_tokenize_text_sql(PG_FUNCTION_ARGS)
     ArrayType *result;
     char *input_cstr;
 
+    if (PG_ARGISNULL(0) || PG_ARGISNULL(1))
+    {
+        PG_RETURN_NULL();
+    }
+
+    input = PG_GETARG_TEXT_PP(0);
+    lowercase = PG_GETARG_BOOL(1);
+    stopwords_array = PG_ARGISNULL(2) ? NULL : PG_GETARG_ARRAYTYPE_P(2);
+    stem_english = PG_ARGISNULL(3) ? false : PG_GETARG_BOOL(3);
+
     psql_bm25s_am_read_text_options(
         lowercase,
+        stem_english,
         stopwords_array,
         &options,
         &stopwords,
@@ -6242,6 +6279,7 @@ psql_bm25s_search_query_cfg(PG_FUNCTION_ARGS)
         ArrayType *weight_mask = PG_ARGISNULL(3) ? NULL : PG_GETARG_ARRAYTYPE_P(3);
         bool lowercase = PG_GETARG_BOOL(4);
         ArrayType *stopwords_array = PG_ARGISNULL(5) ? NULL : PG_GETARG_ARRAYTYPE_P(5);
+        bool stem_english = PG_ARGISNULL(6) ? false : PG_GETARG_BOOL(6);
         Relation indexRelation;
         Relation heapRelation;
         psql_bm25s_am_cache_entry *entry;
@@ -6261,6 +6299,7 @@ psql_bm25s_search_query_cfg(PG_FUNCTION_ARGS)
 
         psql_bm25s_am_read_text_options(
             lowercase,
+            stem_english,
             stopwords_array,
             &options,
             &stopwords,
@@ -6328,6 +6367,7 @@ psql_bm25s_search_query_result_cfg(PG_FUNCTION_ARGS)
     ArrayType *weight_mask = PG_ARGISNULL(3) ? NULL : PG_GETARG_ARRAYTYPE_P(3);
     bool lowercase = PG_GETARG_BOOL(4);
     ArrayType *stopwords_array = PG_ARGISNULL(5) ? NULL : PG_GETARG_ARRAYTYPE_P(5);
+    bool stem_english = PG_ARGISNULL(6) ? false : PG_GETARG_BOOL(6);
     Relation indexRelation;
     Relation heapRelation;
     psql_bm25s_am_cache_entry *entry;
@@ -6346,6 +6386,7 @@ psql_bm25s_search_query_result_cfg(PG_FUNCTION_ARGS)
     memset(&state, 0, sizeof(state));
     psql_bm25s_am_read_text_options(
         lowercase,
+        stem_english,
         stopwords_array,
         &options,
         &stopwords,

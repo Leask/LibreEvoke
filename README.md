@@ -120,13 +120,15 @@ The semantic boundary is important:
   normalization without changing the default raw-query semantics:
   - `lowercase = false` by default
   - `stopwords = NULL` by default
+  - `stem_english = false` by default
   - the existing `psql_bm25s_search_query(...)` and
     `psql_bm25s_search_query_result(...)` behavior remains unchanged
-  - these cfg variants currently support ASCII lowercasing and stopword
-    filtering
+  - these cfg variants support ASCII lowercasing, stopword filtering,
+    and optional English Porter stemming
 - `psql_bm25s_tokenize_text(...)` and
   `psql_bm25s_normalize_tokens(...)` are explicit preprocessing helpers:
-  - they support ASCII lowercasing and stopword filtering
+  - they support ASCII lowercasing, stopword filtering, and optional
+    English Porter stemming
   - they are intended for ingestion, generated columns, and explicit
     client-side preprocessing
   - they do not change the default semantics of
@@ -137,6 +139,7 @@ The semantic boundary is important:
   normalization controls for explicit document-level text processing:
   - `lowercase = false` by default
   - `stopwords = NULL` by default
+  - `stem_english = false` by default
   - the existing `@@`, `psql_bm25s_highlight_tokens(...)`, and
     `psql_bm25s_snippet_tokens(...)` behavior remains unchanged
   - these cfg/helper variants are document-level utilities, not ranking
