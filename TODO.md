@@ -45,7 +45,7 @@ Result:
 
 ## Stage 2
 
-Status: pending
+Status: in progress
 
 Scope:
 
@@ -59,6 +59,13 @@ Candidates:
 - statement-level delete maintenance hooks
 - internal deferred rebuild scheduling
 - vacuum-driven exact maintenance improvements
+
+Progress so far:
+
+- ordinary `VACUUM` now rebuilds `auto_maintain = true` indexes
+- delete-driven corpus statistics become exact automatically after
+  vacuum
+- immediate post-delete exact maintenance is still not implemented
 
 ## Stage 3
 

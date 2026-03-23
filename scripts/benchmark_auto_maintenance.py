@@ -17,6 +17,7 @@ QUERY_COUNT = 200
 TOP_K = 20
 INSERT_COUNT = 100
 UPDATE_COUNT = 100
+DELETE_COUNT = 100
 SEED = 20260323
 
 
@@ -98,6 +99,27 @@ def update_rows(
     return (time.perf_counter() - start) * 1000.0
 
 
+def delete_rows(
+    cur: psycopg.Cursor,
+    table_name: str,
+    ids: list[int]
+) -> float:
+    start = time.perf_counter()
+    cur.executemany(
+        f'DELETE FROM {table_name} WHERE id = %s',
+        [(doc_id,) for doc_id in ids],
+    )
+    return (time.perf_counter() - start) * 1000.0
+
+
+def vacuum_table(db_name: str, table_name: str) -> float:
+    start = time.perf_counter()
+    with psycopg.connect(f'dbname={db_name}', autocommit=True) as conn:
+        with conn.cursor() as cur:
+            cur.execute(f'VACUUM {table_name}')
+    return (time.perf_counter() - start) * 1000.0
+
+
 def setup_table(cur: psycopg.Cursor, table_name: str, docs: list[tuple[int, list[int]]], auto_maintain: bool) -> None:
     cur.execute(f'DROP TABLE IF EXISTS {table_name} CASCADE')
     cur.execute(
@@ -149,6 +171,10 @@ def main() -> None:
         )
         for _ in range(UPDATE_COUNT)
     ]
+    delete_ids = rng.sample(
+        list(range(1, DOC_COUNT + INSERT_COUNT + 1)),
+        DELETE_COUNT,
+    )
 
     with psycopg.connect('dbname=postgres', autocommit=True) as conn:
         with conn.cursor() as cur:
@@ -223,6 +249,49 @@ def main() -> None:
             manual_after_update = measure_query(cur, 'docs_manual_bm25_idx', queries)
             auto_after_update = measure_query(cur, 'docs_auto_bm25_idx', queries)
 
+            manual_delete_ms = delete_rows(cur, 'docs_manual', delete_ids)
+            auto_delete_ms = delete_rows(cur, 'docs_auto', delete_ids)
+            conn.commit()
+
+            manual_after_delete = measure_query(cur, 'docs_manual_bm25_idx', queries)
+            auto_after_delete = measure_query(cur, 'docs_auto_bm25_idx', queries)
+
+            manual_vacuum_ms = vacuum_table(DB_NAME, 'docs_manual')
+            auto_vacuum_ms = vacuum_table(DB_NAME, 'docs_auto')
+
+            manual_delete_vacuum_error = None
+            try:
+                cur.execute(
+                    '''
+                    SELECT *
+                    FROM public.psql_bm25s_search_ids_result(
+                        'docs_manual_bm25_idx'::regclass,
+                        %s::int4[],
+                        %s,
+                        NULL
+                    )
+                    ''',
+                    (queries[0], TOP_K),
+                )
+                cur.fetchone()
+            except Exception as exc:  # pragma: no cover
+                manual_delete_vacuum_error = str(exc).splitlines()[0]
+                conn.rollback()
+
+            cur.execute(
+                "SELECT public.psql_bm25s_refresh_index('docs_manual_bm25_idx'::regclass)"
+            )
+            manual_after_delete_refresh = measure_query(
+                cur,
+                'docs_manual_bm25_idx',
+                queries,
+            )
+            auto_after_delete_vacuum = measure_query(
+                cur,
+                'docs_auto_bm25_idx',
+                queries,
+            )
+
     with psycopg.connect('dbname=postgres', autocommit=True) as conn:
         with conn.cursor() as cur:
             cur.execute(f'DROP DATABASE IF EXISTS {DB_NAME}')
@@ -231,6 +300,7 @@ def main() -> None:
         'doc_count': DOC_COUNT,
         'insert_count': INSERT_COUNT,
         'update_count': UPDATE_COUNT,
+        'delete_count': DELETE_COUNT,
         'query_count': QUERY_COUNT,
         'top_k': TOP_K,
         'manual_before': manual_before.__dict__,
@@ -245,6 +315,15 @@ def main() -> None:
         'manual_query_after_update': manual_update_error,
         'manual_after_update_refresh': manual_after_update.__dict__,
         'auto_after_update': auto_after_update.__dict__,
+        'manual_delete_ms': manual_delete_ms,
+        'auto_delete_ms': auto_delete_ms,
+        'manual_after_delete': manual_after_delete.__dict__,
+        'auto_after_delete': auto_after_delete.__dict__,
+        'manual_vacuum_ms': manual_vacuum_ms,
+        'auto_vacuum_ms': auto_vacuum_ms,
+        'manual_query_after_delete_vacuum': manual_delete_vacuum_error,
+        'manual_after_delete_refresh': manual_after_delete_refresh.__dict__,
+        'auto_after_delete_vacuum': auto_after_delete_vacuum.__dict__,
     }
     print(json.dumps(result, indent=2, sort_keys=True))
 

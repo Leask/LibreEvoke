@@ -285,26 +285,32 @@ Current behavior:
   statement-end full rebuild of the BM25 index
 - this keeps the query path exact for inserts and updates without
   requiring manual refresh
+- with `auto_maintain = true`, `DELETE` remains visibility-correct
+  immediately, and a normal `VACUUM` performs an exact rebuild so
+  delete-driven corpus statistics catch up automatically
 - backend-local caches are invalidated through a persisted cache epoch,
   so repeated queries safely reload the rebuilt index state
 - `auto_maintain = false` keeps the old manual mode:
   - `INSERT` and `UPDATE` mark the index as `stale=true`
   - search functions refuse to query a stale index
+  - `DELETE` stays queryable until `VACUUM`, and `VACUUM` marks the
+    index stale
 - `psql_bm25s_refresh_index(regclass)` rebuilds the index
 - `REINDEX INDEX` also rebuilds the index and produces the same result
 
 Known limitation:
 
-- PostgreSQL index AM callbacks do not provide an immediate delete path
-  that lets this extension eagerly invalidate corpus statistics on
-  `DELETE`
+- PostgreSQL index AM callbacks still do not provide an immediate delete
+  hook that lets this extension do exact delete maintenance at statement
+  end
 - deleted tuples are filtered at query time via heap visibility checks
-- exact post-delete corpus statistics still require a rebuild
+- exact post-delete corpus statistics are synchronized by a later normal
+  `VACUUM`, not by the delete statement itself
 
 In practice, this means the extension currently fails safe for
-`DELETE`, remains exact after `INSERT`/`UPDATE` in the default
-maintenance mode, and still offers an explicit manual mode when write
-latency matters more than automatic freshness.
+`INSERT`/`UPDATE` immediately, becomes exact after `DELETE` once vacuum
+runs in the default maintenance mode, and still offers an explicit
+manual mode when write latency matters more than automatic freshness.
 
 ## Index Maintenance Benchmark
 
@@ -315,33 +321,40 @@ PostgreSQL 17 instance with:
 - 5,000 initial documents
 - 100 inserted documents
 - 100 updated documents
+- 100 deleted documents
 - 200 measured queries
 - `top_k = 20`
 
 Representative results from the current implementation:
 
 - query throughput stayed in the same range:
-  - manual mode before writes: `23.2k QPS`
-  - automatic mode before writes: `24.0k QPS`
-  - automatic mode after insert: `22.4k QPS`
-  - automatic mode after update: `22.4k QPS`
+  - manual mode before writes: `20.6k QPS`
+  - automatic mode before writes: `20.3k QPS`
+  - automatic mode after insert: `22.2k QPS`
+  - automatic mode after update: `18.6k QPS`
+  - automatic mode after delete + vacuum: `17.4k QPS`
 - the query hot path did not require any SQL/SPI fallback or extra
   per-query rebuild work
-- write cost increased sharply, by design:
-  - manual mode insert batch: `2.57 ms`
-  - automatic mode insert batch: `787.57 ms`
-  - manual mode update batch: `2.32 ms`
-  - automatic mode update batch: `825.57 ms`
+- maintenance cost increased sharply, by design:
+  - manual mode insert batch: `2.29 ms`
+  - automatic mode insert batch: `854.64 ms`
+  - manual mode update batch: `2.44 ms`
+  - automatic mode update batch: `794.87 ms`
+  - manual mode vacuum after deletes: `4.75 ms`
+  - automatic mode vacuum after deletes: `26.40 ms`
 - manual mode still fails safe after writes:
   - query after insert: `psql_bm25s index is stale`
   - query after update: `psql_bm25s index is stale`
+  - query after delete + vacuum: `psql_bm25s index is stale`
 
 This is the intended first-stage tradeoff:
 
 - preserve the existing fast query path
-- accept slower write-side maintenance
+- accept slower write-side and vacuum-side maintenance
 - keep replication-safe ordinary index storage
-- leave delete-heavy exact maintenance for a later index-format revision
+- keep delete semantics visibility-correct immediately and exact after
+  vacuum
+- leave immediate delete-time exact maintenance for a later design step
 
 The benchmark summary is recorded in
 `docs/index-maintenance-2026-03-23.md`, with raw data in
@@ -377,7 +390,9 @@ ctest --test-dir build --output-on-failure
 - native ordered scans through `ORDER BY ... <=> ... ASC LIMIT ...`
 - `psql_bm25s_index` text round-trip
 - `psql_bm25s_index` binary and `bytea` round-trip
-- automatic index maintenance after `INSERT` on default indexes
+- automatic index maintenance after `INSERT` and `UPDATE` on default
+  indexes
+- automatic exact maintenance after `DELETE + VACUUM` on default indexes
 - manual stale marking with `auto_maintain = false`
 - rebuild through `psql_bm25s_refresh_index`
 
@@ -483,13 +498,14 @@ Implemented:
   configurable query normalization
 - token-stream highlight and snippet helpers
 - automatic insert/update maintenance with explicit manual-mode opt-out
+- automatic delete maintenance through normal `VACUUM` in default mode
 - stale detection and explicit rebuild helper
 - unit tests and PostgreSQL integration tests
 
 Not yet implemented:
 
-- exact delete-driven corpus-statistics maintenance
-- delete-triggered eager invalidation
+- immediate delete-driven corpus-statistics maintenance without vacuum
+- delete-triggered eager invalidation before vacuum
 - generic filtered ranked scans beyond the current `@@`-centered path
 - prepared or index-bound query values for repeated-search efficiency
 - optional sparse term-frequency input type for pretokenized corpora

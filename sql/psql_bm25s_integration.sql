@@ -674,6 +674,33 @@ FROM public.psql_bm25s_search_ids_result(
     NULL
 );
 
+DELETE FROM docs_ids_auto
+WHERE id = 5;
+
+VACUUM docs_ids_auto;
+
+SELECT public.psql_bm25s_index_describe(
+    'bm25_it.docs_ids_auto_bm25_idx'::regclass
+);
+
+SELECT id, score
+FROM public.psql_bm25s_search_ids(
+    'bm25_it.docs_ids_auto_bm25_idx'::regclass,
+    ARRAY[0,2],
+    3,
+    NULL
+) h
+JOIN bm25_it.docs_ids_auto d ON d.ctid = h.ctid
+ORDER BY score DESC, id;
+
+SELECT *
+FROM public.psql_bm25s_search_ids_result(
+    'bm25_it.docs_ids_auto_bm25_idx'::regclass,
+    ARRAY[0,2],
+    3,
+    NULL
+);
+
 UPDATE docs_ids_auto
 SET token_ids = ARRAY[0,2,2,4]
 WHERE id = 2;

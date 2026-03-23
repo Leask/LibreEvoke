@@ -180,6 +180,12 @@ typedef struct psql_bm25s_am_insert_state
     bool refresh_running;
 } psql_bm25s_am_insert_state;
 
+typedef struct psql_bm25s_am_vacuum_stats
+{
+    IndexBulkDeleteResult base;
+    bool needs_refresh;
+} psql_bm25s_am_vacuum_stats;
+
 typedef struct psql_bm25s_am_scan_opaque
 {
     psql_bm25s_am_cache_entry *entry;
@@ -708,6 +714,17 @@ psql_bm25s_am_get_insert_state(IndexInfo *indexInfo)
     MemoryContextSwitchTo(oldcontext);
     indexInfo->ii_AmCache = state;
     return state;
+}
+
+static psql_bm25s_am_vacuum_stats *
+psql_bm25s_am_get_vacuum_stats(IndexBulkDeleteResult *stats)
+{
+    if (stats == NULL)
+    {
+        return palloc0(sizeof(psql_bm25s_am_vacuum_stats));
+    }
+
+    return (psql_bm25s_am_vacuum_stats *) stats;
 }
 
 static void
@@ -1781,19 +1798,25 @@ psql_bm25s_ambulkdelete(
     void *callback_state
 )
 {
+    psql_bm25s_am_vacuum_stats *vacuum_stats;
+
     (void) callback;
     (void) callback_state;
 
     psql_bm25s_init_reloptions();
-    if (stats == NULL)
-    {
-        stats = palloc0(sizeof(*stats));
-    }
+    vacuum_stats = psql_bm25s_am_get_vacuum_stats(stats);
+    stats = &vacuum_stats->base;
 
-    if (!info->analyze_only &&
-        !psql_bm25s_am_auto_maintain_enabled(info->index))
+    if (!info->analyze_only)
     {
-        psql_bm25s_am_mark_stale(info->index);
+        if (psql_bm25s_am_auto_maintain_enabled(info->index))
+        {
+            vacuum_stats->needs_refresh = true;
+        }
+        else
+        {
+            psql_bm25s_am_mark_stale(info->index);
+        }
     }
 
     psql_bm25s_am_get_stats(info->index, stats);
@@ -1807,10 +1830,33 @@ psql_bm25s_amvacuumcleanup(
     IndexBulkDeleteResult *stats
 )
 {
+    psql_bm25s_am_vacuum_stats *vacuum_stats;
+
     psql_bm25s_init_reloptions();
-    if (stats == NULL)
+    vacuum_stats = psql_bm25s_am_get_vacuum_stats(stats);
+    stats = &vacuum_stats->base;
+
+    if (!info->analyze_only &&
+        psql_bm25s_am_auto_maintain_enabled(info->index))
     {
-        stats = palloc0(sizeof(*stats));
+        IndexBuildResult *result;
+        IndexInfo *indexInfo;
+
+        indexInfo = BuildIndexInfo(info->index);
+        result = psql_bm25s_am_build_common(
+            info->heaprel,
+            info->index,
+            indexInfo
+        );
+        if (result != NULL)
+        {
+            pfree(result);
+        }
+        if (indexInfo != NULL)
+        {
+            pfree(indexInfo);
+        }
+        vacuum_stats->needs_refresh = false;
     }
 
     psql_bm25s_am_get_stats(info->index, stats);
