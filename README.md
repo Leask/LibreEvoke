@@ -72,10 +72,9 @@ The current query model is mixed:
 - function-driven retrieval through `psql_bm25s_search_*`
 - native ranked index scans through `<=>` plus `ORDER BY ... ASC LIMIT k`
 
-The extension now implements `amgettuple` for ordered scans, a local
-`@@` document-match predicate for `text[]`, and token-stream
-highlight/snippet helpers. It still does not implement `amgetbitmap` or
-exact phrase execution in the BM25 retrieval path.
+The extension now implements `amgettuple` for ordered scans, index-aware
+`@@` predicate scans for `text[]`, and token-stream highlight/snippet
+helpers.
 
 The `<=>` path is opt-in. It is used only when a query explicitly asks
 for ordered retrieval through expressions such as:
@@ -113,6 +112,11 @@ The semantic boundary is important:
   - it supports `term`, `+required`, `-excluded`, `prefix*`, and phrase
     matching
   - it does not depend on corpus statistics
+  - standalone `WHERE tokens @@ 'query text'` predicates can now use the
+    `psql_bm25s` index through normal PostgreSQL scan planning
+  - current planner integration covers predicate scans only; combining
+    `@@` with ordered BM25 scans in the same access-method path is still
+    future work
 - `psql_bm25s_highlight_tokens(...)` and
   `psql_bm25s_snippet_tokens(...)` are post-retrieval helpers over
   `text[]` token streams:

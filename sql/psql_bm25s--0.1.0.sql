@@ -106,6 +106,7 @@ CREATE OPERATOR @@ (
 
 CREATE OPERATOR CLASS psql_bm25s_text_array_ops
 DEFAULT FOR TYPE text[] USING psql_bm25s AS
+    OPERATOR 1 @@ (text[], text),
     OPERATOR 1 <=> (text[], text[]) FOR ORDER BY pg_catalog.float_ops,
     STORAGE text[];
 

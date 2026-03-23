@@ -136,6 +136,38 @@ FROM bm25_it.docs_tokens
 WHERE tokens @@ '"cat bird"'
 ORDER BY id;
 
+SET enable_seqscan = off;
+SET enable_indexscan = off;
+
+EXPLAIN (COSTS OFF)
+SELECT id
+FROM bm25_it.docs_tokens
+WHERE tokens @@ 'cat';
+
+SELECT id
+FROM bm25_it.docs_tokens
+WHERE tokens @@ 'cat'
+ORDER BY id;
+
+SELECT id
+FROM bm25_it.docs_tokens
+WHERE tokens @@ '"cat bird"'
+ORDER BY id;
+
+RESET enable_indexscan;
+RESET enable_seqscan;
+
+SET enable_seqscan = off;
+SET enable_bitmapscan = off;
+
+EXPLAIN (COSTS OFF)
+SELECT id
+FROM bm25_it.docs_tokens
+WHERE tokens @@ 'cat';
+
+RESET enable_bitmapscan;
+RESET enable_seqscan;
+
 SELECT public.psql_bm25s_highlight_tokens(
     ARRAY['cat','bird','bird']::text[],
     'bi* cat',

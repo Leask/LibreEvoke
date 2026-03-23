@@ -200,7 +200,12 @@ Current notes:
   BM25 ranking operator
 - it already supports phrase matching at the document level because that
   does not require global corpus statistics
-- index-aware planner integration for `@@` is still future work
+- index-aware planner integration for standalone `@@` predicates is now
+  implemented:
+  - PostgreSQL can use `psql_bm25s` through plain index scans or bitmap
+    index scans for `WHERE tokens @@ 'query text'`
+- combining `@@` filtering with ordered BM25 scans in a single
+  access-method path is still future work
 
 ## Stage 6: Highlight / Snippets
 
