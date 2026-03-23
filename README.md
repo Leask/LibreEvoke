@@ -43,6 +43,8 @@ array-valued token corpora:
   - `psql_bm25s_search_ids_result(regclass, int4[], ...)`
   - `psql_bm25s_search_query(regclass, text, ...)`
   - `psql_bm25s_search_query_result(regclass, text, ...)`
+- SQL document-match predicate is implemented for `text[]`:
+  - `tokens @@ 'query text'`
 - native ordered retrieval is implemented through `<=>`:
   - `ORDER BY token_ids <=> ARRAY[...] ASC LIMIT k`
   - `ORDER BY tokens <=> ARRAY[...] ASC LIMIT k`
@@ -67,9 +69,10 @@ The current query model is mixed:
 - function-driven retrieval through `psql_bm25s_search_*`
 - native ranked index scans through `<=>` plus `ORDER BY ... ASC LIMIT k`
 
-The extension now implements `amgettuple` for ordered scans, but it
-still does not implement `amgetbitmap`, `@@`, highlighting, or exact
-phrase execution.
+The extension now implements `amgettuple` for ordered scans and a local
+`@@` document-match predicate for `text[]`, but it still does not
+implement `amgetbitmap`, highlighting, or exact phrase execution in the
+BM25 retrieval path.
 
 The `<=>` path is opt-in. It is used only when a query explicitly asks
 for ordered retrieval through expressions such as:
@@ -95,6 +98,12 @@ The semantic boundary is important:
   - supported clauses are `term`, `+required`, `-excluded`, and
     `prefix*`
   - phrase queries are parsed but not executed yet
+- `tokens @@ 'query text'` is a local document-match predicate for
+  `text[]`, not a BM25 ranking surface:
+  - it evaluates one parsed query against one document
+  - it supports `term`, `+required`, `-excluded`, `prefix*`, and phrase
+    matching
+  - it does not depend on corpus statistics
 - `ORDER BY ... <=> ...` uses true BM25 ordering only when PostgreSQL
   chooses a `psql_bm25s` index scan
 - if `<=>` is evaluated outside the `psql_bm25s` access method, the
@@ -246,6 +255,8 @@ ctest --test-dir build --output-on-failure
 - live raw-query search through `psql_bm25s_search_query` and
   `psql_bm25s_search_query_result`
 - boolean raw-query clauses for required, excluded, and prefix terms
+- local `text[] @@ text` document-match predicate, including phrase
+  matching
 - native ordered scans through `ORDER BY ... <=> ... ASC LIMIT ...`
 - `psql_bm25s_index` text round-trip
 - `psql_bm25s_index` binary and `bytea` round-trip

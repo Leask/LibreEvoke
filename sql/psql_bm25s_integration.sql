@@ -121,6 +121,21 @@ FROM public.psql_bm25s_search_query_result(
     NULL
 );
 
+SELECT id
+FROM bm25_it.docs_tokens
+WHERE tokens @@ 'cat'
+ORDER BY id;
+
+SELECT id
+FROM bm25_it.docs_tokens
+WHERE tokens @@ '+cat -bird'
+ORDER BY id;
+
+SELECT id
+FROM bm25_it.docs_tokens
+WHERE tokens @@ '"cat bird"'
+ORDER BY id;
+
 SET enable_seqscan = off;
 SET enable_sort = off;
 

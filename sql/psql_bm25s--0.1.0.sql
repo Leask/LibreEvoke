@@ -81,6 +81,11 @@ RETURNS float8
 AS 'MODULE_PATHNAME', 'psql_bm25s_score_tokens_op'
 LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
 
+CREATE FUNCTION psql_bm25s_match_query_tokens_op(doc_tokens text[], query_text text)
+RETURNS boolean
+AS 'MODULE_PATHNAME', 'psql_bm25s_match_query_tokens_op'
+LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+
 CREATE OPERATOR <=> (
     LEFTARG = int4[],
     RIGHTARG = int4[],
@@ -91,6 +96,12 @@ CREATE OPERATOR <=> (
     LEFTARG = text[],
     RIGHTARG = text[],
     PROCEDURE = psql_bm25s_score_tokens_op
+);
+
+CREATE OPERATOR @@ (
+    LEFTARG = text[],
+    RIGHTARG = text,
+    PROCEDURE = psql_bm25s_match_query_tokens_op
 );
 
 CREATE OPERATOR CLASS psql_bm25s_text_array_ops

@@ -165,6 +165,8 @@ Current notes:
 
 ## Stage 5: SQL Surface
 
+Status: in progress
+
 Goal:
 
 - expose the new query capabilities through PostgreSQL-native SQL
@@ -191,6 +193,16 @@ Performance gate:
 
 - measure default plans and forced index plans
 - keep `_result(...)` as the recommended throughput path
+
+Current notes:
+
+- an initial SQL predicate surface is now implemented for `text[]`:
+  - `tokens @@ 'query text'`
+- this `@@` operator is a per-document boolean match predicate, not a
+  BM25 ranking operator
+- it already supports phrase matching at the document level because that
+  does not require global corpus statistics
+- index-aware planner integration for `@@` is still future work
 
 ## Stage 6: Highlight / Snippets
 

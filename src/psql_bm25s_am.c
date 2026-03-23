@@ -3011,6 +3011,44 @@ psql_bm25s_am_prepare_tokens_search_state(
 }
 
 static void
+psql_bm25s_am_parse_raw_query(
+    text *query_text,
+    psql_bm25s_query *query_out
+)
+{
+    psql_bm25s_text_options options;
+    char *raw_query;
+    psql_bm25s_status status;
+
+    if (query_text == NULL || query_out == NULL)
+    {
+        ereport(ERROR, (errmsg("raw query arguments are missing")));
+    }
+
+    psql_bm25s_query_init(query_out);
+    psql_bm25s_text_options_init(&options);
+    options.lowercase = false;
+    raw_query = text_to_cstring(query_text);
+
+    status = psql_bm25s_parse_query_string(raw_query, query_out);
+    if (status != PSQL_BM25S_OK)
+    {
+        pfree(raw_query);
+        ereport(ERROR, (errmsg("failed to parse raw query: %s",
+                               psql_bm25s_strerror(status))));
+    }
+
+    status = psql_bm25s_normalize_query(query_out, &options);
+    pfree(raw_query);
+    if (status != PSQL_BM25S_OK)
+    {
+        psql_bm25s_query_free(query_out);
+        ereport(ERROR, (errmsg("failed to normalize raw query: %s",
+                               psql_bm25s_strerror(status))));
+    }
+}
+
+static void
 psql_bm25s_am_query_plan_init(psql_bm25s_am_query_plan *plan)
 {
     memset(plan, 0, sizeof(*plan));
@@ -3536,41 +3574,18 @@ psql_bm25s_am_prepare_raw_query_search_state(
     psql_bm25s_search_state *state_out
 )
 {
-    psql_bm25s_text_options options;
     psql_bm25s_query query;
     psql_bm25s_am_query_plan plan;
-    char *raw_query = NULL;
     char **query_tokens = NULL;
     psql_bm25s_status status;
     size_t i;
 
-    psql_bm25s_query_init(&query);
     psql_bm25s_am_query_plan_init(&plan);
-    psql_bm25s_text_options_init(&options);
-    options.lowercase = false;
-    raw_query = text_to_cstring(query_text);
-
-    status = psql_bm25s_parse_query_string(raw_query, &query);
-    if (status != PSQL_BM25S_OK)
-    {
-        pfree(raw_query);
-        ereport(ERROR, (errmsg("failed to parse raw query: %s",
-                               psql_bm25s_strerror(status))));
-    }
-
-    status = psql_bm25s_normalize_query(&query, &options);
-    if (status != PSQL_BM25S_OK)
-    {
-        psql_bm25s_query_free(&query);
-        pfree(raw_query);
-        ereport(ERROR, (errmsg("failed to normalize raw query: %s",
-                               psql_bm25s_strerror(status))));
-    }
+    psql_bm25s_am_parse_raw_query(query_text, &query);
 
     if (query.len == 0)
     {
         psql_bm25s_query_free(&query);
-        pfree(raw_query);
         ereport(ERROR, (errmsg("query produced no searchable tokens")));
     }
 
@@ -3600,7 +3615,6 @@ psql_bm25s_am_prepare_raw_query_search_state(
         if (status != PSQL_BM25S_OK)
         {
             psql_bm25s_query_free(&query);
-            pfree(raw_query);
             ereport(ERROR, (errmsg("failed to plan raw query: %s",
                                    psql_bm25s_strerror(status))));
         }
@@ -3609,7 +3623,6 @@ psql_bm25s_am_prepare_raw_query_search_state(
         {
             psql_bm25s_am_query_plan_free(&plan);
             psql_bm25s_query_free(&query);
-            pfree(raw_query);
             ereport(ERROR, (errmsg("raw query API requires at least one positive term")));
         }
 
@@ -3640,7 +3653,164 @@ psql_bm25s_am_prepare_raw_query_search_state(
 
     psql_bm25s_am_query_plan_free(&plan);
     psql_bm25s_query_free(&query);
-    pfree(raw_query);
+}
+
+static bool
+psql_bm25s_am_doc_has_term(
+    char **doc_tokens,
+    size_t doc_len,
+    const char *token
+)
+{
+    size_t i;
+
+    for (i = 0; i < doc_len; i++)
+    {
+        if (strcmp(doc_tokens[i], token) == 0)
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+static bool
+psql_bm25s_am_doc_has_prefix(
+    char **doc_tokens,
+    size_t doc_len,
+    const char *prefix
+)
+{
+    size_t i;
+    size_t prefix_len = strlen(prefix);
+
+    for (i = 0; i < doc_len; i++)
+    {
+        if (strncmp(doc_tokens[i], prefix, prefix_len) == 0)
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+static bool
+psql_bm25s_am_doc_has_phrase(
+    char **doc_tokens,
+    size_t doc_len,
+    char **phrase_tokens,
+    size_t phrase_len
+)
+{
+    size_t i;
+
+    if (phrase_len == 0 || phrase_len > doc_len)
+    {
+        return false;
+    }
+
+    for (i = 0; i + phrase_len <= doc_len; i++)
+    {
+        size_t j;
+        bool matched = true;
+
+        for (j = 0; j < phrase_len; j++)
+        {
+            if (strcmp(doc_tokens[i + j], phrase_tokens[j]) != 0)
+            {
+                matched = false;
+                break;
+            }
+        }
+
+        if (matched)
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+static bool
+psql_bm25s_am_doc_matches_query(
+    char **doc_tokens,
+    size_t doc_len,
+    const psql_bm25s_query *query
+)
+{
+    bool has_must = false;
+    bool has_should = false;
+    bool should_matched = false;
+    size_t i;
+
+    if (query == NULL || query->len == 0)
+    {
+        return false;
+    }
+
+    for (i = 0; i < query->len; i++)
+    {
+        const psql_bm25s_query_term *term = &query->terms[i];
+        bool matched = false;
+
+        if (term->kind == PSQL_BM25S_QUERY_TERM)
+        {
+            matched = psql_bm25s_am_doc_has_term(
+                doc_tokens,
+                doc_len,
+                term->tokens[0]
+            );
+        }
+        else if (term->kind == PSQL_BM25S_QUERY_PREFIX)
+        {
+            matched = psql_bm25s_am_doc_has_prefix(
+                doc_tokens,
+                doc_len,
+                term->tokens[0]
+            );
+        }
+        else if (term->kind == PSQL_BM25S_QUERY_PHRASE)
+        {
+            matched = psql_bm25s_am_doc_has_phrase(
+                doc_tokens,
+                doc_len,
+                term->tokens,
+                term->len
+            );
+        }
+
+        if (term->occur == PSQL_BM25S_QUERY_MUST_NOT)
+        {
+            if (matched)
+            {
+                return false;
+            }
+            continue;
+        }
+
+        if (term->occur == PSQL_BM25S_QUERY_MUST)
+        {
+            has_must = true;
+            if (!matched)
+            {
+                return false;
+            }
+            continue;
+        }
+
+        has_should = true;
+        should_matched = should_matched || matched;
+    }
+
+    if (has_must)
+    {
+        return true;
+    }
+
+    return has_should && should_matched;
 }
 
 PG_FUNCTION_INFO_V1(psql_bm25s_score_ids_op);
@@ -3661,6 +3831,76 @@ psql_bm25s_score_tokens_op(PG_FUNCTION_ARGS)
     ArrayType *query_array = PG_GETARG_ARRAYTYPE_P(1);
 
     PG_RETURN_DATUM(psql_bm25s_am_score_overlap_text(doc_array, query_array));
+}
+
+PG_FUNCTION_INFO_V1(psql_bm25s_match_query_tokens_op);
+Datum
+psql_bm25s_match_query_tokens_op(PG_FUNCTION_ARGS)
+{
+    ArrayType *doc_array = PG_GETARG_ARRAYTYPE_P(0);
+    text *query_text = PG_GETARG_TEXT_PP(1);
+    Datum *datums = NULL;
+    bool *nulls = NULL;
+    int nelems = 0;
+    int i;
+    char **doc_tokens;
+    psql_bm25s_query query;
+    bool matched;
+
+    if (ARR_NDIM(doc_array) != 0 && ARR_NDIM(doc_array) != 1)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("document tokens must be a one-dimensional text[]")
+            )
+        );
+    }
+
+    deconstruct_array(
+        doc_array,
+        TEXTOID,
+        -1,
+        false,
+        TYPALIGN_INT,
+        &datums,
+        &nulls,
+        &nelems
+    );
+
+    doc_tokens = palloc(sizeof(*doc_tokens) * Max(nelems, 1));
+    for (i = 0; i < nelems; i++)
+    {
+        if (nulls[i])
+        {
+            ereport(ERROR, (errmsg("document tokens cannot contain NULL elements")));
+        }
+        doc_tokens[i] = TextDatumGetCString(datums[i]);
+    }
+
+    psql_bm25s_am_parse_raw_query(query_text, &query);
+    matched = psql_bm25s_am_doc_matches_query(
+        doc_tokens,
+        (size_t) nelems,
+        &query
+    );
+
+    for (i = 0; i < nelems; i++)
+    {
+        pfree(doc_tokens[i]);
+    }
+    pfree(doc_tokens);
+    if (datums != NULL)
+    {
+        pfree(datums);
+    }
+    if (nulls != NULL)
+    {
+        pfree(nulls);
+    }
+    psql_bm25s_query_free(&query);
+
+    PG_RETURN_BOOL(matched);
 }
 
 PG_FUNCTION_INFO_V1(psql_bm25s_handler);
