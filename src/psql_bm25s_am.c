@@ -2963,6 +2963,21 @@ psql_bm25s_am_read_text_options(
         stopwords_array,
         num_stopwords_out
     );
+    if (lowercase)
+    {
+        size_t i;
+
+        for (i = 0; i < *num_stopwords_out; i++)
+        {
+            char *cursor = (*stopwords_out)[i];
+
+            while (cursor != NULL && *cursor != '\0')
+            {
+                *cursor = (char) pg_tolower((unsigned char) *cursor);
+                cursor++;
+            }
+        }
+    }
     options_out->stopwords = (const char * const *) *stopwords_out;
     options_out->num_stopwords = *num_stopwords_out;
 }
@@ -3184,12 +3199,12 @@ psql_bm25s_am_prepare_tokens_search_state(
 }
 
 static void
-psql_bm25s_am_parse_raw_query(
+psql_bm25s_am_parse_raw_query_with_options(
     text *query_text,
+    const psql_bm25s_text_options *options,
     psql_bm25s_query *query_out
 )
 {
-    psql_bm25s_text_options options;
     char *raw_query;
     psql_bm25s_status status;
 
@@ -3199,8 +3214,6 @@ psql_bm25s_am_parse_raw_query(
     }
 
     psql_bm25s_query_init(query_out);
-    psql_bm25s_text_options_init(&options);
-    options.lowercase = false;
     raw_query = text_to_cstring(query_text);
 
     status = psql_bm25s_parse_query_string(raw_query, query_out);
@@ -3211,7 +3224,7 @@ psql_bm25s_am_parse_raw_query(
                                psql_bm25s_strerror(status))));
     }
 
-    status = psql_bm25s_normalize_query(query_out, &options);
+    status = psql_bm25s_normalize_query(query_out, options);
     pfree(raw_query);
     if (status != PSQL_BM25S_OK)
     {
@@ -3219,6 +3232,23 @@ psql_bm25s_am_parse_raw_query(
         ereport(ERROR, (errmsg("failed to normalize raw query: %s",
                                psql_bm25s_strerror(status))));
     }
+}
+
+static void
+psql_bm25s_am_parse_raw_query(
+    text *query_text,
+    psql_bm25s_query *query_out
+)
+{
+    psql_bm25s_text_options options;
+
+    psql_bm25s_text_options_init(&options);
+    options.lowercase = false;
+    psql_bm25s_am_parse_raw_query_with_options(
+        query_text,
+        &options,
+        query_out
+    );
 }
 
 static void
@@ -3770,11 +3800,12 @@ psql_bm25s_am_prepare_filtered_query_search_state(
 }
 
 static void
-psql_bm25s_am_prepare_raw_query_search_state(
+psql_bm25s_am_prepare_raw_query_search_state_with_options(
     psql_bm25s_am_cache_entry *entry,
     Relation indexRelation,
     Relation heapRelation,
     text *query_text,
+    const psql_bm25s_text_options *options,
     ArrayType *weight_mask,
     size_t requested_k,
     psql_bm25s_search_state *state_out
@@ -3787,7 +3818,7 @@ psql_bm25s_am_prepare_raw_query_search_state(
     size_t i;
 
     psql_bm25s_am_query_plan_init(&plan);
-    psql_bm25s_am_parse_raw_query(query_text, &query);
+    psql_bm25s_am_parse_raw_query_with_options(query_text, options, &query);
 
     if (query.len == 0)
     {
@@ -3872,6 +3903,33 @@ psql_bm25s_am_prepare_raw_query_search_state(
 
     psql_bm25s_am_query_plan_free(&plan);
     psql_bm25s_query_free(&query);
+}
+
+static void
+psql_bm25s_am_prepare_raw_query_search_state(
+    psql_bm25s_am_cache_entry *entry,
+    Relation indexRelation,
+    Relation heapRelation,
+    text *query_text,
+    ArrayType *weight_mask,
+    size_t requested_k,
+    psql_bm25s_search_state *state_out
+)
+{
+    psql_bm25s_text_options options;
+
+    psql_bm25s_text_options_init(&options);
+    options.lowercase = false;
+    psql_bm25s_am_prepare_raw_query_search_state_with_options(
+        entry,
+        indexRelation,
+        heapRelation,
+        query_text,
+        &options,
+        weight_mask,
+        requested_k,
+        state_out
+    );
 }
 
 static bool
@@ -6092,6 +6150,155 @@ psql_bm25s_search_query_result(PG_FUNCTION_ARGS)
         (size_t) k,
         &state
     );
+    table_close(heapRelation, AccessShareLock);
+    index_close(indexRelation, AccessShareLock);
+
+    record = psql_bm25s_am_make_topk_record(fcinfo, &state.topk);
+    psql_bm25s_am_search_state_reset(&state);
+    PG_RETURN_DATUM(record);
+}
+
+PG_FUNCTION_INFO_V1(psql_bm25s_search_query_cfg);
+Datum
+psql_bm25s_search_query_cfg(PG_FUNCTION_ARGS)
+{
+    FuncCallContext *funcctx;
+    psql_bm25s_search_state *state;
+
+    if (SRF_IS_FIRSTCALL())
+    {
+        MemoryContext oldcontext;
+        Oid index_oid = PG_GETARG_OID(0);
+        text *query_text = PG_GETARG_TEXT_PP(1);
+        int32 k = PG_GETARG_INT32(2);
+        ArrayType *weight_mask = PG_ARGISNULL(3) ? NULL : PG_GETARG_ARRAYTYPE_P(3);
+        bool lowercase = PG_GETARG_BOOL(4);
+        ArrayType *stopwords_array = PG_ARGISNULL(5) ? NULL : PG_GETARG_ARRAYTYPE_P(5);
+        Relation indexRelation;
+        Relation heapRelation;
+        psql_bm25s_am_cache_entry *entry;
+        psql_bm25s_text_options options;
+        char **stopwords = NULL;
+        size_t stopword_len = 0;
+
+        psql_bm25s_init_reloptions();
+        if (k < 0)
+        {
+            ereport(ERROR, (errmsg("k must be non-negative")));
+        }
+
+        funcctx = SRF_FIRSTCALL_INIT();
+        oldcontext = MemoryContextSwitchTo(funcctx->multi_call_memory_ctx);
+        state = palloc0(sizeof(*state));
+
+        psql_bm25s_am_read_text_options(
+            lowercase,
+            stopwords_array,
+            &options,
+            &stopwords,
+            &stopword_len
+        );
+
+        indexRelation = index_open(index_oid, AccessShareLock);
+        psql_bm25s_am_require_index_relation(indexRelation);
+        entry = psql_bm25s_am_get_cached_index(indexRelation, TEXTARRAYOID);
+        heapRelation = table_open(indexRelation->rd_index->indrelid, AccessShareLock);
+        psql_bm25s_am_prepare_raw_query_search_state_with_options(
+            entry,
+            indexRelation,
+            heapRelation,
+            query_text,
+            &options,
+            weight_mask,
+            (size_t) k,
+            state
+        );
+        psql_bm25s_am_free_query_tokens(stopwords, stopword_len);
+        table_close(heapRelation, AccessShareLock);
+        index_close(indexRelation, AccessShareLock);
+
+        funcctx->user_fctx = state;
+        if (get_call_result_type(fcinfo, NULL, &funcctx->tuple_desc) !=
+            TYPEFUNC_COMPOSITE)
+        {
+            ereport(ERROR, (errmsg("could not resolve result record type")));
+        }
+        BlessTupleDesc(funcctx->tuple_desc);
+        MemoryContextSwitchTo(oldcontext);
+    }
+
+    funcctx = SRF_PERCALL_SETUP();
+    state = funcctx->user_fctx;
+
+    if (state->pos < state->topk.len)
+    {
+        Datum values[3];
+        bool nulls[3] = {false, false, false};
+        HeapTuple tuple;
+        size_t pos = state->pos++;
+
+        values[0] = ItemPointerGetDatum(&state->tids[pos]);
+        values[1] = Int32GetDatum((int32) state->topk.doc_ids[pos]);
+        values[2] = Float4GetDatum(state->topk.scores[pos]);
+        tuple = heap_form_tuple(funcctx->tuple_desc, values, nulls);
+        SRF_RETURN_NEXT(funcctx, HeapTupleGetDatum(tuple));
+    }
+
+    psql_bm25s_am_search_state_reset(state);
+    pfree(state);
+    funcctx->user_fctx = NULL;
+    SRF_RETURN_DONE(funcctx);
+}
+
+PG_FUNCTION_INFO_V1(psql_bm25s_search_query_result_cfg);
+Datum
+psql_bm25s_search_query_result_cfg(PG_FUNCTION_ARGS)
+{
+    Oid index_oid = PG_GETARG_OID(0);
+    text *query_text = PG_GETARG_TEXT_PP(1);
+    int32 k = PG_GETARG_INT32(2);
+    ArrayType *weight_mask = PG_ARGISNULL(3) ? NULL : PG_GETARG_ARRAYTYPE_P(3);
+    bool lowercase = PG_GETARG_BOOL(4);
+    ArrayType *stopwords_array = PG_ARGISNULL(5) ? NULL : PG_GETARG_ARRAYTYPE_P(5);
+    Relation indexRelation;
+    Relation heapRelation;
+    psql_bm25s_am_cache_entry *entry;
+    psql_bm25s_search_state state;
+    psql_bm25s_text_options options;
+    char **stopwords = NULL;
+    size_t stopword_len = 0;
+    Datum record;
+
+    psql_bm25s_init_reloptions();
+    if (k < 0)
+    {
+        ereport(ERROR, (errmsg("k must be non-negative")));
+    }
+
+    memset(&state, 0, sizeof(state));
+    psql_bm25s_am_read_text_options(
+        lowercase,
+        stopwords_array,
+        &options,
+        &stopwords,
+        &stopword_len
+    );
+
+    indexRelation = index_open(index_oid, AccessShareLock);
+    psql_bm25s_am_require_index_relation(indexRelation);
+    entry = psql_bm25s_am_get_cached_index(indexRelation, TEXTARRAYOID);
+    heapRelation = table_open(indexRelation->rd_index->indrelid, AccessShareLock);
+    psql_bm25s_am_prepare_raw_query_search_state_with_options(
+        entry,
+        indexRelation,
+        heapRelation,
+        query_text,
+        &options,
+        weight_mask,
+        (size_t) k,
+        &state
+    );
+    psql_bm25s_am_free_query_tokens(stopwords, stopword_len);
     table_close(heapRelation, AccessShareLock);
     index_close(indexRelation, AccessShareLock);
 

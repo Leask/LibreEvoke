@@ -175,6 +175,52 @@ FROM public.psql_bm25s_search_query_result(
  {2}     | {0.8190589}
 (1 row)
 
+SELECT *
+FROM public.psql_bm25s_search_query_result_cfg(
+    'bm25_it.docs_tokens_bm25_idx'::regclass,
+    'CAT and BIRD',
+    3,
+    NULL,
+    true,
+    ARRAY['and']::text[]
+);
+ doc_ids |         scores          
+---------+-------------------------
+ {2,0,1} | {0.8190589,0.3412417,0}
+(1 row)
+
+SELECT id, score
+FROM public.psql_bm25s_search_query_cfg(
+    'bm25_it.docs_tokens_bm25_idx'::regclass,
+    'CAT and BIRD',
+    3,
+    NULL,
+    true,
+    ARRAY['and']::text[]
+) h
+JOIN bm25_it.docs_tokens d ON d.ctid = h.ctid
+ORDER BY score DESC, id;
+ id |   score   
+----+-----------
+  3 | 0.8190589
+  1 | 0.3412417
+  2 |         0
+(3 rows)
+
+SELECT *
+FROM public.psql_bm25s_search_query_result_cfg(
+    'bm25_it.docs_tokens_bm25_idx'::regclass,
+    '"CAT BIRD"',
+    3,
+    NULL,
+    true,
+    NULL
+);
+ doc_ids |   scores    
+---------+-------------
+ {2}     | {0.8190589}
+(1 row)
+
 SELECT id
 FROM bm25_it.docs_tokens
 WHERE tokens @@ 'cat'

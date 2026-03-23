@@ -93,13 +93,15 @@ Current notes:
   - SQL helpers:
     - `psql_bm25s_tokenize_text(...)`
     - `psql_bm25s_normalize_tokens(...)`
+  - configurable raw-query variants:
+    - `psql_bm25s_search_query_cfg(...)`
+    - `psql_bm25s_search_query_result_cfg(...)`
 - the current helper slice supports:
   - ASCII lowercasing
   - stopword filtering
 - it still does not provide:
   - stemming
-  - configurable query-time normalization inside the canonical raw-query
-    APIs
+  - stemming-aware query-time normalization
 
 ## Stage 3: Canonical Raw-Query Search APIs
 

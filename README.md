@@ -43,6 +43,8 @@ array-valued token corpora:
   - `psql_bm25s_search_ids_result(regclass, int4[], ...)`
   - `psql_bm25s_search_query(regclass, text, ...)`
   - `psql_bm25s_search_query_result(regclass, text, ...)`
+  - `psql_bm25s_search_query_cfg(regclass, text, ..., lowercase, stopwords)`
+  - `psql_bm25s_search_query_result_cfg(regclass, text, ..., lowercase, stopwords)`
 - SQL document-match predicate is implemented for `text[]`:
   - `tokens @@ 'query text'`
 - token-stream highlight helpers are implemented:
@@ -109,6 +111,15 @@ The semantic boundary is important:
     verifies candidate rows from the heap
   - the canonical high-throughput APIs remain the array-based
     `_result(...)` entry points
+- `psql_bm25s_search_query_cfg(...)` and
+  `psql_bm25s_search_query_result_cfg(...)` expose optional query-time
+  normalization without changing the default raw-query semantics:
+  - `lowercase = false` by default
+  - `stopwords = NULL` by default
+  - the existing `psql_bm25s_search_query(...)` and
+    `psql_bm25s_search_query_result(...)` behavior remains unchanged
+  - these cfg variants currently support ASCII lowercasing and stopword
+    filtering
 - `psql_bm25s_tokenize_text(...)` and
   `psql_bm25s_normalize_tokens(...)` are explicit preprocessing helpers:
   - they support ASCII lowercasing and stopword filtering

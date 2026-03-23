@@ -250,6 +250,30 @@ RETURNS psql_bm25s_result
 AS 'MODULE_PATHNAME', 'psql_bm25s_search_query_result'
 LANGUAGE C STABLE PARALLEL SAFE;
 
+CREATE FUNCTION psql_bm25s_search_query_cfg(
+    index_name regclass,
+    query_text text,
+    k int4 DEFAULT 10,
+    weight_mask real[] DEFAULT NULL,
+    lowercase boolean DEFAULT false,
+    stopwords text[] DEFAULT NULL
+)
+RETURNS SETOF psql_bm25s_hit
+AS 'MODULE_PATHNAME', 'psql_bm25s_search_query_cfg'
+LANGUAGE C STABLE PARALLEL SAFE;
+
+CREATE FUNCTION psql_bm25s_search_query_result_cfg(
+    index_name regclass,
+    query_text text,
+    k int4 DEFAULT 10,
+    weight_mask real[] DEFAULT NULL,
+    lowercase boolean DEFAULT false,
+    stopwords text[] DEFAULT NULL
+)
+RETURNS psql_bm25s_result
+AS 'MODULE_PATHNAME', 'psql_bm25s_search_query_result_cfg'
+LANGUAGE C STABLE PARALLEL SAFE;
+
 CREATE FUNCTION psql_bm25s_normalize_tokens(
     tokens text[],
     lowercase boolean DEFAULT true,
