@@ -55,6 +55,33 @@ psql_bm25s_query_free(psql_bm25s_query *query)
     memset(query, 0, sizeof(*query));
 }
 
+bool
+psql_bm25s_query_is_simple_term_query(const psql_bm25s_query *query)
+{
+    size_t i;
+
+    if (query == NULL)
+    {
+        return false;
+    }
+
+    for (i = 0; i < query->len; i++)
+    {
+        const psql_bm25s_query_term *term = &query->terms[i];
+
+        if (term->kind != PSQL_BM25S_QUERY_TERM ||
+            term->occur != PSQL_BM25S_QUERY_SHOULD ||
+            term->len != 1 ||
+            term->tokens == NULL ||
+            term->tokens[0] == NULL)
+        {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 static const char *
 psql_bm25s_skip_space(const char *cursor)
 {

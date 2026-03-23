@@ -479,6 +479,32 @@ test_query_parser_invalid_inputs(void)
 }
 
 static void
+test_query_parser_simple_term_detection(void)
+{
+    psql_bm25s_query query;
+
+    psql_bm25s_query_init(&query);
+    ASSERT_STATUS_OK(psql_bm25s_parse_query_string("cat bird", &query));
+    ASSERT_TRUE(psql_bm25s_query_is_simple_term_query(&query));
+    psql_bm25s_query_free(&query);
+
+    psql_bm25s_query_init(&query);
+    ASSERT_STATUS_OK(psql_bm25s_parse_query_string("+cat", &query));
+    ASSERT_TRUE(!psql_bm25s_query_is_simple_term_query(&query));
+    psql_bm25s_query_free(&query);
+
+    psql_bm25s_query_init(&query);
+    ASSERT_STATUS_OK(psql_bm25s_parse_query_string("cat*", &query));
+    ASSERT_TRUE(!psql_bm25s_query_is_simple_term_query(&query));
+    psql_bm25s_query_free(&query);
+
+    psql_bm25s_query_init(&query);
+    ASSERT_STATUS_OK(psql_bm25s_parse_query_string("\"cat bird\"", &query));
+    ASSERT_TRUE(!psql_bm25s_query_is_simple_term_query(&query));
+    psql_bm25s_query_free(&query);
+}
+
+static void
 test_text_normalize_token(void)
 {
     const char *stopwords[] = {"the", "and"};
@@ -549,6 +575,7 @@ main(void)
     test_query_parser_basic_terms();
     test_query_parser_occurs_prefix_and_phrase();
     test_query_parser_invalid_inputs();
+    test_query_parser_simple_term_detection();
     test_text_normalize_token();
     test_text_normalize_query();
     puts("all unit tests passed");

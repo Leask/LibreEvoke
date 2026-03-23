@@ -79,6 +79,32 @@ FROM public.psql_bm25s_search_tokens_result(
     NULL
 );
 
+SELECT id, score
+FROM public.psql_bm25s_search_query(
+    'bm25_it.docs_tokens_bm25_idx'::regclass,
+    'bird cat missing',
+    3,
+    NULL
+) h
+JOIN bm25_it.docs_tokens d ON d.ctid = h.ctid
+ORDER BY score DESC, id;
+
+SELECT *
+FROM public.psql_bm25s_search_query_result(
+    'bm25_it.docs_tokens_bm25_idx'::regclass,
+    'bird cat missing',
+    3,
+    NULL
+);
+
+SELECT *
+FROM public.psql_bm25s_search_query_result(
+    'bm25_it.docs_tokens_bm25_idx'::regclass,
+    '+bird',
+    3,
+    NULL
+);
+
 SET enable_seqscan = off;
 SET enable_sort = off;
 

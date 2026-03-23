@@ -1,6 +1,7 @@
 #ifndef PSQL_BM25S_QUERY_H
 #define PSQL_BM25S_QUERY_H
 
+#include <stdbool.h>
 #include <stddef.h>
 
 #include "psql_bm25s_core.h"
@@ -35,6 +36,8 @@ typedef struct psql_bm25s_query
 
 void psql_bm25s_query_init(psql_bm25s_query *query);
 void psql_bm25s_query_free(psql_bm25s_query *query);
+
+bool psql_bm25s_query_is_simple_term_query(const psql_bm25s_query *query);
 
 psql_bm25s_status psql_bm25s_parse_query_string(
     const char *input,

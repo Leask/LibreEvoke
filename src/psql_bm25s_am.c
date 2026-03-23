@@ -27,7 +27,9 @@
 #include "utils/selfuncs.h"
 
 #include "psql_bm25s_core.h"
+#include "psql_bm25s_query.h"
 #include "psql_bm25s_storage.h"
+#include "psql_bm25s_text.h"
 
 #define PSQL_BM25S_AM_MAGIC UINT32_C(0x53323542)
 #define PSQL_BM25S_AM_VERSION 1
@@ -2901,6 +2903,193 @@ psql_bm25s_am_prepare_search_state(
     free(scores);
 }
 
+static void
+psql_bm25s_am_free_query_tokens(char **query_tokens, size_t query_len)
+{
+    size_t i;
+
+    if (query_tokens == NULL)
+    {
+        return;
+    }
+
+    for (i = 0; i < query_len; i++)
+    {
+        if (query_tokens[i] != NULL)
+        {
+            pfree(query_tokens[i]);
+        }
+    }
+
+    pfree(query_tokens);
+}
+
+static void
+psql_bm25s_am_prepare_tokens_search_state(
+    psql_bm25s_am_cache_entry *entry,
+    Relation heapRelation,
+    char **query_tokens,
+    size_t query_len,
+    ArrayType *weight_mask,
+    size_t requested_k,
+    psql_bm25s_search_state *state_out
+)
+{
+    uint32_t *query_ids = NULL;
+    size_t query_id_len = 0;
+    psql_bm25s_status status;
+
+    status = psql_bm25s_am_query_token_ids_cached(
+        entry,
+        query_tokens,
+        query_len,
+        &query_ids,
+        &query_id_len
+    );
+    if (status != PSQL_BM25S_OK)
+    {
+        ereport(ERROR, (errmsg("failed to map query tokens: %s",
+                               psql_bm25s_strerror(status))));
+    }
+
+    psql_bm25s_am_prepare_search_state(
+        entry,
+        heapRelation,
+        query_ids,
+        query_id_len,
+        weight_mask,
+        requested_k,
+        state_out
+    );
+    free(query_ids);
+}
+
+static void
+psql_bm25s_am_require_simple_term_query(const psql_bm25s_query *query)
+{
+    size_t i;
+
+    if (psql_bm25s_query_is_simple_term_query(query))
+    {
+        return;
+    }
+
+    if (query == NULL)
+    {
+        ereport(ERROR, (errmsg("query parsing state is missing")));
+    }
+
+    for (i = 0; i < query->len; i++)
+    {
+        const psql_bm25s_query_term *term = &query->terms[i];
+
+        if (term->occur == PSQL_BM25S_QUERY_MUST ||
+            term->occur == PSQL_BM25S_QUERY_MUST_NOT)
+        {
+            ereport(
+                ERROR,
+                (
+                    errmsg("raw query API does not yet support required or excluded terms")
+                )
+            );
+        }
+        if (term->kind == PSQL_BM25S_QUERY_PREFIX)
+        {
+            ereport(
+                ERROR,
+                (
+                    errmsg("raw query API does not yet support prefix terms")
+                )
+            );
+        }
+        if (term->kind == PSQL_BM25S_QUERY_PHRASE)
+        {
+            ereport(
+                ERROR,
+                (
+                    errmsg("raw query API does not yet support phrase queries")
+                )
+            );
+        }
+    }
+
+    ereport(
+        ERROR,
+        (
+            errmsg("raw query API currently supports only simple optional terms")
+        )
+    );
+}
+
+static void
+psql_bm25s_am_prepare_raw_query_search_state(
+    psql_bm25s_am_cache_entry *entry,
+    Relation heapRelation,
+    text *query_text,
+    ArrayType *weight_mask,
+    size_t requested_k,
+    psql_bm25s_search_state *state_out
+)
+{
+    psql_bm25s_text_options options;
+    psql_bm25s_query query;
+    char *raw_query = NULL;
+    char **query_tokens = NULL;
+    psql_bm25s_status status;
+    size_t i;
+
+    psql_bm25s_query_init(&query);
+    psql_bm25s_text_options_init(&options);
+    options.lowercase = false;
+    raw_query = text_to_cstring(query_text);
+
+    status = psql_bm25s_parse_query_string(raw_query, &query);
+    if (status != PSQL_BM25S_OK)
+    {
+        pfree(raw_query);
+        ereport(ERROR, (errmsg("failed to parse raw query: %s",
+                               psql_bm25s_strerror(status))));
+    }
+
+    status = psql_bm25s_normalize_query(&query, &options);
+    if (status != PSQL_BM25S_OK)
+    {
+        psql_bm25s_query_free(&query);
+        pfree(raw_query);
+        ereport(ERROR, (errmsg("failed to normalize raw query: %s",
+                               psql_bm25s_strerror(status))));
+    }
+
+    if (query.len == 0)
+    {
+        psql_bm25s_query_free(&query);
+        pfree(raw_query);
+        ereport(ERROR, (errmsg("query produced no searchable tokens")));
+    }
+
+    psql_bm25s_am_require_simple_term_query(&query);
+
+    query_tokens = palloc(sizeof(*query_tokens) * query.len);
+    for (i = 0; i < query.len; i++)
+    {
+        query_tokens[i] = query.terms[i].tokens[0];
+    }
+
+    psql_bm25s_am_prepare_tokens_search_state(
+        entry,
+        heapRelation,
+        query_tokens,
+        query.len,
+        weight_mask,
+        requested_k,
+        state_out
+    );
+
+    pfree(query_tokens);
+    psql_bm25s_query_free(&query);
+    pfree(raw_query);
+}
+
 PG_FUNCTION_INFO_V1(psql_bm25s_score_ids_op);
 Datum
 psql_bm25s_score_ids_op(PG_FUNCTION_ARGS)
@@ -3211,10 +3400,6 @@ psql_bm25s_search_tokens(PG_FUNCTION_ARGS)
         psql_bm25s_am_cache_entry *entry;
         char **query_tokens;
         size_t query_len;
-        uint32_t *query_ids = NULL;
-        size_t query_id_len = 0;
-        psql_bm25s_status status;
-        size_t i;
 
         psql_bm25s_init_reloptions();
         if (k < 0)
@@ -3231,42 +3416,17 @@ psql_bm25s_search_tokens(PG_FUNCTION_ARGS)
         entry = psql_bm25s_am_get_cached_index(indexRelation, TEXTARRAYOID);
         heapRelation = table_open(indexRelation->rd_index->indrelid, AccessShareLock);
         query_tokens = psql_bm25s_am_read_query_tokens(query_array, &query_len);
-        status = psql_bm25s_am_query_token_ids_cached(
-            entry,
-            query_tokens,
-            query_len,
-            &query_ids,
-            &query_id_len
-        );
-        if (status != PSQL_BM25S_OK)
-        {
-            for (i = 0; i < query_len; i++)
-            {
-                pfree(query_tokens[i]);
-            }
-            pfree(query_tokens);
-            table_close(heapRelation, AccessShareLock);
-            index_close(indexRelation, AccessShareLock);
-            ereport(ERROR, (errmsg("failed to map query tokens: %s",
-                                   psql_bm25s_strerror(status))));
-        }
-
-        psql_bm25s_am_prepare_search_state(
+        psql_bm25s_am_prepare_tokens_search_state(
             entry,
             heapRelation,
-            query_ids,
-            query_id_len,
+            query_tokens,
+            query_len,
             weight_mask,
             (size_t) k,
             state
         );
 
-        for (i = 0; i < query_len; i++)
-        {
-            pfree(query_tokens[i]);
-        }
-        pfree(query_tokens);
-        free(query_ids);
+        psql_bm25s_am_free_query_tokens(query_tokens, query_len);
         table_close(heapRelation, AccessShareLock);
         index_close(indexRelation, AccessShareLock);
 
@@ -3316,10 +3476,6 @@ psql_bm25s_search_tokens_result(PG_FUNCTION_ARGS)
     psql_bm25s_am_cache_entry *entry;
     char **query_tokens;
     size_t query_len;
-    uint32_t *query_ids = NULL;
-    size_t query_id_len = 0;
-    psql_bm25s_status status;
-    size_t i;
     psql_bm25s_search_state state;
     Datum record;
 
@@ -3335,42 +3491,134 @@ psql_bm25s_search_tokens_result(PG_FUNCTION_ARGS)
     entry = psql_bm25s_am_get_cached_index(indexRelation, TEXTARRAYOID);
     heapRelation = table_open(indexRelation->rd_index->indrelid, AccessShareLock);
     query_tokens = psql_bm25s_am_read_query_tokens(query_array, &query_len);
-    status = psql_bm25s_am_query_token_ids_cached(
-        entry,
-        query_tokens,
-        query_len,
-        &query_ids,
-        &query_id_len
-    );
-    if (status != PSQL_BM25S_OK)
-    {
-        for (i = 0; i < query_len; i++)
-        {
-            pfree(query_tokens[i]);
-        }
-        pfree(query_tokens);
-        table_close(heapRelation, AccessShareLock);
-        index_close(indexRelation, AccessShareLock);
-        ereport(ERROR, (errmsg("failed to map query tokens: %s",
-                               psql_bm25s_strerror(status))));
-    }
-
-    psql_bm25s_am_prepare_search_state(
+    psql_bm25s_am_prepare_tokens_search_state(
         entry,
         heapRelation,
-        query_ids,
-        query_id_len,
+        query_tokens,
+        query_len,
         weight_mask,
         (size_t) k,
         &state
     );
 
-    for (i = 0; i < query_len; i++)
+    psql_bm25s_am_free_query_tokens(query_tokens, query_len);
+    table_close(heapRelation, AccessShareLock);
+    index_close(indexRelation, AccessShareLock);
+
+    record = psql_bm25s_am_make_topk_record(fcinfo, &state.topk);
+    psql_bm25s_am_search_state_reset(&state);
+    PG_RETURN_DATUM(record);
+}
+
+PG_FUNCTION_INFO_V1(psql_bm25s_search_query);
+Datum
+psql_bm25s_search_query(PG_FUNCTION_ARGS)
+{
+    FuncCallContext *funcctx;
+    psql_bm25s_search_state *state;
+
+    if (SRF_IS_FIRSTCALL())
     {
-        pfree(query_tokens[i]);
+        MemoryContext oldcontext;
+        Oid index_oid = PG_GETARG_OID(0);
+        text *query_text = PG_GETARG_TEXT_PP(1);
+        int32 k = PG_GETARG_INT32(2);
+        ArrayType *weight_mask = PG_ARGISNULL(3) ? NULL : PG_GETARG_ARRAYTYPE_P(3);
+        Relation indexRelation;
+        Relation heapRelation;
+        psql_bm25s_am_cache_entry *entry;
+
+        psql_bm25s_init_reloptions();
+        if (k < 0)
+        {
+            ereport(ERROR, (errmsg("k must be non-negative")));
+        }
+
+        funcctx = SRF_FIRSTCALL_INIT();
+        oldcontext = MemoryContextSwitchTo(funcctx->multi_call_memory_ctx);
+        state = palloc0(sizeof(*state));
+
+        indexRelation = index_open(index_oid, AccessShareLock);
+        psql_bm25s_am_require_index_relation(indexRelation);
+        entry = psql_bm25s_am_get_cached_index(indexRelation, TEXTARRAYOID);
+        heapRelation = table_open(indexRelation->rd_index->indrelid, AccessShareLock);
+        psql_bm25s_am_prepare_raw_query_search_state(
+            entry,
+            heapRelation,
+            query_text,
+            weight_mask,
+            (size_t) k,
+            state
+        );
+        table_close(heapRelation, AccessShareLock);
+        index_close(indexRelation, AccessShareLock);
+
+        funcctx->user_fctx = state;
+        if (get_call_result_type(fcinfo, NULL, &funcctx->tuple_desc) !=
+            TYPEFUNC_COMPOSITE)
+        {
+            ereport(ERROR, (errmsg("could not resolve result record type")));
+        }
+        BlessTupleDesc(funcctx->tuple_desc);
+        MemoryContextSwitchTo(oldcontext);
     }
-    pfree(query_tokens);
-    free(query_ids);
+
+    funcctx = SRF_PERCALL_SETUP();
+    state = funcctx->user_fctx;
+
+    if (state->pos < state->topk.len)
+    {
+        Datum values[3];
+        bool nulls[3] = {false, false, false};
+        HeapTuple tuple;
+        size_t pos = state->pos++;
+
+        values[0] = ItemPointerGetDatum(&state->tids[pos]);
+        values[1] = Int32GetDatum((int32) state->topk.doc_ids[pos]);
+        values[2] = Float4GetDatum(state->topk.scores[pos]);
+        tuple = heap_form_tuple(funcctx->tuple_desc, values, nulls);
+        SRF_RETURN_NEXT(funcctx, HeapTupleGetDatum(tuple));
+    }
+
+    psql_bm25s_am_search_state_reset(state);
+    pfree(state);
+    funcctx->user_fctx = NULL;
+    SRF_RETURN_DONE(funcctx);
+}
+
+PG_FUNCTION_INFO_V1(psql_bm25s_search_query_result);
+Datum
+psql_bm25s_search_query_result(PG_FUNCTION_ARGS)
+{
+    Oid index_oid = PG_GETARG_OID(0);
+    text *query_text = PG_GETARG_TEXT_PP(1);
+    int32 k = PG_GETARG_INT32(2);
+    ArrayType *weight_mask = PG_ARGISNULL(3) ? NULL : PG_GETARG_ARRAYTYPE_P(3);
+    Relation indexRelation;
+    Relation heapRelation;
+    psql_bm25s_am_cache_entry *entry;
+    psql_bm25s_search_state state;
+    Datum record;
+
+    psql_bm25s_init_reloptions();
+    if (k < 0)
+    {
+        ereport(ERROR, (errmsg("k must be non-negative")));
+    }
+
+    memset(&state, 0, sizeof(state));
+    indexRelation = index_open(index_oid, AccessShareLock);
+    psql_bm25s_am_require_index_relation(indexRelation);
+    entry = psql_bm25s_am_get_cached_index(indexRelation, TEXTARRAYOID);
+    heapRelation = table_open(indexRelation->rd_index->indrelid, AccessShareLock);
+    psql_bm25s_am_prepare_raw_query_search_state(
+        entry,
+        heapRelation,
+        query_text,
+        weight_mask,
+        (size_t) k,
+        &state
+    );
     table_close(heapRelation, AccessShareLock);
     index_close(indexRelation, AccessShareLock);
 

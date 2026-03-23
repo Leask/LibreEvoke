@@ -41,6 +41,8 @@ array-valued token corpora:
   - `psql_bm25s_search_ids(regclass, int4[], ...)`
   - `psql_bm25s_search_tokens_result(regclass, text[], ...)`
   - `psql_bm25s_search_ids_result(regclass, int4[], ...)`
+  - `psql_bm25s_search_query(regclass, text, ...)`
+  - `psql_bm25s_search_query_result(regclass, text, ...)`
 - native ordered retrieval is implemented through `<=>`:
   - `ORDER BY token_ids <=> ARRAY[...] ASC LIMIT k`
   - `ORDER BY tokens <=> ARRAY[...] ASC LIMIT k`
@@ -85,6 +87,12 @@ The semantic boundary is important:
 - `psql_bm25s_search_ids_result(...)` and
   `psql_bm25s_search_tokens_result(...)` are the canonical exact BM25
   query APIs
+- `psql_bm25s_search_query_result(...)` routes into the same cached BM25
+  core for `text[]` indexes, but its raw-query surface is currently more
+  conservative:
+  - exact token matching only
+  - no implicit case folding or stemming yet
+  - simple optional terms only in the current stage
 - `ORDER BY ... <=> ...` uses true BM25 ordering only when PostgreSQL
   chooses a `psql_bm25s` index scan
 - if `<=>` is evaluated outside the `psql_bm25s` access method, the
@@ -230,6 +238,8 @@ ctest --test-dir build --output-on-failure
 - `text[]` and `int4[]` indexing
 - live search through `psql_bm25s_search_tokens` and
   `psql_bm25s_search_ids`
+- live raw-query search through `psql_bm25s_search_query` and
+  `psql_bm25s_search_query_result`
 - native ordered scans through `ORDER BY ... <=> ... ASC LIMIT ...`
 - `psql_bm25s_index` text round-trip
 - `psql_bm25s_index` binary and `bytea` round-trip

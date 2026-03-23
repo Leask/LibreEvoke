@@ -217,3 +217,23 @@ CREATE FUNCTION psql_bm25s_search_tokens_result(
 RETURNS psql_bm25s_result
 AS 'MODULE_PATHNAME', 'psql_bm25s_search_tokens_result'
 LANGUAGE C STABLE PARALLEL SAFE;
+
+CREATE FUNCTION psql_bm25s_search_query(
+    index_name regclass,
+    query_text text,
+    k int4 DEFAULT 10,
+    weight_mask real[] DEFAULT NULL
+)
+RETURNS SETOF psql_bm25s_hit
+AS 'MODULE_PATHNAME', 'psql_bm25s_search_query'
+LANGUAGE C STABLE PARALLEL SAFE;
+
+CREATE FUNCTION psql_bm25s_search_query_result(
+    index_name regclass,
+    query_text text,
+    k int4 DEFAULT 10,
+    weight_mask real[] DEFAULT NULL
+)
+RETURNS psql_bm25s_result
+AS 'MODULE_PATHNAME', 'psql_bm25s_search_query_result'
+LANGUAGE C STABLE PARALLEL SAFE;

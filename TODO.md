@@ -54,7 +54,7 @@ Performance gate:
 
 ## Stage 2: Query Tokenization / Normalization
 
-Status: in progress
+Status: completed (foundation only)
 
 Goal:
 
@@ -87,6 +87,8 @@ Performance gate:
 
 ## Stage 3: Canonical Raw-Query Search APIs
 
+Status: completed (simple-term slice)
+
 Goal:
 
 - expose raw-query interfaces that still route into the canonical BM25
@@ -114,6 +116,17 @@ Performance gate:
 
 - compare raw-query API against current token-array APIs
 - expected overhead must stay bounded to query parsing/tokenization only
+
+Current notes:
+
+- the first raw-query slice is implemented for `text[]` indexes through
+  `psql_bm25s_search_query(...)` and
+  `psql_bm25s_search_query_result(...)`
+- current semantics are conservative:
+  - exact token matching only
+  - no implicit case folding or stemming yet
+  - only simple optional terms are executed in Stage 3
+- richer boolean and prefix semantics move to Stage 4
 
 ## Stage 4: Boolean Query Semantics
 
