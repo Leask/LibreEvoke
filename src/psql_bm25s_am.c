@@ -3656,82 +3656,95 @@ psql_bm25s_am_prepare_raw_query_search_state(
 }
 
 static bool
-psql_bm25s_am_doc_has_term(
+psql_bm25s_am_mark_query_term_matches(
     char **doc_tokens,
     size_t doc_len,
-    const char *token
+    const psql_bm25s_query_term *term,
+    bool *marks
 )
 {
+    bool matched = false;
     size_t i;
 
-    for (i = 0; i < doc_len; i++)
-    {
-        if (strcmp(doc_tokens[i], token) == 0)
-        {
-            return true;
-        }
-    }
-
-    return false;
-}
-
-static bool
-psql_bm25s_am_doc_has_prefix(
-    char **doc_tokens,
-    size_t doc_len,
-    const char *prefix
-)
-{
-    size_t i;
-    size_t prefix_len = strlen(prefix);
-
-    for (i = 0; i < doc_len; i++)
-    {
-        if (strncmp(doc_tokens[i], prefix, prefix_len) == 0)
-        {
-            return true;
-        }
-    }
-
-    return false;
-}
-
-static bool
-psql_bm25s_am_doc_has_phrase(
-    char **doc_tokens,
-    size_t doc_len,
-    char **phrase_tokens,
-    size_t phrase_len
-)
-{
-    size_t i;
-
-    if (phrase_len == 0 || phrase_len > doc_len)
+    if (term == NULL)
     {
         return false;
     }
 
-    for (i = 0; i + phrase_len <= doc_len; i++)
+    if (term->kind == PSQL_BM25S_QUERY_TERM)
     {
-        size_t j;
-        bool matched = true;
-
-        for (j = 0; j < phrase_len; j++)
+        for (i = 0; i < doc_len; i++)
         {
-            if (strcmp(doc_tokens[i + j], phrase_tokens[j]) != 0)
+            if (strcmp(doc_tokens[i], term->tokens[0]) == 0)
             {
-                matched = false;
-                break;
+                matched = true;
+                if (marks != NULL)
+                {
+                    marks[i] = true;
+                }
             }
         }
 
-        if (matched)
+        return matched;
+    }
+
+    if (term->kind == PSQL_BM25S_QUERY_PREFIX)
+    {
+        size_t prefix_len = strlen(term->tokens[0]);
+
+        for (i = 0; i < doc_len; i++)
         {
-            return true;
+            if (strncmp(doc_tokens[i], term->tokens[0], prefix_len) == 0)
+            {
+                matched = true;
+                if (marks != NULL)
+                {
+                    marks[i] = true;
+                }
+            }
+        }
+
+        return matched;
+    }
+
+    if (term->kind == PSQL_BM25S_QUERY_PHRASE)
+    {
+        if (term->len == 0 || term->len > doc_len)
+        {
+            return false;
+        }
+
+        for (i = 0; i + term->len <= doc_len; i++)
+        {
+            size_t j;
+            bool phrase_match = true;
+
+            for (j = 0; j < term->len; j++)
+            {
+                if (strcmp(doc_tokens[i + j], term->tokens[j]) != 0)
+                {
+                    phrase_match = false;
+                    break;
+                }
+            }
+
+            if (!phrase_match)
+            {
+                continue;
+            }
+
+            matched = true;
+            if (marks != NULL)
+            {
+                for (j = 0; j < term->len; j++)
+                {
+                    marks[i + j] = true;
+                }
+            }
         }
     }
 
-    return false;
+    return matched;
 }
 
 static bool
@@ -3754,33 +3767,12 @@ psql_bm25s_am_doc_matches_query(
     for (i = 0; i < query->len; i++)
     {
         const psql_bm25s_query_term *term = &query->terms[i];
-        bool matched = false;
-
-        if (term->kind == PSQL_BM25S_QUERY_TERM)
-        {
-            matched = psql_bm25s_am_doc_has_term(
-                doc_tokens,
-                doc_len,
-                term->tokens[0]
-            );
-        }
-        else if (term->kind == PSQL_BM25S_QUERY_PREFIX)
-        {
-            matched = psql_bm25s_am_doc_has_prefix(
-                doc_tokens,
-                doc_len,
-                term->tokens[0]
-            );
-        }
-        else if (term->kind == PSQL_BM25S_QUERY_PHRASE)
-        {
-            matched = psql_bm25s_am_doc_has_phrase(
-                doc_tokens,
-                doc_len,
-                term->tokens,
-                term->len
-            );
-        }
+        bool matched = psql_bm25s_am_mark_query_term_matches(
+            doc_tokens,
+            doc_len,
+            term,
+            NULL
+        );
 
         if (term->occur == PSQL_BM25S_QUERY_MUST_NOT)
         {
@@ -3811,6 +3803,138 @@ psql_bm25s_am_doc_matches_query(
     }
 
     return has_should && should_matched;
+}
+
+static void
+psql_bm25s_am_mark_query_matches(
+    char **doc_tokens,
+    size_t doc_len,
+    const psql_bm25s_query *query,
+    bool *marks
+)
+{
+    size_t i;
+
+    if (query == NULL || marks == NULL)
+    {
+        return;
+    }
+
+    for (i = 0; i < query->len; i++)
+    {
+        const psql_bm25s_query_term *term = &query->terms[i];
+
+        if (term->occur == PSQL_BM25S_QUERY_MUST_NOT)
+        {
+            continue;
+        }
+
+        (void) psql_bm25s_am_mark_query_term_matches(
+            doc_tokens,
+            doc_len,
+            term,
+            marks
+        );
+    }
+}
+
+static void
+psql_bm25s_am_choose_snippet_window(
+    const bool *marks,
+    size_t doc_len,
+    size_t max_tokens,
+    size_t *start_out,
+    size_t *end_out
+)
+{
+    size_t start = 0;
+    size_t end = doc_len;
+    size_t first_mark = doc_len;
+    size_t i;
+
+    if (max_tokens == 0 || doc_len <= max_tokens)
+    {
+        *start_out = 0;
+        *end_out = doc_len;
+        return;
+    }
+
+    for (i = 0; i < doc_len; i++)
+    {
+        if (marks[i])
+        {
+            first_mark = i;
+            break;
+        }
+    }
+
+    if (first_mark == doc_len)
+    {
+        *start_out = 0;
+        *end_out = max_tokens;
+        return;
+    }
+
+    start = first_mark > (max_tokens / 2) ?
+        first_mark - (max_tokens / 2) : 0;
+    if (start + max_tokens > doc_len)
+    {
+        start = doc_len - max_tokens;
+    }
+    end = start + max_tokens;
+
+    *start_out = start;
+    *end_out = end;
+}
+
+static text *
+psql_bm25s_am_render_highlighted_tokens(
+    char **doc_tokens,
+    size_t doc_len,
+    const bool *marks,
+    size_t start,
+    size_t end,
+    const char *start_tag,
+    const char *end_tag
+)
+{
+    StringInfoData buffer;
+    size_t i;
+    text *result;
+
+    initStringInfo(&buffer);
+    if (start > 0)
+    {
+        appendStringInfoString(&buffer, "... ");
+    }
+
+    for (i = start; i < end; i++)
+    {
+        if (i > start)
+        {
+            appendStringInfoChar(&buffer, ' ');
+        }
+
+        if (marks != NULL && marks[i])
+        {
+            appendStringInfoString(&buffer, start_tag);
+            appendStringInfoString(&buffer, doc_tokens[i]);
+            appendStringInfoString(&buffer, end_tag);
+        }
+        else
+        {
+            appendStringInfoString(&buffer, doc_tokens[i]);
+        }
+    }
+
+    if (end < doc_len)
+    {
+        appendStringInfoString(&buffer, " ...");
+    }
+
+    result = cstring_to_text_with_len(buffer.data, buffer.len);
+    pfree(buffer.data);
+    return result;
 }
 
 PG_FUNCTION_INFO_V1(psql_bm25s_score_ids_op);
@@ -3901,6 +4025,203 @@ psql_bm25s_match_query_tokens_op(PG_FUNCTION_ARGS)
     psql_bm25s_query_free(&query);
 
     PG_RETURN_BOOL(matched);
+}
+
+PG_FUNCTION_INFO_V1(psql_bm25s_highlight_tokens);
+Datum
+psql_bm25s_highlight_tokens(PG_FUNCTION_ARGS)
+{
+    ArrayType *doc_array = PG_GETARG_ARRAYTYPE_P(0);
+    text *query_text = PG_GETARG_TEXT_PP(1);
+    text *start_tag_text = PG_GETARG_TEXT_PP(2);
+    text *end_tag_text = PG_GETARG_TEXT_PP(3);
+    Datum *datums = NULL;
+    bool *nulls = NULL;
+    int nelems = 0;
+    int i;
+    char **doc_tokens;
+    bool *marks;
+    char *start_tag;
+    char *end_tag;
+    psql_bm25s_query query;
+    text *result;
+
+    if (ARR_NDIM(doc_array) != 0 && ARR_NDIM(doc_array) != 1)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("document tokens must be a one-dimensional text[]")
+            )
+        );
+    }
+
+    deconstruct_array(
+        doc_array,
+        TEXTOID,
+        -1,
+        false,
+        TYPALIGN_INT,
+        &datums,
+        &nulls,
+        &nelems
+    );
+
+    doc_tokens = palloc(sizeof(*doc_tokens) * Max(nelems, 1));
+    for (i = 0; i < nelems; i++)
+    {
+        if (nulls[i])
+        {
+            ereport(ERROR, (errmsg("document tokens cannot contain NULL elements")));
+        }
+        doc_tokens[i] = TextDatumGetCString(datums[i]);
+    }
+
+    marks = palloc0(sizeof(*marks) * Max(nelems, 1));
+    start_tag = text_to_cstring(start_tag_text);
+    end_tag = text_to_cstring(end_tag_text);
+    psql_bm25s_am_parse_raw_query(query_text, &query);
+    psql_bm25s_am_mark_query_matches(
+        doc_tokens,
+        (size_t) nelems,
+        &query,
+        marks
+    );
+    result = psql_bm25s_am_render_highlighted_tokens(
+        doc_tokens,
+        (size_t) nelems,
+        marks,
+        0,
+        (size_t) nelems,
+        start_tag,
+        end_tag
+    );
+
+    pfree(start_tag);
+    pfree(end_tag);
+    pfree(marks);
+    for (i = 0; i < nelems; i++)
+    {
+        pfree(doc_tokens[i]);
+    }
+    pfree(doc_tokens);
+    if (datums != NULL)
+    {
+        pfree(datums);
+    }
+    if (nulls != NULL)
+    {
+        pfree(nulls);
+    }
+    psql_bm25s_query_free(&query);
+
+    PG_RETURN_TEXT_P(result);
+}
+
+PG_FUNCTION_INFO_V1(psql_bm25s_snippet_tokens);
+Datum
+psql_bm25s_snippet_tokens(PG_FUNCTION_ARGS)
+{
+    ArrayType *doc_array = PG_GETARG_ARRAYTYPE_P(0);
+    text *query_text = PG_GETARG_TEXT_PP(1);
+    int32 max_tokens = PG_GETARG_INT32(2);
+    text *start_tag_text = PG_GETARG_TEXT_PP(3);
+    text *end_tag_text = PG_GETARG_TEXT_PP(4);
+    Datum *datums = NULL;
+    bool *nulls = NULL;
+    int nelems = 0;
+    int i;
+    char **doc_tokens;
+    bool *marks;
+    char *start_tag;
+    char *end_tag;
+    psql_bm25s_query query;
+    size_t start = 0;
+    size_t end = 0;
+    text *result;
+
+    if (max_tokens <= 0)
+    {
+        ereport(ERROR, (errmsg("max_tokens must be positive")));
+    }
+
+    if (ARR_NDIM(doc_array) != 0 && ARR_NDIM(doc_array) != 1)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("document tokens must be a one-dimensional text[]")
+            )
+        );
+    }
+
+    deconstruct_array(
+        doc_array,
+        TEXTOID,
+        -1,
+        false,
+        TYPALIGN_INT,
+        &datums,
+        &nulls,
+        &nelems
+    );
+
+    doc_tokens = palloc(sizeof(*doc_tokens) * Max(nelems, 1));
+    for (i = 0; i < nelems; i++)
+    {
+        if (nulls[i])
+        {
+            ereport(ERROR, (errmsg("document tokens cannot contain NULL elements")));
+        }
+        doc_tokens[i] = TextDatumGetCString(datums[i]);
+    }
+
+    marks = palloc0(sizeof(*marks) * Max(nelems, 1));
+    start_tag = text_to_cstring(start_tag_text);
+    end_tag = text_to_cstring(end_tag_text);
+    psql_bm25s_am_parse_raw_query(query_text, &query);
+    psql_bm25s_am_mark_query_matches(
+        doc_tokens,
+        (size_t) nelems,
+        &query,
+        marks
+    );
+    psql_bm25s_am_choose_snippet_window(
+        marks,
+        (size_t) nelems,
+        (size_t) max_tokens,
+        &start,
+        &end
+    );
+    result = psql_bm25s_am_render_highlighted_tokens(
+        doc_tokens,
+        (size_t) nelems,
+        marks,
+        start,
+        end,
+        start_tag,
+        end_tag
+    );
+
+    pfree(start_tag);
+    pfree(end_tag);
+    pfree(marks);
+    for (i = 0; i < nelems; i++)
+    {
+        pfree(doc_tokens[i]);
+    }
+    pfree(doc_tokens);
+    if (datums != NULL)
+    {
+        pfree(datums);
+    }
+    if (nulls != NULL)
+    {
+        pfree(nulls);
+    }
+    psql_bm25s_query_free(&query);
+
+    PG_RETURN_TEXT_P(result);
 }
 
 PG_FUNCTION_INFO_V1(psql_bm25s_handler);

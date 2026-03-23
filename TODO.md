@@ -206,6 +206,8 @@ Current notes:
 
 ## Stage 6: Highlight / Snippets
 
+Status: completed (token-stream slice)
+
 Goal:
 
 - add highlighting without polluting the retrieval hot path
@@ -226,6 +228,17 @@ Deliverables:
 - snippet/highlight helpers
 - tests
 - focused latency benchmark on highlight overhead
+
+Current notes:
+
+- implemented helpers operate on `text[]` token streams:
+  - `psql_bm25s_highlight_tokens(...)`
+  - `psql_bm25s_snippet_tokens(...)`
+- they are post-retrieval helpers only and do not participate in BM25
+  scoring
+- phrase-aware highlighting is supported at the token-stream level
+- current output is token-based rendering, not original raw-text
+  fragment extraction
 
 ## Stage 7: Phrase Support Review
 
@@ -256,5 +269,4 @@ For each stage:
 ## Current Priority Order
 
 1. Stage 5: SQL Surface
-2. Stage 6: Highlight / Snippets
-3. Stage 7: Phrase Support Review
+2. Stage 7: Phrase Support Review

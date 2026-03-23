@@ -248,3 +248,24 @@ CREATE FUNCTION psql_bm25s_search_query_result(
 RETURNS psql_bm25s_result
 AS 'MODULE_PATHNAME', 'psql_bm25s_search_query_result'
 LANGUAGE C STABLE PARALLEL SAFE;
+
+CREATE FUNCTION psql_bm25s_highlight_tokens(
+    doc_tokens text[],
+    query_text text,
+    start_tag text DEFAULT '<b>',
+    end_tag text DEFAULT '</b>'
+)
+RETURNS text
+AS 'MODULE_PATHNAME', 'psql_bm25s_highlight_tokens'
+LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+
+CREATE FUNCTION psql_bm25s_snippet_tokens(
+    doc_tokens text[],
+    query_text text,
+    max_tokens int4 DEFAULT 24,
+    start_tag text DEFAULT '<b>',
+    end_tag text DEFAULT '</b>'
+)
+RETURNS text
+AS 'MODULE_PATHNAME', 'psql_bm25s_snippet_tokens'
+LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;

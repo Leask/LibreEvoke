@@ -136,6 +136,21 @@ FROM bm25_it.docs_tokens
 WHERE tokens @@ '"cat bird"'
 ORDER BY id;
 
+SELECT public.psql_bm25s_highlight_tokens(
+    ARRAY['cat','bird','bird']::text[],
+    'bi* cat',
+    '<mark>',
+    '</mark>'
+);
+
+SELECT public.psql_bm25s_snippet_tokens(
+    ARRAY['zero','one','two','cat','bird','three','four']::text[],
+    '"cat bird"',
+    4,
+    '<mark>',
+    '</mark>'
+);
+
 SET enable_seqscan = off;
 SET enable_sort = off;
 

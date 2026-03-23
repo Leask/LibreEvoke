@@ -45,6 +45,9 @@ array-valued token corpora:
   - `psql_bm25s_search_query_result(regclass, text, ...)`
 - SQL document-match predicate is implemented for `text[]`:
   - `tokens @@ 'query text'`
+- token-stream highlight helpers are implemented:
+  - `psql_bm25s_highlight_tokens(text[], text, ...)`
+  - `psql_bm25s_snippet_tokens(text[], text, ...)`
 - native ordered retrieval is implemented through `<=>`:
   - `ORDER BY token_ids <=> ARRAY[...] ASC LIMIT k`
   - `ORDER BY tokens <=> ARRAY[...] ASC LIMIT k`
@@ -69,10 +72,10 @@ The current query model is mixed:
 - function-driven retrieval through `psql_bm25s_search_*`
 - native ranked index scans through `<=>` plus `ORDER BY ... ASC LIMIT k`
 
-The extension now implements `amgettuple` for ordered scans and a local
-`@@` document-match predicate for `text[]`, but it still does not
-implement `amgetbitmap`, highlighting, or exact phrase execution in the
-BM25 retrieval path.
+The extension now implements `amgettuple` for ordered scans, a local
+`@@` document-match predicate for `text[]`, and token-stream
+highlight/snippet helpers. It still does not implement `amgetbitmap` or
+exact phrase execution in the BM25 retrieval path.
 
 The `<=>` path is opt-in. It is used only when a query explicitly asks
 for ordered retrieval through expressions such as:
@@ -104,6 +107,12 @@ The semantic boundary is important:
   - it supports `term`, `+required`, `-excluded`, `prefix*`, and phrase
     matching
   - it does not depend on corpus statistics
+- `psql_bm25s_highlight_tokens(...)` and
+  `psql_bm25s_snippet_tokens(...)` are post-retrieval helpers over
+  `text[]` token streams:
+  - they reuse the same raw-query parsing semantics as `@@`
+  - they highlight positive matches only
+  - they do not participate in ranking or planner decisions
 - `ORDER BY ... <=> ...` uses true BM25 ordering only when PostgreSQL
   chooses a `psql_bm25s` index scan
 - if `<=>` is evaluated outside the `psql_bm25s` access method, the
@@ -257,6 +266,7 @@ ctest --test-dir build --output-on-failure
 - boolean raw-query clauses for required, excluded, and prefix terms
 - local `text[] @@ text` document-match predicate, including phrase
   matching
+- token-stream highlight and snippet helpers
 - native ordered scans through `ORDER BY ... <=> ... ASC LIMIT ...`
 - `psql_bm25s_index` text round-trip
 - `psql_bm25s_index` binary and `bytea` round-trip
