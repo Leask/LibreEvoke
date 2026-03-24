@@ -51,6 +51,24 @@ jobs:
             - name: Run unit tests
               run: ctest --test-dir build_tmp --output-on-failure
 
+            - name: Start temporary PostgreSQL
+              run: |
+                  cluster_dir="${RUNNER_TEMP}/pg${{ matrix.pg_major }}"
+                  socket_dir="${RUNNER_TEMP}/pgsocket${{ matrix.pg_major }}"
+                  port="55${{ matrix.pg_major }}"
+                  initdb -D "${cluster_dir}" -A trust -U postgres >/dev/null
+                  mkdir -p "${socket_dir}"
+                  pg_ctl \
+                    -D "${cluster_dir}" \
+                    -l "${cluster_dir}/postgres.log" \
+                    -o "-F -k ${socket_dir} -p ${port}" \
+                    start
+                  createdb -h "${socket_dir}" -p "${port}" contrib_regression
+                  {
+                      echo "PGHOST=${socket_dir}"
+                      echo "PGPORT=${port}"
+                  } >> "${GITHUB_ENV}"
+
             - name: Run integration tests
               run: |
                   make clean
@@ -59,6 +77,14 @@ jobs:
                     PG_CONFIG=/usr/lib/postgresql/${{ matrix.pg_major }}/bin/pg_config
                   make installcheck \
                     PG_CONFIG=/usr/lib/postgresql/${{ matrix.pg_major }}/bin/pg_config
+
+            - name: Stop temporary PostgreSQL
+              if: always()
+              run: |
+                  cluster_dir="${RUNNER_TEMP}/pg${{ matrix.pg_major }}"
+                  if [ -f "${cluster_dir}/postmaster.pid" ]; then
+                      pg_ctl -D "${cluster_dir}" -m fast stop
+                  fi
 
             - name: Build release zip
               run: |
