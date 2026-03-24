@@ -135,10 +135,27 @@ It validates that an insert-only threshold-deferred pending-write state
 survives a PostgreSQL restart and that the first canonical query after
 restart returns exact results through the persisted delta overlay.
 
+## Crash And Replication Smoke
+
+The branch now also has:
+
+- [`scripts/test_v2_crash_smoke.py`](/Users/leask/Documents/II/psql_bm25s/scripts/test_v2_crash_smoke.py)
+- [`scripts/test_v2_replication_smoke.py`](/Users/leask/Documents/II/psql_bm25s/scripts/test_v2_replication_smoke.py)
+
+These validate that the same deferred insert-delta state survives:
+
+- `pg_ctl stop -m immediate` crash recovery
+- local physical replication to a hot standby
+
+The replication smoke also verifies that a standby can answer canonical
+BM25 queries exactly from the replicated deferred state without forcing
+a rebuild.
+
 ## Remaining Validation Gap
 
-The current unresolved validation gap is immediate crash recovery for
-existing metapage and delta-page updates. Clean restart is covered; the
-branch still needs a safer WAL strategy before the same confidence can
-be claimed for `pg_ctl stop -m immediate` or physical-replication
-replay of deferred delta metadata updates.
+The current unresolved gap is no longer basic durability for the current
+insert-delta slice. The remaining future work is broader:
+
+- richer long-run write/read benchmarking under sustained churn
+- extending the same guarantees to update/delete-aware mutable
+  maintenance paths

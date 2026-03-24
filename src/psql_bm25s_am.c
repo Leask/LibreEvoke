@@ -1272,7 +1272,12 @@ psql_bm25s_am_write_new_page(Relation indexRelation, const void *contents, Size 
     MarkBufferDirty(buffer);
     if (RelationNeedsWAL(indexRelation))
     {
-        log_newpage_buffer(buffer, true);
+        /*
+         * These pages store raw custom payload in PageGetContents() and do
+         * not maintain the standard pd_lower/pd_upper item layout, so WAL
+         * must treat them as non-standard full-page images.
+         */
+        log_newpage_buffer(buffer, false);
     }
     UnlockReleaseBuffer(buffer);
 }
@@ -1390,7 +1395,7 @@ psql_bm25s_am_note_delta_record(
             MarkBufferDirty(buffer);
             if (RelationNeedsWAL(indexRelation))
             {
-                log_newpage_buffer(buffer, true);
+                log_newpage_buffer(buffer, false);
             }
             UnlockReleaseBuffer(buffer);
             appended = true;
@@ -1457,7 +1462,7 @@ psql_bm25s_am_note_delta_record(
     MarkBufferDirty(meta_buffer);
     if (RelationNeedsWAL(indexRelation))
     {
-        log_newpage_buffer(meta_buffer, true);
+        log_newpage_buffer(meta_buffer, false);
     }
     UnlockReleaseBuffer(meta_buffer);
 }
@@ -2378,7 +2383,7 @@ psql_bm25s_am_set_meta_flags(
     MarkBufferDirty(buffer);
     if (RelationNeedsWAL(indexRelation))
     {
-        log_newpage_buffer(buffer, true);
+        log_newpage_buffer(buffer, false);
     }
     UnlockReleaseBuffer(buffer);
 }
@@ -2423,7 +2428,7 @@ psql_bm25s_am_note_maintenance_activity(
     MarkBufferDirty(buffer);
     if (RelationNeedsWAL(indexRelation))
     {
-        log_newpage_buffer(buffer, true);
+        log_newpage_buffer(buffer, false);
     }
     UnlockReleaseBuffer(buffer);
 }

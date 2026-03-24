@@ -514,10 +514,10 @@ The current working plan is:
    - update/delete-aware compaction still remains future work
 5. replication, crash-recovery, and restart validation for the new
    format
-   - status: in progress
-   - restart smoke coverage is implemented
-   - immediate crash recovery and physical replication review still
-     remain open
+   - status: completed for the current deferred-insert v2 slice
+   - clean restart smoke is implemented
+   - immediate crash-recovery smoke is implemented
+   - local physical replication smoke is implemented
 
 The current branch now has the first safe persisted-delta slice for
 insert-heavy maintenance, but it is not yet a fully mutable segment
@@ -597,10 +597,17 @@ This is still the intended first-stage tradeoff:
 - allow bounded deferred pure-insert maintenance to stay exact without
   paying a first-read rebuild
 
-The main remaining v2 gap is crash/replication hardening for persisted
-delta metadata updates. Clean PostgreSQL restart is validated on the
-branch today; immediate crash recovery for the deferred-delta path still
-needs a safer WAL strategy before this part of v2 can be called closed.
+For the current deferred-insert v2 slice, the branch now has smoke
+coverage for:
+
+- clean restart
+- immediate crash recovery
+- local physical replication
+
+The remaining future work is no longer about basic durability of the
+current slice. It is about expanding the same guarantees to richer
+update/delete-aware mutable maintenance without giving back query-path
+performance.
 
 The benchmark summary is recorded in
 `docs/index-maintenance-2026-03-23.md`, with raw data in

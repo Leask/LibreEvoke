@@ -193,7 +193,7 @@ Observed result:
 
 ## Stage 5
 
-Status: in progress
+Status: completed
 
 Scope:
 
@@ -212,18 +212,25 @@ Delivered so far:
 
 - isolated restart smoke test for threshold-deferred maintenance in
   `scripts/test_v2_restart_smoke.py`
+- isolated immediate-crash recovery smoke test for threshold-deferred
+  insert deltas in `scripts/test_v2_crash_smoke.py`
+- isolated physical-replication smoke test for threshold-deferred insert
+  deltas in `scripts/test_v2_replication_smoke.py`
 - focused maintenance benchmark coverage in
   `scripts/benchmark_auto_maintenance.py`
 - documented maintenance-state and thresholded insert-vs-update
   behavior
 
-Remaining:
+Observed result:
 
-- immediate crash-recovery validation for existing metapage/delta-page
-  WAL updates
-- physical replication review for persisted delta pages
-- broader read/write benchmarking once crash-safe WAL for delta metadata
-  updates is in place
+- deferred insert-delta state now survives clean restart, immediate crash
+  recovery, and local physical replication in smoke coverage
+- canonical reads on standby stay exact without requiring a rebuild,
+  because the replicated deferred state uses the same bounded delta
+  overlay path as primary reads
+- the branch still needs broader long-run benchmarking in future work,
+  but the core durability and replication contract for the current v2
+  slice is now covered
 
 The branch should not move past stage 5 without proving that the v2
 design still protects the current read-path advantage.
