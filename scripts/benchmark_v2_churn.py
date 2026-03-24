@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import json
 import random
 import re
@@ -11,17 +12,17 @@ from dataclasses import dataclass
 import psycopg
 
 
-DB_NAME = 'psql_bm25s_v2_churn_bench'
-DOC_COUNT = 5000
-DOC_LEN = 24
-VOCAB_SIZE = 4000
-QUERY_COUNT = 100
-TOP_K = 20
-CYCLE_COUNT = 6
-INSERT_PER_CYCLE = 50
-UPDATE_PER_CYCLE = 50
-DELETE_PER_CYCLE = 50
-SEED = 20260324
+DEFAULT_DB_NAME = 'psql_bm25s_v2_churn_bench'
+DEFAULT_DOC_COUNT = 5000
+DEFAULT_DOC_LEN = 24
+DEFAULT_VOCAB_SIZE = 4000
+DEFAULT_QUERY_COUNT = 100
+DEFAULT_TOP_K = 20
+DEFAULT_CYCLE_COUNT = 6
+DEFAULT_INSERT_PER_CYCLE = 50
+DEFAULT_UPDATE_PER_CYCLE = 50
+DEFAULT_DELETE_PER_CYCLE = 50
+DEFAULT_SEED = 20260324
 
 
 @dataclass
@@ -38,19 +39,73 @@ class ModeConfig:
     reloptions: str
 
 
-def random_doc(rng: random.Random) -> list[int]:
-    return [rng.randrange(VOCAB_SIZE) for _ in range(DOC_LEN)]
+@dataclass
+class BenchmarkConfig:
+    db_name: str
+    doc_count: int
+    doc_len: int
+    vocab_size: int
+    query_count: int
+    top_k: int
+    cycle_count: int
+    insert_per_cycle: int
+    update_per_cycle: int
+    delete_per_cycle: int
+    seed: int
 
 
-def make_docs(count: int, rng: random.Random) -> list[tuple[int, list[int]]]:
-    return [(i + 1, random_doc(rng)) for i in range(count)]
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description='Run the v2 mixed-churn maintenance benchmark.'
+    )
+    parser.add_argument('--db-name', default=DEFAULT_DB_NAME)
+    parser.add_argument('--doc-count', type=int, default=DEFAULT_DOC_COUNT)
+    parser.add_argument('--doc-len', type=int, default=DEFAULT_DOC_LEN)
+    parser.add_argument('--vocab-size', type=int, default=DEFAULT_VOCAB_SIZE)
+    parser.add_argument('--query-count', type=int, default=DEFAULT_QUERY_COUNT)
+    parser.add_argument('--top-k', type=int, default=DEFAULT_TOP_K)
+    parser.add_argument('--cycle-count', type=int, default=DEFAULT_CYCLE_COUNT)
+    parser.add_argument(
+        '--insert-per-cycle',
+        type=int,
+        default=DEFAULT_INSERT_PER_CYCLE,
+    )
+    parser.add_argument(
+        '--update-per-cycle',
+        type=int,
+        default=DEFAULT_UPDATE_PER_CYCLE,
+    )
+    parser.add_argument(
+        '--delete-per-cycle',
+        type=int,
+        default=DEFAULT_DELETE_PER_CYCLE,
+    )
+    parser.add_argument('--seed', type=int, default=DEFAULT_SEED)
+    parser.add_argument('--output')
+    return parser.parse_args()
 
 
-def make_queries(count: int, rng: random.Random) -> list[list[int]]:
+def random_doc(rng: random.Random, cfg: BenchmarkConfig) -> list[int]:
+    return [rng.randrange(cfg.vocab_size) for _ in range(cfg.doc_len)]
+
+
+def make_docs(
+    count: int,
+    rng: random.Random,
+    cfg: BenchmarkConfig,
+) -> list[tuple[int, list[int]]]:
+    return [(i + 1, random_doc(rng, cfg)) for i in range(count)]
+
+
+def make_queries(
+    count: int,
+    rng: random.Random,
+    cfg: BenchmarkConfig,
+) -> list[list[int]]:
     queries: list[list[int]] = []
     for _ in range(count):
         query_len = rng.randint(2, 5)
-        queries.append([rng.randrange(VOCAB_SIZE) for _ in range(query_len)])
+        queries.append([rng.randrange(cfg.vocab_size) for _ in range(query_len)])
     return queries
 
 
@@ -58,6 +113,7 @@ def measure_query(
     cur: psycopg.Cursor,
     index_name: str,
     queries: list[list[int]],
+    top_k: int,
 ) -> QueryStats:
     latencies_ms: list[float] = []
     for query in queries:
@@ -72,7 +128,7 @@ def measure_query(
                 NULL
             )
             ''',
-            (index_name, query, TOP_K),
+            (index_name, query, top_k),
         )
         cur.fetchone()
         latencies_ms.append((time.perf_counter() - start) * 1000.0)
@@ -90,6 +146,16 @@ def maintenance_state(cur: psycopg.Cursor, index_name: str) -> str:
     cur.execute(
         '''
         SELECT public.psql_bm25s_index_maintenance_state(%s::regclass)
+        ''',
+        (index_name,),
+    )
+    return str(cur.fetchone()[0])
+
+
+def maintenance_policy(cur: psycopg.Cursor, index_name: str) -> str:
+    cur.execute(
+        '''
+        SELECT public.psql_bm25s_index_maintenance_policy(%s::regclass)
         ''',
         (index_name,),
     )
@@ -140,7 +206,7 @@ def vacuum_table(db_name: str, table_name: str) -> float:
 
 def apply_cycle(
     cur: psycopg.Cursor,
-    db_name: str,
+    cfg: BenchmarkConfig,
     mode: ModeConfig,
     rng: random.Random,
     next_id: int,
@@ -148,17 +214,17 @@ def apply_cycle(
 ) -> tuple[int, list[int], dict[str, object]]:
     insert_rows: list[tuple[int, list[int]]] = []
     update_rows: list[tuple[list[int], int]] = []
-    delete_ids = rng.sample(active_ids, DELETE_PER_CYCLE)
+    delete_ids = rng.sample(active_ids, cfg.delete_per_cycle)
     surviving_ids = [doc_id for doc_id in active_ids if doc_id not in delete_ids]
 
-    for _ in range(INSERT_PER_CYCLE):
-        insert_rows.append((next_id, random_doc(rng)))
+    for _ in range(cfg.insert_per_cycle):
+        insert_rows.append((next_id, random_doc(rng, cfg)))
         surviving_ids.append(next_id)
         next_id += 1
 
-    update_targets = rng.sample(surviving_ids, UPDATE_PER_CYCLE)
+    update_targets = rng.sample(surviving_ids, cfg.update_per_cycle)
     for doc_id in update_targets:
-        update_rows.append((random_doc(rng), doc_id))
+        update_rows.append((random_doc(rng, cfg), doc_id))
 
     start = time.perf_counter()
     cur.executemany(
@@ -176,13 +242,16 @@ def apply_cycle(
     cur.connection.commit()
     commit_ms = (time.perf_counter() - start) * 1000.0
 
-    vacuum_ms = vacuum_table(db_name, mode.table_name)
-    state = maintenance_state(cur, f'{mode.table_name}_bm25_idx')
+    vacuum_ms = vacuum_table(cfg.db_name, mode.table_name)
+    index_name = f'{mode.table_name}_bm25_idx'
+    state = maintenance_state(cur, index_name)
+    policy = maintenance_policy(cur, index_name)
 
     return next_id, surviving_ids, {
         'commit_ms': commit_ms,
         'vacuum_ms': vacuum_ms,
         'maintenance_state': state,
+        'maintenance_policy': policy,
         'rebuild_count': parse_rebuild_count(state),
     }
 
@@ -207,11 +276,8 @@ def summarize_mode(cycles: list[dict[str, object]]) -> dict[str, float]:
     }
 
 
-def main() -> None:
-    rng = random.Random(SEED)
-    docs = make_docs(DOC_COUNT, rng)
-    queries = make_queries(QUERY_COUNT, rng)
-    modes = [
+def default_modes() -> list[ModeConfig]:
+    return [
         ModeConfig(
             table_name='docs_auto_eager',
             reloptions=(
@@ -237,25 +303,38 @@ def main() -> None:
         ),
     ]
 
+
+def main() -> None:
+    args = parse_args()
+    cfg = BenchmarkConfig(
+        db_name=args.db_name,
+        doc_count=args.doc_count,
+        doc_len=args.doc_len,
+        vocab_size=args.vocab_size,
+        query_count=args.query_count,
+        top_k=args.top_k,
+        cycle_count=args.cycle_count,
+        insert_per_cycle=args.insert_per_cycle,
+        update_per_cycle=args.update_per_cycle,
+        delete_per_cycle=args.delete_per_cycle,
+        seed=args.seed,
+    )
+    rng = random.Random(cfg.seed)
+    docs = make_docs(cfg.doc_count, rng, cfg)
+    queries = make_queries(cfg.query_count, rng, cfg)
+    modes = default_modes()
+
     with psycopg.connect('dbname=postgres', autocommit=True) as conn:
         with conn.cursor() as cur:
-            cur.execute(f'DROP DATABASE IF EXISTS {DB_NAME}')
-            cur.execute(f'CREATE DATABASE {DB_NAME}')
+            cur.execute(f'DROP DATABASE IF EXISTS {cfg.db_name}')
+            cur.execute(f'CREATE DATABASE {cfg.db_name}')
 
     output: dict[str, object] = {
-        'db_name': DB_NAME,
-        'doc_count': DOC_COUNT,
-        'doc_len': DOC_LEN,
-        'query_count': QUERY_COUNT,
-        'top_k': TOP_K,
-        'cycle_count': CYCLE_COUNT,
-        'insert_per_cycle': INSERT_PER_CYCLE,
-        'update_per_cycle': UPDATE_PER_CYCLE,
-        'delete_per_cycle': DELETE_PER_CYCLE,
+        'config': asdict(cfg),
         'modes': {},
     }
 
-    with psycopg.connect(f'dbname={DB_NAME}') as conn:
+    with psycopg.connect(f'dbname={cfg.db_name}') as conn:
         with conn.cursor() as cur:
             cur.execute('CREATE EXTENSION psql_bm25s')
             for mode in modes:
@@ -264,30 +343,29 @@ def main() -> None:
 
             for mode in modes:
                 active_ids = [doc_id for doc_id, _ in docs]
-                next_id = DOC_COUNT + 1
+                next_id = cfg.doc_count + 1
                 baseline = measure_query(
                     cur,
                     f'{mode.table_name}_bm25_idx',
                     queries,
+                    cfg.top_k,
                 )
+                index_name = f'{mode.table_name}_bm25_idx'
+                baseline_state = maintenance_state(cur, index_name)
                 mode_cycles: list[dict[str, object]] = [{
                     'cycle': 0,
                     'query': asdict(baseline),
                     'commit_ms': 0.0,
                     'vacuum_ms': 0.0,
-                    'maintenance_state': maintenance_state(
-                        cur,
-                        f'{mode.table_name}_bm25_idx',
-                    ),
-                    'rebuild_count': parse_rebuild_count(
-                        maintenance_state(cur, f'{mode.table_name}_bm25_idx')
-                    ),
+                    'maintenance_state': baseline_state,
+                    'maintenance_policy': maintenance_policy(cur, index_name),
+                    'rebuild_count': parse_rebuild_count(baseline_state),
                 }]
 
-                for cycle in range(1, CYCLE_COUNT + 1):
+                for cycle in range(1, cfg.cycle_count + 1):
                     next_id, active_ids, cycle_info = apply_cycle(
                         cur,
-                        DB_NAME,
+                        cfg,
                         mode,
                         rng,
                         next_id,
@@ -295,17 +373,28 @@ def main() -> None:
                     )
                     cycle_info['cycle'] = cycle
                     cycle_info['query'] = asdict(
-                        measure_query(cur, f'{mode.table_name}_bm25_idx', queries)
+                        measure_query(cur, index_name, queries, cfg.top_k)
                     )
                     mode_cycles.append(cycle_info)
 
+                summary = summarize_mode(mode_cycles)
+                summary['maintenance_policy'] = maintenance_policy(
+                    cur,
+                    index_name,
+                )
                 output['modes'][mode.table_name] = {
                     'config': asdict(mode),
                     'cycles': mode_cycles,
-                    'summary': summarize_mode(mode_cycles),
+                    'summary': summary,
                 }
 
-    print(json.dumps(output, indent=2, sort_keys=True))
+    rendered = json.dumps(output, indent=2, sort_keys=True)
+    if args.output:
+        with open(args.output, 'w', encoding='utf-8') as f:
+            f.write(rendered)
+            f.write('\n')
+    else:
+        print(rendered)
 
 
 if __name__ == '__main__':

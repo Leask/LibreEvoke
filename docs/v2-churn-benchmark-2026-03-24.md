@@ -33,14 +33,16 @@ Compared maintenance modes:
 
 Raw data is stored in
 [`benchmarks/diagnostics/v2-churn-2026-03-24.json`](/Users/leask/Documents/II/psql_bm25s/benchmarks/diagnostics/v2-churn-2026-03-24.json).
+The benchmark now records the effective index maintenance policy through
+`psql_bm25s_index_maintenance_policy(regclass)` for each tested mode.
 
 ## Summary
 
-| Mode | Median QPS | Min QPS | Max QPS | Avg commit ms | Avg vacuum ms | Final rebuilds |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Eager auto | 17384.87 | 7067.16 | 22304.21 | 12.11 | 22.08 | 13 |
-| Threshold count | 11789.28 | 8409.63 | 19941.54 | 2.46 | 9.27 | 2 |
-| Threshold tuned | 19066.24 | 9255.44 | 20503.74 | 10.79 | 5.66 | 4 |
+| Mode | Effective policy | Median QPS | Min QPS | Max QPS | Avg commit ms | Avg vacuum ms | Final rebuilds |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Eager auto | threshold=`0`, delta-bytes=`0`, churn=`0` | 17156.33 | 7322.03 | 19661.32 | 12.18 | 23.44 | 13 |
+| Threshold count | threshold=`1000`, delta-bytes=`0`, churn=`0` | 8041.34 | 7346.30 | 13200.30 | 2.62 | 7.89 | 2 |
+| Threshold tuned | threshold=`1000`, delta-bytes=`50000`, churn=`0.05` | 19009.93 | 6778.24 | 26030.39 | 8.49 | 4.92 | 4 |
 
 ## Interpretation
 
@@ -51,14 +53,17 @@ The current tuned deferred policy is the strongest balance in this run.
   than eager maintenance.
 - Its average vacuum cost was much lower than eager maintenance, and its
   steady-state QPS stayed closer to the best cycles.
+- Its policy was also the cleanest practical balance in this run:
+  the churn-ratio guard kept deferred state from persisting all the way
+  to the end of the benchmark.
 
 The count-only deferred policy is cheaper on writes, but lets the
 overlay grow too long.
 
 - `docs_auto_threshold_count` had the lowest average commit cost.
-- But it allowed pending state to accumulate for several cycles:
-  - cycle 4 state:
-    `pending_writes=400, pending_deletes=400, delta_records=800, delta_bytes=49600`
+- But it allowed pending state to accumulate through the end:
+  - final state:
+    `pending_writes=100, pending_deletes=100, delta_records=200, delta_bytes=12400`
 - That reduced median QPS relative to the tuned mode.
 
 Eager maintenance still gives the cleanest state, but pays for it.
@@ -75,9 +80,10 @@ The new consolidation controls are doing useful work.
 - `auto_rebuild_delta_bytes` and `auto_rebuild_churn_ratio` help prevent
   long-lived deferred state from growing until it drags the query path
   down.
-- The tuned mode consolidated every two cycles in this run, which was a
-  better balance than either rebuilding constantly or letting the delta
-  state grow for five cycles.
+- The tuned mode still consolidated infrequently, but it did not leave
+  a deferred overlay behind at the end of the run.
+- That was a better balance than either rebuilding constantly or
+  allowing the cheaper count-only policy to stay deferred too long.
 
 That is the current practical takeaway for v2:
 
@@ -87,8 +93,9 @@ That is the current practical takeaway for v2:
 
 ## Next Step
 
-The next useful benchmark work is not another one-off run. It is a
-broader matrix:
+The next useful benchmark work is no longer another hand-edited one-off
+run. The harness is now parameterized, so the next step is a broader
+matrix:
 
 - larger corpora
 - different insert/update/delete ratios

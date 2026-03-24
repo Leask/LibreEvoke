@@ -275,7 +275,7 @@ the current slice. The remaining work is broader:
 
 - broader long-run churn benchmarks under heavier mixed
   insert/update/delete workloads
-  - initial harness now exists in `scripts/benchmark_v2_churn.py`
+  - a parameterized harness now exists in `scripts/benchmark_v2_churn.py`
 - more aggressive consolidation policies once overlay size or churn
   ratios grow beyond the current tuple-count, delta-byte, and churn-ratio
   threshold model
