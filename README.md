@@ -148,6 +148,15 @@ CREATE INDEX docs_bm25_idx
 SELECT psql_bm25s_refresh_index('docs_bm25_idx'::regclass);
 ```
 
+## Canonical Retrieval APIs
+
+Use these as the default exact BM25 entry points:
+
+- `psql_bm25s_search_ids_result(...)`
+- `psql_bm25s_search_tokens_result(...)`
+
+These are the clearest semantic surface and the main benchmark path.
+
 ## Query Model
 
 The extension exposes three layers of query surface:
@@ -319,24 +328,14 @@ The main README is intentionally short.
 
 For detailed documentation, start with:
 
-- docs directory:
-  [docs/](docs/)
-- getting started:
-  [docs/getting-started.md](docs/getting-started.md)
-- architecture and design:
-  [docs/architecture-and-design.md](docs/architecture-and-design.md)
-- API reference:
-  [docs/api-reference.md](docs/api-reference.md)
-- query semantics:
-  [docs/query-semantics.md](docs/query-semantics.md)
-- mutable index maintenance:
-  [docs/mutable-index-maintenance.md](docs/mutable-index-maintenance.md)
-- performance and benchmark detail:
-  [docs/performance/README.md](docs/performance/README.md)
-- testing and validation:
-  [docs/testing-and-validation.md](docs/testing-and-validation.md)
-- competitive analysis:
-  [docs/analysis/README.md](docs/analysis/README.md)
+- [Documentation Root](docs/)
+- [Architecture and Design](docs/architecture-and-design.md)
+- [API Reference](docs/api-reference.md)
+- [Query Semantics](docs/query-semantics.md)
+- [Mutable Index Maintenance](docs/mutable-index-maintenance.md)
+- [Performance and Benchmarks](docs/performance/README.md)
+- [Testing and Validation](docs/testing-and-validation.md)
+- [Competitive Analysis](docs/analysis/README.md)
 
 ## Future Work
 
