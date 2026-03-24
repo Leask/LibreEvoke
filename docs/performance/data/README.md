@@ -2,6 +2,12 @@
 
 This directory is organized into three groups.
 
+Quick links:
+
+- [canonical/](canonical/)
+- [diagnostics/](diagnostics/)
+- [archive/](archive/)
+
 ## `canonical/`
 
 These are the benchmark raw data files that should be treated as the

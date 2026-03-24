@@ -319,12 +319,22 @@ The main README is intentionally short.
 
 For detailed documentation, start with:
 
+- docs directory:
+  [docs/](docs/)
 - getting started:
   [docs/getting-started.md](docs/getting-started.md)
 - architecture and design:
   [docs/architecture-and-design.md](docs/architecture-and-design.md)
+- API reference:
+  [docs/api-reference.md](docs/api-reference.md)
+- query semantics:
+  [docs/query-semantics.md](docs/query-semantics.md)
+- mutable index maintenance:
+  [docs/mutable-index-maintenance.md](docs/mutable-index-maintenance.md)
 - performance and benchmark detail:
   [docs/performance/README.md](docs/performance/README.md)
+- testing and validation:
+  [docs/testing-and-validation.md](docs/testing-and-validation.md)
 - competitive analysis:
   [docs/analysis/README.md](docs/analysis/README.md)
 
