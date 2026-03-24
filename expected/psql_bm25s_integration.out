@@ -1196,9 +1196,9 @@ WHERE id = 1;
 SELECT public.psql_bm25s_index_maintenance_state(
     'bm25_it.docs_ids_auto_threshold_update_bm25_idx'::regclass
 );
-                                             psql_bm25s_index_maintenance_state                                             
-----------------------------------------------------------------------------------------------------------------------------
- psql_bm25s_maintenance_state(rebuilds=1, pending_writes=1, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)
+                                             psql_bm25s_index_maintenance_state                                              
+-----------------------------------------------------------------------------------------------------------------------------
+ psql_bm25s_maintenance_state(rebuilds=1, pending_writes=1, pending_deletes=0, delta_records=1, delta_bytes=32, stale=false)
 (1 row)
 
 SELECT *
@@ -1216,9 +1216,9 @@ FROM public.psql_bm25s_search_ids_result(
 SELECT public.psql_bm25s_index_maintenance_state(
     'bm25_it.docs_ids_auto_threshold_update_bm25_idx'::regclass
 );
-                                             psql_bm25s_index_maintenance_state                                             
-----------------------------------------------------------------------------------------------------------------------------
- psql_bm25s_maintenance_state(rebuilds=2, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)
+                                             psql_bm25s_index_maintenance_state                                              
+-----------------------------------------------------------------------------------------------------------------------------
+ psql_bm25s_maintenance_state(rebuilds=1, pending_writes=1, pending_deletes=0, delta_records=1, delta_bytes=32, stale=false)
 (1 row)
 
 CREATE TABLE docs_ids_auto_threshold_delete (

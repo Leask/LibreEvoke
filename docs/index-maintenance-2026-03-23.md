@@ -29,35 +29,35 @@ Raw output is stored in
 
 | Mode | Phase | Avg ms | P50 ms | P95 ms | QPS |
 | --- | --- | ---: | ---: | ---: | ---: |
-| Manual | Before writes | 0.1404 | 0.0960 | 0.3338 | 7123.92 |
-| Auto | Before writes | 0.1004 | 0.0923 | 0.1689 | 9958.59 |
-| Manual | After insert + refresh | 0.0919 | 0.0817 | 0.1519 | 10878.63 |
-| Auto | After insert | 0.0784 | 0.0736 | 0.1193 | 12754.26 |
-| Threshold auto | After insert | 0.0748 | 0.0655 | 0.1438 | 13365.08 |
-| Manual | After update + refresh | 0.1126 | 0.0689 | 0.1621 | 8884.48 |
-| Auto | After update | 0.0788 | 0.0770 | 0.1292 | 12695.93 |
-| Threshold auto | After update | 0.1845 | 0.1278 | 0.3709 | 5419.72 |
-| Manual | After delete, before vacuum | 0.0810 | 0.0755 | 0.1325 | 12352.90 |
-| Auto | After delete, before vacuum | 0.0785 | 0.0773 | 0.1308 | 12743.97 |
-| Manual | After delete + refresh | 0.0869 | 0.0765 | 0.1545 | 11502.96 |
-| Auto | After delete + vacuum | 0.0795 | 0.0680 | 0.1346 | 12586.27 |
-| Threshold auto | After delete + vacuum | 0.2830 | 0.2354 | 0.5714 | 3533.38 |
+| Manual | Before writes | 0.0714 | 0.0348 | 0.2264 | 14011.21 |
+| Auto | Before writes | 0.0427 | 0.0375 | 0.0684 | 23407.72 |
+| Manual | After insert + refresh | 0.0563 | 0.0425 | 0.1150 | 17751.97 |
+| Auto | After insert | 0.0506 | 0.0432 | 0.0732 | 19774.11 |
+| Threshold auto | After insert | 0.0650 | 0.0384 | 0.1431 | 15388.39 |
+| Manual | After update + refresh | 0.0423 | 0.0307 | 0.0913 | 23652.94 |
+| Auto | After update | 0.0395 | 0.0360 | 0.0569 | 25286.46 |
+| Threshold auto | After update | 0.0433 | 0.0400 | 0.0635 | 23083.06 |
+| Manual | After delete, before vacuum | 0.0415 | 0.0379 | 0.0641 | 24097.35 |
+| Auto | After delete, before vacuum | 0.0433 | 0.0386 | 0.0673 | 23102.82 |
+| Manual | After delete + refresh | 0.0458 | 0.0382 | 0.0623 | 21834.48 |
+| Auto | After delete + vacuum | 0.0469 | 0.0401 | 0.0706 | 21315.26 |
+| Threshold auto | After delete + vacuum | 0.0601 | 0.0382 | 0.1440 | 16641.26 |
 
 Write-side timing:
 
-- manual insert batch + commit: `2.88 ms`
-- automatic insert batch + commit: `16.12 ms`
-- thresholded insert batch + commit: `2.57 ms`
-- manual update batch + commit: `2.40 ms`
-- automatic update batch + commit: `17.22 ms`
-- thresholded update batch + commit: `2.92 ms`
-- automatic insert + update in one top-level transaction: `24.09 ms`
-- manual delete batch + commit: `0.89 ms`
-- automatic delete batch + commit: `0.87 ms`
-- thresholded delete batch + commit: `4.41 ms`
-- manual vacuum after deletes: `6.13 ms`
-- automatic vacuum after deletes: `84.92 ms`
-- thresholded vacuum after deletes: `29.52 ms`
+- manual insert batch + commit: `2.34 ms`
+- automatic insert batch + commit: `14.44 ms`
+- thresholded insert batch + commit: `2.26 ms`
+- manual update batch + commit: `7.88 ms`
+- automatic update batch + commit: `12.81 ms`
+- thresholded update batch + commit: `2.55 ms`
+- automatic insert + update in one top-level transaction: `18.15 ms`
+- manual delete batch + commit: `0.76 ms`
+- automatic delete batch + commit: `0.96 ms`
+- thresholded delete batch + commit: `0.83 ms`
+- manual vacuum after deletes: `4.88 ms`
+- automatic vacuum after deletes: `23.89 ms`
+- thresholded vacuum after deletes: `5.87 ms`
 
 The new auto-maintain transaction metric is important: batching an
 insert and an update into one transaction now costs less than two
@@ -73,26 +73,26 @@ Threshold scheduling result:
     `2.79 ms`
   - maintenance state after the query is unchanged:
     `rebuilds=1, pending_writes=100, pending_deletes=0, delta_records=100, delta_bytes=12000, stale=false`
-- update-heavy deferred maintenance remains conservative:
+- update-heavy deferred maintenance now uses the same bounded overlay
+  strategy:
   - maintenance state after update commit:
-    `rebuilds=1, pending_writes=98, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false`
+    `rebuilds=1, pending_writes=98, pending_deletes=0, delta_records=98, delta_bytes=11760, stale=false`
   - first canonical query after that deferred update commit:
-    `22.03 ms`
-  - maintenance state after the query:
-    `rebuilds=2, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false`
+    `2.70 ms`
+  - maintenance state after the query is unchanged:
+    `rebuilds=1, pending_writes=98, pending_deletes=0, delta_records=98, delta_bytes=11760, stale=false`
 - delete-heavy deferred maintenance now uses exact vacuum-driven
   tombstones:
   - maintenance state after delete + vacuum:
     `rebuilds=1, pending_writes=0, pending_deletes=95, delta_records=95, delta_bytes=380, stale=false`
   - first canonical query after that deferred delete maintenance:
-    `10.32 ms`
+    `3.03 ms`
   - maintenance state after the query is unchanged:
     `rebuilds=1, pending_writes=0, pending_deletes=95, delta_records=95, delta_bytes=380, stale=false`
 
-This is now the intended threshold tradeoff: pure inserts use the new
-bounded persisted overlay and avoid first-read rebuilds; vacuum-driven
-deletes now do the same, while updates still prefer exact
-rebuild-on-read over a riskier mutable path.
+This is now the intended threshold tradeoff: inserts, updates, and
+vacuum-driven deletes all use the new bounded persisted overlay and
+avoid first-read rebuilds, while keeping the canonical query path exact.
 
 Behavioral difference:
 
@@ -134,10 +134,10 @@ but it preserves:
 - normal PostgreSQL index storage and WAL behavior
 - backend-local cache correctness through persisted cache epochs
 
-The main remaining limitation is still update-heavy churn. Right after
-`DELETE`, query-time visibility is already correct and exact corpus
-statistics now become deferred-overlay exact after the next ordinary
-`VACUUM`; updates still fall back to rebuild-on-read.
+The main remaining limitation is no longer basic update handling.
+Instead, it is long-run churn behavior: how overlay size, repeated
+updates, and repeated vacuum cycles should consolidate over time without
+giving back the current read-path advantage.
 
 ## Restart Smoke
 
@@ -145,9 +145,9 @@ The branch now also has a restart smoke script:
 
 - [`scripts/test_v2_restart_smoke.py`](/Users/leask/Documents/II/psql_bm25s/scripts/test_v2_restart_smoke.py)
 
-It validates that threshold-deferred insert and delete states survive a
-PostgreSQL restart and that the first canonical query after restart
-returns exact results through the persisted overlay path.
+It validates that threshold-deferred insert, update, and delete states
+survive a PostgreSQL restart and that the first canonical query after
+restart returns exact results through the persisted overlay path.
 
 ## Crash And Replication Smoke
 
@@ -156,22 +156,24 @@ The branch now also has:
 - [`scripts/test_v2_crash_smoke.py`](/Users/leask/Documents/II/psql_bm25s/scripts/test_v2_crash_smoke.py)
 - [`scripts/test_v2_replication_smoke.py`](/Users/leask/Documents/II/psql_bm25s/scripts/test_v2_replication_smoke.py)
 
-These validate that the same deferred insert/delete states survive:
+These validate that the same deferred insert/update/delete states
+survive:
 
-- `pg_ctl stop -m immediate` crash recovery for deferred inserts, plus
-  checkpointed immediate-crash validation for vacuum-materialized
-  tombstones
+- `pg_ctl stop -m immediate` crash recovery for deferred inserts and
+  deferred updates, plus checkpointed immediate-crash validation for
+  vacuum-materialized tombstones
 - local physical replication to a hot standby
 
 The replication smoke also verifies that a standby can answer canonical
-BM25 queries exactly from replicated deferred insert and delete states
-without forcing a rebuild.
+BM25 queries exactly from replicated deferred insert, update, and delete
+states without forcing a rebuild.
 
 ## Remaining Validation Gap
 
 The current unresolved gap is no longer basic durability for the current
-insert/delete deferred slice. The remaining future work is broader:
+insert/update/delete deferred slice. The remaining future work is
+broader:
 
 - richer long-run write/read benchmarking under sustained churn
-- extending the same guarantees to update-aware mutable maintenance
-  paths
+- stronger consolidation policies once churn or deferred overlay size
+  grows beyond the current threshold model

@@ -26,6 +26,7 @@
 #include "utils/array.h"
 #include "utils/builtins.h"
 #include "utils/catcache.h"
+#include "utils/hsearch.h"
 #include "utils/memutils.h"
 #include "utils/rel.h"
 #include "utils/snapmgr.h"
@@ -73,6 +74,12 @@ typedef struct psql_bm25s_docid_builder
     size_t len;
     size_t capacity;
 } psql_bm25s_docid_builder;
+
+typedef struct psql_bm25s_am_tid_doc_map_entry
+{
+    ItemPointerData tid;
+    uint32_t doc_id;
+} psql_bm25s_am_tid_doc_map_entry;
 
 typedef struct psql_bm25s_am_build_state
 {
@@ -291,10 +298,6 @@ static IndexBuildResult *psql_bm25s_am_build_common(
     IndexInfo *indexInfo
 );
 static void psql_bm25s_am_xact_callback(XactEvent event, void *arg);
-static bool psql_bm25s_am_tuple_is_updated_version(
-    Relation heapRelation,
-    ItemPointer heap_tid
-);
 static bool psql_bm25s_am_can_use_delta_overlay(
     const psql_bm25s_am_meta_page *meta
 );
@@ -318,6 +321,13 @@ static void psql_bm25s_am_cache_load_overlay(
     psql_bm25s_am_cache_entry *entry,
     Relation indexRelation,
     const psql_bm25s_am_meta_page *meta
+);
+static void psql_bm25s_am_mark_replaced_docs(
+    Relation indexRelation,
+    const psql_bm25s_am_payload *payload,
+    const psql_bm25s_tid_builder *delta_tids,
+    bool *deleted_docs,
+    size_t total_docs
 );
 
 static relopt_kind psql_bm25s_relopt_kind = RELOPT_KIND_LOCAL;
@@ -2157,6 +2167,17 @@ psql_bm25s_am_cache_load_overlay(
         deleted_docs[deleted_doc_ids.doc_ids[i]] = true;
     }
 
+    if (deleted_docs != NULL)
+    {
+        psql_bm25s_am_mark_replaced_docs(
+            indexRelation,
+            &payload,
+            &delta_tids,
+            deleted_docs,
+            payload.meta.num_docs + delta_tids.len
+        );
+    }
+
     if (meta->source_type == INT4ARRAYOID)
     {
         psql_bm25s_am_reconstruct_ids_from_index(&base_index, &base_id_docs);
@@ -2335,54 +2356,137 @@ psql_bm25s_am_cache_load_overlay(
     }
 }
 
-static bool
-psql_bm25s_am_tuple_is_updated_version(
-    Relation heapRelation,
-    ItemPointer heap_tid
+static void
+psql_bm25s_am_mark_replaced_docs(
+    Relation indexRelation,
+    const psql_bm25s_am_payload *payload,
+    const psql_bm25s_tid_builder *delta_tids,
+    bool *deleted_docs,
+    size_t total_docs
 )
 {
-    TupleTableSlot *slot;
-    bool fetched;
-    bool is_updated = true;
+    HASHCTL hash_ctl;
+    HTAB *tid_to_doc_id;
+    Relation heap_relation;
+    TableScanDesc scan = NULL;
+    Oid heap_oid;
+    size_t i;
 
-    slot = table_slot_create(heapRelation, NULL);
+    if (payload == NULL || deleted_docs == NULL || total_docs == 0)
+    {
+        return;
+    }
+
+    memset(&hash_ctl, 0, sizeof(hash_ctl));
+    hash_ctl.keysize = sizeof(ItemPointerData);
+    hash_ctl.entrysize = sizeof(psql_bm25s_am_tid_doc_map_entry);
+    tid_to_doc_id = hash_create(
+        "psql_bm25s delta overlay tids",
+        (long) Max(total_docs, (size_t) 16),
+        &hash_ctl,
+        HASH_ELEM | HASH_BLOBS
+    );
+
+    for (i = 0; i < payload->meta.num_docs; i++)
+    {
+        psql_bm25s_am_tid_doc_map_entry *entry;
+
+        if (!ItemPointerIsValid(&payload->doc_tids[i]))
+        {
+            continue;
+        }
+
+        entry = hash_search(
+            tid_to_doc_id,
+            &payload->doc_tids[i],
+            HASH_ENTER,
+            NULL
+        );
+        entry->doc_id = (uint32_t) i;
+    }
+    for (i = 0; i < delta_tids->len; i++)
+    {
+        psql_bm25s_am_tid_doc_map_entry *entry;
+        size_t doc_id = payload->meta.num_docs + i;
+
+        if (!ItemPointerIsValid(&delta_tids->tids[i]))
+        {
+            continue;
+        }
+
+        entry = hash_search(
+            tid_to_doc_id,
+            &delta_tids->tids[i],
+            HASH_ENTER,
+            NULL
+        );
+        entry->doc_id = (uint32_t) doc_id;
+    }
+
+    heap_oid = IndexGetRelation(RelationGetRelid(indexRelation), false);
+    heap_relation = table_open(heap_oid, AccessShareLock);
+
     PG_TRY();
     {
-        HeapTuple tuple = NULL;
-        bool should_free = false;
+        scan = table_beginscan(heap_relation, SnapshotAny, 0, NULL);
 
-        fetched = table_tuple_fetch_row_version(
-            heapRelation,
-            heap_tid,
-            SnapshotAny,
-            slot
-        );
-        if (fetched)
+        for (i = 0; i < total_docs; i++)
         {
-            tuple = ExecFetchSlotHeapTuple(slot, false, &should_free);
-            if (tuple != NULL && tuple->t_data != NULL)
+            ItemPointerData current_tid;
+            ItemPointerData latest_tid;
+            psql_bm25s_am_tid_doc_map_entry *target;
+
+            if (deleted_docs[i])
             {
-                is_updated = (tuple->t_data->t_infomask & HEAP_UPDATED) != 0;
+                continue;
+            }
+
+            if (i < payload->meta.num_docs)
+            {
+                current_tid = payload->doc_tids[i];
             }
             else
             {
-                is_updated = false;
+                current_tid = delta_tids->tids[i - payload->meta.num_docs];
             }
-            if (should_free && tuple != NULL)
+
+            if (!ItemPointerIsValid(&current_tid) ||
+                !table_tuple_tid_valid(scan, &current_tid))
             {
-                heap_freetuple(tuple);
+                continue;
+            }
+
+            latest_tid = current_tid;
+            table_tuple_get_latest_tid(scan, &latest_tid);
+            if (ItemPointerEquals(&latest_tid, &current_tid))
+            {
+                continue;
+            }
+
+            target = hash_search(tid_to_doc_id, &latest_tid, HASH_FIND, NULL);
+            if (target != NULL && target->doc_id != (uint32_t) i)
+            {
+                deleted_docs[i] = true;
             }
         }
-        ExecDropSingleTupleTableSlot(slot);
+
+        table_endscan(scan);
+        scan = NULL;
+        table_close(heap_relation, AccessShareLock);
     }
     PG_CATCH();
     {
-        ExecDropSingleTupleTableSlot(slot);
+        if (scan != NULL)
+        {
+            table_endscan(scan);
+        }
+        table_close(heap_relation, AccessShareLock);
+        hash_destroy(tid_to_doc_id);
         PG_RE_THROW();
     }
     PG_END_TRY();
 
-    return is_updated;
+    hash_destroy(tid_to_doc_id);
 }
 
 static void
@@ -3113,11 +3217,9 @@ psql_bm25s_aminsert(
     IndexInfo *indexInfo
 )
 {
-    (void) values;
-    (void) isnull;
-    (void) heap_tid;
     (void) heapRelation;
     (void) checkUnique;
+    (void) indexUnchanged;
 
     psql_bm25s_init_reloptions();
     psql_bm25s_am_note_maintenance_activity(indexRelation, 1, 0);
@@ -3127,10 +3229,7 @@ psql_bm25s_aminsert(
         int rebuild_threshold;
 
         rebuild_threshold = psql_bm25s_am_rebuild_threshold(indexRelation);
-        if (rebuild_threshold > 0 &&
-            !isnull[0] &&
-            !indexUnchanged &&
-            !psql_bm25s_am_tuple_is_updated_version(heapRelation, heap_tid))
+        if (rebuild_threshold > 0 && !isnull[0])
         {
             struct varlena *value_copy;
 

@@ -286,14 +286,18 @@ branch:
 - default indexes use `auto_maintain = true`
 - on `main`, `INSERT` and `UPDATE` trigger a statement-end full rebuild
   of the BM25 index
-- on `v2/index-maintenance`, `INSERT` and `UPDATE` are still exact but
-  are batched across a top-level transaction, with flush-on-read if the
-  same transaction queries before commit
-- this keeps the query path exact for inserts and updates without
-  requiring manual refresh
+- on `v2/index-maintenance`, `INSERT`, `UPDATE`, and `DELETE` stay exact
+  through a mix of top-level batching, bounded persisted overlays, and
+  vacuum-driven tombstones
+- threshold-deferred `INSERT` and `UPDATE` commits can now remain
+  deferred across later canonical reads without forcing a rebuild, as
+  long as the bounded overlay state is still representable
+- threshold-deferred `DELETE` remains visibility-correct immediately and
+  becomes overlay-exact after normal `VACUUM` materializes tombstones
 - with `auto_maintain = true`, `DELETE` remains visibility-correct
-  immediately, and a normal `VACUUM` performs an exact rebuild so
-  delete-driven corpus statistics catch up automatically
+  immediately, and a normal `VACUUM` materializes exact tombstones so
+  delete-driven corpus statistics catch up automatically through the
+  same bounded overlay path
 - backend-local caches are invalidated through a persisted cache epoch,
   so repeated queries safely reload the rebuilt index state
 - `auto_maintain = false` keeps the old manual mode:
@@ -466,7 +470,7 @@ before the next read, while keeping the read contract exact.
 ### V2 milestone 5: persisted bounded overlays
 
 The branch now has the first safe base-plus-delta slice for append-style
-writes and vacuum-driven deletes.
+writes, update churn, and vacuum-driven deletes.
 
 Current behavior:
 
@@ -478,21 +482,23 @@ Current behavior:
   from the stored base payload plus the bounded pending delta
 - the overlay stays on the same native C retrieval path used by the
   canonical `_result(...)` APIs and ordered scans
+- threshold-deferred updates now persist the new-version document value
+  in the same delta area
+- canonical BM25 reads no longer rebuild on first read when the pending
+  state is a bounded update overlay
+- the overlay identifies replaced older documents by following heap
+  update chains to their latest tuple versions during overlay build
 - threshold-deferred deletes now persist exact tombstone records during
   normal `VACUUM`
 - canonical BM25 reads no longer rebuild on first read when the pending
-  state is a bounded pure-delete or insert-plus-delete overlay
-- threshold-deferred updates are still handled conservatively:
-  - they keep exact semantics
-  - they do not use the deferred overlay path
-  - the first canonical query still rebuilds when the pending state is
-    not a bounded insert/delete overlay
+  state is a bounded pure-delete, insert-plus-delete, or
+  update-plus-delete overlay
 
 This is the current v2 compromise:
 
-- inserts and vacuum-materialized deletes get the first real
-  mutable-storage path
-- updates stay on the safer rebuild path
+- inserts, updates, and vacuum-materialized deletes all use the same
+  exact bounded overlay path when the pending state remains within the
+  configured threshold
 - query performance remains the highest-priority constraint
 
 ### Planned v2 stages
@@ -509,25 +515,26 @@ The current working plan is:
    - reduce rebuild amplification only when correctness and cache
      invalidation remain explicit
 3. immutable base index plus mergeable delta design
-   - status: completed for bounded insert and delete overlays
-   - persisted insert deltas and vacuum-driven tombstones now build
-     exact in-memory overlays instead of forcing first-read rebuilds
-   - updates still fall back to rebuild-on-read
+   - status: completed for bounded insert, update, and delete overlays
+   - persisted insert/update deltas and vacuum-driven tombstones now
+     build exact in-memory overlays instead of forcing first-read
+     rebuilds
 4. threshold merge / consolidation and delete-aware compaction
    - status: completed for threshold-bounded overlay consolidation
-   - `auto_rebuild_threshold` now bounds persisted insert/delete overlay
-     growth
+   - `auto_rebuild_threshold` now bounds persisted
+     insert/update/delete overlay growth
    - update-aware compaction still remains future work
 5. replication, crash-recovery, and restart validation for the new
    format
-   - status: completed for the current deferred insert/delete v2 slice
+   - status: completed for the current deferred insert/update/delete v2
+     slice
    - clean restart smoke is implemented
    - immediate crash-recovery smoke is implemented
    - local physical replication smoke is implemented
 
 The current branch now has the first safe persisted-overlay slice for
-insert/delete-heavy maintenance, but it is not yet a fully mutable
-segment engine.
+insert/update/delete-heavy maintenance, but it is not yet a fully
+mutable segment engine.
 
 ## Index Maintenance Benchmark
 
@@ -546,50 +553,51 @@ Representative results from the current `v2/index-maintenance`
 checkpoint:
 
 - query throughput stayed in the same range:
-  - manual mode before writes: `7.1k QPS`
-  - automatic mode before writes: `10.0k QPS`
-  - automatic mode after insert: `12.8k QPS`
-  - automatic mode after update: `12.7k QPS`
-  - automatic mode after delete: `12.7k QPS`
-  - automatic mode after delete + vacuum: `12.6k QPS`
+  - manual mode before writes: `14.0k QPS`
+  - automatic mode before writes: `23.4k QPS`
+  - automatic mode after insert: `19.8k QPS`
+  - automatic mode after update: `25.3k QPS`
+  - automatic mode after delete: `23.1k QPS`
+  - automatic mode after delete + vacuum: `21.3k QPS`
 - the query hot path did not require any SQL/SPI fallback or extra
   per-query rebuild work
 - maintenance cost increased sharply, by design:
-  - manual mode insert batch + commit: `3.64 ms`
-  - automatic mode insert batch + commit: `11.91 ms`
-  - manual mode update batch + commit: `2.37 ms`
-  - automatic mode update batch + commit: `12.49 ms`
-  - manual mode delete batch + commit: `0.74 ms`
-  - automatic mode delete batch + commit: `0.81 ms`
-  - manual mode vacuum after deletes: `4.91 ms`
-  - automatic mode vacuum after deletes: `26.22 ms`
+  - manual mode insert batch + commit: `2.34 ms`
+  - automatic mode insert batch + commit: `14.44 ms`
+  - manual mode update batch + commit: `7.88 ms`
+  - automatic mode update batch + commit: `12.81 ms`
+  - manual mode delete batch + commit: `0.76 ms`
+  - automatic mode delete batch + commit: `0.96 ms`
+  - manual mode vacuum after deletes: `4.88 ms`
+  - automatic mode vacuum after deletes: `23.89 ms`
 - transaction batching reduces rebuild amplification for grouped writes:
-  - one auto-maintain transaction with insert + update: `14.56 ms`
+  - one auto-maintain transaction with insert + update: `18.15 ms`
   - the same work as two separate auto-maintain batches would cost about
-    `24.40 ms`
+    `27.25 ms`
   - the post-transaction maintenance state is exact:
     `rebuilds=2, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false`
-- threshold scheduling now separates insert and update behavior:
-  - thresholded insert batch + commit: `2.57 ms`
+- threshold scheduling now keeps insert, update, and delete overlays
+  bounded while preserving exact canonical reads:
+  - thresholded insert batch + commit: `2.26 ms`
   - maintenance state after commit:
     `rebuilds=1, pending_writes=100, pending_deletes=0, delta_records=100, delta_bytes=12000, stale=false`
   - first canonical query after that deferred insert commit:
-    `2.79 ms`
+    `3.21 ms`
   - maintenance state after the query remains deferred:
     `rebuilds=1, pending_writes=100, pending_deletes=0, delta_records=100, delta_bytes=12000, stale=false`
-  - thresholded update batch + commit: `2.92 ms`
+  - thresholded update batch + commit: `2.55 ms`
   - maintenance state after that deferred update commit:
-    `rebuilds=1, pending_writes=98, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false`
+    `rebuilds=1, pending_writes=98, pending_deletes=0, delta_records=98, delta_bytes=11760, stale=false`
   - first canonical query after that deferred update commit:
-    `22.03 ms`
-  - maintenance state after the update-triggered rebuild:
-    `rebuilds=2, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false`
+    `2.70 ms`
+  - maintenance state after the query remains deferred:
+    `rebuilds=1, pending_writes=98, pending_deletes=0, delta_records=98, delta_bytes=11760, stale=false`
   - thresholded delete batch + commit: `4.41 ms`
-  - vacuum to materialize exact tombstones: `29.52 ms`
+  - vacuum to materialize exact tombstones: `5.87 ms`
   - maintenance state after vacuum:
     `rebuilds=1, pending_writes=0, pending_deletes=95, delta_records=95, delta_bytes=380, stale=false`
   - first canonical query after that deferred delete maintenance:
-    `10.32 ms`
+    `3.03 ms`
   - maintenance state after the query remains deferred:
     `rebuilds=1, pending_writes=0, pending_deletes=95, delta_records=95, delta_bytes=380, stale=false`
 - manual mode still fails safe after writes:
@@ -608,22 +616,26 @@ This is still the intended first-stage tradeoff:
   changing canonical read semantics
 - add the exact-stats payload required for future v2 maintenance work
   without regressing the read path
-- allow bounded deferred insert/delete maintenance to stay exact without
-  forcing an immediate rebuild
+- allow bounded deferred insert/update/delete maintenance to stay exact
+  without forcing an immediate rebuild
 
-For the current deferred insert/delete v2 slice, the branch now has
+For the current deferred insert/update/delete v2 slice, the branch now
+has
 smoke
 coverage for:
 
-- clean restart for persisted inserts and vacuum-driven tombstones
-- immediate crash recovery for persisted inserts, plus checkpointed
-  immediate crash coverage for vacuum-materialized tombstones
-- local physical replication for persisted inserts and vacuum-driven
+- clean restart for persisted inserts, updates, and vacuum-driven
   tombstones
+- immediate crash recovery for persisted inserts and updates, plus
+  checkpointed immediate crash coverage for vacuum-materialized
+  tombstones
+- local physical replication for persisted inserts, updates, and
+  vacuum-driven tombstones
 
-The remaining future work is no longer about basic durability of the
-current slice. It is about expanding the same guarantees to update-aware
-mutable maintenance without giving back query-path performance.
+The remaining future work is no longer about basic durability or basic
+update awareness for the current slice. It is about longer-run churn
+benchmarking and more aggressive consolidation policies without giving
+back query-path performance.
 
 The benchmark summary is recorded in
 `docs/index-maintenance-2026-03-23.md`, with raw data in
@@ -778,9 +790,10 @@ Implemented:
 
 Not yet implemented:
 
-- a true v2 mutable-maintenance path beyond full rebuilds
-- base-plus-delta segment maintenance
-- threshold merge / consolidation for delta maintenance
+- a fully general mutable segment engine beyond the current bounded
+  insert/update/delete overlay path
+- unconstrained long-running delta compaction beyond the current
+  threshold-bounded consolidation model
 - immediate delete-driven corpus-statistics maintenance without vacuum
 - delete-triggered eager invalidation before vacuum
 - generic filtered ranked scans beyond the current `@@`-centered path
@@ -791,8 +804,7 @@ Not yet implemented:
 - phrase-optimized positional storage
 - raw-text fragment extraction beyond the current token-stream
   presentation helpers
-- replication-specific end-to-end test automation
-- broader restart/crash-recovery automation for v2 deferred maintenance
+- broader end-to-end churn automation for the v2 maintenance path
 
 This is a usable extension for controlled environments and further
 integration work, but it is not yet a fully transparent drop-in text

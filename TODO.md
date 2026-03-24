@@ -1,6 +1,6 @@
 # V2 Index Maintenance TODO
 
-Date: 2026-03-23
+Date: 2026-03-24
 Branch: `v2/index-maintenance`
 
 This is a focused roadmap for the v2 index-storage work. It replaces the
@@ -114,7 +114,7 @@ Observed result:
 
 ## Stage 3
 
-Status: completed for bounded insert and delete overlays
+Status: completed for bounded insert, update, and delete overlays
 
 Scope:
 
@@ -147,8 +147,12 @@ Delivered:
   normal `VACUUM`
 - canonical queries no longer rebuild on first read when the pending
   state is a bounded pure-delete or insert-plus-delete overlay
-- threshold-deferred updates are detected conservatively and still flush
-  through a rebuild-on-read path
+- threshold-deferred updates now persist the new-version document value
+  inside the same delta area used by deferred inserts
+- canonical queries no longer rebuild on first read when the pending
+  state is a bounded update overlay
+- the branch identifies replaced older documents by following heap
+  update chains to their latest tuple versions during overlay build
 
 Observed result:
 
@@ -156,8 +160,8 @@ Observed result:
   commit and the first canonical query
 - delete-heavy deferred maintenance now shifts cost away from immediate
   rebuilds and into vacuum-driven tombstone materialization
-- update-heavy deferred maintenance remains exact, but still falls back
-  to rebuild-on-read until a safe update delta model exists
+- update-heavy deferred maintenance now uses the same exact overlay
+  path as inserts instead of forcing first-read rebuilds
 
 ## Stage 4
 
@@ -184,7 +188,7 @@ Acceptance:
 Delivered:
 
 - `auto_rebuild_threshold` now bounds overlay growth for the persisted
-  insert/delete path
+  insert/update/delete path
 - once pending write/delete counters cross the configured threshold, the
   branch consolidates back into one exact rebuilt base index
 - maintenance state exposes both pending counters and persisted delta
@@ -199,7 +203,7 @@ Observed result:
 
 ## Stage 5
 
-Status: completed for the current deferred insert/delete slice
+Status: completed for the current deferred insert/update/delete slice
 
 Scope:
 
@@ -219,10 +223,10 @@ Delivered so far:
 - isolated restart smoke test for threshold-deferred maintenance in
   `scripts/test_v2_restart_smoke.py`
 - isolated immediate-crash recovery smoke test for threshold-deferred
-  insert deltas, plus checkpointed crash validation for
+  insert and update deltas, plus checkpointed crash validation for
   vacuum-materialized tombstones, in `scripts/test_v2_crash_smoke.py`
 - isolated physical-replication smoke test for threshold-deferred insert
-  deltas and vacuum-driven tombstones in
+  and update deltas plus vacuum-driven tombstones in
   `scripts/test_v2_replication_smoke.py`
 - focused maintenance benchmark coverage in
   `scripts/benchmark_auto_maintenance.py`
@@ -231,8 +235,9 @@ Delivered so far:
 
 Observed result:
 
-- deferred insert-delta state now survives clean restart, immediate
-  crash recovery, and local physical replication in smoke coverage
+- deferred insert/update delta state now survives clean restart,
+  immediate crash recovery, and local physical replication in smoke
+  coverage
 - deferred delete tombstone state now survives clean restart and local
   physical replication, and passes checkpointed immediate-crash
   validation after vacuum materialization
@@ -246,21 +251,26 @@ Observed result:
 The branch should not move past stage 5 without proving that the v2
 design still protects the current read-path advantage.
 
-## Next phase
+## Current Status
 
-Status: open
+Status: current v2 roadmap complete
 
 The current v2 roadmap is complete for:
 
 - exact persisted insert overlays
+- exact persisted update overlays
 - exact vacuum-driven delete tombstones
 - bounded threshold consolidation
 - restart / crash / replication coverage for the current slice
 
-The next meaningful phase is update-aware mutable maintenance:
+## Future Work
 
-- track old-version removals and new-version inserts without forcing
-  first-read rebuilds
-- keep the canonical read path exact and query-first
-- prove that update-heavy churn does not erase the current read-path
-  advantage
+The next meaningful work is no longer basic update-aware mutability for
+the current slice. The remaining work is broader:
+
+- long-run churn benchmarks under heavier mixed insert/update/delete
+  workloads
+- more aggressive consolidation policies once overlay size or churn
+  ratios grow beyond the current threshold model
+- future storage research only if it preserves the current exact C read
+  path advantage

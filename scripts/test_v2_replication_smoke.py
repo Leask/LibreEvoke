@@ -134,6 +134,38 @@ def wait_for_standby_insert(
     )
 
 
+def wait_for_standby_update(
+    dsn: str,
+    timeout_s: float = 15.0,
+) -> tuple[str, int]:
+    deadline = time.time() + timeout_s
+    last_error: str | None = None
+
+    while time.time() < deadline:
+        try:
+            with psycopg.connect(dsn) as conn:
+                with conn.cursor() as cur:
+                    state = maintenance_state(cur, 'docs_update_bm25_idx')
+                    hit = top_hit_id(
+                        cur,
+                        'docs_update_bm25_idx',
+                        'docs_update',
+                    )
+                    if (
+                        'pending_writes=1' in state and
+                        'delta_records=1' in state and
+                        hit == 1
+                    ):
+                        return state, hit
+        except Exception as exc:  # pragma: no cover
+            last_error = str(exc)
+        time.sleep(0.25)
+
+    raise AssertionError(
+        f'standby update state not ready; last_error={last_error}'
+    )
+
+
 def wait_for_standby_delete(
     dsn: str,
     timeout_s: float = 15.0,
@@ -299,6 +331,34 @@ def main() -> None:
                         )
                     '''
                 )
+                cur.execute(
+                    '''
+                    CREATE TABLE docs_update (
+                        id int PRIMARY KEY,
+                        token_ids int4[] NOT NULL
+                    )
+                    '''
+                )
+                cur.executemany(
+                    'INSERT INTO docs_update (id, token_ids) VALUES (%s, %s)',
+                    [
+                        (1, [0, 0, 1]),
+                        (2, [1, 2]),
+                        (3, [0, 2, 2]),
+                        (4, [3]),
+                    ],
+                )
+                cur.execute(
+                    '''
+                    CREATE INDEX docs_update_bm25_idx
+                        ON docs_update USING psql_bm25s (token_ids)
+                        WITH (
+                            method = 'bm25+',
+                            idf_method = 'bm25+',
+                            auto_rebuild_threshold = 10
+                        )
+                    '''
+                )
                 conn.commit()
 
         run(
@@ -346,11 +406,18 @@ def main() -> None:
                     'INSERT INTO docs (id, token_ids) VALUES (%s, %s)',
                     (5, [0, 4]),
                 )
+                cur.execute(
+                    'UPDATE docs_update SET token_ids = %s WHERE id = %s',
+                    ([0, 4], 1),
+                )
                 cur.execute('DELETE FROM docs_delete WHERE id = 2')
                 conn.commit()
                 state = maintenance_state(cur, 'docs_bm25_idx')
                 assert 'pending_writes=1' in state, state
                 assert 'delta_records=1' in state, state
+                update_state = maintenance_state(cur, 'docs_update_bm25_idx')
+                assert 'pending_writes=1' in update_state, update_state
+                assert 'delta_records=1' in update_state, update_state
         with psycopg.connect(primary_dsn, autocommit=True) as conn:
             with conn.cursor() as cur:
                 cur.execute('VACUUM docs_delete')
@@ -366,6 +433,10 @@ def main() -> None:
         assert 'pending_writes=1' in state, state
         assert 'delta_records=1' in state, state
         assert hit == 5
+        update_state, update_hit = wait_for_standby_update(standby_dsn)
+        assert 'pending_writes=1' in update_state, update_state
+        assert 'delta_records=1' in update_state, update_state
+        assert update_hit == 1
         delete_state, ids = wait_for_standby_delete(standby_dsn)
         assert 'pending_deletes=1' in delete_state, delete_state
         assert 'delta_records=1' in delete_state, delete_state
