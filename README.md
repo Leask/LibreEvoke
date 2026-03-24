@@ -253,7 +253,7 @@ Representative current checkpoints:
 | Deferred update maintenance | commit `2.55 ms`, first exact read `2.70 ms` |
 | Deferred delete maintenance | commit `0.83 ms`, vacuum `5.87 ms`, first exact read `3.03 ms` |
 
-[More Performance and Benchmark detail](https://github.com/Intelligent-Internet/psql_bm25s/wiki/Performance-and-Benchmarks)
+[More Performance and Benchmark detail](docs/performance/README.md)
 
 ## Testing
 
@@ -319,10 +319,12 @@ The main README is intentionally short.
 
 For detailed documentation, start with:
 
-- wiki home:
-  [psql_bm25s Wiki](https://github.com/Intelligent-Internet/psql_bm25s/wiki)
-- wiki benchmark root:
-  [Performance and Benchmarks](https://github.com/Intelligent-Internet/psql_bm25s/wiki/Performance-and-Benchmarks)
+- repository docs root:
+  [docs/README.md](docs/README.md)
+- performance and benchmark detail:
+  [docs/performance/README.md](docs/performance/README.md)
+- competitive analysis:
+  [docs/analysis/README.md](docs/analysis/README.md)
 
 ## Future Work
 

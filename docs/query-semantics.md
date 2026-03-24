@@ -1,0 +1,83 @@
+This page explains which surface defines the real BM25 contract and
+which surfaces are convenience or planner integration layers.
+
+## Canonical BM25 Surface
+
+The canonical exact BM25 contract is defined by:
+
+- `psql_bm25s_search_ids_result(...)`
+- `psql_bm25s_search_tokens_result(...)`
+
+These should be treated as the ground truth for:
+
+- ranking semantics
+- benchmark comparisons
+- precise behavioral expectations
+
+## Raw Query Retrieval
+
+`psql_bm25s_search_query_result(...)` is the SQL convenience surface for
+`text[]` indexes.
+
+Supported behavior:
+
+- exact token matching
+- legacy `term`, `+required`, `-excluded`, `prefix*`
+- precedence-aware `AND`, `OR`, `NOT`
+- parenthesized grouping
+- optional query-time normalization in `_cfg(...)`
+
+Grouped boolean and phrase queries are exact, but may be slower because
+they can use bounded verification over ranked candidates.
+
+## @@ Predicate
+
+`tokens @@ 'query text'` is:
+
+- a boolean document-match predicate
+- local to one document
+- not a BM25 ranking API
+
+It supports:
+
+- term
+- required and excluded terms
+- prefix
+- phrase
+- grouped boolean syntax
+
+It can participate in index-aware filtering when PostgreSQL plans a
+matching index path.
+
+## <=> Ordered Retrieval
+
+`<=>` is an ordered retrieval surface, not the canonical BM25 API in all
+contexts.
+
+When PostgreSQL chooses a real `psql_bm25s` index scan:
+
+- `<=>` aligns to true BM25 ordering
+
+Outside that access-method path:
+
+- the fallback operator implementation is only a simplified
+  overlap-based distance
+- it is not the same thing as exact BM25 scoring
+
+So `<=>` should be understood as planner/operator integration, not the
+definition of BM25 semantics everywhere.
+
+## Query-Time Normalization
+
+Optional normalization controls are explicit, not silent defaults:
+
+- `lowercase`
+- `stopwords`
+- `stem_english`
+- `fold_diacritics`
+
+That is intentional:
+
+- default behavior stays stable
+- callers opt into normalization policy explicitly
+- benchmark semantics do not silently drift

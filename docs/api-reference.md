@@ -1,0 +1,89 @@
+This page groups the SQL surface by role instead of listing every
+function in implementation order.
+
+## Canonical Exact Retrieval
+
+Preferred exact BM25 APIs:
+
+- `psql_bm25s_search_ids_result(regclass, int4[], k, weight_mask)`
+- `psql_bm25s_search_tokens_result(regclass, text[], k, weight_mask)`
+
+These are the canonical exact BM25 interfaces and the main performance
+path.
+
+Set-returning equivalents:
+
+- `psql_bm25s_search_ids(...)`
+- `psql_bm25s_search_tokens(...)`
+
+## Raw Query Retrieval
+
+Convenience retrieval over `text[]` indexes:
+
+- `psql_bm25s_search_query(...)`
+- `psql_bm25s_search_query_result(...)`
+- `psql_bm25s_search_query_cfg(...)`
+- `psql_bm25s_search_query_result_cfg(...)`
+
+The `_cfg(...)` variants expose optional:
+
+- `lowercase`
+- `stopwords`
+- `stem_english`
+- `fold_diacritics`
+
+## Operators
+
+Document predicate:
+
+- `tokens @@ 'query text'`
+
+Ordered retrieval surface:
+
+- `ORDER BY tokens <=> ... ASC LIMIT k`
+- `ORDER BY token_ids <=> ... ASC LIMIT k`
+
+Important:
+
+- `@@` is a boolean document-match predicate
+- `<=>` is only true BM25 ordering when PostgreSQL chooses a real
+  `psql_bm25s` index scan
+
+## Text Processing Helpers
+
+- `psql_bm25s_tokenize_text(text, ...)`
+- `psql_bm25s_normalize_tokens(text[], ...)`
+- `psql_bm25s_match_query_tokens(text[], text, ...)`
+- `psql_bm25s_highlight_tokens(text[], text, ...)`
+- `psql_bm25s_snippet_tokens(text[], text, ...)`
+- `psql_bm25s_highlight_tokens_cfg(...)`
+- `psql_bm25s_snippet_tokens_cfg(...)`
+
+## Standalone Builder / Value APIs
+
+- `psql_bm25s_build_tokens(jsonb, ...)`
+- `psql_bm25s_build_ids(jsonb, ...)`
+- `psql_bm25s_topk_tokens(psql_bm25s_index, text[], ...)`
+- `psql_bm25s_topk_ids(psql_bm25s_index, int4[], ...)`
+
+## Introspection and Maintenance
+
+- `psql_bm25s_index_value(regclass)`
+- `psql_bm25s_index_describe(regclass)`
+- `psql_bm25s_index_maintenance_state(regclass)`
+- `psql_bm25s_index_maintenance_policy(regclass)`
+- `psql_bm25s_recommend_maintenance_policy(regclass, profile text)`
+- `psql_bm25s_refresh_index(regclass)`
+- `psql_bm25s_describe(psql_bm25s_index)`
+
+## Policy Recommendation Profiles
+
+Current helper profiles:
+
+- `query_first`
+- `balanced`
+- `small_mixed_churn`
+- `heavy_mixed_churn`
+- `heavy_insert_skew`
+- `longrun_mixed_churn`
+- `write_tolerant_query_first`
