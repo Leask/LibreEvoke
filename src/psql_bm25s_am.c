@@ -3183,28 +3183,14 @@ psql_bm25s_am_recommend_maintenance_policy(
         pg_strcasecmp(profile, "balanced") == 0)
     {
         canonical_profile = "balanced";
-        if (meta.num_docs <= 5000)
-        {
-            recommended =
-                "WITH (auto_maintain = true, auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 50000, auto_rebuild_churn_ratio = 0.05)";
-            reason =
-                "balanced currently maps to the smaller mixed-churn local preset";
-            matches_current = auto_maintain &&
-                threshold > 0 &&
-                delta_bytes_threshold > 0 &&
-                churn_ratio_threshold > 0.0;
-        }
-        else
-        {
-            recommended =
-                "WITH (auto_maintain = true, auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 40000)";
-            reason =
-                "balanced currently maps to the heavier mixed-churn local preset";
-            matches_current = auto_maintain &&
-                threshold > 0 &&
-                delta_bytes_threshold > 0 &&
-                psql_bm25s_am_double_eq(churn_ratio_threshold, 0.0);
-        }
+        recommended =
+            "WITH (auto_maintain = true, auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 50000, auto_rebuild_churn_ratio = 0.05)";
+        reason =
+            "the broader local policy matrix currently favors the tuned deferred preset as the default benchmark-backed choice";
+        matches_current = auto_maintain &&
+            threshold > 0 &&
+            delta_bytes_threshold > 0 &&
+            churn_ratio_threshold > 0.0;
     }
     else if (pg_strcasecmp(profile, "small_mixed_churn") == 0)
     {
@@ -3222,13 +3208,13 @@ psql_bm25s_am_recommend_maintenance_policy(
     {
         canonical_profile = "heavy_mixed_churn";
         recommended =
-            "WITH (auto_maintain = true, auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 40000)";
+            "WITH (auto_maintain = true, auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 50000, auto_rebuild_churn_ratio = 0.05)";
         reason =
-            "heavier local mixed-churn benchmarks favored a bytes-bounded deferred policy";
+            "the broader local policy matrix favored the tuned deferred preset for heavy mixed churn";
         matches_current = auto_maintain &&
             threshold > 0 &&
-            delta_bytes_threshold == 40000 &&
-            psql_bm25s_am_double_eq(churn_ratio_threshold, 0.0);
+            delta_bytes_threshold > 0 &&
+            churn_ratio_threshold > 0.0;
     }
     else if (pg_strcasecmp(profile, "query_first") == 0)
     {

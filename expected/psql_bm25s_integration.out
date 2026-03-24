@@ -1273,9 +1273,9 @@ SELECT public.psql_bm25s_recommend_maintenance_policy(
     'bm25_it.docs_ids_auto_threshold_bytes_bm25_idx'::regclass,
     'heavy_mixed_churn'
 );
-                                                                                                                                                psql_bm25s_recommend_maintenance_policy                                                                                                                                                 
-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
- psql_bm25s_maintenance_recommendation(profile=heavy_mixed_churn, recommended='WITH (auto_maintain = true, auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 40000)', matches_current=false, refresh_now=false, docs=5, pending_total=0, reason='heavier local mixed-churn benchmarks favored a bytes-bounded deferred policy')
+                                                                                                                                                                      psql_bm25s_recommend_maintenance_policy                                                                                                                                                                       
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ psql_bm25s_maintenance_recommendation(profile=heavy_mixed_churn, recommended='WITH (auto_maintain = true, auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 50000, auto_rebuild_churn_ratio = 0.05)', matches_current=false, refresh_now=false, docs=5, pending_total=0, reason='the broader local policy matrix favored the tuned deferred preset for heavy mixed churn')
 (1 row)
 
 SELECT public.psql_bm25s_index_maintenance_policy(

@@ -482,28 +482,34 @@ Current behavior:
   - `small_mixed_churn`
   - `heavy_mixed_churn`
   - `write_tolerant_query_first`
-  - `balanced` currently maps to `small_mixed_churn` for smaller
-    indexes and `heavy_mixed_churn` for larger ones
+  - `balanced` currently maps to the tuned deferred preset that won the
+    broader local policy matrix most often
 
 This is still a scheduling optimization, not a new storage format. It
 reduces write amplification for workloads that batch many small writes
 before the next read, while keeping the read contract exact.
 
-Current local benchmark guidance for these reloptions is narrower than
-the earlier one-size-fits-all tuned policy:
+Current local benchmark guidance for these reloptions is now based on
+the broader local policy matrix rather than only the earlier point
+benchmarks:
 
 - if read throughput is the only goal and higher write cost is
   acceptable, `auto_rebuild_threshold = 0` is still the strongest local
   query-first setting
-- for heavier mixed churn, the current local policy sweep favors
-  `auto_rebuild_threshold = 1000` together with
-  `auto_rebuild_delta_bytes = 40000`
-- the earlier `auto_rebuild_churn_ratio = 0.05` tuned policy still
-  works, but it is no longer treated as the generally best setting
+- the current benchmark-backed default deferred preset is:
+  - `auto_rebuild_threshold = 1000`
+  - `auto_rebuild_delta_bytes = 50000`
+  - `auto_rebuild_churn_ratio = 0.05`
+- this tuned preset currently wins most often across the local policy
+  matrix for small mixed churn, heavy mixed churn, and heavy
+  update-skewed churn
+- `write_tolerant_query_first` remains more permissive and maps to the
+  count-only deferred policy
+- this is still local guidance, not a universal rule
 
 See
-[`docs/v2-policy-sweep-2026-03-24.md`](/Users/leask/Documents/II/psql_bm25s/docs/v2-policy-sweep-2026-03-24.md)
-for the current small-vs-heavy local comparison.
+[`docs/v2-policy-matrix-2026-03-24.md`](/Users/leask/Documents/II/psql_bm25s/docs/v2-policy-matrix-2026-03-24.md)
+for the current multi-scenario local comparison.
 
 ### V2 milestone 5: persisted bounded overlays
 
