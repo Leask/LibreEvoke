@@ -63,10 +63,15 @@ jobs:
                     -l "${cluster_dir}/postgres.log" \
                     -o "-F -k ${socket_dir} -p ${port}" \
                     start
-                  createdb -h "${socket_dir}" -p "${port}" contrib_regression
+                  createdb \
+                    -h "${socket_dir}" \
+                    -p "${port}" \
+                    -U postgres \
+                    contrib_regression
                   {
                       echo "PGHOST=${socket_dir}"
                       echo "PGPORT=${port}"
+                      echo "PGUSER=postgres"
                   } >> "${GITHUB_ENV}"
 
             - name: Run integration tests
