@@ -3121,6 +3121,21 @@ psql_bm25s_am_describe_maintenance(Relation indexRelation)
     return cstring_to_text(result);
 }
 
+static text *
+psql_bm25s_am_describe_maintenance_policy(Relation indexRelation)
+{
+    char *result;
+
+    result = psprintf(
+        "psql_bm25s_maintenance_policy(auto_maintain=%s, auto_rebuild_threshold=%d, auto_rebuild_delta_bytes=%d, auto_rebuild_churn_ratio=%.6g)",
+        psql_bm25s_am_auto_maintain_enabled(indexRelation) ? "true" : "false",
+        psql_bm25s_am_rebuild_threshold(indexRelation),
+        psql_bm25s_am_rebuild_delta_bytes_threshold(indexRelation),
+        psql_bm25s_am_rebuild_churn_ratio_threshold(indexRelation)
+    );
+    return cstring_to_text(result);
+}
+
 static void
 psql_bm25s_am_mark_stale(Relation indexRelation)
 {
@@ -8418,6 +8433,23 @@ psql_bm25s_index_maintenance_state(PG_FUNCTION_ARGS)
     indexRelation = index_open(index_oid, AccessShareLock);
     psql_bm25s_am_require_index_relation(indexRelation);
     result = psql_bm25s_am_describe_maintenance(indexRelation);
+    index_close(indexRelation, AccessShareLock);
+
+    PG_RETURN_TEXT_P(result);
+}
+
+PG_FUNCTION_INFO_V1(psql_bm25s_index_maintenance_policy);
+Datum
+psql_bm25s_index_maintenance_policy(PG_FUNCTION_ARGS)
+{
+    Oid index_oid = PG_GETARG_OID(0);
+    Relation indexRelation;
+    text *result;
+
+    psql_bm25s_init_reloptions();
+    indexRelation = index_open(index_oid, AccessShareLock);
+    psql_bm25s_am_require_index_relation(indexRelation);
+    result = psql_bm25s_am_describe_maintenance_policy(indexRelation);
     index_close(indexRelation, AccessShareLock);
 
     PG_RETURN_TEXT_P(result);

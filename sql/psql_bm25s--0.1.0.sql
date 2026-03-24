@@ -71,6 +71,11 @@ RETURNS text
 AS 'MODULE_PATHNAME', 'psql_bm25s_index_maintenance_state'
 LANGUAGE C STABLE PARALLEL SAFE;
 
+CREATE FUNCTION psql_bm25s_index_maintenance_policy(index_name regclass)
+RETURNS text
+AS 'MODULE_PATHNAME', 'psql_bm25s_index_maintenance_policy'
+LANGUAGE C STABLE PARALLEL SAFE;
+
 CREATE FUNCTION psql_bm25s_refresh_index(index_name regclass)
 RETURNS text
 AS 'MODULE_PATHNAME', 'psql_bm25s_refresh_index'

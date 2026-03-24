@@ -1251,6 +1251,14 @@ SELECT public.psql_bm25s_index_maintenance_state(
  psql_bm25s_maintenance_state(rebuilds=2, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)
 (1 row)
 
+SELECT public.psql_bm25s_index_maintenance_policy(
+    'bm25_it.docs_ids_auto_threshold_bytes_bm25_idx'::regclass
+);
+                                                  psql_bm25s_index_maintenance_policy                                                  
+---------------------------------------------------------------------------------------------------------------------------------------
+ psql_bm25s_maintenance_policy(auto_maintain=true, auto_rebuild_threshold=10, auto_rebuild_delta_bytes=16, auto_rebuild_churn_ratio=0)
+(1 row)
+
 SELECT *
 FROM public.psql_bm25s_search_ids_result(
     'bm25_it.docs_ids_auto_threshold_bytes_bm25_idx'::regclass,
@@ -1292,6 +1300,14 @@ SELECT public.psql_bm25s_index_maintenance_state(
                                              psql_bm25s_index_maintenance_state                                             
 ----------------------------------------------------------------------------------------------------------------------------
  psql_bm25s_maintenance_state(rebuilds=2, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)
+(1 row)
+
+SELECT public.psql_bm25s_index_maintenance_policy(
+    'bm25_it.docs_ids_auto_threshold_ratio_bm25_idx'::regclass
+);
+                                                    psql_bm25s_index_maintenance_policy                                                    
+-------------------------------------------------------------------------------------------------------------------------------------------
+ psql_bm25s_maintenance_policy(auto_maintain=true, auto_rebuild_threshold=10, auto_rebuild_delta_bytes=1000, auto_rebuild_churn_ratio=0.2)
 (1 row)
 
 SELECT *

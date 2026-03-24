@@ -902,6 +902,9 @@ INSERT INTO docs_ids_auto_threshold_bytes VALUES (5, ARRAY[0,4]);
 SELECT public.psql_bm25s_index_maintenance_state(
     'bm25_it.docs_ids_auto_threshold_bytes_bm25_idx'::regclass
 );
+SELECT public.psql_bm25s_index_maintenance_policy(
+    'bm25_it.docs_ids_auto_threshold_bytes_bm25_idx'::regclass
+);
 
 SELECT *
 FROM public.psql_bm25s_search_ids_result(
@@ -939,6 +942,9 @@ CREATE INDEX docs_ids_auto_threshold_ratio_bm25_idx
 INSERT INTO docs_ids_auto_threshold_ratio VALUES (5, ARRAY[0,4]);
 
 SELECT public.psql_bm25s_index_maintenance_state(
+    'bm25_it.docs_ids_auto_threshold_ratio_bm25_idx'::regclass
+);
+SELECT public.psql_bm25s_index_maintenance_policy(
     'bm25_it.docs_ids_auto_threshold_ratio_bm25_idx'::regclass
 );
 
