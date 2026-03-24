@@ -96,6 +96,7 @@ typedef struct psql_bm25s_am_options
     int method;
     int idf_method;
     int auto_rebuild_threshold;
+    int auto_rebuild_delta_bytes;
     double k1;
     double b;
     double delta;
@@ -353,6 +354,11 @@ static const relopt_parse_elt psql_bm25s_relopt_elems[] = {
         "auto_rebuild_threshold",
         RELOPT_TYPE_INT,
         offsetof(psql_bm25s_am_options, auto_rebuild_threshold)
+    },
+    {
+        "auto_rebuild_delta_bytes",
+        RELOPT_TYPE_INT,
+        offsetof(psql_bm25s_am_options, auto_rebuild_delta_bytes)
     },
     {"k1", RELOPT_TYPE_REAL, offsetof(psql_bm25s_am_options, k1)},
     {"b", RELOPT_TYPE_REAL, offsetof(psql_bm25s_am_options, b)},
@@ -943,6 +949,21 @@ psql_bm25s_am_rebuild_threshold(Relation indexRelation)
     return options->auto_rebuild_threshold;
 }
 
+static int
+psql_bm25s_am_rebuild_delta_bytes_threshold(Relation indexRelation)
+{
+    psql_bm25s_am_options *options;
+
+    options = (psql_bm25s_am_options *) indexRelation->rd_options;
+    if (options == NULL ||
+        !psql_bm25s_am_relation_has_explicit_reloptions(indexRelation))
+    {
+        return 0;
+    }
+
+    return options->auto_rebuild_delta_bytes;
+}
+
 static psql_bm25s_am_insert_state *
 psql_bm25s_am_get_insert_state(IndexInfo *indexInfo)
 {
@@ -1009,6 +1030,15 @@ psql_bm25s_init_reloptions(void)
         psql_bm25s_relopt_kind,
         "auto_rebuild_threshold",
         "Pending write threshold before commit-time rebuild is forced",
+        0,
+        0,
+        INT_MAX,
+        AccessExclusiveLock
+    );
+    add_int_reloption(
+        psql_bm25s_relopt_kind,
+        "auto_rebuild_delta_bytes",
+        "Pending delta bytes before commit-time rebuild is forced",
         0,
         0,
         INT_MAX,
@@ -1777,6 +1807,7 @@ psql_bm25s_am_should_flush_scheduled_oid(Oid index_oid)
     Relation indexRelation;
     psql_bm25s_am_meta_page meta;
     int threshold;
+    int delta_bytes_threshold;
     uint64 pending_total;
 
     if (!SearchSysCacheExists1(RELOID, ObjectIdGetDatum(index_oid)))
@@ -1793,17 +1824,28 @@ psql_bm25s_am_should_flush_scheduled_oid(Oid index_oid)
     }
 
     threshold = psql_bm25s_am_rebuild_threshold(indexRelation);
+    delta_bytes_threshold =
+        psql_bm25s_am_rebuild_delta_bytes_threshold(indexRelation);
     psql_bm25s_am_read_meta(indexRelation, &meta);
     index_close(indexRelation, AccessShareLock);
 
-    if (threshold <= 0)
+    if (threshold <= 0 && delta_bytes_threshold <= 0)
     {
         return true;
     }
 
     pending_total = (uint64) meta.pending_write_tuples +
         (uint64) meta.pending_delete_tuples;
-    return pending_total >= (uint64) threshold;
+    if (threshold > 0 && pending_total >= (uint64) threshold)
+    {
+        return true;
+    }
+    if (delta_bytes_threshold > 0 &&
+        meta.delta_bytes_len >= (uint64) delta_bytes_threshold)
+    {
+        return true;
+    }
+    return false;
 }
 
 static void

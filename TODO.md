@@ -271,6 +271,7 @@ the current slice. The remaining work is broader:
 - long-run churn benchmarks under heavier mixed insert/update/delete
   workloads
 - more aggressive consolidation policies once overlay size or churn
-  ratios grow beyond the current threshold model
+  ratios grow beyond the current tuple-count and delta-byte threshold
+  model
 - future storage research only if it preserves the current exact C read
   path advantage

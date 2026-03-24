@@ -85,6 +85,16 @@ Threshold scheduling result:
   tombstones:
   - maintenance state after delete + vacuum:
     `rebuilds=1, pending_writes=0, pending_deletes=95, delta_records=95, delta_bytes=380, stale=false`
+
+The branch now also exposes a second consolidation control:
+
+- `auto_rebuild_delta_bytes`
+
+This reloption forces commit-time consolidation once the persisted delta
+payload crosses a byte threshold, even if the tuple-count threshold has
+not yet been reached. Regression coverage now includes a case where one
+deferred insert stays below the tuple-count threshold but exceeds the
+delta-byte threshold and therefore rebuilds at commit.
   - first canonical query after that deferred delete maintenance:
     `3.03 ms`
   - maintenance state after the query is unchanged:

@@ -1,117 +1,117 @@
 {
   "auto_after_delete": {
-    "avg_ms": 0.08110143418889493,
-    "p50_ms": 0.0787914905231446,
-    "p95_ms": 0.13224995927885175,
-    "qps": 12330.238176440636
+    "avg_ms": 0.05783436063211411,
+    "p50_ms": 0.0531874829903245,
+    "p95_ms": 0.10420900071039796,
+    "qps": 17290.75914508723
   },
   "auto_after_delete_vacuum": {
-    "avg_ms": 0.04929810151224956,
-    "p50_ms": 0.04214548971503973,
-    "p95_ms": 0.0771670020185411,
-    "qps": 20284.756802480937
+    "avg_ms": 0.08218352973926812,
+    "p50_ms": 0.07816648576408625,
+    "p95_ms": 0.11962495045736432,
+    "qps": 12167.888178720923
   },
   "auto_after_insert": {
-    "avg_ms": 0.05926605605054647,
-    "p50_ms": 0.05079145194031298,
-    "p95_ms": 0.09537499863654375,
-    "qps": 16873.06472944861
+    "avg_ms": 0.0490555795840919,
+    "p50_ms": 0.04108299617655575,
+    "p95_ms": 0.08229195373132825,
+    "qps": 20385.040977566743
   },
   "auto_after_txn_batch": {
-    "avg_ms": 0.062275150849018246,
-    "p50_ms": 0.039812002796679735,
-    "p95_ms": 0.13987498823553324,
-    "qps": 16057.769212385052
+    "avg_ms": 0.09856372867943719,
+    "p50_ms": 0.08541651186533272,
+    "p95_ms": 0.17733295680955052,
+    "qps": 10145.72006759546
   },
   "auto_after_update": {
-    "avg_ms": 0.06564730661921203,
-    "p50_ms": 0.06035450496710837,
-    "p95_ms": 0.10391697287559509,
-    "qps": 15232.917411227725
+    "avg_ms": 0.0519966846331954,
+    "p50_ms": 0.04600000102072954,
+    "p95_ms": 0.08874997729435563,
+    "qps": 19231.99540613761
   },
   "auto_before": {
-    "avg_ms": 0.04407957341754809,
-    "p50_ms": 0.036124984035268426,
-    "p95_ms": 0.07004197686910629,
-    "qps": 22686.244953584323
+    "avg_ms": 0.08036495477426797,
+    "p50_ms": 0.03906249185092747,
+    "p95_ms": 0.07770804222673178,
+    "qps": 12443.234775765588
   },
-  "auto_delete_ms": 1.0566660203039646,
-  "auto_insert_ms": 14.864374999888241,
+  "auto_delete_ms": 0.8166670450009406,
+  "auto_insert_ms": 14.639291970524937,
   "auto_threshold_after_delete": {
-    "avg_ms": 0.0423391442745924,
-    "p50_ms": 0.036208482924848795,
-    "p95_ms": 0.07408304372802377,
-    "qps": 23618.8051774135
+    "avg_ms": 0.07042767043458298,
+    "p50_ms": 0.06654151366092265,
+    "p95_ms": 0.111832981929183,
+    "qps": 14198.964609071572
   },
   "auto_threshold_after_insert": {
-    "avg_ms": 0.04285557399271056,
-    "p50_ms": 0.040604500100016594,
-    "p95_ms": 0.05954195512458682,
-    "qps": 23334.187524126806
+    "avg_ms": 0.06979306548601016,
+    "p50_ms": 0.06435401155613363,
+    "p95_ms": 0.13029103865846992,
+    "qps": 14328.071034513412
   },
   "auto_threshold_after_update": {
-    "avg_ms": 0.06843099021352828,
-    "p50_ms": 0.059582991525530815,
-    "p95_ms": 0.13029196998104453,
-    "qps": 14613.2621620651
+    "avg_ms": 0.08640726067824289,
+    "p50_ms": 0.07574999472126365,
+    "p95_ms": 0.16904104268178344,
+    "qps": 11573.101521222015
   },
-  "auto_threshold_delete_first_query_ms": 2.635874960105866,
-  "auto_threshold_delete_ms": 0.9955840068869293,
+  "auto_threshold_delete_first_query_ms": 2.909708011429757,
+  "auto_threshold_delete_ms": 1.009416999295354,
   "auto_threshold_delete_state_after_query": "psql_bm25s_maintenance_state(rebuilds=1, pending_writes=0, pending_deletes=95, delta_records=95, delta_bytes=380, stale=false)",
   "auto_threshold_delete_state_before_query": "psql_bm25s_maintenance_state(rebuilds=1, pending_writes=0, pending_deletes=95, delta_records=95, delta_bytes=380, stale=false)",
-  "auto_threshold_delete_vacuum_ms": 6.109290989115834,
-  "auto_threshold_first_query_ms": 2.8384170145727694,
-  "auto_threshold_insert_ms": 2.3515410139225423,
+  "auto_threshold_delete_vacuum_ms": 6.883124995511025,
+  "auto_threshold_first_query_ms": 3.1592919840477407,
+  "auto_threshold_insert_ms": 2.2808749927207828,
   "auto_threshold_state_after_query": "psql_bm25s_maintenance_state(rebuilds=1, pending_writes=100, pending_deletes=0, delta_records=100, delta_bytes=12000, stale=false)",
   "auto_threshold_state_before_query": "psql_bm25s_maintenance_state(rebuilds=1, pending_writes=100, pending_deletes=0, delta_records=100, delta_bytes=12000, stale=false)",
-  "auto_threshold_update_first_query_ms": 3.328791994135827,
-  "auto_threshold_update_ms": 2.681999991182238,
+  "auto_threshold_update_first_query_ms": 3.378166991751641,
+  "auto_threshold_update_ms": 2.484583994373679,
   "auto_threshold_update_state_after_query": "psql_bm25s_maintenance_state(rebuilds=1, pending_writes=98, pending_deletes=0, delta_records=98, delta_bytes=11760, stale=false)",
   "auto_threshold_update_state_before_query": "psql_bm25s_maintenance_state(rebuilds=1, pending_writes=98, pending_deletes=0, delta_records=98, delta_bytes=11760, stale=false)",
-  "auto_txn_insert_update_ms": 17.531834018882364,
+  "auto_txn_insert_update_ms": 21.03162498679012,
   "auto_txn_maintenance_state": "psql_bm25s_maintenance_state(rebuilds=2, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)",
-  "auto_update_ms": 14.567584032192826,
-  "auto_vacuum_ms": 30.188291042577475,
+  "auto_update_ms": 15.017375000752509,
+  "auto_vacuum_ms": 26.823416992556304,
   "delete_count": 100,
   "doc_count": 5000,
   "insert_count": 100,
   "manual_after_delete": {
-    "avg_ms": 0.11716083827195689,
-    "p50_ms": 0.09600000339560211,
-    "p95_ms": 0.29200001154094934,
-    "qps": 8535.275222927077
+    "avg_ms": 0.051372705202084035,
+    "p50_ms": 0.046666478738188744,
+    "p95_ms": 0.08749996777623892,
+    "qps": 19465.58967580771
   },
   "manual_after_delete_refresh": {
-    "avg_ms": 0.04365847504232079,
-    "p50_ms": 0.03187500988133252,
-    "p95_ms": 0.07945799734443426,
-    "qps": 22905.06022096832
+    "avg_ms": 0.07802929409081116,
+    "p50_ms": 0.06747851148247719,
+    "p95_ms": 0.13470801059156656,
+    "qps": 12815.699688839828
   },
   "manual_after_insert_refresh": {
-    "avg_ms": 0.06459147087298334,
-    "p50_ms": 0.053729512728750706,
-    "p95_ms": 0.11541700223460793,
-    "qps": 15481.920236287262
+    "avg_ms": 0.06234122614841908,
+    "p50_ms": 0.052020972361788154,
+    "p95_ms": 0.10879198089241982,
+    "qps": 16040.74962560484
   },
   "manual_after_update_refresh": {
-    "avg_ms": 0.0751114494050853,
-    "p50_ms": 0.06402097642421722,
-    "p95_ms": 0.1305839978158474,
-    "qps": 13313.549504375516
+    "avg_ms": 0.04549617879092693,
+    "p50_ms": 0.03264547558501363,
+    "p95_ms": 0.09566597873345017,
+    "qps": 21979.867904849732
   },
   "manual_before": {
-    "avg_ms": 0.12279481801670045,
-    "p50_ms": 0.10162548278458416,
-    "p95_ms": 0.20491599570959806,
-    "qps": 8143.666126562419
+    "avg_ms": 0.06277833424974233,
+    "p50_ms": 0.04360449383966625,
+    "p95_ms": 0.09983300697058439,
+    "qps": 15929.062342142415
   },
-  "manual_delete_ms": 1.0696669924072921,
-  "manual_insert_ms": 2.551874960772693,
+  "manual_delete_ms": 0.8241250179708004,
+  "manual_insert_ms": 2.286417002324015,
   "manual_query_after_delete_vacuum": "psql_bm25s index is stale",
   "manual_query_after_insert": "psql_bm25s index is stale",
   "manual_query_after_update": "psql_bm25s index is stale",
-  "manual_update_ms": 9.166625037323684,
-  "manual_vacuum_ms": 5.3424579673446715,
+  "manual_update_ms": 2.3705000057816505,
+  "manual_vacuum_ms": 5.351083003915846,
   "query_count": 200,
   "top_k": 20,
   "update_count": 100

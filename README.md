@@ -450,6 +450,7 @@ The branch now also supports threshold-based deferred rebuild scheduling
 through the index reloption:
 
 - `auto_rebuild_threshold = N`
+- `auto_rebuild_delta_bytes = N`
 
 Current behavior:
 
@@ -458,6 +459,9 @@ Current behavior:
 - if the threshold is set above zero, commit is allowed to leave
   persisted pending write/delete counters on the metapage until the
   threshold is crossed
+- if `auto_rebuild_delta_bytes` is set above zero, commit is also
+  allowed to defer only while the persisted delta payload stays under
+  that byte limit
 - a later canonical BM25 query flushes that deferred rebuild first, so
   query results remain exact
 - the maintenance state is visible through
@@ -523,6 +527,8 @@ The current working plan is:
    - status: completed for threshold-bounded overlay consolidation
    - `auto_rebuild_threshold` now bounds persisted
      insert/update/delete overlay growth
+   - `auto_rebuild_delta_bytes` can now force earlier consolidation when
+     the persisted delta payload grows faster than tuple counts suggest
    - update-aware compaction still remains future work
 5. replication, crash-recovery, and restart validation for the new
    format
