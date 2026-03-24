@@ -104,3 +104,43 @@ matrix:
 
 That should tell us whether the current tuned policy is generally good,
 or just good for this local workload.
+
+## Heavier Checkpoint
+
+A second diagnostic run used the same harness with a heavier local
+workload:
+
+- 10,000 initial documents
+- 8 churn cycles
+- each cycle:
+  - 100 inserts
+  - 100 updates
+  - 100 deletes
+  - one `VACUUM`
+- 150 measured BM25 queries after each cycle
+
+Raw data is stored in
+[`benchmarks/diagnostics/v2-churn-heavy-2026-03-24.json`](/Users/leask/Documents/II/psql_bm25s/benchmarks/diagnostics/v2-churn-heavy-2026-03-24.json).
+
+| Mode | Effective policy | Median QPS | Min QPS | Max QPS | Avg commit ms | Avg vacuum ms | Final rebuilds |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Eager auto | threshold=`0`, delta-bytes=`0`, churn=`0` | 5075.41 | 2435.50 | 15180.34 | 34.18 | 49.39 | 17 |
+| Threshold count | threshold=`1000`, delta-bytes=`0`, churn=`0` | 9300.07 | 3709.95 | 13904.29 | 22.51 | 20.67 | 3 |
+| Threshold tuned | threshold=`1000`, delta-bytes=`50000`, churn=`0.05` | 9060.96 | 2228.93 | 19045.33 | 55.84 | 19.54 | 5 |
+
+This heavier run is useful because it does not fully agree with the
+smaller benchmark.
+
+- The tuned policy still kept exact state cleaner and ended with no
+  deferred overlay.
+- But the count-only policy slightly beat it on median QPS in this
+  heavier local workload.
+- The tuned policy paid more rebuild cost here, which raised commit
+  latency materially.
+
+So the current conclusion is narrower than before:
+
+- the v2 design is working
+- deferred exact overlays plus bounded consolidation are viable
+- but the current tuned thresholds are not yet proven globally optimal
+- policy tuning remains workload-dependent and needs a broader matrix
