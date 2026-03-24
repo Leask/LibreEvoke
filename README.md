@@ -498,6 +498,15 @@ with a maintenance-only relation lock. That hardening is aimed at
 stability under concurrent heavy churn and does not change the canonical
 read path.
 
+There are now two local stability checks for that path:
+
+- a focused smoke:
+  - [`scripts/test_v2_concurrent_stability_smoke.py`](/Users/leask/Documents/II/psql_bm25s/scripts/test_v2_concurrent_stability_smoke.py)
+- a broader stress runner:
+  - [`scripts/test_v2_concurrent_stability_stress.py`](/Users/leask/Documents/II/psql_bm25s/scripts/test_v2_concurrent_stability_stress.py)
+  - the current branch passed an initial `rounds=2, repeat_count=2`
+    run after the maintenance-writer hardening
+
 Current local benchmark guidance for these reloptions is now based on
 the broader local policy matrix rather than only the earlier point
 benchmarks:

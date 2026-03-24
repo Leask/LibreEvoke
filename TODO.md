@@ -309,5 +309,11 @@ the current slice. The remaining work is broader:
     rebuilds with a maintenance-only relation lock
   - follow-up should keep this under stress coverage rather than treat
     it as a closed-and-forgotten issue
+  - focused smoke coverage exists in
+    `scripts/test_v2_concurrent_stability_smoke.py`
+  - broader stress coverage exists in
+    `scripts/test_v2_concurrent_stability_stress.py`
+  - an initial broader stress run passed with
+    `rounds=2, repeat_count=2`
 - future storage research only if it preserves the current exact C read
   path advantage
