@@ -504,8 +504,18 @@ There are now two local stability checks for that path:
   - [`scripts/test_v2_concurrent_stability_smoke.py`](/Users/leask/Documents/II/psql_bm25s/scripts/test_v2_concurrent_stability_smoke.py)
 - a broader stress runner:
   - [`scripts/test_v2_concurrent_stability_stress.py`](/Users/leask/Documents/II/psql_bm25s/scripts/test_v2_concurrent_stability_stress.py)
-  - the current branch passed an initial `rounds=2, repeat_count=2`
-    run after the maintenance-writer hardening
+  - the current branch passed:
+    - `rounds=2, repeat_count=2`
+    - `rounds=3, repeat_count=3`
+    - `rounds=5, repeat_count=3`
+  - additional cross-skew stress also passed with:
+    - `--pair heavy_delete_skew,heavy_insert_skew`
+    - `--pair heavy_update_skew,heavy_mixed`
+    - `rounds=3, repeat_count=3`
+  - a later failure during even heavier concurrent runs was traced to
+    benchmark-database name collisions in the stress harness, not a new
+    metapage corruption. The harness now adds a unique `run_id` to
+    concurrent matrix runs.
 
 Current local benchmark guidance for these reloptions is now based on
 the broader local policy matrix rather than only the earlier point

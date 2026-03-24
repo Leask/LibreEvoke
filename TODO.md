@@ -313,7 +313,14 @@ the current slice. The remaining work is broader:
     `scripts/test_v2_concurrent_stability_smoke.py`
   - broader stress coverage exists in
     `scripts/test_v2_concurrent_stability_stress.py`
-  - an initial broader stress run passed with
-    `rounds=2, repeat_count=2`
+  - broader stress runs now passed with:
+    - `rounds=2, repeat_count=2`
+    - `rounds=3, repeat_count=3`
+    - `rounds=5, repeat_count=3`
+    - cross-skew pairs at `rounds=3, repeat_count=3`
+  - a later concurrent failure was traced to benchmark harness DB-name
+    collisions, not to a new engine-level metapage failure
+  - the stress harness now uses a unique `run_id` per matrix process so
+    concurrent pressure runs do not share benchmark DB names
 - future storage research only if it preserves the current exact C read
   path advantage

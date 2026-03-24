@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import subprocess
 import sys
 import tempfile
@@ -54,6 +55,7 @@ def build_command(
     repeat_count: int,
     round_no: int,
 ) -> list[str]:
+    run_id = f'p{os.getpid()}_{scenario}_r{round_no}'
     return [
         sys.executable,
         str(MATRIX_SCRIPT),
@@ -61,6 +63,8 @@ def build_command(
         str(repeat_count),
         '--scenario',
         scenario,
+        '--run-id',
+        run_id,
         '--base-seed',
         str(20260324 + (round_no * 1000)),
         '--output',

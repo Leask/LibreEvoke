@@ -80,15 +80,29 @@ repeatable evidence to justify a dedicated recommendation profile.
 
 ## Stability Note
 
-While collecting these heavier repeats, concurrent heavy benchmark runs
-still intermittently hit `invalid psql_bm25s index metapage`.
+While collecting the earlier heavier repeats, concurrent heavy
+benchmark runs intermittently hit `invalid psql_bm25s index metapage`.
 
-Sequential reruns completed successfully, so the policy conclusions
-above are still usable. But the concurrent heavy-benchmark failure is a
-real v2 stability investigation item, not just a reporting artifact.
-
-Follow-up hardening on the branch now serializes maintenance writers and
+Follow-up hardening on the branch serializes maintenance writers and
 rebuilds with a maintenance-only relation lock. A dedicated smoke script
 exists in
 [`scripts/test_v2_concurrent_stability_smoke.py`](/Users/leask/Documents/II/psql_bm25s/scripts/test_v2_concurrent_stability_smoke.py)
 so the same style of concurrent pressure can be re-run on demand.
+
+After that hardening, broader concurrent stress runs passed at:
+
+- `rounds=2, repeat_count=2`
+- `rounds=3, repeat_count=3`
+- `rounds=5, repeat_count=3`
+
+Additional cross-skew concurrent pressure also passed with:
+
+- `--pair heavy_delete_skew,heavy_insert_skew`
+- `--pair heavy_update_skew,heavy_mixed`
+- `rounds=3, repeat_count=3`
+
+One later failure during simultaneous heavy stress runs was traced to
+benchmark-harness database-name collisions rather than a new engine-side
+metapage corruption. The stress harness now injects a unique `run_id`
+per matrix process so concurrent runs no longer share benchmark DB
+names.

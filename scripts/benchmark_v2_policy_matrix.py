@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import tempfile
 from dataclasses import asdict
 from pathlib import Path
@@ -69,6 +70,7 @@ MATRIX_SCENARIOS = [
 
 DEFAULT_BASE_SEED = 20260324
 DEFAULT_SEED_STEP = 97
+MAX_DB_NAME_LEN = 63
 
 
 def parse_args() -> argparse.Namespace:
@@ -78,6 +80,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--repeat-count', type=int, default=1)
     parser.add_argument('--base-seed', type=int, default=DEFAULT_BASE_SEED)
     parser.add_argument('--seed-step', type=int, default=DEFAULT_SEED_STEP)
+    parser.add_argument('--run-id')
     parser.add_argument(
         '--scenario',
         action='append',
@@ -86,6 +89,32 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument('--output')
     return parser.parse_args()
+
+
+def normalized_run_id(raw: str | None) -> str:
+    if raw is None or raw.strip() == '':
+        return f'p{os.getpid()}'
+
+    chars: list[str] = []
+    for ch in raw.strip():
+        if ch.isalnum():
+            chars.append(ch.lower())
+        else:
+            chars.append('_')
+
+    value = ''.join(chars).strip('_')
+    if value == '':
+        return f'p{os.getpid()}'
+    return value[:16]
+
+
+def database_name(base: str, run_id: str, repeat_no: int) -> str:
+    suffix = f'_{run_id}_r{repeat_no}'
+    if len(base) + len(suffix) <= MAX_DB_NAME_LEN:
+        return f'{base}{suffix}'
+
+    keep = MAX_DB_NAME_LEN - len(suffix)
+    return f'{base[:keep]}{suffix}'
 
 
 def selected_scenarios(names: list[str]) -> list[ScenarioConfig]:
@@ -223,12 +252,14 @@ def aggregate_wins(scenarios: dict[str, object]) -> dict[str, object]:
 def main() -> None:
     args = parse_args()
     scenarios = selected_scenarios(args.scenario)
+    run_id = normalized_run_id(args.run_id)
     output: dict[str, object] = {
         'policies': [asdict(policy) for policy in POLICIES],
         'scenarios': {},
         'repeat_count': args.repeat_count,
         'base_seed': args.base_seed,
         'seed_step': args.seed_step,
+        'run_id': run_id,
     }
 
     with tempfile.TemporaryDirectory(
@@ -241,7 +272,11 @@ def main() -> None:
                 seed = args.base_seed + (repeat_idx * args.seed_step)
                 scenario_run = ScenarioConfig(
                     name=scenario.name,
-                    db_name=f'{scenario.db_name}_r{repeat_idx + 1}',
+                    db_name=database_name(
+                        scenario.db_name,
+                        run_id,
+                        repeat_idx + 1,
+                    ),
                     doc_count=scenario.doc_count,
                     query_count=scenario.query_count,
                     cycle_count=scenario.cycle_count,
