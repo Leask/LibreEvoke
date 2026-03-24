@@ -273,8 +273,9 @@ The current v2 roadmap is complete for:
 The next meaningful work is no longer basic update-aware mutability for
 the current slice. The remaining work is broader:
 
-- long-run churn benchmarks under heavier mixed insert/update/delete
-  workloads
+- broader long-run churn benchmarks under heavier mixed
+  insert/update/delete workloads
+  - initial harness now exists in `scripts/benchmark_v2_churn.py`
 - more aggressive consolidation policies once overlay size or churn
   ratios grow beyond the current tuple-count, delta-byte, and churn-ratio
   threshold model

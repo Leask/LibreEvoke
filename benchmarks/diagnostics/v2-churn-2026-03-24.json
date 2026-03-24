@@ -1,0 +1,337 @@
+{
+  "cycle_count": 6,
+  "db_name": "psql_bm25s_v2_churn_bench",
+  "delete_per_cycle": 50,
+  "doc_count": 5000,
+  "doc_len": 24,
+  "insert_per_cycle": 50,
+  "modes": {
+    "docs_auto_eager": {
+      "config": {
+        "reloptions": "method = 'lucene', idf_method = 'lucene', auto_rebuild_threshold = 0",
+        "table_name": "docs_auto_eager"
+      },
+      "cycles": [
+        {
+          "commit_ms": 0.0,
+          "cycle": 0,
+          "maintenance_state": "psql_bm25s_maintenance_state(rebuilds=1, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)",
+          "query": {
+            "avg_ms": 0.06149952008854598,
+            "p50_ms": 0.04435400478541851,
+            "p95_ms": 0.07579202065244317,
+            "qps": 16260.289487791397
+          },
+          "rebuild_count": 1,
+          "vacuum_ms": 0.0
+        },
+        {
+          "commit_ms": 13.534249970689416,
+          "cycle": 1,
+          "maintenance_state": "psql_bm25s_maintenance_state(rebuilds=3, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)",
+          "query": {
+            "avg_ms": 0.044834588770754635,
+            "p50_ms": 0.033854012144729495,
+            "p95_ms": 0.07949996506795287,
+            "qps": 22304.20814414372
+          },
+          "rebuild_count": 3,
+          "vacuum_ms": 25.135291973128915
+        },
+        {
+          "commit_ms": 13.704082986805588,
+          "cycle": 2,
+          "maintenance_state": "psql_bm25s_maintenance_state(rebuilds=5, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)",
+          "query": {
+            "avg_ms": 0.1414995698723942,
+            "p50_ms": 0.09858349221758544,
+            "p95_ms": 0.2566669718362391,
+            "qps": 7067.159291733611
+          },
+          "rebuild_count": 5,
+          "vacuum_ms": 26.840082951821387
+        },
+        {
+          "commit_ms": 13.402959040831774,
+          "cycle": 3,
+          "maintenance_state": "psql_bm25s_maintenance_state(rebuilds=7, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)",
+          "query": {
+            "avg_ms": 0.05503373104147613,
+            "p50_ms": 0.04343749606050551,
+            "p95_ms": 0.09383400902152061,
+            "qps": 18170.674258780506
+          },
+          "rebuild_count": 7,
+          "vacuum_ms": 27.821582974866033
+        },
+        {
+          "commit_ms": 17.292624979745597,
+          "cycle": 4,
+          "maintenance_state": "psql_bm25s_maintenance_state(rebuilds=9, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)",
+          "query": {
+            "avg_ms": 0.049831937067210674,
+            "p50_ms": 0.038333499105647206,
+            "p95_ms": 0.12108299415558577,
+            "qps": 20067.45189638631
+          },
+          "rebuild_count": 9,
+          "vacuum_ms": 24.949041020590812
+        },
+        {
+          "commit_ms": 13.140875031240284,
+          "cycle": 5,
+          "maintenance_state": "psql_bm25s_maintenance_state(rebuilds=11, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)",
+          "query": {
+            "avg_ms": 0.0757253379561007,
+            "p50_ms": 0.05279149627313018,
+            "p95_ms": 0.144458026625216,
+            "qps": 13205.619505847797
+          },
+          "rebuild_count": 11,
+          "vacuum_ms": 24.78420897386968
+        },
+        {
+          "commit_ms": 13.714166998397559,
+          "cycle": 6,
+          "maintenance_state": "psql_bm25s_maintenance_state(rebuilds=13, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)",
+          "query": {
+            "avg_ms": 0.057521286653354764,
+            "p50_ms": 0.04512548912316561,
+            "p95_ms": 0.09987503290176392,
+            "qps": 17384.8684231697
+          },
+          "rebuild_count": 13,
+          "vacuum_ms": 25.02745797391981
+        }
+      ],
+      "summary": {
+        "avg_commit_ms": 12.112708429672889,
+        "avg_vacuum_ms": 22.07966655259952,
+        "final_rebuild_count": 13,
+        "max_qps": 22304.20814414372,
+        "max_rebuild_increment": 2,
+        "median_qps": 17384.8684231697,
+        "min_qps": 7067.159291733611
+      }
+    },
+    "docs_auto_threshold_count": {
+      "config": {
+        "reloptions": "method = 'lucene', idf_method = 'lucene', auto_rebuild_threshold = 1000",
+        "table_name": "docs_auto_threshold_count"
+      },
+      "cycles": [
+        {
+          "commit_ms": 0.0,
+          "cycle": 0,
+          "maintenance_state": "psql_bm25s_maintenance_state(rebuilds=1, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)",
+          "query": {
+            "avg_ms": 0.05014658905565739,
+            "p50_ms": 0.042917003156617284,
+            "p95_ms": 0.062167004216462374,
+            "qps": 19941.535782027095
+          },
+          "rebuild_count": 1,
+          "vacuum_ms": 0.0
+        },
+        {
+          "commit_ms": 2.7399579994380474,
+          "cycle": 1,
+          "maintenance_state": "psql_bm25s_maintenance_state(rebuilds=1, pending_writes=100, pending_deletes=100, delta_records=200, delta_bytes=12400, stale=false)",
+          "query": {
+            "avg_ms": 0.11891127447597682,
+            "p50_ms": 0.06814600783400238,
+            "p95_ms": 0.22720801644027233,
+            "qps": 8409.631503882552
+          },
+          "rebuild_count": 1,
+          "vacuum_ms": 5.970040976535529
+        },
+        {
+          "commit_ms": 2.594958001282066,
+          "cycle": 2,
+          "maintenance_state": "psql_bm25s_maintenance_state(rebuilds=1, pending_writes=200, pending_deletes=200, delta_records=400, delta_bytes=24800, stale=false)",
+          "query": {
+            "avg_ms": 0.07293211063370109,
+            "p50_ms": 0.03618749906308949,
+            "p95_ms": 0.07499998901039362,
+            "qps": 13711.381602850686
+          },
+          "rebuild_count": 1,
+          "vacuum_ms": 8.235749963205308
+        },
+        {
+          "commit_ms": 3.1153749441727996,
+          "cycle": 3,
+          "maintenance_state": "psql_bm25s_maintenance_state(rebuilds=1, pending_writes=300, pending_deletes=300, delta_records=600, delta_bytes=37200, stale=false)",
+          "query": {
+            "avg_ms": 0.0981337996199727,
+            "p50_ms": 0.05262449849396944,
+            "p95_ms": 0.1176669611595571,
+            "qps": 10190.168972082425
+          },
+          "rebuild_count": 1,
+          "vacuum_ms": 6.788250000681728
+        },
+        {
+          "commit_ms": 2.778333961032331,
+          "cycle": 4,
+          "maintenance_state": "psql_bm25s_maintenance_state(rebuilds=1, pending_writes=400, pending_deletes=400, delta_records=800, delta_bytes=49600, stale=false)",
+          "query": {
+            "avg_ms": 0.0848228414542973,
+            "p50_ms": 0.033812480978667736,
+            "p95_ms": 0.08033303311094642,
+            "qps": 11789.27730850424
+          },
+          "rebuild_count": 1,
+          "vacuum_ms": 8.502707991283387
+        },
+        {
+          "commit_ms": 2.530125027988106,
+          "cycle": 5,
+          "maintenance_state": "psql_bm25s_maintenance_state(rebuilds=2, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)",
+          "query": {
+            "avg_ms": 0.06761540949810296,
+            "p50_ms": 0.04754198016598821,
+            "p95_ms": 0.13387500075623393,
+            "qps": 14789.5281182621
+          },
+          "rebuild_count": 2,
+          "vacuum_ms": 28.18691701395437
+        },
+        {
+          "commit_ms": 3.4596670302562416,
+          "cycle": 6,
+          "maintenance_state": "psql_bm25s_maintenance_state(rebuilds=2, pending_writes=100, pending_deletes=100, delta_records=200, delta_bytes=12400, stale=false)",
+          "query": {
+            "avg_ms": 0.1005853695096448,
+            "p50_ms": 0.042937492253258824,
+            "p95_ms": 0.12454198440536857,
+            "qps": 9941.803712359115
+          },
+          "rebuild_count": 2,
+          "vacuum_ms": 7.219999970402569
+        }
+      ],
+      "summary": {
+        "avg_commit_ms": 2.4597738520242274,
+        "avg_vacuum_ms": 9.27195227372327,
+        "final_rebuild_count": 2,
+        "max_qps": 19941.535782027095,
+        "max_rebuild_increment": 1,
+        "median_qps": 11789.27730850424,
+        "min_qps": 8409.631503882552
+      }
+    },
+    "docs_auto_threshold_tuned": {
+      "config": {
+        "reloptions": "method = 'lucene', idf_method = 'lucene', auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 50000, auto_rebuild_churn_ratio = 0.05",
+        "table_name": "docs_auto_threshold_tuned"
+      },
+      "cycles": [
+        {
+          "commit_ms": 0.0,
+          "cycle": 0,
+          "maintenance_state": "psql_bm25s_maintenance_state(rebuilds=1, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)",
+          "query": {
+            "avg_ms": 0.05244873929768801,
+            "p50_ms": 0.04249997437000275,
+            "p95_ms": 0.07779098814353347,
+            "qps": 19066.235211569347
+          },
+          "rebuild_count": 1,
+          "vacuum_ms": 0.0
+        },
+        {
+          "commit_ms": 3.4577499609440565,
+          "cycle": 1,
+          "maintenance_state": "psql_bm25s_maintenance_state(rebuilds=1, pending_writes=100, pending_deletes=100, delta_records=200, delta_bytes=12400, stale=false)",
+          "query": {
+            "avg_ms": 0.08714913099538535,
+            "p50_ms": 0.04377099685370922,
+            "p95_ms": 0.09612500434741378,
+            "qps": 11474.583723077529
+          },
+          "rebuild_count": 1,
+          "vacuum_ms": 7.337207964155823
+        },
+        {
+          "commit_ms": 15.779083012603223,
+          "cycle": 2,
+          "maintenance_state": "psql_bm25s_maintenance_state(rebuilds=2, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)",
+          "query": {
+            "avg_ms": 0.048771590227261186,
+            "p50_ms": 0.035687495255842805,
+            "p95_ms": 0.09629101259633899,
+            "qps": 20503.739889150544
+          },
+          "rebuild_count": 2,
+          "vacuum_ms": 7.7303750440478325
+        },
+        {
+          "commit_ms": 3.301875025499612,
+          "cycle": 3,
+          "maintenance_state": "psql_bm25s_maintenance_state(rebuilds=2, pending_writes=100, pending_deletes=100, delta_records=200, delta_bytes=12400, stale=false)",
+          "query": {
+            "avg_ms": 0.08026201976463199,
+            "p50_ms": 0.04393700510263443,
+            "p95_ms": 0.09383400902152061,
+            "qps": 12459.193064571456
+          },
+          "rebuild_count": 2,
+          "vacuum_ms": 6.475124973803759
+        },
+        {
+          "commit_ms": 15.579125029034913,
+          "cycle": 4,
+          "maintenance_state": "psql_bm25s_maintenance_state(rebuilds=3, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)",
+          "query": {
+            "avg_ms": 0.05120950343552977,
+            "p50_ms": 0.040457991417497396,
+            "p95_ms": 0.07574999472126365,
+            "qps": 19527.6253998235
+          },
+          "rebuild_count": 3,
+          "vacuum_ms": 6.6886249696835876
+        },
+        {
+          "commit_ms": 3.102958027739078,
+          "cycle": 5,
+          "maintenance_state": "psql_bm25s_maintenance_state(rebuilds=3, pending_writes=100, pending_deletes=100, delta_records=200, delta_bytes=12400, stale=false)",
+          "query": {
+            "avg_ms": 0.10804453399032354,
+            "p50_ms": 0.0772085040807724,
+            "p95_ms": 0.18216698663309216,
+            "qps": 9255.442761126258
+          },
+          "rebuild_count": 3,
+          "vacuum_ms": 5.7895000209100544
+        },
+        {
+          "commit_ms": 34.3261249945499,
+          "cycle": 6,
+          "maintenance_state": "psql_bm25s_maintenance_state(rebuilds=4, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)",
+          "query": {
+            "avg_ms": 0.0504024006659165,
+            "p50_ms": 0.04106198321096599,
+            "p95_ms": 0.0636249897070229,
+            "qps": 19840.32480175548
+          },
+          "rebuild_count": 4,
+          "vacuum_ms": 5.609125015325844
+        }
+      ],
+      "summary": {
+        "avg_commit_ms": 10.792416578624398,
+        "avg_vacuum_ms": 5.661422569703843,
+        "final_rebuild_count": 4,
+        "max_qps": 20503.739889150544,
+        "max_rebuild_increment": 1,
+        "median_qps": 19066.235211569347,
+        "min_qps": 9255.442761126258
+      }
+    }
+  },
+  "query_count": 100,
+  "top_k": 20,
+  "update_per_cycle": 50
+}
