@@ -873,6 +873,52 @@ SELECT public.psql_bm25s_index_maintenance_state(
     'bm25_it.docs_ids_auto_threshold_update_bm25_idx'::regclass
 );
 
+CREATE TABLE docs_ids_auto_threshold_delete (
+    id int primary key,
+    token_ids int4[] not null
+);
+
+INSERT INTO docs_ids_auto_threshold_delete VALUES
+    (1, ARRAY[0,0,1]),
+    (2, ARRAY[1,2]),
+    (3, ARRAY[0,2,2]),
+    (4, ARRAY[3]);
+
+CREATE INDEX docs_ids_auto_threshold_delete_bm25_idx
+    ON docs_ids_auto_threshold_delete USING psql_bm25s (token_ids)
+    WITH (
+        method = 'bm25+',
+        idf_method = 'bm25+',
+        k1 = 1.5,
+        b = 0.75,
+        delta = 0.5,
+        create_empty_token = true,
+        auto_rebuild_threshold = 10
+    );
+
+DELETE FROM docs_ids_auto_threshold_delete
+WHERE id = 2;
+
+VACUUM docs_ids_auto_threshold_delete;
+
+SELECT public.psql_bm25s_index_maintenance_state(
+    'bm25_it.docs_ids_auto_threshold_delete_bm25_idx'::regclass
+);
+
+SELECT d.id, h.score
+FROM public.psql_bm25s_search_ids(
+    'bm25_it.docs_ids_auto_threshold_delete_bm25_idx'::regclass,
+    ARRAY[1,2],
+    3,
+    NULL
+) h
+JOIN bm25_it.docs_ids_auto_threshold_delete d ON d.ctid = h.ctid
+ORDER BY h.score DESC, d.id;
+
+SELECT public.psql_bm25s_index_maintenance_state(
+    'bm25_it.docs_ids_auto_threshold_delete_bm25_idx'::regclass
+);
+
 DELETE FROM docs_ids_auto
 WHERE id = 5;
 

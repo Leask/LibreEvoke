@@ -67,6 +67,13 @@ typedef struct psql_bm25s_tid_builder
     size_t capacity;
 } psql_bm25s_tid_builder;
 
+typedef struct psql_bm25s_docid_builder
+{
+    uint32_t *doc_ids;
+    size_t len;
+    size_t capacity;
+} psql_bm25s_docid_builder;
+
 typedef struct psql_bm25s_am_build_state
 {
     Oid source_type;
@@ -291,12 +298,13 @@ static bool psql_bm25s_am_tuple_is_updated_version(
 static bool psql_bm25s_am_can_use_delta_overlay(
     const psql_bm25s_am_meta_page *meta
 );
-static void psql_bm25s_am_load_delta_docs(
+static void psql_bm25s_am_load_delta_state(
     Relation indexRelation,
     Oid source_type,
     psql_bm25s_doc_ids_builder *id_docs_out,
     psql_bm25s_doc_tokens_builder *token_docs_out,
-    psql_bm25s_tid_builder *tids_out
+    psql_bm25s_tid_builder *tids_out,
+    psql_bm25s_docid_builder *deleted_doc_ids_out
 );
 static void psql_bm25s_am_reconstruct_ids_from_index(
     const psql_bm25s_index *index,
@@ -658,6 +666,21 @@ psql_bm25s_tid_builder_free(psql_bm25s_tid_builder *builder)
 }
 
 static void
+psql_bm25s_docid_builder_free(psql_bm25s_docid_builder *builder)
+{
+    if (builder == NULL)
+    {
+        return;
+    }
+
+    if (builder->doc_ids != NULL)
+    {
+        pfree(builder->doc_ids);
+    }
+    memset(builder, 0, sizeof(*builder));
+}
+
+static void
 psql_bm25s_ensure_doc_tokens_capacity(psql_bm25s_doc_tokens_builder *builder)
 {
     if (builder->len == builder->capacity)
@@ -717,6 +740,28 @@ psql_bm25s_ensure_tid_capacity(psql_bm25s_tid_builder *builder)
             builder->tids = repalloc(
                 builder->tids,
                 sizeof(*builder->tids) * new_capacity
+            );
+        }
+        builder->capacity = new_capacity;
+    }
+}
+
+static void
+psql_bm25s_ensure_docid_capacity(psql_bm25s_docid_builder *builder)
+{
+    if (builder->len == builder->capacity)
+    {
+        size_t new_capacity = builder->capacity == 0 ? 8 : builder->capacity * 2;
+
+        if (builder->doc_ids == NULL)
+        {
+            builder->doc_ids = palloc(sizeof(*builder->doc_ids) * new_capacity);
+        }
+        else
+        {
+            builder->doc_ids = repalloc(
+                builder->doc_ids,
+                sizeof(*builder->doc_ids) * new_capacity
             );
         }
         builder->capacity = new_capacity;
@@ -1102,6 +1147,16 @@ psql_bm25s_am_append_tid(
 }
 
 static void
+psql_bm25s_am_append_docid(
+    psql_bm25s_docid_builder *builder,
+    uint32_t doc_id
+)
+{
+    psql_bm25s_ensure_docid_capacity(builder);
+    builder->doc_ids[builder->len++] = doc_id;
+}
+
+static void
 psql_bm25s_am_append_owned_id_doc(
     psql_bm25s_doc_ids_builder *builder,
     psql_bm25s_doc_ids *doc
@@ -1172,6 +1227,45 @@ psql_bm25s_am_append_id_doc(
 
     psql_bm25s_ensure_doc_ids_capacity(builder);
     builder->docs[builder->len++] = doc;
+}
+
+static void
+psql_bm25s_am_free_id_doc(psql_bm25s_doc_ids *doc)
+{
+    if (doc == NULL)
+    {
+        return;
+    }
+
+    if (doc->token_ids != NULL)
+    {
+        pfree(doc->token_ids);
+    }
+    memset(doc, 0, sizeof(*doc));
+}
+
+static void
+psql_bm25s_am_free_token_doc(psql_bm25s_doc_tokens *doc)
+{
+    size_t i;
+
+    if (doc == NULL)
+    {
+        return;
+    }
+
+    for (i = 0; i < doc->len; i++)
+    {
+        if (doc->tokens != NULL && doc->tokens[i] != NULL)
+        {
+            pfree((void *) doc->tokens[i]);
+        }
+    }
+    if (doc->tokens != NULL)
+    {
+        pfree((void *) doc->tokens);
+    }
+    memset(doc, 0, sizeof(*doc));
 }
 
 static void
@@ -1468,6 +1562,23 @@ psql_bm25s_am_note_delta_record(
 }
 
 static void
+psql_bm25s_am_note_tombstone_record(
+    Relation indexRelation,
+    uint32_t doc_id
+)
+{
+    ItemPointerData invalid_tid;
+
+    ItemPointerSetInvalid(&invalid_tid);
+    psql_bm25s_am_note_delta_record(
+        indexRelation,
+        &invalid_tid,
+        &doc_id,
+        (uint32) sizeof(doc_id)
+    );
+}
+
+static void
 psql_bm25s_am_write_relation(
     Relation indexRelation,
     Oid source_type,
@@ -1686,12 +1797,13 @@ psql_bm25s_am_should_flush_scheduled_oid(Oid index_oid)
 }
 
 static void
-psql_bm25s_am_load_delta_docs(
+psql_bm25s_am_load_delta_state(
     Relation indexRelation,
     Oid source_type,
     psql_bm25s_doc_ids_builder *id_docs_out,
     psql_bm25s_doc_tokens_builder *token_docs_out,
-    psql_bm25s_tid_builder *tids_out
+    psql_bm25s_tid_builder *tids_out,
+    psql_bm25s_docid_builder *deleted_doc_ids_out
 )
 {
     BlockNumber blkno;
@@ -1770,21 +1882,51 @@ psql_bm25s_am_load_delta_docs(
             }
 
             value_ptr = page_data + offset + record_header_size;
-            array = (ArrayType *) value_ptr;
-            if ((uint32) VARSIZE_ANY(array) != record_header.value_bytes_len)
+            if (ItemPointerIsValid(&record_header.heap_tid))
             {
-                UnlockReleaseBuffer(buffer);
-                ereport(ERROR, (errmsg("corrupt psql_bm25s delta array")));
-            }
+                array = (ArrayType *) value_ptr;
+                if ((uint32) VARSIZE_ANY(array) != record_header.value_bytes_len)
+                {
+                    UnlockReleaseBuffer(buffer);
+                    ereport(ERROR, (errmsg("corrupt psql_bm25s delta array")));
+                }
 
-            psql_bm25s_am_append_tid(tids_out, &record_header.heap_tid);
-            if (source_type == INT4ARRAYOID)
-            {
-                psql_bm25s_am_append_id_doc(id_docs_out, array);
+                if (tids_out != NULL)
+                {
+                    psql_bm25s_am_append_tid(tids_out, &record_header.heap_tid);
+                }
+                if (source_type == INT4ARRAYOID)
+                {
+                    if (id_docs_out != NULL)
+                    {
+                        psql_bm25s_am_append_id_doc(id_docs_out, array);
+                    }
+                }
+                else
+                {
+                    if (token_docs_out != NULL)
+                    {
+                        psql_bm25s_am_append_token_doc(token_docs_out, array);
+                    }
+                }
             }
             else
             {
-                psql_bm25s_am_append_token_doc(token_docs_out, array);
+                uint32_t deleted_doc_id;
+
+                if (record_header.value_bytes_len != sizeof(deleted_doc_id))
+                {
+                    UnlockReleaseBuffer(buffer);
+                    ereport(ERROR, (errmsg("corrupt psql_bm25s tombstone record")));
+                }
+                memcpy(&deleted_doc_id, value_ptr, sizeof(deleted_doc_id));
+                if (deleted_doc_ids_out != NULL)
+                {
+                    psql_bm25s_am_append_docid(
+                        deleted_doc_ids_out,
+                        deleted_doc_id
+                    );
+                }
             }
 
             offset += record_header_size + aligned_value_len;
@@ -1902,14 +2044,17 @@ psql_bm25s_am_reconstruct_tokens_from_index(
 static bool
 psql_bm25s_am_can_use_delta_overlay(const psql_bm25s_am_meta_page *meta)
 {
+    uint64 pending_total;
+
     if (meta == NULL)
     {
         return false;
     }
 
-    return meta->pending_write_tuples > 0 &&
-        meta->pending_delete_tuples == 0 &&
-        meta->delta_record_count == meta->pending_write_tuples &&
+    pending_total = (uint64) meta->pending_write_tuples +
+        (uint64) meta->pending_delete_tuples;
+    return pending_total > 0 &&
+        pending_total == (uint64) meta->delta_record_count &&
         (meta->flags & PSQL_BM25S_AM_FLAG_STALE) == 0;
 }
 
@@ -1930,8 +2075,12 @@ psql_bm25s_am_cache_load_overlay(
     psql_bm25s_doc_ids_builder delta_id_docs = {0};
     psql_bm25s_doc_tokens_builder base_token_docs = {0};
     psql_bm25s_doc_tokens_builder delta_token_docs = {0};
+    psql_bm25s_doc_tokens_builder overlay_token_docs = {0};
+    psql_bm25s_doc_ids_builder overlay_id_docs = {0};
     psql_bm25s_tid_builder delta_tids = {0};
     psql_bm25s_tid_builder overlay_tids = {0};
+    psql_bm25s_docid_builder deleted_doc_ids = {0};
+    bool *deleted_docs = NULL;
     MemoryContext oldcontext;
     size_t i;
 
@@ -1959,45 +2108,107 @@ psql_bm25s_am_cache_load_overlay(
                                psql_bm25s_strerror(status))));
     }
 
-    psql_bm25s_am_load_delta_docs(
+    psql_bm25s_am_load_delta_state(
         indexRelation,
         meta->source_type,
         &delta_id_docs,
         &delta_token_docs,
-        &delta_tids
+        &delta_tids,
+        &deleted_doc_ids
     );
-    if (delta_tids.len != meta->delta_record_count)
+    if (delta_tids.len + deleted_doc_ids.len != meta->delta_record_count)
     {
         psql_bm25s_index_free(&base_index);
         psql_bm25s_tid_builder_free(&delta_tids);
+        psql_bm25s_docid_builder_free(&deleted_doc_ids);
         psql_bm25s_builder_ids_free(&delta_id_docs);
         psql_bm25s_builder_tokens_free(&delta_token_docs);
         psql_bm25s_am_payload_free(&payload);
         ereport(ERROR, (errmsg("psql_bm25s delta record count mismatch")));
     }
 
-    for (i = 0; i < payload.meta.num_docs; i++)
+    if (payload.meta.num_docs + delta_tids.len > 0)
     {
-        psql_bm25s_am_append_tid(&overlay_tids, &payload.doc_tids[i]);
+        deleted_docs = palloc0(
+            sizeof(*deleted_docs) * (payload.meta.num_docs + delta_tids.len)
+        );
     }
-    for (i = 0; i < delta_tids.len; i++)
+    for (i = 0; i < deleted_doc_ids.len; i++)
     {
-        psql_bm25s_am_append_tid(&overlay_tids, &delta_tids.tids[i]);
+        if ((size_t) deleted_doc_ids.doc_ids[i] >= payload.meta.num_docs + delta_tids.len)
+        {
+            psql_bm25s_index_free(&base_index);
+            psql_bm25s_tid_builder_free(&delta_tids);
+            psql_bm25s_tid_builder_free(&overlay_tids);
+            psql_bm25s_docid_builder_free(&deleted_doc_ids);
+            psql_bm25s_builder_ids_free(&base_id_docs);
+            psql_bm25s_builder_ids_free(&delta_id_docs);
+            psql_bm25s_builder_ids_free(&overlay_id_docs);
+            psql_bm25s_builder_tokens_free(&base_token_docs);
+            psql_bm25s_builder_tokens_free(&delta_token_docs);
+            psql_bm25s_builder_tokens_free(&overlay_token_docs);
+            psql_bm25s_am_payload_free(&payload);
+            if (deleted_docs != NULL)
+            {
+                pfree(deleted_docs);
+            }
+            ereport(ERROR, (errmsg("psql_bm25s tombstone doc id out of range")));
+        }
+        deleted_docs[deleted_doc_ids.doc_ids[i]] = true;
     }
 
     if (meta->source_type == INT4ARRAYOID)
     {
         psql_bm25s_am_reconstruct_ids_from_index(&base_index, &base_id_docs);
+        for (i = 0; i < base_id_docs.len; i++)
+        {
+            if (deleted_docs == NULL || !deleted_docs[i])
+            {
+                psql_bm25s_am_append_owned_id_doc(
+                    &overlay_id_docs,
+                    &base_id_docs.docs[i]
+                );
+            }
+            else
+            {
+                psql_bm25s_am_free_id_doc(&base_id_docs.docs[i]);
+            }
+        }
         for (i = 0; i < delta_id_docs.len; i++)
         {
-            psql_bm25s_am_append_owned_id_doc(
-                &base_id_docs,
-                &delta_id_docs.docs[i]
-            );
+            size_t doc_id = payload.meta.num_docs + i;
+
+            if (deleted_docs == NULL || !deleted_docs[doc_id])
+            {
+                psql_bm25s_am_append_owned_id_doc(
+                    &overlay_id_docs,
+                    &delta_id_docs.docs[i]
+                );
+            }
+            else
+            {
+                psql_bm25s_am_free_id_doc(&delta_id_docs.docs[i]);
+            }
+        }
+        for (i = 0; i < payload.meta.num_docs; i++)
+        {
+            if (deleted_docs == NULL || !deleted_docs[i])
+            {
+                psql_bm25s_am_append_tid(&overlay_tids, &payload.doc_tids[i]);
+            }
+        }
+        for (i = 0; i < delta_tids.len; i++)
+        {
+            size_t doc_id = payload.meta.num_docs + i;
+
+            if (deleted_docs == NULL || !deleted_docs[doc_id])
+            {
+                psql_bm25s_am_append_tid(&overlay_tids, &delta_tids.tids[i]);
+            }
         }
         status = psql_bm25s_build_index_from_ids(
-            base_id_docs.docs,
-            base_id_docs.len,
+            overlay_id_docs.docs,
+            overlay_id_docs.len,
             &base_index.params,
             create_empty_token,
             &overlay_index
@@ -2009,16 +2220,55 @@ psql_bm25s_am_cache_load_overlay(
             &base_index,
             &base_token_docs
         );
+        for (i = 0; i < base_token_docs.len; i++)
+        {
+            if (deleted_docs == NULL || !deleted_docs[i])
+            {
+                psql_bm25s_am_append_owned_token_doc(
+                    &overlay_token_docs,
+                    &base_token_docs.docs[i]
+                );
+            }
+            else
+            {
+                psql_bm25s_am_free_token_doc(&base_token_docs.docs[i]);
+            }
+        }
         for (i = 0; i < delta_token_docs.len; i++)
         {
-            psql_bm25s_am_append_owned_token_doc(
-                &base_token_docs,
-                &delta_token_docs.docs[i]
-            );
+            size_t doc_id = payload.meta.num_docs + i;
+
+            if (deleted_docs == NULL || !deleted_docs[doc_id])
+            {
+                psql_bm25s_am_append_owned_token_doc(
+                    &overlay_token_docs,
+                    &delta_token_docs.docs[i]
+                );
+            }
+            else
+            {
+                psql_bm25s_am_free_token_doc(&delta_token_docs.docs[i]);
+            }
+        }
+        for (i = 0; i < payload.meta.num_docs; i++)
+        {
+            if (deleted_docs == NULL || !deleted_docs[i])
+            {
+                psql_bm25s_am_append_tid(&overlay_tids, &payload.doc_tids[i]);
+            }
+        }
+        for (i = 0; i < delta_tids.len; i++)
+        {
+            size_t doc_id = payload.meta.num_docs + i;
+
+            if (deleted_docs == NULL || !deleted_docs[doc_id])
+            {
+                psql_bm25s_am_append_tid(&overlay_tids, &delta_tids.tids[i]);
+            }
         }
         status = psql_bm25s_build_index_from_tokens(
-            base_token_docs.docs,
-            base_token_docs.len,
+            overlay_token_docs.docs,
+            overlay_token_docs.len,
             &base_index.params,
             &overlay_index
         );
@@ -2030,11 +2280,18 @@ psql_bm25s_am_cache_load_overlay(
         psql_bm25s_index_free(&overlay_index);
         psql_bm25s_tid_builder_free(&delta_tids);
         psql_bm25s_tid_builder_free(&overlay_tids);
+        psql_bm25s_docid_builder_free(&deleted_doc_ids);
         psql_bm25s_builder_ids_free(&base_id_docs);
         psql_bm25s_builder_ids_free(&delta_id_docs);
+        psql_bm25s_builder_ids_free(&overlay_id_docs);
         psql_bm25s_builder_tokens_free(&base_token_docs);
         psql_bm25s_builder_tokens_free(&delta_token_docs);
+        psql_bm25s_builder_tokens_free(&overlay_token_docs);
         psql_bm25s_am_payload_free(&payload);
+        if (deleted_docs != NULL)
+        {
+            pfree(deleted_docs);
+        }
         ereport(ERROR, (errmsg("failed to build bm25 overlay: %s",
                                psql_bm25s_strerror(status))));
     }
@@ -2064,11 +2321,18 @@ psql_bm25s_am_cache_load_overlay(
     psql_bm25s_index_free(&base_index);
     psql_bm25s_tid_builder_free(&delta_tids);
     psql_bm25s_tid_builder_free(&overlay_tids);
+    psql_bm25s_docid_builder_free(&deleted_doc_ids);
     psql_bm25s_builder_ids_free(&base_id_docs);
     psql_bm25s_builder_ids_free(&delta_id_docs);
+    psql_bm25s_builder_ids_free(&overlay_id_docs);
     psql_bm25s_builder_tokens_free(&base_token_docs);
     psql_bm25s_builder_tokens_free(&delta_token_docs);
+    psql_bm25s_builder_tokens_free(&overlay_token_docs);
     psql_bm25s_am_payload_free(&payload);
+    if (deleted_docs != NULL)
+    {
+        pfree(deleted_docs);
+    }
 }
 
 static bool
@@ -2922,6 +3186,105 @@ psql_bm25s_aminsertcleanup(Relation indexRelation, IndexInfo *indexInfo)
     state->refresh_running = false;
 }
 
+static uint32
+psql_bm25s_am_record_exact_deletes(
+    Relation indexRelation,
+    IndexBulkDeleteCallback callback,
+    void *callback_state
+)
+{
+    psql_bm25s_am_meta_page meta;
+    psql_bm25s_am_payload payload = {0};
+    psql_bm25s_tid_builder delta_tids = {0};
+    psql_bm25s_docid_builder deleted_doc_ids = {0};
+    bool *deleted_flags = NULL;
+    uint32 recorded = 0;
+    size_t total_docs;
+    size_t i;
+
+    if (callback == NULL)
+    {
+        return 0;
+    }
+
+    psql_bm25s_am_read_meta(indexRelation, &meta);
+    psql_bm25s_am_load_payload(indexRelation, true, &payload);
+    psql_bm25s_am_load_delta_state(
+        indexRelation,
+        meta.source_type,
+        NULL,
+        NULL,
+        &delta_tids,
+        &deleted_doc_ids
+    );
+
+    total_docs = payload.meta.num_docs + delta_tids.len;
+    if (total_docs > 0)
+    {
+        deleted_flags = palloc0(sizeof(*deleted_flags) * total_docs);
+    }
+    for (i = 0; i < deleted_doc_ids.len; i++)
+    {
+        if ((size_t) deleted_doc_ids.doc_ids[i] >= total_docs)
+        {
+            psql_bm25s_tid_builder_free(&delta_tids);
+            psql_bm25s_docid_builder_free(&deleted_doc_ids);
+            psql_bm25s_am_payload_free(&payload);
+            if (deleted_flags != NULL)
+            {
+                pfree(deleted_flags);
+            }
+            ereport(ERROR, (errmsg("psql_bm25s tombstone doc id out of range")));
+        }
+        deleted_flags[deleted_doc_ids.doc_ids[i]] = true;
+    }
+
+    for (i = 0; i < payload.meta.num_docs; i++)
+    {
+        if (!deleted_flags[i] && callback(&payload.doc_tids[i], callback_state))
+        {
+            psql_bm25s_am_note_tombstone_record(indexRelation, (uint32_t) i);
+            deleted_flags[i] = true;
+            recorded++;
+        }
+    }
+    for (i = 0; i < delta_tids.len; i++)
+    {
+        size_t doc_id = payload.meta.num_docs + i;
+
+        if (!deleted_flags[doc_id] &&
+            callback(&delta_tids.tids[i], callback_state))
+        {
+            if (doc_id > UINT32_MAX)
+            {
+                psql_bm25s_tid_builder_free(&delta_tids);
+                psql_bm25s_docid_builder_free(&deleted_doc_ids);
+                psql_bm25s_am_payload_free(&payload);
+                if (deleted_flags != NULL)
+                {
+                    pfree(deleted_flags);
+                }
+                ereport(ERROR, (errmsg("psql_bm25s tombstone doc id overflow")));
+            }
+            psql_bm25s_am_note_tombstone_record(
+                indexRelation,
+                (uint32_t) doc_id
+            );
+            deleted_flags[doc_id] = true;
+            recorded++;
+        }
+    }
+
+    psql_bm25s_tid_builder_free(&delta_tids);
+    psql_bm25s_docid_builder_free(&deleted_doc_ids);
+    psql_bm25s_am_payload_free(&payload);
+    if (deleted_flags != NULL)
+    {
+        pfree(deleted_flags);
+    }
+    return recorded;
+}
+
 static IndexBulkDeleteResult *
 psql_bm25s_ambulkdelete(
     IndexVacuumInfo *info,
@@ -2931,9 +3294,6 @@ psql_bm25s_ambulkdelete(
 )
 {
     psql_bm25s_am_vacuum_stats *vacuum_stats;
-
-    (void) callback;
-    (void) callback_state;
 
     psql_bm25s_init_reloptions();
     vacuum_stats = psql_bm25s_am_get_vacuum_stats(stats);
@@ -2947,8 +3307,18 @@ psql_bm25s_ambulkdelete(
             uint32 pending_delete_tuples = 0;
 
             psql_bm25s_am_read_meta(info->index, &meta);
-            if (info->num_heap_tuples >= 0.0 &&
-                (double) meta.num_docs > info->num_heap_tuples)
+            if (psql_bm25s_am_auto_maintain_enabled(info->index) &&
+                psql_bm25s_am_rebuild_threshold(info->index) > 0 &&
+                callback != NULL)
+            {
+                pending_delete_tuples = psql_bm25s_am_record_exact_deletes(
+                    info->index,
+                    callback,
+                    callback_state
+                );
+            }
+            else if (info->num_heap_tuples >= 0.0 &&
+                     (double) meta.num_docs > info->num_heap_tuples)
             {
                 double removed = (double) meta.num_docs - info->num_heap_tuples;
 
@@ -2976,7 +3346,17 @@ psql_bm25s_ambulkdelete(
 
         if (psql_bm25s_am_auto_maintain_enabled(info->index))
         {
-            vacuum_stats->needs_refresh = true;
+            if (psql_bm25s_am_rebuild_threshold(info->index) <= 0)
+            {
+                vacuum_stats->needs_refresh = true;
+            }
+            else
+            {
+                vacuum_stats->needs_refresh =
+                    psql_bm25s_am_should_flush_scheduled_oid(
+                        RelationGetRelid(info->index)
+                    );
+            }
         }
         else
         {
@@ -3002,7 +3382,9 @@ psql_bm25s_amvacuumcleanup(
     stats = &vacuum_stats->base;
 
     if (!info->analyze_only &&
-        psql_bm25s_am_auto_maintain_enabled(info->index))
+        psql_bm25s_am_auto_maintain_enabled(info->index) &&
+        (psql_bm25s_am_rebuild_threshold(info->index) <= 0 ||
+         vacuum_stats->needs_refresh))
     {
         IndexBuildResult *result;
         IndexInfo *indexInfo;

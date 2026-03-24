@@ -42,11 +42,11 @@ def find_free_port() -> int:
         return int(sock.getsockname()[1])
 
 
-def maintenance_state(cur: psycopg.Cursor) -> str:
+def maintenance_state(cur: psycopg.Cursor, index_name: str) -> str:
     cur.execute(
-        '''
+        f'''
         SELECT public.psql_bm25s_index_maintenance_state(
-            'docs_bm25_idx'::regclass
+            '{index_name}'::regclass
         )
         '''
     )
@@ -56,22 +56,45 @@ def maintenance_state(cur: psycopg.Cursor) -> str:
     return str(value)
 
 
-def top_hit_id(cur: psycopg.Cursor) -> int:
+def top_hit_id(cur: psycopg.Cursor, index_name: str, table_name: str) -> int:
     cur.execute(
-        '''
+        f'''
         SELECT d.id
         FROM public.psql_bm25s_search_ids(
-            'docs_bm25_idx'::regclass,
+            '{index_name}'::regclass,
             ARRAY[0,4]::int4[],
             1,
             NULL
         ) h
-        JOIN docs d ON d.ctid = h.ctid
+        JOIN {table_name} d ON d.ctid = h.ctid
         ORDER BY h.score DESC, d.id
         LIMIT 1
         '''
     )
     return int(cur.fetchone()[0])
+
+
+def matching_ids(
+    cur: psycopg.Cursor,
+    index_name: str,
+    table_name: str,
+    query_ids: list[int],
+) -> list[int]:
+    cur.execute(
+        f'''
+        SELECT d.id
+        FROM public.psql_bm25s_search_ids(
+            '{index_name}'::regclass,
+            %s::int4[],
+            8,
+            NULL
+        ) h
+        JOIN {table_name} d ON d.ctid = h.ctid
+        ORDER BY h.score DESC, d.id
+        ''',
+        (query_ids,),
+    )
+    return [int(row[0]) for row in cur.fetchall()]
 
 
 def main() -> None:
@@ -154,12 +177,48 @@ def main() -> None:
                     'INSERT INTO docs (id, token_ids) VALUES (%s, %s)',
                     (5, [0, 4]),
                 )
+                cur.execute(
+                    '''
+                    CREATE TABLE docs_delete (
+                        id int PRIMARY KEY,
+                        token_ids int4[] NOT NULL
+                    )
+                    '''
+                )
+                cur.executemany(
+                    'INSERT INTO docs_delete (id, token_ids) VALUES (%s, %s)',
+                    [
+                        (1, [0, 0, 1]),
+                        (2, [1, 2]),
+                        (3, [0, 2, 2]),
+                        (4, [3]),
+                    ],
+                )
+                cur.execute(
+                    '''
+                    CREATE INDEX docs_delete_bm25_idx
+                        ON docs_delete USING psql_bm25s (token_ids)
+                        WITH (
+                            method = 'bm25+',
+                            idf_method = 'bm25+',
+                            auto_rebuild_threshold = 10
+                        )
+                    '''
+                )
+                cur.execute('DELETE FROM docs_delete WHERE id = 2')
                 conn.commit()
+                conn.autocommit = True
+                cur.execute('VACUUM docs_delete')
+                conn.autocommit = False
 
-                state = maintenance_state(cur)
+                state = maintenance_state(cur, 'docs_bm25_idx')
                 assert 'rebuilds=1' in state, state
                 assert 'pending_writes=1' in state, state
                 assert 'delta_records=1' in state, state
+                delete_state = maintenance_state(cur, 'docs_delete_bm25_idx')
+                assert 'rebuilds=1' in delete_state, delete_state
+                assert 'pending_deletes=1' in delete_state, delete_state
+                assert 'delta_records=1' in delete_state, delete_state
 
         run([str(pg_ctl), '-D', str(data_dir), 'stop', '-m', 'fast'], env=env)
         run(
@@ -178,15 +237,30 @@ def main() -> None:
 
         with psycopg.connect(dsn) as conn:
             with conn.cursor() as cur:
-                state = maintenance_state(cur)
+                state = maintenance_state(cur, 'docs_bm25_idx')
                 assert 'rebuilds=1' in state, state
                 assert 'pending_writes=1' in state, state
                 assert 'delta_records=1' in state, state
-                assert top_hit_id(cur) == 5
-                state = maintenance_state(cur)
+                assert top_hit_id(cur, 'docs_bm25_idx', 'docs') == 5
+                state = maintenance_state(cur, 'docs_bm25_idx')
                 assert 'rebuilds=1' in state, state
                 assert 'pending_writes=1' in state, state
                 assert 'delta_records=1' in state, state
+
+                delete_state = maintenance_state(cur, 'docs_delete_bm25_idx')
+                assert 'rebuilds=1' in delete_state, delete_state
+                assert 'pending_deletes=1' in delete_state, delete_state
+                assert 'delta_records=1' in delete_state, delete_state
+                assert 2 not in matching_ids(
+                    cur,
+                    'docs_delete_bm25_idx',
+                    'docs_delete',
+                    [1, 2],
+                )
+                delete_state = maintenance_state(cur, 'docs_delete_bm25_idx')
+                assert 'rebuilds=1' in delete_state, delete_state
+                assert 'pending_deletes=1' in delete_state, delete_state
+                assert 'delta_records=1' in delete_state, delete_state
 
         run([str(pg_ctl), '-D', str(data_dir), 'stop', '-m', 'fast'], env=env)
     finally:

@@ -114,7 +114,7 @@ Observed result:
 
 ## Stage 3
 
-Status: completed for append-friendly inserts
+Status: completed for bounded insert and delete overlays
 
 Scope:
 
@@ -143,6 +143,10 @@ Delivered:
 - the branch reconstructs an exact in-memory base-plus-delta overlay for
   those insert-only states and reuses the normal C retrieval path on top
   of that overlay
+- threshold-deferred deletes now persist exact tombstone records during
+  normal `VACUUM`
+- canonical queries no longer rebuild on first read when the pending
+  state is a bounded pure-delete or insert-plus-delete overlay
 - threshold-deferred updates are detected conservatively and still flush
   through a rebuild-on-read path
 
@@ -150,12 +154,14 @@ Observed result:
 
 - insert-heavy deferred maintenance now shifts cost away from both
   commit and the first canonical query
+- delete-heavy deferred maintenance now shifts cost away from immediate
+  rebuilds and into vacuum-driven tombstone materialization
 - update-heavy deferred maintenance remains exact, but still falls back
-  to rebuild-on-read until a safe delete/update delta model exists
+  to rebuild-on-read until a safe update delta model exists
 
 ## Stage 4
 
-Status: completed for threshold-bounded consolidation
+Status: completed for threshold-bounded overlay consolidation
 
 Scope:
 
@@ -177,8 +183,8 @@ Acceptance:
 
 Delivered:
 
-- `auto_rebuild_threshold` now bounds delta growth for the persisted
-  insert-delta path
+- `auto_rebuild_threshold` now bounds overlay growth for the persisted
+  insert/delete path
 - once pending write/delete counters cross the configured threshold, the
   branch consolidates back into one exact rebuilt base index
 - maintenance state exposes both pending counters and persisted delta
@@ -193,7 +199,7 @@ Observed result:
 
 ## Stage 5
 
-Status: completed
+Status: completed for the current deferred insert/delete slice
 
 Scope:
 
@@ -213,18 +219,23 @@ Delivered so far:
 - isolated restart smoke test for threshold-deferred maintenance in
   `scripts/test_v2_restart_smoke.py`
 - isolated immediate-crash recovery smoke test for threshold-deferred
-  insert deltas in `scripts/test_v2_crash_smoke.py`
+  insert deltas, plus checkpointed crash validation for
+  vacuum-materialized tombstones, in `scripts/test_v2_crash_smoke.py`
 - isolated physical-replication smoke test for threshold-deferred insert
-  deltas in `scripts/test_v2_replication_smoke.py`
+  deltas and vacuum-driven tombstones in
+  `scripts/test_v2_replication_smoke.py`
 - focused maintenance benchmark coverage in
   `scripts/benchmark_auto_maintenance.py`
-- documented maintenance-state and thresholded insert-vs-update
+- documented maintenance-state and thresholded insert-vs-update-vs-delete
   behavior
 
 Observed result:
 
-- deferred insert-delta state now survives clean restart, immediate crash
-  recovery, and local physical replication in smoke coverage
+- deferred insert-delta state now survives clean restart, immediate
+  crash recovery, and local physical replication in smoke coverage
+- deferred delete tombstone state now survives clean restart and local
+  physical replication, and passes checkpointed immediate-crash
+  validation after vacuum materialization
 - canonical reads on standby stay exact without requiring a rebuild,
   because the replicated deferred state uses the same bounded delta
   overlay path as primary reads
@@ -234,3 +245,22 @@ Observed result:
 
 The branch should not move past stage 5 without proving that the v2
 design still protects the current read-path advantage.
+
+## Next phase
+
+Status: open
+
+The current v2 roadmap is complete for:
+
+- exact persisted insert overlays
+- exact vacuum-driven delete tombstones
+- bounded threshold consolidation
+- restart / crash / replication coverage for the current slice
+
+The next meaningful phase is update-aware mutable maintenance:
+
+- track old-version removals and new-version inserts without forcing
+  first-read rebuilds
+- keep the canonical read path exact and query-first
+- prove that update-heavy churn does not erase the current read-path
+  advantage
