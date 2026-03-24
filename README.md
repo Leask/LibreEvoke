@@ -326,9 +326,7 @@ The intended release practice is:
 
 ## Documentation
 
-The main README is intentionally short.
-
-For detailed documentation, start with:
+Check these links for detailed documentation:
 
 - [Documentation Root](docs/)
 - [Architecture and Design](docs/architecture-and-design.md)
