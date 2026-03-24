@@ -78,8 +78,9 @@ array-valued token corpora:
   - `psql_bm25s_describe(psql_bm25s_index)`
 - rebuild and maintenance helpers are implemented:
   - `psql_bm25s_refresh_index(regclass)`
-  - automatic exact rebuild for `INSERT` and `UPDATE`, batched across a
-    top-level transaction on `v2/index-maintenance`
+  - automatic exact maintenance for `INSERT`, `UPDATE`, and
+    `DELETE + VACUUM`, with bounded deferred overlays for mutable
+    workloads
 
 The current query model is mixed:
 
@@ -282,376 +283,151 @@ index relation.
 BM25 scoring depends on global corpus statistics, so incremental tuple
 maintenance is not exact in the same way as B-tree maintenance.
 
-Current behavior on `main` and the current `v2/index-maintenance`
-branch:
+Current mainline behavior:
 
 - default indexes use `auto_maintain = true`
-- on `main`, `INSERT` and `UPDATE` trigger a statement-end full rebuild
-  of the BM25 index
-- on `v2/index-maintenance`, `INSERT`, `UPDATE`, and `DELETE` stay exact
-  through a mix of top-level batching, bounded persisted overlays, and
-  vacuum-driven tombstones
-- threshold-deferred `INSERT` and `UPDATE` commits can now remain
-  deferred across later canonical reads without forcing a rebuild, as
-  long as the bounded overlay state is still representable
-- threshold-deferred `DELETE` remains visibility-correct immediately and
-  becomes overlay-exact after normal `VACUUM` materializes tombstones
-- with `auto_maintain = true`, `DELETE` remains visibility-correct
-  immediately, and a normal `VACUUM` materializes exact tombstones so
-  delete-driven corpus statistics catch up automatically through the
-  same bounded overlay path
+- `INSERT`, `UPDATE`, and `DELETE` are reflected automatically without a
+  manual refresh
+- repeated writes in one top-level transaction are batched
+- commit either consolidates immediately or leaves a bounded deferred
+  maintenance state, depending on reloptions
+- canonical BM25 reads stay exact:
+  - if the pending state stays within configured bounds, reads use an
+    exact in-memory base-plus-delta overlay
+  - if the pending state crosses configured limits, the index
+    consolidates back into one rebuilt base payload
+- `DELETE` is visibility-correct immediately, and normal `VACUUM`
+  materializes exact tombstones so delete-driven corpus statistics catch
+  up through the same bounded overlay path
 - backend-local caches are invalidated through a persisted cache epoch,
-  so repeated queries safely reload the rebuilt index state
-- `auto_maintain = false` keeps the old manual mode:
-  - `INSERT` and `UPDATE` mark the index as `stale=true`
-  - search functions refuse to query a stale index
-  - `DELETE` stays queryable until `VACUUM`, and `VACUUM` marks the
-    index stale
-- `psql_bm25s_refresh_index(regclass)` rebuilds the index
-- `REINDEX INDEX` also rebuilds the index and produces the same result
+  so rebuilt or consolidated state reloads safely
 
-Known limitation:
+Maintenance reloptions:
 
-- PostgreSQL index AM callbacks still do not provide an immediate delete
-  hook that lets this extension do exact delete maintenance at statement
-  end
-- deleted tuples are filtered at query time via heap visibility checks
-- exact post-delete corpus statistics are synchronized by a later normal
-  `VACUUM`, not by the delete statement itself
-
-In practice, this means the extension currently fails safe for
-`INSERT`/`UPDATE` immediately, becomes exact after `DELETE` once vacuum
-runs in the default maintenance mode, and still offers an explicit
-manual mode when write latency matters more than automatic freshness.
-
-## V2 Index Storage Direction
-
-The `v2/index-maintenance` branch is the current design track for making
-`psql_bm25s` friendlier to database workloads with frequent inserts,
-updates, and deletes.
-
-This work is intentionally framed as a storage and maintenance evolution,
-not as a replacement of the `bm25s`-aligned BM25 contract.
-
-### Design invariants
-
-The v2 work keeps these rules fixed:
-
-- BM25 query semantics must stay aligned with the current core:
-  - same BM25 variants
-  - same corpus-statistics-driven ranking semantics
-  - no approximate query answers in the canonical `_result(...)` path
-- query throughput remains the top priority
-- if a tradeoff is necessary, write-side maintenance may get slower
-  before the read path is allowed to regress
-- physical durability and physical replication must continue to work via
-  ordinary PostgreSQL index storage and WAL
-- the hot query path must remain native C code without SQL/SPI fallback
-
-### Why a new storage direction is needed
-
-The current serialized index stores precomputed BM25 weights in CSC form.
-That is excellent for read-mostly workloads, but it makes exact
-automatic maintenance expensive because insert, update, and delete all
-change corpus-wide statistics.
-
-For a database workload with frequent row churn, the long-term goal is a
-storage layout that can absorb changes automatically without forcing a
-manual refresh and without giving up the current query-speed advantage.
-
-### V2 milestone 1: exact-stats storage foundation
-
-This first v2 milestone is already implemented on the branch.
-
-It adds exact corpus-statistics payload to the serialized index format:
-
-- per-posting term frequency
-- per-document document length
-- per-term document frequency
-
-The current storage version is now `2`, and the deserializer accepts
-both version `1` and version `2` payloads.
-
-Important scope boundary:
-
-- the query path still uses the existing precomputed CSC BM25 data
-- the new exact-stats payload is not yet used to answer queries
-- the current maintenance strategy still uses exact full rebuilds, but
-  it now batches auto-maintain `INSERT` / `UPDATE` work across one
-  top-level transaction
-- if the same transaction writes and then reads through the index
-  before commit, the pending rebuild is flushed before the query runs
-- delete maintenance is still vacuum-driven for exact corpus statistics
-
-So this milestone is a foundation step:
-
-- it preserves the current fast query path
-- it preserves current semantics
-- it increases the stored information needed for future exact
-  maintenance work
-- the core layer can now re-score from stored exact stats and reproduce
-  the same scores as the current precomputed path in unit tests
-
-Representative size impact from the current integration corpus:
-
-- `text[]` example index: `186 -> 246` bytes
-- `int4[]` example index: `172 -> 236` bytes
-
-### V2 milestone 2: persisted maintenance-state groundwork
-
-The branch now also has the first piece of explicit maintenance-state
-tracking on the index metapage.
-
-It persists:
-
-- `pending_write_tuples`
-- `pending_delete_tuples`
-- `rebuild_count`
-
-This metadata is exposed through:
-
-- `psql_bm25s_index_maintenance_state(regclass)`
-
-Current scope boundary:
-
-- this metadata is observational and scheduling-oriented
-- it does not yet change the canonical query path
-- it does not yet replace the current rebuild-heavy maintenance policy
-
-The practical purpose of this step is to make future dirty-state and
-merge scheduling explicit instead of implicit. It also lets
-`psql_bm25s_refresh_index(...)` rebuild in place while preserving
-maintenance counters such as `rebuild_count`.
-
-### V2 milestone 3: top-level transaction batching
-
-The branch now batches automatic `INSERT` / `UPDATE` rebuild work across
-one top-level transaction instead of rebuilding after every write
-statement.
-
-Current behavior:
-
-- repeated auto-maintain writes in the same top-level transaction queue
-  one pending rebuild per index
-- commit flushes that rebuild once for the affected index
-- if the same transaction runs a BM25 query before commit, the pending
-  rebuild is flushed first so canonical query semantics stay exact
-- manual mode remains unchanged and still marks the index stale instead
-  of rebuilding
-
-This is still deliberately conservative:
-
-- it does not yet introduce base-plus-delta storage
-- it does not yet change delete handling beyond vacuum-driven rebuilds
-- it only reduces rebuild amplification where exact semantics remain
-  explicit
-
-### V2 milestone 4: threshold-based deferred exact rebuilds
-
-The branch now also supports threshold-based deferred rebuild scheduling
-through the index reloption:
-
+- `auto_maintain = true|false`
 - `auto_rebuild_threshold = N`
 - `auto_rebuild_delta_bytes = N`
 - `auto_rebuild_churn_ratio = R`
 
-Current behavior:
+Maintenance introspection and control:
 
-- the default `auto_rebuild_threshold = 0` keeps exact rebuilds at
-  commit
-- if the threshold is set above zero, commit is allowed to leave
-  persisted pending write/delete counters on the metapage until the
-  threshold is crossed
-- if `auto_rebuild_delta_bytes` is set above zero, commit is also
-  allowed to defer only while the persisted delta payload stays under
-  that byte limit
-- if `auto_rebuild_churn_ratio` is set above zero, commit is also
-  allowed to defer only while the pending write/delete count stays below
-  that fraction of the current indexed corpus size
-- a later canonical BM25 query flushes that deferred rebuild first, so
-  query results remain exact
-- the maintenance state is visible through
-  `psql_bm25s_index_maintenance_state(regclass)`
-- the active maintenance policy is visible through
-  `psql_bm25s_index_maintenance_policy(regclass)`
-- a read-only recommendation helper is available through
-  `psql_bm25s_recommend_maintenance_policy(regclass, profile text)`
-  with the current profiles:
-  - `query_first`
-  - `balanced`
-  - `small_mixed_churn`
-  - `heavy_mixed_churn`
-  - `heavy_insert_skew`
-  - `longrun_mixed_churn`
-  - `write_tolerant_query_first`
-  - `balanced` currently maps to the tuned deferred preset that won the
-    broader local policy matrix most often
-  - the helper also returns a confidence level because repeat runs show
-    that deferred-policy winners are workload-sensitive
+- `psql_bm25s_index_maintenance_state(regclass)`
+- `psql_bm25s_index_maintenance_policy(regclass)`
+- `psql_bm25s_recommend_maintenance_policy(regclass, profile text)`
+- `psql_bm25s_refresh_index(regclass)`
+- `REINDEX INDEX ...`
 
-This is still a scheduling optimization, not a new storage format. It
-reduces write amplification for workloads that batch many small writes
-before the next read, while keeping the read contract exact.
+With `auto_maintain = false`, the extension keeps the explicit manual
+mode:
 
-The current v2 branch also serializes maintenance writers and rebuilds
-with a maintenance-only relation lock. That hardening is aimed at
-stability under concurrent heavy churn and does not change the canonical
-read path.
+- `INSERT` and `UPDATE` mark the index `stale=true`
+- canonical search functions refuse to query a stale index
+- `DELETE` remains visibility-correct until `VACUUM`, and `VACUUM`
+  marks the index stale
+- `psql_bm25s_refresh_index(...)` or `REINDEX INDEX` restores exact
+  queryability
 
-There are now two local stability checks for that path:
+Known limitation:
 
-- a focused smoke:
-  - [`scripts/test_v2_concurrent_stability_smoke.py`](/Users/leask/Documents/II/psql_bm25s/scripts/test_v2_concurrent_stability_smoke.py)
-- a broader stress runner:
-  - [`scripts/test_v2_concurrent_stability_stress.py`](/Users/leask/Documents/II/psql_bm25s/scripts/test_v2_concurrent_stability_stress.py)
-  - the current branch passed:
-    - `rounds=2, repeat_count=2`
-    - `rounds=3, repeat_count=3`
-    - `rounds=5, repeat_count=3`
-    - `rounds=6, repeat_count=4`
-  - additional cross-skew stress also passed with:
-    - `--pair heavy_delete_skew,heavy_insert_skew`
-    - `--pair heavy_update_skew,heavy_mixed`
-    - `rounds=3, repeat_count=3`
-  - a later failure during even heavier concurrent runs was traced to
-    benchmark-database name collisions in the stress harness, not a new
-    metapage corruption. The harness now adds a unique `run_id` to
-    concurrent matrix runs.
-- a broader family runner:
-  - [`scripts/test_v2_concurrent_stability_families.py`](/Users/leask/Documents/II/psql_bm25s/scripts/test_v2_concurrent_stability_families.py)
-  - the current branch passed the full default family set:
-    - `matrix_default_soak`
-    - `matrix_cross_skew`
-    - `longrun_pair`
+- PostgreSQL index AM callbacks still do not expose an immediate
+  delete-at-statement-end hook for exact corpus-statistics maintenance
+- exact post-delete corpus statistics therefore synchronize through
+  normal `VACUUM`, not directly from the delete statement
 
-Current local benchmark guidance for these reloptions is now based on
-the broader local policy matrix rather than only the earlier point
-benchmarks:
+## Mutable-Workload Index Design
+
+`psql_bm25s` now extends the original `bm25s` storage model with a more
+maintainable PostgreSQL-native design for mutable database workloads.
+The goal is not to replace the `bm25s` BM25 contract. The goal is to
+keep the same ranking semantics while making inserts, updates, and
+deletes practical inside a PostgreSQL index relation.
+
+Design invariants:
+
+- BM25 query semantics stay aligned with the current core:
+  - same BM25 variants
+  - same corpus-statistics-driven ranking semantics
+  - no approximate answers in canonical `_result(...)` retrieval
+- query throughput remains the top priority
+- if a tradeoff is necessary, write-side maintenance may get slower
+  before the read path is allowed to regress
+- physical durability and physical replication continue to use ordinary
+  PostgreSQL index storage and WAL
+- the hot query path stays in native C without SQL/SPI fallback
+
+Mainline enhancements over the original `bm25s`-style single-payload
+prototype:
+
+- exact-stats storage version `2` persists:
+  - per-posting term frequency
+  - per-document document length
+  - per-term document frequency
+- persisted maintenance metadata tracks:
+  - `pending_write_tuples`
+  - `pending_delete_tuples`
+  - `rebuild_count`
+- top-level transaction batching reduces rebuild amplification
+- threshold-bounded deferred maintenance lets writes stay pending within
+  configured tuple-count, byte-size, and churn-ratio limits
+- persisted insert and update deltas stay queryable through an exact
+  in-memory base-plus-delta overlay
+- `VACUUM` materializes exact delete tombstones, which use the same
+  bounded overlay path
+- maintenance writers and rebuilds are serialized to harden concurrent
+  churn behavior
+- the index remains restart-safe, crash-safe, and physically replicable
+  as a native PostgreSQL index relation
+
+This is an enhancement of `bm25s` for database workloads, not a change
+to the BM25 scoring contract. The core BM25 semantics remain aligned;
+what changed is the storage and maintenance layer around that core.
+
+Current local benchmark-backed guidance for maintenance policy:
 
 - if read throughput is the only goal and higher write cost is
-  acceptable, `auto_rebuild_threshold = 0` is still the strongest local
+  acceptable, eager exact maintenance remains the strongest
   query-first setting
-- the current benchmark-backed default deferred preset is:
+- the current default deferred preset is:
   - `auto_rebuild_threshold = 1000`
   - `auto_rebuild_delta_bytes = 50000`
   - `auto_rebuild_churn_ratio = 0.05`
-- this tuned preset currently wins most often across the local policy
-  matrix for small mixed churn, heavy mixed churn, and heavy
-  update-skewed churn
-- repeatability checks show that this guidance is still heuristic, not a
-  universal winner, especially for heavier mixed churn
+- this preset currently wins most often across local small mixed churn,
+  heavy mixed churn, and heavy update-skew workloads
 - for repeatable heavy insert-skew churn, the strongest deferred preset
-  is currently the simpler bytes-bounded policy:
+  is currently:
   - `auto_rebuild_threshold = 1000`
   - `auto_rebuild_delta_bytes = 40000`
-- targeted 5-repeat follow-ups did not justify more skew-specific
-  profiles:
-  - heavy update skew still favored `tuned_current`
-  - heavy delete skew split cleanly between `query_first/eager` and
-    deferred `tuned_current`
 - for heavier long-run mixed churn, a more relaxed deferred preset was
-  stronger in two of three repeats:
+  stronger in repeated local runs:
   - `auto_rebuild_threshold = 1000`
   - `auto_rebuild_delta_bytes = 50000`
   - `auto_rebuild_churn_ratio = 0.09`
-- `write_tolerant_query_first` remains more permissive and maps to the
-  count-only deferred policy
-- production-shaped trace profiles now also exist for:
-  - read-heavy micro-batches
-  - bursty ingest
-  - hotset mutation
-  - retention cleanup
-- those traces did not justify another broad recommendation profile:
-  - `eager` stayed the overall winner in `3/4`
-  - deferred winners split across `bytes_40000`, `tuned_current`, and
-    `tuned_relaxed`
-- this is still local guidance, not a universal rule
+- recommendation remains heuristic and workload-dependent rather than a
+  universal winner
 
-See
-[`docs/v2-policy-matrix-2026-03-24.md`](/Users/leask/Documents/II/psql_bm25s/docs/v2-policy-matrix-2026-03-24.md)
-for the current multi-scenario local comparison, and
-[`docs/v2-policy-repeatability-2026-03-24.md`](/Users/leask/Documents/II/psql_bm25s/docs/v2-policy-repeatability-2026-03-24.md)
-for the repeatability follow-up, and
-[`docs/v2-longrun-benchmark-2026-03-24.md`](/Users/leask/Documents/II/psql_bm25s/docs/v2-longrun-benchmark-2026-03-24.md)
-for the heavier long-run mixed-churn checkpoint, and
-[`docs/v2-trace-profiles-2026-03-24.md`](/Users/leask/Documents/II/psql_bm25s/docs/v2-trace-profiles-2026-03-24.md)
-for production-shaped churn traces, and
-[`docs/v2-final-status-2026-03-24.md`](/Users/leask/Documents/II/psql_bm25s/docs/v2-final-status-2026-03-24.md)
-for the final v2 closure summary.
+The built-in recommendation helper currently exposes:
 
-### V2 milestone 5: persisted bounded overlays
+- `query_first`
+- `balanced`
+- `small_mixed_churn`
+- `heavy_mixed_churn`
+- `heavy_insert_skew`
+- `longrun_mixed_churn`
+- `write_tolerant_query_first`
 
-The branch now has the first safe base-plus-delta slice for append-style
-writes, update churn, and vacuum-driven deletes.
+Current stability coverage for the mutable-maintenance path includes:
 
-Current behavior:
+- clean restart
+- immediate crash recovery
+- local physical replication
+- focused concurrent stability smoke
+- broader concurrent stress and family soak runs
+- production-shaped churn traces
 
-- threshold-deferred pure inserts persist raw delta records inside the
-  index relation
-- canonical BM25 reads no longer rebuild on the first query when the
-  pending state is an insert-only delta
-- instead, the backend builds an exact in-memory base-plus-delta overlay
-  from the stored base payload plus the bounded pending delta
-- the overlay stays on the same native C retrieval path used by the
-  canonical `_result(...)` APIs and ordered scans
-- threshold-deferred updates now persist the new-version document value
-  in the same delta area
-- canonical BM25 reads no longer rebuild on first read when the pending
-  state is a bounded update overlay
-- the overlay identifies replaced older documents by following heap
-  update chains to their latest tuple versions during overlay build
-- threshold-deferred deletes now persist exact tombstone records during
-  normal `VACUUM`
-- canonical BM25 reads no longer rebuild on first read when the pending
-  state is a bounded pure-delete, insert-plus-delete, or
-  update-plus-delete overlay
-
-This is the current v2 compromise:
-
-- inserts, updates, and vacuum-materialized deletes all use the same
-  exact bounded overlay path when the pending state remains within the
-  configured threshold
-- query performance remains the highest-priority constraint
-
-### Planned v2 stages
-
-The current working plan is:
-
-1. exact-stats storage foundation
-   - status: completed on `v2/index-maintenance`
-2. safer maintenance scheduling and dirty-state control
-   - status: completed on `v2/index-maintenance`
-   - persisted maintenance-state metadata is implemented
-   - top-level transaction batching is implemented
-   - threshold-based deferred rebuild scheduling is implemented
-   - reduce rebuild amplification only when correctness and cache
-     invalidation remain explicit
-3. immutable base index plus mergeable delta design
-   - status: completed for bounded insert, update, and delete overlays
-   - persisted insert/update deltas and vacuum-driven tombstones now
-     build exact in-memory overlays instead of forcing first-read
-     rebuilds
-4. threshold merge / consolidation and delete-aware compaction
-   - status: completed for threshold-bounded overlay consolidation
-   - `auto_rebuild_threshold` now bounds persisted
-     insert/update/delete overlay growth
-   - `auto_rebuild_delta_bytes` can now force earlier consolidation when
-     the persisted delta payload grows faster than tuple counts suggest
-   - `auto_rebuild_churn_ratio` can now force earlier consolidation on
-     small or high-churn corpora before either raw tuple count or byte
-     size becomes large
-   - update-aware compaction still remains future work
-5. replication, crash-recovery, and restart validation for the new
-   format
-   - status: completed for the current deferred insert/update/delete v2
-     slice
-   - clean restart smoke is implemented
-   - immediate crash-recovery smoke is implemented
-   - local physical replication smoke is implemented
-
-The current branch now has the first safe persisted-overlay slice for
-insert/update/delete-heavy maintenance, but it is not yet a fully
-mutable segment engine.
+The mutable-maintenance design is complete for the current bounded
+overlay model. It is not a fully general mutable segment engine, but it
+already provides the mainline extension with a more flexible and more
+maintainable index design than the original single-payload prototype.
 
 ## Index Maintenance Benchmark
 
@@ -666,8 +442,7 @@ PostgreSQL 17 instance with:
 - 200 measured queries
 - `top_k = 20`
 
-Representative results from the current `v2/index-maintenance`
-checkpoint:
+Representative results from the current mainline checkpoint:
 
 - query throughput stayed in the same range:
   - manual mode before writes: `14.0k QPS`
@@ -731,15 +506,13 @@ This is still the intended first-stage tradeoff:
   vacuum
 - batch insert/update rebuilds across a top-level transaction without
   changing canonical read semantics
-- add the exact-stats payload required for future v2 maintenance work
+- add the exact-stats payload required for bounded exact maintenance
   without regressing the read path
 - allow bounded deferred insert/update/delete maintenance to stay exact
   without forcing an immediate rebuild
 
-For the current deferred insert/update/delete v2 slice, the branch now
-has
-smoke
-coverage for:
+For the current deferred insert/update/delete maintenance path, the
+extension now has smoke coverage for:
 
 - clean restart for persisted inserts, updates, and vacuum-driven
   tombstones
@@ -750,9 +523,9 @@ coverage for:
   vacuum-driven tombstones
 
 The remaining future work is no longer about basic durability or basic
-update awareness for the current slice. It is about longer-run churn
-benchmarking and more aggressive consolidation policies without giving
-back query-path performance.
+update awareness for the current slice. It is about longer-run workload
+replay, benchmark-backed policy tuning, and more aggressive
+consolidation research without giving back query-path performance.
 
 The benchmark summary is recorded in
 `docs/index-maintenance-2026-03-23.md`, with raw data in
@@ -854,10 +627,11 @@ JOIN docs AS d ON d.ctid = h.ctid
 ORDER BY h.score DESC, d.id;
 ```
 
-By default, `INSERT` and `UPDATE` are reflected automatically. On the
-`v2/index-maintenance` branch, repeated writes in the same top-level
-transaction are batched into one rebuild at commit, and an intervening
-query flushes the pending rebuild first.
+By default, `INSERT`, `UPDATE`, and `DELETE` are reflected
+automatically. Repeated writes in the same top-level transaction are
+batched, and bounded deferred maintenance keeps canonical reads exact
+without requiring a manual refresh. Delete-driven corpus statistics
+catch up through normal `VACUUM`, which materializes exact tombstones.
 
 If you prefer the old explicit-refresh behavior:
 
@@ -948,28 +722,7 @@ Recent comparative studies against VectorChord-BM25 and ParadeDB refined
 these priorities. The list below keeps only ideas that improve
 `psql_bm25s` without abandoning its current `bm25s`-aligned core.
 
-### 1. V2 index maintenance for mutable database workloads
-
-Priority: highest  
-Difficulty: high  
-Why first:
-
-- this is now the most important architectural gap for database-style
-  workloads with frequent churn
-- the current branch already has the exact-stats storage foundation
-- it is the most likely place to improve write behavior without giving
-  up the current query-speed advantage
-
-The preferred direction remains:
-
-- immutable base index
-- small delta segment
-- threshold merge / consolidation
-
-This must stay `bm25s`-aligned at the ranking-semantic level and should
-only proceed if `_result(...)` query performance remains first-class.
-
-### 2. Stronger differential fuzzing and randomized correctness tests
+### 1. Stronger differential fuzzing and randomized correctness tests
 
 Priority: highest  
 Difficulty: low to medium  
@@ -985,7 +738,7 @@ This should compare indexed paths against brute-force or index-disabled
 reference execution across randomized insert, delete, refresh, filter,
 and phrase scenarios.
 
-### 3. Prepared and index-bound query values
+### 2. Prepared and index-bound query values
 
 Priority: very high  
 Difficulty: medium  
@@ -1001,7 +754,7 @@ The goal is to add prepared query values and explicit index-bound query
 objects without changing the canonical exact BM25 path. The
 `_result(...)` family should remain the ground-truth retrieval API.
 
-### 4. Broader filtered ranked scans and clearer Top-K diagnostics
+### 3. Broader filtered ranked scans and clearer Top-K diagnostics
 
 Priority: very high  
 Difficulty: medium to high  
@@ -1019,7 +772,7 @@ The goal is to broaden filtering inside the native AM/executor path
 without falling back to SQL/SPI-heavy execution, and to expose clearer
 introspection for when ordered and filtered ranked scans are active.
 
-### 5. Better native APIs for pretokenized corpora
+### 4. Better native APIs for pretokenized corpora
 
 Priority: high  
 Difficulty: medium  
@@ -1033,10 +786,10 @@ Why it matters:
 This should be optional. `int4[]` and `text[]` should remain the simple
 default APIs.
 
-### 6. Richer tokenizer and normalization profiles
+### 5. Richer tokenizer and normalization profiles
 
-Priority: medium  
-Difficulty: medium to high  
+Priority: medium
+Difficulty: medium to high
 Why later:
 
 - it is useful, but less central than retrieval-path and API work
@@ -1050,8 +803,26 @@ English + Latin-diacritic slice, along with cleaner tokenizer-profile
 style APIs. External tokenizer ecosystems should remain optional rather
 than mandatory.
 
-### 7. Future index-format research for phrase-heavy
-workloads
+### 6. Longer-run maintenance policy tuning and workload replay
+
+Priority: medium
+Difficulty: medium to high
+Why next:
+
+- the mainline mutable-maintenance design is now in place
+- current recommendation presets are benchmark-backed but still local
+  and workload-sensitive
+- the highest-value follow-up is better tuning confidence, not another
+  storage rewrite
+
+The preferred direction is:
+
+- replay larger production-shaped churn traces
+- broaden repeatability checks across more machines and corpora
+- improve recommendation confidence without changing canonical read
+  semantics
+
+### 7. Future index-format research for phrase-heavy workloads
 
 Priority: medium  
 Difficulty: high  
@@ -1061,7 +832,6 @@ Why later:
 - its main cost is bounded heap verification, not correctness
 - improving phrase throughput significantly likely requires positional
   storage or another format-level change
-- mutable storage is now its own top-priority v2 workstream above
 - phrase-heavy optimization remains a separate format question
 
 If a future format revision is explored for phrase-heavy workloads, it
