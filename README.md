@@ -319,8 +319,10 @@ The main README is intentionally short.
 
 For detailed documentation, start with:
 
-- repository docs root:
-  [docs/README.md](docs/README.md)
+- getting started:
+  [docs/getting-started.md](docs/getting-started.md)
+- architecture and design:
+  [docs/architecture-and-design.md](docs/architecture-and-design.md)
 - performance and benchmark detail:
   [docs/performance/README.md](docs/performance/README.md)
 - competitive analysis:
