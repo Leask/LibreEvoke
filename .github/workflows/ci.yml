@@ -19,7 +19,7 @@ jobs:
 
         steps:
             - name: Checkout
-              uses: actions/checkout@v4
+              uses: actions/checkout@v5
               with:
                   fetch-depth: 0
 
@@ -53,7 +53,7 @@ jobs:
 
             - name: Run integration tests
               run: |
-                  make install \
+                  sudo make install \
                     PG_CONFIG=/usr/lib/postgresql/${{ matrix.pg_major }}/bin/pg_config
                   make installcheck \
                     PG_CONFIG=/usr/lib/postgresql/${{ matrix.pg_major }}/bin/pg_config
