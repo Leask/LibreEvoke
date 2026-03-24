@@ -52,3 +52,37 @@ The recommendation helper should stay conservative.
 
 That confidence guidance is now reflected in
 `psql_bm25s_recommend_maintenance_policy(...)`.
+
+## Targeted Follow-Up
+
+Two heavier 5-repeat follow-ups were run sequentially to decide whether
+more skew-specific recommendation profiles were justified.
+
+Raw data:
+
+- [`benchmarks/diagnostics/v2-heavy-update-repeat5-2026-03-24.json`](/Users/leask/Documents/II/psql_bm25s/benchmarks/diagnostics/v2-heavy-update-repeat5-2026-03-24.json)
+- [`benchmarks/diagnostics/v2-heavy-delete-repeat5-2026-03-24.json`](/Users/leask/Documents/II/psql_bm25s/benchmarks/diagnostics/v2-heavy-delete-repeat5-2026-03-24.json)
+
+Results:
+
+- `heavy_update_skew`
+  - overall winner: `tuned_current` in `3/5` repeats
+  - best deferred winner: `tuned_current` in `4/5` repeats
+  - outcome: no new profile was added
+- `heavy_delete_skew`
+  - overall winner: `eager` in `4/5` repeats
+  - best deferred winner: `tuned_current` in `5/5` repeats
+  - outcome: no new profile was added because existing
+    `query_first`/`balanced` guidance already covers this split
+
+That leaves `heavy_insert_skew` as the only skewed workload with enough
+repeatable evidence to justify a dedicated recommendation profile.
+
+## Stability Note
+
+While collecting these heavier repeats, concurrent heavy benchmark runs
+still intermittently hit `invalid psql_bm25s index metapage`.
+
+Sequential reruns completed successfully, so the policy conclusions
+above are still usable. But the concurrent heavy-benchmark failure is a
+real v2 stability investigation item, not just a reporting artifact.

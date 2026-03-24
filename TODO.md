@@ -287,6 +287,9 @@ the current slice. The remaining work is broader:
 - ordered next step:
   - completed: expose the strongest repeatable insert-skew deferred
     preset as an explicit recommendation profile
+- ordered next step:
+  - completed: validate targeted 5-repeat update-skew and delete-skew
+    follow-ups before adding more explicit profiles
 - broader long-run churn benchmarks under heavier mixed
   insert/update/delete workloads
   - a parameterized harness now exists in `scripts/benchmark_v2_churn.py`
@@ -300,5 +303,7 @@ the current slice. The remaining work is broader:
 - more aggressive consolidation policies once overlay size or churn
   ratios grow beyond the current tuple-count, delta-byte, and churn-ratio
   threshold model
+- investigate the intermittent `invalid psql_bm25s index metapage`
+  failure that still appears under concurrent heavy benchmark pressure
 - future storage research only if it preserves the current exact C read
   path advantage

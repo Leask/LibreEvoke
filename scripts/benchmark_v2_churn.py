@@ -236,19 +236,29 @@ def apply_cycle(
         update_rows.append((random_doc(rng, cfg), doc_id))
 
     start = time.perf_counter()
-    cur.executemany(
-        f'INSERT INTO {mode.table_name} (id, token_ids) VALUES (%s, %s)',
-        insert_rows,
-    )
-    cur.executemany(
-        f'UPDATE {mode.table_name} SET token_ids = %s WHERE id = %s',
-        update_rows,
-    )
-    cur.executemany(
-        f'DELETE FROM {mode.table_name} WHERE id = %s',
-        [(doc_id,) for doc_id in delete_ids],
-    )
-    cur.connection.commit()
+    try:
+        cur.executemany(
+            f'INSERT INTO {mode.table_name} (id, token_ids) VALUES (%s, %s)',
+            insert_rows,
+        )
+        cur.executemany(
+            f'UPDATE {mode.table_name} SET token_ids = %s WHERE id = %s',
+            update_rows,
+        )
+        cur.executemany(
+            f'DELETE FROM {mode.table_name} WHERE id = %s',
+            [(doc_id,) for doc_id in delete_ids],
+        )
+        cur.connection.commit()
+    except Exception as exc:
+        cur.connection.rollback()
+        raise RuntimeError(
+            'cycle maintenance failed '
+            f'(db={cfg.db_name}, table={mode.table_name}, '
+            f'inserts={cfg.insert_per_cycle}, '
+            f'updates={cfg.update_per_cycle}, '
+            f'deletes={cfg.delete_per_cycle})'
+        ) from exc
     commit_ms = (time.perf_counter() - start) * 1000.0
 
     vacuum_ms = vacuum_table(cfg.db_name, mode.table_name)
@@ -395,19 +405,26 @@ def main() -> None:
                 }]
 
                 for cycle in range(1, cfg.cycle_count + 1):
-                    next_id, active_ids, cycle_info = apply_cycle(
-                        cur,
-                        cfg,
-                        mode,
-                        rng,
-                        next_id,
-                        active_ids,
-                    )
-                    cycle_info['cycle'] = cycle
-                    cycle_info['query'] = asdict(
-                        measure_query(cur, index_name, queries, cfg.top_k)
-                    )
-                    mode_cycles.append(cycle_info)
+                    try:
+                        next_id, active_ids, cycle_info = apply_cycle(
+                            cur,
+                            cfg,
+                            mode,
+                            rng,
+                            next_id,
+                            active_ids,
+                        )
+                        cycle_info['cycle'] = cycle
+                        cycle_info['query'] = asdict(
+                            measure_query(cur, index_name, queries, cfg.top_k)
+                        )
+                        mode_cycles.append(cycle_info)
+                    except Exception as exc:
+                        raise RuntimeError(
+                            'benchmark mode failed '
+                            f'(db={cfg.db_name}, table={mode.table_name}, '
+                            f'cycle={cycle}, seed={cfg.seed})'
+                        ) from exc
 
                 summary = summarize_mode(mode_cycles)
                 summary['maintenance_policy'] = maintenance_policy(

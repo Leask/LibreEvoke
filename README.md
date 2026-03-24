@@ -513,6 +513,11 @@ benchmarks:
   is currently the simpler bytes-bounded policy:
   - `auto_rebuild_threshold = 1000`
   - `auto_rebuild_delta_bytes = 40000`
+- targeted 5-repeat follow-ups did not justify more skew-specific
+  profiles:
+  - heavy update skew still favored `tuned_current`
+  - heavy delete skew split cleanly between `query_first/eager` and
+    deferred `tuned_current`
 - for heavier long-run mixed churn, a more relaxed deferred preset was
   stronger in two of three repeats:
   - `auto_rebuild_threshold = 1000`
