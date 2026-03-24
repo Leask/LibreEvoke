@@ -281,6 +281,9 @@ the current slice. The remaining work is broader:
     a multi-scenario matrix
 - ordered next step:
   - completed: add repeatability validation for the local policy matrix
+- ordered next step:
+  - completed: add a heavier long-run mixed-churn checkpoint and expose
+    it as an explicit recommendation profile
 - broader long-run churn benchmarks under heavier mixed
   insert/update/delete workloads
   - a parameterized harness now exists in `scripts/benchmark_v2_churn.py`
@@ -289,6 +292,8 @@ the current slice. The remaining work is broader:
   - the harness can now also take explicit `--mode` policy presets
   - an initial preset sweep now exists in
     `benchmarks/diagnostics/v2-policy-sweep-2026-03-24.json`
+  - a repeatable long-run mixed checkpoint now exists in
+    `benchmarks/diagnostics/v2-longrun-profiles-2026-03-24.json`
 - more aggressive consolidation policies once overlay size or churn
   ratios grow beyond the current tuple-count, delta-byte, and churn-ratio
   threshold model

@@ -481,6 +481,7 @@ Current behavior:
   - `balanced`
   - `small_mixed_churn`
   - `heavy_mixed_churn`
+  - `longrun_mixed_churn`
   - `write_tolerant_query_first`
   - `balanced` currently maps to the tuned deferred preset that won the
     broader local policy matrix most often
@@ -507,6 +508,11 @@ benchmarks:
   update-skewed churn
 - repeatability checks show that this guidance is still heuristic, not a
   universal winner, especially for heavier mixed churn
+- for heavier long-run mixed churn, a more relaxed deferred preset was
+  stronger in two of three repeats:
+  - `auto_rebuild_threshold = 1000`
+  - `auto_rebuild_delta_bytes = 50000`
+  - `auto_rebuild_churn_ratio = 0.09`
 - `write_tolerant_query_first` remains more permissive and maps to the
   count-only deferred policy
 - this is still local guidance, not a universal rule
@@ -515,7 +521,9 @@ See
 [`docs/v2-policy-matrix-2026-03-24.md`](/Users/leask/Documents/II/psql_bm25s/docs/v2-policy-matrix-2026-03-24.md)
 for the current multi-scenario local comparison, and
 [`docs/v2-policy-repeatability-2026-03-24.md`](/Users/leask/Documents/II/psql_bm25s/docs/v2-policy-repeatability-2026-03-24.md)
-for the repeatability follow-up.
+for the repeatability follow-up, and
+[`docs/v2-longrun-benchmark-2026-03-24.md`](/Users/leask/Documents/II/psql_bm25s/docs/v2-longrun-benchmark-2026-03-24.md)
+for the heavier long-run mixed-churn checkpoint.
 
 ### V2 milestone 5: persisted bounded overlays
 

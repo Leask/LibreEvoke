@@ -3220,6 +3220,20 @@ psql_bm25s_am_recommend_maintenance_policy(
             delta_bytes_threshold > 0 &&
             churn_ratio_threshold > 0.0;
     }
+    else if (pg_strcasecmp(profile, "longrun_mixed_churn") == 0)
+    {
+        canonical_profile = "longrun_mixed_churn";
+        recommended =
+            "WITH (auto_maintain = true, auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 50000, auto_rebuild_churn_ratio = 0.09)";
+        reason =
+            "the heavier long-run mixed-churn benchmark favored a slightly more relaxed deferred preset in two of three repeats";
+        confidence = "medium";
+        matches_current = auto_maintain &&
+            threshold > 0 &&
+            delta_bytes_threshold > 0 &&
+            churn_ratio_threshold > 0.0 &&
+            churn_ratio_threshold >= 0.09;
+    }
     else if (pg_strcasecmp(profile, "query_first") == 0)
     {
         canonical_profile = "query_first";

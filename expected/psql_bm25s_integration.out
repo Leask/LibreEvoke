@@ -1338,6 +1338,15 @@ SELECT public.psql_bm25s_recommend_maintenance_policy(
  psql_bm25s_maintenance_recommendation(profile=small_mixed_churn, confidence=medium, recommended='WITH (auto_maintain = true, auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 50000, auto_rebuild_churn_ratio = 0.05)', matches_current=true, refresh_now=false, docs=5, pending_total=0, reason='smaller local mixed-churn benchmarks favored a bytes-plus-churn deferred policy among deferred presets')
 (1 row)
 
+SELECT public.psql_bm25s_recommend_maintenance_policy(
+    'bm25_it.docs_ids_auto_threshold_ratio_bm25_idx'::regclass,
+    'longrun_mixed_churn'
+);
+                                                                                                                                                                                              psql_bm25s_recommend_maintenance_policy                                                                                                                                                                                              
+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ psql_bm25s_maintenance_recommendation(profile=longrun_mixed_churn, confidence=medium, recommended='WITH (auto_maintain = true, auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 50000, auto_rebuild_churn_ratio = 0.09)', matches_current=true, refresh_now=false, docs=5, pending_total=0, reason='the heavier long-run mixed-churn benchmark favored a slightly more relaxed deferred preset in two of three repeats')
+(1 row)
+
 SELECT public.psql_bm25s_index_maintenance_policy(
     'bm25_it.docs_ids_auto_threshold_ratio_bm25_idx'::regclass
 );
