@@ -1,3 +1,5 @@
+# Mutable Index Maintenance
+
 This page documents the current mainline maintenance design.
 
 ## Goal

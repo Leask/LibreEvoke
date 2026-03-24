@@ -1,3 +1,5 @@
+# Getting Started
+
 ## Build
 
 If `pg_config` is on `PATH`:

@@ -1,3 +1,5 @@
+# API Reference
+
 This page groups the SQL surface by role instead of listing every
 function in implementation order.
 

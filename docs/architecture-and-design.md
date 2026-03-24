@@ -1,3 +1,5 @@
+# Architecture and Design
+
 `psql_bm25s` is organized around four layers.
 
 ## 1. BM25 Core

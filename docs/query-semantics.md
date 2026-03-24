@@ -1,3 +1,5 @@
+# Query Semantics
+
 This page explains which surface defines the real BM25 contract and
 which surfaces are convenience or planner integration layers.
 
