@@ -13,7 +13,7 @@ OBJS = \
     src/psql_bm25s_stem.o
 OBJS += src/psql_bm25s_text.o
 
-DATA = sql/psql_bm25s--0.1.0.sql
+DATA = $(wildcard sql/psql_bm25s--*.sql)
 REGRESS = psql_bm25s_integration
 
 PG_CPPFLAGS = -I$(CURDIR)/src

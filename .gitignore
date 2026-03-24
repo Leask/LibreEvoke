@@ -6,3 +6,4 @@
 /src/*.o
 /results/
 /upstream_bm25s/
+/dist/

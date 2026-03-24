@@ -23,6 +23,9 @@ target_compile_options(
     -Wextra
     -Wpedantic
 )
+if(NOT WIN32)
+    target_link_libraries(psql_bm25s_core PUBLIC m)
+endif()
 
 add_executable(psql_bm25s_unit_tests tests/test_main.c)
 target_link_libraries(psql_bm25s_unit_tests PRIVATE psql_bm25s_core)

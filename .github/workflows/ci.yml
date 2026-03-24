@@ -1,0 +1,74 @@
+name: CI
+
+on:
+    push:
+        branches:
+            - main
+    pull_request:
+
+permissions:
+    contents: read
+
+jobs:
+    build-test-package:
+        runs-on: ubuntu-24.04
+        strategy:
+            fail-fast: false
+            matrix:
+                pg_major: [17, 18]
+
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v4
+              with:
+                  fetch-depth: 0
+
+            - name: Read extension version
+              id: version
+              run: |
+                  version="$(sed -n "s/^default_version = '\\(.*\\)'$/\\1/p" \
+                    psql_bm25s.control)"
+                  echo "version=${version}" >> "${GITHUB_OUTPUT}"
+
+            - name: Install PostgreSQL toolchain
+              run: ./scripts/install_postgres_apt.sh "${{ matrix.pg_major }}"
+
+            - name: Add PostgreSQL binaries to PATH
+              run: |
+                  echo "/usr/lib/postgresql/${{ matrix.pg_major }}/bin" \
+                    >> "${GITHUB_PATH}"
+
+            - name: Build unit tests
+              run: |
+                  cmake -S . -B build_tmp
+                  cmake --build build_tmp
+
+            - name: Run unit tests
+              run: ctest --test-dir build_tmp --output-on-failure
+
+            - name: Build extension
+              run: |
+                  make clean
+                  make PG_CONFIG=/usr/lib/postgresql/${{ matrix.pg_major }}/bin/pg_config
+
+            - name: Run integration tests
+              run: |
+                  make install \
+                    PG_CONFIG=/usr/lib/postgresql/${{ matrix.pg_major }}/bin/pg_config
+                  make installcheck \
+                    PG_CONFIG=/usr/lib/postgresql/${{ matrix.pg_major }}/bin/pg_config
+
+            - name: Build release zip
+              run: |
+                  ./scripts/build_release_zip.sh \
+                    --version "${{ steps.version.outputs.version }}" \
+                    --pg-config /usr/lib/postgresql/${{ matrix.pg_major }}/bin/pg_config
+
+            - name: Upload packaged artifact
+              uses: actions/upload-artifact@v4
+              with:
+                  name: psql_bm25s-pg${{ matrix.pg_major }}
+                  path: |
+                      dist/*.zip
+                      dist/*.sha256
+                  if-no-files-found: error
