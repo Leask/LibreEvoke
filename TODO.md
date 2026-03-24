@@ -238,27 +238,9 @@ Delivered so far:
 - documented maintenance-state and thresholded insert-vs-update-vs-delete
   behavior
 
-Observed result:
-
-- deferred insert/update delta state now survives clean restart,
-  immediate crash recovery, and local physical replication in smoke
-  coverage
-- deferred delete tombstone state now survives clean restart and local
-  physical replication, and passes checkpointed immediate-crash
-  validation after vacuum materialization
-- canonical reads on standby stay exact without requiring a rebuild,
-  because the replicated deferred state uses the same bounded delta
-  overlay path as primary reads
-- the branch still needs broader long-run benchmarking in future work,
-  but the core durability and replication contract for the current v2
-  slice is now covered
-
-The branch should not move past stage 5 without proving that the v2
-design still protects the current read-path advantage.
-
 ## Current Status
 
-Status: current v2 roadmap complete
+Status: current v2 roadmap complete and closed
 
 The current v2 roadmap is complete for:
 
@@ -267,74 +249,17 @@ The current v2 roadmap is complete for:
 - exact vacuum-driven delete tombstones
 - bounded threshold consolidation
 - restart / crash / replication coverage for the current slice
+- broader concurrent stability coverage
+- broader family soak coverage
+- production-shaped trace benchmarks
 
-## Future Work
+This file no longer tracks active v2 implementation work.
 
-The next meaningful work is no longer basic update-aware mutability for
-the current slice. The remaining work is broader:
+For the final closure summary, see:
 
-- ordered next step:
-  - completed: expose benchmark-backed workload presets through
-    `psql_bm25s_recommend_maintenance_policy(...)`
-- ordered next step:
-  - completed: broaden the local policy benchmark from point sweeps to
-    a multi-scenario matrix
-- ordered next step:
-  - completed: add repeatability validation for the local policy matrix
-- ordered next step:
-  - completed: add a heavier long-run mixed-churn checkpoint and expose
-    it as an explicit recommendation profile
-- ordered next step:
-  - completed: expose the strongest repeatable insert-skew deferred
-    preset as an explicit recommendation profile
-- ordered next step:
-  - completed: validate targeted 5-repeat update-skew and delete-skew
-    follow-ups before adding more explicit profiles
-- broader long-run churn benchmarks under heavier mixed
-  insert/update/delete workloads
-  - a parameterized harness now exists in `scripts/benchmark_v2_churn.py`
-  - a first heavier 10k-document checkpoint now exists in
-    `benchmarks/diagnostics/v2-churn-heavy-2026-03-24.json`
-  - the harness can now also take explicit `--mode` policy presets
-  - an initial preset sweep now exists in
-    `benchmarks/diagnostics/v2-policy-sweep-2026-03-24.json`
-  - a repeatable long-run mixed checkpoint now exists in
-    `benchmarks/diagnostics/v2-longrun-profiles-2026-03-24.json`
-- more aggressive consolidation policies once overlay size or churn
-  ratios grow beyond the current tuple-count, delta-byte, and churn-ratio
-  threshold model
-- investigate the intermittent `invalid psql_bm25s index metapage`
-  failure that still appears under concurrent heavy benchmark pressure
-  - narrowed and addressed by serializing maintenance writers and
-    rebuilds with a maintenance-only relation lock
-  - follow-up should keep this under stress coverage rather than treat
-    it as a closed-and-forgotten issue
-  - focused smoke coverage exists in
-    `scripts/test_v2_concurrent_stability_smoke.py`
-- broader stress coverage exists in
-  `scripts/test_v2_concurrent_stability_stress.py`
-- broader family coverage now exists in
-  `scripts/test_v2_concurrent_stability_families.py`
-- broader stress runs now passed with:
-    - `rounds=2, repeat_count=2`
-    - `rounds=3, repeat_count=3`
-    - `rounds=5, repeat_count=3`
-    - `rounds=6, repeat_count=4`
-    - cross-skew pairs at `rounds=3, repeat_count=3`
-    - full default family set:
-      - `matrix_default_soak`
-      - `matrix_cross_skew`
-      - `longrun_pair`
-  - a later concurrent failure was traced to benchmark harness DB-name
-    collisions, not to a new engine-level metapage failure
-  - the stress harness now uses a unique `run_id` per matrix process so
-    concurrent pressure runs do not share benchmark DB names
-- production-shaped churn traces now exist for:
-  - read-heavy micro-batches
-  - bursty ingest
-  - hotset mutation
-  - retention cleanup
-  - current result: no new broad recommendation profile is justified
-    yet, because deferred winners still split by trace family
-- future storage research only if it preserves the current exact C read
-  path advantage
+- [`docs/v2-final-status-2026-03-24.md`](/Users/leask/Documents/II/psql_bm25s/docs/v2-final-status-2026-03-24.md)
+
+For future research beyond the closed v2 slice, see:
+
+- [README.md](/Users/leask/Documents/II/psql_bm25s/README.md)
+  `Future Work`

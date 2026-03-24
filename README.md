@@ -575,7 +575,9 @@ for the repeatability follow-up, and
 [`docs/v2-longrun-benchmark-2026-03-24.md`](/Users/leask/Documents/II/psql_bm25s/docs/v2-longrun-benchmark-2026-03-24.md)
 for the heavier long-run mixed-churn checkpoint, and
 [`docs/v2-trace-profiles-2026-03-24.md`](/Users/leask/Documents/II/psql_bm25s/docs/v2-trace-profiles-2026-03-24.md)
-for production-shaped churn traces.
+for production-shaped churn traces, and
+[`docs/v2-final-status-2026-03-24.md`](/Users/leask/Documents/II/psql_bm25s/docs/v2-final-status-2026-03-24.md)
+for the final v2 closure summary.
 
 ### V2 milestone 5: persisted bounded overlays
 
