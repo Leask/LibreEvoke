@@ -64,7 +64,7 @@ Observed result:
 
 ## Stage 2
 
-Status: in progress
+Status: completed
 
 Scope:
 
@@ -94,12 +94,23 @@ Delivered so far:
   rebuilds
 - exact flush-on-read when a transaction writes and then queries the
   same index before commit
+- threshold-based deferred rebuild scheduling through
+  `auto_rebuild_threshold`
+- exact flush-on-read after threshold-deferred commits
 
 Acceptance:
 
 - no hidden semantic drift for canonical queries
 - no accidental stale reads after write-side maintenance
 - no measurable regression in the current fast query path
+
+Observed result:
+
+- exact canonical queries still pass regression and benchmark checks
+- commit-time write amplification can now be reduced intentionally
+  without exposing stale query answers
+- restart smoke validation now covers deferred pending-write state and
+  flush-on-read recovery
 
 ## Stage 3
 
@@ -161,6 +172,11 @@ Required validation:
 - insert/update/delete-heavy benchmarks
 - restart and crash-recovery smoke tests
 - physical replication semantics review
+
+Delivered so far:
+
+- isolated restart smoke test for threshold-deferred maintenance in
+  `scripts/test_v2_restart_smoke.py`
 
 The branch should not move past stage 5 without proving that the v2
 design still protects the current read-path advantage.

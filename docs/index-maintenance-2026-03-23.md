@@ -55,6 +55,19 @@ insert and an update into one transaction now costs less than two
 separate auto-maintain write batches, because the branch rebuilds once
 at commit instead of once per statement.
 
+Threshold scheduling result:
+
+- thresholded insert batch + commit: `2.44 ms`
+- maintenance state after the deferred commit:
+  `rebuilds=1, pending_writes=100, pending_deletes=0, stale=false`
+- first canonical query after that deferred commit: `10.84 ms`
+- maintenance state after that query:
+  `rebuilds=2, pending_writes=0, pending_deletes=0, stale=false`
+
+This is the intended tradeoff for threshold mode: commit becomes cheaper
+than the eager exact-rebuild mode, but the first canonical query after a
+deferred write absorbs the rebuild cost before returning exact results.
+
 Behavioral difference:
 
 - manual mode query after insert: `psql_bm25s index is stale`
@@ -88,3 +101,13 @@ The main remaining limitation is immediate delete maintenance. Right
 after `DELETE`, query-time visibility is already correct, but exact
 corpus statistics are finalized by the next ordinary `VACUUM`, not by
 the delete statement itself.
+
+## Restart Smoke
+
+The branch now also has a restart smoke script:
+
+- [`scripts/test_v2_restart_smoke.py`](/Users/leask/Documents/II/psql_bm25s/scripts/test_v2_restart_smoke.py)
+
+It validates that a threshold-deferred pending-write state survives a
+PostgreSQL restart and that the first canonical query after restart
+flushes the rebuild and returns exact results.

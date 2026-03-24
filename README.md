@@ -440,6 +440,29 @@ This is still deliberately conservative:
 - it only reduces rebuild amplification where exact semantics remain
   explicit
 
+### V2 milestone 4: threshold-based deferred exact rebuilds
+
+The branch now also supports threshold-based deferred rebuild scheduling
+through the index reloption:
+
+- `auto_rebuild_threshold = N`
+
+Current behavior:
+
+- the default `auto_rebuild_threshold = 0` keeps exact rebuilds at
+  commit
+- if the threshold is set above zero, commit is allowed to leave
+  persisted pending write/delete counters on the metapage until the
+  threshold is crossed
+- a later canonical BM25 query flushes that deferred rebuild first, so
+  query results remain exact
+- the maintenance state is visible through
+  `psql_bm25s_index_maintenance_state(regclass)`
+
+This is still a scheduling optimization, not a new storage format. It
+reduces write amplification for workloads that batch many small writes
+before the next read, while keeping the read contract exact.
+
 ### Planned v2 stages
 
 The current working plan is:
@@ -447,9 +470,10 @@ The current working plan is:
 1. exact-stats storage foundation
    - status: completed on `v2/index-maintenance`
 2. safer maintenance scheduling and dirty-state control
-   - status: in progress on `v2/index-maintenance`
+   - status: completed on `v2/index-maintenance`
    - persisted maintenance-state metadata is implemented
    - top-level transaction batching is implemented
+   - threshold-based deferred rebuild scheduling is implemented
    - reduce rebuild amplification only when correctness and cache
      invalidation remain explicit
 3. immutable base index plus mergeable delta design
@@ -460,6 +484,7 @@ The current working plan is:
    - keep delta growth bounded so query throughput remains predictable
 5. replication, crash-recovery, and restart validation for the new
    format
+   - early restart smoke coverage is implemented
 
 The current branch is only at the early scheduling groundwork stage. It
 is not yet a mutable-segment
@@ -504,6 +529,13 @@ checkpoint:
   - the same work as two separate auto-maintain batches would cost about
     `24.40 ms`
   - the post-transaction maintenance state is exact:
+    `rebuilds=2, pending_writes=0, pending_deletes=0, stale=false`
+- threshold scheduling can shift rebuild cost off commit:
+  - thresholded insert batch + commit: `2.44 ms`
+  - maintenance state after commit:
+    `rebuilds=1, pending_writes=100, pending_deletes=0, stale=false`
+  - first canonical query after that deferred commit: `10.84 ms`
+  - maintenance state after the query:
     `rebuilds=2, pending_writes=0, pending_deletes=0, stale=false`
 - manual mode still fails safe after writes:
   - query after insert: `psql_bm25s index is stale`
@@ -558,6 +590,7 @@ ctest --test-dir build --output-on-failure
 - `psql_bm25s_index` binary and `bytea` round-trip
 - automatic index maintenance after `INSERT` and `UPDATE` on default
   indexes
+- threshold-based deferred rebuild scheduling with exact flush-on-read
 - automatic exact maintenance after `DELETE + VACUUM` on default indexes
 - manual stale marking with `auto_maintain = false`
 - rebuild through `psql_bm25s_refresh_index`
@@ -688,6 +721,7 @@ Not yet implemented:
 - raw-text fragment extraction beyond the current token-stream
   presentation helpers
 - replication-specific end-to-end test automation
+- broader restart/crash-recovery automation for v2 deferred maintenance
 
 This is a usable extension for controlled environments and further
 integration work, but it is not yet a fully transparent drop-in text
