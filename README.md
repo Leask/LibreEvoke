@@ -74,6 +74,7 @@ array-valued token corpora:
   - `psql_bm25s_index_describe(regclass)`
   - `psql_bm25s_index_maintenance_state(regclass)`
   - `psql_bm25s_index_maintenance_policy(regclass)`
+  - `psql_bm25s_recommend_maintenance_policy(regclass, profile text)`
   - `psql_bm25s_describe(psql_bm25s_index)`
 - rebuild and maintenance helpers are implemented:
   - `psql_bm25s_refresh_index(regclass)`
@@ -473,6 +474,12 @@ Current behavior:
   `psql_bm25s_index_maintenance_state(regclass)`
 - the active maintenance policy is visible through
   `psql_bm25s_index_maintenance_policy(regclass)`
+- a read-only recommendation helper is available through
+  `psql_bm25s_recommend_maintenance_policy(regclass, profile text)`
+  with the current profiles:
+  - `query_first`
+  - `balanced`
+  - `write_tolerant_query_first`
 
 This is still a scheduling optimization, not a new storage format. It
 reduces write amplification for workloads that batch many small writes
@@ -713,6 +720,8 @@ ctest --test-dir build --output-on-failure
   `psql_bm25s_index_maintenance_state`
 - maintenance-policy introspection through
   `psql_bm25s_index_maintenance_policy`
+- maintenance-policy recommendation through
+  `psql_bm25s_recommend_maintenance_policy`
 
 For Linux and other Unix-like environments, build against the target
 PostgreSQL installation by using the matching `pg_config`.

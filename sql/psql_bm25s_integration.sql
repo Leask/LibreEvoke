@@ -589,6 +589,10 @@ SELECT public.psql_bm25s_index_describe('bm25_it.docs_ids_bm25_idx'::regclass);
 SELECT public.psql_bm25s_index_maintenance_state(
     'bm25_it.docs_ids_bm25_idx'::regclass
 );
+SELECT public.psql_bm25s_recommend_maintenance_policy(
+    'bm25_it.docs_ids_bm25_idx'::regclass,
+    'query_first'
+);
 
 SELECT id, score
 FROM public.psql_bm25s_search_ids(
@@ -817,6 +821,10 @@ INSERT INTO docs_ids_auto_threshold VALUES (5, ARRAY[0,4]);
 SELECT public.psql_bm25s_index_maintenance_state(
     'bm25_it.docs_ids_auto_threshold_bm25_idx'::regclass
 );
+SELECT public.psql_bm25s_recommend_maintenance_policy(
+    'bm25_it.docs_ids_auto_threshold_bm25_idx'::regclass,
+    'write_tolerant_query_first'
+);
 
 SELECT *
 FROM public.psql_bm25s_search_ids_result(
@@ -942,6 +950,9 @@ CREATE INDEX docs_ids_auto_threshold_ratio_bm25_idx
 INSERT INTO docs_ids_auto_threshold_ratio VALUES (5, ARRAY[0,4]);
 
 SELECT public.psql_bm25s_index_maintenance_state(
+    'bm25_it.docs_ids_auto_threshold_ratio_bm25_idx'::regclass
+);
+SELECT public.psql_bm25s_recommend_maintenance_policy(
     'bm25_it.docs_ids_auto_threshold_ratio_bm25_idx'::regclass
 );
 SELECT public.psql_bm25s_index_maintenance_policy(

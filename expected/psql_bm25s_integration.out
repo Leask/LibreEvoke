@@ -847,6 +847,15 @@ SELECT public.psql_bm25s_index_maintenance_state(
  psql_bm25s_maintenance_state(rebuilds=1, pending_writes=1, pending_deletes=0, delta_records=0, delta_bytes=0, stale=true)
 (1 row)
 
+SELECT public.psql_bm25s_recommend_maintenance_policy(
+    'bm25_it.docs_ids_bm25_idx'::regclass,
+    'query_first'
+);
+                                                                                                               psql_bm25s_recommend_maintenance_policy                                                                                                                
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ psql_bm25s_maintenance_recommendation(profile=query_first, recommended='WITH (auto_maintain = true, auto_rebuild_threshold = 0)', matches_current=false, refresh_now=true, docs=4, pending_total=1, reason='query-first local guidance favors exact eager rebuilds')
+(1 row)
+
 SELECT id, score
 FROM public.psql_bm25s_search_ids(
     'bm25_it.docs_ids_bm25_idx'::regclass,
@@ -1150,6 +1159,15 @@ SELECT public.psql_bm25s_index_maintenance_state(
  psql_bm25s_maintenance_state(rebuilds=1, pending_writes=1, pending_deletes=0, delta_records=1, delta_bytes=32, stale=false)
 (1 row)
 
+SELECT public.psql_bm25s_recommend_maintenance_policy(
+    'bm25_it.docs_ids_auto_threshold_bm25_idx'::regclass,
+    'write_tolerant_query_first'
+);
+                                                                                                                                                  psql_bm25s_recommend_maintenance_policy                                                                                                                                                   
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ psql_bm25s_maintenance_recommendation(profile=write_tolerant_query_first, recommended='WITH (auto_maintain = true, auto_rebuild_threshold = 1000)', matches_current=true, refresh_now=false, docs=4, pending_total=1, reason='count-only deferred maintenance minimizes write amplification while exact reads still use bounded overlays')
+(1 row)
+
 SELECT *
 FROM public.psql_bm25s_search_ids_result(
     'bm25_it.docs_ids_auto_threshold_bm25_idx'::regclass,
@@ -1300,6 +1318,14 @@ SELECT public.psql_bm25s_index_maintenance_state(
                                              psql_bm25s_index_maintenance_state                                             
 ----------------------------------------------------------------------------------------------------------------------------
  psql_bm25s_maintenance_state(rebuilds=2, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)
+(1 row)
+
+SELECT public.psql_bm25s_recommend_maintenance_policy(
+    'bm25_it.docs_ids_auto_threshold_ratio_bm25_idx'::regclass
+);
+                                                                                                                                                                         psql_bm25s_recommend_maintenance_policy                                                                                                                                                                         
+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ psql_bm25s_maintenance_recommendation(profile=balanced, recommended='WITH (auto_maintain = true, auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 50000, auto_rebuild_churn_ratio = 0.05)', matches_current=true, refresh_now=false, docs=5, pending_total=0, reason='smaller local mixed-churn benchmarks favored a bytes-plus-churn deferred policy among deferred presets')
 (1 row)
 
 SELECT public.psql_bm25s_index_maintenance_policy(

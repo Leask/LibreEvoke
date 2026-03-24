@@ -3136,6 +3136,124 @@ psql_bm25s_am_describe_maintenance_policy(Relation indexRelation)
     return cstring_to_text(result);
 }
 
+static bool
+psql_bm25s_am_double_eq(double left, double right)
+{
+    double diff = left - right;
+
+    if (diff < 0.0)
+    {
+        diff = -diff;
+    }
+
+    return diff < 1e-9;
+}
+
+static text *
+psql_bm25s_am_recommend_maintenance_policy(
+    Relation indexRelation,
+    const char *profile
+)
+{
+    psql_bm25s_am_meta_page meta;
+    const char *canonical_profile;
+    const char *recommended;
+    const char *reason;
+    bool auto_maintain;
+    int threshold;
+    int delta_bytes_threshold;
+    double churn_ratio_threshold;
+    bool matches_current;
+    bool refresh_now;
+    uint64 pending_total;
+    char *result;
+
+    psql_bm25s_am_read_meta(indexRelation, &meta);
+    auto_maintain = psql_bm25s_am_auto_maintain_enabled(indexRelation);
+    threshold = psql_bm25s_am_rebuild_threshold(indexRelation);
+    delta_bytes_threshold =
+        psql_bm25s_am_rebuild_delta_bytes_threshold(indexRelation);
+    churn_ratio_threshold =
+        psql_bm25s_am_rebuild_churn_ratio_threshold(indexRelation);
+    pending_total = (uint64) meta.pending_write_tuples +
+        (uint64) meta.pending_delete_tuples;
+    refresh_now = (meta.flags & PSQL_BM25S_AM_FLAG_STALE) != 0;
+
+    if (profile == NULL || *profile == '\0' ||
+        pg_strcasecmp(profile, "balanced") == 0)
+    {
+        canonical_profile = "balanced";
+        if (meta.num_docs <= 5000)
+        {
+            recommended =
+                "WITH (auto_maintain = true, auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 50000, auto_rebuild_churn_ratio = 0.05)";
+            reason =
+                "smaller local mixed-churn benchmarks favored a bytes-plus-churn deferred policy among deferred presets";
+            matches_current = auto_maintain &&
+                threshold > 0 &&
+                delta_bytes_threshold > 0 &&
+                churn_ratio_threshold > 0.0;
+        }
+        else
+        {
+            recommended =
+                "WITH (auto_maintain = true, auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 40000)";
+            reason =
+                "heavier local mixed-churn benchmarks favored a bytes-bounded deferred policy";
+            matches_current = auto_maintain &&
+                threshold > 0 &&
+                delta_bytes_threshold > 0 &&
+                psql_bm25s_am_double_eq(churn_ratio_threshold, 0.0);
+        }
+    }
+    else if (pg_strcasecmp(profile, "query_first") == 0)
+    {
+        canonical_profile = "query_first";
+        recommended =
+            "WITH (auto_maintain = true, auto_rebuild_threshold = 0)";
+        reason = "query-first local guidance favors exact eager rebuilds";
+        matches_current = auto_maintain && threshold == 0;
+        if (pending_total > 0)
+        {
+            refresh_now = true;
+        }
+    }
+    else if (pg_strcasecmp(profile, "write_tolerant_query_first") == 0 ||
+             pg_strcasecmp(profile, "write_first") == 0)
+    {
+        canonical_profile = "write_tolerant_query_first";
+        recommended =
+            "WITH (auto_maintain = true, auto_rebuild_threshold = 1000)";
+        reason =
+            "count-only deferred maintenance minimizes write amplification while exact reads still use bounded overlays";
+        matches_current = auto_maintain &&
+            threshold > 0 &&
+            delta_bytes_threshold == 0 &&
+            psql_bm25s_am_double_eq(churn_ratio_threshold, 0.0);
+    }
+    else
+    {
+        ereport(
+            ERROR,
+            (errmsg("unsupported maintenance recommendation profile: %s",
+                    profile))
+        );
+        pg_unreachable();
+    }
+
+    result = psprintf(
+        "psql_bm25s_maintenance_recommendation(profile=%s, recommended='%s', matches_current=%s, refresh_now=%s, docs=%u, pending_total=%llu, reason='%s')",
+        canonical_profile,
+        recommended,
+        matches_current ? "true" : "false",
+        refresh_now ? "true" : "false",
+        meta.num_docs,
+        (unsigned long long) pending_total,
+        reason
+    );
+    return cstring_to_text(result);
+}
+
 static void
 psql_bm25s_am_mark_stale(Relation indexRelation)
 {
@@ -8450,6 +8568,31 @@ psql_bm25s_index_maintenance_policy(PG_FUNCTION_ARGS)
     indexRelation = index_open(index_oid, AccessShareLock);
     psql_bm25s_am_require_index_relation(indexRelation);
     result = psql_bm25s_am_describe_maintenance_policy(indexRelation);
+    index_close(indexRelation, AccessShareLock);
+
+    PG_RETURN_TEXT_P(result);
+}
+
+PG_FUNCTION_INFO_V1(psql_bm25s_recommend_maintenance_policy);
+Datum
+psql_bm25s_recommend_maintenance_policy(PG_FUNCTION_ARGS)
+{
+    Oid index_oid = PG_GETARG_OID(0);
+    text *profile_text;
+    char *profile;
+    Relation indexRelation;
+    text *result;
+
+    psql_bm25s_init_reloptions();
+    profile_text = PG_ARGISNULL(1) ? cstring_to_text("balanced") :
+        PG_GETARG_TEXT_PP(1);
+    profile = text_to_cstring(profile_text);
+    indexRelation = index_open(index_oid, AccessShareLock);
+    psql_bm25s_am_require_index_relation(indexRelation);
+    result = psql_bm25s_am_recommend_maintenance_policy(
+        indexRelation,
+        profile
+    );
     index_close(indexRelation, AccessShareLock);
 
     PG_RETURN_TEXT_P(result);
