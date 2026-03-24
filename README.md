@@ -256,11 +256,9 @@ Representative current checkpoints:
 More detail:
 
 - wiki benchmark root:
-  [Performance and Benchmarks](/Users/leask/Documents/II/psql_bm25s_wiki/Performance%20and%20Benchmarks.md)
-- raw reports:
-  [/Users/leask/Documents/II/psql_bm25s/docs](/Users/leask/Documents/II/psql_bm25s/docs)
-- raw benchmark data:
-  [/Users/leask/Documents/II/psql_bm25s/benchmarks](/Users/leask/Documents/II/psql_bm25s/benchmarks)
+  [Performance and Benchmarks](https://github.com/Intelligent-Internet/psql_bm25s/wiki/Performance-and-Benchmarks)
+- wiki performance archive:
+  [performance reports and data](https://github.com/Intelligent-Internet/psql_bm25s.wiki/tree/master/performance)
 
 ## Testing
 
@@ -288,17 +286,17 @@ The main README is intentionally short.
 For detailed documentation, start with:
 
 - wiki home:
-  [/Users/leask/Documents/II/psql_bm25s_wiki/Home.md](/Users/leask/Documents/II/psql_bm25s_wiki/Home.md)
+  [psql_bm25s Wiki](https://github.com/Intelligent-Internet/psql_bm25s/wiki)
 - wiki benchmark root:
-  [/Users/leask/Documents/II/psql_bm25s_wiki/Performance%20and%20Benchmarks.md](/Users/leask/Documents/II/psql_bm25s_wiki/Performance%20and%20Benchmarks.md)
+  [Performance and Benchmarks](https://github.com/Intelligent-Internet/psql_bm25s/wiki/Performance-and-Benchmarks)
 
-Detailed raw reports and benchmark artifacts remain in the main
+Detailed reports and benchmark artifacts now live in the wiki
 repository:
 
-- report archive:
-  [/Users/leask/Documents/II/psql_bm25s/docs](/Users/leask/Documents/II/psql_bm25s/docs)
-- raw benchmark artifacts:
-  [/Users/leask/Documents/II/psql_bm25s/benchmarks](/Users/leask/Documents/II/psql_bm25s/benchmarks)
+- performance archive:
+  [wiki performance folder](https://github.com/Intelligent-Internet/psql_bm25s.wiki/tree/master/performance)
+- analysis archive:
+  [wiki analysis folder](https://github.com/Intelligent-Internet/psql_bm25s.wiki/tree/master/analysis)
 
 ## Future Work
 
