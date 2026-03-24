@@ -914,6 +914,10 @@ SELECT public.psql_bm25s_recommend_maintenance_policy(
     'bm25_it.docs_ids_auto_threshold_bytes_bm25_idx'::regclass,
     'heavy_mixed_churn'
 );
+SELECT public.psql_bm25s_recommend_maintenance_policy(
+    'bm25_it.docs_ids_auto_threshold_bytes_bm25_idx'::regclass,
+    'heavy_insert_skew'
+);
 SELECT public.psql_bm25s_index_maintenance_policy(
     'bm25_it.docs_ids_auto_threshold_bytes_bm25_idx'::regclass
 );

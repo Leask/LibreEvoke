@@ -3220,6 +3220,19 @@ psql_bm25s_am_recommend_maintenance_policy(
             delta_bytes_threshold > 0 &&
             churn_ratio_threshold > 0.0;
     }
+    else if (pg_strcasecmp(profile, "heavy_insert_skew") == 0)
+    {
+        canonical_profile = "heavy_insert_skew";
+        recommended =
+            "WITH (auto_maintain = true, auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 40000)";
+        reason =
+            "repeatable heavy insert-skew benchmarks favored the simpler bytes-bounded deferred policy in all deferred repeats";
+        confidence = "high";
+        matches_current = auto_maintain &&
+            threshold > 0 &&
+            delta_bytes_threshold == 40000 &&
+            psql_bm25s_am_double_eq(churn_ratio_threshold, 0.0);
+    }
     else if (pg_strcasecmp(profile, "longrun_mixed_churn") == 0)
     {
         canonical_profile = "longrun_mixed_churn";

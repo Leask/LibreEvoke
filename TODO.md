@@ -284,6 +284,9 @@ the current slice. The remaining work is broader:
 - ordered next step:
   - completed: add a heavier long-run mixed-churn checkpoint and expose
     it as an explicit recommendation profile
+- ordered next step:
+  - completed: expose the strongest repeatable insert-skew deferred
+    preset as an explicit recommendation profile
 - broader long-run churn benchmarks under heavier mixed
   insert/update/delete workloads
   - a parameterized harness now exists in `scripts/benchmark_v2_churn.py`

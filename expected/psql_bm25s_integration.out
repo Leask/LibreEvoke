@@ -1278,6 +1278,15 @@ SELECT public.psql_bm25s_recommend_maintenance_policy(
  psql_bm25s_maintenance_recommendation(profile=heavy_mixed_churn, confidence=low, recommended='WITH (auto_maintain = true, auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 50000, auto_rebuild_churn_ratio = 0.05)', matches_current=false, refresh_now=false, docs=5, pending_total=0, reason='the broader local policy matrix favored the tuned deferred preset for heavy mixed churn, but repeat runs showed no single deferred policy winning consistently')
 (1 row)
 
+SELECT public.psql_bm25s_recommend_maintenance_policy(
+    'bm25_it.docs_ids_auto_threshold_bytes_bm25_idx'::regclass,
+    'heavy_insert_skew'
+);
+                                                                                                                                                                           psql_bm25s_recommend_maintenance_policy                                                                                                                                                                            
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ psql_bm25s_maintenance_recommendation(profile=heavy_insert_skew, confidence=high, recommended='WITH (auto_maintain = true, auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 40000)', matches_current=false, refresh_now=false, docs=5, pending_total=0, reason='repeatable heavy insert-skew benchmarks favored the simpler bytes-bounded deferred policy in all deferred repeats')
+(1 row)
+
 SELECT public.psql_bm25s_index_maintenance_policy(
     'bm25_it.docs_ids_auto_threshold_bytes_bm25_idx'::regclass
 );

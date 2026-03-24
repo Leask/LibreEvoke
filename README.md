@@ -481,6 +481,7 @@ Current behavior:
   - `balanced`
   - `small_mixed_churn`
   - `heavy_mixed_churn`
+  - `heavy_insert_skew`
   - `longrun_mixed_churn`
   - `write_tolerant_query_first`
   - `balanced` currently maps to the tuned deferred preset that won the
@@ -508,6 +509,10 @@ benchmarks:
   update-skewed churn
 - repeatability checks show that this guidance is still heuristic, not a
   universal winner, especially for heavier mixed churn
+- for repeatable heavy insert-skew churn, the strongest deferred preset
+  is currently the simpler bytes-bounded policy:
+  - `auto_rebuild_threshold = 1000`
+  - `auto_rebuild_delta_bytes = 40000`
 - for heavier long-run mixed churn, a more relaxed deferred preset was
   stronger in two of three repeats:
   - `auto_rebuild_threshold = 1000`
