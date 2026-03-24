@@ -110,6 +110,14 @@ psql_bm25s_status psql_bm25s_scores_from_ids(
     float **scores_out
 );
 
+psql_bm25s_status psql_bm25s_scores_from_ids_exact_stats(
+    const psql_bm25s_index *index,
+    const uint32_t *query_ids,
+    size_t query_len,
+    const float *weight_mask,
+    float **scores_out
+);
+
 psql_bm25s_status psql_bm25s_topk(
     const float *scores,
     size_t num_scores,

@@ -56,6 +56,8 @@ Observed result:
   - `ctest --test-dir build_tmp --output-on-failure`
   - `make installcheck PG_CONFIG=/opt/homebrew/opt/postgresql@17/bin/pg_config`
 - direct builder payloads and index-relation payloads now agree again
+- the core now has a validated exact-stats re-scoring path that matches
+  the current precomputed path in unit tests
 - query throughput stayed in the same range on the maintenance
   checkpoint benchmark
 - on-disk index payload size increased, as expected
@@ -69,6 +71,8 @@ Scope:
 - define a safe dirty-state model for automatic maintenance beyond
   statement-end full rebuild
 - keep cache invalidation and visibility semantics explicit
+- decide where exact-stats re-scoring should be used, if at all, without
+  regressing the default read path
 
 Candidates:
 

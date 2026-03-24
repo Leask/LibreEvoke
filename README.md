@@ -374,6 +374,8 @@ So this milestone is a foundation step:
 - it preserves current semantics
 - it increases the stored information needed for future exact
   maintenance work
+- the core layer can now re-score from stored exact stats and reproduce
+  the same scores as the current precomputed path in unit tests
 
 Representative size impact from the current integration corpus:
 

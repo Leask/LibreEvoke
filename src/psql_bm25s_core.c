@@ -1530,6 +1530,203 @@ psql_bm25s_scores_from_ids(
     return PSQL_BM25S_OK;
 }
 
+psql_bm25s_status
+psql_bm25s_scores_from_ids_exact_stats(
+    const psql_bm25s_index *index,
+    const uint32_t *query_ids,
+    size_t query_len,
+    const float *weight_mask,
+    float **scores_out
+)
+{
+    float *scores = NULL;
+    uint32_t *filtered_ids = NULL;
+    size_t filtered_len = 0;
+    size_t i;
+    size_t bytes;
+    double total_doc_len = 0.0;
+    double avg_doc_len = 0.0;
+
+    if (index == NULL || scores_out == NULL)
+    {
+        return PSQL_BM25S_ERR_INVALID;
+    }
+    if (index->term_frequencies == NULL ||
+        index->doc_lengths == NULL ||
+        index->doc_frequencies == NULL)
+    {
+        return PSQL_BM25S_ERR_INVALID;
+    }
+
+    *scores_out = NULL;
+    if (!psql_bm25s_checked_mul_size(index->num_docs, sizeof(*scores), &bytes))
+    {
+        return PSQL_BM25S_ERR_RANGE;
+    }
+    scores = calloc(index->num_docs, sizeof(*scores));
+    if (scores == NULL)
+    {
+        return PSQL_BM25S_ERR_NOMEM;
+    }
+
+    if (query_len > 0)
+    {
+        if (!psql_bm25s_checked_mul_size(
+                query_len,
+                sizeof(*filtered_ids),
+                &bytes))
+        {
+            free(scores);
+            return PSQL_BM25S_ERR_RANGE;
+        }
+        filtered_ids = malloc(bytes);
+        if (filtered_ids == NULL)
+        {
+            free(scores);
+            return PSQL_BM25S_ERR_NOMEM;
+        }
+
+        for (i = 0; i < query_len; i++)
+        {
+            if (query_ids[i] < index->vocab_size)
+            {
+                filtered_ids[filtered_len++] = query_ids[i];
+            }
+        }
+    }
+
+    if (filtered_len == 0 && index->has_empty_token)
+    {
+        filtered_ids = realloc(filtered_ids, sizeof(*filtered_ids));
+        if (filtered_ids == NULL)
+        {
+            free(scores);
+            return PSQL_BM25S_ERR_NOMEM;
+        }
+        filtered_ids[0] = index->empty_token_id;
+        filtered_len = 1;
+    }
+
+    for (i = 0; i < index->num_docs; i++)
+    {
+        total_doc_len += (double) index->doc_lengths[i];
+    }
+    if (index->num_docs > 0)
+    {
+        avg_doc_len = total_doc_len / (double) index->num_docs;
+    }
+
+    for (i = 0; i < filtered_len; i++)
+    {
+        uint32_t token_id = filtered_ids[i];
+        uint32_t df = index->doc_frequencies[token_id];
+        double idf = 0.0;
+        double nonocc = 0.0;
+        uint64_t start;
+        uint64_t end;
+        uint64_t j;
+
+        if (df == 0)
+        {
+            continue;
+        }
+
+        idf = psql_bm25s_score_idf(
+            index->params.idf_method,
+            (double) df,
+            (double) index->num_docs
+        );
+        if (psql_bm25s_method_requires_nonoccurrence(index->params.method))
+        {
+            nonocc = idf * psql_bm25s_score_tfc(
+                index->params.method,
+                0.0,
+                0.0,
+                avg_doc_len,
+                index->params.k1,
+                index->params.b,
+                index->params.delta
+            );
+        }
+
+        start = index->indptr[token_id];
+        end = index->indptr[token_id + 1];
+        for (j = start; j < end; j++)
+        {
+            uint32_t doc_id = index->indices[j];
+            double tf = (double) index->term_frequencies[j];
+            double doc_len = (double) index->doc_lengths[doc_id];
+            double tfc = psql_bm25s_score_tfc(
+                index->params.method,
+                tf,
+                doc_len,
+                avg_doc_len,
+                index->params.k1,
+                index->params.b,
+                index->params.delta
+            );
+            double score = idf * tfc;
+
+            if (psql_bm25s_method_requires_nonoccurrence(index->params.method))
+            {
+                score -= nonocc;
+            }
+            scores[doc_id] += (float) score;
+        }
+    }
+
+    if (weight_mask != NULL)
+    {
+        for (i = 0; i < index->num_docs; i++)
+        {
+            scores[i] *= weight_mask[i];
+        }
+    }
+
+    if (psql_bm25s_method_requires_nonoccurrence(index->params.method))
+    {
+        double nonoccurrence_sum = 0.0;
+
+        for (i = 0; i < filtered_len; i++)
+        {
+            uint32_t token_id = filtered_ids[i];
+            uint32_t df = index->doc_frequencies[token_id];
+            double idf;
+            double nonocc;
+
+            if (df == 0)
+            {
+                continue;
+            }
+
+            idf = psql_bm25s_score_idf(
+                index->params.idf_method,
+                (double) df,
+                (double) index->num_docs
+            );
+            nonocc = idf * psql_bm25s_score_tfc(
+                index->params.method,
+                0.0,
+                0.0,
+                avg_doc_len,
+                index->params.k1,
+                index->params.b,
+                index->params.delta
+            );
+            nonoccurrence_sum += nonocc;
+        }
+
+        for (i = 0; i < index->num_docs; i++)
+        {
+            scores[i] += (float) nonoccurrence_sum;
+        }
+    }
+
+    free(filtered_ids);
+    *scores_out = scores;
+    return PSQL_BM25S_OK;
+}
+
 static bool
 psql_bm25s_heap_item_is_worse(
     const psql_bm25s_heap_item *lhs,

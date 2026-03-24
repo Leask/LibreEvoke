@@ -319,6 +319,122 @@ test_token_index_and_query_mapping(void)
 }
 
 static void
+test_exact_stats_scoring_matches_dense_ids(void)
+{
+    uint32_t doc0[] = {0, 0, 1};
+    uint32_t doc1[] = {1, 2};
+    uint32_t doc2[] = {0, 2, 2};
+    uint32_t doc3[] = {3};
+    uint32_t query[] = {0, 2};
+    float weight_mask[] = {1.0f, 0.5f, 1.0f, 1.0f};
+    psql_bm25s_doc_ids docs[] = {
+        make_doc(doc0, 3),
+        make_doc(doc1, 2),
+        make_doc(doc2, 3),
+        make_doc(doc3, 1)
+    };
+    psql_bm25s_params params = {
+        .k1 = 1.5f,
+        .b = 0.75f,
+        .delta = 0.5f,
+        .method = PSQL_BM25S_METHOD_BM25L,
+        .idf_method = PSQL_BM25S_METHOD_BM25L
+    };
+    psql_bm25s_index index;
+    float *dense_scores = NULL;
+    float *exact_scores = NULL;
+
+    psql_bm25s_index_init(&index);
+    ASSERT_STATUS_OK(psql_bm25s_build_index_from_ids(
+        docs,
+        4,
+        &params,
+        true,
+        &index
+    ));
+    ASSERT_STATUS_OK(psql_bm25s_scores_from_ids(
+        &index,
+        query,
+        2,
+        weight_mask,
+        &dense_scores
+    ));
+    ASSERT_STATUS_OK(psql_bm25s_scores_from_ids_exact_stats(
+        &index,
+        query,
+        2,
+        weight_mask,
+        &exact_scores
+    ));
+    assert_float_array(exact_scores, dense_scores, index.num_docs);
+
+    free(dense_scores);
+    free(exact_scores);
+    psql_bm25s_index_free(&index);
+}
+
+static void
+test_exact_stats_scoring_matches_dense_tokens(void)
+{
+    const char *doc0[] = {"cat", "cat", "feline"};
+    const char *doc1[] = {"dog", "friend"};
+    const char *doc2[] = {"cat", "bird", "bird"};
+    const char *query_tokens[] = {"bird", "cat", "missing"};
+    psql_bm25s_doc_tokens docs[] = {
+        {.tokens = doc0, .len = 3},
+        {.tokens = doc1, .len = 2},
+        {.tokens = doc2, .len = 3}
+    };
+    psql_bm25s_params params = {
+        .k1 = 1.5f,
+        .b = 0.75f,
+        .delta = 0.5f,
+        .method = PSQL_BM25S_METHOD_LUCENE,
+        .idf_method = PSQL_BM25S_METHOD_LUCENE
+    };
+    psql_bm25s_index index;
+    uint32_t *query_ids = NULL;
+    size_t query_len = 0;
+    float *dense_scores = NULL;
+    float *exact_scores = NULL;
+
+    psql_bm25s_index_init(&index);
+    ASSERT_STATUS_OK(psql_bm25s_build_index_from_tokens(
+        docs,
+        3,
+        &params,
+        &index
+    ));
+    ASSERT_STATUS_OK(psql_bm25s_query_token_ids(
+        &index,
+        query_tokens,
+        3,
+        &query_ids,
+        &query_len
+    ));
+    ASSERT_STATUS_OK(psql_bm25s_scores_from_ids(
+        &index,
+        query_ids,
+        query_len,
+        NULL,
+        &dense_scores
+    ));
+    ASSERT_STATUS_OK(psql_bm25s_scores_from_ids_exact_stats(
+        &index,
+        query_ids,
+        query_len,
+        NULL,
+        &exact_scores
+    ));
+    assert_float_array(exact_scores, dense_scores, index.num_docs);
+
+    free(query_ids);
+    free(dense_scores);
+    free(exact_scores);
+    psql_bm25s_index_free(&index);
+}
+
+static void
 test_serialization_roundtrip(void)
 {
     uint32_t doc0[] = {0, 0, 1};
@@ -842,6 +958,8 @@ main(void)
     test_lucene_index_layout();
     test_bm25plus_scores_and_weight_mask();
     test_token_index_and_query_mapping();
+    test_exact_stats_scoring_matches_dense_ids();
+    test_exact_stats_scoring_matches_dense_tokens();
     test_serialization_roundtrip();
     test_topk_numpy_compatible_shape();
     test_query_parser_basic_terms();
