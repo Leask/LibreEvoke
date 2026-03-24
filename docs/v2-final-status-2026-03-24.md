@@ -100,6 +100,7 @@ current v2 slice complete.
 
 Detailed supporting reports:
 
+- [`docs/v2-merge-review-2026-03-24.md`](/Users/leask/Documents/II/psql_bm25s/docs/v2-merge-review-2026-03-24.md)
 - [`docs/v2-policy-matrix-2026-03-24.md`](/Users/leask/Documents/II/psql_bm25s/docs/v2-policy-matrix-2026-03-24.md)
 - [`docs/v2-policy-repeatability-2026-03-24.md`](/Users/leask/Documents/II/psql_bm25s/docs/v2-policy-repeatability-2026-03-24.md)
 - [`docs/v2-longrun-benchmark-2026-03-24.md`](/Users/leask/Documents/II/psql_bm25s/docs/v2-longrun-benchmark-2026-03-24.md)
