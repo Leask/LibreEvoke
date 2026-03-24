@@ -64,7 +64,7 @@ Observed result:
 
 ## Stage 2
 
-Status: pending
+Status: in progress
 
 Scope:
 
@@ -79,6 +79,21 @@ Candidates:
 - threshold-based rebuild scheduling
 - persisted maintenance-state metadata
 - explicit transition rules between exact, dirty, and merged states
+
+Delivered so far:
+
+- persisted maintenance-state metadata on the metapage:
+  - `pending_write_tuples`
+  - `pending_delete_tuples`
+  - `rebuild_count`
+- SQL introspection through
+  `psql_bm25s_index_maintenance_state(regclass)`
+- in-place `psql_bm25s_refresh_index(...)` rebuilds that preserve the
+  maintenance-state timeline for the same index relation
+- top-level transaction batching for automatic `INSERT` / `UPDATE`
+  rebuilds
+- exact flush-on-read when a transaction writes and then queries the
+  same index before commit
 
 Acceptance:
 

@@ -19,6 +19,14 @@ SELECT public.psql_bm25s_index_describe('bm25_it.docs_tokens_bm25_idx'::regclass
  psql_bm25s_access_index(type=text[], docs=4, bytes=246, pages=2, stale=false)
 (1 row)
 
+SELECT public.psql_bm25s_index_maintenance_state(
+    'bm25_it.docs_tokens_bm25_idx'::regclass
+);
+                             psql_bm25s_index_maintenance_state                             
+--------------------------------------------------------------------------------------------
+ psql_bm25s_maintenance_state(rebuilds=1, pending_writes=0, pending_deletes=0, stale=false)
+(1 row)
+
 SELECT public.psql_bm25s_describe(public.psql_bm25s_index_value('bm25_it.docs_tokens_bm25_idx'::regclass));
               psql_bm25s_describe              
 -----------------------------------------------
@@ -761,6 +769,14 @@ SELECT public.psql_bm25s_index_describe('bm25_it.docs_ids_bm25_idx'::regclass);
  psql_bm25s_access_index(type=integer[], docs=4, bytes=236, pages=2, stale=false)
 (1 row)
 
+SELECT public.psql_bm25s_index_maintenance_state(
+    'bm25_it.docs_ids_bm25_idx'::regclass
+);
+                             psql_bm25s_index_maintenance_state                             
+--------------------------------------------------------------------------------------------
+ psql_bm25s_maintenance_state(rebuilds=1, pending_writes=0, pending_deletes=0, stale=false)
+(1 row)
+
 SELECT id, score
 FROM public.psql_bm25s_search_ids(
     'bm25_it.docs_ids_bm25_idx'::regclass,
@@ -823,6 +839,14 @@ SELECT public.psql_bm25s_index_describe('bm25_it.docs_ids_bm25_idx'::regclass);
  psql_bm25s_access_index(type=integer[], docs=4, bytes=236, pages=2, stale=true)
 (1 row)
 
+SELECT public.psql_bm25s_index_maintenance_state(
+    'bm25_it.docs_ids_bm25_idx'::regclass
+);
+                            psql_bm25s_index_maintenance_state                             
+-------------------------------------------------------------------------------------------
+ psql_bm25s_maintenance_state(rebuilds=1, pending_writes=1, pending_deletes=0, stale=true)
+(1 row)
+
 SELECT id, score
 FROM public.psql_bm25s_search_ids(
     'bm25_it.docs_ids_bm25_idx'::regclass,
@@ -853,6 +877,14 @@ SELECT public.psql_bm25s_index_describe('bm25_it.docs_ids_bm25_idx'::regclass);
                             psql_bm25s_index_describe                             
 ----------------------------------------------------------------------------------
  psql_bm25s_access_index(type=integer[], docs=5, bytes=280, pages=2, stale=false)
+(1 row)
+
+SELECT public.psql_bm25s_index_maintenance_state(
+    'bm25_it.docs_ids_bm25_idx'::regclass
+);
+                             psql_bm25s_index_maintenance_state                             
+--------------------------------------------------------------------------------------------
+ psql_bm25s_maintenance_state(rebuilds=2, pending_writes=0, pending_deletes=0, stale=false)
 (1 row)
 
 SELECT id, score
@@ -926,6 +958,14 @@ SELECT public.psql_bm25s_index_describe(
  psql_bm25s_access_index(type=integer[], docs=5, bytes=280, pages=2, stale=false)
 (1 row)
 
+SELECT public.psql_bm25s_index_maintenance_state(
+    'bm25_it.docs_ids_auto_bm25_idx'::regclass
+);
+                             psql_bm25s_index_maintenance_state                             
+--------------------------------------------------------------------------------------------
+ psql_bm25s_maintenance_state(rebuilds=2, pending_writes=0, pending_deletes=0, stale=false)
+(1 row)
+
 SELECT id, score
 FROM public.psql_bm25s_search_ids(
     'bm25_it.docs_ids_auto_bm25_idx'::regclass,
@@ -954,6 +994,133 @@ FROM public.psql_bm25s_search_ids_result(
  {2,1,0} | {2.896755,2.0413523,1.7824633}
 (1 row)
 
+CREATE TABLE docs_ids_auto_txn (
+    id int primary key,
+    token_ids int4[] not null
+);
+INSERT INTO docs_ids_auto_txn VALUES
+    (1, ARRAY[0,0,1]),
+    (2, ARRAY[1,2]),
+    (3, ARRAY[0,2,2]),
+    (4, ARRAY[3]);
+CREATE INDEX docs_ids_auto_txn_bm25_idx
+    ON docs_ids_auto_txn USING psql_bm25s (token_ids)
+    WITH (
+        method = 'bm25+',
+        idf_method = 'bm25+',
+        k1 = 1.5,
+        b = 0.75,
+        delta = 0.5,
+        create_empty_token = true
+    );
+SELECT public.psql_bm25s_index_maintenance_state(
+    'bm25_it.docs_ids_auto_txn_bm25_idx'::regclass
+);
+                             psql_bm25s_index_maintenance_state                             
+--------------------------------------------------------------------------------------------
+ psql_bm25s_maintenance_state(rebuilds=1, pending_writes=0, pending_deletes=0, stale=false)
+(1 row)
+
+BEGIN;
+INSERT INTO docs_ids_auto_txn VALUES (5, ARRAY[0,4]);
+UPDATE docs_ids_auto_txn
+SET token_ids = ARRAY[0,2,2,4]
+WHERE id = 2;
+COMMIT;
+SELECT public.psql_bm25s_index_describe(
+    'bm25_it.docs_ids_auto_txn_bm25_idx'::regclass
+);
+                            psql_bm25s_index_describe                             
+----------------------------------------------------------------------------------
+ psql_bm25s_access_index(type=integer[], docs=5, bytes=292, pages=2, stale=false)
+(1 row)
+
+SELECT public.psql_bm25s_index_maintenance_state(
+    'bm25_it.docs_ids_auto_txn_bm25_idx'::regclass
+);
+                             psql_bm25s_index_maintenance_state                             
+--------------------------------------------------------------------------------------------
+ psql_bm25s_maintenance_state(rebuilds=2, pending_writes=0, pending_deletes=0, stale=false)
+(1 row)
+
+SELECT id, score
+FROM public.psql_bm25s_search_ids(
+    'bm25_it.docs_ids_auto_txn_bm25_idx'::regclass,
+    ARRAY[0,2],
+    3,
+    NULL
+) h
+JOIN bm25_it.docs_ids_auto_txn d ON d.ctid = h.ctid
+ORDER BY score DESC, id;
+ id |   score   
+----+-----------
+  3 | 2.6267438
+  2 |  2.416308
+  1 | 1.3039807
+(3 rows)
+
+SELECT *
+FROM public.psql_bm25s_search_ids_result(
+    'bm25_it.docs_ids_auto_txn_bm25_idx'::regclass,
+    ARRAY[0,2],
+    3,
+    NULL
+);
+ doc_ids |             scores             
+---------+--------------------------------
+ {1,4,0} | {2.6267438,2.416308,1.3039807}
+(1 row)
+
+CREATE TABLE docs_ids_auto_query (
+    id int primary key,
+    token_ids int4[] not null
+);
+INSERT INTO docs_ids_auto_query VALUES
+    (1, ARRAY[0,0,1]),
+    (2, ARRAY[1,2]),
+    (3, ARRAY[0,2,2]),
+    (4, ARRAY[3]);
+CREATE INDEX docs_ids_auto_query_bm25_idx
+    ON docs_ids_auto_query USING psql_bm25s (token_ids)
+    WITH (
+        method = 'bm25+',
+        idf_method = 'bm25+',
+        k1 = 1.5,
+        b = 0.75,
+        delta = 0.5,
+        create_empty_token = true
+    );
+BEGIN;
+INSERT INTO docs_ids_auto_query VALUES (5, ARRAY[0,4]);
+SELECT public.psql_bm25s_index_maintenance_state(
+    'bm25_it.docs_ids_auto_query_bm25_idx'::regclass
+);
+                             psql_bm25s_index_maintenance_state                             
+--------------------------------------------------------------------------------------------
+ psql_bm25s_maintenance_state(rebuilds=1, pending_writes=1, pending_deletes=0, stale=false)
+(1 row)
+
+SELECT *
+FROM public.psql_bm25s_search_ids_result(
+    'bm25_it.docs_ids_auto_query_bm25_idx'::regclass,
+    ARRAY[0,2],
+    3,
+    NULL
+);
+ doc_ids |             scores             
+---------+--------------------------------
+ {2,1,0} | {2.896755,2.0413523,1.7824633}
+(1 row)
+
+SELECT public.psql_bm25s_index_maintenance_state(
+    'bm25_it.docs_ids_auto_query_bm25_idx'::regclass
+);
+                             psql_bm25s_index_maintenance_state                             
+--------------------------------------------------------------------------------------------
+ psql_bm25s_maintenance_state(rebuilds=2, pending_writes=0, pending_deletes=0, stale=false)
+(1 row)
+
+COMMIT;
 DELETE FROM docs_ids_auto
 WHERE id = 5;
 VACUUM docs_ids_auto;
@@ -963,6 +1130,14 @@ SELECT public.psql_bm25s_index_describe(
                             psql_bm25s_index_describe                             
 ----------------------------------------------------------------------------------
  psql_bm25s_access_index(type=integer[], docs=4, bytes=236, pages=2, stale=false)
+(1 row)
+
+SELECT public.psql_bm25s_index_maintenance_state(
+    'bm25_it.docs_ids_auto_bm25_idx'::regclass
+);
+                             psql_bm25s_index_maintenance_state                             
+--------------------------------------------------------------------------------------------
+ psql_bm25s_maintenance_state(rebuilds=3, pending_writes=0, pending_deletes=0, stale=false)
 (1 row)
 
 SELECT id, score
@@ -1002,6 +1177,14 @@ SELECT public.psql_bm25s_index_describe(
                             psql_bm25s_index_describe                             
 ----------------------------------------------------------------------------------
  psql_bm25s_access_index(type=integer[], docs=4, bytes=264, pages=2, stale=false)
+(1 row)
+
+SELECT public.psql_bm25s_index_maintenance_state(
+    'bm25_it.docs_ids_auto_bm25_idx'::regclass
+);
+                             psql_bm25s_index_maintenance_state                             
+--------------------------------------------------------------------------------------------
+ psql_bm25s_maintenance_state(rebuilds=4, pending_writes=0, pending_deletes=0, stale=false)
 (1 row)
 
 SELECT id, score

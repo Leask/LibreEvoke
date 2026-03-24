@@ -72,10 +72,12 @@ array-valued token corpora:
 - index introspection helpers are implemented:
   - `psql_bm25s_index_value(regclass)`
   - `psql_bm25s_index_describe(regclass)`
+  - `psql_bm25s_index_maintenance_state(regclass)`
   - `psql_bm25s_describe(psql_bm25s_index)`
 - rebuild and maintenance helpers are implemented:
   - `psql_bm25s_refresh_index(regclass)`
-  - automatic statement-end rebuild for `INSERT` and `UPDATE`
+  - automatic exact rebuild for `INSERT` and `UPDATE`, batched across a
+    top-level transaction on `v2/index-maintenance`
 
 The current query model is mixed:
 
@@ -282,8 +284,11 @@ Current behavior on `main` and the current `v2/index-maintenance`
 branch:
 
 - default indexes use `auto_maintain = true`
-- with `auto_maintain = true`, `INSERT` and `UPDATE` trigger a
-  statement-end full rebuild of the BM25 index
+- on `main`, `INSERT` and `UPDATE` trigger a statement-end full rebuild
+  of the BM25 index
+- on `v2/index-maintenance`, `INSERT` and `UPDATE` are still exact but
+  are batched across a top-level transaction, with flush-on-read if the
+  same transaction queries before commit
 - this keeps the query path exact for inserts and updates without
   requiring manual refresh
 - with `auto_maintain = true`, `DELETE` remains visibility-correct
@@ -365,8 +370,12 @@ Important scope boundary:
 
 - the query path still uses the existing precomputed CSC BM25 data
 - the new exact-stats payload is not yet used to answer queries
-- the current maintenance strategy is still statement-end full rebuild
-  for `INSERT` / `UPDATE`, plus vacuum-driven exact delete maintenance
+- the current maintenance strategy still uses exact full rebuilds, but
+  it now batches auto-maintain `INSERT` / `UPDATE` work across one
+  top-level transaction
+- if the same transaction writes and then reads through the index
+  before commit, the pending rebuild is flushed before the query runs
+- delete maintenance is still vacuum-driven for exact corpus statistics
 
 So this milestone is a foundation step:
 
@@ -382,6 +391,55 @@ Representative size impact from the current integration corpus:
 - `text[]` example index: `186 -> 246` bytes
 - `int4[]` example index: `172 -> 236` bytes
 
+### V2 milestone 2: persisted maintenance-state groundwork
+
+The branch now also has the first piece of explicit maintenance-state
+tracking on the index metapage.
+
+It persists:
+
+- `pending_write_tuples`
+- `pending_delete_tuples`
+- `rebuild_count`
+
+This metadata is exposed through:
+
+- `psql_bm25s_index_maintenance_state(regclass)`
+
+Current scope boundary:
+
+- this metadata is observational and scheduling-oriented
+- it does not yet change the canonical query path
+- it does not yet replace the current rebuild-heavy maintenance policy
+
+The practical purpose of this step is to make future dirty-state and
+merge scheduling explicit instead of implicit. It also lets
+`psql_bm25s_refresh_index(...)` rebuild in place while preserving
+maintenance counters such as `rebuild_count`.
+
+### V2 milestone 3: top-level transaction batching
+
+The branch now batches automatic `INSERT` / `UPDATE` rebuild work across
+one top-level transaction instead of rebuilding after every write
+statement.
+
+Current behavior:
+
+- repeated auto-maintain writes in the same top-level transaction queue
+  one pending rebuild per index
+- commit flushes that rebuild once for the affected index
+- if the same transaction runs a BM25 query before commit, the pending
+  rebuild is flushed first so canonical query semantics stay exact
+- manual mode remains unchanged and still marks the index stale instead
+  of rebuilding
+
+This is still deliberately conservative:
+
+- it does not yet introduce base-plus-delta storage
+- it does not yet change delete handling beyond vacuum-driven rebuilds
+- it only reduces rebuild amplification where exact semantics remain
+  explicit
+
 ### Planned v2 stages
 
 The current working plan is:
@@ -389,6 +447,9 @@ The current working plan is:
 1. exact-stats storage foundation
    - status: completed on `v2/index-maintenance`
 2. safer maintenance scheduling and dirty-state control
+   - status: in progress on `v2/index-maintenance`
+   - persisted maintenance-state metadata is implemented
+   - top-level transaction batching is implemented
    - reduce rebuild amplification only when correctness and cache
      invalidation remain explicit
 3. immutable base index plus mergeable delta design
@@ -400,7 +461,8 @@ The current working plan is:
 5. replication, crash-recovery, and restart validation for the new
    format
 
-The current branch is only at stage 1. It is not yet a mutable-segment
+The current branch is only at the early scheduling groundwork stage. It
+is not yet a mutable-segment
 engine.
 
 ## Index Maintenance Benchmark
@@ -420,23 +482,29 @@ Representative results from the current `v2/index-maintenance`
 checkpoint:
 
 - query throughput stayed in the same range:
-  - manual mode before writes: `20.5k QPS`
-  - automatic mode before writes: `20.5k QPS`
-  - automatic mode after insert: `20.5k QPS`
-  - automatic mode after update: `21.0k QPS`
-  - automatic mode after delete: `22.7k QPS`
-  - automatic mode after delete + vacuum: `11.4k QPS`
+  - manual mode before writes: `16.7k QPS`
+  - automatic mode before writes: `21.9k QPS`
+  - automatic mode after insert: `23.0k QPS`
+  - automatic mode after update: `19.6k QPS`
+  - automatic mode after delete: `21.8k QPS`
+  - automatic mode after delete + vacuum: `19.9k QPS`
 - the query hot path did not require any SQL/SPI fallback or extra
   per-query rebuild work
 - maintenance cost increased sharply, by design:
-  - manual mode insert batch: `2.55 ms`
-  - automatic mode insert batch: `915.54 ms`
-  - manual mode update batch: `2.38 ms`
-  - automatic mode update batch: `910.14 ms`
-  - manual mode delete batch: `0.77 ms`
-  - automatic mode delete batch: `0.64 ms`
-  - manual mode vacuum after deletes: `4.66 ms`
-  - automatic mode vacuum after deletes: `24.99 ms`
+  - manual mode insert batch + commit: `3.64 ms`
+  - automatic mode insert batch + commit: `11.91 ms`
+  - manual mode update batch + commit: `2.37 ms`
+  - automatic mode update batch + commit: `12.49 ms`
+  - manual mode delete batch + commit: `0.74 ms`
+  - automatic mode delete batch + commit: `0.81 ms`
+  - manual mode vacuum after deletes: `4.91 ms`
+  - automatic mode vacuum after deletes: `26.22 ms`
+- transaction batching reduces rebuild amplification for grouped writes:
+  - one auto-maintain transaction with insert + update: `14.56 ms`
+  - the same work as two separate auto-maintain batches would cost about
+    `24.40 ms`
+  - the post-transaction maintenance state is exact:
+    `rebuilds=2, pending_writes=0, pending_deletes=0, stale=false`
 - manual mode still fails safe after writes:
   - query after insert: `psql_bm25s index is stale`
   - query after update: `psql_bm25s index is stale`
@@ -449,6 +517,8 @@ This is still the intended first-stage tradeoff:
 - keep replication-safe ordinary index storage
 - keep delete semantics visibility-correct immediately and exact after
   vacuum
+- batch insert/update rebuilds across a top-level transaction without
+  changing canonical read semantics
 - add the exact-stats payload required for future v2 maintenance work
   without regressing the read path
 
@@ -491,6 +561,8 @@ ctest --test-dir build --output-on-failure
 - automatic exact maintenance after `DELETE + VACUUM` on default indexes
 - manual stale marking with `auto_maintain = false`
 - rebuild through `psql_bm25s_refresh_index`
+- maintenance-state introspection through
+  `psql_bm25s_index_maintenance_state`
 
 For Linux and other Unix-like environments, build against the target
 PostgreSQL installation by using the matching `pg_config`.
@@ -545,8 +617,10 @@ JOIN docs AS d ON d.ctid = h.ctid
 ORDER BY h.score DESC, d.id;
 ```
 
-By default, `INSERT` and `UPDATE` are reflected automatically through a
-statement-end rebuild.
+By default, `INSERT` and `UPDATE` are reflected automatically. On the
+`v2/index-maintenance` branch, repeated writes in the same top-level
+transaction are batched into one rebuild at commit, and an intervening
+query flushes the pending rebuild first.
 
 If you prefer the old explicit-refresh behavior:
 

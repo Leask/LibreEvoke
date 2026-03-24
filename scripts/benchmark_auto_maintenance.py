@@ -186,14 +186,21 @@ def main() -> None:
             cur.execute('CREATE EXTENSION psql_bm25s')
             setup_table(cur, 'docs_manual', docs, auto_maintain=False)
             setup_table(cur, 'docs_auto', docs, auto_maintain=True)
+            setup_table(cur, 'docs_auto_txn', docs, auto_maintain=True)
             conn.commit()
 
             manual_before = measure_query(cur, 'docs_manual_bm25_idx', queries)
             auto_before = measure_query(cur, 'docs_auto_bm25_idx', queries)
 
-            manual_insert_ms = insert_rows(cur, 'docs_manual', insert_rows_data)
-            auto_insert_ms = insert_rows(cur, 'docs_auto', insert_rows_data)
+            start = time.perf_counter()
+            insert_rows(cur, 'docs_manual', insert_rows_data)
             conn.commit()
+            manual_insert_ms = (time.perf_counter() - start) * 1000.0
+
+            start = time.perf_counter()
+            insert_rows(cur, 'docs_auto', insert_rows_data)
+            conn.commit()
+            auto_insert_ms = (time.perf_counter() - start) * 1000.0
 
             manual_insert_error = None
             try:
@@ -220,9 +227,15 @@ def main() -> None:
             manual_after_insert = measure_query(cur, 'docs_manual_bm25_idx', queries)
             auto_after_insert = measure_query(cur, 'docs_auto_bm25_idx', queries)
 
-            manual_update_ms = update_rows(cur, 'docs_manual', update_rows_data)
-            auto_update_ms = update_rows(cur, 'docs_auto', update_rows_data)
+            start = time.perf_counter()
+            update_rows(cur, 'docs_manual', update_rows_data)
             conn.commit()
+            manual_update_ms = (time.perf_counter() - start) * 1000.0
+
+            start = time.perf_counter()
+            update_rows(cur, 'docs_auto', update_rows_data)
+            conn.commit()
+            auto_update_ms = (time.perf_counter() - start) * 1000.0
 
             manual_update_error = None
             try:
@@ -249,9 +262,15 @@ def main() -> None:
             manual_after_update = measure_query(cur, 'docs_manual_bm25_idx', queries)
             auto_after_update = measure_query(cur, 'docs_auto_bm25_idx', queries)
 
-            manual_delete_ms = delete_rows(cur, 'docs_manual', delete_ids)
-            auto_delete_ms = delete_rows(cur, 'docs_auto', delete_ids)
+            start = time.perf_counter()
+            delete_rows(cur, 'docs_manual', delete_ids)
             conn.commit()
+            manual_delete_ms = (time.perf_counter() - start) * 1000.0
+
+            start = time.perf_counter()
+            delete_rows(cur, 'docs_auto', delete_ids)
+            conn.commit()
+            auto_delete_ms = (time.perf_counter() - start) * 1000.0
 
             manual_after_delete = measure_query(cur, 'docs_manual_bm25_idx', queries)
             auto_after_delete = measure_query(cur, 'docs_auto_bm25_idx', queries)
@@ -292,6 +311,25 @@ def main() -> None:
                 queries,
             )
 
+            start = time.perf_counter()
+            insert_rows(cur, 'docs_auto_txn', insert_rows_data)
+            update_rows(cur, 'docs_auto_txn', update_rows_data)
+            conn.commit()
+            auto_txn_insert_update_ms = (time.perf_counter() - start) * 1000.0
+            cur.execute(
+                '''
+                SELECT public.psql_bm25s_index_maintenance_state(
+                    'docs_auto_txn_bm25_idx'::regclass
+                )
+                '''
+            )
+            auto_txn_maintenance_state = cur.fetchone()[0]
+            auto_after_txn_batch = measure_query(
+                cur,
+                'docs_auto_txn_bm25_idx',
+                queries,
+            )
+
     with psycopg.connect('dbname=postgres', autocommit=True) as conn:
         with conn.cursor() as cur:
             cur.execute(f'DROP DATABASE IF EXISTS {DB_NAME}')
@@ -324,6 +362,9 @@ def main() -> None:
         'manual_query_after_delete_vacuum': manual_delete_vacuum_error,
         'manual_after_delete_refresh': manual_after_delete_refresh.__dict__,
         'auto_after_delete_vacuum': auto_after_delete_vacuum.__dict__,
+        'auto_txn_insert_update_ms': auto_txn_insert_update_ms,
+        'auto_txn_maintenance_state': auto_txn_maintenance_state,
+        'auto_after_txn_batch': auto_after_txn_batch.__dict__,
     }
     print(json.dumps(result, indent=2, sort_keys=True))
 
