@@ -97,6 +97,7 @@ typedef struct psql_bm25s_am_options
     int idf_method;
     int auto_rebuild_threshold;
     int auto_rebuild_delta_bytes;
+    double auto_rebuild_churn_ratio;
     double k1;
     double b;
     double delta;
@@ -359,6 +360,11 @@ static const relopt_parse_elt psql_bm25s_relopt_elems[] = {
         "auto_rebuild_delta_bytes",
         RELOPT_TYPE_INT,
         offsetof(psql_bm25s_am_options, auto_rebuild_delta_bytes)
+    },
+    {
+        "auto_rebuild_churn_ratio",
+        RELOPT_TYPE_REAL,
+        offsetof(psql_bm25s_am_options, auto_rebuild_churn_ratio)
     },
     {"k1", RELOPT_TYPE_REAL, offsetof(psql_bm25s_am_options, k1)},
     {"b", RELOPT_TYPE_REAL, offsetof(psql_bm25s_am_options, b)},
@@ -964,6 +970,21 @@ psql_bm25s_am_rebuild_delta_bytes_threshold(Relation indexRelation)
     return options->auto_rebuild_delta_bytes;
 }
 
+static double
+psql_bm25s_am_rebuild_churn_ratio_threshold(Relation indexRelation)
+{
+    psql_bm25s_am_options *options;
+
+    options = (psql_bm25s_am_options *) indexRelation->rd_options;
+    if (options == NULL ||
+        !psql_bm25s_am_relation_has_explicit_reloptions(indexRelation))
+    {
+        return 0.0;
+    }
+
+    return options->auto_rebuild_churn_ratio;
+}
+
 static psql_bm25s_am_insert_state *
 psql_bm25s_am_get_insert_state(IndexInfo *indexInfo)
 {
@@ -1042,6 +1063,15 @@ psql_bm25s_init_reloptions(void)
         0,
         0,
         INT_MAX,
+        AccessExclusiveLock
+    );
+    add_real_reloption(
+        psql_bm25s_relopt_kind,
+        "auto_rebuild_churn_ratio",
+        "Pending churn ratio before commit-time rebuild is forced",
+        0.0,
+        0.0,
+        DBL_MAX,
         AccessExclusiveLock
     );
     add_real_reloption(
@@ -1808,7 +1838,9 @@ psql_bm25s_am_should_flush_scheduled_oid(Oid index_oid)
     psql_bm25s_am_meta_page meta;
     int threshold;
     int delta_bytes_threshold;
+    double churn_ratio_threshold;
     uint64 pending_total;
+    double churn_ratio;
 
     if (!SearchSysCacheExists1(RELOID, ObjectIdGetDatum(index_oid)))
     {
@@ -1826,10 +1858,13 @@ psql_bm25s_am_should_flush_scheduled_oid(Oid index_oid)
     threshold = psql_bm25s_am_rebuild_threshold(indexRelation);
     delta_bytes_threshold =
         psql_bm25s_am_rebuild_delta_bytes_threshold(indexRelation);
+    churn_ratio_threshold =
+        psql_bm25s_am_rebuild_churn_ratio_threshold(indexRelation);
     psql_bm25s_am_read_meta(indexRelation, &meta);
     index_close(indexRelation, AccessShareLock);
 
-    if (threshold <= 0 && delta_bytes_threshold <= 0)
+    if (threshold <= 0 && delta_bytes_threshold <= 0 &&
+        churn_ratio_threshold <= 0.0)
     {
         return true;
     }
@@ -1844,6 +1879,18 @@ psql_bm25s_am_should_flush_scheduled_oid(Oid index_oid)
         meta.delta_bytes_len >= (uint64) delta_bytes_threshold)
     {
         return true;
+    }
+    if (churn_ratio_threshold > 0.0)
+    {
+        if (meta.num_docs == 0)
+        {
+            return true;
+        }
+        churn_ratio = (double) pending_total / (double) meta.num_docs;
+        if (churn_ratio >= churn_ratio_threshold)
+        {
+            return true;
+        }
     }
     return false;
 }

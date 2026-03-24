@@ -95,6 +95,18 @@ payload crosses a byte threshold, even if the tuple-count threshold has
 not yet been reached. Regression coverage now includes a case where one
 deferred insert stays below the tuple-count threshold but exceeds the
 delta-byte threshold and therefore rebuilds at commit.
+
+The branch now also exposes a third consolidation control:
+
+- `auto_rebuild_churn_ratio`
+
+This reloption forces commit-time consolidation once pending
+write/delete activity reaches a configured fraction of the current
+indexed corpus. It is mainly intended for smaller or high-churn tables
+where tuple-count and byte-size thresholds alone can defer too long.
+Regression coverage now includes a case where one deferred insert on a
+small table remains below the tuple-count and byte-size thresholds but
+still consolidates because the churn ratio crosses the configured limit.
   - first canonical query after that deferred delete maintenance:
     `3.03 ms`
   - maintenance state after the query is unchanged:

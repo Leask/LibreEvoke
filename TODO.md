@@ -189,6 +189,11 @@ Delivered:
 
 - `auto_rebuild_threshold` now bounds overlay growth for the persisted
   insert/update/delete path
+- `auto_rebuild_delta_bytes` can now force earlier consolidation when
+  the persisted delta payload grows faster than tuple counts suggest
+- `auto_rebuild_churn_ratio` can now force earlier consolidation on
+  smaller or high-churn corpora before either tuple count or delta bytes
+  becomes large
 - once pending write/delete counters cross the configured threshold, the
   branch consolidates back into one exact rebuilt base index
 - maintenance state exposes both pending counters and persisted delta
@@ -271,7 +276,7 @@ the current slice. The remaining work is broader:
 - long-run churn benchmarks under heavier mixed insert/update/delete
   workloads
 - more aggressive consolidation policies once overlay size or churn
-  ratios grow beyond the current tuple-count and delta-byte threshold
-  model
+  ratios grow beyond the current tuple-count, delta-byte, and churn-ratio
+  threshold model
 - future storage research only if it preserves the current exact C read
   path advantage

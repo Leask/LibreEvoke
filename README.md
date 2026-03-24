@@ -451,6 +451,7 @@ through the index reloption:
 
 - `auto_rebuild_threshold = N`
 - `auto_rebuild_delta_bytes = N`
+- `auto_rebuild_churn_ratio = R`
 
 Current behavior:
 
@@ -462,6 +463,9 @@ Current behavior:
 - if `auto_rebuild_delta_bytes` is set above zero, commit is also
   allowed to defer only while the persisted delta payload stays under
   that byte limit
+- if `auto_rebuild_churn_ratio` is set above zero, commit is also
+  allowed to defer only while the pending write/delete count stays below
+  that fraction of the current indexed corpus size
 - a later canonical BM25 query flushes that deferred rebuild first, so
   query results remain exact
 - the maintenance state is visible through
@@ -529,6 +533,9 @@ The current working plan is:
      insert/update/delete overlay growth
    - `auto_rebuild_delta_bytes` can now force earlier consolidation when
      the persisted delta payload grows faster than tuple counts suggest
+   - `auto_rebuild_churn_ratio` can now force earlier consolidation on
+     small or high-churn corpora before either raw tuple count or byte
+     size becomes large
    - update-aware compaction still remains future work
 5. replication, crash-recovery, and restart validation for the new
    format

@@ -911,6 +911,45 @@ FROM public.psql_bm25s_search_ids_result(
     NULL
 );
 
+CREATE TABLE docs_ids_auto_threshold_ratio (
+    id int primary key,
+    token_ids int4[] not null
+);
+
+INSERT INTO docs_ids_auto_threshold_ratio VALUES
+    (1, ARRAY[0,0,1]),
+    (2, ARRAY[1,2]),
+    (3, ARRAY[0,2,2]),
+    (4, ARRAY[3]);
+
+CREATE INDEX docs_ids_auto_threshold_ratio_bm25_idx
+    ON docs_ids_auto_threshold_ratio USING psql_bm25s (token_ids)
+    WITH (
+        method = 'bm25+',
+        idf_method = 'bm25+',
+        k1 = 1.5,
+        b = 0.75,
+        delta = 0.5,
+        create_empty_token = true,
+        auto_rebuild_threshold = 10,
+        auto_rebuild_delta_bytes = 1000,
+        auto_rebuild_churn_ratio = 0.20
+    );
+
+INSERT INTO docs_ids_auto_threshold_ratio VALUES (5, ARRAY[0,4]);
+
+SELECT public.psql_bm25s_index_maintenance_state(
+    'bm25_it.docs_ids_auto_threshold_ratio_bm25_idx'::regclass
+);
+
+SELECT *
+FROM public.psql_bm25s_search_ids_result(
+    'bm25_it.docs_ids_auto_threshold_ratio_bm25_idx'::regclass,
+    ARRAY[0,4],
+    2,
+    NULL
+);
+
 CREATE TABLE docs_ids_auto_threshold_delete (
     id int primary key,
     token_ids int4[] not null
