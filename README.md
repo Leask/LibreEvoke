@@ -253,12 +253,7 @@ Representative current checkpoints:
 | Deferred update maintenance | commit `2.55 ms`, first exact read `2.70 ms` |
 | Deferred delete maintenance | commit `0.83 ms`, vacuum `5.87 ms`, first exact read `3.03 ms` |
 
-More detail:
-
-- wiki benchmark root:
-  [Performance and Benchmarks](https://github.com/Intelligent-Internet/psql_bm25s/wiki/Performance-and-Benchmarks)
-- wiki performance archive:
-  [performance reports and data](https://github.com/Intelligent-Internet/psql_bm25s.wiki/tree/master/performance)
+[More Performance detail](https://github.com/Intelligent-Internet/psql_bm25s/wiki/Performance-and-Benchmarks)
 
 ## Testing
 
