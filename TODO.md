@@ -305,5 +305,9 @@ the current slice. The remaining work is broader:
   threshold model
 - investigate the intermittent `invalid psql_bm25s index metapage`
   failure that still appears under concurrent heavy benchmark pressure
+  - narrowed and addressed by serializing maintenance writers and
+    rebuilds with a maintenance-only relation lock
+  - follow-up should keep this under stress coverage rather than treat
+    it as a closed-and-forgotten issue
 - future storage research only if it preserves the current exact C read
   path advantage

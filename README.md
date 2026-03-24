@@ -493,6 +493,11 @@ This is still a scheduling optimization, not a new storage format. It
 reduces write amplification for workloads that batch many small writes
 before the next read, while keeping the read contract exact.
 
+The current v2 branch also serializes maintenance writers and rebuilds
+with a maintenance-only relation lock. That hardening is aimed at
+stability under concurrent heavy churn and does not change the canonical
+read path.
+
 Current local benchmark guidance for these reloptions is now based on
 the broader local policy matrix rather than only the earlier point
 benchmarks:

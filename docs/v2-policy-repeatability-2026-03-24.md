@@ -86,3 +86,9 @@ still intermittently hit `invalid psql_bm25s index metapage`.
 Sequential reruns completed successfully, so the policy conclusions
 above are still usable. But the concurrent heavy-benchmark failure is a
 real v2 stability investigation item, not just a reporting artifact.
+
+Follow-up hardening on the branch now serializes maintenance writers and
+rebuilds with a maintenance-only relation lock. A dedicated smoke script
+exists in
+[`scripts/test_v2_concurrent_stability_smoke.py`](/Users/leask/Documents/II/psql_bm25s/scripts/test_v2_concurrent_stability_smoke.py)
+so the same style of concurrent pressure can be re-run on demand.

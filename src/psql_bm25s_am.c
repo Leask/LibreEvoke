@@ -23,6 +23,7 @@
 #include "storage/bufmgr.h"
 #include "storage/bufpage.h"
 #include "storage/itemptr.h"
+#include "storage/lmgr.h"
 #include "utils/array.h"
 #include "utils/builtins.h"
 #include "utils/catcache.h"
@@ -331,6 +332,8 @@ static void psql_bm25s_am_mark_replaced_docs(
     bool *deleted_docs,
     size_t total_docs
 );
+static void psql_bm25s_am_lock_maintenance(Relation indexRelation);
+static void psql_bm25s_am_unlock_maintenance(Relation indexRelation);
 
 static relopt_kind psql_bm25s_relopt_kind = RELOPT_KIND_LOCAL;
 static bool psql_bm25s_relopts_initialized = false;
@@ -1447,6 +1450,23 @@ psql_bm25s_am_write_new_page(Relation indexRelation, const void *contents, Size 
 }
 
 static void
+psql_bm25s_am_lock_maintenance(Relation indexRelation)
+{
+    /*
+     * Serialize custom maintenance writers and rebuilds without blocking
+     * ordinary read scans. We rely on this to keep metapage and delta
+     * updates from racing with vacuum-driven full rewrites.
+     */
+    LockRelation(indexRelation, ShareUpdateExclusiveLock);
+}
+
+static void
+psql_bm25s_am_unlock_maintenance(Relation indexRelation)
+{
+    UnlockRelation(indexRelation, ShareUpdateExclusiveLock);
+}
+
+static void
 psql_bm25s_am_note_delta_record(
     Relation indexRelation,
     const ItemPointerData *heap_tid,
@@ -1471,6 +1491,7 @@ psql_bm25s_am_note_delta_record(
         return;
     }
 
+    psql_bm25s_am_lock_maintenance(indexRelation);
     meta_buffer = ReadBufferExtended(
         indexRelation,
         MAIN_FORKNUM,
@@ -1629,6 +1650,7 @@ psql_bm25s_am_note_delta_record(
         log_newpage_buffer(meta_buffer, false);
     }
     UnlockReleaseBuffer(meta_buffer);
+    psql_bm25s_am_unlock_maintenance(indexRelation);
 }
 
 static void
@@ -1683,6 +1705,7 @@ psql_bm25s_am_write_relation(
     meta.index_bytes_len = index_bytes_len;
     meta.rebuild_count = rebuild_count;
 
+    psql_bm25s_am_lock_maintenance(indexRelation);
     RelationTruncate(indexRelation, 0);
 
     psql_bm25s_am_write_new_page(indexRelation, &meta, sizeof(meta));
@@ -1738,6 +1761,7 @@ psql_bm25s_am_write_relation(
             header_size + chunk_len
         );
     }
+    psql_bm25s_am_unlock_maintenance(indexRelation);
 }
 
 static uint16
@@ -1765,6 +1789,7 @@ psql_bm25s_am_reindex_relation(Relation indexRelation, IndexInfo *indexInfo)
     Relation heapRelation;
     IndexBuildResult *result;
 
+    psql_bm25s_am_lock_maintenance(indexRelation);
     heapRelation = table_open(indexRelation->rd_index->indrelid, AccessShareLock);
     result = psql_bm25s_am_build_common(heapRelation, indexRelation, indexInfo);
     if (result != NULL)
@@ -1772,6 +1797,7 @@ psql_bm25s_am_reindex_relation(Relation indexRelation, IndexInfo *indexInfo)
         pfree(result);
     }
     table_close(heapRelation, AccessShareLock);
+    psql_bm25s_am_unlock_maintenance(indexRelation);
 }
 
 static void
@@ -2823,6 +2849,7 @@ psql_bm25s_am_set_meta_flags(
     Page page;
     psql_bm25s_am_meta_page *meta;
 
+    psql_bm25s_am_lock_maintenance(indexRelation);
     buffer = ReadBufferExtended(indexRelation, MAIN_FORKNUM, 0, RBM_NORMAL, NULL);
     LockBuffer(buffer, BUFFER_LOCK_EXCLUSIVE);
     page = BufferGetPage(buffer);
@@ -2843,6 +2870,7 @@ psql_bm25s_am_set_meta_flags(
         log_newpage_buffer(buffer, false);
     }
     UnlockReleaseBuffer(buffer);
+    psql_bm25s_am_unlock_maintenance(indexRelation);
 }
 
 static void
@@ -2861,6 +2889,7 @@ psql_bm25s_am_note_maintenance_activity(
         return;
     }
 
+    psql_bm25s_am_lock_maintenance(indexRelation);
     buffer = ReadBufferExtended(indexRelation, MAIN_FORKNUM, 0, RBM_NORMAL, NULL);
     LockBuffer(buffer, BUFFER_LOCK_EXCLUSIVE);
     page = BufferGetPage(buffer);
@@ -2888,6 +2917,7 @@ psql_bm25s_am_note_maintenance_activity(
         log_newpage_buffer(buffer, false);
     }
     UnlockReleaseBuffer(buffer);
+    psql_bm25s_am_unlock_maintenance(indexRelation);
 }
 
 static bool
@@ -3751,19 +3781,10 @@ psql_bm25s_amvacuumcleanup(
         (psql_bm25s_am_rebuild_threshold(info->index) <= 0 ||
          vacuum_stats->needs_refresh))
     {
-        IndexBuildResult *result;
         IndexInfo *indexInfo;
 
         indexInfo = BuildIndexInfo(info->index);
-        result = psql_bm25s_am_build_common(
-            info->heaprel,
-            info->index,
-            indexInfo
-        );
-        if (result != NULL)
-        {
-            pfree(result);
-        }
+        psql_bm25s_am_reindex_relation(info->index, indexInfo);
         if (indexInfo != NULL)
         {
             pfree(indexInfo);
