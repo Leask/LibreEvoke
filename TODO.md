@@ -279,6 +279,8 @@ the current slice. The remaining work is broader:
 - ordered next step:
   - completed: broaden the local policy benchmark from point sweeps to
     a multi-scenario matrix
+- ordered next step:
+  - completed: add repeatability validation for the local policy matrix
 - broader long-run churn benchmarks under heavier mixed
   insert/update/delete workloads
   - a parameterized harness now exists in `scripts/benchmark_v2_churn.py`

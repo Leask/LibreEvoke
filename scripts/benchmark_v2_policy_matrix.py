@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import json
 import tempfile
 from dataclasses import asdict
@@ -66,6 +67,47 @@ MATRIX_SCENARIOS = [
 ]
 
 
+DEFAULT_BASE_SEED = 20260324
+DEFAULT_SEED_STEP = 97
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description='Run a repeatable v2 maintenance policy matrix.'
+    )
+    parser.add_argument('--repeat-count', type=int, default=1)
+    parser.add_argument('--base-seed', type=int, default=DEFAULT_BASE_SEED)
+    parser.add_argument('--seed-step', type=int, default=DEFAULT_SEED_STEP)
+    parser.add_argument(
+        '--scenario',
+        action='append',
+        default=[],
+        help='Optional scenario name filter.',
+    )
+    parser.add_argument('--output')
+    return parser.parse_args()
+
+
+def selected_scenarios(names: list[str]) -> list[ScenarioConfig]:
+    if not names:
+        return MATRIX_SCENARIOS
+
+    selected: list[ScenarioConfig] = []
+    wanted = set(names)
+    for scenario in MATRIX_SCENARIOS:
+        if scenario.name in wanted:
+            selected.append(scenario)
+
+    if len(selected) != len(wanted):
+        known = ', '.join(scenario.name for scenario in MATRIX_SCENARIOS)
+        missing = sorted(wanted - {scenario.name for scenario in selected})
+        raise ValueError(
+            f'unknown scenario(s): {", ".join(missing)}; known: {known}'
+        )
+
+    return selected
+
+
 def best_policy_name(modes: dict[str, object]) -> str:
     best_name = ''
     best_qps = None
@@ -99,13 +141,76 @@ def summarize_matrix(
     }
 
 
+def aggregate_repeats(repeats: list[dict[str, object]]) -> dict[str, object]:
+    best_policy_wins: dict[str, int] = {}
+    best_deferred_wins: dict[str, int] = {}
+    modes: dict[str, dict[str, object]] = {}
+
+    for repeat in repeats:
+        best_policy = repeat['best_policy']
+        best_deferred = repeat['best_deferred_policy']
+        best_policy_wins[best_policy] = best_policy_wins.get(best_policy, 0) + 1
+        best_deferred_wins[best_deferred] = (
+            best_deferred_wins.get(best_deferred, 0) + 1
+        )
+        for mode_name, mode in repeat['modes'].items():
+            bucket = modes.setdefault(
+                mode_name,
+                {
+                    'policy': mode['policy'],
+                    'median_qps_values': [],
+                    'avg_commit_ms_values': [],
+                    'avg_vacuum_ms_values': [],
+                    'final_rebuild_counts': [],
+                },
+            )
+            bucket['median_qps_values'].append(mode['median_qps'])
+            bucket['avg_commit_ms_values'].append(mode['avg_commit_ms'])
+            bucket['avg_vacuum_ms_values'].append(mode['avg_vacuum_ms'])
+            bucket['final_rebuild_counts'].append(mode['final_rebuild_count'])
+
+    aggregated_modes: dict[str, object] = {}
+    for mode_name, bucket in modes.items():
+        aggregated_modes[mode_name] = {
+            'policy': bucket['policy'],
+            'median_qps_min': min(bucket['median_qps_values']),
+            'median_qps_max': max(bucket['median_qps_values']),
+            'median_qps_avg': (
+                sum(bucket['median_qps_values']) /
+                len(bucket['median_qps_values'])
+            ),
+            'avg_commit_ms_avg': (
+                sum(bucket['avg_commit_ms_values']) /
+                len(bucket['avg_commit_ms_values'])
+            ),
+            'avg_vacuum_ms_avg': (
+                sum(bucket['avg_vacuum_ms_values']) /
+                len(bucket['avg_vacuum_ms_values'])
+            ),
+            'final_rebuild_count_values': bucket['final_rebuild_counts'],
+        }
+
+    return {
+        'repeat_count': len(repeats),
+        'best_policy_wins': best_policy_wins,
+        'best_deferred_policy_wins': best_deferred_wins,
+        'modes': aggregated_modes,
+    }
+
+
 def aggregate_wins(scenarios: dict[str, object]) -> dict[str, object]:
     overall: dict[str, int] = {}
     deferred: dict[str, int] = {}
 
     for scenario in scenarios.values():
-        best = scenario['best_policy']
-        best_deferred = scenario['best_deferred_policy']
+        best = max(
+            scenario['aggregate']['best_policy_wins'].items(),
+            key=lambda item: item[1],
+        )[0]
+        best_deferred = max(
+            scenario['aggregate']['best_deferred_policy_wins'].items(),
+            key=lambda item: item[1],
+        )[0]
         overall[best] = overall.get(best, 0) + 1
         deferred[best_deferred] = deferred.get(best_deferred, 0) + 1
 
@@ -116,28 +221,61 @@ def aggregate_wins(scenarios: dict[str, object]) -> dict[str, object]:
 
 
 def main() -> None:
+    args = parse_args()
+    scenarios = selected_scenarios(args.scenario)
     output: dict[str, object] = {
         'policies': [asdict(policy) for policy in POLICIES],
         'scenarios': {},
+        'repeat_count': args.repeat_count,
+        'base_seed': args.base_seed,
+        'seed_step': args.seed_step,
     }
 
     with tempfile.TemporaryDirectory(
         prefix='psql_bm25s_v2_policy_matrix_'
     ) as td:
         tmpdir = Path(td)
-        for scenario in MATRIX_SCENARIOS:
-            raw = run_scenario(
-                scenario,
-                tmpdir / f'{scenario.name}.json',
-            )
-            summary = summarize_scenario(scenario, raw)
-            output['scenarios'][scenario.name] = summarize_matrix(
-                scenario,
-                summary,
-            )
+        for scenario in scenarios:
+            repeat_results: list[dict[str, object]] = []
+            for repeat_idx in range(args.repeat_count):
+                seed = args.base_seed + (repeat_idx * args.seed_step)
+                scenario_run = ScenarioConfig(
+                    name=scenario.name,
+                    db_name=f'{scenario.db_name}_r{repeat_idx + 1}',
+                    doc_count=scenario.doc_count,
+                    query_count=scenario.query_count,
+                    cycle_count=scenario.cycle_count,
+                    insert_per_cycle=scenario.insert_per_cycle,
+                    update_per_cycle=scenario.update_per_cycle,
+                    delete_per_cycle=scenario.delete_per_cycle,
+                )
+                raw = run_scenario(
+                    scenario_run,
+                    tmpdir / f'{scenario.name}_r{repeat_idx + 1}.json',
+                    seed=seed,
+                )
+                summary = summarize_scenario(scenario_run, raw)
+                repeat_results.append(
+                    {
+                        'repeat': repeat_idx + 1,
+                        'seed': seed,
+                        **summarize_matrix(scenario, summary),
+                    }
+                )
+            output['scenarios'][scenario.name] = {
+                'scenario': asdict(scenario),
+                'repeats': repeat_results,
+                'aggregate': aggregate_repeats(repeat_results),
+            }
 
     output['summary'] = aggregate_wins(output['scenarios'])
-    print(json.dumps(output, indent=2, sort_keys=True))
+    rendered = json.dumps(output, indent=2, sort_keys=True)
+    if args.output:
+        with open(args.output, 'w', encoding='utf-8') as f:
+            f.write(rendered)
+            f.write('\n')
+    else:
+        print(rendered)
 
 
 if __name__ == '__main__':

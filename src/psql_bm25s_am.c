@@ -3159,6 +3159,7 @@ psql_bm25s_am_recommend_maintenance_policy(
     const char *canonical_profile;
     const char *recommended;
     const char *reason;
+    const char *confidence;
     bool auto_maintain;
     int threshold;
     int delta_bytes_threshold;
@@ -3186,7 +3187,8 @@ psql_bm25s_am_recommend_maintenance_policy(
         recommended =
             "WITH (auto_maintain = true, auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 50000, auto_rebuild_churn_ratio = 0.05)";
         reason =
-            "the broader local policy matrix currently favors the tuned deferred preset as the default benchmark-backed choice";
+            "the broader local policy matrix currently favors the tuned deferred preset as the default benchmark-backed choice, but repeat runs show real workload sensitivity";
+        confidence = "medium";
         matches_current = auto_maintain &&
             threshold > 0 &&
             delta_bytes_threshold > 0 &&
@@ -3199,6 +3201,7 @@ psql_bm25s_am_recommend_maintenance_policy(
             "WITH (auto_maintain = true, auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 50000, auto_rebuild_churn_ratio = 0.05)";
         reason =
             "smaller local mixed-churn benchmarks favored a bytes-plus-churn deferred policy among deferred presets";
+        confidence = "medium";
         matches_current = auto_maintain &&
             threshold > 0 &&
             delta_bytes_threshold > 0 &&
@@ -3210,7 +3213,8 @@ psql_bm25s_am_recommend_maintenance_policy(
         recommended =
             "WITH (auto_maintain = true, auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 50000, auto_rebuild_churn_ratio = 0.05)";
         reason =
-            "the broader local policy matrix favored the tuned deferred preset for heavy mixed churn";
+            "the broader local policy matrix favored the tuned deferred preset for heavy mixed churn, but repeat runs showed no single deferred policy winning consistently";
+        confidence = "low";
         matches_current = auto_maintain &&
             threshold > 0 &&
             delta_bytes_threshold > 0 &&
@@ -3222,6 +3226,7 @@ psql_bm25s_am_recommend_maintenance_policy(
         recommended =
             "WITH (auto_maintain = true, auto_rebuild_threshold = 0)";
         reason = "query-first local guidance favors exact eager rebuilds";
+        confidence = "high";
         matches_current = auto_maintain && threshold == 0;
         if (pending_total > 0)
         {
@@ -3236,6 +3241,7 @@ psql_bm25s_am_recommend_maintenance_policy(
             "WITH (auto_maintain = true, auto_rebuild_threshold = 1000)";
         reason =
             "count-only deferred maintenance minimizes write amplification while exact reads still use bounded overlays";
+        confidence = "medium";
         matches_current = auto_maintain &&
             threshold > 0 &&
             delta_bytes_threshold == 0 &&
@@ -3252,8 +3258,9 @@ psql_bm25s_am_recommend_maintenance_policy(
     }
 
     result = psprintf(
-        "psql_bm25s_maintenance_recommendation(profile=%s, recommended='%s', matches_current=%s, refresh_now=%s, docs=%u, pending_total=%llu, reason='%s')",
+        "psql_bm25s_maintenance_recommendation(profile=%s, confidence=%s, recommended='%s', matches_current=%s, refresh_now=%s, docs=%u, pending_total=%llu, reason='%s')",
         canonical_profile,
+        confidence,
         recommended,
         matches_current ? "true" : "false",
         refresh_now ? "true" : "false",

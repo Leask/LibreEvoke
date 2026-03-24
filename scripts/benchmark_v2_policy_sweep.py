@@ -102,7 +102,10 @@ SCENARIOS = [
 def run_scenario(
     scenario: ScenarioConfig,
     output_path: Path,
+    seed: int | None = None,
+    policies: list[PolicyConfig] | None = None,
 ) -> dict[str, object]:
+    active_policies = POLICIES if policies is None else policies
     cmd = [
         sys.executable,
         str(CHURN_SCRIPT),
@@ -123,8 +126,10 @@ def run_scenario(
         '--output',
         str(output_path),
     ]
+    if seed is not None:
+        cmd.extend(['--seed', str(seed)])
 
-    for policy in POLICIES:
+    for policy in active_policies:
         cmd.extend(
             [
                 '--mode',
