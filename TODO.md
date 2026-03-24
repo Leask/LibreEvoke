@@ -114,7 +114,7 @@ Observed result:
 
 ## Stage 3
 
-Status: pending
+Status: completed for append-friendly inserts
 
 Scope:
 
@@ -134,9 +134,28 @@ Acceptance:
 - canonical `_result(...)` queries remain exact
 - query throughput stays competitive with the current branch
 
+Delivered:
+
+- threshold-deferred pure inserts now persist delta records inside the
+  index relation
+- canonical queries no longer rebuild on first read when the pending
+  write set is a pure insert delta
+- the branch reconstructs an exact in-memory base-plus-delta overlay for
+  those insert-only states and reuses the normal C retrieval path on top
+  of that overlay
+- threshold-deferred updates are detected conservatively and still flush
+  through a rebuild-on-read path
+
+Observed result:
+
+- insert-heavy deferred maintenance now shifts cost away from both
+  commit and the first canonical query
+- update-heavy deferred maintenance remains exact, but still falls back
+  to rebuild-on-read until a safe delete/update delta model exists
+
 ## Stage 4
 
-Status: pending
+Status: completed for threshold-bounded consolidation
 
 Scope:
 
@@ -156,9 +175,25 @@ Acceptance:
 - merge policy is visible and testable
 - large delete batches do not permanently degrade query speed
 
+Delivered:
+
+- `auto_rebuild_threshold` now bounds delta growth for the persisted
+  insert-delta path
+- once pending write/delete counters cross the configured threshold, the
+  branch consolidates back into one exact rebuilt base index
+- maintenance state exposes both pending counters and persisted delta
+  size so the consolidation boundary is visible
+
+Observed result:
+
+- steady-state query throughput stays in the same band after deferred
+  insert maintenance
+- thresholded insert commits and first reads are both materially cheaper
+  than the earlier flush-on-read rebuild behavior
+
 ## Stage 5
 
-Status: pending
+Status: in progress
 
 Scope:
 
@@ -177,6 +212,18 @@ Delivered so far:
 
 - isolated restart smoke test for threshold-deferred maintenance in
   `scripts/test_v2_restart_smoke.py`
+- focused maintenance benchmark coverage in
+  `scripts/benchmark_auto_maintenance.py`
+- documented maintenance-state and thresholded insert-vs-update
+  behavior
+
+Remaining:
+
+- immediate crash-recovery validation for existing metapage/delta-page
+  WAL updates
+- physical replication review for persisted delta pages
+- broader read/write benchmarking once crash-safe WAL for delta metadata
+  updates is in place
 
 The branch should not move past stage 5 without proving that the v2
 design still protects the current read-path advantage.

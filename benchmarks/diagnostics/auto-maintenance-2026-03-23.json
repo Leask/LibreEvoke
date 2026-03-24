@@ -1,96 +1,106 @@
 {
   "auto_after_delete": {
-    "avg_ms": 0.061379749386105686,
-    "p50_ms": 0.04947950947098434,
-    "p95_ms": 0.10674999793991446,
-    "qps": 16292.018295962062
+    "avg_ms": 0.04996057687094435,
+    "p50_ms": 0.0424585014116019,
+    "p95_ms": 0.08758297190070152,
+    "qps": 20015.781694898153
   },
   "auto_after_delete_vacuum": {
-    "avg_ms": 0.061268356803338975,
-    "p50_ms": 0.05397899076342583,
-    "p95_ms": 0.09691697778180242,
-    "qps": 16321.638969522723
+    "avg_ms": 0.048624760238453746,
+    "p50_ms": 0.04206251469440758,
+    "p95_ms": 0.07670902414247394,
+    "qps": 20565.65410494659
   },
   "auto_after_insert": {
-    "avg_ms": 0.04239096830133349,
-    "p50_ms": 0.04024998634122312,
-    "p95_ms": 0.045666994992643595,
-    "qps": 23589.93059303491
+    "avg_ms": 0.05919118848396465,
+    "p50_ms": 0.04929149872623384,
+    "p95_ms": 0.10383396875113249,
+    "qps": 16894.40650901794
   },
   "auto_after_txn_batch": {
-    "avg_ms": 0.05553582857828587,
-    "p50_ms": 0.04377102595753968,
-    "p95_ms": 0.09570899419486523,
-    "qps": 18006.39381098553
+    "avg_ms": 0.04676869633840397,
+    "p50_ms": 0.04097950295545161,
+    "p95_ms": 0.06891699740663171,
+    "qps": 21381.823276926647
   },
   "auto_after_update": {
-    "avg_ms": 0.06016079889377579,
-    "p50_ms": 0.04893747973255813,
-    "p95_ms": 0.10604201816022396,
-    "qps": 16622.119692354343
+    "avg_ms": 0.04736743459943682,
+    "p50_ms": 0.04166699363850057,
+    "p95_ms": 0.06954197306185961,
+    "qps": 21111.550761752456
   },
   "auto_before": {
-    "avg_ms": 0.05162706889677793,
-    "p50_ms": 0.04331249510869384,
-    "p95_ms": 0.0830839853733778,
-    "qps": 19369.683799004335
+    "avg_ms": 0.04795159999048337,
+    "p50_ms": 0.04124999395571649,
+    "p95_ms": 0.07741700392216444,
+    "qps": 20854.361485298992
   },
-  "auto_delete_ms": 0.8008329896256328,
-  "auto_insert_ms": 11.46604202222079,
+  "auto_delete_ms": 1.2033749953843653,
+  "auto_insert_ms": 13.006624998524785,
   "auto_threshold_after_insert": {
-    "avg_ms": 0.06612846249481663,
-    "p50_ms": 0.056145479902625084,
-    "p95_ms": 0.11679198360070586,
-    "qps": 15122.08151033881
+    "avg_ms": 0.04581243876600638,
+    "p50_ms": 0.04193698987364769,
+    "p95_ms": 0.06624998059123755,
+    "qps": 21828.132859454257
   },
-  "auto_threshold_first_query_ms": 10.83799998741597,
-  "auto_threshold_insert_ms": 2.43516598129645,
-  "auto_threshold_state_after_query": "psql_bm25s_maintenance_state(rebuilds=2, pending_writes=0, pending_deletes=0, stale=false)",
-  "auto_threshold_state_before_query": "psql_bm25s_maintenance_state(rebuilds=1, pending_writes=100, pending_deletes=0, stale=false)",
-  "auto_txn_insert_update_ms": 13.88945896178484,
-  "auto_txn_maintenance_state": "psql_bm25s_maintenance_state(rebuilds=2, pending_writes=0, pending_deletes=0, stale=false)",
-  "auto_update_ms": 11.967832979280502,
-  "auto_vacuum_ms": 25.09337500669062,
+  "auto_threshold_after_update": {
+    "avg_ms": 0.04578369000228122,
+    "p50_ms": 0.040437502320855856,
+    "p95_ms": 0.07887498941272497,
+    "qps": 21841.839308936742
+  },
+  "auto_threshold_first_query_ms": 2.3800000199116766,
+  "auto_threshold_insert_ms": 2.501040988136083,
+  "auto_threshold_state_after_query": "psql_bm25s_maintenance_state(rebuilds=1, pending_writes=100, pending_deletes=0, delta_records=100, delta_bytes=12000, stale=false)",
+  "auto_threshold_state_before_query": "psql_bm25s_maintenance_state(rebuilds=1, pending_writes=100, pending_deletes=0, delta_records=100, delta_bytes=12000, stale=false)",
+  "auto_threshold_update_first_query_ms": 9.995375003200024,
+  "auto_threshold_update_ms": 2.327667025383562,
+  "auto_threshold_update_state_after_query": "psql_bm25s_maintenance_state(rebuilds=2, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)",
+  "auto_threshold_update_state_before_query": "psql_bm25s_maintenance_state(rebuilds=1, pending_writes=98, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)",
+  "auto_txn_insert_update_ms": 14.174541982356459,
+  "auto_txn_maintenance_state": "psql_bm25s_maintenance_state(rebuilds=2, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)",
+  "auto_update_ms": 12.997457990422845,
+  "auto_vacuum_ms": 28.18041597492993,
   "delete_count": 100,
   "doc_count": 5000,
   "insert_count": 100,
   "manual_after_delete": {
-    "avg_ms": 0.061602086934726685,
-    "p50_ms": 0.0508539960719645,
-    "p95_ms": 0.11208397336304188,
-    "qps": 16233.216271708388
+    "avg_ms": 0.04668931273045018,
+    "p50_ms": 0.04016599268652499,
+    "p95_ms": 0.07970904698595405,
+    "qps": 21418.177769573645
   },
   "manual_after_delete_refresh": {
-    "avg_ms": 0.0628459663130343,
-    "p50_ms": 0.051896029617637396,
-    "p95_ms": 0.10379101149737835,
-    "qps": 15911.92018623794
+    "avg_ms": 0.055618511396460235,
+    "p50_ms": 0.042396015487611294,
+    "p95_ms": 0.09133300045505166,
+    "qps": 17979.625396152613
   },
   "manual_after_insert_refresh": {
-    "avg_ms": 0.04696049349149689,
-    "p50_ms": 0.03945801290683448,
-    "p95_ms": 0.0702909892424941,
-    "qps": 21294.49513091402
+    "avg_ms": 0.06121703103417531,
+    "p50_ms": 0.04716648254543543,
+    "p95_ms": 0.10783399920910597,
+    "qps": 16335.323407659795
   },
   "manual_after_update_refresh": {
-    "avg_ms": 0.06164853926748037,
-    "p50_ms": 0.049896014388650656,
-    "p95_ms": 0.11029100278392434,
-    "qps": 16220.984501533849
+    "avg_ms": 0.11060055898269638,
+    "p50_ms": 0.04510401049628854,
+    "p95_ms": 0.14650000957772136,
+    "qps": 9041.545623259024
   },
   "manual_before": {
-    "avg_ms": 0.0566703369258903,
-    "p50_ms": 0.040541490307077765,
-    "p95_ms": 0.06320799002423882,
-    "qps": 17645.915910253607
+    "avg_ms": 0.05904806428588927,
+    "p50_ms": 0.042853964259848,
+    "p95_ms": 0.08949998300522566,
+    "qps": 16935.356172868993
   },
-  "manual_delete_ms": 0.881750020198524,
-  "manual_insert_ms": 2.722458040807396,
+  "manual_delete_ms": 0.9617090108804405,
+  "manual_insert_ms": 2.7186250081285834,
   "manual_query_after_delete_vacuum": "psql_bm25s index is stale",
   "manual_query_after_insert": "psql_bm25s index is stale",
   "manual_query_after_update": "psql_bm25s index is stale",
-  "manual_update_ms": 2.4106670171022415,
-  "manual_vacuum_ms": 4.80345799587667,
+  "manual_update_ms": 2.383999992161989,
+  "manual_vacuum_ms": 4.922207968775183,
   "query_count": 200,
   "top_k": 20,
   "update_count": 100

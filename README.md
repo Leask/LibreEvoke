@@ -463,6 +463,33 @@ This is still a scheduling optimization, not a new storage format. It
 reduces write amplification for workloads that batch many small writes
 before the next read, while keeping the read contract exact.
 
+### V2 milestone 5: persisted insert-delta overlays
+
+The branch now has the first safe base-plus-delta slice for append-style
+writes.
+
+Current behavior:
+
+- threshold-deferred pure inserts persist raw delta records inside the
+  index relation
+- canonical BM25 reads no longer rebuild on the first query when the
+  pending state is an insert-only delta
+- instead, the backend builds an exact in-memory base-plus-delta overlay
+  from the stored base payload plus the bounded pending delta
+- the overlay stays on the same native C retrieval path used by the
+  canonical `_result(...)` APIs and ordered scans
+- threshold-deferred updates are still handled conservatively:
+  - they keep exact semantics
+  - they do not use the insert-delta overlay
+  - the first canonical query still rebuilds when the pending state is
+    not a pure insert delta
+
+This is the current v2 compromise:
+
+- inserts get the first real mutable-storage path
+- updates and deletes stay on the safer rebuild path
+- query performance remains the highest-priority constraint
+
 ### Planned v2 stages
 
 The current working plan is:
@@ -477,17 +504,23 @@ The current working plan is:
    - reduce rebuild amplification only when correctness and cache
      invalidation remain explicit
 3. immutable base index plus mergeable delta design
-   - the leading candidate for future automatic maintenance
-   - preferred over fully mutable postings because it has the best
-     chance of protecting read performance
+   - status: completed for append-friendly insert deltas
+   - persisted insert deltas now build exact in-memory overlays instead
+     of forcing first-read rebuilds
+   - updates still fall back to rebuild-on-read
 4. threshold merge / consolidation and delete-aware compaction
-   - keep delta growth bounded so query throughput remains predictable
+   - status: completed for threshold-bounded insert-delta consolidation
+   - `auto_rebuild_threshold` now bounds persisted delta growth
+   - update/delete-aware compaction still remains future work
 5. replication, crash-recovery, and restart validation for the new
    format
-   - early restart smoke coverage is implemented
+   - status: in progress
+   - restart smoke coverage is implemented
+   - immediate crash recovery and physical replication review still
+     remain open
 
-The current branch is only at the early scheduling groundwork stage. It
-is not yet a mutable-segment
+The current branch now has the first safe persisted-delta slice for
+insert-heavy maintenance, but it is not yet a fully mutable segment
 engine.
 
 ## Index Maintenance Benchmark
@@ -529,14 +562,22 @@ checkpoint:
   - the same work as two separate auto-maintain batches would cost about
     `24.40 ms`
   - the post-transaction maintenance state is exact:
-    `rebuilds=2, pending_writes=0, pending_deletes=0, stale=false`
-- threshold scheduling can shift rebuild cost off commit:
-  - thresholded insert batch + commit: `2.44 ms`
+    `rebuilds=2, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false`
+- threshold scheduling now separates insert and update behavior:
+  - thresholded insert batch + commit: `2.50 ms`
   - maintenance state after commit:
-    `rebuilds=1, pending_writes=100, pending_deletes=0, stale=false`
-  - first canonical query after that deferred commit: `10.84 ms`
-  - maintenance state after the query:
-    `rebuilds=2, pending_writes=0, pending_deletes=0, stale=false`
+    `rebuilds=1, pending_writes=100, pending_deletes=0, delta_records=100, delta_bytes=12000, stale=false`
+  - first canonical query after that deferred insert commit:
+    `2.38 ms`
+  - maintenance state after the query remains deferred:
+    `rebuilds=1, pending_writes=100, pending_deletes=0, delta_records=100, delta_bytes=12000, stale=false`
+  - thresholded update batch + commit: `2.33 ms`
+  - maintenance state after that deferred update commit:
+    `rebuilds=1, pending_writes=98, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false`
+  - first canonical query after that deferred update commit:
+    `10.00 ms`
+  - maintenance state after the update-triggered rebuild:
+    `rebuilds=2, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false`
 - manual mode still fails safe after writes:
   - query after insert: `psql_bm25s index is stale`
   - query after update: `psql_bm25s index is stale`
@@ -553,6 +594,13 @@ This is still the intended first-stage tradeoff:
   changing canonical read semantics
 - add the exact-stats payload required for future v2 maintenance work
   without regressing the read path
+- allow bounded deferred pure-insert maintenance to stay exact without
+  paying a first-read rebuild
+
+The main remaining v2 gap is crash/replication hardening for persisted
+delta metadata updates. Clean PostgreSQL restart is validated on the
+branch today; immediate crash recovery for the deferred-delta path still
+needs a safer WAL strategy before this part of v2 can be called closed.
 
 The benchmark summary is recorded in
 `docs/index-maintenance-2026-03-23.md`, with raw data in

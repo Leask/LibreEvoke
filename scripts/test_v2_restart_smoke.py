@@ -159,6 +159,7 @@ def main() -> None:
                 state = maintenance_state(cur)
                 assert 'rebuilds=1' in state, state
                 assert 'pending_writes=1' in state, state
+                assert 'delta_records=1' in state, state
 
         run([str(pg_ctl), '-D', str(data_dir), 'stop', '-m', 'fast'], env=env)
         run(
@@ -180,10 +181,12 @@ def main() -> None:
                 state = maintenance_state(cur)
                 assert 'rebuilds=1' in state, state
                 assert 'pending_writes=1' in state, state
+                assert 'delta_records=1' in state, state
                 assert top_hit_id(cur) == 5
                 state = maintenance_state(cur)
-                assert 'rebuilds=2' in state, state
-                assert 'pending_writes=0' in state, state
+                assert 'rebuilds=1' in state, state
+                assert 'pending_writes=1' in state, state
+                assert 'delta_records=1' in state, state
 
         run([str(pg_ctl), '-D', str(data_dir), 'stop', '-m', 'fast'], env=env)
     finally:

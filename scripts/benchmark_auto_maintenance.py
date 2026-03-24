@@ -199,6 +199,13 @@ def main() -> None:
             setup_table(cur, 'docs_auto_txn', docs, auto_maintain=True)
             setup_table(
                 cur,
+                'docs_auto_threshold_update',
+                docs,
+                auto_maintain=True,
+                auto_rebuild_threshold=200,
+            )
+            setup_table(
+                cur,
                 'docs_auto_threshold',
                 docs,
                 auto_maintain=True,
@@ -390,6 +397,49 @@ def main() -> None:
                 queries,
             )
 
+            start = time.perf_counter()
+            update_rows(cur, 'docs_auto_threshold_update', update_rows_data)
+            conn.commit()
+            auto_threshold_update_ms = (time.perf_counter() - start) * 1000.0
+            cur.execute(
+                '''
+                SELECT public.psql_bm25s_index_maintenance_state(
+                    'docs_auto_threshold_update_bm25_idx'::regclass
+                )
+                '''
+            )
+            auto_threshold_update_state_before_query = cur.fetchone()[0]
+            start = time.perf_counter()
+            cur.execute(
+                '''
+                SELECT *
+                FROM public.psql_bm25s_search_ids_result(
+                    'docs_auto_threshold_update_bm25_idx'::regclass,
+                    %s::int4[],
+                    %s,
+                    NULL
+                )
+                ''',
+                (queries[0], TOP_K),
+            )
+            cur.fetchone()
+            auto_threshold_update_first_query_ms = (
+                time.perf_counter() - start
+            ) * 1000.0
+            cur.execute(
+                '''
+                SELECT public.psql_bm25s_index_maintenance_state(
+                    'docs_auto_threshold_update_bm25_idx'::regclass
+                )
+                '''
+            )
+            auto_threshold_update_state_after_query = cur.fetchone()[0]
+            auto_threshold_after_update = measure_query(
+                cur,
+                'docs_auto_threshold_update_bm25_idx',
+                queries,
+            )
+
     with psycopg.connect('dbname=postgres', autocommit=True) as conn:
         with conn.cursor() as cur:
             cur.execute(f'DROP DATABASE IF EXISTS {DB_NAME}')
@@ -430,6 +480,14 @@ def main() -> None:
         'auto_threshold_first_query_ms': auto_threshold_first_query_ms,
         'auto_threshold_state_after_query': auto_threshold_state_after_query,
         'auto_threshold_after_insert': auto_threshold_after_insert.__dict__,
+        'auto_threshold_update_ms': auto_threshold_update_ms,
+        'auto_threshold_update_state_before_query':
+            auto_threshold_update_state_before_query,
+        'auto_threshold_update_first_query_ms':
+            auto_threshold_update_first_query_ms,
+        'auto_threshold_update_state_after_query':
+            auto_threshold_update_state_after_query,
+        'auto_threshold_after_update': auto_threshold_after_update.__dict__,
     }
     print(json.dumps(result, indent=2, sort_keys=True))
 
