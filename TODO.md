@@ -317,6 +317,7 @@ the current slice. The remaining work is broader:
     - `rounds=2, repeat_count=2`
     - `rounds=3, repeat_count=3`
     - `rounds=5, repeat_count=3`
+    - `rounds=6, repeat_count=4`
     - cross-skew pairs at `rounds=3, repeat_count=3`
   - a later concurrent failure was traced to benchmark harness DB-name
     collisions, not to a new engine-level metapage failure

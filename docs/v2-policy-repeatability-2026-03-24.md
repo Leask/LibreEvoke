@@ -94,6 +94,7 @@ After that hardening, broader concurrent stress runs passed at:
 - `rounds=2, repeat_count=2`
 - `rounds=3, repeat_count=3`
 - `rounds=5, repeat_count=3`
+- `rounds=6, repeat_count=4`
 
 Additional cross-skew concurrent pressure also passed with:
 

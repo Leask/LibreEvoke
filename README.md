@@ -508,6 +508,7 @@ There are now two local stability checks for that path:
     - `rounds=2, repeat_count=2`
     - `rounds=3, repeat_count=3`
     - `rounds=5, repeat_count=3`
+    - `rounds=6, repeat_count=4`
   - additional cross-skew stress also passed with:
     - `--pair heavy_delete_skew,heavy_insert_skew`
     - `--pair heavy_update_skew,heavy_mixed`
