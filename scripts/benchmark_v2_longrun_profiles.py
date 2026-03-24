@@ -7,6 +7,8 @@ from dataclasses import asdict
 from pathlib import Path
 
 from benchmark_v2_policy_matrix import aggregate_repeats
+from benchmark_v2_policy_matrix import database_name
+from benchmark_v2_policy_matrix import normalized_run_id
 from benchmark_v2_policy_matrix import summarize_matrix
 from benchmark_v2_policy_sweep import POLICIES
 from benchmark_v2_policy_sweep import ScenarioConfig
@@ -52,6 +54,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--repeat-count', type=int, default=DEFAULT_REPEAT_COUNT)
     parser.add_argument('--base-seed', type=int, default=DEFAULT_BASE_SEED)
     parser.add_argument('--seed-step', type=int, default=DEFAULT_SEED_STEP)
+    parser.add_argument('--run-id')
     parser.add_argument('--output')
     return parser.parse_args()
 
@@ -72,6 +75,7 @@ def build_scenario(args: argparse.Namespace) -> ScenarioConfig:
 def main() -> None:
     args = parse_args()
     scenario = build_scenario(args)
+    run_id = normalized_run_id(args.run_id)
     repeats: list[dict[str, object]] = []
 
     with tempfile.TemporaryDirectory(
@@ -82,7 +86,11 @@ def main() -> None:
             seed = args.base_seed + (repeat_idx * args.seed_step)
             run_cfg = ScenarioConfig(
                 name=scenario.name,
-                db_name=f'{scenario.db_name}_r{repeat_idx + 1}',
+                db_name=database_name(
+                    scenario.db_name,
+                    run_id,
+                    repeat_idx + 1,
+                ),
                 doc_count=scenario.doc_count,
                 query_count=scenario.query_count,
                 cycle_count=scenario.cycle_count,
@@ -110,6 +118,7 @@ def main() -> None:
         'repeat_count': args.repeat_count,
         'base_seed': args.base_seed,
         'seed_step': args.seed_step,
+        'run_id': run_id,
         'repeats': repeats,
         'aggregate': aggregate_repeats(repeats),
     }

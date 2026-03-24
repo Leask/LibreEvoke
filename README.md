@@ -517,6 +517,12 @@ There are now two local stability checks for that path:
     benchmark-database name collisions in the stress harness, not a new
     metapage corruption. The harness now adds a unique `run_id` to
     concurrent matrix runs.
+- a broader family runner:
+  - [`scripts/test_v2_concurrent_stability_families.py`](/Users/leask/Documents/II/psql_bm25s/scripts/test_v2_concurrent_stability_families.py)
+  - the current branch passed the full default family set:
+    - `matrix_default_soak`
+    - `matrix_cross_skew`
+    - `longrun_pair`
 
 Current local benchmark guidance for these reloptions is now based on
 the broader local policy matrix rather than only the earlier point
@@ -550,6 +556,15 @@ benchmarks:
   - `auto_rebuild_churn_ratio = 0.09`
 - `write_tolerant_query_first` remains more permissive and maps to the
   count-only deferred policy
+- production-shaped trace profiles now also exist for:
+  - read-heavy micro-batches
+  - bursty ingest
+  - hotset mutation
+  - retention cleanup
+- those traces did not justify another broad recommendation profile:
+  - `eager` stayed the overall winner in `3/4`
+  - deferred winners split across `bytes_40000`, `tuned_current`, and
+    `tuned_relaxed`
 - this is still local guidance, not a universal rule
 
 See
@@ -558,7 +573,9 @@ for the current multi-scenario local comparison, and
 [`docs/v2-policy-repeatability-2026-03-24.md`](/Users/leask/Documents/II/psql_bm25s/docs/v2-policy-repeatability-2026-03-24.md)
 for the repeatability follow-up, and
 [`docs/v2-longrun-benchmark-2026-03-24.md`](/Users/leask/Documents/II/psql_bm25s/docs/v2-longrun-benchmark-2026-03-24.md)
-for the heavier long-run mixed-churn checkpoint.
+for the heavier long-run mixed-churn checkpoint, and
+[`docs/v2-trace-profiles-2026-03-24.md`](/Users/leask/Documents/II/psql_bm25s/docs/v2-trace-profiles-2026-03-24.md)
+for production-shaped churn traces.
 
 ### V2 milestone 5: persisted bounded overlays
 

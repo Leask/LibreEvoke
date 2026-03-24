@@ -311,17 +311,30 @@ the current slice. The remaining work is broader:
     it as a closed-and-forgotten issue
   - focused smoke coverage exists in
     `scripts/test_v2_concurrent_stability_smoke.py`
-  - broader stress coverage exists in
-    `scripts/test_v2_concurrent_stability_stress.py`
-  - broader stress runs now passed with:
+- broader stress coverage exists in
+  `scripts/test_v2_concurrent_stability_stress.py`
+- broader family coverage now exists in
+  `scripts/test_v2_concurrent_stability_families.py`
+- broader stress runs now passed with:
     - `rounds=2, repeat_count=2`
     - `rounds=3, repeat_count=3`
     - `rounds=5, repeat_count=3`
     - `rounds=6, repeat_count=4`
     - cross-skew pairs at `rounds=3, repeat_count=3`
+    - full default family set:
+      - `matrix_default_soak`
+      - `matrix_cross_skew`
+      - `longrun_pair`
   - a later concurrent failure was traced to benchmark harness DB-name
     collisions, not to a new engine-level metapage failure
   - the stress harness now uses a unique `run_id` per matrix process so
     concurrent pressure runs do not share benchmark DB names
+- production-shaped churn traces now exist for:
+  - read-heavy micro-batches
+  - bursty ingest
+  - hotset mutation
+  - retention cleanup
+  - current result: no new broad recommendation profile is justified
+    yet, because deferred winners still split by trace family
 - future storage research only if it preserves the current exact C read
   path advantage

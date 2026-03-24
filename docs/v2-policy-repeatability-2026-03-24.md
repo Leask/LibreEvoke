@@ -107,3 +107,11 @@ benchmark-harness database-name collisions rather than a new engine-side
 metapage corruption. The stress harness now injects a unique `run_id`
 per matrix process so concurrent runs no longer share benchmark DB
 names.
+
+A broader family runner now also exists in
+[`scripts/test_v2_concurrent_stability_families.py`](/Users/leask/Documents/II/psql_bm25s/scripts/test_v2_concurrent_stability_families.py).
+The current branch passed its full default family set:
+
+- `matrix_default_soak`
+- `matrix_cross_skew`
+- `longrun_pair`
