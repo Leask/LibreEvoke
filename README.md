@@ -1,7 +1,7 @@
 # psql_bm25s
 
-`psql_bm25s` is a PostgreSQL extension that ports the core indexing and
-retrieval logic from [`bm25s`](https://github.com/xhluca/bm25s) into a
+`psql_bm25s` is a PostgreSQL extension inspired by
+[`bm25s`](https://github.com/xhluca/bm25s) and implemented as a
 PostgreSQL-native access method.
 
 The project keeps the upstream BM25 core aligned where it matters most:
@@ -45,11 +45,10 @@ Current mainline capabilities:
 - maintenance introspection and recommendation helpers
 - PostgreSQL-native durability and physical replication compatibility
 
-## Upstream Origin
+## Upstream Inspiration
 
-This project is a port of `bm25s` from:
+This project is heavily informed by:
 
-- `git@github.com:xhluca/bm25s.git`
 - <https://github.com/xhluca/bm25s>
 
 Upstream-aligned core behavior includes:
@@ -64,7 +63,8 @@ Upstream-aligned core behavior includes:
 - top-k retrieval over precomputed sparse scores
 
 The extension does not try to reproduce the upstream Python interface.
-It focuses on the BM25 core, binary storage, and PostgreSQL integration.
+It takes inspiration from the BM25 core ideas and extends them into a
+PostgreSQL-native storage, access-method, and maintenance design.
 
 ## Why This Extension Exists
 
@@ -243,8 +243,24 @@ Current high-level read:
   maintenance cost relative to eager full rebuilds, while keeping exact
   reads and PostgreSQL durability/replication guarantees
 
-Detailed benchmark results and raw data are maintained outside this
-README.
+Representative current checkpoints:
+
+| Area | Snapshot |
+| --- | --- |
+| Canonical `ids` read path | `15/15` public BEIR baselines cleared, median `1.88x` vs local upstream `bm25s` |
+| Canonical `text[]` read path | `15/15` public BEIR baselines cleared, median `1.33x` vs local upstream `bm25s` |
+| Deferred insert maintenance | commit `2.26 ms`, first exact read `2.79 ms` |
+| Deferred update maintenance | commit `2.55 ms`, first exact read `2.70 ms` |
+| Deferred delete maintenance | commit `0.83 ms`, vacuum `5.87 ms`, first exact read `3.03 ms` |
+
+More detail:
+
+- wiki benchmark root:
+  [Performance and Benchmarks](/Users/leask/Documents/II/psql_bm25s_wiki/Performance%20and%20Benchmarks.md)
+- raw reports:
+  [/Users/leask/Documents/II/psql_bm25s/docs](/Users/leask/Documents/II/psql_bm25s/docs)
+- raw benchmark data:
+  [/Users/leask/Documents/II/psql_bm25s/benchmarks](/Users/leask/Documents/II/psql_bm25s/benchmarks)
 
 ## Testing
 
@@ -265,45 +281,24 @@ ctest --test-dir build_tmp --output-on-failure
 make installcheck
 ```
 
-## Documentation Layout
+## Documentation
 
-This repository README is intentionally short and product-facing.
+The main README is intentionally short.
 
-Detailed documentation is being organized into the local wiki workspace:
+For detailed documentation, start with:
 
-- `/Users/leask/Documents/II/psql_bm25s_wiki`
+- wiki home:
+  [/Users/leask/Documents/II/psql_bm25s_wiki/Home.md](/Users/leask/Documents/II/psql_bm25s_wiki/Home.md)
+- wiki benchmark root:
+  [/Users/leask/Documents/II/psql_bm25s_wiki/Performance%20and%20Benchmarks.md](/Users/leask/Documents/II/psql_bm25s_wiki/Performance%20and%20Benchmarks.md)
 
-That wiki is intended to hold:
+Detailed raw reports and benchmark artifacts remain in the main
+repository:
 
-- API reference
-- query semantics
-- maintenance design
-- performance and benchmark guidance
-- testing and validation notes
-- comparative analysis
-
-The existing detailed reports in this repository remain as source and
-archive material under:
-
-- `/Users/leask/Documents/II/psql_bm25s/docs`
-- `/Users/leask/Documents/II/psql_bm25s/benchmarks`
-
-## Repository Layout
-
-- `src/psql_bm25s_core.c`
-  - BM25 core port
-- `src/psql_bm25s_storage.c`
-  - serialized binary format
-- `src/psql_bm25s_pg.c`
-  - SQL type and standalone function bindings
-- `src/psql_bm25s_am.c`
-  - PostgreSQL access method implementation
-- `tests/test_main.c`
-  - standalone unit tests
-- `sql/psql_bm25s--0.1.0.sql`
-  - extension SQL definitions
-- `sql/psql_bm25s_integration.sql`
-  - `pg_regress` integration coverage
+- report archive:
+  [/Users/leask/Documents/II/psql_bm25s/docs](/Users/leask/Documents/II/psql_bm25s/docs)
+- raw benchmark artifacts:
+  [/Users/leask/Documents/II/psql_bm25s/benchmarks](/Users/leask/Documents/II/psql_bm25s/benchmarks)
 
 ## Future Work
 
