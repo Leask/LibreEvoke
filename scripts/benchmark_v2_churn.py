@@ -81,6 +81,15 @@ def parse_args() -> argparse.Namespace:
         default=DEFAULT_DELETE_PER_CYCLE,
     )
     parser.add_argument('--seed', type=int, default=DEFAULT_SEED)
+    parser.add_argument(
+        '--mode',
+        action='append',
+        default=[],
+        help=(
+            'Override the default maintenance mode list with one or more '
+            'entries formatted as table_name:reloptions'
+        ),
+    )
     parser.add_argument('--output')
     return parser.parse_args()
 
@@ -304,6 +313,29 @@ def default_modes() -> list[ModeConfig]:
     ]
 
 
+def parse_modes(mode_args: list[str]) -> list[ModeConfig]:
+    modes: list[ModeConfig] = []
+
+    if not mode_args:
+        return default_modes()
+
+    for mode_arg in mode_args:
+        if ':' not in mode_arg:
+            raise ValueError(
+                'mode must be formatted as table_name:reloptions'
+            )
+        table_name, reloptions = mode_arg.split(':', 1)
+        table_name = table_name.strip()
+        reloptions = reloptions.strip()
+        if not table_name or not reloptions:
+            raise ValueError(
+                'mode must include both table_name and reloptions'
+            )
+        modes.append(ModeConfig(table_name=table_name, reloptions=reloptions))
+
+    return modes
+
+
 def main() -> None:
     args = parse_args()
     cfg = BenchmarkConfig(
@@ -322,7 +354,7 @@ def main() -> None:
     rng = random.Random(cfg.seed)
     docs = make_docs(cfg.doc_count, rng, cfg)
     queries = make_queries(cfg.query_count, rng, cfg)
-    modes = default_modes()
+    modes = parse_modes(args.mode)
 
     with psycopg.connect('dbname=postgres', autocommit=True) as conn:
         with conn.cursor() as cur:

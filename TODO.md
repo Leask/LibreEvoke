@@ -278,6 +278,7 @@ the current slice. The remaining work is broader:
   - a parameterized harness now exists in `scripts/benchmark_v2_churn.py`
   - a first heavier 10k-document checkpoint now exists in
     `benchmarks/diagnostics/v2-churn-heavy-2026-03-24.json`
+  - the harness can now also take explicit `--mode` policy presets
 - more aggressive consolidation policies once overlay size or churn
   ratios grow beyond the current tuple-count, delta-byte, and churn-ratio
   threshold model
