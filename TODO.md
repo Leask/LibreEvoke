@@ -273,6 +273,9 @@ The current v2 roadmap is complete for:
 The next meaningful work is no longer basic update-aware mutability for
 the current slice. The remaining work is broader:
 
+- ordered next step:
+  - completed: expose benchmark-backed workload presets through
+    `psql_bm25s_recommend_maintenance_policy(...)`
 - broader long-run churn benchmarks under heavier mixed
   insert/update/delete workloads
   - a parameterized harness now exists in `scripts/benchmark_v2_churn.py`

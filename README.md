@@ -479,7 +479,11 @@ Current behavior:
   with the current profiles:
   - `query_first`
   - `balanced`
+  - `small_mixed_churn`
+  - `heavy_mixed_churn`
   - `write_tolerant_query_first`
+  - `balanced` currently maps to `small_mixed_churn` for smaller
+    indexes and `heavy_mixed_churn` for larger ones
 
 This is still a scheduling optimization, not a new storage format. It
 reduces write amplification for workloads that batch many small writes

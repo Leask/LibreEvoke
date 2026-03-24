@@ -910,6 +910,10 @@ INSERT INTO docs_ids_auto_threshold_bytes VALUES (5, ARRAY[0,4]);
 SELECT public.psql_bm25s_index_maintenance_state(
     'bm25_it.docs_ids_auto_threshold_bytes_bm25_idx'::regclass
 );
+SELECT public.psql_bm25s_recommend_maintenance_policy(
+    'bm25_it.docs_ids_auto_threshold_bytes_bm25_idx'::regclass,
+    'heavy_mixed_churn'
+);
 SELECT public.psql_bm25s_index_maintenance_policy(
     'bm25_it.docs_ids_auto_threshold_bytes_bm25_idx'::regclass
 );
@@ -953,7 +957,8 @@ SELECT public.psql_bm25s_index_maintenance_state(
     'bm25_it.docs_ids_auto_threshold_ratio_bm25_idx'::regclass
 );
 SELECT public.psql_bm25s_recommend_maintenance_policy(
-    'bm25_it.docs_ids_auto_threshold_ratio_bm25_idx'::regclass
+    'bm25_it.docs_ids_auto_threshold_ratio_bm25_idx'::regclass,
+    'small_mixed_churn'
 );
 SELECT public.psql_bm25s_index_maintenance_policy(
     'bm25_it.docs_ids_auto_threshold_ratio_bm25_idx'::regclass
