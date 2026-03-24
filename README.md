@@ -478,6 +478,22 @@ This is still a scheduling optimization, not a new storage format. It
 reduces write amplification for workloads that batch many small writes
 before the next read, while keeping the read contract exact.
 
+Current local benchmark guidance for these reloptions is narrower than
+the earlier one-size-fits-all tuned policy:
+
+- if read throughput is the only goal and higher write cost is
+  acceptable, `auto_rebuild_threshold = 0` is still the strongest local
+  query-first setting
+- for heavier mixed churn, the current local policy sweep favors
+  `auto_rebuild_threshold = 1000` together with
+  `auto_rebuild_delta_bytes = 40000`
+- the earlier `auto_rebuild_churn_ratio = 0.05` tuned policy still
+  works, but it is no longer treated as the generally best setting
+
+See
+[`docs/v2-policy-sweep-2026-03-24.md`](/Users/leask/Documents/II/psql_bm25s/docs/v2-policy-sweep-2026-03-24.md)
+for the current small-vs-heavy local comparison.
+
 ### V2 milestone 5: persisted bounded overlays
 
 The branch now has the first safe base-plus-delta slice for append-style
