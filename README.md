@@ -102,20 +102,33 @@ make install PG_CONFIG=/path/to/pg_config
 make installcheck PG_CONFIG=/path/to/pg_config
 ```
 
-Minimal example:
+Then open `psql` and run a small reproducible example.
+
+This example uses a tiny mixed corpus of fruits and animals so the
+ranking is easy to inspect by eye.
 
 ```sql
 CREATE EXTENSION psql_bm25s;
 
+DROP TABLE IF EXISTS docs;
+
 CREATE TABLE docs (
-    id bigint primary key,
+    id integer primary key,
+    title text not null,
     tokens text[] not null
 );
 
-INSERT INTO docs (id, tokens) VALUES
-    (1, ARRAY['black', 'cat']),
-    (2, ARRAY['small', 'bird']),
-    (3, ARRAY['cat', 'bird']);
+INSERT INTO docs (id, title, tokens) VALUES
+    (1, 'red apple', ARRAY['red', 'apple', 'fruit']),
+    (2, 'green apple', ARRAY['green', 'apple', 'fruit']),
+    (3, 'orange citrus', ARRAY['orange', 'citrus', 'fruit']),
+    (4, 'yellow banana', ARRAY['yellow', 'banana', 'fruit']),
+    (5, 'berry basket', ARRAY['berry', 'strawberry', 'fruit']),
+    (6, 'black cat', ARRAY['black', 'cat', 'animal', 'pet']),
+    (7, 'brown dog', ARRAY['brown', 'dog', 'animal', 'pet']),
+    (8, 'small bird', ARRAY['small', 'bird', 'animal']),
+    (9, 'cat and dog', ARRAY['cat', 'dog', 'animal', 'pet']),
+    (10, 'fruit smoothie', ARRAY['apple', 'banana', 'fruit', 'drink']);
 
 CREATE INDEX docs_bm25_idx
     ON docs USING psql_bm25s (tokens)
@@ -124,21 +137,53 @@ CREATE INDEX docs_bm25_idx
         idf_method = 'lucene'
     );
 
-SELECT d.id, h.score
+SELECT d.id, d.title, h.score
 FROM psql_bm25s_search_tokens_result(
     'docs_bm25_idx'::regclass,
-    ARRAY['cat', 'bird'],
-    10,
+    ARRAY['apple', 'fruit'],
+    5,
     NULL
 ) AS h
 JOIN docs AS d ON d.ctid = h.ctid
 ORDER BY h.score DESC, d.id;
 ```
 
-If you want explicit manual refresh behavior instead of automatic
-maintenance:
+If you want a more SQL-native query shape, start with `<=>`. It is the
+more natural operator when the goal is 'search and sort by relevance'
+inside a normal `SELECT`:
 
 ```sql
+SELECT id, title
+FROM docs
+ORDER BY tokens <=> ARRAY['apple', 'fruit'] ASC, id
+LIMIT 5;
+```
+
+Use `@@` when you want a boolean filter, then combine it with `<=>` if
+you also want relevance ordering inside the filtered set:
+
+```sql
+SELECT id, title
+FROM docs
+WHERE tokens @@ 'cat OR dog OR pet'
+ORDER BY tokens <=> ARRAY['pet', 'animal'] ASC, id
+LIMIT 5;
+```
+
+The practical rule is:
+
+- use `psql_bm25s_search_tokens_result(...)` or
+  `psql_bm25s_search_ids_result(...)` for the clearest exact BM25 path
+- use `<=>` when you want SQL-native ranking
+- use `@@` when you want SQL-native boolean filtering
+- combine `@@` and `<=>` when you want both filtering and ranking
+
+If you want the highest and most stable search-path performance, you can
+disable automatic maintenance and manage index refresh manually instead:
+
+```sql
+DROP INDEX IF EXISTS docs_bm25_idx;
+
 CREATE INDEX docs_bm25_idx
     ON docs USING psql_bm25s (tokens)
     WITH (
