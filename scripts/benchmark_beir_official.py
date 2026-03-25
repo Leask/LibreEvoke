@@ -7,12 +7,15 @@ import gc
 import json
 import math
 import os
+import pathlib
 import shutil
 import statistics
 import subprocess
 import sys
 import time
 import traceback
+import urllib.request
+import zipfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -22,14 +25,12 @@ import psycopg
 from psycopg import conninfo, sql
 
 try:
-    import beir.util
-    from beir.datasets.data_loader import GenericDataLoader
     import Stemmer
 except ImportError as exc:  # pragma: no cover - runtime dependency check
     raise SystemExit(
         'This script requires optional benchmark dependencies. '
         'Install them in the benchmark environment with:\n'
-        '  pip install beir PyStemmer tqdm\n'
+        '  pip install PyStemmer tqdm\n'
         f'Import error: {exc}'
     ) from exc
 
@@ -77,6 +78,8 @@ DEFAULT_DATASETS_DIR = Path('/tmp/psql_bm25s_beir')
 PG_DSN = os.environ.get('PSQL_BM25S_BENCH_DSN', 'dbname=postgres')
 DB_PREFIX = 'psql_bm25s_official_'
 ARIA2C = shutil.which('aria2c')
+BOOTSTRAP_SQL = os.environ.get('PSQL_BM25S_BENCH_BOOTSTRAP_SQL')
+MODULE_PATH = os.environ.get('PSQL_BM25S_BENCH_MODULE_PATH')
 
 
 @dataclass
@@ -200,7 +203,28 @@ def extension_is_current(cur: psycopg.Cursor[Any]) -> bool:
     return bool(cur.fetchone()[0])
 
 
+def install_extension_via_sql(cur: psycopg.Cursor[Any]) -> None:
+    if not BOOTSTRAP_SQL or not MODULE_PATH:
+        raise RuntimeError(
+            'Manual extension bootstrap requires both '
+            'PSQL_BM25S_BENCH_BOOTSTRAP_SQL and '
+            'PSQL_BM25S_BENCH_MODULE_PATH'
+        )
+    sql_path = pathlib.Path(BOOTSTRAP_SQL)
+    sql_text = sql_path.read_text(encoding='utf-8')
+    sql_text = sql_text.replace('MODULE_PATHNAME', MODULE_PATH)
+    cur.execute(sql_text)
+
+
 def ensure_extension(cur: psycopg.Cursor[Any], reuse_db: bool) -> None:
+    if BOOTSTRAP_SQL or MODULE_PATH:
+        if not reuse_db:
+            install_extension_via_sql(cur)
+            return
+        if extension_is_current(cur):
+            return
+        install_extension_via_sql(cur)
+        return
     if not reuse_db:
         cur.execute('DROP EXTENSION IF EXISTS psql_bm25s CASCADE')
         cur.execute('CREATE EXTENSION psql_bm25s')
@@ -254,6 +278,18 @@ def merge_cqadupstack(data_path: Path) -> None:
                         handle.write(
                             f'{corpus_name}_{qid}\t{corpus_name}_{cid}\t{score}\n'
                         )
+
+
+def read_jsonl_map(
+    path: Path,
+    value_fn: Any,
+) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    with path.open('r', encoding='utf-8') as handle:
+        for line in handle:
+            row = json.loads(line)
+            result[row['_id']] = value_fn(row)
+    return result
 
 
 def make_output_path(results_dir: Path) -> Path:
@@ -328,6 +364,7 @@ def benchmark_postgres_ids(
     query_id_tokens: list[list[int]],
     top_k: int,
     reuse_db: bool,
+    auto_maintain: bool,
 ) -> dict[str, Any]:
     db_name = f'{DB_PREFIX}{dataset.replace("-", "_")}'
     ensure_database(db_name)
@@ -363,8 +400,9 @@ def benchmark_postgres_ids(
             cur.execute('DROP INDEX IF EXISTS bench.docs_ids_bm25_idx')
 
             started = time.perf_counter()
+            auto_maintain_sql = 'true' if auto_maintain else 'false'
             cur.execute(
-                """
+                f"""
                 CREATE INDEX docs_ids_bm25_idx
                 ON bench.docs_ids USING psql_bm25s (token_ids)
                 WITH (
@@ -373,7 +411,8 @@ def benchmark_postgres_ids(
                     k1 = 1.5,
                     b = 0.75,
                     delta = 0.5,
-                    create_empty_token = true
+                    create_empty_token = true,
+                    auto_maintain = {auto_maintain_sql}
                 )
                 """
             )
@@ -417,6 +456,7 @@ def maybe_benchmark_postgres_text(
     vocab_by_id: list[str],
     top_k: int,
     reuse_db: bool,
+    auto_maintain: bool,
 ) -> dict[str, Any]:
     db_name = f'{DB_PREFIX}{dataset.replace("-", "_")}_text'
 
@@ -456,8 +496,9 @@ def maybe_benchmark_postgres_text(
             cur.execute('DROP INDEX IF EXISTS bench.docs_tokens_bm25_idx')
 
             started = time.perf_counter()
+            auto_maintain_sql = 'true' if auto_maintain else 'false'
             cur.execute(
-                """
+                f"""
                 CREATE INDEX docs_tokens_bm25_idx
                 ON bench.docs_tokens USING psql_bm25s (tokens)
                 WITH (
@@ -465,7 +506,8 @@ def maybe_benchmark_postgres_text(
                     idf_method = 'lucene',
                     k1 = 1.5,
                     b = 0.75,
-                    delta = 0.5
+                    delta = 0.5,
+                    auto_maintain = {auto_maintain_sql}
                 )
                 """
             )
@@ -511,14 +553,29 @@ def load_dataset(
     if dataset == 'cqadupstack':
         merge_cqadupstack(data_path)
 
-    split = 'dev' if dataset == 'msmarco' else 'test'
-    corpus, queries, _ = GenericDataLoader(data_folder=str(data_path)).load(
-        split=split
+    corpus = read_jsonl_map(
+        data_path / 'corpus.jsonl',
+        lambda row: combine_doc_text(row),
+    )
+    queries = read_jsonl_map(
+        data_path / 'queries.jsonl',
+        lambda row: row['text'],
     )
     corpus_ids = list(corpus.keys())
-    corpus_texts = [combine_doc_text(row) for row in corpus.values()]
+    corpus_texts = list(corpus.values())
     query_texts = list(queries.values())
     return corpus_ids, corpus_texts, query_texts
+
+
+def unzip_dataset(zip_path: Path, datasets_dir: Path) -> None:
+    with zipfile.ZipFile(zip_path, 'r') as archive:
+        archive.extractall(datasets_dir)
+
+
+def download_dataset_with_stdlib(url: str, zip_path: Path) -> None:
+    with urllib.request.urlopen(url) as response:
+        with zip_path.open('wb') as handle:
+            shutil.copyfileobj(response, handle)
 
 
 def download_and_unpack_dataset(dataset: str, datasets_dir: Path) -> Path:
@@ -528,7 +585,9 @@ def download_and_unpack_dataset(dataset: str, datasets_dir: Path) -> Path:
     data_path = datasets_dir / dataset
 
     if not zip_path.exists() and ARIA2C is None:
-        return Path(beir.util.download_and_unzip(url, str(datasets_dir)))
+        download_dataset_with_stdlib(url, zip_path)
+        unzip_dataset(zip_path, datasets_dir)
+        return data_path
 
     if ARIA2C is not None and not data_path.exists():
         subprocess.run(
@@ -550,11 +609,11 @@ def download_and_unpack_dataset(dataset: str, datasets_dir: Path) -> Path:
             ],
             check=True,
         )
-        beir.util.unzip(str(zip_path), str(datasets_dir))
+        unzip_dataset(zip_path, datasets_dir)
         return data_path
 
     if not data_path.exists():
-        beir.util.unzip(str(zip_path), str(datasets_dir))
+        unzip_dataset(zip_path, datasets_dir)
 
     return data_path
 
@@ -609,6 +668,7 @@ def run_dataset(
     top_k: int,
     reuse_db: bool,
     skip_upstream: bool,
+    auto_maintain: bool,
 ) -> dict[str, Any]:
     corpus_ids, corpus_texts, query_texts = load_dataset(dataset, datasets_dir)
     corpus_tokenized, query_ids, vocab_by_id = tokenize_dataset(
@@ -628,6 +688,7 @@ def run_dataset(
             query_ids,
             top_k,
             reuse_db,
+            auto_maintain,
         )
     if not skip_upstream:
         result['upstream_bm25s'] = benchmark_upstream(
@@ -644,6 +705,7 @@ def run_dataset(
             vocab_by_id,
             top_k,
             reuse_db,
+            auto_maintain,
         )
 
     del corpus_ids
@@ -665,6 +727,7 @@ def run_dataset_with_retries(
     reuse_db: bool,
     skip_upstream: bool,
     retry_failures: int,
+    auto_maintain: bool,
 ) -> dict[str, Any]:
     max_attempts = retry_failures + 1
     for attempt in range(1, max_attempts + 1):
@@ -676,6 +739,7 @@ def run_dataset_with_retries(
                 top_k,
                 reuse_db,
                 skip_upstream,
+                auto_maintain,
             )
             if attempt > 1:
                 result['retry_attempts'] = attempt - 1
@@ -753,6 +817,12 @@ def parse_args() -> argparse.Namespace:
         default=0,
         help='Retry a failed dataset this many times after resetting its benchmark DBs.',
     )
+    parser.add_argument(
+        '--auto-maintain',
+        choices=['true', 'false'],
+        default='true',
+        help='Whether benchmark indexes should use auto_maintain.',
+    )
     return parser.parse_args()
 
 
@@ -792,6 +862,7 @@ def main() -> int:
                 args.reuse_db,
                 args.skip_upstream,
                 args.retry_failures,
+                args.auto_maintain == 'true',
             )
             payload['results'][dataset]['wall_time_s'] = (
                 time.perf_counter() - started
