@@ -48,19 +48,19 @@ directly relevant here.
 
 We use the following notation:
 
-- \( C \): indexed collection
-- \( N = |C| \): number of indexed documents
-- \( D \in C \): a document
-- \( |D| \): document length
-- \( L_{\mathrm{avg}} \): average document length
-- \( Q = (q_1, \dots, q_{|Q|}) \): tokenized query
-- \( \mathrm{df}(t) \): document frequency of token \( t \)
-- \( \mathrm{tf}(t, D) \): term frequency of token \( t \) in document \( D \)
-- \( m_t \): postings length of token \( t \), equal to
-  \( \mathrm{df}(t) \) in the sparse index
-- \( L = \sum_{D \in C} |D| \): total corpus token count
-- \( U = \sum_{D \in C} u_D \): total number of distinct term-document
-  pairs, where \( u_D \) is the number of unique terms in document \( D \)
+- $C$: indexed collection
+- $N = |C|$: number of indexed documents
+- $D \in C$: a document
+- $|D|$: document length
+- $L_{\mathrm{avg}}$: average document length
+- $Q = (q_1, \dots, q_{|Q|})$: tokenized query
+- $\mathrm{df}(t)$: document frequency of token $t$
+- $\mathrm{tf}(t, D)$: term frequency of token $t$ in document $D$
+- $m_t$: postings length of token $t$, equal to
+  $\mathrm{df}(t)$ in the sparse index
+- $L = \sum_{D \in C} |D|$: total corpus token count
+- $U = \sum_{D \in C} u_D$: total number of distinct term-document
+  pairs, where $u_D$ is the number of unique terms in document $D$
 
 ### 2.1 Eager sparse scoring
 
@@ -115,84 +115,84 @@ retrieval.
 
 Following the `bm25s` report, the total query score is:
 
-\[
+$$
 B(Q, D) = \sum_{i=1}^{|Q|} S(q_i, D)
-\]
+$$
 
 with
 
-\[
+$$
 S(t, D) = \mathrm{IDF}(t, C) \cdot \mathrm{TFC}(t, D)
-\]
+$$
 
 For Lucene-style BM25, the current implementation uses:
 
-\[
+$$
 \mathrm{IDF}_{\mathrm{lucene}}(t, C) =
 \log\left(1 + \frac{N - \mathrm{df}(t) + 0.5}{\mathrm{df}(t) + 0.5}\right)
-\]
+$$
 
-\[
+$$
 \mathrm{TFC}_{\mathrm{lucene}}(t, D) =
 \frac{\mathrm{tf}(t, D)}
 {\mathrm{tf}(t, D) + k_1
 \left(1 - b + b \cdot \frac{|D|}{L_{\mathrm{avg}}}\right)}
-\]
+$$
 
 For BM25L and BM25+, sparsity is preserved by shifting against a
 non-occurrence baseline. Define:
 
-\[
+$$
 S_{\theta}(t) = S(t, \varnothing)
-\]
+$$
 
-where \( \varnothing \) is an empty document. Then define the
+where $\varnothing$ is an empty document. Then define the
 differential score:
 
-\[
+$$
 S_{\Delta}(t, D) = S(t, D) - S_{\theta}(t)
-\]
+$$
 
 and rewrite the total score as:
 
-\[
+$$
 B(Q, D) =
 \sum_{i=1}^{|Q|} S_{\Delta}(q_i, D)
 + \sum_{i=1}^{|Q|} S_{\theta}(q_i)
-\]
+$$
 
 The second term depends only on the query, not on the document, so it
 does not change the ordering of documents within that query.
 
 **Proposition 1.**
-For a fixed query \( Q \), replacing \( S(t, D) \) by
-\( S_{\Delta}(t, D) \) and adding back the query-only constant
-\( \sum_i S_{\theta}(q_i) \) preserves the exact ranking order of all
+For a fixed query $Q$, replacing $S(t, D)$ by
+$S_{\Delta}(t, D)$ and adding back the query-only constant
+$\sum_i S_{\theta}(q_i)$ preserves the exact ranking order of all
 documents.
 
 **Proof.**
 Let
-\[
+$$
 K(Q) = \sum_{i=1}^{|Q|} S_{\theta}(q_i)
-\]
-Then for every document \( D \),
-\[
+$$
+Then for every document $D$,
+$$
 B(Q, D) = B_{\Delta}(Q, D) + K(Q)
-\]
+$$
 where
-\[
+$$
 B_{\Delta}(Q, D) = \sum_{i=1}^{|Q|} S_{\Delta}(q_i, D)
-\]
-For any two documents \( D_a \) and \( D_b \),
-\[
+$$
+For any two documents $D_a$ and $D_b$,
+$$
 B(Q, D_a) \ge B(Q, D_b)
 \iff
 B_{\Delta}(Q, D_a) + K(Q) \ge B_{\Delta}(Q, D_b) + K(Q)
-\]
-and subtracting the same constant \( K(Q) \) from both sides yields
-\[
+$$
+and subtracting the same constant $K(Q)$ from both sides yields
+$$
 B_{\Delta}(Q, D_a) \ge B_{\Delta}(Q, D_b)
-\]
+$$
 So the ordering is unchanged. This is why BM25L and BM25+ can remain
 exact while still using sparse differential storage.
 
@@ -200,89 +200,89 @@ exact while still using sparse differential storage.
 
 In the current implementation, term counting inside one document sorts
 the document token IDs and collapses adjacent equal values. Therefore,
-if the corpus contains documents \( D_1, \dots, D_N \), the document-
+if the corpus contains documents $D_1, \dots, D_N$, the document-
 local counting cost is:
 
-\[
+$$
 \sum_{i=1}^{N} O(|D_i| \log |D_i|)
-\]
+$$
 
 The passes that compute corpus statistics and write CSC-style sparse
 storage are linear in the number of distinct term-document pairs:
 
-\[
+$$
 O(U)
-\]
+$$
 
 So the practical index-build complexity is:
 
-\[
+$$
 O\left(\sum_{i=1}^{N} |D_i| \log |D_i| + U\right)
-\]
+$$
 
 and the storage complexity is:
 
-\[
+$$
 O(U + N + |V|)
-\]
+$$
 
-where \( |V| \) is vocabulary size.
+where $|V|$ is vocabulary size.
 
-For a query \( Q \), the sparse accumulation work over postings is:
+For a query $Q$, the sparse accumulation work over postings is:
 
-\[
+$$
 O\left(\sum_{t \in Q'} m_t\right)
-\]
+$$
 
-where \( Q' \) is the filtered in-vocabulary query.
+where $Q'$ is the filtered in-vocabulary query.
 
 However, the exact current implementation also allocates and zeroes a
-full score buffer of length \( N \), so the practical query-time score
+full score buffer of length $N$, so the practical query-time score
 construction cost is:
 
-\[
+$$
 O\left(N + \sum_{t \in Q'} m_t\right)
-\]
+$$
 
-The current exact top-k routine uses a bounded heap of size \( k \), so
+The current exact top-k routine uses a bounded heap of size $k$, so
 selection is:
 
-\[
+$$
 O(N \log k)
-\]
+$$
 
 Therefore the practical canonical retrieval complexity is:
 
-\[
+$$
 O\left(
 N + \sum_{t \in Q'} m_t + N \log k
 \right)
-\]
+$$
 
 **Proposition 2.**
 The bounded-heap top-k selection used by the current implementation
-returns the exact top-\( k \) set and ordering by score, even though it
-does not fully sort all \( N \) documents.
+returns the exact top-$k$ set and ordering by score, even though it
+does not fully sort all $N$ documents.
 
 **Proof sketch.**
 Scan the document scores once while maintaining a min-heap of size at
-most \( k \).
+most $k$.
 
-- While the heap contains fewer than \( k \) elements, insert the next
+- While the heap contains fewer than $k$ elements, insert the next
   score.
-- Once the heap is full, compare each new score \( s \) with the heap
-  minimum \( h_{\min} \). If \( s \le h_{\min} \), discard it. If
-  \( s > h_{\min} \), remove \( h_{\min} \) and insert \( s \).
+- Once the heap is full, compare each new score $s$ with the heap
+  minimum $h_{\min}$. If $s \le h_{\min}$, discard it. If
+  $s > h_{\min}$, remove $h_{\min}$ and insert $s$.
 
 After processing any prefix of the score array, the heap contains the
-largest \( k \) scores seen so far. This is immediate by induction on
+largest $k$ scores seen so far. This is immediate by induction on
 the number of processed scores: the invariant is trivially true before
 the heap is full, and once full, any discarded score is no larger than
-the smallest retained score, so it cannot belong to the top-\( k \) of
+the smallest retained score, so it cannot belong to the top-$k$ of
 the processed prefix. Any inserted score strictly improves the retained
 set by replacing its current minimum. Therefore, after the full scan,
-the heap contains exactly the global top-\( k \) scores. A final sort
-of those \( k \) heap elements produces the exact ranked result.
+the heap contains exactly the global top-$k$ scores. A final sort
+of those $k$ heap elements produces the exact ranked result.
 
 ## 3. Project Scope and Design Goals
 
@@ -432,11 +432,11 @@ Those costs are intentionally kept outside the ranking core. The
 canonical `_result(...)` APIs therefore still follow the same
 algorithmic structure as the standalone core:
 
-\[
+$$
 O\left(
 N + \sum_{t \in Q'} m_t + N \log k
 \right)
-\]
+$$
 
 plus PostgreSQL-specific constant factors for executor interaction and
 result materialization.
@@ -537,11 +537,11 @@ proposition.
 
 **Proposition 3.**
 If the persisted base payload represents collection
-\( C_{\mathrm{base}} \), the delta area represents all pending inserted
+$C_{\mathrm{base}}$, the delta area represents all pending inserted
 or updated documents, and the tombstone/replacement bookkeeping removes
 all deleted or superseded documents, then the overlay index built from
 those components is equivalent to rebuilding from scratch over the
-current visible collection \( C_{\mathrm{current}} \).
+current visible collection $C_{\mathrm{current}}$.
 
 **Proof sketch.**
 The overlay construction reconstructs the base corpus, appends every
@@ -551,7 +551,7 @@ exactly the visible corpus. The overlay index is then rebuilt using the
 same deterministic BM25-family build routine and the same parameter
 tuple. Therefore the resulting corpus statistics, sparse payload, and
 query scores are exactly those of a fresh rebuild over
-\( C_{\mathrm{current}} \).
+$C_{\mathrm{current}}$.
 
 This is why the maintenance design is described as an enhancement in
 maintainability rather than a change in scoring semantics.
@@ -565,21 +565,21 @@ The mutable-maintenance additions introduce two kinds of cost:
 
 #### 6.8.1 Incremental write cost
 
-For an inserted or updated document \( D \), the deferred write path
+For an inserted or updated document $D$, the deferred write path
 stores a delta record containing the new token array plus heap-TID
 metadata. At the logical level, this bookkeeping is linear in the
 document representation:
 
-\[
+$$
 O(|D|)
-\]
+$$
 
 This is substantially cheaper than forcing an eager full rebuild over
 the corpus:
 
-\[
+$$
 O\left(\sum_{i=1}^{N} |D_i| \log |D_i| + U\right)
-\]
+$$
 
 #### 6.8.2 Overlay construction cost
 
@@ -592,10 +592,10 @@ exact read may build an overlay from:
 
 Let:
 
-- \( N_b \): number of base documents
-- \( U_b \): base sparse nonzero count
-- \( N_{\Delta} \): number of pending delta documents
-- \( L_{\Delta} \): total token count of delta documents
+- $N_b$: number of base documents
+- $U_b$: base sparse nonzero count
+- $N_{\Delta}$: number of pending delta documents
+- $L_{\Delta}$: total token count of delta documents
 
 The overlay path must:
 
@@ -607,14 +607,14 @@ The overlay path must:
 The dominant term is the final exact rebuild, so a useful practical
 bound is:
 
-\[
+$$
 O\left(
 \sum_{D \in C_{\mathrm{overlay}}} |D| \log |D|
 + U_{\mathrm{overlay}}
 \right)
-\]
+$$
 
-where \( C_{\mathrm{overlay}} \) is the visible corpus after applying
+where $C_{\mathrm{overlay}}$ is the visible corpus after applying
 deltas and tombstones.
 
 This is exactly why the design bounds deferred maintenance by policy.
@@ -633,7 +633,7 @@ do not change BM25 semantics. They only bound how much deferred state
 the system is willing to absorb before consolidating. One way to read
 them mathematically is:
 
-- tuple threshold bounds \( N_{\Delta} \)
+- tuple threshold bounds $N_{\Delta}$
 - byte threshold bounds serialized deferred payload size
 - churn ratio bounds deferred state relative to the base size
 
@@ -656,9 +656,9 @@ the enhanced payload adds:
 
 Asymptotically this does not change the storage class:
 
-\[
+$$
 O(U + N + |V|)
-\]
+$$
 
 It increases the constant factors, but not the order. This is an
 important design property: the project pays extra space for exact
