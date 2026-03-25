@@ -607,12 +607,12 @@ The overlay path must:
 The dominant term is the final exact rebuild, so a useful practical
 bound is:
 
-$$
+```math
 O\left(
 \sum_{D \in C_{\mathrm{overlay}}} |D| \log |D|
 + U_{\mathrm{overlay}}
 \right)
-$$
+```
 
 where $C_{\mathrm{overlay}}$ is the visible corpus after applying
 deltas and tombstones.
