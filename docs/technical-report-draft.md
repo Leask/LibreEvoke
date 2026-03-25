@@ -139,6 +139,10 @@ $$
 \left(1 - b + b \cdot \frac{|D|}{L_{\mathrm{avg}}}\right)}
 $$
 
+This is the normalized Lucene-style term factor used by the current
+code path. The ATIRE branch keeps the more familiar explicit
+$(k_1 + 1)$ numerator.
+
 For BM25L and BM25+, sparsity is preserved by shifting against a
 non-occurrence baseline. Define:
 
@@ -271,8 +275,9 @@ $$
 
 **Proposition 2.**
 The bounded-heap top-k selection used by the current implementation
-returns the exact top-$k$ set and ordering by score, even though it
-does not fully sort all $N$ documents.
+returns the exact top-$k$ set under the implementation's total order:
+descending score, then ascending document ID as the deterministic
+tie-break. It does not need to fully sort all $N$ documents.
 
 **Proof sketch.**
 Scan the document scores once while maintaining a min-heap of size at
@@ -285,11 +290,14 @@ most $k$.
   $s > h_{\min}$, remove $h_{\min}$ and insert $s$.
 
 After processing any prefix of the score array, the heap contains the
-largest $k$ scores seen so far. This is immediate by induction on
-the number of processed scores: the invariant is trivially true before
+best $k$ items seen so far under that total order. This is immediate by
+induction on the number of processed scores: the invariant is trivially
+true before
 the heap is full, and once full, any discarded score is no larger than
 the smallest retained score, so it cannot belong to the top-$k$ of
-the processed prefix. Any inserted score strictly improves the retained
+the processed prefix. When scores tie, the comparator prefers the
+smaller document ID, which makes the retained set deterministic. Any
+inserted score strictly improves the retained
 set by replacing its current minimum. Therefore, after the full scan,
 the heap contains exactly the global top-$k$ scores. A final sort
 of those $k$ heap elements produces the exact ranked result.
@@ -604,6 +612,7 @@ Let:
 
 - $N_b$: number of base documents
 - $U_b$: base sparse nonzero count
+- $L_b$: total token count reconstructed from the base payload
 - $N_{\Delta}$: number of pending delta documents
 - $L_{\Delta}$: total token count of delta documents
 
@@ -614,8 +623,16 @@ The overlay path must:
 3. exclude deleted or replaced documents
 4. rebuild an exact index on the resulting visible corpus
 
-The dominant term is the final exact rebuild, so a useful practical
-bound is:
+The base reconstruction step is not free. In the current code it
+allocates explicit document arrays from `doc_lengths`, then walks the
+CSC postings and expands each posting by its stored term frequency.
+That contributes at least:
+
+$$
+O(N_b + U_b + L_b)
+$$
+
+The subsequent exact rebuild over the visible overlay corpus costs:
 
 ```math
 O\left(
@@ -624,12 +641,24 @@ O\left(
 \right)
 ```
 
+So a safer practical bound for the full overlay path is:
+
+```math
+O\left(
+N_b + U_b + L_b
++ \sum_{D \in C_{\mathrm{overlay}}} |D| \log |D|
++ U_{\mathrm{overlay}}
+\right)
+```
+
 where $C_{\mathrm{overlay}}$ is the visible corpus after applying
 deltas and tombstones.
 
-This is exactly why the design bounds deferred maintenance by policy.
-Exact overlays are correct, but they must remain bounded to stay
-operationally useful.
+In practice, the rebuild term is usually the dominant one for ordinary
+document lengths, but the reconstruction term is still part of the real
+cost and should be stated explicitly. This is exactly why the design
+bounds deferred maintenance by policy. Exact overlays are correct, but
+they must remain bounded to stay operationally useful.
 
 #### 6.8.3 Consolidation policy as a bound
 
