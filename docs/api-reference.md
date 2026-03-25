@@ -48,8 +48,12 @@ Ordered retrieval surface:
 Important:
 
 - `@@` is a boolean document-match predicate
+- `@@` is useful for filtering, not for ranking
 - `<=>` is only true BM25 ordering when PostgreSQL chooses a real
   `psql_bm25s` index scan
+- if you need the clearest exact BM25 contract regardless of planner
+  shape, prefer `psql_bm25s_search_tokens_result(...)` or
+  `psql_bm25s_search_ids_result(...)`
 
 ## Text Processing Helpers
 

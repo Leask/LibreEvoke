@@ -171,6 +171,13 @@ ORDER BY tokens <=> ARRAY['pet', 'animal'] ASC, id
 LIMIT 5;
 ```
 
+Semantic note:
+
+- `psql_bm25s_search_tokens_result(...)` is the canonical exact BM25 API
+- `<=>` is the SQL-facing ranking operator, and it only matches true
+  BM25 ordering when PostgreSQL chooses a real `psql_bm25s` index scan
+- `@@` is a boolean document-match predicate, not a ranking API
+
 The practical rule is:
 
 - use `psql_bm25s_search_tokens_result(...)` or
