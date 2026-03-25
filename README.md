@@ -293,7 +293,10 @@ Current release line:
 - supported release targets:
   - PostgreSQL `17`
   - PostgreSQL `18`
-- release artifact format: `.zip`
+  - Docker image based on official `postgres:18`
+- release artifact formats:
+  - `.zip`
+  - `.tar.gz` for the PostgreSQL 18 Docker image
 
 Automation model:
 
@@ -303,6 +306,8 @@ Automation model:
   the previous tag
 - release assets are built per PostgreSQL major and uploaded as zip
   packages plus checksum files
+- each release also publishes a PostgreSQL 18 Docker image as a
+  compressed release asset
 
 Current workflows:
 

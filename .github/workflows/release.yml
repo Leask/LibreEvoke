@@ -109,15 +109,76 @@ jobs:
                       dist/*.sha256
                   if-no-files-found: error
 
+    build-docker-release-asset:
+        runs-on: ubuntu-24.04
+
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v5
+              with:
+                  fetch-depth: 0
+
+            - name: Resolve version from tag
+              id: version
+              run: |
+                  tag_version="${GITHUB_REF_NAME#v}"
+                  control_version="$(sed -n \
+                    "s/^default_version = '\\(.*\\)'$/\\1/p" \
+                    psql_bm25s.control)"
+                  if [ "${tag_version}" != "${control_version}" ]; then
+                      echo "tag version ${tag_version} does not match control version ${control_version}" >&2
+                      exit 1
+                  fi
+                  echo "version=${tag_version}" >> "${GITHUB_OUTPUT}"
+
+            - name: Build PostgreSQL 18 Docker image asset
+              run: |
+                  ./scripts/build_release_docker_image.sh \
+                    --version "${{ steps.version.outputs.version }}" \
+                    --image-tag psql_bm25s:release-pg18
+
+            - name: Smoke test Docker image
+              run: |
+                  container_name="psql-bm25s-release-pg18"
+                  docker rm -f "${container_name}" >/dev/null 2>&1 || true
+                  docker run -d \
+                    --name "${container_name}" \
+                    --tmpfs /var/run/postgresql:rw,mode=3775,uid=999,gid=999 \
+                    -e POSTGRES_HOST_AUTH_METHOD=trust \
+                    psql_bm25s:release-pg18
+                  trap 'docker rm -f "${container_name}" >/dev/null 2>&1 || true' EXIT
+                  for _ in $(seq 1 60); do
+                      if docker exec "${container_name}" \
+                          pg_isready -U postgres >/dev/null 2>&1; then
+                          break
+                      fi
+                      sleep 1
+                  done
+                  docker exec "${container_name}" \
+                    psql -U postgres -d postgres -Atqc \
+                    "SELECT extname FROM pg_extension WHERE extname = 'psql_bm25s';" \
+                    | grep -x 'psql_bm25s'
+
+            - name: Upload Docker release artifact
+              uses: actions/upload-artifact@v4
+              with:
+                  name: release-docker-pg18
+                  path: |
+                      dist/*docker-pg18-*.tar.gz
+                      dist/*docker-pg18-*.tar.gz.sha256
+                  if-no-files-found: error
+
     publish-release:
         runs-on: ubuntu-24.04
-        needs: build-release-assets
+        needs:
+            - build-release-assets
+            - build-docker-release-asset
 
         steps:
             - name: Download release artifacts
               uses: actions/download-artifact@v4
               with:
-                  pattern: release-pg*
+                  pattern: release-*
                   path: release-assets
                   merge-multiple: true
 
@@ -130,3 +191,4 @@ jobs:
                   files: |
                       release-assets/*.zip
                       release-assets/*.sha256
+                      release-assets/*.tar.gz
