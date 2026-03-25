@@ -155,11 +155,11 @@ $$
 
 and rewrite the total score as:
 
-$$
+```math
 B(Q, D) =
 \sum_{i=1}^{|Q|} S_{\Delta}(q_i, D)
 + \sum_{i=1}^{|Q|} S_{\theta}(q_i)
-$$
+```
 
 The second term depends only on the query, not on the document, so it
 does not change the ordering of documents within that query.
