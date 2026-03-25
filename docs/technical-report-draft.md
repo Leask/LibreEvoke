@@ -165,34 +165,44 @@ The second term depends only on the query, not on the document, so it
 does not change the ordering of documents within that query.
 
 **Proposition 1.**
-For a fixed query $Q$, replacing $S(t, D)$ by
-$S_{\Delta}(t, D)$ and adding back the query-only constant
-$\sum_i S_{\theta}(q_i)$ preserves the exact ranking order of all
-documents.
+For a fixed query `Q`, replacing the per-term score `S(t, D)` by the
+differential score `S_Δ(t, D)` and adding back the query-only constant
+sum of non-occurrence baselines preserves the exact ranking order of
+all documents.
 
 **Proof.**
-Let
-$$
+Let:
+
+```math
 K(Q) = \sum_{i=1}^{|Q|} S_{\theta}(q_i)
-$$
-Then for every document $D$,
-$$
+```
+
+Then for every document `D`:
+
+```math
 B(Q, D) = B_{\Delta}(Q, D) + K(Q)
-$$
-where
-$$
+```
+
+where:
+
+```math
 B_{\Delta}(Q, D) = \sum_{i=1}^{|Q|} S_{\Delta}(q_i, D)
-$$
-For any two documents $D_a$ and $D_b$,
-$$
+```
+
+For any two documents `D_a` and `D_b`:
+
+```math
 B(Q, D_a) \ge B(Q, D_b)
 \iff
 B_{\Delta}(Q, D_a) + K(Q) \ge B_{\Delta}(Q, D_b) + K(Q)
-$$
-and subtracting the same constant $K(Q)$ from both sides yields
-$$
+```
+
+Subtracting the same constant `K(Q)` from both sides yields:
+
+```math
 B_{\Delta}(Q, D_a) \ge B_{\Delta}(Q, D_b)
-$$
+```
+
 So the ordering is unchanged. This is why BM25L and BM25+ can remain
 exact while still using sparse differential storage.
 
