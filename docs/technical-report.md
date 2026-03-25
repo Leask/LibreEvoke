@@ -757,7 +757,7 @@ exact read path.
 The present design still has boundaries.
 
 - Canonical exact retrieval is strongest on the explicit `_result(...)`
-  APIs; SQL convenience layers are broader but not always equally cheap.
+  APIs. SQL convenience layers are broader but not always equally cheap.
 - `<=>` only matches the exact BM25 ordering when PostgreSQL is
   executing a real `psql_bm25s` index scan.
 - Post-delete exact corpus-statistics synchronization still relies on
