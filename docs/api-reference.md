@@ -80,6 +80,9 @@ This is a convenience bundle for common filtered/ranked SQL shapes. It
 does not change ranking semantics and it does not introduce a second
 retrieval implementation.
 
+For a full advanced example of weighted title/abstract/body search, see
+[Multi-Field Search](multi-field-search.md).
+
 `psql_bm25s_fast_path_advice(index_name)` returns a JSON summary of:
 
 - the index key type
@@ -159,6 +162,9 @@ more explicit:
 and `psql_bm25s_search_fields(...)` are the convenience layer for the
 common case where multiple field indexes share the same query text and
 normalization options.
+
+For end-to-end examples, see
+[Multi-Field Search](multi-field-search.md).
 
 ## Operators
 

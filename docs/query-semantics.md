@@ -274,6 +274,9 @@ further:
 - field-aware composition stays structured instead of relying on
   positional parallel arrays alone
 
+For concrete SQL examples of weighted multi-field search, see
+[Multi-Field Search](multi-field-search.md).
+
 ## Query-Time Normalization
 
 Optional normalization controls are explicit, not silent defaults:

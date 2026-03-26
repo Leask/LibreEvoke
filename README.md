@@ -391,6 +391,7 @@ Check these links for detailed documentation:
 - [Technical Report](docs/technical-report.md)
 - [API Reference](docs/api-reference.md)
 - [Query Semantics](docs/query-semantics.md)
+- [Multi-Field Search](docs/multi-field-search.md)
 - [Mutable Index Maintenance](docs/mutable-index-maintenance.md)
 - [Performance and Benchmarks](docs/performance/README.md)
 - [Testing and Validation](docs/testing-and-validation.md)
