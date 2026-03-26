@@ -174,6 +174,45 @@ The intended SQL pattern is:
 This is still a convenience layer over the existing exact retrieval and
 ordering surfaces. It does not define a new scoring contract.
 
+## Recommended Filtered Ranked SQL Shapes
+
+For `text[]` indexes, the recommended filtered/ranked SQL shapes are:
+
+- plain-text filter plus order:
+  - `WHERE tokens @@ 'query text'`
+  - `ORDER BY tokens <=> psql_bm25s_order_tokens(index_name, query_text) ASC`
+- prepared filter plus order:
+  - `WHERE tokens @@@ psql_bm25s_query(index_name, query_text, ...)`
+  - `ORDER BY tokens <=> psql_bm25s_order_tokens(index_name, query_text, ...) ASC`
+- ranked bundle:
+  - `WHERE tokens @@@ psql_bm25s_filter_query(ranked_query)`
+  - `ORDER BY tokens <=> psql_bm25s_order_tokens(ranked_query) ASC`
+  - `LIMIT (ranked_query).k`
+
+For `int4[]` indexes, the recommended surface is ordered retrieval only:
+
+- `ORDER BY ids <=> query_ids ASC`
+
+The easiest way to confirm which shape applies to one index is:
+
+- `psql_bm25s_fast_path_advice(index_name)`
+
+The easiest way to confirm that one concrete query actually used the
+expected index-aware shape is:
+
+- `psql_bm25s_explain_fast_path(index_name, sql_text)`
+
+The main anti-patterns are:
+
+- row-by-row local scoring in place of canonical retrieval
+- generic scalar score evaluation after a broad table scan
+- SQL wrappers that hide whether the query still uses the `psql_bm25s`
+  access path
+
+Those anti-patterns are rejected because they make filtered/ranked SQL
+look more compatible while weakening the exact fast path that defines
+the extension's intended behavior.
+
 ## Score-Carrying SQL Results
 
 When a caller needs "the rows for this query" and "the score for each

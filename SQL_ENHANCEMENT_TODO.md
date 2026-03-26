@@ -137,7 +137,7 @@ Performance notes:
 
 ## Phase 4: Richer Filtered Ranked SQL Shapes
 
-Status: pending
+Status: complete
 
 Goals:
 
@@ -146,16 +146,25 @@ Goals:
 
 Candidate work:
 
-- [ ] broaden index-aware filtered ranked execution where practical
+- [x] broaden index-aware filtered ranked execution where practical
 - [x] add clearer diagnostics or helper functions for fast-path
   eligibility
 - [x] add plan-observability helpers for concrete EXPLAIN output
-- [ ] expand docs around filtered ranked SQL shapes
+- [x] expand docs around filtered ranked SQL shapes
 
 Performance notes:
 
 - benchmark combined filter/rank workloads
 - do not broaden SQL surface at the cost of losing index-aware plans
+
+Completed on this branch so far:
+
+- [x] add `psql_bm25s_ranked_query(...)` as a structured filter/rank
+  bundle
+- [x] add fast-path advice helpers for recommended SQL shapes
+- [x] add plan/explain observability helpers for concrete queries
+- [x] document the recommended filtered/ranked SQL forms and the
+  anti-patterns that would weaken the exact fast path
 
 ## Phase 5: Limited Field-Aware Query Helpers
 

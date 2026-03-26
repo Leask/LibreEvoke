@@ -58,6 +58,34 @@ repository. They cover automatic maintenance, churn benchmarks, policy
 sweeps, policy matrices, long-run profiles, and production-shaped trace
 profiles.
 
+## Filtered Ranked SQL Validation Gate
+
+For SQL-surface changes that affect filtered/ranked query composition,
+validation should include all of the following:
+
+- unit tests and `make installcheck`
+- at least one integration case for:
+  - `@@` plus `<=>`
+  - `@@@` plus `<=>`
+  - `psql_bm25s_ranked_query(...)`
+- `EXPLAIN (FORMAT JSON)` inspection through:
+  - `psql_bm25s_plan_fast_path(...)`
+  - or `psql_bm25s_explain_fast_path(...)`
+
+The goal is not just functional correctness. The goal is to confirm
+that the intended SQL shape still uses a `psql_bm25s` index-aware plan
+instead of silently degrading into a broader executor path.
+
+If a new helper only wraps an existing exact surface, the benchmark gate
+can stay narrow. At minimum it should cover:
+
+- one canonical `_result(...)` case
+- one combined filter/rank SQL case
+
+If a new helper changes how filtered/ranked SQL is composed, it should
+also be checked against a representative benchmark slice before the
+surface is treated as stable.
+
 ## Practical Rule
 
 For code changes:
