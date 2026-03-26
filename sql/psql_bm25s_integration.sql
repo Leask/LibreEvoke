@@ -464,6 +464,31 @@ COPY (
         (r).doc_ids::text,
         (r).scores::text
     FROM (
+        SELECT public.psql_bm25s_fuse_results(
+            public.psql_bm25s_search_result(
+                'bm25_it.docs_tokens_bm25_idx'::regclass,
+                'bird',
+                3,
+                NULL
+            ),
+            2.0,
+            public.psql_bm25s_search_result(
+                'bm25_it.docs_tokens_bm25_idx'::regclass,
+                'cat',
+                3,
+                NULL
+            ),
+            1.0,
+            3
+        ) AS r
+    ) s
+) TO STDOUT;
+
+COPY (
+    SELECT
+        (r).doc_ids::text,
+        (r).scores::text
+    FROM (
         SELECT public.psql_bm25s_search_result(
             'bm25_it.docs_tokens_bm25_idx'::regclass,
             'CAT and BIRD',

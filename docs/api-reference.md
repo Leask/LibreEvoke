@@ -102,6 +102,7 @@ Recommended score-carrying SQL surface:
 - `psql_bm25s_hits(...)`
 - `psql_bm25s_query_hits(...)`
 - `psql_bm25s_search(index_name, query_text, ...)`
+- `psql_bm25s_fuse_results(left_result, left_weight, right_result, right_weight, k)`
 
 These return `psql_bm25s_hit`, which carries:
 
@@ -118,6 +119,15 @@ This is preferred over a hypothetical scalar `score(id)` API because:
 - scores remain attached to the current query execution
 - SQL avoids row-by-row re-scoring outside the retrieval executor
 - planner behavior stays easier to reason about
+
+For limited multi-field or multi-index score fusion, use:
+
+- `psql_bm25s_fuse_results(...)`
+
+This fuses two query-scoped result sets by weighted score sum and
+returns another `psql_bm25s_result`. It is intended for post-retrieval
+composition of top-k result sets, not as a replacement for the
+underlying exact retrieval path.
 
 ## Operators
 

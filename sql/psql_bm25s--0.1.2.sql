@@ -886,6 +886,66 @@ AS $$
     )
 $$;
 
+CREATE FUNCTION psql_bm25s_fuse_results(
+    left_result psql_bm25s_result,
+    left_weight real,
+    right_result psql_bm25s_result,
+    right_weight real,
+    k int4 DEFAULT NULL
+)
+RETURNS psql_bm25s_result
+LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+AS $$
+    WITH left_hits AS (
+        SELECT
+            doc_id,
+            score::float8 * COALESCE($2, 1.0)::float8 AS score
+        FROM unnest(
+            COALESCE(($1).doc_ids, ARRAY[]::int4[]),
+            COALESCE(($1).scores, ARRAY[]::real[])
+        ) AS t(doc_id, score)
+    ),
+    right_hits AS (
+        SELECT
+            doc_id,
+            score::float8 * COALESCE($4, 1.0)::float8 AS score
+        FROM unnest(
+            COALESCE(($3).doc_ids, ARRAY[]::int4[]),
+            COALESCE(($3).scores, ARRAY[]::real[])
+        ) AS t(doc_id, score)
+    ),
+    fused AS (
+        SELECT
+            doc_id,
+            SUM(score) AS score
+        FROM (
+            SELECT * FROM left_hits
+            UNION ALL
+            SELECT * FROM right_hits
+        ) s
+        GROUP BY doc_id
+    ),
+    ranked AS (
+        SELECT
+            doc_id,
+            score::real AS score
+        FROM fused
+        ORDER BY score DESC, doc_id
+        LIMIT COALESCE(
+            $5,
+            GREATEST(
+                COALESCE(cardinality(($1).doc_ids), 0),
+                COALESCE(cardinality(($3).doc_ids), 0)
+            )
+        )
+    )
+    SELECT ROW(
+        COALESCE(array_agg(doc_id ORDER BY score DESC, doc_id), ARRAY[]::int4[]),
+        COALESCE(array_agg(score ORDER BY score DESC, doc_id), ARRAY[]::real[])
+    )::psql_bm25s_result
+    FROM ranked
+$$;
+
 CREATE FUNCTION psql_bm25s_match_prepared_query(
     doc_tokens text[],
     prepared_query psql_bm25s_prepared_query

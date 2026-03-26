@@ -199,6 +199,15 @@ because:
 - planner behavior stays easier to reason about
 - the API shape makes it clearer that the score is query-scoped
 
+When an application needs to combine two query-scoped result sets, the
+intended low-risk helper is:
+
+- `psql_bm25s_fuse_results(left_result, left_weight, right_result, right_weight, k)`
+
+This helper performs weighted score fusion after exact retrieval. It
+operates only on the already-materialized top-k result sets, so it does
+not alter the underlying index access path.
+
 ## Query-Time Normalization
 
 Optional normalization controls are explicit, not silent defaults:
