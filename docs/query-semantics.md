@@ -32,6 +32,21 @@ Supported behavior:
 Grouped boolean and phrase queries are exact, but may be slower because
 they can use bounded verification over ranked candidates.
 
+## Prepared Query Values
+
+`psql_bm25s_prepare_query(...)` creates an explicit index-bound query
+value for the same raw-query surface used by
+`psql_bm25s_search_query_result_cfg(...)`.
+
+That prepared value can then be executed through:
+
+- `psql_bm25s_search_prepared_query(...)`
+- `psql_bm25s_search_prepared_query_result(...)`
+
+This is a structured SQL wrapper, not a new scoring model. It keeps the
+same normalization controls and routes into the same exact retrieval
+implementation as the corresponding `_cfg(...)` search functions.
+
 ## @@ Predicate
 
 `tokens @@ 'query text'` is:

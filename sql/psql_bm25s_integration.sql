@@ -188,6 +188,58 @@ FROM public.psql_bm25s_search_query_result_cfg(
     NULL::text[]
 );
 
+COPY (
+    SELECT
+        (q).index_name::text,
+        (q).query_text,
+        (q).lowercase::text,
+        COALESCE((q).stopwords::text, 'NULL'),
+        (q).stem_english::text,
+        (q).fold_diacritics::text
+    FROM (
+        SELECT public.psql_bm25s_prepare_query(
+            'bm25_it.docs_tokens_bm25_idx'::regclass,
+            'CAT and BIRD',
+            true,
+            ARRAY['and']::text[]
+        ) AS q
+    ) s
+) TO STDOUT;
+
+COPY (
+    SELECT id, score
+    FROM public.psql_bm25s_search_prepared_query(
+        public.psql_bm25s_prepare_query(
+            'bm25_it.docs_tokens_bm25_idx'::regclass,
+            'CAT and BIRD',
+            true,
+            ARRAY['and']::text[]
+        ),
+        3,
+        NULL
+    ) h
+    JOIN bm25_it.docs_tokens d ON d.ctid = h.ctid
+    ORDER BY score DESC, id
+) TO STDOUT;
+
+COPY (
+    SELECT
+        (r).doc_ids::text,
+        (r).scores::text
+    FROM (
+        SELECT public.psql_bm25s_search_prepared_query_result(
+            public.psql_bm25s_prepare_query(
+                'bm25_it.docs_tokens_bm25_idx'::regclass,
+                'CAT and BIRD',
+                true,
+                ARRAY['and']::text[]
+            ),
+            3,
+            NULL
+        ) AS r
+    ) s
+) TO STDOUT;
+
 SELECT id
 FROM bm25_it.docs_tokens
 WHERE tokens @@ 'cat'

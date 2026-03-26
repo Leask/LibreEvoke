@@ -46,6 +46,15 @@ CREATE TYPE psql_bm25s_hit AS (
     score real
 );
 
+CREATE TYPE psql_bm25s_prepared_query AS (
+    index_name regclass,
+    query_text text,
+    lowercase boolean,
+    stopwords text[],
+    stem_english boolean,
+    fold_diacritics boolean
+);
+
 CREATE ACCESS METHOD psql_bm25s TYPE INDEX HANDLER psql_bm25s_handler;
 
 COMMENT ON ACCESS METHOD psql_bm25s IS
@@ -295,6 +304,61 @@ CREATE FUNCTION psql_bm25s_search_query_result_cfg(
 RETURNS psql_bm25s_result
 AS 'MODULE_PATHNAME', 'psql_bm25s_search_query_result_cfg'
 LANGUAGE C STABLE PARALLEL SAFE;
+
+CREATE FUNCTION psql_bm25s_prepare_query(
+    index_name regclass,
+    query_text text,
+    lowercase boolean DEFAULT false,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT false,
+    fold_diacritics boolean DEFAULT false
+)
+RETURNS psql_bm25s_prepared_query
+LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+AS $$
+    SELECT ROW($1, $2, $3, $4, $5, $6)::psql_bm25s_prepared_query
+$$;
+
+CREATE FUNCTION psql_bm25s_search_prepared_query(
+    prepared_query psql_bm25s_prepared_query,
+    k int4 DEFAULT 10,
+    weight_mask real[] DEFAULT NULL
+)
+RETURNS SETOF psql_bm25s_hit
+LANGUAGE SQL STABLE PARALLEL SAFE
+AS $$
+    SELECT *
+    FROM psql_bm25s_search_query_cfg(
+        ($1).index_name,
+        ($1).query_text,
+        $2,
+        $3,
+        ($1).lowercase,
+        ($1).stopwords,
+        ($1).stem_english,
+        ($1).fold_diacritics
+    )
+$$;
+
+CREATE FUNCTION psql_bm25s_search_prepared_query_result(
+    prepared_query psql_bm25s_prepared_query,
+    k int4 DEFAULT 10,
+    weight_mask real[] DEFAULT NULL
+)
+RETURNS psql_bm25s_result
+LANGUAGE SQL STABLE PARALLEL SAFE
+AS $$
+    SELECT psql_bm25s_search_query_result_cfg(
+        ($1).index_name,
+        ($1).query_text,
+        $2,
+        $3,
+        ($1).lowercase,
+        ($1).stopwords,
+        ($1).stem_english,
+        ($1).fold_diacritics
+    )
+$$;
 
 CREATE FUNCTION psql_bm25s_normalize_tokens(
     tokens text[],

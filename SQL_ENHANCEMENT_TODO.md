@@ -70,7 +70,7 @@ Performance notes:
 
 ## Phase 2: Prepared And Index-Bound Query Values
 
-Status: pending
+Status: active
 
 Goals:
 
@@ -80,11 +80,13 @@ Goals:
 
 Candidate work:
 
-- [ ] design a typed query value for raw-query search
-- [ ] bind prepared query values to an explicit index context
-- [ ] add SQL constructors for prepared query values
-- [ ] expose result-returning search functions that accept prepared
+- [x] design a typed query value for raw-query search
+- [x] bind prepared query values to an explicit index context
+- [x] add SQL constructors for prepared query values
+- [x] expose result-returning search functions that accept prepared
   query values directly
+- [ ] evaluate whether prepared query values should also gain a more
+  compact SQL-facing alias layer
 
 Performance notes:
 
