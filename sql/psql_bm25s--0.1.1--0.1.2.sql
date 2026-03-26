@@ -185,6 +185,24 @@ AS $$
     )
 $$;
 
+CREATE FUNCTION psql_bm25s_match_query(
+    doc_tokens text[],
+    index_name regclass,
+    query_text text,
+    lowercase boolean DEFAULT false,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT false,
+    fold_diacritics boolean DEFAULT false
+)
+RETURNS boolean
+LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+AS $$
+    SELECT psql_bm25s_match_prepared_query(
+        $1,
+        psql_bm25s_query($2, $3, $4, $5, $6, $7)
+    )
+$$;
+
 CREATE FUNCTION psql_bm25s_match_prepared_query_op(
     doc_tokens text[],
     prepared_query psql_bm25s_prepared_query
@@ -238,5 +256,23 @@ AS $$
         ($2).stopwords,
         ($2).stem_english,
         ($2).fold_diacritics
+    )
+$$;
+
+CREATE FUNCTION psql_bm25s_score_query(
+    doc_tokens text[],
+    index_name regclass,
+    query_text text,
+    lowercase boolean DEFAULT false,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT false,
+    fold_diacritics boolean DEFAULT false
+)
+RETURNS float8
+LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+AS $$
+    SELECT psql_bm25s_score_prepared_query(
+        $1,
+        psql_bm25s_query($2, $3, $4, $5, $6, $7)
     )
 $$;

@@ -47,6 +47,8 @@ Prepared/index-bound query values:
 - `psql_bm25s_hits(...)`
 - `psql_bm25s_query_hits(...)`
 - `psql_bm25s_match_prepared_query(...)`
+- `psql_bm25s_match_query(...)`
+- `psql_bm25s_score_query(...)`
 - `psql_bm25s_score_prepared_query(...)`
 
 These let SQL bind a parsed query configuration to an explicit index
@@ -111,6 +113,8 @@ Important:
 - the local score helpers are document-local convenience helpers
 - they use the existing local token-score path
 - they are not the canonical exact BM25 retrieval contract
+- wrappers that take `index_name, query_text, ...` are thin convenience
+  layers over prepared-query helpers, not a separate scoring model
 
 ## Standalone Builder / Value APIs
 

@@ -47,7 +47,9 @@ That prepared value can then be executed through:
 - `psql_bm25s_search_prepared_query_result(...)`
 - `psql_bm25s_search(...)`
 - `psql_bm25s_search_result(...)`
+- `psql_bm25s_match_query(...)`
 - `psql_bm25s_match_prepared_query(...)`
+- `psql_bm25s_score_query(...)`
 - `psql_bm25s_score_prepared_query(...)`
 
 This is a structured SQL wrapper, not a new scoring model. It keeps the
@@ -57,6 +59,9 @@ implementation as the corresponding `_cfg(...)` search functions.
 The local match and score helpers are document-local helpers. They are
 useful for SQL composition and diagnostics, but they are not a
 replacement for the canonical top-k retrieval path.
+
+The `index_name, query_text, ...` forms are thin wrappers over the
+prepared-query variants.
 
 In particular, the local score helpers should be read as:
 
