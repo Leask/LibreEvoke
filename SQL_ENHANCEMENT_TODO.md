@@ -102,7 +102,7 @@ Performance notes:
 
 ## Phase 3: Score-Carrying Table-Returning APIs
 
-Status: pending
+Status: active
 
 Goals:
 
@@ -114,8 +114,8 @@ Goals:
 
 Candidate work:
 
-- [ ] design score-carrying result relations around the canonical path
-- [ ] expose SQL helpers that return `id, score` in one call
+- [x] design score-carrying result relations around the canonical path
+- [x] expose SQL helpers that return score-carrying hits
 - [ ] document why this is preferred over any future scalar score API
 
 Performance notes:

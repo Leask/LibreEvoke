@@ -257,6 +257,38 @@ COPY (
 ) TO STDOUT;
 
 COPY (
+    SELECT id, score
+    FROM public.psql_bm25s_hits(
+        public.psql_bm25s_query(
+            'bm25_it.docs_tokens_bm25_idx'::regclass,
+            'CAT and BIRD',
+            true,
+            ARRAY['and']::text[]
+        ),
+        3,
+        NULL
+    ) h
+    JOIN bm25_it.docs_tokens d ON d.ctid = h.ctid
+    ORDER BY score DESC, id
+) TO STDOUT;
+
+COPY (
+    SELECT id, score
+    FROM public.psql_bm25s_query_hits(
+        'bm25_it.docs_tokens_bm25_idx'::regclass,
+        'CAT and BIRD',
+        3,
+        NULL,
+        true,
+        ARRAY['and']::text[],
+        false,
+        false
+    ) h
+    JOIN bm25_it.docs_tokens d ON d.ctid = h.ctid
+    ORDER BY score DESC, id
+) TO STDOUT;
+
+COPY (
     SELECT
         (r).doc_ids::text,
         (r).scores::text

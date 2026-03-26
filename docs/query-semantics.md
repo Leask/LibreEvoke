@@ -114,6 +114,23 @@ Outside that access-method path:
 So `<=>` should be understood as planner/operator integration, not the
 definition of BM25 semantics everywhere.
 
+## Score-Carrying SQL Results
+
+When a caller needs "the rows for this query" and "the score for each
+row" together, the preferred SQL surface is:
+
+- `psql_bm25s_hits(prepared_query, ...)`
+- `psql_bm25s_query_hits(index_name, query_text, ...)`
+
+These return `psql_bm25s_hit` rows with:
+
+- `ctid`
+- `doc_id`
+- `score`
+
+That keeps scoring tied to the canonical top-k retrieval path instead of
+reconstructing scores row by row later.
+
 ## Query-Time Normalization
 
 Optional normalization controls are explicit, not silent defaults:

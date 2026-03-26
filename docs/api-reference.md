@@ -42,11 +42,27 @@ Prepared/index-bound query values:
 - `psql_bm25s_search_prepared_query_result(...)`
 - `psql_bm25s_search(...)`
 - `psql_bm25s_search_result(...)`
+- `psql_bm25s_hits(...)`
+- `psql_bm25s_query_hits(...)`
 - `psql_bm25s_match_prepared_query(...)`
 - `psql_bm25s_score_prepared_query(...)`
 
 These let SQL bind a parsed query configuration to an explicit index
 context without changing the canonical execution path.
+
+Recommended score-carrying SQL surface:
+
+- `psql_bm25s_hits(...)`
+- `psql_bm25s_query_hits(...)`
+
+These return `psql_bm25s_hit`, which carries:
+
+- `ctid`
+- `doc_id`
+- `score`
+
+The intended pattern is to join `ctid` back to application rows when a
+query needs both row data and the query-time score.
 
 ## Operators
 

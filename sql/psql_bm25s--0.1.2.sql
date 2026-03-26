@@ -366,6 +366,44 @@ AS $$
     FROM psql_bm25s_search_prepared_query($1, $2, $3)
 $$;
 
+CREATE FUNCTION psql_bm25s_hits(
+    prepared_query psql_bm25s_prepared_query,
+    k int4 DEFAULT 10,
+    weight_mask real[] DEFAULT NULL
+)
+RETURNS SETOF psql_bm25s_hit
+LANGUAGE SQL STABLE PARALLEL SAFE
+AS $$
+    SELECT *
+    FROM psql_bm25s_search_prepared_query($1, $2, $3)
+$$;
+
+CREATE FUNCTION psql_bm25s_query_hits(
+    index_name regclass,
+    query_text text,
+    k int4 DEFAULT 10,
+    weight_mask real[] DEFAULT NULL,
+    lowercase boolean DEFAULT false,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT false,
+    fold_diacritics boolean DEFAULT false
+)
+RETURNS SETOF psql_bm25s_hit
+LANGUAGE SQL STABLE PARALLEL SAFE
+AS $$
+    SELECT *
+    FROM psql_bm25s_search_query_cfg(
+        $1,
+        $2,
+        $3,
+        $4,
+        $5,
+        $6,
+        $7,
+        $8
+    )
+$$;
+
 CREATE FUNCTION psql_bm25s_search_prepared_query_result(
     prepared_query psql_bm25s_prepared_query,
     k int4 DEFAULT 10,
