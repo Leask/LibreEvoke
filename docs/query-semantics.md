@@ -136,6 +136,14 @@ the operator family.
 So `<=>` should be understood as planner/operator integration, not the
 definition of BM25 semantics everywhere.
 
+If a caller wants a compact summary of which filter/rank shape is
+eligible for a given index, use:
+
+- `psql_bm25s_fast_path_advice(index_name)`
+
+It reports the key type, the supported SQL surfaces, and the
+recommended filter/order shape without changing planner behavior.
+
 ## Score-Carrying SQL Results
 
 When a caller needs "the rows for this query" and "the score for each

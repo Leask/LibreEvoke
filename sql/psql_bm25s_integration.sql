@@ -22,6 +22,26 @@ SELECT public.psql_bm25s_index_describe('bm25_it.docs_tokens_bm25_idx'::regclass
 SELECT public.psql_bm25s_index_maintenance_state(
     'bm25_it.docs_tokens_bm25_idx'::regclass
 );
+
+COPY (
+    WITH advice AS (
+        SELECT public.psql_bm25s_fast_path_advice(
+            'bm25_it.docs_tokens_bm25_idx'::regclass
+        ) AS advice
+    )
+    SELECT
+        advice->>'access_method',
+        advice->>'doc_type',
+        advice->>'supports_plain_match',
+        advice->>'supports_prepared_match',
+        advice->>'supports_ordering',
+        advice->>'supports_filtered_ranked',
+        advice->>'canonical_api',
+        advice->>'recommended_filter',
+        advice->>'recommended_order'
+    FROM advice
+) TO STDOUT;
+
 SELECT public.psql_bm25s_describe(public.psql_bm25s_index_value('bm25_it.docs_tokens_bm25_idx'::regclass));
 SELECT public.psql_bm25s_describe(
     (
@@ -986,6 +1006,25 @@ INSERT INTO docs_ids_auto VALUES (5, ARRAY[0,4]);
 SELECT public.psql_bm25s_index_describe(
     'bm25_it.docs_ids_auto_bm25_idx'::regclass
 );
+
+COPY (
+    WITH advice AS (
+        SELECT public.psql_bm25s_fast_path_advice(
+            'bm25_it.docs_ids_auto_bm25_idx'::regclass
+        ) AS advice
+    )
+    SELECT
+        advice->>'access_method',
+        advice->>'doc_type',
+        advice->>'supports_plain_match',
+        advice->>'supports_prepared_match',
+        advice->>'supports_ordering',
+        advice->>'supports_filtered_ranked',
+        advice->>'canonical_api',
+        COALESCE(advice->>'recommended_filter', '<null>'),
+        advice->>'recommended_order'
+    FROM advice
+) TO STDOUT;
 SELECT public.psql_bm25s_index_maintenance_state(
     'bm25_it.docs_ids_auto_bm25_idx'::regclass
 );

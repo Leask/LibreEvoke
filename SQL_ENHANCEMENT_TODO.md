@@ -145,7 +145,7 @@ Goals:
 Candidate work:
 
 - [ ] broaden index-aware filtered ranked execution where practical
-- [ ] add clearer diagnostics or helper functions for fast-path
+- [x] add clearer diagnostics or helper functions for fast-path
   eligibility
 - [ ] expand docs around filtered ranked SQL shapes
 

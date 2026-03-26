@@ -93,6 +93,102 @@ RETURNS text
 AS 'MODULE_PATHNAME', 'psql_bm25s_recommend_maintenance_policy'
 LANGUAGE C STABLE PARALLEL SAFE;
 
+CREATE FUNCTION psql_bm25s_fast_path_advice(index_name regclass)
+RETURNS jsonb
+LANGUAGE SQL STABLE PARALLEL SAFE
+AS $$
+    WITH idx AS (
+        SELECT
+            am.amname AS access_method,
+            a.atttypid::regtype::text AS doc_type
+        FROM pg_class idx
+        JOIN pg_am am
+            ON am.oid = idx.relam
+        LEFT JOIN pg_attribute a
+            ON a.attrelid = idx.oid
+           AND a.attnum = 1
+           AND NOT a.attisdropped
+        WHERE idx.oid = $1
+    )
+    SELECT CASE
+        WHEN access_method <> 'psql_bm25s' THEN
+            jsonb_build_object(
+                'index_name', $1::text,
+                'access_method', access_method,
+                'doc_type', doc_type,
+                'supports_plain_match', false,
+                'supports_prepared_match', false,
+                'supports_ordering', false,
+                'supports_filtered_ranked', false,
+                'canonical_api', NULL,
+                'recommended_filter', NULL,
+                'recommended_order', NULL,
+                'notes', to_jsonb(ARRAY[
+                    'Index does not use the psql_bm25s access method.'
+                ]::text[])
+            )
+        WHEN doc_type = 'text[]' THEN
+            jsonb_build_object(
+                'index_name', $1::text,
+                'access_method', access_method,
+                'doc_type', doc_type,
+                'supports_plain_match', true,
+                'supports_prepared_match', true,
+                'supports_ordering', true,
+                'supports_filtered_ranked', true,
+                'canonical_api',
+                    'psql_bm25s_search_result(index_name, query_text, ...)',
+                'recommended_filter',
+                    'tokens @@@ psql_bm25s_query(index_name, query_text, ...)',
+                'recommended_order',
+                    'ORDER BY tokens <=> psql_bm25s_order_tokens(index_name, query_text, ...) ASC LIMIT k',
+                'notes', to_jsonb(ARRAY[
+                    '@@ is a boolean text predicate.',
+                    '@@@ is the structured prepared-query predicate.',
+                    '<=> aligns to BM25 ordering only when PostgreSQL uses a real psql_bm25s index scan.',
+                    'For filtered ranked SQL, prefer @@@ plus psql_bm25s_order_tokens(index_name, query_text, ...).'
+                ]::text[])
+            )
+        WHEN doc_type IN ('integer[]', 'int4[]') THEN
+            jsonb_build_object(
+                'index_name', $1::text,
+                'access_method', access_method,
+                'doc_type', doc_type,
+                'supports_plain_match', false,
+                'supports_prepared_match', false,
+                'supports_ordering', true,
+                'supports_filtered_ranked', false,
+                'canonical_api',
+                    'psql_bm25s_search_ids_result(index_name, query_ids, ...)',
+                'recommended_filter', NULL,
+                'recommended_order',
+                    'ORDER BY token_ids <=> query_ids ASC LIMIT k',
+                'notes', to_jsonb(ARRAY[
+                    'int4[] indexes only expose ordered retrieval through <=>.',
+                    'No @@ or @@@ predicate operators are defined for int4[] indexes.',
+                    'Use the ids result API for the clearest exact BM25 contract.'
+                ]::text[])
+            )
+        ELSE
+            jsonb_build_object(
+                'index_name', $1::text,
+                'access_method', access_method,
+                'doc_type', doc_type,
+                'supports_plain_match', false,
+                'supports_prepared_match', false,
+                'supports_ordering', false,
+                'supports_filtered_ranked', false,
+                'canonical_api', NULL,
+                'recommended_filter', NULL,
+                'recommended_order', NULL,
+                'notes', to_jsonb(ARRAY[
+                    'Unrecognized psql_bm25s index key type.'
+                ]::text[])
+            )
+    END
+    FROM idx
+$$;
+
 CREATE FUNCTION psql_bm25s_refresh_index(index_name regclass)
 RETURNS text
 AS 'MODULE_PATHNAME', 'psql_bm25s_refresh_index'

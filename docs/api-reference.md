@@ -38,6 +38,7 @@ Prepared/index-bound query values:
 
 - `psql_bm25s_prepare_query(...)`
 - `psql_bm25s_query(...)`
+- `psql_bm25s_fast_path_advice(index_name)`
 - `psql_bm25s_search_prepared_query(...)`
 - `psql_bm25s_search_prepared_query_result(...)`
 - `psql_bm25s_search(...)`
@@ -54,6 +55,14 @@ Prepared/index-bound query values:
 
 These let SQL bind a parsed query configuration to an explicit index
 context without changing the canonical execution path.
+
+`psql_bm25s_fast_path_advice(index_name)` returns a JSON summary of:
+
+- the index key type
+- which predicate/order surfaces are supported
+- whether filtered ranked SQL is eligible
+- the canonical API
+- the recommended SQL filter/order shape
 
 Short raw-query overloads also exist for:
 
@@ -111,6 +120,8 @@ Important:
 - if you need the clearest exact BM25 contract regardless of planner
   shape, prefer `psql_bm25s_search_tokens_result(...)` or
   `psql_bm25s_search_ids_result(...)`
+- use `psql_bm25s_fast_path_advice(index_name)` when you want a compact
+  summary of which SQL shapes are eligible for that index
 
 ## Text Processing Helpers
 
