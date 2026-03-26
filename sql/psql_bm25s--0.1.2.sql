@@ -414,6 +414,23 @@ AS $$
     )
 $$;
 
+CREATE FUNCTION psql_bm25s_match_prepared_query_op(
+    doc_tokens text[],
+    prepared_query psql_bm25s_prepared_query
+)
+RETURNS boolean
+AS 'MODULE_PATHNAME', 'psql_bm25s_match_prepared_query_op'
+LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+
+CREATE OPERATOR @@@ (
+    LEFTARG = text[],
+    RIGHTARG = psql_bm25s_prepared_query,
+    PROCEDURE = psql_bm25s_match_prepared_query_op
+);
+
+ALTER OPERATOR FAMILY psql_bm25s_text_array_ops USING psql_bm25s
+    ADD OPERATOR 1 @@@ (text[], psql_bm25s_prepared_query);
+
 CREATE FUNCTION psql_bm25s_score_query_tokens(
     doc_tokens text[],
     query_text text,

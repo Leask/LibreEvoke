@@ -53,6 +53,7 @@ context without changing the canonical execution path.
 Document predicate:
 
 - `tokens @@ 'query text'`
+- `tokens @@@ psql_bm25s_query(...)`
 
 Ordered retrieval surface:
 
@@ -62,6 +63,7 @@ Ordered retrieval surface:
 Important:
 
 - `@@` is a boolean document-match predicate
+- `@@@` is the prepared-query boolean predicate
 - `@@` is useful for filtering, not for ranking
 - `<=>` is only true BM25 ordering when PostgreSQL chooses a real
   `psql_bm25s` index scan

@@ -308,6 +308,18 @@ COPY (
 ) TO STDOUT;
 
 COPY (
+    SELECT id
+    FROM bm25_it.docs_tokens
+    WHERE tokens @@@ public.psql_bm25s_query(
+        'bm25_it.docs_tokens_bm25_idx'::regclass,
+        'CAT and BIRD',
+        true,
+        ARRAY['and']::text[]
+    )
+    ORDER BY id
+) TO STDOUT;
+
+COPY (
     SELECT id, public.psql_bm25s_score_query_tokens(
         tokens,
         'CAT and BIRD',
@@ -380,10 +392,19 @@ SELECT id
 FROM bm25_it.docs_tokens
 WHERE tokens @@ 'cat';
 
+\pset format unaligned
+\pset tuples_only on
+EXPLAIN (COSTS OFF)
 SELECT id
 FROM bm25_it.docs_tokens
-WHERE tokens @@ 'cat'
-ORDER BY id;
+WHERE tokens @@@ public.psql_bm25s_query(
+    'bm25_it.docs_tokens_bm25_idx'::regclass,
+    'CAT and BIRD',
+    true,
+    ARRAY['and']::text[]
+);
+\pset format aligned
+\pset tuples_only off
 
 SELECT id
 FROM bm25_it.docs_tokens

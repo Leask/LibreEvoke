@@ -57,8 +57,7 @@ Goals:
 Candidate work:
 
 - [ ] add explicit wrapper functions for common ranked query shapes
-- [ ] evaluate whether a limited `@@@`-style raw-query entry point can
-  be added as a thin wrapper over the current parser
+- [x] add a limited prepared-query `@@@` predicate surface
 - [ ] make wrapper naming and semantics explicit in docs so users know
   which surfaces are canonical and which are convenience layers
 
@@ -67,6 +66,7 @@ Completed on this branch so far:
 - [x] add concise prepared-query constructor aliases
 - [x] add concise prepared-query execution aliases
 - [x] add document-local prepared-query match and score helpers
+- [x] add index-aware prepared-query `@@@` filtering
 
 Performance notes:
 

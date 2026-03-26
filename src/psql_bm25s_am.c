@@ -256,6 +256,16 @@ static void psql_bm25s_am_scan_init_query_match_ordered(
     IndexScanDesc scan,
     psql_bm25s_am_scan_opaque *opaque
 );
+static void psql_bm25s_am_parse_prepared_query_datum(
+    Datum prepared_datum,
+    Oid expected_index_oid,
+    psql_bm25s_query *query_out
+);
+static void psql_bm25s_am_parse_scan_query_key(
+    Relation indexRelation,
+    ScanKey key,
+    psql_bm25s_query *query_out
+);
 static void psql_bm25s_am_init_ranked_from_doc_ids(
     const uint32_t *doc_ids,
     size_t doc_len,
@@ -7443,13 +7453,164 @@ psql_bm25s_am_filter_phrase_candidate_ids(
 }
 
 static void
+psql_bm25s_am_parse_prepared_query_datum(
+    Datum prepared_datum,
+    Oid expected_index_oid,
+    psql_bm25s_query *query_out
+)
+{
+    bool is_null = false;
+    HeapTupleHeader prepared;
+    Datum index_name_datum;
+    Datum query_text_datum;
+    Datum lowercase_datum;
+    Datum stopwords_datum;
+    Datum stem_english_datum;
+    Datum fold_diacritics_datum;
+    Oid index_oid;
+    text *query_text;
+    bool lowercase;
+    ArrayType *stopwords_array;
+    bool stem_english;
+    bool fold_diacritics;
+
+    prepared = DatumGetHeapTupleHeader(prepared_datum);
+
+    index_name_datum = GetAttributeByName(prepared, "index_name", &is_null);
+    if (is_null)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("prepared query index_name cannot be NULL")
+            )
+        );
+    }
+    index_oid = DatumGetObjectId(index_name_datum);
+    if (OidIsValid(expected_index_oid) && index_oid != expected_index_oid)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("prepared query is bound to a different index")
+            )
+        );
+    }
+
+    query_text_datum = GetAttributeByName(
+        prepared,
+        "query_text",
+        &is_null
+    );
+    if (is_null)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("prepared query query_text cannot be NULL")
+            )
+        );
+    }
+    query_text = DatumGetTextPP(query_text_datum);
+
+    lowercase_datum = GetAttributeByName(
+        prepared,
+        "lowercase",
+        &is_null
+    );
+    if (is_null)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("prepared query lowercase cannot be NULL")
+            )
+        );
+    }
+    lowercase = DatumGetBool(lowercase_datum);
+
+    stopwords_datum = GetAttributeByName(
+        prepared,
+        "stopwords",
+        &is_null
+    );
+    stopwords_array = is_null ? NULL : DatumGetArrayTypeP(stopwords_datum);
+
+    stem_english_datum = GetAttributeByName(
+        prepared,
+        "stem_english",
+        &is_null
+    );
+    if (is_null)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("prepared query stem_english cannot be NULL")
+            )
+        );
+    }
+    stem_english = DatumGetBool(stem_english_datum);
+
+    fold_diacritics_datum = GetAttributeByName(
+        prepared,
+        "fold_diacritics",
+        &is_null
+    );
+    if (is_null)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("prepared query fold_diacritics cannot be NULL")
+            )
+        );
+    }
+    fold_diacritics = DatumGetBool(fold_diacritics_datum);
+
+    psql_bm25s_am_parse_raw_query_pg_options(
+        query_text,
+        lowercase,
+        stem_english,
+        fold_diacritics,
+        stopwords_array,
+        query_out
+    );
+}
+
+static void
+psql_bm25s_am_parse_scan_query_key(
+    Relation indexRelation,
+    ScanKey key,
+    psql_bm25s_query *query_out
+)
+{
+    bool is_prepared;
+
+    is_prepared =
+        OidIsValid(key->sk_subtype) && key->sk_subtype != TEXTOID;
+    if (!is_prepared)
+    {
+        text *query_text = DatumGetTextPP(key->sk_argument);
+
+        psql_bm25s_am_parse_raw_query(query_text, query_out);
+        return;
+    }
+
+    psql_bm25s_am_parse_prepared_query_datum(
+        key->sk_argument,
+        RelationGetRelid(indexRelation),
+        query_out
+    );
+}
+
+static void
 psql_bm25s_am_scan_init_query_match(
     IndexScanDesc scan,
     psql_bm25s_am_scan_opaque *opaque
 )
 {
     Oid source_type;
-    text *query_text;
     Snapshot snapshot;
     psql_bm25s_query query;
     psql_bm25s_am_query_plan plan;
@@ -7506,9 +7667,12 @@ psql_bm25s_am_scan_init_query_match(
         &opaque->visibility
     );
 
-    query_text = DatumGetTextPP(scan->keyData[0].sk_argument);
     psql_bm25s_am_query_plan_init(&plan);
-    psql_bm25s_am_parse_raw_query(query_text, &query);
+    psql_bm25s_am_parse_scan_query_key(
+        scan->indexRelation,
+        &scan->keyData[0],
+        &query
+    );
     if (query.len == 0)
     {
         psql_bm25s_query_free(&query);
@@ -7794,7 +7958,6 @@ psql_bm25s_am_scan_init_query_match_ordered(
 {
     Oid source_type;
     Snapshot snapshot;
-    text *query_text;
     ArrayType *query_array;
     psql_bm25s_query query;
     psql_bm25s_am_query_plan plan;
@@ -7867,9 +8030,12 @@ psql_bm25s_am_scan_init_query_match_ordered(
         &opaque->visibility
     );
 
-    query_text = DatumGetTextPP(scan->keyData[0].sk_argument);
     psql_bm25s_am_query_plan_init(&plan);
-    psql_bm25s_am_parse_raw_query(query_text, &query);
+    psql_bm25s_am_parse_scan_query_key(
+        scan->indexRelation,
+        &scan->keyData[0],
+        &query
+    );
     if (query.len == 0)
     {
         psql_bm25s_query_free(&query);
@@ -8080,6 +8246,36 @@ psql_bm25s_match_query_tokens(PG_FUNCTION_ARGS)
         stem_english,
         fold_diacritics,
         stopwords_array,
+        &query
+    );
+    matched = psql_bm25s_am_doc_matches_query(
+        doc_tokens,
+        doc_len,
+        &query,
+        NULL
+    );
+
+    psql_bm25s_am_free_query_tokens(doc_tokens, doc_len);
+    psql_bm25s_query_free(&query);
+
+    PG_RETURN_BOOL(matched);
+}
+
+PG_FUNCTION_INFO_V1(psql_bm25s_match_prepared_query_op);
+Datum
+psql_bm25s_match_prepared_query_op(PG_FUNCTION_ARGS)
+{
+    ArrayType *doc_array = PG_GETARG_ARRAYTYPE_P(0);
+    Datum prepared_datum = PG_GETARG_DATUM(1);
+    char **doc_tokens;
+    size_t doc_len = 0;
+    psql_bm25s_query query;
+    bool matched;
+
+    doc_tokens = psql_bm25s_am_read_doc_tokens(doc_array, &doc_len);
+    psql_bm25s_am_parse_prepared_query_datum(
+        prepared_datum,
+        InvalidOid,
         &query
     );
     matched = psql_bm25s_am_doc_matches_query(

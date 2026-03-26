@@ -83,6 +83,19 @@ It supports:
 It can participate in index-aware filtering when PostgreSQL plans a
 matching index path.
 
+## @@@ Prepared Predicate
+
+`tokens @@@ psql_bm25s_query(...)` is:
+
+- a prepared-query boolean predicate
+- bound to an explicit `psql_bm25s` index
+- a more SQL-native raw-query entry surface than direct helper calls
+
+Unlike `@@`, the right-hand side is not plain text. It is a
+`psql_bm25s_prepared_query` value, which keeps the operator family
+distinct and preserves index-aware filtering without pretending to be a
+drop-in text predicate.
+
 ## <=> Ordered Retrieval
 
 `<=>` is an ordered retrieval surface, not the canonical BM25 API in all
