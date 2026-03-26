@@ -42,6 +42,8 @@ Prepared/index-bound query values:
 - `psql_bm25s_search_prepared_query_result(...)`
 - `psql_bm25s_search(...)`
 - `psql_bm25s_search_result(...)`
+- `psql_bm25s_match_prepared_query(...)`
+- `psql_bm25s_score_prepared_query(...)`
 
 These let SQL bind a parsed query configuration to an explicit index
 context without changing the canonical execution path.
@@ -72,10 +74,19 @@ Important:
 - `psql_bm25s_tokenize_text(text, ...)`
 - `psql_bm25s_normalize_tokens(text[], ...)`
 - `psql_bm25s_match_query_tokens(text[], text, ...)`
+- `psql_bm25s_match_prepared_query(text[], psql_bm25s_prepared_query)`
+- `psql_bm25s_score_query_tokens(text[], text, ...)`
+- `psql_bm25s_score_prepared_query(text[], psql_bm25s_prepared_query)`
 - `psql_bm25s_highlight_tokens(text[], text, ...)`
 - `psql_bm25s_snippet_tokens(text[], text, ...)`
 - `psql_bm25s_highlight_tokens_cfg(...)`
 - `psql_bm25s_snippet_tokens_cfg(...)`
+
+Important:
+
+- the local score helpers are document-local convenience helpers
+- they use the existing local token-score path
+- they are not the canonical exact BM25 retrieval contract
 
 ## Standalone Builder / Value APIs
 

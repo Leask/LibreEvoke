@@ -47,10 +47,22 @@ That prepared value can then be executed through:
 - `psql_bm25s_search_prepared_query_result(...)`
 - `psql_bm25s_search(...)`
 - `psql_bm25s_search_result(...)`
+- `psql_bm25s_match_prepared_query(...)`
+- `psql_bm25s_score_prepared_query(...)`
 
 This is a structured SQL wrapper, not a new scoring model. It keeps the
 same normalization controls and routes into the same exact retrieval
 implementation as the corresponding `_cfg(...)` search functions.
+
+The local match and score helpers are document-local helpers. They are
+useful for SQL composition and diagnostics, but they are not a
+replacement for the canonical top-k retrieval path.
+
+In particular, the local score helpers should be read as:
+
+- explicit local scoring conveniences
+- based on the current document-local token score path
+- not a promise of exact corpus-level BM25 ranking semantics
 
 ## @@ Predicate
 

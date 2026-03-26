@@ -66,6 +66,7 @@ Completed on this branch so far:
 
 - [x] add concise prepared-query constructor aliases
 - [x] add concise prepared-query execution aliases
+- [x] add document-local prepared-query match and score helpers
 
 Performance notes:
 

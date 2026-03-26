@@ -385,6 +385,53 @@ COPY (
     ) s
 ) TO STDOUT;
 {2,0,1}	{0.8190589,0.3412417,0}
+COPY (
+    SELECT id
+    FROM bm25_it.docs_tokens
+    WHERE public.psql_bm25s_match_prepared_query(
+        tokens,
+        public.psql_bm25s_query(
+            'bm25_it.docs_tokens_bm25_idx'::regclass,
+            'CAT and BIRD',
+            true,
+            ARRAY['and']::text[]
+        )
+    )
+    ORDER BY id
+) TO STDOUT;
+1
+3
+COPY (
+    SELECT id, public.psql_bm25s_score_query_tokens(
+        tokens,
+        'CAT and BIRD',
+        true,
+        ARRAY['and']::text[]
+    )
+    FROM bm25_it.docs_tokens
+    ORDER BY id
+) TO STDOUT;
+1	1
+2	0
+3	2
+4	0
+COPY (
+    SELECT id, public.psql_bm25s_score_prepared_query(
+        tokens,
+        public.psql_bm25s_query(
+            'bm25_it.docs_tokens_bm25_idx'::regclass,
+            'CAT and BIRD',
+            true,
+            ARRAY['and']::text[]
+        )
+    )
+    FROM bm25_it.docs_tokens
+    ORDER BY id
+) TO STDOUT;
+1	1
+2	0
+3	2
+4	0
 SELECT id
 FROM bm25_it.docs_tokens
 WHERE tokens @@ 'cat'

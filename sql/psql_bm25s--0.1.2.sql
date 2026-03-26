@@ -397,6 +397,62 @@ AS $$
     SELECT psql_bm25s_search_prepared_query_result($1, $2, $3)
 $$;
 
+CREATE FUNCTION psql_bm25s_match_prepared_query(
+    doc_tokens text[],
+    prepared_query psql_bm25s_prepared_query
+)
+RETURNS boolean
+LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+AS $$
+    SELECT psql_bm25s_match_query_tokens(
+        $1,
+        ($2).query_text,
+        ($2).lowercase,
+        ($2).stopwords,
+        ($2).stem_english,
+        ($2).fold_diacritics
+    )
+$$;
+
+CREATE FUNCTION psql_bm25s_score_query_tokens(
+    doc_tokens text[],
+    query_text text,
+    lowercase boolean DEFAULT false,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT false,
+    fold_diacritics boolean DEFAULT false
+)
+RETURNS float8
+LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+AS $$
+    WITH query_tokens AS (
+        SELECT psql_bm25s_tokenize_text($2, $3, $4, $5, $6) AS tokens
+    )
+    SELECT CASE
+        WHEN COALESCE(array_ndims($1), 0) <> 1 THEN 0::float8
+        WHEN COALESCE(array_ndims(tokens), 0) <> 1 THEN 0::float8
+        ELSE -psql_bm25s_score_tokens_op($1, tokens)
+    END
+    FROM query_tokens
+$$;
+
+CREATE FUNCTION psql_bm25s_score_prepared_query(
+    doc_tokens text[],
+    prepared_query psql_bm25s_prepared_query
+)
+RETURNS float8
+LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+AS $$
+    SELECT psql_bm25s_score_query_tokens(
+        $1,
+        ($2).query_text,
+        ($2).lowercase,
+        ($2).stopwords,
+        ($2).stem_english,
+        ($2).fold_diacritics
+    )
+$$;
+
 CREATE FUNCTION psql_bm25s_normalize_tokens(
     tokens text[],
     lowercase boolean DEFAULT true,
