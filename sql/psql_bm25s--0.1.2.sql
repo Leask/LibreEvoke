@@ -314,7 +314,7 @@ CREATE FUNCTION psql_bm25s_prepare_query(
     fold_diacritics boolean DEFAULT false
 )
 RETURNS psql_bm25s_prepared_query
-LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+LANGUAGE SQL IMMUTABLE PARALLEL SAFE
 AS $$
     SELECT ROW($1, $2, $3, $4, $5, $6)::psql_bm25s_prepared_query
 $$;
@@ -328,7 +328,7 @@ CREATE FUNCTION psql_bm25s_query(
     fold_diacritics boolean DEFAULT false
 )
 RETURNS psql_bm25s_prepared_query
-LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+LANGUAGE SQL IMMUTABLE PARALLEL SAFE
 AS $$
     SELECT psql_bm25s_prepare_query($1, $2, $3, $4, $5, $6)
 $$;
@@ -364,6 +364,21 @@ LANGUAGE SQL STABLE PARALLEL SAFE
 AS $$
     SELECT *
     FROM psql_bm25s_search_prepared_query($1, $2, $3)
+$$;
+
+CREATE FUNCTION psql_bm25s_order_tokens(
+    prepared_query psql_bm25s_prepared_query
+)
+RETURNS text[]
+LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+AS $$
+    SELECT psql_bm25s_tokenize_text(
+        ($1).query_text,
+        ($1).lowercase,
+        ($1).stopwords,
+        ($1).stem_english,
+        ($1).fold_diacritics
+    )
 $$;
 
 CREATE FUNCTION psql_bm25s_hits(
@@ -478,7 +493,7 @@ CREATE FUNCTION psql_bm25s_score_query_tokens(
     fold_diacritics boolean DEFAULT false
 )
 RETURNS float8
-LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+LANGUAGE SQL IMMUTABLE PARALLEL SAFE
 AS $$
     WITH query_tokens AS (
         SELECT psql_bm25s_tokenize_text($2, $3, $4, $5, $6) AS tokens

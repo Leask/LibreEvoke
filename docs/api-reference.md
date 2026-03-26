@@ -42,6 +42,7 @@ Prepared/index-bound query values:
 - `psql_bm25s_search_prepared_query_result(...)`
 - `psql_bm25s_search(...)`
 - `psql_bm25s_search_result(...)`
+- `psql_bm25s_order_tokens(prepared_query)`
 - `psql_bm25s_hits(...)`
 - `psql_bm25s_query_hits(...)`
 - `psql_bm25s_match_prepared_query(...)`
@@ -75,11 +76,14 @@ Ordered retrieval surface:
 
 - `ORDER BY tokens <=> ... ASC LIMIT k`
 - `ORDER BY token_ids <=> ... ASC LIMIT k`
+- `ORDER BY tokens <=> psql_bm25s_order_tokens(psql_bm25s_query(...))`
 
 Important:
 
 - `@@` is a boolean document-match predicate
 - `@@@` is the prepared-query boolean predicate
+- if you want prepared-query filtering and SQL-native ranking together,
+  use `@@@` plus `psql_bm25s_order_tokens(prepared_query)`
 - `@@` is useful for filtering, not for ranking
 - `<=>` is only true BM25 ordering when PostgreSQL chooses a real
   `psql_bm25s` index scan

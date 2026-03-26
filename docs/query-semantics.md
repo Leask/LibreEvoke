@@ -111,6 +111,15 @@ Outside that access-method path:
   overlap-based distance
 - it is not the same thing as exact BM25 scoring
 
+When the caller already has a `psql_bm25s_prepared_query`, the intended
+SQL-native bridge into ordered retrieval is:
+
+- `ORDER BY tokens <=> psql_bm25s_order_tokens(prepared_query) ASC`
+
+That keeps the actual ordering operator on the existing `text[]` query
+token path, instead of introducing a new order-only query type inside
+the operator family.
+
 So `<=>` should be understood as planner/operator integration, not the
 definition of BM25 semantics everywhere.
 

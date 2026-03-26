@@ -350,6 +350,22 @@ COPY (
 1	0.3412417
 2	0
 COPY (
+    SELECT public.psql_bm25s_query(
+        'bm25_it.docs_tokens_bm25_idx'::regclass,
+        'bird cat missing'
+    ) IS NULL
+) TO STDOUT;
+f
+COPY (
+    SELECT public.psql_bm25s_order_tokens(
+        public.psql_bm25s_query(
+            'bm25_it.docs_tokens_bm25_idx'::regclass,
+            'bird cat missing'
+        )
+    )::text
+) TO STDOUT;
+{bird,cat,missing}
+COPY (
     SELECT id, score
     FROM public.psql_bm25s_hits(
         public.psql_bm25s_query(
@@ -640,6 +656,23 @@ LIMIT 2;
   1
 (2 rows)
 
+COPY (
+    SELECT id
+    FROM bm25_it.docs_tokens
+    WHERE tokens @@@ public.psql_bm25s_query(
+        'bm25_it.docs_tokens_bm25_idx'::regclass,
+        'cat'
+    )
+    ORDER BY tokens <=> public.psql_bm25s_order_tokens(
+        public.psql_bm25s_query(
+            'bm25_it.docs_tokens_bm25_idx'::regclass,
+            'bird cat missing'
+        )
+    ) ASC
+    LIMIT 2
+) TO STDOUT;
+3
+1
 RESET enable_bitmapscan;
 RESET enable_seqscan;
 SELECT public.psql_bm25s_tokenize_text(
@@ -952,6 +985,20 @@ LIMIT 3;
   2
 (3 rows)
 
+COPY (
+    SELECT id
+    FROM bm25_it.docs_tokens
+    ORDER BY tokens <=> public.psql_bm25s_order_tokens(
+        public.psql_bm25s_query(
+            'bm25_it.docs_tokens_bm25_idx'::regclass,
+            'bird cat missing'
+        )
+    ) ASC
+    LIMIT 3
+) TO STDOUT;
+3
+1
+2
 RESET enable_sort;
 RESET enable_seqscan;
 CREATE TABLE docs_ids (

@@ -67,6 +67,10 @@ Completed on this branch so far:
 - [x] add concise prepared-query execution aliases
 - [x] add document-local prepared-query match and score helpers
 - [x] add index-aware prepared-query `@@@` filtering
+- [x] add `psql_bm25s_order_tokens(prepared_query)` for SQL-native
+  `@@@` plus `<=>` composition
+- [x] fix prepared-query wrappers so nullable option arguments like
+  `stopwords` do not collapse the whole helper to `NULL`
 
 Performance notes:
 
@@ -93,6 +97,8 @@ Candidate work:
   query values directly
 - [ ] evaluate whether prepared query values should also gain a more
   compact SQL-facing alias layer
+- [x] provide a low-risk bridge from prepared query values into the
+  existing `<=>` ordering path
 
 Performance notes:
 
