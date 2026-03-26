@@ -43,6 +43,7 @@ Prepared/index-bound query values:
 - `psql_bm25s_search(...)`
 - `psql_bm25s_search_result(...)`
 - `psql_bm25s_order_tokens(prepared_query)`
+- `psql_bm25s_order_tokens(index_name, query_text, ...)`
 - `psql_bm25s_hits(...)`
 - `psql_bm25s_query_hits(...)`
 - `psql_bm25s_match_prepared_query(...)`
@@ -77,6 +78,7 @@ Ordered retrieval surface:
 - `ORDER BY tokens <=> ... ASC LIMIT k`
 - `ORDER BY token_ids <=> ... ASC LIMIT k`
 - `ORDER BY tokens <=> psql_bm25s_order_tokens(psql_bm25s_query(...))`
+- `ORDER BY tokens <=> psql_bm25s_order_tokens(index_name, query_text, ...)`
 
 Important:
 

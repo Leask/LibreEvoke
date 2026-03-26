@@ -265,6 +265,13 @@ COPY (
 
 COPY (
     SELECT public.psql_bm25s_order_tokens(
+        'bm25_it.docs_tokens_bm25_idx'::regclass,
+        'bird cat missing'
+    )::text
+) TO STDOUT;
+
+COPY (
+    SELECT public.psql_bm25s_order_tokens(
         public.psql_bm25s_query(
             'bm25_it.docs_tokens_bm25_idx'::regclass,
             'bird cat missing'
@@ -751,10 +758,8 @@ COPY (
     SELECT id
     FROM bm25_it.docs_tokens
     ORDER BY tokens <=> public.psql_bm25s_order_tokens(
-        public.psql_bm25s_query(
-            'bm25_it.docs_tokens_bm25_idx'::regclass,
-            'bird cat missing'
-        )
+        'bm25_it.docs_tokens_bm25_idx'::regclass,
+        'bird cat missing'
     ) ASC
     LIMIT 3
 ) TO STDOUT;

@@ -69,6 +69,8 @@ Completed on this branch so far:
 - [x] add index-aware prepared-query `@@@` filtering
 - [x] add `psql_bm25s_order_tokens(prepared_query)` for SQL-native
   `@@@` plus `<=>` composition
+- [x] add direct `psql_bm25s_order_tokens(index_name, query_text, ...)`
+  for one-step SQL ordering
 - [x] fix prepared-query wrappers so nullable option arguments like
   `stopwords` do not collapse the whole helper to `NULL`
 

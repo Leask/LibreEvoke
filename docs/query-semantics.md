@@ -115,6 +115,7 @@ When the caller already has a `psql_bm25s_prepared_query`, the intended
 SQL-native bridge into ordered retrieval is:
 
 - `ORDER BY tokens <=> psql_bm25s_order_tokens(prepared_query) ASC`
+- `ORDER BY tokens <=> psql_bm25s_order_tokens(index_name, query_text, ...) ASC`
 
 That keeps the actual ordering operator on the existing `text[]` query
 token path, instead of introducing a new order-only query type inside

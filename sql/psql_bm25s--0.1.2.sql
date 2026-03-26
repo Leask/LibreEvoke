@@ -381,6 +381,22 @@ AS $$
     )
 $$;
 
+CREATE FUNCTION psql_bm25s_order_tokens(
+    index_name regclass,
+    query_text text,
+    lowercase boolean DEFAULT false,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT false,
+    fold_diacritics boolean DEFAULT false
+)
+RETURNS text[]
+LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+AS $$
+    SELECT psql_bm25s_order_tokens(
+        psql_bm25s_query($1, $2, $3, $4, $5, $6)
+    )
+$$;
+
 CREATE FUNCTION psql_bm25s_hits(
     prepared_query psql_bm25s_prepared_query,
     k int4 DEFAULT 10,
