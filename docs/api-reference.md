@@ -39,6 +39,7 @@ Prepared/index-bound query values:
 - `psql_bm25s_prepare_query(...)`
 - `psql_bm25s_query(...)`
 - `psql_bm25s_ranked_query(...)`
+- `psql_bm25s_weighted_query(...)`
 - `psql_bm25s_fast_path_advice(index_name)`
 - `psql_bm25s_plan_fast_path(index_name, explain_plan_json)`
 - `psql_bm25s_explain_fast_path(index_name, sql_text)`
@@ -47,6 +48,7 @@ Prepared/index-bound query values:
 - `psql_bm25s_search(...)`
 - `psql_bm25s_search_result(...)`
 - `psql_bm25s_filter_query(ranked_query)`
+- `psql_bm25s_search_weighted_queries(weighted_queries[], k, candidate_k, weight_mask)`
 - `psql_bm25s_hits(index_name, query_text, ...)`
 - `psql_bm25s_order_tokens(prepared_query)`
 - `psql_bm25s_order_tokens(ranked_query)`
@@ -123,11 +125,18 @@ This is preferred over a hypothetical scalar `score(id)` API because:
 For limited multi-field or multi-index score fusion, use:
 
 - `psql_bm25s_fuse_results(...)`
+- `psql_bm25s_weighted_query(...)`
+- `psql_bm25s_search_weighted_queries(...)`
 
 This fuses two query-scoped result sets by weighted score sum and
 returns another `psql_bm25s_result`. It is intended for post-retrieval
-composition of top-k result sets, not as a replacement for the
+ composition of top-k result sets, not as a replacement for the
 underlying exact retrieval path.
+
+`psql_bm25s_search_weighted_queries(...)` is the more structured helper
+for a small set of field- or index-specific prepared queries with
+weights. It runs exact retrieval per query, then fuses the top-k result
+sets by weighted score sum.
 
 ## Operators
 

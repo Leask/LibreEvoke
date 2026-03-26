@@ -208,6 +208,19 @@ This helper performs weighted score fusion after exact retrieval. It
 operates only on the already-materialized top-k result sets, so it does
 not alter the underlying index access path.
 
+For a small number of field- or index-specific prepared queries, the
+more structured helper is:
+
+- `psql_bm25s_weighted_query(...)`
+- `psql_bm25s_search_weighted_queries(weighted_queries[], ...)`
+
+This keeps field weighting explicit at the SQL surface:
+
+- each field/index gets its own prepared query
+- each query gets its own weight
+- exact retrieval still happens per query
+- fusion happens only after those top-k result sets have been produced
+
 ## Query-Time Normalization
 
 Optional normalization controls are explicit, not silent defaults:

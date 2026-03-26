@@ -14,6 +14,11 @@ CREATE TYPE psql_bm25s_ranked_query AS (
     weight_mask real[]
 );
 
+CREATE TYPE psql_bm25s_weighted_query AS (
+    prepared_query psql_bm25s_prepared_query,
+    weight real
+);
+
 CREATE FUNCTION psql_bm25s_prepare_query(
     index_name regclass,
     query_text text,
@@ -75,6 +80,34 @@ AS $$
         psql_bm25s_query($1, $2, $5, $6, $7, $8),
         $3,
         $4
+    )
+$$;
+
+CREATE FUNCTION psql_bm25s_weighted_query(
+    prepared_query psql_bm25s_prepared_query,
+    weight real DEFAULT 1.0
+)
+RETURNS psql_bm25s_weighted_query
+LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+AS $$
+    SELECT ROW($1, COALESCE($2, 1.0))::psql_bm25s_weighted_query
+$$;
+
+CREATE FUNCTION psql_bm25s_weighted_query(
+    index_name regclass,
+    query_text text,
+    weight real DEFAULT 1.0,
+    lowercase boolean DEFAULT false,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT false,
+    fold_diacritics boolean DEFAULT false
+)
+RETURNS psql_bm25s_weighted_query
+LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+AS $$
+    SELECT psql_bm25s_weighted_query(
+        psql_bm25s_query($1, $2, $4, $5, $6, $7),
+        $3
     )
 $$;
 
@@ -640,6 +673,57 @@ AS $$
                 COALESCE(cardinality(($3).doc_ids), 0)
             )
         )
+    )
+    SELECT ROW(
+        COALESCE(array_agg(doc_id ORDER BY score DESC, doc_id), ARRAY[]::int4[]),
+        COALESCE(array_agg(score ORDER BY score DESC, doc_id), ARRAY[]::real[])
+    )::psql_bm25s_result
+    FROM ranked
+$$;
+
+CREATE FUNCTION psql_bm25s_search_weighted_queries(
+    weighted_queries psql_bm25s_weighted_query[],
+    k int4 DEFAULT 10,
+    candidate_k int4 DEFAULT NULL,
+    weight_mask real[] DEFAULT NULL
+)
+RETURNS psql_bm25s_result
+LANGUAGE SQL STABLE PARALLEL SAFE
+AS $$
+    WITH queries AS (
+        SELECT
+            (q).prepared_query AS prepared_query,
+            COALESCE((q).weight, 1.0)::float8 AS weight
+        FROM unnest(COALESCE($1, ARRAY[]::psql_bm25s_weighted_query[])) AS q
+    ),
+    result_sets AS (
+        SELECT
+            weight,
+            psql_bm25s_search_prepared_query_result(
+                prepared_query,
+                COALESCE($3, $2),
+                $4
+            ) AS result_set
+        FROM queries
+    ),
+    fused AS (
+        SELECT
+            doc_id,
+            SUM(score::float8 * weight) AS score
+        FROM result_sets r
+        CROSS JOIN LATERAL unnest(
+            COALESCE((r.result_set).doc_ids, ARRAY[]::int4[]),
+            COALESCE((r.result_set).scores, ARRAY[]::real[])
+        ) AS h(doc_id, score)
+        GROUP BY doc_id
+    ),
+    ranked AS (
+        SELECT
+            doc_id,
+            score::real AS score
+        FROM fused
+        ORDER BY score DESC, doc_id
+        LIMIT $2
     )
     SELECT ROW(
         COALESCE(array_agg(doc_id ORDER BY score DESC, doc_id), ARRAY[]::int4[]),
