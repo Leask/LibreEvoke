@@ -78,6 +78,13 @@ These return `psql_bm25s_hit`, which carries:
 The intended pattern is to join `ctid` back to application rows when a
 query needs both row data and the query-time score.
 
+This is preferred over a hypothetical scalar `score(id)` API because:
+
+- retrieval and scoring stay on the same exact top-k path
+- scores remain attached to the current query execution
+- SQL avoids row-by-row re-scoring outside the retrieval executor
+- planner behavior stays easier to reason about
+
 ## Operators
 
 Document predicate:

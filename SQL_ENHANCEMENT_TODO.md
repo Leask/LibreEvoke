@@ -126,7 +126,7 @@ Candidate work:
 
 - [x] design score-carrying result relations around the canonical path
 - [x] expose SQL helpers that return score-carrying hits
-- [ ] document why this is preferred over any future scalar score API
+- [x] document why this is preferred over any future scalar score API
 
 Performance notes:
 

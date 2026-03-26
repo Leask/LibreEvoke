@@ -153,6 +153,14 @@ These return `psql_bm25s_hit` rows with:
 That keeps scoring tied to the canonical top-k retrieval path instead of
 reconstructing scores row by row later.
 
+This is preferred over a hypothetical scalar `score(id)` surface
+because:
+
+- the score stays attached to the same exact retrieval path
+- SQL does not have to reconstruct scores row by row
+- planner behavior stays easier to reason about
+- the API shape makes it clearer that the score is query-scoped
+
 ## Query-Time Normalization
 
 Optional normalization controls are explicit, not silent defaults:
