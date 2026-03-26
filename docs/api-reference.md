@@ -40,7 +40,9 @@ Prepared/index-bound query values:
 - `psql_bm25s_query(...)`
 - `psql_bm25s_ranked_query(...)`
 - `psql_bm25s_weighted_query(...)`
+- `psql_bm25s_field_query(...)`
 - `psql_bm25s_weighted_queries(index_names[], query_text, weights, ...)`
+- `psql_bm25s_field_queries(field_names[], index_names[], query_text, weights, ...)`
 - `psql_bm25s_fast_path_advice(index_name)`
 - `psql_bm25s_plan_fast_path(index_name, explain_plan_json)`
 - `psql_bm25s_explain_fast_path(index_name, sql_text)`
@@ -50,7 +52,9 @@ Prepared/index-bound query values:
 - `psql_bm25s_search_result(...)`
 - `psql_bm25s_filter_query(ranked_query)`
 - `psql_bm25s_search_weighted_queries(weighted_queries[], k, candidate_k, weight_mask)`
+- `psql_bm25s_search_field_queries(field_queries[], k, candidate_k, weight_mask)`
 - `psql_bm25s_search_fields(index_names[], query_text, weights, k, candidate_k, weight_mask, ...)`
+- `psql_bm25s_search_fields(field_names[], index_names[], query_text, weights, k, candidate_k, weight_mask, ...)`
 - `psql_bm25s_hits(index_name, query_text, ...)`
 - `psql_bm25s_order_tokens(prepared_query)`
 - `psql_bm25s_order_tokens(ranked_query)`
@@ -128,7 +132,9 @@ For limited multi-field or multi-index score fusion, use:
 
 - `psql_bm25s_fuse_results(...)`
 - `psql_bm25s_weighted_query(...)`
+- `psql_bm25s_field_query(...)`
 - `psql_bm25s_search_weighted_queries(...)`
+- `psql_bm25s_search_field_queries(...)`
 
 This fuses two query-scoped result sets by weighted score sum and
 returns another `psql_bm25s_result`. It is intended for post-retrieval
@@ -140,9 +146,19 @@ for a small set of field- or index-specific prepared queries with
 weights. It runs exact retrieval per query, then fuses the top-k result
 sets by weighted score sum.
 
-`psql_bm25s_weighted_queries(...)` and `psql_bm25s_search_fields(...)`
-are the convenience layer for the common case where multiple field
-indexes share the same query text and normalization options.
+`psql_bm25s_field_query(...)` and
+`psql_bm25s_search_field_queries(...)` make the field-aware contract
+more explicit:
+
+- each field has a stable field name
+- each field still owns one weighted prepared query
+- retrieval stays per field/index
+- fusion still happens only after those top-k results exist
+
+`psql_bm25s_weighted_queries(...)`, `psql_bm25s_field_queries(...)`,
+and `psql_bm25s_search_fields(...)` are the convenience layer for the
+common case where multiple field indexes share the same query text and
+normalization options.
 
 ## Operators
 

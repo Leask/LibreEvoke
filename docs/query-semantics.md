@@ -251,9 +251,13 @@ For a small number of field- or index-specific prepared queries, the
 more structured helper is:
 
 - `psql_bm25s_weighted_query(...)`
+- `psql_bm25s_field_query(...)`
 - `psql_bm25s_search_weighted_queries(weighted_queries[], ...)`
+- `psql_bm25s_search_field_queries(field_queries[], ...)`
 - `psql_bm25s_weighted_queries(index_names[], query_text, weights, ...)`
+- `psql_bm25s_field_queries(field_names[], index_names[], query_text, weights, ...)`
 - `psql_bm25s_search_fields(index_names[], query_text, weights, ...)`
+- `psql_bm25s_search_fields(field_names[], index_names[], query_text, weights, ...)`
 
 This keeps field weighting explicit at the SQL surface:
 
@@ -261,6 +265,14 @@ This keeps field weighting explicit at the SQL surface:
 - each query gets its own weight
 - exact retrieval still happens per query
 - fusion happens only after those top-k result sets have been produced
+
+The `psql_bm25s_field_query(...)` family tightens that contract one step
+further:
+
+- each field keeps an explicit field name
+- the field name is metadata only, not a hidden scoring signal
+- field-aware composition stays structured instead of relying on
+  positional parallel arrays alone
 
 ## Query-Time Normalization
 

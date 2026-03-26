@@ -67,6 +67,11 @@ CREATE TYPE psql_bm25s_weighted_query AS (
     weight real
 );
 
+CREATE TYPE psql_bm25s_field_query AS (
+    field_name text,
+    weighted_query psql_bm25s_weighted_query
+);
+
 CREATE ACCESS METHOD psql_bm25s TYPE INDEX HANDLER psql_bm25s_handler;
 
 COMMENT ON ACCESS METHOD psql_bm25s IS
@@ -702,6 +707,89 @@ AS $$
     FROM generate_subscripts(COALESCE(index_names, ARRAY[]::regclass[]), 1) AS i
 $$;
 
+CREATE FUNCTION psql_bm25s_field_query(
+    field_name text,
+    weighted_query psql_bm25s_weighted_query
+)
+RETURNS psql_bm25s_field_query
+LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+AS $$
+    SELECT ROW($1, $2)::psql_bm25s_field_query
+$$;
+
+CREATE FUNCTION psql_bm25s_field_query(
+    field_name text,
+    prepared_query psql_bm25s_prepared_query,
+    weight real DEFAULT 1.0
+)
+RETURNS psql_bm25s_field_query
+LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+AS $$
+    SELECT psql_bm25s_field_query(
+        $1,
+        psql_bm25s_weighted_query($2, $3)
+    )
+$$;
+
+CREATE FUNCTION psql_bm25s_field_query(
+    field_name text,
+    index_name regclass,
+    query_text text,
+    weight real DEFAULT 1.0,
+    lowercase boolean DEFAULT false,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT false,
+    fold_diacritics boolean DEFAULT false
+)
+RETURNS psql_bm25s_field_query
+LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+AS $$
+    SELECT psql_bm25s_field_query(
+        $1,
+        psql_bm25s_weighted_query(
+            $2,
+            $3,
+            $4,
+            $5,
+            $6,
+            $7,
+            $8
+        )
+    )
+$$;
+
+CREATE FUNCTION psql_bm25s_field_queries(
+    field_names text[],
+    index_names regclass[],
+    query_text text,
+    weights real[] DEFAULT NULL,
+    lowercase boolean DEFAULT false,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT false,
+    fold_diacritics boolean DEFAULT false
+)
+RETURNS psql_bm25s_field_query[]
+LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+AS $$
+    SELECT COALESCE(
+        array_agg(
+            psql_bm25s_field_query(
+                COALESCE(field_names[i], format('field_%s', i)),
+                index_names[i],
+                query_text,
+                COALESCE(weights[i], 1.0),
+                lowercase,
+                stopwords,
+                stem_english,
+                fold_diacritics
+            )
+            ORDER BY i
+        ),
+        ARRAY[]::psql_bm25s_field_query[]
+    )
+    FROM generate_subscripts(COALESCE(index_names, ARRAY[]::regclass[]), 1) AS i
+$$;
+
 CREATE FUNCTION psql_bm25s_search_prepared_query(
     prepared_query psql_bm25s_prepared_query,
     k int4 DEFAULT 10,
@@ -1010,6 +1098,39 @@ AS $$
 $$;
 
 CREATE FUNCTION psql_bm25s_search_fields(
+    field_names text[],
+    index_names regclass[],
+    query_text text,
+    weights real[] DEFAULT NULL,
+    k int4 DEFAULT 10,
+    candidate_k int4 DEFAULT NULL,
+    weight_mask real[] DEFAULT NULL,
+    lowercase boolean DEFAULT false,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT false,
+    fold_diacritics boolean DEFAULT false
+)
+RETURNS psql_bm25s_result
+LANGUAGE SQL STABLE PARALLEL SAFE
+AS $$
+    SELECT psql_bm25s_search_field_queries(
+        psql_bm25s_field_queries(
+            $1,
+            $2,
+            $3,
+            $4,
+            $8,
+            $9,
+            $10,
+            $11
+        ),
+        $5,
+        $6,
+        $7
+    )
+$$;
+
+CREATE FUNCTION psql_bm25s_search_fields(
     index_names regclass[],
     query_text text,
     weights real[] DEFAULT NULL,
@@ -1037,6 +1158,31 @@ AS $$
         $4,
         $5,
         $6
+    )
+$$;
+
+CREATE FUNCTION psql_bm25s_search_field_queries(
+    field_queries psql_bm25s_field_query[],
+    k int4 DEFAULT 10,
+    candidate_k int4 DEFAULT NULL,
+    weight_mask real[] DEFAULT NULL
+)
+RETURNS psql_bm25s_result
+LANGUAGE SQL STABLE PARALLEL SAFE
+AS $$
+    SELECT psql_bm25s_search_weighted_queries(
+        COALESCE(
+            ARRAY(
+                SELECT (q).weighted_query
+                FROM unnest(
+                    COALESCE($1, ARRAY[]::psql_bm25s_field_query[])
+                ) AS q
+            ),
+            ARRAY[]::psql_bm25s_weighted_query[]
+        ),
+        $2,
+        $3,
+        $4
     )
 $$;
 

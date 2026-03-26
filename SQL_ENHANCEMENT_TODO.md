@@ -180,13 +180,21 @@ Candidate work:
 - [x] define a minimal field-aware query builder surface
 - [x] evaluate helpers for weighted title/abstract/body search
 - [x] add low-risk weighted result fusion for post-retrieval composition
-- [ ] keep field-aware logic explicit and structured
+- [x] keep field-aware logic explicit and structured
 
 Performance notes:
 
 - prefer helper-driven composition over a large compatibility parser
 - benchmark multi-field search workloads against the current canonical
   approach
+
+Completed on this branch so far:
+
+- [x] add weighted query bundles for post-retrieval fusion
+- [x] add field/index convenience helpers for shared query text
+- [x] add explicit `psql_bm25s_field_query(...)` and
+  `psql_bm25s_search_field_queries(...)` so field-aware logic is named
+  and structured instead of relying on positional arrays alone
 
 ## Explicit Non-Goals
 

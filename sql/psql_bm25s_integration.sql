@@ -442,6 +442,47 @@ COPY (
 ) TO STDOUT;
 
 COPY (
+    WITH qs AS (
+        SELECT public.psql_bm25s_field_queries(
+            ARRAY['title', 'body']::text[],
+            ARRAY[
+                'bm25_it.docs_tokens_bm25_idx'::regclass,
+                'bm25_it.docs_tokens_bm25_idx'::regclass
+            ],
+            'bird',
+            ARRAY[2.0, 1.0]::real[]
+        ) AS qs
+    )
+    SELECT
+        cardinality(qs)::text,
+        ((qs)[1]).field_name,
+        (((qs)[1]).weighted_query).weight::text,
+        ((qs)[2]).field_name,
+        (((qs)[2]).weighted_query).weight::text
+    FROM qs
+) TO STDOUT;
+
+COPY (
+    SELECT
+        (r).doc_ids::text,
+        (r).scores::text
+    FROM (
+        SELECT public.psql_bm25s_search_fields(
+            ARRAY['title', 'body']::text[],
+            ARRAY[
+                'bm25_it.docs_tokens_bm25_idx'::regclass,
+                'bm25_it.docs_tokens_bm25_idx'::regclass
+            ],
+            'bird',
+            ARRAY[2.0, 1.0]::real[],
+            3,
+            3,
+            NULL
+        ) AS r
+    ) s
+) TO STDOUT;
+
+COPY (
     SELECT
         (r).doc_ids::text,
         (r).scores::text
@@ -453,6 +494,33 @@ COPY (
             ],
             'bird',
             ARRAY[2.0, 1.0]::real[],
+            3,
+            3,
+            NULL
+        ) AS r
+    ) s
+) TO STDOUT;
+
+COPY (
+    SELECT
+        (r).doc_ids::text,
+        (r).scores::text
+    FROM (
+        SELECT public.psql_bm25s_search_field_queries(
+            ARRAY[
+                public.psql_bm25s_field_query(
+                    'title',
+                    'bm25_it.docs_tokens_bm25_idx'::regclass,
+                    'bird',
+                    2.0
+                ),
+                public.psql_bm25s_field_query(
+                    'body',
+                    'bm25_it.docs_tokens_bm25_idx'::regclass,
+                    'cat',
+                    1.0
+                )
+            ]::public.psql_bm25s_field_query[],
             3,
             3,
             NULL
