@@ -1,0 +1,189 @@
+# SQL Enhancement TODO
+
+Date: 2026-03-26
+Branch: `codex/sql-enhancements`
+
+This file tracks the SQL enhancement work that follows from
+[PARADEDB_SQL_COMPATIBILITY_REPORT.md](/Users/leask/Documents/II/psql_bm25s/PARADEDB_SQL_COMPATIBILITY_REPORT.md).
+
+The branch goal is:
+
+- improve SQL ergonomics
+- align with the useful parts of ParadeDB's API design
+- avoid drop-in compatibility as the primary objective
+- preserve the current exact-performance path
+
+## Core Rules
+
+Every milestone on this branch should satisfy all of the following:
+
+1. `_result(...)` remains the canonical exact BM25 contract
+2. no new feature silently changes ranking semantics
+3. no feature introduces row-by-row score evaluation on the normal fast
+   path
+4. no feature depends on planner rewriting to remain correct
+5. every meaningful SQL-surface addition is benchmarked
+
+## Phase 0: Ground Rules And Observability
+
+Status: active
+
+Goals:
+
+- document the compatibility target
+- define what must remain canonical
+- define the benchmark shapes that protect the current read path
+
+Tasks:
+
+- [ ] finalize the compatibility report and design constraints
+- [ ] define benchmark cases for any new SQL wrapper:
+  - canonical `_result(...)`
+  - `@@`
+  - `<=>`
+  - combined filtered ranked scans
+- [ ] define a short checklist for rejecting compatibility surfaces that
+  degrade into per-row scoring
+
+## Phase 1: Safe SQL Wrapper Layer
+
+Status: pending
+
+Goals:
+
+- add more SQL-native search entry points
+- keep execution on the current exact retrieval core
+
+Candidate work:
+
+- [ ] add explicit wrapper functions for common ranked query shapes
+- [ ] evaluate whether a limited `@@@`-style raw-query entry point can
+  be added as a thin wrapper over the current parser
+- [ ] make wrapper naming and semantics explicit in docs so users know
+  which surfaces are canonical and which are convenience layers
+
+Performance notes:
+
+- wrapper functions are acceptable if they route directly into the same
+  exact C retrieval implementation
+- no wrapper should trigger row-local score reconstruction
+
+## Phase 2: Prepared And Index-Bound Query Values
+
+Status: pending
+
+Goals:
+
+- make query construction more structured
+- reduce repeated parsing work
+- support richer SQL composition without planner ambiguity
+
+Candidate work:
+
+- [ ] design a typed query value for raw-query search
+- [ ] bind prepared query values to an explicit index context
+- [ ] add SQL constructors for prepared query values
+- [ ] expose result-returning search functions that accept prepared
+  query values directly
+
+Performance notes:
+
+- this phase should be net-neutral or slightly positive for repeated
+  query execution
+- benchmark repeated-query workloads before and after
+
+## Phase 3: Score-Carrying Table-Returning APIs
+
+Status: pending
+
+Goals:
+
+- give SQL users direct access to:
+  - document ID
+  - score
+  - top-k ordering
+- avoid generic scalar score functions
+
+Candidate work:
+
+- [ ] design score-carrying result relations around the canonical path
+- [ ] expose SQL helpers that return `id, score` in one call
+- [ ] document why this is preferred over any future scalar score API
+
+Performance notes:
+
+- must use the current top-k retrieval path directly
+- must not require re-scoring each row outside the retrieval executor
+
+## Phase 4: Richer Filtered Ranked SQL Shapes
+
+Status: pending
+
+Goals:
+
+- make "search + filter + sort + limit" easier to express
+- improve observability of when the fast path is active
+
+Candidate work:
+
+- [ ] broaden index-aware filtered ranked execution where practical
+- [ ] add clearer diagnostics or helper functions for fast-path
+  eligibility
+- [ ] expand docs around filtered ranked SQL shapes
+
+Performance notes:
+
+- benchmark combined filter/rank workloads
+- do not broaden SQL surface at the cost of losing index-aware plans
+
+## Phase 5: Limited Field-Aware Query Helpers
+
+Status: pending
+
+Goals:
+
+- support common multi-field search workflows
+- avoid premature full query-language emulation
+
+Candidate work:
+
+- [ ] define a minimal field-aware query builder surface
+- [ ] evaluate helpers for weighted title/abstract/body search
+- [ ] keep field-aware logic explicit and structured
+
+Performance notes:
+
+- prefer helper-driven composition over a large compatibility parser
+- benchmark multi-field search workloads against the current canonical
+  approach
+
+## Explicit Non-Goals
+
+These are out of scope unless future evidence changes:
+
+- [ ] full ParadeDB query-language compatibility
+- [ ] generic scalar `score(id)` compatibility
+- [ ] planner-only hidden rewrite semantics
+- [ ] raw drop-in DDL compatibility for another extension
+- [ ] changes that weaken the current `_result(...)` exact contract
+
+## Review Gate Before Implementation
+
+Before each phase moves from design to code:
+
+- [ ] define the exact SQL contract
+- [ ] define the fallback semantics
+- [ ] define the benchmark cases
+- [ ] define what would count as an unacceptable regression
+
+## Current Recommended Order
+
+1. safe SQL wrapper layer
+2. prepared and index-bound query values
+3. score-carrying table-returning APIs
+4. richer filtered ranked SQL shapes
+5. limited field-aware helpers
+
+That order is intentional. It starts with the lowest-risk additions and
+keeps performance-sensitive compatibility work late enough to be judged
+against real benchmark evidence.
