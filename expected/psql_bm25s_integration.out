@@ -46,6 +46,37 @@ COPY (
     FROM advice
 ) TO STDOUT;
 psql_bm25s	text[]	true	true	true	true	psql_bm25s_search_result(index_name, query_text, ...)	tokens @@@ psql_bm25s_query(index_name, query_text, ...)	ORDER BY tokens <=> psql_bm25s_order_tokens(index_name, query_text, ...) ASC LIMIT k
+SET enable_seqscan = off;
+COPY (
+    WITH plan_info AS (
+        SELECT public.psql_bm25s_explain_fast_path(
+            'bm25_it.docs_tokens_bm25_idx'::regclass,
+            $q$
+                SELECT id
+                FROM bm25_it.docs_tokens
+                WHERE tokens @@@ public.psql_bm25s_query(
+                    'bm25_it.docs_tokens_bm25_idx'::regclass,
+                    'bird cat missing'
+                )
+                ORDER BY tokens <=> public.psql_bm25s_order_tokens(
+                    'bm25_it.docs_tokens_bm25_idx'::regclass,
+                    'bird cat missing'
+                ) ASC
+                LIMIT 3
+            $q$
+        ) AS plan_info
+    )
+    SELECT
+        plan_info->>'used_psql_bm25s_index',
+        plan_info->>'used_index_scan',
+        plan_info->>'used_bitmap_index_scan',
+        plan_info->>'used_ordered_index_scan',
+        plan_info->>'uses_prepared_match',
+        plan_info->>'uses_ordering_operator'
+    FROM plan_info
+) TO STDOUT;
+true	true	false	true	true	true
+RESET enable_seqscan;
 SELECT public.psql_bm25s_describe(public.psql_bm25s_index_value('bm25_it.docs_tokens_bm25_idx'::regclass));
               psql_bm25s_describe              
 -----------------------------------------------
@@ -1345,6 +1376,30 @@ COPY (
     FROM advice
 ) TO STDOUT;
 psql_bm25s	integer[]	false	false	true	false	psql_bm25s_search_ids_result(index_name, query_ids, ...)	<null>	ORDER BY token_ids <=> query_ids ASC LIMIT k
+SET enable_seqscan = off;
+COPY (
+    WITH explain_info AS (
+        SELECT public.psql_bm25s_explain_fast_path(
+            'bm25_it.docs_ids_auto_bm25_idx'::regclass,
+            $q$
+                SELECT id
+                FROM bm25_it.docs_ids_auto
+                ORDER BY token_ids <=> ARRAY[0,2] ASC
+                LIMIT 3
+            $q$
+        ) AS explain_info
+    )
+    SELECT
+        explain_info->>'used_psql_bm25s_index',
+        explain_info->>'used_index_scan',
+        explain_info->>'used_bitmap_index_scan',
+        explain_info->>'used_ordered_index_scan',
+        explain_info->>'uses_plain_match',
+        explain_info->>'uses_ordering_operator'
+    FROM explain_info
+) TO STDOUT;
+true	true	false	true	false	true
+RESET enable_seqscan;
 SELECT public.psql_bm25s_index_maintenance_state(
     'bm25_it.docs_ids_auto_bm25_idx'::regclass
 );

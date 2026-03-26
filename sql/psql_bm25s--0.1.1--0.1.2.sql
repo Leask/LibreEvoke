@@ -131,6 +131,173 @@ AS $$
     FROM idx
 $$;
 
+CREATE FUNCTION psql_bm25s_plan_fast_path(
+    index_name regclass,
+    explain_plan jsonb
+)
+RETURNS jsonb
+LANGUAGE SQL STABLE PARALLEL SAFE
+AS $$
+    WITH RECURSIVE target AS (
+        SELECT relname
+        FROM pg_class
+        WHERE oid = $1
+    ),
+    root(plan_node) AS (
+        SELECT CASE
+            WHEN jsonb_typeof($2) = 'array' THEN ($2->0)->'Plan'
+            WHEN $2 ? 'Plan' THEN $2->'Plan'
+            ELSE $2
+        END
+    ),
+    nodes(plan_node) AS (
+        SELECT plan_node
+        FROM root
+        WHERE plan_node IS NOT NULL
+        UNION ALL
+        SELECT child
+        FROM nodes n
+        CROSS JOIN LATERAL jsonb_array_elements(
+            COALESCE(n.plan_node->'Plans', '[]'::jsonb)
+        ) child
+    ),
+    annotated AS (
+        SELECT
+            plan_node->>'Node Type' AS node_type,
+            plan_node->>'Index Name' AS index_name,
+            plan_node->>'Index Cond' AS index_cond,
+            plan_node->>'Recheck Cond' AS recheck_cond,
+            plan_node->>'Filter' AS filter_cond,
+            plan_node->>'Order By' AS order_by_expr,
+            plan_node->>'Sort Key' AS sort_key_expr
+        FROM nodes
+    )
+    SELECT jsonb_build_object(
+        'index_name', $1::text,
+        'matched_index_nodes',
+        COUNT(*) FILTER (
+            WHERE annotated.index_name = target.relname
+        ),
+        'used_psql_bm25s_index',
+        COALESCE(
+            BOOL_OR(annotated.index_name = target.relname),
+            false
+        ),
+        'used_index_scan',
+        COALESCE(
+            BOOL_OR(
+                annotated.index_name = target.relname
+                AND annotated.node_type = 'Index Scan'
+            ),
+            false
+        ),
+        'used_bitmap_index_scan',
+        COALESCE(
+            BOOL_OR(
+                annotated.index_name = target.relname
+                AND annotated.node_type = 'Bitmap Index Scan'
+            ),
+            false
+        ),
+        'used_ordered_index_scan',
+        COALESCE(
+            BOOL_OR(
+                annotated.index_name = target.relname
+                AND annotated.node_type = 'Index Scan'
+                AND POSITION('<=>' IN
+                    COALESCE(annotated.order_by_expr, '')
+                ) > 0
+            ),
+            false
+        ),
+        'uses_plain_match',
+        COALESCE(
+            BOOL_OR(
+                annotated.index_name = target.relname
+                AND POSITION('@@@' IN
+                    CONCAT_WS(
+                        ' ',
+                        COALESCE(annotated.index_cond, ''),
+                        COALESCE(annotated.recheck_cond, ''),
+                        COALESCE(annotated.filter_cond, '')
+                    )
+                ) = 0
+                AND POSITION('@@' IN
+                    CONCAT_WS(
+                        ' ',
+                        COALESCE(annotated.index_cond, ''),
+                        COALESCE(annotated.recheck_cond, ''),
+                        COALESCE(annotated.filter_cond, '')
+                    )
+                ) > 0
+            ),
+            false
+        ),
+        'uses_prepared_match',
+        COALESCE(
+            BOOL_OR(
+                annotated.index_name = target.relname
+                AND POSITION('@@@' IN
+                    CONCAT_WS(
+                        ' ',
+                        COALESCE(annotated.index_cond, ''),
+                        COALESCE(annotated.recheck_cond, ''),
+                        COALESCE(annotated.filter_cond, '')
+                    )
+                ) > 0
+            ),
+            false
+        ),
+        'uses_ordering_operator',
+        COALESCE(
+            BOOL_OR(
+                annotated.index_name = target.relname
+                AND (
+                    POSITION('<=>' IN
+                        COALESCE(annotated.order_by_expr, '')
+                    ) > 0
+                    OR POSITION('<=>' IN
+                        COALESCE(annotated.sort_key_expr, '')
+                    ) > 0
+                )
+            ),
+            false
+        ),
+        'matched_node_types',
+        COALESCE(
+            to_jsonb(
+                ARRAY(
+                    SELECT DISTINCT a.node_type
+                    FROM annotated a, target
+                    WHERE a.index_name = target.relname
+                    ORDER BY 1
+                )
+            ),
+            '[]'::jsonb
+        )
+    )
+    FROM annotated, target
+$$;
+
+CREATE FUNCTION psql_bm25s_explain_fast_path(
+    index_name regclass,
+    sql_text text
+)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+AS $$
+DECLARE
+    explain_row text;
+BEGIN
+    EXECUTE 'EXPLAIN (FORMAT JSON) ' || sql_text
+        INTO explain_row;
+    RETURN psql_bm25s_plan_fast_path(
+        index_name,
+        explain_row::jsonb
+    );
+END;
+$$;
+
 CREATE FUNCTION psql_bm25s_search_prepared_query(
     prepared_query psql_bm25s_prepared_query,
     k int4 DEFAULT 10,

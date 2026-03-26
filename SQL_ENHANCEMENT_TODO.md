@@ -147,6 +147,7 @@ Candidate work:
 - [ ] broaden index-aware filtered ranked execution where practical
 - [x] add clearer diagnostics or helper functions for fast-path
   eligibility
+- [x] add plan-observability helpers for concrete EXPLAIN output
 - [ ] expand docs around filtered ranked SQL shapes
 
 Performance notes:

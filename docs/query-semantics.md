@@ -144,6 +144,15 @@ eligible for a given index, use:
 It reports the key type, the supported SQL surfaces, and the
 recommended filter/order shape without changing planner behavior.
 
+If a caller wants to inspect one concrete SQL shape, use:
+
+- `psql_bm25s_plan_fast_path(index_name, explain_plan_json)`
+- `psql_bm25s_explain_fast_path(index_name, sql_text)`
+
+These helpers report whether the plan actually used a `psql_bm25s`
+index node, whether the access path was ordered or bitmap-based, and
+whether the plan observed `@@` / `@@@` / `<=>` conditions.
+
 ## Score-Carrying SQL Results
 
 When a caller needs "the rows for this query" and "the score for each

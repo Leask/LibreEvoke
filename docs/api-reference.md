@@ -39,6 +39,8 @@ Prepared/index-bound query values:
 - `psql_bm25s_prepare_query(...)`
 - `psql_bm25s_query(...)`
 - `psql_bm25s_fast_path_advice(index_name)`
+- `psql_bm25s_plan_fast_path(index_name, explain_plan_json)`
+- `psql_bm25s_explain_fast_path(index_name, sql_text)`
 - `psql_bm25s_search_prepared_query(...)`
 - `psql_bm25s_search_prepared_query_result(...)`
 - `psql_bm25s_search(...)`
@@ -63,6 +65,15 @@ context without changing the canonical execution path.
 - whether filtered ranked SQL is eligible
 - the canonical API
 - the recommended SQL filter/order shape
+
+`psql_bm25s_plan_fast_path(...)` and
+`psql_bm25s_explain_fast_path(...)` report whether a concrete plan
+actually used:
+
+- a `psql_bm25s` index node
+- bitmap versus ordered index scan
+- `@@` / `@@@`-style match predicates
+- `<=>` ordering inside the plan
 
 Short raw-query overloads also exist for:
 
