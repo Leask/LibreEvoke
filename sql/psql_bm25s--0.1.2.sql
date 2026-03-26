@@ -319,6 +319,20 @@ AS $$
     SELECT ROW($1, $2, $3, $4, $5, $6)::psql_bm25s_prepared_query
 $$;
 
+CREATE FUNCTION psql_bm25s_query(
+    index_name regclass,
+    query_text text,
+    lowercase boolean DEFAULT false,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT false,
+    fold_diacritics boolean DEFAULT false
+)
+RETURNS psql_bm25s_prepared_query
+LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+AS $$
+    SELECT psql_bm25s_prepare_query($1, $2, $3, $4, $5, $6)
+$$;
+
 CREATE FUNCTION psql_bm25s_search_prepared_query(
     prepared_query psql_bm25s_prepared_query,
     k int4 DEFAULT 10,
@@ -340,6 +354,18 @@ AS $$
     )
 $$;
 
+CREATE FUNCTION psql_bm25s_search(
+    prepared_query psql_bm25s_prepared_query,
+    k int4 DEFAULT 10,
+    weight_mask real[] DEFAULT NULL
+)
+RETURNS SETOF psql_bm25s_hit
+LANGUAGE SQL STABLE PARALLEL SAFE
+AS $$
+    SELECT *
+    FROM psql_bm25s_search_prepared_query($1, $2, $3)
+$$;
+
 CREATE FUNCTION psql_bm25s_search_prepared_query_result(
     prepared_query psql_bm25s_prepared_query,
     k int4 DEFAULT 10,
@@ -358,6 +384,17 @@ AS $$
         ($1).stem_english,
         ($1).fold_diacritics
     )
+$$;
+
+CREATE FUNCTION psql_bm25s_search_result(
+    prepared_query psql_bm25s_prepared_query,
+    k int4 DEFAULT 10,
+    weight_mask real[] DEFAULT NULL
+)
+RETURNS psql_bm25s_result
+LANGUAGE SQL STABLE PARALLEL SAFE
+AS $$
+    SELECT psql_bm25s_search_prepared_query_result($1, $2, $3)
 $$;
 
 CREATE FUNCTION psql_bm25s_normalize_tokens(

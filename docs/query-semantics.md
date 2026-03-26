@@ -38,10 +38,15 @@ they can use bounded verification over ranked candidates.
 value for the same raw-query surface used by
 `psql_bm25s_search_query_result_cfg(...)`.
 
+`psql_bm25s_query(...)` is the shorter SQL-facing alias for the same
+prepared query value.
+
 That prepared value can then be executed through:
 
 - `psql_bm25s_search_prepared_query(...)`
 - `psql_bm25s_search_prepared_query_result(...)`
+- `psql_bm25s_search(...)`
+- `psql_bm25s_search_result(...)`
 
 This is a structured SQL wrapper, not a new scoring model. It keeps the
 same normalization controls and routes into the same exact retrieval

@@ -47,7 +47,7 @@ Tasks:
 
 ## Phase 1: Safe SQL Wrapper Layer
 
-Status: pending
+Status: active
 
 Goals:
 
@@ -61,6 +61,11 @@ Candidate work:
   be added as a thin wrapper over the current parser
 - [ ] make wrapper naming and semantics explicit in docs so users know
   which surfaces are canonical and which are convenience layers
+
+Completed on this branch so far:
+
+- [x] add concise prepared-query constructor aliases
+- [x] add concise prepared-query execution aliases
 
 Performance notes:
 

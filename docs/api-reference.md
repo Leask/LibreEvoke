@@ -37,8 +37,11 @@ The `_cfg(...)` variants expose optional:
 Prepared/index-bound query values:
 
 - `psql_bm25s_prepare_query(...)`
+- `psql_bm25s_query(...)`
 - `psql_bm25s_search_prepared_query(...)`
 - `psql_bm25s_search_prepared_query_result(...)`
+- `psql_bm25s_search(...)`
+- `psql_bm25s_search_result(...)`
 
 These let SQL bind a parsed query configuration to an explicit index
 context without changing the canonical execution path.
@@ -79,6 +82,7 @@ Important:
 - `psql_bm25s_build_tokens(jsonb, ...)`
 - `psql_bm25s_build_ids(jsonb, ...)`
 - `psql_bm25s_prepare_query(regclass, text, ...)`
+- `psql_bm25s_query(regclass, text, ...)`
 - `psql_bm25s_topk_tokens(psql_bm25s_index, text[], ...)`
 - `psql_bm25s_topk_ids(psql_bm25s_index, int4[], ...)`
 
