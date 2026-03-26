@@ -56,6 +56,13 @@ This is a structured SQL wrapper, not a new scoring model. It keeps the
 same normalization controls and routes into the same exact retrieval
 implementation as the corresponding `_cfg(...)` search functions.
 
+For callers that do not want to materialize a prepared query value
+explicitly, the same path is also exposed through direct overloads:
+
+- `psql_bm25s_hits(index_name, query_text, ...)`
+- `psql_bm25s_search(index_name, query_text, ...)`
+- `psql_bm25s_search_result(index_name, query_text, ...)`
+
 The local match and score helpers are document-local helpers. They are
 useful for SQL composition and diagnostics, but they are not a
 replacement for the canonical top-k retrieval path.

@@ -366,6 +366,23 @@ AS $$
     FROM psql_bm25s_search_prepared_query($1, $2, $3)
 $$;
 
+CREATE FUNCTION psql_bm25s_search(
+    index_name regclass,
+    query_text text,
+    k int4 DEFAULT 10,
+    weight_mask real[] DEFAULT NULL,
+    lowercase boolean DEFAULT false,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT false,
+    fold_diacritics boolean DEFAULT false
+)
+RETURNS SETOF psql_bm25s_hit
+LANGUAGE SQL STABLE PARALLEL SAFE
+AS $$
+    SELECT *
+    FROM psql_bm25s_query_hits($1, $2, $3, $4, $5, $6, $7, $8)
+$$;
+
 CREATE FUNCTION psql_bm25s_order_tokens(
     prepared_query psql_bm25s_prepared_query
 )
@@ -407,6 +424,23 @@ LANGUAGE SQL STABLE PARALLEL SAFE
 AS $$
     SELECT *
     FROM psql_bm25s_search_prepared_query($1, $2, $3)
+$$;
+
+CREATE FUNCTION psql_bm25s_hits(
+    index_name regclass,
+    query_text text,
+    k int4 DEFAULT 10,
+    weight_mask real[] DEFAULT NULL,
+    lowercase boolean DEFAULT false,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT false,
+    fold_diacritics boolean DEFAULT false
+)
+RETURNS SETOF psql_bm25s_hit
+LANGUAGE SQL STABLE PARALLEL SAFE
+AS $$
+    SELECT *
+    FROM psql_bm25s_query_hits($1, $2, $3, $4, $5, $6, $7, $8)
 $$;
 
 CREATE FUNCTION psql_bm25s_query_hits(
@@ -464,6 +498,31 @@ RETURNS psql_bm25s_result
 LANGUAGE SQL STABLE PARALLEL SAFE
 AS $$
     SELECT psql_bm25s_search_prepared_query_result($1, $2, $3)
+$$;
+
+CREATE FUNCTION psql_bm25s_search_result(
+    index_name regclass,
+    query_text text,
+    k int4 DEFAULT 10,
+    weight_mask real[] DEFAULT NULL,
+    lowercase boolean DEFAULT false,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT false,
+    fold_diacritics boolean DEFAULT false
+)
+RETURNS psql_bm25s_result
+LANGUAGE SQL STABLE PARALLEL SAFE
+AS $$
+    SELECT psql_bm25s_search_query_result_cfg(
+        $1,
+        $2,
+        $3,
+        $4,
+        $5,
+        $6,
+        $7,
+        $8
+    )
 $$;
 
 CREATE FUNCTION psql_bm25s_match_prepared_query(

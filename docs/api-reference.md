@@ -42,6 +42,7 @@ Prepared/index-bound query values:
 - `psql_bm25s_search_prepared_query_result(...)`
 - `psql_bm25s_search(...)`
 - `psql_bm25s_search_result(...)`
+- `psql_bm25s_hits(index_name, query_text, ...)`
 - `psql_bm25s_order_tokens(prepared_query)`
 - `psql_bm25s_order_tokens(index_name, query_text, ...)`
 - `psql_bm25s_hits(...)`
@@ -54,10 +55,19 @@ Prepared/index-bound query values:
 These let SQL bind a parsed query configuration to an explicit index
 context without changing the canonical execution path.
 
+Short raw-query overloads also exist for:
+
+- `psql_bm25s_hits(index_name, query_text, ...)`
+- `psql_bm25s_search(index_name, query_text, ...)`
+- `psql_bm25s_search_result(index_name, query_text, ...)`
+
+These are convenience overloads over the same exact query implementation.
+
 Recommended score-carrying SQL surface:
 
 - `psql_bm25s_hits(...)`
 - `psql_bm25s_query_hits(...)`
+- `psql_bm25s_search(index_name, query_text, ...)`
 
 These return `psql_bm25s_hit`, which carries:
 

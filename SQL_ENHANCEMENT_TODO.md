@@ -99,8 +99,8 @@ Candidate work:
 - [x] add SQL constructors for prepared query values
 - [x] expose result-returning search functions that accept prepared
   query values directly
-- [ ] evaluate whether prepared query values should also gain a more
-  compact SQL-facing alias layer
+- [x] add compact raw-query overloads for `hits(...)`, `search(...)`,
+  and `search_result(...)`
 - [x] provide a low-risk bridge from prepared query values into the
   existing `<=>` ordering path
 
