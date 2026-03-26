@@ -385,3 +385,24 @@ This direction is successful if:
    about
 5. compatibility gains come from layering, not from hiding execution
    costs
+
+## Branch Outcome
+
+This branch now satisfies the intended direction of the report:
+
+- SQL ergonomics improved through layered helpers instead of hidden
+  planner behavior
+- `_result(...)` remained the canonical exact BM25 contract
+- no generic scalar `score(id)` compatibility was introduced
+- filtered/ranked SQL shapes gained explicit observability helpers
+- limited field-aware helpers were added without changing the underlying
+  retrieval model
+- a focused field-helper benchmark slice was added to confirm exact
+  result equivalence and bounded wrapper overhead
+
+The practical outcome is:
+
+- useful ParadeDB-style SQL ideas were absorbed
+- drop-in compatibility was deliberately avoided
+- the branch stayed inside the intended performance and semantic guard
+  rails

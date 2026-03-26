@@ -26,7 +26,7 @@ Every milestone on this branch should satisfy all of the following:
 
 ## Phase 0: Ground Rules And Observability
 
-Status: active
+Status: complete
 
 Goals:
 
@@ -36,14 +36,21 @@ Goals:
 
 Tasks:
 
-- [ ] finalize the compatibility report and design constraints
-- [ ] define benchmark cases for any new SQL wrapper:
+- [x] finalize the compatibility report and design constraints
+- [x] define benchmark cases for any new SQL wrapper:
   - canonical `_result(...)`
   - `@@`
   - `<=>`
   - combined filtered ranked scans
-- [ ] define a short checklist for rejecting compatibility surfaces that
+- [x] define a short checklist for rejecting compatibility surfaces that
   degrade into per-row scoring
+
+Completed on this branch so far:
+
+- [x] write the compatibility report and design constraints
+- [x] define the canonical-path guardrails and explicit non-goals
+- [x] document filtered/ranked validation gates
+- [x] add the focused benchmark slice for field-aware helper overhead
 
 ## Phase 1: Safe SQL Wrapper Layer
 
@@ -212,10 +219,17 @@ These are out of scope unless future evidence changes:
 
 Before each phase moves from design to code:
 
-- [ ] define the exact SQL contract
-- [ ] define the fallback semantics
-- [ ] define the benchmark cases
-- [ ] define what would count as an unacceptable regression
+- [x] define the exact SQL contract
+- [x] define the fallback semantics
+- [x] define the benchmark cases
+- [x] define what would count as an unacceptable regression
+
+Current branch read:
+
+- the planned SQL-enhancement phases are complete
+- the branch stayed within the explicit non-goals
+- regression and focused benchmark validation exist for the added
+  helper layers
 
 ## Current Recommended Order
 
