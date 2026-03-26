@@ -153,6 +153,27 @@ These helpers report whether the plan actually used a `psql_bm25s`
 index node, whether the access path was ordered or bitmap-based, and
 whether the plan observed `@@` / `@@@` / `<=>` conditions.
 
+If a caller wants one structured SQL value that can drive the common
+filtered/ranked shape, use:
+
+- `psql_bm25s_ranked_query(index_name, query_text, ...)`
+
+It bundles:
+
+- a prepared filter query
+- the corresponding order tokens
+- the intended `k`
+- the optional `weight_mask`
+
+The intended SQL pattern is:
+
+- `WHERE tokens @@@ psql_bm25s_filter_query(ranked_query)`
+- `ORDER BY tokens <=> psql_bm25s_order_tokens(ranked_query) ASC`
+- `LIMIT (ranked_query).k`
+
+This is still a convenience layer over the existing exact retrieval and
+ordering surfaces. It does not define a new scoring contract.
+
 ## Score-Carrying SQL Results
 
 When a caller needs "the rows for this query" and "the score for each

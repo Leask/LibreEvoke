@@ -38,6 +38,7 @@ Prepared/index-bound query values:
 
 - `psql_bm25s_prepare_query(...)`
 - `psql_bm25s_query(...)`
+- `psql_bm25s_ranked_query(...)`
 - `psql_bm25s_fast_path_advice(index_name)`
 - `psql_bm25s_plan_fast_path(index_name, explain_plan_json)`
 - `psql_bm25s_explain_fast_path(index_name, sql_text)`
@@ -45,8 +46,10 @@ Prepared/index-bound query values:
 - `psql_bm25s_search_prepared_query_result(...)`
 - `psql_bm25s_search(...)`
 - `psql_bm25s_search_result(...)`
+- `psql_bm25s_filter_query(ranked_query)`
 - `psql_bm25s_hits(index_name, query_text, ...)`
 - `psql_bm25s_order_tokens(prepared_query)`
+- `psql_bm25s_order_tokens(ranked_query)`
 - `psql_bm25s_order_tokens(index_name, query_text, ...)`
 - `psql_bm25s_hits(...)`
 - `psql_bm25s_query_hits(...)`
@@ -57,6 +60,17 @@ Prepared/index-bound query values:
 
 These let SQL bind a parsed query configuration to an explicit index
 context without changing the canonical execution path.
+
+`psql_bm25s_ranked_query(...)` packages:
+
+- a prepared/index-bound query
+- the matching `<=>` order tokens
+- the intended top-k
+- an optional `weight_mask`
+
+This is a convenience bundle for common filtered/ranked SQL shapes. It
+does not change ranking semantics and it does not introduce a second
+retrieval implementation.
 
 `psql_bm25s_fast_path_advice(index_name)` returns a JSON summary of:
 
@@ -111,12 +125,14 @@ Document predicate:
 
 - `tokens @@ 'query text'`
 - `tokens @@@ psql_bm25s_query(...)`
+- `tokens @@@ psql_bm25s_filter_query(psql_bm25s_ranked_query(...))`
 
 Ordered retrieval surface:
 
 - `ORDER BY tokens <=> ... ASC LIMIT k`
 - `ORDER BY token_ids <=> ... ASC LIMIT k`
 - `ORDER BY tokens <=> psql_bm25s_order_tokens(psql_bm25s_query(...))`
+- `ORDER BY tokens <=> psql_bm25s_order_tokens(psql_bm25s_ranked_query(...))`
 - `ORDER BY tokens <=> psql_bm25s_order_tokens(index_name, query_text, ...)`
 
 Important:

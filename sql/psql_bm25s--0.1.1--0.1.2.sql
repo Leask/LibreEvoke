@@ -7,6 +7,13 @@ CREATE TYPE psql_bm25s_prepared_query AS (
     fold_diacritics boolean
 );
 
+CREATE TYPE psql_bm25s_ranked_query AS (
+    prepared_query psql_bm25s_prepared_query,
+    order_tokens text[],
+    k int4,
+    weight_mask real[]
+);
+
 CREATE FUNCTION psql_bm25s_prepare_query(
     index_name regclass,
     query_text text,
@@ -33,6 +40,42 @@ RETURNS psql_bm25s_prepared_query
 LANGUAGE SQL IMMUTABLE PARALLEL SAFE
 AS $$
     SELECT psql_bm25s_prepare_query($1, $2, $3, $4, $5, $6)
+$$;
+
+CREATE FUNCTION psql_bm25s_ranked_query(
+    prepared_query psql_bm25s_prepared_query,
+    k int4 DEFAULT 10,
+    weight_mask real[] DEFAULT NULL
+)
+RETURNS psql_bm25s_ranked_query
+LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+AS $$
+    SELECT ROW(
+        $1,
+        psql_bm25s_order_tokens($1),
+        $2,
+        $3
+    )::psql_bm25s_ranked_query
+$$;
+
+CREATE FUNCTION psql_bm25s_ranked_query(
+    index_name regclass,
+    query_text text,
+    k int4 DEFAULT 10,
+    weight_mask real[] DEFAULT NULL,
+    lowercase boolean DEFAULT false,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT false,
+    fold_diacritics boolean DEFAULT false
+)
+RETURNS psql_bm25s_ranked_query
+LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+AS $$
+    SELECT psql_bm25s_ranked_query(
+        psql_bm25s_query($1, $2, $5, $6, $7, $8),
+        $3,
+        $4
+    )
 $$;
 
 CREATE FUNCTION psql_bm25s_fast_path_advice(index_name regclass)
@@ -348,6 +391,15 @@ AS $$
     FROM psql_bm25s_query_hits($1, $2, $3, $4, $5, $6, $7, $8)
 $$;
 
+CREATE FUNCTION psql_bm25s_filter_query(
+    ranked_query psql_bm25s_ranked_query
+)
+RETURNS psql_bm25s_prepared_query
+LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+AS $$
+    SELECT ($1).prepared_query
+$$;
+
 CREATE FUNCTION psql_bm25s_order_tokens(
     prepared_query psql_bm25s_prepared_query
 )
@@ -361,6 +413,15 @@ AS $$
         ($1).stem_english,
         ($1).fold_diacritics
     )
+$$;
+
+CREATE FUNCTION psql_bm25s_order_tokens(
+    ranked_query psql_bm25s_ranked_query
+)
+RETURNS text[]
+LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+AS $$
+    SELECT ($1).order_tokens
 $$;
 
 CREATE FUNCTION psql_bm25s_order_tokens(
@@ -389,6 +450,20 @@ LANGUAGE SQL STABLE PARALLEL SAFE
 AS $$
     SELECT *
     FROM psql_bm25s_search_prepared_query($1, $2, $3)
+$$;
+
+CREATE FUNCTION psql_bm25s_hits(
+    ranked_query psql_bm25s_ranked_query
+)
+RETURNS SETOF psql_bm25s_hit
+LANGUAGE SQL STABLE PARALLEL SAFE
+AS $$
+    SELECT *
+    FROM psql_bm25s_search_prepared_query(
+        ($1).prepared_query,
+        ($1).k,
+        ($1).weight_mask
+    )
 $$;
 
 CREATE FUNCTION psql_bm25s_hits(
@@ -454,6 +529,16 @@ AS $$
     )
 $$;
 
+CREATE FUNCTION psql_bm25s_search(
+    ranked_query psql_bm25s_ranked_query
+)
+RETURNS SETOF psql_bm25s_hit
+LANGUAGE SQL STABLE PARALLEL SAFE
+AS $$
+    SELECT *
+    FROM psql_bm25s_hits($1)
+$$;
+
 CREATE FUNCTION psql_bm25s_search_result(
     prepared_query psql_bm25s_prepared_query,
     k int4 DEFAULT 10,
@@ -463,6 +548,19 @@ RETURNS psql_bm25s_result
 LANGUAGE SQL STABLE PARALLEL SAFE
 AS $$
     SELECT psql_bm25s_search_prepared_query_result($1, $2, $3)
+$$;
+
+CREATE FUNCTION psql_bm25s_search_result(
+    ranked_query psql_bm25s_ranked_query
+)
+RETURNS psql_bm25s_result
+LANGUAGE SQL STABLE PARALLEL SAFE
+AS $$
+    SELECT psql_bm25s_search_prepared_query_result(
+        ($1).prepared_query,
+        ($1).k,
+        ($1).weight_mask
+    )
 $$;
 
 CREATE FUNCTION psql_bm25s_search_result(

@@ -331,6 +331,49 @@ COPY (
 ) TO STDOUT;
 
 COPY (
+    SELECT
+        (q).prepared_query IS NULL,
+        (q).order_tokens::text,
+        (q).k::text,
+        COALESCE((q).weight_mask::text, 'NULL')
+    FROM (
+        SELECT public.psql_bm25s_ranked_query(
+            'bm25_it.docs_tokens_bm25_idx'::regclass,
+            'CAT and BIRD',
+            3,
+            NULL,
+            true,
+            ARRAY['and']::text[]
+        ) AS q
+    ) s
+) TO STDOUT;
+
+COPY (
+    SELECT id, score
+    FROM public.psql_bm25s_hits(
+        public.psql_bm25s_ranked_query(
+            'bm25_it.docs_tokens_bm25_idx'::regclass,
+            'CAT and BIRD',
+            3,
+            NULL,
+            true,
+            ARRAY['and']::text[]
+        )
+    ) h
+    JOIN bm25_it.docs_tokens d ON d.ctid = h.ctid
+    ORDER BY score DESC, id
+) TO STDOUT;
+
+COPY (
+    SELECT public.psql_bm25s_order_tokens(
+        public.psql_bm25s_ranked_query(
+            'bm25_it.docs_tokens_bm25_idx'::regclass,
+            'bird cat missing'
+        )
+    )::text
+) TO STDOUT;
+
+COPY (
     SELECT id, score
     FROM public.psql_bm25s_hits(
         public.psql_bm25s_query(
@@ -394,6 +437,24 @@ COPY (
             ),
             3,
             NULL
+        ) AS r
+    ) s
+) TO STDOUT;
+
+COPY (
+    SELECT
+        (r).doc_ids::text,
+        (r).scores::text
+    FROM (
+        SELECT public.psql_bm25s_search_result(
+            public.psql_bm25s_ranked_query(
+                'bm25_it.docs_tokens_bm25_idx'::regclass,
+                'CAT and BIRD',
+                3,
+                NULL,
+                true,
+                ARRAY['and']::text[]
+            )
         ) AS r
     ) s
 ) TO STDOUT;

@@ -56,7 +56,7 @@ Goals:
 
 Candidate work:
 
-- [ ] add explicit wrapper functions for common ranked query shapes
+- [x] add explicit wrapper functions for common ranked query shapes
 - [x] add a limited prepared-query `@@@` predicate surface
 - [x] make wrapper naming and semantics explicit in docs so users know
   which surfaces are canonical and which are convenience layers
@@ -71,6 +71,8 @@ Completed on this branch so far:
   `@@@` plus `<=>` composition
 - [x] add direct `psql_bm25s_order_tokens(index_name, query_text, ...)`
   for one-step SQL ordering
+- [x] add `psql_bm25s_ranked_query(...)` plus accessor helpers for
+  common filtered/ranked SQL composition
 - [x] add direct `psql_bm25s_match_query(text[], regclass, text, ...)`
   and `psql_bm25s_score_query(text[], regclass, text, ...)` wrappers
 - [x] fix prepared-query wrappers so nullable option arguments like
