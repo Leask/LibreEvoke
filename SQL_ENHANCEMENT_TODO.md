@@ -169,7 +169,7 @@ Goals:
 Candidate work:
 
 - [x] define a minimal field-aware query builder surface
-- [ ] evaluate helpers for weighted title/abstract/body search
+- [x] evaluate helpers for weighted title/abstract/body search
 - [x] add low-risk weighted result fusion for post-retrieval composition
 - [ ] keep field-aware logic explicit and structured
 

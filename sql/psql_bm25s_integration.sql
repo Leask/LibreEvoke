@@ -424,6 +424,43 @@ COPY (
 ) TO STDOUT;
 
 COPY (
+    WITH qs AS (
+        SELECT public.psql_bm25s_weighted_queries(
+            ARRAY[
+                'bm25_it.docs_tokens_bm25_idx'::regclass,
+                'bm25_it.docs_tokens_bm25_idx'::regclass
+            ],
+            'bird',
+            ARRAY[2.0, 1.0]::real[]
+        ) AS qs
+    )
+    SELECT
+        cardinality(qs)::text,
+        ((qs)[1]).weight::text,
+        ((qs)[2]).weight::text
+    FROM qs
+) TO STDOUT;
+
+COPY (
+    SELECT
+        (r).doc_ids::text,
+        (r).scores::text
+    FROM (
+        SELECT public.psql_bm25s_search_fields(
+            ARRAY[
+                'bm25_it.docs_tokens_bm25_idx'::regclass,
+                'bm25_it.docs_tokens_bm25_idx'::regclass
+            ],
+            'bird',
+            ARRAY[2.0, 1.0]::real[],
+            3,
+            3,
+            NULL
+        ) AS r
+    ) s
+) TO STDOUT;
+
+COPY (
     SELECT
         (r).doc_ids::text,
         (r).scores::text

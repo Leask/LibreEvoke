@@ -40,6 +40,7 @@ Prepared/index-bound query values:
 - `psql_bm25s_query(...)`
 - `psql_bm25s_ranked_query(...)`
 - `psql_bm25s_weighted_query(...)`
+- `psql_bm25s_weighted_queries(index_names[], query_text, weights, ...)`
 - `psql_bm25s_fast_path_advice(index_name)`
 - `psql_bm25s_plan_fast_path(index_name, explain_plan_json)`
 - `psql_bm25s_explain_fast_path(index_name, sql_text)`
@@ -49,6 +50,7 @@ Prepared/index-bound query values:
 - `psql_bm25s_search_result(...)`
 - `psql_bm25s_filter_query(ranked_query)`
 - `psql_bm25s_search_weighted_queries(weighted_queries[], k, candidate_k, weight_mask)`
+- `psql_bm25s_search_fields(index_names[], query_text, weights, k, candidate_k, weight_mask, ...)`
 - `psql_bm25s_hits(index_name, query_text, ...)`
 - `psql_bm25s_order_tokens(prepared_query)`
 - `psql_bm25s_order_tokens(ranked_query)`
@@ -137,6 +139,10 @@ underlying exact retrieval path.
 for a small set of field- or index-specific prepared queries with
 weights. It runs exact retrieval per query, then fuses the top-k result
 sets by weighted score sum.
+
+`psql_bm25s_weighted_queries(...)` and `psql_bm25s_search_fields(...)`
+are the convenience layer for the common case where multiple field
+indexes share the same query text and normalization options.
 
 ## Operators
 

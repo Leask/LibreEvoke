@@ -213,6 +213,8 @@ more structured helper is:
 
 - `psql_bm25s_weighted_query(...)`
 - `psql_bm25s_search_weighted_queries(weighted_queries[], ...)`
+- `psql_bm25s_weighted_queries(index_names[], query_text, weights, ...)`
+- `psql_bm25s_search_fields(index_names[], query_text, weights, ...)`
 
 This keeps field weighting explicit at the SQL surface:
 

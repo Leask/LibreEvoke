@@ -111,6 +111,36 @@ AS $$
     )
 $$;
 
+CREATE FUNCTION psql_bm25s_weighted_queries(
+    index_names regclass[],
+    query_text text,
+    weights real[] DEFAULT NULL,
+    lowercase boolean DEFAULT false,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT false,
+    fold_diacritics boolean DEFAULT false
+)
+RETURNS psql_bm25s_weighted_query[]
+LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+AS $$
+    SELECT COALESCE(
+        array_agg(
+            psql_bm25s_weighted_query(
+                index_names[i],
+                query_text,
+                COALESCE(weights[i], 1.0),
+                lowercase,
+                stopwords,
+                stem_english,
+                fold_diacritics
+            )
+            ORDER BY i
+        ),
+        ARRAY[]::psql_bm25s_weighted_query[]
+    )
+    FROM generate_subscripts(COALESCE(index_names, ARRAY[]::regclass[]), 1) AS i
+$$;
+
 CREATE FUNCTION psql_bm25s_fast_path_advice(index_name regclass)
 RETURNS jsonb
 LANGUAGE SQL STABLE PARALLEL SAFE
@@ -679,6 +709,37 @@ AS $$
         COALESCE(array_agg(score ORDER BY score DESC, doc_id), ARRAY[]::real[])
     )::psql_bm25s_result
     FROM ranked
+$$;
+
+CREATE FUNCTION psql_bm25s_search_fields(
+    index_names regclass[],
+    query_text text,
+    weights real[] DEFAULT NULL,
+    k int4 DEFAULT 10,
+    candidate_k int4 DEFAULT NULL,
+    weight_mask real[] DEFAULT NULL,
+    lowercase boolean DEFAULT false,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT false,
+    fold_diacritics boolean DEFAULT false
+)
+RETURNS psql_bm25s_result
+LANGUAGE SQL STABLE PARALLEL SAFE
+AS $$
+    SELECT psql_bm25s_search_weighted_queries(
+        psql_bm25s_weighted_queries(
+            $1,
+            $2,
+            $3,
+            $7,
+            $8,
+            $9,
+            $10
+        ),
+        $4,
+        $5,
+        $6
+    )
 $$;
 
 CREATE FUNCTION psql_bm25s_search_weighted_queries(
