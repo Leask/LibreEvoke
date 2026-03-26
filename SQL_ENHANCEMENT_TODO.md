@@ -168,7 +168,7 @@ Completed on this branch so far:
 
 ## Phase 5: Limited Field-Aware Query Helpers
 
-Status: pending
+Status: complete
 
 Goals:
 
@@ -195,6 +195,8 @@ Completed on this branch so far:
 - [x] add explicit `psql_bm25s_field_query(...)` and
   `psql_bm25s_search_field_queries(...)` so field-aware logic is named
   and structured instead of relying on positional arrays alone
+- [x] add a focused benchmark slice for field-aware helper equivalence
+  and overhead
 
 ## Explicit Non-Goals
 

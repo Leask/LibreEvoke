@@ -86,6 +86,30 @@ If a new helper changes how filtered/ranked SQL is composed, it should
 also be checked against a representative benchmark slice before the
 surface is treated as stable.
 
+## Field-Aware Helper Validation Slice
+
+The structured field-aware helpers have one focused benchmark slice:
+
+- [`../scripts/benchmark_sql_field_helpers.py`](../scripts/benchmark_sql_field_helpers.py)
+
+It validates:
+
+- result equivalence against explicit `psql_bm25s_fuse_results(...)`
+- latency overhead for:
+  - `psql_bm25s_search_weighted_queries(...)`
+  - `psql_bm25s_search_field_queries(...)`
+  - `psql_bm25s_search_fields(...)`
+
+Current benchmark summary:
+
+- all helper variants matched the explicit baseline exactly
+- all variants stayed sub-millisecond on the focused synthetic slice
+
+Report and raw data:
+
+- [`performance/reports/sql-field-helpers-benchmark.md`](performance/reports/sql-field-helpers-benchmark.md)
+- [`performance/data/diagnostics/sql-field-helpers-2026-03-26.json`](performance/data/diagnostics/sql-field-helpers-2026-03-26.json)
+
 ## Practical Rule
 
 For code changes:
