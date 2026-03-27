@@ -75,7 +75,6 @@ OFFICIAL_ORDER = [
 TOP_K = 1000
 DEFAULT_RESULTS_DIR = Path('benchmarks')
 DEFAULT_DATASETS_DIR = Path('/tmp/psql_bm25s_beir')
-PG_DSN = os.environ.get('PSQL_BM25S_BENCH_DSN', 'dbname=postgres')
 DB_PREFIX = 'psql_bm25s_official_'
 ARIA2C = shutil.which('aria2c')
 BOOTSTRAP_SQL = os.environ.get('PSQL_BM25S_BENCH_BOOTSTRAP_SQL')
@@ -115,6 +114,19 @@ def summarize_latencies(latencies_ms: list[float]) -> QueryStats:
         qps=1000.0 / avg_ms if avg_ms > 0 else math.nan,
         count=len(latencies_ms),
     )
+
+
+def benchmark_admin_dsn() -> str:
+    base_dsn = os.environ.get('PSQL_BM25S_BENCH_DSN', 'dbname=postgres')
+    params = conninfo.conninfo_to_dict(base_dsn)
+    if not params.get('user'):
+        params['user'] = 'postgres'
+    if not params.get('dbname'):
+        params['dbname'] = 'postgres'
+    return conninfo.make_conninfo(**params)
+
+
+PG_DSN = benchmark_admin_dsn()
 
 
 def combine_doc_text(row: dict[str, Any]) -> str:
@@ -770,8 +782,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         '--path-mode',
         default='ids',
-        choices=['ids', 'text', 'both'],
-        help='Benchmark ids only, text only, or both ids and text.',
+        choices=['ids', 'text', 'both', 'none'],
+        help=(
+            'Benchmark ids only, text only, both ids and text, '
+            'or none for upstream-only.'
+        ),
     )
     parser.add_argument(
         '--datasets-dir',
@@ -834,6 +849,8 @@ def main() -> int:
         payload['paths'] = ['ids']
     elif args.path_mode == 'text':
         payload['paths'] = ['text']
+    elif args.path_mode == 'none':
+        payload['paths'] = []
     else:
         payload['paths'] = ['ids', 'text']
     payload['top_k'] = args.top_k
