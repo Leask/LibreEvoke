@@ -136,6 +136,10 @@ QPS against upstream Python `bm25s` across the full 15-dataset suite.
 | `trec-covid` | 171,332 | 50 | 210.50 | 160.74 | 133.04 | 8.75 | 75.66 |
 | `webis-touche2020` | 382,545 | 49 | 240.36 | 75.82 | 69.74 | 8.14 | 86.04 |
 
+## Scale Trend
+
+![QPS vs dataset scale](reports/pg18-qps-vs-dataset-scale-2026-03-31.svg)
+
 ## Readout
 
 - `psql_bm25s ids` is the strongest current PostgreSQL path. It beats
