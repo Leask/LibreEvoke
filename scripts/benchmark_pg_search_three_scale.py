@@ -32,7 +32,7 @@ from benchmark_beir_official import (
 
 
 DEFAULT_STATS_SOURCE = Path(
-    'docs/performance/data/canonical/official-beir-text-current-2026-03-21.json'
+    'docs/performance/data/canonical/official-beir-text-current-2026-03-31.json'
 )
 DEFAULT_DB_PREFIX = 'psql_bm25s_extcmp_'
 

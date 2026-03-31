@@ -248,37 +248,108 @@ def ensure_extension(cur: psycopg.Cursor[Any], reuse_db: bool) -> None:
     cur.execute('CREATE EXTENSION psql_bm25s')
 
 
+def count_lines(path: Path) -> int:
+    with path.open('r', encoding='utf-8') as handle:
+        return sum(1 for _ in handle)
+
+
 def merge_cqadupstack(data_path: Path) -> None:
+    def clean_metadata(value: Any) -> dict[str, Any]:
+        if not isinstance(value, dict):
+            return {}
+        tags = value.get('tags')
+        if tags is None:
+            return {}
+        return {'tags': tags}
+
+    def needs_query_rebuild(path: Path, expected_lines: int) -> bool:
+        if not path.exists():
+            return True
+        if count_lines(path) != expected_lines:
+            return True
+        with path.open('r', encoding='utf-8') as handle:
+            first = handle.readline()
+        if not first:
+            return True
+        row = json.loads(first)
+        metadata = row.get('metadata')
+        return isinstance(metadata, dict) and any(
+            key != 'tags' for key in metadata
+        )
+
+    def needs_corpus_rebuild(path: Path, expected_lines: int) -> bool:
+        if not path.exists():
+            return True
+        if count_lines(path) != expected_lines:
+            return True
+        with path.open('r', encoding='utf-8') as handle:
+            first = handle.readline()
+        if not first:
+            return True
+        row = json.loads(first)
+        metadata = row.get('metadata')
+        return isinstance(metadata, dict) and any(
+            key != 'tags' for key in metadata
+        )
+
     corpus_path = data_path / 'corpus.jsonl'
-    if not corpus_path.exists():
-        corpus_files = sorted(data_path.glob('*/corpus.jsonl'))
+    queries_path = data_path / 'queries.jsonl'
+    qrels_path = data_path / 'qrels' / 'test.tsv'
+    corpus_files = sorted(data_path.glob('*/corpus.jsonl'))
+    query_files = sorted(data_path.glob('*/queries.jsonl'))
+    qrel_files = sorted(data_path.glob('*/qrels/test.tsv'))
+
+    # Some environments stage CQADupStack as an already flattened bundle with
+    # top-level corpus/queries/qrels files only. In that layout there are no
+    # per-forum subdirectories to merge, so rebuilding from an empty glob would
+    # truncate the dataset to zero rows.
+    if (
+        not corpus_files
+        and not query_files
+        and not qrel_files
+        and corpus_path.exists()
+        and queries_path.exists()
+        and qrels_path.exists()
+    ):
+        return
+
+    expected_corpus_lines = sum(count_lines(path) for path in corpus_files)
+    if needs_corpus_rebuild(corpus_path, expected_corpus_lines):
         with corpus_path.open('w', encoding='utf-8') as handle:
             for file in corpus_files:
                 corpus_name = file.parent.name
                 with file.open('r', encoding='utf-8') as src:
                     for line in src:
                         row = json.loads(line)
-                        row['_id'] = f'{corpus_name}_{row["_id"]}'
+                        row = {
+                            '_id': f'{corpus_name}_{row["_id"]}',
+                            'title': row.get('title', ''),
+                            'text': row.get('text', ''),
+                            'metadata': clean_metadata(row.get('metadata')),
+                        }
                         handle.write(json.dumps(row))
                         handle.write('\n')
-
-    queries_path = data_path / 'queries.jsonl'
-    if not queries_path.exists():
-        query_files = sorted(data_path.glob('*/queries.jsonl'))
+    expected_query_lines = sum(count_lines(path) for path in query_files)
+    if needs_query_rebuild(queries_path, expected_query_lines):
         with queries_path.open('w', encoding='utf-8') as handle:
             for file in query_files:
                 corpus_name = file.parent.name
                 with file.open('r', encoding='utf-8') as src:
                     for line in src:
                         row = json.loads(line)
-                        row['_id'] = f'{corpus_name}_{row["_id"]}'
+                        row = {
+                            '_id': f'{corpus_name}_{row["_id"]}',
+                            'text': row.get('text', ''),
+                            'metadata': clean_metadata(row.get('metadata')),
+                        }
                         handle.write(json.dumps(row))
                         handle.write('\n')
-
-    qrels_path = data_path / 'qrels' / 'test.tsv'
     qrels_path.parent.mkdir(parents=True, exist_ok=True)
-    if not qrels_path.exists():
-        qrel_files = sorted(data_path.glob('*/qrels/test.tsv'))
+    expected_qrel_rows = sum(count_lines(path) - 1 for path in qrel_files)
+    if (
+        not qrels_path.exists()
+        or count_lines(qrels_path) - 1 != expected_qrel_rows
+    ):
         with qrels_path.open('w', encoding='utf-8') as handle:
             handle.write('query-id\tcorpus-id\tscore\n')
             for file in qrel_files:
@@ -349,21 +420,36 @@ def benchmark_upstream(
     retriever.index(corpus_tokenized, leave_progress=False)
     build_ms = (time.perf_counter() - started) * 1000.0
 
+    query_count = len(query_ids)
+    if query_count == 0:
+        return {
+            'build_ms': build_ms,
+            'query': {
+                'count': 0,
+                'total_ms': 0.0,
+                'qps': 0.0,
+            },
+        }
+
+    batch_size = 512
     started = time.perf_counter()
-    retriever.retrieve(
-        query_ids,
-        corpus=corpus_ids,
-        k=top_k,
-        return_as='tuple',
-        n_threads=1,
-    )
+    for start_idx in range(0, len(query_ids), batch_size):
+        batch = query_ids[start_idx:start_idx + batch_size]
+        retriever.retrieve(
+            batch,
+            corpus=corpus_ids,
+            k=top_k,
+            return_as='tuple',
+            n_threads=1,
+        )
     query_ms = (time.perf_counter() - started) * 1000.0
-    qps = len(query_ids) / (query_ms / 1000.0)
+    query_ms = max(query_ms, 1e-9)
+    qps = query_count / (query_ms / 1000.0)
 
     return {
         'build_ms': build_ms,
         'query': {
-            'count': len(query_ids),
+            'count': query_count,
             'total_ms': query_ms,
             'qps': qps,
         },
@@ -835,7 +921,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         '--auto-maintain',
         choices=['true', 'false'],
-        default='true',
+        default='false',
         help='Whether benchmark indexes should use auto_maintain.',
     )
     return parser.parse_args()

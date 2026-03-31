@@ -1,6 +1,6 @@
 # psql_bm25s Technical Report (Draft)
 
-Date: 2026-03-24
+Date: 2026-03-31
 Status: Draft
 
 ## Abstract
@@ -752,6 +752,83 @@ Read performance remains the primary optimization target; maintenance is
 designed to be more flexible, but not at the expense of collapsing the
 exact read path.
 
+### 8.1 Current benchmark authority
+
+The current cross-engine benchmark authority is the PG18 `15 x 5` BEIR
+matrix captured on `2026-03-31`. It compares:
+
+- upstream Python `bm25s`
+- `psql_bm25s ids`
+- `psql_bm25s text[]`
+- ParadeDB `pg_search`
+- TensorChord `vchord_bm25`
+
+Run shape:
+
+- all 15 BEIR datasets used in the BM25S benchmark set
+- one dataset-engine task per VM
+- Google Cloud `us-east4-a`
+- `n2-standard-16`
+- PostgreSQL `18`
+- local uploaded dataset cache
+- `top_k = 1000`
+
+The rolled-up current matrix was checked against the raw per-task
+archive in `docs/performance/data/raw/pg18-beir-extension-matrix-2026-03-31/`.
+All `75/75` dataset-engine cells matched exactly on:
+
+- `stats`
+- `build_ms`
+- `query.count`
+- `query.qps`
+
+This matrix is now the project's authoritative database-engine
+comparison. Older same-machine localhost engine-comparison raw files
+were removed from the working tree once this PG18 matrix became the
+default reference.
+
+### 8.2 Current PG18 cross-engine matrix
+
+Current query-throughput matrix, in QPS:
+
+| Dataset | upstream | psql_ids | psql_text[] | pg_search | vchord_bm25 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `arguana` | 1158.34 | 1141.17 | 1094.53 | 115.94 | 78.77 |
+| `climate-fever` | 3.04 | 39.66 | 38.27 | 2.84 | 5.25 |
+| `cqadupstack` | 111.56 | 321.27 | 233.90 | 13.99 | 60.51 |
+| `dbpedia-entity` | 3.47 | 88.66 | 66.33 | 5.21 | 23.66 |
+| `fever` | 3.15 | 67.94 | 72.05 | 5.62 | 12.13 |
+| `fiqa` | 810.51 | 984.26 | 900.86 | 17.76 | 190.57 |
+| `hotpotqa` | 4.16 | 56.61 | 47.53 | 3.42 | 9.31 |
+| `msmarco` | 1.61 | 59.73 | 46.53 | 4.44 | 18.20 |
+| `nfcorpus` | 3155.35 | 3382.96 | 3234.63 | 1132.17 | 1252.75 |
+| `nq` | 10.55 | 115.96 | 116.98 | 6.28 | 21.96 |
+| `quora` | 90.56 | 448.25 | 445.23 | 13.26 | 154.36 |
+| `scidocs` | 1203.09 | 1373.32 | 1432.67 | 17.89 | 367.04 |
+| `scifact` | 2964.86 | 2203.32 | 2181.21 | 500.04 | 629.42 |
+| `trec-covid` | 210.50 | 160.74 | 133.04 | 8.75 | 75.66 |
+| `webis-touche2020` | 240.36 | 75.82 | 69.74 | 8.14 | 86.04 |
+
+Summary readout:
+
+- `psql_bm25s ids` beat upstream on `11/15` datasets and had the
+  strongest median query-throughput ratio at `2.88x`.
+- `psql_bm25s text[]` also beat upstream on `11/15` datasets, with a
+  `2.10x` median ratio and a higher build cost than `ids`.
+- `pg_search` beat upstream on `3/15` datasets and had the weakest
+  suite median at `0.17x`.
+- `vchord_bm25` beat upstream on `7/15` datasets and materially
+  outperformed `pg_search`, but still trailed both `psql_bm25s` paths
+  on median throughput.
+
+Total build-time summary:
+
+- upstream Python `bm25s`: `848046.35 ms`
+- `psql_bm25s ids`: `272449.89 ms`
+- `psql_bm25s text[]`: `453282.04 ms`
+- `pg_search`: `356944.25 ms`
+- `vchord_bm25`: `739014.63 ms`
+
 ## 9. Current Limitations
 
 The present design still has boundaries.
@@ -764,9 +841,8 @@ The present design still has boundaries.
   PostgreSQL `VACUUM`.
 - The current text processing stack is practical and configurable, but
   it is not intended to replace a full external search-text ecosystem.
-- Long-running same-machine benchmarking on slower hosts can be
-  dominated by the upstream rerun rather than the PostgreSQL extension
-  itself.
+- Large-query-set upstream runs can dominate total benchmark wall-clock
+  even after the PostgreSQL engines have already completed.
 
 ## 10. Conclusion
 

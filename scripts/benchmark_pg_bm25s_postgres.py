@@ -42,10 +42,12 @@ from benchmark_beir_official import (
 DB_PREFIX = 'pg_bm25s_official_'
 PSQL_DB_PREFIX = 'psql_bm25s_official_'
 DEFAULT_OUTPUT = Path(
-    'benchmarks/diagnostics/official-beir-pg-bm25s-current-2026-03-21.json'
+    'docs/performance/data/diagnostics/'
+    'official-beir-pg-bm25s-current-2026-03-31.json'
 )
 DEFAULT_STATS_SOURCE = Path(
-    'benchmarks/canonical/official-beir-text-current-2026-03-21.json'
+    'docs/performance/data/canonical/'
+    'official-beir-text-current-2026-03-31.json'
 )
 
 
