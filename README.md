@@ -310,7 +310,7 @@ Current high-level read:
 
 Current performance matrix, in QPS:
 
-| Dataset | upstream | psql_ids | psql_text[] | pg_search | vchord_bm25 |
+| Dataset | upstream | psql_bm25_ids | psql_bm25_text | pg_search | vchord_bm25 |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | `arguana` | 1158.34 | 1141.17 | 1094.53 | 115.94 | 78.77 |
 | `climate-fever` | 3.04 | 39.66 | 38.27 | 2.84 | 5.25 |
