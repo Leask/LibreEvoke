@@ -85,6 +85,60 @@ managed corpora. PostgreSQL adds different requirements:
 storage and maintenance layers so the index behaves more like a database
 index and less like a one-shot offline artifact.
 
+## Performance Status
+
+Current high-level read:
+
+- the canonical `_result(...)` query path is the main performance path
+- the current cross-engine authority is the PG18 `15 x 5` BEIR matrix
+- public upstream BEIR targets have been covered and exceeded in the
+  project benchmark suite
+- historical same-machine studies remain useful background, but they
+  are no longer the default benchmark reference
+- the mutable-maintenance design dramatically improves write-side
+  maintenance cost relative to eager full rebuilds, while keeping exact
+  reads and PostgreSQL durability/replication guarantees
+
+Current performance matrix, in QPS:
+
+| Dataset | upstream | psql_bm25_ids | psql_bm25_text | pg_search | vchord_bm25 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `arguana` | 1158.34 | 1141.17 | 1094.53 | 115.94 | 78.77 |
+| `climate-fever` | 3.04 | 39.66 | 38.27 | 2.84 | 5.25 |
+| `cqadupstack` | 111.56 | 321.27 | 233.90 | 13.99 | 60.51 |
+| `dbpedia-entity` | 3.47 | 88.66 | 66.33 | 5.21 | 23.66 |
+| `fever` | 3.15 | 67.94 | 72.05 | 5.62 | 12.13 |
+| `fiqa` | 810.51 | 984.26 | 900.86 | 17.76 | 190.57 |
+| `hotpotqa` | 4.16 | 56.61 | 47.53 | 3.42 | 9.31 |
+| `msmarco` | 1.61 | 59.73 | 46.53 | 4.44 | 18.20 |
+| `nfcorpus` | 3155.35 | 3382.96 | 3234.63 | 1132.17 | 1252.75 |
+| `nq` | 10.55 | 115.96 | 116.98 | 6.28 | 21.96 |
+| `quora` | 90.56 | 448.25 | 445.23 | 13.26 | 154.36 |
+| `scidocs` | 1203.09 | 1373.32 | 1432.67 | 17.89 | 367.04 |
+| `scifact` | 2964.86 | 2203.32 | 2181.21 | 500.04 | 629.42 |
+| `trec-covid` | 210.50 | 160.74 | 133.04 | 8.75 | 75.66 |
+| `webis-touche2020` | 240.36 | 75.82 | 69.74 | 8.14 | 86.04 |
+
+Current matrix readout:
+
+- `psql_bm25s ids` is the strongest current PostgreSQL path. It beats
+  upstream on `11/15` datasets and has the strongest suite median.
+- `psql_bm25s text[]` is also strong. It matches the `11/15` win count,
+  with a lower median ratio than `ids` but still a clear lead over the
+  other database-engine paths.
+- `vchord_bm25` is materially stronger than `pg_search`, but still
+  trails both `psql_bm25s` paths on the suite median.
+- `pg_search` remains the weakest engine in the current full-suite
+  comparison.
+- The largest workload remains the clearest signal: on `msmarco`,
+  `psql_bm25s ids` reached `59.73` QPS, `psql_bm25s text[]` reached
+  `46.53` QPS, `vchord_bm25` reached `18.20` QPS, `pg_search` reached
+  `4.44` QPS, and upstream Python `bm25s` reached `1.61` QPS.
+- Mutable-maintenance results are still important, but they are a
+  separate dimension from this cross-engine read-performance matrix.
+
+[More Performance and Benchmark detail](docs/performance/README.md)
+
 ## Quick Start
 
 Build and install against the target PostgreSQL:
@@ -293,60 +347,6 @@ Logical replication follows normal PostgreSQL behavior:
 - table rows replicate
 - index relations do not replicate as logical data objects
 - indexes should be created or rebuilt on the subscriber side
-
-## Performance Status
-
-Current high-level read:
-
-- the canonical `_result(...)` query path is the main performance path
-- the current cross-engine authority is the PG18 `15 x 5` BEIR matrix
-- public upstream BEIR targets have been covered and exceeded in the
-  project benchmark suite
-- historical same-machine studies remain useful background, but they
-  are no longer the default benchmark reference
-- the mutable-maintenance design dramatically improves write-side
-  maintenance cost relative to eager full rebuilds, while keeping exact
-  reads and PostgreSQL durability/replication guarantees
-
-Current performance matrix, in QPS:
-
-| Dataset | upstream | psql_bm25_ids | psql_bm25_text | pg_search | vchord_bm25 |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| `arguana` | 1158.34 | 1141.17 | 1094.53 | 115.94 | 78.77 |
-| `climate-fever` | 3.04 | 39.66 | 38.27 | 2.84 | 5.25 |
-| `cqadupstack` | 111.56 | 321.27 | 233.90 | 13.99 | 60.51 |
-| `dbpedia-entity` | 3.47 | 88.66 | 66.33 | 5.21 | 23.66 |
-| `fever` | 3.15 | 67.94 | 72.05 | 5.62 | 12.13 |
-| `fiqa` | 810.51 | 984.26 | 900.86 | 17.76 | 190.57 |
-| `hotpotqa` | 4.16 | 56.61 | 47.53 | 3.42 | 9.31 |
-| `msmarco` | 1.61 | 59.73 | 46.53 | 4.44 | 18.20 |
-| `nfcorpus` | 3155.35 | 3382.96 | 3234.63 | 1132.17 | 1252.75 |
-| `nq` | 10.55 | 115.96 | 116.98 | 6.28 | 21.96 |
-| `quora` | 90.56 | 448.25 | 445.23 | 13.26 | 154.36 |
-| `scidocs` | 1203.09 | 1373.32 | 1432.67 | 17.89 | 367.04 |
-| `scifact` | 2964.86 | 2203.32 | 2181.21 | 500.04 | 629.42 |
-| `trec-covid` | 210.50 | 160.74 | 133.04 | 8.75 | 75.66 |
-| `webis-touche2020` | 240.36 | 75.82 | 69.74 | 8.14 | 86.04 |
-
-Current matrix readout:
-
-- `psql_bm25s ids` is the strongest current PostgreSQL path. It beats
-  upstream on `11/15` datasets and has the strongest suite median.
-- `psql_bm25s text[]` is also strong. It matches the `11/15` win count,
-  with a lower median ratio than `ids` but still a clear lead over the
-  other database-engine paths.
-- `vchord_bm25` is materially stronger than `pg_search`, but still
-  trails both `psql_bm25s` paths on the suite median.
-- `pg_search` remains the weakest engine in the current full-suite
-  comparison.
-- The largest workload remains the clearest signal: on `msmarco`,
-  `psql_bm25s ids` reached `59.73` QPS, `psql_bm25s text[]` reached
-  `46.53` QPS, `vchord_bm25` reached `18.20` QPS, `pg_search` reached
-  `4.44` QPS, and upstream Python `bm25s` reached `1.61` QPS.
-- Mutable-maintenance results are still important, but they are a
-  separate dimension from this cross-engine read-performance matrix.
-
-[More Performance and Benchmark detail](docs/performance/README.md)
 
 ## Testing
 
