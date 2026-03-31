@@ -21,11 +21,11 @@ OUTPUT_SVG = (
 )
 
 WIDTH = 1600
-HEIGHT = 980
+HEIGHT = 1240
 LEFT = 120
 RIGHT = 60
 TOP = 90
-BOTTOM = 260
+BOTTOM = 500
 PLOT_W = WIDTH - LEFT - RIGHT
 PLOT_H = HEIGHT - TOP - BOTTOM
 
@@ -44,6 +44,17 @@ def human_count(value: int) -> str:
     if value >= 1_000:
         return f'{value / 1_000:.0f}K'
     return str(value)
+
+
+def human_tick(value: float) -> str:
+    rounded = int(round(value))
+    if rounded >= 1_000_000:
+        if rounded % 1_000_000 == 0:
+            return f'{rounded // 1_000_000}.0M'
+        return f'{rounded / 1_000_000:.1f}M'
+    if rounded >= 1_000:
+        return f'{rounded / 1_000:.0f}K'
+    return str(rounded)
 
 
 def human_time(seconds: float) -> str:
@@ -86,6 +97,20 @@ def svg_line(
         f'<line x1="{x1:.2f}" y1="{y1:.2f}" '
         f'x2="{x2:.2f}" y2="{y2:.2f}" '
         f'stroke="{stroke}" stroke-width="{width:.2f}"{dash_attr}/>'
+    )
+
+
+def svg_polyline(
+    points: list[tuple[float, float]],
+    *,
+    stroke: str = '#bbb',
+    width: float = 1.0,
+) -> str:
+    pts = ' '.join(f'{x:.2f},{y:.2f}' for x, y in points)
+    return (
+        f'<polyline points="{pts}" fill="none" stroke="{stroke}" '
+        f'stroke-width="{width:.2f}" stroke-linecap="round" '
+        f'stroke-linejoin="round"/>'
     )
 
 
@@ -175,7 +200,7 @@ def main() -> None:
         for engine, _, _, _ in ENGINES
     )
 
-    x_min = 10 ** math.floor(math.log10(min_docs))
+    x_min = min_docs
     x_max = 10 ** math.ceil(math.log10(max_docs))
     y_min = 10 ** math.floor(math.log10(min_qps))
     y_max = 10 ** math.ceil(math.log10(max_qps))
@@ -204,12 +229,21 @@ def main() -> None:
     )
 
     # Grid lines.
-    for power in range(int(math.log10(x_min)), int(math.log10(x_max)) + 1):
+    x_ticks = [x_min]
+    start_power = math.ceil(math.log10(x_min))
+    for power in range(int(start_power), int(math.log10(x_max)) + 1):
         value = 10 ** power
         x = LEFT + log_scale(value, x_min, x_max, PLOT_W)
         add(svg_line(x, TOP, x, TOP + PLOT_H, stroke='#e8e2d6', width=1))
-        add(svg_text(x, TOP + PLOT_H + 24, human_count(value),
+        add(svg_text(x, TOP + PLOT_H + 24, human_tick(value),
                      size=13, fill='#666'))
+        x_ticks.append(value)
+
+    first_tick_x = LEFT + log_scale(x_min, x_min, x_max, PLOT_W)
+    add(svg_line(first_tick_x, TOP, first_tick_x, TOP + PLOT_H,
+                 stroke='#e8e2d6', width=1))
+    add(svg_text(first_tick_x, TOP + PLOT_H + 24, human_tick(x_min),
+                 size=13, fill='#666'))
 
     for power in range(int(math.log10(y_min)), int(math.log10(y_max)) + 1):
         value = 10 ** power
@@ -255,19 +289,90 @@ def main() -> None:
         for x, y in points:
             add(marker_svg(x, y, marker, color))
 
-    # Dataset labels with staggered rows.
-    label_rows = [TOP + PLOT_H + 56, TOP + PLOT_H + 108, TOP + PLOT_H + 160]
-    for idx, row in enumerate(rows):
+    # Dataset labels arranged in callout lanes to avoid overlap.
+    label_rows = [
+        TOP + PLOT_H + 56,
+        TOP + PLOT_H + 106,
+        TOP + PLOT_H + 156,
+        TOP + PLOT_H + 206,
+        TOP + PLOT_H + 256,
+        TOP + PLOT_H + 306,
+    ]
+    row_ends = [-10_000.0 for _ in label_rows]
+    label_layouts = []
+    for row in rows:
         x = LEFT + log_scale(row['documents'], x_min, x_max, PLOT_W)
+        docs_label = f'{human_count(row["documents"])} docs'
+        half_width = max(
+            len(row['dataset']) * 3.9,
+            len(docs_label) * 3.5,
+        ) + 12
+        x_lo = LEFT + half_width + 6
+        x_hi = LEFT + PLOT_W - half_width - 6
+        best = None
+        for lane_idx, lane_y in enumerate(label_rows):
+            label_x = min(max(x, x_lo), x_hi)
+            min_start = row_ends[lane_idx] + 16
+            start = label_x - half_width
+            if start < min_start:
+                label_x += min_start - start
+            if label_x > x_hi:
+                continue
+            cost = abs(label_x - x) + lane_idx * 8
+            if best is None or cost < best[0]:
+                best = (cost, lane_idx, lane_y, label_x, docs_label, half_width)
+        if best is None:
+            lane_idx = len(label_rows) - 1
+            lane_y = label_rows[lane_idx]
+            label_x = x_hi
+            docs_label = f'{human_count(row["documents"])} docs'
+            half_width = max(
+                len(row['dataset']) * 3.9,
+                len(docs_label) * 3.5,
+            ) + 12
+        else:
+            _, lane_idx, lane_y, label_x, docs_label, half_width = best
+        row_ends[lane_idx] = label_x + half_width
+        label_layouts.append(
+            {
+                'dataset': row['dataset'],
+                'point_x': x,
+                'label_x': label_x,
+                'label_y': lane_y,
+                'docs_label': docs_label,
+            }
+        )
+
+    for layout in label_layouts:
+        x = layout['point_x']
+        label_x = layout['label_x']
         y_base = TOP + PLOT_H
-        y_label = label_rows[idx % len(label_rows)]
-        add(svg_line(x, y_base + 2, x, y_label - 28, stroke='#c8c1b4', width=1))
-        add(svg_text(x, y_label, row['dataset'], size=13, weight='600'))
+        y_label = layout['label_y']
+        add(
+            svg_polyline(
+                [
+                    (x, y_base + 2),
+                    (x, y_base + 16),
+                    (label_x, y_label - 28),
+                ],
+                stroke='#c8c1b4',
+                width=1,
+            )
+        )
         add(
             svg_text(
-                x,
+                label_x,
+                y_label,
+                layout['dataset'],
+                size=13,
+                weight='600',
+            )
+        )
+        add(
+            svg_text(
+                label_x,
                 y_label + 18,
-                f'{human_count(row["documents"])} docs',
+                layout['docs_label'],
                 size=12,
                 fill='#666',
             )
@@ -300,7 +405,7 @@ def main() -> None:
     add(
         svg_text(
             LEFT,
-            HEIGHT - 72,
+            HEIGHT - 84,
             'Note: QPS also depends on query count, query length, and token '
             'distribution; scale is the dominant visual guide here.',
             size=13,
@@ -311,7 +416,7 @@ def main() -> None:
     add(
         svg_text(
             LEFT,
-            HEIGHT - 48,
+            HEIGHT - 58,
             'Representative largest dataset: msmarco | upstream 1.61 | '
             'ids 59.73 | text[] 46.53 | pg_search 4.44 | vchord 18.20',
             size=13,

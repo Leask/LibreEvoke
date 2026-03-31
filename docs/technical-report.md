@@ -809,6 +809,10 @@ Current query-throughput matrix, in QPS:
 | `trec-covid` | 210.50 | 160.74 | 133.04 | 8.75 | 75.66 |
 | `webis-touche2020` | 240.36 | 75.82 | 69.74 | 8.14 | 86.04 |
 
+Scale-versus-throughput view:
+
+![QPS vs dataset scale](performance/reports/pg18-qps-vs-dataset-scale-2026-03-31.svg)
+
 Summary readout:
 
 - `psql_bm25s ids` beat upstream on `11/15` datasets and had the
