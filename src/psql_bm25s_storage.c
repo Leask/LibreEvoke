@@ -12,7 +12,6 @@
 #define PSQL_BM25S_FLAG_KNOWN_MASK                                           \
     (PSQL_BM25S_FLAG_HAS_NONOCCURRENCE | PSQL_BM25S_FLAG_HAS_VOCAB |         \
      PSQL_BM25S_FLAG_HAS_EMPTY_TOKEN | PSQL_BM25S_FLAG_HAS_EXACT_STATS)
-#define PSQL_BM25S_HEADER_SIZE 48U
 
 static void
 psql_bm25s_write_u16_le(uint8_t *dst, uint16_t value)

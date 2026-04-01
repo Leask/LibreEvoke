@@ -54,16 +54,21 @@ parse_size_arg(const char *text, size_t *value_out)
     return true;
 }
 
-static uint64_t
-mono_now_ns(void)
+static bool
+mono_now_ns(uint64_t *ns_out)
 {
     struct timespec ts;
 
+    if (ns_out == NULL)
+    {
+        return false;
+    }
     if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
     {
-        return 0;
+        return false;
     }
-    return ((uint64_t) ts.tv_sec * 1000000000ULL) + (uint64_t) ts.tv_nsec;
+    *ns_out = ((uint64_t) ts.tv_sec * 1000000000ULL) + (uint64_t) ts.tv_nsec;
+    return true;
 }
 
 static uint32_t
@@ -93,11 +98,15 @@ run_benchmark(
     for (i = 0; i < warmup_iters + timed_iters; i++)
     {
         uint64_t started_ns;
+        uint64_t finished_ns;
         uint64_t elapsed_ns;
         float *scores = NULL;
         psql_bm25s_status status;
 
-        started_ns = mono_now_ns();
+        if (!mono_now_ns(&started_ns))
+        {
+            return PSQL_BM25S_ERR_INVALID;
+        }
         status = psql_bm25s_scores_from_ids(
             index,
             query_ids,
@@ -105,12 +114,17 @@ run_benchmark(
             weight_mask,
             &scores
         );
-        elapsed_ns = mono_now_ns() - started_ns;
         if (status != PSQL_BM25S_OK)
         {
             free(scores);
             return status;
         }
+        if (!mono_now_ns(&finished_ns) || finished_ns < started_ns)
+        {
+            free(scores);
+            return PSQL_BM25S_ERR_INVALID;
+        }
+        elapsed_ns = finished_ns - started_ns;
 
         checksum += (double) scores[(i * 2654435761U) % index->num_docs];
         free(scores);

@@ -567,7 +567,7 @@ test_deserialize_rejects_corrupt_postings(void)
     size_t indices_offset;
     size_t indptr_offset;
     size_t final_indptr_offset;
-    const size_t header_size = 48;
+    const size_t header_size = PSQL_BM25S_HEADER_SIZE;
 
     psql_bm25s_index_init(&original);
     psql_bm25s_index_init(&restored);
