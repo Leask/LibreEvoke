@@ -246,6 +246,21 @@ These were tried locally and reverted because the signal was not good enough:
       - `fiqa`: `-2.85%`
       - `quora`: `-2.20%`
 
+11. recursive mixed-negation boolean-AST candidate planning
+    - tried to generalize raw boolean candidate planning to shapes like
+      `A OR (B AND NOT C)` by recursively combining:
+      - `OR` => union
+      - `AND` => intersection
+      - `NOT` children under `AND` => subtraction
+    - signal was not stable enough to keep
+    - observed:
+      - `fiqa`: `+4.14%`
+      - `quora`: `-16.19%`
+    - conclusion:
+      - reject this broader recursive variant
+      - the boolean-AST line looks close to exhausted; the remaining wins
+        came from narrower exact candidate-plan specializations
+
 ### Current conclusion
 
 The first three committed wins are real enough to keep. The next batch of
