@@ -970,3 +970,34 @@ Decision:
 
 - keep
 - committed after `installcheck` passed
+
+### 2026-04-01: verified raw-query path reuses full candidate ranker
+
+Tried:
+
+- after restricting verified raw queries to positive-term candidates, swapped
+  the remaining ranking step over to
+  `psql_bm25s_am_rank_candidate_ids()` when `weight_mask` is absent
+- motivation:
+  - try to shrink scoring work from full-corpus `scores_from_ids()` down to
+    candidate-restricted sparse ranking as well
+
+Result:
+
+- rejected on warmed short query-only A/B
+  - `fiqa`: `-13.05%`
+  - `quora`: `-15.74%`
+
+Interpretation:
+
+- verified raw queries do benefit from candidate trimming before ranking
+- but once the candidate set is already narrowed, forcing the full
+  candidate-ranker here is still worse than the simpler
+  `scores_from_ids() + topk_subset()` path
+- the extra machinery for candidate-restricted ranking does not repay itself
+  on this verified-query workload shape
+
+Decision:
+
+- reject
+- keep only the candidate-trimming optimization
