@@ -6429,6 +6429,284 @@ psql_bm25s_am_build_boolean_ast_conjunction_plan(
 }
 
 static void
+psql_bm25s_am_union_candidate_id_sets(
+    psql_bm25s_am_cache_entry *entry,
+    const uint32_t *left_ids,
+    size_t left_len,
+    const uint32_t *right_ids,
+    size_t right_len,
+    uint32_t **candidate_ids_out,
+    size_t *candidate_len_out
+)
+{
+    uint32_t *candidate_ids = NULL;
+    size_t candidate_len = 0;
+    size_t capacity = left_len + right_len;
+    size_t bytes = 0;
+    size_t i;
+
+    *candidate_ids_out = NULL;
+    *candidate_len_out = 0;
+    if (capacity == 0)
+    {
+        return;
+    }
+
+    if (!psql_bm25s_am_checked_mul_size(
+            capacity,
+            sizeof(*candidate_ids),
+            &bytes))
+    {
+        psql_bm25s_am_oom();
+    }
+    candidate_ids = malloc(bytes);
+    if (candidate_ids == NULL)
+    {
+        psql_bm25s_am_oom();
+    }
+
+    psql_bm25s_am_cache_ensure_candidate_workspace(entry);
+    for (i = 0; i < left_len; i++)
+    {
+        uint32_t doc_id = left_ids[i];
+
+        if (entry->candidate_workspace[doc_id] == 0)
+        {
+            entry->candidate_workspace[doc_id] = 1;
+            candidate_ids[candidate_len++] = doc_id;
+        }
+    }
+    for (i = 0; i < right_len; i++)
+    {
+        uint32_t doc_id = right_ids[i];
+
+        if (entry->candidate_workspace[doc_id] == 0)
+        {
+            entry->candidate_workspace[doc_id] = 1;
+            candidate_ids[candidate_len++] = doc_id;
+        }
+    }
+    for (i = 0; i < candidate_len; i++)
+    {
+        entry->candidate_workspace[candidate_ids[i]] = 0;
+    }
+
+    *candidate_ids_out = candidate_ids;
+    *candidate_len_out = candidate_len;
+}
+
+static void
+psql_bm25s_am_intersect_candidate_id_sets(
+    psql_bm25s_am_cache_entry *entry,
+    const uint32_t *left_ids,
+    size_t left_len,
+    const uint32_t *right_ids,
+    size_t right_len,
+    uint32_t **candidate_ids_out,
+    size_t *candidate_len_out
+)
+{
+    const uint32_t *seed_ids;
+    const uint32_t *probe_ids;
+    size_t seed_len;
+    size_t probe_len;
+    uint32_t *candidate_ids = NULL;
+    size_t candidate_len = 0;
+    size_t bytes = 0;
+    size_t i;
+
+    *candidate_ids_out = NULL;
+    *candidate_len_out = 0;
+    if (left_len == 0 || right_len == 0)
+    {
+        return;
+    }
+
+    seed_ids = left_ids;
+    seed_len = left_len;
+    probe_ids = right_ids;
+    probe_len = right_len;
+    if (right_len < left_len)
+    {
+        seed_ids = right_ids;
+        seed_len = right_len;
+        probe_ids = left_ids;
+        probe_len = left_len;
+    }
+
+    if (!psql_bm25s_am_checked_mul_size(
+            seed_len,
+            sizeof(*candidate_ids),
+            &bytes))
+    {
+        psql_bm25s_am_oom();
+    }
+    candidate_ids = malloc(bytes);
+    if (candidate_ids == NULL)
+    {
+        psql_bm25s_am_oom();
+    }
+
+    psql_bm25s_am_cache_ensure_candidate_workspace(entry);
+    for (i = 0; i < probe_len; i++)
+    {
+        entry->candidate_workspace[probe_ids[i]] = 1;
+    }
+    for (i = 0; i < seed_len; i++)
+    {
+        uint32_t doc_id = seed_ids[i];
+
+        if (entry->candidate_workspace[doc_id] == 1)
+        {
+            candidate_ids[candidate_len++] = doc_id;
+        }
+    }
+    for (i = 0; i < probe_len; i++)
+    {
+        entry->candidate_workspace[probe_ids[i]] = 0;
+    }
+
+    *candidate_ids_out = candidate_ids;
+    *candidate_len_out = candidate_len;
+}
+
+static psql_bm25s_status
+psql_bm25s_am_collect_positive_boolean_ast_candidate_ids(
+    psql_bm25s_am_cache_entry *entry,
+    const psql_bm25s_query *query,
+    const psql_bm25s_query_node *node,
+    uint32_t **candidate_ids_out,
+    size_t *candidate_len_out,
+    bool *supported_out
+)
+{
+    psql_bm25s_status status;
+
+    *candidate_ids_out = NULL;
+    *candidate_len_out = 0;
+    if (node == NULL)
+    {
+        *supported_out = false;
+        return PSQL_BM25S_OK;
+    }
+
+    if (node->kind == PSQL_BM25S_QUERY_NODE_NOT)
+    {
+        *supported_out = false;
+        return PSQL_BM25S_OK;
+    }
+
+    if (node->kind == PSQL_BM25S_QUERY_NODE_TERM)
+    {
+        uint32_t *token_ids = NULL;
+        size_t token_len = 0;
+
+        if (node->term_index >= query->len)
+        {
+            return PSQL_BM25S_ERR_INVALID;
+        }
+
+        status = psql_bm25s_am_expand_query_term_ids(
+            entry,
+            &query->terms[node->term_index],
+            &token_ids,
+            &token_len
+        );
+        if (status != PSQL_BM25S_OK)
+        {
+            return status;
+        }
+
+        psql_bm25s_am_collect_candidate_ids_from_query_ids(
+            entry,
+            token_ids,
+            token_len,
+            false,
+            candidate_ids_out,
+            candidate_len_out
+        );
+        free(token_ids);
+        *supported_out = true;
+        return PSQL_BM25S_OK;
+    }
+
+    if (node->kind == PSQL_BM25S_QUERY_NODE_AND ||
+        node->kind == PSQL_BM25S_QUERY_NODE_OR)
+    {
+        uint32_t *left_ids = NULL;
+        uint32_t *right_ids = NULL;
+        size_t left_len = 0;
+        size_t right_len = 0;
+        bool left_supported = false;
+        bool right_supported = false;
+
+        status = psql_bm25s_am_collect_positive_boolean_ast_candidate_ids(
+            entry,
+            query,
+            node->left,
+            &left_ids,
+            &left_len,
+            &left_supported
+        );
+        if (status != PSQL_BM25S_OK || !left_supported)
+        {
+            free(left_ids);
+            *supported_out = false;
+            return status;
+        }
+
+        status = psql_bm25s_am_collect_positive_boolean_ast_candidate_ids(
+            entry,
+            query,
+            node->right,
+            &right_ids,
+            &right_len,
+            &right_supported
+        );
+        if (status != PSQL_BM25S_OK || !right_supported)
+        {
+            free(left_ids);
+            free(right_ids);
+            *supported_out = false;
+            return status;
+        }
+
+        if (node->kind == PSQL_BM25S_QUERY_NODE_AND)
+        {
+            psql_bm25s_am_intersect_candidate_id_sets(
+                entry,
+                left_ids,
+                left_len,
+                right_ids,
+                right_len,
+                candidate_ids_out,
+                candidate_len_out
+            );
+        }
+        else
+        {
+            psql_bm25s_am_union_candidate_id_sets(
+                entry,
+                left_ids,
+                left_len,
+                right_ids,
+                right_len,
+                candidate_ids_out,
+                candidate_len_out
+            );
+        }
+
+        free(left_ids);
+        free(right_ids);
+        *supported_out = true;
+        return PSQL_BM25S_OK;
+    }
+
+    *supported_out = false;
+    return PSQL_BM25S_OK;
+}
+
+static void
 psql_bm25s_am_prepare_filtered_query_search_state(
     psql_bm25s_am_cache_entry *entry,
     Relation heapRelation,
@@ -6622,6 +6900,7 @@ psql_bm25s_am_prepare_raw_query_search_state_with_options(
         if (psql_bm25s_query_uses_boolean_ast(&query))
         {
             bool used_conjunction_plan = false;
+            bool used_positive_ast_plan = false;
 
             status = psql_bm25s_am_collect_positive_query_ids(
                 entry,
@@ -6689,17 +6968,56 @@ psql_bm25s_am_prepare_raw_query_search_state_with_options(
             }
             else
             {
-                psql_bm25s_am_prepare_verified_query_search_state(
+                uint32_t *candidate_ids = NULL;
+                size_t candidate_len = 0;
+
+                status = psql_bm25s_am_collect_positive_boolean_ast_candidate_ids(
                     entry,
-                    indexRelation,
-                    heapRelation,
                     &query,
-                    query_ids,
-                    query_id_len,
-                    weight_mask,
-                    requested_k,
-                    state_out
+                    query.root,
+                    &candidate_ids,
+                    &candidate_len,
+                    &used_positive_ast_plan
                 );
+                if (status != PSQL_BM25S_OK)
+                {
+                    free(query_ids);
+                    psql_bm25s_query_free(&query);
+                    ereport(ERROR, (errmsg("failed to plan boolean raw query: %s",
+                                           psql_bm25s_strerror(status))));
+                }
+
+                if (used_positive_ast_plan)
+                {
+                    psql_bm25s_am_prepare_verified_query_search_state_with_candidates(
+                        entry,
+                        indexRelation,
+                        heapRelation,
+                        &query,
+                        candidate_ids,
+                        candidate_len,
+                        query_ids,
+                        query_id_len,
+                        weight_mask,
+                        requested_k,
+                        state_out
+                    );
+                    free(candidate_ids);
+                }
+                else
+                {
+                    psql_bm25s_am_prepare_verified_query_search_state(
+                        entry,
+                        indexRelation,
+                        heapRelation,
+                        &query,
+                        query_ids,
+                        query_id_len,
+                        weight_mask,
+                        requested_k,
+                        state_out
+                    );
+                }
             }
         }
         else

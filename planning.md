@@ -136,6 +136,21 @@ These optimizations are committed and kept on this branch:
       - `quora`: `+358.15%`
     - `installcheck` passed after this change
 
+11. positive boolean-AST recursive candidate planning
+    - for raw boolean queries without negation, recursively build candidate
+      sets from the AST itself:
+      - `TERM` => posting-derived candidate set
+      - `AND` => intersection
+      - `OR` => union
+    - this catches shapes that the conjunction-only planner still missed, such
+      as `A OR (B AND C)`, and avoids falling back to the union of all
+      positive terms before verification
+    - measured with a warmed raw boolean harness:
+      - `fiqa`: `+33.34%`
+      - `quora`: `+17.07%`
+    - existing integration coverage for `cat OR bird AND missing` still
+      passed under `installcheck`
+
 ### Experiments completed and rejected
 
 These were tried locally and reverted because the signal was not good enough:
