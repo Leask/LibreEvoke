@@ -1,4 +1,4 @@
-# psql_bm25s
+# 🐿️ psql_bm25s
 
 `psql_bm25s` ([Technical Report](docs/technical-report.md)) is a PostgreSQL extension inspired by
 [`bm25s`](https://github.com/xhluca/bm25s) and implemented as a
