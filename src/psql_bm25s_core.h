@@ -75,6 +75,7 @@ bool psql_bm25s_parse_method(
     psql_bm25s_method *method_out
 );
 const char *psql_bm25s_method_name(psql_bm25s_method method);
+const char *psql_bm25s_active_simd_path(void);
 void psql_bm25s_index_init(psql_bm25s_index *index);
 void psql_bm25s_index_free(psql_bm25s_index *index);
 void psql_bm25s_topk_result_free(psql_bm25s_topk_result *result);

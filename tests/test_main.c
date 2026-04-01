@@ -128,6 +128,26 @@ make_doc(uint32_t *ids, size_t len)
 }
 
 static void
+write_u32_le(uint8_t *dst, uint32_t value)
+{
+    dst[0] = (uint8_t) (value & 0xFFU);
+    dst[1] = (uint8_t) ((value >> 8) & 0xFFU);
+    dst[2] = (uint8_t) ((value >> 16) & 0xFFU);
+    dst[3] = (uint8_t) ((value >> 24) & 0xFFU);
+}
+
+static void
+write_u64_le(uint8_t *dst, uint64_t value)
+{
+    size_t i;
+
+    for (i = 0; i < 8; i++)
+    {
+        dst[i] = (uint8_t) ((value >> (i * 8)) & 0xFFU);
+    }
+}
+
+static void
 test_lucene_index_layout(void)
 {
     uint32_t doc0[] = {0, 0, 1};
@@ -520,6 +540,65 @@ test_serialization_roundtrip(void)
     free(bytes);
     free(scores_a);
     free(scores_b);
+    psql_bm25s_index_free(&original);
+    psql_bm25s_index_free(&restored);
+}
+
+static void
+test_deserialize_rejects_corrupt_postings(void)
+{
+    uint32_t doc0[] = {0, 1};
+    uint32_t doc1[] = {1, 2};
+    psql_bm25s_doc_ids docs[] = {
+        make_doc(doc0, 2),
+        make_doc(doc1, 2)
+    };
+    psql_bm25s_params params = {
+        .k1 = 1.5f,
+        .b = 0.75f,
+        .delta = 0.5f,
+        .method = PSQL_BM25S_METHOD_LUCENE,
+        .idf_method = PSQL_BM25S_METHOD_LUCENE
+    };
+    psql_bm25s_index original;
+    psql_bm25s_index restored;
+    uint8_t *bytes = NULL;
+    size_t len = 0;
+    size_t indices_offset;
+    size_t indptr_offset;
+    size_t final_indptr_offset;
+    const size_t header_size = PSQL_BM25S_HEADER_SIZE;
+
+    psql_bm25s_index_init(&original);
+    psql_bm25s_index_init(&restored);
+    ASSERT_STATUS_OK(psql_bm25s_build_index_from_ids(
+        docs,
+        2,
+        &params,
+        false,
+        &original
+    ));
+    ASSERT_STATUS_OK(psql_bm25s_serialize_index(&original, &bytes, &len));
+
+    indices_offset = header_size + (size_t) original.data_len * sizeof(float);
+    indptr_offset = indices_offset + (size_t) original.data_len * sizeof(uint32_t);
+    final_indptr_offset = indptr_offset + (size_t) original.vocab_size * sizeof(uint64_t);
+
+    ASSERT_TRUE(final_indptr_offset + sizeof(uint64_t) <= len);
+    ASSERT_TRUE(indices_offset + sizeof(uint32_t) <= len);
+
+    write_u64_le(bytes + final_indptr_offset, original.data_len + 1);
+    ASSERT_TRUE(psql_bm25s_deserialize_index(bytes, len, &restored) ==
+                PSQL_BM25S_ERR_FORMAT);
+
+    free(bytes);
+    bytes = NULL;
+    ASSERT_STATUS_OK(psql_bm25s_serialize_index(&original, &bytes, &len));
+    write_u32_le(bytes + indices_offset, original.num_docs);
+    ASSERT_TRUE(psql_bm25s_deserialize_index(bytes, len, &restored) ==
+                PSQL_BM25S_ERR_FORMAT);
+
+    free(bytes);
     psql_bm25s_index_free(&original);
     psql_bm25s_index_free(&restored);
 }
@@ -961,6 +1040,7 @@ main(void)
     test_exact_stats_scoring_matches_dense_ids();
     test_exact_stats_scoring_matches_dense_tokens();
     test_serialization_roundtrip();
+    test_deserialize_rejects_corrupt_postings();
     test_topk_numpy_compatible_shape();
     test_query_parser_basic_terms();
     test_query_parser_occurs_prefix_and_phrase();

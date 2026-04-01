@@ -9,7 +9,9 @@
 #define PSQL_BM25S_FLAG_HAS_VOCAB 0x0002U
 #define PSQL_BM25S_FLAG_HAS_EMPTY_TOKEN 0x0004U
 #define PSQL_BM25S_FLAG_HAS_EXACT_STATS 0x0008U
-#define PSQL_BM25S_HEADER_SIZE 48U
+#define PSQL_BM25S_FLAG_KNOWN_MASK                                           \
+    (PSQL_BM25S_FLAG_HAS_NONOCCURRENCE | PSQL_BM25S_FLAG_HAS_VOCAB |         \
+     PSQL_BM25S_FLAG_HAS_EMPTY_TOKEN | PSQL_BM25S_FLAG_HAS_EXACT_STATS)
 
 static void
 psql_bm25s_write_u16_le(uint8_t *dst, uint16_t value)
@@ -124,6 +126,91 @@ psql_bm25s_checked_mul_size(size_t a, size_t b, size_t *out)
     return true;
 }
 
+static bool
+psql_bm25s_is_valid_method(psql_bm25s_method method)
+{
+    switch (method)
+    {
+        case PSQL_BM25S_METHOD_ROBERTSON:
+        case PSQL_BM25S_METHOD_LUCENE:
+        case PSQL_BM25S_METHOD_ATIRE:
+        case PSQL_BM25S_METHOD_BM25L:
+        case PSQL_BM25S_METHOD_BM25PLUS:
+            return true;
+    }
+
+    return false;
+}
+
+static psql_bm25s_status
+psql_bm25s_validate_header_values(
+    const psql_bm25s_index *index,
+    uint16_t flags
+)
+{
+    if ((flags & ~PSQL_BM25S_FLAG_KNOWN_MASK) != 0)
+    {
+        return PSQL_BM25S_ERR_FORMAT;
+    }
+    if (!psql_bm25s_is_valid_method(index->params.method) ||
+        !psql_bm25s_is_valid_method(index->params.idf_method))
+    {
+        return PSQL_BM25S_ERR_FORMAT;
+    }
+    if (index->data_len > (uint64_t) UINT32_MAX)
+    {
+        return PSQL_BM25S_ERR_FORMAT;
+    }
+    if (index->vocab_size == UINT32_MAX)
+    {
+        return PSQL_BM25S_ERR_FORMAT;
+    }
+    if (index->has_empty_token && index->empty_token_id >= index->vocab_size)
+    {
+        return PSQL_BM25S_ERR_FORMAT;
+    }
+
+    return PSQL_BM25S_OK;
+}
+
+static psql_bm25s_status
+psql_bm25s_validate_postings(const psql_bm25s_index *index)
+{
+    size_t i;
+    size_t indptr_len = (size_t) index->vocab_size + 1;
+    uint64_t last = 0;
+
+    if (index->indptr[0] != 0)
+    {
+        return PSQL_BM25S_ERR_FORMAT;
+    }
+
+    for (i = 0; i < indptr_len; i++)
+    {
+        uint64_t current = index->indptr[i];
+
+        if (current < last || current > index->data_len)
+        {
+            return PSQL_BM25S_ERR_FORMAT;
+        }
+        last = current;
+    }
+    if (last != index->data_len)
+    {
+        return PSQL_BM25S_ERR_FORMAT;
+    }
+
+    for (i = 0; i < index->data_len; i++)
+    {
+        if (index->indices[i] >= index->num_docs)
+        {
+            return PSQL_BM25S_ERR_FORMAT;
+        }
+    }
+
+    return PSQL_BM25S_OK;
+}
+
 static psql_bm25s_status
 psql_bm25s_parse_header(
     const uint8_t *bytes,
@@ -163,7 +250,7 @@ psql_bm25s_parse_header(
     index_out->has_empty_token =
         ((*flags_out & PSQL_BM25S_FLAG_HAS_EMPTY_TOKEN) != 0);
 
-    return PSQL_BM25S_OK;
+    return psql_bm25s_validate_header_values(index_out, *flags_out);
 }
 
 psql_bm25s_status
@@ -456,12 +543,19 @@ psql_bm25s_deserialize_index(
         psql_bm25s_index_free(index_out);
         return PSQL_BM25S_ERR_NOMEM;
     }
-    for (i = 0; i < index_out->vocab_size + 1; i++)
+    for (i = 0; i < (size_t) index_out->vocab_size + 1; i++)
     {
         index_out->indptr[i] = psql_bm25s_read_u64_le(ptr);
         ptr += sizeof(uint64_t);
     }
     remaining -= chunk;
+
+    status = psql_bm25s_validate_postings(index_out);
+    if (status != PSQL_BM25S_OK)
+    {
+        psql_bm25s_index_free(index_out);
+        return status;
+    }
 
     if ((flags & PSQL_BM25S_FLAG_HAS_EXACT_STATS) != 0)
     {
