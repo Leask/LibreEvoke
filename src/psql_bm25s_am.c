@@ -337,6 +337,14 @@ static void psql_bm25s_am_collect_query_candidate_ids(
     uint32_t **candidate_ids_out,
     size_t *candidate_len_out
 );
+static void psql_bm25s_am_collect_candidate_ids_from_query_ids(
+    psql_bm25s_am_cache_entry *entry,
+    const uint32_t *query_ids,
+    size_t query_len,
+    bool all_docs_if_empty,
+    uint32_t **candidate_ids_out,
+    size_t *candidate_len_out
+);
 static void psql_bm25s_am_rank_candidate_ids(
     psql_bm25s_am_cache_entry *entry,
     const uint32_t *candidate_ids,
@@ -6795,6 +6803,8 @@ psql_bm25s_am_prepare_verified_query_search_state(
     float *scores = NULL;
     float *weight_mask = NULL;
     psql_bm25s_topk_result ranked = {0};
+    uint32_t *candidate_ids = NULL;
+    size_t candidate_len = 0;
     uint32_t *all_doc_ids = NULL;
     psql_bm25s_status status;
     size_t rank_k;
@@ -6857,6 +6867,19 @@ psql_bm25s_am_prepare_verified_query_search_state(
         return;
     }
 
+    psql_bm25s_am_collect_candidate_ids_from_query_ids(
+        entry,
+        query_ids,
+        query_len,
+        false,
+        &candidate_ids,
+        &candidate_len
+    );
+    if (candidate_len == 0)
+    {
+        return;
+    }
+
     weight_mask = psql_bm25s_am_read_weight_mask(
         weight_mask_array,
         entry->index.num_docs
@@ -6874,15 +6897,18 @@ psql_bm25s_am_prepare_verified_query_search_state(
         {
             pfree(weight_mask);
         }
+        free(candidate_ids);
         ereport(ERROR, (errmsg("failed to score verified query: %s",
                                psql_bm25s_strerror(status))));
     }
 
-    rank_k = Min((size_t) entry->index.num_docs, Max(requested_k, (size_t) 1));
-    status = psql_bm25s_topk(
+    rank_k = Min(candidate_len, Max(requested_k, (size_t) 1));
+    status = psql_bm25s_topk_subset(
         scores,
-        entry->index.num_docs,
+        candidate_ids,
+        candidate_len,
         rank_k,
+        true,
         true,
         &ranked
     );
@@ -6893,6 +6919,7 @@ psql_bm25s_am_prepare_verified_query_search_state(
             pfree(weight_mask);
         }
         free(scores);
+        free(candidate_ids);
         ereport(ERROR, (errmsg("failed to rank verified query candidates: %s",
                                psql_bm25s_strerror(status))));
     }
@@ -6907,14 +6934,16 @@ psql_bm25s_am_prepare_verified_query_search_state(
         state_out
     );
 
-    if (state_out->topk.len < requested_k && rank_k < entry->index.num_docs)
+    if (state_out->topk.len < requested_k && rank_k < candidate_len)
     {
         psql_bm25s_topk_result_free(&ranked);
         memset(&ranked, 0, sizeof(ranked));
-        status = psql_bm25s_topk(
+        status = psql_bm25s_topk_subset(
             scores,
-            entry->index.num_docs,
-            entry->index.num_docs,
+            candidate_ids,
+            candidate_len,
+            candidate_len,
+            true,
             true,
             &ranked
         );
@@ -6925,6 +6954,7 @@ psql_bm25s_am_prepare_verified_query_search_state(
                 pfree(weight_mask);
             }
             free(scores);
+            free(candidate_ids);
             ereport(ERROR, (errmsg("failed to expand verified query candidates: %s",
                                    psql_bm25s_strerror(status))));
         }
@@ -6951,6 +6981,7 @@ psql_bm25s_am_prepare_verified_query_search_state(
     {
         pfree(weight_mask);
     }
+    free(candidate_ids);
     free(scores);
 }
 

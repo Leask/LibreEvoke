@@ -935,3 +935,38 @@ Decision:
 
 - keep
 - committed after `installcheck` passed
+
+### 2026-04-01: verified raw-query path ranks only positive-term candidates
+
+Tried:
+
+- rewired `psql_bm25s_am_prepare_verified_query_search_state()` so that,
+  when the query has positive term ids, it:
+  - collects candidate ids from the union of positive terms
+  - ranks only that candidate set with `topk_subset`
+  - falls back to full candidate-set ranking only when verification needs
+    more than the initial `k`
+- this replaces the old behavior of ranking the full corpus first and only
+  then verifying phrase / boolean-AST matches
+
+Result:
+
+- very strong positive signal on warmed short query-only A/B
+  (`50` cases, `1` warmup per dataset):
+  - `fiqa`: `+2647.07%`
+  - `quora`: `+14496.23%`
+
+Interpretation:
+
+- the verified raw-query path had been paying full-corpus top-k cost even
+  though phrase and boolean-AST matches must live inside the union of the
+  query's positive terms
+- trimming ranking down to that candidate set removes the dominant waste
+  before the expensive verification step even begins
+- this is the same structural lesson as the earlier filtered-query wins:
+  candidate-set specialization matters more than micro-optimizing the scorer
+
+Decision:
+
+- keep
+- committed after `installcheck` passed
