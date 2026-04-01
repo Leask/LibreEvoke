@@ -7407,6 +7407,133 @@ psql_bm25s_am_collect_query_candidate_ids(
         }
     }
 
+    /*
+     * Narrow but common filtered-ranked shape: exactly two MUST clauses and
+     * no MUST_NOT terms. The exact candidate set is the intersection of the
+     * two clause-level candidate sets. Intersecting directly avoids the
+     * generic must-count bookkeeping over the union of all touched docs.
+     */
+    if (plan->must_clause_count == 2 && !plan->has_must_not)
+    {
+        const psql_bm25s_am_query_clause *first_must = NULL;
+        const psql_bm25s_am_query_clause *second_must = NULL;
+        size_t first_span = 0;
+        size_t second_span = 0;
+
+        for (i = 0; i < plan->len; i++)
+        {
+            const psql_bm25s_am_query_clause *clause = &plan->clauses[i];
+            size_t clause_span = 0;
+            size_t j;
+
+            if (clause->occur != PSQL_BM25S_QUERY_MUST)
+            {
+                continue;
+            }
+
+            for (j = 0; j < clause->len; j++)
+            {
+                uint32_t token_id = clause->token_ids[j];
+
+                if (token_id >= entry->index.vocab_size)
+                {
+                    continue;
+                }
+                clause_span += (size_t)
+                    (entry->index.indptr[token_id + 1] -
+                     entry->index.indptr[token_id]);
+            }
+
+            if (first_must == NULL)
+            {
+                first_must = clause;
+                first_span = clause_span;
+                continue;
+            }
+
+            second_must = clause;
+            second_span = clause_span;
+            break;
+        }
+
+        if (first_must != NULL && second_must != NULL)
+        {
+            const psql_bm25s_am_query_clause *seed_clause = first_must;
+            const psql_bm25s_am_query_clause *probe_clause = second_must;
+            uint32_t *candidate_ids = NULL;
+            size_t candidate_len = 0;
+            size_t kept_len = 0;
+            size_t j;
+
+            if (second_span < first_span)
+            {
+                seed_clause = second_must;
+                probe_clause = first_must;
+            }
+
+            psql_bm25s_am_collect_candidate_ids_from_query_ids(
+                entry,
+                seed_clause->token_ids,
+                seed_clause->len,
+                false,
+                &candidate_ids,
+                &candidate_len
+            );
+            if (candidate_len == 0)
+            {
+                *candidate_ids_out = NULL;
+                *candidate_len_out = 0;
+                return;
+            }
+
+            psql_bm25s_am_cache_ensure_candidate_workspace(entry);
+            for (i = 0; i < candidate_len; i++)
+            {
+                entry->candidate_workspace[candidate_ids[i]] = 1;
+            }
+
+            for (j = 0; j < probe_clause->len; j++)
+            {
+                uint32_t token_id = probe_clause->token_ids[j];
+                uint64_t start;
+                uint64_t end;
+                uint64_t pos;
+
+                if (token_id >= entry->index.vocab_size)
+                {
+                    continue;
+                }
+
+                start = entry->index.indptr[token_id];
+                end = entry->index.indptr[token_id + 1];
+                for (pos = start; pos < end; pos++)
+                {
+                    uint32_t doc_id = entry->index.indices[pos];
+
+                    if (entry->candidate_workspace[doc_id] == 1)
+                    {
+                        entry->candidate_workspace[doc_id] = 2;
+                    }
+                }
+            }
+
+            for (i = 0; i < candidate_len; i++)
+            {
+                uint32_t doc_id = candidate_ids[i];
+
+                if (entry->candidate_workspace[doc_id] == 2)
+                {
+                    candidate_ids[kept_len++] = doc_id;
+                }
+                entry->candidate_workspace[doc_id] = 0;
+            }
+
+            *candidate_ids_out = candidate_ids;
+            *candidate_len_out = kept_len;
+            return;
+        }
+    }
+
     psql_bm25s_am_cache_ensure_sparse_workspace(entry);
     psql_bm25s_am_cache_reset_sparse_workspace(entry);
 

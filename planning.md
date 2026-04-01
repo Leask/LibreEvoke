@@ -92,6 +92,16 @@ These optimizations are committed and kept on this branch:
      - `quora`: `+36.64%`
    - build-time movement in the harness was small and not the target
 
+7. two-MUST candidate intersection fast path
+   - for exactly two `MUST` clauses and no `MUST_NOT`, build the
+     candidate set from the narrower clause and intersect directly with the
+     second clause, instead of using generic must-count bookkeeping across
+     the union of all touched docs
+   - measured with a local `2 MUST + 1 SHOULD` query-only harness:
+     - `fiqa`: `+18.24%`
+     - `quora`: `+124.05%`
+   - build-time movement stayed within noise (`+0.65%` and `-4.03%`)
+
 ### Experiments completed and rejected
 
 These were tried locally and reverted because the signal was not good enough:
@@ -768,6 +778,42 @@ Interpretation:
   remaining work can stay constrained to that candidate set
 - this is another confirmation that narrow candidate-collection
   specializations are the most productive path on this branch
+
+Decision:
+
+- keep
+- committed after `installcheck` passed
+
+### 2026-04-01: two-MUST intersection fast path
+
+Tried:
+
+- a new specialization in
+  `psql_bm25s_am_collect_query_candidate_ids()`
+- shape:
+  - exactly two `MUST` clauses
+  - no `MUST_NOT`
+  - optional `SHOULD`
+- strategy:
+  - estimate each MUST clause's posting span
+  - seed from the narrower MUST clause
+  - mark its candidate docs
+  - scan the second MUST clause and keep only the exact intersection
+
+Result:
+
+- strong positive signal on query-only A/B
+  - `fiqa`: `+18.24%`
+  - `quora`: `+124.05%`
+
+Interpretation:
+
+- the generic must-count path still does too much work for the exact
+  two-clause intersection case
+- once the query shape narrows to two MUST clauses, explicit intersection is
+  cheaper than union-plus-count bookkeeping
+- this extends the same pattern seen in the single-MUST and single-MUST plus
+  `MUST_NOT` specializations
 
 Decision:
 
