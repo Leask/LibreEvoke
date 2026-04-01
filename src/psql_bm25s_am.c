@@ -6082,6 +6082,150 @@ psql_bm25s_am_append_query_plan_clause(
 }
 
 static psql_bm25s_status
+psql_bm25s_am_append_clause_token_ids(
+    uint32_t **token_ids_io,
+    size_t *token_len_io,
+    size_t *token_capacity_io,
+    const uint32_t *append_ids,
+    size_t append_len
+)
+{
+    uint32_t *resized;
+    size_t new_len;
+    size_t bytes;
+
+    if (token_ids_io == NULL ||
+        token_len_io == NULL ||
+        token_capacity_io == NULL ||
+        (append_len > 0 && append_ids == NULL))
+    {
+        return PSQL_BM25S_ERR_INVALID;
+    }
+
+    if (append_len == 0)
+    {
+        return PSQL_BM25S_OK;
+    }
+
+    new_len = *token_len_io + append_len;
+    if (new_len > *token_capacity_io)
+    {
+        size_t new_capacity = *token_capacity_io == 0 ?
+            append_len : *token_capacity_io * 2;
+
+        while (new_capacity < new_len)
+        {
+            new_capacity *= 2;
+        }
+
+        if (!psql_bm25s_am_checked_mul_size(
+                new_capacity,
+                sizeof(**token_ids_io),
+                &bytes))
+        {
+            return PSQL_BM25S_ERR_RANGE;
+        }
+
+        resized = realloc(*token_ids_io, bytes);
+        if (resized == NULL)
+        {
+            return PSQL_BM25S_ERR_NOMEM;
+        }
+        *token_ids_io = resized;
+        *token_capacity_io = new_capacity;
+    }
+
+    memcpy(
+        *token_ids_io + *token_len_io,
+        append_ids,
+        append_len * sizeof(**token_ids_io)
+    );
+    *token_len_io = new_len;
+    return PSQL_BM25S_OK;
+}
+
+static psql_bm25s_status
+psql_bm25s_am_collect_boolean_ast_disjunction_token_ids(
+    const psql_bm25s_am_cache_entry *entry,
+    const psql_bm25s_query *query,
+    const psql_bm25s_query_node *node,
+    uint32_t **token_ids_io,
+    size_t *token_len_io,
+    size_t *token_capacity_io,
+    bool *supported_out
+)
+{
+    psql_bm25s_status status;
+
+    if (node == NULL || !*supported_out)
+    {
+        return PSQL_BM25S_OK;
+    }
+
+    if (node->kind == PSQL_BM25S_QUERY_NODE_TERM)
+    {
+        uint32_t *term_ids = NULL;
+        size_t term_len = 0;
+
+        if (node->term_index >= query->len)
+        {
+            return PSQL_BM25S_ERR_INVALID;
+        }
+
+        status = psql_bm25s_am_expand_query_term_ids(
+            entry,
+            &query->terms[node->term_index],
+            &term_ids,
+            &term_len
+        );
+        if (status != PSQL_BM25S_OK)
+        {
+            return status;
+        }
+
+        status = psql_bm25s_am_append_clause_token_ids(
+            token_ids_io,
+            token_len_io,
+            token_capacity_io,
+            term_ids,
+            term_len
+        );
+        free(term_ids);
+        return status;
+    }
+
+    if (node->kind != PSQL_BM25S_QUERY_NODE_OR)
+    {
+        *supported_out = false;
+        return PSQL_BM25S_OK;
+    }
+
+    status = psql_bm25s_am_collect_boolean_ast_disjunction_token_ids(
+        entry,
+        query,
+        node->left,
+        token_ids_io,
+        token_len_io,
+        token_capacity_io,
+        supported_out
+    );
+    if (status != PSQL_BM25S_OK || !*supported_out)
+    {
+        return status;
+    }
+
+    return psql_bm25s_am_collect_boolean_ast_disjunction_token_ids(
+        entry,
+        query,
+        node->right,
+        token_ids_io,
+        token_len_io,
+        token_capacity_io,
+        supported_out
+    );
+}
+
+static psql_bm25s_status
 psql_bm25s_am_build_boolean_ast_conjunction_plan_node(
     const psql_bm25s_am_cache_entry *entry,
     const psql_bm25s_query *query,
@@ -6143,6 +6287,13 @@ psql_bm25s_am_build_boolean_ast_conjunction_plan_node(
 
     if (node->kind == PSQL_BM25S_QUERY_NODE_NOT)
     {
+        if (node->left != NULL &&
+            node->left->kind == PSQL_BM25S_QUERY_NODE_AND)
+        {
+            *supported_out = false;
+            return PSQL_BM25S_OK;
+        }
+
         return psql_bm25s_am_build_boolean_ast_conjunction_plan_node(
             entry,
             query,
@@ -6154,7 +6305,48 @@ psql_bm25s_am_build_boolean_ast_conjunction_plan_node(
         );
     }
 
-    if (node->kind != PSQL_BM25S_QUERY_NODE_AND)
+    if (node->kind == PSQL_BM25S_QUERY_NODE_OR)
+    {
+        uint32_t *token_ids = NULL;
+        size_t token_len = 0;
+        size_t token_capacity = 0;
+        psql_bm25s_query_occur occur = negated ?
+            PSQL_BM25S_QUERY_MUST_NOT :
+            PSQL_BM25S_QUERY_MUST;
+
+        status = psql_bm25s_am_collect_boolean_ast_disjunction_token_ids(
+            entry,
+            query,
+            node,
+            &token_ids,
+            &token_len,
+            &token_capacity,
+            supported_out
+        );
+        if (status != PSQL_BM25S_OK || !*supported_out)
+        {
+            free(token_ids);
+            return status;
+        }
+
+        status = psql_bm25s_am_append_query_plan_clause(
+            plan,
+            *clause_index_io,
+            occur,
+            token_ids,
+            token_len
+        );
+        if (status != PSQL_BM25S_OK)
+        {
+            free(token_ids);
+            return status;
+        }
+
+        (*clause_index_io)++;
+        return PSQL_BM25S_OK;
+    }
+
+    if (node->kind != PSQL_BM25S_QUERY_NODE_AND || negated)
     {
         *supported_out = false;
         return PSQL_BM25S_OK;

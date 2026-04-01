@@ -124,6 +124,18 @@ These optimizations are committed and kept on this branch:
      - `quora`: `+118.78%`
    - `installcheck` passed after this change
 
+10. conjunctions with positive or negated `OR` subclauses in raw queries
+    - extended boolean-AST candidate planning so conjunction-only raw queries
+      can also treat `OR` subtrees as exact clause-level unions, including
+      negated `OR` groups such as `A AND NOT (B OR C)`
+    - this keeps the same exact candidate-planning idea but broadens the
+      supported raw-query shapes from plain `A AND B` to `A AND (B OR C)` and
+      `A AND NOT (B OR C)`
+    - measured with a warmed raw boolean harness:
+      - `fiqa`: `+252.91%`
+      - `quora`: `+358.15%`
+    - `installcheck` passed after this change
+
 ### Experiments completed and rejected
 
 These were tried locally and reverted because the signal was not good enough:
