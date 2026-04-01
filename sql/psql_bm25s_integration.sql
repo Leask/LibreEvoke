@@ -851,6 +851,39 @@ COPY (
 RESET enable_bitmapscan;
 RESET enable_seqscan;
 
+CREATE TABLE docs_tokens_candidate (
+    id int primary key,
+    tokens text[] not null
+);
+
+INSERT INTO docs_tokens_candidate VALUES
+    (1, ARRAY['cat']),
+    (2, ARRAY['cat','bird']),
+    (3, ARRAY['dog']),
+    (4, ARRAY['fish']),
+    (5, ARRAY['horse']),
+    (6, ARRAY['goat']),
+    (7, ARRAY['lizard']),
+    (8, ARRAY['whale']);
+
+CREATE INDEX docs_tokens_candidate_bm25_idx
+    ON docs_tokens_candidate USING psql_bm25s (tokens)
+    WITH (method = 'lucene', idf_method = 'lucene', k1 = 1.5, b = 0.75, delta = 0.5);
+
+SET enable_seqscan = off;
+SET enable_bitmapscan = off;
+
+COPY (
+    SELECT id
+    FROM bm25_it.docs_tokens_candidate
+    WHERE tokens @@ 'cat'
+    ORDER BY tokens <=> ARRAY['bird']::text[] ASC
+    LIMIT 2
+) TO STDOUT;
+
+RESET enable_bitmapscan;
+RESET enable_seqscan;
+
 SELECT public.psql_bm25s_tokenize_text(
     'Cat, and dog!',
     true,

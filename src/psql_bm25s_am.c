@@ -169,6 +169,7 @@ typedef struct psql_bm25s_am_cache_entry
     psql_bm25s_index index;
     psql_bm25s_am_vocab_item *sorted_vocab;
     float *score_workspace;
+    uint8_t *candidate_workspace;
     uint32_t *touched_doc_ids;
     size_t touched_doc_capacity;
     size_t touched_doc_len;
@@ -494,6 +495,7 @@ psql_bm25s_am_cache_entry_reset(psql_bm25s_am_cache_entry *entry)
     entry->doc_tids = NULL;
     entry->sorted_vocab = NULL;
     entry->score_workspace = NULL;
+    entry->candidate_workspace = NULL;
     entry->touched_doc_ids = NULL;
     entry->touched_doc_capacity = 0;
     entry->touched_doc_len = 0;
@@ -4370,6 +4372,30 @@ psql_bm25s_am_cache_ensure_sparse_workspace(
 }
 
 static void
+psql_bm25s_am_cache_ensure_candidate_workspace(
+    psql_bm25s_am_cache_entry *entry
+)
+{
+    MemoryContext oldcontext;
+    size_t bytes;
+
+    if (entry == NULL)
+    {
+        ereport(ERROR, (errmsg("psql_bm25s cache entry is missing")));
+    }
+
+    if (entry->candidate_workspace != NULL)
+    {
+        return;
+    }
+
+    bytes = sizeof(*entry->candidate_workspace) * entry->index.num_docs;
+    oldcontext = MemoryContextSwitchTo(entry->mcxt);
+    entry->candidate_workspace = palloc0(bytes);
+    MemoryContextSwitchTo(oldcontext);
+}
+
+static void
 psql_bm25s_am_init_search_result(
     size_t requested_k,
     psql_bm25s_search_state *state_out
@@ -7786,8 +7812,7 @@ psql_bm25s_am_cmp_uint32_asc(const void *lhs, const void *rhs)
 }
 
 static void
-psql_bm25s_am_init_zero_score_ranked(
-    const uint32_t *candidate_ids,
+psql_bm25s_am_init_ranked_storage(
     size_t candidate_len,
     psql_bm25s_topk_result *ranked_out
 )
@@ -7812,13 +7837,6 @@ psql_bm25s_am_init_zero_score_ranked(
     {
         psql_bm25s_am_oom();
     }
-    memcpy(ranked_out->doc_ids, candidate_ids, bytes);
-    qsort(
-        ranked_out->doc_ids,
-        candidate_len,
-        sizeof(*ranked_out->doc_ids),
-        psql_bm25s_am_cmp_uint32_asc
-    );
 
     if (!psql_bm25s_am_checked_mul_size(
             candidate_len,
@@ -7836,6 +7854,55 @@ psql_bm25s_am_init_zero_score_ranked(
     }
 
     ranked_out->len = candidate_len;
+}
+
+static void
+psql_bm25s_am_init_zero_score_ranked(
+    const uint32_t *candidate_ids,
+    size_t candidate_len,
+    psql_bm25s_topk_result *ranked_out
+)
+{
+    size_t bytes;
+
+    psql_bm25s_am_init_ranked_storage(candidate_len, ranked_out);
+    if (candidate_len == 0)
+    {
+        return;
+    }
+
+    bytes = sizeof(*ranked_out->doc_ids) * candidate_len;
+    memcpy(ranked_out->doc_ids, candidate_ids, bytes);
+    qsort(
+        ranked_out->doc_ids,
+        candidate_len,
+        sizeof(*ranked_out->doc_ids),
+        psql_bm25s_am_cmp_uint32_asc
+    );
+}
+
+static bool
+psql_bm25s_am_should_use_candidate_restricted_sparse(
+    const psql_bm25s_am_cache_entry *entry,
+    size_t candidate_len
+)
+{
+    if (entry == NULL || candidate_len == 0)
+    {
+        return false;
+    }
+    if (!psql_bm25s_am_can_use_sparse_path(
+            entry,
+            NULL))
+    {
+        return false;
+    }
+    if (candidate_len >= (size_t) entry->index.num_docs)
+    {
+        return false;
+    }
+
+    return candidate_len <= ((size_t) entry->index.num_docs / 4);
 }
 
 static void
@@ -7866,12 +7933,21 @@ psql_bm25s_am_rank_candidate_ids(
         return;
     }
 
-    if (psql_bm25s_am_can_use_sparse_path(entry, NULL))
+    if (psql_bm25s_am_should_use_candidate_restricted_sparse(
+            entry,
+            candidate_len))
     {
+        psql_bm25s_topk_result positive_ranked = {0};
+        size_t positive_len = 0;
         size_t i;
 
+        psql_bm25s_am_cache_ensure_candidate_workspace(entry);
         psql_bm25s_am_cache_ensure_sparse_workspace(entry);
         psql_bm25s_am_cache_reset_sparse_workspace(entry);
+        for (i = 0; i < candidate_len; i++)
+        {
+            entry->candidate_workspace[candidate_ids[i]] = 1;
+        }
         for (i = 0; i < query_len; i++)
         {
             uint32_t token_id = query_ids[i];
@@ -7890,6 +7966,10 @@ psql_bm25s_am_rank_candidate_ids(
             {
                 uint32_t doc_id = entry->index.indices[j];
 
+                if (entry->candidate_workspace[doc_id] == 0)
+                {
+                    continue;
+                }
                 if (entry->score_workspace[doc_id] == 0.0f)
                 {
                     entry->touched_doc_ids[entry->touched_doc_len++] = doc_id;
@@ -7898,21 +7978,71 @@ psql_bm25s_am_rank_candidate_ids(
             }
         }
 
+        if (entry->touched_doc_len == 0)
+        {
+            for (i = 0; i < candidate_len; i++)
+            {
+                entry->candidate_workspace[candidate_ids[i]] = 0;
+            }
+            psql_bm25s_am_cache_reset_sparse_workspace(entry);
+            psql_bm25s_am_init_zero_score_ranked(
+                candidate_ids,
+                candidate_len,
+                ranked_out
+            );
+            return;
+        }
+
         status = psql_bm25s_topk_subset(
             entry->score_workspace,
-            candidate_ids,
-            candidate_len,
-            candidate_len,
+            entry->touched_doc_ids,
+            entry->touched_doc_len,
+            entry->touched_doc_len,
             true,
             false,
-            ranked_out
+            &positive_ranked
         );
-        psql_bm25s_am_cache_reset_sparse_workspace(entry);
         if (status != PSQL_BM25S_OK)
         {
+            for (i = 0; i < candidate_len; i++)
+            {
+                entry->candidate_workspace[candidate_ids[i]] = 0;
+            }
+            psql_bm25s_am_cache_reset_sparse_workspace(entry);
             ereport(ERROR, (errmsg("failed to rank filtered ordered scan: %s",
                                    psql_bm25s_strerror(status))));
         }
+
+        psql_bm25s_am_init_ranked_storage(candidate_len, ranked_out);
+        for (i = 0; i < positive_ranked.len; i++)
+        {
+            ranked_out->doc_ids[i] = positive_ranked.doc_ids[i];
+            ranked_out->scores[i] = positive_ranked.scores[i];
+        }
+        positive_len = positive_ranked.len;
+
+        for (i = 0; i < candidate_len; i++)
+        {
+            uint32_t doc_id = candidate_ids[i];
+
+            if (entry->score_workspace[doc_id] == 0.0f)
+            {
+                ranked_out->doc_ids[positive_len++] = doc_id;
+            }
+            entry->candidate_workspace[doc_id] = 0;
+        }
+        if (positive_len > positive_ranked.len)
+        {
+            qsort(
+                ranked_out->doc_ids + positive_ranked.len,
+                positive_len - positive_ranked.len,
+                sizeof(*ranked_out->doc_ids),
+                psql_bm25s_am_cmp_uint32_asc
+            );
+        }
+        ranked_out->len = candidate_len;
+        psql_bm25s_topk_result_free(&positive_ranked);
+        psql_bm25s_am_cache_reset_sparse_workspace(entry);
         return;
     }
 
