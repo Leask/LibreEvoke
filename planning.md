@@ -899,3 +899,39 @@ Decision:
 
 - keep
 - committed after `installcheck` passed
+
+### 2026-04-01: filtered raw-query path reuses candidate collector
+
+Tried:
+
+- rewired `psql_bm25s_am_prepare_filtered_query_search_state()` to stop
+  rebuilding `must_counts` / `excluded` over the full corpus
+- instead:
+  - collect candidates through
+    `psql_bm25s_am_collect_query_candidate_ids()`
+  - keep the existing filtered top-k behavior on the resulting candidate set
+  - preserve the existing visibility refill path when the first top-k slice is
+    not enough
+
+Result:
+
+- cold run looked misleading because the first backend hit now pays for
+  candidate workspace initialization
+- warmed query-only A/B was clearly positive:
+  - `fiqa`: `+46.86%`
+  - `quora`: `+16.74%`
+
+Interpretation:
+
+- the duplicated full-corpus `must_counts` / `excluded` pass in the raw query
+  API was still paying old costs even after the collector had been optimized
+- reusing the collector lets raw filtered queries benefit from the same
+  `MUST`-shape specializations already proven in filtered ordered scans
+- the first query on a fresh backend is more expensive because candidate
+  workspace allocation moves onto this path, so warmed comparisons are the
+  right decision metric here
+
+Decision:
+
+- keep
+- committed after `installcheck` passed
