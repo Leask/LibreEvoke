@@ -157,9 +157,21 @@ These were tried locally and reverted because the signal was not good enough:
      - `fiqa`: `-6.39%`
      - `quora`: `+2.25%`
    - conclusion:
-     - not stable enough to keep as-is
-     - if revisited, it likely needs a more specialized tiny-`k` path than a
-       generic insertion sort
+   - not stable enough to keep as-is
+   - if revisited, it likely needs a more specialized tiny-`k` path than a
+     generic insertion sort
+
+7. two-MUST plus `MUST_NOT` extension of the direct intersection path
+   - extended the two-MUST fast path to subtract `MUST_NOT` hits in the same
+     specialization
+   - mixed signal on query-only A/B
+   - observed:
+     - `fiqa`: `-3.10%`
+     - `quora`: `+36.17%`
+   - conclusion:
+     - too unstable to keep as-is
+     - leave the two-MUST fast path in place, but do not broaden it to
+       `MUST_NOT` without a cleaner discriminating rule
 
 ### Current conclusion
 
@@ -783,6 +795,31 @@ Decision:
 
 - keep
 - committed after `installcheck` passed
+
+### 2026-04-01: two-MUST plus MUST_NOT extension
+
+Tried:
+
+- extending the exact two-MUST intersection fast path to also subtract
+  `MUST_NOT` postings in the same specialization
+
+Result:
+
+- mixed signal on query-only A/B
+  - `fiqa`: `-3.10%`
+  - `quora`: `+36.17%`
+
+Interpretation:
+
+- the extra subtraction work can pay off on some larger cases
+- but the broader specialization does not have a stable enough shape to beat
+  the generic path consistently
+- the current guard is too coarse
+
+Decision:
+
+- rejected for now
+- keep the narrower two-MUST fast path only
 
 ### 2026-04-01: two-MUST intersection fast path
 
