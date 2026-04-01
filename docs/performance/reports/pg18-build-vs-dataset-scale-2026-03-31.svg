@@ -2,174 +2,176 @@
 <rect width="100%" height="100%" fill="#fffdf8"/>
 <text x="800.00" y="42.00" font-size="28" font-weight="700" fill="#222" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">Index Build Time vs Dataset Scale (PG18 BEIR Matrix)</text>
 <text x="800.00" y="68.00" font-size="15" font-weight="400" fill="#555" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">x-axis: document count (log scale) | y-axis: build time (log scale)</text>
-<line x1="268.29" y1="90.00" x2="268.29" y2="740.00" stroke="#e8e2d6" stroke-width="1.00"/>
-<text x="268.29" y="764.00" font-size="13" font-weight="400" fill="#666" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">10K</text>
-<line x1="605.53" y1="90.00" x2="605.53" y2="740.00" stroke="#e8e2d6" stroke-width="1.00"/>
-<text x="605.53" y="764.00" font-size="13" font-weight="400" fill="#666" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">100K</text>
-<line x1="942.76" y1="90.00" x2="942.76" y2="740.00" stroke="#e8e2d6" stroke-width="1.00"/>
-<text x="942.76" y="764.00" font-size="13" font-weight="400" fill="#666" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">1.0M</text>
-<line x1="1280.00" y1="90.00" x2="1280.00" y2="740.00" stroke="#e8e2d6" stroke-width="1.00"/>
-<text x="1280.00" y="764.00" font-size="13" font-weight="400" fill="#666" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">10.0M</text>
+<line x1="301.53" y1="90.00" x2="301.53" y2="740.00" stroke="#e8e2d6" stroke-width="1.00"/>
+<text x="301.53" y="764.00" font-size="13" font-weight="400" fill="#666" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">10K</text>
+<line x1="714.35" y1="90.00" x2="714.35" y2="740.00" stroke="#e8e2d6" stroke-width="1.00"/>
+<text x="714.35" y="764.00" font-size="13" font-weight="400" fill="#666" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">100K</text>
+<line x1="1127.18" y1="90.00" x2="1127.18" y2="740.00" stroke="#e8e2d6" stroke-width="1.00"/>
+<text x="1127.18" y="764.00" font-size="13" font-weight="400" fill="#666" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">1.0M</text>
+<line x1="1540.00" y1="90.00" x2="1540.00" y2="740.00" stroke="#e8e2d6" stroke-width="1.00"/>
+<text x="1540.00" y="764.00" font-size="13" font-weight="400" fill="#666" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">10.0M</text>
 <line x1="120.00" y1="90.00" x2="120.00" y2="740.00" stroke="#e8e2d6" stroke-width="1.00"/>
 <text x="120.00" y="764.00" font-size="13" font-weight="400" fill="#666" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">4K</text>
-<line x1="120.00" y1="740.00" x2="1280.00" y2="740.00" stroke="#e8e2d6" stroke-width="1.00"/>
+<line x1="120.00" y1="740.00" x2="1540.00" y2="740.00" stroke="#e8e2d6" stroke-width="1.00"/>
 <text x="104.00" y="744.00" font-size="13" font-weight="400" fill="#666" text-anchor="end" font-family="ui-sans-serif, system-ui, sans-serif">10ms</text>
-<line x1="120.00" y1="610.00" x2="1280.00" y2="610.00" stroke="#e8e2d6" stroke-width="1.00"/>
-<text x="104.00" y="614.00" font-size="13" font-weight="400" fill="#666" text-anchor="end" font-family="ui-sans-serif, system-ui, sans-serif">100ms</text>
-<line x1="120.00" y1="480.00" x2="1280.00" y2="480.00" stroke="#e8e2d6" stroke-width="1.00"/>
-<text x="104.00" y="484.00" font-size="13" font-weight="400" fill="#666" text-anchor="end" font-family="ui-sans-serif, system-ui, sans-serif">1s</text>
-<line x1="120.00" y1="350.00" x2="1280.00" y2="350.00" stroke="#e8e2d6" stroke-width="1.00"/>
-<text x="104.00" y="354.00" font-size="13" font-weight="400" fill="#666" text-anchor="end" font-family="ui-sans-serif, system-ui, sans-serif">10s</text>
-<line x1="120.00" y1="220.00" x2="1280.00" y2="220.00" stroke="#e8e2d6" stroke-width="1.00"/>
-<text x="104.00" y="224.00" font-size="13" font-weight="400" fill="#666" text-anchor="end" font-family="ui-sans-serif, system-ui, sans-serif">2m</text>
-<line x1="120.00" y1="90.00" x2="1280.00" y2="90.00" stroke="#e8e2d6" stroke-width="1.00"/>
-<text x="104.00" y="94.00" font-size="13" font-weight="400" fill="#666" text-anchor="end" font-family="ui-sans-serif, system-ui, sans-serif">17m</text>
+<line x1="120.00" y1="631.67" x2="1540.00" y2="631.67" stroke="#e8e2d6" stroke-width="1.00"/>
+<text x="104.00" y="635.67" font-size="13" font-weight="400" fill="#666" text-anchor="end" font-family="ui-sans-serif, system-ui, sans-serif">100ms</text>
+<line x1="120.00" y1="523.33" x2="1540.00" y2="523.33" stroke="#e8e2d6" stroke-width="1.00"/>
+<text x="104.00" y="527.33" font-size="13" font-weight="400" fill="#666" text-anchor="end" font-family="ui-sans-serif, system-ui, sans-serif">1s</text>
+<line x1="120.00" y1="415.00" x2="1540.00" y2="415.00" stroke="#e8e2d6" stroke-width="1.00"/>
+<text x="104.00" y="419.00" font-size="13" font-weight="400" fill="#666" text-anchor="end" font-family="ui-sans-serif, system-ui, sans-serif">10s</text>
+<line x1="120.00" y1="306.67" x2="1540.00" y2="306.67" stroke="#e8e2d6" stroke-width="1.00"/>
+<text x="104.00" y="310.67" font-size="13" font-weight="400" fill="#666" text-anchor="end" font-family="ui-sans-serif, system-ui, sans-serif">2m</text>
+<line x1="120.00" y1="198.33" x2="1540.00" y2="198.33" stroke="#e8e2d6" stroke-width="1.00"/>
+<text x="104.00" y="202.33" font-size="13" font-weight="400" fill="#666" text-anchor="end" font-family="ui-sans-serif, system-ui, sans-serif">17m</text>
+<line x1="120.00" y1="90.00" x2="1540.00" y2="90.00" stroke="#e8e2d6" stroke-width="1.00"/>
+<text x="104.00" y="94.00" font-size="13" font-weight="400" fill="#666" text-anchor="end" font-family="ui-sans-serif, system-ui, sans-serif">2.8h</text>
 <line x1="120.00" y1="90.00" x2="120.00" y2="740.00" stroke="#444" stroke-width="1.50"/>
-<line x1="120.00" y1="740.00" x2="1280.00" y2="740.00" stroke="#444" stroke-width="1.50"/>
-<path d="M 120.00 580.91 L 172.04 564.55 L 247.46 544.73 L 406.29 481.48 L 524.83 444.44 L 684.39 372.88 L 802.03 307.62 L 828.14 324.61 L 847.81 380.80 L 1087.23 238.01 L 1167.41 220.23 L 1185.16 215.83 L 1190.20 194.73 L 1190.20 191.79 L 1261.97 182.60" fill="none" stroke="#1f77b4" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-<circle cx="120.00" cy="580.91" r="5.5" fill="#1f77b4" stroke="white" stroke-width="1.5"/>
-<circle cx="172.04" cy="564.55" r="5.5" fill="#1f77b4" stroke="white" stroke-width="1.5"/>
-<circle cx="247.46" cy="544.73" r="5.5" fill="#1f77b4" stroke="white" stroke-width="1.5"/>
-<circle cx="406.29" cy="481.48" r="5.5" fill="#1f77b4" stroke="white" stroke-width="1.5"/>
-<circle cx="524.83" cy="444.44" r="5.5" fill="#1f77b4" stroke="white" stroke-width="1.5"/>
-<circle cx="684.39" cy="372.88" r="5.5" fill="#1f77b4" stroke="white" stroke-width="1.5"/>
-<circle cx="802.03" cy="307.62" r="5.5" fill="#1f77b4" stroke="white" stroke-width="1.5"/>
-<circle cx="828.14" cy="324.61" r="5.5" fill="#1f77b4" stroke="white" stroke-width="1.5"/>
-<circle cx="847.81" cy="380.80" r="5.5" fill="#1f77b4" stroke="white" stroke-width="1.5"/>
-<circle cx="1087.23" cy="238.01" r="5.5" fill="#1f77b4" stroke="white" stroke-width="1.5"/>
-<circle cx="1167.41" cy="220.23" r="5.5" fill="#1f77b4" stroke="white" stroke-width="1.5"/>
-<circle cx="1185.16" cy="215.83" r="5.5" fill="#1f77b4" stroke="white" stroke-width="1.5"/>
-<circle cx="1190.20" cy="194.73" r="5.5" fill="#1f77b4" stroke="white" stroke-width="1.5"/>
-<circle cx="1190.20" cy="191.79" r="5.5" fill="#1f77b4" stroke="white" stroke-width="1.5"/>
-<circle cx="1261.97" cy="182.60" r="5.5" fill="#1f77b4" stroke="white" stroke-width="1.5"/>
-<path d="M 120.00 619.04 L 172.04 606.76 L 247.46 605.18 L 406.29 530.42 L 524.83 500.81 L 684.39 422.25 L 802.03 349.86 L 828.14 380.09 L 847.81 492.49 L 1087.23 298.04 L 1167.41 290.97 L 1185.16 285.39 L 1190.20 254.21 L 1190.20 253.81 L 1261.97 251.62" fill="none" stroke="#d62728" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-<polygon points="120.00,612.04 127.00,625.04 113.00,625.04" fill="#d62728" stroke="white" stroke-width="1.5"/>
-<polygon points="172.04,599.76 179.04,612.76 165.04,612.76" fill="#d62728" stroke="white" stroke-width="1.5"/>
-<polygon points="247.46,598.18 254.46,611.18 240.46,611.18" fill="#d62728" stroke="white" stroke-width="1.5"/>
-<polygon points="406.29,523.42 413.29,536.42 399.29,536.42" fill="#d62728" stroke="white" stroke-width="1.5"/>
-<polygon points="524.83,493.81 531.83,506.81 517.83,506.81" fill="#d62728" stroke="white" stroke-width="1.5"/>
-<polygon points="684.39,415.25 691.39,428.25 677.39,428.25" fill="#d62728" stroke="white" stroke-width="1.5"/>
-<polygon points="802.03,342.86 809.03,355.86 795.03,355.86" fill="#d62728" stroke="white" stroke-width="1.5"/>
-<polygon points="828.14,373.09 835.14,386.09 821.14,386.09" fill="#d62728" stroke="white" stroke-width="1.5"/>
-<polygon points="847.81,485.49 854.81,498.49 840.81,498.49" fill="#d62728" stroke="white" stroke-width="1.5"/>
-<polygon points="1087.23,291.04 1094.23,304.04 1080.23,304.04" fill="#d62728" stroke="white" stroke-width="1.5"/>
-<polygon points="1167.41,283.97 1174.41,296.97 1160.41,296.97" fill="#d62728" stroke="white" stroke-width="1.5"/>
-<polygon points="1185.16,278.39 1192.16,291.39 1178.16,291.39" fill="#d62728" stroke="white" stroke-width="1.5"/>
-<polygon points="1190.20,247.21 1197.20,260.21 1183.20,260.21" fill="#d62728" stroke="white" stroke-width="1.5"/>
-<polygon points="1190.20,246.81 1197.20,259.81 1183.20,259.81" fill="#d62728" stroke="white" stroke-width="1.5"/>
-<polygon points="1261.97,244.62 1268.97,257.62 1254.97,257.62" fill="#d62728" stroke="white" stroke-width="1.5"/>
-<path d="M 120.00 598.69 L 172.04 584.84 L 247.46 578.25 L 406.29 495.67 L 524.83 477.14 L 684.39 396.57 L 802.03 323.04 L 828.14 349.24 L 847.81 475.97 L 1087.23 271.23 L 1167.41 263.26 L 1185.16 259.71 L 1190.20 222.89 L 1190.20 222.97 L 1261.97 224.04" fill="none" stroke="#ff7f0e" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-<polygon points="120.00,605.69 127.00,592.69 113.00,592.69" fill="#ff7f0e" stroke="white" stroke-width="1.5"/>
-<polygon points="172.04,591.84 179.04,578.84 165.04,578.84" fill="#ff7f0e" stroke="white" stroke-width="1.5"/>
-<polygon points="247.46,585.25 254.46,572.25 240.46,572.25" fill="#ff7f0e" stroke="white" stroke-width="1.5"/>
-<polygon points="406.29,502.67 413.29,489.67 399.29,489.67" fill="#ff7f0e" stroke="white" stroke-width="1.5"/>
-<polygon points="524.83,484.14 531.83,471.14 517.83,471.14" fill="#ff7f0e" stroke="white" stroke-width="1.5"/>
-<polygon points="684.39,403.57 691.39,390.57 677.39,390.57" fill="#ff7f0e" stroke="white" stroke-width="1.5"/>
-<polygon points="802.03,330.04 809.03,317.04 795.03,317.04" fill="#ff7f0e" stroke="white" stroke-width="1.5"/>
-<polygon points="828.14,356.24 835.14,343.24 821.14,343.24" fill="#ff7f0e" stroke="white" stroke-width="1.5"/>
-<polygon points="847.81,482.97 854.81,469.97 840.81,469.97" fill="#ff7f0e" stroke="white" stroke-width="1.5"/>
-<polygon points="1087.23,278.23 1094.23,265.23 1080.23,265.23" fill="#ff7f0e" stroke="white" stroke-width="1.5"/>
-<polygon points="1167.41,270.26 1174.41,257.26 1160.41,257.26" fill="#ff7f0e" stroke="white" stroke-width="1.5"/>
-<polygon points="1185.16,266.71 1192.16,253.71 1178.16,253.71" fill="#ff7f0e" stroke="white" stroke-width="1.5"/>
-<polygon points="1190.20,229.89 1197.20,216.89 1183.20,216.89" fill="#ff7f0e" stroke="white" stroke-width="1.5"/>
-<polygon points="1190.20,229.97 1197.20,216.97 1183.20,216.97" fill="#ff7f0e" stroke="white" stroke-width="1.5"/>
-<polygon points="1261.97,231.04 1268.97,218.04 1254.97,218.04" fill="#ff7f0e" stroke="white" stroke-width="1.5"/>
-<path d="M 120.00 557.32 L 172.04 543.24 L 247.46 535.21 L 406.29 520.30 L 524.83 499.71 L 684.39 420.63 L 802.03 346.45 L 828.14 368.47 L 847.81 483.74 L 1087.23 285.29 L 1167.41 270.71 L 1185.16 269.02 L 1190.20 236.91 L 1190.20 238.86 L 1261.97 237.57" fill="none" stroke="#2ca02c" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-<rect x="115.00" y="552.32" width="10" height="10" fill="#2ca02c" stroke="white" stroke-width="1.5"/>
-<rect x="167.04" y="538.24" width="10" height="10" fill="#2ca02c" stroke="white" stroke-width="1.5"/>
-<rect x="242.46" y="530.21" width="10" height="10" fill="#2ca02c" stroke="white" stroke-width="1.5"/>
-<rect x="401.29" y="515.30" width="10" height="10" fill="#2ca02c" stroke="white" stroke-width="1.5"/>
-<rect x="519.83" y="494.71" width="10" height="10" fill="#2ca02c" stroke="white" stroke-width="1.5"/>
-<rect x="679.39" y="415.63" width="10" height="10" fill="#2ca02c" stroke="white" stroke-width="1.5"/>
-<rect x="797.03" y="341.45" width="10" height="10" fill="#2ca02c" stroke="white" stroke-width="1.5"/>
-<rect x="823.14" y="363.47" width="10" height="10" fill="#2ca02c" stroke="white" stroke-width="1.5"/>
-<rect x="842.81" y="478.74" width="10" height="10" fill="#2ca02c" stroke="white" stroke-width="1.5"/>
-<rect x="1082.23" y="280.29" width="10" height="10" fill="#2ca02c" stroke="white" stroke-width="1.5"/>
-<rect x="1162.41" y="265.71" width="10" height="10" fill="#2ca02c" stroke="white" stroke-width="1.5"/>
-<rect x="1180.16" y="264.02" width="10" height="10" fill="#2ca02c" stroke="white" stroke-width="1.5"/>
-<rect x="1185.20" y="231.91" width="10" height="10" fill="#2ca02c" stroke="white" stroke-width="1.5"/>
-<rect x="1185.20" y="233.86" width="10" height="10" fill="#2ca02c" stroke="white" stroke-width="1.5"/>
-<rect x="1256.97" y="232.57" width="10" height="10" fill="#2ca02c" stroke="white" stroke-width="1.5"/>
-<path d="M 120.00 543.20 L 172.04 525.19 L 247.46 525.35 L 406.29 474.75 L 524.83 464.49 L 684.39 404.57 L 802.03 333.51 L 828.14 312.13 L 847.81 450.27 L 1087.23 253.17 L 1167.41 212.44 L 1185.16 213.10 L 1190.20 191.99 L 1190.20 197.40 L 1261.97 219.68" fill="none" stroke="#9467bd" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-<polygon points="120.00,536.70 126.50,543.20 120.00,549.70 113.50,543.20" fill="#9467bd" stroke="white" stroke-width="1.5"/>
-<polygon points="172.04,518.69 178.54,525.19 172.04,531.69 165.54,525.19" fill="#9467bd" stroke="white" stroke-width="1.5"/>
-<polygon points="247.46,518.85 253.96,525.35 247.46,531.85 240.96,525.35" fill="#9467bd" stroke="white" stroke-width="1.5"/>
-<polygon points="406.29,468.25 412.79,474.75 406.29,481.25 399.79,474.75" fill="#9467bd" stroke="white" stroke-width="1.5"/>
-<polygon points="524.83,457.99 531.33,464.49 524.83,470.99 518.33,464.49" fill="#9467bd" stroke="white" stroke-width="1.5"/>
-<polygon points="684.39,398.07 690.89,404.57 684.39,411.07 677.89,404.57" fill="#9467bd" stroke="white" stroke-width="1.5"/>
-<polygon points="802.03,327.01 808.53,333.51 802.03,340.01 795.53,333.51" fill="#9467bd" stroke="white" stroke-width="1.5"/>
-<polygon points="828.14,305.63 834.64,312.13 828.14,318.63 821.64,312.13" fill="#9467bd" stroke="white" stroke-width="1.5"/>
-<polygon points="847.81,443.77 854.31,450.27 847.81,456.77 841.31,450.27" fill="#9467bd" stroke="white" stroke-width="1.5"/>
-<polygon points="1087.23,246.67 1093.73,253.17 1087.23,259.67 1080.73,253.17" fill="#9467bd" stroke="white" stroke-width="1.5"/>
-<polygon points="1167.41,205.94 1173.91,212.44 1167.41,218.94 1160.91,212.44" fill="#9467bd" stroke="white" stroke-width="1.5"/>
-<polygon points="1185.16,206.60 1191.66,213.10 1185.16,219.60 1178.66,213.10" fill="#9467bd" stroke="white" stroke-width="1.5"/>
-<polygon points="1190.20,185.49 1196.70,191.99 1190.20,198.49 1183.70,191.99" fill="#9467bd" stroke="white" stroke-width="1.5"/>
-<polygon points="1190.20,190.90 1196.70,197.40 1190.20,203.90 1183.70,197.40" fill="#9467bd" stroke="white" stroke-width="1.5"/>
-<polygon points="1261.97,213.18 1268.47,219.68 1261.97,226.18 1255.47,219.68" fill="#9467bd" stroke="white" stroke-width="1.5"/>
+<line x1="120.00" y1="740.00" x2="1540.00" y2="740.00" stroke="#444" stroke-width="1.50"/>
+<path d="M 120.00 607.42 L 183.71 593.79 L 276.03 577.27 L 470.46 524.56 L 615.57 493.70 L 810.89 434.07 L 954.90 379.68 L 986.86 393.84 L 1010.94 440.66 L 1304.02 321.68 L 1402.17 306.86 L 1423.91 303.19 L 1430.08 285.61 L 1430.08 283.16 L 1517.93 275.50" fill="none" stroke="#1f77b4" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="120.00" cy="607.42" r="5.5" fill="#1f77b4" stroke="white" stroke-width="1.5"/>
+<circle cx="183.71" cy="593.79" r="5.5" fill="#1f77b4" stroke="white" stroke-width="1.5"/>
+<circle cx="276.03" cy="577.27" r="5.5" fill="#1f77b4" stroke="white" stroke-width="1.5"/>
+<circle cx="470.46" cy="524.56" r="5.5" fill="#1f77b4" stroke="white" stroke-width="1.5"/>
+<circle cx="615.57" cy="493.70" r="5.5" fill="#1f77b4" stroke="white" stroke-width="1.5"/>
+<circle cx="810.89" cy="434.07" r="5.5" fill="#1f77b4" stroke="white" stroke-width="1.5"/>
+<circle cx="954.90" cy="379.68" r="5.5" fill="#1f77b4" stroke="white" stroke-width="1.5"/>
+<circle cx="986.86" cy="393.84" r="5.5" fill="#1f77b4" stroke="white" stroke-width="1.5"/>
+<circle cx="1010.94" cy="440.66" r="5.5" fill="#1f77b4" stroke="white" stroke-width="1.5"/>
+<circle cx="1304.02" cy="321.68" r="5.5" fill="#1f77b4" stroke="white" stroke-width="1.5"/>
+<circle cx="1402.17" cy="306.86" r="5.5" fill="#1f77b4" stroke="white" stroke-width="1.5"/>
+<circle cx="1423.91" cy="303.19" r="5.5" fill="#1f77b4" stroke="white" stroke-width="1.5"/>
+<circle cx="1430.08" cy="285.61" r="5.5" fill="#1f77b4" stroke="white" stroke-width="1.5"/>
+<circle cx="1430.08" cy="283.16" r="5.5" fill="#1f77b4" stroke="white" stroke-width="1.5"/>
+<circle cx="1517.93" cy="275.50" r="5.5" fill="#1f77b4" stroke="white" stroke-width="1.5"/>
+<path d="M 120.00 639.20 L 183.71 628.97 L 276.03 627.65 L 470.46 565.35 L 615.57 540.68 L 810.89 475.21 L 954.90 414.88 L 986.86 440.07 L 1010.94 533.74 L 1304.02 371.70 L 1402.17 365.81 L 1423.91 361.16 L 1430.08 335.17 L 1430.08 334.84 L 1517.93 333.01" fill="none" stroke="#d62728" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="120.00,632.20 127.00,645.20 113.00,645.20" fill="#d62728" stroke="white" stroke-width="1.5"/>
+<polygon points="183.71,621.97 190.71,634.97 176.71,634.97" fill="#d62728" stroke="white" stroke-width="1.5"/>
+<polygon points="276.03,620.65 283.03,633.65 269.03,633.65" fill="#d62728" stroke="white" stroke-width="1.5"/>
+<polygon points="470.46,558.35 477.46,571.35 463.46,571.35" fill="#d62728" stroke="white" stroke-width="1.5"/>
+<polygon points="615.57,533.68 622.57,546.68 608.57,546.68" fill="#d62728" stroke="white" stroke-width="1.5"/>
+<polygon points="810.89,468.21 817.89,481.21 803.89,481.21" fill="#d62728" stroke="white" stroke-width="1.5"/>
+<polygon points="954.90,407.88 961.90,420.88 947.90,420.88" fill="#d62728" stroke="white" stroke-width="1.5"/>
+<polygon points="986.86,433.07 993.86,446.07 979.86,446.07" fill="#d62728" stroke="white" stroke-width="1.5"/>
+<polygon points="1010.94,526.74 1017.94,539.74 1003.94,539.74" fill="#d62728" stroke="white" stroke-width="1.5"/>
+<polygon points="1304.02,364.70 1311.02,377.70 1297.02,377.70" fill="#d62728" stroke="white" stroke-width="1.5"/>
+<polygon points="1402.17,358.81 1409.17,371.81 1395.17,371.81" fill="#d62728" stroke="white" stroke-width="1.5"/>
+<polygon points="1423.91,354.16 1430.91,367.16 1416.91,367.16" fill="#d62728" stroke="white" stroke-width="1.5"/>
+<polygon points="1430.08,328.17 1437.08,341.17 1423.08,341.17" fill="#d62728" stroke="white" stroke-width="1.5"/>
+<polygon points="1430.08,327.84 1437.08,340.84 1423.08,340.84" fill="#d62728" stroke="white" stroke-width="1.5"/>
+<polygon points="1517.93,326.01 1524.93,339.01 1510.93,339.01" fill="#d62728" stroke="white" stroke-width="1.5"/>
+<path d="M 120.00 622.24 L 183.71 610.70 L 276.03 605.21 L 470.46 536.39 L 615.57 520.95 L 810.89 453.81 L 954.90 392.53 L 986.86 414.37 L 1010.94 519.98 L 1304.02 349.35 L 1402.17 342.72 L 1423.91 339.76 L 1430.08 309.08 L 1430.08 309.14 L 1517.93 310.03" fill="none" stroke="#ff7f0e" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="120.00,629.24 127.00,616.24 113.00,616.24" fill="#ff7f0e" stroke="white" stroke-width="1.5"/>
+<polygon points="183.71,617.70 190.71,604.70 176.71,604.70" fill="#ff7f0e" stroke="white" stroke-width="1.5"/>
+<polygon points="276.03,612.21 283.03,599.21 269.03,599.21" fill="#ff7f0e" stroke="white" stroke-width="1.5"/>
+<polygon points="470.46,543.39 477.46,530.39 463.46,530.39" fill="#ff7f0e" stroke="white" stroke-width="1.5"/>
+<polygon points="615.57,527.95 622.57,514.95 608.57,514.95" fill="#ff7f0e" stroke="white" stroke-width="1.5"/>
+<polygon points="810.89,460.81 817.89,447.81 803.89,447.81" fill="#ff7f0e" stroke="white" stroke-width="1.5"/>
+<polygon points="954.90,399.53 961.90,386.53 947.90,386.53" fill="#ff7f0e" stroke="white" stroke-width="1.5"/>
+<polygon points="986.86,421.37 993.86,408.37 979.86,408.37" fill="#ff7f0e" stroke="white" stroke-width="1.5"/>
+<polygon points="1010.94,526.98 1017.94,513.98 1003.94,513.98" fill="#ff7f0e" stroke="white" stroke-width="1.5"/>
+<polygon points="1304.02,356.35 1311.02,343.35 1297.02,343.35" fill="#ff7f0e" stroke="white" stroke-width="1.5"/>
+<polygon points="1402.17,349.72 1409.17,336.72 1395.17,336.72" fill="#ff7f0e" stroke="white" stroke-width="1.5"/>
+<polygon points="1423.91,346.76 1430.91,333.76 1416.91,333.76" fill="#ff7f0e" stroke="white" stroke-width="1.5"/>
+<polygon points="1430.08,316.08 1437.08,303.08 1423.08,303.08" fill="#ff7f0e" stroke="white" stroke-width="1.5"/>
+<polygon points="1430.08,316.14 1437.08,303.14 1423.08,303.14" fill="#ff7f0e" stroke="white" stroke-width="1.5"/>
+<polygon points="1517.93,317.03 1524.93,304.03 1510.93,304.03" fill="#ff7f0e" stroke="white" stroke-width="1.5"/>
+<path d="M 120.00 587.76 L 183.71 576.03 L 276.03 569.34 L 470.46 556.92 L 615.57 539.76 L 810.89 473.86 L 954.90 412.04 L 986.86 430.39 L 1010.94 526.45 L 1304.02 361.07 L 1402.17 348.92 L 1423.91 347.51 L 1430.08 320.76 L 1430.08 322.38 L 1517.93 321.31" fill="none" stroke="#2ca02c" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="115.00" y="582.76" width="10" height="10" fill="#2ca02c" stroke="white" stroke-width="1.5"/>
+<rect x="178.71" y="571.03" width="10" height="10" fill="#2ca02c" stroke="white" stroke-width="1.5"/>
+<rect x="271.03" y="564.34" width="10" height="10" fill="#2ca02c" stroke="white" stroke-width="1.5"/>
+<rect x="465.46" y="551.92" width="10" height="10" fill="#2ca02c" stroke="white" stroke-width="1.5"/>
+<rect x="610.57" y="534.76" width="10" height="10" fill="#2ca02c" stroke="white" stroke-width="1.5"/>
+<rect x="805.89" y="468.86" width="10" height="10" fill="#2ca02c" stroke="white" stroke-width="1.5"/>
+<rect x="949.90" y="407.04" width="10" height="10" fill="#2ca02c" stroke="white" stroke-width="1.5"/>
+<rect x="981.86" y="425.39" width="10" height="10" fill="#2ca02c" stroke="white" stroke-width="1.5"/>
+<rect x="1005.94" y="521.45" width="10" height="10" fill="#2ca02c" stroke="white" stroke-width="1.5"/>
+<rect x="1299.02" y="356.07" width="10" height="10" fill="#2ca02c" stroke="white" stroke-width="1.5"/>
+<rect x="1397.17" y="343.92" width="10" height="10" fill="#2ca02c" stroke="white" stroke-width="1.5"/>
+<rect x="1418.91" y="342.51" width="10" height="10" fill="#2ca02c" stroke="white" stroke-width="1.5"/>
+<rect x="1425.08" y="315.76" width="10" height="10" fill="#2ca02c" stroke="white" stroke-width="1.5"/>
+<rect x="1425.08" y="317.38" width="10" height="10" fill="#2ca02c" stroke="white" stroke-width="1.5"/>
+<rect x="1512.93" y="316.31" width="10" height="10" fill="#2ca02c" stroke="white" stroke-width="1.5"/>
+<path d="M 120.00 576.00 L 183.71 560.99 L 276.03 561.12 L 470.46 518.95 L 615.57 510.41 L 810.89 460.48 L 954.90 401.26 L 986.86 383.44 L 1010.94 498.56 L 1304.02 334.31 L 1402.17 300.37 L 1423.91 300.92 L 1430.08 283.32 L 1430.08 287.83 L 1517.93 306.40" fill="none" stroke="#9467bd" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="120.00,569.50 126.50,576.00 120.00,582.50 113.50,576.00" fill="#9467bd" stroke="white" stroke-width="1.5"/>
+<polygon points="183.71,554.49 190.21,560.99 183.71,567.49 177.21,560.99" fill="#9467bd" stroke="white" stroke-width="1.5"/>
+<polygon points="276.03,554.62 282.53,561.12 276.03,567.62 269.53,561.12" fill="#9467bd" stroke="white" stroke-width="1.5"/>
+<polygon points="470.46,512.45 476.96,518.95 470.46,525.45 463.96,518.95" fill="#9467bd" stroke="white" stroke-width="1.5"/>
+<polygon points="615.57,503.91 622.07,510.41 615.57,516.91 609.07,510.41" fill="#9467bd" stroke="white" stroke-width="1.5"/>
+<polygon points="810.89,453.98 817.39,460.48 810.89,466.98 804.39,460.48" fill="#9467bd" stroke="white" stroke-width="1.5"/>
+<polygon points="954.90,394.76 961.40,401.26 954.90,407.76 948.40,401.26" fill="#9467bd" stroke="white" stroke-width="1.5"/>
+<polygon points="986.86,376.94 993.36,383.44 986.86,389.94 980.36,383.44" fill="#9467bd" stroke="white" stroke-width="1.5"/>
+<polygon points="1010.94,492.06 1017.44,498.56 1010.94,505.06 1004.44,498.56" fill="#9467bd" stroke="white" stroke-width="1.5"/>
+<polygon points="1304.02,327.81 1310.52,334.31 1304.02,340.81 1297.52,334.31" fill="#9467bd" stroke="white" stroke-width="1.5"/>
+<polygon points="1402.17,293.87 1408.67,300.37 1402.17,306.87 1395.67,300.37" fill="#9467bd" stroke="white" stroke-width="1.5"/>
+<polygon points="1423.91,294.42 1430.41,300.92 1423.91,307.42 1417.41,300.92" fill="#9467bd" stroke="white" stroke-width="1.5"/>
+<polygon points="1430.08,276.82 1436.58,283.32 1430.08,289.82 1423.58,283.32" fill="#9467bd" stroke="white" stroke-width="1.5"/>
+<polygon points="1430.08,281.33 1436.58,287.83 1430.08,294.33 1423.58,287.83" fill="#9467bd" stroke="white" stroke-width="1.5"/>
+<polygon points="1517.93,299.90 1524.43,306.40 1517.93,312.90 1511.43,306.40" fill="#9467bd" stroke="white" stroke-width="1.5"/>
 <polyline points="120.00,742.00 120.00,756.00 169.20,768.00" fill="none" stroke="#c8c1b4" stroke-width="1.00" stroke-linecap="round" stroke-linejoin="round"/>
 <text x="169.20" y="796.00" font-size="13" font-weight="600" fill="#222" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">nfcorpus</text>
 <text x="169.20" y="814.00" font-size="12" font-weight="400" fill="#666" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">4K docs</text>
-<polyline points="172.04,742.00 172.04,756.00 172.04,818.00" fill="none" stroke="#c8c1b4" stroke-width="1.00" stroke-linecap="round" stroke-linejoin="round"/>
-<text x="172.04" y="846.00" font-size="13" font-weight="600" fill="#222" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">scifact</text>
-<text x="172.04" y="864.00" font-size="12" font-weight="400" fill="#666" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">5K docs</text>
-<polyline points="247.46,742.00 247.46,756.00 247.46,868.00" fill="none" stroke="#c8c1b4" stroke-width="1.00" stroke-linecap="round" stroke-linejoin="round"/>
-<text x="247.46" y="896.00" font-size="13" font-weight="600" fill="#222" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">arguana</text>
-<text x="247.46" y="914.00" font-size="12" font-weight="400" fill="#666" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">9K docs</text>
-<polyline points="406.29,742.00 406.29,756.00 406.29,768.00" fill="none" stroke="#c8c1b4" stroke-width="1.00" stroke-linecap="round" stroke-linejoin="round"/>
-<text x="406.29" y="796.00" font-size="13" font-weight="600" fill="#222" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">scidocs</text>
-<text x="406.29" y="814.00" font-size="12" font-weight="400" fill="#666" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">26K docs</text>
-<polyline points="524.83,742.00 524.83,756.00 524.83,768.00" fill="none" stroke="#c8c1b4" stroke-width="1.00" stroke-linecap="round" stroke-linejoin="round"/>
-<text x="524.83" y="796.00" font-size="13" font-weight="600" fill="#222" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">fiqa</text>
-<text x="524.83" y="814.00" font-size="12" font-weight="400" fill="#666" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">58K docs</text>
-<polyline points="684.39,742.00 684.39,756.00 684.39,768.00" fill="none" stroke="#c8c1b4" stroke-width="1.00" stroke-linecap="round" stroke-linejoin="round"/>
-<text x="684.39" y="796.00" font-size="13" font-weight="600" fill="#222" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">trec-covid</text>
-<text x="684.39" y="814.00" font-size="12" font-weight="400" fill="#666" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">171K docs</text>
-<polyline points="802.03,742.00 802.03,756.00 802.03,818.00" fill="none" stroke="#c8c1b4" stroke-width="1.00" stroke-linecap="round" stroke-linejoin="round"/>
-<text x="802.03" y="846.00" font-size="13" font-weight="600" fill="#222" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">webis-touche2020</text>
-<text x="802.03" y="864.00" font-size="12" font-weight="400" fill="#666" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">383K docs</text>
-<polyline points="828.14,742.00 828.14,756.00 828.14,768.00" fill="none" stroke="#c8c1b4" stroke-width="1.00" stroke-linecap="round" stroke-linejoin="round"/>
-<text x="828.14" y="796.00" font-size="13" font-weight="600" fill="#222" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">cqadupstack</text>
-<text x="828.14" y="814.00" font-size="12" font-weight="400" fill="#666" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">457K docs</text>
-<polyline points="847.81,742.00 847.81,756.00 847.81,868.00" fill="none" stroke="#c8c1b4" stroke-width="1.00" stroke-linecap="round" stroke-linejoin="round"/>
-<text x="847.81" y="896.00" font-size="13" font-weight="600" fill="#222" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">quora</text>
-<text x="847.81" y="914.00" font-size="12" font-weight="400" fill="#666" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">523K docs</text>
-<polyline points="1087.23,742.00 1087.23,756.00 1087.23,768.00" fill="none" stroke="#c8c1b4" stroke-width="1.00" stroke-linecap="round" stroke-linejoin="round"/>
-<text x="1087.23" y="796.00" font-size="13" font-weight="600" fill="#222" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">nq</text>
-<text x="1087.23" y="814.00" font-size="12" font-weight="400" fill="#666" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">2.7M docs</text>
-<polyline points="1167.41,742.00 1167.41,756.00 1167.41,818.00" fill="none" stroke="#c8c1b4" stroke-width="1.00" stroke-linecap="round" stroke-linejoin="round"/>
-<text x="1167.41" y="846.00" font-size="13" font-weight="600" fill="#222" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">dbpedia-entity</text>
-<text x="1167.41" y="864.00" font-size="12" font-weight="400" fill="#666" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">4.6M docs</text>
-<polyline points="1185.16,742.00 1185.16,756.00 1190.23,768.00" fill="none" stroke="#c8c1b4" stroke-width="1.00" stroke-linecap="round" stroke-linejoin="round"/>
-<text x="1190.23" y="796.00" font-size="13" font-weight="600" fill="#222" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">hotpotqa</text>
-<text x="1190.23" y="814.00" font-size="12" font-weight="400" fill="#666" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">5.2M docs</text>
-<polyline points="1190.20,742.00 1190.20,756.00 1190.20,868.00" fill="none" stroke="#c8c1b4" stroke-width="1.00" stroke-linecap="round" stroke-linejoin="round"/>
-<text x="1190.20" y="896.00" font-size="13" font-weight="600" fill="#222" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">fever</text>
-<text x="1190.20" y="914.00" font-size="12" font-weight="400" fill="#666" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">5.4M docs</text>
-<polyline points="1190.20,742.00 1190.20,756.00 1190.20,918.00" fill="none" stroke="#c8c1b4" stroke-width="1.00" stroke-linecap="round" stroke-linejoin="round"/>
-<text x="1190.20" y="946.00" font-size="13" font-weight="600" fill="#222" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">climate-fever</text>
-<text x="1190.20" y="964.00" font-size="12" font-weight="400" fill="#666" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">5.4M docs</text>
-<polyline points="1261.97,742.00 1261.97,756.00 1230.50,968.00" fill="none" stroke="#c8c1b4" stroke-width="1.00" stroke-linecap="round" stroke-linejoin="round"/>
-<text x="1230.50" y="996.00" font-size="13" font-weight="600" fill="#222" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">msmarco</text>
-<text x="1230.50" y="1014.00" font-size="12" font-weight="400" fill="#666" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">8.8M docs</text>
-<text x="700.00" y="1222.00" font-size="16" font-weight="600" fill="#222" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">Dataset size (documents)</text>
+<polyline points="183.71,742.00 183.71,756.00 183.71,818.00" fill="none" stroke="#c8c1b4" stroke-width="1.00" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="183.71" y="846.00" font-size="13" font-weight="600" fill="#222" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">scifact</text>
+<text x="183.71" y="864.00" font-size="12" font-weight="400" fill="#666" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">5K docs</text>
+<polyline points="276.03,742.00 276.03,756.00 276.03,768.00" fill="none" stroke="#c8c1b4" stroke-width="1.00" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="276.03" y="796.00" font-size="13" font-weight="600" fill="#222" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">arguana</text>
+<text x="276.03" y="814.00" font-size="12" font-weight="400" fill="#666" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">9K docs</text>
+<polyline points="470.46,742.00 470.46,756.00 470.46,768.00" fill="none" stroke="#c8c1b4" stroke-width="1.00" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="470.46" y="796.00" font-size="13" font-weight="600" fill="#222" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">scidocs</text>
+<text x="470.46" y="814.00" font-size="12" font-weight="400" fill="#666" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">26K docs</text>
+<polyline points="615.57,742.00 615.57,756.00 615.57,768.00" fill="none" stroke="#c8c1b4" stroke-width="1.00" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="615.57" y="796.00" font-size="13" font-weight="600" fill="#222" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">fiqa</text>
+<text x="615.57" y="814.00" font-size="12" font-weight="400" fill="#666" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">58K docs</text>
+<polyline points="810.89,742.00 810.89,756.00 810.89,768.00" fill="none" stroke="#c8c1b4" stroke-width="1.00" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="810.89" y="796.00" font-size="13" font-weight="600" fill="#222" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">trec-covid</text>
+<text x="810.89" y="814.00" font-size="12" font-weight="400" fill="#666" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">171K docs</text>
+<polyline points="954.90,742.00 954.90,756.00 954.90,768.00" fill="none" stroke="#c8c1b4" stroke-width="1.00" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="954.90" y="796.00" font-size="13" font-weight="600" fill="#222" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">webis-touche2020</text>
+<text x="954.90" y="814.00" font-size="12" font-weight="400" fill="#666" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">383K docs</text>
+<polyline points="986.86,742.00 986.86,756.00 986.86,818.00" fill="none" stroke="#c8c1b4" stroke-width="1.00" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="986.86" y="846.00" font-size="13" font-weight="600" fill="#222" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">cqadupstack</text>
+<text x="986.86" y="864.00" font-size="12" font-weight="400" fill="#666" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">457K docs</text>
+<polyline points="1010.94,742.00 1010.94,756.00 1010.94,868.00" fill="none" stroke="#c8c1b4" stroke-width="1.00" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1010.94" y="896.00" font-size="13" font-weight="600" fill="#222" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">quora</text>
+<text x="1010.94" y="914.00" font-size="12" font-weight="400" fill="#666" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">523K docs</text>
+<polyline points="1304.02,742.00 1304.02,756.00 1304.02,768.00" fill="none" stroke="#c8c1b4" stroke-width="1.00" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1304.02" y="796.00" font-size="13" font-weight="600" fill="#222" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">nq</text>
+<text x="1304.02" y="814.00" font-size="12" font-weight="400" fill="#666" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">2.7M docs</text>
+<polyline points="1402.17,742.00 1402.17,756.00 1402.17,818.00" fill="none" stroke="#c8c1b4" stroke-width="1.00" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1402.17" y="846.00" font-size="13" font-weight="600" fill="#222" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">dbpedia-entity</text>
+<text x="1402.17" y="864.00" font-size="12" font-weight="400" fill="#666" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">4.6M docs</text>
+<polyline points="1423.91,742.00 1423.91,756.00 1423.91,768.00" fill="none" stroke="#c8c1b4" stroke-width="1.00" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1423.91" y="796.00" font-size="13" font-weight="600" fill="#222" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">hotpotqa</text>
+<text x="1423.91" y="814.00" font-size="12" font-weight="400" fill="#666" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">5.2M docs</text>
+<polyline points="1430.08,742.00 1430.08,756.00 1430.08,868.00" fill="none" stroke="#c8c1b4" stroke-width="1.00" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1430.08" y="896.00" font-size="13" font-weight="600" fill="#222" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">fever</text>
+<text x="1430.08" y="914.00" font-size="12" font-weight="400" fill="#666" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">5.4M docs</text>
+<polyline points="1430.08,742.00 1430.08,756.00 1430.08,918.00" fill="none" stroke="#c8c1b4" stroke-width="1.00" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1430.08" y="946.00" font-size="13" font-weight="600" fill="#222" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">climate-fever</text>
+<text x="1430.08" y="964.00" font-size="12" font-weight="400" fill="#666" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">5.4M docs</text>
+<polyline points="1517.93,742.00 1517.93,756.00 1490.50,968.00" fill="none" stroke="#c8c1b4" stroke-width="1.00" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1490.50" y="996.00" font-size="13" font-weight="600" fill="#222" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">msmarco</text>
+<text x="1490.50" y="1014.00" font-size="12" font-weight="400" fill="#666" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">8.8M docs</text>
+<text x="830.00" y="1222.00" font-size="16" font-weight="600" fill="#222" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">Dataset size (documents)</text>
 <g transform="translate(28 415.0) rotate(-90)"><text x="0.00" y="0.00" font-size="16" font-weight="600" fill="#222" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">Index build time</text></g>
-<rect x="1288" y="86" width="242" height="168" rx="10" fill="#fffaf0" stroke="#d8cfbf"/>
-<text x="1399.00" y="106.00" font-size="16" font-weight="700" fill="#222" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">Engines</text>
-<line x1="1304.00" y1="114.00" x2="1330.00" y2="114.00" stroke="#1f77b4" stroke-width="3.00"/>
-<circle cx="1317.00" cy="114.00" r="5.5" fill="#1f77b4" stroke="white" stroke-width="1.5"/>
-<text x="1342.00" y="119.00" font-size="14" font-weight="400" fill="#333" text-anchor="start" font-family="ui-sans-serif, system-ui, sans-serif">upstream bm25s</text>
-<line x1="1304.00" y1="142.00" x2="1330.00" y2="142.00" stroke="#d62728" stroke-width="3.00"/>
-<polygon points="1317.00,135.00 1324.00,148.00 1310.00,148.00" fill="#d62728" stroke="white" stroke-width="1.5"/>
-<text x="1342.00" y="147.00" font-size="14" font-weight="400" fill="#333" text-anchor="start" font-family="ui-sans-serif, system-ui, sans-serif">psql_bm25s ids</text>
-<line x1="1304.00" y1="170.00" x2="1330.00" y2="170.00" stroke="#ff7f0e" stroke-width="3.00"/>
-<polygon points="1317.00,177.00 1324.00,164.00 1310.00,164.00" fill="#ff7f0e" stroke="white" stroke-width="1.5"/>
-<text x="1342.00" y="175.00" font-size="14" font-weight="400" fill="#333" text-anchor="start" font-family="ui-sans-serif, system-ui, sans-serif">psql_bm25s text[]</text>
-<line x1="1304.00" y1="198.00" x2="1330.00" y2="198.00" stroke="#2ca02c" stroke-width="3.00"/>
-<rect x="1312.00" y="193.00" width="10" height="10" fill="#2ca02c" stroke="white" stroke-width="1.5"/>
-<text x="1342.00" y="203.00" font-size="14" font-weight="400" fill="#333" text-anchor="start" font-family="ui-sans-serif, system-ui, sans-serif">pg_search</text>
-<line x1="1304.00" y1="226.00" x2="1330.00" y2="226.00" stroke="#9467bd" stroke-width="3.00"/>
-<polygon points="1317.00,219.50 1323.50,226.00 1317.00,232.50 1310.50,226.00" fill="#9467bd" stroke="white" stroke-width="1.5"/>
-<text x="1342.00" y="231.00" font-size="14" font-weight="400" fill="#333" text-anchor="start" font-family="ui-sans-serif, system-ui, sans-serif">vchord_bm25</text>
+<rect x="1294" y="86" width="242" height="168" rx="10" fill="#fffaf0" stroke="#d8cfbf"/>
+<text x="1405.00" y="106.00" font-size="16" font-weight="700" fill="#222" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">Engines</text>
+<line x1="1310.00" y1="114.00" x2="1336.00" y2="114.00" stroke="#1f77b4" stroke-width="3.00"/>
+<circle cx="1323.00" cy="114.00" r="5.5" fill="#1f77b4" stroke="white" stroke-width="1.5"/>
+<text x="1348.00" y="119.00" font-size="14" font-weight="400" fill="#333" text-anchor="start" font-family="ui-sans-serif, system-ui, sans-serif">upstream bm25s</text>
+<line x1="1310.00" y1="142.00" x2="1336.00" y2="142.00" stroke="#d62728" stroke-width="3.00"/>
+<polygon points="1323.00,135.00 1330.00,148.00 1316.00,148.00" fill="#d62728" stroke="white" stroke-width="1.5"/>
+<text x="1348.00" y="147.00" font-size="14" font-weight="400" fill="#333" text-anchor="start" font-family="ui-sans-serif, system-ui, sans-serif">psql_bm25s ids</text>
+<line x1="1310.00" y1="170.00" x2="1336.00" y2="170.00" stroke="#ff7f0e" stroke-width="3.00"/>
+<polygon points="1323.00,177.00 1330.00,164.00 1316.00,164.00" fill="#ff7f0e" stroke="white" stroke-width="1.5"/>
+<text x="1348.00" y="175.00" font-size="14" font-weight="400" fill="#333" text-anchor="start" font-family="ui-sans-serif, system-ui, sans-serif">psql_bm25s text[]</text>
+<line x1="1310.00" y1="198.00" x2="1336.00" y2="198.00" stroke="#2ca02c" stroke-width="3.00"/>
+<rect x="1318.00" y="193.00" width="10" height="10" fill="#2ca02c" stroke="white" stroke-width="1.5"/>
+<text x="1348.00" y="203.00" font-size="14" font-weight="400" fill="#333" text-anchor="start" font-family="ui-sans-serif, system-ui, sans-serif">pg_search</text>
+<line x1="1310.00" y1="226.00" x2="1336.00" y2="226.00" stroke="#9467bd" stroke-width="3.00"/>
+<polygon points="1323.00,219.50 1329.50,226.00 1323.00,232.50 1316.50,226.00" fill="#9467bd" stroke="white" stroke-width="1.5"/>
+<text x="1348.00" y="231.00" font-size="14" font-weight="400" fill="#333" text-anchor="start" font-family="ui-sans-serif, system-ui, sans-serif">vchord_bm25</text>
 <text x="120.00" y="1156.00" font-size="13" font-weight="400" fill="#666" text-anchor="start" font-family="ui-sans-serif, system-ui, sans-serif">Note: build time reflects index construction only; it excludes query execution and per-VM orchestration overhead.</text>
 <text x="120.00" y="1182.00" font-size="13" font-weight="400" fill="#666" text-anchor="start" font-family="ui-sans-serif, system-ui, sans-serif">Representative largest dataset: msmarco | upstream 3.2m | ids 57.12s | text[] 1.6m | pg_search 1.2m | vchord 1.7m</text>
 </svg>
