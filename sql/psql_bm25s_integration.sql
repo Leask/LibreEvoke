@@ -1319,6 +1319,39 @@ FROM public.psql_bm25s_search_ids_result(
     NULL
 );
 
+CREATE TABLE docs_ids_ties (
+    id integer PRIMARY KEY,
+    token_ids integer[] NOT NULL
+);
+
+INSERT INTO docs_ids_ties VALUES
+    (1, ARRAY[0]),
+    (2, ARRAY[0]),
+    (3, ARRAY[0]),
+    (4, ARRAY[1]);
+
+CREATE INDEX docs_ids_ties_bm25_idx
+ON docs_ids_ties USING psql_bm25s (token_ids)
+WITH (
+    method = 'lucene',
+    idf_method = 'lucene',
+    k1 = 1.5,
+    b = 0.75,
+    delta = 0.5,
+    create_empty_token = true,
+    auto_maintain = false
+);
+
+COPY (
+    SELECT doc_ids::text || '|' || scores::text AS tie_result
+    FROM public.psql_bm25s_search_ids_result(
+        'bm25_it.docs_ids_ties_bm25_idx'::regclass,
+        ARRAY[0],
+        2,
+        NULL
+    )
+) TO STDOUT;
+
 CREATE TABLE docs_ids_auto_txn (
     id int primary key,
     token_ids int4[] not null

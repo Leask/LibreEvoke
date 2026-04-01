@@ -1847,6 +1847,286 @@ psql_bm25s_cmp_topk_desc(const void *lhs, const void *rhs)
     return 0;
 }
 
+static bool
+psql_bm25s_use_buffered_topk(
+    size_t universe,
+    size_t k,
+    bool sorted
+)
+{
+    static const size_t buffered_topk_max_k = 4096;
+
+    return sorted && k > 0 && k < universe && k <= buffered_topk_max_k;
+}
+
+static psql_bm25s_status
+psql_bm25s_topk_result_from_items(
+    const psql_bm25s_heap_item *items,
+    size_t len,
+    psql_bm25s_topk_result *result_out
+)
+{
+    size_t bytes;
+    size_t i;
+
+    if (result_out == NULL)
+    {
+        return PSQL_BM25S_ERR_INVALID;
+    }
+
+    memset(result_out, 0, sizeof(*result_out));
+    if (len == 0)
+    {
+        return PSQL_BM25S_OK;
+    }
+
+    if (!psql_bm25s_checked_mul_size(
+            len,
+            sizeof(*result_out->doc_ids),
+            &bytes))
+    {
+        return PSQL_BM25S_ERR_RANGE;
+    }
+    result_out->doc_ids = malloc(bytes);
+    if (result_out->doc_ids == NULL)
+    {
+        return PSQL_BM25S_ERR_NOMEM;
+    }
+
+    if (!psql_bm25s_checked_mul_size(
+            len,
+            sizeof(*result_out->scores),
+            &bytes))
+    {
+        free(result_out->doc_ids);
+        result_out->doc_ids = NULL;
+        return PSQL_BM25S_ERR_RANGE;
+    }
+    result_out->scores = malloc(bytes);
+    if (result_out->scores == NULL)
+    {
+        free(result_out->doc_ids);
+        result_out->doc_ids = NULL;
+        return PSQL_BM25S_ERR_NOMEM;
+    }
+
+    for (i = 0; i < len; i++)
+    {
+        result_out->doc_ids[i] = items[i].doc_id;
+        result_out->scores[i] = items[i].score;
+    }
+    result_out->len = len;
+    return PSQL_BM25S_OK;
+}
+
+static psql_bm25s_status
+psql_bm25s_topk_buffered(
+    const float *scores,
+    size_t num_scores,
+    size_t k,
+    psql_bm25s_topk_result *result_out
+)
+{
+    psql_bm25s_heap_item *items = NULL;
+    size_t buffer_cap = 0;
+    size_t buffer_len = 0;
+    size_t bytes;
+    size_t i;
+
+    if (!psql_bm25s_checked_mul_size(k, 2, &buffer_cap))
+    {
+        return PSQL_BM25S_ERR_RANGE;
+    }
+    if (buffer_cap > num_scores)
+    {
+        buffer_cap = num_scores;
+    }
+    if (!psql_bm25s_checked_mul_size(
+            buffer_cap,
+            sizeof(*items),
+            &bytes))
+    {
+        return PSQL_BM25S_ERR_RANGE;
+    }
+    items = malloc(bytes);
+    if (items == NULL)
+    {
+        return PSQL_BM25S_ERR_NOMEM;
+    }
+
+    for (i = 0; i < k; i++)
+    {
+        items[buffer_len].score = scores[i];
+        items[buffer_len].doc_id = (uint32_t) i;
+        buffer_len++;
+    }
+    qsort(items, buffer_len, sizeof(*items), psql_bm25s_cmp_topk_desc);
+
+    for (i = k; i < num_scores; i++)
+    {
+        psql_bm25s_heap_item item;
+
+        item.score = scores[i];
+        item.doc_id = (uint32_t) i;
+        if (!psql_bm25s_heap_item_is_better(&item, &items[k - 1]))
+        {
+            continue;
+        }
+
+        items[buffer_len] = item;
+        buffer_len++;
+        if (buffer_len == buffer_cap)
+        {
+            qsort(
+                items,
+                buffer_len,
+                sizeof(*items),
+                psql_bm25s_cmp_topk_desc
+            );
+            buffer_len = k;
+        }
+    }
+
+    if (buffer_len > k)
+    {
+        qsort(items, buffer_len, sizeof(*items), psql_bm25s_cmp_topk_desc);
+        buffer_len = k;
+    }
+
+    {
+        psql_bm25s_status status = psql_bm25s_topk_result_from_items(
+            items,
+            buffer_len,
+            result_out
+        );
+
+        free(items);
+        return status;
+    }
+}
+
+static psql_bm25s_status
+psql_bm25s_topk_subset_buffered(
+    const float *scores,
+    const uint32_t *candidate_doc_ids,
+    size_t num_candidate_doc_ids,
+    size_t k,
+    bool positive_only,
+    psql_bm25s_topk_result *result_out
+)
+{
+    psql_bm25s_heap_item *items = NULL;
+    size_t heap_cap;
+    size_t buffer_cap = 0;
+    size_t buffer_len = 0;
+    size_t bytes;
+    size_t i;
+
+    heap_cap = k < num_candidate_doc_ids ? k : num_candidate_doc_ids;
+    if (heap_cap == 0)
+    {
+        memset(result_out, 0, sizeof(*result_out));
+        return PSQL_BM25S_OK;
+    }
+
+    if (!psql_bm25s_checked_mul_size(heap_cap, 2, &buffer_cap))
+    {
+        return PSQL_BM25S_ERR_RANGE;
+    }
+    if (buffer_cap > num_candidate_doc_ids)
+    {
+        buffer_cap = num_candidate_doc_ids;
+    }
+    if (!psql_bm25s_checked_mul_size(
+            buffer_cap,
+            sizeof(*items),
+            &bytes))
+    {
+        return PSQL_BM25S_ERR_RANGE;
+    }
+    items = malloc(bytes);
+    if (items == NULL)
+    {
+        return PSQL_BM25S_ERR_NOMEM;
+    }
+
+    for (i = 0; i < num_candidate_doc_ids; i++)
+    {
+        psql_bm25s_heap_item item;
+
+        item.doc_id = candidate_doc_ids[i];
+        item.score = scores[item.doc_id];
+        if (positive_only && item.score <= 0.0f)
+        {
+            continue;
+        }
+
+        items[buffer_len] = item;
+        buffer_len++;
+        if (buffer_len == heap_cap)
+        {
+            break;
+        }
+    }
+
+    if (buffer_len == 0)
+    {
+        free(items);
+        memset(result_out, 0, sizeof(*result_out));
+        return PSQL_BM25S_OK;
+    }
+
+    qsort(items, buffer_len, sizeof(*items), psql_bm25s_cmp_topk_desc);
+
+    for (i++; i < num_candidate_doc_ids; i++)
+    {
+        psql_bm25s_heap_item item;
+
+        item.doc_id = candidate_doc_ids[i];
+        item.score = scores[item.doc_id];
+        if (positive_only && item.score <= 0.0f)
+        {
+            continue;
+        }
+        if (!psql_bm25s_heap_item_is_better(
+                &item,
+                &items[buffer_len - 1]))
+        {
+            continue;
+        }
+
+        items[buffer_len] = item;
+        buffer_len++;
+        if (buffer_len == buffer_cap)
+        {
+            qsort(
+                items,
+                buffer_len,
+                sizeof(*items),
+                psql_bm25s_cmp_topk_desc
+            );
+            buffer_len = heap_cap;
+        }
+    }
+
+    if (buffer_len > heap_cap)
+    {
+        qsort(items, buffer_len, sizeof(*items), psql_bm25s_cmp_topk_desc);
+        buffer_len = heap_cap;
+    }
+
+    {
+        psql_bm25s_status status = psql_bm25s_topk_result_from_items(
+            items,
+            buffer_len,
+            result_out
+        );
+
+        free(items);
+        return status;
+    }
+}
+
 psql_bm25s_status
 psql_bm25s_topk(
     const float *scores,
@@ -1875,6 +2155,15 @@ psql_bm25s_topk(
     if (k == 0)
     {
         return PSQL_BM25S_OK;
+    }
+    if (psql_bm25s_use_buffered_topk(num_scores, k, sorted))
+    {
+        return psql_bm25s_topk_buffered(
+            scores,
+            num_scores,
+            k,
+            result_out
+        );
     }
 
     if (!psql_bm25s_checked_mul_size(k, sizeof(*heap), &bytes))
@@ -1980,6 +2269,20 @@ psql_bm25s_topk_subset(
     if (k == 0 || num_candidate_doc_ids == 0)
     {
         return PSQL_BM25S_OK;
+    }
+    if (psql_bm25s_use_buffered_topk(
+            num_candidate_doc_ids,
+            k < num_candidate_doc_ids ? k : num_candidate_doc_ids,
+            sorted))
+    {
+        return psql_bm25s_topk_subset_buffered(
+            scores,
+            candidate_doc_ids,
+            num_candidate_doc_ids,
+            k,
+            positive_only,
+            result_out
+        );
     }
 
     heap_cap = k < num_candidate_doc_ids ? k : num_candidate_doc_ids;
