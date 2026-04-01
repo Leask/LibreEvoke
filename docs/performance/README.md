@@ -140,6 +140,58 @@ QPS against upstream Python `bm25s` across the full 15-dataset suite.
 
 ![QPS vs dataset scale](reports/pg18-qps-vs-dataset-scale-2026-03-31.svg)
 
+## Index Build Matrix
+
+Query throughput is still the headline metric, but build time matters
+for every bulk load, refresh, and reproducible end-to-end deployment.
+The matrix below reports index construction time only. It excludes query
+execution and VM orchestration overhead so the comparison stays focused
+on the actual indexing cost of each engine.
+
+The same dataset order is used as the query matrix above. That makes it
+easy to compare the two dimensions directly: one table answers "how fast
+is query execution after the index exists?" and the second answers "how
+expensive is it to get to that state?".
+
+| Dataset | Docs | Queries | upstream `bm25s` build | `psql_bm25s ids` build | `psql_bm25s text[]` build | `pg_search` build | `vchord_bm25` build |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `nfcorpus` | 3,633 | 3,237 | 167ms | 85ms | 122ms | 254ms | 326ms |
+| `scifact` | 5,183 | 1,109 | 224ms | 106ms | 156ms | 326ms | 449ms |
+| `arguana` | 8,674 | 1,406 | 318ms | 109ms | 175ms | 376ms | 448ms |
+| `scidocs` | 25,657 | 1,000 | 974ms | 409ms | 758ms | 490ms | 1.10s |
+| `fiqa` | 57,638 | 6,648 | 1.88s | 692ms | 1.05s | 705ms | 1.32s |
+| `trec-covid` | 171,332 | 50 | 6.67s | 2.78s | 4.38s | 2.86s | 3.80s |
+| `webis-touche2020` | 382,545 | 49 | 21.18s | 10.03s | 16.12s | 10.65s | 13.39s |
+| `cqadupstack` | 457,199 | 13,145 | 15.68s | 5.87s | 10.13s | 7.21s | 19.56s |
+| `quora` | 522,931 | 15,000 | 5.80s | 802ms | 1.07s | 936ms | 1.69s |
+| `nq` | 2,681,468 | 3,452 | 1.2m | 25.10s | 40.36s | 31.46s | 55.57s |
+| `dbpedia-entity` | 4,635,922 | 467 | 1.7m | 28.45s | 46.47s | 40.73s | 1.9m |
+| `hotpotqa` | 5,233,329 | 97,852 | 1.8m | 31.40s | 49.49s | 41.97s | 1.9m |
+| `fever` | 5,416,568 | 123,142 | 2.6m | 54.56s | 1.6m | 1.2m | 2.7m |
+| `climate-fever` | 5,416,593 | 1,535 | 2.7m | 54.94s | 1.6m | 1.2m | 2.5m |
+| `msmarco` | 8,841,823 | 509,962 | 3.2m | 57.12s | 1.6m | 1.2m | 1.7m |
+
+## Build Trend
+
+![Index build time vs dataset scale](reports/pg18-build-vs-dataset-scale-2026-03-31.svg)
+
+Build-time trend highlights:
+
+- `psql_bm25s ids` is the clear build-time winner. It is faster than
+  upstream on `15/15` datasets and has the lowest median build ratio at
+  `0.35x` of upstream.
+- `psql_bm25s text[]` is also consistently cheaper than upstream. It is
+  faster on `15/15` datasets with a median build ratio of `0.58x`.
+- `pg_search` is generally competitive on build time and still beats
+  upstream on `12/15` datasets, but it does not carry that advantage
+  over to query throughput.
+- `vchord_bm25` has a more mixed build story. It beats upstream on
+  `7/15` datasets, but its median build ratio is just above parity and
+  it climbs sharply on several larger datasets.
+- The two `psql_bm25s` paths remain the cleanest overall trade-off:
+  both query faster than the competing PostgreSQL plugins, and both
+  build cheaper than upstream across the full suite.
+
 ## Readout
 
 - `psql_bm25s ids` is the strongest current PostgreSQL path. It beats
