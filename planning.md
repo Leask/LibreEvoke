@@ -111,6 +111,19 @@ These optimizations are committed and kept on this branch:
      - `quora`: `+210.80%`
    - build-time movement was small but positive (`+7.11%` and `+7.18%`)
 
+9. conjunction-only boolean-AST raw-query candidate planning
+   - for raw boolean queries shaped as conjunctions of positive terms plus
+     optional negations, build an exact `MUST` / `MUST_NOT` candidate plan
+     from the AST and reuse the existing candidate collector before verified
+     ranking
+   - this lets raw `A AND B` / `A AND B AND NOT C` queries benefit from the
+     previously landed MUST-intersection fast paths instead of falling back
+     to the union of all positive terms
+   - measured with a warmed verified raw-query harness:
+     - `fiqa`: `+309.51%`
+     - `quora`: `+118.78%`
+   - `installcheck` passed after this change
+
 ### Experiments completed and rejected
 
 These were tried locally and reverted because the signal was not good enough:
@@ -182,6 +195,30 @@ These were tried locally and reverted because the signal was not good enough:
      - leave the two-MUST fast path in place, but do not broaden it to
        `MUST_NOT` without a cleaner discriminating rule
 
+8. oversampled initial ranking for verified / phrase queries
+   - tried taking an initial `4x k` ranked slice before verification to
+     reduce fallback reranking
+   - cold and warmed query-only A/B both stayed negative enough to reject
+   - warmed observed regressions:
+     - `fiqa`: `-2.85%`
+     - `quora`: `-2.20%`
+
+9. packed single-allocation token decoding for `text[]`
+   - replaced per-token `TextDatumGetCString` / `pfree` with a contiguous
+     pointer-plus-bytes allocation for decoded token arrays
+   - still regressed the verified raw-query harness badly enough to reject
+   - observed regressions:
+     - `fiqa`: `-44.71%`
+     - `quora`: `-61.73%`
+
+10. simple two-term boolean-AND verifier fast path
+    - tried a one-pass verifier for `TERM AND TERM` boolean-AST queries
+      during heap-token verification
+    - signal stayed negative on warmed runs, so it was reverted
+    - observed regressions:
+      - `fiqa`: `-2.85%`
+      - `quora`: `-2.20%`
+
 ### Current conclusion
 
 The first three committed wins are real enough to keep. The next batch of
@@ -190,7 +227,8 @@ complexity.
 
 The newest candidate-collection fast paths are also strong enough to keep.
 They confirm that the most useful next work is still narrow specialization of
-`collect_query_candidate_ids(...)`, not generic parse/cache layers.
+candidate planning and verification entry shapes, not generic parse/cache
+layers.
 
 That changes the next loop:
 
