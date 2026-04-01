@@ -2127,6 +2127,63 @@ psql_bm25s_topk_subset_buffered(
     }
 }
 
+static psql_bm25s_status
+psql_bm25s_rank_subset_sorted_all(
+    const float *scores,
+    const uint32_t *candidate_doc_ids,
+    size_t num_candidate_doc_ids,
+    bool positive_only,
+    psql_bm25s_topk_result *result_out
+)
+{
+    psql_bm25s_heap_item *items = NULL;
+    size_t bytes;
+    size_t len = 0;
+    size_t i;
+
+    if (!psql_bm25s_checked_mul_size(
+            num_candidate_doc_ids,
+            sizeof(*items),
+            &bytes))
+    {
+        return PSQL_BM25S_ERR_RANGE;
+    }
+    items = malloc(bytes);
+    if (items == NULL)
+    {
+        return PSQL_BM25S_ERR_NOMEM;
+    }
+
+    for (i = 0; i < num_candidate_doc_ids; i++)
+    {
+        psql_bm25s_heap_item item;
+
+        item.doc_id = candidate_doc_ids[i];
+        item.score = scores[item.doc_id];
+        if (positive_only && item.score <= 0.0f)
+        {
+            continue;
+        }
+        items[len++] = item;
+    }
+
+    if (len > 1)
+    {
+        qsort(items, len, sizeof(*items), psql_bm25s_cmp_topk_desc);
+    }
+
+    {
+        psql_bm25s_status status = psql_bm25s_topk_result_from_items(
+            items,
+            len,
+            result_out
+        );
+
+        free(items);
+        return status;
+    }
+}
+
 psql_bm25s_status
 psql_bm25s_topk(
     const float *scores,
@@ -2269,6 +2326,16 @@ psql_bm25s_topk_subset(
     if (k == 0 || num_candidate_doc_ids == 0)
     {
         return PSQL_BM25S_OK;
+    }
+    if (sorted && k == num_candidate_doc_ids)
+    {
+        return psql_bm25s_rank_subset_sorted_all(
+            scores,
+            candidate_doc_ids,
+            num_candidate_doc_ids,
+            positive_only,
+            result_out
+        );
     }
     if (psql_bm25s_use_buffered_topk(
             num_candidate_doc_ids,

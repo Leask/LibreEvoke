@@ -7902,7 +7902,7 @@ psql_bm25s_am_should_use_candidate_restricted_sparse(
         return false;
     }
 
-    return candidate_len <= ((size_t) entry->index.num_docs / 4);
+    return candidate_len <= ((size_t) entry->index.num_docs / 2);
 }
 
 static void

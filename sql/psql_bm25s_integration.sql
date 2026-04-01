@@ -884,6 +884,45 @@ COPY (
 RESET enable_bitmapscan;
 RESET enable_seqscan;
 
+CREATE TABLE docs_tokens_candidate_mid (
+    id int primary key,
+    tokens text[] not null
+);
+
+INSERT INTO docs_tokens_candidate_mid VALUES
+    (1, ARRAY['common','alpha']),
+    (2, ARRAY['common','beta']),
+    (3, ARRAY['common','gamma']),
+    (4, ARRAY['common','delta']),
+    (5, ARRAY['rare','epsilon']),
+    (6, ARRAY['rare2','zeta']),
+    (7, ARRAY['rare3','eta']),
+    (8, ARRAY['rare4','theta']);
+
+CREATE INDEX docs_tokens_candidate_mid_bm25_idx
+    ON docs_tokens_candidate_mid USING psql_bm25s (tokens)
+    WITH (
+        method = 'lucene',
+        idf_method = 'lucene',
+        k1 = 1.5,
+        b = 0.75,
+        delta = 0.5
+    );
+
+SET enable_seqscan = off;
+SET enable_bitmapscan = off;
+
+COPY (
+    SELECT id
+    FROM bm25_it.docs_tokens_candidate_mid
+    WHERE tokens @@ 'common'
+    ORDER BY tokens <=> ARRAY['alpha','common']::text[] ASC
+    LIMIT 4
+) TO STDOUT;
+
+RESET enable_bitmapscan;
+RESET enable_seqscan;
+
 SELECT public.psql_bm25s_tokenize_text(
     'Cat, and dog!',
     true,
