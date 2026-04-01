@@ -23,7 +23,7 @@ OUTPUT_SVG = (
 WIDTH = 1600
 HEIGHT = 1240
 LEFT = 120
-RIGHT = 60
+RIGHT = 320
 TOP = 90
 BOTTOM = 500
 PLOT_W = WIDTH - LEFT - RIGHT
@@ -376,7 +376,7 @@ def main() -> None:
         f'</g>'
     )
 
-    legend_x = LEFT + PLOT_W - 230
+    legend_x = LEFT + PLOT_W + 24
     legend_y = TOP + 24
     add(
         f'<rect x="{legend_x - 16}" y="{legend_y - 28}" width="242" '
