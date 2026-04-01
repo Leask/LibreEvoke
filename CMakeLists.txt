@@ -31,5 +31,9 @@ add_executable(psql_bm25s_unit_tests tests/test_main.c)
 target_link_libraries(psql_bm25s_unit_tests PRIVATE psql_bm25s_core)
 target_include_directories(psql_bm25s_unit_tests PRIVATE src)
 
+add_executable(psql_bm25s_simd_bench tests/benchmark_simd.c)
+target_link_libraries(psql_bm25s_simd_bench PRIVATE psql_bm25s_core)
+target_include_directories(psql_bm25s_simd_bench PRIVATE src)
+
 enable_testing()
 add_test(NAME psql_bm25s_unit_tests COMMAND psql_bm25s_unit_tests)

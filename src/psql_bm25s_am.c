@@ -35,6 +35,7 @@
 #include "utils/syscache.h"
 
 #include "psql_bm25s_core.h"
+#include "psql_bm25s_pg_common.h"
 #include "psql_bm25s_query.h"
 #include "psql_bm25s_storage.h"
 #include "psql_bm25s_text.h"
@@ -47,20 +48,6 @@
 #define PSQL_BM25S_AM_PAGE_DELTA 3
 
 #define PSQL_BM25S_AM_FLAG_STALE UINT16_C(0x0001)
-
-typedef struct psql_bm25s_doc_tokens_builder
-{
-    psql_bm25s_doc_tokens *docs;
-    size_t len;
-    size_t capacity;
-} psql_bm25s_doc_tokens_builder;
-
-typedef struct psql_bm25s_doc_ids_builder
-{
-    psql_bm25s_doc_ids *docs;
-    size_t len;
-    size_t capacity;
-} psql_bm25s_doc_ids_builder;
 
 typedef struct psql_bm25s_tid_builder
 {
@@ -3969,207 +3956,6 @@ psql_bm25s_amendscan(IndexScanDesc scan)
     }
 }
 
-static uint32_t *
-psql_bm25s_am_read_query_ids(ArrayType *array, size_t *query_len_out)
-{
-    Datum *datums;
-    bool *nulls;
-    int nelems;
-    int i;
-    uint32_t *query_ids;
-
-    if (ARR_NDIM(array) != 1)
-    {
-        ereport(ERROR, (errmsg("query ids must be a one-dimensional int4[]")));
-    }
-
-    deconstruct_array(
-        array,
-        INT4OID,
-        4,
-        true,
-        TYPALIGN_INT,
-        &datums,
-        &nulls,
-        &nelems
-    );
-
-    query_ids = palloc(sizeof(*query_ids) * Max(nelems, 1));
-    for (i = 0; i < nelems; i++)
-    {
-        if (nulls[i])
-        {
-            ereport(ERROR, (errmsg("query ids cannot contain NULL elements")));
-        }
-        query_ids[i] = (uint32_t) DatumGetInt32(datums[i]);
-    }
-
-    if (datums != NULL)
-    {
-        pfree(datums);
-    }
-    if (nulls != NULL)
-    {
-        pfree(nulls);
-    }
-
-    *query_len_out = (size_t) nelems;
-    return query_ids;
-}
-
-static char **
-psql_bm25s_am_read_query_tokens(ArrayType *array, size_t *query_len_out)
-{
-    Datum *datums;
-    bool *nulls;
-    int nelems;
-    int i;
-    char **tokens;
-
-    if (ARR_NDIM(array) != 1)
-    {
-        ereport(ERROR, (errmsg("query tokens must be a one-dimensional text[]")));
-    }
-
-    deconstruct_array(
-        array,
-        TEXTOID,
-        -1,
-        false,
-        TYPALIGN_INT,
-        &datums,
-        &nulls,
-        &nelems
-    );
-
-    tokens = palloc(sizeof(*tokens) * Max(nelems, 1));
-    for (i = 0; i < nelems; i++)
-    {
-        if (nulls[i])
-        {
-            ereport(ERROR, (errmsg("query tokens cannot contain NULL elements")));
-        }
-        tokens[i] = TextDatumGetCString(datums[i]);
-    }
-
-    if (datums != NULL)
-    {
-        pfree(datums);
-    }
-    if (nulls != NULL)
-    {
-        pfree(nulls);
-    }
-
-    *query_len_out = (size_t) nelems;
-    return tokens;
-}
-
-static char **
-psql_bm25s_am_read_doc_tokens(ArrayType *array, size_t *doc_len_out)
-{
-    Datum *datums;
-    bool *nulls;
-    int nelems;
-    int i;
-    char **tokens;
-
-    if (ARR_NDIM(array) != 0 && ARR_NDIM(array) != 1)
-    {
-        ereport(ERROR, (errmsg("document tokens must be a one-dimensional text[]")));
-    }
-
-    deconstruct_array(
-        array,
-        TEXTOID,
-        -1,
-        false,
-        TYPALIGN_INT,
-        &datums,
-        &nulls,
-        &nelems
-    );
-
-    tokens = palloc(sizeof(*tokens) * Max(nelems, 1));
-    for (i = 0; i < nelems; i++)
-    {
-        if (nulls[i])
-        {
-            ereport(ERROR, (errmsg("document tokens cannot contain NULL elements")));
-        }
-        tokens[i] = TextDatumGetCString(datums[i]);
-    }
-
-    if (datums != NULL)
-    {
-        pfree(datums);
-    }
-    if (nulls != NULL)
-    {
-        pfree(nulls);
-    }
-
-    *doc_len_out = (size_t) nelems;
-    return tokens;
-}
-
-static float *
-psql_bm25s_am_read_weight_mask(ArrayType *array, uint32_t expected_len)
-{
-    Datum *datums;
-    bool *nulls;
-    int nelems;
-    int i;
-    float *weights;
-
-    if (array == NULL)
-    {
-        return NULL;
-    }
-
-    if (ARR_NDIM(array) != 1)
-    {
-        ereport(ERROR, (errmsg("weight_mask must be a one-dimensional real[]")));
-    }
-
-    deconstruct_array(
-        array,
-        FLOAT4OID,
-        4,
-        true,
-        TYPALIGN_INT,
-        &datums,
-        &nulls,
-        &nelems
-    );
-
-    if (nelems != (int) expected_len)
-    {
-        ereport(ERROR, (errmsg("weight_mask length must equal number of indexed documents")));
-    }
-
-    weights = palloc(sizeof(*weights) * expected_len);
-    for (i = 0; i < nelems; i++)
-    {
-        if (nulls[i])
-        {
-            ereport(ERROR, (errmsg("weight_mask cannot contain NULL elements")));
-        }
-        weights[i] = DatumGetFloat4(datums[i]);
-    }
-
-    if (datums != NULL)
-    {
-        pfree(datums);
-    }
-    if (nulls != NULL)
-    {
-        pfree(nulls);
-    }
-
-    return weights;
-}
-
 static void psql_bm25s_am_visibility_begin_with_snapshot(
     Relation heapRelation,
     Snapshot snapshot,
@@ -4820,11 +4606,11 @@ psql_bm25s_am_scan_init(IndexScanDesc scan, psql_bm25s_am_scan_opaque *opaque)
     query_array = DatumGetArrayTypeP(scan->orderByData[0].sk_argument);
     if (source_type == INT4ARRAYOID)
     {
-        query_ids = psql_bm25s_am_read_query_ids(query_array, &query_len);
+        query_ids = psql_bm25s_array_read_query_ids(query_array, &query_len);
     }
     else
     {
-        query_tokens = psql_bm25s_am_read_query_tokens(query_array, &query_len);
+        query_tokens = psql_bm25s_array_read_query_tokens(query_array, &query_len);
         token_query_len = query_len;
         status = psql_bm25s_am_query_token_ids_cached(
             opaque->entry,
@@ -5123,7 +4909,7 @@ psql_bm25s_am_read_text_options(
         return;
     }
 
-    *stopwords_out = psql_bm25s_am_read_query_tokens(
+    *stopwords_out = psql_bm25s_array_read_query_tokens(
         stopwords_array,
         num_stopwords_out
     );
@@ -5235,7 +5021,7 @@ psql_bm25s_am_prepare_search_state(
         return;
     }
 
-    weight_mask = psql_bm25s_am_read_weight_mask(
+    weight_mask = psql_bm25s_array_read_weight_mask(
         weight_mask_array,
         entry->index.num_docs
     );
@@ -6079,7 +5865,7 @@ psql_bm25s_am_prepare_filtered_query_search_state(
         }
     }
 
-    weight_mask = psql_bm25s_am_read_weight_mask(
+    weight_mask = psql_bm25s_array_read_weight_mask(
         weight_mask_array,
         entry->index.num_docs
     );
@@ -6798,7 +6584,7 @@ psql_bm25s_am_fetch_doc_tokens_for_tid(
         ereport(ERROR, (errmsg("indexed text[] column unexpectedly returned NULL")));
     }
 
-    *doc_tokens_out = psql_bm25s_am_read_doc_tokens(
+    *doc_tokens_out = psql_bm25s_array_read_doc_tokens(
         DatumGetArrayTypeP(datum),
         doc_len_out
     );
@@ -6946,7 +6732,7 @@ psql_bm25s_am_prepare_verified_query_search_state(
         return;
     }
 
-    weight_mask = psql_bm25s_am_read_weight_mask(
+    weight_mask = psql_bm25s_array_read_weight_mask(
         weight_mask_array,
         entry->index.num_docs
     );
@@ -8124,7 +7910,7 @@ psql_bm25s_am_scan_init_query_match_ordered(
     }
 
     query_array = DatumGetArrayTypeP(scan->orderByData[0].sk_argument);
-    query_tokens = psql_bm25s_am_read_query_tokens(query_array, &query_len);
+    query_tokens = psql_bm25s_array_read_query_tokens(query_array, &query_len);
     token_query_len = query_len;
     status = psql_bm25s_am_query_token_ids_cached(
         opaque->entry,
@@ -8197,7 +7983,7 @@ psql_bm25s_match_query_tokens_op(PG_FUNCTION_ARGS)
     psql_bm25s_query query;
     bool matched;
 
-    doc_tokens = psql_bm25s_am_read_doc_tokens(doc_array, &doc_len);
+    doc_tokens = psql_bm25s_array_read_doc_tokens(doc_array, &doc_len);
     psql_bm25s_am_parse_raw_query(query_text, &query);
     matched = psql_bm25s_am_doc_matches_query(
         doc_tokens,
@@ -8239,7 +8025,7 @@ psql_bm25s_match_query_tokens(PG_FUNCTION_ARGS)
     stem_english = PG_ARGISNULL(4) ? false : PG_GETARG_BOOL(4);
     fold_diacritics = PG_ARGISNULL(5) ? false : PG_GETARG_BOOL(5);
 
-    doc_tokens = psql_bm25s_am_read_doc_tokens(doc_array, &doc_len);
+    doc_tokens = psql_bm25s_array_read_doc_tokens(doc_array, &doc_len);
     psql_bm25s_am_parse_raw_query_pg_options(
         query_text,
         lowercase,
@@ -8272,7 +8058,7 @@ psql_bm25s_match_prepared_query_op(PG_FUNCTION_ARGS)
     psql_bm25s_query query;
     bool matched;
 
-    doc_tokens = psql_bm25s_am_read_doc_tokens(doc_array, &doc_len);
+    doc_tokens = psql_bm25s_array_read_doc_tokens(doc_array, &doc_len);
     psql_bm25s_am_parse_prepared_query_datum(
         prepared_datum,
         InvalidOid,
@@ -8307,7 +8093,7 @@ psql_bm25s_highlight_tokens(PG_FUNCTION_ARGS)
     psql_bm25s_query query;
     text *result;
 
-    doc_tokens = psql_bm25s_am_read_doc_tokens(doc_array, &doc_len);
+    doc_tokens = psql_bm25s_array_read_doc_tokens(doc_array, &doc_len);
     marks = palloc0(sizeof(*marks) * Max(doc_len, 1));
     start_tag = text_to_cstring(start_tag_text);
     end_tag = text_to_cstring(end_tag_text);
@@ -8372,7 +8158,7 @@ psql_bm25s_highlight_tokens_cfg(PG_FUNCTION_ARGS)
     stem_english = PG_ARGISNULL(6) ? false : PG_GETARG_BOOL(6);
     fold_diacritics = PG_ARGISNULL(7) ? false : PG_GETARG_BOOL(7);
 
-    doc_tokens = psql_bm25s_am_read_doc_tokens(doc_array, &doc_len);
+    doc_tokens = psql_bm25s_array_read_doc_tokens(doc_array, &doc_len);
     marks = palloc0(sizeof(*marks) * Max(doc_len, 1));
     start_tag = text_to_cstring(start_tag_text);
     end_tag = text_to_cstring(end_tag_text);
@@ -8428,7 +8214,7 @@ psql_bm25s_snippet_tokens(PG_FUNCTION_ARGS)
         ereport(ERROR, (errmsg("max_tokens must be positive")));
     }
 
-    doc_tokens = psql_bm25s_am_read_doc_tokens(doc_array, &doc_len);
+    doc_tokens = psql_bm25s_array_read_doc_tokens(doc_array, &doc_len);
     marks = palloc0(sizeof(*marks) * Max(doc_len, 1));
     start_tag = text_to_cstring(start_tag_text);
     end_tag = text_to_cstring(end_tag_text);
@@ -8509,7 +8295,7 @@ psql_bm25s_snippet_tokens_cfg(PG_FUNCTION_ARGS)
         ereport(ERROR, (errmsg("max_tokens must be positive")));
     }
 
-    doc_tokens = psql_bm25s_am_read_doc_tokens(doc_array, &doc_len);
+    doc_tokens = psql_bm25s_array_read_doc_tokens(doc_array, &doc_len);
     marks = palloc0(sizeof(*marks) * Max(doc_len, 1));
     start_tag = text_to_cstring(start_tag_text);
     end_tag = text_to_cstring(end_tag_text);
@@ -8578,7 +8364,7 @@ psql_bm25s_normalize_tokens_sql(PG_FUNCTION_ARGS)
     stem_english = PG_ARGISNULL(3) ? false : PG_GETARG_BOOL(3);
     fold_diacritics = PG_ARGISNULL(4) ? false : PG_GETARG_BOOL(4);
 
-    tokens = psql_bm25s_am_read_doc_tokens(token_array, &token_len);
+    tokens = psql_bm25s_array_read_doc_tokens(token_array, &token_len);
     psql_bm25s_am_read_text_options(
         lowercase,
         stem_english,
@@ -8919,7 +8705,7 @@ psql_bm25s_search_ids(PG_FUNCTION_ARGS)
         psql_bm25s_am_require_index_relation(indexRelation);
         entry = psql_bm25s_am_get_cached_index(indexRelation, INT4ARRAYOID);
         heapRelation = table_open(indexRelation->rd_index->indrelid, AccessShareLock);
-        query_ids = psql_bm25s_am_read_query_ids(query_array, &query_len);
+        query_ids = psql_bm25s_array_read_query_ids(query_array, &query_len);
         psql_bm25s_am_prepare_search_state(
             entry,
             heapRelation,
@@ -8993,7 +8779,7 @@ psql_bm25s_search_ids_result(PG_FUNCTION_ARGS)
     psql_bm25s_am_require_index_relation(indexRelation);
     entry = psql_bm25s_am_get_cached_index(indexRelation, INT4ARRAYOID);
     heapRelation = table_open(indexRelation->rd_index->indrelid, AccessShareLock);
-    query_ids = psql_bm25s_am_read_query_ids(query_array, &query_len);
+    query_ids = psql_bm25s_array_read_query_ids(query_array, &query_len);
     psql_bm25s_am_prepare_search_state(
         entry,
         heapRelation,
@@ -9046,7 +8832,7 @@ psql_bm25s_search_tokens(PG_FUNCTION_ARGS)
         psql_bm25s_am_require_index_relation(indexRelation);
         entry = psql_bm25s_am_get_cached_index(indexRelation, TEXTARRAYOID);
         heapRelation = table_open(indexRelation->rd_index->indrelid, AccessShareLock);
-        query_tokens = psql_bm25s_am_read_query_tokens(query_array, &query_len);
+        query_tokens = psql_bm25s_array_read_query_tokens(query_array, &query_len);
         psql_bm25s_am_prepare_tokens_search_state(
             entry,
             heapRelation,
@@ -9121,7 +8907,7 @@ psql_bm25s_search_tokens_result(PG_FUNCTION_ARGS)
     psql_bm25s_am_require_index_relation(indexRelation);
     entry = psql_bm25s_am_get_cached_index(indexRelation, TEXTARRAYOID);
     heapRelation = table_open(indexRelation->rd_index->indrelid, AccessShareLock);
-    query_tokens = psql_bm25s_am_read_query_tokens(query_array, &query_len);
+    query_tokens = psql_bm25s_array_read_query_tokens(query_array, &query_len);
     psql_bm25s_am_prepare_tokens_search_state(
         entry,
         heapRelation,
