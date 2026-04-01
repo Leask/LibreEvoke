@@ -6072,6 +6072,12 @@ psql_bm25s_am_prepare_filtered_query_search_state(
         const psql_bm25s_am_query_clause *clause = &plan->clauses[i];
         size_t j;
 
+        if (plan->must_clause_count > 0 &&
+            clause->occur == PSQL_BM25S_QUERY_SHOULD)
+        {
+            continue;
+        }
+
         if (clause->occur == PSQL_BM25S_QUERY_MUST && clause->len == 0)
         {
             free(must_counts);

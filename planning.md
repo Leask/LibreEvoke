@@ -72,6 +72,15 @@ These optimizations are committed and kept on this branch:
    - build-time movement in the harness was noise-level to small and is
      not the optimization target here
 
+5. skip `SHOULD` clauses when `MUST` clauses are present during
+   candidate-set construction
+   - once a query has one or more `MUST` clauses, `SHOULD` terms do not
+     affect candidate membership; they only affect ranking
+   - measured with a local `2 MUST + 1 SHOULD` query-only harness:
+     - `fiqa`: `+42.84%`
+     - `quora`: `+2.92%`
+   - build-time movement stayed within about `+1%`
+
 ### Experiments completed and rejected
 
 These were tried locally and reverted because the signal was not good enough:
@@ -137,8 +146,8 @@ The first three committed wins are real enough to keep. The next batch of
 micro-optimizations did not produce stable enough wins to justify more code
 complexity.
 
-The newest candidate-collection fast path is also strong enough to keep. It
-confirms that the most useful next work is still narrow specialization of
+The newest candidate-collection fast paths are also strong enough to keep.
+They confirm that the most useful next work is still narrow specialization of
 `collect_query_candidate_ids(...)`, not generic parse/cache layers.
 
 That changes the next loop:
