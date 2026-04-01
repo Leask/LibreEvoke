@@ -102,6 +102,15 @@ These optimizations are committed and kept on this branch:
      - `quora`: `+124.05%`
    - build-time movement stayed within noise (`+0.65%` and `-4.03%`)
 
+8. `3+ MUST` candidate intersection fast path
+   - for three or more `MUST` clauses and no `MUST_NOT`, sort MUST clauses
+     by posting span, seed from the narrowest clause, then intersect the
+     candidate set in place with each remaining MUST clause
+   - measured with a local `3 MUST + 1 SHOULD` query-only harness:
+     - `fiqa`: `+2.49%`
+     - `quora`: `+210.80%`
+   - build-time movement was small but positive (`+7.11%` and `+7.18%`)
+
 ### Experiments completed and rejected
 
 These were tried locally and reverted because the signal was not good enough:
@@ -851,6 +860,40 @@ Interpretation:
   cheaper than union-plus-count bookkeeping
 - this extends the same pattern seen in the single-MUST and single-MUST plus
   `MUST_NOT` specializations
+
+Decision:
+
+- keep
+- committed after `installcheck` passed
+
+### 2026-04-01: `3+ MUST` intersection fast path
+
+Tried:
+
+- a generalized candidate-collection specialization for:
+  - three or more `MUST` clauses
+  - no `MUST_NOT`
+  - optional `SHOULD`
+- strategy:
+  - estimate each MUST clause's posting span
+  - sort MUST clauses from narrowest to widest
+  - seed from the narrowest MUST clause
+  - intersect candidate ids in place with each remaining MUST clause
+
+Result:
+
+- positive on both query-only A/B datasets
+  - `fiqa`: `+2.49%`
+  - `quora`: `+210.80%`
+
+Interpretation:
+
+- the same structural lesson still holds once the query has more than two
+  MUST clauses
+- the generic must-count path keeps paying for union-style bookkeeping when
+  the exact candidate set is really an ordered intersection
+- the gain is modest on `fiqa` but very large on `quora`, which is enough to
+  keep the specialization
 
 Decision:
 
