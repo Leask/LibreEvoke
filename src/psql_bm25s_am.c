@@ -7310,6 +7310,103 @@ psql_bm25s_am_collect_query_candidate_ids(
         }
     }
 
+    /*
+     * Another common filtered-ranked shape is one MUST clause combined with
+     * one or more MUST_NOT clauses. The exact candidate set is "docs from the
+     * MUST clause minus docs excluded by MUST_NOT". We can stay inside the
+     * current candidate set and avoid allocating an index-sized exclusion
+     * bitmap for the whole corpus.
+     */
+    if (plan->must_clause_count == 1 && plan->has_must_not)
+    {
+        const psql_bm25s_am_query_clause *must_clause = NULL;
+
+        for (i = 0; i < plan->len; i++)
+        {
+            const psql_bm25s_am_query_clause *clause = &plan->clauses[i];
+
+            if (clause->occur == PSQL_BM25S_QUERY_MUST)
+            {
+                must_clause = clause;
+                break;
+            }
+        }
+
+        if (must_clause != NULL)
+        {
+            uint32_t *candidate_ids = NULL;
+            size_t candidate_len = 0;
+            size_t kept_len = 0;
+            size_t clause_index;
+
+            psql_bm25s_am_collect_candidate_ids_from_query_ids(
+                entry,
+                must_clause->token_ids,
+                must_clause->len,
+                false,
+                &candidate_ids,
+                &candidate_len
+            );
+            if (candidate_len == 0)
+            {
+                *candidate_ids_out = NULL;
+                *candidate_len_out = 0;
+                return;
+            }
+
+            psql_bm25s_am_cache_ensure_candidate_workspace(entry);
+            for (i = 0; i < candidate_len; i++)
+            {
+                entry->candidate_workspace[candidate_ids[i]] = 1;
+            }
+
+            for (clause_index = 0; clause_index < plan->len; clause_index++)
+            {
+                const psql_bm25s_am_query_clause *clause =
+                    &plan->clauses[clause_index];
+                size_t j;
+
+                if (clause->occur != PSQL_BM25S_QUERY_MUST_NOT)
+                {
+                    continue;
+                }
+
+                for (j = 0; j < clause->len; j++)
+                {
+                    uint32_t token_id = clause->token_ids[j];
+                    uint64_t start = entry->index.indptr[token_id];
+                    uint64_t end = entry->index.indptr[token_id + 1];
+                    uint64_t pos;
+
+                    for (pos = start; pos < end; pos++)
+                    {
+                        uint32_t doc_id = entry->index.indices[pos];
+
+                        if (entry->candidate_workspace[doc_id] == 1)
+                        {
+                            entry->candidate_workspace[doc_id] = 2;
+                        }
+                    }
+                }
+            }
+
+            for (i = 0; i < candidate_len; i++)
+            {
+                uint32_t doc_id = candidate_ids[i];
+
+                if (entry->candidate_workspace[doc_id] == 1)
+                {
+                    candidate_ids[kept_len++] = doc_id;
+                }
+                entry->candidate_workspace[doc_id] = 0;
+            }
+
+            *candidate_ids_out = candidate_ids;
+            *candidate_len_out = kept_len;
+            return;
+        }
+    }
+
     psql_bm25s_am_cache_ensure_sparse_workspace(entry);
     psql_bm25s_am_cache_reset_sparse_workspace(entry);
 

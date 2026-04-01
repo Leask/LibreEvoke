@@ -81,6 +81,17 @@ These optimizations are committed and kept on this branch:
      - `quora`: `+2.92%`
    - build-time movement stayed within about `+1%`
 
+6. single-MUST plus `MUST_NOT` candidate-set fast path
+   - for `must_clause_count == 1` and one or more `MUST_NOT` clauses,
+     build the candidate set directly from the MUST clause, then subtract
+     excluded docs in-place instead of allocating an index-sized exclusion
+     bitmap for the full corpus
+   - measured with a local `1 MUST + 1 SHOULD + 1 MUST_NOT` query-only
+     harness:
+     - `fiqa`: `+56.92%`
+     - `quora`: `+36.64%`
+   - build-time movement in the harness was small and not the target
+
 ### Experiments completed and rejected
 
 These were tried locally and reverted because the signal was not good enough:
@@ -726,3 +737,39 @@ Updated next-step rule:
 - do not spend more time on full exact-vocab auxiliary maps
 - focus the next iteration directly on candidate collection, ideally with a
   narrower, profile-driven specialization
+
+### 2026-04-01: single-MUST plus MUST_NOT fast path
+
+Tried:
+
+- a new specialization in
+  `psql_bm25s_am_collect_query_candidate_ids()`
+- shape:
+  - one `MUST`
+  - one or more `MUST_NOT`
+  - optional `SHOULD`
+- strategy:
+  - collect candidates directly from the single MUST clause
+  - mark only those candidate docs in the reusable candidate workspace
+  - scan `MUST_NOT` postings against the candidate set only
+  - compact the candidate array in place
+
+Result:
+
+- strong positive signal on query-only A/B
+  - `fiqa`: `+56.92%`
+  - `quora`: `+36.64%`
+
+Interpretation:
+
+- this query shape still paid too much for generic full-corpus exclusion
+  handling
+- once the exact candidate set is known to come from one MUST clause, the
+  remaining work can stay constrained to that candidate set
+- this is another confirmation that narrow candidate-collection
+  specializations are the most productive path on this branch
+
+Decision:
+
+- keep
+- committed after `installcheck` passed
