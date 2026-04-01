@@ -225,7 +225,22 @@ def install_extension_via_sql(cur: psycopg.Cursor[Any]) -> None:
     sql_path = pathlib.Path(BOOTSTRAP_SQL)
     sql_text = sql_path.read_text(encoding='utf-8')
     sql_text = sql_text.replace('MODULE_PATHNAME', MODULE_PATH)
-    cur.execute(sql_text)
+    started_tx = False
+    if cur.connection.autocommit:
+        cur.execute('BEGIN')
+        started_tx = True
+    try:
+        # The extension SQL can define SQL functions that reference helper
+        # functions created later in the same file. In manual bootstrap mode,
+        # disable function-body validation for this transaction only.
+        cur.execute('SET LOCAL check_function_bodies = off')
+        cur.execute(sql_text)
+        if started_tx:
+            cur.execute('COMMIT')
+    except Exception:
+        if started_tx:
+            cur.execute('ROLLBACK')
+        raise
 
 
 def ensure_extension(cur: psycopg.Cursor[Any], reuse_db: bool) -> None:
