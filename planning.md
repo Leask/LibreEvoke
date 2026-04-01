@@ -38,9 +38,179 @@ contract:
 - the project remains `bm25s`-aligned rather than evolving into a new search
   engine architecture
 
+## Progress So Far
+
+### Confirmed wins already landed
+
+These optimizations are committed and kept on this branch:
+
+1. `d80d2b6` `Optimize sorted top-k collection path`
+   - buffered collector for sorted top-k
+   - positive signal on `scifact`, `fiqa`, and stronger on `quora`
+
+2. `43b0a68` `Optimize candidate-restricted filtered ordering`
+   - improved filtered ordered query path
+   - measured gains:
+     - `fiqa`: `+11.21%`
+     - `quora`: `+147.54%`
+
+3. `667d536` `Optimize full ranking of candidate subsets`
+   - direct full ranking when a candidate subset must be returned in order
+   - measured gains:
+     - `fiqa` filtered ordered must+should: `+12.85%`
+     - `quora` filtered ordered must+should: `+2.78%`
+   - neutral on a broader mid-candidate case:
+     - `quora`: `-0.11%`
+
+4. single-MUST candidate-set fast path
+   - for `must_clause_count == 1` and no `MUST_NOT`, build the
+     candidate set directly from the MUST clause instead of collecting
+     the union of all positive clauses and filtering it back down
+   - measured gains with the focused query-only harness:
+     - `fiqa`: `+14.58%`
+     - `quora`: `+66.34%`
+   - build-time movement in the harness was noise-level to small and is
+     not the optimization target here
+
+### Experiments completed and rejected
+
+These were tried locally and reverted because the signal was not good enough:
+
+1. Reusing clause workspaces inside
+   `collect_query_candidate_ids()`
+   - regressed due to reset/cleanup overhead dominating the saved allocation
+   - observed regressions included:
+     - `fiqa` ordered must: `-1.57%`
+     - `quora` ordered must: `-10.34%`
+     - `quora` filtered must path: `-24.53%`
+
+2. Direct full-sort path for
+   `psql_bm25s_topk(sorted && k == num_scores)`
+   - negative on the pure ordered full-scan harness
+   - observed:
+     - `fiqa`: `-1.28%`
+     - `scidocs`: `-5.79%`
+
+3. Candidate-restricted positive-only sparse scorer for
+   filtered query search state
+   - mixed to negative
+   - observed:
+     - `fiqa`: `-7.67%`
+     - `quora`: `+0.63%`
+
+4. Small stack-buffer optimization for short query-id filtering
+   - signal too weak and inconsistent
+   - observed:
+     - `fiqa ids`: `-1.96%`
+     - `fiqa text[]`: `+1.63%`
+     - `quora ids`: `+0.16%`
+     - `quora text[]`: `-1.05%`
+
+5. Sparse reusable workspaces for
+   `psql_bm25s_am_collect_query_candidate_ids()`
+   - motivated by query-only profiling that exposed candidate collection as a
+     backend hotspot
+   - first cache-entry-based version regressed clearly in query-only A/B
+   - observed:
+     - `fiqa`: `-11.97%`
+     - `quora`: `-13.19%`
+   - conclusion:
+     - do not keep this version
+     - if revisited, it needs a different gather/reset shape, not just cached
+       copies of the current arrays
+
+6. Small-`k` insertion-sort replacement for final top-k ordering
+   - motivated by query-only profiling that still showed `qsort` inside
+     `psql_bm25s_topk_subset(...)`
+   - first version was mixed and too weak to keep
+   - observed:
+     - `fiqa`: `-6.39%`
+     - `quora`: `+2.25%`
+   - conclusion:
+     - not stable enough to keep as-is
+     - if revisited, it likely needs a more specialized tiny-`k` path than a
+       generic insertion sort
+
+### Current conclusion
+
+The first three committed wins are real enough to keep. The next batch of
+micro-optimizations did not produce stable enough wins to justify more code
+complexity.
+
+The newest candidate-collection fast path is also strong enough to keep. It
+confirms that the most useful next work is still narrow specialization of
+`collect_query_candidate_ids(...)`, not generic parse/cache layers.
+
+That changes the next loop:
+
+- stop guessing small collector/scorer tweaks
+- profile real backend time on representative query shapes
+- use the profile to rank the next optimization targets
+
+### Profiling-first tooling now in place
+
+This branch now has:
+
+1. [`scripts/profile_pg_backend.py`](scripts/profile_pg_backend.py)
+   - launches a benchmark command
+   - waits for a PostgreSQL backend by exact `application_name`
+   - captures a macOS `sample` profile
+
+2. [`scripts/benchmark_filtered_ordered_must_query_only.py`](scripts/benchmark_filtered_ordered_must_query_only.py)
+   - prepares a dataset-specific benchmark database once
+   - writes a reusable state file
+   - can later run a pure query loop without redoing build/COPY work
+
+3. [`scripts/run_perf_iteration.py`](scripts/run_perf_iteration.py)
+   - builds and installs a baseline ref and the current candidate worktree
+   - runs the focused harness for one or more datasets
+   - writes per-label JSON artifacts plus a comparison report
+   - emits an automatic `keep` / `reject` / `inconclusive`
+     recommendation based on median QPS delta and worst-case regression
+
+This is the preferred path for future backend profiling, because earlier
+samples were still dominated by build and COPY work.
+
+### Automation loop for future iterations
+
+The intended loop on this branch is now:
+
+1. make one candidate code change
+2. run `scripts/run_perf_iteration.py` against a focused dataset set
+3. inspect:
+   - `comparison.json`
+   - `comparison.md`
+   - per-label raw JSON artifacts
+4. keep or revert based on the reported signal
+5. move to the next idea only after the previous one is explicitly
+   accepted or rejected
+
+Example:
+
+```bash
+python3 scripts/run_perf_iteration.py \
+    --datasets fiqa quora \
+    --output-dir /Volumes/Betty/Tmp/tantivy_followup_local/iteration_01
+```
+
+### Query-only profile findings
+
+On `fiqa` filtered ordered must-query runs, the clean backend sample points to
+three real cost centers:
+
+1. `psql_bm25s_topk_subset(...)`
+   - repeated final descending sorts still show up clearly
+
+2. `psql_bm25s_am_collect_query_candidate_ids(...)`
+   - candidate gathering remains visible once build noise is removed
+
+3. `psql_bm25s_am_query_token_ids_cached(...)`
+   - repeated `bsearch/strcmp` token-id lookup is now visible enough to merit
+     direct profiling
+
 ## Current Hotspots Worth Following Up
 
-### 1. Heap-based top-k is still the default core primitive
+### 1. Heap-based top-k and final ordering are still hot
 
 Relevant code:
 
@@ -59,6 +229,8 @@ Why this matters:
 
 - top-k is the dominant retrieval shape in the current benchmark story
 - improvements here benefit both SQL-facing ranking and explicit result APIs
+- query-only sampling still shows visible time in final ordering for candidate
+  subsets
 
 Follow-up idea:
 
@@ -66,6 +238,7 @@ Follow-up idea:
   truncates with a partition/select strategy instead of maintaining a strict
   heap on every candidate
 - keep the current heap path as the fallback / correctness baseline
+- prefer full-path specialization over generic small-sort substitutions
 
 Expected win:
 
@@ -103,6 +276,8 @@ Follow-up idea:
   without always materializing a second full candidate ranking phase
 - evaluate whether candidate gathering can maintain a threshold while scoring,
   especially for filtered ordered scans
+- if reusable workspaces are revisited, pair them with touched-doc-only reset
+  or a different gather algorithm; do not just cache the current arrays
 
 Expected win:
 
@@ -364,11 +539,181 @@ clear signal in focused tests.
 
 ## Immediate Next Tasks On This Branch
 
-1. Add a focused microbenchmark for `psql_bm25s_topk(...)` and
-   `psql_bm25s_topk_subset(...)`.
-2. Prototype a buffered / selection-based top-k implementation behind a
-   compile-time or local switch.
-3. Add a candidate-restricted scorer API in the core.
-4. Rewire one filtered ordered-scan path to use the new primitives.
-5. Benchmark the prototype on a small controlled matrix before touching the
-   full performance suite.
+1. Build a repeatable backend profiling loop for local query shapes:
+   - filtered must
+   - filtered ordered must
+   - ordered full
+   - plain `search_*_result(...)`
+2. Capture backend stack samples with a stable `application_name`.
+3. Identify whether the next real hotspot is:
+   - score accumulation
+   - candidate collection
+   - visibility filtering
+   - query token-id mapping
+   - result materialization
+4. Only then pick the next code change.
+
+## Exploration Log
+
+### 2026-04-01: query-only profiling helpers and failed follow-up lines
+
+Added local-only helpers:
+
+- `scripts/profile_pg_backend.py`
+- `scripts/benchmark_filtered_ordered_must_query_only.py`
+
+These let us separate query-time work from:
+
+- dataset tokenization
+- `COPY`
+- index build
+
+The first clean `fiqa` filtered-ordered must-query sample confirmed the main
+query-time hotspots after the earlier top-k work were still:
+
+- `psql_bm25s_topk_subset(...)`
+- `psql_bm25s_am_collect_query_candidate_ids(...)`
+- `psql_bm25s_am_query_token_ids_cached(...)`
+
+#### 2026-04-01: sparse reusable workspace for candidate collection
+
+Tried:
+
+- reusing clause-level workspaces inside
+  `psql_bm25s_am_collect_query_candidate_ids()`
+
+Result:
+
+- regressed on query-only A/B
+  - `fiqa`: `-11.97%`
+  - `quora`: `-13.19%`
+
+Why it failed:
+
+- the attempted reuse path turned local sparse work into broader array reset
+  work
+- the old path benefits from touching relatively little state
+- the revised path paid memory-bandwidth cost that the query did not need
+
+Decision:
+
+- rejected
+- do not revisit unless the reset strategy itself becomes sparse
+
+#### 2026-04-01: exact vocab hash for `query_token_ids_cached()`
+
+Tried:
+
+- building an exact token hash table per cached index entry
+- using it in `psql_bm25s_am_query_token_ids_cached()` instead of repeated
+  `bsearch`
+
+Result:
+
+- strongly negative on query-only A/B
+  - `fiqa`: `-59.91%`
+  - `quora`: `-37.84%`
+
+Observed shape:
+
+- median latency barely moved
+- total runtime jumped
+
+Interpretation:
+
+- the dominant cost was building the full exact-vocab hash for the backend
+- that one-time startup cost dominated the measured query loop
+- the per-query lookup savings were too small to pay back the build cost on the
+  tested workloads
+
+Decision:
+
+- rejected
+- do not rebuild per-entry full exact-token maps unless a much cheaper
+  construction strategy appears
+
+#### 2026-04-01: backend-local parsed-query cache
+
+Tried:
+
+- a backend-local parsed-query cache keyed by:
+  - index oid
+  - query text
+  - lowercase / stemming / diacritic flags
+- cache only for the no-stopwords path
+
+Result:
+
+- also negative on query-only A/B
+  - `fiqa`: `-62.57%`
+  - `quora`: `-44.73%`
+
+Interpretation:
+
+- for the current filtered ordered must-query benchmark, query parsing is not
+  dominant enough
+- cache management plus lookup overhead outweighed the saved parse work
+- a simple linear cache is not the right tradeoff here
+
+Decision:
+
+- rejected
+- prepared-query reuse remains interesting, but only as a more targeted design,
+  not as a broad per-backend parsed-query cache
+
+### Updated immediate direction
+
+The last two lines that looked promising from the profile did not convert into
+wins:
+
+- token-id lookup acceleration by per-entry exact vocab hash
+- broad parsed-query caching
+
+That narrows the next real direction to:
+
+1. more profiling on candidate gathering / ranking itself
+2. only then a narrower specialization in:
+   - candidate-restricted ranking
+   - visibility filtering
+   - result materialization
+
+In short:
+
+- keep the earlier committed wins
+- stop chasing generic query parse / token-id caches for now
+- return to profiling-first on the actual ranking path
+
+### 2026-04-01: refreshed query-only profile on committed code
+
+After reverting the failed `exact vocab hash` and `parsed-query cache`
+experiments, we reran a clean query-only backend sample on:
+
+- `quora`
+- filtered ordered must-query path
+- current committed branch state only
+
+Artifacts:
+
+- `/Volumes/Betty/Tmp/tantivy_followup_local/profile_round2_quora`
+
+The sample again pointed mostly at:
+
+- `psql_bm25s_am_collect_query_candidate_ids(...)`
+
+with only minor visible time in:
+
+- `psql_bm25s_am_scan_next_hit(...)`
+- visibility checking
+
+This matters because it confirms:
+
+- the next useful optimization is still most likely inside candidate gathering
+- not in broad query parsing caches
+- not in full-vocab exact token lookup structures
+
+Updated next-step rule:
+
+- do not spend more time on generic per-backend query parse caches
+- do not spend more time on full exact-vocab auxiliary maps
+- focus the next iteration directly on candidate collection, ideally with a
+  narrower, profile-driven specialization

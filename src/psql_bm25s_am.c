@@ -7275,6 +7275,35 @@ psql_bm25s_am_collect_query_candidate_ids(
         return;
     }
 
+    /*
+     * Common filtered-ranked shape: exactly one MUST clause plus optional
+     * SHOULD clauses, with no MUST_NOT terms. In this case the exact
+     * candidate set is just the docs reachable from the MUST clause itself;
+     * collecting the union of every positive clause and then filtering it
+     * back down only adds work.
+     */
+    if (plan->must_clause_count == 1 && !plan->has_must_not)
+    {
+        for (i = 0; i < plan->len; i++)
+        {
+            const psql_bm25s_am_query_clause *clause = &plan->clauses[i];
+
+            if (clause->occur != PSQL_BM25S_QUERY_MUST)
+            {
+                continue;
+            }
+            psql_bm25s_am_collect_candidate_ids_from_query_ids(
+                entry,
+                clause->token_ids,
+                clause->len,
+                false,
+                candidate_ids_out,
+                candidate_len_out
+            );
+            return;
+        }
+    }
+
     psql_bm25s_am_cache_ensure_sparse_workspace(entry);
     psql_bm25s_am_cache_reset_sparse_workspace(entry);
 
