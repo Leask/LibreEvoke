@@ -4,7 +4,7 @@
 [`bm25s`](https://github.com/xhluca/bm25s) and implemented as a
 PostgreSQL-native access method.
 
-<img width="360" height="360" alt="logo" src="https://github.com/user-attachments/assets/4ef76f48-128a-4d67-a96a-715547ddbe59" />
+<img width="360" height="360" alt="logo" src="https://github.com/user-attachments/assets/b7741de3-42b7-4af7-b0f1-b42588b47e6f" />
 
 The project keeps the upstream BM25 core aligned where it matters most:
 
