@@ -432,14 +432,20 @@ Check these links for detailed documentation:
 
 ## Future Work
 
-The mainline mutable-maintenance roadmap is complete for its intended
-scope. The remaining work is future-facing:
+The current branch-local Tantivy-inspired fast-path work is effectively
+closed out. The remaining roadmap is broader project work rather than
+one more round of local collector tweaks:
 
-1. stronger differential fuzzing and randomized correctness checks
-2. prepared and index-bound query values
-3. broader filtered ranked scans and clearer top-k diagnostics
-4. better native APIs for pretokenized corpora
-5. richer tokenizer and normalization profiles
-6. longer-run maintenance policy tuning and workload replay
-7. future index-format research for phrase-heavy workloads
-8. richer presentation helpers beyond token-stream output
+1. deeper storage and representation work for lower read-path overhead
+2. stronger heap and `text[]` fetch redesign, especially for phrase- and
+   verification-heavy paths
+3. more architectural query-state reuse where it can be made exact and
+   stable
+4. stronger differential fuzzing and randomized correctness checks
+5. prepared and index-bound query values
+6. broader filtered ranked scans and clearer top-k diagnostics
+7. better native APIs for pretokenized corpora
+8. richer tokenizer and normalization profiles
+9. longer-run maintenance policy tuning and workload replay
+10. future index-format research for phrase-heavy workloads
+11. richer presentation helpers beyond token-stream output
