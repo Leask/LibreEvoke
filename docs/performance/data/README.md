@@ -89,6 +89,14 @@ behind the current rollups.
   - `summary.json`
   - `status-matrix.json`
   - `status-matrix.md`
+- `tantivy-followup-local-main-vs-branch-2026-04-02/`
+  Full local `main` vs `codex/tantivy-followup-planning` comparison
+  used to close out the Tantivy-inspired optimization study, including:
+  - `main.json`
+  - `branch.json`
+  - `summary.json`
+  - `summary.md`
+  - `README.md`
 
 No separate general historical raw engine-comparison archive is kept in
 the working tree. The retained 2026-03-21 localhost comparison JSONs

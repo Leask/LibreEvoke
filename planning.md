@@ -1644,6 +1644,17 @@ Research status:
 Next step:
 
 - stop the micro-optimization loop here
-- run the full local `main` vs `codex/tantivy-followup-planning` comparison on
-  the full 15-dataset benchmark set
-- use that full comparison to decide whether this branch is ready to merge
+- full local `main` vs `codex/tantivy-followup-planning` comparison:
+  completed and archived in
+  [`docs/performance/data/raw/tantivy-followup-local-main-vs-branch-2026-04-02`](docs/performance/data/raw/tantivy-followup-local-main-vs-branch-2026-04-02)
+- final full-compare outcome:
+  - `psql_bm25s_ids`: median `+18.60%`, wins `14/15`
+  - `psql_bm25s_text`: median `+24.52%`, wins `13/15`
+- the remaining losses are concentrated in very small or noisy slices:
+  - `arguana / ids`
+  - `arguana / text`
+  - `trec-covid / text`
+- those losses were kept in the archive and analysis write-up rather than
+  optimized away by special-casing benchmark outliers
+- this closes the Tantivy-inspired branch-local exploration cycle; the next
+  step is merge review rather than more micro-optimization
