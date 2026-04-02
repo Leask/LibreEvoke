@@ -235,6 +235,29 @@ These optimizations are committed and kept on this branch:
       - `WHERE ... ORDER BY tokens <=> ARRAY['cat','bird','feline']`
     - `installcheck` still passed after this change
 
+16. direct `text[]` verification for phrase and verified query paths
+    - the remaining hot path after candidate narrowing was no longer broad
+      candidate planning; it was verification itself:
+      - fetch heap tuple
+      - detoast / deconstruct `text[]`
+      - materialize `char **`
+      - walk the decoded token strings again in
+        `psql_bm25s_am_doc_matches_query(...)`
+    - the verified-hit collector and phrase-candidate verifier now skip the
+      intermediate `char **` conversion and match directly against `text[]`
+      array elements:
+      - `collect_verified_hits(...)`
+      - `filter_phrase_candidate_ids(...)`
+    - this keeps the same exact semantics while cutting a full token-copy /
+      CString materialization step out of the hot verification loop
+    - measured with warmed local phrase/phrase-AST harnesses against the
+      previous committed baseline:
+      - `quora` phrase-AST operator scan: `+16.34%`
+      - `quora` raw phrase-AST query: `+11.93%`
+      - `fiqa` raw phrase-AST query: `+13.12%`
+      - `fiqa` phrase-AST operator scan: `+44.33%`
+    - `installcheck` still passed after this change
+
 ### Experiments completed and rejected
 
 These were tried locally and reverted because the signal was not good enough:

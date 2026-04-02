@@ -4156,6 +4156,216 @@ psql_bm25s_am_read_doc_tokens(ArrayType *array, size_t *doc_len_out)
     return tokens;
 }
 
+static bool
+psql_bm25s_am_text_datum_matches_token(
+    Datum datum,
+    const char *token,
+    size_t token_len
+)
+{
+    struct varlena *packed;
+    const char *data;
+    size_t len;
+    bool matched;
+
+    packed = pg_detoast_datum_packed((struct varlena *) DatumGetPointer(datum));
+    data = VARDATA_ANY(packed);
+    len = (size_t) VARSIZE_ANY_EXHDR(packed);
+    matched = len == token_len && memcmp(data, token, token_len) == 0;
+    if ((void *) packed != DatumGetPointer(datum))
+    {
+        pfree(packed);
+    }
+    return matched;
+}
+
+static bool
+psql_bm25s_am_term_matches_doc_array(
+    Datum *datums,
+    bool *nulls,
+    size_t doc_len,
+    const psql_bm25s_query_term *term
+)
+{
+    size_t i;
+
+    if (term->len == 0)
+    {
+        return false;
+    }
+
+    if (term->len == 1)
+    {
+        size_t token_len = strlen(term->tokens[0]);
+
+        for (i = 0; i < doc_len; i++)
+        {
+            if (nulls[i])
+            {
+                ereport(ERROR, (errmsg("document tokens cannot contain NULL elements")));
+            }
+            if (psql_bm25s_am_text_datum_matches_token(
+                    datums[i],
+                    term->tokens[0],
+                    token_len))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    for (i = 0; i + term->len <= doc_len; i++)
+    {
+        size_t j;
+        bool phrase_match = true;
+
+        for (j = 0; j < term->len; j++)
+        {
+            size_t token_len;
+
+            if (nulls[i + j])
+            {
+                ereport(ERROR, (errmsg("document tokens cannot contain NULL elements")));
+            }
+            token_len = strlen(term->tokens[j]);
+            if (!psql_bm25s_am_text_datum_matches_token(
+                    datums[i + j],
+                    term->tokens[j],
+                    token_len))
+            {
+                phrase_match = false;
+                break;
+            }
+        }
+
+        if (phrase_match)
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+static bool
+psql_bm25s_am_doc_matches_query_node_array(
+    Datum *datums,
+    bool *nulls,
+    size_t doc_len,
+    const psql_bm25s_query *query,
+    const psql_bm25s_query_node *node
+)
+{
+    if (query == NULL || node == NULL)
+    {
+        return false;
+    }
+
+    if (node->kind == PSQL_BM25S_QUERY_NODE_TERM)
+    {
+        if (node->term_index >= query->len)
+        {
+            return false;
+        }
+
+        return psql_bm25s_am_term_matches_doc_array(
+            datums,
+            nulls,
+            doc_len,
+            &query->terms[node->term_index]
+        );
+    }
+
+    if (node->kind == PSQL_BM25S_QUERY_NODE_NOT)
+    {
+        return !psql_bm25s_am_doc_matches_query_node_array(
+            datums,
+            nulls,
+            doc_len,
+            query,
+            node->left
+        );
+    }
+
+    if (node->kind == PSQL_BM25S_QUERY_NODE_AND)
+    {
+        return psql_bm25s_am_doc_matches_query_node_array(
+                   datums,
+                   nulls,
+                   doc_len,
+                   query,
+                   node->left
+               ) &&
+               psql_bm25s_am_doc_matches_query_node_array(
+                   datums,
+                   nulls,
+                   doc_len,
+                   query,
+                   node->right
+               );
+    }
+
+    return psql_bm25s_am_doc_matches_query_node_array(
+               datums,
+               nulls,
+               doc_len,
+               query,
+               node->left
+           ) ||
+           psql_bm25s_am_doc_matches_query_node_array(
+               datums,
+               nulls,
+               doc_len,
+               query,
+               node->right
+           );
+}
+
+static bool
+psql_bm25s_am_doc_matches_query_array(
+    ArrayType *array,
+    const psql_bm25s_query *query
+)
+{
+    Datum *datums;
+    bool *nulls;
+    int nelems;
+    bool matched;
+
+    if (ARR_NDIM(array) != 0 && ARR_NDIM(array) != 1)
+    {
+        ereport(ERROR, (errmsg("document tokens must be a one-dimensional text[]")));
+    }
+
+    deconstruct_array(
+        array,
+        TEXTOID,
+        -1,
+        false,
+        TYPALIGN_INT,
+        &datums,
+        &nulls,
+        &nelems
+    );
+    matched = psql_bm25s_am_doc_matches_query_node_array(
+        datums,
+        nulls,
+        (size_t) nelems,
+        query,
+        query->root
+    );
+    if (datums != NULL)
+    {
+        pfree(datums);
+    }
+    if (nulls != NULL)
+    {
+        pfree(nulls);
+    }
+    return matched;
+}
+
 static float *
 psql_bm25s_am_read_weight_mask(ArrayType *array, uint32_t expected_len)
 {
@@ -7687,14 +7897,13 @@ psql_bm25s_am_render_highlighted_tokens(
 }
 
 static bool
-psql_bm25s_am_fetch_doc_tokens_for_tid(
+psql_bm25s_am_fetch_doc_array_for_tid(
     Relation heapRelation,
     TupleTableSlot *slot,
     AttrNumber attnum,
     const ItemPointerData *tid,
     Snapshot snapshot,
-    char ***doc_tokens_out,
-    size_t *doc_len_out
+    ArrayType **doc_array_out
 )
 {
     bool found;
@@ -7702,8 +7911,7 @@ psql_bm25s_am_fetch_doc_tokens_for_tid(
     Datum datum;
     ItemPointerData fetch_tid;
 
-    *doc_tokens_out = NULL;
-    *doc_len_out = 0;
+    *doc_array_out = NULL;
 
     ExecClearTuple(slot);
     fetch_tid = *tid;
@@ -7724,10 +7932,7 @@ psql_bm25s_am_fetch_doc_tokens_for_tid(
         ereport(ERROR, (errmsg("indexed text[] column unexpectedly returned NULL")));
     }
 
-    *doc_tokens_out = psql_bm25s_am_read_doc_tokens(
-        DatumGetArrayTypeP(datum),
-        doc_len_out
-    );
+    *doc_array_out = DatumGetArrayTypeP(datum);
     return true;
 }
 
@@ -7756,26 +7961,22 @@ psql_bm25s_am_collect_verified_hits(
     for (i = 0; i < ranked->len && accepted < requested_k; i++)
     {
         uint32_t doc_id = ranked->doc_ids[i];
-        char **doc_tokens = NULL;
-        size_t doc_len = 0;
+        ArrayType *doc_array = NULL;
 
-        if (!psql_bm25s_am_fetch_doc_tokens_for_tid(
+        if (!psql_bm25s_am_fetch_doc_array_for_tid(
                 heapRelation,
                 slot,
                 attnum,
                 &entry->doc_tids[doc_id],
                 GetActiveSnapshot(),
-                &doc_tokens,
-                &doc_len))
+                &doc_array))
         {
             continue;
         }
 
-        if (psql_bm25s_am_doc_matches_query(
-                doc_tokens,
-                doc_len,
-                query,
-                NULL))
+        if (psql_bm25s_am_doc_matches_query_array(
+                doc_array,
+                query))
         {
             psql_bm25s_am_append_search_hit(
                 state_out,
@@ -7786,8 +7987,6 @@ psql_bm25s_am_collect_verified_hits(
             );
             accepted++;
         }
-
-        psql_bm25s_am_free_query_tokens(doc_tokens, doc_len);
     }
 
     ExecDropSingleTupleTableSlot(slot);
@@ -8881,30 +9080,25 @@ psql_bm25s_am_filter_phrase_candidate_ids(
     for (i = 0; i < candidate_len; i++)
     {
         uint32_t doc_id = candidate_ids[i];
-        char **doc_tokens = NULL;
-        size_t doc_len = 0;
+        ArrayType *doc_array = NULL;
 
-        if (!psql_bm25s_am_fetch_doc_tokens_for_tid(
+        if (!psql_bm25s_am_fetch_doc_array_for_tid(
                 heapRelation,
                 slot,
                 attnum,
                 &entry->doc_tids[doc_id],
                 snapshot,
-                &doc_tokens,
-                &doc_len))
+                &doc_array))
         {
             continue;
         }
 
-        if (psql_bm25s_am_doc_matches_query(
-                doc_tokens,
-                doc_len,
-                query,
-                NULL))
+        if (psql_bm25s_am_doc_matches_query_array(
+                doc_array,
+                query))
         {
             verified_ids[verified_len++] = doc_id;
         }
-        psql_bm25s_am_free_query_tokens(doc_tokens, doc_len);
     }
     ExecDropSingleTupleTableSlot(slot);
 
