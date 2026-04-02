@@ -9181,12 +9181,24 @@ psql_bm25s_am_scan_init_query_match(
             ereport(ERROR, (errmsg("failed to plan @@ query")));
         }
 
-        psql_bm25s_am_collect_query_candidate_ids(
-            opaque->entry,
-            &plan,
-            &candidate_ids,
-            &candidate_len
-        );
+        if (psql_bm25s_query_has_phrase(&query))
+        {
+            psql_bm25s_am_collect_phrase_query_candidate_ids(
+                opaque->entry,
+                &query,
+                &candidate_ids,
+                &candidate_len
+            );
+        }
+        else
+        {
+            psql_bm25s_am_collect_query_candidate_ids(
+                opaque->entry,
+                &plan,
+                &candidate_ids,
+                &candidate_len
+            );
+        }
     }
 
     if (candidate_len > 0 &&
@@ -9652,12 +9664,24 @@ psql_bm25s_am_scan_init_query_match_ordered(
                                    psql_bm25s_strerror(status))));
         }
 
-        psql_bm25s_am_collect_query_candidate_ids(
-            opaque->entry,
-            &plan,
-            &candidate_ids,
-            &candidate_len
-        );
+        if (psql_bm25s_query_has_phrase(&query))
+        {
+            psql_bm25s_am_collect_phrase_query_candidate_ids(
+                opaque->entry,
+                &query,
+                &candidate_ids,
+                &candidate_len
+            );
+        }
+        else
+        {
+            psql_bm25s_am_collect_query_candidate_ids(
+                opaque->entry,
+                &plan,
+                &candidate_ids,
+                &candidate_len
+            );
+        }
     }
 
     if (candidate_len > 0 &&

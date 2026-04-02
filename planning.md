@@ -170,6 +170,26 @@ These optimizations are committed and kept on this branch:
       candidate path completed on `arguana`, `fiqa`, and `quora`
     - `installcheck` still passed after this change
 
+13. phrase candidate pruning for `@@` and filtered ordered scans
+    - the same broad positive-union issue also existed in the operator scan
+      paths:
+      - `tokens @@ '"foo bar"'`
+      - `WHERE tokens @@ ... ORDER BY tokens <=> ...`
+    - for non-AST phrase queries, these scan initializers now reuse the same
+      narrower phrase candidate collector instead of the generic query-plan
+      candidate collector
+    - local phrase-scan harnesses on the pre-change baseline repeatedly
+      failed in the phrase operator path (`invalid psql_bm25s index metapage`
+      / `truncated psql_bm25s index payload`)
+    - the narrowed candidate path completed successfully on representative
+      medium datasets:
+      - `fiqa`: `3196.47 qps`
+      - `quora`: `2622.82 qps`
+    - because the baseline path was not stable enough to finish the same
+      harness, this one should be read as a keep-on-correctness-and-viability
+      win first, with a strong performance signal second
+    - `installcheck` still passed after this change
+
 ### Experiments completed and rejected
 
 These were tried locally and reverted because the signal was not good enough:
