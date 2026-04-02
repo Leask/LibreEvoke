@@ -7079,32 +7079,46 @@ psql_bm25s_am_collect_phrase_term_candidate_ids(
 
         for (i = 1; i < token_len && candidate_len > 0; i++)
         {
-            uint32_t *token_candidate_ids = NULL;
-            size_t token_candidate_len = 0;
-            uint32_t *intersected_ids = NULL;
-            size_t intersected_len = 0;
+            uint32_t token_id = ordered_token_ids[i];
+            uint64_t start;
+            uint64_t end;
+            uint64_t j;
+            size_t write_len = 0;
 
-            psql_bm25s_am_collect_candidate_ids_from_query_ids(
-                entry,
-                &ordered_token_ids[i],
-                1,
-                false,
-                &token_candidate_ids,
-                &token_candidate_len
-            );
-            psql_bm25s_am_intersect_candidate_id_sets(
-                entry,
-                candidate_ids,
-                candidate_len,
-                token_candidate_ids,
-                token_candidate_len,
-                &intersected_ids,
-                &intersected_len
-            );
-            free(candidate_ids);
-            free(token_candidate_ids);
-            candidate_ids = intersected_ids;
-            candidate_len = intersected_len;
+            if (token_id >= entry->index.vocab_size)
+            {
+                candidate_len = 0;
+                break;
+            }
+
+            start = entry->index.indptr[token_id];
+            end = entry->index.indptr[token_id + 1];
+            if (start == end)
+            {
+                candidate_len = 0;
+                break;
+            }
+
+            psql_bm25s_am_cache_ensure_candidate_workspace(entry);
+            for (j = start; j < end; j++)
+            {
+                entry->candidate_workspace[entry->index.indices[j]] = 1;
+            }
+            for (j = 0; j < candidate_len; j++)
+            {
+                uint32_t doc_id = candidate_ids[j];
+
+                if (entry->candidate_workspace[doc_id] == 0)
+                {
+                    continue;
+                }
+                candidate_ids[write_len++] = doc_id;
+            }
+            for (j = start; j < end; j++)
+            {
+                entry->candidate_workspace[entry->index.indices[j]] = 0;
+            }
+            candidate_len = write_len;
         }
 
         free(ordered_token_ids);

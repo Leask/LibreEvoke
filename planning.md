@@ -1319,3 +1319,44 @@ Decision:
 
 - keep, but only with the narrow trigger
 - committed after `installcheck` passed
+
+### 2026-04-01: compact multi-token phrase candidate intersections in place
+
+Tried:
+
+- profiled the narrowed deferred-ranking version and found the next hotspot
+  had shifted back into phrase candidate planning, especially
+  `psql_bm25s_am_collect_phrase_term_candidate_ids(...)`
+- the old multi-token phrase path still:
+  - collected a fresh candidate array for each token
+  - allocated a second array for every intersection step
+  - copied the shrinking candidate set through repeated
+    `collect_candidate_ids_from_query_ids(...) + intersect_candidate_id_sets()`
+- replaced that with an in-place intersection loop:
+  - seed from the rarest token as before
+  - for each remaining token, mark its posting list in
+    `candidate_workspace`
+  - compact the existing `candidate_ids` array in place
+  - clear the marks and continue
+
+Result:
+
+- positive on both phrase-scan A/B datasets:
+  - `fiqa`: `+23.26%`
+  - `quora`: `+3.53%`
+
+Interpretation:
+
+- once deferred ranking removed the worst ordered-scan startup cost, the next
+  waste was repeated intermediate candidate-set allocation during phrase
+  planning
+- the phrase terms used in the local harness are overwhelmingly short quoted
+  phrases, so replacing per-token temporary arrays with in-place compaction
+  saves both allocation churn and extra candidate copying
+- the gain is larger on `fiqa`, where the remaining phrase-planning overhead
+  is a bigger fraction of total query cost
+
+Decision:
+
+- keep
+- committed after `installcheck` passed
