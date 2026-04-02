@@ -475,31 +475,33 @@ psql_bm25s_split_phrase(
             return PSQL_BM25S_ERR_NOMEM;
         }
 
-        new_tokens = malloc(sizeof(*tokens) * (token_len + 1));
-        new_token_lens = malloc(sizeof(*token_lens) * (token_len + 1));
+        new_tokens = realloc(tokens, sizeof(*tokens) * (token_len + 1));
+        new_token_lens = realloc(
+            token_lens,
+            sizeof(*token_lens) * (token_len + 1)
+        );
         if (new_tokens == NULL || new_token_lens == NULL)
         {
             size_t i;
 
             free(token);
+            if (new_tokens != NULL)
+            {
+                tokens = new_tokens;
+            }
+            if (new_token_lens != NULL)
+            {
+                token_lens = new_token_lens;
+            }
             for (i = 0; i < token_len; i++)
             {
                 free(tokens[i]);
             }
             free(tokens);
             free(token_lens);
-            free(new_tokens);
-            free(new_token_lens);
             return PSQL_BM25S_ERR_NOMEM;
         }
 
-        if (token_len > 0)
-        {
-            memcpy(new_tokens, tokens, sizeof(*tokens) * token_len);
-            memcpy(new_token_lens, token_lens, sizeof(*token_lens) * token_len);
-        }
-        free(tokens);
-        free(token_lens);
         tokens = new_tokens;
         token_lens = new_token_lens;
         tokens[token_len++] = token;

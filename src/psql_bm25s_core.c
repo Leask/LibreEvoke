@@ -2284,7 +2284,7 @@ psql_bm25s_topk_subset_buffered(
         }
         if (!psql_bm25s_heap_item_is_better(
                 &item,
-                &items[buffer_len - 1]))
+                &items[heap_cap - 1]))
         {
             continue;
         }

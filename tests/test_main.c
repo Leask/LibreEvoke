@@ -642,6 +642,34 @@ test_topk_numpy_compatible_shape(void)
 }
 
 static void
+test_topk_subset_buffered_keeps_stable_threshold(void)
+{
+    float scores[] = {100.0f, 50.0f, 40.0f, 60.0f, 55.0f, 10.0f};
+    uint32_t candidate_doc_ids[] = {0, 1, 2, 3, 4, 5};
+    psql_bm25s_topk_result result;
+    uint32_t expected_ids[] = {0, 3, 4};
+    float expected_scores[] = {100.0f, 60.0f, 55.0f};
+
+    memset(&result, 0, sizeof(result));
+
+    ASSERT_STATUS_OK(psql_bm25s_topk_subset(
+        scores,
+        candidate_doc_ids,
+        6,
+        3,
+        true,
+        false,
+        &result
+    ));
+
+    ASSERT_TRUE(result.len == 3);
+    assert_uint32_array(result.doc_ids, expected_ids, 3);
+    assert_float_array(result.scores, expected_scores, 3);
+
+    psql_bm25s_topk_result_free(&result);
+}
+
+static void
 test_query_parser_basic_terms(void)
 {
     psql_bm25s_query query;
@@ -1042,6 +1070,7 @@ main(void)
     test_serialization_roundtrip();
     test_deserialize_rejects_corrupt_postings();
     test_topk_numpy_compatible_shape();
+    test_topk_subset_buffered_keeps_stable_threshold();
     test_query_parser_basic_terms();
     test_query_parser_occurs_prefix_and_phrase();
     test_query_parser_textual_boolean_aliases();

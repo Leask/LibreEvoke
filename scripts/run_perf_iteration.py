@@ -4,7 +4,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import shutil
 import statistics
 import subprocess
 from pathlib import Path
@@ -165,7 +164,17 @@ def prepare_worktree(
 ) -> Path:
     worktree_dir = output_dir / 'baseline-worktree'
     if worktree_dir.exists():
-        shutil.rmtree(worktree_dir)
+        remove_worktree(repo_root, worktree_dir)
+    run(
+        [
+            'git',
+            '-C',
+            str(repo_root),
+            'worktree',
+            'prune',
+        ],
+        cwd=repo_root,
+    )
     run(
         [
             'git',
