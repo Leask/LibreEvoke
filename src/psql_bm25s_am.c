@@ -231,12 +231,19 @@ typedef struct psql_bm25s_am_scan_opaque
     psql_bm25s_am_visibility_ctx visibility;
     psql_bm25s_topk_result ranked;
     psql_bm25s_query verify_query;
+    uint32_t *deferred_candidate_ids;
+    uint32_t *deferred_query_ids;
     bool initialized;
     bool use_sparse;
     bool verify_query_active;
+    bool deferred_rank_active;
     size_t ranked_pos;
     uint32_t next_zero_doc_id;
     AttrNumber verify_attnum;
+    size_t deferred_candidate_len;
+    size_t deferred_query_len;
+    size_t deferred_rank_limit;
+    size_t deferred_rank_step;
 } psql_bm25s_am_scan_opaque;
 
 static void psql_bm25s_am_scan_opaque_reset(
@@ -255,6 +262,18 @@ static bool psql_bm25s_am_scan_next_hit(
 static bool psql_bm25s_am_scan_doc_matches_verify_query(
     psql_bm25s_am_scan_opaque *opaque,
     const ItemPointerData *tid
+);
+static void psql_bm25s_am_rank_candidate_ids_prefix(
+    psql_bm25s_am_cache_entry *entry,
+    const uint32_t *candidate_ids,
+    size_t candidate_len,
+    const uint32_t *query_ids,
+    size_t query_len,
+    size_t limit,
+    psql_bm25s_topk_result *ranked_out
+);
+static bool psql_bm25s_am_scan_expand_deferred_ordered_ranking(
+    psql_bm25s_am_scan_opaque *opaque
 );
 static void psql_bm25s_am_scan_init_query_match(
     IndexScanDesc scan,
@@ -4857,6 +4876,8 @@ psql_bm25s_am_scan_opaque_reset(psql_bm25s_am_scan_opaque *opaque)
     psql_bm25s_query_free(&opaque->verify_query);
     psql_bm25s_am_visibility_end(&opaque->visibility);
     psql_bm25s_topk_result_free(&opaque->ranked);
+    free(opaque->deferred_candidate_ids);
+    free(opaque->deferred_query_ids);
     if (opaque->heap_relation_owned && opaque->heap_relation != NULL)
     {
         table_close(opaque->heap_relation, AccessShareLock);
@@ -5264,63 +5285,71 @@ psql_bm25s_am_scan_next_hit(
     float *score_out
 )
 {
-    while (opaque->ranked_pos < opaque->ranked.len)
+    for (;;)
     {
-        size_t pos = opaque->ranked_pos++;
-        uint32_t doc_id = opaque->ranked.doc_ids[pos];
+        while (opaque->ranked_pos < opaque->ranked.len)
+        {
+            size_t pos = opaque->ranked_pos++;
+            uint32_t doc_id = opaque->ranked.doc_ids[pos];
 
-        if (!psql_bm25s_am_tid_visible(&opaque->visibility,
-                                       &opaque->entry->doc_tids[doc_id]))
+            if (!psql_bm25s_am_tid_visible(&opaque->visibility,
+                                           &opaque->entry->doc_tids[doc_id]))
+            {
+                continue;
+            }
+            if (opaque->verify_query_active &&
+                !psql_bm25s_am_scan_doc_matches_verify_query(
+                    opaque,
+                    &opaque->entry->doc_tids[doc_id]))
+            {
+                continue;
+            }
+
+            *tid_out = opaque->entry->doc_tids[doc_id];
+            *doc_id_out = doc_id;
+            *score_out = opaque->ranked.scores[pos];
+            return true;
+        }
+
+        if (psql_bm25s_am_scan_expand_deferred_ordered_ranking(opaque))
         {
             continue;
         }
-        if (opaque->verify_query_active &&
-            !psql_bm25s_am_scan_doc_matches_verify_query(
-                opaque,
-                &opaque->entry->doc_tids[doc_id]))
+
+        if (!opaque->use_sparse)
         {
-            continue;
+            return false;
         }
 
-        *tid_out = opaque->entry->doc_tids[doc_id];
-        *doc_id_out = doc_id;
-        *score_out = opaque->ranked.scores[pos];
-        return true;
-    }
+        while (opaque->next_zero_doc_id < opaque->entry->index.num_docs)
+        {
+            uint32_t doc_id = opaque->next_zero_doc_id++;
 
-    if (!opaque->use_sparse)
-    {
+            if (opaque->entry->score_workspace[doc_id] > 0.0f)
+            {
+                continue;
+            }
+            if (!psql_bm25s_am_tid_visible(&opaque->visibility,
+                                           &opaque->entry->doc_tids[doc_id]))
+            {
+                continue;
+            }
+            if (opaque->verify_query_active &&
+                !psql_bm25s_am_scan_doc_matches_verify_query(
+                    opaque,
+                    &opaque->entry->doc_tids[doc_id]))
+            {
+                continue;
+            }
+
+            *tid_out = opaque->entry->doc_tids[doc_id];
+            *doc_id_out = doc_id;
+            *score_out = 0.0f;
+            return true;
+        }
+
         return false;
     }
-
-    while (opaque->next_zero_doc_id < opaque->entry->index.num_docs)
-    {
-        uint32_t doc_id = opaque->next_zero_doc_id++;
-
-        if (opaque->entry->score_workspace[doc_id] > 0.0f)
-        {
-            continue;
-        }
-        if (!psql_bm25s_am_tid_visible(&opaque->visibility,
-                                       &opaque->entry->doc_tids[doc_id]))
-        {
-            continue;
-        }
-        if (opaque->verify_query_active &&
-            !psql_bm25s_am_scan_doc_matches_verify_query(
-                opaque,
-                &opaque->entry->doc_tids[doc_id]))
-        {
-            continue;
-        }
-
-        *tid_out = opaque->entry->doc_tids[doc_id];
-        *doc_id_out = doc_id;
-        *score_out = 0.0f;
-        return true;
-    }
-
-    return false;
 }
 
 static ArrayType *
@@ -9732,11 +9761,216 @@ psql_bm25s_am_rank_candidate_ids(
 }
 
 static void
+psql_bm25s_am_rank_candidate_ids_prefix(
+    psql_bm25s_am_cache_entry *entry,
+    const uint32_t *candidate_ids,
+    size_t candidate_len,
+    const uint32_t *query_ids,
+    size_t query_len,
+    size_t limit,
+    psql_bm25s_topk_result *ranked_out
+)
+{
+    size_t wanted = Min(limit, candidate_len);
+
+    if (wanted == 0)
+    {
+        memset(ranked_out, 0, sizeof(*ranked_out));
+        return;
+    }
+    if (query_len == 0)
+    {
+        psql_bm25s_am_init_ranked_from_doc_ids(candidate_ids, wanted, ranked_out);
+        return;
+    }
+
+    if (psql_bm25s_am_should_use_candidate_restricted_sparse(entry, candidate_len))
+    {
+        psql_bm25s_topk_result positive_ranked = {0};
+        size_t positive_len = 0;
+        size_t i;
+
+        psql_bm25s_am_cache_ensure_candidate_workspace(entry);
+        psql_bm25s_am_cache_ensure_sparse_workspace(entry);
+        psql_bm25s_am_cache_reset_sparse_workspace(entry);
+        for (i = 0; i < candidate_len; i++)
+        {
+            entry->candidate_workspace[candidate_ids[i]] = 1;
+        }
+        for (i = 0; i < query_len; i++)
+        {
+            uint32_t token_id = query_ids[i];
+            uint64_t start;
+            uint64_t end;
+            uint64_t j;
+
+            if (token_id >= entry->index.vocab_size)
+            {
+                continue;
+            }
+
+            start = entry->index.indptr[token_id];
+            end = entry->index.indptr[token_id + 1];
+            for (j = start; j < end; j++)
+            {
+                uint32_t doc_id = entry->index.indices[j];
+
+                if (entry->candidate_workspace[doc_id] == 0)
+                {
+                    continue;
+                }
+                if (entry->score_workspace[doc_id] == 0.0f)
+                {
+                    entry->touched_doc_ids[entry->touched_doc_len++] = doc_id;
+                }
+                entry->score_workspace[doc_id] += entry->index.data[j];
+            }
+        }
+
+        psql_bm25s_am_init_ranked_storage(wanted, ranked_out);
+        if (entry->touched_doc_len > 0)
+        {
+            psql_bm25s_status status;
+            size_t positive_wanted = Min(wanted, entry->touched_doc_len);
+
+            status = psql_bm25s_topk_subset(
+                entry->score_workspace,
+                entry->touched_doc_ids,
+                entry->touched_doc_len,
+                positive_wanted,
+                true,
+                false,
+                &positive_ranked
+            );
+            if (status != PSQL_BM25S_OK)
+            {
+                for (i = 0; i < candidate_len; i++)
+                {
+                    entry->candidate_workspace[candidate_ids[i]] = 0;
+                }
+                psql_bm25s_am_cache_reset_sparse_workspace(entry);
+                psql_bm25s_topk_result_free(ranked_out);
+                ereport(ERROR, (errmsg("failed to rank deferred ordered scan: %s",
+                                       psql_bm25s_strerror(status))));
+            }
+
+            for (i = 0; i < positive_ranked.len; i++)
+            {
+                ranked_out->doc_ids[i] = positive_ranked.doc_ids[i];
+                ranked_out->scores[i] = positive_ranked.scores[i];
+            }
+            positive_len = positive_ranked.len;
+        }
+
+        for (i = 0; i < candidate_len && positive_len < wanted; i++)
+        {
+            uint32_t doc_id = candidate_ids[i];
+
+            if (entry->score_workspace[doc_id] > 0.0f)
+            {
+                continue;
+            }
+            ranked_out->doc_ids[positive_len] = doc_id;
+            ranked_out->scores[positive_len] = 0.0f;
+            positive_len++;
+        }
+        ranked_out->len = positive_len;
+        psql_bm25s_topk_result_free(&positive_ranked);
+
+        for (i = 0; i < candidate_len; i++)
+        {
+            entry->candidate_workspace[candidate_ids[i]] = 0;
+        }
+        psql_bm25s_am_cache_reset_sparse_workspace(entry);
+        return;
+    }
+
+    {
+        float *scores = NULL;
+        psql_bm25s_status status;
+
+        status = psql_bm25s_scores_from_ids(
+            &entry->index,
+            query_ids,
+            query_len,
+            NULL,
+            &scores
+        );
+        if (status != PSQL_BM25S_OK)
+        {
+            ereport(ERROR, (errmsg("failed to score deferred ordered scan: %s",
+                                   psql_bm25s_strerror(status))));
+        }
+
+        status = psql_bm25s_topk_subset(
+            scores,
+            candidate_ids,
+            candidate_len,
+            wanted,
+            true,
+            false,
+            ranked_out
+        );
+        free(scores);
+        if (status != PSQL_BM25S_OK)
+        {
+            ereport(ERROR, (errmsg("failed to rank deferred ordered scan: %s",
+                                   psql_bm25s_strerror(status))));
+        }
+    }
+}
+
+static bool
+psql_bm25s_am_scan_expand_deferred_ordered_ranking(
+    psql_bm25s_am_scan_opaque *opaque
+)
+{
+    psql_bm25s_topk_result expanded = {0};
+    size_t prev_len;
+    size_t next_limit;
+
+    if (opaque == NULL || !opaque->deferred_rank_active)
+    {
+        return false;
+    }
+    if (opaque->deferred_rank_limit >= opaque->deferred_candidate_len)
+    {
+        return false;
+    }
+
+    prev_len = opaque->ranked.len;
+    next_limit = opaque->deferred_rank_limit + opaque->deferred_rank_step;
+    if (next_limit < opaque->deferred_rank_limit ||
+        next_limit > opaque->deferred_candidate_len)
+    {
+        next_limit = opaque->deferred_candidate_len;
+    }
+
+    psql_bm25s_am_rank_candidate_ids_prefix(
+        opaque->entry,
+        opaque->deferred_candidate_ids,
+        opaque->deferred_candidate_len,
+        opaque->deferred_query_ids,
+        opaque->deferred_query_len,
+        next_limit,
+        &expanded
+    );
+
+    psql_bm25s_topk_result_free(&opaque->ranked);
+    opaque->ranked = expanded;
+    opaque->deferred_rank_limit = next_limit;
+    opaque->ranked_pos = Min(prev_len, opaque->ranked.len);
+    return opaque->ranked.len > prev_len;
+}
+
+static void
 psql_bm25s_am_scan_init_query_match_ordered(
     IndexScanDesc scan,
     psql_bm25s_am_scan_opaque *opaque
 )
 {
+    const size_t deferred_rank_min_candidates = 4096;
+    const size_t deferred_rank_step = 256;
     Oid source_type;
     Snapshot snapshot;
     ArrayType *query_array;
@@ -9943,14 +10177,40 @@ psql_bm25s_am_scan_init_query_match_ordered(
                                psql_bm25s_strerror(status))));
     }
 
-    psql_bm25s_am_rank_candidate_ids(
-        opaque->entry,
-        candidate_ids,
-        candidate_len,
-        query_ids,
-        query_len,
-        &opaque->ranked
-    );
+    if (attnum > 0 &&
+        candidate_len >= deferred_rank_min_candidates &&
+        candidate_len > deferred_rank_step)
+    {
+        psql_bm25s_am_rank_candidate_ids_prefix(
+            opaque->entry,
+            candidate_ids,
+            candidate_len,
+            query_ids,
+            query_len,
+            deferred_rank_step,
+            &opaque->ranked
+        );
+        opaque->deferred_candidate_ids = candidate_ids;
+        candidate_ids = NULL;
+        opaque->deferred_query_ids = query_ids;
+        query_ids = NULL;
+        opaque->deferred_candidate_len = candidate_len;
+        opaque->deferred_query_len = query_len;
+        opaque->deferred_rank_limit = opaque->ranked.len;
+        opaque->deferred_rank_step = deferred_rank_step;
+        opaque->deferred_rank_active = true;
+    }
+    else
+    {
+        psql_bm25s_am_rank_candidate_ids(
+            opaque->entry,
+            candidate_ids,
+            candidate_len,
+            query_ids,
+            query_len,
+            &opaque->ranked
+        );
+    }
     if (candidate_len > 0 && attnum > 0)
     {
         opaque->verify_query_active = true;

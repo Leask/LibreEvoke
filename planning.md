@@ -1282,3 +1282,40 @@ Decision:
 
 - reject
 - keep only the candidate-trimming optimization
+
+### 2026-04-01: defer ordered phrase ranking only for large candidate sets
+
+Tried:
+
+- profiled the post-lazy-verification phrase scan path and found the next
+  dominant hotspot in `psql_bm25s_am_scan_init()`, specifically the full
+  ordered candidate ranking work under `psql_bm25s_topk_subset(...)`
+- first prototype:
+  - rank only an initial prefix for ordered phrase/grouped scans
+  - expand the ranked window lazily if the executor keeps consuming rows
+  - result was mixed:
+    - `quora`: `+34.95%`
+    - `fiqa`: `-5.93%`
+- narrowed the trigger so the deferred-ranking path only activates when
+  `candidate_len >= 4096`
+
+Result:
+
+- with the narrower trigger, the same phrase-scan harness turned strongly
+  positive on both datasets:
+  - `fiqa`: `+97.09%`
+  - `quora`: `+217.53%`
+
+Interpretation:
+
+- the idea itself is useful, but only when startup ranking is clearly too
+  expensive relative to the expected result consumption
+- applying it too broadly hurts medium candidate sets, where the extra
+  deferred-ranking machinery does not pay for itself
+- once restricted to genuinely large candidate sets, it removes the worst
+  startup sorting cost while still preserving exact verification
+
+Decision:
+
+- keep, but only with the narrow trigger
+- committed after `installcheck` passed
