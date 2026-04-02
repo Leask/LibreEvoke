@@ -1407,3 +1407,243 @@ Decision:
 
 - keep
 - committed after `installcheck` passed
+
+### 2026-04-01: exact expansion inside phrase-term candidate planning
+
+Tried:
+
+- after the single exact term/phrase query-plan fast path, profiled the updated
+  phrase scan and looked for another cheap way to cut time inside
+  `psql_bm25s_am_collect_phrase_term_candidate_ids(...)`
+- the idea was simple:
+  - when a phrase term is not a prefix term, skip the generic
+    `expand_query_term_ids(...)` helper
+  - call `expand_exact_query_term_ids(...)` directly instead
+  - this avoids the generic grow/realloc path and should, in theory, reduce
+    per-term planning overhead for exact phrase tokens
+
+Result:
+
+- initial short A/B was misleadingly mixed, so reran a steadier
+  `query-only / repeats=5` comparison
+- rejected on the stabilized rerun:
+  - `fiqa` raw phrase query: `-3.11%`
+  - `fiqa` phrase scan: `-3.53%`
+  - `quora` raw phrase query: `-11.50%`
+  - `quora` phrase scan: `-14.45%`
+
+Interpretation:
+
+- the generic helper was not the real cost center here
+- the exact helper still pays the same lower-bound lookup work, and the tighter
+  allocation shape did not offset the extra branch / helper split in the hot
+  phrase-term collector
+- the earlier large positive on `quora` was noise; once rerun with a steadier
+  query-only sample, the change was consistently negative
+
+Decision:
+
+- reject
+- keep the older query-plan fast path, but do not extend exact expansion into
+  phrase-term candidate collection
+
+### 2026-04-01: single exact query verification without `deconstruct_array`
+
+Tried:
+
+- moved one layer lower, into the remaining `text[]` verification hotspot
+- added a narrow verifier fast path for:
+  - one exact term
+  - one exact quoted phrase
+- the prototype skipped `deconstruct_array(...)` and instead iterated the
+  `text[]` payload with `array_create_iterator(...)`, matching tokens directly
+  in a streaming pass
+
+Result:
+
+- rejected on stabilized `query-only / repeats=5` phrase harness reruns:
+  - `fiqa` raw phrase query: `-11.24%`
+  - `fiqa` phrase scan: `-11.38%`
+  - `quora` raw phrase query: `-5.60%`
+  - `quora` phrase scan: `-7.00%`
+
+Interpretation:
+
+- `deconstruct_array(...)` is visible in the profile, but replacing it with the
+  iterator API made the hot path slower
+- for these short phrase workloads, the iterator's per-element machinery costs
+  more than the existing one-shot array expansion
+- this means the next useful storage-side improvement is more likely to come
+  from reducing candidate verification volume, not from swapping in the generic
+  array iterator
+
+Decision:
+
+- reject
+- do not pursue `array_create_iterator(...)` as a verifier fast path here
+
+### 2026-04-01: in-place AST and phrase candidate merges
+
+Tried:
+
+- reused the existing candidate buffers for:
+  - positive boolean-AST `AND` / `OR` merges
+  - legacy phrase-query `MUST` / `SHOULD` clause merges
+- the goal was to avoid the extra allocation and copy done by the generic
+  `intersect_candidate_id_sets(...)` and `union_candidate_id_sets(...)`
+  helpers during recursive candidate planning
+
+Result:
+
+- rejected on stabilized phrase-AST reruns:
+  - `fiqa` raw phrase-AST: `+4.71%`
+  - `fiqa` phrase-AST scan: `-7.96%`
+  - `quora` raw phrase-AST: `-2.70%`
+  - `quora` phrase-AST scan: `-4.54%`
+
+Interpretation:
+
+- the allocation saved by the in-place merge is too small to dominate these
+  workloads
+- the extra branchy ownership logic and larger in-place mutation costs erased
+  the benefit, especially on the scan path
+- this suggests the remaining planner cost is no longer “merge allocation
+  overhead”; it is now elsewhere in the query pipeline
+
+Decision:
+
+- reject
+- keep the simpler merge helpers
+
+### 2026-04-01: single-token posting copy fast path
+
+Tried:
+
+- added a narrow fast path in
+  `collect_candidate_ids_from_query_ids(...)` for `query_len == 1`
+- instead of using the sparse workspace and touched-doc bookkeeping, the
+  prototype copied the token's posting list directly into the candidate array
+
+Result:
+
+- rejected because the representative phrase harness regressed badly:
+  - `fiqa` raw phrase query: `-29.10%`
+  - `fiqa` phrase scan: `-26.34%`
+  - `quora` raw phrase query: `-29.46%`
+  - `quora` phrase scan: `-30.98%`
+- a phrase-AST sample was mildly positive, but not enough to offset the broad
+  regression on the simpler phrase workload
+
+Interpretation:
+
+- the direct posting-copy path did not behave like the sparse collector path in
+  the representative phrase workload
+- even where it helped a few AST cases, the broad negative signal means this is
+  the wrong abstraction for the general candidate collector
+- this path is too central to keep on mixed evidence
+
+Decision:
+
+- reject
+- do not special-case `query_len == 1` in the generic candidate collector
+
+### 2026-04-01: direct `text[]` payload verification
+
+Tried:
+
+- moved below the planner and candidate-collection layers into the remaining
+  verification hot path for phrase / AST queries
+- added a direct `text[]` payload walker that:
+  - iterates the packed array payload without `deconstruct_array(...)`
+  - compares exact terms, prefixes, and phrases against raw varlena text
+  - evaluates the boolean AST directly over that streaming representation
+
+Result:
+
+- the broad prototype showed mixed signal:
+  - `fiqa` raw phrase query: `-60.77%`
+  - `fiqa` raw phrase-AST: `+2.77%`
+  - `fiqa` phrase-AST scan: `+31.55%`
+  - `quora` raw phrase query: `+4.01%`
+  - `quora` raw phrase-AST: `+9.23%`
+  - `quora` phrase-AST scan: `+22.22%`
+
+Follow-up narrowing attempts:
+
+- boolean-AST-only gate:
+  - `fiqa` raw phrase query: `-66.88%`
+  - `fiqa` raw phrase-AST: `+4.38%`
+  - `fiqa` phrase-AST scan: `+9.86%`
+  - `quora` raw phrase query: `+28.99%`
+  - `quora` raw phrase-AST: `+7.56%`
+  - `quora` phrase-AST scan: `+16.66%`
+- AST callsite-only routing:
+  - `fiqa` raw phrase query: `-63.87%`
+  - `fiqa` raw phrase-AST: `+4.98%`
+  - `fiqa` phrase-AST scan: `-10.88%`
+  - `quora` raw phrase query: `+40.82%`
+  - `quora` raw phrase-AST: `+10.67%`
+  - `quora` phrase-AST scan: `+17.66%`
+
+Interpretation:
+
+- the idea can help some AST-heavy verification paths
+- but it is not robust enough on the representative phrase workloads
+- the especially large negative swings on `fiqa` mean this is not a safe
+  branch-wide optimization, even after narrowing the trigger
+- at this point the verification layer has crossed from “cheap specialization”
+  into “low-level representation work with unstable payoff”
+
+Decision:
+
+- reject on this branch
+- do not keep the direct payload verifier
+- if revisited later, it should come back only as a deeper storage-format
+  redesign with dedicated benchmarks, not as another local hot-path tweak
+
+### 2026-04-01: branch closeout after Tantivy-inspired exploration
+
+What converted into stable wins on this branch:
+
+- top-k collection specialization
+- filtered ordered candidate restriction
+- full ranking of candidate subsets
+- single-MUST / two-MUST boolean candidate planning
+- raw verified query candidate restriction
+- positive boolean-AST candidate planning, including OR shapes
+- phrase candidate pruning in:
+  - raw phrase queries
+  - phrase scans
+  - positive AST phrase planning
+  - boolean-AST phrase scans
+- phrase-side lazy ranking / verification and token-length caching
+- fast-path single exact query planning
+
+What did not survive repeated A/B validation:
+
+- generic query parse caches
+- full exact-vocabulary lookup structures
+- clause workspace reuse
+- sparse workspace reuse for candidate collection
+- small sort / stack-buffer micro-tweaks
+- generic verifier API swaps such as `array_create_iterator(...)`
+- posting-copy shortcuts in the generic collector
+- direct `text[]` payload verification in the current storage layout
+
+Research status:
+
+- the cheap, branch-local ideas we can reasonably absorb from the Tantivy
+  comparison are now effectively exhausted
+- remaining meaningful directions are larger design shifts:
+  - deeper storage / representation work
+  - stronger heap/text fetch redesign
+  - more architectural query-state reuse
+- those are no longer “one more narrow hot-path tweak”; they deserve a
+  separate design and benchmark cycle
+
+Next step:
+
+- stop the micro-optimization loop here
+- run the full local `main` vs `codex/tantivy-followup-planning` comparison on
+  the full 15-dataset benchmark set
+- use that full comparison to decide whether this branch is ready to merge
