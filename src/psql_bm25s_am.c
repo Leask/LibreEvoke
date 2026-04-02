@@ -230,10 +230,13 @@ typedef struct psql_bm25s_am_scan_opaque
     bool heap_relation_owned;
     psql_bm25s_am_visibility_ctx visibility;
     psql_bm25s_topk_result ranked;
+    psql_bm25s_query verify_query;
     bool initialized;
     bool use_sparse;
+    bool verify_query_active;
     size_t ranked_pos;
     uint32_t next_zero_doc_id;
+    AttrNumber verify_attnum;
 } psql_bm25s_am_scan_opaque;
 
 static void psql_bm25s_am_scan_opaque_reset(
@@ -248,6 +251,10 @@ static bool psql_bm25s_am_scan_next_hit(
     ItemPointerData *tid_out,
     uint32_t *doc_id_out,
     float *score_out
+);
+static bool psql_bm25s_am_scan_doc_matches_verify_query(
+    psql_bm25s_am_scan_opaque *opaque,
+    const ItemPointerData *tid
 );
 static void psql_bm25s_am_scan_init_query_match(
     IndexScanDesc scan,
@@ -4847,6 +4854,7 @@ psql_bm25s_am_scan_opaque_reset(psql_bm25s_am_scan_opaque *opaque)
         return;
     }
 
+    psql_bm25s_query_free(&opaque->verify_query);
     psql_bm25s_am_visibility_end(&opaque->visibility);
     psql_bm25s_topk_result_free(&opaque->ranked);
     if (opaque->heap_relation_owned && opaque->heap_relation != NULL)
@@ -5266,6 +5274,13 @@ psql_bm25s_am_scan_next_hit(
         {
             continue;
         }
+        if (opaque->verify_query_active &&
+            !psql_bm25s_am_scan_doc_matches_verify_query(
+                opaque,
+                &opaque->entry->doc_tids[doc_id]))
+        {
+            continue;
+        }
 
         *tid_out = opaque->entry->doc_tids[doc_id];
         *doc_id_out = doc_id;
@@ -5288,6 +5303,13 @@ psql_bm25s_am_scan_next_hit(
         }
         if (!psql_bm25s_am_tid_visible(&opaque->visibility,
                                        &opaque->entry->doc_tids[doc_id]))
+        {
+            continue;
+        }
+        if (opaque->verify_query_active &&
+            !psql_bm25s_am_scan_doc_matches_verify_query(
+                opaque,
+                &opaque->entry->doc_tids[doc_id]))
         {
             continue;
         }
@@ -7947,6 +7969,36 @@ psql_bm25s_am_fetch_doc_array_for_tid(
     return true;
 }
 
+static bool
+psql_bm25s_am_scan_doc_matches_verify_query(
+    psql_bm25s_am_scan_opaque *opaque,
+    const ItemPointerData *tid
+)
+{
+    ArrayType *doc_array = NULL;
+
+    if (opaque == NULL || !opaque->verify_query_active)
+    {
+        return true;
+    }
+
+    if (!psql_bm25s_am_fetch_doc_array_for_tid(
+            opaque->heap_relation,
+            opaque->visibility.slot,
+            opaque->verify_attnum,
+            tid,
+            opaque->visibility.snapshot,
+            &doc_array))
+    {
+        return false;
+    }
+
+    return psql_bm25s_am_doc_matches_query_array(
+        doc_array,
+        &opaque->verify_query
+    );
+}
+
 static void
 psql_bm25s_am_collect_verified_hits(
     const psql_bm25s_am_cache_entry *entry,
@@ -9049,75 +9101,6 @@ psql_bm25s_am_collect_query_candidate_ids(
 }
 
 static void
-psql_bm25s_am_filter_phrase_candidate_ids(
-    const psql_bm25s_am_cache_entry *entry,
-    Relation heapRelation,
-    AttrNumber attnum,
-    Snapshot snapshot,
-    const psql_bm25s_query *query,
-    const uint32_t *candidate_ids,
-    size_t candidate_len,
-    uint32_t **verified_ids_out,
-    size_t *verified_len_out
-)
-{
-    TupleTableSlot *slot;
-    uint32_t *verified_ids = NULL;
-    size_t verified_len = 0;
-    size_t bytes = 0;
-    size_t i;
-
-    *verified_ids_out = NULL;
-    *verified_len_out = 0;
-    if (candidate_len == 0)
-    {
-        return;
-    }
-
-    if (!psql_bm25s_am_checked_mul_size(
-            candidate_len,
-            sizeof(*verified_ids),
-            &bytes))
-    {
-        psql_bm25s_am_oom();
-    }
-    verified_ids = malloc(bytes);
-    if (verified_ids == NULL)
-    {
-        psql_bm25s_am_oom();
-    }
-
-    slot = table_slot_create(heapRelation, NULL);
-    for (i = 0; i < candidate_len; i++)
-    {
-        uint32_t doc_id = candidate_ids[i];
-        ArrayType *doc_array = NULL;
-
-        if (!psql_bm25s_am_fetch_doc_array_for_tid(
-                heapRelation,
-                slot,
-                attnum,
-                &entry->doc_tids[doc_id],
-                snapshot,
-                &doc_array))
-        {
-            continue;
-        }
-
-        if (psql_bm25s_am_doc_matches_query_array(
-                doc_array,
-                query))
-        {
-            verified_ids[verified_len++] = doc_id;
-        }
-    }
-    ExecDropSingleTupleTableSlot(slot);
-
-    *verified_ids_out = verified_ids;
-    *verified_len_out = verified_len;
-}
-
-static void
 psql_bm25s_am_parse_prepared_query_datum(
     Datum prepared_datum,
     Oid expected_index_oid,
@@ -9279,10 +9262,12 @@ psql_bm25s_am_scan_init_query_match(
     Snapshot snapshot;
     psql_bm25s_query query;
     psql_bm25s_am_query_plan plan;
+    AttrNumber attnum = InvalidAttrNumber;
     uint32_t *filter_query_ids = NULL;
     size_t filter_query_len = 0;
     uint32_t *candidate_ids = NULL;
     size_t candidate_len = 0;
+    bool retain_query = false;
 
     if (scan->numberOfKeys != 1 || scan->keyData == NULL)
     {
@@ -9421,10 +9406,7 @@ psql_bm25s_am_scan_init_query_match(
         (psql_bm25s_query_uses_boolean_ast(&query) ||
          psql_bm25s_query_has_phrase(&query)))
     {
-        uint32_t *verified_ids = NULL;
-        size_t verified_len = 0;
-        AttrNumber attnum = scan->indexRelation->rd_index->indkey.values[0];
-
+        attnum = scan->indexRelation->rd_index->indkey.values[0];
         if (attnum <= 0)
         {
             free(filter_query_ids);
@@ -9439,20 +9421,6 @@ psql_bm25s_am_scan_init_query_match(
             );
         }
 
-        psql_bm25s_am_filter_phrase_candidate_ids(
-            opaque->entry,
-            opaque->heap_relation,
-            attnum,
-            snapshot,
-            &query,
-            candidate_ids,
-            candidate_len,
-            &verified_ids,
-            &verified_len
-        );
-        free(candidate_ids);
-        candidate_ids = verified_ids;
-        candidate_len = verified_len;
     }
 
     psql_bm25s_am_init_ranked_from_doc_ids(
@@ -9460,10 +9428,20 @@ psql_bm25s_am_scan_init_query_match(
         candidate_len,
         &opaque->ranked
     );
+    if (candidate_len > 0 && attnum > 0)
+    {
+        opaque->verify_query_active = true;
+        opaque->verify_attnum = attnum;
+        opaque->verify_query = query;
+        retain_query = true;
+    }
 
     free(filter_query_ids);
     free(candidate_ids);
-    psql_bm25s_query_free(&query);
+    if (!retain_query)
+    {
+        psql_bm25s_query_free(&query);
+    }
     psql_bm25s_am_query_plan_free(&plan);
 }
 
@@ -9772,9 +9750,10 @@ psql_bm25s_am_scan_init_query_match_ordered(
     uint32_t *query_ids = NULL;
     size_t query_len = 0;
     size_t token_query_len = 0;
-    AttrNumber attnum;
+    AttrNumber attnum = InvalidAttrNumber;
     size_t i;
     psql_bm25s_status status;
+    bool retain_query = false;
 
     if (scan->numberOfKeys != 1 || scan->keyData == NULL)
     {
@@ -9928,9 +9907,6 @@ psql_bm25s_am_scan_init_query_match_ordered(
         (psql_bm25s_query_uses_boolean_ast(&query) ||
          psql_bm25s_query_has_phrase(&query)))
     {
-        uint32_t *verified_ids = NULL;
-        size_t verified_len = 0;
-
         attnum = scan->indexRelation->rd_index->indkey.values[0];
         if (attnum <= 0)
         {
@@ -9946,20 +9922,6 @@ psql_bm25s_am_scan_init_query_match_ordered(
             );
         }
 
-        psql_bm25s_am_filter_phrase_candidate_ids(
-            opaque->entry,
-            opaque->heap_relation,
-            attnum,
-            snapshot,
-            &query,
-            candidate_ids,
-            candidate_len,
-            &verified_ids,
-            &verified_len
-        );
-        free(candidate_ids);
-        candidate_ids = verified_ids;
-        candidate_len = verified_len;
     }
 
     query_array = DatumGetArrayTypeP(scan->orderByData[0].sk_argument);
@@ -9989,6 +9951,13 @@ psql_bm25s_am_scan_init_query_match_ordered(
         query_len,
         &opaque->ranked
     );
+    if (candidate_len > 0 && attnum > 0)
+    {
+        opaque->verify_query_active = true;
+        opaque->verify_attnum = attnum;
+        opaque->verify_query = query;
+        retain_query = true;
+    }
 
     for (i = 0; i < token_query_len; i++)
     {
@@ -10001,7 +9970,10 @@ psql_bm25s_am_scan_init_query_match_ordered(
     free(filter_query_ids);
     free(query_ids);
     free(candidate_ids);
-    psql_bm25s_query_free(&query);
+    if (!retain_query)
+    {
+        psql_bm25s_query_free(&query);
+    }
     psql_bm25s_am_query_plan_free(&plan);
 }
 

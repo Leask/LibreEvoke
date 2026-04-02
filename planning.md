@@ -415,9 +415,35 @@ These were tried locally and reverted because the signal was not good enough:
     - observed regression:
       - `quora`: `-9.41%`
     - conclusion:
-      - reject this implementation
-      - the added `qsort` and copied candidate array cost more than the heap
+    - reject this implementation
+    - the added `qsort` and copied candidate array cost more than the heap
         locality gained on the representative medium-scale phrase scan
+
+14. lazy phrase / grouped verification for operator scans
+    - profile-guided follow-up after the phrase-AST candidate-planning wins
+      showed that operator `@@` and `@@ + <=>` scans were still paying a large
+      eager verification bill in:
+      - `psql_bm25s_am_scan_init_query_match(...)`
+      - `psql_bm25s_am_scan_init_query_match_ordered(...)`
+    - the old path collected a broad candidate set and then immediately fetched
+      heap rows and verified every candidate before the scan could return the
+      first hit
+    - new path:
+      - keeps the broad candidate/ranked set
+      - stores the parsed query and indexed attnum in scan state
+      - verifies candidates lazily in `psql_bm25s_am_scan_next_hit(...)`
+        right before returning a visible tuple
+    - warmed A/B against the committed baseline (`12f56dc`)
+      on the phrase-AST operator harness:
+      - `quora`: `+151.30%`
+      - `fiqa`: `+603.86%`
+    - conclusion:
+      - keep this implementation
+      - the real problem was not phrase planning anymore; it was paying full
+        heap fetch / detoast / verification cost during scan initialization
+      - after this fix, the next likely wins are deeper in document fetch and
+        phrase verification itself, not in another round of broad planner
+        specialization
 
 ### Current conclusion
 
@@ -437,15 +463,21 @@ The newest phrase-AST work continues that pattern:
 - the next two follow-up attempts at the verification layer
   (`term_matches[]` precompute and heap-TID reordering) both regressed
 
-That suggests this branch is close to exhausting the cheap query-shape wins.
-The remaining bottlenecks now look more like heap token fetch / decoding cost
-than candidate planning mistakes.
+That suggests the branch has now fixed two distinct classes of mistakes:
+
+- overly broad candidate planning for boolean / phrase query shapes
+- eager verification inside operator scan initialization
+
+After those were corrected, the remaining bottlenecks look more like heap row
+fetch, detoast, and per-document phrase verification cost than planner shape
+mistakes.
 
 That changes the next loop:
 
 - stop guessing small collector/scorer tweaks
-- profile real backend time on representative query shapes
-- use the profile to rank the next optimization targets
+- profile real backend time on representative query shapes after lazy operator
+  verification
+- use the profile to rank the next storage / fetch / verification targets
 
 ### Profiling-first tooling now in place
 
