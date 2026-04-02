@@ -382,6 +382,7 @@ Current release line:
 - release artifact formats:
   - `.zip`
   - `.tar.gz` for the PostgreSQL 18 Docker image
+  - GitHub Packages container image at `ghcr.io/intelligent-internet/psql_bm25s`
 
 Automation model:
 
@@ -391,17 +392,20 @@ Automation model:
   the previous tag
 - release assets are built per PostgreSQL major and uploaded as zip
   packages plus checksum files
-- each release also publishes a PostgreSQL 18 Docker image as a
-  compressed release asset
+- each release also publishes a PostgreSQL 18 Docker image both as a
+  compressed release asset and to GitHub Packages
 
 Current workflows:
 
 - `CI`
   - runs on push to `main` and on pull requests
   - builds, tests, and packages for PostgreSQL `17` and `18`
+  - pushes the PostgreSQL `18` Docker image to GitHub Packages on
+    successful `main` pushes
 - `Release`
   - runs on tag push matching `v*`
-  - rebuilds, retests, packages, and publishes a GitHub Release
+  - rebuilds, retests, packages, publishes a GitHub Release, and
+    pushes the versioned PostgreSQL `18` Docker image to GitHub Packages
 - `Prepare Release`
   - manual workflow-dispatch helper
   - takes a human-chosen `major.minor` series such as `0.1`

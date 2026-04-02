@@ -11,6 +11,7 @@ env:
 
 permissions:
     contents: read
+    packages: write
 
 jobs:
     build-test-package:
@@ -150,3 +151,22 @@ jobs:
                     psql -U postgres -d postgres -Atqc \
                     "SELECT extname FROM pg_extension WHERE extname = 'psql_bm25s';" \
                     | grep -x 'psql_bm25s'
+
+            - name: Log in to GitHub Container Registry
+              if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+              uses: docker/login-action@v3
+              with:
+                  registry: ghcr.io
+                  username: ${{ github.actor }}
+                  password: ${{ secrets.GITHUB_TOKEN }}
+
+            - name: Publish CI Docker image to GitHub Packages
+              if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+              run: |
+                  image_name="ghcr.io/${GITHUB_REPOSITORY,,}"
+                  short_sha="$(printf '%s' "${GITHUB_SHA}" | cut -c1-12)"
+                  ./scripts/publish_docker_image.sh \
+                    --source-tag psql_bm25s:ci-pg18 \
+                    --target-image "${image_name}" \
+                    --tag pg18-main \
+                    --tag "pg18-sha-${short_sha}"
