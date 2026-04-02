@@ -190,6 +190,26 @@ These optimizations are committed and kept on this branch:
       win first, with a strong performance signal second
     - `installcheck` still passed after this change
 
+14. phrase-aware positive boolean-AST candidate planning
+    - positive boolean-AST planning was still broadening phrase terms too
+      early:
+      - `TERM` nodes inside shapes like `"foo bar" OR (baz AND qux)` were
+        using the generic posting-union collector instead of the narrower
+        phrase-token intersection collector
+    - the recursive positive-AST planner now reuses the phrase-aware term
+      collector for `TERM` nodes, so phrase terms inside positive ASTs keep
+      the same narrow seed they already use in the legacy raw-phrase path
+    - measured with a local warmed raw phrase-AST harness using identical
+      generated cases in baseline and candidate runs:
+      - `fiqa`: `+819.40%`
+      - `quora`: `+768.76%`
+    - candidate-set bounds were unchanged across baseline and candidate:
+      - `fiqa`: median bound `3506`, max bound `13789`
+      - `quora`: median bound `5651`, max bound `129451`
+    - added an integration regression for:
+      - `"cat bird" OR (cat AND feline)`
+    - `installcheck` still passed after this change
+
 ### Experiments completed and rejected
 
 These were tried locally and reverted because the signal was not good enough:

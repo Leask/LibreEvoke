@@ -358,6 +358,12 @@ static void psql_bm25s_am_collect_candidate_ids_from_query_ids(
     uint32_t **candidate_ids_out,
     size_t *candidate_len_out
 );
+static void psql_bm25s_am_collect_phrase_term_candidate_ids(
+    psql_bm25s_am_cache_entry *entry,
+    const psql_bm25s_query_term *term,
+    uint32_t **candidate_ids_out,
+    size_t *candidate_len_out
+);
 static void psql_bm25s_am_rank_candidate_ids(
     psql_bm25s_am_cache_entry *entry,
     const uint32_t *candidate_ids,
@@ -6598,34 +6604,17 @@ psql_bm25s_am_collect_positive_boolean_ast_candidate_ids(
 
     if (node->kind == PSQL_BM25S_QUERY_NODE_TERM)
     {
-        uint32_t *token_ids = NULL;
-        size_t token_len = 0;
-
         if (node->term_index >= query->len)
         {
             return PSQL_BM25S_ERR_INVALID;
         }
 
-        status = psql_bm25s_am_expand_query_term_ids(
+        psql_bm25s_am_collect_phrase_term_candidate_ids(
             entry,
             &query->terms[node->term_index],
-            &token_ids,
-            &token_len
-        );
-        if (status != PSQL_BM25S_OK)
-        {
-            return status;
-        }
-
-        psql_bm25s_am_collect_candidate_ids_from_query_ids(
-            entry,
-            token_ids,
-            token_len,
-            false,
             candidate_ids_out,
             candidate_len_out
         );
-        free(token_ids);
         *supported_out = true;
         return PSQL_BM25S_OK;
     }
