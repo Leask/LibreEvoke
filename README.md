@@ -144,7 +144,63 @@ Current matrix readout:
 
 ## Quick Start
 
-Build and install against the target PostgreSQL:
+You can get started in three ways:
+
+### 1. Install from GitHub Releases
+
+Download the package that matches your PostgreSQL major, OS, and
+architecture from:
+
+- <https://github.com/Intelligent-Internet/psql_bm25s/releases>
+
+Each release `.zip` is built with the PostgreSQL extension files staged
+under their final install paths. A simple install flow is:
+
+```bash
+curl -L -o psql_bm25s.zip \
+  https://github.com/Intelligent-Internet/psql_bm25s/releases/latest/download/<package>.zip
+unzip psql_bm25s.zip
+sudo rsync -a <package>/ /
+```
+
+Replace `<package>` with the actual archive directory name from the
+release, for example `psql_bm25s-v0.1.2-linux-x86_64-pg18`.
+
+After copying the files, restart PostgreSQL if needed, then enable the
+extension in the target database:
+
+```sql
+CREATE EXTENSION psql_bm25s;
+```
+
+### 2. Run the Docker image from GitHub Packages
+
+Prebuilt PostgreSQL 18 images are published to:
+
+- <https://github.com/orgs/Intelligent-Internet/packages?repo_name=psql_bm25s>
+
+Pull either the floating PG18 tag or a versioned release tag:
+
+```bash
+docker pull ghcr.io/intelligent-internet/psql_bm25s:pg18
+# or:
+docker pull ghcr.io/intelligent-internet/psql_bm25s:pg18-v0.1.2
+```
+
+Start PostgreSQL with the extension preinstalled:
+
+```bash
+docker run -d \
+  --name psql-bm25s-pg18 \
+  -e POSTGRES_PASSWORD=postgres \
+  -p 5432:5432 \
+  ghcr.io/intelligent-internet/psql_bm25s:pg18
+```
+
+The image init scripts create `psql_bm25s` in `postgres`, `template1`,
+and the optional `POSTGRES_DB` database on first boot.
+
+### 3. Build from source
 
 ```bash
 make
