@@ -151,6 +151,25 @@ These optimizations are committed and kept on this branch:
     - existing integration coverage for `cat OR bird AND missing` still
       passed under `installcheck`
 
+12. legacy raw phrase candidate pruning
+    - raw phrase queries previously fed the verified path with the full
+      `plan->positive_ids` union, even when a quoted phrase could be seeded
+      from a much narrower intersection of its component token postings
+    - for legacy raw phrase queries, collect candidate docs phrase-by-phrase:
+      - single term / prefix terms still use the normal candidate collector
+      - multi-token phrases sort their token ids by posting span, seed from
+        the rarest token, then intersect the remaining phrase tokens
+      - `MUST` phrase/term clauses intersect; in all-`SHOULD` queries they
+        union; `MUST_NOT` remains verification-only
+    - measured with a local warmed raw phrase harness:
+      - `scifact`: `+1064.79%`
+      - `scidocs`: `+1382.10%`
+    - on larger local phrase harnesses, the pre-change baseline repeatedly
+      failed in the raw verified phrase path (`invalid psql_bm25s index
+      metapage` / `truncated psql_bm25s index payload`), while the narrowed
+      candidate path completed on `arguana`, `fiqa`, and `quora`
+    - `installcheck` still passed after this change
+
 ### Experiments completed and rejected
 
 These were tried locally and reverted because the signal was not good enough:
