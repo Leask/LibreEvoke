@@ -258,6 +258,26 @@ These optimizations are committed and kept on this branch:
       - `fiqa` phrase-AST operator scan: `+44.33%`
     - `installcheck` still passed after this change
 
+17. precomputed query token lengths in normalized verification paths
+    - after moving phrase / verified checks onto direct `text[]` matching,
+      the next repeated cost was still visible inside the hot comparison
+      loop:
+      - `strlen(term->tokens[j])`
+      - repeated across prefix matching and direct array verification
+    - query terms now carry `token_lens` alongside `tokens`, and the
+      normalization path keeps both arrays in sync after token filtering /
+      shrinking
+    - this removes repeated string-length work from the verifier and also
+      fixes a correctness hole where normalized tokens could otherwise leave
+      stale cached lengths behind
+    - measured with warmed local phrase/phrase-AST harnesses against
+      `1956c3f` (the previous committed verifier baseline):
+      - `fiqa` raw phrase-AST query: `+4.17%`
+      - `quora` raw phrase-AST query: `+5.58%`
+      - `fiqa` phrase-AST operator scan: `+3.12%`
+      - `quora` phrase-AST operator scan: `+12.81%`
+    - `installcheck` still passed after this change
+
 ### Experiments completed and rejected
 
 These were tried locally and reverted because the signal was not good enough:

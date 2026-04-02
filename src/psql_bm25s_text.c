@@ -602,6 +602,10 @@ psql_bm25s_normalize_query(
             if (keep)
             {
                 term->tokens[out_tokens++] = term->tokens[j];
+                if (term->token_lens != NULL)
+                {
+                    term->token_lens[out_tokens - 1] = strlen(normalized);
+                }
             }
         }
 
@@ -615,6 +619,7 @@ psql_bm25s_normalize_query(
         {
             old_to_new[i] = SIZE_MAX;
             free(term->tokens);
+            free(term->token_lens);
         }
     }
 

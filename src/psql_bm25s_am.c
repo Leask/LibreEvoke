@@ -4179,6 +4179,20 @@ psql_bm25s_am_text_datum_matches_token(
     return matched;
 }
 
+static inline size_t
+psql_bm25s_am_query_term_token_len(
+    const psql_bm25s_query_term *term,
+    size_t index
+)
+{
+    if (term->token_lens != NULL)
+    {
+        return term->token_lens[index];
+    }
+
+    return strlen(term->tokens[index]);
+}
+
 static bool
 psql_bm25s_am_term_matches_doc_array(
     Datum *datums,
@@ -4196,7 +4210,7 @@ psql_bm25s_am_term_matches_doc_array(
 
     if (term->len == 1)
     {
-        size_t token_len = strlen(term->tokens[0]);
+        size_t token_len = psql_bm25s_am_query_term_token_len(term, 0);
 
         for (i = 0; i < doc_len; i++)
         {
@@ -4222,17 +4236,14 @@ psql_bm25s_am_term_matches_doc_array(
 
         for (j = 0; j < term->len; j++)
         {
-            size_t token_len;
-
             if (nulls[i + j])
             {
                 ereport(ERROR, (errmsg("document tokens cannot contain NULL elements")));
             }
-            token_len = strlen(term->tokens[j]);
             if (!psql_bm25s_am_text_datum_matches_token(
                     datums[i + j],
                     term->tokens[j],
-                    token_len))
+                    psql_bm25s_am_query_term_token_len(term, j)))
             {
                 phrase_match = false;
                 break;
@@ -5919,7 +5930,7 @@ psql_bm25s_am_expand_query_term_ids(
     }
     else if (term->kind == PSQL_BM25S_QUERY_PREFIX)
     {
-        size_t prefix_len = strlen(term->tokens[0]);
+        size_t prefix_len = psql_bm25s_am_query_term_token_len(term, 0);
 
         for (i = lower; i < entry->index.vocab_size; i++)
         {
@@ -7602,7 +7613,7 @@ psql_bm25s_am_mark_query_term_matches(
 
     if (term->kind == PSQL_BM25S_QUERY_PREFIX)
     {
-        size_t prefix_len = strlen(term->tokens[0]);
+        size_t prefix_len = psql_bm25s_am_query_term_token_len(term, 0);
 
         for (i = 0; i < doc_len; i++)
         {

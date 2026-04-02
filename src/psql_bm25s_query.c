@@ -52,6 +52,7 @@ psql_bm25s_query_term_free(psql_bm25s_query_term *term)
         }
         free(term->tokens);
     }
+    free(term->token_lens);
 
     memset(term, 0, sizeof(*term));
 }
@@ -92,8 +93,10 @@ psql_bm25s_query_term_clone(
     }
 
     clone_out->tokens = malloc(sizeof(*clone_out->tokens) * term->len);
-    if (clone_out->tokens == NULL)
+    clone_out->token_lens = malloc(sizeof(*clone_out->token_lens) * term->len);
+    if (clone_out->tokens == NULL || clone_out->token_lens == NULL)
     {
+        psql_bm25s_query_term_free(clone_out);
         return PSQL_BM25S_ERR_NOMEM;
     }
 
@@ -101,7 +104,9 @@ psql_bm25s_query_term_clone(
     {
         size_t token_len;
 
-        token_len = strlen(term->tokens[i]);
+        token_len = term->token_lens != NULL ?
+            term->token_lens[i] :
+            strlen(term->tokens[i]);
         clone_out->tokens[i] = malloc(token_len + 1);
         if (clone_out->tokens[i] == NULL)
         {
@@ -109,6 +114,7 @@ psql_bm25s_query_term_clone(
             return PSQL_BM25S_ERR_NOMEM;
         }
         memcpy(clone_out->tokens[i], term->tokens[i], token_len + 1);
+        clone_out->token_lens[i] = token_len;
     }
 
     return PSQL_BM25S_OK;
@@ -418,15 +424,18 @@ psql_bm25s_split_phrase(
     const char *start,
     size_t len,
     char ***tokens_out,
+    size_t **token_lens_out,
     size_t *len_out
 )
 {
     const char *cursor = start;
     const char *end = start + len;
     char **tokens = NULL;
+    size_t *token_lens = NULL;
     size_t token_len = 0;
 
     *tokens_out = NULL;
+    *token_lens_out = NULL;
     *len_out = 0;
 
     while (cursor < end)
@@ -434,6 +443,7 @@ psql_bm25s_split_phrase(
         const char *term_start;
         size_t span_len;
         char **new_tokens;
+        size_t *new_token_lens;
         char *token;
 
         while (cursor < end && isspace((unsigned char) *cursor))
@@ -461,11 +471,13 @@ psql_bm25s_split_phrase(
                 free(tokens[i]);
             }
             free(tokens);
+            free(token_lens);
             return PSQL_BM25S_ERR_NOMEM;
         }
 
-        new_tokens = realloc(tokens, sizeof(*tokens) * (token_len + 1));
-        if (new_tokens == NULL)
+        new_tokens = malloc(sizeof(*tokens) * (token_len + 1));
+        new_token_lens = malloc(sizeof(*token_lens) * (token_len + 1));
+        if (new_tokens == NULL || new_token_lens == NULL)
         {
             size_t i;
 
@@ -475,20 +487,34 @@ psql_bm25s_split_phrase(
                 free(tokens[i]);
             }
             free(tokens);
+            free(token_lens);
+            free(new_tokens);
+            free(new_token_lens);
             return PSQL_BM25S_ERR_NOMEM;
         }
 
+        if (token_len > 0)
+        {
+            memcpy(new_tokens, tokens, sizeof(*tokens) * token_len);
+            memcpy(new_token_lens, token_lens, sizeof(*token_lens) * token_len);
+        }
+        free(tokens);
+        free(token_lens);
         tokens = new_tokens;
+        token_lens = new_token_lens;
         tokens[token_len++] = token;
+        token_lens[token_len - 1] = span_len;
     }
 
     if (token_len == 0)
     {
         free(tokens);
+        free(token_lens);
         return PSQL_BM25S_ERR_INVALID;
     }
 
     *tokens_out = tokens;
+    *token_lens_out = token_lens;
     *len_out = token_len;
     return PSQL_BM25S_OK;
 }
@@ -570,6 +596,7 @@ psql_bm25s_tokenize_query_string(
                 start,
                 (size_t) (cursor - start),
                 &token.term.tokens,
+                &token.term.token_lens,
                 &token.term.len
             );
             if (status != PSQL_BM25S_OK)
@@ -628,8 +655,10 @@ psql_bm25s_tokenize_query_string(
                 }
 
                 token.term.tokens = malloc(sizeof(*token.term.tokens));
-                if (token.term.tokens == NULL)
+                token.term.token_lens = malloc(sizeof(*token.term.token_lens));
+                if (token.term.tokens == NULL || token.term.token_lens == NULL)
                 {
+                    psql_bm25s_query_token_free(&token);
                     psql_bm25s_query_tokens_free(tokens, len);
                     return PSQL_BM25S_ERR_NOMEM;
                 }
@@ -640,6 +669,7 @@ psql_bm25s_tokenize_query_string(
                     psql_bm25s_query_tokens_free(tokens, len);
                     return PSQL_BM25S_ERR_NOMEM;
                 }
+                token.term.token_lens[0] = span_len;
                 token.term.len = 1;
             }
         }

@@ -31,6 +31,7 @@ typedef struct psql_bm25s_query_term
     psql_bm25s_query_term_kind kind;
     psql_bm25s_query_occur occur;
     char **tokens;
+    size_t *token_lens;
     size_t len;
 } psql_bm25s_query_term;
 
