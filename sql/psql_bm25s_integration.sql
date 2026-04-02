@@ -208,6 +208,22 @@ FROM public.psql_bm25s_search_query_result(
 );
 
 SELECT *
+FROM public.psql_bm25s_search_query_result(
+    'bm25_it.docs_tokens_bm25_idx'::regclass,
+    'cat AND NOT (bird OR dog)',
+    3,
+    NULL
+);
+
+SELECT *
+FROM public.psql_bm25s_search_query_result(
+    'bm25_it.docs_tokens_bm25_idx'::regclass,
+    '"cat bird" OR (cat AND feline)',
+    3,
+    NULL
+);
+
+SELECT *
 FROM public.psql_bm25s_search_query_result_cfg(
     'bm25_it.docs_tokens_bm25_idx'::regclass,
     'CAT and BIRD',
@@ -772,6 +788,16 @@ ORDER BY id;
 
 SELECT id
 FROM bm25_it.docs_tokens
+WHERE tokens @@ 'cat AND NOT (bird OR dog)'
+ORDER BY id;
+
+SELECT id
+FROM bm25_it.docs_tokens
+WHERE tokens @@ '"cat bird" OR (cat AND feline)'
+ORDER BY id;
+
+SELECT id
+FROM bm25_it.docs_tokens
 WHERE tokens @@ 'NOT bird'
 ORDER BY id;
 
@@ -832,6 +858,12 @@ WHERE tokens @@ 'cat'
 ORDER BY tokens <=> ARRAY['bird','cat','missing']::text[] ASC
 LIMIT 2;
 
+SELECT id
+FROM bm25_it.docs_tokens
+WHERE tokens @@ '"cat bird" OR (cat AND feline)'
+ORDER BY tokens <=> ARRAY['cat','bird','feline']::text[] ASC
+LIMIT 2;
+
 COPY (
     SELECT id
     FROM bm25_it.docs_tokens
@@ -846,6 +878,78 @@ COPY (
         )
     ) ASC
     LIMIT 2
+) TO STDOUT;
+
+RESET enable_bitmapscan;
+RESET enable_seqscan;
+
+CREATE TABLE docs_tokens_candidate (
+    id int primary key,
+    tokens text[] not null
+);
+
+INSERT INTO docs_tokens_candidate VALUES
+    (1, ARRAY['cat']),
+    (2, ARRAY['cat','bird']),
+    (3, ARRAY['dog']),
+    (4, ARRAY['fish']),
+    (5, ARRAY['horse']),
+    (6, ARRAY['goat']),
+    (7, ARRAY['lizard']),
+    (8, ARRAY['whale']);
+
+CREATE INDEX docs_tokens_candidate_bm25_idx
+    ON docs_tokens_candidate USING psql_bm25s (tokens)
+    WITH (method = 'lucene', idf_method = 'lucene', k1 = 1.5, b = 0.75, delta = 0.5);
+
+SET enable_seqscan = off;
+SET enable_bitmapscan = off;
+
+COPY (
+    SELECT id
+    FROM bm25_it.docs_tokens_candidate
+    WHERE tokens @@ 'cat'
+    ORDER BY tokens <=> ARRAY['bird']::text[] ASC
+    LIMIT 2
+) TO STDOUT;
+
+RESET enable_bitmapscan;
+RESET enable_seqscan;
+
+CREATE TABLE docs_tokens_candidate_mid (
+    id int primary key,
+    tokens text[] not null
+);
+
+INSERT INTO docs_tokens_candidate_mid VALUES
+    (1, ARRAY['common','alpha']),
+    (2, ARRAY['common','beta']),
+    (3, ARRAY['common','gamma']),
+    (4, ARRAY['common','delta']),
+    (5, ARRAY['rare','epsilon']),
+    (6, ARRAY['rare2','zeta']),
+    (7, ARRAY['rare3','eta']),
+    (8, ARRAY['rare4','theta']);
+
+CREATE INDEX docs_tokens_candidate_mid_bm25_idx
+    ON docs_tokens_candidate_mid USING psql_bm25s (tokens)
+    WITH (
+        method = 'lucene',
+        idf_method = 'lucene',
+        k1 = 1.5,
+        b = 0.75,
+        delta = 0.5
+    );
+
+SET enable_seqscan = off;
+SET enable_bitmapscan = off;
+
+COPY (
+    SELECT id
+    FROM bm25_it.docs_tokens_candidate_mid
+    WHERE tokens @@ 'common'
+    ORDER BY tokens <=> ARRAY['alpha','common']::text[] ASC
+    LIMIT 4
 ) TO STDOUT;
 
 RESET enable_bitmapscan;
@@ -1318,6 +1422,39 @@ FROM public.psql_bm25s_search_ids_result(
     3,
     NULL
 );
+
+CREATE TABLE docs_ids_ties (
+    id integer PRIMARY KEY,
+    token_ids integer[] NOT NULL
+);
+
+INSERT INTO docs_ids_ties VALUES
+    (1, ARRAY[0]),
+    (2, ARRAY[0]),
+    (3, ARRAY[0]),
+    (4, ARRAY[1]);
+
+CREATE INDEX docs_ids_ties_bm25_idx
+ON docs_ids_ties USING psql_bm25s (token_ids)
+WITH (
+    method = 'lucene',
+    idf_method = 'lucene',
+    k1 = 1.5,
+    b = 0.75,
+    delta = 0.5,
+    create_empty_token = true,
+    auto_maintain = false
+);
+
+COPY (
+    SELECT doc_ids::text || '|' || scores::text AS tie_result
+    FROM public.psql_bm25s_search_ids_result(
+        'bm25_it.docs_ids_ties_bm25_idx'::regclass,
+        ARRAY[0],
+        2,
+        NULL
+    )
+) TO STDOUT;
 
 CREATE TABLE docs_ids_auto_txn (
     id int primary key,

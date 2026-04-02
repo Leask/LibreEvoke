@@ -1,6 +1,6 @@
 # psql_bm25s Technical Report (Draft)
 
-Date: 2026-03-31
+Date: 2026-04-02
 Status: Draft
 
 ## Abstract
@@ -337,7 +337,8 @@ Responsibilities:
 - BM25-family scoring logic
 - corpus statistics
 - sparse postings and score storage
-- top-k retrieval
+- exact top-k retrieval
+- bounded and subset-aware collector paths for ordered scans
 - exact-score rescoring support for mutable maintenance
 
 This is the layer that stays closest to the `bm25s` retrieval model.
@@ -390,6 +391,9 @@ Responsibilities:
 - canonical exact retrieval over stored indexes
 - ordered scans through `<=>`
 - predicate scans through `@@`
+- candidate-set planning for boolean, verified, and phrase queries
+- candidate-restricted ranking and deferred ranking for large subsets
+- phrase and grouped-query pruning before heap verification
 - mutable-workload maintenance
 - maintenance introspection and recommendation
 
@@ -421,6 +425,10 @@ in this project and are the primary performance path. Other SQL
 surfaces exist for usability, but the `_result(...)` functions are the
 right reference point for exactness and benchmarking.
 
+This separation was reinforced by the ParadeDB comparisons: richer
+operator surfaces are useful, but the system still needs one explicit
+canonical retrieval contract.
+
 ### 5.3 SQL convenience surfaces
 
 On top of the canonical path, the extension adds:
@@ -435,6 +443,11 @@ On top of the canonical path, the extension adds:
 
 These surfaces are designed so that convenience features do not replace
 the exact canonical path as the semantic center of the system.
+
+The emphasis on SQL-visible ranked scans and operator ergonomics was
+strengthened by the ParadeDB studies. The project kept those ideas, but
+attached them to the native access-method path instead of a SQL- or
+planner-heavy retrieval core.
 
 ### 5.4 Canonical query complexity inside PostgreSQL
 
@@ -458,6 +471,45 @@ $$
 
 plus PostgreSQL-specific constant factors for executor interaction and
 result materialization.
+
+### 5.5 Execution specialization without semantic drift
+
+The formulas above define the retrieval contract. The current project
+does not change those formulas in order to get speedups. The newer
+performance work instead specializes the execution paths that decide
+which documents reach ranking and how much ranking work is actually
+performed.
+
+The main practical patterns are:
+
+- bounded collectors on ordered and deferred-ranking paths
+- candidate-restricted ranking when filters or grouped queries already
+  expose a narrow candidate set
+- narrower boolean planning for common `MUST`, `MUST OR`, and positive
+  AST shapes
+- phrase and verified-query paths that prune candidate sets before
+  verification instead of ranking broad positive supersets
+
+These changes matter because PostgreSQL convenience surfaces are not all
+the same shape. A small phrase query, a filtered ordered scan, and a
+full-corpus exact `_result(...)` lookup all preserve the same BM25-family
+semantics, but they should not necessarily pay the same planning or
+ranking costs.
+
+So the design rule is:
+
+- keep the canonical BM25 score definition fixed
+- narrow candidate sets as early as correctness allows
+- use bounded ranking paths when the query shape already imposes a
+  natural bound
+
+This is the main execution-design refinement that emerged after the
+initial mainline implementation.
+
+This was also the clearest practical lesson absorbed from the
+ParadeDB and Tantivy comparisons: the largest wins came from bounded
+collectors, earlier candidate narrowing, and query-shape-aware
+execution, not from changing the BM25 formulas themselves.
 
 This distinction explains a recurring benchmark pattern: the extension
 remains strong on larger or heavier workloads, while fixed database
@@ -518,6 +570,11 @@ reloptions such as:
 The key idea is to defer some maintenance work when the pending state
 is still small enough to preserve exact reads through a bounded overlay.
 
+The broader decision to make mutable behavior policy-bounded and
+explicitly database-facing was strengthened by the VectorChord-BM25 and
+ParadeDB comparisons, both of which highlighted that maintenance
+strategy and read performance cannot be treated as independent concerns.
+
 ### 6.5 Exact base-plus-delta overlays
 
 The project extends the static payload model with exact bounded
@@ -547,6 +604,11 @@ The extension exposes maintenance state and policy helpers, including:
 
 This is an explicitly database-oriented addition. The intent is to make
 index maintenance observable and tunable rather than hidden.
+
+That operational emphasis was reinforced by the VectorChord-BM25 and
+ParadeDB studies, which both showed that mutable search indexes need
+clear maintenance-state visibility rather than opaque background
+behavior.
 
 ### 6.7 Exactness of the mutable overlay design
 
@@ -754,8 +816,8 @@ exact read path.
 
 ### 8.1 Current benchmark authority
 
-The current cross-engine benchmark authority is the PG18 `15 x 5` BEIR
-matrix captured on `2026-03-31`. It compares:
+The current cross-engine benchmark authority is the refreshed PG18
+`15 x 5` BEIR matrix published on `2026-04-02`. It compares:
 
 - upstream Python `bm25s`
 - `psql_bm25s ids`
@@ -766,16 +828,25 @@ matrix captured on `2026-03-31`. It compares:
 Run shape:
 
 - all 15 BEIR datasets used in the BM25S benchmark set
-- one dataset-engine task per VM
 - Google Cloud `us-east4-a`
 - `n2-standard-16`
 - PostgreSQL `18`
 - local uploaded dataset cache
 - `top_k = 1000`
+- base matrix: `2026-03-31` full `15 x 5`, one dataset-engine task per VM
+- refresh matrix: `2026-04-02` `psql_bm25s ids/text[]` rerun on the same
+  GCP PG18 shape
 
-The rolled-up current matrix was checked against the raw per-task
-archive in `docs/performance/data/raw/pg18-beir-extension-matrix-2026-03-31/`.
-All `75/75` dataset-engine cells matched exactly on:
+The rolled-up current matrix was checked against the paired raw archives
+in:
+
+- `docs/performance/data/raw/pg18-beir-extension-matrix-2026-03-31/`
+- `docs/performance/data/raw/pg18-beir-psql-only-tantivy-2026-04-02/`
+
+The refreshed matrix keeps `45/75` upstream / `pg_search` /
+`vchord_bm25` cells from the stable `2026-03-31` PG18 run and replaces
+`30/75` `psql_bm25s` cells with the `2026-04-02` rerun. All `75/75`
+dataset-engine cells matched exactly on:
 
 - `stats`
 - `build_ms`
@@ -793,32 +864,32 @@ Current query-throughput matrix, with dataset size and QPS:
 
 | Dataset | Docs | Queries | upstream `bm25s` QPS | `psql_bm25s ids` QPS | `psql_bm25s text[]` QPS | `pg_search` QPS | `vchord_bm25` QPS |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `arguana` | 8,674 | 1,406 | 1158.34 | 1141.17 | 1094.53 | 115.94 | 78.77 |
-| `climate-fever` | 5,416,593 | 1,535 | 3.04 | 39.66 | 38.27 | 2.84 | 5.25 |
-| `cqadupstack` | 457,199 | 13,145 | 111.56 | 321.27 | 233.90 | 13.99 | 60.51 |
-| `dbpedia-entity` | 4,635,922 | 467 | 3.47 | 88.66 | 66.33 | 5.21 | 23.66 |
-| `fever` | 5,416,568 | 123,142 | 3.15 | 67.94 | 72.05 | 5.62 | 12.13 |
-| `fiqa` | 57,638 | 6,648 | 810.51 | 984.26 | 900.86 | 17.76 | 190.57 |
-| `hotpotqa` | 5,233,329 | 97,852 | 4.16 | 56.61 | 47.53 | 3.42 | 9.31 |
-| `msmarco` | 8,841,823 | 509,962 | 1.61 | 59.73 | 46.53 | 4.44 | 18.20 |
-| `nfcorpus` | 3,633 | 3,237 | 3155.35 | 3382.96 | 3234.63 | 1132.17 | 1252.75 |
-| `nq` | 2,681,468 | 3,452 | 10.55 | 115.96 | 116.98 | 6.28 | 21.96 |
-| `quora` | 522,931 | 15,000 | 90.56 | 448.25 | 445.23 | 13.26 | 154.36 |
-| `scidocs` | 25,657 | 1,000 | 1203.09 | 1373.32 | 1432.67 | 17.89 | 367.04 |
-| `scifact` | 5,183 | 1,109 | 2964.86 | 2203.32 | 2181.21 | 500.04 | 629.42 |
-| `trec-covid` | 171,332 | 50 | 210.50 | 160.74 | 133.04 | 8.75 | 75.66 |
-| `webis-touche2020` | 382,545 | 49 | 240.36 | 75.82 | 69.74 | 8.14 | 86.04 |
+| `arguana` | 8,674 | 1,406 | 1158.34 | 1402.63 | 1112.01 | 115.94 | 78.77 |
+| `climate-fever` | 5,416,593 | 1,535 | 3.04 | 57.78 | 50.75 | 2.84 | 5.25 |
+| `cqadupstack` | 457,199 | 13,145 | 111.56 | 443.13 | 438.42 | 13.99 | 60.51 |
+| `dbpedia-entity` | 4,635,922 | 467 | 3.47 | 128.19 | 91.19 | 5.21 | 23.66 |
+| `fever` | 5,416,568 | 123,142 | 3.15 | 97.56 | 80.15 | 5.62 | 12.13 |
+| `fiqa` | 57,638 | 6,648 | 810.51 | 1409.52 | 1186.41 | 17.76 | 190.57 |
+| `hotpotqa` | 5,233,329 | 97,852 | 4.16 | 55.40 | 49.86 | 3.42 | 9.31 |
+| `msmarco` | 8,841,823 | 509,962 | 1.61 | 96.67 | 82.13 | 4.44 | 18.20 |
+| `nfcorpus` | 3,633 | 3,237 | 3155.35 | 3373.94 | 3326.96 | 1132.17 | 1252.75 |
+| `nq` | 2,681,468 | 3,452 | 10.55 | 174.34 | 176.69 | 6.28 | 21.96 |
+| `quora` | 522,931 | 15,000 | 90.56 | 637.98 | 619.64 | 13.26 | 154.36 |
+| `scidocs` | 25,657 | 1,000 | 1203.09 | 1835.85 | 1614.92 | 17.89 | 367.04 |
+| `scifact` | 5,183 | 1,109 | 2964.86 | 2557.47 | 2240.18 | 500.04 | 629.42 |
+| `trec-covid` | 171,332 | 50 | 210.50 | 191.94 | 154.48 | 8.75 | 75.66 |
+| `webis-touche2020` | 382,545 | 49 | 240.36 | 82.97 | 74.10 | 8.14 | 86.04 |
 
 Scale-versus-throughput view:
 
-![QPS vs dataset scale](performance/reports/pg18-qps-vs-dataset-scale-2026-03-31.svg)
+![QPS vs dataset scale](performance/reports/pg18-qps-vs-dataset-scale-2026-04-02.svg)
 
 Summary readout:
 
-- `psql_bm25s ids` beat upstream on `11/15` datasets and had the
-  strongest median query-throughput ratio at `2.88x`.
+- `psql_bm25s ids` beat upstream on `12/15` datasets and had the
+  strongest median query-throughput ratio at `3.97x`.
 - `psql_bm25s text[]` also beat upstream on `11/15` datasets, with a
-  `2.10x` median ratio and a higher build cost than `ids`.
+  `3.93x` median ratio and a higher build cost than `ids`.
 - `pg_search` beat upstream on `3/15` datasets and had the weakest
   suite median at `0.17x`.
 - `vchord_bm25` beat upstream on `7/15` datasets and materially
@@ -834,32 +905,32 @@ Current build-time matrix:
 
 | Dataset | Docs | Queries | upstream `bm25s` build | `psql_bm25s ids` build | `psql_bm25s text[]` build | `pg_search` build | `vchord_bm25` build |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `nfcorpus` | 3,633 | 3,237 | 167ms | 85ms | 122ms | 254ms | 326ms |
-| `scifact` | 5,183 | 1,109 | 224ms | 106ms | 156ms | 326ms | 449ms |
-| `arguana` | 8,674 | 1,406 | 318ms | 109ms | 175ms | 376ms | 448ms |
-| `scidocs` | 25,657 | 1,000 | 974ms | 409ms | 758ms | 490ms | 1.10s |
-| `fiqa` | 57,638 | 6,648 | 1.88s | 692ms | 1.05s | 705ms | 1.32s |
-| `trec-covid` | 171,332 | 50 | 6.67s | 2.78s | 4.38s | 2.86s | 3.80s |
-| `webis-touche2020` | 382,545 | 49 | 21.18s | 10.03s | 16.12s | 10.65s | 13.39s |
-| `cqadupstack` | 457,199 | 13,145 | 15.68s | 5.87s | 10.13s | 7.21s | 19.56s |
-| `quora` | 522,931 | 15,000 | 5.80s | 802ms | 1.07s | 936ms | 1.69s |
-| `nq` | 2,681,468 | 3,452 | 1.2m | 25.10s | 40.36s | 31.46s | 55.57s |
-| `dbpedia-entity` | 4,635,922 | 467 | 1.7m | 28.45s | 46.47s | 40.73s | 1.9m |
-| `hotpotqa` | 5,233,329 | 97,852 | 1.8m | 31.40s | 49.49s | 41.97s | 1.9m |
-| `fever` | 5,416,568 | 123,142 | 2.6m | 54.56s | 1.6m | 1.2m | 2.7m |
-| `climate-fever` | 5,416,593 | 1,535 | 2.7m | 54.94s | 1.6m | 1.2m | 2.5m |
-| `msmarco` | 8,841,823 | 509,962 | 3.2m | 57.12s | 1.6m | 1.2m | 1.7m |
+| `nfcorpus` | 3,633 | 3,237 | 167ms | 82ms | 113ms | 254ms | 326ms |
+| `scifact` | 5,183 | 1,109 | 224ms | 99ms | 150ms | 326ms | 449ms |
+| `arguana` | 8,674 | 1,406 | 318ms | 101ms | 168ms | 376ms | 448ms |
+| `scidocs` | 25,657 | 1,000 | 974ms | 395ms | 633ms | 490ms | 1.10s |
+| `fiqa` | 57,638 | 6,648 | 1.88s | 672ms | 1.06s | 705ms | 1.32s |
+| `trec-covid` | 171,332 | 50 | 6.67s | 2.65s | 4.61s | 2.86s | 3.80s |
+| `webis-touche2020` | 382,545 | 49 | 21.18s | 9.84s | 16.51s | 10.65s | 13.39s |
+| `cqadupstack` | 457,199 | 13,145 | 15.68s | 5.83s | 9.29s | 7.21s | 19.56s |
+| `quora` | 522,931 | 15,000 | 5.80s | 788ms | 1.06s | 936ms | 1.69s |
+| `nq` | 2,681,468 | 3,452 | 1.2m | 23.71s | 40.80s | 31.46s | 55.57s |
+| `dbpedia-entity` | 4,635,922 | 467 | 1.7m | 26.37s | 45.05s | 40.73s | 1.9m |
+| `hotpotqa` | 5,233,329 | 97,852 | 1.8m | 30.79s | 50.38s | 41.97s | 1.9m |
+| `fever` | 5,416,568 | 123,142 | 2.6m | 52.83s | 1.6m | 1.2m | 2.7m |
+| `climate-fever` | 5,416,593 | 1,535 | 2.7m | 52.74s | 1.5m | 1.2m | 2.5m |
+| `msmarco` | 8,841,823 | 509,962 | 3.2m | 56.06s | 1.5m | 1.2m | 1.7m |
 
 Scale-versus-build-time view:
 
-![Index build time vs dataset scale](performance/reports/pg18-build-vs-dataset-scale-2026-03-31.svg)
+![Index build time vs dataset scale](performance/reports/pg18-build-vs-dataset-scale-2026-04-02.svg)
 
 Build-side readout:
 
 - `psql_bm25s ids` was faster than upstream on `15/15` datasets and had
-  the strongest build-side median ratio at `0.35x` of upstream.
+  the strongest build-side median ratio at `0.34x` of upstream.
 - `psql_bm25s text[]` was also faster than upstream on `15/15`
-  datasets, with a `0.58x` median build ratio.
+  datasets, with a `0.56x` median build ratio.
 - `pg_search` beat upstream on `12/15` datasets and remained
   competitive on build time, even though it lagged badly on query
   throughput.
@@ -870,8 +941,8 @@ Build-side readout:
 Total build-time summary:
 
 - upstream Python `bm25s`: `848046.35 ms`
-- `psql_bm25s ids`: `272449.89 ms`
-- `psql_bm25s text[]`: `453282.04 ms`
+- `psql_bm25s ids`: `262955.79 ms`
+- `psql_bm25s text[]`: `443975.35 ms`
 - `pg_search`: `356944.25 ms`
 - `vchord_bm25`: `739014.63 ms`
 
@@ -910,7 +981,31 @@ It is a database-oriented system design that preserves the BM25
 contract while adding the storage, maintenance, and operational
 properties that a PostgreSQL extension must have.
 
-## References
+## 11. Competitive Analysis
+
+The detailed competitor-review material is maintained separately from
+this report so that the main technical narrative stays focused on the
+project's retrieval model, storage design, maintenance strategy, and
+measured benchmark position.
+
+We are grateful to the maintainers and contributors of these open-source
+projects. Their public designs, implementations, benchmarks, and
+documentation helped sharpen this project's thinking, and they provided
+substantial practical inspiration for many details in API design,
+execution-path shaping, maintenance visibility, and performance
+optimization.
+
+The analysis index is here:
+
+- [`docs/analysis/README.md`](analysis/README.md)
+
+Detailed reports:
+
+- [`Competitive_Analysis_VectorChord_BM25.md`](analysis/reports/Competitive_Analysis_VectorChord_BM25.md)
+- [`Competitive_Analysis_ParadeDB.md`](analysis/reports/Competitive_Analysis_ParadeDB.md)
+- [`Competitive_Analysis_ParadeDB_Tantivy.md`](analysis/reports/Competitive_Analysis_ParadeDB_Tantivy.md)
+
+## 12. References
 
 - BM25S technical report:
   <https://arxiv.org/abs/2407.03618>
@@ -918,3 +1013,9 @@ properties that a PostgreSQL extension must have.
   <https://github.com/xhluca/bm25s>
 - `psql_bm25s` project repository:
   <https://github.com/Intelligent-Internet/psql_bm25s>
+- VectorChord-BM25 repository:
+  <https://github.com/tensorchord/VectorChord-bm25>
+- ParadeDB repository:
+  <https://github.com/paradedb/paradedb>
+- ParadeDB Tantivy fork:
+  <https://github.com/paradedb/tantivy>

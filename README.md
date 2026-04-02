@@ -102,40 +102,40 @@ Current performance matrix, with dataset size and QPS:
 
 | Dataset | Docs | Queries | upstream `bm25s` QPS | `psql_bm25s ids` QPS | `psql_bm25s text[]` QPS | `pg_search` QPS | `vchord_bm25` QPS |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `arguana` | 8,674 | 1,406 | 1158.34 | 1141.17 | 1094.53 | 115.94 | 78.77 |
-| `climate-fever` | 5,416,593 | 1,535 | 3.04 | 39.66 | 38.27 | 2.84 | 5.25 |
-| `cqadupstack` | 457,199 | 13,145 | 111.56 | 321.27 | 233.90 | 13.99 | 60.51 |
-| `dbpedia-entity` | 4,635,922 | 467 | 3.47 | 88.66 | 66.33 | 5.21 | 23.66 |
-| `fever` | 5,416,568 | 123,142 | 3.15 | 67.94 | 72.05 | 5.62 | 12.13 |
-| `fiqa` | 57,638 | 6,648 | 810.51 | 984.26 | 900.86 | 17.76 | 190.57 |
-| `hotpotqa` | 5,233,329 | 97,852 | 4.16 | 56.61 | 47.53 | 3.42 | 9.31 |
-| `msmarco` | 8,841,823 | 509,962 | 1.61 | 59.73 | 46.53 | 4.44 | 18.20 |
-| `nfcorpus` | 3,633 | 3,237 | 3155.35 | 3382.96 | 3234.63 | 1132.17 | 1252.75 |
-| `nq` | 2,681,468 | 3,452 | 10.55 | 115.96 | 116.98 | 6.28 | 21.96 |
-| `quora` | 522,931 | 15,000 | 90.56 | 448.25 | 445.23 | 13.26 | 154.36 |
-| `scidocs` | 25,657 | 1,000 | 1203.09 | 1373.32 | 1432.67 | 17.89 | 367.04 |
-| `scifact` | 5,183 | 1,109 | 2964.86 | 2203.32 | 2181.21 | 500.04 | 629.42 |
-| `trec-covid` | 171,332 | 50 | 210.50 | 160.74 | 133.04 | 8.75 | 75.66 |
-| `webis-touche2020` | 382,545 | 49 | 240.36 | 75.82 | 69.74 | 8.14 | 86.04 |
+| `arguana` | 8,674 | 1,406 | 1158.34 | 1402.63 | 1112.01 | 115.94 | 78.77 |
+| `climate-fever` | 5,416,593 | 1,535 | 3.04 | 57.78 | 50.75 | 2.84 | 5.25 |
+| `cqadupstack` | 457,199 | 13,145 | 111.56 | 443.13 | 438.42 | 13.99 | 60.51 |
+| `dbpedia-entity` | 4,635,922 | 467 | 3.47 | 128.19 | 91.19 | 5.21 | 23.66 |
+| `fever` | 5,416,568 | 123,142 | 3.15 | 97.56 | 80.15 | 5.62 | 12.13 |
+| `fiqa` | 57,638 | 6,648 | 810.51 | 1409.52 | 1186.41 | 17.76 | 190.57 |
+| `hotpotqa` | 5,233,329 | 97,852 | 4.16 | 55.40 | 49.86 | 3.42 | 9.31 |
+| `msmarco` | 8,841,823 | 509,962 | 1.61 | 96.67 | 82.13 | 4.44 | 18.20 |
+| `nfcorpus` | 3,633 | 3,237 | 3155.35 | 3373.94 | 3326.96 | 1132.17 | 1252.75 |
+| `nq` | 2,681,468 | 3,452 | 10.55 | 174.34 | 176.69 | 6.28 | 21.96 |
+| `quora` | 522,931 | 15,000 | 90.56 | 637.98 | 619.64 | 13.26 | 154.36 |
+| `scidocs` | 25,657 | 1,000 | 1203.09 | 1835.85 | 1614.92 | 17.89 | 367.04 |
+| `scifact` | 5,183 | 1,109 | 2964.86 | 2557.47 | 2240.18 | 500.04 | 629.42 |
+| `trec-covid` | 171,332 | 50 | 210.50 | 191.94 | 154.48 | 8.75 | 75.66 |
+| `webis-touche2020` | 382,545 | 49 | 240.36 | 82.97 | 74.10 | 8.14 | 86.04 |
 
 Trend view by dataset scale:
 
-![QPS vs dataset scale](docs/performance/reports/pg18-qps-vs-dataset-scale-2026-03-31.svg)
+![QPS vs dataset scale](docs/performance/reports/pg18-qps-vs-dataset-scale-2026-04-02.svg)
 
 Current matrix readout:
 
 - `psql_bm25s ids` is the strongest current PostgreSQL path. It beats
-  upstream on `11/15` datasets and has the strongest suite median.
-- `psql_bm25s text[]` is also strong. It matches the `11/15` win count,
-  with a lower median ratio than `ids` but still a clear lead over the
-  other database-engine paths.
+  upstream on `12/15` datasets and has the strongest suite median.
+- `psql_bm25s text[]` is also strong. It beats upstream on `11/15`
+  datasets and now sits nearly level with `ids` on the suite median,
+  while still staying well ahead of the other database-engine paths.
 - `vchord_bm25` is materially stronger than `pg_search`, but still
   trails both `psql_bm25s` paths on the suite median.
 - `pg_search` remains the weakest engine in the current full-suite
   comparison.
 - The largest workload remains the clearest signal: on `msmarco`,
-  `psql_bm25s ids` reached `59.73` QPS, `psql_bm25s text[]` reached
-  `46.53` QPS, `vchord_bm25` reached `18.20` QPS, `pg_search` reached
+  `psql_bm25s ids` reached `96.67` QPS, `psql_bm25s text[]` reached
+  `82.13` QPS, `vchord_bm25` reached `18.20` QPS, `pg_search` reached
   `4.44` QPS, and upstream Python `bm25s` reached `1.61` QPS.
 - Mutable-maintenance results are still important, but they are a
   separate dimension from this cross-engine read-performance matrix.
@@ -431,14 +431,20 @@ Check these links for detailed documentation:
 
 ## Future Work
 
-The mainline mutable-maintenance roadmap is complete for its intended
-scope. The remaining work is future-facing:
+The current branch-local Tantivy-inspired fast-path work is effectively
+closed out. The remaining roadmap is broader project work rather than
+one more round of local collector tweaks:
 
-1. stronger differential fuzzing and randomized correctness checks
-2. prepared and index-bound query values
-3. broader filtered ranked scans and clearer top-k diagnostics
-4. better native APIs for pretokenized corpora
-5. richer tokenizer and normalization profiles
-6. longer-run maintenance policy tuning and workload replay
-7. future index-format research for phrase-heavy workloads
-8. richer presentation helpers beyond token-stream output
+1. deeper storage and representation work for lower read-path overhead
+2. stronger heap and `text[]` fetch redesign, especially for phrase- and
+   verification-heavy paths
+3. more architectural query-state reuse where it can be made exact and
+   stable
+4. stronger differential fuzzing and randomized correctness checks
+5. prepared and index-bound query values
+6. broader filtered ranked scans and clearer top-k diagnostics
+7. better native APIs for pretokenized corpora
+8. richer tokenizer and normalization profiles
+9. longer-run maintenance policy tuning and workload replay
+10. future index-format research for phrase-heavy workloads
+11. richer presentation helpers beyond token-stream output

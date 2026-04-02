@@ -47,7 +47,7 @@ DEFAULT_OUTPUT = Path(
 )
 DEFAULT_STATS_SOURCE = Path(
     'docs/performance/data/canonical/'
-    'official-beir-text-current-2026-03-31.json'
+    'official-beir-text-current-2026-04-02.json'
 )
 
 
