@@ -99,6 +99,21 @@ behind the current rollups.
   - `summary.json`
   - `status-matrix.json`
   - `status-matrix.md`
+- `pg18-beir-psql-hardening-partial-2026-03-31/`
+  Partial raw archive for the
+  `chore/bm25s-simd-pg-common-hardening` branch rerun using the same
+  PG18/GCP setup as the current matrix authority, including:
+  - `results/<dataset>/<engine>.json`
+  - `manifest.json`
+  - `launch.json`
+  - `summary.json`
+  - `status-matrix.json`
+  - `status-matrix.md`
+  - `comparison-current.json`
+  - `comparison-so-far.md`
+  This branch-evaluation rerun was stopped early and is retained for
+  PR review and follow-up analysis. It does not replace the
+  `2026-03-31` full matrix as the current project-wide authority.
 - `pg18-beir-psql-only-tantivy-2026-04-02/`
   Raw archive for the follow-up Google Cloud rerun that refreshed only
   the `psql_bm25s ids` and `psql_bm25s text[]` columns, including:

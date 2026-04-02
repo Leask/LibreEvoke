@@ -10,23 +10,10 @@
 #include "utils/numeric.h"
 
 #include "psql_bm25s_core.h"
+#include "psql_bm25s_pg_common.h"
 #include "psql_bm25s_storage.h"
 
 PG_MODULE_MAGIC;
-
-typedef struct psql_bm25s_doc_tokens_builder
-{
-    psql_bm25s_doc_tokens *docs;
-    size_t len;
-    size_t capacity;
-} psql_bm25s_doc_tokens_builder;
-
-typedef struct psql_bm25s_doc_ids_builder
-{
-    psql_bm25s_doc_ids *docs;
-    size_t len;
-    size_t capacity;
-} psql_bm25s_doc_ids_builder;
 
 static void
 psql_bm25s_builder_tokens_free(psql_bm25s_doc_tokens_builder *builder)
@@ -379,154 +366,84 @@ psql_bm25s_make_topk_record(
     return HeapTupleGetDatum(tuple);
 }
 
-static float *
-psql_bm25s_pg_read_weight_mask(ArrayType *array, uint32_t expected_len)
+typedef struct psql_bm25s_pg_topk_ids_state
 {
-    float *weights;
-    Datum *datums;
-    bool *nulls;
-    int nelems;
-    int i;
-
-    if (array == NULL)
-    {
-        return NULL;
-    }
-
-    if (ARR_NDIM(array) != 1)
-    {
-        ereport(ERROR, (errmsg("weight_mask must be a one-dimensional real[]")));
-    }
-
-    deconstruct_array(
-        array,
-        FLOAT4OID,
-        4,
-        true,
-        TYPALIGN_INT,
-        &datums,
-        &nulls,
-        &nelems
-    );
-
-    if (nelems != (int) expected_len)
-    {
-        ereport(ERROR, (errmsg("weight_mask length must equal number of indexed documents")));
-    }
-
-    weights = palloc(sizeof(*weights) * expected_len);
-    for (i = 0; i < nelems; i++)
-    {
-        if (nulls[i])
-        {
-            ereport(ERROR, (errmsg("weight_mask cannot contain NULL elements")));
-        }
-        weights[i] = DatumGetFloat4(datums[i]);
-    }
-
-    if (datums != NULL)
-    {
-        pfree(datums);
-    }
-    if (nulls != NULL)
-    {
-        pfree(nulls);
-    }
-    return weights;
-}
-
-static uint32_t *
-psql_bm25s_pg_read_query_ids(ArrayType *array, size_t *query_len_out)
-{
-    Datum *datums;
-    bool *nulls;
-    int nelems;
-    int i;
+    psql_bm25s_index index;
     uint32_t *query_ids;
+    float *weight_mask;
+    float *scores;
+    psql_bm25s_topk_result topk;
+} psql_bm25s_pg_topk_ids_state;
 
-    if (ARR_NDIM(array) != 1)
-    {
-        ereport(ERROR, (errmsg("query ids must be a one-dimensional int4[]")));
-    }
+typedef struct psql_bm25s_pg_topk_tokens_state
+{
+    psql_bm25s_index index;
+    char **query_tokens;
+    size_t query_len;
+    const char **query_tokens_const;
+    uint32_t *query_ids;
+    float *weight_mask;
+    float *scores;
+    psql_bm25s_topk_result topk;
+} psql_bm25s_pg_topk_tokens_state;
 
-    deconstruct_array(
-        array,
-        INT4OID,
-        4,
-        true,
-        TYPALIGN_INT,
-        &datums,
-        &nulls,
-        &nelems
-    );
-
-    query_ids = palloc(sizeof(*query_ids) * Max(nelems, 1));
-    for (i = 0; i < nelems; i++)
-    {
-        if (nulls[i])
-        {
-            ereport(ERROR, (errmsg("query ids cannot contain NULL elements")));
-        }
-        query_ids[i] = (uint32_t) DatumGetInt32(datums[i]);
-    }
-
-    if (datums != NULL)
-    {
-        pfree(datums);
-    }
-    if (nulls != NULL)
-    {
-        pfree(nulls);
-    }
-    *query_len_out = (size_t) nelems;
-    return query_ids;
+static void
+psql_bm25s_pg_topk_ids_state_init(psql_bm25s_pg_topk_ids_state *state)
+{
+    memset(state, 0, sizeof(*state));
+    psql_bm25s_index_init(&state->index);
 }
 
-static char **
-psql_bm25s_pg_read_query_tokens(ArrayType *array, size_t *query_len_out)
+static void
+psql_bm25s_pg_topk_ids_state_cleanup(psql_bm25s_pg_topk_ids_state *state)
 {
-    Datum *datums;
-    bool *nulls;
-    int nelems;
-    int i;
-    char **tokens;
-
-    if (ARR_NDIM(array) != 1)
+    psql_bm25s_topk_result_free(&state->topk);
+    free(state->scores);
+    if (state->weight_mask != NULL)
     {
-        ereport(ERROR, (errmsg("query tokens must be a one-dimensional text[]")));
+        pfree(state->weight_mask);
     }
-
-    deconstruct_array(
-        array,
-        TEXTOID,
-        -1,
-        false,
-        TYPALIGN_INT,
-        &datums,
-        &nulls,
-        &nelems
-    );
-
-    tokens = palloc(sizeof(*tokens) * Max(nelems, 1));
-    for (i = 0; i < nelems; i++)
+    if (state->query_ids != NULL)
     {
-        if (nulls[i])
+        pfree(state->query_ids);
+    }
+    psql_bm25s_index_free(&state->index);
+    memset(state, 0, sizeof(*state));
+}
+
+static void
+psql_bm25s_pg_topk_tokens_state_init(psql_bm25s_pg_topk_tokens_state *state)
+{
+    memset(state, 0, sizeof(*state));
+    psql_bm25s_index_init(&state->index);
+}
+
+static void
+psql_bm25s_pg_topk_tokens_state_cleanup(psql_bm25s_pg_topk_tokens_state *state)
+{
+    size_t i;
+
+    psql_bm25s_topk_result_free(&state->topk);
+    free(state->query_ids);
+    free(state->scores);
+    if (state->weight_mask != NULL)
+    {
+        pfree(state->weight_mask);
+    }
+    if (state->query_tokens != NULL)
+    {
+        for (i = 0; i < state->query_len; i++)
         {
-            ereport(ERROR, (errmsg("query tokens cannot contain NULL elements")));
+            pfree(state->query_tokens[i]);
         }
-        tokens[i] = TextDatumGetCString(datums[i]);
+        pfree(state->query_tokens);
     }
-
-    if (datums != NULL)
+    if (state->query_tokens_const != NULL)
     {
-        pfree(datums);
+        pfree((void *) state->query_tokens_const);
     }
-    if (nulls != NULL)
-    {
-        pfree(nulls);
-    }
-    *query_len_out = (size_t) nelems;
-    return tokens;
+    psql_bm25s_index_free(&state->index);
+    memset(state, 0, sizeof(*state));
 }
 
 static bytea *
@@ -718,27 +635,40 @@ psql_bm25s_build_ids(PG_FUNCTION_ARGS)
     psql_bm25s_params params;
     psql_bm25s_index index;
     psql_bm25s_status status;
-    bytea *result;
+    bytea *result = NULL;
 
-    params = psql_bm25s_pg_read_params(fcinfo);
-    psql_bm25s_parse_jsonb_id_corpus(corpus, &builder);
+    memset(&builder, 0, sizeof(builder));
     psql_bm25s_index_init(&index);
 
-    status = psql_bm25s_build_index_from_ids(
-        builder.docs,
-        builder.len,
-        &params,
-        PG_GETARG_BOOL(6),
-        &index
-    );
-    psql_bm25s_builder_ids_free(&builder);
-    if (status != PSQL_BM25S_OK)
+    PG_TRY();
     {
-        ereport(ERROR, (errmsg("failed to build bm25 index: %s",
-                               psql_bm25s_strerror(status))));
-    }
+        params = psql_bm25s_pg_read_params(fcinfo);
+        psql_bm25s_parse_jsonb_id_corpus(corpus, &builder);
 
-    result = psql_bm25s_build_datum_from_index(&index);
+        status = psql_bm25s_build_index_from_ids(
+            builder.docs,
+            builder.len,
+            &params,
+            PG_GETARG_BOOL(6),
+            &index
+        );
+        if (status != PSQL_BM25S_OK)
+        {
+            ereport(ERROR, (errmsg("failed to build bm25 index: %s",
+                                   psql_bm25s_strerror(status))));
+        }
+
+        result = psql_bm25s_build_datum_from_index(&index);
+    }
+    PG_CATCH();
+    {
+        psql_bm25s_builder_ids_free(&builder);
+        psql_bm25s_index_free(&index);
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+
+    psql_bm25s_builder_ids_free(&builder);
     psql_bm25s_index_free(&index);
     PG_RETURN_BYTEA_P(result);
 }
@@ -752,26 +682,39 @@ psql_bm25s_build_tokens(PG_FUNCTION_ARGS)
     psql_bm25s_params params;
     psql_bm25s_index index;
     psql_bm25s_status status;
-    bytea *result;
+    bytea *result = NULL;
 
-    params = psql_bm25s_pg_read_params(fcinfo);
-    psql_bm25s_parse_jsonb_token_corpus(corpus, &builder);
+    memset(&builder, 0, sizeof(builder));
     psql_bm25s_index_init(&index);
 
-    status = psql_bm25s_build_index_from_tokens(
-        builder.docs,
-        builder.len,
-        &params,
-        &index
-    );
-    psql_bm25s_builder_tokens_free(&builder);
-    if (status != PSQL_BM25S_OK)
+    PG_TRY();
     {
-        ereport(ERROR, (errmsg("failed to build bm25 index: %s",
-                               psql_bm25s_strerror(status))));
-    }
+        params = psql_bm25s_pg_read_params(fcinfo);
+        psql_bm25s_parse_jsonb_token_corpus(corpus, &builder);
 
-    result = psql_bm25s_build_datum_from_index(&index);
+        status = psql_bm25s_build_index_from_tokens(
+            builder.docs,
+            builder.len,
+            &params,
+            &index
+        );
+        if (status != PSQL_BM25S_OK)
+        {
+            ereport(ERROR, (errmsg("failed to build bm25 index: %s",
+                                   psql_bm25s_strerror(status))));
+        }
+
+        result = psql_bm25s_build_datum_from_index(&index);
+    }
+    PG_CATCH();
+    {
+        psql_bm25s_builder_tokens_free(&builder);
+        psql_bm25s_index_free(&index);
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+
+    psql_bm25s_builder_tokens_free(&builder);
     psql_bm25s_index_free(&index);
     PG_RETURN_BYTEA_P(result);
 }
@@ -835,52 +778,63 @@ psql_bm25s_topk_ids(PG_FUNCTION_ARGS)
     int32 k = PG_GETARG_INT32(2);
     bool sorted = PG_GETARG_BOOL(3);
     ArrayType *weight_mask_array = PG_ARGISNULL(4) ? NULL : PG_GETARG_ARRAYTYPE_P(4);
-    psql_bm25s_index index;
-    uint32_t *query_ids;
-    size_t query_len;
-    float *weight_mask;
-    float *scores = NULL;
-    psql_bm25s_topk_result topk;
+    psql_bm25s_pg_topk_ids_state state;
+    size_t query_len = 0;
     psql_bm25s_status status;
-    Datum record;
+    Datum record = (Datum) 0;
 
     if (k < 0)
     {
         ereport(ERROR, (errmsg("k must be non-negative")));
     }
 
-    psql_bm25s_index_init(&index);
-    memset(&topk, 0, sizeof(topk));
-    psql_bm25s_pg_load_index(raw, &index);
-    query_ids = psql_bm25s_pg_read_query_ids(query_array, &query_len);
-    weight_mask = psql_bm25s_pg_read_weight_mask(weight_mask_array, index.num_docs);
+    psql_bm25s_pg_topk_ids_state_init(&state);
 
-    status = psql_bm25s_scores_from_ids(&index, query_ids, query_len, weight_mask, &scores);
-    if (status != PSQL_BM25S_OK)
+    PG_TRY();
     {
-        ereport(ERROR, (errmsg("failed to score query: %s",
-                               psql_bm25s_strerror(status))));
-    }
+        psql_bm25s_pg_load_index(raw, &state.index);
+        state.query_ids = psql_bm25s_array_read_query_ids(query_array, &query_len);
+        state.weight_mask = psql_bm25s_array_read_weight_mask(
+            weight_mask_array,
+            state.index.num_docs
+        );
 
-    status = psql_bm25s_topk(scores, index.num_docs, (size_t) k, sorted, &topk);
-    if (status != PSQL_BM25S_OK)
-    {
-        ereport(ERROR, (errmsg("failed to compute top-k: %s",
-                               psql_bm25s_strerror(status))));
-    }
+        status = psql_bm25s_scores_from_ids(
+            &state.index,
+            state.query_ids,
+            query_len,
+            state.weight_mask,
+            &state.scores
+        );
+        if (status != PSQL_BM25S_OK)
+        {
+            ereport(ERROR, (errmsg("failed to score query: %s",
+                                   psql_bm25s_strerror(status))));
+        }
 
-    record = psql_bm25s_make_topk_record(fcinfo, &topk);
-    psql_bm25s_topk_result_free(&topk);
-    free(scores);
-    if (query_ids != NULL)
-    {
-        pfree(query_ids);
+        status = psql_bm25s_topk(
+            state.scores,
+            state.index.num_docs,
+            (size_t) k,
+            sorted,
+            &state.topk
+        );
+        if (status != PSQL_BM25S_OK)
+        {
+            ereport(ERROR, (errmsg("failed to compute top-k: %s",
+                                   psql_bm25s_strerror(status))));
+        }
+
+        record = psql_bm25s_make_topk_record(fcinfo, &state.topk);
     }
-    if (weight_mask != NULL)
+    PG_CATCH();
     {
-        pfree(weight_mask);
+        psql_bm25s_pg_topk_ids_state_cleanup(&state);
+        PG_RE_THROW();
     }
-    psql_bm25s_index_free(&index);
+    PG_END_TRY();
+
+    psql_bm25s_pg_topk_ids_state_cleanup(&state);
     PG_RETURN_DATUM(record);
 }
 
@@ -893,83 +847,87 @@ psql_bm25s_topk_tokens(PG_FUNCTION_ARGS)
     int32 k = PG_GETARG_INT32(2);
     bool sorted = PG_GETARG_BOOL(3);
     ArrayType *weight_mask_array = PG_ARGISNULL(4) ? NULL : PG_GETARG_ARRAYTYPE_P(4);
-    psql_bm25s_index index;
-    char **query_tokens;
-    size_t query_len;
-    const char **query_tokens_const;
-    uint32_t *query_ids;
+    psql_bm25s_pg_topk_tokens_state state;
     size_t query_id_len;
-    float *weight_mask;
-    float *scores = NULL;
-    psql_bm25s_topk_result topk;
     psql_bm25s_status status;
     size_t i;
-    Datum record;
+    Datum record = (Datum) 0;
 
     if (k < 0)
     {
         ereport(ERROR, (errmsg("k must be non-negative")));
     }
 
-    psql_bm25s_index_init(&index);
-    memset(&topk, 0, sizeof(topk));
-    psql_bm25s_pg_load_index(raw, &index);
+    psql_bm25s_pg_topk_tokens_state_init(&state);
 
-    query_tokens = psql_bm25s_pg_read_query_tokens(query_array, &query_len);
-    query_tokens_const = palloc(sizeof(*query_tokens_const) * Max(query_len, 1));
-    for (i = 0; i < query_len; i++)
+    PG_TRY();
     {
-        query_tokens_const[i] = query_tokens[i];
-    }
+        psql_bm25s_pg_load_index(raw, &state.index);
 
-    status = psql_bm25s_query_token_ids(
-        &index,
-        query_tokens_const,
-        query_len,
-        &query_ids,
-        &query_id_len
-    );
-    if (status != PSQL_BM25S_OK)
-    {
-        ereport(ERROR, (errmsg("failed to map query tokens: %s",
-                               psql_bm25s_strerror(status))));
-    }
+        state.query_tokens = psql_bm25s_array_read_query_tokens(
+            query_array,
+            &state.query_len
+        );
+        state.query_tokens_const = palloc(
+            sizeof(*state.query_tokens_const) * Max(state.query_len, 1)
+        );
+        for (i = 0; i < state.query_len; i++)
+        {
+            state.query_tokens_const[i] = state.query_tokens[i];
+        }
 
-    weight_mask = psql_bm25s_pg_read_weight_mask(weight_mask_array, index.num_docs);
-    status = psql_bm25s_scores_from_ids(
-        &index,
-        query_ids,
-        query_id_len,
-        weight_mask,
-        &scores
-    );
-    if (status != PSQL_BM25S_OK)
-    {
-        ereport(ERROR, (errmsg("failed to score query: %s",
-                               psql_bm25s_strerror(status))));
-    }
+        status = psql_bm25s_query_token_ids(
+            &state.index,
+            state.query_tokens_const,
+            state.query_len,
+            &state.query_ids,
+            &query_id_len
+        );
+        if (status != PSQL_BM25S_OK)
+        {
+            ereport(ERROR, (errmsg("failed to map query tokens: %s",
+                                   psql_bm25s_strerror(status))));
+        }
 
-    status = psql_bm25s_topk(scores, index.num_docs, (size_t) k, sorted, &topk);
-    if (status != PSQL_BM25S_OK)
-    {
-        ereport(ERROR, (errmsg("failed to compute top-k: %s",
-                               psql_bm25s_strerror(status))));
-    }
+        state.weight_mask = psql_bm25s_array_read_weight_mask(
+            weight_mask_array,
+            state.index.num_docs
+        );
+        status = psql_bm25s_scores_from_ids(
+            &state.index,
+            state.query_ids,
+            query_id_len,
+            state.weight_mask,
+            &state.scores
+        );
+        if (status != PSQL_BM25S_OK)
+        {
+            ereport(ERROR, (errmsg("failed to score query: %s",
+                                   psql_bm25s_strerror(status))));
+        }
 
-    record = psql_bm25s_make_topk_record(fcinfo, &topk);
-    psql_bm25s_topk_result_free(&topk);
-    free(query_ids);
-    free(scores);
-    if (weight_mask != NULL)
-    {
-        pfree(weight_mask);
+        status = psql_bm25s_topk(
+            state.scores,
+            state.index.num_docs,
+            (size_t) k,
+            sorted,
+            &state.topk
+        );
+        if (status != PSQL_BM25S_OK)
+        {
+            ereport(ERROR, (errmsg("failed to compute top-k: %s",
+                                   psql_bm25s_strerror(status))));
+        }
+
+        record = psql_bm25s_make_topk_record(fcinfo, &state.topk);
     }
-    for (i = 0; i < query_len; i++)
+    PG_CATCH();
     {
-        pfree(query_tokens[i]);
+        psql_bm25s_pg_topk_tokens_state_cleanup(&state);
+        PG_RE_THROW();
     }
-    pfree(query_tokens);
-    pfree(query_tokens_const);
-    psql_bm25s_index_free(&index);
+    PG_END_TRY();
+
+    psql_bm25s_pg_topk_tokens_state_cleanup(&state);
     PG_RETURN_DATUM(record);
 }

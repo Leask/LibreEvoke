@@ -1,11 +1,10 @@
-# psql_bm25s
+# 🐿️ psql_bm25s
 
 `psql_bm25s` ([Technical Report](docs/technical-report.md)) is a PostgreSQL extension inspired by
 [`bm25s`](https://github.com/xhluca/bm25s) and implemented as a
 PostgreSQL-native access method.
 
-<img width="360" height="360" alt="logo" src="https://github.com/user-attachments/assets/df813579-ce56-4a3b-8e3f-2f9eb9950a01" />
-
+<img width="360" height="360" alt="logo" src="https://github.com/user-attachments/assets/b7741de3-42b7-4af7-b0f1-b42588b47e6f" />
 
 The project keeps the upstream BM25 core aligned where it matters most:
 

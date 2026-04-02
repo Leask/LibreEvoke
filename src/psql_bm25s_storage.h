@@ -6,6 +6,8 @@
 
 #include "psql_bm25s_core.h"
 
+#define PSQL_BM25S_HEADER_SIZE 48U
+
 psql_bm25s_status psql_bm25s_serialize_index(
     const psql_bm25s_index *index,
     uint8_t **bytes_out,

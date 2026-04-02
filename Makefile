@@ -7,6 +7,7 @@ PGXS := $(shell $(PG_CONFIG) --pgxs)
 OBJS = \
     src/psql_bm25s_am.o \
     src/psql_bm25s_pg.o \
+    src/psql_bm25s_pg_common.o \
     src/psql_bm25s_core.o \
     src/psql_bm25s_query.o \
     src/psql_bm25s_storage.o \

@@ -4,6 +4,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+#if defined(__GNUC__) && (defined(__x86_64__) || defined(__i386__))
+#include <immintrin.h>
+#define PSQL_BM25S_HAVE_X86_AVX2_DISPATCH 1
+#endif
+
 typedef struct psql_bm25s_term_freq
 {
     uint32_t token_id;
@@ -35,6 +40,194 @@ typedef struct psql_bm25s_heap_item
     float score;
     uint32_t doc_id;
 } psql_bm25s_heap_item;
+
+typedef void (*psql_bm25s_apply_weight_mask_fn)(
+    float *scores,
+    const float *weight_mask,
+    size_t len
+);
+
+typedef void (*psql_bm25s_add_constant_fn)(
+    float *scores,
+    float value,
+    size_t len
+);
+
+typedef enum psql_bm25s_simd_override
+{
+    PSQL_BM25S_SIMD_OVERRIDE_AUTO = 0,
+    PSQL_BM25S_SIMD_OVERRIDE_SCALAR = 1,
+    PSQL_BM25S_SIMD_OVERRIDE_AVX2 = 2
+} psql_bm25s_simd_override;
+
+typedef enum psql_bm25s_simd_path
+{
+    PSQL_BM25S_SIMD_PATH_SCALAR = 0,
+    PSQL_BM25S_SIMD_PATH_AVX2 = 1
+} psql_bm25s_simd_path;
+
+static psql_bm25s_simd_override
+psql_bm25s_simd_override_from_env(void)
+{
+    const char *mode = getenv("PSQL_BM25S_SIMD_MODE");
+
+    if (mode == NULL || mode[0] == '\0' || strcmp(mode, "auto") == 0)
+    {
+        return PSQL_BM25S_SIMD_OVERRIDE_AUTO;
+    }
+    if (strcmp(mode, "scalar") == 0 || strcmp(mode, "fallback") == 0)
+    {
+        return PSQL_BM25S_SIMD_OVERRIDE_SCALAR;
+    }
+    if (strcmp(mode, "avx2") == 0)
+    {
+        return PSQL_BM25S_SIMD_OVERRIDE_AVX2;
+    }
+
+    return PSQL_BM25S_SIMD_OVERRIDE_AUTO;
+}
+
+static void
+psql_bm25s_apply_weight_mask_scalar(
+    float *scores,
+    const float *weight_mask,
+    size_t len
+)
+{
+    size_t i;
+
+    for (i = 0; i < len; i++)
+    {
+        scores[i] *= weight_mask[i];
+    }
+}
+
+static void
+psql_bm25s_add_constant_scalar(float *scores, float value, size_t len)
+{
+    size_t i;
+
+    for (i = 0; i < len; i++)
+    {
+        scores[i] += value;
+    }
+}
+
+#ifdef PSQL_BM25S_HAVE_X86_AVX2_DISPATCH
+__attribute__((target("avx2")))
+static void
+psql_bm25s_apply_weight_mask_avx2(
+    float *scores,
+    const float *weight_mask,
+    size_t len
+)
+{
+    size_t i = 0;
+    size_t vec_len = len & ~((size_t) 7);
+
+    for (; i < vec_len; i += 8)
+    {
+        __m256 scores_vec = _mm256_loadu_ps(scores + i);
+        __m256 mask_vec = _mm256_loadu_ps(weight_mask + i);
+        scores_vec = _mm256_mul_ps(scores_vec, mask_vec);
+        _mm256_storeu_ps(scores + i, scores_vec);
+    }
+
+    for (; i < len; i++)
+    {
+        scores[i] *= weight_mask[i];
+    }
+}
+
+__attribute__((target("avx2")))
+static void
+psql_bm25s_add_constant_avx2(float *scores, float value, size_t len)
+{
+    size_t i = 0;
+    size_t vec_len = len & ~((size_t) 7);
+    __m256 value_vec = _mm256_set1_ps(value);
+
+    for (; i < vec_len; i += 8)
+    {
+        __m256 scores_vec = _mm256_loadu_ps(scores + i);
+        scores_vec = _mm256_add_ps(scores_vec, value_vec);
+        _mm256_storeu_ps(scores + i, scores_vec);
+    }
+
+    for (; i < len; i++)
+    {
+        scores[i] += value;
+    }
+}
+
+static bool
+psql_bm25s_runtime_has_avx2(void)
+{
+    __builtin_cpu_init();
+    return __builtin_cpu_supports("avx2");
+}
+#endif
+
+static psql_bm25s_apply_weight_mask_fn psql_bm25s_apply_weight_mask_impl =
+    psql_bm25s_apply_weight_mask_scalar;
+static psql_bm25s_add_constant_fn psql_bm25s_add_constant_impl =
+    psql_bm25s_add_constant_scalar;
+static psql_bm25s_simd_path psql_bm25s_simd_active_path =
+    PSQL_BM25S_SIMD_PATH_SCALAR;
+static bool psql_bm25s_simd_dispatch_initialized = false;
+
+static void
+psql_bm25s_simd_dispatch_init(void)
+{
+    psql_bm25s_simd_override override_mode;
+
+    if (psql_bm25s_simd_dispatch_initialized)
+    {
+        return;
+    }
+
+    override_mode = psql_bm25s_simd_override_from_env();
+
+#ifdef PSQL_BM25S_HAVE_X86_AVX2_DISPATCH
+    if (override_mode != PSQL_BM25S_SIMD_OVERRIDE_SCALAR &&
+        psql_bm25s_runtime_has_avx2())
+    {
+        psql_bm25s_apply_weight_mask_impl = psql_bm25s_apply_weight_mask_avx2;
+        psql_bm25s_add_constant_impl = psql_bm25s_add_constant_avx2;
+        psql_bm25s_simd_active_path = PSQL_BM25S_SIMD_PATH_AVX2;
+    }
+#endif
+
+    psql_bm25s_simd_dispatch_initialized = true;
+}
+
+static inline void
+psql_bm25s_apply_weight_mask_inplace(
+    float *scores,
+    const float *weight_mask,
+    size_t len
+)
+{
+    if (weight_mask == NULL || len == 0)
+    {
+        return;
+    }
+
+    psql_bm25s_simd_dispatch_init();
+    psql_bm25s_apply_weight_mask_impl(scores, weight_mask, len);
+}
+
+static inline void
+psql_bm25s_add_constant_inplace(float *scores, float value, size_t len)
+{
+    if (value == 0.0f || len == 0)
+    {
+        return;
+    }
+
+    psql_bm25s_simd_dispatch_init();
+    psql_bm25s_add_constant_impl(scores, value, len);
+}
 
 static bool
 psql_bm25s_method_requires_nonoccurrence(psql_bm25s_method method)
@@ -118,6 +311,17 @@ psql_bm25s_method_name(psql_bm25s_method method)
     }
 
     return "unknown";
+}
+
+const char *
+psql_bm25s_active_simd_path(void)
+{
+    psql_bm25s_simd_dispatch_init();
+    if (psql_bm25s_simd_active_path == PSQL_BM25S_SIMD_PATH_AVX2)
+    {
+        return "avx2";
+    }
+    return "scalar";
 }
 
 void
@@ -1505,13 +1709,7 @@ psql_bm25s_scores_from_ids(
         }
     }
 
-    if (weight_mask != NULL)
-    {
-        for (i = 0; i < index->num_docs; i++)
-        {
-            scores[i] *= weight_mask[i];
-        }
-    }
+    psql_bm25s_apply_weight_mask_inplace(scores, weight_mask, index->num_docs);
 
     if (index->nonoccurrence != NULL)
     {
@@ -1519,10 +1717,11 @@ psql_bm25s_scores_from_ids(
         {
             nonoccurrence_sum += (double) index->nonoccurrence[filtered_ids[i]];
         }
-        for (i = 0; i < index->num_docs; i++)
-        {
-            scores[i] += (float) nonoccurrence_sum;
-        }
+        psql_bm25s_add_constant_inplace(
+            scores,
+            (float) nonoccurrence_sum,
+            index->num_docs
+        );
     }
 
     free(filtered_ids);
@@ -1675,13 +1874,7 @@ psql_bm25s_scores_from_ids_exact_stats(
         }
     }
 
-    if (weight_mask != NULL)
-    {
-        for (i = 0; i < index->num_docs; i++)
-        {
-            scores[i] *= weight_mask[i];
-        }
-    }
+    psql_bm25s_apply_weight_mask_inplace(scores, weight_mask, index->num_docs);
 
     if (psql_bm25s_method_requires_nonoccurrence(index->params.method))
     {
@@ -1716,10 +1909,11 @@ psql_bm25s_scores_from_ids_exact_stats(
             nonoccurrence_sum += nonocc;
         }
 
-        for (i = 0; i < index->num_docs; i++)
-        {
-            scores[i] += (float) nonoccurrence_sum;
-        }
+        psql_bm25s_add_constant_inplace(
+            scores,
+            (float) nonoccurrence_sum,
+            index->num_docs
+        );
     }
 
     free(filtered_ids);
