@@ -14,12 +14,12 @@ Quick links:
 These are the benchmark raw data files that should be treated as the
 current project reference:
 
-- `official-beir-ids-current-2026-03-31.json`
-  Current PG18 BEIR run for the `ids` path using the latest `15/15`
-  matrix results.
-- `official-beir-text-current-2026-03-31.json`
-  Current PG18 BEIR run for the `text[]` path using the latest `15/15`
-  matrix results.
+- `official-beir-ids-current-2026-04-02.json`
+  Current PG18 BEIR run for the `ids` path using the refreshed
+  `2026-04-02` Google Cloud rerun.
+- `official-beir-text-current-2026-04-02.json`
+  Current PG18 BEIR run for the `text[]` path using the refreshed
+  `2026-04-02` Google Cloud rerun.
 
 ## `diagnostics/`
 
@@ -27,14 +27,14 @@ These files contain the broader comparison matrices, supporting
 diagnostics, and historical side studies that sit next to the canonical
 per-path raw data:
 
-- `official-beir-upstream-current-2026-03-31.json`
-  Full PG18 matrix upstream `bm25s` rerun on the official 15-dataset
-  BEIR list.
-- `official-beir-pg18-comparison-current-2026-03-31.json`
-  Merged PG18 comparison file combining upstream `bm25s`,
+- `official-beir-upstream-current-2026-04-02.json`
+  Current upstream `bm25s` slice carried forward into the refreshed
+  `2026-04-02` PG18 matrix bundle.
+- `official-beir-pg18-comparison-current-2026-04-02.json`
+  Refreshed PG18 comparison file combining upstream `bm25s`,
   `psql_bm25s ids`, and `psql_bm25s text[]`.
-- `pg18-beir-extension-matrix-current-2026-03-31.json`
-  Full `15 x 5` PG18 matrix combining upstream `bm25s`,
+- `pg18-beir-extension-matrix-current-2026-04-02.json`
+  Refreshed `15 x 5` PG18 matrix combining upstream `bm25s`,
   `psql_bm25s ids`, `psql_bm25s text[]`, `pg_search`, and
   `vchord_bm25`.
 - `official-beir-local-upstream-current-2026-03-21.json`
@@ -57,16 +57,26 @@ per-path raw data:
 - `scifact-text-spotcheck-2026-03-21.json`
 - `scifact-upstream-spotcheck-2026-03-21.json`
 
-The 2026-03-31 PG18 matrix files are now the preferred reference when
-the question is "what is the current cross-engine benchmark status?".
+The refreshed `2026-04-02` PG18 matrix files are now the preferred
+reference when the question is "what is the current cross-engine
+benchmark status?".
+
+That refresh only replaced the two `psql_bm25s` columns:
+
+- `30` new raw cells from the `2026-04-02` Google Cloud rerun supply
+  `psql_bm25s ids` and `psql_bm25s text[]`
+- the other `45` raw cells (`upstream bm25s`, `pg_search`,
+  `vchord_bm25`) are intentionally carried forward from the stable
+  `2026-03-31` PG18 matrix
+
 Most older same-machine engine-comparison raw files were removed from
 the working tree once the PG18 matrix became the project-wide
-authority. The retained 2026-03-21 localhost comparison files remain
+authority. The retained `2026-03-21` localhost comparison files remain
 because the `pg_bm25s` historical study still depends on them and they
 have not been replaced by a newer like-for-like rerun.
 
-The current rolled-up matrix has been checked against the raw archive
-cell by cell:
+The current rolled-up matrix has been checked against the backing raw
+archives cell by cell:
 
 - `75/75` dataset-engine cells matched
 - matching fields:
@@ -89,6 +99,18 @@ behind the current rollups.
   - `summary.json`
   - `status-matrix.json`
   - `status-matrix.md`
+- `pg18-beir-psql-only-tantivy-2026-04-02/`
+  Raw archive for the follow-up Google Cloud rerun that refreshed only
+  the `psql_bm25s ids` and `psql_bm25s text[]` columns, including:
+  - `results/<dataset>/psql_bm25s_ids.json`
+  - `results/<dataset>/psql_bm25s_text.json`
+  - `manifest.json`
+  - `launch.json`
+  - `summary.json`
+  - `status-matrix.json`
+  - `status-matrix.md`
+  - `comparison-vs-doc-baseline.json`
+  - `comparison-vs-doc-baseline.md`
 - `tantivy-followup-local-main-vs-branch-2026-04-02/`
   Full local `main` vs `codex/tantivy-followup-planning` comparison
   used to close out the Tantivy-inspired optimization study, including:

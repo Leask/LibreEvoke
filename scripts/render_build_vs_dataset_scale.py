@@ -12,12 +12,12 @@ ROOT = Path('/Users/leask/Documents/II/psql_bm25s')
 INPUT_JSON = (
     ROOT
     / 'docs/performance/data/diagnostics/'
-    / 'pg18-beir-extension-matrix-current-2026-03-31.json'
+    / 'pg18-beir-extension-matrix-current-2026-04-02.json'
 )
 OUTPUT_SVG = (
     ROOT
     / 'docs/performance/reports/'
-    / 'pg18-build-vs-dataset-scale-2026-03-31.svg'
+    / 'pg18-build-vs-dataset-scale-2026-04-02.svg'
 )
 
 WIDTH = 1600
@@ -407,7 +407,7 @@ def main() -> None:
             LEFT,
             HEIGHT - 58,
             'Representative largest dataset: msmarco | upstream 3.2m | '
-            'ids 57.12s | text[] 1.6m | pg_search 1.2m | vchord 1.7m',
+            'ids 56.06s | text[] 1.5m | pg_search 1.2m | vchord 1.7m',
             size=13,
             fill='#666',
             anchor='start',
