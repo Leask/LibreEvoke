@@ -363,6 +363,19 @@ These were tried locally and reverted because the signal was not good enough:
       - the extra per-doc boolean-AST bookkeeping did not beat the existing
         recursive verifier on the warmed medium-scale harness
 
+13. heap-TID ordering before phrase candidate verification
+    - tried sorting large phrase candidate sets by heap TID before
+      `filter_phrase_candidate_ids()` fetched tokens, to see whether better
+      heap locality would beat the extra sort cost
+    - measured on the warmed `quora` phrase-AST operator harness against the
+      already-optimized baseline (`f596708`)
+    - observed regression:
+      - `quora`: `-9.41%`
+    - conclusion:
+      - reject this implementation
+      - the added `qsort` and copied candidate array cost more than the heap
+        locality gained on the representative medium-scale phrase scan
+
 ### Current conclusion
 
 The first three committed wins are real enough to keep. The next batch of
@@ -373,6 +386,17 @@ The newest candidate-collection fast paths are also strong enough to keep.
 They confirm that the most useful next work is still narrow specialization of
 candidate planning and verification entry shapes, not generic parse/cache
 layers.
+
+The newest phrase-AST work continues that pattern:
+
+- phrase-aware candidate planning for raw queries and operator scans produced
+  very large wins
+- the next two follow-up attempts at the verification layer
+  (`term_matches[]` precompute and heap-TID reordering) both regressed
+
+That suggests this branch is close to exhausting the cheap query-shape wins.
+The remaining bottlenecks now look more like heap token fetch / decoding cost
+than candidate planning mistakes.
 
 That changes the next loop:
 
