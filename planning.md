@@ -1086,6 +1086,53 @@ Decision:
 - keep
 - committed after `installcheck` passed
 
+### 2026-04-01: fast path single exact term/phrase query planning
+
+Tried:
+
+- after the phrase candidate and verification wins, a longer local profile of
+  the current best phrase-scan path showed the next hotspot had moved into
+  `psql_bm25s_am_scan_init()`, especially:
+  - `psql_bm25s_am_build_query_plan(...)`
+  - `psql_bm25s_am_expand_query_term_ids(...)`
+- the common raw/operator phrase shape was still paying the fully generic
+  plan-building path even when the parsed query was just one exact term or one
+  exact quoted phrase
+- added a narrow fast path for:
+  - non-boolean raw queries
+  - `query->len == 1`
+  - exact `TERM` or exact `PHRASE` (not prefix)
+- the fast path:
+  - does exact vocab lookup into one fixed-size allocation
+  - skips the generic grow/realloc loop in
+    `psql_bm25s_am_expand_query_term_ids(...)`
+  - aliases `plan.positive_ids` to the single clause token-id buffer instead
+    of doing a second positive-id append/copy
+
+Result:
+
+- positive on all four local A/B points:
+  - raw phrase query harness:
+    - `fiqa`: `+5.30%`
+    - `quora`: `+1.23%`
+  - filtered ordered phrase-scan harness:
+    - `fiqa`: `+6.33%`
+    - `quora`: `+15.77%`
+
+Interpretation:
+
+- once the larger candidate-planning costs were removed, the next waste on
+  short exact raw phrase shapes was generic query-plan construction itself
+- this path does not change any retrieval logic; it only avoids repeated
+  allocation/growth/copy work for the one-clause exact term/phrase case
+- the effect is modest on raw phrase queries, but clearer on the ordered
+  phrase scan path because scan init is a larger fraction of end-to-end cost
+
+Decision:
+
+- keep
+- committed after `installcheck` passed
+
 ### 2026-04-01: two-MUST plus MUST_NOT extension
 
 Tried:

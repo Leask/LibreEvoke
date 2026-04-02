@@ -200,6 +200,7 @@ typedef struct psql_bm25s_am_query_plan
     size_t positive_clause_count;
     size_t must_clause_count;
     bool has_must_not;
+    bool positive_ids_aliases_clause;
 } psql_bm25s_am_query_plan;
 
 typedef struct psql_bm25s_am_visibility_ctx
@@ -5838,7 +5839,10 @@ psql_bm25s_am_query_plan_free(psql_bm25s_am_query_plan *plan)
         }
         pfree(plan->clauses);
     }
-    free(plan->positive_ids);
+    if (!plan->positive_ids_aliases_clause)
+    {
+        free(plan->positive_ids);
+    }
     memset(plan, 0, sizeof(*plan));
 }
 
@@ -5897,6 +5901,82 @@ psql_bm25s_am_query_plan_append_positive(
         sizeof(*token_ids) * len
     );
     plan->positive_len = new_len;
+    return PSQL_BM25S_OK;
+}
+
+static psql_bm25s_status
+psql_bm25s_am_expand_exact_query_term_ids(
+    const psql_bm25s_am_cache_entry *entry,
+    const psql_bm25s_query_term *term,
+    uint32_t **token_ids_out,
+    size_t *len_out
+)
+{
+    uint32_t *token_ids = NULL;
+    size_t capacity;
+    size_t len = 0;
+    size_t i;
+    size_t bytes;
+
+    *token_ids_out = NULL;
+    *len_out = 0;
+    if (entry == NULL || term == NULL || term->tokens == NULL || term->len == 0)
+    {
+        return PSQL_BM25S_ERR_INVALID;
+    }
+    if (term->kind == PSQL_BM25S_QUERY_PREFIX)
+    {
+        return PSQL_BM25S_ERR_INVALID;
+    }
+
+    capacity = term->kind == PSQL_BM25S_QUERY_PHRASE ? term->len : 1;
+    if (!psql_bm25s_am_checked_mul_size(
+            capacity,
+            sizeof(*token_ids),
+            &bytes))
+    {
+        return PSQL_BM25S_ERR_RANGE;
+    }
+    token_ids = malloc(bytes);
+    if (token_ids == NULL)
+    {
+        return PSQL_BM25S_ERR_NOMEM;
+    }
+
+    if (term->kind == PSQL_BM25S_QUERY_TERM)
+    {
+        size_t pos = psql_bm25s_am_vocab_lower_bound(entry, term->tokens[0]);
+
+        if (pos < entry->index.vocab_size &&
+            strcmp(entry->sorted_vocab[pos].token, term->tokens[0]) == 0)
+        {
+            token_ids[len++] = entry->sorted_vocab[pos].token_id;
+        }
+    }
+    else
+    {
+        for (i = 0; i < term->len; i++)
+        {
+            size_t pos = psql_bm25s_am_vocab_lower_bound(entry, term->tokens[i]);
+
+            if (pos >= entry->index.vocab_size ||
+                strcmp(entry->sorted_vocab[pos].token, term->tokens[i]) != 0)
+            {
+                continue;
+            }
+
+            token_ids[len++] = entry->sorted_vocab[pos].token_id;
+        }
+    }
+
+    if (len == 0)
+    {
+        free(token_ids);
+        return PSQL_BM25S_OK;
+    }
+
+    *token_ids_out = token_ids;
+    *len_out = len;
     return PSQL_BM25S_OK;
 }
 
@@ -6267,6 +6347,49 @@ psql_bm25s_am_build_query_plan(
     }
 
     psql_bm25s_am_query_plan_init(&plan);
+    if (!psql_bm25s_query_uses_boolean_ast(query) &&
+        query->len == 1 &&
+        query->terms[0].kind != PSQL_BM25S_QUERY_PREFIX)
+    {
+        const psql_bm25s_query_term *term = &query->terms[0];
+        psql_bm25s_status status;
+
+        plan.clauses = palloc0(sizeof(*plan.clauses));
+        plan.len = 1;
+        plan.clauses[0].occur = term->occur;
+        status = psql_bm25s_am_expand_exact_query_term_ids(
+            entry,
+            term,
+            &plan.clauses[0].token_ids,
+            &plan.clauses[0].len
+        );
+        if (status != PSQL_BM25S_OK)
+        {
+            psql_bm25s_am_query_plan_free(&plan);
+            return status;
+        }
+
+        if (term->occur == PSQL_BM25S_QUERY_MUST_NOT)
+        {
+            plan.has_must_not = true;
+        }
+        else
+        {
+            plan.positive_clause_count = 1;
+            if (term->occur == PSQL_BM25S_QUERY_MUST)
+            {
+                plan.must_clause_count = 1;
+            }
+            plan.positive_ids = plan.clauses[0].token_ids;
+            plan.positive_len = plan.clauses[0].len;
+            plan.positive_capacity = plan.clauses[0].len;
+            plan.positive_ids_aliases_clause = true;
+        }
+
+        *plan_out = plan;
+        return PSQL_BM25S_OK;
+    }
+
     if (query->len > 0)
     {
         plan.clauses = palloc0(sizeof(*plan.clauses) * query->len);
