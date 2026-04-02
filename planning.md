@@ -210,6 +210,31 @@ These optimizations are committed and kept on this branch:
       - `"cat bird" OR (cat AND feline)`
     - `installcheck` still passed after this change
 
+15. phrase-aware boolean-AST candidate planning for `@@` and
+    `@@ + <=>` scans
+    - the operator scan initializers still had their own broad boolean-AST
+      path:
+      - collect all positive term ids
+      - union their posting lists
+      - then verify the grouped / phrase predicate afterwards
+    - that meant `WHERE tokens @@ '"foo bar" OR (baz AND qux)'` and the
+      filtered ordered variant were still missing the narrower phrase-aware
+      positive-AST collector used by raw query search state
+    - both operator paths now:
+      - try `psql_bm25s_am_collect_positive_boolean_ast_candidate_ids(...)`
+      - fall back to the old positive-term union only when the AST shape is
+        unsupported, such as negation
+    - measured with a local warmed phrase-AST scan harness:
+      - `fiqa`: `+937.87%`
+      - `quora`: `+970.79%`
+    - candidate-set bounds matched between baseline and candidate:
+      - `fiqa`: median bound `3506`, max bound `13789`
+      - `quora`: median bound `5651`, max bound `129451`
+    - added integration regressions for:
+      - `tokens @@ '"cat bird" OR (cat AND feline)'`
+      - `WHERE ... ORDER BY tokens <=> ARRAY['cat','bird','feline']`
+    - `installcheck` still passed after this change
+
 ### Experiments completed and rejected
 
 These were tried locally and reverted because the signal was not good enough:

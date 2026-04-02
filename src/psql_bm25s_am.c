@@ -9141,24 +9141,46 @@ psql_bm25s_am_scan_init_query_match(
 
     if (psql_bm25s_query_uses_boolean_ast(&query))
     {
-        if (psql_bm25s_am_collect_positive_query_ids(
-                opaque->entry,
-                &query,
-                &filter_query_ids,
-                &filter_query_len) != PSQL_BM25S_OK)
+        bool used_positive_ast_plan = false;
+        psql_bm25s_status status;
+
+        status = psql_bm25s_am_collect_positive_boolean_ast_candidate_ids(
+            opaque->entry,
+            &query,
+            query.root,
+            &candidate_ids,
+            &candidate_len,
+            &used_positive_ast_plan
+        );
+        if (status != PSQL_BM25S_OK)
         {
             psql_bm25s_query_free(&query);
             psql_bm25s_am_query_plan_free(&plan);
-            ereport(ERROR, (errmsg("failed to plan boolean @@ query")));
+            ereport(ERROR, (errmsg("failed to plan boolean @@ query: %s",
+                                   psql_bm25s_strerror(status))));
         }
-        psql_bm25s_am_collect_candidate_ids_from_query_ids(
-            opaque->entry,
-            filter_query_ids,
-            filter_query_len,
-            true,
-            &candidate_ids,
-            &candidate_len
-        );
+
+        if (!used_positive_ast_plan)
+        {
+            if (psql_bm25s_am_collect_positive_query_ids(
+                    opaque->entry,
+                    &query,
+                    &filter_query_ids,
+                    &filter_query_len) != PSQL_BM25S_OK)
+            {
+                psql_bm25s_query_free(&query);
+                psql_bm25s_am_query_plan_free(&plan);
+                ereport(ERROR, (errmsg("failed to plan boolean @@ query")));
+            }
+            psql_bm25s_am_collect_candidate_ids_from_query_ids(
+                opaque->entry,
+                filter_query_ids,
+                filter_query_len,
+                true,
+                &candidate_ids,
+                &candidate_len
+            );
+        }
     }
     else
     {
@@ -9620,11 +9642,15 @@ psql_bm25s_am_scan_init_query_match_ordered(
 
     if (psql_bm25s_query_uses_boolean_ast(&query))
     {
-        status = psql_bm25s_am_collect_positive_query_ids(
+        bool used_positive_ast_plan = false;
+
+        status = psql_bm25s_am_collect_positive_boolean_ast_candidate_ids(
             opaque->entry,
             &query,
-            &filter_query_ids,
-            &filter_query_len
+            query.root,
+            &candidate_ids,
+            &candidate_len,
+            &used_positive_ast_plan
         );
         if (status != PSQL_BM25S_OK)
         {
@@ -9633,14 +9659,34 @@ psql_bm25s_am_scan_init_query_match_ordered(
             ereport(ERROR, (errmsg("failed to plan grouped ordered scan: %s",
                                    psql_bm25s_strerror(status))));
         }
-        psql_bm25s_am_collect_candidate_ids_from_query_ids(
-            opaque->entry,
-            filter_query_ids,
-            filter_query_len,
-            true,
-            &candidate_ids,
-            &candidate_len
-        );
+
+        if (!used_positive_ast_plan)
+        {
+            status = psql_bm25s_am_collect_positive_query_ids(
+                opaque->entry,
+                &query,
+                &filter_query_ids,
+                &filter_query_len
+            );
+            if (status != PSQL_BM25S_OK)
+            {
+                psql_bm25s_query_free(&query);
+                psql_bm25s_am_query_plan_free(&plan);
+                ereport(
+                    ERROR,
+                    (errmsg("failed to plan grouped ordered scan: %s",
+                            psql_bm25s_strerror(status)))
+                );
+            }
+            psql_bm25s_am_collect_candidate_ids_from_query_ids(
+                opaque->entry,
+                filter_query_ids,
+                filter_query_len,
+                true,
+                &candidate_ids,
+                &candidate_len
+            );
+        }
     }
     else
     {

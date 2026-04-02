@@ -949,6 +949,16 @@ ORDER BY id;
 
 SELECT id
 FROM bm25_it.docs_tokens
+WHERE tokens @@ '"cat bird" OR (cat AND feline)'
+ORDER BY id;
+ id 
+----
+  1
+  3
+(2 rows)
+
+SELECT id
+FROM bm25_it.docs_tokens
 WHERE tokens @@ 'NOT bird'
 ORDER BY id;
  id 
@@ -1034,6 +1044,17 @@ SELECT id
 FROM bm25_it.docs_tokens
 WHERE tokens @@ 'cat'
 ORDER BY tokens <=> ARRAY['bird','cat','missing']::text[] ASC
+LIMIT 2;
+ id 
+----
+  3
+  1
+(2 rows)
+
+SELECT id
+FROM bm25_it.docs_tokens
+WHERE tokens @@ '"cat bird" OR (cat AND feline)'
+ORDER BY tokens <=> ARRAY['cat','bird','feline']::text[] ASC
 LIMIT 2;
  id 
 ----
