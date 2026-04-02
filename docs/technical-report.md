@@ -337,7 +337,8 @@ Responsibilities:
 - BM25-family scoring logic
 - corpus statistics
 - sparse postings and score storage
-- top-k retrieval
+- exact top-k retrieval
+- bounded and subset-aware collector paths for ordered scans
 - exact-score rescoring support for mutable maintenance
 
 This is the layer that stays closest to the `bm25s` retrieval model.
@@ -390,6 +391,9 @@ Responsibilities:
 - canonical exact retrieval over stored indexes
 - ordered scans through `<=>`
 - predicate scans through `@@`
+- candidate-set planning for boolean, verified, and phrase queries
+- candidate-restricted ranking and deferred ranking for large subsets
+- phrase and grouped-query pruning before heap verification
 - mutable-workload maintenance
 - maintenance introspection and recommendation
 
@@ -421,6 +425,10 @@ in this project and are the primary performance path. Other SQL
 surfaces exist for usability, but the `_result(...)` functions are the
 right reference point for exactness and benchmarking.
 
+This separation was reinforced by the ParadeDB comparisons: richer
+operator surfaces are useful, but the system still needs one explicit
+canonical retrieval contract.
+
 ### 5.3 SQL convenience surfaces
 
 On top of the canonical path, the extension adds:
@@ -435,6 +443,11 @@ On top of the canonical path, the extension adds:
 
 These surfaces are designed so that convenience features do not replace
 the exact canonical path as the semantic center of the system.
+
+The emphasis on SQL-visible ranked scans and operator ergonomics was
+strengthened by the ParadeDB studies. The project kept those ideas, but
+attached them to the native access-method path instead of a SQL- or
+planner-heavy retrieval core.
 
 ### 5.4 Canonical query complexity inside PostgreSQL
 
@@ -458,6 +471,45 @@ $$
 
 plus PostgreSQL-specific constant factors for executor interaction and
 result materialization.
+
+### 5.5 Execution specialization without semantic drift
+
+The formulas above define the retrieval contract. The current project
+does not change those formulas in order to get speedups. The newer
+performance work instead specializes the execution paths that decide
+which documents reach ranking and how much ranking work is actually
+performed.
+
+The main practical patterns are:
+
+- bounded collectors on ordered and deferred-ranking paths
+- candidate-restricted ranking when filters or grouped queries already
+  expose a narrow candidate set
+- narrower boolean planning for common `MUST`, `MUST OR`, and positive
+  AST shapes
+- phrase and verified-query paths that prune candidate sets before
+  verification instead of ranking broad positive supersets
+
+These changes matter because PostgreSQL convenience surfaces are not all
+the same shape. A small phrase query, a filtered ordered scan, and a
+full-corpus exact `_result(...)` lookup all preserve the same BM25-family
+semantics, but they should not necessarily pay the same planning or
+ranking costs.
+
+So the design rule is:
+
+- keep the canonical BM25 score definition fixed
+- narrow candidate sets as early as correctness allows
+- use bounded ranking paths when the query shape already imposes a
+  natural bound
+
+This is the main execution-design refinement that emerged after the
+initial mainline implementation.
+
+This was also the clearest practical lesson absorbed from the
+ParadeDB and Tantivy comparisons: the largest wins came from bounded
+collectors, earlier candidate narrowing, and query-shape-aware
+execution, not from changing the BM25 formulas themselves.
 
 This distinction explains a recurring benchmark pattern: the extension
 remains strong on larger or heavier workloads, while fixed database
@@ -518,6 +570,11 @@ reloptions such as:
 The key idea is to defer some maintenance work when the pending state
 is still small enough to preserve exact reads through a bounded overlay.
 
+The broader decision to make mutable behavior policy-bounded and
+explicitly database-facing was strengthened by the VectorChord-BM25 and
+ParadeDB comparisons, both of which highlighted that maintenance
+strategy and read performance cannot be treated as independent concerns.
+
 ### 6.5 Exact base-plus-delta overlays
 
 The project extends the static payload model with exact bounded
@@ -547,6 +604,11 @@ The extension exposes maintenance state and policy helpers, including:
 
 This is an explicitly database-oriented addition. The intent is to make
 index maintenance observable and tunable rather than hidden.
+
+That operational emphasis was reinforced by the VectorChord-BM25 and
+ParadeDB studies, which both showed that mutable search indexes need
+clear maintenance-state visibility rather than opaque background
+behavior.
 
 ### 6.7 Exactness of the mutable overlay design
 
@@ -919,7 +981,31 @@ It is a database-oriented system design that preserves the BM25
 contract while adding the storage, maintenance, and operational
 properties that a PostgreSQL extension must have.
 
-## References
+## 11. Competitive Analysis
+
+The detailed competitor-review material is maintained separately from
+this report so that the main technical narrative stays focused on the
+project's retrieval model, storage design, maintenance strategy, and
+measured benchmark position.
+
+We are grateful to the maintainers and contributors of these open-source
+projects. Their public designs, implementations, benchmarks, and
+documentation helped sharpen this project's thinking, and they provided
+substantial practical inspiration for many details in API design,
+execution-path shaping, maintenance visibility, and performance
+optimization.
+
+The analysis index is here:
+
+- [`docs/analysis/README.md`](analysis/README.md)
+
+Detailed reports:
+
+- [`Competitive_Analysis_VectorChord_BM25.md`](analysis/reports/Competitive_Analysis_VectorChord_BM25.md)
+- [`Competitive_Analysis_ParadeDB.md`](analysis/reports/Competitive_Analysis_ParadeDB.md)
+- [`Competitive_Analysis_ParadeDB_Tantivy.md`](analysis/reports/Competitive_Analysis_ParadeDB_Tantivy.md)
+
+## 12. References
 
 - BM25S technical report:
   <https://arxiv.org/abs/2407.03618>
@@ -927,3 +1013,9 @@ properties that a PostgreSQL extension must have.
   <https://github.com/xhluca/bm25s>
 - `psql_bm25s` project repository:
   <https://github.com/Intelligent-Internet/psql_bm25s>
+- VectorChord-BM25 repository:
+  <https://github.com/tensorchord/VectorChord-bm25>
+- ParadeDB repository:
+  <https://github.com/paradedb/paradedb>
+- ParadeDB Tantivy fork:
+  <https://github.com/paradedb/tantivy>
