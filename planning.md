@@ -345,6 +345,24 @@ These were tried locally and reverted because the signal was not good enough:
       - the boolean-AST line looks close to exhausted; the remaining wins
         came from narrower exact candidate-plan specializations
 
+12. precomputed term-match evaluation for boolean-AST verification
+    - tried replacing repeated per-node term / phrase rescans during
+      verification with:
+      - one `mark_query_term_matches(...)` pass per doc
+      - then boolean-AST evaluation over a precomputed `term_matches[]`
+        array
+    - motivated by phrase-AST scan profiling that showed
+      `filter_phrase_candidate_ids()` dominating backend time after candidate
+      planning had already been narrowed
+    - incremental A/B against the already-optimized baseline (`f596708`)
+      stayed negative:
+      - phrase-AST operator scan on `quora`: `-6.72%`
+      - raw phrase-AST query on `quora`: `-0.45%`
+    - conclusion:
+      - reject this implementation
+      - the extra per-doc boolean-AST bookkeeping did not beat the existing
+        recursive verifier on the warmed medium-scale harness
+
 ### Current conclusion
 
 The first three committed wins are real enough to keep. The next batch of
