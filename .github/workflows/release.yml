@@ -123,7 +123,7 @@ jobs:
                       dist/*.sha256
                   if-no-files-found: error
 
-    build-docker-release-asset:
+    build-docker-release-image:
         runs-on: ubuntu-24.04
 
         steps:
@@ -151,7 +151,7 @@ jobs:
                   fi
                   echo "version=${tag_version}" >> "${GITHUB_OUTPUT}"
 
-            - name: Build PostgreSQL 18 Docker image asset
+            - name: Build PostgreSQL 18 Docker image
               run: |
                   ./scripts/build_release_docker_image.sh \
                     --version "${{ steps.version.outputs.version }}" \
@@ -205,20 +205,11 @@ jobs:
                     --tag "pg18-v${version}" \
                     --tag pg18
 
-            - name: Upload Docker release artifact
-              uses: actions/upload-artifact@v6
-              with:
-                  name: release-docker-pg18
-                  path: |
-                      dist/*docker-pg18-*.tar.gz
-                      dist/*docker-pg18-*.tar.gz.sha256
-                  if-no-files-found: error
-
     publish-release:
         runs-on: ubuntu-24.04
         needs:
             - build-release-assets
-            - build-docker-release-asset
+            - build-docker-release-image
 
         steps:
             - name: Checkout
@@ -234,8 +225,7 @@ jobs:
                   mkdir -p release-assets
                   for artifact_name in \
                     release-pg17 \
-                    release-pg18 \
-                    release-docker-pg18
+                    release-pg18
                   do
                       artifact_dir="release-assets/${artifact_name}"
                       mkdir -p "${artifact_dir}"
