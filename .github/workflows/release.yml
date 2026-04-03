@@ -221,19 +221,43 @@ jobs:
 
         steps:
             - name: Download release artifacts
-              uses: actions/download-artifact@v5
-              with:
-                  pattern: release-*
-                  path: release-assets
-                  merge-multiple: true
+              env:
+                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+              run: |
+                  rm -rf release-assets
+                  mkdir -p release-assets
+                  for artifact_name in \
+                    release-pg17 \
+                    release-pg18 \
+                    release-docker-pg18
+                  do
+                      artifact_dir="release-assets/${artifact_name}"
+                      mkdir -p "${artifact_dir}"
+                      gh run download "${GITHUB_RUN_ID}" \
+                        --name "${artifact_name}" \
+                        --dir "${artifact_dir}"
+                  done
 
             - name: Publish GitHub release
-              uses: softprops/action-gh-release@v2
-              with:
-                  tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag_name || github.ref_name }}
-                  generate_release_notes: true
-                  fail_on_unmatched_files: true
-                  files: |
-                      release-assets/*.zip
-                      release-assets/*.sha256
-                      release-assets/*.tar.gz
+              env:
+                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+              run: |
+                  tag_name='${{ github.event_name == 'workflow_dispatch' && inputs.tag_name || github.ref_name }}'
+                  assets=()
+                  while IFS= read -r -d '' file; do
+                      assets+=("${file}")
+                  done < <(find release-assets -type f -print0 | sort -z)
+
+                  if [ "${#assets[@]}" -eq 0 ]; then
+                      echo 'no release assets downloaded' >&2
+                      exit 1
+                  fi
+
+                  if gh release view "${tag_name}" >/dev/null 2>&1; then
+                      gh release upload "${tag_name}" "${assets[@]}" --clobber
+                  else
+                      gh release create "${tag_name}" "${assets[@]}" \
+                        --title "${tag_name}" \
+                        --generate-notes \
+                        --verify-tag
+                  fi
