@@ -220,6 +220,11 @@ jobs:
             - build-docker-release-asset
 
         steps:
+            - name: Checkout
+              uses: actions/checkout@v5
+              with:
+                  fetch-depth: 0
+
             - name: Download release artifacts
               env:
                   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
