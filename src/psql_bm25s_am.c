@@ -8538,8 +8538,8 @@ psql_bm25s_am_collect_query_candidate_ids(
 
         if (must_clause != NULL)
         {
-            uint32_t *candidate_ids = NULL;
-            size_t candidate_len = 0;
+            uint32_t *must_candidate_ids = NULL;
+            size_t must_candidate_len = 0;
             size_t kept_len = 0;
             size_t clause_index;
 
@@ -8548,10 +8548,10 @@ psql_bm25s_am_collect_query_candidate_ids(
                 must_clause->token_ids,
                 must_clause->len,
                 false,
-                &candidate_ids,
-                &candidate_len
+                &must_candidate_ids,
+                &must_candidate_len
             );
-            if (candidate_len == 0)
+            if (must_candidate_len == 0)
             {
                 *candidate_ids_out = NULL;
                 *candidate_len_out = 0;
@@ -8559,9 +8559,9 @@ psql_bm25s_am_collect_query_candidate_ids(
             }
 
             psql_bm25s_am_cache_ensure_candidate_workspace(entry);
-            for (i = 0; i < candidate_len; i++)
+            for (i = 0; i < must_candidate_len; i++)
             {
-                entry->candidate_workspace[candidate_ids[i]] = 1;
+                entry->candidate_workspace[must_candidate_ids[i]] = 1;
             }
 
             for (clause_index = 0; clause_index < plan->len; clause_index++)
@@ -8594,18 +8594,18 @@ psql_bm25s_am_collect_query_candidate_ids(
                 }
             }
 
-            for (i = 0; i < candidate_len; i++)
+            for (i = 0; i < must_candidate_len; i++)
             {
-                uint32_t doc_id = candidate_ids[i];
+                uint32_t doc_id = must_candidate_ids[i];
 
                 if (entry->candidate_workspace[doc_id] == 1)
                 {
-                    candidate_ids[kept_len++] = doc_id;
+                    must_candidate_ids[kept_len++] = doc_id;
                 }
                 entry->candidate_workspace[doc_id] = 0;
             }
 
-            *candidate_ids_out = candidate_ids;
+            *candidate_ids_out = must_candidate_ids;
             *candidate_len_out = kept_len;
             return;
         }
@@ -8664,8 +8664,8 @@ psql_bm25s_am_collect_query_candidate_ids(
         {
             const psql_bm25s_am_query_clause *seed_clause = first_must;
             const psql_bm25s_am_query_clause *probe_clause = second_must;
-            uint32_t *candidate_ids = NULL;
-            size_t candidate_len = 0;
+            uint32_t *seed_candidate_ids = NULL;
+            size_t seed_candidate_len = 0;
             size_t kept_len = 0;
             size_t j;
 
@@ -8680,10 +8680,10 @@ psql_bm25s_am_collect_query_candidate_ids(
                 seed_clause->token_ids,
                 seed_clause->len,
                 false,
-                &candidate_ids,
-                &candidate_len
+                &seed_candidate_ids,
+                &seed_candidate_len
             );
-            if (candidate_len == 0)
+            if (seed_candidate_len == 0)
             {
                 *candidate_ids_out = NULL;
                 *candidate_len_out = 0;
@@ -8691,9 +8691,9 @@ psql_bm25s_am_collect_query_candidate_ids(
             }
 
             psql_bm25s_am_cache_ensure_candidate_workspace(entry);
-            for (i = 0; i < candidate_len; i++)
+            for (i = 0; i < seed_candidate_len; i++)
             {
-                entry->candidate_workspace[candidate_ids[i]] = 1;
+                entry->candidate_workspace[seed_candidate_ids[i]] = 1;
             }
 
             for (j = 0; j < probe_clause->len; j++)
@@ -8721,18 +8721,18 @@ psql_bm25s_am_collect_query_candidate_ids(
                 }
             }
 
-            for (i = 0; i < candidate_len; i++)
+            for (i = 0; i < seed_candidate_len; i++)
             {
-                uint32_t doc_id = candidate_ids[i];
+                uint32_t doc_id = seed_candidate_ids[i];
 
                 if (entry->candidate_workspace[doc_id] == 2)
                 {
-                    candidate_ids[kept_len++] = doc_id;
+                    seed_candidate_ids[kept_len++] = doc_id;
                 }
                 entry->candidate_workspace[doc_id] = 0;
             }
 
-            *candidate_ids_out = candidate_ids;
+            *candidate_ids_out = seed_candidate_ids;
             *candidate_len_out = kept_len;
             return;
         }
@@ -8749,16 +8749,16 @@ psql_bm25s_am_collect_query_candidate_ids(
         const psql_bm25s_am_query_clause **must_clauses = NULL;
         size_t *must_spans = NULL;
         size_t must_index = 0;
-        size_t bytes = 0;
+        size_t alloc_bytes = 0;
 
         if (!psql_bm25s_am_checked_mul_size(
                 plan->must_clause_count,
                 sizeof(*must_clauses),
-                &bytes))
+                &alloc_bytes))
         {
             psql_bm25s_am_oom();
         }
-        must_clauses = malloc(bytes);
+        must_clauses = malloc(alloc_bytes);
         if (must_clauses == NULL)
         {
             psql_bm25s_am_oom();
@@ -8767,12 +8767,12 @@ psql_bm25s_am_collect_query_candidate_ids(
         if (!psql_bm25s_am_checked_mul_size(
                 plan->must_clause_count,
                 sizeof(*must_spans),
-                &bytes))
+                &alloc_bytes))
         {
             free(must_clauses);
             psql_bm25s_am_oom();
         }
-        must_spans = malloc(bytes);
+        must_spans = malloc(alloc_bytes);
         if (must_spans == NULL)
         {
             free(must_clauses);
@@ -8830,8 +8830,8 @@ psql_bm25s_am_collect_query_candidate_ids(
             }
 
             {
-                uint32_t *candidate_ids = NULL;
-                size_t candidate_len = 0;
+                uint32_t *intersection_candidate_ids = NULL;
+                size_t intersection_candidate_len = 0;
                 size_t clause_index;
 
                 psql_bm25s_am_collect_candidate_ids_from_query_ids(
@@ -8839,11 +8839,11 @@ psql_bm25s_am_collect_query_candidate_ids(
                     must_clauses[0]->token_ids,
                     must_clauses[0]->len,
                     false,
-                    &candidate_ids,
-                    &candidate_len
+                    &intersection_candidate_ids,
+                    &intersection_candidate_len
                 );
 
-                if (candidate_len == 0)
+                if (intersection_candidate_len == 0)
                 {
                     free(must_clauses);
                     free(must_spans);
@@ -8853,13 +8853,16 @@ psql_bm25s_am_collect_query_candidate_ids(
                 }
 
                 psql_bm25s_am_cache_ensure_candidate_workspace(entry);
-                for (i = 0; i < candidate_len; i++)
+                for (i = 0; i < intersection_candidate_len; i++)
                 {
-                    entry->candidate_workspace[candidate_ids[i]] = 1;
+                    entry->candidate_workspace[
+                        intersection_candidate_ids[i]
+                    ] = 1;
                 }
 
                 for (clause_index = 1;
-                     clause_index < must_index && candidate_len > 0;
+                     clause_index < must_index &&
+                     intersection_candidate_len > 0;
                      clause_index++)
                 {
                     const psql_bm25s_am_query_clause *clause =
@@ -8892,13 +8895,13 @@ psql_bm25s_am_collect_query_candidate_ids(
                         }
                     }
 
-                    for (i = 0; i < candidate_len; i++)
+                    for (i = 0; i < intersection_candidate_len; i++)
                     {
-                        uint32_t doc_id = candidate_ids[i];
+                        uint32_t doc_id = intersection_candidate_ids[i];
 
                         if (entry->candidate_workspace[doc_id] == 2)
                         {
-                            candidate_ids[kept_len++] = doc_id;
+                            intersection_candidate_ids[kept_len++] = doc_id;
                             entry->candidate_workspace[doc_id] = 1;
                         }
                         else
@@ -8906,18 +8909,20 @@ psql_bm25s_am_collect_query_candidate_ids(
                             entry->candidate_workspace[doc_id] = 0;
                         }
                     }
-                    candidate_len = kept_len;
+                    intersection_candidate_len = kept_len;
                 }
 
-                for (i = 0; i < candidate_len; i++)
+                for (i = 0; i < intersection_candidate_len; i++)
                 {
-                    entry->candidate_workspace[candidate_ids[i]] = 0;
+                    entry->candidate_workspace[
+                        intersection_candidate_ids[i]
+                    ] = 0;
                 }
 
                 free(must_clauses);
                 free(must_spans);
-                *candidate_ids_out = candidate_ids;
-                *candidate_len_out = candidate_len;
+                *candidate_ids_out = intersection_candidate_ids;
+                *candidate_len_out = intersection_candidate_len;
                 return;
             }
         }

@@ -102,7 +102,7 @@ jobs:
                     --pg-config /usr/lib/postgresql/${{ matrix.pg_major }}/bin/pg_config
 
             - name: Upload release artifacts
-              uses: actions/upload-artifact@v4
+              uses: actions/upload-artifact@v6
               with:
                   name: release-pg${{ matrix.pg_major }}
                   path: |
@@ -162,10 +162,19 @@ jobs:
 
             - name: Log in to GitHub Container Registry
               run: |
+                  docker_config_dir="${RUNNER_TEMP}/docker-ghcr"
+                  login_stderr="${RUNNER_TEMP}/docker-login-ghcr.log"
+                  mkdir -p "${docker_config_dir}"
                   printf '%s' "${{ secrets.GITHUB_TOKEN }}" | \
-                    docker login ghcr.io \
+                    docker --config "${docker_config_dir}" login ghcr.io \
                       --username "${{ github.actor }}" \
-                      --password-stdin
+                      --password-stdin 2>"${login_stderr}"
+                  awk '
+                    index($0, "WARNING! Your credentials are stored unencrypted") == 0 &&
+                    index($0, "Configure a credential helper to remove this warning.") == 0 &&
+                    index($0, "https://docs.docker.com/go/credential-store/") == 0
+                  ' "${login_stderr}" >&2
+                  echo "DOCKER_CONFIG=${docker_config_dir}" >> "${GITHUB_ENV}"
 
             - name: Publish Docker image to GitHub Packages
               run: |
@@ -178,7 +187,7 @@ jobs:
                     --tag pg18
 
             - name: Upload Docker release artifact
-              uses: actions/upload-artifact@v4
+              uses: actions/upload-artifact@v6
               with:
                   name: release-docker-pg18
                   path: |
@@ -194,7 +203,7 @@ jobs:
 
         steps:
             - name: Download release artifacts
-              uses: actions/download-artifact@v4
+              uses: actions/download-artifact@v5
               with:
                   pattern: release-*
                   path: release-assets
