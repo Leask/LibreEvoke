@@ -44,3 +44,11 @@ jobs:
 
             - name: Push release commit and tag
               run: git push origin HEAD:main --follow-tags
+
+            - name: Dispatch Release workflow
+              env:
+                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+              run: |
+                  gh workflow run Release \
+                    --ref main \
+                    -f tag_name="v${{ steps.version.outputs.version }}"
