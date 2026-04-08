@@ -119,6 +119,9 @@ Notes:
 - The benchmark prints both `simd_env` and `simd_active`.
 - If `simd_env=avx2` but hardware support is unavailable, the active
   path remains `scalar`.
+- Building on machines without AVX2 support is allowed. The build emits
+  a warning, and the resulting extension uses the scalar path on that
+  machine unless AVX2-capable hardware is available at runtime.
 - Optional positional args are:
   `./build_tmp/psql_bm25s_simd_bench [num_docs] [timed_iters] [warmup_iters]`
 

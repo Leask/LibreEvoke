@@ -4,7 +4,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#if defined(__GNUC__) && (defined(__x86_64__) || defined(__i386__))
+#if !defined(PSQL_BM25S_FORCE_SCALAR) && defined(__GNUC__) && \
+    (defined(__x86_64__) || defined(__i386__))
 #include <immintrin.h>
 #define PSQL_BM25S_HAVE_X86_AVX2_DISPATCH 1
 #endif
@@ -181,14 +182,16 @@ static bool psql_bm25s_simd_dispatch_initialized = false;
 static void
 psql_bm25s_simd_dispatch_init(void)
 {
+#ifdef PSQL_BM25S_HAVE_X86_AVX2_DISPATCH
+    psql_bm25s_simd_override override_mode = PSQL_BM25S_SIMD_OVERRIDE_AUTO;
+#endif
+
     if (psql_bm25s_simd_dispatch_initialized)
     {
         return;
     }
 
 #ifdef PSQL_BM25S_HAVE_X86_AVX2_DISPATCH
-    psql_bm25s_simd_override override_mode;
-
     override_mode = psql_bm25s_simd_override_from_env();
 
     if (override_mode != PSQL_BM25S_SIMD_OVERRIDE_SCALAR &&
