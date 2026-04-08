@@ -486,6 +486,7 @@ Check these links for detailed documentation:
 
 - [Documentation Root](docs/)
 - [Architecture and Design](docs/architecture-and-design.md)
+- [Engineering blog draft](docs/blog.md)
 - [Technical Report](docs/technical-report.md)
 - [API Reference](docs/api-reference.md)
 - [Query Semantics](docs/query-semantics.md)
