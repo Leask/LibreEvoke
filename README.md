@@ -24,6 +24,7 @@ Current mainline capabilities:
 - indexed column types:
   - `text[]`
   - `int4[]`
+- multicolumn fusion indexes over `text[]` columns
 - canonical exact BM25 retrieval APIs:
   - `psql_bm25s_search_tokens_result(...)`
   - `psql_bm25s_search_ids_result(...)`
@@ -46,6 +47,7 @@ Current mainline capabilities:
   - bounded deferred overlays for lower write cost
 - maintenance introspection and recommendation helpers
 - PostgreSQL-native durability and physical replication compatibility
+- weighted multi-index query fusion helpers for field-aware retrieval
 
 ## Upstream Inspiration
 
@@ -298,6 +300,11 @@ The practical rule is:
 - use `<=>` when you want SQL-native ranking
 - use `@@` when you want SQL-native boolean filtering
 - combine `@@` and `<=>` when you want both filtering and ranking
+
+Related docs:
+
+- [Multi-Column Fusion Indexes](docs/multicolumn-fusion-indexes.md)
+- [Multi-Field Search](docs/multi-field-search.md)
 
 If you want the highest and most stable search-path performance, you can
 disable automatic maintenance and manage index refresh manually instead:

@@ -3,6 +3,9 @@
 This page shows the intended advanced SQL patterns for multi-field
 search on top of the current stable helper surface.
 
+If you want one physical BM25 index over several `text[]` columns
+instead, see [Multi-Column Fusion Indexes](multicolumn-fusion-indexes.md).
+
 The goal is not drop-in compatibility with another extension. The goal
 is to make the common application shape easy to express while keeping
 the exact retrieval path explicit.
@@ -35,6 +38,8 @@ That means:
 - there is no hidden cross-field scoring engine
 - field names are metadata, not implicit scoring signals
 - the canonical exact retrieval path is still the foundation
+- one physical fusion index is a different feature with different
+  semantics; see [Multi-Column Fusion Indexes](multicolumn-fusion-indexes.md)
 
 ## Schema Shape
 

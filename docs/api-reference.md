@@ -13,6 +13,10 @@ Preferred exact BM25 APIs:
 These are the canonical exact BM25 interfaces and the main performance
 path.
 
+They are also the recommended exact retrieval surface for multicolumn
+fusion indexes. See
+[Multi-Column Fusion Indexes](multicolumn-fusion-indexes.md).
+
 Set-returning equivalents:
 
 - `psql_bm25s_search_ids(...)`
@@ -82,6 +86,9 @@ retrieval implementation.
 
 For a full advanced example of weighted title/abstract/body search, see
 [Multi-Field Search](multi-field-search.md).
+
+For one-index fused `text[]` retrieval across multiple indexed columns,
+see [Multi-Column Fusion Indexes](multicolumn-fusion-indexes.md).
 
 `psql_bm25s_fast_path_advice(index_name)` returns a JSON summary of:
 
@@ -164,7 +171,8 @@ common case where multiple field indexes share the same query text and
 normalization options.
 
 For end-to-end examples, see
-[Multi-Field Search](multi-field-search.md).
+[Multi-Field Search](multi-field-search.md) and
+[Multi-Column Fusion Indexes](multicolumn-fusion-indexes.md).
 
 ## Operators
 

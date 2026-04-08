@@ -290,6 +290,10 @@ static void psql_bm25s_am_free_query_tokens(
     char **query_tokens,
     size_t query_len
 );
+static ArrayType *psql_bm25s_am_text_array_from_cstrings(
+    char **tokens,
+    size_t len
+);
 static void psql_bm25s_am_prepare_phrase_query_search_state(
     psql_bm25s_am_cache_entry *entry,
     Relation indexRelation,
@@ -1253,15 +1257,74 @@ psql_bm25s_am_read_params(
     *auto_maintain_out = options->auto_maintain;
 }
 
+static int
+psql_bm25s_am_index_natts(Relation indexRelation)
+{
+    return indexRelation->rd_att->natts;
+}
+
+static bool
+psql_bm25s_am_is_multicol_index(Relation indexRelation)
+{
+    return psql_bm25s_am_index_natts(indexRelation) > 1;
+}
+
+static bool
+psql_bm25s_am_all_index_values_null(const bool *isnull, int natts)
+{
+    int i;
+
+    for (i = 0; i < natts; i++)
+    {
+        if (!isnull[i])
+        {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 static Oid
 psql_bm25s_am_source_type(Relation indexRelation)
 {
-    if (indexRelation->rd_att->natts != 1)
+    int natts;
+    Oid source_type;
+    int i;
+
+    natts = psql_bm25s_am_index_natts(indexRelation);
+    if (natts <= 0)
     {
-        ereport(ERROR, (errmsg("psql_bm25s supports exactly one indexed column")));
+        ereport(ERROR, (errmsg("psql_bm25s requires at least one indexed column")));
     }
 
-    return TupleDescAttr(indexRelation->rd_att, 0)->atttypid;
+    source_type = TupleDescAttr(indexRelation->rd_att, 0)->atttypid;
+    for (i = 1; i < natts; i++)
+    {
+        Oid column_type = TupleDescAttr(indexRelation->rd_att, i)->atttypid;
+
+        if (column_type != source_type)
+        {
+            ereport(
+                ERROR,
+                (
+                    errmsg("psql_bm25s multicolumn indexes require matching column types")
+                )
+            );
+        }
+    }
+
+    if (natts > 1 && source_type != TEXTARRAYOID)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("psql_bm25s multicolumn indexes currently require text[] columns")
+            )
+        );
+    }
+
+    return source_type;
 }
 
 static void
@@ -1460,6 +1523,93 @@ psql_bm25s_am_append_token_doc(
 }
 
 static void
+psql_bm25s_am_collect_token_doc_from_values(
+    Datum *values,
+    bool *isnull,
+    int natts,
+    psql_bm25s_doc_tokens *doc_out
+)
+{
+    int i;
+
+    memset(doc_out, 0, sizeof(*doc_out));
+    for (i = 0; i < natts; i++)
+    {
+        ArrayType *array;
+        char **tokens;
+        size_t token_len = 0;
+        size_t new_len;
+        size_t bytes;
+
+        if (isnull[i])
+        {
+            continue;
+        }
+
+        array = DatumGetArrayTypeP(values[i]);
+        tokens = psql_bm25s_array_read_doc_tokens(array, &token_len);
+        if (token_len == 0)
+        {
+            pfree(tokens);
+            continue;
+        }
+
+        if (doc_out->len > SIZE_MAX - token_len)
+        {
+            psql_bm25s_am_free_token_doc(doc_out);
+            ereport(ERROR, (errmsg("indexed document is too large")));
+        }
+        new_len = doc_out->len + token_len;
+        if (!psql_bm25s_am_checked_mul_size(
+                new_len,
+                sizeof(*doc_out->tokens),
+                &bytes))
+        {
+            pfree(tokens);
+            psql_bm25s_am_free_token_doc(doc_out);
+            ereport(ERROR, (errmsg("indexed document is too large")));
+        }
+
+        if (doc_out->tokens == NULL)
+        {
+            doc_out->tokens = palloc(bytes);
+        }
+        else
+        {
+            doc_out->tokens = repalloc((void *) doc_out->tokens, bytes);
+        }
+        memcpy(
+            (void *) (doc_out->tokens + doc_out->len),
+            tokens,
+            sizeof(*tokens) * token_len
+        );
+        doc_out->len = new_len;
+        pfree(tokens);
+    }
+}
+
+static ArrayType *
+psql_bm25s_am_build_fused_text_array(
+    Datum *values,
+    bool *isnull,
+    int natts
+)
+{
+    psql_bm25s_doc_tokens doc = {0};
+    ArrayType *array;
+
+    psql_bm25s_am_collect_token_doc_from_values(
+        values,
+        isnull,
+        natts,
+        &doc
+    );
+    array = psql_bm25s_am_text_array_from_cstrings((char **) doc.tokens, doc.len);
+    psql_bm25s_am_free_token_doc(&doc);
+    return array;
+}
+
+static void
 psql_bm25s_am_build_callback(
     Relation indexRelation,
     ItemPointer tid,
@@ -1471,23 +1621,41 @@ psql_bm25s_am_build_callback(
 {
     psql_bm25s_am_build_state *build_state = state;
     ArrayType *array;
+    int natts;
+    psql_bm25s_doc_tokens doc = {0};
 
-    (void) indexRelation;
+    natts = psql_bm25s_am_index_natts(indexRelation);
 
-    if (!tupleIsAlive || isnull[0])
+    if (!tupleIsAlive || psql_bm25s_am_all_index_values_null(isnull, natts))
     {
         return;
     }
 
-    array = DatumGetArrayTypeP(values[0]);
-    psql_bm25s_am_append_tid(&build_state->tids, tid);
     if (build_state->source_type == INT4ARRAYOID)
     {
+        array = DatumGetArrayTypeP(values[0]);
+        psql_bm25s_am_append_tid(&build_state->tids, tid);
         psql_bm25s_am_append_id_doc(&build_state->id_docs, array);
     }
     else
     {
-        psql_bm25s_am_append_token_doc(&build_state->token_docs, array);
+        if (natts == 1)
+        {
+            array = DatumGetArrayTypeP(values[0]);
+            psql_bm25s_am_append_tid(&build_state->tids, tid);
+            psql_bm25s_am_append_token_doc(&build_state->token_docs, array);
+        }
+        else
+        {
+            psql_bm25s_am_collect_token_doc_from_values(
+                values,
+                isnull,
+                natts,
+                &doc
+            );
+            psql_bm25s_am_append_tid(&build_state->tids, tid);
+            psql_bm25s_am_append_owned_token_doc(&build_state->token_docs, &doc);
+        }
     }
     build_state->index_tuples += 1.0;
 }
@@ -3590,20 +3758,43 @@ psql_bm25s_aminsert(
     {
         psql_bm25s_am_insert_state *state;
         int rebuild_threshold;
+        int natts;
 
         rebuild_threshold = psql_bm25s_am_rebuild_threshold(indexRelation);
-        if (rebuild_threshold > 0 && !isnull[0])
+        natts = psql_bm25s_am_index_natts(indexRelation);
+        if (rebuild_threshold > 0 &&
+            !psql_bm25s_am_all_index_values_null(isnull, natts))
         {
-            struct varlena *value_copy;
+            if (psql_bm25s_am_is_multicol_index(indexRelation))
+            {
+                ArrayType *fused_array;
 
-            value_copy = PG_DETOAST_DATUM_COPY(values[0]);
-            psql_bm25s_am_note_delta_record(
-                indexRelation,
-                heap_tid,
-                value_copy,
-                (uint32) VARSIZE_ANY(value_copy)
-            );
-            pfree(value_copy);
+                fused_array = psql_bm25s_am_build_fused_text_array(
+                    values,
+                    isnull,
+                    natts
+                );
+                psql_bm25s_am_note_delta_record(
+                    indexRelation,
+                    heap_tid,
+                    fused_array,
+                    (uint32) VARSIZE_ANY(fused_array)
+                );
+                pfree(fused_array);
+            }
+            else
+            {
+                struct varlena *value_copy;
+
+                value_copy = PG_DETOAST_DATUM_COPY(values[0]);
+                psql_bm25s_am_note_delta_record(
+                    indexRelation,
+                    heap_tid,
+                    value_copy,
+                    (uint32) VARSIZE_ANY(value_copy)
+                );
+                pfree(value_copy);
+            }
         }
         state = psql_bm25s_am_get_insert_state(indexInfo);
         if (state != NULL)
@@ -4873,6 +5064,17 @@ psql_bm25s_am_scan_init(IndexScanDesc scan, psql_bm25s_am_scan_opaque *opaque)
     size_t mapped_query_len = 0;
     size_t i;
     psql_bm25s_status status;
+
+    if (psql_bm25s_am_is_multicol_index(scan->indexRelation))
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("psql_bm25s operator scans do not support multicolumn fusion indexes"),
+                errhint("Use psql_bm25s_search_tokens_result(), psql_bm25s_search_query_result(), or prepared-query helpers with the index regclass.")
+            )
+        );
+    }
 
     if (scan->numberOfKeys > 0)
     {
@@ -7924,6 +8126,86 @@ psql_bm25s_am_fetch_doc_array_for_tid(
     return true;
 }
 
+static void
+psql_bm25s_am_collect_simple_index_attnums(
+    Relation indexRelation,
+    AttrNumber *attnums_out,
+    int natts
+)
+{
+    int i;
+
+    for (i = 0; i < natts; i++)
+    {
+        AttrNumber attnum = indexRelation->rd_index->indkey.values[i];
+
+        if (attnum <= 0)
+        {
+            ereport(
+                ERROR,
+                (
+                    errmsg("phrase/verified retrieval requires simple indexed text[] columns")
+                )
+            );
+        }
+        attnums_out[i] = attnum;
+    }
+}
+
+static bool
+psql_bm25s_am_fetch_fused_doc_array_for_tid(
+    Relation heapRelation,
+    TupleTableSlot *slot,
+    const AttrNumber *attnums,
+    int natts,
+    const ItemPointerData *tid,
+    Snapshot snapshot,
+    ArrayType **doc_array_out
+)
+{
+    bool found;
+    Datum values[INDEX_MAX_KEYS];
+    bool isnull[INDEX_MAX_KEYS];
+    ItemPointerData fetch_tid;
+    int i;
+
+    *doc_array_out = NULL;
+    if (natts <= 0 || natts > INDEX_MAX_KEYS)
+    {
+        ereport(ERROR, (errmsg("invalid multicolumn index definition")));
+    }
+
+    ExecClearTuple(slot);
+    fetch_tid = *tid;
+    found = table_tuple_fetch_row_version(
+        heapRelation,
+        &fetch_tid,
+        snapshot,
+        slot
+    );
+    if (!found)
+    {
+        return false;
+    }
+
+    for (i = 0; i < natts; i++)
+    {
+        values[i] = slot_getattr(slot, attnums[i], &isnull[i]);
+    }
+    if (psql_bm25s_am_all_index_values_null(isnull, natts))
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("multicolumn fusion index row unexpectedly returned all NULL indexed columns")
+            )
+        );
+    }
+
+    *doc_array_out = psql_bm25s_am_build_fused_text_array(values, isnull, natts);
+    return true;
+}
+
 static bool
 psql_bm25s_am_scan_doc_matches_verify_query(
     psql_bm25s_am_scan_opaque *opaque,
@@ -7957,8 +8239,8 @@ psql_bm25s_am_scan_doc_matches_verify_query(
 static void
 psql_bm25s_am_collect_verified_hits(
     const psql_bm25s_am_cache_entry *entry,
+    Relation indexRelation,
     Relation heapRelation,
-    AttrNumber attnum,
     const psql_bm25s_query *query,
     const psql_bm25s_topk_result *ranked,
     size_t requested_k,
@@ -7968,10 +8250,22 @@ psql_bm25s_am_collect_verified_hits(
     size_t i;
     size_t accepted = 0;
     TupleTableSlot *slot;
+    AttrNumber attnums[INDEX_MAX_KEYS];
+    int natts = psql_bm25s_am_index_natts(indexRelation);
+    bool is_multicol = psql_bm25s_am_is_multicol_index(indexRelation);
 
     if (requested_k == 0)
     {
         return;
+    }
+
+    if (!is_multicol)
+    {
+        psql_bm25s_am_collect_simple_index_attnums(indexRelation, attnums, 1);
+    }
+    else
+    {
+        psql_bm25s_am_collect_simple_index_attnums(indexRelation, attnums, natts);
     }
 
     psql_bm25s_am_init_search_result(requested_k, state_out);
@@ -7981,13 +8275,22 @@ psql_bm25s_am_collect_verified_hits(
         uint32_t doc_id = ranked->doc_ids[i];
         ArrayType *doc_array = NULL;
 
-        if (!psql_bm25s_am_fetch_doc_array_for_tid(
-                heapRelation,
-                slot,
-                attnum,
-                &entry->doc_tids[doc_id],
-                GetActiveSnapshot(),
-                &doc_array))
+        if (!(is_multicol ?
+                psql_bm25s_am_fetch_fused_doc_array_for_tid(
+                    heapRelation,
+                    slot,
+                    attnums,
+                    natts,
+                    &entry->doc_tids[doc_id],
+                    GetActiveSnapshot(),
+                    &doc_array) :
+                psql_bm25s_am_fetch_doc_array_for_tid(
+                    heapRelation,
+                    slot,
+                    attnums[0],
+                    &entry->doc_tids[doc_id],
+                    GetActiveSnapshot(),
+                    &doc_array)))
         {
             continue;
         }
@@ -8004,6 +8307,11 @@ psql_bm25s_am_collect_verified_hits(
                 ranked->scores[i]
             );
             accepted++;
+        }
+
+        if (is_multicol && doc_array != NULL)
+        {
+            pfree(doc_array);
         }
     }
 
@@ -8031,23 +8339,11 @@ psql_bm25s_am_prepare_verified_query_search_state_with_candidates(
     psql_bm25s_topk_result ranked = {0};
     psql_bm25s_status status;
     size_t rank_k;
-    AttrNumber attnum;
 
     memset(state_out, 0, sizeof(*state_out));
     if (requested_k == 0)
     {
         return;
-    }
-
-    attnum = indexRelation->rd_index->indkey.values[0];
-    if (attnum <= 0)
-    {
-        ereport(
-            ERROR,
-            (
-                errmsg("phrase retrieval requires a simple indexed text[] column")
-            )
-        );
     }
 
     if (candidate_len == 0)
@@ -8099,8 +8395,8 @@ psql_bm25s_am_prepare_verified_query_search_state_with_candidates(
 
     psql_bm25s_am_collect_verified_hits(
         entry,
+        indexRelation,
         heapRelation,
-        attnum,
         query,
         &ranked,
         requested_k,
@@ -8139,8 +8435,8 @@ psql_bm25s_am_prepare_verified_query_search_state_with_candidates(
         memset(state_out, 0, sizeof(*state_out));
         psql_bm25s_am_collect_verified_hits(
             entry,
+            indexRelation,
             heapRelation,
-            attnum,
             query,
             &ranked,
             requested_k,
@@ -10712,7 +11008,7 @@ psql_bm25s_handler(PG_FUNCTION_ARGS)
     amroutine->amcanorderbyop = true;
     amroutine->amcanbackward = false;
     amroutine->amcanunique = false;
-    amroutine->amcanmulticol = false;
+    amroutine->amcanmulticol = true;
     amroutine->amoptionalkey = true;
     amroutine->amsearcharray = false;
     amroutine->amsearchnulls = false;
