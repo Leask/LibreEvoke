@@ -66,6 +66,7 @@ typedef enum psql_bm25s_simd_path
     PSQL_BM25S_SIMD_PATH_AVX2 = 1
 } psql_bm25s_simd_path;
 
+#ifdef PSQL_BM25S_HAVE_X86_AVX2_DISPATCH
 static psql_bm25s_simd_override
 psql_bm25s_simd_override_from_env(void)
 {
@@ -86,6 +87,7 @@ psql_bm25s_simd_override_from_env(void)
 
     return PSQL_BM25S_SIMD_OVERRIDE_AUTO;
 }
+#endif
 
 static void
 psql_bm25s_apply_weight_mask_scalar(
@@ -179,16 +181,16 @@ static bool psql_bm25s_simd_dispatch_initialized = false;
 static void
 psql_bm25s_simd_dispatch_init(void)
 {
-    psql_bm25s_simd_override override_mode;
-
     if (psql_bm25s_simd_dispatch_initialized)
     {
         return;
     }
 
+#ifdef PSQL_BM25S_HAVE_X86_AVX2_DISPATCH
+    psql_bm25s_simd_override override_mode;
+
     override_mode = psql_bm25s_simd_override_from_env();
 
-#ifdef PSQL_BM25S_HAVE_X86_AVX2_DISPATCH
     if (override_mode != PSQL_BM25S_SIMD_OVERRIDE_SCALAR &&
         psql_bm25s_runtime_has_avx2())
     {
