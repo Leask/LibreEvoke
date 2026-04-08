@@ -1567,7 +1567,7 @@ psql_bm25s_am_collect_token_doc_from_values(
         {
             pfree(tokens);
             psql_bm25s_am_free_token_doc(doc_out);
-            psql_bm25s_am_oom();
+            ereport(ERROR, (errmsg("indexed document is too large")));
         }
 
         if (doc_out->tokens == NULL)
@@ -8144,7 +8144,7 @@ psql_bm25s_am_collect_simple_index_attnums(
             ereport(
                 ERROR,
                 (
-                    errmsg("multicolumn fusion retrieval requires simple indexed text[] columns")
+                    errmsg("phrase/verified retrieval requires simple indexed text[] columns")
                 )
             );
         }
@@ -8306,7 +8306,7 @@ psql_bm25s_am_collect_verified_hits(
                 doc_id,
                 ranked->scores[i]
             );
-                accepted++;
+            accepted++;
         }
 
         if (is_multicol && doc_array != NULL)
