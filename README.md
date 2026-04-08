@@ -299,6 +299,37 @@ The practical rule is:
 - use `@@` when you want SQL-native boolean filtering
 - combine `@@` and `<=>` when you want both filtering and ranking
 
+You can also build a fusion index across multiple `text[]` columns when
+you want one BM25 document assembled from several tokenized fields:
+
+```sql
+CREATE TABLE docs_multi (
+    id integer primary key,
+    title_tokens text[],
+    body_tokens text[]
+);
+
+CREATE INDEX docs_multi_bm25_idx
+    ON docs_multi USING psql_bm25s (title_tokens, body_tokens);
+
+SELECT *
+FROM psql_bm25s_search_tokens_result(
+    'docs_multi_bm25_idx'::regclass,
+    ARRAY['cat', 'bird'],
+    10,
+    NULL
+);
+```
+
+Fusion-index note:
+
+- multicolumn `psql_bm25s` indexes currently support `text[]` columns only
+- indexed columns are fused into one BM25 document at build and refresh
+  time
+- use the regclass search APIs for multicolumn fusion indexes
+- SQL operator scans such as `@@`, `@@@`, and `<=>` remain single-column
+  surfaces in this version
+
 If you want the highest and most stable search-path performance, you can
 disable automatic maintenance and manage index refresh manually instead:
 

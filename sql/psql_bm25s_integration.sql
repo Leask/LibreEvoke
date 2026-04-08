@@ -498,6 +498,101 @@ COPY (
     ) s
 ) TO STDOUT;
 
+CREATE TABLE docs_tokens_multi (
+    id int primary key,
+    title_tokens text[],
+    body_tokens text[],
+    combined_tokens text[] not null
+);
+
+INSERT INTO docs_tokens_multi VALUES
+    (1, ARRAY['cat'], ARRAY['feline'], ARRAY['cat', 'feline']),
+    (2, ARRAY['bird'], ARRAY['cat'], ARRAY['bird', 'cat']),
+    (3, ARRAY['dog'], ARRAY['bird', 'bird'], ARRAY['dog', 'bird', 'bird']),
+    (4, ARRAY[]::text[], ARRAY['cat'], ARRAY['cat']),
+    (5, NULL, ARRAY['cat', 'bird'], ARRAY['cat', 'bird']),
+    (6, ARRAY['bird'], NULL, ARRAY['bird']);
+
+CREATE INDEX docs_tokens_multi_fused_bm25_idx
+    ON docs_tokens_multi USING psql_bm25s (title_tokens, body_tokens)
+    WITH (method = 'lucene', idf_method = 'lucene', k1 = 1.5, b = 0.75, delta = 0.5);
+
+CREATE INDEX docs_tokens_multi_combined_bm25_idx
+    ON docs_tokens_multi USING psql_bm25s (combined_tokens)
+    WITH (method = 'lucene', idf_method = 'lucene', k1 = 1.5, b = 0.75, delta = 0.5);
+
+COPY (
+    SELECT
+        (r).doc_ids::text,
+        (r).scores::text
+    FROM (
+        SELECT public.psql_bm25s_search_tokens_result(
+            'bm25_it.docs_tokens_multi_fused_bm25_idx'::regclass,
+            ARRAY['cat', 'bird'],
+            5,
+            NULL
+        ) AS r
+    ) s
+) TO STDOUT;
+
+COPY (
+    SELECT
+        (r).doc_ids::text,
+        (r).scores::text
+    FROM (
+        SELECT public.psql_bm25s_search_tokens_result(
+            'bm25_it.docs_tokens_multi_combined_bm25_idx'::regclass,
+            ARRAY['cat', 'bird'],
+            5,
+            NULL
+        ) AS r
+    ) s
+) TO STDOUT;
+
+COPY (
+    SELECT
+        (r).doc_ids::text,
+        (r).scores::text
+    FROM (
+        SELECT public.psql_bm25s_search_query_result(
+            'bm25_it.docs_tokens_multi_fused_bm25_idx'::regclass,
+            '"cat bird"',
+            5,
+            NULL
+        ) AS r
+    ) s
+) TO STDOUT;
+
+COPY (
+    SELECT
+        (r).doc_ids::text,
+        (r).scores::text
+    FROM (
+        SELECT public.psql_bm25s_search_query_result(
+            'bm25_it.docs_tokens_multi_combined_bm25_idx'::regclass,
+            '"cat bird"',
+            5,
+            NULL
+        ) AS r
+    ) s
+) TO STDOUT;
+
+SET enable_seqscan = off;
+DO $$
+BEGIN
+    PERFORM id
+    FROM docs_tokens_multi
+    WHERE title_tokens @@@ public.psql_bm25s_query(
+        'bm25_it.docs_tokens_multi_fused_bm25_idx'::regclass,
+        'cat'
+    );
+EXCEPTION
+    WHEN OTHERS THEN
+        RAISE NOTICE '%', SQLERRM;
+END
+$$;
+RESET enable_seqscan;
+
 COPY (
     SELECT
         (r).doc_ids::text,
