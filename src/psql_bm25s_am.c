@@ -1169,6 +1169,15 @@ psql_bm25s_am_rebuild_churn_ratio_threshold(Relation indexRelation)
     return options->auto_rebuild_churn_ratio;
 }
 
+static bool
+psql_bm25s_am_is_eager_refresh_policy(Relation indexRelation)
+{
+    return psql_bm25s_am_auto_maintain_enabled(indexRelation) &&
+        psql_bm25s_am_rebuild_threshold(indexRelation) <= 0 &&
+        psql_bm25s_am_rebuild_delta_bytes_threshold(indexRelation) <= 0 &&
+        psql_bm25s_am_rebuild_churn_ratio_threshold(indexRelation) <= 0.0;
+}
+
 static psql_bm25s_am_insert_state *
 psql_bm25s_am_get_insert_state(IndexInfo *indexInfo)
 {
@@ -4165,7 +4174,6 @@ psql_bm25s_aminsert(
 {
     (void) heapRelation;
     (void) checkUnique;
-    (void) indexUnchanged;
 
     psql_bm25s_init_reloptions();
     if (psql_bm25s_am_auto_maintain_enabled(indexRelation))
@@ -4173,11 +4181,32 @@ psql_bm25s_aminsert(
         psql_bm25s_am_insert_state *state;
         int rebuild_threshold;
         int natts;
+        bool has_index_values;
 
         rebuild_threshold = psql_bm25s_am_rebuild_threshold(indexRelation);
         natts = psql_bm25s_am_index_natts(indexRelation);
+        has_index_values = !psql_bm25s_am_all_index_values_null(isnull, natts);
+
+        /*
+         * For eager policies, unchanged-key updates can stay transaction-local
+         * until the scheduled refresh runs. Other backends should continue to
+         * see the pre-update base index instead of blocking on in-flight
+         * maintenance for rows whose indexed text did not change.
+         */
+        if (indexUnchanged &&
+            has_index_values &&
+            psql_bm25s_am_is_eager_refresh_policy(indexRelation))
+        {
+            state = psql_bm25s_am_get_insert_state(indexInfo);
+            if (state != NULL)
+            {
+                state->needs_refresh = true;
+                return false;
+            }
+        }
+
         if (rebuild_threshold > 0 &&
-            !psql_bm25s_am_all_index_values_null(isnull, natts))
+            has_index_values)
         {
             if (psql_bm25s_am_is_multicol_index(indexRelation))
             {

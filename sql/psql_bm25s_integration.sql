@@ -2194,6 +2194,54 @@ COPY (
     )
 ) TO STDOUT;
 
+CREATE TABLE docs_text_eager_unchanged (
+    id int primary key,
+    tokens text[] not null,
+    abstract text
+);
+
+INSERT INTO docs_text_eager_unchanged VALUES
+    (1, ARRAY['cancer','therapy'], NULL),
+    (2, ARRAY['cancer','trial'], NULL),
+    (3, ARRAY['bird'], NULL);
+
+CREATE INDEX docs_text_eager_unchanged_bm25_idx
+    ON docs_text_eager_unchanged USING psql_bm25s (tokens)
+    WITH (
+        auto_maintain = true,
+        auto_rebuild_threshold = 0,
+        auto_rebuild_delta_bytes = 0,
+        auto_rebuild_churn_ratio = 0
+    );
+
+BEGIN;
+UPDATE docs_text_eager_unchanged
+SET abstract = 'updated'
+WHERE id = 1;
+
+COPY (
+    SELECT public.psql_bm25s_index_maintenance_state(
+        'bm25_it.docs_text_eager_unchanged_bm25_idx'::regclass
+    )::text
+) TO STDOUT;
+COMMIT;
+
+COPY (
+    SELECT public.psql_bm25s_index_maintenance_state(
+        'bm25_it.docs_text_eager_unchanged_bm25_idx'::regclass
+    )::text
+) TO STDOUT;
+
+COPY (
+    SELECT doc_ids::text || '|' || scores::text
+    FROM public.psql_bm25s_search_query_result(
+        'bm25_it.docs_text_eager_unchanged_bm25_idx'::regclass,
+        'cancer',
+        2,
+        NULL
+    )
+) TO STDOUT;
+
 CREATE TABLE docs_ids_ties (
     id integer PRIMARY KEY,
     token_ids integer[] NOT NULL
