@@ -293,10 +293,78 @@ COPY (
         ARRAY['cat'],
         2,
         NULL
-    ) h
-    JOIN bm25_it.docs_text_scalar d ON d.ctid = h.ctid
-    ORDER BY score DESC, id
+) h
+JOIN bm25_it.docs_text_scalar d ON d.ctid = h.ctid
+ORDER BY score DESC, id
 ) TO STDOUT;
+
+SET enable_seqscan = off;
+COPY (
+    WITH plan_info AS (
+        SELECT public.psql_bm25s_explain_fast_path(
+            'bm25_it.docs_text_scalar_bm25_idx'::regclass,
+            $q$
+                SELECT id
+                FROM bm25_it.docs_text_scalar
+                WHERE content @@@ public.psql_bm25s_query(
+                    'bm25_it.docs_text_scalar_bm25_idx'::regclass,
+                    'cafe bird',
+                    true,
+                    NULL,
+                    false,
+                    true
+                )
+                ORDER BY content <=> public.psql_bm25s_order_tokens(
+                    'bm25_it.docs_text_scalar_bm25_idx'::regclass,
+                    'cafe bird',
+                    true,
+                    NULL,
+                    false,
+                    true
+                ) ASC
+                LIMIT 2
+            $q$
+        ) AS plan_info
+    )
+    SELECT
+        plan_info->>'used_psql_bm25s_index',
+        plan_info->>'used_index_scan',
+        plan_info->>'used_bitmap_index_scan',
+        plan_info->>'used_ordered_index_scan',
+        plan_info->>'uses_prepared_match',
+        plan_info->>'uses_ordering_operator'
+    FROM plan_info
+) TO STDOUT;
+
+COPY (
+    SELECT id
+    FROM bm25_it.docs_text_scalar
+    WHERE content @@ '"cafe bird"'
+    ORDER BY id
+) TO STDOUT;
+
+COPY (
+    SELECT id
+    FROM bm25_it.docs_text_scalar
+    WHERE content @@@ public.psql_bm25s_query(
+        'bm25_it.docs_text_scalar_bm25_idx'::regclass,
+        'cafe bird',
+        true,
+        NULL,
+        false,
+        true
+    )
+    ORDER BY content <=> public.psql_bm25s_order_tokens(
+        'bm25_it.docs_text_scalar_bm25_idx'::regclass,
+        'cafe bird',
+        true,
+        NULL,
+        false,
+        true
+    ) ASC, id
+    LIMIT 2
+) TO STDOUT;
+RESET enable_seqscan;
 
 CREATE TABLE docs_varchar_scalar (
     id int primary key,
@@ -348,10 +416,41 @@ COPY (
         'cafe bird',
         2,
         NULL
-    ) h
-    JOIN bm25_it.docs_varchar_scalar d ON d.ctid = h.ctid
-    ORDER BY score DESC, id
+) h
+JOIN bm25_it.docs_varchar_scalar d ON d.ctid = h.ctid
+ORDER BY score DESC, id
 ) TO STDOUT;
+
+SET enable_seqscan = off;
+COPY (
+    SELECT id
+    FROM bm25_it.docs_varchar_scalar
+    WHERE content @@ '"cafe bird"'
+    ORDER BY id
+) TO STDOUT;
+
+COPY (
+    SELECT id
+    FROM bm25_it.docs_varchar_scalar
+    WHERE content @@@ public.psql_bm25s_query(
+        'bm25_it.docs_varchar_scalar_bm25_idx'::regclass,
+        'cafe bird',
+        true,
+        NULL,
+        false,
+        true
+    )
+    ORDER BY content <=> public.psql_bm25s_order_tokens(
+        'bm25_it.docs_varchar_scalar_bm25_idx'::regclass,
+        'cafe bird',
+        true,
+        NULL,
+        false,
+        true
+    ) ASC, id
+    LIMIT 2
+) TO STDOUT;
+RESET enable_seqscan;
 
 SELECT *
 FROM public.psql_bm25s_search_query_result(

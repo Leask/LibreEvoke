@@ -4443,29 +4443,6 @@ psql_bm25s_amendscan(IndexScanDesc scan)
     }
 }
 
-static bool
-psql_bm25s_am_text_datum_matches_token(
-    Datum datum,
-    const char *token,
-    size_t token_len
-)
-{
-    struct varlena *packed;
-    const char *data;
-    size_t len;
-    bool matched;
-
-    packed = pg_detoast_datum_packed((struct varlena *) DatumGetPointer(datum));
-    data = VARDATA_ANY(packed);
-    len = (size_t) VARSIZE_ANY_EXHDR(packed);
-    matched = len == token_len && memcmp(data, token, token_len) == 0;
-    if ((void *) packed != DatumGetPointer(datum))
-    {
-        pfree(packed);
-    }
-    return matched;
-}
-
 static inline size_t
 psql_bm25s_am_query_term_token_len(
     const psql_bm25s_query_term *term,
@@ -4478,198 +4455,6 @@ psql_bm25s_am_query_term_token_len(
     }
 
     return strlen(term->tokens[index]);
-}
-
-static bool
-psql_bm25s_am_term_matches_doc_array(
-    Datum *datums,
-    bool *nulls,
-    size_t doc_len,
-    const psql_bm25s_query_term *term
-)
-{
-    size_t i;
-
-    if (term->len == 0)
-    {
-        return false;
-    }
-
-    if (term->len == 1)
-    {
-        size_t token_len = psql_bm25s_am_query_term_token_len(term, 0);
-
-        for (i = 0; i < doc_len; i++)
-        {
-            if (nulls[i])
-            {
-                ereport(ERROR, (errmsg("document tokens cannot contain NULL elements")));
-            }
-            if (psql_bm25s_am_text_datum_matches_token(
-                    datums[i],
-                    term->tokens[0],
-                    token_len))
-            {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    for (i = 0; i + term->len <= doc_len; i++)
-    {
-        size_t j;
-        bool phrase_match = true;
-
-        for (j = 0; j < term->len; j++)
-        {
-            if (nulls[i + j])
-            {
-                ereport(ERROR, (errmsg("document tokens cannot contain NULL elements")));
-            }
-            if (!psql_bm25s_am_text_datum_matches_token(
-                    datums[i + j],
-                    term->tokens[j],
-                    psql_bm25s_am_query_term_token_len(term, j)))
-            {
-                phrase_match = false;
-                break;
-            }
-        }
-
-        if (phrase_match)
-        {
-            return true;
-        }
-    }
-
-    return false;
-}
-
-static bool
-psql_bm25s_am_doc_matches_query_node_array(
-    Datum *datums,
-    bool *nulls,
-    size_t doc_len,
-    const psql_bm25s_query *query,
-    const psql_bm25s_query_node *node
-)
-{
-    if (query == NULL || node == NULL)
-    {
-        return false;
-    }
-
-    if (node->kind == PSQL_BM25S_QUERY_NODE_TERM)
-    {
-        if (node->term_index >= query->len)
-        {
-            return false;
-        }
-
-        return psql_bm25s_am_term_matches_doc_array(
-            datums,
-            nulls,
-            doc_len,
-            &query->terms[node->term_index]
-        );
-    }
-
-    if (node->kind == PSQL_BM25S_QUERY_NODE_NOT)
-    {
-        return !psql_bm25s_am_doc_matches_query_node_array(
-            datums,
-            nulls,
-            doc_len,
-            query,
-            node->left
-        );
-    }
-
-    if (node->kind == PSQL_BM25S_QUERY_NODE_AND)
-    {
-        return psql_bm25s_am_doc_matches_query_node_array(
-                   datums,
-                   nulls,
-                   doc_len,
-                   query,
-                   node->left
-               ) &&
-               psql_bm25s_am_doc_matches_query_node_array(
-                   datums,
-                   nulls,
-                   doc_len,
-                   query,
-                   node->right
-               );
-    }
-
-    return psql_bm25s_am_doc_matches_query_node_array(
-               datums,
-               nulls,
-               doc_len,
-               query,
-               node->left
-           ) ||
-           psql_bm25s_am_doc_matches_query_node_array(
-               datums,
-               nulls,
-               doc_len,
-               query,
-               node->right
-           );
-}
-
-static bool
-psql_bm25s_am_doc_matches_query_array(
-    ArrayType *array,
-    const psql_bm25s_query *query
-)
-{
-    Datum *datums;
-    bool *nulls;
-    int nelems;
-    bool matched;
-
-    if (ARR_NDIM(array) != 0 && ARR_NDIM(array) != 1)
-    {
-        ereport(
-            ERROR,
-            (
-                errmsg(
-                    "document tokens must be a one-dimensional text[] or varchar[]"
-                )
-            )
-        );
-    }
-
-    (void) psql_bm25s_am_text_array_element_type(array, "document tokens");
-    deconstruct_array(
-        array,
-        ARR_ELEMTYPE(array),
-        -1,
-        false,
-        TYPALIGN_INT,
-        &datums,
-        &nulls,
-        &nelems
-    );
-    matched = psql_bm25s_am_doc_matches_query_node_array(
-        datums,
-        nulls,
-        (size_t) nelems,
-        query,
-        query->root
-    );
-    if (datums != NULL)
-    {
-        pfree(datums);
-    }
-    if (nulls != NULL)
-    {
-        pfree(nulls);
-    }
-    return matched;
 }
 
 static void psql_bm25s_am_visibility_begin_with_snapshot(
@@ -8508,53 +8293,6 @@ psql_bm25s_am_render_highlighted_tokens(
 }
 
 static bool
-psql_bm25s_am_fetch_doc_array_for_tid(
-    Relation heapRelation,
-    TupleTableSlot *slot,
-    AttrNumber attnum,
-    const ItemPointerData *tid,
-    Snapshot snapshot,
-    ArrayType **doc_array_out
-)
-{
-    bool found;
-    bool isnull = false;
-    Datum datum;
-    ItemPointerData fetch_tid;
-
-    *doc_array_out = NULL;
-
-    ExecClearTuple(slot);
-    fetch_tid = *tid;
-    found = table_tuple_fetch_row_version(
-        heapRelation,
-        &fetch_tid,
-        snapshot,
-        slot
-    );
-    if (!found)
-    {
-        return false;
-    }
-
-    datum = slot_getattr(slot, attnum, &isnull);
-    if (isnull)
-    {
-        ereport(
-            ERROR,
-            (
-                errmsg(
-                    "indexed text[] or varchar[] column unexpectedly returned NULL"
-                )
-            )
-        );
-    }
-
-    *doc_array_out = DatumGetArrayTypeP(datum);
-    return true;
-}
-
-static bool
 psql_bm25s_am_fetch_doc_tokens_for_tid(
     Relation heapRelation,
     TupleTableSlot *slot,
@@ -8661,7 +8399,7 @@ psql_bm25s_am_collect_simple_index_attnums(
                 ERROR,
                 (
                     errmsg(
-                        "phrase/verified retrieval requires simple indexed text[] or varchar[] columns"
+                        "phrase/verified retrieval requires simple indexed text[], varchar[], text, or varchar columns"
                     )
                 )
             );
@@ -8676,28 +8414,36 @@ psql_bm25s_am_scan_doc_matches_verify_query(
     const ItemPointerData *tid
 )
 {
-    ArrayType *doc_array = NULL;
+    psql_bm25s_doc_tokens doc = {0};
+    bool matched;
 
     if (opaque == NULL || !opaque->verify_query_active)
     {
         return true;
     }
 
-    if (!psql_bm25s_am_fetch_doc_array_for_tid(
+    if (!psql_bm25s_am_fetch_doc_tokens_for_tid(
             opaque->heap_relation,
             opaque->visibility.slot,
-            opaque->verify_attnum,
+            &opaque->verify_attnum,
+            1,
+            opaque->verify_source_type,
+            &opaque->verify_text_options,
             tid,
             opaque->visibility.snapshot,
-            &doc_array))
+            &doc))
     {
         return false;
     }
 
-    return psql_bm25s_am_doc_matches_query_array(
-        doc_array,
-        &opaque->verify_query
+    matched = psql_bm25s_am_doc_matches_query(
+        (char **) doc.tokens,
+        doc.len,
+        &opaque->verify_query,
+        NULL
     );
+    psql_bm25s_am_free_token_doc(&doc);
+    return matched;
 }
 
 static void
@@ -9963,13 +9709,36 @@ psql_bm25s_am_parse_scan_query_key(
     psql_bm25s_query *query_out
 )
 {
+    Oid source_type;
     bool is_prepared;
 
+    source_type = psql_bm25s_am_source_type(indexRelation);
     is_prepared =
         OidIsValid(key->sk_subtype) && key->sk_subtype != TEXTOID;
     if (!is_prepared)
     {
         text *query_text = DatumGetTextPP(key->sk_argument);
+
+        if (psql_bm25s_am_source_type_is_scalar_text(source_type))
+        {
+            psql_bm25s_text_options options;
+            char **stopwords = NULL;
+            size_t stopword_len = 0;
+
+            psql_bm25s_am_read_index_text_options(
+                indexRelation,
+                &options,
+                &stopwords,
+                &stopword_len
+            );
+            psql_bm25s_am_parse_raw_query_with_options(
+                query_text,
+                &options,
+                query_out
+            );
+            psql_bm25s_am_free_query_tokens(stopwords, stopword_len);
+            return;
+        }
 
         psql_bm25s_am_parse_raw_query(query_text, query_out);
         return;
@@ -10023,12 +9792,12 @@ psql_bm25s_am_scan_init_query_match(
     }
 
     source_type = psql_bm25s_am_source_type(scan->indexRelation);
-    if (!psql_bm25s_am_source_type_is_text_array(source_type))
+    if (!psql_bm25s_am_source_type_is_textlike(source_type))
     {
         ereport(
             ERROR,
             (
-                errmsg("psql_bm25s @@ scans require a text[] or varchar[] index")
+                errmsg("psql_bm25s @@ scans require a text[], varchar[], text, or varchar index")
             )
         );
     }
@@ -10152,7 +9921,7 @@ psql_bm25s_am_scan_init_query_match(
                 ERROR,
                 (
                     errmsg(
-                        "grouped and phrase @@ scans require a simple indexed text[] or varchar[] column"
+                        "grouped and phrase @@ scans require a simple indexed text[], varchar[], text, or varchar column"
                     )
                 )
             );
@@ -10169,6 +9938,20 @@ psql_bm25s_am_scan_init_query_match(
     {
         opaque->verify_query_active = true;
         opaque->verify_attnum = attnum;
+        opaque->verify_source_type = source_type;
+        if (psql_bm25s_am_source_type_is_scalar_text(source_type))
+        {
+            psql_bm25s_am_read_index_text_options(
+                scan->indexRelation,
+                &opaque->verify_text_options,
+                &opaque->verify_stopwords,
+                &opaque->verify_stopword_len
+            );
+        }
+        else
+        {
+            psql_bm25s_text_options_init(&opaque->verify_text_options);
+        }
         opaque->verify_query = query;
         retain_query = true;
     }
@@ -10725,13 +10508,13 @@ psql_bm25s_am_scan_init_query_match_ordered(
     }
 
     source_type = psql_bm25s_am_source_type(scan->indexRelation);
-    if (!psql_bm25s_am_source_type_is_text_array(source_type))
+    if (!psql_bm25s_am_source_type_is_textlike(source_type))
     {
         ereport(
             ERROR,
             (
                 errmsg(
-                    "psql_bm25s filtered ordered scans require a text[] or varchar[] index"
+                    "psql_bm25s filtered ordered scans require a text[], varchar[], text, or varchar index"
                 )
             )
         );
@@ -10862,7 +10645,7 @@ psql_bm25s_am_scan_init_query_match_ordered(
                 ERROR,
                 (
                     errmsg(
-                        "grouped and phrase @@ scans require a simple indexed text[] or varchar[] column"
+                        "grouped and phrase @@ scans require a simple indexed text[], varchar[], text, or varchar column"
                     )
                 )
             );
@@ -10930,6 +10713,20 @@ psql_bm25s_am_scan_init_query_match_ordered(
     {
         opaque->verify_query_active = true;
         opaque->verify_attnum = attnum;
+        opaque->verify_source_type = source_type;
+        if (psql_bm25s_am_source_type_is_scalar_text(source_type))
+        {
+            psql_bm25s_am_read_index_text_options(
+                scan->indexRelation,
+                &opaque->verify_text_options,
+                &opaque->verify_stopwords,
+                &opaque->verify_stopword_len
+            );
+        }
+        else
+        {
+            psql_bm25s_text_options_init(&opaque->verify_text_options);
+        }
         opaque->verify_query = query;
         retain_query = true;
     }

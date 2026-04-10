@@ -22,10 +22,10 @@ Current mainline capabilities:
 
 - native `CREATE INDEX USING psql_bm25s`
 - indexed column types:
-  - `text[]`
-  - `varchar[]`
   - `text`
   - `varchar`
+  - `text[]`
+  - `varchar[]`
   - `int4[]`
 - multicolumn fusion indexes over `text[]` or `varchar[]` columns
 - canonical exact BM25 retrieval APIs:
@@ -223,8 +223,9 @@ make installcheck PG_CONFIG=/path/to/pg_config
 
 Then open `psql` and run a small reproducible example.
 
-This example uses a tiny mixed corpus of fruits and animals so the
-ranking is easy to inspect by eye.
+This example starts from a plain `text` column so the first index can
+look like a typical PostgreSQL schema instead of a pretokenized
+pipeline.
 
 ```sql
 CREATE EXTENSION psql_bm25s;
@@ -234,47 +235,54 @@ DROP TABLE IF EXISTS docs;
 CREATE TABLE docs (
     id integer primary key,
     title text not null,
-    tokens text[] not null
+    body text not null
 );
 
-INSERT INTO docs (id, title, tokens) VALUES
-    (1, 'red apple', ARRAY['red', 'apple', 'fruit']),
-    (2, 'green apple', ARRAY['green', 'apple', 'fruit']),
-    (3, 'orange citrus', ARRAY['orange', 'citrus', 'fruit']),
-    (4, 'yellow banana', ARRAY['yellow', 'banana', 'fruit']),
-    (5, 'berry basket', ARRAY['berry', 'strawberry', 'fruit']),
-    (6, 'black cat', ARRAY['black', 'cat', 'animal', 'pet']),
-    (7, 'brown dog', ARRAY['brown', 'dog', 'animal', 'pet']),
-    (8, 'small bird', ARRAY['small', 'bird', 'animal']),
-    (9, 'cat and dog', ARRAY['cat', 'dog', 'animal', 'pet']),
-    (10, 'fruit smoothie', ARRAY['apple', 'banana', 'fruit', 'drink']);
+INSERT INTO docs (id, title, body) VALUES
+    (1, 'red apple', 'red apple fruit salad'),
+    (2, 'green apple', 'green apple fruit slices'),
+    (3, 'orange citrus', 'orange citrus fruit bowl'),
+    (4, 'yellow banana', 'yellow banana fruit smoothie'),
+    (5, 'berry basket', 'berry strawberry fruit dessert'),
+    (6, 'black cat', 'black cat animal pet'),
+    (7, 'brown dog', 'brown dog animal pet'),
+    (8, 'small bird', 'small bird animal'),
+    (9, 'cat and dog', 'cat dog animal pet'),
+    (10, 'fruit smoothie', 'apple banana fruit drink');
 
 CREATE INDEX docs_bm25_idx
-    ON docs USING psql_bm25s (tokens)
+    ON docs USING psql_bm25s (body)
     WITH (
         method = 'lucene',
         idf_method = 'lucene'
     );
 
 SELECT d.id, d.title, h.score
-FROM psql_bm25s_search_tokens_result(
+FROM psql_bm25s_search_query_result(
     'docs_bm25_idx'::regclass,
-    ARRAY['apple', 'fruit'],
-    5,
-    NULL
+    'apple fruit',
+    5
 ) AS h
 JOIN docs AS d ON d.ctid = h.ctid
 ORDER BY h.score DESC, d.id;
 ```
 
-If you want a more SQL-native query shape, start with `<=>`. It is the
-more natural operator when the goal is 'search and sort by relevance'
-inside a normal `SELECT`:
+This is the simplest entry point when your source column is raw `text`
+or `varchar`. If your application already owns tokenization, see
+[Supported Input Types](docs/input-types.md) for the pretokenized
+`text[]`, `varchar[]`, and `int4[]` paths.
+
+If you want a more SQL-native query shape, start with `<=>`. It is
+natural when the goal is "search and sort by relevance" inside a normal
+`SELECT`:
 
 ```sql
 SELECT id, title
 FROM docs
-ORDER BY tokens <=> ARRAY['apple', 'fruit'] ASC, id
+ORDER BY body <=> psql_bm25s_order_tokens(
+    'docs_bm25_idx'::regclass,
+    'apple fruit'
+) ASC, id
 LIMIT 5;
 ```
 
@@ -284,20 +292,27 @@ you also want relevance ordering inside the filtered set:
 ```sql
 SELECT id, title
 FROM docs
-WHERE tokens @@ 'cat OR dog OR pet'
-ORDER BY tokens <=> ARRAY['pet', 'animal'] ASC, id
+WHERE body @@ 'cat OR dog OR pet'
+ORDER BY body <=> psql_bm25s_order_tokens(
+    'docs_bm25_idx'::regclass,
+    'pet animal'
+) ASC, id
 LIMIT 5;
 ```
 
 Semantic note:
 
 - `psql_bm25s_search_tokens_result(...)` is the canonical exact BM25 API
+- `psql_bm25s_search_query_result(...)` is the simplest onboarding path
+  for raw `text` or `varchar` columns
 - `<=>` is the SQL-facing ranking operator, and it only matches true
   BM25 ordering when PostgreSQL chooses a real `psql_bm25s` index scan
 - `@@` is a boolean document-match predicate, not a ranking API
 
 The practical rule is:
 
+- use `psql_bm25s_search_query_result(...)` when you want the most
+  direct raw-text start
 - use `psql_bm25s_search_tokens_result(...)` or
   `psql_bm25s_search_ids_result(...)` for the clearest exact BM25 path
 - use `<=>` when you want SQL-native ranking
@@ -306,6 +321,7 @@ The practical rule is:
 
 Related docs:
 
+- [Supported Input Types](docs/input-types.md)
 - [Multi-Column Fusion Indexes](docs/multicolumn-fusion-indexes.md)
 - [Multi-Field Search](docs/multi-field-search.md)
 
@@ -316,7 +332,7 @@ disable automatic maintenance and manage index refresh manually instead:
 DROP INDEX IF EXISTS docs_bm25_idx;
 
 CREATE INDEX docs_bm25_idx
-    ON docs USING psql_bm25s (tokens)
+    ON docs USING psql_bm25s (body)
     WITH (
         method = 'lucene',
         idf_method = 'lucene',
@@ -492,6 +508,7 @@ Check these links for detailed documentation:
 - [Engineering blog draft](docs/blog.md)
 - [Technical Report](docs/technical-report.md)
 - [API Reference](docs/api-reference.md)
+- [Supported Input Types](docs/input-types.md)
 - [Query Semantics](docs/query-semantics.md)
 - [Multi-Field Search](docs/multi-field-search.md)
 - [Mutable Index Maintenance](docs/mutable-index-maintenance.md)

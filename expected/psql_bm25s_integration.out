@@ -316,7 +316,7 @@ COPY (
         COALESCE(advice->>'recommended_order', '<null>')
     FROM advice
 ) TO STDOUT;
-psql_bm25s	text	false	false	false	false	psql_bm25s_search_query_result(index_name, query_text, ...)	<null>	<null>
+psql_bm25s	text	true	true	true	true	psql_bm25s_search_query_result(index_name, query_text, ...)	column @@@ psql_bm25s_query(index_name, query_text, ...)	ORDER BY column <=> psql_bm25s_order_tokens(index_name, query_text, ...) ASC LIMIT k
 COPY (
     SELECT id
     FROM public.psql_bm25s_search_query(
@@ -337,12 +337,81 @@ COPY (
         ARRAY['cat'],
         2,
         NULL
-    ) h
-    JOIN bm25_it.docs_text_scalar d ON d.ctid = h.ctid
-    ORDER BY score DESC, id
+) h
+JOIN bm25_it.docs_text_scalar d ON d.ctid = h.ctid
+ORDER BY score DESC, id
 ) TO STDOUT;
 1
 3
+SET enable_seqscan = off;
+COPY (
+    WITH plan_info AS (
+        SELECT public.psql_bm25s_explain_fast_path(
+            'bm25_it.docs_text_scalar_bm25_idx'::regclass,
+            $q$
+                SELECT id
+                FROM bm25_it.docs_text_scalar
+                WHERE content @@@ public.psql_bm25s_query(
+                    'bm25_it.docs_text_scalar_bm25_idx'::regclass,
+                    'cafe bird',
+                    true,
+                    NULL,
+                    false,
+                    true
+                )
+                ORDER BY content <=> public.psql_bm25s_order_tokens(
+                    'bm25_it.docs_text_scalar_bm25_idx'::regclass,
+                    'cafe bird',
+                    true,
+                    NULL,
+                    false,
+                    true
+                ) ASC
+                LIMIT 2
+            $q$
+        ) AS plan_info
+    )
+    SELECT
+        plan_info->>'used_psql_bm25s_index',
+        plan_info->>'used_index_scan',
+        plan_info->>'used_bitmap_index_scan',
+        plan_info->>'used_ordered_index_scan',
+        plan_info->>'uses_prepared_match',
+        plan_info->>'uses_ordering_operator'
+    FROM plan_info
+) TO STDOUT;
+true	true	false	true	true	true
+COPY (
+    SELECT id
+    FROM bm25_it.docs_text_scalar
+    WHERE content @@ '"cafe bird"'
+    ORDER BY id
+) TO STDOUT;
+4
+COPY (
+    SELECT id
+    FROM bm25_it.docs_text_scalar
+    WHERE content @@@ public.psql_bm25s_query(
+        'bm25_it.docs_text_scalar_bm25_idx'::regclass,
+        'cafe bird',
+        true,
+        NULL,
+        false,
+        true
+    )
+    ORDER BY content <=> public.psql_bm25s_order_tokens(
+        'bm25_it.docs_text_scalar_bm25_idx'::regclass,
+        'cafe bird',
+        true,
+        NULL,
+        false,
+        true
+    ) ASC, id
+    LIMIT 2
+) TO STDOUT;
+3
+4
+RESET enable_seqscan;
 CREATE TABLE docs_varchar_scalar (
     id int primary key,
     content varchar not null
@@ -382,7 +451,7 @@ COPY (
         COALESCE(advice->>'recommended_order', '<null>')
     FROM advice
 ) TO STDOUT;
-psql_bm25s	character varying	false	false	false	false	psql_bm25s_search_query_result(index_name, query_text, ...)	<null>	<null>
+psql_bm25s	character varying	true	true	true	true	psql_bm25s_search_query_result(index_name, query_text, ...)	column @@@ psql_bm25s_query(index_name, query_text, ...)	ORDER BY column <=> psql_bm25s_order_tokens(index_name, query_text, ...) ASC LIMIT k
 COPY (
     SELECT id
     FROM public.psql_bm25s_search_query(
@@ -390,12 +459,44 @@ COPY (
         'cafe bird',
         2,
         NULL
-    ) h
-    JOIN bm25_it.docs_varchar_scalar d ON d.ctid = h.ctid
-    ORDER BY score DESC, id
+) h
+JOIN bm25_it.docs_varchar_scalar d ON d.ctid = h.ctid
+ORDER BY score DESC, id
 ) TO STDOUT;
 4
 3
+SET enable_seqscan = off;
+COPY (
+    SELECT id
+    FROM bm25_it.docs_varchar_scalar
+    WHERE content @@ '"cafe bird"'
+    ORDER BY id
+) TO STDOUT;
+4
+COPY (
+    SELECT id
+    FROM bm25_it.docs_varchar_scalar
+    WHERE content @@@ public.psql_bm25s_query(
+        'bm25_it.docs_varchar_scalar_bm25_idx'::regclass,
+        'cafe bird',
+        true,
+        NULL,
+        false,
+        true
+    )
+    ORDER BY content <=> public.psql_bm25s_order_tokens(
+        'bm25_it.docs_varchar_scalar_bm25_idx'::regclass,
+        'cafe bird',
+        true,
+        NULL,
+        false,
+        true
+    ) ASC, id
+    LIMIT 2
+) TO STDOUT;
+3
+4
+RESET enable_seqscan;
 SELECT *
 FROM public.psql_bm25s_search_query_result(
     'bm25_it.docs_tokens_bm25_idx'::regclass,

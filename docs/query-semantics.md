@@ -16,10 +16,18 @@ These should be treated as the ground truth for:
 - benchmark comparisons
 - precise behavioral expectations
 
+For supported source-column types and their trade-offs, see
+[Supported Input Types](input-types.md).
+
 ## Raw Query Retrieval
 
 `psql_bm25s_search_query_result(...)` is the SQL convenience surface for
-`text[]` indexes.
+text-backed indexes:
+
+- `text[]`
+- `varchar[]`
+- `text`
+- `varchar`
 
 Supported behavior:
 
@@ -176,7 +184,7 @@ ordering surfaces. It does not define a new scoring contract.
 
 ## Recommended Filtered Ranked SQL Shapes
 
-For `text[]` indexes, the recommended filtered/ranked SQL shapes are:
+For text-backed indexes, the recommended filtered/ranked SQL shapes are:
 
 - plain-text filter plus order:
   - `WHERE tokens @@ 'query text'`
