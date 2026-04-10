@@ -27,7 +27,8 @@ Current mainline capabilities:
   - `text[]`
   - `varchar[]`
   - `int4[]`
-- multicolumn fusion indexes over `text[]` or `varchar[]` columns
+- multicolumn fusion indexes over `text[]`, `varchar[]`, `text`, or
+  `varchar` columns
 - canonical exact BM25 retrieval APIs:
   - `psql_bm25s_search_tokens_result(...)`
   - `psql_bm25s_search_ids_result(...)`
@@ -43,7 +44,7 @@ Current mainline capabilities:
   - optional stopwords
   - optional English stemming
   - optional Latin-diacritic folding
-- token-stream highlight and snippet helpers
+- token-stream and raw-text highlight and snippet helpers
 - automatic mutable-workload maintenance:
   - exact `INSERT` / `UPDATE`
   - exact `DELETE + VACUUM`

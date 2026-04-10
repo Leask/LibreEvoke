@@ -452,6 +452,50 @@ COPY (
 ) TO STDOUT;
 RESET enable_seqscan;
 
+SELECT public.psql_bm25s_match_query(
+    'Café bird',
+    'bm25_it.docs_text_scalar_bm25_idx'::regclass,
+    'cafe bird',
+    true,
+    NULL::text[],
+    false,
+    true
+);
+
+SELECT public.psql_bm25s_score_query(
+    'Café bird',
+    'bm25_it.docs_text_scalar_bm25_idx'::regclass,
+    'cafe bird',
+    true,
+    NULL::text[],
+    false,
+    true
+) > 0;
+
+SELECT public.psql_bm25s_match_prepared_query(
+    'Café bird'::varchar,
+    public.psql_bm25s_query(
+        'bm25_it.docs_varchar_scalar_bm25_idx'::regclass,
+        'cafe bird',
+        true,
+        NULL::text[],
+        false,
+        true
+    )
+);
+
+SELECT public.psql_bm25s_score_prepared_query(
+    'Café bird'::varchar,
+    public.psql_bm25s_query(
+        'bm25_it.docs_varchar_scalar_bm25_idx'::regclass,
+        'cafe bird',
+        true,
+        NULL::text[],
+        false,
+        true
+    )
+) > 0;
+
 SELECT *
 FROM public.psql_bm25s_search_query_result(
     'bm25_it.docs_tokens_bm25_idx'::regclass,
@@ -944,6 +988,184 @@ EXCEPTION
 END
 $$;
 RESET enable_seqscan;
+
+CREATE TABLE docs_text_multi_scalar (
+    id int primary key,
+    title_text text,
+    body_text text,
+    combined_text text not null
+);
+
+INSERT INTO docs_text_multi_scalar VALUES
+    (1, 'Cat', 'feline', 'Cat feline'),
+    (2, 'Bird', 'cat', 'Bird cat'),
+    (3, 'Dog', 'bird bird', 'Dog bird bird'),
+    (4, NULL, 'cat', 'cat'),
+    (5, 'Café', 'bird', 'Café bird'),
+    (6, 'bird', NULL, 'bird');
+
+CREATE INDEX docs_text_multi_scalar_fused_bm25_idx
+    ON docs_text_multi_scalar USING psql_bm25s (title_text, body_text)
+    WITH (
+        method = 'lucene',
+        idf_method = 'lucene',
+        k1 = 1.5,
+        b = 0.75,
+        delta = 0.5,
+        text_lowercase = true,
+        text_fold_diacritics = true
+    );
+
+CREATE INDEX docs_text_multi_scalar_combined_bm25_idx
+    ON docs_text_multi_scalar USING psql_bm25s (combined_text)
+    WITH (
+        method = 'lucene',
+        idf_method = 'lucene',
+        k1 = 1.5,
+        b = 0.75,
+        delta = 0.5,
+        text_lowercase = true,
+        text_fold_diacritics = true
+    );
+
+COPY (
+    SELECT
+        (r).doc_ids::text,
+        (r).scores::text
+    FROM (
+        SELECT public.psql_bm25s_search_query_result(
+            'bm25_it.docs_text_multi_scalar_fused_bm25_idx'::regclass,
+            'cat bird',
+            5,
+            NULL
+        ) AS r
+    ) s
+) TO STDOUT;
+
+COPY (
+    SELECT
+        (r).doc_ids::text,
+        (r).scores::text
+    FROM (
+        SELECT public.psql_bm25s_search_query_result(
+            'bm25_it.docs_text_multi_scalar_combined_bm25_idx'::regclass,
+            'cat bird',
+            5,
+            NULL
+        ) AS r
+    ) s
+) TO STDOUT;
+
+COPY (
+    SELECT
+        (r).doc_ids::text,
+        (r).scores::text
+    FROM (
+        SELECT public.psql_bm25s_search_query_result(
+            'bm25_it.docs_text_multi_scalar_fused_bm25_idx'::regclass,
+            '"cafe bird"',
+            5,
+            NULL
+        ) AS r
+    ) s
+) TO STDOUT;
+
+COPY (
+    SELECT
+        (r).doc_ids::text,
+        (r).scores::text
+    FROM (
+        SELECT public.psql_bm25s_search_query_result(
+            'bm25_it.docs_text_multi_scalar_combined_bm25_idx'::regclass,
+            '"cafe bird"',
+            5,
+            NULL
+        ) AS r
+    ) s
+) TO STDOUT;
+
+COPY (
+    WITH advice AS (
+        SELECT public.psql_bm25s_fast_path_advice(
+            'bm25_it.docs_text_multi_scalar_fused_bm25_idx'::regclass
+        ) AS advice
+    )
+    SELECT
+        advice->>'doc_type',
+        advice->>'supports_plain_match',
+        advice->>'supports_prepared_match',
+        advice->>'supports_ordering',
+        advice->>'supports_filtered_ranked',
+        advice->>'canonical_api'
+    FROM advice
+) TO STDOUT;
+
+CREATE TABLE docs_varchar_multi_scalar (
+    id int primary key,
+    title_text varchar,
+    body_text varchar,
+    combined_text varchar not null
+);
+
+INSERT INTO docs_varchar_multi_scalar VALUES
+    (1, 'Cat', 'feline', 'Cat feline'),
+    (2, 'Bird', 'cat', 'Bird cat'),
+    (3, 'Dog', 'bird bird', 'Dog bird bird'),
+    (4, NULL, 'cat', 'cat'),
+    (5, 'Café', 'bird', 'Café bird'),
+    (6, 'bird', NULL, 'bird');
+
+CREATE INDEX docs_varchar_multi_scalar_fused_bm25_idx
+    ON docs_varchar_multi_scalar USING psql_bm25s (title_text, body_text)
+    WITH (
+        method = 'lucene',
+        idf_method = 'lucene',
+        k1 = 1.5,
+        b = 0.75,
+        delta = 0.5,
+        text_lowercase = true,
+        text_fold_diacritics = true
+    );
+
+CREATE INDEX docs_varchar_multi_scalar_combined_bm25_idx
+    ON docs_varchar_multi_scalar USING psql_bm25s (combined_text)
+    WITH (
+        method = 'lucene',
+        idf_method = 'lucene',
+        k1 = 1.5,
+        b = 0.75,
+        delta = 0.5,
+        text_lowercase = true,
+        text_fold_diacritics = true
+    );
+
+COPY (
+    SELECT
+        (r).doc_ids::text,
+        (r).scores::text
+    FROM (
+        SELECT public.psql_bm25s_search_query_result(
+            'bm25_it.docs_varchar_multi_scalar_fused_bm25_idx'::regclass,
+            'cat bird',
+            5,
+            NULL
+        ) AS r
+    ) s
+) TO STDOUT;
+
+COPY (
+    SELECT
+        (r).doc_ids::text,
+        (r).scores::text
+    FROM (
+        SELECT public.psql_bm25s_search_query_result(
+            'bm25_it.docs_varchar_multi_scalar_combined_bm25_idx'::regclass,
+            'cat bird',
+            5,
+            NULL
+        ) AS r
+    ) s
+) TO STDOUT;
 
 COPY (
     SELECT
@@ -1444,6 +1666,24 @@ SELECT public.psql_bm25s_highlight_tokens_cfg(
     ARRAY['and']::text[]
 );
 
+SELECT public.psql_bm25s_highlight_tokens(
+    'cat bird bird',
+    'bi* cat',
+    '<mark>',
+    '</mark>'
+);
+
+SELECT public.psql_bm25s_highlight_tokens_cfg(
+    'Café bird',
+    'CAFE and BIRD',
+    '<mark>',
+    '</mark>',
+    true,
+    ARRAY['and']::text[],
+    false,
+    true
+);
+
 SELECT public.psql_bm25s_snippet_tokens(
     ARRAY['zero','one','two','cat','bird','three','four']::text[],
     '"cat bird"',
@@ -1460,6 +1700,26 @@ SELECT public.psql_bm25s_snippet_tokens_cfg(
     '</mark>',
     true,
     NULL::text[]
+);
+
+SELECT public.psql_bm25s_snippet_tokens(
+    'zero one two cat bird three four',
+    '"cat bird"',
+    4,
+    '<mark>',
+    '</mark>'
+);
+
+SELECT public.psql_bm25s_snippet_tokens_cfg(
+    'zero one two Café bird three four',
+    '"CAFE BIRD"',
+    4,
+    '<mark>',
+    '</mark>',
+    true,
+    NULL::text[],
+    false,
+    true
 );
 
 SELECT public.psql_bm25s_tokenize_text(

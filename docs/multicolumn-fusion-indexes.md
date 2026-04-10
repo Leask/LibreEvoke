@@ -2,14 +2,15 @@
 
 This page describes the current multicolumn `psql_bm25s` index feature.
 
-The goal is to support one physical BM25 index over several tokenized
-`text[]` or `varchar[]` columns without turning the feature into a
-hidden tax on the existing single-column hot path.
+The goal is to support one physical BM25 index over several homogeneous
+text-like columns without turning the feature into a hidden tax on the
+existing single-column hot path.
 
 ## What This Feature Is
 
 A multicolumn fusion index lets one `psql_bm25s` index treat multiple
-`text[]` or `varchar[]` columns as one BM25 document.
+`text[]`, `varchar[]`, `text`, or `varchar` columns as one BM25
+document.
 
 Example:
 
@@ -26,11 +27,17 @@ CREATE INDEX docs_fused_bm25_idx
 
 In the current implementation:
 
-- the indexed columns must all be `text[]` or all be `varchar[]`
+- the indexed columns must all share one type:
+  - `text[]`
+  - `varchar[]`
+  - `text`
+  - `varchar`
 - the columns are fused in index-definition order
 - `NULL` indexed columns are skipped
 - the fused token stream is what BM25 sees for build, refresh, and
   direct regclass query APIs
+- scalar `text` and `varchar` columns are tokenized with the index text
+  options before fusion
 
 This means the feature behaves like a single BM25 document assembled
 from multiple tokenized sources.
@@ -121,6 +128,12 @@ That keeps the storage format aligned with the existing single-column
 core design. The current implementation does not introduce a second
 posting format just for multicolumn indexes.
 
+For scalar `text` and `varchar` columns:
+
+- each non-NULL indexed column is tokenized with the index text options
+- the resulting token streams are appended in index-column order
+- the fused token stream is what gets indexed, refreshed, and verified
+
 ## Phrase And Boolean Semantics
 
 Phrase and boolean matching operate over the fused token stream.
@@ -151,6 +164,7 @@ Use a multicolumn fusion index when:
 Typical examples:
 
 - `title_tokens + body_tokens`
+- `title_text + body_text`
 - `headline_tokens + summary_tokens + body_tokens`
 - several chunked text arrays that are already conceptually one search
   document

@@ -118,10 +118,13 @@ Multicolumn fusion indexes currently support:
 
 - `text[]`
 - `varchar[]`
+- `text`
+- `varchar`
 
-They do not currently support scalar `text` or `varchar` source
-columns. See [Multi-Column Fusion Indexes](multicolumn-fusion-indexes.md)
-for the current rules and recommended usage.
+Scalar multicolumn fusion tokenizes each indexed scalar column with the
+index text options before fusing the resulting token stream. See
+[Multi-Column Fusion Indexes](multicolumn-fusion-indexes.md) for the
+current rules and recommended usage.
 
 ## Practical Guidance
 

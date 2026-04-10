@@ -428,6 +428,12 @@ verified text paths on scalar columns re-tokenize the heap value using
 the index-bound text options before final verification; array-backed
 paths avoid that retokenization step.
 
+The same boundary rule is also used for multicolumn fusion indexes.
+Homogeneous `text[]`, `varchar[]`, `text`, and `varchar` index columns
+can be fused into one BM25 document in index-column order. For scalar
+fusion, each source column is tokenized with the index text options
+before the fused token stream is appended to the shared BM25 build path.
+
 ## 5. PostgreSQL Adaptation of the Retrieval Model
 
 ### 5.1 Native index relation

@@ -192,6 +192,8 @@ Document predicate:
 - `tokens @@ 'query text'`
 - `tokens @@@ psql_bm25s_query(...)`
 - `tokens @@@ psql_bm25s_filter_query(psql_bm25s_ranked_query(...))`
+- `column @@ 'query text'`
+- `column @@@ psql_bm25s_query(...)`
 
 Ordered retrieval surface:
 
@@ -222,10 +224,22 @@ Important:
 - `psql_bm25s_normalize_tokens(text[], ...)`
 - `psql_bm25s_match_query_tokens(text[], text, ...)`
 - `psql_bm25s_match_prepared_query(text[], psql_bm25s_prepared_query)`
+- `psql_bm25s_match_prepared_query(text, psql_bm25s_prepared_query)`
+- `psql_bm25s_match_prepared_query(varchar, psql_bm25s_prepared_query)`
+- `psql_bm25s_match_query(text, index_name, query_text, ...)`
+- `psql_bm25s_match_query(varchar, index_name, query_text, ...)`
 - `psql_bm25s_score_query_tokens(text[], text, ...)`
 - `psql_bm25s_score_prepared_query(text[], psql_bm25s_prepared_query)`
+- `psql_bm25s_score_prepared_query(text, psql_bm25s_prepared_query)`
+- `psql_bm25s_score_prepared_query(varchar, psql_bm25s_prepared_query)`
+- `psql_bm25s_score_query(text, index_name, query_text, ...)`
+- `psql_bm25s_score_query(varchar, index_name, query_text, ...)`
 - `psql_bm25s_highlight_tokens(text[], text, ...)`
+- `psql_bm25s_highlight_tokens(text, text, ...)`
+- `psql_bm25s_highlight_tokens(varchar, text, ...)`
 - `psql_bm25s_snippet_tokens(text[], text, ...)`
+- `psql_bm25s_snippet_tokens(text, text, ...)`
+- `psql_bm25s_snippet_tokens(varchar, text, ...)`
 - `psql_bm25s_highlight_tokens_cfg(...)`
 - `psql_bm25s_snippet_tokens_cfg(...)`
 
@@ -236,6 +250,8 @@ Important:
 - they are not the canonical exact BM25 retrieval contract
 - wrappers that take `index_name, query_text, ...` are thin convenience
   layers over prepared-query helpers, not a separate scoring model
+- when scalar text options matter outside a real index scan, pass them
+  explicitly through the helper overloads
 
 ## Standalone Builder / Value APIs
 

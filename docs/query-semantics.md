@@ -78,6 +78,10 @@ replacement for the canonical top-k retrieval path.
 The `index_name, query_text, ...` forms are thin wrappers over the
 prepared-query variants.
 
+For scalar `text` and `varchar`, these helper overloads are also the
+clearest non-index-scan way to apply explicit query normalization
+options to a raw document value.
+
 In particular, the local score helpers should be read as:
 
 - explicit local scoring conveniences
@@ -102,6 +106,14 @@ It supports:
 
 It can participate in index-aware filtering when PostgreSQL plans a
 matching index path.
+
+For scalar `text` and `varchar`, plain `@@` outside a real index scan is
+still a local predicate over the operator's explicit query options. It
+does not discover hidden index reloptions on its own. When those text
+options matter, prefer:
+
+- `column @@@ psql_bm25s_query(...)`
+- `psql_bm25s_match_query(column, index_name, query_text, ...)`
 
 ## @@@ Prepared Predicate
 
@@ -130,6 +142,14 @@ Outside that access-method path:
 - the fallback operator implementation is only a simplified
   overlap-based distance
 - it is not the same thing as exact BM25 scoring
+
+For scalar `text` and `varchar`, use:
+
+- `ORDER BY column <=> psql_bm25s_order_tokens(...)`
+- `psql_bm25s_score_query(column, index_name, query_text, ...)`
+
+when you need an explicit SQL-local score with caller-specified text
+options and are not relying on a real index scan.
 
 When the caller already has a `psql_bm25s_prepared_query`, the intended
 SQL-native bridge into ordered retrieval is:

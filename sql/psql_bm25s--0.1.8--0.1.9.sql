@@ -1,0 +1,494 @@
+CREATE OR REPLACE FUNCTION psql_bm25s_fast_path_advice(index_name regclass)
+RETURNS jsonb
+LANGUAGE SQL STABLE PARALLEL SAFE
+AS $$
+    WITH idx AS (
+        SELECT
+            am.amname AS access_method,
+            i.indnatts AS indnatts,
+            a.atttypid::regtype::text AS doc_type
+        FROM pg_class idx
+        JOIN pg_index i
+            ON i.indexrelid = idx.oid
+        JOIN pg_am am
+            ON am.oid = idx.relam
+        LEFT JOIN pg_attribute a
+            ON a.attrelid = idx.oid
+           AND a.attnum = 1
+           AND NOT a.attisdropped
+        WHERE idx.oid = $1
+    )
+    SELECT CASE
+        WHEN access_method <> 'psql_bm25s' THEN
+            jsonb_build_object(
+                'index_name', $1::text,
+                'access_method', access_method,
+                'doc_type', doc_type,
+                'supports_plain_match', false,
+                'supports_prepared_match', false,
+                'supports_ordering', false,
+                'supports_filtered_ranked', false,
+                'canonical_api', NULL,
+                'recommended_filter', NULL,
+                'recommended_order', NULL,
+                'notes', to_jsonb(ARRAY[
+                    'Index does not use the psql_bm25s access method.'
+                ]::text[])
+            )
+        WHEN indnatts > 1
+            AND doc_type IN ('text[]', 'character varying[]', 'varchar[]') THEN
+            jsonb_build_object(
+                'index_name', $1::text,
+                'access_method', access_method,
+                'doc_type', doc_type,
+                'supports_plain_match', false,
+                'supports_prepared_match', false,
+                'supports_ordering', false,
+                'supports_filtered_ranked', false,
+                'canonical_api',
+                    'psql_bm25s_search_tokens_result(index_name, query_tokens, ...)',
+                'recommended_filter', NULL,
+                'recommended_order', NULL,
+                'notes', to_jsonb(ARRAY[
+                    'Multicolumn fusion indexes use direct regclass retrieval APIs.',
+                    '@@, @@@, and <=> are not exposed for multicolumn fusion indexes.',
+                    'Use psql_bm25s_search_tokens_result(...) or psql_bm25s_search_query_result(...) for fused retrieval.'
+                ]::text[])
+            )
+        WHEN indnatts > 1
+            AND doc_type IN ('text', 'character varying', 'varchar') THEN
+            jsonb_build_object(
+                'index_name', $1::text,
+                'access_method', access_method,
+                'doc_type', doc_type,
+                'supports_plain_match', false,
+                'supports_prepared_match', false,
+                'supports_ordering', false,
+                'supports_filtered_ranked', false,
+                'canonical_api',
+                    'psql_bm25s_search_query_result(index_name, query_text, ...)',
+                'recommended_filter', NULL,
+                'recommended_order', NULL,
+                'notes', to_jsonb(ARRAY[
+                    'Scalar multicolumn fusion indexes use direct regclass retrieval APIs.',
+                    '@@, @@@, and <=> are not exposed for multicolumn fusion indexes.',
+                    'Each indexed scalar column is tokenized with the index text options before fusion.'
+                ]::text[])
+            )
+        WHEN doc_type IN ('text[]', 'character varying[]', 'varchar[]') THEN
+            jsonb_build_object(
+                'index_name', $1::text,
+                'access_method', access_method,
+                'doc_type', doc_type,
+                'supports_plain_match', true,
+                'supports_prepared_match', true,
+                'supports_ordering', true,
+                'supports_filtered_ranked', true,
+                'canonical_api',
+                    'psql_bm25s_search_result(index_name, query_text, ...)',
+                'recommended_filter',
+                    'tokens @@@ psql_bm25s_query(index_name, query_text, ...)',
+                'recommended_order',
+                    'ORDER BY tokens <=> psql_bm25s_order_tokens(index_name, query_text, ...) ASC LIMIT k',
+                'notes', to_jsonb(ARRAY[
+                    '@@ is a boolean text predicate.',
+                    '@@@ is the structured prepared-query predicate.',
+                    '<=> aligns to BM25 ordering only when PostgreSQL uses a real psql_bm25s index scan.',
+                    'For filtered ranked SQL, prefer @@@ plus psql_bm25s_order_tokens(index_name, query_text, ...).'
+                ]::text[])
+            )
+        WHEN doc_type IN ('text', 'character varying', 'varchar') THEN
+            jsonb_build_object(
+                'index_name', $1::text,
+                'access_method', access_method,
+                'doc_type', doc_type,
+                'supports_plain_match', true,
+                'supports_prepared_match', true,
+                'supports_ordering', true,
+                'supports_filtered_ranked', true,
+                'canonical_api',
+                    'psql_bm25s_search_query_result(index_name, query_text, ...)',
+                'recommended_filter',
+                    'column @@@ psql_bm25s_query(index_name, query_text, ...)',
+                'recommended_order',
+                    'ORDER BY column <=> psql_bm25s_order_tokens(index_name, query_text, ...) ASC LIMIT k',
+                'notes', to_jsonb(ARRAY[
+                    '@@ is available for plain-text filtering on scalar text and varchar indexes.',
+                    '@@@ is the structured prepared-query predicate and is preferred when text options matter.',
+                    '<=> aligns to BM25 ordering only when PostgreSQL uses a real psql_bm25s index scan.',
+                    'Outside a real index scan, scalar text and varchar operators use explicit query options, not hidden index reloptions.',
+                    'When text options matter outside index scans, prefer psql_bm25s_match_query(...), psql_bm25s_score_query(...), or explicit psql_bm25s_query(...) and psql_bm25s_order_tokens(...).',
+                    'Phrase and verified retrieval retokenize heap values with the index text options.'
+                ]::text[])
+            )
+        WHEN doc_type IN ('integer[]', 'int4[]') THEN
+            jsonb_build_object(
+                'index_name', $1::text,
+                'access_method', access_method,
+                'doc_type', doc_type,
+                'supports_plain_match', false,
+                'supports_prepared_match', false,
+                'supports_ordering', true,
+                'supports_filtered_ranked', false,
+                'canonical_api',
+                    'psql_bm25s_search_ids_result(index_name, query_ids, ...)',
+                'recommended_filter', NULL,
+                'recommended_order',
+                    'ORDER BY token_ids <=> query_ids ASC LIMIT k',
+                'notes', to_jsonb(ARRAY[
+                    'int4[] indexes only expose ordered retrieval through <=>.',
+                    'No @@ or @@@ predicate operators are defined for int4[] indexes.',
+                    'Use the ids canonical API for exact benchmark-aligned retrieval.'
+                ]::text[])
+            )
+        ELSE
+            jsonb_build_object(
+                'index_name', $1::text,
+                'access_method', access_method,
+                'doc_type', doc_type,
+                'supports_plain_match', false,
+                'supports_prepared_match', false,
+                'supports_ordering', false,
+                'supports_filtered_ranked', false,
+                'canonical_api', NULL,
+                'recommended_filter', NULL,
+                'recommended_order', NULL,
+                'notes', to_jsonb(ARRAY[
+                    'Unknown psql_bm25s opclass input type.'
+                ]::text[])
+            )
+    END
+    FROM idx
+$$;
+
+CREATE FUNCTION psql_bm25s_match_prepared_query(
+    doc_text text,
+    prepared_query psql_bm25s_prepared_query
+)
+RETURNS boolean
+LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+AS $$
+    SELECT psql_bm25s_match_prepared_query(
+        psql_bm25s_tokenize_text(
+            $1,
+            ($2).lowercase,
+            ($2).stopwords,
+            ($2).stem_english,
+            ($2).fold_diacritics
+        ),
+        $2
+    )
+$$;
+
+CREATE FUNCTION psql_bm25s_match_prepared_query(
+    doc_text varchar,
+    prepared_query psql_bm25s_prepared_query
+)
+RETURNS boolean
+LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+AS $$
+    SELECT psql_bm25s_match_prepared_query(
+        psql_bm25s_tokenize_text(
+            $1::text,
+            ($2).lowercase,
+            ($2).stopwords,
+            ($2).stem_english,
+            ($2).fold_diacritics
+        ),
+        $2
+    )
+$$;
+
+CREATE FUNCTION psql_bm25s_match_query(
+    doc_text text,
+    index_name regclass,
+    query_text text,
+    lowercase boolean DEFAULT false,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT false,
+    fold_diacritics boolean DEFAULT false
+)
+RETURNS boolean
+LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+AS $$
+    SELECT psql_bm25s_match_prepared_query(
+        $1,
+        psql_bm25s_query($2, $3, $4, $5, $6, $7)
+    )
+$$;
+
+CREATE FUNCTION psql_bm25s_match_query(
+    doc_text varchar,
+    index_name regclass,
+    query_text text,
+    lowercase boolean DEFAULT false,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT false,
+    fold_diacritics boolean DEFAULT false
+)
+RETURNS boolean
+LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+AS $$
+    SELECT psql_bm25s_match_prepared_query(
+        $1,
+        psql_bm25s_query($2, $3, $4, $5, $6, $7)
+    )
+$$;
+
+CREATE FUNCTION psql_bm25s_score_prepared_query(
+    doc_text text,
+    prepared_query psql_bm25s_prepared_query
+)
+RETURNS float8
+LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+AS $$
+    SELECT psql_bm25s_score_query_tokens(
+        psql_bm25s_tokenize_text(
+            $1,
+            ($2).lowercase,
+            ($2).stopwords,
+            ($2).stem_english,
+            ($2).fold_diacritics
+        ),
+        ($2).query_text,
+        ($2).lowercase,
+        ($2).stopwords,
+        ($2).stem_english,
+        ($2).fold_diacritics
+    )
+$$;
+
+CREATE FUNCTION psql_bm25s_score_prepared_query(
+    doc_text varchar,
+    prepared_query psql_bm25s_prepared_query
+)
+RETURNS float8
+LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+AS $$
+    SELECT psql_bm25s_score_query_tokens(
+        psql_bm25s_tokenize_text(
+            $1::text,
+            ($2).lowercase,
+            ($2).stopwords,
+            ($2).stem_english,
+            ($2).fold_diacritics
+        ),
+        ($2).query_text,
+        ($2).lowercase,
+        ($2).stopwords,
+        ($2).stem_english,
+        ($2).fold_diacritics
+    )
+$$;
+
+CREATE FUNCTION psql_bm25s_score_query(
+    doc_text text,
+    index_name regclass,
+    query_text text,
+    lowercase boolean DEFAULT false,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT false,
+    fold_diacritics boolean DEFAULT false
+)
+RETURNS float8
+LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+AS $$
+    SELECT psql_bm25s_score_prepared_query(
+        $1,
+        psql_bm25s_query($2, $3, $4, $5, $6, $7)
+    )
+$$;
+
+CREATE FUNCTION psql_bm25s_score_query(
+    doc_text varchar,
+    index_name regclass,
+    query_text text,
+    lowercase boolean DEFAULT false,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT false,
+    fold_diacritics boolean DEFAULT false
+)
+RETURNS float8
+LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+AS $$
+    SELECT psql_bm25s_score_prepared_query(
+        $1,
+        psql_bm25s_query($2, $3, $4, $5, $6, $7)
+    )
+$$;
+
+CREATE FUNCTION psql_bm25s_highlight_tokens(
+    doc_text text,
+    query_text text,
+    start_tag text DEFAULT '<b>',
+    end_tag text DEFAULT '</b>'
+)
+RETURNS text
+LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+AS $$
+    SELECT psql_bm25s_highlight_tokens(
+        psql_bm25s_tokenize_text($1, false, NULL, false, false),
+        $2,
+        $3,
+        $4
+    )
+$$;
+
+CREATE FUNCTION psql_bm25s_highlight_tokens(
+    doc_text varchar,
+    query_text text,
+    start_tag text DEFAULT '<b>',
+    end_tag text DEFAULT '</b>'
+)
+RETURNS text
+LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+AS $$
+    SELECT psql_bm25s_highlight_tokens(
+        psql_bm25s_tokenize_text($1::text, false, NULL, false, false),
+        $2,
+        $3,
+        $4
+    )
+$$;
+
+CREATE FUNCTION psql_bm25s_highlight_tokens_cfg(
+    doc_text text,
+    query_text text,
+    start_tag text DEFAULT '<b>',
+    end_tag text DEFAULT '</b>',
+    lowercase boolean DEFAULT false,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT false,
+    fold_diacritics boolean DEFAULT false
+)
+RETURNS text
+LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+AS $$
+    SELECT psql_bm25s_highlight_tokens_cfg(
+        psql_bm25s_tokenize_text($1, $5, $6, $7, $8),
+        $2,
+        $3,
+        $4,
+        $5,
+        $6,
+        $7,
+        $8
+    )
+$$;
+
+CREATE FUNCTION psql_bm25s_highlight_tokens_cfg(
+    doc_text varchar,
+    query_text text,
+    start_tag text DEFAULT '<b>',
+    end_tag text DEFAULT '</b>',
+    lowercase boolean DEFAULT false,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT false,
+    fold_diacritics boolean DEFAULT false
+)
+RETURNS text
+LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+AS $$
+    SELECT psql_bm25s_highlight_tokens_cfg(
+        psql_bm25s_tokenize_text($1::text, $5, $6, $7, $8),
+        $2,
+        $3,
+        $4,
+        $5,
+        $6,
+        $7,
+        $8
+    )
+$$;
+
+CREATE FUNCTION psql_bm25s_snippet_tokens(
+    doc_text text,
+    query_text text,
+    max_tokens int4 DEFAULT 24,
+    start_tag text DEFAULT '<b>',
+    end_tag text DEFAULT '</b>'
+)
+RETURNS text
+LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+AS $$
+    SELECT psql_bm25s_snippet_tokens(
+        psql_bm25s_tokenize_text($1, false, NULL, false, false),
+        $2,
+        $3,
+        $4,
+        $5
+    )
+$$;
+
+CREATE FUNCTION psql_bm25s_snippet_tokens(
+    doc_text varchar,
+    query_text text,
+    max_tokens int4 DEFAULT 24,
+    start_tag text DEFAULT '<b>',
+    end_tag text DEFAULT '</b>'
+)
+RETURNS text
+LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+AS $$
+    SELECT psql_bm25s_snippet_tokens(
+        psql_bm25s_tokenize_text($1::text, false, NULL, false, false),
+        $2,
+        $3,
+        $4,
+        $5
+    )
+$$;
+
+CREATE FUNCTION psql_bm25s_snippet_tokens_cfg(
+    doc_text text,
+    query_text text,
+    max_tokens int4 DEFAULT 24,
+    start_tag text DEFAULT '<b>',
+    end_tag text DEFAULT '</b>',
+    lowercase boolean DEFAULT false,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT false,
+    fold_diacritics boolean DEFAULT false
+)
+RETURNS text
+LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+AS $$
+    SELECT psql_bm25s_snippet_tokens_cfg(
+        psql_bm25s_tokenize_text($1, $6, $7, $8, $9),
+        $2,
+        $3,
+        $4,
+        $5,
+        $6,
+        $7,
+        $8,
+        $9
+    )
+$$;
+
+CREATE FUNCTION psql_bm25s_snippet_tokens_cfg(
+    doc_text varchar,
+    query_text text,
+    max_tokens int4 DEFAULT 24,
+    start_tag text DEFAULT '<b>',
+    end_tag text DEFAULT '</b>',
+    lowercase boolean DEFAULT false,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT false,
+    fold_diacritics boolean DEFAULT false
+)
+RETURNS text
+LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+AS $$
+    SELECT psql_bm25s_snippet_tokens_cfg(
+        psql_bm25s_tokenize_text($1::text, $6, $7, $8, $9),
+        $2,
+        $3,
+        $4,
+        $5,
+        $6,
+        $7,
+        $8,
+        $9
+    )
+$$;
