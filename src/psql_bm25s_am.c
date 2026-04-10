@@ -409,6 +409,7 @@ static relopt_kind psql_bm25s_relopt_kind = RELOPT_KIND_LOCAL;
 static bool psql_bm25s_relopts_initialized = false;
 static psql_bm25s_am_cache_state psql_bm25s_am_cache = {0};
 static List *psql_bm25s_am_pending_refresh_oids = NIL;
+static List *psql_bm25s_am_pinned_maintenance_oids = NIL;
 static bool psql_bm25s_am_xact_callback_registered = false;
 static bool psql_bm25s_am_flush_running = false;
 
@@ -906,6 +907,12 @@ psql_bm25s_am_has_pending_refresh(Oid index_oid)
     return list_member_oid(psql_bm25s_am_pending_refresh_oids, index_oid);
 }
 
+static bool
+psql_bm25s_am_has_pinned_maintenance(Oid index_oid)
+{
+    return list_member_oid(psql_bm25s_am_pinned_maintenance_oids, index_oid);
+}
+
 static void
 psql_bm25s_am_unschedule_refresh(Oid index_oid)
 {
@@ -924,6 +931,12 @@ static void
 psql_bm25s_am_clear_pending_refreshes(void)
 {
     psql_bm25s_am_pending_refresh_oids = NIL;
+}
+
+static void
+psql_bm25s_am_clear_pinned_maintenances(void)
+{
+    psql_bm25s_am_pinned_maintenance_oids = NIL;
 }
 
 static void
@@ -949,6 +962,53 @@ psql_bm25s_am_schedule_refresh(Relation indexRelation)
         index_oid
     );
     MemoryContextSwitchTo(oldcontext);
+}
+
+static void
+psql_bm25s_am_pin_maintenance_xact(Relation indexRelation)
+{
+    MemoryContext oldcontext;
+    Oid index_oid;
+
+    if (!IsTransactionState())
+    {
+        return;
+    }
+
+    index_oid = RelationGetRelid(indexRelation);
+    if (psql_bm25s_am_has_pinned_maintenance(index_oid))
+    {
+        return;
+    }
+
+    LockRelation(indexRelation, ShareUpdateExclusiveLock);
+
+    oldcontext = MemoryContextSwitchTo(TopTransactionContext);
+    psql_bm25s_am_pinned_maintenance_oids = lappend_oid(
+        psql_bm25s_am_pinned_maintenance_oids,
+        index_oid
+    );
+    MemoryContextSwitchTo(oldcontext);
+}
+
+static void
+psql_bm25s_am_wait_for_pending_maintenance(Relation indexRelation)
+{
+    Oid index_oid;
+
+    if (!IsTransactionState())
+    {
+        return;
+    }
+
+    index_oid = RelationGetRelid(indexRelation);
+    if (psql_bm25s_am_has_pinned_maintenance(index_oid))
+    {
+        return;
+    }
+
+    LockRelation(indexRelation, ShareUpdateExclusiveLock);
+    UnlockRelation(indexRelation, ShareUpdateExclusiveLock);
 }
 
 static bool
@@ -1726,6 +1786,7 @@ psql_bm25s_am_note_delta_record(
         return;
     }
 
+    psql_bm25s_am_pin_maintenance_xact(indexRelation);
     psql_bm25s_am_lock_maintenance(indexRelation);
     meta_buffer = ReadBufferExtended(
         indexRelation,
@@ -2875,6 +2936,7 @@ psql_bm25s_am_xact_callback(XactEvent event, void *arg)
         case XACT_EVENT_PARALLEL_ABORT:
         case XACT_EVENT_PREPARE:
             psql_bm25s_am_clear_pending_refreshes();
+            psql_bm25s_am_clear_pinned_maintenances();
             break;
         default:
             break;
@@ -3124,6 +3186,7 @@ psql_bm25s_am_note_maintenance_activity(
         return;
     }
 
+    psql_bm25s_am_pin_maintenance_xact(indexRelation);
     psql_bm25s_am_lock_maintenance(indexRelation);
     buffer = ReadBufferExtended(indexRelation, MAIN_FORKNUM, 0, RBM_NORMAL, NULL);
     LockBuffer(buffer, BUFFER_LOCK_EXCLUSIVE);
@@ -3156,17 +3219,12 @@ psql_bm25s_am_note_maintenance_activity(
 }
 
 static bool
-psql_bm25s_am_has_persisted_pending_maintenance(Relation indexRelation)
+psql_bm25s_am_meta_has_pending_maintenance(
+    const psql_bm25s_am_meta_page *meta
+)
 {
-    psql_bm25s_am_meta_page meta;
-
-    if (RelationGetNumberOfBlocks(indexRelation) == 0)
-    {
-        return false;
-    }
-
-    psql_bm25s_am_read_meta(indexRelation, &meta);
-    return meta.pending_write_tuples > 0 || meta.pending_delete_tuples > 0;
+    return meta != NULL &&
+        (meta->pending_write_tuples > 0 || meta->pending_delete_tuples > 0);
 }
 
 static psql_bm25s_am_cache_entry *
@@ -3186,14 +3244,17 @@ psql_bm25s_am_get_cached_index(
     psql_bm25s_am_flush_pending_refresh_oid(RelationGetRelid(indexRelation));
     psql_bm25s_am_read_meta(indexRelation, &meta);
     if (psql_bm25s_am_auto_maintain_enabled(indexRelation) &&
-        psql_bm25s_am_has_persisted_pending_maintenance(indexRelation))
+        psql_bm25s_am_meta_has_pending_maintenance(&meta))
     {
-        if (!psql_bm25s_am_can_use_delta_overlay(&meta))
+        psql_bm25s_am_wait_for_pending_maintenance(indexRelation);
+        psql_bm25s_am_read_meta(indexRelation, &meta);
+        if (psql_bm25s_am_meta_has_pending_maintenance(&meta) &&
+            !psql_bm25s_am_can_use_delta_overlay(&meta))
         {
             psql_bm25s_am_rebuild_index_oid(RelationGetRelid(indexRelation));
             psql_bm25s_am_read_meta(indexRelation, &meta);
         }
-        else
+        else if (psql_bm25s_am_meta_has_pending_maintenance(&meta))
         {
             use_delta_overlay = true;
         }
@@ -3753,7 +3814,6 @@ psql_bm25s_aminsert(
     (void) indexUnchanged;
 
     psql_bm25s_init_reloptions();
-    psql_bm25s_am_note_maintenance_activity(indexRelation, 1, 0);
     if (psql_bm25s_am_auto_maintain_enabled(indexRelation))
     {
         psql_bm25s_am_insert_state *state;
@@ -3796,6 +3856,7 @@ psql_bm25s_aminsert(
                 pfree(value_copy);
             }
         }
+        psql_bm25s_am_note_maintenance_activity(indexRelation, 1, 0);
         state = psql_bm25s_am_get_insert_state(indexInfo);
         if (state != NULL)
         {
@@ -3803,6 +3864,7 @@ psql_bm25s_aminsert(
             return false;
         }
     }
+    psql_bm25s_am_note_maintenance_activity(indexRelation, 1, 0);
     psql_bm25s_am_mark_stale(indexRelation);
     return false;
 }
