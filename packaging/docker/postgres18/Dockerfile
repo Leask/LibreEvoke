@@ -4,7 +4,9 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         build-essential \
         clang \
+        libicu-dev \
         make \
+        pkg-config \
         postgresql-server-dev-18 \
     && rm -rf /var/lib/apt/lists/*
 
