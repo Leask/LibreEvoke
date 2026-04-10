@@ -14,7 +14,7 @@ CREATE INDEX docs_tokens_bm25_idx
     ON docs_tokens USING psql_bm25s (tokens)
     WITH (method = 'lucene', idf_method = 'lucene', k1 = 1.5, b = 0.75, delta = 0.5);
 SELECT public.psql_bm25s_index_describe('bm25_it.docs_tokens_bm25_idx'::regclass);
-                           psql_bm25s_index_describe
+                           psql_bm25s_index_describe                           
 -------------------------------------------------------------------------------
  psql_bm25s_access_index(type=text[], docs=4, bytes=246, pages=2, stale=false)
 (1 row)
@@ -22,7 +22,7 @@ SELECT public.psql_bm25s_index_describe('bm25_it.docs_tokens_bm25_idx'::regclass
 SELECT public.psql_bm25s_index_maintenance_state(
     'bm25_it.docs_tokens_bm25_idx'::regclass
 );
-                                             psql_bm25s_index_maintenance_state
+                                             psql_bm25s_index_maintenance_state                                             
 ----------------------------------------------------------------------------------------------------------------------------
  psql_bm25s_maintenance_state(rebuilds=1, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)
 (1 row)
@@ -78,7 +78,7 @@ COPY (
 true	true	false	true	true	true
 RESET enable_seqscan;
 SELECT public.psql_bm25s_describe(public.psql_bm25s_index_value('bm25_it.docs_tokens_bm25_idx'::regclass));
-              psql_bm25s_describe
+              psql_bm25s_describe              
 -----------------------------------------------
  psql_bm25s_index(docs=4, vocab=5, postings=6)
 (1 row)
@@ -88,7 +88,7 @@ SELECT public.psql_bm25s_describe(
         public.psql_bm25s_index_value('bm25_it.docs_tokens_bm25_idx'::regclass)::text
     )::public.psql_bm25s_index
 );
-              psql_bm25s_describe
+              psql_bm25s_describe              
 -----------------------------------------------
  psql_bm25s_index(docs=4, vocab=5, postings=6)
 (1 row)
@@ -102,7 +102,7 @@ SELECT public.psql_bm25s_describe(
         )
     )
 );
-              psql_bm25s_describe
+              psql_bm25s_describe              
 -----------------------------------------------
  psql_bm25s_index(docs=4, vocab=5, postings=6)
 (1 row)
@@ -117,7 +117,7 @@ FROM public.psql_bm25s_topk_tokens(
     true,
     NULL
 );
- doc_ids |         scores
+ doc_ids |         scores          
 ---------+-------------------------
  {2,0,1} | {0.8190589,0.3412417,0}
 (1 row)
@@ -136,7 +136,7 @@ FROM public.psql_bm25s_topk_tokens(
     true,
     NULL
 );
- doc_ids |         scores
+ doc_ids |         scores          
 ---------+-------------------------
  {2,0,1} | {0.8190589,0.3412417,0}
 (1 row)
@@ -150,7 +150,7 @@ FROM public.psql_bm25s_search_tokens(
 ) h
 JOIN bm25_it.docs_tokens d ON d.ctid = h.ctid
 ORDER BY score DESC, id;
- id |   score
+ id |   score   
 ----+-----------
   3 | 0.8190589
   1 | 0.3412417
@@ -164,7 +164,7 @@ FROM public.psql_bm25s_search_tokens_result(
     3,
     NULL
 );
- doc_ids |         scores
+ doc_ids |         scores          
 ---------+-------------------------
  {2,0,1} | {0.8190589,0.3412417,0}
 (1 row)
@@ -178,7 +178,7 @@ FROM public.psql_bm25s_search_query(
 ) h
 JOIN bm25_it.docs_tokens d ON d.ctid = h.ctid
 ORDER BY score DESC, id;
- id |   score
+ id |   score   
 ----+-----------
   3 | 0.8190589
   1 | 0.3412417
@@ -192,7 +192,7 @@ FROM public.psql_bm25s_search_query_result(
     3,
     NULL
 );
- doc_ids |         scores
+ doc_ids |         scores          
 ---------+-------------------------
  {2,0,1} | {0.8190589,0.3412417,0}
 (1 row)
@@ -506,7 +506,7 @@ SELECT public.psql_bm25s_match_query(
     false,
     true
 );
- psql_bm25s_match_query
+ psql_bm25s_match_query 
 ------------------------
  t
 (1 row)
@@ -520,7 +520,7 @@ SELECT public.psql_bm25s_score_query(
     false,
     true
 ) > 0;
- ?column?
+ ?column? 
 ----------
  t
 (1 row)
@@ -536,7 +536,7 @@ SELECT public.psql_bm25s_match_prepared_query(
         true
     )
 );
- psql_bm25s_match_prepared_query
+ psql_bm25s_match_prepared_query 
 ---------------------------------
  t
 (1 row)
@@ -552,7 +552,7 @@ SELECT public.psql_bm25s_score_prepared_query(
         true
     )
 ) > 0;
- ?column?
+ ?column? 
 ----------
  t
 (1 row)
@@ -564,7 +564,7 @@ FROM public.psql_bm25s_search_query_result(
     3,
     NULL
 );
- doc_ids |   scores
+ doc_ids |   scores    
 ---------+-------------
  {0}     | {0.3412417}
 (1 row)
@@ -576,7 +576,7 @@ FROM public.psql_bm25s_search_query_result(
     3,
     NULL
 );
- doc_ids |         scores
+ doc_ids |         scores          
 ---------+-------------------------
  {2,0,1} | {0.8190589,0.3412417,0}
 (1 row)
@@ -588,7 +588,7 @@ FROM public.psql_bm25s_search_query_result(
     3,
     NULL
 );
- doc_ids |   scores
+ doc_ids |   scores    
 ---------+-------------
  {2}     | {0.8190589}
 (1 row)
@@ -600,7 +600,7 @@ FROM public.psql_bm25s_search_query_result(
     3,
     NULL
 );
- doc_ids |   scores
+ doc_ids |   scores    
 ---------+-------------
  {2}     | {0.8190589}
 (1 row)
@@ -612,7 +612,7 @@ FROM public.psql_bm25s_search_query_result(
     3,
     NULL
 );
- doc_ids |   scores
+ doc_ids |   scores    
 ---------+-------------
  {0}     | {0.3412417}
 (1 row)
@@ -624,7 +624,7 @@ FROM public.psql_bm25s_search_query_result(
     3,
     NULL
 );
- doc_ids |        scores
+ doc_ids |        scores         
 ---------+-----------------------
  {2,0}   | {0.8190589,0.3412417}
 (1 row)
@@ -636,7 +636,7 @@ FROM public.psql_bm25s_search_query_result(
     3,
     NULL
 );
- doc_ids |   scores
+ doc_ids |   scores    
 ---------+-------------
  {2}     | {0.8190589}
 (1 row)
@@ -648,7 +648,7 @@ FROM public.psql_bm25s_search_query_result(
     3,
     NULL
 );
- doc_ids |   scores
+ doc_ids |   scores    
 ---------+-------------
  {0}     | {0.3412417}
 (1 row)
@@ -660,7 +660,7 @@ FROM public.psql_bm25s_search_query_result(
     3,
     NULL
 );
- doc_ids |        scores
+ doc_ids |        scores         
 ---------+-----------------------
  {0,2}   | {1.0756173,1.0453926}
 (1 row)
@@ -674,7 +674,7 @@ FROM public.psql_bm25s_search_query_result_cfg(
     true,
     ARRAY['and']::text[]
 );
- doc_ids |         scores
+ doc_ids |         scores          
 ---------+-------------------------
  {2,0,1} | {0.8190589,0.3412417,0}
 (1 row)
@@ -690,7 +690,7 @@ FROM public.psql_bm25s_search_query_cfg(
 ) h
 JOIN bm25_it.docs_tokens d ON d.ctid = h.ctid
 ORDER BY score DESC, id;
- id |   score
+ id |   score   
 ----+-----------
   3 | 0.8190589
   1 | 0.3412417
@@ -706,7 +706,7 @@ FROM public.psql_bm25s_search_query_result_cfg(
     true,
     NULL::text[]
 );
- doc_ids |   scores
+ doc_ids |   scores    
 ---------+-------------
  {2}     | {0.8190589}
 (1 row)
@@ -1545,7 +1545,7 @@ SELECT id
 FROM bm25_it.docs_tokens
 WHERE tokens @@ 'cat'
 ORDER BY id;
- id
+ id 
 ----
   1
   3
@@ -1555,7 +1555,7 @@ SELECT id
 FROM bm25_it.docs_tokens
 WHERE tokens @@ '+cat -bird'
 ORDER BY id;
- id
+ id 
 ----
   1
 (1 row)
@@ -1564,7 +1564,7 @@ SELECT id
 FROM bm25_it.docs_tokens
 WHERE tokens @@ '"cat bird"'
 ORDER BY id;
- id
+ id 
 ----
   3
 (1 row)
@@ -1573,7 +1573,7 @@ SELECT id
 FROM bm25_it.docs_tokens
 WHERE tokens @@ 'cat AND bird'
 ORDER BY id;
- id
+ id 
 ----
   3
 (1 row)
@@ -1582,7 +1582,7 @@ SELECT id
 FROM bm25_it.docs_tokens
 WHERE tokens @@ 'cat AND NOT bird'
 ORDER BY id;
- id
+ id 
 ----
   1
 (1 row)
@@ -1591,7 +1591,7 @@ SELECT id
 FROM bm25_it.docs_tokens
 WHERE tokens @@ 'cat OR bird AND missing'
 ORDER BY id;
- id
+ id 
 ----
   1
   3
@@ -1601,7 +1601,7 @@ SELECT id
 FROM bm25_it.docs_tokens
 WHERE tokens @@ 'cat AND (bird OR dog)'
 ORDER BY id;
- id
+ id 
 ----
   3
 (1 row)
@@ -1610,7 +1610,7 @@ SELECT id
 FROM bm25_it.docs_tokens
 WHERE tokens @@ 'cat AND NOT (bird OR dog)'
 ORDER BY id;
- id
+ id 
 ----
   1
 (1 row)
@@ -1619,7 +1619,7 @@ SELECT id
 FROM bm25_it.docs_tokens
 WHERE tokens @@ '"cat bird" OR (cat AND feline)'
 ORDER BY id;
- id
+ id 
 ----
   1
   3
@@ -1629,7 +1629,7 @@ SELECT id
 FROM bm25_it.docs_tokens
 WHERE tokens @@ 'NOT bird'
 ORDER BY id;
- id
+ id 
 ----
   1
   2
@@ -1642,7 +1642,7 @@ EXPLAIN (COSTS OFF)
 SELECT id
 FROM bm25_it.docs_tokens
 WHERE tokens @@ 'cat';
-                   QUERY PLAN
+                   QUERY PLAN                    
 -------------------------------------------------
  Bitmap Heap Scan on docs_tokens
    Recheck Cond: (tokens @@ 'cat'::text)
@@ -1671,7 +1671,7 @@ SELECT id
 FROM bm25_it.docs_tokens
 WHERE tokens @@ '"cat bird"'
 ORDER BY id;
- id
+ id 
 ----
   3
 (1 row)
@@ -1684,7 +1684,7 @@ EXPLAIN (COSTS OFF)
 SELECT id
 FROM bm25_it.docs_tokens
 WHERE tokens @@ 'cat';
-                      QUERY PLAN
+                      QUERY PLAN                      
 ------------------------------------------------------
  Index Scan using docs_tokens_bm25_idx on docs_tokens
    Index Cond: (tokens @@ 'cat'::text)
@@ -1700,7 +1700,7 @@ FROM bm25_it.docs_tokens
 WHERE tokens @@ 'cat'
 ORDER BY tokens <=> ARRAY['bird','cat','missing']::text[] ASC
 LIMIT 2;
-                         QUERY PLAN
+                         QUERY PLAN                          
 -------------------------------------------------------------
  Limit
    ->  Index Scan using docs_tokens_bm25_idx on docs_tokens
@@ -1713,7 +1713,7 @@ FROM bm25_it.docs_tokens
 WHERE tokens @@ 'cat'
 ORDER BY tokens <=> ARRAY['bird','cat','missing']::text[] ASC
 LIMIT 2;
- id
+ id 
 ----
   3
   1
@@ -1724,7 +1724,7 @@ FROM bm25_it.docs_tokens
 WHERE tokens @@ '"cat bird" OR (cat AND feline)'
 ORDER BY tokens <=> ARRAY['cat','bird','feline']::text[] ASC
 LIMIT 2;
- id
+ id 
 ----
   3
   1
@@ -1820,7 +1820,7 @@ SELECT public.psql_bm25s_tokenize_text(
     true,
     ARRAY['and']::text[]
 );
- psql_bm25s_tokenize_text
+ psql_bm25s_tokenize_text 
 --------------------------
  {cat,dog}
 (1 row)
@@ -1830,7 +1830,7 @@ SELECT public.psql_bm25s_normalize_tokens(
     true,
     ARRAY['the']::text[]
 );
- psql_bm25s_normalize_tokens
+ psql_bm25s_normalize_tokens 
 -----------------------------
  {cat,bird}
 (1 row)
@@ -1841,7 +1841,7 @@ SELECT public.psql_bm25s_normalize_tokens(
     ARRAY['the']::text[],
     true
 );
- psql_bm25s_normalize_tokens
+ psql_bm25s_normalize_tokens 
 -----------------------------
  {run,run}
 (1 row)
@@ -1852,7 +1852,7 @@ SELECT public.psql_bm25s_match_query_tokens(
     true,
     ARRAY['and']::text[]
 );
- psql_bm25s_match_query_tokens
+ psql_bm25s_match_query_tokens 
 -------------------------------
  t
 (1 row)
@@ -1863,7 +1863,7 @@ SELECT public.psql_bm25s_highlight_tokens(
     '<mark>',
     '</mark>'
 );
-             psql_bm25s_highlight_tokens
+             psql_bm25s_highlight_tokens              
 ------------------------------------------------------
  <mark>cat</mark> <mark>bird</mark> <mark>bird</mark>
 (1 row)
@@ -1876,7 +1876,7 @@ SELECT public.psql_bm25s_highlight_tokens_cfg(
     true,
     ARRAY['and']::text[]
 );
-           psql_bm25s_highlight_tokens_cfg
+           psql_bm25s_highlight_tokens_cfg            
 ------------------------------------------------------
  <mark>cat</mark> <mark>bird</mark> <mark>bird</mark>
 (1 row)
@@ -1887,7 +1887,7 @@ SELECT public.psql_bm25s_highlight_tokens(
     '<mark>',
     '</mark>'
 );
-             psql_bm25s_highlight_tokens
+             psql_bm25s_highlight_tokens              
 ------------------------------------------------------
  <mark>cat</mark> <mark>bird</mark> <mark>bird</mark>
 (1 row)
@@ -1902,7 +1902,7 @@ SELECT public.psql_bm25s_highlight_tokens_cfg(
     false,
     true
 );
-   psql_bm25s_highlight_tokens_cfg
+   psql_bm25s_highlight_tokens_cfg   
 -------------------------------------
  <mark>cafe</mark> <mark>bird</mark>
 (1 row)
@@ -1914,7 +1914,7 @@ SELECT public.psql_bm25s_snippet_tokens(
     '<mark>',
     '</mark>'
 );
-             psql_bm25s_snippet_tokens
+             psql_bm25s_snippet_tokens              
 ----------------------------------------------------
  ... one two <mark>cat</mark> <mark>bird</mark> ...
 (1 row)
@@ -1928,7 +1928,7 @@ SELECT public.psql_bm25s_snippet_tokens_cfg(
     true,
     NULL::text[]
 );
-           psql_bm25s_snippet_tokens_cfg
+           psql_bm25s_snippet_tokens_cfg            
 ----------------------------------------------------
  ... one two <mark>cat</mark> <mark>bird</mark> ...
 (1 row)
@@ -1940,7 +1940,7 @@ SELECT public.psql_bm25s_snippet_tokens(
     '<mark>',
     '</mark>'
 );
-             psql_bm25s_snippet_tokens
+             psql_bm25s_snippet_tokens              
 ----------------------------------------------------
  ... one two <mark>cat</mark> <mark>bird</mark> ...
 (1 row)
@@ -1956,7 +1956,7 @@ SELECT public.psql_bm25s_snippet_tokens_cfg(
     false,
     true
 );
-            psql_bm25s_snippet_tokens_cfg
+            psql_bm25s_snippet_tokens_cfg            
 -----------------------------------------------------
  ... one two <mark>cafe</mark> <mark>bird</mark> ...
 (1 row)
@@ -1967,7 +1967,7 @@ SELECT public.psql_bm25s_tokenize_text(
     ARRAY['the']::text[],
     true
 );
- psql_bm25s_tokenize_text
+ psql_bm25s_tokenize_text 
 --------------------------
  {run,run}
 (1 row)
@@ -1979,7 +1979,7 @@ SELECT public.psql_bm25s_normalize_tokens(
     false,
     true
 );
- psql_bm25s_normalize_tokens
+ psql_bm25s_normalize_tokens 
 -----------------------------
  {cafe,strasse,uber}
 (1 row)
@@ -1991,7 +1991,7 @@ SELECT public.psql_bm25s_tokenize_text(
     false,
     true
 );
- psql_bm25s_tokenize_text
+ psql_bm25s_tokenize_text 
 --------------------------
  {creme,brulee,facade}
 (1 row)
@@ -2044,7 +2044,7 @@ FROM public.psql_bm25s_search_query_cfg(
 JOIN bm25_it.docs_tokens_stem d ON d.ctid = h.ctid
 WHERE score > 0
 ORDER BY id;
- id
+ id 
 ----
   1
   2
@@ -2060,7 +2060,7 @@ WHERE public.psql_bm25s_match_query_tokens(
     true
 )
 ORDER BY id;
- id
+ id 
 ----
   1
   2
@@ -2118,7 +2118,7 @@ FROM public.psql_bm25s_search_query_cfg(
 JOIN bm25_it.docs_tokens_fold d ON d.ctid = h.ctid
 WHERE score > 0
 ORDER BY id;
- id
+ id 
 ----
   1
 (1 row)
@@ -2134,7 +2134,7 @@ WHERE public.psql_bm25s_match_query_tokens(
     true
 )
 ORDER BY id;
- id
+ id 
 ----
   2
 (1 row)
@@ -2149,7 +2149,7 @@ SELECT public.psql_bm25s_highlight_tokens_cfg(
     false,
     true
 );
- psql_bm25s_highlight_tokens_cfg
+ psql_bm25s_highlight_tokens_cfg 
 ---------------------------------
  <mark>cafe</mark> creme
 (1 row)
@@ -2161,7 +2161,7 @@ SELECT id
 FROM bm25_it.docs_tokens
 ORDER BY tokens <=> ARRAY['bird','cat','missing']::text[] ASC
 LIMIT 3;
-                         QUERY PLAN
+                         QUERY PLAN                          
 -------------------------------------------------------------
  Limit
    ->  Index Scan using docs_tokens_bm25_idx on docs_tokens
@@ -2172,7 +2172,7 @@ SELECT id
 FROM bm25_it.docs_tokens
 ORDER BY tokens <=> ARRAY['bird','cat','missing']::text[] ASC
 LIMIT 3;
- id
+ id 
 ----
   3
   1
@@ -2214,7 +2214,7 @@ CREATE INDEX docs_ids_bm25_idx
         auto_maintain = false
     );
 SELECT public.psql_bm25s_index_describe('bm25_it.docs_ids_bm25_idx'::regclass);
-                            psql_bm25s_index_describe
+                            psql_bm25s_index_describe                             
 ----------------------------------------------------------------------------------
  psql_bm25s_access_index(type=integer[], docs=4, bytes=236, pages=2, stale=false)
 (1 row)
@@ -2222,7 +2222,7 @@ SELECT public.psql_bm25s_index_describe('bm25_it.docs_ids_bm25_idx'::regclass);
 SELECT public.psql_bm25s_index_maintenance_state(
     'bm25_it.docs_ids_bm25_idx'::regclass
 );
-                                             psql_bm25s_index_maintenance_state
+                                             psql_bm25s_index_maintenance_state                                             
 ----------------------------------------------------------------------------------------------------------------------------
  psql_bm25s_maintenance_state(rebuilds=1, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)
 (1 row)
@@ -2236,7 +2236,7 @@ FROM public.psql_bm25s_search_ids(
 ) h
 JOIN bm25_it.docs_ids d ON d.ctid = h.ctid
 ORDER BY score DESC, id;
- id |   score
+ id |   score   
 ----+-----------
   3 |  2.895376
   1 | 2.0986013
@@ -2250,7 +2250,7 @@ FROM public.psql_bm25s_search_ids_result(
     3,
     NULL
 );
- doc_ids |             scores
+ doc_ids |             scores             
 ---------+--------------------------------
  {2,0,1} | {2.895376,2.0986013,1.8808074}
 (1 row)
@@ -2262,7 +2262,7 @@ SELECT id
 FROM bm25_it.docs_ids
 ORDER BY token_ids <=> ARRAY[0,2]::int4[] ASC
 LIMIT 3;
-                      QUERY PLAN
+                      QUERY PLAN                      
 ------------------------------------------------------
  Limit
    ->  Index Scan using docs_ids_bm25_idx on docs_ids
@@ -2273,7 +2273,7 @@ SELECT id
 FROM bm25_it.docs_ids
 ORDER BY token_ids <=> ARRAY[0,2]::int4[] ASC
 LIMIT 3;
- id
+ id 
 ----
   3
   1
@@ -2284,7 +2284,7 @@ RESET enable_sort;
 RESET enable_seqscan;
 INSERT INTO docs_ids VALUES (5, ARRAY[0,4]);
 SELECT public.psql_bm25s_index_describe('bm25_it.docs_ids_bm25_idx'::regclass);
-                            psql_bm25s_index_describe
+                            psql_bm25s_index_describe                            
 ---------------------------------------------------------------------------------
  psql_bm25s_access_index(type=integer[], docs=4, bytes=236, pages=2, stale=true)
 (1 row)
@@ -2292,7 +2292,7 @@ SELECT public.psql_bm25s_index_describe('bm25_it.docs_ids_bm25_idx'::regclass);
 SELECT public.psql_bm25s_index_maintenance_state(
     'bm25_it.docs_ids_bm25_idx'::regclass
 );
-                                            psql_bm25s_index_maintenance_state
+                                            psql_bm25s_index_maintenance_state                                             
 ---------------------------------------------------------------------------------------------------------------------------
  psql_bm25s_maintenance_state(rebuilds=1, pending_writes=1, pending_deletes=0, delta_records=0, delta_bytes=0, stale=true)
 (1 row)
@@ -2301,7 +2301,7 @@ SELECT public.psql_bm25s_recommend_maintenance_policy(
     'bm25_it.docs_ids_bm25_idx'::regclass,
     'query_first'
 );
-                                                                                                                        psql_bm25s_recommend_maintenance_policy
+                                                                                                                        psql_bm25s_recommend_maintenance_policy                                                                                                                        
 ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
  psql_bm25s_maintenance_recommendation(profile=query_first, confidence=high, recommended='WITH (auto_maintain = true, auto_rebuild_threshold = 0)', matches_current=false, refresh_now=true, docs=4, pending_total=1, reason='query-first local guidance favors exact eager rebuilds')
 (1 row)
@@ -2327,13 +2327,13 @@ FROM public.psql_bm25s_search_ids_result(
 ERROR:  psql_bm25s index is stale
 HINT:  Run REINDEX INDEX on this index before querying it.
 SELECT public.psql_bm25s_refresh_index('bm25_it.docs_ids_bm25_idx'::regclass);
-                             psql_bm25s_refresh_index
+                             psql_bm25s_refresh_index                             
 ----------------------------------------------------------------------------------
  psql_bm25s_access_index(type=integer[], docs=5, bytes=280, pages=2, stale=false)
 (1 row)
 
 SELECT public.psql_bm25s_index_describe('bm25_it.docs_ids_bm25_idx'::regclass);
-                            psql_bm25s_index_describe
+                            psql_bm25s_index_describe                             
 ----------------------------------------------------------------------------------
  psql_bm25s_access_index(type=integer[], docs=5, bytes=280, pages=2, stale=false)
 (1 row)
@@ -2341,7 +2341,7 @@ SELECT public.psql_bm25s_index_describe('bm25_it.docs_ids_bm25_idx'::regclass);
 SELECT public.psql_bm25s_index_maintenance_state(
     'bm25_it.docs_ids_bm25_idx'::regclass
 );
-                                             psql_bm25s_index_maintenance_state
+                                             psql_bm25s_index_maintenance_state                                             
 ----------------------------------------------------------------------------------------------------------------------------
  psql_bm25s_maintenance_state(rebuilds=2, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)
 (1 row)
@@ -2355,7 +2355,7 @@ FROM public.psql_bm25s_search_ids(
 ) h
 JOIN bm25_it.docs_ids d ON d.ctid = h.ctid
 ORDER BY score DESC, id;
- id |   score
+ id |   score   
 ----+-----------
   3 |  2.896755
   2 | 2.0413523
@@ -2369,7 +2369,7 @@ SELECT id
 FROM bm25_it.docs_ids
 ORDER BY token_ids <=> ARRAY[0,2]::int4[] ASC
 LIMIT 3;
-                      QUERY PLAN
+                      QUERY PLAN                      
 ------------------------------------------------------
  Limit
    ->  Index Scan using docs_ids_bm25_idx on docs_ids
@@ -2380,7 +2380,7 @@ SELECT id
 FROM bm25_it.docs_ids
 ORDER BY token_ids <=> ARRAY[0,2]::int4[] ASC
 LIMIT 3;
- id
+ id 
 ----
   3
   2
@@ -2412,7 +2412,7 @@ INSERT INTO docs_ids_auto VALUES (5, ARRAY[0,4]);
 SELECT public.psql_bm25s_index_describe(
     'bm25_it.docs_ids_auto_bm25_idx'::regclass
 );
-                            psql_bm25s_index_describe
+                            psql_bm25s_index_describe                             
 ----------------------------------------------------------------------------------
  psql_bm25s_access_index(type=integer[], docs=5, bytes=280, pages=2, stale=false)
 (1 row)
@@ -2463,7 +2463,7 @@ RESET enable_seqscan;
 SELECT public.psql_bm25s_index_maintenance_state(
     'bm25_it.docs_ids_auto_bm25_idx'::regclass
 );
-                                             psql_bm25s_index_maintenance_state
+                                             psql_bm25s_index_maintenance_state                                             
 ----------------------------------------------------------------------------------------------------------------------------
  psql_bm25s_maintenance_state(rebuilds=2, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)
 (1 row)
@@ -2477,7 +2477,7 @@ FROM public.psql_bm25s_search_ids(
 ) h
 JOIN bm25_it.docs_ids_auto d ON d.ctid = h.ctid
 ORDER BY score DESC, id;
- id |   score
+ id |   score   
 ----+-----------
   3 |  2.896755
   2 | 2.0413523
@@ -2546,7 +2546,7 @@ CREATE INDEX docs_ids_auto_txn_bm25_idx
 SELECT public.psql_bm25s_index_maintenance_state(
     'bm25_it.docs_ids_auto_txn_bm25_idx'::regclass
 );
-                                             psql_bm25s_index_maintenance_state
+                                             psql_bm25s_index_maintenance_state                                             
 ----------------------------------------------------------------------------------------------------------------------------
  psql_bm25s_maintenance_state(rebuilds=1, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)
 (1 row)
@@ -2560,7 +2560,7 @@ COMMIT;
 SELECT public.psql_bm25s_index_describe(
     'bm25_it.docs_ids_auto_txn_bm25_idx'::regclass
 );
-                            psql_bm25s_index_describe
+                            psql_bm25s_index_describe                             
 ----------------------------------------------------------------------------------
  psql_bm25s_access_index(type=integer[], docs=5, bytes=292, pages=2, stale=false)
 (1 row)
@@ -2568,7 +2568,7 @@ SELECT public.psql_bm25s_index_describe(
 SELECT public.psql_bm25s_index_maintenance_state(
     'bm25_it.docs_ids_auto_txn_bm25_idx'::regclass
 );
-                                             psql_bm25s_index_maintenance_state
+                                             psql_bm25s_index_maintenance_state                                             
 ----------------------------------------------------------------------------------------------------------------------------
  psql_bm25s_maintenance_state(rebuilds=2, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)
 (1 row)
@@ -2582,7 +2582,7 @@ FROM public.psql_bm25s_search_ids(
 ) h
 JOIN bm25_it.docs_ids_auto_txn d ON d.ctid = h.ctid
 ORDER BY score DESC, id;
- id |   score
+ id |   score   
 ----+-----------
   3 | 2.6267438
   2 |  2.416308
@@ -2596,7 +2596,7 @@ FROM public.psql_bm25s_search_ids_result(
     3,
     NULL
 );
- doc_ids |             scores
+ doc_ids |             scores             
 ---------+--------------------------------
  {1,4,0} | {2.6267438,2.416308,1.3039807}
 (1 row)
@@ -2625,7 +2625,7 @@ INSERT INTO docs_ids_auto_query VALUES (5, ARRAY[0,4]);
 SELECT public.psql_bm25s_index_maintenance_state(
     'bm25_it.docs_ids_auto_query_bm25_idx'::regclass
 );
-                                             psql_bm25s_index_maintenance_state
+                                             psql_bm25s_index_maintenance_state                                             
 ----------------------------------------------------------------------------------------------------------------------------
  psql_bm25s_maintenance_state(rebuilds=1, pending_writes=1, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)
 (1 row)
@@ -2637,7 +2637,7 @@ FROM public.psql_bm25s_search_ids_result(
     3,
     NULL
 );
- doc_ids |             scores
+ doc_ids |             scores             
 ---------+--------------------------------
  {2,1,0} | {2.896755,2.0413523,1.7824633}
 (1 row)
@@ -2645,7 +2645,7 @@ FROM public.psql_bm25s_search_ids_result(
 SELECT public.psql_bm25s_index_maintenance_state(
     'bm25_it.docs_ids_auto_query_bm25_idx'::regclass
 );
-                                             psql_bm25s_index_maintenance_state
+                                             psql_bm25s_index_maintenance_state                                             
 ----------------------------------------------------------------------------------------------------------------------------
  psql_bm25s_maintenance_state(rebuilds=2, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)
 (1 row)
@@ -2675,7 +2675,7 @@ INSERT INTO docs_ids_auto_threshold VALUES (5, ARRAY[0,4]);
 SELECT public.psql_bm25s_index_maintenance_state(
     'bm25_it.docs_ids_auto_threshold_bm25_idx'::regclass
 );
-                                             psql_bm25s_index_maintenance_state
+                                             psql_bm25s_index_maintenance_state                                              
 -----------------------------------------------------------------------------------------------------------------------------
  psql_bm25s_maintenance_state(rebuilds=1, pending_writes=1, pending_deletes=0, delta_records=1, delta_bytes=32, stale=false)
 (1 row)
@@ -2684,7 +2684,7 @@ SELECT public.psql_bm25s_recommend_maintenance_policy(
     'bm25_it.docs_ids_auto_threshold_bm25_idx'::regclass,
     'write_tolerant_query_first'
 );
-                                                                                                                                                            psql_bm25s_recommend_maintenance_policy
+                                                                                                                                                            psql_bm25s_recommend_maintenance_policy                                                                                                                                                            
 ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
  psql_bm25s_maintenance_recommendation(profile=write_tolerant_query_first, confidence=medium, recommended='WITH (auto_maintain = true, auto_rebuild_threshold = 1000)', matches_current=true, refresh_now=false, docs=4, pending_total=1, reason='count-only deferred maintenance minimizes write amplification while exact reads still use bounded overlays')
 (1 row)
@@ -2696,7 +2696,7 @@ FROM public.psql_bm25s_search_ids_result(
     3,
     NULL
 );
- doc_ids |             scores
+ doc_ids |             scores             
 ---------+--------------------------------
  {2,1,0} | {2.896755,2.0413523,1.7824633}
 (1 row)
@@ -2704,7 +2704,7 @@ FROM public.psql_bm25s_search_ids_result(
 SELECT public.psql_bm25s_index_maintenance_state(
     'bm25_it.docs_ids_auto_threshold_bm25_idx'::regclass
 );
-                                             psql_bm25s_index_maintenance_state
+                                             psql_bm25s_index_maintenance_state                                              
 -----------------------------------------------------------------------------------------------------------------------------
  psql_bm25s_maintenance_state(rebuilds=1, pending_writes=1, pending_deletes=0, delta_records=1, delta_bytes=32, stale=false)
 (1 row)
@@ -2735,7 +2735,7 @@ WHERE id = 1;
 SELECT public.psql_bm25s_index_maintenance_state(
     'bm25_it.docs_ids_auto_threshold_update_bm25_idx'::regclass
 );
-                                             psql_bm25s_index_maintenance_state
+                                             psql_bm25s_index_maintenance_state                                              
 -----------------------------------------------------------------------------------------------------------------------------
  psql_bm25s_maintenance_state(rebuilds=1, pending_writes=1, pending_deletes=0, delta_records=1, delta_bytes=32, stale=false)
 (1 row)
@@ -2747,7 +2747,7 @@ FROM public.psql_bm25s_search_ids_result(
     2,
     NULL
 );
- doc_ids |        scores
+ doc_ids |        scores        
 ---------+----------------------
  {3,1}   | {3.788593,2.0108569}
 (1 row)
@@ -2755,7 +2755,7 @@ FROM public.psql_bm25s_search_ids_result(
 SELECT public.psql_bm25s_index_maintenance_state(
     'bm25_it.docs_ids_auto_threshold_update_bm25_idx'::regclass
 );
-                                             psql_bm25s_index_maintenance_state
+                                             psql_bm25s_index_maintenance_state                                              
 -----------------------------------------------------------------------------------------------------------------------------
  psql_bm25s_maintenance_state(rebuilds=1, pending_writes=1, pending_deletes=0, delta_records=1, delta_bytes=32, stale=false)
 (1 row)
@@ -2785,7 +2785,7 @@ INSERT INTO docs_ids_auto_threshold_bytes VALUES (5, ARRAY[0,4]);
 SELECT public.psql_bm25s_index_maintenance_state(
     'bm25_it.docs_ids_auto_threshold_bytes_bm25_idx'::regclass
 );
-                                             psql_bm25s_index_maintenance_state
+                                             psql_bm25s_index_maintenance_state                                             
 ----------------------------------------------------------------------------------------------------------------------------
  psql_bm25s_maintenance_state(rebuilds=2, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)
 (1 row)
@@ -2794,7 +2794,7 @@ SELECT public.psql_bm25s_recommend_maintenance_policy(
     'bm25_it.docs_ids_auto_threshold_bytes_bm25_idx'::regclass,
     'heavy_mixed_churn'
 );
-                                                                                                                                                                                                                  psql_bm25s_recommend_maintenance_policy
+                                                                                                                                                                                                                  psql_bm25s_recommend_maintenance_policy                                                                                                                                                                                                                  
 ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
  psql_bm25s_maintenance_recommendation(profile=heavy_mixed_churn, confidence=low, recommended='WITH (auto_maintain = true, auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 50000, auto_rebuild_churn_ratio = 0.05)', matches_current=false, refresh_now=false, docs=5, pending_total=0, reason='the broader local policy matrix favored the tuned deferred preset for heavy mixed churn, but repeat runs showed no single deferred policy winning consistently')
 (1 row)
@@ -2803,7 +2803,7 @@ SELECT public.psql_bm25s_recommend_maintenance_policy(
     'bm25_it.docs_ids_auto_threshold_bytes_bm25_idx'::regclass,
     'heavy_insert_skew'
 );
-                                                                                                                                                                           psql_bm25s_recommend_maintenance_policy
+                                                                                                                                                                           psql_bm25s_recommend_maintenance_policy                                                                                                                                                                            
 ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
  psql_bm25s_maintenance_recommendation(profile=heavy_insert_skew, confidence=high, recommended='WITH (auto_maintain = true, auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 40000)', matches_current=false, refresh_now=false, docs=5, pending_total=0, reason='repeatable heavy insert-skew benchmarks favored the simpler bytes-bounded deferred policy in all deferred repeats')
 (1 row)
@@ -2811,7 +2811,7 @@ SELECT public.psql_bm25s_recommend_maintenance_policy(
 SELECT public.psql_bm25s_index_maintenance_policy(
     'bm25_it.docs_ids_auto_threshold_bytes_bm25_idx'::regclass
 );
-                                                  psql_bm25s_index_maintenance_policy
+                                                  psql_bm25s_index_maintenance_policy                                                  
 ---------------------------------------------------------------------------------------------------------------------------------------
  psql_bm25s_maintenance_policy(auto_maintain=true, auto_rebuild_threshold=10, auto_rebuild_delta_bytes=16, auto_rebuild_churn_ratio=0)
 (1 row)
@@ -2823,7 +2823,7 @@ FROM public.psql_bm25s_search_ids_result(
     2,
     NULL
 );
- doc_ids |        scores
+ doc_ids |        scores        
 ---------+----------------------
  {4,0}   | {3.8333514,2.129037}
 (1 row)
@@ -2854,7 +2854,7 @@ INSERT INTO docs_ids_auto_threshold_ratio VALUES (5, ARRAY[0,4]);
 SELECT public.psql_bm25s_index_maintenance_state(
     'bm25_it.docs_ids_auto_threshold_ratio_bm25_idx'::regclass
 );
-                                             psql_bm25s_index_maintenance_state
+                                             psql_bm25s_index_maintenance_state                                             
 ----------------------------------------------------------------------------------------------------------------------------
  psql_bm25s_maintenance_state(rebuilds=2, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)
 (1 row)
@@ -2863,7 +2863,7 @@ SELECT public.psql_bm25s_recommend_maintenance_policy(
     'bm25_it.docs_ids_auto_threshold_ratio_bm25_idx'::regclass,
     'small_mixed_churn'
 );
-                                                                                                                                                                                       psql_bm25s_recommend_maintenance_policy
+                                                                                                                                                                                       psql_bm25s_recommend_maintenance_policy                                                                                                                                                                                       
 ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
  psql_bm25s_maintenance_recommendation(profile=small_mixed_churn, confidence=medium, recommended='WITH (auto_maintain = true, auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 50000, auto_rebuild_churn_ratio = 0.05)', matches_current=true, refresh_now=false, docs=5, pending_total=0, reason='smaller local mixed-churn benchmarks favored a bytes-plus-churn deferred policy among deferred presets')
 (1 row)
@@ -2872,7 +2872,7 @@ SELECT public.psql_bm25s_recommend_maintenance_policy(
     'bm25_it.docs_ids_auto_threshold_ratio_bm25_idx'::regclass,
     'longrun_mixed_churn'
 );
-                                                                                                                                                                                              psql_bm25s_recommend_maintenance_policy
+                                                                                                                                                                                              psql_bm25s_recommend_maintenance_policy                                                                                                                                                                                              
 -----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
  psql_bm25s_maintenance_recommendation(profile=longrun_mixed_churn, confidence=medium, recommended='WITH (auto_maintain = true, auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 50000, auto_rebuild_churn_ratio = 0.09)', matches_current=true, refresh_now=false, docs=5, pending_total=0, reason='the heavier long-run mixed-churn benchmark favored a slightly more relaxed deferred preset in two of three repeats')
 (1 row)
@@ -2880,7 +2880,7 @@ SELECT public.psql_bm25s_recommend_maintenance_policy(
 SELECT public.psql_bm25s_index_maintenance_policy(
     'bm25_it.docs_ids_auto_threshold_ratio_bm25_idx'::regclass
 );
-                                                    psql_bm25s_index_maintenance_policy
+                                                    psql_bm25s_index_maintenance_policy                                                    
 -------------------------------------------------------------------------------------------------------------------------------------------
  psql_bm25s_maintenance_policy(auto_maintain=true, auto_rebuild_threshold=10, auto_rebuild_delta_bytes=1000, auto_rebuild_churn_ratio=0.2)
 (1 row)
@@ -2892,7 +2892,7 @@ FROM public.psql_bm25s_search_ids_result(
     2,
     NULL
 );
- doc_ids |        scores
+ doc_ids |        scores        
 ---------+----------------------
  {4,0}   | {3.8333514,2.129037}
 (1 row)
@@ -2923,7 +2923,7 @@ VACUUM docs_ids_auto_threshold_delete;
 SELECT public.psql_bm25s_index_maintenance_state(
     'bm25_it.docs_ids_auto_threshold_delete_bm25_idx'::regclass
 );
-                                             psql_bm25s_index_maintenance_state
+                                             psql_bm25s_index_maintenance_state                                             
 ----------------------------------------------------------------------------------------------------------------------------
  psql_bm25s_maintenance_state(rebuilds=1, pending_writes=0, pending_deletes=1, delta_records=1, delta_bytes=4, stale=false)
 (1 row)
@@ -2937,7 +2937,7 @@ FROM public.psql_bm25s_search_ids(
 ) h
 JOIN bm25_it.docs_ids_auto_threshold_delete d ON d.ctid = h.ctid
 ORDER BY h.score DESC, d.id;
- id |   score
+ id |   score   
 ----+-----------
   3 | 3.2001376
   1 | 2.6146564
@@ -2947,7 +2947,7 @@ ORDER BY h.score DESC, d.id;
 SELECT public.psql_bm25s_index_maintenance_state(
     'bm25_it.docs_ids_auto_threshold_delete_bm25_idx'::regclass
 );
-                                             psql_bm25s_index_maintenance_state
+                                             psql_bm25s_index_maintenance_state                                             
 ----------------------------------------------------------------------------------------------------------------------------
  psql_bm25s_maintenance_state(rebuilds=1, pending_writes=0, pending_deletes=1, delta_records=1, delta_bytes=4, stale=false)
 (1 row)
@@ -2958,7 +2958,7 @@ VACUUM docs_ids_auto;
 SELECT public.psql_bm25s_index_describe(
     'bm25_it.docs_ids_auto_bm25_idx'::regclass
 );
-                            psql_bm25s_index_describe
+                            psql_bm25s_index_describe                             
 ----------------------------------------------------------------------------------
  psql_bm25s_access_index(type=integer[], docs=4, bytes=236, pages=2, stale=false)
 (1 row)
@@ -2966,7 +2966,7 @@ SELECT public.psql_bm25s_index_describe(
 SELECT public.psql_bm25s_index_maintenance_state(
     'bm25_it.docs_ids_auto_bm25_idx'::regclass
 );
-                                             psql_bm25s_index_maintenance_state
+                                             psql_bm25s_index_maintenance_state                                             
 ----------------------------------------------------------------------------------------------------------------------------
  psql_bm25s_maintenance_state(rebuilds=3, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)
 (1 row)
@@ -2980,7 +2980,7 @@ FROM public.psql_bm25s_search_ids(
 ) h
 JOIN bm25_it.docs_ids_auto d ON d.ctid = h.ctid
 ORDER BY score DESC, id;
- id |   score
+ id |   score   
 ----+-----------
   3 |  2.895376
   1 | 2.0986013
@@ -3003,7 +3003,7 @@ WHERE id = 2;
 SELECT public.psql_bm25s_index_describe(
     'bm25_it.docs_ids_auto_bm25_idx'::regclass
 );
-                            psql_bm25s_index_describe
+                            psql_bm25s_index_describe                             
 ----------------------------------------------------------------------------------
  psql_bm25s_access_index(type=integer[], docs=4, bytes=264, pages=2, stale=false)
 (1 row)
@@ -3011,7 +3011,7 @@ SELECT public.psql_bm25s_index_describe(
 SELECT public.psql_bm25s_index_maintenance_state(
     'bm25_it.docs_ids_auto_bm25_idx'::regclass
 );
-                                             psql_bm25s_index_maintenance_state
+                                             psql_bm25s_index_maintenance_state                                             
 ----------------------------------------------------------------------------------------------------------------------------
  psql_bm25s_maintenance_state(rebuilds=4, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)
 (1 row)
@@ -3025,7 +3025,7 @@ FROM public.psql_bm25s_search_ids(
 ) h
 JOIN bm25_it.docs_ids_auto d ON d.ctid = h.ctid
 ORDER BY score DESC, id;
- id |   score
+ id |   score   
 ----+-----------
   3 |  2.476131
   2 | 2.2797587

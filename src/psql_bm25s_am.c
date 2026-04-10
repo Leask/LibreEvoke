@@ -71,9 +71,20 @@ typedef struct psql_bm25s_am_tid_doc_map_entry
     uint32_t doc_id;
 } psql_bm25s_am_tid_doc_map_entry;
 
+typedef enum psql_bm25s_am_build_mode
+{
+    PSQL_BM25S_AM_BUILD_MODE_IDS = 0,
+    PSQL_BM25S_AM_BUILD_MODE_TEXT_ARRAY_SINGLE,
+    PSQL_BM25S_AM_BUILD_MODE_TEXT_ARRAY_MULTI,
+    PSQL_BM25S_AM_BUILD_MODE_SCALAR_SINGLE,
+    PSQL_BM25S_AM_BUILD_MODE_SCALAR_MULTI
+} psql_bm25s_am_build_mode;
+
 typedef struct psql_bm25s_am_build_state
 {
     Oid source_type;
+    int natts;
+    psql_bm25s_am_build_mode build_mode;
     psql_bm25s_text_options text_options;
     char **text_stopwords;
     size_t text_stopword_len;
@@ -1424,6 +1435,42 @@ psql_bm25s_am_source_type_is_textlike(Oid source_type)
         psql_bm25s_am_source_type_is_scalar_text(source_type);
 }
 
+static psql_bm25s_am_build_mode
+psql_bm25s_am_build_mode_from_source_type(Oid source_type, int natts)
+{
+    if (source_type == INT4ARRAYOID)
+    {
+        if (natts != 1)
+        {
+            ereport(
+                ERROR,
+                (
+                    errmsg(
+                        "psql_bm25s multicolumn fusion does not support int4[] columns"
+                    )
+                )
+            );
+        }
+        return PSQL_BM25S_AM_BUILD_MODE_IDS;
+    }
+
+    if (psql_bm25s_am_source_type_is_text_array(source_type))
+    {
+        if (natts == 1)
+        {
+            return PSQL_BM25S_AM_BUILD_MODE_TEXT_ARRAY_SINGLE;
+        }
+        return PSQL_BM25S_AM_BUILD_MODE_TEXT_ARRAY_MULTI;
+    }
+
+    if (natts == 1)
+    {
+        return PSQL_BM25S_AM_BUILD_MODE_SCALAR_SINGLE;
+    }
+
+    return PSQL_BM25S_AM_BUILD_MODE_SCALAR_MULTI;
+}
+
 static Oid
 psql_bm25s_am_text_array_element_type(
     ArrayType *array,
@@ -1831,33 +1878,40 @@ psql_bm25s_am_build_callback(
 {
     psql_bm25s_am_build_state *build_state = state;
     ArrayType *array;
-    int natts;
     psql_bm25s_doc_tokens doc = {0};
 
-    natts = psql_bm25s_am_index_natts(indexRelation);
+    (void) indexRelation;
 
-    if (!tupleIsAlive || psql_bm25s_am_all_index_values_null(isnull, natts))
+    if (!tupleIsAlive)
     {
         return;
     }
 
-    if (build_state->source_type == INT4ARRAYOID)
+    switch (build_state->build_mode)
     {
-        array = DatumGetArrayTypeP(values[0]);
-        psql_bm25s_am_append_tid(&build_state->tids, tid);
-        psql_bm25s_am_append_id_doc(&build_state->id_docs, array);
-    }
-    else
-    {
-        if (natts == 1 &&
-            psql_bm25s_am_source_type_is_text_array(build_state->source_type))
-        {
+        case PSQL_BM25S_AM_BUILD_MODE_IDS:
+            if (isnull[0])
+            {
+                return;
+            }
+            array = DatumGetArrayTypeP(values[0]);
+            psql_bm25s_am_append_tid(&build_state->tids, tid);
+            psql_bm25s_am_append_id_doc(&build_state->id_docs, array);
+            break;
+        case PSQL_BM25S_AM_BUILD_MODE_TEXT_ARRAY_SINGLE:
+            if (isnull[0])
+            {
+                return;
+            }
             array = DatumGetArrayTypeP(values[0]);
             psql_bm25s_am_append_tid(&build_state->tids, tid);
             psql_bm25s_am_append_token_doc(&build_state->token_docs, array);
-        }
-        else if (natts == 1)
-        {
+            break;
+        case PSQL_BM25S_AM_BUILD_MODE_SCALAR_SINGLE:
+            if (isnull[0])
+            {
+                return;
+            }
             psql_bm25s_am_tokenize_scalar_datum(
                 values[0],
                 &build_state->text_options,
@@ -1865,21 +1919,26 @@ psql_bm25s_am_build_callback(
             );
             psql_bm25s_am_append_tid(&build_state->tids, tid);
             psql_bm25s_am_append_owned_token_doc(&build_state->token_docs, &doc);
-        }
-        else
-        {
+            break;
+        case PSQL_BM25S_AM_BUILD_MODE_TEXT_ARRAY_MULTI:
+        case PSQL_BM25S_AM_BUILD_MODE_SCALAR_MULTI:
+            if (psql_bm25s_am_all_index_values_null(isnull, build_state->natts))
+            {
+                return;
+            }
             psql_bm25s_am_collect_token_doc_from_values(
                 values,
                 isnull,
-                natts,
+                build_state->natts,
                 build_state->source_type,
                 &build_state->text_options,
                 &doc
             );
             psql_bm25s_am_append_tid(&build_state->tids, tid);
             psql_bm25s_am_append_owned_token_doc(&build_state->token_docs, &doc);
-        }
+            break;
     }
+
     build_state->index_tuples += 1.0;
 }
 
@@ -3907,6 +3966,11 @@ psql_bm25s_am_build_common(
     source_type = psql_bm25s_am_source_type(indexRelation);
     psql_bm25s_am_validate_source_type(source_type);
     build_state.source_type = source_type;
+    build_state.natts = psql_bm25s_am_index_natts(indexRelation);
+    build_state.build_mode = psql_bm25s_am_build_mode_from_source_type(
+        source_type,
+        build_state.natts
+    );
     if (psql_bm25s_am_source_type_is_scalar_text(source_type))
     {
         psql_bm25s_am_read_index_text_options(
