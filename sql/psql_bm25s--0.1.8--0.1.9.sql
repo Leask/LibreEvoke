@@ -161,55 +161,152 @@ AS $$
     FROM idx
 $$;
 
-CREATE FUNCTION psql_bm25s_match_prepared_query(
-    doc_text text,
-    prepared_query psql_bm25s_prepared_query
-)
-RETURNS boolean
-LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
-AS $$
-    SELECT psql_bm25s_match_prepared_query(
-        psql_bm25s_tokenize_text(
-            $1,
-            ($2).lowercase,
-            ($2).stopwords,
-            ($2).stem_english,
-            ($2).fold_diacritics
-        ),
-        $2
-    )
-$$;
-
-CREATE FUNCTION psql_bm25s_match_prepared_query(
-    doc_text varchar,
-    prepared_query psql_bm25s_prepared_query
-)
-RETURNS boolean
-LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
-AS $$
-    SELECT psql_bm25s_match_prepared_query(
-        psql_bm25s_tokenize_text(
-            $1::text,
-            ($2).lowercase,
-            ($2).stopwords,
-            ($2).stem_english,
-            ($2).fold_diacritics
-        ),
-        $2
-    )
-$$;
-
-CREATE FUNCTION psql_bm25s_match_query(
-    doc_text text,
+CREATE OR REPLACE FUNCTION psql_bm25s_prepare_query(
     index_name regclass,
     query_text text,
-    lowercase boolean DEFAULT false,
+    lowercase boolean DEFAULT NULL,
     stopwords text[] DEFAULT NULL,
-    stem_english boolean DEFAULT false,
-    fold_diacritics boolean DEFAULT false
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
+)
+RETURNS psql_bm25s_prepared_query
+AS 'MODULE_PATHNAME', 'psql_bm25s_prepare_query_resolved'
+LANGUAGE C STABLE PARALLEL SAFE;
+
+CREATE OR REPLACE FUNCTION psql_bm25s_query(
+    index_name regclass,
+    query_text text,
+    lowercase boolean DEFAULT NULL,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
+)
+RETURNS psql_bm25s_prepared_query
+AS 'MODULE_PATHNAME', 'psql_bm25s_prepare_query_resolved'
+LANGUAGE C STABLE PARALLEL SAFE;
+
+CREATE OR REPLACE FUNCTION psql_bm25s_ranked_query(
+    index_name regclass,
+    query_text text,
+    k int4 DEFAULT 10,
+    weight_mask real[] DEFAULT NULL,
+    lowercase boolean DEFAULT NULL,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
+)
+RETURNS psql_bm25s_ranked_query
+LANGUAGE SQL STABLE PARALLEL SAFE
+AS $$
+    SELECT psql_bm25s_ranked_query(
+        psql_bm25s_query($1, $2, $5, $6, $7, $8),
+        $3,
+        $4
+    )
+$$;
+
+CREATE OR REPLACE FUNCTION psql_bm25s_weighted_query(
+    index_name regclass,
+    query_text text,
+    weight real DEFAULT 1.0,
+    lowercase boolean DEFAULT NULL,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
+)
+RETURNS psql_bm25s_weighted_query
+LANGUAGE SQL STABLE PARALLEL SAFE
+AS $$
+    SELECT psql_bm25s_weighted_query(
+        psql_bm25s_query($1, $2, $4, $5, $6, $7),
+        $3
+    )
+$$;
+
+CREATE OR REPLACE FUNCTION psql_bm25s_weighted_queries(
+    index_names regclass[],
+    query_text text,
+    weights real[] DEFAULT NULL,
+    lowercase boolean DEFAULT NULL,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
+)
+RETURNS psql_bm25s_weighted_query[]
+LANGUAGE SQL STABLE PARALLEL SAFE
+AS $$
+    SELECT COALESCE(
+        array_agg(
+            psql_bm25s_weighted_query(
+                index_names[i],
+                query_text,
+                COALESCE(weights[i], 1.0),
+                lowercase,
+                stopwords,
+                stem_english,
+                fold_diacritics
+            )
+            ORDER BY i
+        ),
+        ARRAY[]::psql_bm25s_weighted_query[]
+    )
+    FROM generate_subscripts(COALESCE(index_names, ARRAY[]::regclass[]), 1) AS i
+$$;
+
+CREATE OR REPLACE FUNCTION psql_bm25s_field_query(
+    field_name text,
+    index_name regclass,
+    query_text text,
+    weight real DEFAULT 1.0,
+    lowercase boolean DEFAULT NULL,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
+)
+RETURNS psql_bm25s_field_query
+LANGUAGE SQL STABLE PARALLEL SAFE
+AS $$
+    SELECT psql_bm25s_field_query(
+        $1,
+        psql_bm25s_weighted_query(
+            $2,
+            $3,
+            $4,
+            $5,
+            $6,
+            $7,
+            $8
+        )
+    )
+$$;
+
+CREATE OR REPLACE FUNCTION psql_bm25s_order_tokens(
+    index_name regclass,
+    query_text text,
+    lowercase boolean DEFAULT NULL,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
+)
+RETURNS text[]
+LANGUAGE SQL STABLE PARALLEL SAFE
+AS $$
+    SELECT psql_bm25s_order_tokens(
+        psql_bm25s_query($1, $2, $3, $4, $5, $6)
+    )
+$$;
+
+CREATE OR REPLACE FUNCTION psql_bm25s_match_query(
+    doc_tokens text[],
+    index_name regclass,
+    query_text text,
+    lowercase boolean DEFAULT NULL,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
 )
 RETURNS boolean
-LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+LANGUAGE SQL STABLE PARALLEL SAFE
 AS $$
     SELECT psql_bm25s_match_prepared_query(
         $1,
@@ -217,17 +314,17 @@ AS $$
     )
 $$;
 
-CREATE FUNCTION psql_bm25s_match_query(
-    doc_text varchar,
+CREATE OR REPLACE FUNCTION psql_bm25s_match_query(
+    doc_tokens varchar[],
     index_name regclass,
     query_text text,
-    lowercase boolean DEFAULT false,
+    lowercase boolean DEFAULT NULL,
     stopwords text[] DEFAULT NULL,
-    stem_english boolean DEFAULT false,
-    fold_diacritics boolean DEFAULT false
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
 )
 RETURNS boolean
-LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+LANGUAGE SQL STABLE PARALLEL SAFE
 AS $$
     SELECT psql_bm25s_match_prepared_query(
         $1,
@@ -235,63 +332,17 @@ AS $$
     )
 $$;
 
-CREATE FUNCTION psql_bm25s_score_prepared_query(
-    doc_text text,
-    prepared_query psql_bm25s_prepared_query
-)
-RETURNS float8
-LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
-AS $$
-    SELECT psql_bm25s_score_query_tokens(
-        psql_bm25s_tokenize_text(
-            $1,
-            ($2).lowercase,
-            ($2).stopwords,
-            ($2).stem_english,
-            ($2).fold_diacritics
-        ),
-        ($2).query_text,
-        ($2).lowercase,
-        ($2).stopwords,
-        ($2).stem_english,
-        ($2).fold_diacritics
-    )
-$$;
-
-CREATE FUNCTION psql_bm25s_score_prepared_query(
-    doc_text varchar,
-    prepared_query psql_bm25s_prepared_query
-)
-RETURNS float8
-LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
-AS $$
-    SELECT psql_bm25s_score_query_tokens(
-        psql_bm25s_tokenize_text(
-            $1::text,
-            ($2).lowercase,
-            ($2).stopwords,
-            ($2).stem_english,
-            ($2).fold_diacritics
-        ),
-        ($2).query_text,
-        ($2).lowercase,
-        ($2).stopwords,
-        ($2).stem_english,
-        ($2).fold_diacritics
-    )
-$$;
-
-CREATE FUNCTION psql_bm25s_score_query(
-    doc_text text,
+CREATE OR REPLACE FUNCTION psql_bm25s_score_query(
+    doc_tokens text[],
     index_name regclass,
     query_text text,
-    lowercase boolean DEFAULT false,
+    lowercase boolean DEFAULT NULL,
     stopwords text[] DEFAULT NULL,
-    stem_english boolean DEFAULT false,
-    fold_diacritics boolean DEFAULT false
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
 )
 RETURNS float8
-LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+LANGUAGE SQL STABLE PARALLEL SAFE
 AS $$
     SELECT psql_bm25s_score_prepared_query(
         $1,
@@ -299,17 +350,173 @@ AS $$
     )
 $$;
 
-CREATE FUNCTION psql_bm25s_score_query(
+CREATE OR REPLACE FUNCTION psql_bm25s_score_query(
+    doc_tokens varchar[],
+    index_name regclass,
+    query_text text,
+    lowercase boolean DEFAULT NULL,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
+)
+RETURNS float8
+LANGUAGE SQL STABLE PARALLEL SAFE
+AS $$
+    SELECT psql_bm25s_score_prepared_query(
+        $1,
+        psql_bm25s_query($2, $3, $4, $5, $6, $7)
+    )
+$$;
+
+CREATE OR REPLACE FUNCTION psql_bm25s_match_prepared_query(
+    doc_text text,
+    prepared_query psql_bm25s_prepared_query
+)
+RETURNS boolean
+LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+AS $$
+    SELECT psql_bm25s_match_prepared_query(
+        psql_bm25s_tokenize_text(
+            $1,
+            ($2).lowercase,
+            ($2).stopwords,
+            ($2).stem_english,
+            ($2).fold_diacritics
+        ),
+        $2
+    )
+$$;
+
+CREATE OR REPLACE FUNCTION psql_bm25s_match_prepared_query(
+    doc_text varchar,
+    prepared_query psql_bm25s_prepared_query
+)
+RETURNS boolean
+LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+AS $$
+    SELECT psql_bm25s_match_prepared_query(
+        psql_bm25s_tokenize_text(
+            $1::text,
+            ($2).lowercase,
+            ($2).stopwords,
+            ($2).stem_english,
+            ($2).fold_diacritics
+        ),
+        $2
+    )
+$$;
+
+CREATE OR REPLACE FUNCTION psql_bm25s_match_query(
+    doc_text text,
+    index_name regclass,
+    query_text text,
+    lowercase boolean DEFAULT NULL,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
+)
+RETURNS boolean
+LANGUAGE SQL STABLE PARALLEL SAFE
+AS $$
+    SELECT psql_bm25s_match_prepared_query(
+        $1,
+        psql_bm25s_query($2, $3, $4, $5, $6, $7)
+    )
+$$;
+
+CREATE OR REPLACE FUNCTION psql_bm25s_match_query(
     doc_text varchar,
     index_name regclass,
     query_text text,
-    lowercase boolean DEFAULT false,
+    lowercase boolean DEFAULT NULL,
     stopwords text[] DEFAULT NULL,
-    stem_english boolean DEFAULT false,
-    fold_diacritics boolean DEFAULT false
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
+)
+RETURNS boolean
+LANGUAGE SQL STABLE PARALLEL SAFE
+AS $$
+    SELECT psql_bm25s_match_prepared_query(
+        $1,
+        psql_bm25s_query($2, $3, $4, $5, $6, $7)
+    )
+$$;
+
+CREATE OR REPLACE FUNCTION psql_bm25s_score_prepared_query(
+    doc_text text,
+    prepared_query psql_bm25s_prepared_query
 )
 RETURNS float8
-LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+AS $$
+    SELECT psql_bm25s_score_query_tokens(
+        psql_bm25s_tokenize_text(
+            $1,
+            ($2).lowercase,
+            ($2).stopwords,
+            ($2).stem_english,
+            ($2).fold_diacritics
+        ),
+        ($2).query_text,
+        ($2).lowercase,
+        ($2).stopwords,
+        ($2).stem_english,
+        ($2).fold_diacritics
+    )
+$$;
+
+CREATE OR REPLACE FUNCTION psql_bm25s_score_prepared_query(
+    doc_text varchar,
+    prepared_query psql_bm25s_prepared_query
+)
+RETURNS float8
+LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+AS $$
+    SELECT psql_bm25s_score_query_tokens(
+        psql_bm25s_tokenize_text(
+            $1::text,
+            ($2).lowercase,
+            ($2).stopwords,
+            ($2).stem_english,
+            ($2).fold_diacritics
+        ),
+        ($2).query_text,
+        ($2).lowercase,
+        ($2).stopwords,
+        ($2).stem_english,
+        ($2).fold_diacritics
+    )
+$$;
+
+CREATE OR REPLACE FUNCTION psql_bm25s_score_query(
+    doc_text text,
+    index_name regclass,
+    query_text text,
+    lowercase boolean DEFAULT NULL,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
+)
+RETURNS float8
+LANGUAGE SQL STABLE PARALLEL SAFE
+AS $$
+    SELECT psql_bm25s_score_prepared_query(
+        $1,
+        psql_bm25s_query($2, $3, $4, $5, $6, $7)
+    )
+$$;
+
+CREATE OR REPLACE FUNCTION psql_bm25s_score_query(
+    doc_text varchar,
+    index_name regclass,
+    query_text text,
+    lowercase boolean DEFAULT NULL,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
+)
+RETURNS float8
+LANGUAGE SQL STABLE PARALLEL SAFE
 AS $$
     SELECT psql_bm25s_score_prepared_query(
         $1,
