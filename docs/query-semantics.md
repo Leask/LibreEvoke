@@ -16,10 +16,18 @@ These should be treated as the ground truth for:
 - benchmark comparisons
 - precise behavioral expectations
 
+For supported source-column types and their trade-offs, see
+[Supported Input Types](input-types.md).
+
 ## Raw Query Retrieval
 
 `psql_bm25s_search_query_result(...)` is the SQL convenience surface for
-`text[]` indexes.
+text-backed indexes:
+
+- `text[]`
+- `varchar[]`
+- `text`
+- `varchar`
 
 Supported behavior:
 
@@ -70,6 +78,13 @@ replacement for the canonical top-k retrieval path.
 The `index_name, query_text, ...` forms are thin wrappers over the
 prepared-query variants.
 
+For scalar `text` and `varchar`, these helper overloads are also the
+clearest non-index-scan way to apply explicit query normalization
+options to a raw document value. When a scalar index is named and those
+options are omitted, `psql_bm25s_query(index_name, ...)` resolves them
+from the index reloptions and stores the concrete values in the
+prepared-query payload.
+
 In particular, the local score helpers should be read as:
 
 - explicit local scoring conveniences
@@ -95,6 +110,14 @@ It supports:
 It can participate in index-aware filtering when PostgreSQL plans a
 matching index path.
 
+For scalar `text` and `varchar`, plain `@@` outside a real index scan is
+still a local predicate over the operator's explicit query options. It
+does not discover hidden index reloptions on its own. When those text
+options matter, prefer:
+
+- `column @@@ psql_bm25s_query(...)`
+- `psql_bm25s_match_query(column, index_name, query_text, ...)`
+
 ## @@@ Prepared Predicate
 
 `tokens @@@ psql_bm25s_query(...)` is:
@@ -102,6 +125,11 @@ matching index path.
 - a prepared-query boolean predicate
 - bound to an explicit `psql_bm25s` index
 - a more SQL-native raw-query entry surface than direct helper calls
+
+For scalar `text` and `varchar`, omitted query options inherit the named
+index's text reloptions at `psql_bm25s_query(index_name, ...)` creation
+time. That makes the prepared-query path stable even when PostgreSQL
+does not use a real index scan for the surrounding SQL.
 
 Unlike `@@`, the right-hand side is not plain text. It is a
 `psql_bm25s_prepared_query` value, which keeps the operator family
@@ -122,6 +150,14 @@ Outside that access-method path:
 - the fallback operator implementation is only a simplified
   overlap-based distance
 - it is not the same thing as exact BM25 scoring
+
+For scalar `text` and `varchar`, use:
+
+- `ORDER BY column <=> psql_bm25s_order_tokens(...)`
+- `psql_bm25s_score_query(column, index_name, query_text, ...)`
+
+when you need an explicit SQL-local score with caller-specified text
+options and are not relying on a real index scan.
 
 When the caller already has a `psql_bm25s_prepared_query`, the intended
 SQL-native bridge into ordered retrieval is:
@@ -176,7 +212,7 @@ ordering surfaces. It does not define a new scoring contract.
 
 ## Recommended Filtered Ranked SQL Shapes
 
-For `text[]` indexes, the recommended filtered/ranked SQL shapes are:
+For text-backed indexes, the recommended filtered/ranked SQL shapes are:
 
 - plain-text filter plus order:
   - `WHERE tokens @@ 'query text'`

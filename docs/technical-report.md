@@ -379,6 +379,29 @@ Responsibilities:
 - standalone top-k helpers
 - utility functions around the serialized storage type
 
+The extension currently supports five indexed source-column types:
+
+- `int4[]`
+- `text[]`
+- `varchar[]`
+- `text`
+- `varchar`
+
+These fall into two groups:
+
+- pretokenized inputs supplied by the caller:
+  - `int4[]`
+  - `text[]`
+  - `varchar[]`
+- scalar text inputs tokenized at the index boundary:
+  - `text`
+  - `varchar`
+
+This keeps one BM25 storage and scoring core while still allowing
+ordinary SQL schemas to start from raw text columns. The pretokenized
+paths remain the more explicit and more performance-oriented contract
+when the application already owns tokenization or token-ID assignment.
+
 ### 4.4 PostgreSQL access method
 
 Files:
@@ -396,6 +419,20 @@ Responsibilities:
 - phrase and grouped-query pruning before heap verification
 - mutable-workload maintenance
 - maintenance introspection and recommendation
+
+For `int4[]`, `text[]`, and `varchar[]`, the access method consumes the
+stored token or token-ID stream directly. For scalar `text` and
+`varchar`, it normalizes and tokenizes at the index boundary, then feeds
+the same internal token-stream model to the BM25 core. Phrase and
+verified text paths on scalar columns re-tokenize the heap value using
+the index-bound text options before final verification; array-backed
+paths avoid that retokenization step.
+
+The same boundary rule is also used for multicolumn fusion indexes.
+Homogeneous `text[]`, `varchar[]`, `text`, and `varchar` index columns
+can be fused into one BM25 document in index-column order. For scalar
+fusion, each source column is tokenized with the index text options
+before the fused token stream is appended to the shared BM25 build path.
 
 ## 5. PostgreSQL Adaptation of the Retrieval Model
 
@@ -424,6 +461,11 @@ These functions are the clearest definition of the exact BM25 contract
 in this project and are the primary performance path. Other SQL
 surfaces exist for usability, but the `_result(...)` functions are the
 right reference point for exactness and benchmarking.
+
+Even when an index is built over scalar `text` or `varchar`, the index
+still lowers the source column to the same internal token-stream model.
+Raw-text search helpers exist for ergonomics, but the ranking core
+remains token- and corpus-statistics-driven.
 
 This separation was reinforced by the ParadeDB comparisons: richer
 operator surfaces are useful, but the system still needs one explicit
@@ -836,6 +878,16 @@ Run shape:
 - base matrix: `2026-03-31` full `15 x 5`, one dataset-engine task per VM
 - refresh matrix: `2026-04-02` `psql_bm25s ids/text[]` rerun on the same
   GCP PG18 shape
+
+The public matrix is intentionally anchored to the pretokenized input
+paths:
+
+- `psql_bm25s ids` uses `int4[]`
+- `psql_bm25s text[]` uses `text[]`
+
+Scalar `text` and `varchar` source-column support is part of the
+extension design, but it is not the basis of the current cross-engine
+headline table.
 
 The rolled-up current matrix was checked against the paired raw archives
 in:

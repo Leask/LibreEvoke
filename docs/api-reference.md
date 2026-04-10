@@ -13,6 +13,9 @@ Preferred exact BM25 APIs:
 These are the canonical exact BM25 interfaces and the main performance
 path.
 
+For supported source-column types and their trade-offs, see
+[Supported Input Types](input-types.md).
+
 They are also the recommended exact retrieval surface for multicolumn
 fusion indexes. See
 [Multi-Column Fusion Indexes](multicolumn-fusion-indexes.md).
@@ -24,7 +27,12 @@ Set-returning equivalents:
 
 ## Raw Query Retrieval
 
-Convenience retrieval over `text[]` indexes:
+Convenience retrieval over text-backed indexes:
+
+- `text[]`
+- `varchar[]`
+- `text`
+- `varchar`
 
 - `psql_bm25s_search_query(...)`
 - `psql_bm25s_search_query_result(...)`
@@ -73,6 +81,12 @@ Prepared/index-bound query values:
 These let SQL bind a parsed query configuration to an explicit index
 context without changing the canonical execution path.
 
+For scalar `text` and `varchar` indexes, omitted query options in
+`psql_bm25s_prepare_query(index_name, ...)` and
+`psql_bm25s_query(index_name, ...)` inherit the named index's text
+reloptions. That makes prepared-query predicates and helper functions
+stable even when the surrounding SQL does not use a real index scan.
+
 `psql_bm25s_ranked_query(...)` packages:
 
 - a prepared/index-bound query
@@ -89,6 +103,9 @@ For a full advanced example of weighted title/abstract/body search, see
 
 For one-index fused `text[]` retrieval across multiple indexed columns,
 see [Multi-Column Fusion Indexes](multicolumn-fusion-indexes.md).
+
+For type-specific usage guidance, see
+[Supported Input Types](input-types.md).
 
 `psql_bm25s_fast_path_advice(index_name)` returns a JSON summary of:
 
@@ -181,6 +198,8 @@ Document predicate:
 - `tokens @@ 'query text'`
 - `tokens @@@ psql_bm25s_query(...)`
 - `tokens @@@ psql_bm25s_filter_query(psql_bm25s_ranked_query(...))`
+- `column @@ 'query text'`
+- `column @@@ psql_bm25s_query(...)`
 
 Ordered retrieval surface:
 
@@ -197,6 +216,11 @@ Important:
 - if you want prepared-query filtering and SQL-native ranking together,
   use `@@@` plus `psql_bm25s_order_tokens(prepared_query)`
 - `@@` is useful for filtering, not for ranking
+- for scalar `text` and `varchar`, raw `@@` outside a real index scan
+  does not discover hidden index reloptions on its own
+- for scalar `text` and `varchar`, `@@@ psql_bm25s_query(...)`,
+  `psql_bm25s_match_query(...)`, and `psql_bm25s_score_query(...)`
+  inherit omitted query options from the named index reloptions
 - `<=>` is only true BM25 ordering when PostgreSQL chooses a real
   `psql_bm25s` index scan
 - if you need the clearest exact BM25 contract regardless of planner
@@ -211,10 +235,22 @@ Important:
 - `psql_bm25s_normalize_tokens(text[], ...)`
 - `psql_bm25s_match_query_tokens(text[], text, ...)`
 - `psql_bm25s_match_prepared_query(text[], psql_bm25s_prepared_query)`
+- `psql_bm25s_match_prepared_query(text, psql_bm25s_prepared_query)`
+- `psql_bm25s_match_prepared_query(varchar, psql_bm25s_prepared_query)`
+- `psql_bm25s_match_query(text, index_name, query_text, ...)`
+- `psql_bm25s_match_query(varchar, index_name, query_text, ...)`
 - `psql_bm25s_score_query_tokens(text[], text, ...)`
 - `psql_bm25s_score_prepared_query(text[], psql_bm25s_prepared_query)`
+- `psql_bm25s_score_prepared_query(text, psql_bm25s_prepared_query)`
+- `psql_bm25s_score_prepared_query(varchar, psql_bm25s_prepared_query)`
+- `psql_bm25s_score_query(text, index_name, query_text, ...)`
+- `psql_bm25s_score_query(varchar, index_name, query_text, ...)`
 - `psql_bm25s_highlight_tokens(text[], text, ...)`
+- `psql_bm25s_highlight_tokens(text, text, ...)`
+- `psql_bm25s_highlight_tokens(varchar, text, ...)`
 - `psql_bm25s_snippet_tokens(text[], text, ...)`
+- `psql_bm25s_snippet_tokens(text, text, ...)`
+- `psql_bm25s_snippet_tokens(varchar, text, ...)`
 - `psql_bm25s_highlight_tokens_cfg(...)`
 - `psql_bm25s_snippet_tokens_cfg(...)`
 
@@ -225,6 +261,8 @@ Important:
 - they are not the canonical exact BM25 retrieval contract
 - wrappers that take `index_name, query_text, ...` are thin convenience
   layers over prepared-query helpers, not a separate scoring model
+- when scalar text options matter outside a real index scan, pass them
+  explicitly through the helper overloads
 
 ## Standalone Builder / Value APIs
 

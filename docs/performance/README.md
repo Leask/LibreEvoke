@@ -18,6 +18,17 @@ The exact BM25 PostgreSQL APIs remain the main anchor for
 - `psql_bm25s_search_ids_result(...)`
 - `psql_bm25s_search_tokens_result(...)`
 
+The published matrix on this page is intentionally based on the
+pretokenized index paths:
+
+- `psql_bm25s ids` uses `int4[]`
+- `psql_bm25s text[]` uses `text[]`
+
+Scalar `text` and `varchar` source columns are supported in the
+extension, but they are not the basis of the public `2026-04-02`
+cross-engine matrix. See [Supported Input Types](../input-types.md) for
+the type-by-type contract and trade-offs.
+
 Raw data used by this page:
 
 - `official-beir-ids-current-2026-04-02.json`
@@ -252,6 +263,8 @@ Build-time trend highlights:
   `int4[]` plus `psql_bm25s_search_ids_result(...)`.
 - `text[]` remains a strong, exact, and practical alternative when the
   token-array path is not desirable.
+- The published cross-engine matrix is still anchored to the
+  pretokenized `int4[]` and `text[]` paths.
 - The current matrix supports a simple ranking:
   - `psql_bm25s ids` first
   - `psql_bm25s text[]` second

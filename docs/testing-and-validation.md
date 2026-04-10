@@ -20,7 +20,7 @@ make installcheck
 
 - extension installation
 - `CREATE INDEX USING psql_bm25s`
-- `text[]` and `int4[]` indexing
+- `text[]`, `varchar[]`, `text`, `varchar`, and `int4[]` indexing
 - canonical BM25 search APIs
 - raw-query retrieval
 - `@@` predicate behavior
