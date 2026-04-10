@@ -512,6 +512,7 @@ Check these links for detailed documentation:
 - [Supported Input Types](docs/input-types.md)
 - [Query Semantics](docs/query-semantics.md)
 - [Multi-Field Search](docs/multi-field-search.md)
+- [Field-Aware Index Planning](docs/field-aware-index-planning.md)
 - [Mutable Index Maintenance](docs/mutable-index-maintenance.md)
 - [Performance and Benchmarks](docs/performance/README.md)
 - [Testing and Validation](docs/testing-and-validation.md)
@@ -522,6 +523,10 @@ Check these links for detailed documentation:
 The current branch-local Tantivy-inspired fast-path work is effectively
 closed out. The remaining roadmap is broader project work rather than
 one more round of local collector tweaks:
+
+See also:
+
+- [Field-Aware Index Planning](docs/field-aware-index-planning.md)
 
 1. deeper storage and representation work for lower read-path overhead
 2. stronger heap and `text[]` fetch redesign, especially for phrase- and
