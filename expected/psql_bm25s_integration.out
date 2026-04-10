@@ -2601,6 +2601,51 @@ COPY (
     )
 ) TO STDOUT;
 {0,1}|{0.1724784,0.1724784}
+CREATE TABLE docs_expr_eager_commit (
+    id int primary key,
+    title text not null,
+    body text
+);
+INSERT INTO docs_expr_eager_commit VALUES
+    (1, repeat('cancer therapy ', 400), NULL),
+    (2, repeat('bird migration ', 400), NULL);
+CREATE INDEX docs_expr_eager_commit_bm25_idx
+    ON docs_expr_eager_commit USING psql_bm25s (
+        psql_bm25s_tokenize_text(
+            COALESCE(title, ''::text),
+            true,
+            NULL::text[],
+            false,
+            true
+        )
+    )
+    WITH (
+        auto_maintain = true,
+        auto_rebuild_threshold = 0,
+        auto_rebuild_delta_bytes = 0,
+        auto_rebuild_churn_ratio = 0
+    );
+BEGIN;
+UPDATE docs_expr_eager_commit
+SET body = repeat('updated abstract ', 400)
+WHERE id = 1;
+COMMIT;
+COPY (
+    SELECT public.psql_bm25s_index_maintenance_state(
+        'bm25_it.docs_expr_eager_commit_bm25_idx'::regclass
+    )::text
+) TO STDOUT;
+psql_bm25s_maintenance_state(rebuilds=1, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)
+COPY (
+    SELECT doc_ids::text || '|' || scores::text
+    FROM public.psql_bm25s_search_query_result(
+        'bm25_it.docs_expr_eager_commit_bm25_idx'::regclass,
+        'cancer',
+        1,
+        NULL
+    )
+) TO STDOUT;
+{0}|{0.6905576}
 CREATE TABLE docs_ids_ties (
     id integer PRIMARY KEY,
     token_ids integer[] NOT NULL

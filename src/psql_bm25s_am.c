@@ -2392,6 +2392,7 @@ psql_bm25s_am_rebuild_index_oid(Oid index_oid)
 {
     Relation indexRelation;
     IndexInfo *indexInfo;
+    bool pushed_snapshot = false;
 
     if (!SearchSysCacheExists1(RELOID, ObjectIdGetDatum(index_oid)))
     {
@@ -2412,7 +2413,28 @@ psql_bm25s_am_rebuild_index_oid(Oid index_oid)
 
     indexInfo = BuildIndexInfo(indexRelation);
     CommandCounterIncrement();
-    psql_bm25s_am_reindex_relation(indexRelation, indexInfo);
+    if (!ActiveSnapshotSet())
+    {
+        PushActiveSnapshot(GetTransactionSnapshot());
+        pushed_snapshot = true;
+    }
+    PG_TRY();
+    {
+        psql_bm25s_am_reindex_relation(indexRelation, indexInfo);
+    }
+    PG_CATCH();
+    {
+        if (pushed_snapshot)
+        {
+            PopActiveSnapshot();
+        }
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+    if (pushed_snapshot)
+    {
+        PopActiveSnapshot();
+    }
     if (indexInfo != NULL)
     {
         pfree(indexInfo);
