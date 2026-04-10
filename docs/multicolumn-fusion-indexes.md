@@ -3,13 +3,13 @@
 This page describes the current multicolumn `psql_bm25s` index feature.
 
 The goal is to support one physical BM25 index over several tokenized
-`text[]` columns without turning the feature into a hidden tax on the
-existing single-column hot path.
+`text[]` or `varchar[]` columns without turning the feature into a
+hidden tax on the existing single-column hot path.
 
 ## What This Feature Is
 
 A multicolumn fusion index lets one `psql_bm25s` index treat multiple
-`text[]` columns as one BM25 document.
+`text[]` or `varchar[]` columns as one BM25 document.
 
 Example:
 
@@ -26,7 +26,7 @@ CREATE INDEX docs_fused_bm25_idx
 
 In the current implementation:
 
-- the indexed columns must all be `text[]`
+- the indexed columns must all be `text[]` or all be `varchar[]`
 - the columns are fused in index-definition order
 - `NULL` indexed columns are skipped
 - the fused token stream is what BM25 sees for build, refresh, and

@@ -23,8 +23,9 @@ Current mainline capabilities:
 - native `CREATE INDEX USING psql_bm25s`
 - indexed column types:
   - `text[]`
+  - `varchar[]`
   - `int4[]`
-- multicolumn fusion indexes over `text[]` columns
+- multicolumn fusion indexes over `text[]` or `varchar[]` columns
 - canonical exact BM25 retrieval APIs:
   - `psql_bm25s_search_tokens_result(...)`
   - `psql_bm25s_search_ids_result(...)`

@@ -3,6 +3,30 @@
 #include "catalog/pg_type_d.h"
 #include "utils/builtins.h"
 
+static Oid
+psql_bm25s_array_textlike_element_type(
+    ArrayType *array,
+    const char *context
+)
+{
+    Oid element_type = ARR_ELEMTYPE(array);
+
+    if (element_type != TEXTOID && element_type != VARCHAROID)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg(
+                    "%s must use text[] or varchar[] input",
+                    context
+                )
+            )
+        );
+    }
+
+    return element_type;
+}
+
 float *
 psql_bm25s_array_read_weight_mask(ArrayType *array, uint32_t expected_len)
 {
@@ -116,15 +140,28 @@ psql_bm25s_array_read_query_tokens(ArrayType *array, size_t *query_len_out)
     int nelems;
     int i;
     char **tokens;
+    Oid element_type;
 
     if (ARR_NDIM(array) != 1)
     {
-        ereport(ERROR, (errmsg("query tokens must be a one-dimensional text[]")));
+        ereport(
+            ERROR,
+            (
+                errmsg(
+                    "query tokens must be a one-dimensional text[] or varchar[]"
+                )
+            )
+        );
     }
+
+    element_type = psql_bm25s_array_textlike_element_type(
+        array,
+        "query tokens"
+    );
 
     deconstruct_array(
         array,
-        TEXTOID,
+        element_type,
         -1,
         false,
         TYPALIGN_INT,
@@ -164,15 +201,28 @@ psql_bm25s_array_read_doc_tokens(ArrayType *array, size_t *doc_len_out)
     int nelems;
     int i;
     char **tokens;
+    Oid element_type;
 
     if (ARR_NDIM(array) != 0 && ARR_NDIM(array) != 1)
     {
-        ereport(ERROR, (errmsg("document tokens must be a one-dimensional text[]")));
+        ereport(
+            ERROR,
+            (
+                errmsg(
+                    "document tokens must be a one-dimensional text[] or varchar[]"
+                )
+            )
+        );
     }
+
+    element_type = psql_bm25s_array_textlike_element_type(
+        array,
+        "document tokens"
+    );
 
     deconstruct_array(
         array,
-        TEXTOID,
+        element_type,
         -1,
         false,
         TYPALIGN_INT,

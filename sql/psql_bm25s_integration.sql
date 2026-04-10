@@ -151,6 +151,76 @@ FROM public.psql_bm25s_search_query_result(
     NULL
 );
 
+CREATE TABLE docs_tokens_varchar (
+    id int primary key,
+    tokens varchar[] not null
+);
+
+INSERT INTO docs_tokens_varchar VALUES
+    (1, ARRAY['cat','cat','feline']::varchar[]),
+    (2, ARRAY['dog','friend']::varchar[]),
+    (3, ARRAY['cat','bird','bird']::varchar[]),
+    (4, ARRAY[]::varchar[]);
+
+CREATE INDEX docs_tokens_varchar_bm25_idx
+    ON docs_tokens_varchar USING psql_bm25s (tokens)
+    WITH (method = 'lucene', idf_method = 'lucene', k1 = 1.5, b = 0.75, delta = 0.5);
+
+SELECT public.psql_bm25s_index_describe(
+    'bm25_it.docs_tokens_varchar_bm25_idx'::regclass
+);
+
+COPY (
+    WITH advice AS (
+        SELECT public.psql_bm25s_fast_path_advice(
+            'bm25_it.docs_tokens_varchar_bm25_idx'::regclass
+        ) AS advice
+    )
+    SELECT
+        advice->>'access_method',
+        advice->>'doc_type',
+        advice->>'supports_plain_match',
+        advice->>'supports_prepared_match',
+        advice->>'supports_ordering',
+        advice->>'supports_filtered_ranked'
+    FROM advice
+) TO STDOUT;
+
+SELECT *
+FROM public.psql_bm25s_search_tokens_result(
+    'bm25_it.docs_tokens_varchar_bm25_idx'::regclass,
+    ARRAY['bird','cat','missing'],
+    3,
+    NULL
+);
+
+SELECT id
+FROM bm25_it.docs_tokens_varchar
+WHERE tokens @@ 'cat'
+ORDER BY id;
+
+COPY (
+    SELECT id
+    FROM bm25_it.docs_tokens_varchar
+    WHERE tokens @@@ public.psql_bm25s_query(
+        'bm25_it.docs_tokens_varchar_bm25_idx'::regclass,
+        'cat'
+    )
+    ORDER BY id
+) TO STDOUT;
+
+SELECT id
+FROM bm25_it.docs_tokens_varchar
+WHERE tokens @@ 'cat'
+ORDER BY tokens <=> ARRAY['bird','cat','missing']::text[] ASC
+LIMIT 2;
+
+SELECT public.psql_bm25s_normalize_tokens(
+    ARRAY['Cat','Bird']::varchar[],
+    true,
+    ARRAY['bird']::text[]
+);
+
 SELECT *
 FROM public.psql_bm25s_search_query_result(
     'bm25_it.docs_tokens_bm25_idx'::regclass,
@@ -528,6 +598,57 @@ COPY (
     FROM (
         SELECT public.psql_bm25s_search_tokens_result(
             'bm25_it.docs_tokens_multi_fused_bm25_idx'::regclass,
+            ARRAY['cat', 'bird'],
+            5,
+            NULL
+        ) AS r
+    ) s
+) TO STDOUT;
+
+CREATE TABLE docs_tokens_multi_varchar (
+    id int primary key,
+    title_tokens varchar[],
+    body_tokens varchar[],
+    combined_tokens text[] not null
+);
+
+INSERT INTO docs_tokens_multi_varchar VALUES
+    (1, ARRAY['cat']::varchar[], ARRAY['feline']::varchar[], ARRAY['cat', 'feline']),
+    (2, ARRAY['bird']::varchar[], ARRAY['cat']::varchar[], ARRAY['bird', 'cat']),
+    (3, ARRAY['dog']::varchar[], ARRAY['bird', 'bird']::varchar[], ARRAY['dog', 'bird', 'bird']),
+    (4, ARRAY[]::varchar[], ARRAY['cat']::varchar[], ARRAY['cat']),
+    (5, NULL, ARRAY['cat', 'bird']::varchar[], ARRAY['cat', 'bird']),
+    (6, ARRAY['bird']::varchar[], NULL, ARRAY['bird']);
+
+CREATE INDEX docs_tokens_multi_varchar_fused_bm25_idx
+    ON docs_tokens_multi_varchar USING psql_bm25s (title_tokens, body_tokens)
+    WITH (method = 'lucene', idf_method = 'lucene', k1 = 1.5, b = 0.75, delta = 0.5);
+
+CREATE INDEX docs_tokens_multi_varchar_combined_bm25_idx
+    ON docs_tokens_multi_varchar USING psql_bm25s (combined_tokens)
+    WITH (method = 'lucene', idf_method = 'lucene', k1 = 1.5, b = 0.75, delta = 0.5);
+
+COPY (
+    SELECT
+        (r).doc_ids::text,
+        (r).scores::text
+    FROM (
+        SELECT public.psql_bm25s_search_tokens_result(
+            'bm25_it.docs_tokens_multi_varchar_fused_bm25_idx'::regclass,
+            ARRAY['cat', 'bird'],
+            5,
+            NULL
+        ) AS r
+    ) s
+) TO STDOUT;
+
+COPY (
+    SELECT
+        (r).doc_ids::text,
+        (r).scores::text
+    FROM (
+        SELECT public.psql_bm25s_search_tokens_result(
+            'bm25_it.docs_tokens_multi_varchar_combined_bm25_idx'::regclass,
             ARRAY['cat', 'bird'],
             5,
             NULL

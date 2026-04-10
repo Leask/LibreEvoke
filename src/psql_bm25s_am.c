@@ -12,6 +12,7 @@
 #include "access/xloginsert.h"
 #include "catalog/index.h"
 #include "catalog/pg_class.h"
+#include "catalog/pg_type_d.h"
 #include "catalog/storage.h"
 #include "commands/defrem.h"
 #include "executor/tuptable.h"
@@ -1314,12 +1315,16 @@ psql_bm25s_am_source_type(Relation indexRelation)
         }
     }
 
-    if (natts > 1 && source_type != TEXTARRAYOID)
+    if (natts > 1 &&
+        source_type != TEXTARRAYOID &&
+        source_type != VARCHARARRAYOID)
     {
         ereport(
             ERROR,
             (
-                errmsg("psql_bm25s multicolumn indexes currently require text[] columns")
+                errmsg(
+                    "psql_bm25s multicolumn indexes currently require text[] or varchar[] columns"
+                )
             )
         );
     }
@@ -1330,13 +1335,65 @@ psql_bm25s_am_source_type(Relation indexRelation)
 static void
 psql_bm25s_am_validate_source_type(Oid source_type)
 {
-    if (source_type != INT4ARRAYOID && source_type != TEXTARRAYOID)
+    if (source_type != INT4ARRAYOID &&
+        source_type != TEXTARRAYOID &&
+        source_type != VARCHARARRAYOID)
     {
         ereport(
             ERROR,
-            (errmsg("psql_bm25s indexes require int4[] or text[] input"))
+            (
+                errmsg(
+                    "psql_bm25s indexes require int4[], text[], or varchar[] input"
+                )
+            )
         );
     }
+}
+
+static bool
+psql_bm25s_am_source_type_is_text_array(Oid source_type)
+{
+    return source_type == TEXTARRAYOID || source_type == VARCHARARRAYOID;
+}
+
+static Oid
+psql_bm25s_am_text_array_element_type(
+    ArrayType *array,
+    const char *context
+)
+{
+    Oid element_type = ARR_ELEMTYPE(array);
+
+    if (element_type != TEXTOID && element_type != VARCHAROID)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg(
+                    "%s must use text[] or varchar[] values",
+                    context
+                )
+            )
+        );
+    }
+
+    return element_type;
+}
+
+static Oid
+psql_bm25s_am_require_text_array_source_type(
+    Relation indexRelation,
+    const char *context
+)
+{
+    Oid source_type = psql_bm25s_am_source_type(indexRelation);
+
+    if (!psql_bm25s_am_source_type_is_text_array(source_type))
+    {
+        ereport(ERROR, (errmsg("%s", context)));
+    }
+
+    return source_type;
 }
 
 static void
@@ -1477,46 +1534,12 @@ psql_bm25s_am_append_token_doc(
     ArrayType *array
 )
 {
-    Datum *datums;
-    bool *nulls;
-    int nelems;
-    int i;
     psql_bm25s_doc_tokens doc = {0};
 
-    deconstruct_array(
+    doc.tokens = (const char **) psql_bm25s_array_read_doc_tokens(
         array,
-        TEXTOID,
-        -1,
-        false,
-        TYPALIGN_INT,
-        &datums,
-        &nulls,
-        &nelems
+        &doc.len
     );
-
-    if (nelems > 0)
-    {
-        doc.tokens = palloc(sizeof(*doc.tokens) * (size_t) nelems);
-    }
-    doc.len = (size_t) nelems;
-
-    for (i = 0; i < nelems; i++)
-    {
-        if (nulls[i])
-        {
-            ereport(ERROR, (errmsg("indexed text[] documents cannot contain NULLs")));
-        }
-        doc.tokens[i] = TextDatumGetCString(datums[i]);
-    }
-
-    if (datums != NULL)
-    {
-        pfree(datums);
-    }
-    if (nulls != NULL)
-    {
-        pfree(nulls);
-    }
 
     psql_bm25s_ensure_doc_tokens_capacity(builder);
     builder->docs[builder->len++] = doc;
@@ -4407,12 +4430,20 @@ psql_bm25s_am_doc_matches_query_array(
 
     if (ARR_NDIM(array) != 0 && ARR_NDIM(array) != 1)
     {
-        ereport(ERROR, (errmsg("document tokens must be a one-dimensional text[]")));
+        ereport(
+            ERROR,
+            (
+                errmsg(
+                    "document tokens must be a one-dimensional text[] or varchar[]"
+                )
+            )
+        );
     }
 
+    (void) psql_bm25s_am_text_array_element_type(array, "document tokens");
     deconstruct_array(
         array,
-        TEXTOID,
+        ARR_ELEMTYPE(array),
         -1,
         false,
         TYPALIGN_INT,
@@ -4971,14 +5002,24 @@ psql_bm25s_am_score_overlap_text(ArrayType *doc_array, ArrayType *query_array)
         ereport(
             ERROR,
             (
-                errmsg("bm25 distance operator requires one-dimensional text[] values")
+                errmsg(
+                    "bm25 distance operator requires one-dimensional text[] or varchar[] values"
+                )
             )
         );
     }
 
+    (void) psql_bm25s_am_text_array_element_type(
+        doc_array,
+        "bm25 distance operator"
+    );
+    (void) psql_bm25s_am_text_array_element_type(
+        query_array,
+        "bm25 distance operator"
+    );
     deconstruct_array(
         doc_array,
-        TEXTOID,
+        ARR_ELEMTYPE(doc_array),
         -1,
         false,
         TYPALIGN_INT,
@@ -4988,7 +5029,7 @@ psql_bm25s_am_score_overlap_text(ArrayType *doc_array, ArrayType *query_array)
     );
     deconstruct_array(
         query_array,
-        TEXTOID,
+        ARR_ELEMTYPE(query_array),
         -1,
         false,
         TYPALIGN_INT,
@@ -8119,7 +8160,14 @@ psql_bm25s_am_fetch_doc_array_for_tid(
     datum = slot_getattr(slot, attnum, &isnull);
     if (isnull)
     {
-        ereport(ERROR, (errmsg("indexed text[] column unexpectedly returned NULL")));
+        ereport(
+            ERROR,
+            (
+                errmsg(
+                    "indexed text[] or varchar[] column unexpectedly returned NULL"
+                )
+            )
+        );
     }
 
     *doc_array_out = DatumGetArrayTypeP(datum);
@@ -8144,7 +8192,9 @@ psql_bm25s_am_collect_simple_index_attnums(
             ereport(
                 ERROR,
                 (
-                    errmsg("phrase/verified retrieval requires simple indexed text[] columns")
+                    errmsg(
+                        "phrase/verified retrieval requires simple indexed text[] or varchar[] columns"
+                    )
                 )
             );
         }
@@ -9549,9 +9599,14 @@ psql_bm25s_am_scan_init_query_match(
     }
 
     source_type = psql_bm25s_am_source_type(scan->indexRelation);
-    if (source_type != TEXTARRAYOID)
+    if (!psql_bm25s_am_source_type_is_text_array(source_type))
     {
-        ereport(ERROR, (errmsg("psql_bm25s @@ scans require a text[] index")));
+        ereport(
+            ERROR,
+            (
+                errmsg("psql_bm25s @@ scans require a text[] or varchar[] index")
+            )
+        );
     }
 
     opaque->entry = psql_bm25s_am_get_cached_index(scan->indexRelation, source_type);
@@ -9672,7 +9727,9 @@ psql_bm25s_am_scan_init_query_match(
             ereport(
                 ERROR,
                 (
-                    errmsg("grouped and phrase @@ scans require a simple indexed text[] column")
+                    errmsg(
+                        "grouped and phrase @@ scans require a simple indexed text[] or varchar[] column"
+                    )
                 )
             );
         }
@@ -10244,12 +10301,14 @@ psql_bm25s_am_scan_init_query_match_ordered(
     }
 
     source_type = psql_bm25s_am_source_type(scan->indexRelation);
-    if (source_type != TEXTARRAYOID)
+    if (!psql_bm25s_am_source_type_is_text_array(source_type))
     {
         ereport(
             ERROR,
             (
-                errmsg("psql_bm25s filtered ordered scans require a text[] index")
+                errmsg(
+                    "psql_bm25s filtered ordered scans require a text[] or varchar[] index"
+                )
             )
         );
     }
@@ -10378,7 +10437,9 @@ psql_bm25s_am_scan_init_query_match_ordered(
             ereport(
                 ERROR,
                 (
-                    errmsg("grouped and phrase @@ scans require a simple indexed text[] column")
+                    errmsg(
+                        "grouped and phrase @@ scans require a simple indexed text[] or varchar[] column"
+                    )
                 )
             );
         }
@@ -11330,6 +11391,7 @@ psql_bm25s_search_tokens(PG_FUNCTION_ARGS)
         Relation indexRelation;
         Relation heapRelation;
         psql_bm25s_am_cache_entry *entry;
+        Oid source_type;
         char **query_tokens;
         size_t query_len;
 
@@ -11345,7 +11407,11 @@ psql_bm25s_search_tokens(PG_FUNCTION_ARGS)
 
         indexRelation = index_open(index_oid, AccessShareLock);
         psql_bm25s_am_require_index_relation(indexRelation);
-        entry = psql_bm25s_am_get_cached_index(indexRelation, TEXTARRAYOID);
+        source_type = psql_bm25s_am_require_text_array_source_type(
+            indexRelation,
+            "psql_bm25s token searches require a text[] or varchar[] index"
+        );
+        entry = psql_bm25s_am_get_cached_index(indexRelation, source_type);
         heapRelation = table_open(indexRelation->rd_index->indrelid, AccessShareLock);
         query_tokens = psql_bm25s_array_read_query_tokens(
             query_array,
@@ -11409,6 +11475,7 @@ psql_bm25s_search_tokens_result(PG_FUNCTION_ARGS)
     Relation indexRelation;
     Relation heapRelation;
     psql_bm25s_am_cache_entry *entry;
+    Oid source_type;
     char **query_tokens;
     size_t query_len;
     psql_bm25s_search_state state;
@@ -11423,7 +11490,11 @@ psql_bm25s_search_tokens_result(PG_FUNCTION_ARGS)
     memset(&state, 0, sizeof(state));
     indexRelation = index_open(index_oid, AccessShareLock);
     psql_bm25s_am_require_index_relation(indexRelation);
-    entry = psql_bm25s_am_get_cached_index(indexRelation, TEXTARRAYOID);
+    source_type = psql_bm25s_am_require_text_array_source_type(
+        indexRelation,
+        "psql_bm25s token searches require a text[] or varchar[] index"
+    );
+    entry = psql_bm25s_am_get_cached_index(indexRelation, source_type);
     heapRelation = table_open(indexRelation->rd_index->indrelid, AccessShareLock);
     query_tokens = psql_bm25s_array_read_query_tokens(
         query_array,
@@ -11465,6 +11536,7 @@ psql_bm25s_search_query(PG_FUNCTION_ARGS)
         Relation indexRelation;
         Relation heapRelation;
         psql_bm25s_am_cache_entry *entry;
+        Oid source_type;
 
         psql_bm25s_init_reloptions();
         if (k < 0)
@@ -11478,7 +11550,11 @@ psql_bm25s_search_query(PG_FUNCTION_ARGS)
 
         indexRelation = index_open(index_oid, AccessShareLock);
         psql_bm25s_am_require_index_relation(indexRelation);
-        entry = psql_bm25s_am_get_cached_index(indexRelation, TEXTARRAYOID);
+        source_type = psql_bm25s_am_require_text_array_source_type(
+            indexRelation,
+            "psql_bm25s raw queries require a text[] or varchar[] index"
+        );
+        entry = psql_bm25s_am_get_cached_index(indexRelation, source_type);
         heapRelation = table_open(indexRelation->rd_index->indrelid, AccessShareLock);
         psql_bm25s_am_prepare_raw_query_search_state(
             entry,
@@ -11536,6 +11612,7 @@ psql_bm25s_search_query_result(PG_FUNCTION_ARGS)
     Relation indexRelation;
     Relation heapRelation;
     psql_bm25s_am_cache_entry *entry;
+    Oid source_type;
     psql_bm25s_search_state state;
     Datum record;
 
@@ -11548,7 +11625,11 @@ psql_bm25s_search_query_result(PG_FUNCTION_ARGS)
     memset(&state, 0, sizeof(state));
     indexRelation = index_open(index_oid, AccessShareLock);
     psql_bm25s_am_require_index_relation(indexRelation);
-    entry = psql_bm25s_am_get_cached_index(indexRelation, TEXTARRAYOID);
+    source_type = psql_bm25s_am_require_text_array_source_type(
+        indexRelation,
+        "psql_bm25s raw queries require a text[] or varchar[] index"
+    );
+    entry = psql_bm25s_am_get_cached_index(indexRelation, source_type);
     heapRelation = table_open(indexRelation->rd_index->indrelid, AccessShareLock);
     psql_bm25s_am_prepare_raw_query_search_state(
         entry,
@@ -11588,6 +11669,7 @@ psql_bm25s_search_query_cfg(PG_FUNCTION_ARGS)
         Relation indexRelation;
         Relation heapRelation;
         psql_bm25s_am_cache_entry *entry;
+        Oid source_type;
         psql_bm25s_text_options options;
         char **stopwords = NULL;
         size_t stopword_len = 0;
@@ -11614,7 +11696,11 @@ psql_bm25s_search_query_cfg(PG_FUNCTION_ARGS)
 
         indexRelation = index_open(index_oid, AccessShareLock);
         psql_bm25s_am_require_index_relation(indexRelation);
-        entry = psql_bm25s_am_get_cached_index(indexRelation, TEXTARRAYOID);
+        source_type = psql_bm25s_am_require_text_array_source_type(
+            indexRelation,
+            "psql_bm25s raw queries require a text[] or varchar[] index"
+        );
+        entry = psql_bm25s_am_get_cached_index(indexRelation, source_type);
         heapRelation = table_open(indexRelation->rd_index->indrelid, AccessShareLock);
         psql_bm25s_am_prepare_raw_query_search_state_with_options(
             entry,
@@ -11678,6 +11764,7 @@ psql_bm25s_search_query_result_cfg(PG_FUNCTION_ARGS)
     Relation indexRelation;
     Relation heapRelation;
     psql_bm25s_am_cache_entry *entry;
+    Oid source_type;
     psql_bm25s_search_state state;
     psql_bm25s_text_options options;
     char **stopwords = NULL;
@@ -11703,7 +11790,11 @@ psql_bm25s_search_query_result_cfg(PG_FUNCTION_ARGS)
 
     indexRelation = index_open(index_oid, AccessShareLock);
     psql_bm25s_am_require_index_relation(indexRelation);
-    entry = psql_bm25s_am_get_cached_index(indexRelation, TEXTARRAYOID);
+    source_type = psql_bm25s_am_require_text_array_source_type(
+        indexRelation,
+        "psql_bm25s raw queries require a text[] or varchar[] index"
+    );
+    entry = psql_bm25s_am_get_cached_index(indexRelation, source_type);
     heapRelation = table_open(indexRelation->rd_index->indrelid, AccessShareLock);
     psql_bm25s_am_prepare_raw_query_search_state_with_options(
         entry,
