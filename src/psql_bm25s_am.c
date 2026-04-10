@@ -9853,6 +9853,190 @@ psql_bm25s_am_parse_prepared_query_datum(
     );
 }
 
+static Datum
+psql_bm25s_am_make_prepared_query_record(
+    FunctionCallInfo fcinfo,
+    bool index_isnull,
+    Oid index_oid,
+    bool query_isnull,
+    text *query_text,
+    bool lowercase,
+    bool stopwords_isnull,
+    ArrayType *stopwords_array,
+    bool stem_english,
+    bool fold_diacritics
+)
+{
+    TupleDesc tupdesc;
+    HeapTuple tuple;
+    Datum values[6];
+    bool nulls[6] = {false, false, false, false, false, false};
+
+    if (get_call_result_type(fcinfo, NULL, &tupdesc) != TYPEFUNC_COMPOSITE)
+    {
+        ereport(ERROR, (errmsg("could not resolve result record type")));
+    }
+
+    BlessTupleDesc(tupdesc);
+    if (index_isnull)
+    {
+        nulls[0] = true;
+    }
+    else
+    {
+        values[0] = ObjectIdGetDatum(index_oid);
+    }
+
+    if (query_isnull)
+    {
+        nulls[1] = true;
+    }
+    else
+    {
+        values[1] = PointerGetDatum(query_text);
+    }
+
+    values[2] = BoolGetDatum(lowercase);
+    if (stopwords_isnull)
+    {
+        nulls[3] = true;
+    }
+    else
+    {
+        values[3] = PointerGetDatum(stopwords_array);
+    }
+    values[4] = BoolGetDatum(stem_english);
+    values[5] = BoolGetDatum(fold_diacritics);
+
+    tuple = heap_form_tuple(tupdesc, values, nulls);
+    return HeapTupleGetDatum(tuple);
+}
+
+PG_FUNCTION_INFO_V1(psql_bm25s_prepare_query_resolved);
+Datum
+psql_bm25s_prepare_query_resolved(PG_FUNCTION_ARGS)
+{
+    bool index_isnull = PG_ARGISNULL(0);
+    Oid index_oid = InvalidOid;
+    bool query_isnull = PG_ARGISNULL(1);
+    text *query_text = NULL;
+    bool lowercase = false;
+    bool lowercase_isnull = PG_ARGISNULL(2);
+    ArrayType *stopwords_array = PG_ARGISNULL(3) ? NULL : PG_GETARG_ARRAYTYPE_P(3);
+    bool stopwords_isnull = PG_ARGISNULL(3);
+    bool stem_english = false;
+    bool stem_english_isnull = PG_ARGISNULL(4);
+    bool fold_diacritics = false;
+    bool fold_diacritics_isnull = PG_ARGISNULL(5);
+    ArrayType *resolved_stopwords_array = stopwords_array;
+    bool resolved_stopwords_isnull = stopwords_isnull;
+    bool owns_stopwords_array = false;
+
+    if (!index_isnull)
+    {
+        Relation indexRelation;
+        Oid source_type;
+
+        index_oid = PG_GETARG_OID(0);
+        indexRelation = index_open(index_oid, AccessShareLock);
+        psql_bm25s_am_require_index_relation(indexRelation);
+        source_type = psql_bm25s_am_require_textlike_source_type(
+            indexRelation,
+            "psql_bm25s raw queries require a text[], varchar[], text, or varchar index"
+        );
+
+        if (psql_bm25s_am_source_type_is_scalar_text(source_type))
+        {
+            psql_bm25s_text_options options;
+            char **stopwords = NULL;
+            size_t stopword_len = 0;
+
+            psql_bm25s_am_read_index_text_options(
+                indexRelation,
+                &options,
+                &stopwords,
+                &stopword_len
+            );
+            if (lowercase_isnull)
+            {
+                lowercase = options.lowercase;
+            }
+            else
+            {
+                lowercase = PG_GETARG_BOOL(2);
+            }
+            if (stem_english_isnull)
+            {
+                stem_english = options.stem_english;
+            }
+            else
+            {
+                stem_english = PG_GETARG_BOOL(4);
+            }
+            if (fold_diacritics_isnull)
+            {
+                fold_diacritics = options.fold_diacritics;
+            }
+            else
+            {
+                fold_diacritics = PG_GETARG_BOOL(5);
+            }
+
+            if (stopwords_isnull && stopword_len > 0)
+            {
+                resolved_stopwords_array = psql_bm25s_am_text_array_from_cstrings(
+                    stopwords,
+                    stopword_len
+                );
+                resolved_stopwords_isnull = false;
+                owns_stopwords_array = true;
+            }
+            psql_bm25s_am_free_query_tokens(stopwords, stopword_len);
+        }
+        else
+        {
+            lowercase = lowercase_isnull ? false : PG_GETARG_BOOL(2);
+            stem_english = stem_english_isnull ? false : PG_GETARG_BOOL(4);
+            fold_diacritics = fold_diacritics_isnull ? false : PG_GETARG_BOOL(5);
+        }
+
+        index_close(indexRelation, AccessShareLock);
+    }
+    else
+    {
+        lowercase = lowercase_isnull ? false : PG_GETARG_BOOL(2);
+        stem_english = stem_english_isnull ? false : PG_GETARG_BOOL(4);
+        fold_diacritics = fold_diacritics_isnull ? false : PG_GETARG_BOOL(5);
+    }
+
+    if (!query_isnull)
+    {
+        query_text = PG_GETARG_TEXT_PP(1);
+    }
+
+    {
+        Datum record = psql_bm25s_am_make_prepared_query_record(
+            fcinfo,
+            index_isnull,
+            index_oid,
+            query_isnull,
+            query_text,
+            lowercase,
+            resolved_stopwords_isnull,
+            resolved_stopwords_array,
+            stem_english,
+            fold_diacritics
+        );
+
+        if (owns_stopwords_array)
+        {
+            pfree(resolved_stopwords_array);
+        }
+
+        PG_RETURN_DATUM(record);
+    }
+}
+
 static void
 psql_bm25s_am_parse_scan_query_key(
     Relation indexRelation,

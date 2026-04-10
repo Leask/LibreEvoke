@@ -81,6 +81,12 @@ Prepared/index-bound query values:
 These let SQL bind a parsed query configuration to an explicit index
 context without changing the canonical execution path.
 
+For scalar `text` and `varchar` indexes, omitted query options in
+`psql_bm25s_prepare_query(index_name, ...)` and
+`psql_bm25s_query(index_name, ...)` inherit the named index's text
+reloptions. That makes prepared-query predicates and helper functions
+stable even when the surrounding SQL does not use a real index scan.
+
 `psql_bm25s_ranked_query(...)` packages:
 
 - a prepared/index-bound query
@@ -210,6 +216,11 @@ Important:
 - if you want prepared-query filtering and SQL-native ranking together,
   use `@@@` plus `psql_bm25s_order_tokens(prepared_query)`
 - `@@` is useful for filtering, not for ranking
+- for scalar `text` and `varchar`, raw `@@` outside a real index scan
+  does not discover hidden index reloptions on its own
+- for scalar `text` and `varchar`, `@@@ psql_bm25s_query(...)`,
+  `psql_bm25s_match_query(...)`, and `psql_bm25s_score_query(...)`
+  inherit omitted query options from the named index reloptions
 - `<=>` is only true BM25 ordering when PostgreSQL chooses a real
   `psql_bm25s` index scan
 - if you need the clearest exact BM25 contract regardless of planner

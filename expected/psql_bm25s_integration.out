@@ -343,6 +343,57 @@ ORDER BY score DESC, id
 ) TO STDOUT;
 1
 3
+COPY (
+    SELECT
+        (q).lowercase,
+        COALESCE(array_to_string((q).stopwords, ','), '<null>'),
+        (q).stem_english,
+        (q).fold_diacritics
+    FROM (
+        SELECT public.psql_bm25s_query(
+            'bm25_it.docs_text_scalar_bm25_idx'::regclass,
+            'CAFE BIRD'
+        ) AS q
+    ) prepared
+) TO STDOUT;
+t	<null>	f	t
+COPY (
+    SELECT id
+    FROM bm25_it.docs_text_scalar
+    WHERE public.psql_bm25s_match_query(
+        content,
+        'bm25_it.docs_text_scalar_bm25_idx'::regclass,
+        'CAFE BIRD'
+    )
+    ORDER BY id
+) TO STDOUT;
+3
+4
+COPY (
+    SELECT id
+    FROM bm25_it.docs_text_scalar
+    WHERE public.psql_bm25s_match_query(
+        content,
+        'bm25_it.docs_text_scalar_bm25_idx'::regclass,
+        'CAFE BIRD',
+        false,
+        NULL,
+        false,
+        false
+    )
+    ORDER BY id
+) TO STDOUT;
+COPY (
+    SELECT id
+    FROM bm25_it.docs_text_scalar
+    ORDER BY public.psql_bm25s_score_query(
+        content,
+        'bm25_it.docs_text_scalar_bm25_idx'::regclass,
+        'CAFE BIRD'
+    ) DESC, id
+    LIMIT 1
+) TO STDOUT;
+4
 SET enable_seqscan = off;
 COPY (
     WITH plan_info AS (
@@ -465,6 +516,18 @@ ORDER BY score DESC, id
 ) TO STDOUT;
 4
 3
+COPY (
+    SELECT id
+    FROM bm25_it.docs_varchar_scalar
+    WHERE public.psql_bm25s_match_query(
+        content,
+        'bm25_it.docs_varchar_scalar_bm25_idx'::regclass,
+        'CAFE BIRD'
+    )
+    ORDER BY id
+) TO STDOUT;
+3
+4
 SET enable_seqscan = off;
 COPY (
     SELECT id
@@ -1662,9 +1725,9 @@ WHERE tokens @@@ public.psql_bm25s_query(
     ARRAY['and']::text[]
 );
 Bitmap Heap Scan on docs_tokens
-  Recheck Cond: (tokens @@@ '(docs_tokens_bm25_idx,"CAT and BIRD",t,{and},f,f)'::psql_bm25s_prepared_query)
+  Recheck Cond: (tokens @@@ psql_bm25s_query('docs_tokens_bm25_idx'::regclass, 'CAT and BIRD'::text, true, '{and}'::text[], NULL::boolean, NULL::boolean))
   ->  Bitmap Index Scan on docs_tokens_bm25_idx
-        Index Cond: (tokens @@@ '(docs_tokens_bm25_idx,"CAT and BIRD",t,{and},f,f)'::psql_bm25s_prepared_query)
+        Index Cond: (tokens @@@ psql_bm25s_query('docs_tokens_bm25_idx'::regclass, 'CAT and BIRD'::text, true, '{and}'::text[], NULL::boolean, NULL::boolean))
 \pset format aligned
 \pset tuples_only off
 SELECT id

@@ -80,7 +80,10 @@ prepared-query variants.
 
 For scalar `text` and `varchar`, these helper overloads are also the
 clearest non-index-scan way to apply explicit query normalization
-options to a raw document value.
+options to a raw document value. When a scalar index is named and those
+options are omitted, `psql_bm25s_query(index_name, ...)` resolves them
+from the index reloptions and stores the concrete values in the
+prepared-query payload.
 
 In particular, the local score helpers should be read as:
 
@@ -122,6 +125,11 @@ options matter, prefer:
 - a prepared-query boolean predicate
 - bound to an explicit `psql_bm25s` index
 - a more SQL-native raw-query entry surface than direct helper calls
+
+For scalar `text` and `varchar`, omitted query options inherit the named
+index's text reloptions at `psql_bm25s_query(index_name, ...)` creation
+time. That makes the prepared-query path stable even when PostgreSQL
+does not use a real index scan for the surrounding SQL.
 
 Unlike `@@`, the right-hand side is not plain text. It is a
 `psql_bm25s_prepared_query` value, which keeps the operator family

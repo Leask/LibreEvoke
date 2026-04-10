@@ -298,6 +298,57 @@ JOIN bm25_it.docs_text_scalar d ON d.ctid = h.ctid
 ORDER BY score DESC, id
 ) TO STDOUT;
 
+COPY (
+    SELECT
+        (q).lowercase,
+        COALESCE(array_to_string((q).stopwords, ','), '<null>'),
+        (q).stem_english,
+        (q).fold_diacritics
+    FROM (
+        SELECT public.psql_bm25s_query(
+            'bm25_it.docs_text_scalar_bm25_idx'::regclass,
+            'CAFE BIRD'
+        ) AS q
+    ) prepared
+) TO STDOUT;
+
+COPY (
+    SELECT id
+    FROM bm25_it.docs_text_scalar
+    WHERE public.psql_bm25s_match_query(
+        content,
+        'bm25_it.docs_text_scalar_bm25_idx'::regclass,
+        'CAFE BIRD'
+    )
+    ORDER BY id
+) TO STDOUT;
+
+COPY (
+    SELECT id
+    FROM bm25_it.docs_text_scalar
+    WHERE public.psql_bm25s_match_query(
+        content,
+        'bm25_it.docs_text_scalar_bm25_idx'::regclass,
+        'CAFE BIRD',
+        false,
+        NULL,
+        false,
+        false
+    )
+    ORDER BY id
+) TO STDOUT;
+
+COPY (
+    SELECT id
+    FROM bm25_it.docs_text_scalar
+    ORDER BY public.psql_bm25s_score_query(
+        content,
+        'bm25_it.docs_text_scalar_bm25_idx'::regclass,
+        'CAFE BIRD'
+    ) DESC, id
+    LIMIT 1
+) TO STDOUT;
+
 SET enable_seqscan = off;
 COPY (
     WITH plan_info AS (
@@ -419,6 +470,17 @@ COPY (
 ) h
 JOIN bm25_it.docs_varchar_scalar d ON d.ctid = h.ctid
 ORDER BY score DESC, id
+) TO STDOUT;
+
+COPY (
+    SELECT id
+    FROM bm25_it.docs_varchar_scalar
+    WHERE public.psql_bm25s_match_query(
+        content,
+        'bm25_it.docs_varchar_scalar_bm25_idx'::regclass,
+        'CAFE BIRD'
+    )
+    ORDER BY id
 ) TO STDOUT;
 
 SET enable_seqscan = off;

@@ -229,6 +229,7 @@ AS $$
                     '@@@ is the structured prepared-query predicate and is preferred when text options matter.',
                     '<=> aligns to BM25 ordering only when PostgreSQL uses a real psql_bm25s index scan.',
                     'Outside a real index scan, scalar text and varchar operators use explicit query options, not hidden index reloptions.',
+                    'psql_bm25s_query(index_name, ...) resolves omitted scalar text options from the named index reloptions.',
                     'When text options matter outside index scans, prefer psql_bm25s_match_query(...), psql_bm25s_score_query(...), or explicit psql_bm25s_query(...) and psql_bm25s_order_tokens(...).',
                     'Phrase and verified retrieval retokenize heap values with the index text options.'
                 ]::text[])
@@ -863,30 +864,26 @@ LANGUAGE C STABLE PARALLEL SAFE;
 CREATE FUNCTION psql_bm25s_prepare_query(
     index_name regclass,
     query_text text,
-    lowercase boolean DEFAULT false,
+    lowercase boolean DEFAULT NULL,
     stopwords text[] DEFAULT NULL,
-    stem_english boolean DEFAULT false,
-    fold_diacritics boolean DEFAULT false
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
 )
 RETURNS psql_bm25s_prepared_query
-LANGUAGE SQL IMMUTABLE PARALLEL SAFE
-AS $$
-    SELECT ROW($1, $2, $3, $4, $5, $6)::psql_bm25s_prepared_query
-$$;
+AS 'MODULE_PATHNAME', 'psql_bm25s_prepare_query_resolved'
+LANGUAGE C STABLE PARALLEL SAFE;
 
 CREATE FUNCTION psql_bm25s_query(
     index_name regclass,
     query_text text,
-    lowercase boolean DEFAULT false,
+    lowercase boolean DEFAULT NULL,
     stopwords text[] DEFAULT NULL,
-    stem_english boolean DEFAULT false,
-    fold_diacritics boolean DEFAULT false
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
 )
 RETURNS psql_bm25s_prepared_query
-LANGUAGE SQL IMMUTABLE PARALLEL SAFE
-AS $$
-    SELECT psql_bm25s_prepare_query($1, $2, $3, $4, $5, $6)
-$$;
+AS 'MODULE_PATHNAME', 'psql_bm25s_prepare_query_resolved'
+LANGUAGE C STABLE PARALLEL SAFE;
 
 CREATE FUNCTION psql_bm25s_ranked_query(
     prepared_query psql_bm25s_prepared_query,
@@ -909,13 +906,13 @@ CREATE FUNCTION psql_bm25s_ranked_query(
     query_text text,
     k int4 DEFAULT 10,
     weight_mask real[] DEFAULT NULL,
-    lowercase boolean DEFAULT false,
+    lowercase boolean DEFAULT NULL,
     stopwords text[] DEFAULT NULL,
-    stem_english boolean DEFAULT false,
-    fold_diacritics boolean DEFAULT false
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
 )
 RETURNS psql_bm25s_ranked_query
-LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+LANGUAGE SQL STABLE PARALLEL SAFE
 AS $$
     SELECT psql_bm25s_ranked_query(
         psql_bm25s_query($1, $2, $5, $6, $7, $8),
@@ -938,13 +935,13 @@ CREATE FUNCTION psql_bm25s_weighted_query(
     index_name regclass,
     query_text text,
     weight real DEFAULT 1.0,
-    lowercase boolean DEFAULT false,
+    lowercase boolean DEFAULT NULL,
     stopwords text[] DEFAULT NULL,
-    stem_english boolean DEFAULT false,
-    fold_diacritics boolean DEFAULT false
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
 )
 RETURNS psql_bm25s_weighted_query
-LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+LANGUAGE SQL STABLE PARALLEL SAFE
 AS $$
     SELECT psql_bm25s_weighted_query(
         psql_bm25s_query($1, $2, $4, $5, $6, $7),
@@ -956,13 +953,13 @@ CREATE FUNCTION psql_bm25s_weighted_queries(
     index_names regclass[],
     query_text text,
     weights real[] DEFAULT NULL,
-    lowercase boolean DEFAULT false,
+    lowercase boolean DEFAULT NULL,
     stopwords text[] DEFAULT NULL,
-    stem_english boolean DEFAULT false,
-    fold_diacritics boolean DEFAULT false
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
 )
 RETURNS psql_bm25s_weighted_query[]
-LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+LANGUAGE SQL STABLE PARALLEL SAFE
 AS $$
     SELECT COALESCE(
         array_agg(
@@ -1011,13 +1008,13 @@ CREATE FUNCTION psql_bm25s_field_query(
     index_name regclass,
     query_text text,
     weight real DEFAULT 1.0,
-    lowercase boolean DEFAULT false,
+    lowercase boolean DEFAULT NULL,
     stopwords text[] DEFAULT NULL,
-    stem_english boolean DEFAULT false,
-    fold_diacritics boolean DEFAULT false
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
 )
 RETURNS psql_bm25s_field_query
-LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+LANGUAGE SQL STABLE PARALLEL SAFE
 AS $$
     SELECT psql_bm25s_field_query(
         $1,
@@ -1151,13 +1148,13 @@ $$;
 CREATE FUNCTION psql_bm25s_order_tokens(
     index_name regclass,
     query_text text,
-    lowercase boolean DEFAULT false,
+    lowercase boolean DEFAULT NULL,
     stopwords text[] DEFAULT NULL,
-    stem_english boolean DEFAULT false,
-    fold_diacritics boolean DEFAULT false
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
 )
 RETURNS text[]
-LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+LANGUAGE SQL STABLE PARALLEL SAFE
 AS $$
     SELECT psql_bm25s_order_tokens(
         psql_bm25s_query($1, $2, $3, $4, $5, $6)
@@ -1588,13 +1585,13 @@ CREATE FUNCTION psql_bm25s_match_query(
     doc_tokens text[],
     index_name regclass,
     query_text text,
-    lowercase boolean DEFAULT false,
+    lowercase boolean DEFAULT NULL,
     stopwords text[] DEFAULT NULL,
-    stem_english boolean DEFAULT false,
-    fold_diacritics boolean DEFAULT false
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
 )
 RETURNS boolean
-LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+LANGUAGE SQL STABLE PARALLEL SAFE
 AS $$
     SELECT psql_bm25s_match_prepared_query(
         $1,
@@ -1606,13 +1603,13 @@ CREATE FUNCTION psql_bm25s_match_query(
     doc_tokens varchar[],
     index_name regclass,
     query_text text,
-    lowercase boolean DEFAULT false,
+    lowercase boolean DEFAULT NULL,
     stopwords text[] DEFAULT NULL,
-    stem_english boolean DEFAULT false,
-    fold_diacritics boolean DEFAULT false
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
 )
 RETURNS boolean
-LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+LANGUAGE SQL STABLE PARALLEL SAFE
 AS $$
     SELECT psql_bm25s_match_prepared_query(
         $1,
@@ -1624,13 +1621,13 @@ CREATE FUNCTION psql_bm25s_match_query(
     doc_text text,
     index_name regclass,
     query_text text,
-    lowercase boolean DEFAULT false,
+    lowercase boolean DEFAULT NULL,
     stopwords text[] DEFAULT NULL,
-    stem_english boolean DEFAULT false,
-    fold_diacritics boolean DEFAULT false
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
 )
 RETURNS boolean
-LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+LANGUAGE SQL STABLE PARALLEL SAFE
 AS $$
     SELECT psql_bm25s_match_prepared_query(
         $1,
@@ -1642,13 +1639,13 @@ CREATE FUNCTION psql_bm25s_match_query(
     doc_text varchar,
     index_name regclass,
     query_text text,
-    lowercase boolean DEFAULT false,
+    lowercase boolean DEFAULT NULL,
     stopwords text[] DEFAULT NULL,
-    stem_english boolean DEFAULT false,
-    fold_diacritics boolean DEFAULT false
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
 )
 RETURNS boolean
-LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+LANGUAGE SQL STABLE PARALLEL SAFE
 AS $$
     SELECT psql_bm25s_match_prepared_query(
         $1,
@@ -1874,13 +1871,13 @@ CREATE FUNCTION psql_bm25s_score_query(
     doc_tokens text[],
     index_name regclass,
     query_text text,
-    lowercase boolean DEFAULT false,
+    lowercase boolean DEFAULT NULL,
     stopwords text[] DEFAULT NULL,
-    stem_english boolean DEFAULT false,
-    fold_diacritics boolean DEFAULT false
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
 )
 RETURNS float8
-LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+LANGUAGE SQL STABLE PARALLEL SAFE
 AS $$
     SELECT psql_bm25s_score_prepared_query(
         $1,
@@ -1892,13 +1889,13 @@ CREATE FUNCTION psql_bm25s_score_query(
     doc_tokens varchar[],
     index_name regclass,
     query_text text,
-    lowercase boolean DEFAULT false,
+    lowercase boolean DEFAULT NULL,
     stopwords text[] DEFAULT NULL,
-    stem_english boolean DEFAULT false,
-    fold_diacritics boolean DEFAULT false
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
 )
 RETURNS float8
-LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+LANGUAGE SQL STABLE PARALLEL SAFE
 AS $$
     SELECT psql_bm25s_score_prepared_query(
         $1,
@@ -1910,13 +1907,13 @@ CREATE FUNCTION psql_bm25s_score_query(
     doc_text text,
     index_name regclass,
     query_text text,
-    lowercase boolean DEFAULT false,
+    lowercase boolean DEFAULT NULL,
     stopwords text[] DEFAULT NULL,
-    stem_english boolean DEFAULT false,
-    fold_diacritics boolean DEFAULT false
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
 )
 RETURNS float8
-LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+LANGUAGE SQL STABLE PARALLEL SAFE
 AS $$
     SELECT psql_bm25s_score_prepared_query(
         $1,
@@ -1928,13 +1925,13 @@ CREATE FUNCTION psql_bm25s_score_query(
     doc_text varchar,
     index_name regclass,
     query_text text,
-    lowercase boolean DEFAULT false,
+    lowercase boolean DEFAULT NULL,
     stopwords text[] DEFAULT NULL,
-    stem_english boolean DEFAULT false,
-    fold_diacritics boolean DEFAULT false
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
 )
 RETURNS float8
-LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+LANGUAGE SQL STABLE PARALLEL SAFE
 AS $$
     SELECT psql_bm25s_score_prepared_query(
         $1,
