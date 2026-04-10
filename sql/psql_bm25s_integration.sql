@@ -166,9 +166,11 @@ CREATE INDEX docs_tokens_varchar_bm25_idx
     ON docs_tokens_varchar USING psql_bm25s (tokens)
     WITH (method = 'lucene', idf_method = 'lucene', k1 = 1.5, b = 0.75, delta = 0.5);
 
-SELECT public.psql_bm25s_index_describe(
-    'bm25_it.docs_tokens_varchar_bm25_idx'::regclass
-);
+COPY (
+    SELECT public.psql_bm25s_index_describe(
+        'bm25_it.docs_tokens_varchar_bm25_idx'::regclass
+    )
+) TO STDOUT;
 
 COPY (
     WITH advice AS (
@@ -186,18 +188,22 @@ COPY (
     FROM advice
 ) TO STDOUT;
 
-SELECT *
-FROM public.psql_bm25s_search_tokens_result(
-    'bm25_it.docs_tokens_varchar_bm25_idx'::regclass,
-    ARRAY['bird','cat','missing'],
-    3,
-    NULL
-);
+COPY (
+    SELECT doc_ids, scores
+    FROM public.psql_bm25s_search_tokens_result(
+        'bm25_it.docs_tokens_varchar_bm25_idx'::regclass,
+        ARRAY['bird','cat','missing'],
+        3,
+        NULL
+    )
+) TO STDOUT;
 
-SELECT id
-FROM bm25_it.docs_tokens_varchar
-WHERE tokens @@ 'cat'
-ORDER BY id;
+COPY (
+    SELECT id
+    FROM bm25_it.docs_tokens_varchar
+    WHERE tokens @@ 'cat'
+    ORDER BY id
+) TO STDOUT;
 
 COPY (
     SELECT id
@@ -209,17 +215,143 @@ COPY (
     ORDER BY id
 ) TO STDOUT;
 
-SELECT id
-FROM bm25_it.docs_tokens_varchar
-WHERE tokens @@ 'cat'
-ORDER BY tokens <=> ARRAY['bird','cat','missing']::text[] ASC
-LIMIT 2;
+COPY (
+    SELECT id
+    FROM bm25_it.docs_tokens_varchar
+    WHERE tokens @@ 'cat'
+    ORDER BY tokens <=> ARRAY['bird','cat','missing']::text[] ASC
+    LIMIT 2
+) TO STDOUT;
 
-SELECT public.psql_bm25s_normalize_tokens(
-    ARRAY['Cat','Bird']::varchar[],
-    true,
-    ARRAY['bird']::text[]
+COPY (
+    SELECT public.psql_bm25s_normalize_tokens(
+        ARRAY['Cat','Bird']::varchar[],
+        true,
+        ARRAY['bird']::text[]
+    )
+) TO STDOUT;
+
+CREATE TABLE docs_text_scalar (
+    id int primary key,
+    content text not null
 );
+
+INSERT INTO docs_text_scalar VALUES
+    (1, 'Cat cat feline'),
+    (2, 'Dog friend'),
+    (3, 'cat bird bird'),
+    (4, 'Café bird');
+
+CREATE INDEX docs_text_scalar_bm25_idx
+    ON docs_text_scalar USING psql_bm25s (content)
+    WITH (
+        text_lowercase = true,
+        text_fold_diacritics = true
+    );
+
+COPY (
+    SELECT public.psql_bm25s_index_describe(
+        'bm25_it.docs_text_scalar_bm25_idx'::regclass
+    )
+) TO STDOUT;
+
+COPY (
+    WITH advice AS (
+        SELECT public.psql_bm25s_fast_path_advice(
+            'bm25_it.docs_text_scalar_bm25_idx'::regclass
+        ) AS advice
+    )
+    SELECT
+        advice->>'access_method',
+        advice->>'doc_type',
+        advice->>'supports_plain_match',
+        advice->>'supports_prepared_match',
+        advice->>'supports_ordering',
+        advice->>'supports_filtered_ranked',
+        advice->>'canonical_api',
+        COALESCE(advice->>'recommended_filter', '<null>'),
+        COALESCE(advice->>'recommended_order', '<null>')
+    FROM advice
+) TO STDOUT;
+
+COPY (
+    SELECT id
+    FROM public.psql_bm25s_search_query(
+        'bm25_it.docs_text_scalar_bm25_idx'::regclass,
+        'cafe bird',
+        2,
+        NULL
+    ) h
+    JOIN bm25_it.docs_text_scalar d ON d.ctid = h.ctid
+    ORDER BY score DESC, id
+) TO STDOUT;
+
+COPY (
+    SELECT id
+    FROM public.psql_bm25s_search_tokens(
+        'bm25_it.docs_text_scalar_bm25_idx'::regclass,
+        ARRAY['cat'],
+        2,
+        NULL
+    ) h
+    JOIN bm25_it.docs_text_scalar d ON d.ctid = h.ctid
+    ORDER BY score DESC, id
+) TO STDOUT;
+
+CREATE TABLE docs_varchar_scalar (
+    id int primary key,
+    content varchar not null
+);
+
+INSERT INTO docs_varchar_scalar VALUES
+    (1, 'Cat cat feline'),
+    (2, 'Dog friend'),
+    (3, 'cat bird bird'),
+    (4, 'Café bird');
+
+CREATE INDEX docs_varchar_scalar_bm25_idx
+    ON docs_varchar_scalar USING psql_bm25s (content)
+    WITH (
+        text_lowercase = true,
+        text_fold_diacritics = true
+    );
+
+COPY (
+    SELECT public.psql_bm25s_index_describe(
+        'bm25_it.docs_varchar_scalar_bm25_idx'::regclass
+    )
+) TO STDOUT;
+
+COPY (
+    WITH advice AS (
+        SELECT public.psql_bm25s_fast_path_advice(
+            'bm25_it.docs_varchar_scalar_bm25_idx'::regclass
+        ) AS advice
+    )
+    SELECT
+        advice->>'access_method',
+        advice->>'doc_type',
+        advice->>'supports_plain_match',
+        advice->>'supports_prepared_match',
+        advice->>'supports_ordering',
+        advice->>'supports_filtered_ranked',
+        advice->>'canonical_api',
+        COALESCE(advice->>'recommended_filter', '<null>'),
+        COALESCE(advice->>'recommended_order', '<null>')
+    FROM advice
+) TO STDOUT;
+
+COPY (
+    SELECT id
+    FROM public.psql_bm25s_search_query(
+        'bm25_it.docs_varchar_scalar_bm25_idx'::regclass,
+        'cafe bird',
+        2,
+        NULL
+    ) h
+    JOIN bm25_it.docs_varchar_scalar d ON d.ctid = h.ctid
+    ORDER BY score DESC, id
+) TO STDOUT;
 
 SELECT *
 FROM public.psql_bm25s_search_query_result(
@@ -1631,13 +1763,15 @@ FROM public.psql_bm25s_search_ids(
 JOIN bm25_it.docs_ids_auto d ON d.ctid = h.ctid
 ORDER BY score DESC, id;
 
-SELECT *
-FROM public.psql_bm25s_search_ids_result(
-    'bm25_it.docs_ids_auto_bm25_idx'::regclass,
-    ARRAY[0,2],
-    3,
-    NULL
-);
+COPY (
+    SELECT doc_ids, scores
+    FROM public.psql_bm25s_search_ids_result(
+        'bm25_it.docs_ids_auto_bm25_idx'::regclass,
+        ARRAY[0,2],
+        3,
+        NULL
+    )
+) TO STDOUT;
 
 CREATE TABLE docs_ids_ties (
     id integer PRIMARY KEY,
@@ -2027,13 +2161,15 @@ FROM public.psql_bm25s_search_ids(
 JOIN bm25_it.docs_ids_auto d ON d.ctid = h.ctid
 ORDER BY score DESC, id;
 
-SELECT *
-FROM public.psql_bm25s_search_ids_result(
-    'bm25_it.docs_ids_auto_bm25_idx'::regclass,
-    ARRAY[0,2],
-    3,
-    NULL
-);
+COPY (
+    SELECT doc_ids, scores
+    FROM public.psql_bm25s_search_ids_result(
+        'bm25_it.docs_ids_auto_bm25_idx'::regclass,
+        ARRAY[0,2],
+        3,
+        NULL
+    )
+) TO STDOUT;
 
 UPDATE docs_ids_auto
 SET token_ids = ARRAY[0,2,2,4]
@@ -2056,10 +2192,12 @@ FROM public.psql_bm25s_search_ids(
 JOIN bm25_it.docs_ids_auto d ON d.ctid = h.ctid
 ORDER BY score DESC, id;
 
-SELECT *
-FROM public.psql_bm25s_search_ids_result(
-    'bm25_it.docs_ids_auto_bm25_idx'::regclass,
-    ARRAY[0,2],
-    3,
-    NULL
-);
+COPY (
+    SELECT doc_ids, scores
+    FROM public.psql_bm25s_search_ids_result(
+        'bm25_it.docs_ids_auto_bm25_idx'::regclass,
+        ARRAY[0,2],
+        3,
+        NULL
+    )
+) TO STDOUT;

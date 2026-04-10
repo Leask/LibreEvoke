@@ -209,14 +209,12 @@ INSERT INTO docs_tokens_varchar VALUES
 CREATE INDEX docs_tokens_varchar_bm25_idx
     ON docs_tokens_varchar USING psql_bm25s (tokens)
     WITH (method = 'lucene', idf_method = 'lucene', k1 = 1.5, b = 0.75, delta = 0.5);
-SELECT public.psql_bm25s_index_describe(
-    'bm25_it.docs_tokens_varchar_bm25_idx'::regclass
-);
-                                 psql_bm25s_index_describe
---------------------------------------------------------------------------------------------
- psql_bm25s_access_index(type=character varying[], docs=4, bytes=246, pages=2, stale=false)
-(1 row)
-
+COPY (
+    SELECT public.psql_bm25s_index_describe(
+        'bm25_it.docs_tokens_varchar_bm25_idx'::regclass
+    )
+) TO STDOUT;
+psql_bm25s_access_index(type=character varying[], docs=4, bytes=246, pages=2, stale=false)
 COPY (
     WITH advice AS (
         SELECT public.psql_bm25s_fast_path_advice(
@@ -233,28 +231,24 @@ COPY (
     FROM advice
 ) TO STDOUT;
 psql_bm25s	character varying[]	true	true	true	true
-SELECT *
-FROM public.psql_bm25s_search_tokens_result(
-    'bm25_it.docs_tokens_varchar_bm25_idx'::regclass,
-    ARRAY['bird','cat','missing'],
-    3,
-    NULL
-);
- doc_ids |         scores
----------+-------------------------
- {2,0,1} | {0.8190589,0.3412417,0}
-(1 row)
-
-SELECT id
-FROM bm25_it.docs_tokens_varchar
-WHERE tokens @@ 'cat'
-ORDER BY id;
- id
-----
-  1
-  3
-(2 rows)
-
+COPY (
+    SELECT doc_ids, scores
+    FROM public.psql_bm25s_search_tokens_result(
+        'bm25_it.docs_tokens_varchar_bm25_idx'::regclass,
+        ARRAY['bird','cat','missing'],
+        3,
+        NULL
+    )
+) TO STDOUT;
+{2,0,1}	{0.8190589,0.3412417,0}
+COPY (
+    SELECT id
+    FROM bm25_it.docs_tokens_varchar
+    WHERE tokens @@ 'cat'
+    ORDER BY id
+) TO STDOUT;
+1
+3
 COPY (
     SELECT id
     FROM bm25_it.docs_tokens_varchar
@@ -266,27 +260,142 @@ COPY (
 ) TO STDOUT;
 1
 3
-SELECT id
-FROM bm25_it.docs_tokens_varchar
-WHERE tokens @@ 'cat'
-ORDER BY tokens <=> ARRAY['bird','cat','missing']::text[] ASC
-LIMIT 2;
- id
-----
-  3
-  1
-(2 rows)
-
-SELECT public.psql_bm25s_normalize_tokens(
-    ARRAY['Cat','Bird']::varchar[],
-    true,
-    ARRAY['bird']::text[]
+COPY (
+    SELECT id
+    FROM bm25_it.docs_tokens_varchar
+    WHERE tokens @@ 'cat'
+    ORDER BY tokens <=> ARRAY['bird','cat','missing']::text[] ASC
+    LIMIT 2
+) TO STDOUT;
+3
+1
+COPY (
+    SELECT public.psql_bm25s_normalize_tokens(
+        ARRAY['Cat','Bird']::varchar[],
+        true,
+        ARRAY['bird']::text[]
+    )
+) TO STDOUT;
+{cat}
+CREATE TABLE docs_text_scalar (
+    id int primary key,
+    content text not null
 );
- psql_bm25s_normalize_tokens
------------------------------
- {cat}
-(1 row)
-
+INSERT INTO docs_text_scalar VALUES
+    (1, 'Cat cat feline'),
+    (2, 'Dog friend'),
+    (3, 'cat bird bird'),
+    (4, 'Café bird');
+CREATE INDEX docs_text_scalar_bm25_idx
+    ON docs_text_scalar USING psql_bm25s (content)
+    WITH (
+        text_lowercase = true,
+        text_fold_diacritics = true
+    );
+COPY (
+    SELECT public.psql_bm25s_index_describe(
+        'bm25_it.docs_text_scalar_bm25_idx'::regclass
+    )
+) TO STDOUT;
+psql_bm25s_access_index(type=text, docs=4, bytes=290, pages=2, stale=false)
+COPY (
+    WITH advice AS (
+        SELECT public.psql_bm25s_fast_path_advice(
+            'bm25_it.docs_text_scalar_bm25_idx'::regclass
+        ) AS advice
+    )
+    SELECT
+        advice->>'access_method',
+        advice->>'doc_type',
+        advice->>'supports_plain_match',
+        advice->>'supports_prepared_match',
+        advice->>'supports_ordering',
+        advice->>'supports_filtered_ranked',
+        advice->>'canonical_api',
+        COALESCE(advice->>'recommended_filter', '<null>'),
+        COALESCE(advice->>'recommended_order', '<null>')
+    FROM advice
+) TO STDOUT;
+psql_bm25s	text	false	false	false	false	psql_bm25s_search_query_result(index_name, query_text, ...)	<null>	<null>
+COPY (
+    SELECT id
+    FROM public.psql_bm25s_search_query(
+        'bm25_it.docs_text_scalar_bm25_idx'::regclass,
+        'cafe bird',
+        2,
+        NULL
+    ) h
+    JOIN bm25_it.docs_text_scalar d ON d.ctid = h.ctid
+    ORDER BY score DESC, id
+) TO STDOUT;
+4
+3
+COPY (
+    SELECT id
+    FROM public.psql_bm25s_search_tokens(
+        'bm25_it.docs_text_scalar_bm25_idx'::regclass,
+        ARRAY['cat'],
+        2,
+        NULL
+    ) h
+    JOIN bm25_it.docs_text_scalar d ON d.ctid = h.ctid
+    ORDER BY score DESC, id
+) TO STDOUT;
+1
+3
+CREATE TABLE docs_varchar_scalar (
+    id int primary key,
+    content varchar not null
+);
+INSERT INTO docs_varchar_scalar VALUES
+    (1, 'Cat cat feline'),
+    (2, 'Dog friend'),
+    (3, 'cat bird bird'),
+    (4, 'Café bird');
+CREATE INDEX docs_varchar_scalar_bm25_idx
+    ON docs_varchar_scalar USING psql_bm25s (content)
+    WITH (
+        text_lowercase = true,
+        text_fold_diacritics = true
+    );
+COPY (
+    SELECT public.psql_bm25s_index_describe(
+        'bm25_it.docs_varchar_scalar_bm25_idx'::regclass
+    )
+) TO STDOUT;
+psql_bm25s_access_index(type=character varying, docs=4, bytes=290, pages=2, stale=false)
+COPY (
+    WITH advice AS (
+        SELECT public.psql_bm25s_fast_path_advice(
+            'bm25_it.docs_varchar_scalar_bm25_idx'::regclass
+        ) AS advice
+    )
+    SELECT
+        advice->>'access_method',
+        advice->>'doc_type',
+        advice->>'supports_plain_match',
+        advice->>'supports_prepared_match',
+        advice->>'supports_ordering',
+        advice->>'supports_filtered_ranked',
+        advice->>'canonical_api',
+        COALESCE(advice->>'recommended_filter', '<null>'),
+        COALESCE(advice->>'recommended_order', '<null>')
+    FROM advice
+) TO STDOUT;
+psql_bm25s	character varying	false	false	false	false	psql_bm25s_search_query_result(index_name, query_text, ...)	<null>	<null>
+COPY (
+    SELECT id
+    FROM public.psql_bm25s_search_query(
+        'bm25_it.docs_varchar_scalar_bm25_idx'::regclass,
+        'cafe bird',
+        2,
+        NULL
+    ) h
+    JOIN bm25_it.docs_varchar_scalar d ON d.ctid = h.ctid
+    ORDER BY score DESC, id
+) TO STDOUT;
+4
+3
 SELECT *
 FROM public.psql_bm25s_search_query_result(
     'bm25_it.docs_tokens_bm25_idx'::regclass,
@@ -1990,18 +2099,16 @@ ORDER BY score DESC, id;
   1 | 1.7824633
 (3 rows)
 
-SELECT *
-FROM public.psql_bm25s_search_ids_result(
-    'bm25_it.docs_ids_auto_bm25_idx'::regclass,
-    ARRAY[0,2],
-    3,
-    NULL
-);
- doc_ids |             scores             
----------+--------------------------------
- {2,1,0} | {2.896755,2.0413523,1.7824633}
-(1 row)
-
+COPY (
+    SELECT doc_ids, scores
+    FROM public.psql_bm25s_search_ids_result(
+        'bm25_it.docs_ids_auto_bm25_idx'::regclass,
+        ARRAY[0,2],
+        3,
+        NULL
+    )
+) TO STDOUT;
+{2,1,0}	{2.896755,2.0413523,1.7824633}
 CREATE TABLE docs_ids_ties (
     id integer PRIMARY KEY,
     token_ids integer[] NOT NULL
@@ -2495,18 +2602,16 @@ ORDER BY score DESC, id;
   2 | 1.8808074
 (3 rows)
 
-SELECT *
-FROM public.psql_bm25s_search_ids_result(
-    'bm25_it.docs_ids_auto_bm25_idx'::regclass,
-    ARRAY[0,2],
-    3,
-    NULL
-);
- doc_ids |             scores             
----------+--------------------------------
- {2,0,1} | {2.895376,2.0986013,1.8808074}
-(1 row)
-
+COPY (
+    SELECT doc_ids, scores
+    FROM public.psql_bm25s_search_ids_result(
+        'bm25_it.docs_ids_auto_bm25_idx'::regclass,
+        ARRAY[0,2],
+        3,
+        NULL
+    )
+) TO STDOUT;
+{2,0,1}	{2.895376,2.0986013,1.8808074}
 UPDATE docs_ids_auto
 SET token_ids = ARRAY[0,2,2,4]
 WHERE id = 2;
@@ -2542,14 +2647,13 @@ ORDER BY score DESC, id;
   1 | 1.4225906
 (3 rows)
 
-SELECT *
-FROM public.psql_bm25s_search_ids_result(
-    'bm25_it.docs_ids_auto_bm25_idx'::regclass,
-    ARRAY[0,2],
-    3,
-    NULL
-);
- doc_ids |             scores             
----------+--------------------------------
- {1,3,0} | {2.476131,2.2797587,1.4225906}
-(1 row)
+COPY (
+    SELECT doc_ids, scores
+    FROM public.psql_bm25s_search_ids_result(
+        'bm25_it.docs_ids_auto_bm25_idx'::regclass,
+        ARRAY[0,2],
+        3,
+        NULL
+    )
+) TO STDOUT;
+{1,3,0}	{2.476131,2.2797587,1.4225906}

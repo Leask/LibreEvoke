@@ -24,6 +24,8 @@ Current mainline capabilities:
 - indexed column types:
   - `text[]`
   - `varchar[]`
+  - `text`
+  - `varchar`
   - `int4[]`
 - multicolumn fusion indexes over `text[]` or `varchar[]` columns
 - canonical exact BM25 retrieval APIs:
