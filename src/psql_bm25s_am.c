@@ -358,6 +358,26 @@ static void psql_bm25s_am_prepare_verified_query_search_state_with_candidates(
     size_t requested_k,
     psql_bm25s_search_state *state_out
 );
+static void psql_bm25s_am_prepare_tokens_search_state(
+    psql_bm25s_am_cache_entry *entry,
+    Relation indexRelation,
+    Relation heapRelation,
+    char **query_tokens,
+    size_t query_len,
+    ArrayType *weight_mask,
+    size_t requested_k,
+    psql_bm25s_search_state *state_out
+);
+static void psql_bm25s_am_merge_textlike_delta_tokens(
+    psql_bm25s_am_cache_entry *entry,
+    Relation indexRelation,
+    Relation heapRelation,
+    char **query_tokens,
+    size_t query_len,
+    ArrayType *weight_mask,
+    size_t requested_k,
+    psql_bm25s_search_state *state_out
+);
 static void psql_bm25s_am_read_meta(
     Relation indexRelation,
     psql_bm25s_am_meta_page *meta_out
@@ -1041,24 +1061,28 @@ psql_bm25s_am_pin_maintenance_xact(Relation indexRelation)
     MemoryContextSwitchTo(oldcontext);
 }
 
-static void
+static bool
 psql_bm25s_am_wait_for_pending_maintenance(Relation indexRelation)
 {
     Oid index_oid;
 
     if (!IsTransactionState())
     {
-        return;
+        return true;
     }
 
     index_oid = RelationGetRelid(indexRelation);
     if (psql_bm25s_am_has_pinned_maintenance(index_oid))
     {
-        return;
+        return true;
     }
 
-    LockRelation(indexRelation, ShareUpdateExclusiveLock);
+    if (!ConditionalLockRelation(indexRelation, ShareUpdateExclusiveLock))
+    {
+        return false;
+    }
     UnlockRelation(indexRelation, ShareUpdateExclusiveLock);
+    return true;
 }
 
 static bool
@@ -3607,21 +3631,28 @@ psql_bm25s_am_get_cached_index(
     psql_bm25s_status status;
     MemoryContext oldcontext;
     bool use_delta_overlay = false;
+    bool maintenance_stable = true;
 
     psql_bm25s_am_flush_pending_refresh_oid(RelationGetRelid(indexRelation));
     psql_bm25s_am_read_meta(indexRelation, &meta);
     if (psql_bm25s_am_auto_maintain_enabled(indexRelation) &&
         psql_bm25s_am_meta_has_pending_maintenance(&meta))
     {
-        psql_bm25s_am_wait_for_pending_maintenance(indexRelation);
-        psql_bm25s_am_read_meta(indexRelation, &meta);
+        maintenance_stable =
+            psql_bm25s_am_wait_for_pending_maintenance(indexRelation);
+        if (maintenance_stable)
+        {
+            psql_bm25s_am_read_meta(indexRelation, &meta);
+        }
         if (psql_bm25s_am_meta_has_pending_maintenance(&meta) &&
+            maintenance_stable &&
             !psql_bm25s_am_can_use_delta_overlay(&meta))
         {
             psql_bm25s_am_rebuild_index_oid(RelationGetRelid(indexRelation));
             psql_bm25s_am_read_meta(indexRelation, &meta);
         }
-        else if (psql_bm25s_am_meta_has_pending_maintenance(&meta))
+        else if (psql_bm25s_am_meta_has_pending_maintenance(&meta) &&
+                 maintenance_stable)
         {
             use_delta_overlay = true;
         }
@@ -3648,7 +3679,7 @@ psql_bm25s_am_get_cached_index(
     }
 
     psql_bm25s_am_cache_entry_reset(entry);
-    if (use_delta_overlay)
+    if (use_delta_overlay && meta.source_type == INT4ARRAYOID)
     {
         psql_bm25s_am_cache_load_overlay(entry, indexRelation, &meta);
         return entry;
@@ -6113,6 +6144,235 @@ psql_bm25s_am_prepare_search_state(
     free(scores);
 }
 
+static bool
+psql_bm25s_am_search_state_has_tid(
+    const psql_bm25s_search_state *state,
+    const ItemPointerData *tid,
+    size_t upto
+)
+{
+    size_t i;
+
+    if (state == NULL || tid == NULL)
+    {
+        return false;
+    }
+
+    for (i = 0; i < upto && i < state->topk.len; i++)
+    {
+        if (ItemPointerEquals(&state->tids[i], (ItemPointer) tid))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void
+psql_bm25s_am_merge_search_states(
+    psql_bm25s_search_state *base_state,
+    psql_bm25s_search_state *delta_state,
+    size_t requested_k
+)
+{
+    psql_bm25s_search_state merged;
+    size_t left = 0;
+    size_t right = 0;
+    size_t accepted = 0;
+
+    if (base_state == NULL || delta_state == NULL ||
+        requested_k == 0 || delta_state->topk.len == 0)
+    {
+        return;
+    }
+
+    memset(&merged, 0, sizeof(merged));
+    psql_bm25s_am_init_search_result(requested_k, &merged);
+    while (accepted < requested_k &&
+           (left < base_state->topk.len || right < delta_state->topk.len))
+    {
+        bool take_delta;
+        const ItemPointerData *tid;
+        uint32_t doc_id;
+        float score;
+
+        if (right >= delta_state->topk.len)
+        {
+            take_delta = false;
+        }
+        else if (left >= base_state->topk.len)
+        {
+            take_delta = true;
+        }
+        else
+        {
+            take_delta =
+                delta_state->topk.scores[right] > base_state->topk.scores[left];
+        }
+
+        if (take_delta)
+        {
+            tid = &delta_state->tids[right];
+            doc_id = delta_state->topk.doc_ids[right];
+            score = delta_state->topk.scores[right];
+            right++;
+        }
+        else
+        {
+            tid = &base_state->tids[left];
+            doc_id = base_state->topk.doc_ids[left];
+            score = base_state->topk.scores[left];
+            left++;
+        }
+
+        if (psql_bm25s_am_search_state_has_tid(&merged, tid, accepted))
+        {
+            continue;
+        }
+
+        psql_bm25s_am_append_search_hit(
+            &merged,
+            accepted,
+            tid,
+            doc_id,
+            score
+        );
+        accepted++;
+    }
+
+    merged.topk.len = accepted;
+    psql_bm25s_am_search_state_reset(base_state);
+    *base_state = merged;
+}
+
+static void
+psql_bm25s_am_merge_textlike_delta_tokens(
+    psql_bm25s_am_cache_entry *entry,
+    Relation indexRelation,
+    Relation heapRelation,
+    char **query_tokens,
+    size_t query_len,
+    ArrayType *weight_mask,
+    size_t requested_k,
+    psql_bm25s_search_state *state_out
+)
+{
+    psql_bm25s_am_meta_page meta;
+    psql_bm25s_doc_tokens_builder delta_docs = {0};
+    psql_bm25s_tid_builder delta_tids = {0};
+    psql_bm25s_docid_builder deleted_doc_ids = {0};
+    psql_bm25s_am_cache_entry delta_entry;
+    psql_bm25s_search_state delta_state = {0};
+    psql_bm25s_status status;
+    MemoryContext delta_mcxt;
+    size_t i;
+
+    if (entry == NULL || requested_k == 0 || weight_mask != NULL)
+    {
+        return;
+    }
+    if (!psql_bm25s_am_source_type_is_textlike(entry->meta.source_type) ||
+        entry->meta.pending_write_tuples == 0 ||
+        entry->meta.delta_record_count == 0)
+    {
+        return;
+    }
+    if (!psql_bm25s_am_wait_for_pending_maintenance(indexRelation))
+    {
+        return;
+    }
+
+    psql_bm25s_am_read_meta(indexRelation, &meta);
+    if (!psql_bm25s_am_meta_has_pending_maintenance(&meta) ||
+        !psql_bm25s_am_can_use_delta_overlay(&meta) ||
+        meta.delta_record_count != entry->meta.delta_record_count)
+    {
+        return;
+    }
+
+    psql_bm25s_am_load_delta_state(
+        indexRelation,
+        meta.source_type,
+        NULL,
+        &delta_docs,
+        &delta_tids,
+        &deleted_doc_ids
+    );
+    if (delta_tids.len + deleted_doc_ids.len != meta.delta_record_count)
+    {
+        psql_bm25s_tid_builder_free(&delta_tids);
+        psql_bm25s_docid_builder_free(&deleted_doc_ids);
+        psql_bm25s_builder_tokens_free(&delta_docs);
+        ereport(ERROR, (errmsg("psql_bm25s delta record count mismatch")));
+    }
+    if (delta_docs.len == 0)
+    {
+        psql_bm25s_tid_builder_free(&delta_tids);
+        psql_bm25s_docid_builder_free(&deleted_doc_ids);
+        psql_bm25s_builder_tokens_free(&delta_docs);
+        return;
+    }
+
+    memset(&delta_entry, 0, sizeof(delta_entry));
+    psql_bm25s_index_init(&delta_entry.index);
+    delta_entry.index_oid = RelationGetRelid(indexRelation);
+    delta_entry.locator = indexRelation->rd_locator;
+    delta_entry.meta = meta;
+    delta_entry.meta.num_docs = (uint32) delta_docs.len;
+    delta_entry.meta.pending_write_tuples = 0;
+    delta_entry.meta.pending_delete_tuples = 0;
+    delta_entry.meta.delta_record_count = 0;
+    delta_entry.meta.delta_bytes_len = 0;
+    delta_entry.doc_tids = delta_tids.tids;
+
+    status = psql_bm25s_build_index_from_tokens(
+        delta_docs.docs,
+        delta_docs.len,
+        &entry->index.params,
+        &delta_entry.index
+    );
+    if (status != PSQL_BM25S_OK)
+    {
+        psql_bm25s_index_free(&delta_entry.index);
+        psql_bm25s_tid_builder_free(&delta_tids);
+        psql_bm25s_docid_builder_free(&deleted_doc_ids);
+        psql_bm25s_builder_tokens_free(&delta_docs);
+        ereport(ERROR, (errmsg("failed to build delta bm25 overlay: %s",
+                               psql_bm25s_strerror(status))));
+    }
+
+    delta_mcxt = AllocSetContextCreate(
+        CurrentMemoryContext,
+        "psql_bm25s delta overlay",
+        ALLOCSET_START_SMALL_SIZES
+    );
+    delta_entry.mcxt = delta_mcxt;
+    psql_bm25s_am_cache_build_sorted_vocab(&delta_entry);
+    psql_bm25s_am_prepare_tokens_search_state(
+        &delta_entry,
+        indexRelation,
+        heapRelation,
+        query_tokens,
+        query_len,
+        NULL,
+        requested_k,
+        &delta_state
+    );
+    for (i = 0; i < delta_state.topk.len; i++)
+    {
+        delta_state.topk.doc_ids[i] += entry->index.num_docs;
+    }
+
+    psql_bm25s_am_merge_search_states(state_out, &delta_state, requested_k);
+
+    psql_bm25s_am_search_state_reset(&delta_state);
+    psql_bm25s_index_free(&delta_entry.index);
+    MemoryContextDelete(delta_mcxt);
+    psql_bm25s_tid_builder_free(&delta_tids);
+    psql_bm25s_docid_builder_free(&deleted_doc_ids);
+    psql_bm25s_builder_tokens_free(&delta_docs);
+}
+
 static void
 psql_bm25s_am_free_query_tokens(char **query_tokens, size_t query_len)
 {
@@ -6137,6 +6397,7 @@ psql_bm25s_am_free_query_tokens(char **query_tokens, size_t query_len)
 static void
 psql_bm25s_am_prepare_tokens_search_state(
     psql_bm25s_am_cache_entry *entry,
+    Relation indexRelation,
     Relation heapRelation,
     char **query_tokens,
     size_t query_len,
@@ -6167,6 +6428,16 @@ psql_bm25s_am_prepare_tokens_search_state(
         heapRelation,
         query_ids,
         query_id_len,
+        weight_mask,
+        requested_k,
+        state_out
+    );
+    psql_bm25s_am_merge_textlike_delta_tokens(
+        entry,
+        indexRelation,
+        heapRelation,
+        query_tokens,
+        query_len,
         weight_mask,
         requested_k,
         state_out
@@ -7981,6 +8252,7 @@ psql_bm25s_am_prepare_raw_query_search_state_with_options(
 
         psql_bm25s_am_prepare_tokens_search_state(
             entry,
+            indexRelation,
             heapRelation,
             query_tokens,
             query.len,
@@ -12088,6 +12360,7 @@ psql_bm25s_search_tokens(PG_FUNCTION_ARGS)
         );
         psql_bm25s_am_prepare_tokens_search_state(
             entry,
+            indexRelation,
             heapRelation,
             query_tokens,
             query_len,
@@ -12171,6 +12444,7 @@ psql_bm25s_search_tokens_result(PG_FUNCTION_ARGS)
     );
     psql_bm25s_am_prepare_tokens_search_state(
         entry,
+        indexRelation,
         heapRelation,
         query_tokens,
         query_len,

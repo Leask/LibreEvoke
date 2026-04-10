@@ -2861,6 +2861,45 @@ SELECT public.psql_bm25s_index_maintenance_state(
  psql_bm25s_maintenance_state(rebuilds=1, pending_writes=1, pending_deletes=0, delta_records=1, delta_bytes=32, stale=false)
 (1 row)
 
+CREATE TABLE docs_text_auto_threshold (
+    id int primary key,
+    tokens text[] not null
+);
+INSERT INTO docs_text_auto_threshold VALUES
+    (1, ARRAY['cancer','therapy']),
+    (2, ARRAY['bird','migration']),
+    (3, ARRAY['common','baseline']);
+CREATE INDEX docs_text_auto_threshold_bm25_idx
+    ON docs_text_auto_threshold USING psql_bm25s (tokens)
+    WITH (
+        method = 'lucene',
+        idf_method = 'lucene',
+        k1 = 1.5,
+        b = 0.75,
+        delta = 0.5,
+        auto_rebuild_threshold = 10
+    );
+INSERT INTO docs_text_auto_threshold VALUES (4, ARRAY['fresh','delta']);
+COPY (
+    SELECT public.psql_bm25s_index_maintenance_state(
+        'bm25_it.docs_text_auto_threshold_bm25_idx'::regclass
+    )::text
+) TO STDOUT;
+psql_bm25s_maintenance_state(rebuilds=1, pending_writes=1, pending_deletes=0, delta_records=1, delta_bytes=48, stale=false)
+COPY (
+    SELECT d.id, h.score
+    FROM public.psql_bm25s_search_tokens(
+        'bm25_it.docs_text_auto_threshold_bm25_idx'::regclass,
+        ARRAY['fresh'],
+        3,
+        NULL
+    ) h
+    JOIN bm25_it.docs_text_auto_threshold d ON d.ctid = h.ctid
+    ORDER BY h.score DESC, d.id
+) TO STDOUT;
+4	0.11507283
+1	0
+2	0
 CREATE TABLE docs_ids_auto_threshold_update (
     id int primary key,
     token_ids int4[] not null
