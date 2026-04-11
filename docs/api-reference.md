@@ -283,10 +283,23 @@ Important:
 - `psql_bm25s_recommend_maintenance_policy(regclass, profile text)`
 - `psql_bm25s_refresh_index(regclass)`
 - `psql_bm25s_maintain_index(regclass)`
+- `psql_bm25s_try_maintain_index(regclass)`
+- `psql_bm25s_maintain_due_indexes(max_indexes integer DEFAULT 1)`
 - `psql_bm25s_describe(psql_bm25s_index)`
 
 `psql_bm25s_maintain_index(...)` is intended for scheduled convergence of
 pending or stale indexes. It no-ops when no maintenance is needed.
+
+`psql_bm25s_try_maintain_index(...)` is the non-blocking scheduler primitive.
+For query-first eventual indexes with `foreground_rebuild = false`, it builds a
+replacement payload first and takes only a short non-blocking swap lock. If the
+lock is busy, it returns a retryable no-op result. Append-only delta records
+created while the replacement was building are carried forward after the swap;
+non-tail-compatible concurrent changes still return a retryable no-op result.
+
+`psql_bm25s_maintain_due_indexes(...)` scans opt-in query-first eventual indexes
+and calls the same try-maintenance primitive. It is suitable for pg_cron,
+systemd timers, or application schedulers.
 
 `psql_bm25s_index_maintenance_policy_details(...)` exposes the extended
 query-first eventual reloptions while `psql_bm25s_index_maintenance_policy(...)`
@@ -294,6 +307,8 @@ keeps the stable legacy output shape.
 
 See [Query-First Eventual Maintenance](query-first-eventual-maintenance.md)
 for the opt-in stale-tolerant policy and its reloptions.
+See [Index Parameters](index-parameters.md) for the complete
+`CREATE INDEX ... WITH (...)` option reference.
 
 ## Policy Recommendation Profiles
 

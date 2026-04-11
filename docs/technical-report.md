@@ -627,6 +627,9 @@ This policy keeps foreground queries from triggering unbounded rebuild work.
 Queries use bounded overlays when cheap and otherwise return base-index
 results until explicit maintenance converges the index.
 
+The concrete `CREATE INDEX ... WITH (...)` parameters are documented in
+[Index Parameters](index-parameters.md).
+
 The broader decision to make mutable behavior policy-bounded and
 explicitly database-facing was strengthened by the VectorChord-BM25 and
 ParadeDB comparisons, both of which highlighted that maintenance
@@ -660,9 +663,19 @@ The extension exposes maintenance state and policy helpers, including:
 - `psql_bm25s_recommend_maintenance_policy(regclass, profile text)`
 - `psql_bm25s_refresh_index(regclass)`
 - `psql_bm25s_maintain_index(regclass)`
+- `psql_bm25s_try_maintain_index(regclass)`
+- `psql_bm25s_maintain_due_indexes(max_indexes integer DEFAULT 1)`
 
 This is an explicitly database-oriented addition. The intent is to make
 index maintenance observable and tunable rather than hidden.
+
+For query-first eventual indexes, the non-blocking maintenance path stages a
+replacement payload before taking the final swap lock. The swap is conditional:
+if an in-flight writer exists or the lock is busy, the scheduler retries later.
+Append-only delta records that arrive while the replacement is being built are
+carried forward after the swap. Non-tail-compatible metapage changes still
+discard the staged payload. This keeps the long heap scan and BM25 build out of
+foreground query and write paths while preserving a valid previous base index.
 
 That operational emphasis was reinforced by the VectorChord-BM25 and
 ParadeDB studies, which both showed that mutable search indexes need

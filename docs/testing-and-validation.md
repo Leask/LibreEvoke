@@ -40,13 +40,52 @@ Dedicated scripts in the main repository cover:
 - crash recovery
 - local physical replication
 - concurrent maintenance stability smoke
+- query-first eventual delta-tail carry-forward smoke
+- query-first eventual staged-maintenance cancellation smoke
+- query-first eventual self-triggered background maintenance smoke
 - broader concurrent stress
 - broader family soak
 
 The concrete smoke scripts live in `scripts/` in the main repository.
 They cover restart, crash recovery, local physical replication,
-concurrent maintenance stability, broader concurrent stress, and family
-soak behavior.
+concurrent maintenance stability, query-first eventual delta-tail
+carry-forward, staged-maintenance cancellation, broader concurrent stress,
+and family soak behavior.
+
+Focused query-first eventual maintenance smoke:
+
+```bash
+python3 scripts/test_query_first_eventual_tail_smoke.py \
+    --psql /opt/homebrew/opt/postgresql@18/bin/psql \
+    --dbname contrib_regression
+```
+
+This script verifies that staged maintenance can carry append-only delta
+records created while the replacement payload is being built, then rerun
+maintenance to converge the index to a clean state.
+
+Focused cancellation smoke:
+
+```bash
+python3 scripts/test_query_first_eventual_cancel_smoke.py \
+    --psql /opt/homebrew/opt/postgresql@18/bin/psql \
+    --dbname contrib_regression
+```
+
+This script terminates a backend during staged maintenance, verifies the old
+base index remains readable with retryable debt, then reruns maintenance to
+converge the index.
+
+Focused self-triggered background maintenance smoke:
+
+```bash
+python3 scripts/test_query_first_eventual_background_smoke.py \
+    --psql /opt/homebrew/opt/postgresql@18/bin/psql \
+    --dbname contrib_regression
+```
+
+This script verifies that committed pending debt can wake a dynamic background
+worker and converge without an explicit pg_cron call.
 
 ## Benchmark Validation
 
@@ -57,6 +96,22 @@ Important benchmark harnesses also live in `scripts/` in the main
 repository. They cover automatic maintenance, churn benchmarks, policy
 sweeps, policy matrices, long-run profiles, and production-shaped trace
 profiles.
+
+For query-first eventual backfill behavior, use:
+
+```bash
+PSQL_BM25S_BENCH_DSN='dbname=postgres user=leask' \
+python3 scripts/benchmark_query_first_eventual_backfill.py \
+    --output /tmp/psql_bm25s_eventual_backfill.json
+```
+
+This benchmark compares eager exact maintenance with query-first eventual
+maintenance while a non-indexed text column is backfilled and concurrent
+queries hit the indexed title-token column.
+
+Recent query-first eventual background-maintenance validation:
+
+- [`performance/reports/query-first-eventual-background-maintenance.md`](performance/reports/query-first-eventual-background-maintenance.md)
 
 ## Filtered Ranked SQL Validation Gate
 

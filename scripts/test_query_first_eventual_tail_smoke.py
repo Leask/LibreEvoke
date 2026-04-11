@@ -1,0 +1,261 @@
+from __future__ import annotations
+
+import argparse
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+SCHEMA = 'bm25_eventual_tail_smoke'
+CARRIED_RE = re.compile(r'carried_delta_records=(\d+)')
+STATE_RE = re.compile(
+    r'pending_writes=(\d+), pending_deletes=(\d+), '
+    r'delta_records=(\d+)'
+)
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description='Run a query-first eventual delta-tail smoke test.'
+    )
+    parser.add_argument('--psql', default='psql')
+    parser.add_argument('--dbname', default='contrib_regression')
+    parser.add_argument('--row-count', type=int, default=250000)
+    parser.add_argument('--insert-attempts', type=int, default=200)
+    parser.add_argument('--insert-sleep-ms', type=int, default=20)
+    parser.add_argument('--maintenance-timeout', type=int, default=120)
+    return parser.parse_args()
+
+
+def psql_cmd(args: argparse.Namespace, raw: bool = False) -> list[str]:
+    cmd = [
+        args.psql,
+        '-X',
+        '-d',
+        args.dbname,
+        '-v',
+        'ON_ERROR_STOP=1',
+    ]
+    if raw:
+        cmd.extend(['-Atq'])
+    return cmd
+
+
+def run_psql(
+    args: argparse.Namespace,
+    sql: str,
+    raw: bool = False,
+) -> str:
+    result = subprocess.run(
+        psql_cmd(args, raw=raw),
+        input=sql,
+        text=True,
+        cwd=REPO_ROOT,
+        check=True,
+        capture_output=True,
+    )
+    return result.stdout.strip()
+
+
+def setup_schema(args: argparse.Namespace) -> None:
+    run_psql(
+        args,
+        f'''
+        DROP SCHEMA IF EXISTS {SCHEMA} CASCADE;
+        CREATE SCHEMA {SCHEMA};
+        CREATE EXTENSION IF NOT EXISTS psql_bm25s;
+
+        CREATE TABLE {SCHEMA}.docs (
+            id int primary key,
+            tokens text[] not null
+        );
+
+        INSERT INTO {SCHEMA}.docs
+        SELECT
+            g,
+            ARRAY[
+                'tail',
+                'base',
+                'term' || (g % 101)::text,
+                'topic' || (g % 997)::text,
+                'chunk' || (g % 17)::text,
+                'steady'
+            ]
+        FROM generate_series(1, {args.row_count}) g;
+
+        CREATE INDEX docs_bm25_idx
+            ON {SCHEMA}.docs USING psql_bm25s (tokens)
+            WITH (
+                maintenance_mode = 'query_first_eventual',
+                stale_queries = true,
+                foreground_rebuild = false,
+                auto_rebuild_threshold = 1000000
+            );
+
+        INSERT INTO {SCHEMA}.docs VALUES
+            ({args.row_count + 1}, ARRAY['tail','initial','delta']);
+        ''',
+    )
+
+
+def drop_schema(args: argparse.Namespace) -> None:
+    run_psql(args, f'DROP SCHEMA IF EXISTS {SCHEMA} CASCADE;')
+
+
+def start_maintenance(args: argparse.Namespace) -> subprocess.Popen[str]:
+    sql = (
+        'SELECT public.psql_bm25s_try_maintain_index('
+        f"'{SCHEMA}.docs_bm25_idx'::regclass);"
+    )
+    return subprocess.Popen(
+        psql_cmd(args, raw=True) + ['-c', sql],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        cwd=REPO_ROOT,
+    )
+
+
+def insert_while_running(
+    args: argparse.Namespace,
+    maintenance: subprocess.Popen[str],
+) -> int:
+    inserted = 0
+    sleep_s = args.insert_sleep_ms / 1000.0
+
+    for i in range(1, args.insert_attempts + 1):
+        if maintenance.poll() is not None:
+            break
+        doc_id = args.row_count + 1000 + i
+        run_psql(
+            args,
+            f'''
+            INSERT INTO {SCHEMA}.docs VALUES
+                ({doc_id}, ARRAY['tail','carried','delta','{i}']);
+            ''',
+            raw=True,
+        )
+        inserted = i
+        if sleep_s > 0:
+            time.sleep(sleep_s)
+
+    return inserted
+
+
+def wait_maintenance(
+    maintenance: subprocess.Popen[str],
+    timeout: int,
+) -> str:
+    stdout, stderr = maintenance.communicate(timeout=timeout)
+    if maintenance.returncode != 0:
+        sys.stderr.write(stdout)
+        sys.stderr.write(stderr)
+        raise RuntimeError(
+            f'maintenance failed with exit code {maintenance.returncode}'
+        )
+    return stdout.strip()
+
+
+def carried_delta_records(result: str) -> int:
+    match = CARRIED_RE.search(result)
+    if match is None:
+        raise AssertionError(
+            'maintenance result did not expose carried_delta_records: '
+            f'{result}'
+        )
+    return int(match.group(1))
+
+
+def maintenance_state(args: argparse.Namespace) -> str:
+    return run_psql(
+        args,
+        (
+            'SELECT public.psql_bm25s_index_maintenance_state('
+            f"'{SCHEMA}.docs_bm25_idx'::regclass);"
+        ),
+        raw=True,
+    )
+
+
+def assert_clean_state(state: str) -> None:
+    match = STATE_RE.search(state)
+    if match is None:
+        raise AssertionError(f'could not parse maintenance state: {state}')
+    pending_writes, pending_deletes, delta_records = map(int, match.groups())
+    if pending_writes != 0 or pending_deletes != 0 or delta_records != 0:
+        raise AssertionError(f'maintenance state is not clean: {state}')
+
+
+def carried_hit_count(args: argparse.Namespace) -> int:
+    value = run_psql(
+        args,
+        f'''
+        SELECT count(*)
+        FROM public.psql_bm25s_search_tokens(
+            '{SCHEMA}.docs_bm25_idx'::regclass,
+            ARRAY['carried'],
+            20,
+            NULL
+        ) h
+        JOIN {SCHEMA}.docs d ON d.ctid = h.ctid
+        WHERE d.id > {args.row_count + 1000};
+        ''',
+        raw=True,
+    )
+    return int(value)
+
+
+def main() -> None:
+    args = parse_args()
+    setup_schema(args)
+    maintenance: subprocess.Popen[str] | None = None
+
+    try:
+        maintenance = start_maintenance(args)
+        inserted = insert_while_running(args, maintenance)
+        first_result = wait_maintenance(
+            maintenance,
+            args.maintenance_timeout,
+        )
+        maintenance = None
+
+        carried = carried_delta_records(first_result)
+        if carried <= 0:
+            raise AssertionError(
+                'delta-tail smoke did not catch a concurrent delta; '
+                f'inserted_during_maintenance={inserted}, '
+                f'result={first_result}'
+            )
+
+        second_result = run_psql(
+            args,
+            (
+                'SELECT public.psql_bm25s_try_maintain_index('
+                f"'{SCHEMA}.docs_bm25_idx'::regclass);"
+            ),
+            raw=True,
+        )
+        final_state = maintenance_state(args)
+        assert_clean_state(final_state)
+
+        hits = carried_hit_count(args)
+        if hits <= 0:
+            raise AssertionError('carried documents were not searchable')
+
+        print(
+            'query-first eventual delta-tail smoke passed '
+            f'(inserted={inserted}, carried={carried}, '
+            f'second="{second_result}")'
+        )
+    finally:
+        if maintenance is not None and maintenance.poll() is None:
+            maintenance.kill()
+            maintenance.wait()
+        drop_schema(args)
+
+
+if __name__ == '__main__':
+    main()

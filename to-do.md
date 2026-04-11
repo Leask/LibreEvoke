@@ -1,382 +1,255 @@
 # Query-First Eventual Maintenance TODO
 
-This document turns the current bounded fast-overlay discussion into an
-implementation plan.
+This file tracks the short-term closeout for the
+`codex/query-first-eventual-maintenance` branch. It no longer lists the original
+brainstorming plan as open work; completed items are separated from the
+remaining acceptance gates.
 
-Implementation status on `codex/query-first-eventual-maintenance`:
+## Short-Term Target
 
-- opt-in `query_first_eventual` policy plumbing is implemented;
-- stale query fallback is gated behind `maintenance_mode` and
-  `stale_queries`;
-- bounded overlay record/byte/time budgets are implemented for text-like
-  inline overlays, with record/byte budgets also gating int4 overlay loads;
-- unchanged-key update delta skipping is implemented behind
-  `unchanged_update_delta = 'skip'`;
-- `foreground_rebuild = false` prevents foreground writer/query rebuilds
-  under the stale-tolerant policy;
-- `psql_bm25s_maintain_index(regclass)` provides an explicit convergence
-  entry point;
-- local regression and repeated `trec-covid` medium benchmarks were run at
-  each implementation stage.
+Ship an opt-in maintenance policy for large knowledge-base workloads where:
 
-## Goal
+- foreground queries do not wait behind active writer maintenance;
+- foreground writes do not trigger full BM25 rebuilds;
+- stale query results are allowed only for explicitly opted-in indexes;
+- committed maintenance debt eventually converges into a correct base index;
+- interrupted maintenance leaves a readable old index plus retryable debt, not a
+  half-swapped index.
+- background convergence can be self-triggered without requiring pg_cron when
+  an opted-in workload still has write or query traffic.
 
-Support large knowledge-base ingest and backfill workloads where query
-latency and write throughput matter more than immediate real-time BM25
-freshness.
+This target is the staged-maintenance V2 design. The larger generationed
+shadow-payload design is future work, documented in
+[Online Maintenance Future Plan](docs/online-maintenance-future-plan.md).
 
-The target behavior is:
+## Completed Milestones
 
-- foreground writes stay cheap and do not run full index rebuilds;
-- foreground queries stay fast and do not wait on active writer
-  maintenance locks;
-- query results may be temporarily stale only when the index explicitly
-  opts into the new policy;
-- committed maintenance debt is eventually reconciled into a correct base
-  index;
-- interruption during maintenance is safe: a crash, shutdown, or canceled
-  maintenance job must not corrupt table data or the BM25 index structure.
-
-## Non-Goals
-
-- Do not change the default strong/exact maintenance behavior.
-- Do not make existing eager or exact deferred policies silently stale.
-- Do not hide query staleness for callers that selected exact behavior.
-- Do not put heavyweight rebuild work back into normal query execution.
-- Do not rely on one specific scheduler implementation in the core design.
-
-## Compatibility Contract
-
-The new behavior must be opt-in. Existing indexes keep their current
-semantics unless a new policy or reloption is explicitly set.
-
-Required compatibility rules:
-
-- `auto_rebuild_threshold = 0` and equivalent eager policies keep exact
-  query-first behavior as today.
-- Existing deferred policies keep their current semantics unless migrated
-  to the new eventual policy.
-- Existing SQL functions and operators keep their output shape.
-- Existing benchmark paths using `auto_maintain = false` must remain
-  performance-neutral.
-- Existing index storage remains readable; any new metadata must be
-  additive and versioned.
-
-Candidate policy shape:
-
-```sql
-WITH (
-    auto_maintain = true,
-    maintenance_mode = 'query_first_eventual',
-    stale_queries = true,
-    unchanged_update_delta = 'skip',
-    foreground_rebuild = false,
-    query_overlay_max_records = 50000,
-    query_overlay_max_bytes = 16777216,
-    query_overlay_timeout_ms = 25
-)
-```
-
-Names are placeholders. Final naming should match PostgreSQL reloption
-style and the current `auto_rebuild_*` vocabulary.
-
-## Layer 1: Query-First Safety
-
-Purpose: queries should not block behind active writer maintenance.
-
-Current V1 state:
-
-- `psql_bm25s_am_wait_for_pending_maintenance()` can avoid blocking when
-  another transaction owns the maintenance pin.
-- text-like helper search paths can fall back to base-only when writer
-  state is unstable.
-- PubMed title query under a held abstract writer no longer waits for the
-  writer transaction to finish.
-
-TODO:
-
-- [ ] Formalize this as a policy-gated behavior, not an unconditional
-      semantic change for all exact policies.
-- [ ] Expose an internal enum for maintenance mode instead of scattering
-      boolean checks.
-- [ ] Add a clear query decision matrix:
-      exact mode waits or rebuilds according to existing semantics;
-      eventual mode returns base-only when maintenance state is unstable.
-- [ ] Ensure all main helper paths have the same lock behavior:
-      `psql_bm25s_search_tokens_result(...)`,
-      `psql_bm25s_search_query_result(...)`,
-      `psql_bm25s_query_hits(...)`, and prepared-query wrappers.
-- [ ] Decide whether raw operator index scans should expose the same
-      eventual behavior or remain exact-only until a later version.
-- [ ] Add test coverage for active writer + query on:
-      `text[]`, scalar `text`, scalar `varchar`, and fused multi-column
-      text-like indexes.
-
-Correctness requirement:
-
-- In exact policies, no stale fallback is allowed unless that was already
-  the existing behavior.
-- In eventual policies, stale fallback must be intentional and bounded.
-
-## Layer 2: Bounded Overlay
-
-Purpose: committed delta should be queryable without rebuilding the full
-index, but query cost must stay bounded.
-
-Current V1 state:
-
-- text-like delta can be queried by building a small delta-only index and
-  merging top-k results with the base result.
-- `int4[]` currently keeps the old exact full-overlay path.
-- query-side hard budgets are not yet configurable.
-
-TODO:
-
-- [ ] Add reloptions for query-side overlay budgets:
-      `query_overlay_max_records`,
-      `query_overlay_max_bytes`, and optionally
+- [x] Add opt-in `maintenance_mode = 'query_first_eventual'`.
+- [x] Gate stale query fallback behind both `maintenance_mode` and
+      `stale_queries`.
+- [x] Add internal maintenance-mode plumbing.
+- [x] Keep default exact/eager behavior unchanged.
+- [x] Add `foreground_rebuild = false` so foreground queries and writers can
+      leave rebuild work to explicit maintenance.
+- [x] Add `unchanged_update_delta = 'skip'` for non-indexed-column backfills
+      where PostgreSQL reports `indexUnchanged = true`.
+- [x] Record lightweight durable maintenance debt when unchanged-key delta is
+      skipped.
+- [x] Add query overlay budgets:
+      `query_overlay_max_records`, `query_overlay_max_bytes`, and
       `query_overlay_timeout_ms`.
-- [ ] When committed delta is within budget, use bounded overlay.
-- [ ] When committed delta exceeds budget under eventual policy, return
-      base-only and mark the index as needing background refresh.
-- [ ] Keep exact policies exact: if exact mode cannot use bounded overlay
-      safely, it may keep the current rebuild/wait behavior.
-- [ ] Extend bounded overlay to scalar `text` and `varchar` through the
-      same tokenizer path used at build time.
-- [ ] Evaluate whether `int4[]` should get a bounded delta path or remain
-      exact full-overlay in this release.
-- [ ] Add explicit instrumentation for query decisions:
-      base-only, bounded-overlay, exact-overlay, rebuild-triggered,
-      stale-budget-exceeded.
-- [ ] Add SQL-visible maintenance state fields or helper output only if it
-      does not break existing result formats.
+- [x] Use bounded text-like overlays when committed delta stays within budget.
+- [x] Return base-only results under eventual policy when writer state is
+      unstable or overlay budget is exceeded.
+- [x] Preserve exact behavior for non-eventual policies.
+- [x] Add explicit convergence:
+      `psql_bm25s_maintain_index(regclass)`.
+- [x] Add non-blocking scheduler primitive:
+      `psql_bm25s_try_maintain_index(regclass)`.
+- [x] Add database-wide scheduler helper:
+      `psql_bm25s_maintain_due_indexes(max_indexes integer DEFAULT 1)`.
+- [x] Implement staged online-ish rebuild for query-first eventual indexes with
+      `foreground_rebuild = false`.
+- [x] Use a short non-blocking final swap lock.
+- [x] Return retryable no-op results for lock-busy and non-tail-compatible
+      concurrent-change cases.
+- [x] Preserve append-only delta tails created during staging so sustained
+      writes do not force every staged rebuild to be discarded.
+- [x] Document the operational policy in
+      [Query-First Eventual Maintenance](docs/query-first-eventual-maintenance.md).
+- [x] Document the larger future online-maintenance design in
+      [Online Maintenance Future Plan](docs/online-maintenance-future-plan.md).
 
-Correctness requirement:
+## Current Milestone: Self-Triggered Background Maintenance
 
-- Eventual policy may return stale results only when overlay budget is
-  exceeded or writer state is unstable.
-- A successful background refresh must reconcile all committed delta into
-  the base index.
+The next short-term improvement is a no-pg_cron convergence path for the
+query-first eventual policy.
 
-## Layer 3: Silent Convergence
+Design constraints:
 
-Purpose: maintenance debt should converge without making foreground
-queries or writes pay full rebuild cost.
+- keep exact/default indexes unchanged;
+- require an explicit opt-in parameter for self-triggered background work;
+- never make foreground queries or writes wait for the worker;
+- wake the worker from committed write/VACUUM debt only after transaction
+  commit, so the worker never rebuilds from an uncommitted heap snapshot;
+- allow query traffic to wake the worker when it observes pending maintenance
+  debt, so an index can converge even if no new writes arrive;
+- keep worker execution bounded, non-blocking, and retryable;
+- tolerate duplicate worker launches by using the existing short-lock
+  `try_maintain` path and per-backend cooldown;
+- leave pg_cron and external schedulers as optional production tools, not hard
+  dependencies.
 
-Current state:
+Planned implementation steps:
 
-- The extension can refresh/rebuild indexes.
-- Current automatic maintenance can still be tied to foreground writer or
-  reader paths.
-- There is no dedicated background maintenance runner in the extension.
+- [x] Add reloptions for self-triggered background maintenance:
+      `background_maintain`, `background_maintain_cooldown_ms`, and
+      `background_maintain_max_indexes`.
+- [x] Add a dynamic background worker entry point that connects back to the
+      current database and runs bounded due-index maintenance with existing
+      online/staged primitives.
+- [x] Add write/VACUUM commit-time wakeups for opted-in query-first eventual
+      indexes.
+- [x] Add query-path wakeups when a query observes committed pending debt,
+      including the stale/base-result fallback case.
+- [x] Add regression coverage for reloption parsing and policy reporting.
+- [x] Add a local smoke script that proves query-triggered background
+      maintenance converges an index after writes stop.
+- [x] Batch skipped unchanged-key update debt until commit so large backfills
+      do not pay one metapage/WAL update per row.
+- [x] Run build, install, installcheck, the new smoke, and a medium benchmark
+      gate before treating the milestone as complete.
 
-TODO:
+## Short-Term Acceptance Gates
 
-- [ ] Separate foreground debt recording from foreground rebuild.
-- [ ] Add policy support for `foreground_rebuild = false`.
-- [ ] Record committed maintenance debt durably in index metadata.
-- [ ] Provide a maintenance function that can be called by a scheduler:
-      `psql_bm25s_maintain_index(index regclass, budget ...)`.
-- [ ] Provide a database-wide helper:
-      `psql_bm25s_maintain_due_indexes(...)`.
-- [ ] Make the scheduler optional:
-      pg_cron, systemd timer, application cron, or future background
-      worker can call the same SQL helper.
-- [ ] Ensure maintenance work uses transactional staging:
-      build replacement payload first, then atomically swap metadata/pages.
-- [ ] Ensure aborted or interrupted maintenance leaves either:
-      the previous valid base index plus debt, or the new valid base index;
-      never a half-swapped index.
-- [ ] Add stale/debt state transitions:
-      `clean`, `debt_pending`, `maintenance_running`,
-      `maintenance_failed_retryable`.
-- [ ] Add retry behavior that avoids tight failure loops.
+The branch should be considered short-term complete when these gates are true:
 
-Crash-safety requirement:
+- [x] `make -j8` passes with PostgreSQL 18.
+- [x] `make install` passes with PostgreSQL 18.
+- [x] `make installcheck` passes.
+- [x] Upgrade SQL exposes the new functions and reloptions.
+- [x] Regression tests cover option parsing, maintenance helpers, and
+      no-pending/no-tail helper behavior.
+- [x] Local delta-tail concurrency smoke proves staged maintenance can carry at
+      least one concurrent delta tail across the swap.
+- [x] Dedicated delta-tail smoke script is checked in and runnable.
+- [ ] Low-load clean benchmark confirms no stable regression on
+      `psql_bm25s_ids` and `psql_bm25s_text`.
+- [x] New query-first automatic-maintenance benchmark confirms the intended
+      operational win under non-indexed-column backfill pressure. This is not
+      the older auto-rebuild threshold tuning matrix; it specifically validates
+      the new opt-in combination:
+      `maintenance_mode = 'query_first_eventual'`,
+      `foreground_rebuild = false`,
+      `unchanged_update_delta = 'skip'`, bounded stale queries, and explicit or
+      scheduled convergence. The current measured path uses
+      `background_maintain = true` and validates no-pg_cron self-triggered
+      convergence.
+- [x] Write-heavy eventual-policy benchmark script is checked in and runnable.
+- [x] Dedicated staged-maintenance cancellation smoke is checked in and runnable.
 
-- A crash during maintenance must not corrupt heap data.
-- A crash during maintenance must not make the BM25 index unreadable.
-- After restart, the index must either be queryable in stale/base mode or
-  marked as requiring rebuild.
-- Any temporary pages/files used for rebuild must be discoverable and
-  safely discardable or reusable.
+## Current Verification Status
 
-## Unchanged-Key Update Policy
+Verified locally on PostgreSQL 18:
 
-Purpose: avoid making unrelated column updates expensive for BM25 indexes.
+- build passed;
+- install passed;
+- `installcheck` passed;
+- self-triggered background maintenance smoke passed and converged committed
+  debt without an explicit pg_cron call;
+- `scripts/test_query_first_eventual_tail_smoke.py` passed with 250k documents:
+  `inserted=4`, `carried=2`, then a second maintenance pass converged the index
+  to a clean state;
+- `scripts/test_query_first_eventual_cancel_smoke.py` passed with 250k
+  documents: terminating the maintenance backend left the old index readable
+  with retryable debt, then a second maintenance pass converged the index to a
+  clean state;
+- `scripts/benchmark_query_first_eventual_backfill.py` completed the measured
+  100k-document / 20k-update no-pg_cron validation:
+  query-first eventual writer `120.89 ms`, eager writer `172.26 ms`,
+  query-first eventual query p95 `0.93 ms`, p99 `2.11 ms`,
+  `0` timeouts, `0` errors, and background convergence `257.80 ms`;
+- skipped unchanged-key update debt is now transaction-batched before commit,
+  avoiding the previous per-row metapage/WAL update cost;
+- the report is recorded in
+  [Query-First Eventual Background Maintenance Report](docs/performance/reports/query-first-eventual-background-maintenance.md).
 
-Problem:
+Benchmark caveat:
 
-PostgreSQL may call `aminsert()` even when `indexUnchanged = true`.
-For large knowledge-base backfills, a title BM25 index should not copy and
-delta-index title text just because `abstract` or `introduction` changed.
+- the first three current `trec-covid` clean benchmark runs were stable against
+  `/tmp/psql_bm25s_eventual_bench/online_v2_trec`:
+  `ids` avg latency `-1.30%`, qps `+1.57%`; `text` avg latency `-2.86%`,
+  qps `+2.82%`;
+- a fourth clean run after the final write-path batching patch had p95 outliers
+  while Syncthing and other desktop processes were active;
+- the final batching patch only changes the
+  `unchanged_update_delta = 'skip'` write path, but a low-load five-run clean
+  benchmark remains the right release-quality confirmation.
 
-TODO:
+## Remaining Short-Term Work
 
-- [ ] Add opt-in policy for unchanged-key updates:
-      `unchanged_update_delta = 'skip'`.
-- [ ] Under this policy, if `indexUnchanged = true`, do not write a full
-      delta record.
-- [ ] Record lightweight refresh debt instead.
-- [ ] Ensure exact policies keep the existing behavior.
-- [ ] Verify MVCC visibility implications:
-      old TID may become invisible before refresh, so eventual policy may
-      miss the updated row until background convergence.
-- [ ] Document this as stale-but-safe behavior.
-- [ ] Add tests where a non-indexed column update creates no full delta in
-      eventual mode.
-- [ ] Add tests proving a later maintenance pass restores exact results.
+### 1. Low-load benchmark confirmation
 
-Acceptable behavior:
+When the machine is idle enough for benchmark conclusions:
 
-- Eventual mode may temporarily omit rows whose indexed value is unchanged
-  but whose heap TID changed.
-- Eventual mode must not return wrong heap data for a visible TID.
-- Exact mode must not silently adopt this relaxed behavior.
+- target load: preferably below `3` on this 24-core machine;
+- pause heavy sync, backup, browser, and agent workloads if possible;
+- run at least five measured `trec-covid` repeats for:
+  `psql_bm25s_ids` and `psql_bm25s_text`;
+- compare against `/tmp/psql_bm25s_eventual_bench/online_v2_trec`;
+- require no unexplained query regression above `3%`;
+- require no persistent build regression above `5%` without explicit review.
 
-## Benchmark Plan
+### 2. Query-first automatic-maintenance benchmark
 
-Every implementation step must be gated by benchmark comparison against
-`main` or the previous accepted step.
+Use `scripts/benchmark_query_first_eventual_backfill.py` to measure the actual
+production target:
 
-Primary benchmark path:
+- large updates to non-indexed columns;
+- concurrent BM25 queries against the indexed column;
+- old exact/eager automatic maintenance versus the new query-first automatic
+  maintenance policy;
+- writer elapsed time;
+- query p50, p95, p99, and timeout count;
+- pending writes/deletes, delta records, delta bytes;
+- maintenance convergence time.
 
-- Use `scripts/benchmark_pg18_matrix.py`.
-- Use `psql_bm25s_ids` and `psql_bm25s_text`.
-- Use `top_k = 1000`.
-- Use `auto_maintain = false` benchmark indexes for baseline regression
-  protection.
+This benchmark is more important for the feature's value than the clean
+`auto_maintain = false` retrieval benchmark, but it does not replace the clean
+benchmark regression gate.
 
-Datasets:
+This is distinct from the older policy/reloption tuning benchmarks such as
+`benchmark_v2_policy_matrix.py`, which compare eager and deferred rebuild
+threshold parameters. The new script validates the full query-first eventual
+maintenance path for PubMed-like backfills where the indexed title column is not
+changed.
 
-- default medium dataset: `trec-covid`
-  - 171,332 docs
-  - 50 queries
-  - larger than `fiqa` in corpus size, still quick enough locally
-- secondary stability dataset: `fiqa`
-  - 57,638 docs
-  - 6,648 queries
-  - better query-count stability
-- optional larger validation: `webis-touche2020`
-  - 382,545 docs
-  - 49 queries
+Status: completed for the self-triggered background-maintenance milestone with
+100k documents and 20k non-indexed-column updates. Re-run it for release notes
+if the write path, staged maintenance path, or background-worker scheduling
+changes again.
 
-Minimum benchmark gate per implementation step:
+### 3. Cancellation and interruption smoke
 
-- [ ] run one warmup and at least five measured repeats on `fiqa`;
-- [ ] run at least three measured repeats on `trec-covid`;
-- [ ] compare mean and median for:
-      `build_ms`, `avg_ms`, `p50_ms`, `p95_ms`, and `qps`;
-- [ ] no unexplained regression above 3% on clean benchmark query paths;
-- [ ] no persistent build regression above 5% without explicit review;
-- [ ] store raw JSON outputs under `/tmp` or `docs/performance/data/raw`
-      if the result will support a PR claim.
+Add and run a focused staged-maintenance interruption check:
 
-Eventual-policy benchmark path:
+- [x] start staged maintenance on a large enough local table;
+- [x] terminate the maintenance backend before final swap;
+- [x] verify the old base index remains readable;
+- [x] verify maintenance debt remains retryable;
+- [x] rerun maintenance and verify convergence.
 
-- [ ] create a write-heavy benchmark with large non-indexed-column updates.
-- [ ] compare exact/eager policy versus query-first eventual policy.
-- [ ] measure writer elapsed time, query p50/p95/p99, timeout count,
-      pending delta records, pending bytes, and refresh time.
-- [ ] include a crash/interruption simulation:
-      terminate maintenance midway, restart PostgreSQL, verify queryability,
-      then rerun maintenance.
+The existing restart/crash smoke validates persisted mutable state. The focused
+cancellation smoke targets the staged online-ish maintenance path.
 
-## Suggested Implementation Sequence
+## Deferred Near-Term Enhancements
 
-### Step 0: Baseline
+These are useful but not required for the short-term feature closeout:
 
-- [ ] Capture clean `main` benchmark on `fiqa` and `trec-covid`.
-- [ ] Capture current V1 branch benchmark on the same datasets.
-- [ ] Record the results before further changes.
+- add per-run budget parameters to `psql_bm25s_maintain_due_indexes(...)`
+  beyond `max_indexes`;
+- add SQL-visible query-decision instrumentation:
+  base-only, bounded-overlay, exact-overlay, rebuild-triggered,
+  stale-budget-exceeded;
+- expand active-writer tests across `text[]`, scalar `text`, scalar `varchar`,
+  and fused multi-column text-like indexes;
+- decide whether raw operator index scans should expose the same eventual
+  behavior or remain exact-only until a later version;
+- split exact deferred policy into a named `deferred_exact` mode if the current
+  policy vocabulary becomes ambiguous.
 
-### Step 1: Policy Plumbing
+## Future Storage Work
 
-- [ ] Add reloptions and internal maintenance-mode enum.
-- [ ] Keep all existing policies mapped to current behavior.
-- [ ] Add SQL describe function output for policy state if useful.
-- [ ] Regression tests: option parsing and compatibility.
-- [ ] Benchmark gate: clean benchmark must stay neutral.
+Generationed shadow-payload maintenance is intentionally not part of this
+short-term branch. It likely requires:
 
-### Step 2: Query-First Safety Gate
+- active and building generation metadata;
+- generation-tagged pages;
+- a short metadata publish step;
+- old-generation garbage collection;
+- reader lifetime or epoch rules;
+- crash/restart validation for abandoned shadow generations.
 
-- [ ] Restrict stale fallback to eventual policy.
-- [ ] Keep exact policies exact.
-- [ ] Add active-writer concurrency tests for eventual mode.
-- [ ] Benchmark gate: clean benchmark must stay neutral.
-
-### Step 3: Query Overlay Budgets
-
-- [ ] Add configurable query overlay budgets.
-- [ ] Add base-only fallback when budget is exceeded in eventual mode.
-- [ ] Add decision instrumentation.
-- [ ] Benchmark gate: clean benchmark must stay neutral; pending-delta
-      benchmark must avoid timeout.
-
-### Step 4: Unchanged-Key Skip Delta
-
-- [ ] Implement `indexUnchanged` skip behavior only for eventual policy.
-- [ ] Record lightweight debt.
-- [ ] Add tests for non-indexed-column bulk update.
-- [ ] Benchmark gate: write-heavy benchmark should improve materially;
-      clean benchmark must stay neutral.
-
-### Step 5: Maintenance Helper
-
-- [ ] Implement `psql_bm25s_maintain_index(...)`.
-- [ ] Add budgeted maintenance runs.
-- [ ] Add resumable or retryable state transitions.
-- [ ] Test cancellation and retry.
-- [ ] Benchmark gate: maintenance converges without foreground query/write
-      stalls.
-
-### Step 6: Crash/Interruption Safety
-
-- [ ] Add test harness for maintenance interruption.
-- [ ] Kill backend during maintenance.
-- [ ] Restart PostgreSQL.
-- [ ] Verify index remains readable or clearly marked for rebuild.
-- [ ] Verify rerun maintenance restores clean state.
-
-### Step 7: Documentation
-
-- [ ] Document exact policy versus eventual policy.
-- [ ] Document staleness semantics.
-- [ ] Document operational scheduler examples.
-- [ ] Document recommended settings for large RAG/AI knowledge bases.
-- [ ] Document how to monitor pending debt and refresh failures.
-
-## Open Design Questions
-
-- Should exact deferred policy keep full-overlay exactness, or should it
-  be split into `deferred_exact` and `query_first_eventual`?
-- Should bounded overlay use delta-local BM25 scoring, approximate global
-  scoring, or exact merged scoring under a larger budget?
-- Should stale query decisions be visible to SQL callers through optional
-  metadata, logs, or a debug function?
-- Should background maintenance live inside the extension eventually, or
-  remain an external scheduler contract for operational simplicity?
-- How aggressive should `unchanged_update_delta = 'skip'` be for HOT versus
-  non-HOT updates?
-- Should rollback-generated maintenance debt be prevented at source or
-  treated as harmless debt that later refresh clears?
-
-## Current Status Snapshot
-
-As of the bounded fast-overlay V1 branch:
-
-- branch: `codex/bounded-fast-overlay`
-- commit: `58e31e5 Add bounded fast overlay for text deltas`
-- verified:
-  - local regression passed;
-  - local bounded fast-overlay concurrency smoke passed;
-  - `elm` PubMed title query with pending delta returned without timeout;
-  - `elm` title query during held abstract writer returned without waiting
-    for the writer transaction;
-  - clean `fiqa` benchmark showed no query regression on the primary
-    benchmark paths.
-
-Remaining gap:
-
-- V1 improves query safety but does not yet implement the full opt-in
-  query-first eventual maintenance policy described above.
+Continue from
+[Online Maintenance Future Plan](docs/online-maintenance-future-plan.md) when
+starting that storage-format iteration.

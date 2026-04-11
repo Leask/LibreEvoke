@@ -66,10 +66,16 @@ Reloptions:
 - `query_overlay_max_records`
 - `query_overlay_max_bytes`
 - `query_overlay_timeout_ms`
+- `background_maintain`
+- `background_maintain_cooldown_ms`
+- `background_maintain_max_indexes`
 
 These bound how much deferred state can accumulate before consolidation.
 The query overlay limits are applied only when the query-first eventual policy
 is explicitly enabled.
+
+For a full `CREATE INDEX ... WITH (...)` reference, including defaults and
+recommended parameter combinations, see [Index Parameters](index-parameters.md).
 
 ### 4. Exact bounded overlays
 
@@ -98,6 +104,8 @@ Use:
 - `psql_bm25s_recommend_maintenance_policy(regclass, profile text)`
 - `psql_bm25s_index_maintenance_policy_details(regclass)`
 - `psql_bm25s_maintain_index(regclass)`
+- `psql_bm25s_try_maintain_index(regclass)`
+- `psql_bm25s_maintain_due_indexes(max_indexes integer DEFAULT 1)`
 
 Current profiles:
 
@@ -116,6 +124,17 @@ are intended to guide tuning without silently changing semantics.
 stale-tolerant policies. It rebuilds only when pending or stale state exists
 and otherwise returns a no-op result.
 
+`psql_bm25s_try_maintain_index(...)` is safer for unattended schedulers. It does
+not wait for locks. Under query-first eventual policy with
+`foreground_rebuild = false`, it stages the replacement index payload before the
+swap. Append-only delta records that arrive during staging are carried forward
+after the swap. If the short swap lock is busy or the concurrent change is not
+tail-compatible, it returns a retryable no-op result.
+
+`psql_bm25s_maintain_due_indexes(...)` is the database-wide scheduler helper. It
+only scans indexes that explicitly opted into query-first eventual behavior and
+disabled foreground rebuilds.
+
 `psql_bm25s_index_maintenance_policy_details(...)` reports the extended
 reloptions for query-first eventual policies. The older
 `psql_bm25s_index_maintenance_policy(...)` output remains stable.
@@ -124,6 +143,10 @@ Representative benchmark summaries are collected in
 [Mutable Maintenance Benchmarks](performance/mutable-maintenance-benchmarks.md).
 The archived detailed checkpoint report is stored in
 [`performance/reports/index-maintenance-benchmark.md`](performance/reports/index-maintenance-benchmark.md).
+
+For the larger storage-format direction behind a more PostgreSQL-concurrent
+maintenance design, see
+[Online Maintenance Future Plan](online-maintenance-future-plan.md).
 
 ## Current Limitation
 

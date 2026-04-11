@@ -418,6 +418,13 @@ Current maintenance reloptions:
 - `query_overlay_max_records`
 - `query_overlay_max_bytes`
 - `query_overlay_timeout_ms`
+- `background_maintain`
+- `background_maintain_cooldown_ms`
+- `background_maintain_max_indexes`
+
+For the full `CREATE INDEX ... WITH (...)` parameter reference, including
+scoring, scalar-text tokenization, exact maintenance, and query-first eventual
+presets, see [Index Parameters](docs/index-parameters.md).
 
 Current maintenance helpers:
 
@@ -427,6 +434,8 @@ Current maintenance helpers:
 - `psql_bm25s_recommend_maintenance_policy(regclass, profile text)`
 - `psql_bm25s_refresh_index(regclass)`
 - `psql_bm25s_maintain_index(regclass)`
+- `psql_bm25s_try_maintain_index(regclass)`
+- `psql_bm25s_maintain_due_indexes(max_indexes integer DEFAULT 1)`
 
 ## Durability and Replication
 
@@ -521,11 +530,14 @@ Check these links for detailed documentation:
 - [Engineering blog draft](docs/blog.md)
 - [Technical Report](docs/technical-report.md)
 - [API Reference](docs/api-reference.md)
+- [Index Parameters](docs/index-parameters.md)
 - [Supported Input Types](docs/input-types.md)
 - [Query Semantics](docs/query-semantics.md)
 - [Multi-Field Search](docs/multi-field-search.md)
 - [Field-Aware Index Planning](docs/field-aware-index-planning.md)
 - [Mutable Index Maintenance](docs/mutable-index-maintenance.md)
+- [Query-First Eventual Maintenance](docs/query-first-eventual-maintenance.md)
+- [Online Maintenance Future Plan](docs/online-maintenance-future-plan.md)
 - [Performance and Benchmarks](docs/performance/README.md)
 - [Testing and Validation](docs/testing-and-validation.md)
 - [Competitive Analysis](docs/analysis/README.md)
@@ -539,6 +551,7 @@ one more round of local collector tweaks:
 See also:
 
 - [Field-Aware Index Planning](docs/field-aware-index-planning.md)
+- [Online Maintenance Future Plan](docs/online-maintenance-future-plan.md)
 
 1. deeper storage and representation work for lower read-path overhead
 2. stronger heap and `text[]` fetch redesign, especially for phrase- and

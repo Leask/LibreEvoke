@@ -2667,7 +2667,10 @@ CREATE INDEX docs_ids_eventual_policy_bm25_idx
         auto_rebuild_threshold = 1000,
         query_overlay_max_records = 1234,
         query_overlay_max_bytes = 5678,
-        query_overlay_timeout_ms = 9
+        query_overlay_timeout_ms = 9,
+        background_maintain = true,
+        background_maintain_cooldown_ms = 10,
+        background_maintain_max_indexes = 3
     );
 
 COPY (
@@ -2843,6 +2846,54 @@ COPY (
 COPY (
     SELECT public.psql_bm25s_maintain_index(
         'bm25_it.docs_text_eventual_unchanged_bm25_idx'::regclass
+    )
+) TO STDOUT;
+
+CREATE TABLE docs_text_eventual_online (
+    id int primary key,
+    tokens text[] not null
+);
+
+INSERT INTO docs_text_eventual_online VALUES
+    (1, ARRAY['online','base']),
+    (2, ARRAY['online','stable']);
+
+CREATE INDEX docs_text_eventual_online_bm25_idx
+    ON docs_text_eventual_online USING psql_bm25s (tokens)
+    WITH (
+        maintenance_mode = 'query_first_eventual',
+        stale_queries = true,
+        foreground_rebuild = false,
+        auto_rebuild_threshold = 10
+    );
+
+INSERT INTO docs_text_eventual_online VALUES
+    (3, ARRAY['online','delta']);
+
+COPY (
+    SELECT public.psql_bm25s_try_maintain_index(
+        'bm25_it.docs_text_eventual_online_bm25_idx'::regclass
+    )
+) TO STDOUT;
+
+COPY (
+    SELECT public.psql_bm25s_index_maintenance_state(
+        'bm25_it.docs_text_eventual_online_bm25_idx'::regclass
+    )
+) TO STDOUT;
+
+INSERT INTO docs_text_eventual_online VALUES
+    (4, ARRAY['online','cron']);
+
+COPY (
+    SELECT index_oid::text || '|' || result
+    FROM public.psql_bm25s_maintain_due_indexes(10)
+    WHERE index_oid = 'bm25_it.docs_text_eventual_online_bm25_idx'::regclass
+) TO STDOUT;
+
+COPY (
+    SELECT public.psql_bm25s_index_maintenance_state(
+        'bm25_it.docs_text_eventual_online_bm25_idx'::regclass
     )
 ) TO STDOUT;
 

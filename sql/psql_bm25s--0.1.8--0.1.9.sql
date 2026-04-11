@@ -705,6 +705,54 @@ RETURNS text
 AS 'MODULE_PATHNAME', 'psql_bm25s_maintain_index'
 LANGUAGE C VOLATILE PARALLEL UNSAFE;
 
+CREATE FUNCTION psql_bm25s_try_maintain_index(index_name regclass)
+RETURNS text
+AS 'MODULE_PATHNAME', 'psql_bm25s_try_maintain_index'
+LANGUAGE C VOLATILE PARALLEL UNSAFE;
+
+CREATE FUNCTION psql_bm25s_maintain_due_indexes(max_indexes integer DEFAULT 1)
+RETURNS TABLE(index_oid regclass, result text)
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+AS $$
+DECLARE
+    candidate regclass;
+    attempt text;
+    policy text;
+    emitted integer := 0;
+BEGIN
+    IF max_indexes IS NULL OR max_indexes < 1 THEN
+        RETURN;
+    END IF;
+
+    FOR candidate IN
+        SELECT c.oid::regclass
+        FROM pg_class c
+        JOIN pg_am am ON am.oid = c.relam
+        WHERE c.relkind = 'i'
+          AND am.amname = 'psql_bm25s'
+        ORDER BY c.oid
+    LOOP
+        policy := psql_bm25s_index_maintenance_policy_details(candidate);
+        IF policy NOT LIKE '%maintenance_mode=query_first_eventual%'
+           OR policy NOT LIKE '%foreground_rebuild=false%' THEN
+            CONTINUE;
+        END IF;
+
+        attempt := psql_bm25s_try_maintain_index(candidate);
+        IF attempt NOT LIKE '%reason=no_pending%'
+           AND attempt NOT LIKE '%reason=lock_busy%' THEN
+            index_oid := candidate;
+            result := attempt;
+            RETURN NEXT;
+            emitted := emitted + 1;
+            IF emitted >= max_indexes THEN
+                RETURN;
+            END IF;
+        END IF;
+    END LOOP;
+END;
+$$;
+
 CREATE FUNCTION psql_bm25s_index_maintenance_policy_details(index_name regclass)
 RETURNS text
 AS 'MODULE_PATHNAME', 'psql_bm25s_index_maintenance_policy_details'
