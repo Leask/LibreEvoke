@@ -151,7 +151,8 @@ These parameters can only be explicitly set when
 - `psql_bm25s_maintain_index(regclass)` rebuilds when pending or stale state
   exists, and otherwise returns a no-op result.
 - `psql_bm25s_try_maintain_index(regclass)` is the non-blocking scheduler
-  primitive. It returns retryable no-op results when locks are busy.
+  primitive. It returns retryable no-op results when locks are busy or the
+  staged payload is invalidated by non-tail-compatible concurrent changes.
 - `psql_bm25s_maintain_due_indexes(max_indexes integer DEFAULT 1)` scans due
   `eventual` indexes in the current database and calls the same non-blocking
   maintenance primitive.
