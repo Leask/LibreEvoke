@@ -2784,7 +2784,7 @@ COPY (
 DELETE FROM docs_manual_payload_policy
 WHERE id = 2;
 
-VACUUM docs_manual_payload_policy;
+VACUUM (INDEX_CLEANUP ON) docs_manual_payload_policy;
 
 COPY (
     WITH state AS (
@@ -2936,7 +2936,7 @@ CREATE INDEX docs_text_exact_delete_budget_bm25_idx
 DELETE FROM docs_text_exact_delete_budget
 WHERE id = 2;
 
-VACUUM docs_text_exact_delete_budget;
+VACUUM (INDEX_CLEANUP ON) docs_text_exact_delete_budget;
 
 CREATE TEMP TABLE docs_text_exact_delete_before AS
 SELECT d.id, h.score
@@ -3140,7 +3140,7 @@ CREATE INDEX docs_ids_auto_threshold_delete_bm25_idx
 DELETE FROM docs_ids_auto_threshold_delete
 WHERE id = 2;
 
-VACUUM docs_ids_auto_threshold_delete;
+VACUUM (INDEX_CLEANUP ON) docs_ids_auto_threshold_delete;
 
 SELECT public.psql_bm25s_index_maintenance_state(
     'bm25_it.docs_ids_auto_threshold_delete_bm25_idx'::regclass
@@ -3163,7 +3163,7 @@ SELECT public.psql_bm25s_index_maintenance_state(
 DELETE FROM docs_ids_auto
 WHERE id = 5;
 
-VACUUM docs_ids_auto;
+VACUUM (INDEX_CLEANUP ON) docs_ids_auto;
 
 SELECT public.psql_bm25s_index_describe(
     'bm25_it.docs_ids_auto_bm25_idx'::regclass
