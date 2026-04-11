@@ -2742,6 +2742,65 @@ COPY (
     )
 ) TO STDOUT;
 
+CREATE TABLE docs_manual_payload_policy (
+    id int primary key,
+    tokens text[] not null
+);
+
+INSERT INTO docs_manual_payload_policy VALUES
+    (1, ARRAY['manual','base']),
+    (2, ARRAY['manual','delete']);
+
+CREATE INDEX docs_manual_payload_policy_bm25_idx
+    ON docs_manual_payload_policy USING psql_bm25s (tokens)
+    WITH (
+        consistency = 'manual'
+    );
+
+INSERT INTO docs_manual_payload_policy VALUES
+    (3, ARRAY['manual','insert']);
+
+COPY (
+    WITH state AS (
+        SELECT public.psql_bm25s_index_maintenance_state(
+            'bm25_it.docs_manual_payload_policy_bm25_idx'::regclass
+        ) AS value
+    )
+    SELECT
+        value LIKE '%pending_writes=1%' AND
+        value LIKE '%pending_deletes=0%' AND
+        value LIKE '%delta_records=0%' AND
+        value LIKE '%delta_bytes=0%' AND
+        value LIKE '%stale=true%' AS manual_insert_is_lightweight
+    FROM state
+) TO STDOUT;
+
+COPY (
+    SELECT public.psql_bm25s_refresh_index(
+        'bm25_it.docs_manual_payload_policy_bm25_idx'::regclass
+    ) IS NOT NULL AS manual_refresh_ok
+) TO STDOUT;
+
+DELETE FROM docs_manual_payload_policy
+WHERE id = 2;
+
+VACUUM docs_manual_payload_policy;
+
+COPY (
+    WITH state AS (
+        SELECT public.psql_bm25s_index_maintenance_state(
+            'bm25_it.docs_manual_payload_policy_bm25_idx'::regclass
+        ) AS value
+    )
+    SELECT
+        value LIKE '%pending_writes=0%' AND
+        value LIKE '%pending_deletes=1%' AND
+        value LIKE '%delta_records=0%' AND
+        value LIKE '%delta_bytes=0%' AND
+        value LIKE '%stale=true%' AS manual_delete_is_lightweight
+    FROM state
+) TO STDOUT;
+
 CREATE TABLE docs_text_eventual_budget (
     id int primary key,
     tokens text[] not null
