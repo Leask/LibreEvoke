@@ -3084,7 +3084,6 @@ CREATE INDEX docs_ids_eventual_policy_bm25_idx
     WITH (
         consistency = 'eventual',
         foreground_rebuild = false,
-        unchanged_update_delta = 'skip',
         auto_rebuild_threshold = 1000,
         query_overlay_max_records = 1234,
         query_overlay_max_bytes = 5678,
@@ -3098,7 +3097,7 @@ COPY (
         'bm25_it.docs_ids_eventual_policy_bm25_idx'::regclass
     )
 ) TO STDOUT;
-psql_bm25s_maintenance_policy(auto_maintain=true, consistency=eventual, foreground_rebuild=false, unchanged_update_delta=skip, auto_rebuild_threshold=1000, auto_rebuild_delta_bytes=0, auto_rebuild_churn_ratio=0, query_overlay_max_records=1234, query_overlay_max_bytes=5678, query_overlay_timeout_ms=9, background_maintain=true, background_maintain_cooldown_ms=10, background_maintain_max_indexes=3)
+psql_bm25s_maintenance_policy(auto_maintain=true, consistency=eventual, foreground_rebuild=false, auto_rebuild_threshold=1000, auto_rebuild_delta_bytes=0, auto_rebuild_churn_ratio=0, query_overlay_max_records=1234, query_overlay_max_bytes=5678, query_overlay_timeout_ms=9, background_maintain=true, background_maintain_cooldown_ms=10, background_maintain_max_indexes=3)
 CREATE TABLE docs_text_eventual_budget (
     id int primary key,
     tokens text[] not null
@@ -3224,7 +3223,6 @@ CREATE INDEX docs_text_eventual_unchanged_bm25_idx
     WITH (
         consistency = 'eventual',
         foreground_rebuild = false,
-        unchanged_update_delta = 'skip',
         auto_rebuild_threshold = 10
     );
 UPDATE docs_text_eventual_unchanged

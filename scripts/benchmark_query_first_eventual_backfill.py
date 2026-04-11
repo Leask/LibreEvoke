@@ -135,7 +135,6 @@ def setup_database(args: argparse.Namespace) -> None:
         'background_maintain = true, '
         'background_maintain_cooldown_ms = 0, '
         'background_maintain_max_indexes = 1, '
-        "unchanged_update_delta = 'skip', "
         'auto_rebuild_threshold = 1000000, '
         'query_overlay_max_records = 50000, '
         'query_overlay_max_bytes = 16777216, '
@@ -388,7 +387,6 @@ def main() -> None:
         'background_maintain = true, '
         'background_maintain_cooldown_ms = 0, '
         'background_maintain_max_indexes = 1, '
-        "unchanged_update_delta = 'skip', "
         'auto_rebuild_threshold = 1000000, '
         'query_overlay_max_records = 50000, '
         'query_overlay_max_bytes = 16777216, '

@@ -2662,7 +2662,6 @@ CREATE INDEX docs_ids_eventual_policy_bm25_idx
     WITH (
         consistency = 'eventual',
         foreground_rebuild = false,
-        unchanged_update_delta = 'skip',
         auto_rebuild_threshold = 1000,
         query_overlay_max_records = 1234,
         query_overlay_max_bytes = 5678,
@@ -2814,7 +2813,6 @@ CREATE INDEX docs_text_eventual_unchanged_bm25_idx
     WITH (
         consistency = 'eventual',
         foreground_rebuild = false,
-        unchanged_update_delta = 'skip',
         auto_rebuild_threshold = 10
     );
 

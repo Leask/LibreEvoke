@@ -13,7 +13,6 @@ WITH (
     auto_maintain = true,
     consistency = 'eventual',
     foreground_rebuild = false,
-    unchanged_update_delta = 'skip',
     background_maintain = true
 );
 ```
@@ -100,10 +99,10 @@ averaged within normal noise against the accepted
 
 A fourth run after the final patch showed p95 outliers while Syncthing and
 other desktop processes were active. The final patch only changes the
-`unchanged_update_delta = 'skip'` write path, so that noisy clean-read run is
-not treated as evidence of a stable read-path regression. A low-load five-run
-repeat is still recommended before using clean benchmark numbers as release
-evidence.
+eventual-consistency unchanged-update write path, so that noisy clean-read run
+is not treated as evidence of a stable read-path regression. A low-load
+five-run repeat is still recommended before using clean benchmark numbers as
+release evidence.
 
 ## Conclusion
 

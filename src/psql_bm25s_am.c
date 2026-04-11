@@ -97,12 +97,6 @@ typedef enum psql_bm25s_am_consistency
     PSQL_BM25S_AM_CONSISTENCY_EVENTUAL
 } psql_bm25s_am_consistency;
 
-typedef enum psql_bm25s_am_unchanged_update_delta
-{
-    PSQL_BM25S_AM_UNCHANGED_UPDATE_DELTA_RECORD = 0,
-    PSQL_BM25S_AM_UNCHANGED_UPDATE_DELTA_SKIP
-} psql_bm25s_am_unchanged_update_delta;
-
 typedef struct psql_bm25s_am_build_state
 {
     Oid source_type;
@@ -123,7 +117,6 @@ typedef struct psql_bm25s_am_options
     int method;
     int idf_method;
     int consistency;
-    int unchanged_update_delta;
     int auto_rebuild_threshold;
     int auto_rebuild_delta_bytes;
     int query_overlay_max_records;
@@ -635,12 +628,6 @@ static const relopt_enum_elt_def psql_bm25s_consistency_members[] = {
     {NULL, 0}
 };
 
-static const relopt_enum_elt_def psql_bm25s_unchanged_update_delta_members[] = {
-    {"record", PSQL_BM25S_AM_UNCHANGED_UPDATE_DELTA_RECORD},
-    {"skip", PSQL_BM25S_AM_UNCHANGED_UPDATE_DELTA_SKIP},
-    {NULL, 0}
-};
-
 static const relopt_parse_elt psql_bm25s_relopt_elems[] = {
     {"method", RELOPT_TYPE_ENUM, offsetof(psql_bm25s_am_options, method)},
     {"idf_method", RELOPT_TYPE_ENUM, offsetof(psql_bm25s_am_options, idf_method)},
@@ -648,11 +635,6 @@ static const relopt_parse_elt psql_bm25s_relopt_elems[] = {
         "consistency",
         RELOPT_TYPE_ENUM,
         offsetof(psql_bm25s_am_options, consistency)
-    },
-    {
-        "unchanged_update_delta",
-        RELOPT_TYPE_ENUM,
-        offsetof(psql_bm25s_am_options, unchanged_update_delta)
     },
     {
         "auto_rebuild_threshold",
@@ -1615,21 +1597,6 @@ psql_bm25s_am_get_consistency(Relation indexRelation)
 }
 
 static int
-psql_bm25s_am_unchanged_update_delta_mode(Relation indexRelation)
-{
-    psql_bm25s_am_options *options;
-
-    options = (psql_bm25s_am_options *) indexRelation->rd_options;
-    if (options == NULL ||
-        !psql_bm25s_am_relation_has_explicit_reloptions(indexRelation))
-    {
-        return PSQL_BM25S_AM_UNCHANGED_UPDATE_DELTA_RECORD;
-    }
-
-    return options->unchanged_update_delta;
-}
-
-static int
 psql_bm25s_am_rebuild_delta_bytes_threshold(Relation indexRelation)
 {
     psql_bm25s_am_options *options;
@@ -2052,15 +2019,6 @@ psql_bm25s_init_reloptions(void)
         "Query consistency model for pending index maintenance",
         (relopt_enum_elt_def *) psql_bm25s_consistency_members,
         PSQL_BM25S_AM_CONSISTENCY_REALTIME,
-        NULL,
-        AccessExclusiveLock
-    );
-    add_enum_reloption(
-        psql_bm25s_relopt_kind,
-        "unchanged_update_delta",
-        "How unchanged-key updates are represented in deferred deltas",
-        (relopt_enum_elt_def *) psql_bm25s_unchanged_update_delta_members,
-        PSQL_BM25S_AM_UNCHANGED_UPDATE_DELTA_RECORD,
         NULL,
         AccessExclusiveLock
     );
@@ -5522,17 +5480,13 @@ psql_bm25s_am_describe_maintenance_policy_details(Relation indexRelation)
 {
     char *result;
     const char *consistency;
-    const char *unchanged_update_delta;
 
     consistency = psql_bm25s_am_eventual_consistency_enabled(indexRelation) ?
         "eventual" : "realtime";
-    unchanged_update_delta =
-        psql_bm25s_am_unchanged_update_delta_mode(indexRelation) ==
-        PSQL_BM25S_AM_UNCHANGED_UPDATE_DELTA_SKIP ? "skip" : "record";
     result = psprintf(
         "psql_bm25s_maintenance_policy(auto_maintain=%s, "
         "consistency=%s, foreground_rebuild=%s, "
-        "unchanged_update_delta=%s, auto_rebuild_threshold=%d, "
+        "auto_rebuild_threshold=%d, "
         "auto_rebuild_delta_bytes=%d, auto_rebuild_churn_ratio=%.6g, "
         "query_overlay_max_records=%d, query_overlay_max_bytes=%d, "
         "query_overlay_timeout_ms=%d, background_maintain=%s, "
@@ -5542,7 +5496,6 @@ psql_bm25s_am_describe_maintenance_policy_details(Relation indexRelation)
         consistency,
         psql_bm25s_am_foreground_rebuild_enabled(indexRelation) ?
         "true" : "false",
-        unchanged_update_delta,
         psql_bm25s_am_rebuild_threshold(indexRelation),
         psql_bm25s_am_rebuild_delta_bytes_threshold(indexRelation),
         psql_bm25s_am_rebuild_churn_ratio_threshold(indexRelation),
@@ -5969,9 +5922,7 @@ psql_bm25s_aminsert(
 
         if (indexUnchanged &&
             has_index_values &&
-            psql_bm25s_am_eventual_policy_enabled(indexRelation) &&
-            psql_bm25s_am_unchanged_update_delta_mode(indexRelation) ==
-            PSQL_BM25S_AM_UNCHANGED_UPDATE_DELTA_SKIP)
+            psql_bm25s_am_eventual_policy_enabled(indexRelation))
         {
             psql_bm25s_am_note_pending_maintenance_activity(
                 indexRelation,

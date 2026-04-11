@@ -617,7 +617,6 @@ configured with an opt-in query-first eventual policy:
 
 - `consistency = 'eventual'`
 - `foreground_rebuild = false`
-- `unchanged_update_delta = 'skip'`
 - `query_overlay_max_records`
 - `query_overlay_max_bytes`
 - `query_overlay_timeout_ms`

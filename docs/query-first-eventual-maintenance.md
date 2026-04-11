@@ -32,7 +32,6 @@ CREATE INDEX docs_body_bm25_idx
     WITH (
         consistency = 'eventual',
         foreground_rebuild = false,
-        unchanged_update_delta = 'skip',
         auto_rebuild_threshold = 50000,
         query_overlay_max_records = 50000,
         query_overlay_max_bytes = 16777216,
@@ -56,11 +55,11 @@ the write path:
 
 - `foreground_rebuild = false` prevents foreground queries and writers from
   doing full rebuild work.
-- `unchanged_update_delta = 'skip'` avoids writing full delta payloads for
-  updates where PostgreSQL reports the indexed value as unchanged.
-  The skipped unchanged-key debt is aggregated inside the writer transaction
-  and flushed to the metapage once before commit, so large non-indexed-column
-  backfills do not pay one metapage/WAL update per row.
+- eventual consistency avoids writing full delta payloads for updates where
+  PostgreSQL reports the indexed value as unchanged. The skipped unchanged-key
+  debt is aggregated inside the writer transaction and flushed to the metapage
+  once before commit, so large non-indexed-column backfills do not pay one
+  metapage/WAL update per row.
 - `query_overlay_max_records`, `query_overlay_max_bytes`, and
   `query_overlay_timeout_ms` keep small pending deltas visible without turning
   query latency into an unbounded maintenance path.
@@ -77,7 +76,7 @@ the write path:
 The preset separates the index lifecycle into three operational paths:
 
 - foreground write path: record pending maintenance, skip unchanged indexed
-  payloads when configured, and request a worker only after commit;
+  payloads under eventual consistency, and request a worker only after commit;
 - foreground query path: use a bounded overlay when the pending state fits the
   query budget, otherwise return the stable base-index result, and fire a
   cooldown-limited worker wakeup when committed debt is observed;
@@ -91,9 +90,6 @@ The preset separates the index lifecycle into three operational paths:
   query-first policy.
 - `foreground_rebuild`: `true` by default. When disabled under the eventual
   policy, writers and queries leave consolidation work to explicit maintenance.
-- `unchanged_update_delta`: `record` by default. `skip` avoids writing delta
-  payloads for updates where PostgreSQL reports that indexed values did not
-  change.
 - `query_overlay_max_records`: maximum pending delta records a query may merge
   inline under the eventual policy. `0` disables inline overlay.
 - `query_overlay_max_bytes`: maximum pending delta bytes a query may merge
@@ -127,11 +123,11 @@ Eventual consistency:
 - optionally wakes a dynamic background worker when committed debt is observed
   and `background_maintain = true`
 
-For unchanged-key updates, `unchanged_update_delta = 'skip'` avoids storing a
-delta payload for indexed text that PostgreSQL reports as unchanged. This is
-useful for backfills that update unrelated columns on very large tables. Under
-the query-first eventual policy, this lightweight debt is batched until commit
-before it becomes visible to background maintenance.
+For unchanged-key updates, eventual consistency avoids storing a delta payload
+for indexed text that PostgreSQL reports as unchanged. This is useful for
+backfills that update unrelated columns on very large tables. This lightweight
+debt is batched until commit before it becomes visible to background
+maintenance.
 
 ## Convergence
 

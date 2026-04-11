@@ -46,7 +46,6 @@ WITH (
     auto_maintain = true,
     consistency = 'eventual',
     foreground_rebuild = false,
-    unchanged_update_delta = 'skip',
     auto_rebuild_threshold = 50000,
     query_overlay_max_records = 50000,
     query_overlay_max_bytes = 16777216,
@@ -63,10 +62,10 @@ queries are more latency-sensitive than immediate post-write freshness:
 - `consistency = 'eventual'` makes the stale-tolerant trade-off explicit.
 - `foreground_rebuild = false` prevents foreground reads or writes from doing a
   full rebuild.
-- `unchanged_update_delta = 'skip'` avoids payload work when PostgreSQL reports
-  that the indexed value did not change, which is useful for backfills that
-  update unrelated columns. Query-first eventual indexes batch this lightweight
-  debt until commit instead of updating the metapage once per row.
+- eventual consistency avoids payload work when PostgreSQL reports that the
+  indexed value did not change, which is useful for backfills that update
+  unrelated columns. Query-first eventual indexes batch this lightweight debt
+  until commit instead of updating the metapage once per row.
 - `query_overlay_*` keeps small pending deltas useful without letting query
   latency grow without bound.
 - scheduled `psql_bm25s_try_maintain_index(...)` or
@@ -153,7 +152,6 @@ These parameters control how mutable indexes react to `INSERT`, `UPDATE`,
 | `auto_rebuild_threshold` | `0` | Pending write/delete count that makes automatic foreground maintenance eligible in realtime policies. `0` means no count-based deferral. |
 | `auto_rebuild_delta_bytes` | `0` | Pending delta-byte threshold for foreground maintenance in realtime policies. `0` disables the byte threshold. |
 | `auto_rebuild_churn_ratio` | `0.0` | Pending change count divided by indexed document count. A positive value triggers foreground maintenance when churn reaches that ratio. |
-| `unchanged_update_delta` | `'record'` | Controls updates where PostgreSQL reports indexed values as unchanged. `'record'` keeps the conservative delta record; `'skip'` records maintenance debt without storing a full delta payload. Under query-first eventual mode, skipped unchanged-key debt is batched until commit. |
 
 In realtime mode, threshold-bounded deferral still preserves exact committed
 query results because canonical reads use a bounded base-plus-delta overlay or

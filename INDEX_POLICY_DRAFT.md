@@ -7,9 +7,9 @@ three user-facing policies.
 
 | Policy | Equivalent policy parameters | Optional parameters and defaults |
 | --- | --- | --- |
-| `realtime` | `auto_maintain = true`<br>`consistency = 'realtime'`<br>`foreground_rebuild = true`<br>`background_maintain = false`<br>`unchanged_update_delta = 'record'` | `auto_rebuild_threshold = 0`<br>`auto_rebuild_delta_bytes = 0`<br>`auto_rebuild_churn_ratio = 0.0`<br>`unchanged_update_delta = 'record'` |
-| `auto` | `auto_maintain = true`<br>`consistency = 'eventual'`<br>`foreground_rebuild = false`<br>`background_maintain = true`<br>`unchanged_update_delta = 'skip'` | `query_overlay_max_records = 50000`<br>`query_overlay_max_bytes = 16777216`<br>`query_overlay_timeout_ms = 25`<br>`background_maintain_cooldown_ms = 60000`<br>`background_maintain_max_indexes = 1`<br>`unchanged_update_delta = 'skip'` |
-| `manual` | `auto_maintain = true`<br>`consistency = 'eventual'`<br>`foreground_rebuild = false`<br>`background_maintain = false`<br>`unchanged_update_delta = 'record'` | `query_overlay_max_records = 50000`<br>`query_overlay_max_bytes = 16777216`<br>`query_overlay_timeout_ms = 25`<br>`unchanged_update_delta = 'record'`<br>`stale_notice = true`<br>`stale_notice_min_interval_ms = 60000` |
+| `realtime` | `auto_maintain = true`<br>`consistency = 'realtime'`<br>`foreground_rebuild = true`<br>`background_maintain = false` | `auto_rebuild_threshold = 0`<br>`auto_rebuild_delta_bytes = 0`<br>`auto_rebuild_churn_ratio = 0.0` |
+| `auto` | `auto_maintain = true`<br>`consistency = 'eventual'`<br>`foreground_rebuild = false`<br>`background_maintain = true` | `query_overlay_max_records = 50000`<br>`query_overlay_max_bytes = 16777216`<br>`query_overlay_timeout_ms = 25`<br>`background_maintain_cooldown_ms = 60000`<br>`background_maintain_max_indexes = 1` |
+| `manual` | `auto_maintain = true`<br>`consistency = 'eventual'`<br>`foreground_rebuild = false`<br>`background_maintain = false` | `query_overlay_max_records = 50000`<br>`query_overlay_max_bytes = 16777216`<br>`query_overlay_timeout_ms = 25`<br>`stale_notice = true`<br>`stale_notice_min_interval_ms = 60000` |
 
 ## Notes
 

@@ -31,8 +31,9 @@ shadow-payload design is future work, documented in
 - [x] Keep default realtime/eager behavior unchanged.
 - [x] Add `foreground_rebuild = false` so foreground queries and writers can
       leave rebuild work to explicit maintenance.
-- [x] Add `unchanged_update_delta = 'skip'` for non-indexed-column backfills
-      where PostgreSQL reports `indexUnchanged = true`.
+- [x] Make eventual consistency skip full delta payloads for
+      non-indexed-column backfills where PostgreSQL reports
+      `indexUnchanged = true`.
 - [x] Record lightweight durable maintenance debt when unchanged-key delta is
       skipped.
 - [x] Add query overlay budgets:
@@ -120,9 +121,8 @@ The branch should be considered short-term complete when these gates are true:
       the older auto-rebuild threshold tuning matrix; it specifically validates
       the new opt-in combination:
       `consistency = 'eventual'`,
-      `foreground_rebuild = false`,
-      `unchanged_update_delta = 'skip'`, bounded stale query behavior, and
-      explicit or scheduled convergence. The current measured path uses
+      `foreground_rebuild = false`, bounded stale query behavior, and explicit
+      or scheduled convergence. The current measured path uses
       `background_maintain = true` and validates no-pg_cron self-triggered
       convergence.
 - [x] Write-heavy eventual-policy benchmark script is checked in and runnable.
@@ -162,9 +162,9 @@ Benchmark caveat:
   qps `+2.82%`;
 - a fourth clean run after the final write-path batching patch had p95 outliers
   while Syncthing and other desktop processes were active;
-- the final batching patch only changes the
-  `unchanged_update_delta = 'skip'` write path, but a low-load five-run clean
-  benchmark remains the right release-quality confirmation.
+- the final batching patch only changes the eventual-consistency
+  unchanged-update write path, but a low-load five-run clean benchmark remains
+  the right release-quality confirmation.
 
 ## Remaining Short-Term Work
 

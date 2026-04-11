@@ -58,7 +58,6 @@ Reloptions:
 
 - `consistency`
 - `foreground_rebuild`
-- `unchanged_update_delta`
 - `auto_rebuild_threshold`
 - `auto_rebuild_delta_bytes`
 - `auto_rebuild_churn_ratio`
