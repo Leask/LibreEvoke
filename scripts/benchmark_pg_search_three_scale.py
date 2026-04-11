@@ -267,7 +267,7 @@ def benchmark_psql_bm25s_ids(
                     b = 0.75,
                     delta = 0.5,
                     create_empty_token = true,
-                    auto_maintain = false
+                    consistency = 'manual'
                 )
                 """
             )

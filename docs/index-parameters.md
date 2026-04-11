@@ -26,7 +26,6 @@ For ordinary mutable tables, start with the default policy:
 
 ```sql
 WITH (
-    auto_maintain = true,
     consistency = 'realtime',
     foreground_rebuild = true
 )
@@ -43,7 +42,6 @@ eventual policy:
 
 ```sql
 WITH (
-    auto_maintain = true,
     consistency = 'eventual',
     foreground_rebuild = false,
     auto_rebuild_threshold = 50000,
@@ -99,12 +97,15 @@ For mostly static indexes that are refreshed by an explicit job:
 
 ```sql
 WITH (
-    auto_maintain = false
+    consistency = 'manual'
 )
 ```
 
-Writes mark the index stale. Run `psql_bm25s_refresh_index(...)` or
-`REINDEX INDEX` before serving canonical BM25 queries again.
+Writes mark the index stale instead of recording exact delta payloads or
+starting automatic convergence. Queries still run against the current base
+index and emit a stale-index `NOTICE`. Run
+`psql_bm25s_refresh_index(...)`, `psql_bm25s_maintain_index(...)`, or
+`REINDEX INDEX` to restore fresh BM25 results.
 
 ## Scoring Parameters
 
@@ -147,8 +148,7 @@ These parameters control how mutable indexes react to `INSERT`, `UPDATE`,
 
 | Parameter | Default | Meaning |
 | --- | --- | --- |
-| `auto_maintain` | `true` | Enables automatic maintenance tracking for writes. When disabled, writes mark the index stale and explicit refresh is required. |
-| `consistency` | `'realtime'` | Selects query consistency for pending maintenance. `'realtime'` preserves strong freshness; `'eventual'` allows bounded stale results so foreground work can stay fast. |
+| `consistency` | `'realtime'` | Selects the maintenance consistency model. `'realtime'` preserves strong freshness and may maintain in foreground paths. `'eventual'` records maintenance debt and allows bounded stale results so foreground work can stay fast. `'manual'` marks writes stale and requires explicit maintenance. |
 | `auto_rebuild_threshold` | `0` | Pending write/delete count that makes automatic foreground maintenance eligible in realtime policies. `0` means no count-based deferral. |
 | `auto_rebuild_delta_bytes` | `0` | Pending delta-byte threshold for foreground maintenance in realtime policies. `0` disables the byte threshold. |
 | `auto_rebuild_churn_ratio` | `0.0` | Pending change count divided by indexed document count. A positive value triggers foreground maintenance when churn reaches that ratio. |
@@ -159,10 +159,8 @@ perform required foreground maintenance.
 
 ## Query-First Eventual Parameters
 
-These parameters are only allowed to weaken foreground read behavior when all
-of the following are true:
+These parameters are only allowed to weaken foreground read behavior when:
 
-- `auto_maintain = true`
 - `consistency = 'eventual'`
 
 That explicit consistency setting prevents accidental weakening of realtime

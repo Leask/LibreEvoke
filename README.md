@@ -327,8 +327,9 @@ Related docs:
 - [Multi-Field Search](docs/multi-field-search.md)
 - [Query-First Eventual Maintenance](docs/query-first-eventual-maintenance.md)
 
-If you want the highest and most stable search-path performance, you can
-disable automatic maintenance and manage index refresh manually instead:
+If you want the highest and most stable search-path performance for a mostly
+static benchmark or batch-refreshed corpus, use manual consistency and refresh
+explicitly:
 
 ```sql
 DROP INDEX IF EXISTS docs_bm25_idx;
@@ -338,7 +339,7 @@ CREATE INDEX docs_bm25_idx
     WITH (
         method = 'lucene',
         idf_method = 'lucene',
-        auto_maintain = false
+        consistency = 'manual'
     );
 
 SELECT psql_bm25s_refresh_index('docs_bm25_idx'::regclass);
@@ -407,7 +408,6 @@ single-payload `bm25s`-style storage approach.
 
 Current maintenance reloptions:
 
-- `auto_maintain`
 - `consistency`
 - `foreground_rebuild`
 - `auto_rebuild_threshold`

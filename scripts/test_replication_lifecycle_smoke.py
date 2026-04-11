@@ -335,7 +335,6 @@ def main() -> None:
                     WITH (
                         method = 'lucene',
                         idf_method = 'lucene',
-                        auto_maintain = true,
                         auto_rebuild_threshold = 10
                     )
                     '''
@@ -411,7 +410,7 @@ def main() -> None:
                     WITH (
                         method = 'lucene',
                         idf_method = 'lucene',
-                        auto_maintain = false
+                        consistency = 'manual'
                     )
                     '''
                 )

@@ -10,14 +10,13 @@ with:
 
 ```sql
 WITH (
-    auto_maintain = true,
     consistency = 'eventual',
     foreground_rebuild = false,
     background_maintain = true
 );
 ```
 
-Default exact indexes and `auto_maintain = false` benchmark indexes are not
+Default exact indexes and `consistency = 'manual'` benchmark indexes are not
 intended to change behavior.
 
 ## Implementation Summary
@@ -86,7 +85,7 @@ The clean benchmark used `trec-covid` with:
 
 - `psql_bm25s_ids`
 - `psql_bm25s_text`
-- `auto_maintain = false`
+- `consistency = 'manual'`
 
 The first three current runs, before the final write-path batching patch,
 averaged within normal noise against the accepted

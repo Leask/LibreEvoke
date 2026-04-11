@@ -124,7 +124,7 @@ def setup_table(
     cur: psycopg.Cursor,
     table_name: str,
     docs: list[tuple[int, list[int]]],
-    auto_maintain: bool,
+    consistency: str = 'realtime',
     auto_rebuild_threshold: int = 0,
 ) -> None:
     cur.execute(f'DROP TABLE IF EXISTS {table_name} CASCADE')
@@ -140,30 +140,18 @@ def setup_table(
         f'INSERT INTO {table_name} (id, token_ids) VALUES (%s, %s)',
         docs,
     )
-    if auto_maintain:
-        cur.execute(
-            f'''
-            CREATE INDEX {table_name}_bm25_idx
-                ON {table_name} USING psql_bm25s (token_ids)
-                WITH (
-                    method = 'lucene',
-                    idf_method = 'lucene',
-                    auto_rebuild_threshold = {auto_rebuild_threshold}
-                )
-            '''
-        )
-    else:
-        cur.execute(
-            f'''
-            CREATE INDEX {table_name}_bm25_idx
-                ON {table_name} USING psql_bm25s (token_ids)
-                WITH (
-                    method = 'lucene',
-                    idf_method = 'lucene',
-                    auto_maintain = false
-                )
-            '''
-        )
+    cur.execute(
+        f'''
+        CREATE INDEX {table_name}_bm25_idx
+            ON {table_name} USING psql_bm25s (token_ids)
+            WITH (
+                method = 'lucene',
+                idf_method = 'lucene',
+                consistency = '{consistency}',
+                auto_rebuild_threshold = {auto_rebuild_threshold}
+            )
+        '''
+    )
 
 
 def main() -> None:
@@ -194,28 +182,25 @@ def main() -> None:
     with psycopg.connect(f'dbname={DB_NAME}') as conn:
         with conn.cursor() as cur:
             cur.execute('CREATE EXTENSION psql_bm25s')
-            setup_table(cur, 'docs_manual', docs, auto_maintain=False)
-            setup_table(cur, 'docs_auto', docs, auto_maintain=True)
-            setup_table(cur, 'docs_auto_txn', docs, auto_maintain=True)
+            setup_table(cur, 'docs_manual', docs, consistency='manual')
+            setup_table(cur, 'docs_auto', docs)
+            setup_table(cur, 'docs_auto_txn', docs)
             setup_table(
                 cur,
                 'docs_auto_threshold_update',
                 docs,
-                auto_maintain=True,
                 auto_rebuild_threshold=200,
             )
             setup_table(
                 cur,
                 'docs_auto_threshold',
                 docs,
-                auto_maintain=True,
                 auto_rebuild_threshold=200,
             )
             setup_table(
                 cur,
                 'docs_auto_threshold_delete',
                 docs,
-                auto_maintain=True,
                 auto_rebuild_threshold=200,
             )
             conn.commit()

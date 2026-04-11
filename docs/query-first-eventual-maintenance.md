@@ -42,9 +42,8 @@ CREATE INDEX docs_body_bm25_idx
     );
 ```
 
-The policy is active only when all of these conditions are true:
+The stale-tolerant query-first behavior is active only when:
 
-- `auto_maintain = true`
 - `consistency = 'eventual'`
 
 This keeps the stale-tolerant behavior behind one explicit consistency setting.
@@ -86,8 +85,8 @@ The preset separates the index lifecycle into three operational paths:
 
 ## Reloptions
 
-- `consistency`: `realtime` by default, or `eventual` for the opt-in
-  query-first policy.
+- `consistency`: `realtime` by default, `eventual` for the opt-in
+  query-first policy, or `manual` for explicit refresh-only maintenance.
 - `foreground_rebuild`: `true` by default. When disabled under the eventual
   policy, writers and queries leave consolidation work to explicit maintenance.
 - `query_overlay_max_records`: maximum pending delta records a query may merge

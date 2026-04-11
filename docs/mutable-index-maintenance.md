@@ -12,7 +12,7 @@ Reflect `INSERT`, `UPDATE`, and `DELETE` automatically while keeping:
 
 ## Mainline Behavior
 
-With `auto_maintain = true`:
+With `consistency = 'realtime'` or `consistency = 'eventual'`:
 
 - `INSERT` and `UPDATE` are reflected automatically
 - repeated writes in one top-level transaction are batched
@@ -25,14 +25,15 @@ The default consistency is realtime. Query-first eventual behavior is opt-in
 and is documented separately in
 [Query-First Eventual Maintenance](query-first-eventual-maintenance.md).
 
-With `auto_maintain = false`:
+With `consistency = 'manual'`:
 
 - `INSERT` and `UPDATE` mark the index stale
-- canonical reads refuse to run on stale indexes
+- canonical reads emit a stale-index `NOTICE` and continue against the current
+  base index
 - `DELETE` remains queryable until `VACUUM`
 - `VACUUM` marks the index stale
 - `psql_bm25s_refresh_index(...)` or `REINDEX INDEX` restores exact
-  queryability
+  query freshness
 
 ## Current Design Pieces
 

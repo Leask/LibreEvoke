@@ -94,7 +94,8 @@ typedef enum psql_bm25s_am_build_mode
 typedef enum psql_bm25s_am_consistency
 {
     PSQL_BM25S_AM_CONSISTENCY_REALTIME = 0,
-    PSQL_BM25S_AM_CONSISTENCY_EVENTUAL
+    PSQL_BM25S_AM_CONSISTENCY_EVENTUAL,
+    PSQL_BM25S_AM_CONSISTENCY_MANUAL
 } psql_bm25s_am_consistency;
 
 typedef struct psql_bm25s_am_build_state
@@ -129,7 +130,6 @@ typedef struct psql_bm25s_am_options
     double b;
     double delta;
     bool create_empty_token;
-    bool auto_maintain;
     bool foreground_rebuild;
     bool background_maintain;
     bool text_lowercase;
@@ -450,7 +450,7 @@ static void psql_bm25s_am_read_meta(
 );
 static void psql_bm25s_am_load_payload(
     Relation indexRelation,
-    bool include_flags,
+    bool suppress_stale_warning,
     psql_bm25s_am_payload *payload_out
 );
 static void psql_bm25s_am_replacement_free(
@@ -625,6 +625,7 @@ static const relopt_enum_elt_def psql_bm25s_method_members[] = {
 static const relopt_enum_elt_def psql_bm25s_consistency_members[] = {
     {"realtime", PSQL_BM25S_AM_CONSISTENCY_REALTIME},
     {"eventual", PSQL_BM25S_AM_CONSISTENCY_EVENTUAL},
+    {"manual", PSQL_BM25S_AM_CONSISTENCY_MANUAL},
     {NULL, 0}
 };
 
@@ -683,11 +684,6 @@ static const relopt_parse_elt psql_bm25s_relopt_elems[] = {
         "create_empty_token",
         RELOPT_TYPE_BOOL,
         offsetof(psql_bm25s_am_options, create_empty_token)
-    },
-    {
-        "auto_maintain",
-        RELOPT_TYPE_BOOL,
-        offsetof(psql_bm25s_am_options, auto_maintain)
     },
     {
         "foreground_rebuild",
@@ -1551,21 +1547,6 @@ psql_bm25s_am_next_rebuild_count(Relation indexRelation)
     return meta.rebuild_count + 1;
 }
 
-static bool
-psql_bm25s_am_auto_maintain_enabled(Relation indexRelation)
-{
-    psql_bm25s_am_options *options;
-
-    options = (psql_bm25s_am_options *) indexRelation->rd_options;
-    if (options == NULL ||
-        !psql_bm25s_am_relation_has_explicit_reloptions(indexRelation))
-    {
-        return true;
-    }
-
-    return options->auto_maintain;
-}
-
 static int
 psql_bm25s_am_rebuild_threshold(Relation indexRelation)
 {
@@ -1594,6 +1575,28 @@ psql_bm25s_am_get_consistency(Relation indexRelation)
     }
 
     return options->consistency;
+}
+
+static bool
+psql_bm25s_am_maintenance_tracking_enabled(Relation indexRelation)
+{
+    return psql_bm25s_am_get_consistency(indexRelation) !=
+        PSQL_BM25S_AM_CONSISTENCY_MANUAL;
+}
+
+static const char *
+psql_bm25s_am_consistency_name(Relation indexRelation)
+{
+    switch (psql_bm25s_am_get_consistency(indexRelation))
+    {
+        case PSQL_BM25S_AM_CONSISTENCY_REALTIME:
+            return "realtime";
+        case PSQL_BM25S_AM_CONSISTENCY_EVENTUAL:
+            return "eventual";
+        case PSQL_BM25S_AM_CONSISTENCY_MANUAL:
+            return "manual";
+    }
+    return "realtime";
 }
 
 static int
@@ -1681,8 +1684,7 @@ psql_bm25s_am_eventual_consistency_enabled(Relation indexRelation)
 static bool
 psql_bm25s_am_eventual_policy_enabled(Relation indexRelation)
 {
-    return psql_bm25s_am_auto_maintain_enabled(indexRelation) &&
-        psql_bm25s_am_eventual_consistency_enabled(indexRelation);
+    return psql_bm25s_am_eventual_consistency_enabled(indexRelation);
 }
 
 static bool
@@ -1748,8 +1750,7 @@ psql_bm25s_am_background_maintain_max_indexes(Relation indexRelation)
 static bool
 psql_bm25s_am_background_policy_active(Relation indexRelation)
 {
-    return psql_bm25s_am_auto_maintain_enabled(indexRelation) &&
-        psql_bm25s_am_eventual_policy_enabled(indexRelation) &&
+    return psql_bm25s_am_eventual_policy_enabled(indexRelation) &&
         !psql_bm25s_am_foreground_rebuild_enabled(indexRelation) &&
         psql_bm25s_am_background_maintain_enabled(indexRelation);
 }
@@ -1945,7 +1946,7 @@ psql_bm25s_am_query_overlay_timed_out(
 static bool
 psql_bm25s_am_is_eager_refresh_policy(Relation indexRelation)
 {
-    return psql_bm25s_am_auto_maintain_enabled(indexRelation) &&
+    return psql_bm25s_am_maintenance_tracking_enabled(indexRelation) &&
         psql_bm25s_am_rebuild_threshold(indexRelation) <= 0 &&
         psql_bm25s_am_rebuild_delta_bytes_threshold(indexRelation) <= 0 &&
         psql_bm25s_am_rebuild_churn_ratio_threshold(indexRelation) <= 0.0;
@@ -2130,13 +2131,6 @@ psql_bm25s_init_reloptions(void)
     );
     add_bool_reloption(
         psql_bm25s_relopt_kind,
-        "auto_maintain",
-        "Automatically rebuild the BM25 index after INSERT or UPDATE",
-        true,
-        AccessExclusiveLock
-    );
-    add_bool_reloption(
-        psql_bm25s_relopt_kind,
         "foreground_rebuild",
         "Allow foreground writers or queries to rebuild pending indexes",
         true,
@@ -2212,15 +2206,13 @@ static void
 psql_bm25s_am_read_params(
     Relation indexRelation,
     psql_bm25s_params *params_out,
-    bool *create_empty_token_out,
-    bool *auto_maintain_out
+    bool *create_empty_token_out
 )
 {
     psql_bm25s_am_options *options;
 
     Assert(params_out != NULL);
     Assert(create_empty_token_out != NULL);
-    Assert(auto_maintain_out != NULL);
 
     params_out->method = PSQL_BM25S_METHOD_LUCENE;
     params_out->idf_method = PSQL_BM25S_METHOD_LUCENE;
@@ -2228,7 +2220,6 @@ psql_bm25s_am_read_params(
     params_out->b = 0.75f;
     params_out->delta = 0.5f;
     *create_empty_token_out = true;
-    *auto_maintain_out = true;
 
     options = (psql_bm25s_am_options *) indexRelation->rd_options;
     if (options == NULL ||
@@ -2243,7 +2234,6 @@ psql_bm25s_am_read_params(
     params_out->b = (float) options->b;
     params_out->delta = (float) options->delta;
     *create_empty_token_out = options->create_empty_token;
-    *auto_maintain_out = options->auto_maintain;
 }
 
 static int
@@ -4461,7 +4451,6 @@ psql_bm25s_am_cache_load_overlay(
 )
 {
     bool create_empty_token = true;
-    bool auto_maintain = true;
     psql_bm25s_am_payload payload = {0};
     psql_bm25s_index base_index;
     psql_bm25s_index overlay_index;
@@ -4485,10 +4474,8 @@ psql_bm25s_am_cache_load_overlay(
     psql_bm25s_am_read_params(
         indexRelation,
         &base_index.params,
-        &create_empty_token,
-        &auto_maintain
+        &create_empty_token
     );
-    (void) auto_maintain;
 
     psql_bm25s_am_load_payload(indexRelation, false, &payload);
     status = psql_bm25s_deserialize_index(
@@ -4967,7 +4954,7 @@ psql_bm25s_am_read_meta(
 static void
 psql_bm25s_am_load_payload(
     Relation indexRelation,
-    bool allow_stale,
+    bool suppress_stale_warning,
     psql_bm25s_am_payload *payload_out
 )
 {
@@ -4980,13 +4967,18 @@ psql_bm25s_am_load_payload(
     memset(payload_out, 0, sizeof(*payload_out));
     psql_bm25s_am_read_meta(indexRelation, &payload_out->meta);
 
-    if (!allow_stale &&
+    if (!suppress_stale_warning &&
         (payload_out->meta.flags & PSQL_BM25S_AM_FLAG_STALE) != 0)
     {
         ereport(
-            ERROR,
-            (errmsg("psql_bm25s index is stale"),
-             errhint("Run REINDEX INDEX on this index before querying it."))
+            NOTICE,
+            (
+                errmsg("psql_bm25s index is stale"),
+                errhint(
+                    "Run psql_bm25s_maintain_index or REINDEX INDEX "
+                    "to refresh it."
+                )
+            )
         );
     }
 
@@ -5237,7 +5229,7 @@ psql_bm25s_am_get_cached_index(
     psql_bm25s_am_flush_pending_refresh_oid(RelationGetRelid(indexRelation));
     psql_bm25s_am_read_meta(indexRelation, &meta);
     psql_bm25s_am_request_background_maintenance(indexRelation, &meta);
-    if (psql_bm25s_am_auto_maintain_enabled(indexRelation) &&
+    if (psql_bm25s_am_maintenance_tracking_enabled(indexRelation) &&
         psql_bm25s_am_meta_has_pending_maintenance(&meta))
     {
         maintenance_stable =
@@ -5279,10 +5271,13 @@ psql_bm25s_am_get_cached_index(
     if ((meta.flags & PSQL_BM25S_AM_FLAG_STALE) != 0)
     {
         ereport(
-            ERROR,
+            NOTICE,
             (
                 errmsg("psql_bm25s index is stale"),
-                errhint("Run REINDEX INDEX on this index before querying it.")
+                errhint(
+                    "Run psql_bm25s_maintain_index or REINDEX INDEX "
+                    "to refresh it."
+                )
             )
         );
     }
@@ -5302,7 +5297,7 @@ psql_bm25s_am_get_cached_index(
 
     memset(&payload, 0, sizeof(payload));
     psql_bm25s_index_init(&index);
-    psql_bm25s_am_load_payload(indexRelation, false, &payload);
+    psql_bm25s_am_load_payload(indexRelation, true, &payload);
     status = psql_bm25s_deserialize_index(
         payload.index_bytes,
         payload.index_bytes_len,
@@ -5466,8 +5461,8 @@ psql_bm25s_am_describe_maintenance_policy(Relation indexRelation)
     char *result;
 
     result = psprintf(
-        "psql_bm25s_maintenance_policy(auto_maintain=%s, auto_rebuild_threshold=%d, auto_rebuild_delta_bytes=%d, auto_rebuild_churn_ratio=%.6g)",
-        psql_bm25s_am_auto_maintain_enabled(indexRelation) ? "true" : "false",
+        "psql_bm25s_maintenance_policy(consistency=%s, auto_rebuild_threshold=%d, auto_rebuild_delta_bytes=%d, auto_rebuild_churn_ratio=%.6g)",
+        psql_bm25s_am_consistency_name(indexRelation),
         psql_bm25s_am_rebuild_threshold(indexRelation),
         psql_bm25s_am_rebuild_delta_bytes_threshold(indexRelation),
         psql_bm25s_am_rebuild_churn_ratio_threshold(indexRelation)
@@ -5479,21 +5474,17 @@ static text *
 psql_bm25s_am_describe_maintenance_policy_details(Relation indexRelation)
 {
     char *result;
-    const char *consistency;
 
-    consistency = psql_bm25s_am_eventual_consistency_enabled(indexRelation) ?
-        "eventual" : "realtime";
     result = psprintf(
-        "psql_bm25s_maintenance_policy(auto_maintain=%s, "
-        "consistency=%s, foreground_rebuild=%s, "
+        "psql_bm25s_maintenance_policy(consistency=%s, "
+        "foreground_rebuild=%s, "
         "auto_rebuild_threshold=%d, "
         "auto_rebuild_delta_bytes=%d, auto_rebuild_churn_ratio=%.6g, "
         "query_overlay_max_records=%d, query_overlay_max_bytes=%d, "
         "query_overlay_timeout_ms=%d, background_maintain=%s, "
         "background_maintain_cooldown_ms=%d, "
         "background_maintain_max_indexes=%d)",
-        psql_bm25s_am_auto_maintain_enabled(indexRelation) ? "true" : "false",
-        consistency,
+        psql_bm25s_am_consistency_name(indexRelation),
         psql_bm25s_am_foreground_rebuild_enabled(indexRelation) ?
         "true" : "false",
         psql_bm25s_am_rebuild_threshold(indexRelation),
@@ -5534,7 +5525,6 @@ psql_bm25s_am_recommend_maintenance_policy(
     const char *recommended;
     const char *reason;
     const char *confidence;
-    bool auto_maintain;
     int threshold;
     int delta_bytes_threshold;
     double churn_ratio_threshold;
@@ -5544,7 +5534,6 @@ psql_bm25s_am_recommend_maintenance_policy(
     char *result;
 
     psql_bm25s_am_read_meta(indexRelation, &meta);
-    auto_maintain = psql_bm25s_am_auto_maintain_enabled(indexRelation);
     threshold = psql_bm25s_am_rebuild_threshold(indexRelation);
     delta_bytes_threshold =
         psql_bm25s_am_rebuild_delta_bytes_threshold(indexRelation);
@@ -5559,11 +5548,13 @@ psql_bm25s_am_recommend_maintenance_policy(
     {
         canonical_profile = "balanced";
         recommended =
-            "WITH (auto_maintain = true, auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 50000, auto_rebuild_churn_ratio = 0.05)";
+            "WITH (consistency = 'realtime', auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 50000, auto_rebuild_churn_ratio = 0.05)";
         reason =
             "the broader local policy matrix currently favors the tuned deferred preset as the default benchmark-backed choice, but repeat runs show real workload sensitivity";
         confidence = "medium";
-        matches_current = auto_maintain &&
+        matches_current =
+            psql_bm25s_am_get_consistency(indexRelation) ==
+            PSQL_BM25S_AM_CONSISTENCY_REALTIME &&
             threshold > 0 &&
             delta_bytes_threshold > 0 &&
             churn_ratio_threshold > 0.0;
@@ -5572,11 +5563,13 @@ psql_bm25s_am_recommend_maintenance_policy(
     {
         canonical_profile = "small_mixed_churn";
         recommended =
-            "WITH (auto_maintain = true, auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 50000, auto_rebuild_churn_ratio = 0.05)";
+            "WITH (consistency = 'realtime', auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 50000, auto_rebuild_churn_ratio = 0.05)";
         reason =
             "smaller local mixed-churn benchmarks favored a bytes-plus-churn deferred policy among deferred presets";
         confidence = "medium";
-        matches_current = auto_maintain &&
+        matches_current =
+            psql_bm25s_am_get_consistency(indexRelation) ==
+            PSQL_BM25S_AM_CONSISTENCY_REALTIME &&
             threshold > 0 &&
             delta_bytes_threshold > 0 &&
             churn_ratio_threshold > 0.0;
@@ -5585,11 +5578,13 @@ psql_bm25s_am_recommend_maintenance_policy(
     {
         canonical_profile = "heavy_mixed_churn";
         recommended =
-            "WITH (auto_maintain = true, auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 50000, auto_rebuild_churn_ratio = 0.05)";
+            "WITH (consistency = 'realtime', auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 50000, auto_rebuild_churn_ratio = 0.05)";
         reason =
             "the broader local policy matrix favored the tuned deferred preset for heavy mixed churn, but repeat runs showed no single deferred policy winning consistently";
         confidence = "low";
-        matches_current = auto_maintain &&
+        matches_current =
+            psql_bm25s_am_get_consistency(indexRelation) ==
+            PSQL_BM25S_AM_CONSISTENCY_REALTIME &&
             threshold > 0 &&
             delta_bytes_threshold > 0 &&
             churn_ratio_threshold > 0.0;
@@ -5598,11 +5593,13 @@ psql_bm25s_am_recommend_maintenance_policy(
     {
         canonical_profile = "heavy_insert_skew";
         recommended =
-            "WITH (auto_maintain = true, auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 40000)";
+            "WITH (consistency = 'realtime', auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 40000)";
         reason =
             "repeatable heavy insert-skew benchmarks favored the simpler bytes-bounded deferred policy in all deferred repeats";
         confidence = "high";
-        matches_current = auto_maintain &&
+        matches_current =
+            psql_bm25s_am_get_consistency(indexRelation) ==
+            PSQL_BM25S_AM_CONSISTENCY_REALTIME &&
             threshold > 0 &&
             delta_bytes_threshold == 40000 &&
             psql_bm25s_am_double_eq(churn_ratio_threshold, 0.0);
@@ -5611,11 +5608,13 @@ psql_bm25s_am_recommend_maintenance_policy(
     {
         canonical_profile = "longrun_mixed_churn";
         recommended =
-            "WITH (auto_maintain = true, auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 50000, auto_rebuild_churn_ratio = 0.09)";
+            "WITH (consistency = 'realtime', auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 50000, auto_rebuild_churn_ratio = 0.09)";
         reason =
             "the heavier long-run mixed-churn benchmark favored a slightly more relaxed deferred preset in two of three repeats";
         confidence = "medium";
-        matches_current = auto_maintain &&
+        matches_current =
+            psql_bm25s_am_get_consistency(indexRelation) ==
+            PSQL_BM25S_AM_CONSISTENCY_REALTIME &&
             threshold > 0 &&
             delta_bytes_threshold > 0 &&
             churn_ratio_threshold > 0.0 &&
@@ -5625,10 +5624,13 @@ psql_bm25s_am_recommend_maintenance_policy(
     {
         canonical_profile = "query_first";
         recommended =
-            "WITH (auto_maintain = true, auto_rebuild_threshold = 0)";
+            "WITH (consistency = 'realtime', auto_rebuild_threshold = 0)";
         reason = "query-first local guidance favors realtime eager reads";
         confidence = "high";
-        matches_current = auto_maintain && threshold == 0;
+        matches_current =
+            psql_bm25s_am_get_consistency(indexRelation) ==
+            PSQL_BM25S_AM_CONSISTENCY_REALTIME &&
+            threshold == 0;
         if (pending_total > 0)
         {
             refresh_now = true;
@@ -5639,11 +5641,13 @@ psql_bm25s_am_recommend_maintenance_policy(
     {
         canonical_profile = "write_tolerant_query_first";
         recommended =
-            "WITH (auto_maintain = true, auto_rebuild_threshold = 1000)";
+            "WITH (consistency = 'realtime', auto_rebuild_threshold = 1000)";
         reason =
             "count-only deferred maintenance minimizes write amplification while exact reads still use bounded overlays";
         confidence = "medium";
-        matches_current = auto_maintain &&
+        matches_current =
+            psql_bm25s_am_get_consistency(indexRelation) ==
+            PSQL_BM25S_AM_CONSISTENCY_REALTIME &&
             threshold > 0 &&
             delta_bytes_threshold == 0 &&
             psql_bm25s_am_double_eq(churn_ratio_threshold, 0.0);
@@ -5726,7 +5730,6 @@ psql_bm25s_am_build_replacement(
     psql_bm25s_am_build_state build_state;
     psql_bm25s_params params;
     bool create_empty_token;
-    bool auto_maintain;
     psql_bm25s_index index;
     psql_bm25s_status status;
     uint8_t *index_bytes = NULL;
@@ -5756,10 +5759,8 @@ psql_bm25s_am_build_replacement(
     psql_bm25s_am_read_params(
         indexRelation,
         &params,
-        &create_empty_token,
-        &auto_maintain
+        &create_empty_token
     );
-    (void) auto_maintain;
     psql_bm25s_index_init(&index);
 
     heap_tuples = table_index_build_scan(
@@ -5909,7 +5910,7 @@ psql_bm25s_aminsert(
     (void) checkUnique;
 
     psql_bm25s_init_reloptions();
-    if (psql_bm25s_am_auto_maintain_enabled(indexRelation))
+    if (psql_bm25s_am_maintenance_tracking_enabled(indexRelation))
     {
         psql_bm25s_am_insert_state *state;
         int rebuild_threshold;
@@ -6030,7 +6031,7 @@ psql_bm25s_aminsertcleanup(Relation indexRelation, IndexInfo *indexInfo)
     psql_bm25s_am_insert_state *state;
 
     psql_bm25s_init_reloptions();
-    if (!psql_bm25s_am_auto_maintain_enabled(indexRelation))
+    if (!psql_bm25s_am_maintenance_tracking_enabled(indexRelation))
     {
         return;
     }
@@ -6185,7 +6186,7 @@ psql_bm25s_ambulkdelete(
             uint32 pending_delete_tuples = 0;
 
             psql_bm25s_am_read_meta(info->index, &meta);
-            if (psql_bm25s_am_auto_maintain_enabled(info->index) &&
+            if (psql_bm25s_am_maintenance_tracking_enabled(info->index) &&
                 psql_bm25s_am_rebuild_threshold(info->index) > 0 &&
                 callback != NULL)
             {
@@ -6222,7 +6223,7 @@ psql_bm25s_ambulkdelete(
             }
         }
 
-        if (psql_bm25s_am_auto_maintain_enabled(info->index))
+        if (psql_bm25s_am_maintenance_tracking_enabled(info->index))
         {
             if (psql_bm25s_am_rebuild_threshold(info->index) <= 0)
             {
@@ -6260,7 +6261,7 @@ psql_bm25s_amvacuumcleanup(
     stats = &vacuum_stats->base;
 
     if (!info->analyze_only &&
-        psql_bm25s_am_auto_maintain_enabled(info->index) &&
+        psql_bm25s_am_maintenance_tracking_enabled(info->index) &&
         psql_bm25s_am_eventual_policy_enabled(info->index) &&
         !psql_bm25s_am_foreground_rebuild_enabled(info->index))
     {
@@ -6275,7 +6276,7 @@ psql_bm25s_amvacuumcleanup(
     }
 
     if (!info->analyze_only &&
-        psql_bm25s_am_auto_maintain_enabled(info->index) &&
+        psql_bm25s_am_maintenance_tracking_enabled(info->index) &&
         (psql_bm25s_am_rebuild_threshold(info->index) <= 0 ||
          vacuum_stats->needs_refresh))
     {

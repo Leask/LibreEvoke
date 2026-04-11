@@ -195,7 +195,7 @@ production target:
 - maintenance convergence time.
 
 This benchmark is more important for the feature's value than the clean
-`auto_maintain = false` retrieval benchmark, but it does not replace the clean
+`consistency = 'manual'` retrieval benchmark, but it does not replace the clean
 benchmark regression gate.
 
 This is distinct from the older policy/reloption tuning benchmarks such as

@@ -1996,7 +1996,7 @@ CREATE INDEX docs_ids_bm25_idx
         b = 0.75,
         delta = 0.5,
         create_empty_token = true,
-        auto_maintain = false
+        consistency = 'manual'
     );
 
 SELECT public.psql_bm25s_index_describe('bm25_it.docs_ids_bm25_idx'::regclass);
@@ -2004,23 +2004,27 @@ SELECT public.psql_bm25s_index_maintenance_state(
     'bm25_it.docs_ids_bm25_idx'::regclass
 );
 
-SELECT id, score
-FROM public.psql_bm25s_search_ids(
-    'bm25_it.docs_ids_bm25_idx'::regclass,
-    ARRAY[0,2],
-    3,
-    NULL
-) h
-JOIN bm25_it.docs_ids d ON d.ctid = h.ctid
-ORDER BY score DESC, id;
+COPY (
+    SELECT id::text || '|' || score::text
+    FROM public.psql_bm25s_search_ids(
+        'bm25_it.docs_ids_bm25_idx'::regclass,
+        ARRAY[0,2],
+        3,
+        NULL
+    ) h
+    JOIN bm25_it.docs_ids d ON d.ctid = h.ctid
+    ORDER BY score DESC, id
+) TO STDOUT;
 
-SELECT *
-FROM public.psql_bm25s_search_ids_result(
-    'bm25_it.docs_ids_bm25_idx'::regclass,
-    ARRAY[0,2],
-    3,
-    NULL
-);
+COPY (
+    SELECT doc_ids::text || '|' || scores::text
+    FROM public.psql_bm25s_search_ids_result(
+        'bm25_it.docs_ids_bm25_idx'::regclass,
+        ARRAY[0,2],
+        3,
+        NULL
+    )
+) TO STDOUT;
 
 SET enable_seqscan = off;
 SET enable_sort = off;
@@ -2044,28 +2048,34 @@ SELECT public.psql_bm25s_index_describe('bm25_it.docs_ids_bm25_idx'::regclass);
 SELECT public.psql_bm25s_index_maintenance_state(
     'bm25_it.docs_ids_bm25_idx'::regclass
 );
-SELECT public.psql_bm25s_recommend_maintenance_policy(
-    'bm25_it.docs_ids_bm25_idx'::regclass,
-    'query_first'
-);
+COPY (
+    SELECT public.psql_bm25s_recommend_maintenance_policy(
+        'bm25_it.docs_ids_bm25_idx'::regclass,
+        'query_first'
+    )
+) TO STDOUT;
 
-SELECT id, score
-FROM public.psql_bm25s_search_ids(
-    'bm25_it.docs_ids_bm25_idx'::regclass,
-    ARRAY[0,2],
-    3,
-    NULL
-) h
-JOIN bm25_it.docs_ids d ON d.ctid = h.ctid
-ORDER BY score DESC, id;
+COPY (
+    SELECT id::text || '|' || score::text
+    FROM public.psql_bm25s_search_ids(
+        'bm25_it.docs_ids_bm25_idx'::regclass,
+        ARRAY[0,2],
+        3,
+        NULL
+    ) h
+    JOIN bm25_it.docs_ids d ON d.ctid = h.ctid
+    ORDER BY score DESC, id
+) TO STDOUT;
 
-SELECT *
-FROM public.psql_bm25s_search_ids_result(
-    'bm25_it.docs_ids_bm25_idx'::regclass,
-    ARRAY[0,2],
-    3,
-    NULL
-);
+COPY (
+    SELECT doc_ids::text || '|' || scores::text
+    FROM public.psql_bm25s_search_ids_result(
+        'bm25_it.docs_ids_bm25_idx'::regclass,
+        ARRAY[0,2],
+        3,
+        NULL
+    )
+) TO STDOUT;
 
 SELECT public.psql_bm25s_refresh_index('bm25_it.docs_ids_bm25_idx'::regclass);
 SELECT public.psql_bm25s_index_describe('bm25_it.docs_ids_bm25_idx'::regclass);
@@ -2208,7 +2218,6 @@ INSERT INTO docs_text_eager_unchanged VALUES
 CREATE INDEX docs_text_eager_unchanged_bm25_idx
     ON docs_text_eager_unchanged USING psql_bm25s (tokens)
     WITH (
-        auto_maintain = true,
         auto_rebuild_threshold = 0,
         auto_rebuild_delta_bytes = 0,
         auto_rebuild_churn_ratio = 0
@@ -2263,7 +2272,6 @@ CREATE INDEX docs_expr_eager_commit_bm25_idx
         )
     )
     WITH (
-        auto_maintain = true,
         auto_rebuild_threshold = 0,
         auto_rebuild_delta_bytes = 0,
         auto_rebuild_churn_ratio = 0
@@ -2311,7 +2319,7 @@ WITH (
     b = 0.75,
     delta = 0.5,
     create_empty_token = true,
-    auto_maintain = false
+    consistency = 'manual'
 );
 
 COPY (
@@ -2452,10 +2460,12 @@ INSERT INTO docs_ids_auto_threshold VALUES (5, ARRAY[0,4]);
 SELECT public.psql_bm25s_index_maintenance_state(
     'bm25_it.docs_ids_auto_threshold_bm25_idx'::regclass
 );
-SELECT public.psql_bm25s_recommend_maintenance_policy(
-    'bm25_it.docs_ids_auto_threshold_bm25_idx'::regclass,
-    'write_tolerant_query_first'
-);
+COPY (
+    SELECT public.psql_bm25s_recommend_maintenance_policy(
+        'bm25_it.docs_ids_auto_threshold_bm25_idx'::regclass,
+        'write_tolerant_query_first'
+    )
+) TO STDOUT;
 
 SELECT *
 FROM public.psql_bm25s_search_ids_result(
@@ -2582,14 +2592,18 @@ INSERT INTO docs_ids_auto_threshold_bytes VALUES (5, ARRAY[0,4]);
 SELECT public.psql_bm25s_index_maintenance_state(
     'bm25_it.docs_ids_auto_threshold_bytes_bm25_idx'::regclass
 );
-SELECT public.psql_bm25s_recommend_maintenance_policy(
-    'bm25_it.docs_ids_auto_threshold_bytes_bm25_idx'::regclass,
-    'heavy_mixed_churn'
-);
-SELECT public.psql_bm25s_recommend_maintenance_policy(
-    'bm25_it.docs_ids_auto_threshold_bytes_bm25_idx'::regclass,
-    'heavy_insert_skew'
-);
+COPY (
+    SELECT public.psql_bm25s_recommend_maintenance_policy(
+        'bm25_it.docs_ids_auto_threshold_bytes_bm25_idx'::regclass,
+        'heavy_mixed_churn'
+    )
+) TO STDOUT;
+COPY (
+    SELECT public.psql_bm25s_recommend_maintenance_policy(
+        'bm25_it.docs_ids_auto_threshold_bytes_bm25_idx'::regclass,
+        'heavy_insert_skew'
+    )
+) TO STDOUT;
 COPY (
     SELECT public.psql_bm25s_index_maintenance_policy(
         'bm25_it.docs_ids_auto_threshold_bytes_bm25_idx'::regclass
@@ -2634,14 +2648,18 @@ INSERT INTO docs_ids_auto_threshold_ratio VALUES (5, ARRAY[0,4]);
 SELECT public.psql_bm25s_index_maintenance_state(
     'bm25_it.docs_ids_auto_threshold_ratio_bm25_idx'::regclass
 );
-SELECT public.psql_bm25s_recommend_maintenance_policy(
-    'bm25_it.docs_ids_auto_threshold_ratio_bm25_idx'::regclass,
-    'small_mixed_churn'
-);
-SELECT public.psql_bm25s_recommend_maintenance_policy(
-    'bm25_it.docs_ids_auto_threshold_ratio_bm25_idx'::regclass,
-    'longrun_mixed_churn'
-);
+COPY (
+    SELECT public.psql_bm25s_recommend_maintenance_policy(
+        'bm25_it.docs_ids_auto_threshold_ratio_bm25_idx'::regclass,
+        'small_mixed_churn'
+    )
+) TO STDOUT;
+COPY (
+    SELECT public.psql_bm25s_recommend_maintenance_policy(
+        'bm25_it.docs_ids_auto_threshold_ratio_bm25_idx'::regclass,
+        'longrun_mixed_churn'
+    )
+) TO STDOUT;
 COPY (
     SELECT public.psql_bm25s_index_maintenance_policy(
         'bm25_it.docs_ids_auto_threshold_ratio_bm25_idx'::regclass

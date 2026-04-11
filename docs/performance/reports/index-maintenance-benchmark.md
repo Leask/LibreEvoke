@@ -4,11 +4,11 @@ Date: 2026-03-23
 
 ## Scope
 
-This benchmark compares the current maintenance variants of the same
+This benchmark compares the maintenance variants of the same
 `psql_bm25s` build on the same local PostgreSQL instance:
 
-- default automatic maintenance: `auto_maintain = true`
-- legacy manual mode: `auto_maintain = false`
+- default realtime maintenance: `consistency = 'realtime'`
+- manual refresh mode: `consistency = 'manual'`
 - threshold-deferred automatic maintenance:
   `auto_rebuild_threshold > 0`
 
@@ -59,9 +59,9 @@ Write-side timing:
 - automatic vacuum after deletes: `23.89 ms`
 - thresholded vacuum after deletes: `5.87 ms`
 
-The new auto-maintain transaction metric is important: batching an
+The new maintenance transaction metric is important: batching an
 insert and an update into one transaction now costs less than two
-separate auto-maintain write batches, because the branch rebuilds once
+separate realtime-maintenance write batches, because the branch rebuilds once
 at commit instead of once per statement.
 
 Threshold scheduling result:
@@ -133,8 +133,8 @@ retrieval path still uses the same cached deserialized index state, and
 the new insert-only threshold path now keeps exact reads cheap too.
 
 The cost moved to writes and vacuum, which is intentional for this
-maintenance-first slice. `auto_maintain = true` still performs exact
-full rebuilds for the conservative paths, but the current design now has two
+maintenance-first slice. Realtime maintenance still performs exact full
+rebuilds for the conservative paths, but the current design now has two
 important improvements on top of that:
 
 - batched `INSERT` / `UPDATE` rebuild scheduling across one top-level

@@ -110,7 +110,7 @@ exact path:
 - `k1 = 1.5`
 - `b = 0.75`
 - `delta = 0.5`
-- `auto_maintain = false`
+- `consistency = 'manual'`
 
 ## SIMD Microbenchmark
 
