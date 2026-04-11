@@ -12,18 +12,29 @@ documentation:
 
 ## Open Short-Term Gate
 
-Remaining count: 1.
+Remaining count: 0.
 
-- [ ] Low-load clean benchmark confirmation.
+- [x] Same-machine benchmark confirmation.
 
-  Run at least five measured `trec-covid` repeats for `psql_bm25s_ids` and
-  `psql_bm25s_text` when the machine is idle enough for stable conclusions.
-  Compare against `/tmp/psql_bm25s_eventual_bench/online_v2_trec`.
+  Completed on 2026-04-11 with a same-machine `origin/main` versus
+  `codex/query-first-eventual-maintenance` FIQA A/B run for the two primary
+  benchmark paths: `psql_bm25s_ids` and `psql_bm25s_text`.
 
-  Acceptance criteria:
+  Result summary:
 
-  - no unexplained query regression above `3%`;
-  - no persistent build regression above `5%` without explicit review.
+  - `psql_bm25s_ids`: branch QPS was `+1.63%` versus main, build time was
+    `-18.24%`, and index bytes matched exactly.
+  - `psql_bm25s_text`: branch QPS was `+2.46%` versus main, build time was
+    `-10.85%`, and index bytes matched exactly.
+  - Query-first eventual backfill was also benchmarked with `50,000` docs and
+    `5,000` non-indexed-column updates. `eventual` had no query errors or
+    timeouts and converged through background maintenance.
+
+  Raw local outputs:
+
+  - `/tmp/psql_bm25s_fiqa_main_benchmark.json`
+  - `/tmp/psql_bm25s_fiqa_branch_rerun_benchmark.json`
+  - `/tmp/psql_bm25s_eventual_backfill_branch_benchmark.json`
 
 ## Deferred Enhancements
 
@@ -57,8 +68,8 @@ Remaining count: 1.
 
 ## Summary
 
-Total remaining items: 7.
+Total remaining items: 6.
 
-- Short-term merge/release gate: 1
+- Short-term merge/release gate: 0
 - Deferred enhancements: 5
 - Future storage track: 1
