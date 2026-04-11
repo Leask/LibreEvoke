@@ -1477,6 +1477,10 @@ psql_bm25s_am_wait_for_pending_maintenance(
     {
         return true;
     }
+    if (RecoveryInProgress())
+    {
+        return true;
+    }
 
     index_oid = RelationGetRelid(indexRelation);
     if (psql_bm25s_am_has_pinned_maintenance(index_oid))
@@ -5417,8 +5421,9 @@ psql_bm25s_am_get_cached_index(
             maintenance_stable &&
             !psql_bm25s_am_can_use_delta_overlay(&meta))
         {
-            if (!eventual_policy ||
-                psql_bm25s_am_foreground_maintenance_enabled(indexRelation))
+            if (!RecoveryInProgress() &&
+                (!eventual_policy ||
+                 psql_bm25s_am_foreground_maintenance_enabled(indexRelation)))
             {
                 psql_bm25s_am_rebuild_index_oid(
                     RelationGetRelid(indexRelation)
