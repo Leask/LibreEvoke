@@ -2975,6 +2975,13 @@ JOIN bm25_it.docs_text_exact_delete_budget d ON d.ctid = h.ctid
 WHERE h.score > 0;
 
 COPY (
+    SELECT b.id, b.score, a.score, a.score - b.score AS score_delta
+    FROM docs_text_exact_delete_before b
+    JOIN docs_text_exact_delete_after a USING (id)
+    ORDER BY b.id
+) TO STDOUT;
+
+COPY (
     SELECT
         count(*) = 1 AS ids_match,
         bool_and(abs(b.score - a.score) < 0.000001) AS scores_match
