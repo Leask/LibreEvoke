@@ -77,6 +77,16 @@ def measure_query(
     )
 
 
+def maintenance_state(cur: psycopg.Cursor, index_name: str) -> str:
+    cur.execute(
+        '''
+        SELECT public.psql_bm25s_index_maintenance_state(%s::regclass)
+        ''',
+        (index_name,),
+    )
+    return str(cur.fetchone()[0])
+
+
 def insert_rows(cur: psycopg.Cursor, table_name: str, rows: list[tuple[int, list[int]]]) -> float:
     start = time.perf_counter()
     cur.executemany(
@@ -244,6 +254,10 @@ def main() -> None:
             except Exception as exc:  # pragma: no cover
                 manual_insert_error = str(exc).splitlines()[0]
                 conn.rollback()
+            manual_state_after_insert_query = maintenance_state(
+                cur,
+                'docs_manual_bm25_idx',
+            )
 
             cur.execute(
                 "SELECT public.psql_bm25s_refresh_index('docs_manual_bm25_idx'::regclass)"
@@ -279,6 +293,10 @@ def main() -> None:
             except Exception as exc:  # pragma: no cover
                 manual_update_error = str(exc).splitlines()[0]
                 conn.rollback()
+            manual_state_after_update_query = maintenance_state(
+                cur,
+                'docs_manual_bm25_idx',
+            )
 
             cur.execute(
                 "SELECT public.psql_bm25s_refresh_index('docs_manual_bm25_idx'::regclass)"
@@ -320,6 +338,10 @@ def main() -> None:
             except Exception as exc:  # pragma: no cover
                 manual_delete_vacuum_error = str(exc).splitlines()[0]
                 conn.rollback()
+            manual_state_after_delete_vacuum_query = maintenance_state(
+                cur,
+                'docs_manual_bm25_idx',
+            )
 
             cur.execute(
                 "SELECT public.psql_bm25s_refresh_index('docs_manual_bm25_idx'::regclass)"
@@ -503,11 +525,13 @@ def main() -> None:
         'manual_insert_ms': manual_insert_ms,
         'auto_insert_ms': auto_insert_ms,
         'manual_query_after_insert': manual_insert_error,
+        'manual_state_after_insert_query': manual_state_after_insert_query,
         'manual_after_insert_refresh': manual_after_insert.__dict__,
         'auto_after_insert': auto_after_insert.__dict__,
         'manual_update_ms': manual_update_ms,
         'auto_update_ms': auto_update_ms,
         'manual_query_after_update': manual_update_error,
+        'manual_state_after_update_query': manual_state_after_update_query,
         'manual_after_update_refresh': manual_after_update.__dict__,
         'auto_after_update': auto_after_update.__dict__,
         'manual_delete_ms': manual_delete_ms,
@@ -517,6 +541,8 @@ def main() -> None:
         'manual_vacuum_ms': manual_vacuum_ms,
         'auto_vacuum_ms': auto_vacuum_ms,
         'manual_query_after_delete_vacuum': manual_delete_vacuum_error,
+        'manual_state_after_delete_vacuum_query':
+            manual_state_after_delete_vacuum_query,
         'manual_after_delete_refresh': manual_after_delete_refresh.__dict__,
         'auto_after_delete_vacuum': auto_after_delete_vacuum.__dict__,
         'auto_txn_insert_update_ms': auto_txn_insert_update_ms,
