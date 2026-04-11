@@ -21,8 +21,8 @@ With `auto_maintain = true`:
 - `DELETE` stays visibility-correct immediately
 - normal `VACUUM` materializes exact delete tombstones
 
-The default mode is exact. Query-first eventual behavior is opt-in and is
-documented separately in
+The default consistency is realtime. Query-first eventual behavior is opt-in
+and is documented separately in
 [Query-First Eventual Maintenance](query-first-eventual-maintenance.md).
 
 With `auto_maintain = false`:
@@ -56,8 +56,7 @@ Tracked on the metapage:
 
 Reloptions:
 
-- `maintenance_mode`
-- `stale_queries`
+- `consistency`
 - `foreground_rebuild`
 - `unchanged_update_delta`
 - `auto_rebuild_threshold`
@@ -71,8 +70,8 @@ Reloptions:
 - `background_maintain_max_indexes`
 
 These bound how much deferred state can accumulate before consolidation.
-The query overlay limits are applied only when the query-first eventual policy
-is explicitly enabled.
+The query overlay limits are applied only when `consistency = 'eventual'` is
+explicitly enabled.
 
 For a full `CREATE INDEX ... WITH (...)` reference, including defaults and
 recommended parameter combinations, see [Index Parameters](index-parameters.md).

@@ -615,8 +615,7 @@ is still small enough to preserve exact reads through a bounded overlay.
 For stale-tolerant knowledge-base workloads, the same maintenance model can be
 configured with an opt-in query-first eventual policy:
 
-- `maintenance_mode = 'query_first_eventual'`
-- `stale_queries = true`
+- `consistency = 'eventual'`
 - `foreground_rebuild = false`
 - `unchanged_update_delta = 'skip'`
 - `query_overlay_max_records`

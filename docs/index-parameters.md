@@ -20,16 +20,15 @@ together with [Supported Input Types](input-types.md),
 
 ## Recommended Presets
 
-### Default Exact Behavior
+### Default Realtime Behavior
 
 For ordinary mutable tables, start with the default policy:
 
 ```sql
 WITH (
     auto_maintain = true,
-    maintenance_mode = 'exact',
-    foreground_rebuild = true,
-    stale_queries = false
+    consistency = 'realtime',
+    foreground_rebuild = true
 )
 ```
 
@@ -45,8 +44,7 @@ eventual policy:
 ```sql
 WITH (
     auto_maintain = true,
-    maintenance_mode = 'query_first_eventual',
-    stale_queries = true,
+    consistency = 'eventual',
     foreground_rebuild = false,
     unchanged_update_delta = 'skip',
     auto_rebuild_threshold = 50000,
@@ -62,8 +60,7 @@ WITH (
 This combination is appropriate when the database stores a large corpus and
 queries are more latency-sensitive than immediate post-write freshness:
 
-- `maintenance_mode = 'query_first_eventual'` makes the trade-off explicit.
-- `stale_queries = true` allows bounded stale results instead of blocking.
+- `consistency = 'eventual'` makes the stale-tolerant trade-off explicit.
 - `foreground_rebuild = false` prevents foreground reads or writes from doing a
   full rebuild.
 - `unchanged_update_delta = 'skip'` avoids payload work when PostgreSQL reports
@@ -152,15 +149,15 @@ These parameters control how mutable indexes react to `INSERT`, `UPDATE`,
 | Parameter | Default | Meaning |
 | --- | --- | --- |
 | `auto_maintain` | `true` | Enables automatic maintenance tracking for writes. When disabled, writes mark the index stale and explicit refresh is required. |
-| `maintenance_mode` | `'exact'` | Selects maintenance semantics. `'exact'` preserves strong freshness; `'query_first_eventual'` enables the stale-tolerant policy when combined with the required safety flags. |
-| `auto_rebuild_threshold` | `0` | Pending write/delete count that makes automatic foreground maintenance eligible in exact policies. `0` means no count-based deferral. |
-| `auto_rebuild_delta_bytes` | `0` | Pending delta-byte threshold for foreground maintenance in exact policies. `0` disables the byte threshold. |
+| `consistency` | `'realtime'` | Selects query consistency for pending maintenance. `'realtime'` preserves strong freshness; `'eventual'` allows bounded stale results so foreground work can stay fast. |
+| `auto_rebuild_threshold` | `0` | Pending write/delete count that makes automatic foreground maintenance eligible in realtime policies. `0` means no count-based deferral. |
+| `auto_rebuild_delta_bytes` | `0` | Pending delta-byte threshold for foreground maintenance in realtime policies. `0` disables the byte threshold. |
 | `auto_rebuild_churn_ratio` | `0.0` | Pending change count divided by indexed document count. A positive value triggers foreground maintenance when churn reaches that ratio. |
 | `unchanged_update_delta` | `'record'` | Controls updates where PostgreSQL reports indexed values as unchanged. `'record'` keeps the conservative delta record; `'skip'` records maintenance debt without storing a full delta payload. Under query-first eventual mode, skipped unchanged-key debt is batched until commit. |
 
-In exact mode, threshold-bounded deferral is still exact because canonical reads
-use a bounded base-plus-delta overlay or perform required foreground
-maintenance.
+In realtime mode, threshold-bounded deferral still preserves exact committed
+query results because canonical reads use a bounded base-plus-delta overlay or
+perform required foreground maintenance.
 
 ## Query-First Eventual Parameters
 
@@ -168,15 +165,13 @@ These parameters are only allowed to weaken foreground read behavior when all
 of the following are true:
 
 - `auto_maintain = true`
-- `maintenance_mode = 'query_first_eventual'`
-- `stale_queries = true`
+- `consistency = 'eventual'`
 
-That explicit three-part gate prevents partial configuration from changing
-exact semantics by accident.
+That explicit consistency setting prevents accidental weakening of realtime
+semantics.
 
 | Parameter | Default | Meaning |
 | --- | --- | --- |
-| `stale_queries` | `false` | Allows the query-first eventual policy to return bounded stale results. |
 | `foreground_rebuild` | `true` | Allows foreground writers or queries to rebuild pending indexes. Set to `false` only when a scheduled maintenance path exists. |
 | `query_overlay_max_records` | `50000` | Maximum pending delta records that a query may merge inline under the eventual policy. `0` disables inline overlay. |
 | `query_overlay_max_bytes` | `16777216` | Maximum pending delta bytes that a query may merge inline under the eventual policy. `0` disables inline overlay. |

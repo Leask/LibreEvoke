@@ -11,8 +11,7 @@ with:
 ```sql
 WITH (
     auto_maintain = true,
-    maintenance_mode = 'query_first_eventual',
-    stale_queries = true,
+    consistency = 'eventual',
     foreground_rebuild = false,
     unchanged_update_delta = 'skip',
     background_maintain = true

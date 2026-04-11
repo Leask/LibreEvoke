@@ -81,8 +81,7 @@ def setup_schema(args: argparse.Namespace) -> None:
         CREATE INDEX docs_bm25_idx
             ON {SCHEMA}.docs USING psql_bm25s (tokens)
             WITH (
-                maintenance_mode = 'query_first_eventual',
-                stale_queries = true,
+                consistency = 'eventual',
                 foreground_rebuild = false,
                 background_maintain = false,
                 auto_rebuild_threshold = 1000000

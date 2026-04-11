@@ -3,8 +3,8 @@
 This page documents the opt-in maintenance policy for large knowledge-base
 workloads where query latency matters more than immediate post-write freshness.
 
-The default maintenance mode remains exact. Existing indexes keep the previous
-strong behavior unless the new policy is selected explicitly.
+The default consistency model remains realtime. Indexes keep strong committed
+query behavior unless eventual consistency is selected explicitly.
 
 For the complete index-parameter reference, see
 [Index Parameters](index-parameters.md).
@@ -30,8 +30,7 @@ Enable the policy with:
 CREATE INDEX docs_body_bm25_idx
     ON docs USING psql_bm25s (body)
     WITH (
-        maintenance_mode = 'query_first_eventual',
-        stale_queries = true,
+        consistency = 'eventual',
         foreground_rebuild = false,
         unchanged_update_delta = 'skip',
         auto_rebuild_threshold = 50000,
@@ -47,10 +46,9 @@ CREATE INDEX docs_body_bm25_idx
 The policy is active only when all of these conditions are true:
 
 - `auto_maintain = true`
-- `maintenance_mode = 'query_first_eventual'`
-- `stale_queries = true`
+- `consistency = 'eventual'`
 
-This keeps partial configuration from weakening exact behavior by accident.
+This keeps the stale-tolerant behavior behind one explicit consistency setting.
 
 This parameter bundle is meant for large knowledge-base workloads where reads
 and writes must stay fast while the index is allowed to converge shortly after
@@ -89,10 +87,8 @@ The preset separates the index lifecycle into three operational paths:
 
 ## Reloptions
 
-- `maintenance_mode`: `exact` by default, or `query_first_eventual` for the
-  opt-in query-first policy.
-- `stale_queries`: `false` by default. Must be `true` before the eventual
-  policy may return a bounded stale result.
+- `consistency`: `realtime` by default, or `eventual` for the opt-in
+  query-first policy.
 - `foreground_rebuild`: `true` by default. When disabled under the eventual
   policy, writers and queries leave consolidation work to explicit maintenance.
 - `unchanged_update_delta`: `record` by default. `skip` avoids writing delta
@@ -112,19 +108,19 @@ The preset separates the index lifecycle into three operational paths:
   worker may attempt in one run.
 
 See [Index Parameters](index-parameters.md) for defaults, scoring parameters,
-scalar-text tokenization parameters, and exact-mode maintenance thresholds.
+scalar-text tokenization parameters, and realtime maintenance thresholds.
 
 ## Semantics
 
-Exact mode:
+Realtime consistency:
 
 - waits for in-flight maintenance to stabilize
 - rebuilds or overlays pending state as needed
 - preserves exact query semantics for committed writes
 
-Query-first eventual mode:
+Eventual consistency:
 
-- avoids blocking on in-flight writers when stale queries are enabled
+- avoids blocking on in-flight writers
 - uses bounded overlays when pending state is small enough
 - returns base-index results when pending state is too large or unstable
 - records maintenance debt on the metapage for later convergence
@@ -290,14 +286,14 @@ SELECT psql_bm25s_index_maintenance_policy_details(
 
 This feature was developed with repeated `trec-covid` medium-dataset runs over
 the existing `psql_bm25s_ids` and `psql_bm25s_text` benchmark paths. The final
-local run kept the default exact path within normal run-to-run variance:
+local run kept the default realtime path within normal run-to-run variance:
 
 - `psql_bm25s_ids`: average query latency was lower than baseline; p95 showed a
   noisy single-run increase.
 - `psql_bm25s_text`: average, p50, and p95 query latency were all lower than
   baseline.
 
-The important point is that the default exact path does not opt into stale
+The important point is that the default realtime path does not opt into stale
 semantics and did not show a stable regression during the medium benchmark
 gate.
 

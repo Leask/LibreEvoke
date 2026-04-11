@@ -2366,7 +2366,7 @@ SELECT public.psql_bm25s_recommend_maintenance_policy(
 );
                                                                                                                         psql_bm25s_recommend_maintenance_policy                                                                                                                        
 ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
- psql_bm25s_maintenance_recommendation(profile=query_first, confidence=high, recommended='WITH (auto_maintain = true, auto_rebuild_threshold = 0)', matches_current=false, refresh_now=true, docs=4, pending_total=1, reason='query-first local guidance favors exact eager rebuilds')
+ psql_bm25s_maintenance_recommendation(profile=query_first, confidence=high, recommended='WITH (auto_maintain = true, auto_rebuild_threshold = 0)', matches_current=false, refresh_now=true, docs=4, pending_total=1, reason='query-first local guidance favors realtime eager reads')
 (1 row)
 
 SELECT id, score
@@ -3082,8 +3082,7 @@ INSERT INTO docs_ids_eventual_policy VALUES
 CREATE INDEX docs_ids_eventual_policy_bm25_idx
     ON docs_ids_eventual_policy USING psql_bm25s (token_ids)
     WITH (
-        maintenance_mode = 'query_first_eventual',
-        stale_queries = true,
+        consistency = 'eventual',
         foreground_rebuild = false,
         unchanged_update_delta = 'skip',
         auto_rebuild_threshold = 1000,
@@ -3099,7 +3098,7 @@ COPY (
         'bm25_it.docs_ids_eventual_policy_bm25_idx'::regclass
     )
 ) TO STDOUT;
-psql_bm25s_maintenance_policy(auto_maintain=true, maintenance_mode=query_first_eventual, stale_queries=true, foreground_rebuild=false, unchanged_update_delta=skip, auto_rebuild_threshold=1000, auto_rebuild_delta_bytes=0, auto_rebuild_churn_ratio=0, query_overlay_max_records=1234, query_overlay_max_bytes=5678, query_overlay_timeout_ms=9, background_maintain=true, background_maintain_cooldown_ms=10, background_maintain_max_indexes=3)
+psql_bm25s_maintenance_policy(auto_maintain=true, consistency=eventual, foreground_rebuild=false, unchanged_update_delta=skip, auto_rebuild_threshold=1000, auto_rebuild_delta_bytes=0, auto_rebuild_churn_ratio=0, query_overlay_max_records=1234, query_overlay_max_bytes=5678, query_overlay_timeout_ms=9, background_maintain=true, background_maintain_cooldown_ms=10, background_maintain_max_indexes=3)
 CREATE TABLE docs_text_eventual_budget (
     id int primary key,
     tokens text[] not null
@@ -3110,8 +3109,7 @@ INSERT INTO docs_text_eventual_budget VALUES
 CREATE INDEX docs_text_eventual_budget_bm25_idx
     ON docs_text_eventual_budget USING psql_bm25s (tokens)
     WITH (
-        maintenance_mode = 'query_first_eventual',
-        stale_queries = true,
+        consistency = 'eventual',
         foreground_rebuild = false,
         auto_rebuild_threshold = 10,
         query_overlay_max_records = 1
@@ -3224,8 +3222,7 @@ CREATE INDEX docs_text_eventual_unchanged_marker_idx
 CREATE INDEX docs_text_eventual_unchanged_bm25_idx
     ON docs_text_eventual_unchanged USING psql_bm25s (tokens)
     WITH (
-        maintenance_mode = 'query_first_eventual',
-        stale_queries = true,
+        consistency = 'eventual',
         foreground_rebuild = false,
         unchanged_update_delta = 'skip',
         auto_rebuild_threshold = 10
@@ -3267,8 +3264,7 @@ INSERT INTO docs_text_eventual_online VALUES
 CREATE INDEX docs_text_eventual_online_bm25_idx
     ON docs_text_eventual_online USING psql_bm25s (tokens)
     WITH (
-        maintenance_mode = 'query_first_eventual',
-        stale_queries = true,
+        consistency = 'eventual',
         foreground_rebuild = false,
         auto_rebuild_threshold = 10
     );

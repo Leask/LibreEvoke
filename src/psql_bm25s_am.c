@@ -91,11 +91,11 @@ typedef enum psql_bm25s_am_build_mode
     PSQL_BM25S_AM_BUILD_MODE_SCALAR_MULTI
 } psql_bm25s_am_build_mode;
 
-typedef enum psql_bm25s_am_maintenance_mode
+typedef enum psql_bm25s_am_consistency
 {
-    PSQL_BM25S_AM_MAINTENANCE_MODE_EXACT = 0,
-    PSQL_BM25S_AM_MAINTENANCE_MODE_QUERY_FIRST_EVENTUAL
-} psql_bm25s_am_maintenance_mode;
+    PSQL_BM25S_AM_CONSISTENCY_REALTIME = 0,
+    PSQL_BM25S_AM_CONSISTENCY_EVENTUAL
+} psql_bm25s_am_consistency;
 
 typedef enum psql_bm25s_am_unchanged_update_delta
 {
@@ -122,7 +122,7 @@ typedef struct psql_bm25s_am_options
     int32 varlena_header_;
     int method;
     int idf_method;
-    int maintenance_mode;
+    int consistency;
     int unchanged_update_delta;
     int auto_rebuild_threshold;
     int auto_rebuild_delta_bytes;
@@ -137,7 +137,6 @@ typedef struct psql_bm25s_am_options
     double delta;
     bool create_empty_token;
     bool auto_maintain;
-    bool stale_queries;
     bool foreground_rebuild;
     bool background_maintain;
     bool text_lowercase;
@@ -630,9 +629,9 @@ static const relopt_enum_elt_def psql_bm25s_method_members[] = {
     {NULL, 0}
 };
 
-static const relopt_enum_elt_def psql_bm25s_maintenance_mode_members[] = {
-    {"exact", PSQL_BM25S_AM_MAINTENANCE_MODE_EXACT},
-    {"query_first_eventual", PSQL_BM25S_AM_MAINTENANCE_MODE_QUERY_FIRST_EVENTUAL},
+static const relopt_enum_elt_def psql_bm25s_consistency_members[] = {
+    {"realtime", PSQL_BM25S_AM_CONSISTENCY_REALTIME},
+    {"eventual", PSQL_BM25S_AM_CONSISTENCY_EVENTUAL},
     {NULL, 0}
 };
 
@@ -646,9 +645,9 @@ static const relopt_parse_elt psql_bm25s_relopt_elems[] = {
     {"method", RELOPT_TYPE_ENUM, offsetof(psql_bm25s_am_options, method)},
     {"idf_method", RELOPT_TYPE_ENUM, offsetof(psql_bm25s_am_options, idf_method)},
     {
-        "maintenance_mode",
+        "consistency",
         RELOPT_TYPE_ENUM,
-        offsetof(psql_bm25s_am_options, maintenance_mode)
+        offsetof(psql_bm25s_am_options, consistency)
     },
     {
         "unchanged_update_delta",
@@ -707,11 +706,6 @@ static const relopt_parse_elt psql_bm25s_relopt_elems[] = {
         "auto_maintain",
         RELOPT_TYPE_BOOL,
         offsetof(psql_bm25s_am_options, auto_maintain)
-    },
-    {
-        "stale_queries",
-        RELOPT_TYPE_BOOL,
-        offsetof(psql_bm25s_am_options, stale_queries)
     },
     {
         "foreground_rebuild",
@@ -1606,7 +1600,7 @@ psql_bm25s_am_rebuild_threshold(Relation indexRelation)
 }
 
 static int
-psql_bm25s_am_get_maintenance_mode(Relation indexRelation)
+psql_bm25s_am_get_consistency(Relation indexRelation)
 {
     psql_bm25s_am_options *options;
 
@@ -1614,10 +1608,10 @@ psql_bm25s_am_get_maintenance_mode(Relation indexRelation)
     if (options == NULL ||
         !psql_bm25s_am_relation_has_explicit_reloptions(indexRelation))
     {
-        return PSQL_BM25S_AM_MAINTENANCE_MODE_EXACT;
+        return PSQL_BM25S_AM_CONSISTENCY_REALTIME;
     }
 
-    return options->maintenance_mode;
+    return options->consistency;
 }
 
 static int
@@ -1711,33 +1705,17 @@ psql_bm25s_am_rebuild_churn_ratio_threshold(Relation indexRelation)
 }
 
 static bool
-psql_bm25s_am_query_first_eventual_enabled(Relation indexRelation)
+psql_bm25s_am_eventual_consistency_enabled(Relation indexRelation)
 {
-    return psql_bm25s_am_get_maintenance_mode(indexRelation) ==
-        PSQL_BM25S_AM_MAINTENANCE_MODE_QUERY_FIRST_EVENTUAL;
+    return psql_bm25s_am_get_consistency(indexRelation) ==
+        PSQL_BM25S_AM_CONSISTENCY_EVENTUAL;
 }
 
 static bool
-psql_bm25s_am_stale_queries_enabled(Relation indexRelation)
-{
-    psql_bm25s_am_options *options;
-
-    options = (psql_bm25s_am_options *) indexRelation->rd_options;
-    if (options == NULL ||
-        !psql_bm25s_am_relation_has_explicit_reloptions(indexRelation))
-    {
-        return false;
-    }
-
-    return options->stale_queries;
-}
-
-static bool
-psql_bm25s_am_query_first_stale_enabled(Relation indexRelation)
+psql_bm25s_am_eventual_policy_enabled(Relation indexRelation)
 {
     return psql_bm25s_am_auto_maintain_enabled(indexRelation) &&
-        psql_bm25s_am_query_first_eventual_enabled(indexRelation) &&
-        psql_bm25s_am_stale_queries_enabled(indexRelation);
+        psql_bm25s_am_eventual_consistency_enabled(indexRelation);
 }
 
 static bool
@@ -1804,7 +1782,7 @@ static bool
 psql_bm25s_am_background_policy_active(Relation indexRelation)
 {
     return psql_bm25s_am_auto_maintain_enabled(indexRelation) &&
-        psql_bm25s_am_query_first_stale_enabled(indexRelation) &&
+        psql_bm25s_am_eventual_policy_enabled(indexRelation) &&
         !psql_bm25s_am_foreground_rebuild_enabled(indexRelation) &&
         psql_bm25s_am_background_maintain_enabled(indexRelation);
 }
@@ -1950,7 +1928,7 @@ psql_bm25s_am_query_overlay_within_budget(
     int max_bytes;
 
     if (meta == NULL ||
-        !psql_bm25s_am_query_first_stale_enabled(indexRelation))
+        !psql_bm25s_am_eventual_policy_enabled(indexRelation))
     {
         return true;
     }
@@ -1981,7 +1959,7 @@ psql_bm25s_am_query_overlay_timed_out(
     instr_time elapsed;
     int timeout_ms;
 
-    if (!psql_bm25s_am_query_first_stale_enabled(indexRelation))
+    if (!psql_bm25s_am_eventual_policy_enabled(indexRelation))
     {
         return false;
     }
@@ -2070,10 +2048,10 @@ psql_bm25s_init_reloptions(void)
     );
     add_enum_reloption(
         psql_bm25s_relopt_kind,
-        "maintenance_mode",
-        "Index maintenance semantics for pending writes",
-        (relopt_enum_elt_def *) psql_bm25s_maintenance_mode_members,
-        PSQL_BM25S_AM_MAINTENANCE_MODE_EXACT,
+        "consistency",
+        "Query consistency model for pending index maintenance",
+        (relopt_enum_elt_def *) psql_bm25s_consistency_members,
+        PSQL_BM25S_AM_CONSISTENCY_REALTIME,
         NULL,
         AccessExclusiveLock
     );
@@ -2197,13 +2175,6 @@ psql_bm25s_init_reloptions(void)
         "auto_maintain",
         "Automatically rebuild the BM25 index after INSERT or UPDATE",
         true,
-        AccessExclusiveLock
-    );
-    add_bool_reloption(
-        psql_bm25s_relopt_kind,
-        "stale_queries",
-        "Allow query-first eventual indexes to return bounded stale results",
-        false,
         AccessExclusiveLock
     );
     add_bool_reloption(
@@ -4134,7 +4105,7 @@ psql_bm25s_am_should_defer_foreground_refresh_oid(Oid index_oid)
     }
 
     defer_refresh =
-        psql_bm25s_am_query_first_stale_enabled(indexRelation) &&
+        psql_bm25s_am_eventual_policy_enabled(indexRelation) &&
         !psql_bm25s_am_foreground_rebuild_enabled(indexRelation);
     index_close(indexRelation, AccessShareLock);
     return defer_refresh;
@@ -5301,10 +5272,10 @@ psql_bm25s_am_get_cached_index(
     MemoryContext oldcontext;
     bool use_delta_overlay = false;
     bool maintenance_stable = true;
-    bool query_first_stale;
+    bool eventual_policy;
 
-    query_first_stale =
-        psql_bm25s_am_query_first_stale_enabled(indexRelation);
+    eventual_policy =
+        psql_bm25s_am_eventual_policy_enabled(indexRelation);
     psql_bm25s_am_flush_pending_refresh_oid(RelationGetRelid(indexRelation));
     psql_bm25s_am_read_meta(indexRelation, &meta);
     psql_bm25s_am_request_background_maintenance(indexRelation, &meta);
@@ -5314,7 +5285,7 @@ psql_bm25s_am_get_cached_index(
         maintenance_stable =
             psql_bm25s_am_wait_for_pending_maintenance(
                 indexRelation,
-                !query_first_stale
+                !eventual_policy
             );
         if (maintenance_stable)
         {
@@ -5324,7 +5295,7 @@ psql_bm25s_am_get_cached_index(
             maintenance_stable &&
             !psql_bm25s_am_can_use_delta_overlay(&meta))
         {
-            if (!query_first_stale ||
+            if (!eventual_policy ||
                 psql_bm25s_am_foreground_rebuild_enabled(indexRelation))
             {
                 psql_bm25s_am_rebuild_index_oid(
@@ -5550,17 +5521,17 @@ static text *
 psql_bm25s_am_describe_maintenance_policy_details(Relation indexRelation)
 {
     char *result;
-    const char *maintenance_mode;
+    const char *consistency;
     const char *unchanged_update_delta;
 
-    maintenance_mode = psql_bm25s_am_query_first_eventual_enabled(indexRelation) ?
-        "query_first_eventual" : "exact";
+    consistency = psql_bm25s_am_eventual_consistency_enabled(indexRelation) ?
+        "eventual" : "realtime";
     unchanged_update_delta =
         psql_bm25s_am_unchanged_update_delta_mode(indexRelation) ==
         PSQL_BM25S_AM_UNCHANGED_UPDATE_DELTA_SKIP ? "skip" : "record";
     result = psprintf(
         "psql_bm25s_maintenance_policy(auto_maintain=%s, "
-        "maintenance_mode=%s, stale_queries=%s, foreground_rebuild=%s, "
+        "consistency=%s, foreground_rebuild=%s, "
         "unchanged_update_delta=%s, auto_rebuild_threshold=%d, "
         "auto_rebuild_delta_bytes=%d, auto_rebuild_churn_ratio=%.6g, "
         "query_overlay_max_records=%d, query_overlay_max_bytes=%d, "
@@ -5568,8 +5539,7 @@ psql_bm25s_am_describe_maintenance_policy_details(Relation indexRelation)
         "background_maintain_cooldown_ms=%d, "
         "background_maintain_max_indexes=%d)",
         psql_bm25s_am_auto_maintain_enabled(indexRelation) ? "true" : "false",
-        maintenance_mode,
-        psql_bm25s_am_stale_queries_enabled(indexRelation) ? "true" : "false",
+        consistency,
         psql_bm25s_am_foreground_rebuild_enabled(indexRelation) ?
         "true" : "false",
         unchanged_update_delta,
@@ -5703,7 +5673,7 @@ psql_bm25s_am_recommend_maintenance_policy(
         canonical_profile = "query_first";
         recommended =
             "WITH (auto_maintain = true, auto_rebuild_threshold = 0)";
-        reason = "query-first local guidance favors exact eager rebuilds";
+        reason = "query-first local guidance favors realtime eager reads";
         confidence = "high";
         matches_current = auto_maintain && threshold == 0;
         if (pending_total > 0)
@@ -5999,7 +5969,7 @@ psql_bm25s_aminsert(
 
         if (indexUnchanged &&
             has_index_values &&
-            psql_bm25s_am_query_first_stale_enabled(indexRelation) &&
+            psql_bm25s_am_eventual_policy_enabled(indexRelation) &&
             psql_bm25s_am_unchanged_update_delta_mode(indexRelation) ==
             PSQL_BM25S_AM_UNCHANGED_UPDATE_DELTA_SKIP)
         {
@@ -6122,7 +6092,7 @@ psql_bm25s_aminsertcleanup(Relation indexRelation, IndexInfo *indexInfo)
 
     state->needs_refresh = false;
     state->refresh_running = true;
-    if (psql_bm25s_am_query_first_stale_enabled(indexRelation) &&
+    if (psql_bm25s_am_eventual_policy_enabled(indexRelation) &&
         !psql_bm25s_am_foreground_rebuild_enabled(indexRelation))
     {
         psql_bm25s_am_unschedule_refresh(RelationGetRelid(indexRelation));
@@ -6340,7 +6310,7 @@ psql_bm25s_amvacuumcleanup(
 
     if (!info->analyze_only &&
         psql_bm25s_am_auto_maintain_enabled(info->index) &&
-        psql_bm25s_am_query_first_stale_enabled(info->index) &&
+        psql_bm25s_am_eventual_policy_enabled(info->index) &&
         !psql_bm25s_am_foreground_rebuild_enabled(info->index))
     {
         if (vacuum_stats->needs_refresh ||
@@ -8066,11 +8036,11 @@ psql_bm25s_am_merge_textlike_delta_tokens(
     psql_bm25s_status status;
     MemoryContext delta_mcxt;
     instr_time overlay_start;
-    bool query_first_stale;
+    bool eventual_policy;
     size_t i;
 
-    query_first_stale =
-        psql_bm25s_am_query_first_stale_enabled(indexRelation);
+    eventual_policy =
+        psql_bm25s_am_eventual_policy_enabled(indexRelation);
     INSTR_TIME_SET_CURRENT(overlay_start);
     if (entry == NULL || requested_k == 0 || weight_mask != NULL)
     {
@@ -8091,7 +8061,7 @@ psql_bm25s_am_merge_textlike_delta_tokens(
     }
     if (!psql_bm25s_am_wait_for_pending_maintenance(
             indexRelation,
-            !query_first_stale
+            !eventual_policy
         ))
     {
         return;
@@ -14097,7 +14067,7 @@ psql_bm25s_am_try_maintain_index_oid(Oid index_oid)
     {
         psql_bm25s_am_require_index_relation(indexRelation);
         use_online =
-            psql_bm25s_am_query_first_stale_enabled(indexRelation) &&
+            psql_bm25s_am_eventual_policy_enabled(indexRelation) &&
             !psql_bm25s_am_foreground_rebuild_enabled(indexRelation);
         if (use_online)
         {

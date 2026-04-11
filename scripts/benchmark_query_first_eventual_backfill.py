@@ -130,8 +130,7 @@ def setup_database(args: argparse.Namespace) -> None:
     )
     eventual_options = (
         "method = 'lucene', idf_method = 'lucene', "
-        "maintenance_mode = 'query_first_eventual', "
-        'stale_queries = true, '
+        "consistency = 'eventual', "
         'foreground_rebuild = false, '
         'background_maintain = true, '
         'background_maintain_cooldown_ms = 0, '
@@ -384,8 +383,7 @@ def main() -> None:
     )
     eventual_options = (
         "method = 'lucene', idf_method = 'lucene', "
-        "maintenance_mode = 'query_first_eventual', "
-        'stale_queries = true, '
+        "consistency = 'eventual', "
         'foreground_rebuild = false, '
         'background_maintain = true, '
         'background_maintain_cooldown_ms = 0, '

@@ -24,11 +24,11 @@ shadow-payload design is future work, documented in
 
 ## Completed Milestones
 
-- [x] Add opt-in `maintenance_mode = 'query_first_eventual'`.
-- [x] Gate stale query fallback behind both `maintenance_mode` and
-      `stale_queries`.
-- [x] Add internal maintenance-mode plumbing.
-- [x] Keep default exact/eager behavior unchanged.
+- [x] Add opt-in `consistency = 'eventual'`.
+- [x] Gate stale query fallback behind the explicit eventual consistency
+      setting.
+- [x] Add internal consistency plumbing.
+- [x] Keep default realtime/eager behavior unchanged.
 - [x] Add `foreground_rebuild = false` so foreground queries and writers can
       leave rebuild work to explicit maintenance.
 - [x] Add `unchanged_update_delta = 'skip'` for non-indexed-column backfills
@@ -41,7 +41,7 @@ shadow-payload design is future work, documented in
 - [x] Use bounded text-like overlays when committed delta stays within budget.
 - [x] Return base-only results under eventual policy when writer state is
       unstable or overlay budget is exceeded.
-- [x] Preserve exact behavior for non-eventual policies.
+- [x] Preserve realtime behavior for non-eventual policies.
 - [x] Add explicit convergence:
       `psql_bm25s_maintain_index(regclass)`.
 - [x] Add non-blocking scheduler primitive:
@@ -67,7 +67,7 @@ query-first eventual policy.
 
 Design constraints:
 
-- keep exact/default indexes unchanged;
+- keep realtime/default indexes unchanged;
 - require an explicit opt-in parameter for self-triggered background work;
 - never make foreground queries or writes wait for the worker;
 - wake the worker from committed write/VACUUM debt only after transaction
@@ -119,10 +119,10 @@ The branch should be considered short-term complete when these gates are true:
       operational win under non-indexed-column backfill pressure. This is not
       the older auto-rebuild threshold tuning matrix; it specifically validates
       the new opt-in combination:
-      `maintenance_mode = 'query_first_eventual'`,
+      `consistency = 'eventual'`,
       `foreground_rebuild = false`,
-      `unchanged_update_delta = 'skip'`, bounded stale queries, and explicit or
-      scheduled convergence. The current measured path uses
+      `unchanged_update_delta = 'skip'`, bounded stale query behavior, and
+      explicit or scheduled convergence. The current measured path uses
       `background_maintain = true` and validates no-pg_cron self-triggered
       convergence.
 - [x] Write-heavy eventual-policy benchmark script is checked in and runnable.
@@ -187,7 +187,7 @@ production target:
 
 - large updates to non-indexed columns;
 - concurrent BM25 queries against the indexed column;
-- old exact/eager automatic maintenance versus the new query-first automatic
+- old realtime/eager automatic maintenance versus the new query-first automatic
   maintenance policy;
 - writer elapsed time;
 - query p50, p95, p99, and timeout count;

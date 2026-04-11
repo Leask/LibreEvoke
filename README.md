@@ -408,8 +408,7 @@ single-payload `bm25s`-style storage approach.
 Current maintenance reloptions:
 
 - `auto_maintain`
-- `maintenance_mode`
-- `stale_queries`
+- `consistency`
 - `foreground_rebuild`
 - `unchanged_update_delta`
 - `auto_rebuild_threshold`

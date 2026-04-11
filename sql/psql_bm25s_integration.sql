@@ -2660,8 +2660,7 @@ INSERT INTO docs_ids_eventual_policy VALUES
 CREATE INDEX docs_ids_eventual_policy_bm25_idx
     ON docs_ids_eventual_policy USING psql_bm25s (token_ids)
     WITH (
-        maintenance_mode = 'query_first_eventual',
-        stale_queries = true,
+        consistency = 'eventual',
         foreground_rebuild = false,
         unchanged_update_delta = 'skip',
         auto_rebuild_threshold = 1000,
@@ -2691,8 +2690,7 @@ INSERT INTO docs_text_eventual_budget VALUES
 CREATE INDEX docs_text_eventual_budget_bm25_idx
     ON docs_text_eventual_budget USING psql_bm25s (tokens)
     WITH (
-        maintenance_mode = 'query_first_eventual',
-        stale_queries = true,
+        consistency = 'eventual',
         foreground_rebuild = false,
         auto_rebuild_threshold = 10,
         query_overlay_max_records = 1
@@ -2814,8 +2812,7 @@ CREATE INDEX docs_text_eventual_unchanged_marker_idx
 CREATE INDEX docs_text_eventual_unchanged_bm25_idx
     ON docs_text_eventual_unchanged USING psql_bm25s (tokens)
     WITH (
-        maintenance_mode = 'query_first_eventual',
-        stale_queries = true,
+        consistency = 'eventual',
         foreground_rebuild = false,
         unchanged_update_delta = 'skip',
         auto_rebuild_threshold = 10
@@ -2861,8 +2858,7 @@ INSERT INTO docs_text_eventual_online VALUES
 CREATE INDEX docs_text_eventual_online_bm25_idx
     ON docs_text_eventual_online USING psql_bm25s (tokens)
     WITH (
-        maintenance_mode = 'query_first_eventual',
-        stale_queries = true,
+        consistency = 'eventual',
         foreground_rebuild = false,
         auto_rebuild_threshold = 10
     );
