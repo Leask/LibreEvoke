@@ -467,12 +467,23 @@ LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
 AS $$
 DECLARE
     candidate regclass;
+    extension_schema name;
     attempt text;
     policy text;
     emitted integer := 0;
 BEGIN
     IF max_indexes IS NULL OR max_indexes < 1 THEN
         RETURN;
+    END IF;
+
+    SELECT n.nspname
+    INTO extension_schema
+    FROM pg_extension e
+    JOIN pg_namespace n ON n.oid = e.extnamespace
+    WHERE e.extname = 'psql_bm25s';
+
+    IF extension_schema IS NULL THEN
+        RAISE EXCEPTION 'psql_bm25s extension schema not found';
     END IF;
 
     FOR candidate IN
@@ -483,12 +494,22 @@ BEGIN
           AND am.amname = 'psql_bm25s'
         ORDER BY c.oid
     LOOP
-        policy := psql_bm25s_index_maintenance_policy_details(candidate);
+        EXECUTE format(
+            'SELECT %I.psql_bm25s_index_maintenance_policy_details($1)',
+            extension_schema
+        )
+        INTO policy
+        USING candidate;
         IF policy NOT LIKE '%consistency=eventual%' THEN
             CONTINUE;
         END IF;
 
-        attempt := psql_bm25s_try_maintain_index(candidate);
+        EXECUTE format(
+            'SELECT %I.psql_bm25s_try_maintain_index($1)',
+            extension_schema
+        )
+        INTO attempt
+        USING candidate;
         IF attempt NOT LIKE '%reason=no_pending%'
            AND attempt NOT LIKE '%reason=lock_busy%' THEN
             index_oid := candidate;

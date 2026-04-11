@@ -2204,6 +2204,18 @@ COPY (
     )
 ) TO STDOUT;
 
+SET search_path = bm25_it;
+DO $$
+BEGIN
+    PERFORM *
+    FROM public.psql_bm25s_maintain_due_indexes(1);
+END
+$$;
+COPY (
+    SELECT 'maintain_due_search_path_ok'
+) TO STDOUT;
+SET search_path = bm25_it, public;
+
 CREATE TABLE docs_text_eager_unchanged (
     id int primary key,
     tokens text[] not null,
