@@ -14289,7 +14289,8 @@ psql_bm25s_am_maintenance_result_counts(text *result)
 
     result_str = text_to_cstring(result);
     counts = strstr(result_str, "reason=no_pending") == NULL &&
-        strstr(result_str, "reason=lock_busy") == NULL;
+        strstr(result_str, "reason=lock_busy") == NULL &&
+        strstr(result_str, "reason=concurrent_change") == NULL;
     pfree(result_str);
     return counts;
 }

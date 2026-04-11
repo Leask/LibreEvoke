@@ -790,7 +790,8 @@ BEGIN
         INTO attempt
         USING candidate;
         IF attempt NOT LIKE '%reason=no_pending%'
-           AND attempt NOT LIKE '%reason=lock_busy%' THEN
+           AND attempt NOT LIKE '%reason=lock_busy%'
+           AND attempt NOT LIKE '%reason=concurrent_change%' THEN
             index_oid := candidate;
             result := attempt;
             RETURN NEXT;
