@@ -22,6 +22,7 @@
 #include "miscadmin.h"
 #include "nodes/parsenodes.h"
 #include "nodes/tidbitmap.h"
+#include "portability/instr_time.h"
 #include "storage/bufmgr.h"
 #include "storage/bufpage.h"
 #include "storage/itemptr.h"
@@ -80,6 +81,18 @@ typedef enum psql_bm25s_am_build_mode
     PSQL_BM25S_AM_BUILD_MODE_SCALAR_MULTI
 } psql_bm25s_am_build_mode;
 
+typedef enum psql_bm25s_am_maintenance_mode
+{
+    PSQL_BM25S_AM_MAINTENANCE_MODE_EXACT = 0,
+    PSQL_BM25S_AM_MAINTENANCE_MODE_QUERY_FIRST_EVENTUAL
+} psql_bm25s_am_maintenance_mode;
+
+typedef enum psql_bm25s_am_unchanged_update_delta
+{
+    PSQL_BM25S_AM_UNCHANGED_UPDATE_DELTA_RECORD = 0,
+    PSQL_BM25S_AM_UNCHANGED_UPDATE_DELTA_SKIP
+} psql_bm25s_am_unchanged_update_delta;
+
 typedef struct psql_bm25s_am_build_state
 {
     Oid source_type;
@@ -99,14 +112,21 @@ typedef struct psql_bm25s_am_options
     int32 varlena_header_;
     int method;
     int idf_method;
+    int maintenance_mode;
+    int unchanged_update_delta;
     int auto_rebuild_threshold;
     int auto_rebuild_delta_bytes;
+    int query_overlay_max_records;
+    int query_overlay_max_bytes;
+    int query_overlay_timeout_ms;
     double auto_rebuild_churn_ratio;
     double k1;
     double b;
     double delta;
     bool create_empty_token;
     bool auto_maintain;
+    bool stale_queries;
+    bool foreground_rebuild;
     bool text_lowercase;
     bool text_stem_english;
     bool text_fold_diacritics;
@@ -393,6 +413,7 @@ static IndexBuildResult *psql_bm25s_am_build_common(
     IndexInfo *indexInfo
 );
 static void psql_bm25s_am_xact_callback(XactEvent event, void *arg);
+static bool psql_bm25s_am_should_defer_foreground_refresh_oid(Oid index_oid);
 static bool psql_bm25s_am_can_use_delta_overlay(
     const psql_bm25s_am_meta_page *meta
 );
@@ -472,9 +493,31 @@ static const relopt_enum_elt_def psql_bm25s_method_members[] = {
     {NULL, 0}
 };
 
+static const relopt_enum_elt_def psql_bm25s_maintenance_mode_members[] = {
+    {"exact", PSQL_BM25S_AM_MAINTENANCE_MODE_EXACT},
+    {"query_first_eventual", PSQL_BM25S_AM_MAINTENANCE_MODE_QUERY_FIRST_EVENTUAL},
+    {NULL, 0}
+};
+
+static const relopt_enum_elt_def psql_bm25s_unchanged_update_delta_members[] = {
+    {"record", PSQL_BM25S_AM_UNCHANGED_UPDATE_DELTA_RECORD},
+    {"skip", PSQL_BM25S_AM_UNCHANGED_UPDATE_DELTA_SKIP},
+    {NULL, 0}
+};
+
 static const relopt_parse_elt psql_bm25s_relopt_elems[] = {
     {"method", RELOPT_TYPE_ENUM, offsetof(psql_bm25s_am_options, method)},
     {"idf_method", RELOPT_TYPE_ENUM, offsetof(psql_bm25s_am_options, idf_method)},
+    {
+        "maintenance_mode",
+        RELOPT_TYPE_ENUM,
+        offsetof(psql_bm25s_am_options, maintenance_mode)
+    },
+    {
+        "unchanged_update_delta",
+        RELOPT_TYPE_ENUM,
+        offsetof(psql_bm25s_am_options, unchanged_update_delta)
+    },
     {
         "auto_rebuild_threshold",
         RELOPT_TYPE_INT,
@@ -484,6 +527,21 @@ static const relopt_parse_elt psql_bm25s_relopt_elems[] = {
         "auto_rebuild_delta_bytes",
         RELOPT_TYPE_INT,
         offsetof(psql_bm25s_am_options, auto_rebuild_delta_bytes)
+    },
+    {
+        "query_overlay_max_records",
+        RELOPT_TYPE_INT,
+        offsetof(psql_bm25s_am_options, query_overlay_max_records)
+    },
+    {
+        "query_overlay_max_bytes",
+        RELOPT_TYPE_INT,
+        offsetof(psql_bm25s_am_options, query_overlay_max_bytes)
+    },
+    {
+        "query_overlay_timeout_ms",
+        RELOPT_TYPE_INT,
+        offsetof(psql_bm25s_am_options, query_overlay_timeout_ms)
     },
     {
         "auto_rebuild_churn_ratio",
@@ -502,6 +560,16 @@ static const relopt_parse_elt psql_bm25s_relopt_elems[] = {
         "auto_maintain",
         RELOPT_TYPE_BOOL,
         offsetof(psql_bm25s_am_options, auto_maintain)
+    },
+    {
+        "stale_queries",
+        RELOPT_TYPE_BOOL,
+        offsetof(psql_bm25s_am_options, stale_queries)
+    },
+    {
+        "foreground_rebuild",
+        RELOPT_TYPE_BOOL,
+        offsetof(psql_bm25s_am_options, foreground_rebuild)
     },
     {
         "text_lowercase",
@@ -1062,7 +1130,10 @@ psql_bm25s_am_pin_maintenance_xact(Relation indexRelation)
 }
 
 static bool
-psql_bm25s_am_wait_for_pending_maintenance(Relation indexRelation)
+psql_bm25s_am_wait_for_pending_maintenance(
+    Relation indexRelation,
+    bool block
+)
 {
     Oid index_oid;
 
@@ -1074,6 +1145,13 @@ psql_bm25s_am_wait_for_pending_maintenance(Relation indexRelation)
     index_oid = RelationGetRelid(indexRelation);
     if (psql_bm25s_am_has_pinned_maintenance(index_oid))
     {
+        return true;
+    }
+
+    if (block)
+    {
+        LockRelation(indexRelation, ShareUpdateExclusiveLock);
+        UnlockRelation(indexRelation, ShareUpdateExclusiveLock);
         return true;
     }
 
@@ -1164,6 +1242,36 @@ psql_bm25s_am_rebuild_threshold(Relation indexRelation)
 }
 
 static int
+psql_bm25s_am_get_maintenance_mode(Relation indexRelation)
+{
+    psql_bm25s_am_options *options;
+
+    options = (psql_bm25s_am_options *) indexRelation->rd_options;
+    if (options == NULL ||
+        !psql_bm25s_am_relation_has_explicit_reloptions(indexRelation))
+    {
+        return PSQL_BM25S_AM_MAINTENANCE_MODE_EXACT;
+    }
+
+    return options->maintenance_mode;
+}
+
+static int
+psql_bm25s_am_unchanged_update_delta_mode(Relation indexRelation)
+{
+    psql_bm25s_am_options *options;
+
+    options = (psql_bm25s_am_options *) indexRelation->rd_options;
+    if (options == NULL ||
+        !psql_bm25s_am_relation_has_explicit_reloptions(indexRelation))
+    {
+        return PSQL_BM25S_AM_UNCHANGED_UPDATE_DELTA_RECORD;
+    }
+
+    return options->unchanged_update_delta;
+}
+
+static int
 psql_bm25s_am_rebuild_delta_bytes_threshold(Relation indexRelation)
 {
     psql_bm25s_am_options *options;
@@ -1176,6 +1284,51 @@ psql_bm25s_am_rebuild_delta_bytes_threshold(Relation indexRelation)
     }
 
     return options->auto_rebuild_delta_bytes;
+}
+
+static int
+psql_bm25s_am_query_overlay_max_records(Relation indexRelation)
+{
+    psql_bm25s_am_options *options;
+
+    options = (psql_bm25s_am_options *) indexRelation->rd_options;
+    if (options == NULL ||
+        !psql_bm25s_am_relation_has_explicit_reloptions(indexRelation))
+    {
+        return 50000;
+    }
+
+    return options->query_overlay_max_records;
+}
+
+static int
+psql_bm25s_am_query_overlay_max_bytes(Relation indexRelation)
+{
+    psql_bm25s_am_options *options;
+
+    options = (psql_bm25s_am_options *) indexRelation->rd_options;
+    if (options == NULL ||
+        !psql_bm25s_am_relation_has_explicit_reloptions(indexRelation))
+    {
+        return 16777216;
+    }
+
+    return options->query_overlay_max_bytes;
+}
+
+static int
+psql_bm25s_am_query_overlay_timeout_ms(Relation indexRelation)
+{
+    psql_bm25s_am_options *options;
+
+    options = (psql_bm25s_am_options *) indexRelation->rd_options;
+    if (options == NULL ||
+        !psql_bm25s_am_relation_has_explicit_reloptions(indexRelation))
+    {
+        return 25;
+    }
+
+    return options->query_overlay_timeout_ms;
 }
 
 static double
@@ -1191,6 +1344,108 @@ psql_bm25s_am_rebuild_churn_ratio_threshold(Relation indexRelation)
     }
 
     return options->auto_rebuild_churn_ratio;
+}
+
+static bool
+psql_bm25s_am_query_first_eventual_enabled(Relation indexRelation)
+{
+    return psql_bm25s_am_get_maintenance_mode(indexRelation) ==
+        PSQL_BM25S_AM_MAINTENANCE_MODE_QUERY_FIRST_EVENTUAL;
+}
+
+static bool
+psql_bm25s_am_stale_queries_enabled(Relation indexRelation)
+{
+    psql_bm25s_am_options *options;
+
+    options = (psql_bm25s_am_options *) indexRelation->rd_options;
+    if (options == NULL ||
+        !psql_bm25s_am_relation_has_explicit_reloptions(indexRelation))
+    {
+        return false;
+    }
+
+    return options->stale_queries;
+}
+
+static bool
+psql_bm25s_am_query_first_stale_enabled(Relation indexRelation)
+{
+    return psql_bm25s_am_auto_maintain_enabled(indexRelation) &&
+        psql_bm25s_am_query_first_eventual_enabled(indexRelation) &&
+        psql_bm25s_am_stale_queries_enabled(indexRelation);
+}
+
+static bool
+psql_bm25s_am_foreground_rebuild_enabled(Relation indexRelation)
+{
+    psql_bm25s_am_options *options;
+
+    options = (psql_bm25s_am_options *) indexRelation->rd_options;
+    if (options == NULL ||
+        !psql_bm25s_am_relation_has_explicit_reloptions(indexRelation))
+    {
+        return true;
+    }
+
+    return options->foreground_rebuild;
+}
+
+static bool
+psql_bm25s_am_query_overlay_within_budget(
+    Relation indexRelation,
+    const psql_bm25s_am_meta_page *meta
+)
+{
+    int max_records;
+    int max_bytes;
+
+    if (meta == NULL ||
+        !psql_bm25s_am_query_first_stale_enabled(indexRelation))
+    {
+        return true;
+    }
+
+    max_records = psql_bm25s_am_query_overlay_max_records(indexRelation);
+    if (max_records == 0 ||
+        meta->delta_record_count > (uint32) max_records)
+    {
+        return false;
+    }
+
+    max_bytes = psql_bm25s_am_query_overlay_max_bytes(indexRelation);
+    if (max_bytes == 0 ||
+        meta->delta_bytes_len > (uint64) max_bytes)
+    {
+        return false;
+    }
+
+    return true;
+}
+
+static bool
+psql_bm25s_am_query_overlay_timed_out(
+    Relation indexRelation,
+    instr_time start_time
+)
+{
+    instr_time elapsed;
+    int timeout_ms;
+
+    if (!psql_bm25s_am_query_first_stale_enabled(indexRelation))
+    {
+        return false;
+    }
+
+    timeout_ms = psql_bm25s_am_query_overlay_timeout_ms(indexRelation);
+    if (timeout_ms <= 0)
+    {
+        return false;
+    }
+
+    INSTR_TIME_SET_CURRENT(elapsed);
+    INSTR_TIME_SUBTRACT(elapsed, start_time);
+    return INSTR_TIME_GET_MILLISEC(elapsed) > (double) timeout_ms;
 }
 
 static bool
@@ -1264,6 +1519,24 @@ psql_bm25s_init_reloptions(void)
         NULL,
         AccessExclusiveLock
     );
+    add_enum_reloption(
+        psql_bm25s_relopt_kind,
+        "maintenance_mode",
+        "Index maintenance semantics for pending writes",
+        (relopt_enum_elt_def *) psql_bm25s_maintenance_mode_members,
+        PSQL_BM25S_AM_MAINTENANCE_MODE_EXACT,
+        NULL,
+        AccessExclusiveLock
+    );
+    add_enum_reloption(
+        psql_bm25s_relopt_kind,
+        "unchanged_update_delta",
+        "How unchanged-key updates are represented in deferred deltas",
+        (relopt_enum_elt_def *) psql_bm25s_unchanged_update_delta_members,
+        PSQL_BM25S_AM_UNCHANGED_UPDATE_DELTA_RECORD,
+        NULL,
+        AccessExclusiveLock
+    );
     add_int_reloption(
         psql_bm25s_relopt_kind,
         "auto_rebuild_threshold",
@@ -1278,6 +1551,33 @@ psql_bm25s_init_reloptions(void)
         "auto_rebuild_delta_bytes",
         "Pending delta bytes before commit-time rebuild is forced",
         0,
+        0,
+        INT_MAX,
+        AccessExclusiveLock
+    );
+    add_int_reloption(
+        psql_bm25s_relopt_kind,
+        "query_overlay_max_records",
+        "Maximum pending delta records a query may merge inline",
+        50000,
+        0,
+        INT_MAX,
+        AccessExclusiveLock
+    );
+    add_int_reloption(
+        psql_bm25s_relopt_kind,
+        "query_overlay_max_bytes",
+        "Maximum pending delta bytes a query may merge inline",
+        16777216,
+        0,
+        INT_MAX,
+        AccessExclusiveLock
+    );
+    add_int_reloption(
+        psql_bm25s_relopt_kind,
+        "query_overlay_timeout_ms",
+        "Best-effort per-query delta overlay budget in milliseconds",
+        25,
         0,
         INT_MAX,
         AccessExclusiveLock
@@ -1329,6 +1629,20 @@ psql_bm25s_init_reloptions(void)
         psql_bm25s_relopt_kind,
         "auto_maintain",
         "Automatically rebuild the BM25 index after INSERT or UPDATE",
+        true,
+        AccessExclusiveLock
+    );
+    add_bool_reloption(
+        psql_bm25s_relopt_kind,
+        "stale_queries",
+        "Allow query-first eventual indexes to return bounded stale results",
+        false,
+        AccessExclusiveLock
+    );
+    add_bool_reloption(
+        psql_bm25s_relopt_kind,
+        "foreground_rebuild",
+        "Allow foreground writers or queries to rebuild pending indexes",
         true,
         AccessExclusiveLock
     );
@@ -2474,6 +2788,11 @@ psql_bm25s_am_flush_pending_refresh_oid(Oid index_oid)
     {
         return;
     }
+    if (psql_bm25s_am_should_defer_foreground_refresh_oid(index_oid))
+    {
+        psql_bm25s_am_unschedule_refresh(index_oid);
+        return;
+    }
 
     psql_bm25s_am_flush_running = true;
     PG_TRY();
@@ -2491,6 +2810,32 @@ psql_bm25s_am_flush_pending_refresh_oid(Oid index_oid)
 }
 
 static bool
+psql_bm25s_am_should_defer_foreground_refresh_oid(Oid index_oid)
+{
+    Relation indexRelation;
+    bool defer_refresh;
+
+    if (!SearchSysCacheExists1(RELOID, ObjectIdGetDatum(index_oid)))
+    {
+        return false;
+    }
+
+    indexRelation = index_open(index_oid, AccessShareLock);
+    if (indexRelation->rd_rel->relkind != RELKIND_INDEX ||
+        indexRelation->rd_rel->relam != get_am_oid("psql_bm25s", false))
+    {
+        index_close(indexRelation, AccessShareLock);
+        return false;
+    }
+
+    defer_refresh =
+        psql_bm25s_am_query_first_stale_enabled(indexRelation) &&
+        !psql_bm25s_am_foreground_rebuild_enabled(indexRelation);
+    index_close(indexRelation, AccessShareLock);
+    return defer_refresh;
+}
+
+static bool
 psql_bm25s_am_should_flush_scheduled_oid(Oid index_oid)
 {
     Relation indexRelation;
@@ -2502,6 +2847,10 @@ psql_bm25s_am_should_flush_scheduled_oid(Oid index_oid)
     double churn_ratio;
 
     if (!SearchSysCacheExists1(RELOID, ObjectIdGetDatum(index_oid)))
+    {
+        return false;
+    }
+    if (psql_bm25s_am_should_defer_foreground_refresh_oid(index_oid))
     {
         return false;
     }
@@ -3632,14 +3981,20 @@ psql_bm25s_am_get_cached_index(
     MemoryContext oldcontext;
     bool use_delta_overlay = false;
     bool maintenance_stable = true;
+    bool query_first_stale;
 
+    query_first_stale =
+        psql_bm25s_am_query_first_stale_enabled(indexRelation);
     psql_bm25s_am_flush_pending_refresh_oid(RelationGetRelid(indexRelation));
     psql_bm25s_am_read_meta(indexRelation, &meta);
     if (psql_bm25s_am_auto_maintain_enabled(indexRelation) &&
         psql_bm25s_am_meta_has_pending_maintenance(&meta))
     {
         maintenance_stable =
-            psql_bm25s_am_wait_for_pending_maintenance(indexRelation);
+            psql_bm25s_am_wait_for_pending_maintenance(
+                indexRelation,
+                !query_first_stale
+            );
         if (maintenance_stable)
         {
             psql_bm25s_am_read_meta(indexRelation, &meta);
@@ -3648,11 +4003,21 @@ psql_bm25s_am_get_cached_index(
             maintenance_stable &&
             !psql_bm25s_am_can_use_delta_overlay(&meta))
         {
-            psql_bm25s_am_rebuild_index_oid(RelationGetRelid(indexRelation));
-            psql_bm25s_am_read_meta(indexRelation, &meta);
+            if (!query_first_stale ||
+                psql_bm25s_am_foreground_rebuild_enabled(indexRelation))
+            {
+                psql_bm25s_am_rebuild_index_oid(
+                    RelationGetRelid(indexRelation)
+                );
+                psql_bm25s_am_read_meta(indexRelation, &meta);
+            }
         }
         else if (psql_bm25s_am_meta_has_pending_maintenance(&meta) &&
-                 maintenance_stable)
+                 maintenance_stable &&
+                 psql_bm25s_am_query_overlay_within_budget(
+                     indexRelation,
+                     &meta
+                 ))
         {
             use_delta_overlay = true;
         }
@@ -3856,6 +4221,41 @@ psql_bm25s_am_describe_maintenance_policy(Relation indexRelation)
         psql_bm25s_am_rebuild_threshold(indexRelation),
         psql_bm25s_am_rebuild_delta_bytes_threshold(indexRelation),
         psql_bm25s_am_rebuild_churn_ratio_threshold(indexRelation)
+    );
+    return cstring_to_text(result);
+}
+
+static text *
+psql_bm25s_am_describe_maintenance_policy_details(Relation indexRelation)
+{
+    char *result;
+    const char *maintenance_mode;
+    const char *unchanged_update_delta;
+
+    maintenance_mode = psql_bm25s_am_query_first_eventual_enabled(indexRelation) ?
+        "query_first_eventual" : "exact";
+    unchanged_update_delta =
+        psql_bm25s_am_unchanged_update_delta_mode(indexRelation) ==
+        PSQL_BM25S_AM_UNCHANGED_UPDATE_DELTA_SKIP ? "skip" : "record";
+    result = psprintf(
+        "psql_bm25s_maintenance_policy(auto_maintain=%s, "
+        "maintenance_mode=%s, stale_queries=%s, foreground_rebuild=%s, "
+        "unchanged_update_delta=%s, auto_rebuild_threshold=%d, "
+        "auto_rebuild_delta_bytes=%d, auto_rebuild_churn_ratio=%.6g, "
+        "query_overlay_max_records=%d, query_overlay_max_bytes=%d, "
+        "query_overlay_timeout_ms=%d)",
+        psql_bm25s_am_auto_maintain_enabled(indexRelation) ? "true" : "false",
+        maintenance_mode,
+        psql_bm25s_am_stale_queries_enabled(indexRelation) ? "true" : "false",
+        psql_bm25s_am_foreground_rebuild_enabled(indexRelation) ?
+        "true" : "false",
+        unchanged_update_delta,
+        psql_bm25s_am_rebuild_threshold(indexRelation),
+        psql_bm25s_am_rebuild_delta_bytes_threshold(indexRelation),
+        psql_bm25s_am_rebuild_churn_ratio_threshold(indexRelation),
+        psql_bm25s_am_query_overlay_max_records(indexRelation),
+        psql_bm25s_am_query_overlay_max_bytes(indexRelation),
+        psql_bm25s_am_query_overlay_timeout_ms(indexRelation)
     );
     return cstring_to_text(result);
 }
@@ -4240,6 +4640,21 @@ psql_bm25s_aminsert(
         natts = psql_bm25s_am_index_natts(indexRelation);
         has_index_values = !psql_bm25s_am_all_index_values_null(isnull, natts);
 
+        if (indexUnchanged &&
+            has_index_values &&
+            psql_bm25s_am_query_first_stale_enabled(indexRelation) &&
+            psql_bm25s_am_unchanged_update_delta_mode(indexRelation) ==
+            PSQL_BM25S_AM_UNCHANGED_UPDATE_DELTA_SKIP)
+        {
+            psql_bm25s_am_note_maintenance_activity(indexRelation, 1, 0);
+            state = psql_bm25s_am_get_insert_state(indexInfo);
+            if (state != NULL)
+            {
+                state->needs_refresh = true;
+            }
+            return false;
+        }
+
         /*
          * For eager policies, unchanged-key updates can stay transaction-local
          * until the scheduled refresh runs. Other backends should continue to
@@ -4345,6 +4760,13 @@ psql_bm25s_aminsertcleanup(Relation indexRelation, IndexInfo *indexInfo)
 
     state->needs_refresh = false;
     state->refresh_running = true;
+    if (psql_bm25s_am_query_first_stale_enabled(indexRelation) &&
+        !psql_bm25s_am_foreground_rebuild_enabled(indexRelation))
+    {
+        psql_bm25s_am_unschedule_refresh(RelationGetRelid(indexRelation));
+        state->refresh_running = false;
+        return;
+    }
     if (psql_bm25s_am_should_batch_refresh())
     {
         psql_bm25s_am_schedule_refresh(indexRelation);
@@ -6265,8 +6687,13 @@ psql_bm25s_am_merge_textlike_delta_tokens(
     psql_bm25s_search_state delta_state = {0};
     psql_bm25s_status status;
     MemoryContext delta_mcxt;
+    instr_time overlay_start;
+    bool query_first_stale;
     size_t i;
 
+    query_first_stale =
+        psql_bm25s_am_query_first_stale_enabled(indexRelation);
+    INSTR_TIME_SET_CURRENT(overlay_start);
     if (entry == NULL || requested_k == 0 || weight_mask != NULL)
     {
         return;
@@ -6277,7 +6704,17 @@ psql_bm25s_am_merge_textlike_delta_tokens(
     {
         return;
     }
-    if (!psql_bm25s_am_wait_for_pending_maintenance(indexRelation))
+    if (!psql_bm25s_am_query_overlay_within_budget(
+            indexRelation,
+            &entry->meta
+        ))
+    {
+        return;
+    }
+    if (!psql_bm25s_am_wait_for_pending_maintenance(
+            indexRelation,
+            !query_first_stale
+        ))
     {
         return;
     }
@@ -6285,7 +6722,8 @@ psql_bm25s_am_merge_textlike_delta_tokens(
     psql_bm25s_am_read_meta(indexRelation, &meta);
     if (!psql_bm25s_am_meta_has_pending_maintenance(&meta) ||
         !psql_bm25s_am_can_use_delta_overlay(&meta) ||
-        meta.delta_record_count != entry->meta.delta_record_count)
+        meta.delta_record_count != entry->meta.delta_record_count ||
+        !psql_bm25s_am_query_overlay_within_budget(indexRelation, &meta))
     {
         return;
     }
@@ -6298,6 +6736,13 @@ psql_bm25s_am_merge_textlike_delta_tokens(
         &delta_tids,
         &deleted_doc_ids
     );
+    if (psql_bm25s_am_query_overlay_timed_out(indexRelation, overlay_start))
+    {
+        psql_bm25s_tid_builder_free(&delta_tids);
+        psql_bm25s_docid_builder_free(&deleted_doc_ids);
+        psql_bm25s_builder_tokens_free(&delta_docs);
+        return;
+    }
     if (delta_tids.len + deleted_doc_ids.len != meta.delta_record_count)
     {
         psql_bm25s_tid_builder_free(&delta_tids);
@@ -6339,6 +6784,14 @@ psql_bm25s_am_merge_textlike_delta_tokens(
         psql_bm25s_builder_tokens_free(&delta_docs);
         ereport(ERROR, (errmsg("failed to build delta bm25 overlay: %s",
                                psql_bm25s_strerror(status))));
+    }
+    if (psql_bm25s_am_query_overlay_timed_out(indexRelation, overlay_start))
+    {
+        psql_bm25s_index_free(&delta_entry.index);
+        psql_bm25s_tid_builder_free(&delta_tids);
+        psql_bm25s_docid_builder_free(&deleted_doc_ids);
+        psql_bm25s_builder_tokens_free(&delta_docs);
+        return;
     }
 
     delta_mcxt = AllocSetContextCreate(
@@ -12137,6 +12590,23 @@ psql_bm25s_index_maintenance_policy(PG_FUNCTION_ARGS)
     PG_RETURN_TEXT_P(result);
 }
 
+PG_FUNCTION_INFO_V1(psql_bm25s_index_maintenance_policy_details);
+Datum
+psql_bm25s_index_maintenance_policy_details(PG_FUNCTION_ARGS)
+{
+    Oid index_oid = PG_GETARG_OID(0);
+    Relation indexRelation;
+    text *result;
+
+    psql_bm25s_init_reloptions();
+    indexRelation = index_open(index_oid, AccessShareLock);
+    psql_bm25s_am_require_index_relation(indexRelation);
+    result = psql_bm25s_am_describe_maintenance_policy_details(indexRelation);
+    index_close(indexRelation, AccessShareLock);
+
+    PG_RETURN_TEXT_P(result);
+}
+
 PG_FUNCTION_INFO_V1(psql_bm25s_recommend_maintenance_policy);
 Datum
 psql_bm25s_recommend_maintenance_policy(PG_FUNCTION_ARGS)
@@ -12174,6 +12644,45 @@ psql_bm25s_refresh_index(PG_FUNCTION_ARGS)
     psql_bm25s_init_reloptions();
     indexRelation = index_open(index_oid, AccessExclusiveLock);
     psql_bm25s_am_require_index_relation(indexRelation);
+    indexInfo = BuildIndexInfo(indexRelation);
+    CommandCounterIncrement();
+    psql_bm25s_am_reindex_relation(indexRelation, indexInfo);
+    psql_bm25s_am_unschedule_refresh(index_oid);
+    result = psql_bm25s_am_describe_relation(indexRelation);
+    if (indexInfo != NULL)
+    {
+        pfree(indexInfo);
+    }
+    index_close(indexRelation, AccessExclusiveLock);
+
+    PG_RETURN_TEXT_P(result);
+}
+
+PG_FUNCTION_INFO_V1(psql_bm25s_maintain_index);
+Datum
+psql_bm25s_maintain_index(PG_FUNCTION_ARGS)
+{
+    Oid index_oid = PG_GETARG_OID(0);
+    Relation indexRelation;
+    IndexInfo *indexInfo = NULL;
+    psql_bm25s_am_meta_page meta;
+    text *result;
+
+    psql_bm25s_init_reloptions();
+    indexRelation = index_open(index_oid, AccessExclusiveLock);
+    psql_bm25s_am_require_index_relation(indexRelation);
+    psql_bm25s_am_read_meta(indexRelation, &meta);
+    if (!psql_bm25s_am_meta_has_pending_maintenance(&meta) &&
+        (meta.flags & PSQL_BM25S_AM_FLAG_STALE) == 0)
+    {
+        result = cstring_to_text(
+            "psql_bm25s_maintenance_result(maintained=false, "
+            "reason=no_pending)"
+        );
+        index_close(indexRelation, AccessExclusiveLock);
+        PG_RETURN_TEXT_P(result);
+    }
+
     indexInfo = BuildIndexInfo(indexRelation);
     CommandCounterIncrement();
     psql_bm25s_am_reindex_relation(indexRelation, indexInfo);

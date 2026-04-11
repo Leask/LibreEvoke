@@ -699,3 +699,13 @@ AS $$
         $9
     )
 $$;
+
+CREATE FUNCTION psql_bm25s_maintain_index(index_name regclass)
+RETURNS text
+AS 'MODULE_PATHNAME', 'psql_bm25s_maintain_index'
+LANGUAGE C VOLATILE PARALLEL UNSAFE;
+
+CREATE FUNCTION psql_bm25s_index_maintenance_policy_details(index_name regclass)
+RETURNS text
+AS 'MODULE_PATHNAME', 'psql_bm25s_index_maintenance_policy_details'
+LANGUAGE C STABLE PARALLEL SAFE;

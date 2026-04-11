@@ -2999,14 +2999,12 @@ SELECT public.psql_bm25s_recommend_maintenance_policy(
  psql_bm25s_maintenance_recommendation(profile=heavy_insert_skew, confidence=high, recommended='WITH (auto_maintain = true, auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 40000)', matches_current=false, refresh_now=false, docs=5, pending_total=0, reason='repeatable heavy insert-skew benchmarks favored the simpler bytes-bounded deferred policy in all deferred repeats')
 (1 row)
 
-SELECT public.psql_bm25s_index_maintenance_policy(
-    'bm25_it.docs_ids_auto_threshold_bytes_bm25_idx'::regclass
-);
-                                                  psql_bm25s_index_maintenance_policy                                                  
----------------------------------------------------------------------------------------------------------------------------------------
- psql_bm25s_maintenance_policy(auto_maintain=true, auto_rebuild_threshold=10, auto_rebuild_delta_bytes=16, auto_rebuild_churn_ratio=0)
-(1 row)
-
+COPY (
+    SELECT public.psql_bm25s_index_maintenance_policy(
+        'bm25_it.docs_ids_auto_threshold_bytes_bm25_idx'::regclass
+    )
+) TO STDOUT;
+psql_bm25s_maintenance_policy(auto_maintain=true, auto_rebuild_threshold=10, auto_rebuild_delta_bytes=16, auto_rebuild_churn_ratio=0)
 SELECT *
 FROM public.psql_bm25s_search_ids_result(
     'bm25_it.docs_ids_auto_threshold_bytes_bm25_idx'::regclass,
@@ -3068,14 +3066,194 @@ SELECT public.psql_bm25s_recommend_maintenance_policy(
  psql_bm25s_maintenance_recommendation(profile=longrun_mixed_churn, confidence=medium, recommended='WITH (auto_maintain = true, auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 50000, auto_rebuild_churn_ratio = 0.09)', matches_current=true, refresh_now=false, docs=5, pending_total=0, reason='the heavier long-run mixed-churn benchmark favored a slightly more relaxed deferred preset in two of three repeats')
 (1 row)
 
-SELECT public.psql_bm25s_index_maintenance_policy(
-    'bm25_it.docs_ids_auto_threshold_ratio_bm25_idx'::regclass
+COPY (
+    SELECT public.psql_bm25s_index_maintenance_policy(
+        'bm25_it.docs_ids_auto_threshold_ratio_bm25_idx'::regclass
+    )
+) TO STDOUT;
+psql_bm25s_maintenance_policy(auto_maintain=true, auto_rebuild_threshold=10, auto_rebuild_delta_bytes=1000, auto_rebuild_churn_ratio=0.2)
+CREATE TABLE docs_ids_eventual_policy (
+    id int primary key,
+    token_ids int4[] not null
 );
-                                                    psql_bm25s_index_maintenance_policy                                                    
--------------------------------------------------------------------------------------------------------------------------------------------
- psql_bm25s_maintenance_policy(auto_maintain=true, auto_rebuild_threshold=10, auto_rebuild_delta_bytes=1000, auto_rebuild_churn_ratio=0.2)
-(1 row)
-
+INSERT INTO docs_ids_eventual_policy VALUES
+    (1, ARRAY[0,1]),
+    (2, ARRAY[1,2]);
+CREATE INDEX docs_ids_eventual_policy_bm25_idx
+    ON docs_ids_eventual_policy USING psql_bm25s (token_ids)
+    WITH (
+        maintenance_mode = 'query_first_eventual',
+        stale_queries = true,
+        foreground_rebuild = false,
+        unchanged_update_delta = 'skip',
+        auto_rebuild_threshold = 1000,
+        query_overlay_max_records = 1234,
+        query_overlay_max_bytes = 5678,
+        query_overlay_timeout_ms = 9
+    );
+COPY (
+    SELECT public.psql_bm25s_index_maintenance_policy_details(
+        'bm25_it.docs_ids_eventual_policy_bm25_idx'::regclass
+    )
+) TO STDOUT;
+psql_bm25s_maintenance_policy(auto_maintain=true, maintenance_mode=query_first_eventual, stale_queries=true, foreground_rebuild=false, unchanged_update_delta=skip, auto_rebuild_threshold=1000, auto_rebuild_delta_bytes=0, auto_rebuild_churn_ratio=0, query_overlay_max_records=1234, query_overlay_max_bytes=5678, query_overlay_timeout_ms=9)
+CREATE TABLE docs_text_eventual_budget (
+    id int primary key,
+    tokens text[] not null
+);
+INSERT INTO docs_text_eventual_budget VALUES
+    (1, ARRAY['base','alpha']),
+    (2, ARRAY['base','beta']);
+CREATE INDEX docs_text_eventual_budget_bm25_idx
+    ON docs_text_eventual_budget USING psql_bm25s (tokens)
+    WITH (
+        maintenance_mode = 'query_first_eventual',
+        stale_queries = true,
+        foreground_rebuild = false,
+        auto_rebuild_threshold = 10,
+        query_overlay_max_records = 1
+    );
+INSERT INTO docs_text_eventual_budget VALUES
+    (3, ARRAY['eventual','first']);
+COPY (
+    SELECT id
+    FROM public.psql_bm25s_query_hits(
+        'bm25_it.docs_text_eventual_budget_bm25_idx'::regclass,
+        'eventual',
+        10,
+        NULL,
+        true,
+        NULL,
+        false,
+        false
+    ) h
+    JOIN bm25_it.docs_text_eventual_budget d ON d.ctid = h.ctid
+    WHERE h.score > 0
+    ORDER BY id
+) TO STDOUT;
+3
+INSERT INTO docs_text_eventual_budget VALUES
+    (4, ARRAY['eventual','second']);
+COPY (
+    SELECT id
+    FROM public.psql_bm25s_query_hits(
+        'bm25_it.docs_text_eventual_budget_bm25_idx'::regclass,
+        'eventual',
+        10,
+        NULL,
+        true,
+        NULL,
+        false,
+        false
+    ) h
+    JOIN bm25_it.docs_text_eventual_budget d ON d.ctid = h.ctid
+    WHERE h.score > 0
+    ORDER BY id
+) TO STDOUT;
+COPY (
+    SELECT public.psql_bm25s_refresh_index(
+        'bm25_it.docs_text_eventual_budget_bm25_idx'::regclass
+    )
+) TO STDOUT;
+psql_bm25s_access_index(type=text[], docs=4, bytes=296, pages=2, stale=false)
+COPY (
+    SELECT id
+    FROM public.psql_bm25s_query_hits(
+        'bm25_it.docs_text_eventual_budget_bm25_idx'::regclass,
+        'eventual',
+        10,
+        NULL,
+        true,
+        NULL,
+        false,
+        false
+    ) h
+    JOIN bm25_it.docs_text_eventual_budget d ON d.ctid = h.ctid
+    WHERE h.score > 0
+    ORDER BY id
+) TO STDOUT;
+3
+4
+CREATE TABLE docs_text_exact_budget (
+    id int primary key,
+    tokens text[] not null
+);
+INSERT INTO docs_text_exact_budget VALUES
+    (1, ARRAY['base','alpha']),
+    (2, ARRAY['base','beta']);
+CREATE INDEX docs_text_exact_budget_bm25_idx
+    ON docs_text_exact_budget USING psql_bm25s (tokens)
+    WITH (
+        auto_rebuild_threshold = 10,
+        query_overlay_max_records = 1
+    );
+INSERT INTO docs_text_exact_budget VALUES
+    (3, ARRAY['exact','first']),
+    (4, ARRAY['exact','second']);
+COPY (
+    SELECT id
+    FROM public.psql_bm25s_query_hits(
+        'bm25_it.docs_text_exact_budget_bm25_idx'::regclass,
+        'exact',
+        10,
+        NULL,
+        true,
+        NULL,
+        false,
+        false
+    ) h
+    JOIN bm25_it.docs_text_exact_budget d ON d.ctid = h.ctid
+    WHERE h.score > 0
+    ORDER BY id
+) TO STDOUT;
+3
+4
+CREATE TABLE docs_text_eventual_unchanged (
+    id int primary key,
+    marker int not null,
+    tokens text[] not null
+);
+INSERT INTO docs_text_eventual_unchanged VALUES
+    (1, 1, ARRAY['stable','alpha']),
+    (2, 2, ARRAY['stable','beta']);
+CREATE INDEX docs_text_eventual_unchanged_marker_idx
+    ON docs_text_eventual_unchanged (marker);
+CREATE INDEX docs_text_eventual_unchanged_bm25_idx
+    ON docs_text_eventual_unchanged USING psql_bm25s (tokens)
+    WITH (
+        maintenance_mode = 'query_first_eventual',
+        stale_queries = true,
+        foreground_rebuild = false,
+        unchanged_update_delta = 'skip',
+        auto_rebuild_threshold = 10
+    );
+UPDATE docs_text_eventual_unchanged
+SET marker = marker + 10
+WHERE id = 1;
+COPY (
+    SELECT public.psql_bm25s_index_maintenance_state(
+        'bm25_it.docs_text_eventual_unchanged_bm25_idx'::regclass
+    )
+) TO STDOUT;
+psql_bm25s_maintenance_state(rebuilds=1, pending_writes=1, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)
+COPY (
+    SELECT public.psql_bm25s_maintain_index(
+        'bm25_it.docs_text_eventual_unchanged_bm25_idx'::regclass
+    )
+) TO STDOUT;
+psql_bm25s_access_index(type=text[], docs=2, bytes=175, pages=2, stale=false)
+COPY (
+    SELECT public.psql_bm25s_index_maintenance_state(
+        'bm25_it.docs_text_eventual_unchanged_bm25_idx'::regclass
+    )
+) TO STDOUT;
+psql_bm25s_maintenance_state(rebuilds=2, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)
+COPY (
+    SELECT public.psql_bm25s_maintain_index(
+        'bm25_it.docs_text_eventual_unchanged_bm25_idx'::regclass
+    )
+) TO STDOUT;
+psql_bm25s_maintenance_result(maintained=false, reason=no_pending)
 SELECT *
 FROM public.psql_bm25s_search_ids_result(
     'bm25_it.docs_ids_auto_threshold_ratio_bm25_idx'::regclass,

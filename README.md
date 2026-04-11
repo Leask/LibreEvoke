@@ -325,6 +325,7 @@ Related docs:
 - [Supported Input Types](docs/input-types.md)
 - [Multi-Column Fusion Indexes](docs/multicolumn-fusion-indexes.md)
 - [Multi-Field Search](docs/multi-field-search.md)
+- [Query-First Eventual Maintenance](docs/query-first-eventual-maintenance.md)
 
 If you want the highest and most stable search-path performance, you can
 disable automatic maintenance and manage index refresh manually instead:
@@ -395,6 +396,8 @@ Current design highlights:
 - threshold-bounded deferred maintenance
 - exact base-plus-delta overlays for bounded deferred `INSERT` /
   `UPDATE`
+- opt-in query-first eventual maintenance for stale-tolerant large
+  knowledge-base workloads
 - exact vacuum-driven tombstones for `DELETE`
 - maintenance-state introspection and policy recommendation
 - restart, crash-recovery, and physical-replication-safe storage
@@ -405,16 +408,25 @@ single-payload `bm25s`-style storage approach.
 Current maintenance reloptions:
 
 - `auto_maintain`
+- `maintenance_mode`
+- `stale_queries`
+- `foreground_rebuild`
+- `unchanged_update_delta`
 - `auto_rebuild_threshold`
 - `auto_rebuild_delta_bytes`
 - `auto_rebuild_churn_ratio`
+- `query_overlay_max_records`
+- `query_overlay_max_bytes`
+- `query_overlay_timeout_ms`
 
 Current maintenance helpers:
 
 - `psql_bm25s_index_maintenance_state(regclass)`
 - `psql_bm25s_index_maintenance_policy(regclass)`
+- `psql_bm25s_index_maintenance_policy_details(regclass)`
 - `psql_bm25s_recommend_maintenance_policy(regclass, profile text)`
 - `psql_bm25s_refresh_index(regclass)`
+- `psql_bm25s_maintain_index(regclass)`
 
 ## Durability and Replication
 

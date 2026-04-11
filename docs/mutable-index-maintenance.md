@@ -21,6 +21,10 @@ With `auto_maintain = true`:
 - `DELETE` stays visibility-correct immediately
 - normal `VACUUM` materializes exact delete tombstones
 
+The default mode is exact. Query-first eventual behavior is opt-in and is
+documented separately in
+[Query-First Eventual Maintenance](query-first-eventual-maintenance.md).
+
 With `auto_maintain = false`:
 
 - `INSERT` and `UPDATE` mark the index stale
@@ -52,11 +56,20 @@ Tracked on the metapage:
 
 Reloptions:
 
+- `maintenance_mode`
+- `stale_queries`
+- `foreground_rebuild`
+- `unchanged_update_delta`
 - `auto_rebuild_threshold`
 - `auto_rebuild_delta_bytes`
 - `auto_rebuild_churn_ratio`
+- `query_overlay_max_records`
+- `query_overlay_max_bytes`
+- `query_overlay_timeout_ms`
 
 These bound how much deferred state can accumulate before consolidation.
+The query overlay limits are applied only when the query-first eventual policy
+is explicitly enabled.
 
 ### 4. Exact bounded overlays
 
@@ -83,6 +96,8 @@ The maintenance path has dedicated coverage for:
 Use:
 
 - `psql_bm25s_recommend_maintenance_policy(regclass, profile text)`
+- `psql_bm25s_index_maintenance_policy_details(regclass)`
+- `psql_bm25s_maintain_index(regclass)`
 
 Current profiles:
 
@@ -96,6 +111,14 @@ Current profiles:
 
 These are benchmark-backed recommendations, not universal truths. They
 are intended to guide tuning without silently changing semantics.
+
+`psql_bm25s_maintain_index(...)` is the explicit convergence entry point for
+stale-tolerant policies. It rebuilds only when pending or stale state exists
+and otherwise returns a no-op result.
+
+`psql_bm25s_index_maintenance_policy_details(...)` reports the extended
+reloptions for query-first eventual policies. The older
+`psql_bm25s_index_maintenance_policy(...)` output remains stable.
 
 Representative benchmark summaries are collected in
 [Mutable Maintenance Benchmarks](performance/mutable-maintenance-benchmarks.md).

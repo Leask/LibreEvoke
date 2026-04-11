@@ -1,8 +1,23 @@
 # Query-First Eventual Maintenance TODO
 
 This document turns the current bounded fast-overlay discussion into an
-implementation plan. Do not treat this as an already shipped contract.
-The current branch only implements the V1 fast-overlay safety work.
+implementation plan.
+
+Implementation status on `codex/query-first-eventual-maintenance`:
+
+- opt-in `query_first_eventual` policy plumbing is implemented;
+- stale query fallback is gated behind `maintenance_mode` and
+  `stale_queries`;
+- bounded overlay record/byte/time budgets are implemented for text-like
+  inline overlays, with record/byte budgets also gating int4 overlay loads;
+- unchanged-key update delta skipping is implemented behind
+  `unchanged_update_delta = 'skip'`;
+- `foreground_rebuild = false` prevents foreground writer/query rebuilds
+  under the stale-tolerant policy;
+- `psql_bm25s_maintain_index(regclass)` provides an explicit convergence
+  entry point;
+- local regression and repeated `trec-covid` medium benchmarks were run at
+  each implementation stage.
 
 ## Goal
 

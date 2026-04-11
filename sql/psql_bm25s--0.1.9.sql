@@ -102,6 +102,11 @@ RETURNS text
 AS 'MODULE_PATHNAME', 'psql_bm25s_index_maintenance_policy'
 LANGUAGE C STABLE PARALLEL SAFE;
 
+CREATE FUNCTION psql_bm25s_index_maintenance_policy_details(index_name regclass)
+RETURNS text
+AS 'MODULE_PATHNAME', 'psql_bm25s_index_maintenance_policy_details'
+LANGUAGE C STABLE PARALLEL SAFE;
+
 CREATE FUNCTION psql_bm25s_recommend_maintenance_policy(
     index_name regclass,
     profile text DEFAULT 'balanced'
@@ -444,6 +449,11 @@ $$;
 CREATE FUNCTION psql_bm25s_refresh_index(index_name regclass)
 RETURNS text
 AS 'MODULE_PATHNAME', 'psql_bm25s_refresh_index'
+LANGUAGE C VOLATILE PARALLEL UNSAFE;
+
+CREATE FUNCTION psql_bm25s_maintain_index(index_name regclass)
+RETURNS text
+AS 'MODULE_PATHNAME', 'psql_bm25s_maintain_index'
 LANGUAGE C VOLATILE PARALLEL UNSAFE;
 
 CREATE FUNCTION psql_bm25s_score_ids_op(doc_ids int4[], query_ids int4[])

@@ -279,9 +279,21 @@ Important:
 - `psql_bm25s_index_describe(regclass)`
 - `psql_bm25s_index_maintenance_state(regclass)`
 - `psql_bm25s_index_maintenance_policy(regclass)`
+- `psql_bm25s_index_maintenance_policy_details(regclass)`
 - `psql_bm25s_recommend_maintenance_policy(regclass, profile text)`
 - `psql_bm25s_refresh_index(regclass)`
+- `psql_bm25s_maintain_index(regclass)`
 - `psql_bm25s_describe(psql_bm25s_index)`
+
+`psql_bm25s_maintain_index(...)` is intended for scheduled convergence of
+pending or stale indexes. It no-ops when no maintenance is needed.
+
+`psql_bm25s_index_maintenance_policy_details(...)` exposes the extended
+query-first eventual reloptions while `psql_bm25s_index_maintenance_policy(...)`
+keeps the stable legacy output shape.
+
+See [Query-First Eventual Maintenance](query-first-eventual-maintenance.md)
+for the opt-in stale-tolerant policy and its reloptions.
 
 ## Policy Recommendation Profiles
 

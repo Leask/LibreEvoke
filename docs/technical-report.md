@@ -612,6 +612,21 @@ reloptions such as:
 The key idea is to defer some maintenance work when the pending state
 is still small enough to preserve exact reads through a bounded overlay.
 
+For stale-tolerant knowledge-base workloads, the same maintenance model can be
+configured with an opt-in query-first eventual policy:
+
+- `maintenance_mode = 'query_first_eventual'`
+- `stale_queries = true`
+- `foreground_rebuild = false`
+- `unchanged_update_delta = 'skip'`
+- `query_overlay_max_records`
+- `query_overlay_max_bytes`
+- `query_overlay_timeout_ms`
+
+This policy keeps foreground queries from triggering unbounded rebuild work.
+Queries use bounded overlays when cheap and otherwise return base-index
+results until explicit maintenance converges the index.
+
 The broader decision to make mutable behavior policy-bounded and
 explicitly database-facing was strengthened by the VectorChord-BM25 and
 ParadeDB comparisons, both of which highlighted that maintenance
@@ -641,8 +656,10 @@ The extension exposes maintenance state and policy helpers, including:
 
 - `psql_bm25s_index_maintenance_state(regclass)`
 - `psql_bm25s_index_maintenance_policy(regclass)`
+- `psql_bm25s_index_maintenance_policy_details(regclass)`
 - `psql_bm25s_recommend_maintenance_policy(regclass, profile text)`
 - `psql_bm25s_refresh_index(regclass)`
+- `psql_bm25s_maintain_index(regclass)`
 
 This is an explicitly database-oriented addition. The intent is to make
 index maintenance observable and tunable rather than hidden.
