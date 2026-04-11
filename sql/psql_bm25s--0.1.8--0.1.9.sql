@@ -764,10 +764,13 @@ BEGIN
 
     FOR candidate IN
         SELECT c.oid::regclass
-        FROM pg_class c
-        JOIN pg_am am ON am.oid = c.relam
+        FROM pg_catalog.pg_class c
+        JOIN pg_catalog.pg_am am ON am.oid = c.relam
+        JOIN pg_catalog.pg_index i ON i.indexrelid = c.oid
         WHERE c.relkind = 'i'
           AND am.amname = 'psql_bm25s'
+          AND i.indisvalid
+          AND i.indisready
         ORDER BY c.oid
     LOOP
         EXECUTE format(

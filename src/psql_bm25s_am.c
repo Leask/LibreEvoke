@@ -14357,8 +14357,11 @@ psql_bm25s_am_maintenance_worker_due_indexes(int max_indexes)
         "SELECT c.oid "
         "FROM pg_catalog.pg_class c "
         "JOIN pg_catalog.pg_am am ON am.oid = c.relam "
+        "JOIN pg_catalog.pg_index i ON i.indexrelid = c.oid "
         "WHERE c.relkind = 'i' "
         "AND am.amname = 'psql_bm25s' "
+        "AND i.indisvalid "
+        "AND i.indisready "
         "ORDER BY c.oid",
         true,
         0
