@@ -39,12 +39,6 @@ Remaining count: 5.
 - [ ] Expand active-writer tests across `text[]`, scalar `text`, scalar
   `varchar`, and fused multi-column text-like indexes.
 
-- [ ] Decide whether raw operator index scans should expose the same eventual
-  behavior or remain exact-only until a later version.
-
-- [ ] Revisit whether a named exact deferred policy is needed if the current
-  `realtime` / `eventual` / `manual` vocabulary becomes ambiguous.
-
 ## Future Storage Track
 
 Remaining count: 1.
