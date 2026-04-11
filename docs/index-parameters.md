@@ -66,7 +66,7 @@ being set to their default values.
 
 | Parameter | Default | Meaning |
 | --- | --- | --- |
-| `consistency` | `'realtime'` | Selects the maintenance consistency model. `'realtime'` preserves strong freshness and may maintain in foreground paths. `'eventual'` records maintenance debt and allows bounded stale results so foreground work can stay fast. `'manual'` marks writes stale and requires explicit maintenance. |
+| `consistency` | `'realtime'` | Selects the maintenance consistency model. `'realtime'` preserves strong freshness and may maintain in foreground paths. `'eventual'` records automatic-maintenance debt and allows bounded stale results so foreground work can stay fast. `'manual'` marks writes stale, may update lightweight pending counts, and requires explicit maintenance. |
 | `auto_rebuild_threshold` | `0` for `realtime`, `50000` for `eventual` | Valid with `realtime` and `eventual`. In realtime, pending write/delete counts at or above this value make consolidation eligible. In eventual, a positive value enables exact delta payloads for small pending changes before convergence. |
 | `auto_rebuild_delta_bytes` | `0` | Valid only with `realtime`. Pending delta-byte threshold for foreground maintenance. `0` disables the byte threshold. |
 | `auto_rebuild_churn_ratio` | `0.0` | Valid only with `realtime`. Pending change count divided by indexed document count. A positive value triggers foreground maintenance when churn reaches that ratio. |
