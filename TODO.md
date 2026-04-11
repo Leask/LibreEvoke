@@ -10,32 +10,6 @@ documentation:
 - [Online Maintenance Future Plan](docs/online-maintenance-future-plan.md)
 - [Query-First Eventual Background Maintenance Report](docs/performance/reports/query-first-eventual-background-maintenance.md)
 
-## Open Short-Term Gate
-
-Remaining count: 0.
-
-- [x] Same-machine benchmark confirmation.
-
-  Completed on 2026-04-11 with a same-machine `origin/main` versus
-  `codex/query-first-eventual-maintenance` FIQA A/B run for the two primary
-  benchmark paths: `psql_bm25s_ids` and `psql_bm25s_text`.
-
-  Result summary:
-
-  - `psql_bm25s_ids`: branch QPS was `+1.63%` versus main, build time was
-    `-18.24%`, and index bytes matched exactly.
-  - `psql_bm25s_text`: branch QPS was `+2.46%` versus main, build time was
-    `-10.85%`, and index bytes matched exactly.
-  - Query-first eventual backfill was also benchmarked with `50,000` docs and
-    `5,000` non-indexed-column updates. `eventual` had no query errors or
-    timeouts and converged through background maintenance.
-
-  Raw local outputs:
-
-  - `/tmp/psql_bm25s_fiqa_main_benchmark.json`
-  - `/tmp/psql_bm25s_fiqa_branch_rerun_benchmark.json`
-  - `/tmp/psql_bm25s_eventual_backfill_branch_benchmark.json`
-
 ## Deferred Enhancements
 
 Remaining count: 5.
@@ -70,6 +44,5 @@ Remaining count: 1.
 
 Total remaining items: 6.
 
-- Short-term merge/release gate: 0
 - Deferred enhancements: 5
 - Future storage track: 1
