@@ -2858,6 +2858,71 @@ COPY (
     ORDER BY id
 ) TO STDOUT;
 
+CREATE TABLE docs_text_exact_delete_budget (
+    id int primary key,
+    tokens text[] not null
+);
+
+INSERT INTO docs_text_exact_delete_budget VALUES
+    (1, ARRAY['deleteprobe','keep']),
+    (2, ARRAY['deleteprobe','gone']),
+    (3, ARRAY['other','term']);
+
+CREATE INDEX docs_text_exact_delete_budget_bm25_idx
+    ON docs_text_exact_delete_budget USING psql_bm25s (tokens)
+    WITH (
+        auto_rebuild_threshold = 10
+    );
+
+DELETE FROM docs_text_exact_delete_budget
+WHERE id = 2;
+
+VACUUM docs_text_exact_delete_budget;
+
+CREATE TEMP TABLE docs_text_exact_delete_before AS
+SELECT d.id, h.score
+FROM public.psql_bm25s_query_hits(
+    'bm25_it.docs_text_exact_delete_budget_bm25_idx'::regclass,
+    'deleteprobe',
+    10,
+    NULL,
+    true,
+    NULL,
+    false,
+    false
+) h
+JOIN bm25_it.docs_text_exact_delete_budget d ON d.ctid = h.ctid
+WHERE h.score > 0;
+
+COPY (
+    SELECT public.psql_bm25s_refresh_index(
+        'bm25_it.docs_text_exact_delete_budget_bm25_idx'::regclass
+    )
+) TO STDOUT;
+
+CREATE TEMP TABLE docs_text_exact_delete_after AS
+SELECT d.id, h.score
+FROM public.psql_bm25s_query_hits(
+    'bm25_it.docs_text_exact_delete_budget_bm25_idx'::regclass,
+    'deleteprobe',
+    10,
+    NULL,
+    true,
+    NULL,
+    false,
+    false
+) h
+JOIN bm25_it.docs_text_exact_delete_budget d ON d.ctid = h.ctid
+WHERE h.score > 0;
+
+COPY (
+    SELECT
+        count(*) = 1 AS ids_match,
+        bool_and(abs(b.score - a.score) < 0.000001) AS scores_match
+    FROM docs_text_exact_delete_before b
+    JOIN docs_text_exact_delete_after a USING (id)
+) TO STDOUT;
+
 CREATE TABLE docs_invalid_policy_options (
     id int primary key,
     tokens text[] not null

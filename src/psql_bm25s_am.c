@@ -239,6 +239,7 @@ typedef struct psql_bm25s_am_cache_entry
     uint32_t *touched_doc_ids;
     size_t touched_doc_capacity;
     size_t touched_doc_len;
+    bool delta_overlay_materialized;
 } psql_bm25s_am_cache_entry;
 
 typedef struct psql_bm25s_am_cache_state
@@ -821,6 +822,7 @@ psql_bm25s_am_cache_entry_reset(psql_bm25s_am_cache_entry *entry)
     entry->touched_doc_ids = NULL;
     entry->touched_doc_capacity = 0;
     entry->touched_doc_len = 0;
+    entry->delta_overlay_materialized = false;
 }
 
 static void
@@ -4885,6 +4887,7 @@ psql_bm25s_am_cache_load_overlay(
     entry->locator = indexRelation->rd_locator;
     entry->meta = *meta;
     entry->index = overlay_index;
+    entry->delta_overlay_materialized = true;
     psql_bm25s_am_cache_build_sorted_vocab(entry);
 
     psql_bm25s_index_free(&base_index);
@@ -5397,6 +5400,7 @@ psql_bm25s_am_get_cached_index(
     psql_bm25s_status status;
     MemoryContext oldcontext;
     bool use_delta_overlay = false;
+    bool materialize_delta_overlay = false;
     bool maintenance_stable = true;
     bool eventual_policy;
 
@@ -5441,6 +5445,14 @@ psql_bm25s_am_get_cached_index(
             use_delta_overlay = true;
         }
     }
+    materialize_delta_overlay = use_delta_overlay &&
+        (
+            meta.source_type == INT4ARRAYOID ||
+            (
+                !eventual_policy &&
+                psql_bm25s_am_source_type_is_textlike(meta.source_type)
+            )
+        );
     if (meta.source_type != expected_source_type)
     {
         ereport(ERROR, (errmsg("query function does not match indexed column type")));
@@ -5462,11 +5474,14 @@ psql_bm25s_am_get_cached_index(
     entry = psql_bm25s_am_cache_get_entry(RelationGetRelid(indexRelation));
     if (psql_bm25s_am_cache_entry_matches(entry, indexRelation, &meta))
     {
-        return entry;
+        if (!materialize_delta_overlay || entry->delta_overlay_materialized)
+        {
+            return entry;
+        }
     }
 
     psql_bm25s_am_cache_entry_reset(entry);
-    if (use_delta_overlay && meta.source_type == INT4ARRAYOID)
+    if (materialize_delta_overlay)
     {
         psql_bm25s_am_cache_load_overlay(entry, indexRelation, &meta);
         return entry;
@@ -5505,6 +5520,7 @@ psql_bm25s_am_get_cached_index(
     entry->locator = indexRelation->rd_locator;
     entry->meta = payload.meta;
     entry->index = index;
+    entry->delta_overlay_materialized = false;
     psql_bm25s_am_cache_build_sorted_vocab(entry);
     psql_bm25s_am_payload_free(&payload);
     return entry;
@@ -8199,7 +8215,8 @@ psql_bm25s_am_merge_textlike_delta_tokens(
     eventual_policy =
         psql_bm25s_am_eventual_policy_enabled(indexRelation);
     INSTR_TIME_SET_CURRENT(overlay_start);
-    if (entry == NULL || requested_k == 0 || weight_mask != NULL)
+    if (entry == NULL || requested_k == 0 || weight_mask != NULL ||
+        entry->delta_overlay_materialized)
     {
         return;
     }
