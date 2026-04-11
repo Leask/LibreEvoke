@@ -148,12 +148,23 @@ def wrapper_smoke_sql(version_sql: str, upgrade_sql: str = '') -> str:
 
     SET search_path = public, pg_catalog;
 
-    SELECT ext.psql_bm25s_explain_fast_path(
-        'public.docs_body_idx'::regclass,
-        $$SELECT *
-          FROM docs
-          WHERE body OPERATOR(ext.@@) 'alpha'$$
-    ) ? 'used_psql_bm25s_index';
+    DO $$
+    DECLARE
+        explain_result jsonb;
+    BEGIN
+        explain_result := ext.psql_bm25s_explain_fast_path(
+            'public.docs_body_idx'::regclass,
+            $q$SELECT *
+              FROM docs
+              WHERE body OPERATOR(ext.@@) 'alpha'$q$
+        );
+        IF NOT explain_result ? 'used_psql_bm25s_index' THEN
+            RAISE EXCEPTION
+                'psql_bm25s_explain_fast_path returned unexpected JSON: %',
+                explain_result;
+        END IF;
+    END;
+    $$;
     '''
 
 
