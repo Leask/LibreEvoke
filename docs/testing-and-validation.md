@@ -72,9 +72,11 @@ python3 scripts/test_query_first_eventual_cancel_smoke.py \
     --dbname contrib_regression
 ```
 
-This script terminates a backend during staged maintenance, verifies the old
-base index remains readable with retryable debt, then reruns maintenance to
-converge the index.
+This script terminates a backend during the long staged-build phase, before the
+final swap. It verifies the old base index remains readable with retryable
+debt, then reruns maintenance to converge the index. Crash-boring semantics
+during every publish phase require the future generationed maintenance design
+described in [Online Maintenance Future Plan](online-maintenance-future-plan.md).
 
 Focused self-triggered background maintenance smoke:
 

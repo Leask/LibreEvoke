@@ -13,14 +13,16 @@ Ship an opt-in maintenance policy for large knowledge-base workloads where:
 - foreground writes do not trigger full BM25 rebuilds;
 - stale query results are allowed only for explicitly opted-in indexes;
 - committed maintenance debt eventually converges into a correct base index;
-- interrupted maintenance leaves a readable old index plus retryable debt, not a
-  half-swapped index.
+- canceled maintenance before the final swap leaves a readable old index plus
+  retryable debt;
 - background convergence can be self-triggered without requiring pg_cron when
   an opted-in workload still has write or query traffic.
 
 This target is the staged-maintenance V2 design. The larger generationed
 shadow-payload design is future work, documented in
 [Online Maintenance Future Plan](docs/online-maintenance-future-plan.md).
+That future design is the path to crash-boring publish semantics during every
+phase of the final swap.
 
 ## Completed Milestones
 
@@ -140,9 +142,9 @@ Verified locally on PostgreSQL 18:
   the index to a clean state even when a self-triggered worker raced the
   explicit maintenance call;
 - `scripts/test_query_first_eventual_cancel_smoke.py` passed with 250k
-  documents: terminating the maintenance backend left the old index readable
-  with retryable debt, then a second maintenance pass converged the index to a
-  clean state;
+  documents: terminating the maintenance backend before the final swap left the
+  old index readable with retryable debt, then a second maintenance pass
+  converged the index to a clean state;
 - `scripts/benchmark_query_first_eventual_backfill.py` completed the measured
   100k-document / 20k-update no-pg_cron validation:
   query-first eventual writer `120.89 ms`, eager writer `172.26 ms`,
