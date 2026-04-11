@@ -8085,7 +8085,7 @@ psql_bm25s_am_search_state_has_tid(
         return false;
     }
 
-    for (i = 0; i < upto && i < state->topk.len; i++)
+    for (i = 0; i < upto; i++)
     {
         if (ItemPointerEquals(&state->tids[i], (ItemPointer) tid))
         {
