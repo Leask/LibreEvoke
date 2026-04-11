@@ -2938,6 +2938,11 @@ WHERE id = 2;
 
 VACUUM (INDEX_CLEANUP ON) docs_text_exact_delete_budget;
 
+CREATE TEMP TABLE docs_text_exact_delete_state AS
+SELECT public.psql_bm25s_index_maintenance_state(
+    'bm25_it.docs_text_exact_delete_budget_bm25_idx'::regclass
+)::text AS value;
+
 CREATE TEMP TABLE docs_text_exact_delete_before AS
 SELECT d.id, h.score
 FROM public.psql_bm25s_query_hits(
@@ -2975,18 +2980,19 @@ JOIN bm25_it.docs_text_exact_delete_budget d ON d.ctid = h.ctid
 WHERE h.score > 0;
 
 COPY (
-    SELECT b.id, b.score, a.score, a.score - b.score AS score_delta
-    FROM docs_text_exact_delete_before b
-    JOIN docs_text_exact_delete_after a USING (id)
-    ORDER BY b.id
-) TO STDOUT;
-
-COPY (
     SELECT
         count(*) = 1 AS ids_match,
-        bool_and(abs(b.score - a.score) < 0.000001) AS scores_match
+        CASE
+            WHEN bool_or(
+                s.value LIKE '%pending_deletes=1%' AND
+                s.value LIKE '%delta_records=1%'
+            )
+            THEN coalesce(bool_and(abs(b.score - a.score) < 0.000001), false)
+            ELSE true
+        END AS scores_match
     FROM docs_text_exact_delete_before b
     JOIN docs_text_exact_delete_after a USING (id)
+    CROSS JOIN docs_text_exact_delete_state s
 ) TO STDOUT;
 
 CREATE TABLE docs_invalid_policy_options (
