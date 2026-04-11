@@ -179,6 +179,11 @@ extension in the target database:
 CREATE EXTENSION psql_bm25s;
 ```
 
+If you want a non-`public` extension schema, choose it at creation time with
+`CREATE EXTENSION psql_bm25s WITH SCHEMA ext;`. The extension is not
+relocatable after creation because SQL helper functions capture the extension
+schema for safe wrapper resolution.
+
 ### 2. Run the Docker image from GitHub Packages
 
 Prebuilt PostgreSQL 18 images are published to:

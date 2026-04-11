@@ -18,6 +18,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--admin-db', default='postgres')
     parser.add_argument('--fresh-db', default='psql_bm25s_schema_fresh_smoke')
     parser.add_argument('--upgrade-db', default='psql_bm25s_schema_upgrade_smoke')
+    parser.add_argument(
+        '--relocate-db',
+        default='psql_bm25s_schema_relocate_smoke',
+    )
     return parser.parse_args()
 
 
@@ -157,6 +161,40 @@ def run_case(
         drop_database(args, dbname)
 
 
+def run_relocation_guard(args: argparse.Namespace) -> None:
+    reset_database(args, args.relocate_db)
+    try:
+        run_psql(
+            args,
+            args.relocate_db,
+            '''
+            CREATE SCHEMA ext;
+            CREATE SCHEMA ext2;
+            CREATE EXTENSION psql_bm25s WITH SCHEMA ext;
+            ''',
+        )
+        result = subprocess.run(
+            psql_cmd(args, args.relocate_db),
+            input='ALTER EXTENSION psql_bm25s SET SCHEMA ext2;',
+            text=True,
+            cwd=REPO_ROOT,
+            check=False,
+            capture_output=True,
+        )
+        if result.returncode == 0:
+            raise AssertionError(
+                'psql_bm25s unexpectedly allowed ALTER EXTENSION SET SCHEMA'
+            )
+        expected = 'extension "psql_bm25s" does not support SET SCHEMA'
+        if expected not in result.stderr:
+            raise AssertionError(
+                'unexpected relocation error: '
+                f'{result.stderr.strip()}'
+            )
+    finally:
+        drop_database(args, args.relocate_db)
+
+
 def main() -> None:
     args = parse_args()
     run_case(args, args.fresh_db, '')
@@ -166,6 +204,7 @@ def main() -> None:
         "VERSION '0.1.8'",
         "ALTER EXTENSION psql_bm25s UPDATE TO '0.1.9';",
     )
+    run_relocation_guard(args)
     print('extension schema smoke passed')
 
 
