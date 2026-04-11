@@ -82,8 +82,16 @@ jobs:
               run: |
                   sudo make install \
                     PG_CONFIG=/usr/lib/postgresql/${{ matrix.pg_major }}/bin/pg_config
-                  make installcheck \
-                    PG_CONFIG=/usr/lib/postgresql/${{ matrix.pg_major }}/bin/pg_config
+                  if ! make installcheck \
+                    PG_CONFIG=/usr/lib/postgresql/${{ matrix.pg_major }}/bin/pg_config; then
+                      if [ -f regression.diffs ]; then
+                          cat regression.diffs
+                      fi
+                      if [ -f regression.out ]; then
+                          cat regression.out
+                      fi
+                      exit 1
+                  fi
 
             - name: Stop temporary PostgreSQL
               if: always()
