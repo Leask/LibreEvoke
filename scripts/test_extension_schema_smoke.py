@@ -145,6 +145,15 @@ def wrapper_smoke_sql(version_sql: str, upgrade_sql: str = '') -> str:
     SELECT count(*)
     FROM public.docs
     WHERE body OPERATOR(ext.@@) 'alpha';
+
+    SET search_path = public, pg_catalog;
+
+    SELECT ext.psql_bm25s_explain_fast_path(
+        'public.docs_body_idx'::regclass,
+        $$SELECT *
+          FROM docs
+          WHERE body OPERATOR(ext.@@) 'alpha'$$
+    ) ? 'used_psql_bm25s_index';
     '''
 
 

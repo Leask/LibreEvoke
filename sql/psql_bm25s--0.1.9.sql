@@ -435,17 +435,31 @@ CREATE FUNCTION psql_bm25s_explain_fast_path(
 )
 RETURNS jsonb
 LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
-SET search_path FROM CURRENT
 AS $$
 DECLARE
     explain_row text;
+    extension_schema name;
+    result jsonb;
 BEGIN
+    SELECT n.nspname
+    INTO extension_schema
+    FROM pg_extension e
+    JOIN pg_namespace n ON n.oid = e.extnamespace
+    WHERE e.extname = 'psql_bm25s';
+
+    IF extension_schema IS NULL THEN
+        RAISE EXCEPTION 'psql_bm25s extension schema not found';
+    END IF;
+
     EXECUTE 'EXPLAIN (FORMAT JSON) ' || sql_text
         INTO explain_row;
-    RETURN psql_bm25s_plan_fast_path(
-        index_name,
-        explain_row::jsonb
-    );
+    EXECUTE format(
+        'SELECT %I.psql_bm25s_plan_fast_path($1, $2)',
+        extension_schema
+    )
+    INTO result
+    USING index_name, explain_row::jsonb;
+    RETURN result;
 END;
 $$;
 
