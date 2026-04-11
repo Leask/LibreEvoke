@@ -127,6 +127,17 @@ def setup_table(
     consistency: str = 'realtime',
     auto_rebuild_threshold: int = 0,
 ) -> None:
+    reloptions = [
+        "method = 'lucene'",
+        "idf_method = 'lucene'",
+        f"consistency = '{consistency}'",
+    ]
+    if consistency != 'manual':
+        reloptions.append(
+            f'auto_rebuild_threshold = {auto_rebuild_threshold}'
+        )
+    reloptions_sql = ',\n                '.join(reloptions)
+
     cur.execute(f'DROP TABLE IF EXISTS {table_name} CASCADE')
     cur.execute(
         f'''
@@ -145,10 +156,7 @@ def setup_table(
         CREATE INDEX {table_name}_bm25_idx
             ON {table_name} USING psql_bm25s (token_ids)
             WITH (
-                method = 'lucene',
-                idf_method = 'lucene',
-                consistency = '{consistency}',
-                auto_rebuild_threshold = {auto_rebuild_threshold}
+                {reloptions_sql}
             )
         '''
     )

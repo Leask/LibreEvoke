@@ -14,98 +14,14 @@ CREATE INDEX docs_body_bm25_idx
 ```
 
 This page is the compact reference for those `WITH (...)` options. Use it
-together with [Supported Input Types](input-types.md),
-[Mutable Index Maintenance](mutable-index-maintenance.md), and
-[Query-First Eventual Maintenance](query-first-eventual-maintenance.md).
+together with [Supported Input Types](input-types.md) and
+[Index Policy](index_policy.md).
 
-## Recommended Presets
+## Policy Guide
 
-### Default Realtime Behavior
-
-For ordinary mutable tables, start with the default policy:
-
-```sql
-WITH (
-    consistency = 'realtime',
-    foreground_rebuild = true
-)
-```
-
-This preserves strong BM25 freshness for committed writes. Foreground queries
-and writers may perform maintenance work when required.
-
-### Query-First Eventual Knowledge-Base Preset
-
-For RAG and AI knowledge-base tables that need fast foreground reads and writes,
-but can tolerate short-term stale BM25 results, use the opt-in query-first
-eventual policy:
-
-```sql
-WITH (
-    consistency = 'eventual',
-    foreground_rebuild = false,
-    auto_rebuild_threshold = 50000,
-    query_overlay_max_records = 50000,
-    query_overlay_max_bytes = 16777216,
-    query_overlay_timeout_ms = 25,
-    background_maintain = true,
-    background_maintain_cooldown_ms = 60000,
-    background_maintain_max_indexes = 1
-)
-```
-
-This combination is appropriate when the database stores a large corpus and
-queries are more latency-sensitive than immediate post-write freshness:
-
-- `consistency = 'eventual'` makes the stale-tolerant trade-off explicit.
-- `foreground_rebuild = false` prevents foreground reads or writes from doing a
-  full rebuild.
-- eventual consistency avoids payload work when PostgreSQL reports that the
-  indexed value did not change, which is useful for backfills that update
-  unrelated columns. Query-first eventual indexes batch this lightweight debt
-  until commit instead of updating the metapage once per row.
-- `query_overlay_*` keeps small pending deltas useful without letting query
-  latency grow without bound.
-- scheduled `psql_bm25s_try_maintain_index(...)` or
-  `psql_bm25s_maintain_due_indexes(...)` converges the index afterward.
-- `background_maintain = true` lets committed write debt and later query
-  traffic wake a bounded dynamic maintenance worker without requiring pg_cron.
-
-The `auto_rebuild_threshold` value is intentionally present in the preset, but
-it is not what starts background maintenance when `foreground_rebuild = false`.
-It remains part of the policy surface and gives a clear pending-debt scale, but
-the operational background loop is an explicit scheduler that periodically
-calls the maintenance helpers.
-
-Do not use this preset for workloads that require every committed write to be
-visible to BM25 queries immediately.
-
-Operationally, this preset splits work into three paths:
-
-- foreground writes record maintenance debt and avoid full rebuild work
-- foreground queries use a bounded overlay when cheap, otherwise the stable
-  base index
-- background jobs converge pending state with non-blocking, retryable
-  maintenance
-
-See [Query-First Eventual Maintenance](query-first-eventual-maintenance.md) for
-the self-triggered worker loop and optional pg_cron registration examples.
-
-### Manual Refresh
-
-For mostly static indexes that are refreshed by an explicit job:
-
-```sql
-WITH (
-    consistency = 'manual'
-)
-```
-
-Writes mark the index stale instead of recording exact delta payloads or
-starting automatic convergence. Queries still run against the current base
-index and emit a stale-index `NOTICE`. Run
-`psql_bm25s_refresh_index(...)`, `psql_bm25s_maintain_index(...)`, or
-`REINDEX INDEX` to restore fresh BM25 results.
+This page lists every index reloption. For scenario-based presets, the behavior
+of `consistency = 'realtime'`, `'eventual'`, and `'manual'`, and scheduler
+guidance, see [Index Policy](index_policy.md).
 
 ## Scoring Parameters
 
@@ -144,60 +60,35 @@ index-bound helpers when text-processing alignment matters.
 ## Maintenance Parameters
 
 These parameters control how mutable indexes react to `INSERT`, `UPDATE`,
-`DELETE`, and `VACUUM`.
+`DELETE`, and `VACUUM`. They are validated against the selected `consistency`
+policy. Parameters that do not apply to that policy must be removed instead of
+being set to their default values.
 
 | Parameter | Default | Meaning |
 | --- | --- | --- |
 | `consistency` | `'realtime'` | Selects the maintenance consistency model. `'realtime'` preserves strong freshness and may maintain in foreground paths. `'eventual'` records maintenance debt and allows bounded stale results so foreground work can stay fast. `'manual'` marks writes stale and requires explicit maintenance. |
-| `auto_rebuild_threshold` | `0` | Pending write/delete count that makes automatic foreground maintenance eligible in realtime policies. `0` means no count-based deferral. |
-| `auto_rebuild_delta_bytes` | `0` | Pending delta-byte threshold for foreground maintenance in realtime policies. `0` disables the byte threshold. |
-| `auto_rebuild_churn_ratio` | `0.0` | Pending change count divided by indexed document count. A positive value triggers foreground maintenance when churn reaches that ratio. |
+| `auto_rebuild_threshold` | `0` for `realtime`, `50000` for `eventual` | Valid with `realtime` and `eventual`. In realtime, pending write/delete counts at or above this value make consolidation eligible. In eventual, a positive value enables exact delta payloads for small pending changes before convergence. |
+| `auto_rebuild_delta_bytes` | `0` | Valid only with `realtime`. Pending delta-byte threshold for foreground maintenance. `0` disables the byte threshold. |
+| `auto_rebuild_churn_ratio` | `0.0` | Valid only with `realtime`. Pending change count divided by indexed document count. A positive value triggers foreground maintenance when churn reaches that ratio. |
 
 In realtime mode, threshold-bounded deferral still preserves exact committed
 query results because canonical reads use a bounded base-plus-delta overlay or
 perform required foreground maintenance.
 
-## Query-First Eventual Parameters
+## Eventual Consistency Parameters
 
-These parameters are only allowed to weaken foreground read behavior when:
-
-- `consistency = 'eventual'`
-
-That explicit consistency setting prevents accidental weakening of realtime
-semantics.
+These parameters only affect foreground read behavior when
+`consistency = 'eventual'`. That explicit consistency setting prevents
+accidental weakening of realtime semantics.
 
 | Parameter | Default | Meaning |
 | --- | --- | --- |
-| `foreground_rebuild` | `true` | Allows foreground writers or queries to rebuild pending indexes. Set to `false` only when a scheduled maintenance path exists. |
 | `query_overlay_max_records` | `50000` | Maximum pending delta records that a query may merge inline under the eventual policy. `0` disables inline overlay. |
 | `query_overlay_max_bytes` | `16777216` | Maximum pending delta bytes that a query may merge inline under the eventual policy. `0` disables inline overlay. |
 | `query_overlay_timeout_ms` | `25` | Best-effort query overlay time budget. If overlay work exceeds the budget, the query returns the base-index result. |
-| `background_maintain` | `false` | Enables self-triggered dynamic background maintenance for opted-in query-first eventual indexes. |
-| `background_maintain_cooldown_ms` | `60000` | Per-backend cooldown before launching another maintenance worker. This limits repeated fire-and-forget wakeups. |
-| `background_maintain_max_indexes` | `1` | Maximum number of due indexes a self-triggered worker may attempt in one run. |
+| `maintenance_worker_cooldown_ms` | `60000` | Per-backend cooldown before launching another maintenance worker. This limits repeated fire-and-forget wakeups. |
+| `maintenance_worker_max_indexes` | `1` | Maximum number of due indexes a self-triggered worker may attempt in one run. |
 
-With `foreground_rebuild = false`, foreground reads do not perform long rebuild
-work. They either use a bounded overlay or return the stable base index. The
-remaining maintenance debt is visible through
-`psql_bm25s_index_maintenance_state(...)` and should be converged by:
-
-```sql
--- Automatic, no pg_cron required:
--- enable background_maintain on the index and let committed writes or later
--- queries wake the dynamic worker.
-```
-
-```sql
-SELECT psql_bm25s_try_maintain_index('docs_body_bm25_idx'::regclass);
-```
-
-or, for a scheduler:
-
-```sql
-SELECT psql_bm25s_maintain_due_indexes(2);
-```
-
-`pg_cron`, systemd timers, and application schedulers are all valid ways to run
-that SQL periodically. The extension does not require pg_cron. See
-[Query-First Eventual Maintenance](query-first-eventual-maintenance.md) for a
-complete pg_cron registration example.
+See [Index Policy](index_policy.md) for the operational behavior of these
+parameters, their policy-specific validity rules, and minimal scheduler
+guidance.

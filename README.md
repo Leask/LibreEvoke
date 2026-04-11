@@ -325,7 +325,7 @@ Related docs:
 - [Supported Input Types](docs/input-types.md)
 - [Multi-Column Fusion Indexes](docs/multicolumn-fusion-indexes.md)
 - [Multi-Field Search](docs/multi-field-search.md)
-- [Query-First Eventual Maintenance](docs/query-first-eventual-maintenance.md)
+- [Index Policy](docs/index_policy.md)
 
 If you want the highest and most stable search-path performance for a mostly
 static benchmark or batch-refreshed corpus, use manual consistency and refresh
@@ -409,16 +409,14 @@ single-payload `bm25s`-style storage approach.
 Current maintenance reloptions:
 
 - `consistency`
-- `foreground_rebuild`
 - `auto_rebuild_threshold`
 - `auto_rebuild_delta_bytes`
 - `auto_rebuild_churn_ratio`
 - `query_overlay_max_records`
 - `query_overlay_max_bytes`
 - `query_overlay_timeout_ms`
-- `background_maintain`
-- `background_maintain_cooldown_ms`
-- `background_maintain_max_indexes`
+- `maintenance_worker_cooldown_ms`
+- `maintenance_worker_max_indexes`
 
 For the full `CREATE INDEX ... WITH (...)` parameter reference, including
 scoring, scalar-text tokenization, exact maintenance, and query-first eventual
@@ -533,8 +531,7 @@ Check these links for detailed documentation:
 - [Query Semantics](docs/query-semantics.md)
 - [Multi-Field Search](docs/multi-field-search.md)
 - [Field-Aware Index Planning](docs/field-aware-index-planning.md)
-- [Mutable Index Maintenance](docs/mutable-index-maintenance.md)
-- [Query-First Eventual Maintenance](docs/query-first-eventual-maintenance.md)
+- [Index Policy](docs/index_policy.md)
 - [Online Maintenance Future Plan](docs/online-maintenance-future-plan.md)
 - [Performance and Benchmarks](docs/performance/README.md)
 - [Testing and Validation](docs/testing-and-validation.md)

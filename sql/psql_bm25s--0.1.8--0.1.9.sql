@@ -733,8 +733,7 @@ BEGIN
         ORDER BY c.oid
     LOOP
         policy := psql_bm25s_index_maintenance_policy_details(candidate);
-        IF policy NOT LIKE '%consistency=eventual%'
-           OR policy NOT LIKE '%foreground_rebuild=false%' THEN
+        IF policy NOT LIKE '%consistency=eventual%' THEN
             CONTINUE;
         END IF;
 

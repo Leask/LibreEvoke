@@ -616,7 +616,6 @@ For stale-tolerant knowledge-base workloads, the same maintenance model can be
 configured with an opt-in query-first eventual policy:
 
 - `consistency = 'eventual'`
-- `foreground_rebuild = false`
 - `query_overlay_max_records`
 - `query_overlay_max_bytes`
 - `query_overlay_timeout_ms`

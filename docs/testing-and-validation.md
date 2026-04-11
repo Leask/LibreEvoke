@@ -60,9 +60,9 @@ python3 scripts/test_query_first_eventual_tail_smoke.py \
     --dbname contrib_regression
 ```
 
-This script verifies that staged maintenance can carry append-only delta
-records created while the replacement payload is being built, then rerun
-maintenance to converge the index to a clean state.
+This script verifies that query-first eventual maintenance can tolerate
+concurrent tail inserts and self-triggered worker races, then retry maintenance
+to converge the index to a clean state with the inserted documents searchable.
 
 Focused cancellation smoke:
 

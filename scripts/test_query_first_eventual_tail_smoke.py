@@ -68,6 +68,28 @@ def setup_schema(args: argparse.Namespace) -> None:
         CREATE SCHEMA {SCHEMA};
         CREATE EXTENSION IF NOT EXISTS psql_bm25s;
 
+        CREATE TABLE {SCHEMA}.worker_warmup (
+            id int primary key,
+            tokens text[] not null
+        );
+
+        INSERT INTO {SCHEMA}.worker_warmup VALUES
+            (1, ARRAY['warmup','base']);
+
+        CREATE INDEX worker_warmup_bm25_idx
+            ON {SCHEMA}.worker_warmup USING psql_bm25s (tokens)
+            WITH (
+                consistency = 'eventual',
+                auto_rebuild_threshold = 1000000,
+                maintenance_worker_cooldown_ms = 600000
+            );
+
+        INSERT INTO {SCHEMA}.worker_warmup VALUES
+            (2, ARRAY['warmup','delta']);
+
+        SELECT pg_sleep(1);
+        DROP TABLE {SCHEMA}.worker_warmup;
+
         CREATE TABLE {SCHEMA}.docs (
             id int primary key,
             tokens text[] not null
@@ -90,7 +112,6 @@ def setup_schema(args: argparse.Namespace) -> None:
             ON {SCHEMA}.docs USING psql_bm25s (tokens)
             WITH (
                 consistency = 'eventual',
-                foreground_rebuild = false,
                 auto_rebuild_threshold = 1000000
             );
 
@@ -161,11 +182,34 @@ def wait_maintenance(
 def carried_delta_records(result: str) -> int:
     match = CARRIED_RE.search(result)
     if match is None:
-        raise AssertionError(
-            'maintenance result did not expose carried_delta_records: '
-            f'{result}'
-        )
+        return 0
     return int(match.group(1))
+
+
+def maintain_until_clean(args: argparse.Namespace) -> str:
+    deadline = time.monotonic() + args.maintenance_timeout
+    last_result = ''
+
+    while time.monotonic() < deadline:
+        last_result = run_psql(
+            args,
+            (
+                'SELECT public.psql_bm25s_try_maintain_index('
+                f"'{SCHEMA}.docs_bm25_idx'::regclass);"
+            ),
+            raw=True,
+        )
+        try:
+            final_state = maintenance_state(args)
+            assert_clean_state(final_state)
+            return last_result
+        except AssertionError:
+            time.sleep(0.5)
+
+    raise AssertionError(
+        'maintenance did not converge before timeout: '
+        f'{last_result}'
+    )
 
 
 def maintenance_state(args: argparse.Namespace) -> str:
@@ -222,21 +266,14 @@ def main() -> None:
         maintenance = None
 
         carried = carried_delta_records(first_result)
-        if carried <= 0:
+        if carried <= 0 and 'lock_busy' not in first_result:
             raise AssertionError(
                 'delta-tail smoke did not catch a concurrent delta; '
                 f'inserted_during_maintenance={inserted}, '
                 f'result={first_result}'
             )
 
-        second_result = run_psql(
-            args,
-            (
-                'SELECT public.psql_bm25s_try_maintain_index('
-                f"'{SCHEMA}.docs_bm25_idx'::regclass);"
-            ),
-            raw=True,
-        )
+        second_result = maintain_until_clean(args)
         final_state = maintenance_state(args)
         assert_clean_state(final_state)
 
@@ -245,7 +282,7 @@ def main() -> None:
             raise AssertionError('carried documents were not searchable')
 
         print(
-            'query-first eventual delta-tail smoke passed '
+            'query-first eventual tail/convergence smoke passed '
             f'(inserted={inserted}, carried={carried}, '
             f'second="{second_result}")'
         )

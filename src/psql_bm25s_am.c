@@ -55,6 +55,7 @@
 #define PSQL_BM25S_AM_PAGE_DELTA 3
 
 #define PSQL_BM25S_AM_FLAG_STALE UINT16_C(0x0001)
+#define PSQL_BM25S_AM_DEFAULT_EVENTUAL_REBUILD_THRESHOLD 50000
 
 typedef struct psql_bm25s_tid_builder
 {
@@ -123,15 +124,14 @@ typedef struct psql_bm25s_am_options
     int query_overlay_max_records;
     int query_overlay_max_bytes;
     int query_overlay_timeout_ms;
-    int background_maintain_cooldown_ms;
-    int background_maintain_max_indexes;
+    int maintenance_worker_cooldown_ms;
+    int maintenance_worker_max_indexes;
     double auto_rebuild_churn_ratio;
     double k1;
     double b;
     double delta;
     bool create_empty_token;
-    bool foreground_rebuild;
-    bool background_maintain;
+    bool auto_rebuild_threshold_is_set;
     bool text_lowercase;
     bool text_stem_english;
     bool text_fold_diacritics;
@@ -584,14 +584,24 @@ static void psql_bm25s_am_launch_background_maintenance(
     int max_indexes,
     int cooldown_ms
 );
-static int psql_bm25s_am_background_maintain_due_indexes(int max_indexes);
+static int psql_bm25s_am_maintenance_worker_due_indexes(int max_indexes);
+static void psql_bm25s_am_validate_policy_reloptions(
+    Datum reloptions,
+    const psql_bm25s_am_options *options
+);
+static void psql_bm25s_am_set_explicit_reloption_flags(
+    Datum reloptions,
+    psql_bm25s_am_options *options
+);
 static bool psql_bm25s_am_index_is_background_due(Oid index_oid);
 static bool psql_bm25s_am_maintenance_result_counts(text *result);
-static bool psql_bm25s_am_background_maintain_enabled(Relation indexRelation);
-static int psql_bm25s_am_background_maintain_cooldown_ms(
+static bool psql_bm25s_am_foreground_maintenance_enabled(
     Relation indexRelation
 );
-static int psql_bm25s_am_background_maintain_max_indexes(
+static int psql_bm25s_am_maintenance_worker_cooldown_ms(
+    Relation indexRelation
+);
+static int psql_bm25s_am_maintenance_worker_max_indexes(
     Relation indexRelation
 );
 static void psql_bm25s_am_lock_maintenance(Relation indexRelation);
@@ -663,14 +673,14 @@ static const relopt_parse_elt psql_bm25s_relopt_elems[] = {
         offsetof(psql_bm25s_am_options, query_overlay_timeout_ms)
     },
     {
-        "background_maintain_cooldown_ms",
+        "maintenance_worker_cooldown_ms",
         RELOPT_TYPE_INT,
-        offsetof(psql_bm25s_am_options, background_maintain_cooldown_ms)
+        offsetof(psql_bm25s_am_options, maintenance_worker_cooldown_ms)
     },
     {
-        "background_maintain_max_indexes",
+        "maintenance_worker_max_indexes",
         RELOPT_TYPE_INT,
-        offsetof(psql_bm25s_am_options, background_maintain_max_indexes)
+        offsetof(psql_bm25s_am_options, maintenance_worker_max_indexes)
     },
     {
         "auto_rebuild_churn_ratio",
@@ -684,16 +694,6 @@ static const relopt_parse_elt psql_bm25s_relopt_elems[] = {
         "create_empty_token",
         RELOPT_TYPE_BOOL,
         offsetof(psql_bm25s_am_options, create_empty_token)
-    },
-    {
-        "foreground_rebuild",
-        RELOPT_TYPE_BOOL,
-        offsetof(psql_bm25s_am_options, foreground_rebuild)
-    },
-    {
-        "background_maintain",
-        RELOPT_TYPE_BOOL,
-        offsetof(psql_bm25s_am_options, background_maintain)
     },
     {
         "text_lowercase",
@@ -1558,6 +1558,11 @@ psql_bm25s_am_rebuild_threshold(Relation indexRelation)
     {
         return 0;
     }
+    if (options->consistency == PSQL_BM25S_AM_CONSISTENCY_EVENTUAL &&
+        !options->auto_rebuild_threshold_is_set)
+    {
+        return PSQL_BM25S_AM_DEFAULT_EVENTUAL_REBUILD_THRESHOLD;
+    }
 
     return options->auto_rebuild_threshold;
 }
@@ -1582,21 +1587,6 @@ psql_bm25s_am_maintenance_tracking_enabled(Relation indexRelation)
 {
     return psql_bm25s_am_get_consistency(indexRelation) !=
         PSQL_BM25S_AM_CONSISTENCY_MANUAL;
-}
-
-static const char *
-psql_bm25s_am_consistency_name(Relation indexRelation)
-{
-    switch (psql_bm25s_am_get_consistency(indexRelation))
-    {
-        case PSQL_BM25S_AM_CONSISTENCY_REALTIME:
-            return "realtime";
-        case PSQL_BM25S_AM_CONSISTENCY_EVENTUAL:
-            return "eventual";
-        case PSQL_BM25S_AM_CONSISTENCY_MANUAL:
-            return "manual";
-    }
-    return "realtime";
 }
 
 static int
@@ -1688,37 +1678,14 @@ psql_bm25s_am_eventual_policy_enabled(Relation indexRelation)
 }
 
 static bool
-psql_bm25s_am_foreground_rebuild_enabled(Relation indexRelation)
+psql_bm25s_am_foreground_maintenance_enabled(Relation indexRelation)
 {
-    psql_bm25s_am_options *options;
-
-    options = (psql_bm25s_am_options *) indexRelation->rd_options;
-    if (options == NULL ||
-        !psql_bm25s_am_relation_has_explicit_reloptions(indexRelation))
-    {
-        return true;
-    }
-
-    return options->foreground_rebuild;
-}
-
-static bool
-psql_bm25s_am_background_maintain_enabled(Relation indexRelation)
-{
-    psql_bm25s_am_options *options;
-
-    options = (psql_bm25s_am_options *) indexRelation->rd_options;
-    if (options == NULL ||
-        !psql_bm25s_am_relation_has_explicit_reloptions(indexRelation))
-    {
-        return false;
-    }
-
-    return options->background_maintain;
+    return psql_bm25s_am_get_consistency(indexRelation) ==
+        PSQL_BM25S_AM_CONSISTENCY_REALTIME;
 }
 
 static int
-psql_bm25s_am_background_maintain_cooldown_ms(Relation indexRelation)
+psql_bm25s_am_maintenance_worker_cooldown_ms(Relation indexRelation)
 {
     psql_bm25s_am_options *options;
 
@@ -1729,11 +1696,11 @@ psql_bm25s_am_background_maintain_cooldown_ms(Relation indexRelation)
         return 60000;
     }
 
-    return options->background_maintain_cooldown_ms;
+    return options->maintenance_worker_cooldown_ms;
 }
 
 static int
-psql_bm25s_am_background_maintain_max_indexes(Relation indexRelation)
+psql_bm25s_am_maintenance_worker_max_indexes(Relation indexRelation)
 {
     psql_bm25s_am_options *options;
 
@@ -1744,15 +1711,13 @@ psql_bm25s_am_background_maintain_max_indexes(Relation indexRelation)
         return 1;
     }
 
-    return options->background_maintain_max_indexes;
+    return options->maintenance_worker_max_indexes;
 }
 
 static bool
 psql_bm25s_am_background_policy_active(Relation indexRelation)
 {
-    return psql_bm25s_am_eventual_policy_enabled(indexRelation) &&
-        !psql_bm25s_am_foreground_rebuild_enabled(indexRelation) &&
-        psql_bm25s_am_background_maintain_enabled(indexRelation);
+    return psql_bm25s_am_eventual_policy_enabled(indexRelation);
 }
 
 static void
@@ -1826,13 +1791,13 @@ psql_bm25s_am_schedule_background_maintenance(Relation indexRelation)
         return;
     }
 
-    max_indexes = psql_bm25s_am_background_maintain_max_indexes(indexRelation);
+    max_indexes = psql_bm25s_am_maintenance_worker_max_indexes(indexRelation);
     if (max_indexes < 1)
     {
         max_indexes = 1;
     }
     cooldown_ms =
-        psql_bm25s_am_background_maintain_cooldown_ms(indexRelation);
+        psql_bm25s_am_maintenance_worker_cooldown_ms(indexRelation);
     if (cooldown_ms < 0)
     {
         cooldown_ms = 0;
@@ -1881,8 +1846,8 @@ psql_bm25s_am_request_background_maintenance(
     }
 
     psql_bm25s_am_launch_background_maintenance(
-        psql_bm25s_am_background_maintain_max_indexes(indexRelation),
-        psql_bm25s_am_background_maintain_cooldown_ms(indexRelation)
+        psql_bm25s_am_maintenance_worker_max_indexes(indexRelation),
+        psql_bm25s_am_maintenance_worker_cooldown_ms(indexRelation)
     );
 }
 
@@ -2070,7 +2035,7 @@ psql_bm25s_init_reloptions(void)
     );
     add_int_reloption(
         psql_bm25s_relopt_kind,
-        "background_maintain_cooldown_ms",
+        "maintenance_worker_cooldown_ms",
         "Per-backend cooldown before launching another maintenance worker",
         60000,
         0,
@@ -2079,7 +2044,7 @@ psql_bm25s_init_reloptions(void)
     );
     add_int_reloption(
         psql_bm25s_relopt_kind,
-        "background_maintain_max_indexes",
+        "maintenance_worker_max_indexes",
         "Maximum indexes a self-triggered maintenance worker may attempt",
         1,
         1,
@@ -2131,20 +2096,6 @@ psql_bm25s_init_reloptions(void)
     );
     add_bool_reloption(
         psql_bm25s_relopt_kind,
-        "foreground_rebuild",
-        "Allow foreground writers or queries to rebuild pending indexes",
-        true,
-        AccessExclusiveLock
-    );
-    add_bool_reloption(
-        psql_bm25s_relopt_kind,
-        "background_maintain",
-        "Allow self-triggered background maintenance workers",
-        false,
-        AccessExclusiveLock
-    );
-    add_bool_reloption(
-        psql_bm25s_relopt_kind,
         "text_lowercase",
         "Lowercase raw text/varchar inputs before token indexing",
         true,
@@ -2187,19 +2138,240 @@ _PG_init(void)
     }
 }
 
+static const char *
+psql_bm25s_am_consistency_label(int consistency)
+{
+    switch (consistency)
+    {
+        case PSQL_BM25S_AM_CONSISTENCY_REALTIME:
+            return "realtime";
+        case PSQL_BM25S_AM_CONSISTENCY_EVENTUAL:
+            return "eventual";
+        case PSQL_BM25S_AM_CONSISTENCY_MANUAL:
+            return "manual";
+    }
+    return "realtime";
+}
+
+static bool
+psql_bm25s_am_reloptions_have_name(List *reloption_defs, const char *name)
+{
+    ListCell *cell;
+
+    foreach (cell, reloption_defs)
+    {
+        DefElem *defel = (DefElem *) lfirst(cell);
+
+        if (defel != NULL &&
+            defel->defname != NULL &&
+            strcmp(defel->defname, name) == 0)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void
+psql_bm25s_am_reject_policy_option(
+    List *reloption_defs,
+    const char *option_name,
+    const char *consistency,
+    const char *valid_policies
+)
+{
+    if (!psql_bm25s_am_reloptions_have_name(reloption_defs, option_name))
+    {
+        return;
+    }
+
+    ereport(
+        ERROR,
+        (
+            errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+            errmsg(
+                "psql_bm25s reloption \"%s\" is not valid with "
+                "consistency = '%s'",
+                option_name,
+                consistency
+            ),
+            errhint(
+                "Use \"%s\" only with consistency = %s.",
+                option_name,
+                valid_policies
+            )
+        )
+    );
+}
+
+static void
+psql_bm25s_am_validate_policy_reloptions(
+    Datum reloptions,
+    const psql_bm25s_am_options *options
+)
+{
+    List *reloption_defs;
+    const char *consistency;
+
+    if (DatumGetPointer(reloptions) == NULL || options == NULL)
+    {
+        return;
+    }
+
+    reloption_defs = untransformRelOptions(reloptions);
+    consistency = psql_bm25s_am_consistency_label(options->consistency);
+
+    switch (options->consistency)
+    {
+        case PSQL_BM25S_AM_CONSISTENCY_REALTIME:
+            psql_bm25s_am_reject_policy_option(
+                reloption_defs,
+                "query_overlay_max_records",
+                consistency,
+                "'eventual'"
+            );
+            psql_bm25s_am_reject_policy_option(
+                reloption_defs,
+                "query_overlay_max_bytes",
+                consistency,
+                "'eventual'"
+            );
+            psql_bm25s_am_reject_policy_option(
+                reloption_defs,
+                "query_overlay_timeout_ms",
+                consistency,
+                "'eventual'"
+            );
+            psql_bm25s_am_reject_policy_option(
+                reloption_defs,
+                "maintenance_worker_cooldown_ms",
+                consistency,
+                "'eventual'"
+            );
+            psql_bm25s_am_reject_policy_option(
+                reloption_defs,
+                "maintenance_worker_max_indexes",
+                consistency,
+                "'eventual'"
+            );
+            break;
+        case PSQL_BM25S_AM_CONSISTENCY_EVENTUAL:
+            psql_bm25s_am_reject_policy_option(
+                reloption_defs,
+                "auto_rebuild_delta_bytes",
+                consistency,
+                "'realtime'"
+            );
+            psql_bm25s_am_reject_policy_option(
+                reloption_defs,
+                "auto_rebuild_churn_ratio",
+                consistency,
+                "'realtime'"
+            );
+            break;
+        case PSQL_BM25S_AM_CONSISTENCY_MANUAL:
+            psql_bm25s_am_reject_policy_option(
+                reloption_defs,
+                "auto_rebuild_threshold",
+                consistency,
+                "'realtime' or 'eventual'"
+            );
+            psql_bm25s_am_reject_policy_option(
+                reloption_defs,
+                "auto_rebuild_delta_bytes",
+                consistency,
+                "'realtime'"
+            );
+            psql_bm25s_am_reject_policy_option(
+                reloption_defs,
+                "auto_rebuild_churn_ratio",
+                consistency,
+                "'realtime'"
+            );
+            psql_bm25s_am_reject_policy_option(
+                reloption_defs,
+                "query_overlay_max_records",
+                consistency,
+                "'eventual'"
+            );
+            psql_bm25s_am_reject_policy_option(
+                reloption_defs,
+                "query_overlay_max_bytes",
+                consistency,
+                "'eventual'"
+            );
+            psql_bm25s_am_reject_policy_option(
+                reloption_defs,
+                "query_overlay_timeout_ms",
+                consistency,
+                "'eventual'"
+            );
+            psql_bm25s_am_reject_policy_option(
+                reloption_defs,
+                "maintenance_worker_cooldown_ms",
+                consistency,
+                "'eventual'"
+            );
+            psql_bm25s_am_reject_policy_option(
+                reloption_defs,
+                "maintenance_worker_max_indexes",
+                consistency,
+                "'eventual'"
+            );
+            break;
+    }
+
+    list_free_deep(reloption_defs);
+}
+
+static void
+psql_bm25s_am_set_explicit_reloption_flags(
+    Datum reloptions,
+    psql_bm25s_am_options *options
+)
+{
+    List *reloption_defs;
+
+    if (options == NULL)
+    {
+        return;
+    }
+
+    options->auto_rebuild_threshold_is_set = false;
+    if (DatumGetPointer(reloptions) == NULL)
+    {
+        return;
+    }
+
+    reloption_defs = untransformRelOptions(reloptions);
+    options->auto_rebuild_threshold_is_set =
+        psql_bm25s_am_reloptions_have_name(
+            reloption_defs,
+            "auto_rebuild_threshold"
+        );
+    list_free_deep(reloption_defs);
+}
+
 static bytea *
 psql_bm25s_amoptions(Datum reloptions, bool validate)
 {
+    psql_bm25s_am_options *options;
+
     psql_bm25s_init_reloptions();
-    return (bytea *) build_reloptions(
+    options = (psql_bm25s_am_options *) build_reloptions(
         reloptions,
-        validate
-        ,
+        validate,
         psql_bm25s_relopt_kind,
         sizeof(psql_bm25s_am_options),
         psql_bm25s_relopt_elems,
         lengthof(psql_bm25s_relopt_elems)
     );
+    psql_bm25s_am_set_explicit_reloption_flags(reloptions, options);
+    if (validate && options != NULL)
+    {
+        psql_bm25s_am_validate_policy_reloptions(reloptions, options);
+    }
+    return (bytea *) options;
 }
 
 static void
@@ -4054,7 +4226,7 @@ psql_bm25s_am_should_defer_foreground_refresh_oid(Oid index_oid)
 
     defer_refresh =
         psql_bm25s_am_eventual_policy_enabled(indexRelation) &&
-        !psql_bm25s_am_foreground_rebuild_enabled(indexRelation);
+        !psql_bm25s_am_foreground_maintenance_enabled(indexRelation);
     index_close(indexRelation, AccessShareLock);
     return defer_refresh;
 }
@@ -5246,7 +5418,7 @@ psql_bm25s_am_get_cached_index(
             !psql_bm25s_am_can_use_delta_overlay(&meta))
         {
             if (!eventual_policy ||
-                psql_bm25s_am_foreground_rebuild_enabled(indexRelation))
+                psql_bm25s_am_foreground_maintenance_enabled(indexRelation))
             {
                 psql_bm25s_am_rebuild_index_oid(
                     RelationGetRelid(indexRelation)
@@ -5459,14 +5631,34 @@ static text *
 psql_bm25s_am_describe_maintenance_policy(Relation indexRelation)
 {
     char *result;
+    int consistency;
 
-    result = psprintf(
-        "psql_bm25s_maintenance_policy(consistency=%s, auto_rebuild_threshold=%d, auto_rebuild_delta_bytes=%d, auto_rebuild_churn_ratio=%.6g)",
-        psql_bm25s_am_consistency_name(indexRelation),
-        psql_bm25s_am_rebuild_threshold(indexRelation),
-        psql_bm25s_am_rebuild_delta_bytes_threshold(indexRelation),
-        psql_bm25s_am_rebuild_churn_ratio_threshold(indexRelation)
-    );
+    consistency = psql_bm25s_am_get_consistency(indexRelation);
+    if (consistency == PSQL_BM25S_AM_CONSISTENCY_MANUAL)
+    {
+        result = psprintf(
+            "psql_bm25s_maintenance_policy(consistency=manual)"
+        );
+    }
+    else if (consistency == PSQL_BM25S_AM_CONSISTENCY_EVENTUAL)
+    {
+        result = psprintf(
+            "psql_bm25s_maintenance_policy(consistency=eventual, "
+            "auto_rebuild_threshold=%d)",
+            psql_bm25s_am_rebuild_threshold(indexRelation)
+        );
+    }
+    else
+    {
+        result = psprintf(
+            "psql_bm25s_maintenance_policy(consistency=realtime, "
+            "auto_rebuild_threshold=%d, auto_rebuild_delta_bytes=%d, "
+            "auto_rebuild_churn_ratio=%.6g)",
+            psql_bm25s_am_rebuild_threshold(indexRelation),
+            psql_bm25s_am_rebuild_delta_bytes_threshold(indexRelation),
+            psql_bm25s_am_rebuild_churn_ratio_threshold(indexRelation)
+        );
+    }
     return cstring_to_text(result);
 }
 
@@ -5474,30 +5666,42 @@ static text *
 psql_bm25s_am_describe_maintenance_policy_details(Relation indexRelation)
 {
     char *result;
+    int consistency;
 
-    result = psprintf(
-        "psql_bm25s_maintenance_policy(consistency=%s, "
-        "foreground_rebuild=%s, "
-        "auto_rebuild_threshold=%d, "
-        "auto_rebuild_delta_bytes=%d, auto_rebuild_churn_ratio=%.6g, "
-        "query_overlay_max_records=%d, query_overlay_max_bytes=%d, "
-        "query_overlay_timeout_ms=%d, background_maintain=%s, "
-        "background_maintain_cooldown_ms=%d, "
-        "background_maintain_max_indexes=%d)",
-        psql_bm25s_am_consistency_name(indexRelation),
-        psql_bm25s_am_foreground_rebuild_enabled(indexRelation) ?
-        "true" : "false",
-        psql_bm25s_am_rebuild_threshold(indexRelation),
-        psql_bm25s_am_rebuild_delta_bytes_threshold(indexRelation),
-        psql_bm25s_am_rebuild_churn_ratio_threshold(indexRelation),
-        psql_bm25s_am_query_overlay_max_records(indexRelation),
-        psql_bm25s_am_query_overlay_max_bytes(indexRelation),
-        psql_bm25s_am_query_overlay_timeout_ms(indexRelation),
-        psql_bm25s_am_background_maintain_enabled(indexRelation) ?
-        "true" : "false",
-        psql_bm25s_am_background_maintain_cooldown_ms(indexRelation),
-        psql_bm25s_am_background_maintain_max_indexes(indexRelation)
-    );
+    consistency = psql_bm25s_am_get_consistency(indexRelation);
+    if (consistency == PSQL_BM25S_AM_CONSISTENCY_MANUAL)
+    {
+        result = psprintf(
+            "psql_bm25s_maintenance_policy(consistency=manual)"
+        );
+    }
+    else if (consistency == PSQL_BM25S_AM_CONSISTENCY_EVENTUAL)
+    {
+        result = psprintf(
+            "psql_bm25s_maintenance_policy(consistency=eventual, "
+            "auto_rebuild_threshold=%d, query_overlay_max_records=%d, "
+            "query_overlay_max_bytes=%d, query_overlay_timeout_ms=%d, "
+            "maintenance_worker_cooldown_ms=%d, "
+            "maintenance_worker_max_indexes=%d)",
+            psql_bm25s_am_rebuild_threshold(indexRelation),
+            psql_bm25s_am_query_overlay_max_records(indexRelation),
+            psql_bm25s_am_query_overlay_max_bytes(indexRelation),
+            psql_bm25s_am_query_overlay_timeout_ms(indexRelation),
+            psql_bm25s_am_maintenance_worker_cooldown_ms(indexRelation),
+            psql_bm25s_am_maintenance_worker_max_indexes(indexRelation)
+        );
+    }
+    else
+    {
+        result = psprintf(
+            "psql_bm25s_maintenance_policy(consistency=realtime, "
+            "auto_rebuild_threshold=%d, auto_rebuild_delta_bytes=%d, "
+            "auto_rebuild_churn_ratio=%.6g)",
+            psql_bm25s_am_rebuild_threshold(indexRelation),
+            psql_bm25s_am_rebuild_delta_bytes_threshold(indexRelation),
+            psql_bm25s_am_rebuild_churn_ratio_threshold(indexRelation)
+        );
+    }
     return cstring_to_text(result);
 }
 
@@ -5624,33 +5828,29 @@ psql_bm25s_am_recommend_maintenance_policy(
     {
         canonical_profile = "query_first";
         recommended =
-            "WITH (consistency = 'realtime', auto_rebuild_threshold = 0)";
-        reason = "query-first local guidance favors realtime eager reads";
+            "WITH (consistency = 'eventual')";
+        reason =
+            "query-first guidance favors bounded stale reads with automatic "
+            "background convergence";
         confidence = "high";
         matches_current =
             psql_bm25s_am_get_consistency(indexRelation) ==
-            PSQL_BM25S_AM_CONSISTENCY_REALTIME &&
-            threshold == 0;
-        if (pending_total > 0)
-        {
-            refresh_now = true;
-        }
+            PSQL_BM25S_AM_CONSISTENCY_EVENTUAL &&
+            threshold == PSQL_BM25S_AM_DEFAULT_EVENTUAL_REBUILD_THRESHOLD;
     }
     else if (pg_strcasecmp(profile, "write_tolerant_query_first") == 0 ||
              pg_strcasecmp(profile, "write_first") == 0)
     {
         canonical_profile = "write_tolerant_query_first";
         recommended =
-            "WITH (consistency = 'realtime', auto_rebuild_threshold = 1000)";
+            "WITH (consistency = 'eventual')";
         reason =
-            "count-only deferred maintenance minimizes write amplification while exact reads still use bounded overlays";
+            "eventual consistency minimizes foreground write and query "
+            "maintenance while converging automatically";
         confidence = "medium";
         matches_current =
             psql_bm25s_am_get_consistency(indexRelation) ==
-            PSQL_BM25S_AM_CONSISTENCY_REALTIME &&
-            threshold > 0 &&
-            delta_bytes_threshold == 0 &&
-            psql_bm25s_am_double_eq(churn_ratio_threshold, 0.0);
+            PSQL_BM25S_AM_CONSISTENCY_EVENTUAL;
     }
     else
     {
@@ -6045,7 +6245,7 @@ psql_bm25s_aminsertcleanup(Relation indexRelation, IndexInfo *indexInfo)
     state->needs_refresh = false;
     state->refresh_running = true;
     if (psql_bm25s_am_eventual_policy_enabled(indexRelation) &&
-        !psql_bm25s_am_foreground_rebuild_enabled(indexRelation))
+        !psql_bm25s_am_foreground_maintenance_enabled(indexRelation))
     {
         psql_bm25s_am_unschedule_refresh(RelationGetRelid(indexRelation));
         psql_bm25s_am_schedule_background_maintenance(indexRelation);
@@ -6263,7 +6463,7 @@ psql_bm25s_amvacuumcleanup(
     if (!info->analyze_only &&
         psql_bm25s_am_maintenance_tracking_enabled(info->index) &&
         psql_bm25s_am_eventual_policy_enabled(info->index) &&
-        !psql_bm25s_am_foreground_rebuild_enabled(info->index))
+        !psql_bm25s_am_foreground_maintenance_enabled(info->index))
     {
         if (vacuum_stats->needs_refresh ||
             vacuum_stats->pending_delete_tuples > 0)
@@ -14020,7 +14220,7 @@ psql_bm25s_am_try_maintain_index_oid(Oid index_oid)
         psql_bm25s_am_require_index_relation(indexRelation);
         use_online =
             psql_bm25s_am_eventual_policy_enabled(indexRelation) &&
-            !psql_bm25s_am_foreground_rebuild_enabled(indexRelation);
+            !psql_bm25s_am_foreground_maintenance_enabled(indexRelation);
         if (use_online)
         {
             indexInfo = BuildIndexInfo(indexRelation);
@@ -14129,7 +14329,7 @@ psql_bm25s_am_index_is_background_due(Oid index_oid)
 }
 
 static int
-psql_bm25s_am_background_maintain_due_indexes(int max_indexes)
+psql_bm25s_am_maintenance_worker_due_indexes(int max_indexes)
 {
     int ret;
     uint64 i;
@@ -14257,7 +14457,7 @@ psql_bm25s_maintenance_worker_main(Datum main_arg)
         PushActiveSnapshot(GetTransactionSnapshot());
         pushed_snapshot = true;
         psql_bm25s_init_reloptions();
-        (void) psql_bm25s_am_background_maintain_due_indexes(args.max_indexes);
+        (void) psql_bm25s_am_maintenance_worker_due_indexes(args.max_indexes);
         PopActiveSnapshot();
         pushed_snapshot = false;
         CommitTransactionCommand();

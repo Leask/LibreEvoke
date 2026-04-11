@@ -1,4 +1,4 @@
-# Query-First Eventual Maintenance TODO
+# Index Maintenance TODO
 
 This file tracks the short-term closeout for the
 `codex/query-first-eventual-maintenance` branch. It no longer lists the original
@@ -29,8 +29,8 @@ shadow-payload design is future work, documented in
       setting.
 - [x] Add internal consistency plumbing.
 - [x] Keep default realtime/eager behavior unchanged.
-- [x] Add `foreground_rebuild = false` so foreground queries and writers can
-      leave rebuild work to explicit maintenance.
+- [x] Make `consistency = 'eventual'` keep foreground queries and writers from
+      doing long rebuild work.
 - [x] Make eventual consistency skip full delta payloads for
       non-indexed-column backfills where PostgreSQL reports
       `indexUnchanged = true`.
@@ -49,15 +49,14 @@ shadow-payload design is future work, documented in
       `psql_bm25s_try_maintain_index(regclass)`.
 - [x] Add database-wide scheduler helper:
       `psql_bm25s_maintain_due_indexes(max_indexes integer DEFAULT 1)`.
-- [x] Implement staged online-ish rebuild for query-first eventual indexes with
-      `foreground_rebuild = false`.
+- [x] Implement staged online-ish rebuild for query-first eventual indexes.
 - [x] Use a short non-blocking final swap lock.
 - [x] Return retryable no-op results for lock-busy and non-tail-compatible
       concurrent-change cases.
 - [x] Preserve append-only delta tails created during staging so sustained
       writes do not force every staged rebuild to be discarded.
 - [x] Document the operational policy in
-      [Query-First Eventual Maintenance](docs/query-first-eventual-maintenance.md).
+      [Index Policy](docs/index_policy.md).
 - [x] Document the larger future online-maintenance design in
       [Online Maintenance Future Plan](docs/online-maintenance-future-plan.md).
 
@@ -69,7 +68,7 @@ query-first eventual policy.
 Design constraints:
 
 - keep realtime/default indexes unchanged;
-- require an explicit opt-in parameter for self-triggered background work;
+- derive self-triggered background work from `consistency = 'eventual'`;
 - never make foreground queries or writes wait for the worker;
 - wake the worker from committed write/VACUUM debt only after transaction
   commit, so the worker never rebuilds from an uncommitted heap snapshot;
@@ -83,9 +82,9 @@ Design constraints:
 
 Planned implementation steps:
 
-- [x] Add reloptions for self-triggered background maintenance:
-      `background_maintain`, `background_maintain_cooldown_ms`, and
-      `background_maintain_max_indexes`.
+- [x] Add reloptions for self-triggered background maintenance limits:
+      `maintenance_worker_cooldown_ms` and
+      `maintenance_worker_max_indexes`.
 - [x] Add a dynamic background worker entry point that connects back to the
       current database and runs bounded due-index maintenance with existing
       online/staged primitives.
@@ -111,20 +110,19 @@ The branch should be considered short-term complete when these gates are true:
 - [x] Upgrade SQL exposes the new functions and reloptions.
 - [x] Regression tests cover option parsing, maintenance helpers, and
       no-pending/no-tail helper behavior.
-- [x] Local delta-tail concurrency smoke proves staged maintenance can carry at
-      least one concurrent delta tail across the swap.
-- [x] Dedicated delta-tail smoke script is checked in and runnable.
+- [x] Local tail/convergence smoke proves query-first eventual maintenance
+      remains retryable when explicit maintenance races the self-triggered
+      worker.
+- [x] Dedicated tail/convergence smoke script is checked in and runnable.
 - [ ] Low-load clean benchmark confirms no stable regression on
       `psql_bm25s_ids` and `psql_bm25s_text`.
 - [x] New query-first automatic-maintenance benchmark confirms the intended
       operational win under non-indexed-column backfill pressure. This is not
       the older auto-rebuild threshold tuning matrix; it specifically validates
       the new opt-in combination:
-      `consistency = 'eventual'`,
-      `foreground_rebuild = false`, bounded stale query behavior, and explicit
-      or scheduled convergence. The current measured path uses
-      `background_maintain = true` and validates no-pg_cron self-triggered
-      convergence.
+      `consistency = 'eventual'`, bounded stale query behavior, and explicit or
+      scheduled convergence. The current measured path validates no-pg_cron
+      self-triggered convergence.
 - [x] Write-heavy eventual-policy benchmark script is checked in and runnable.
 - [x] Dedicated staged-maintenance cancellation smoke is checked in and runnable.
 
@@ -138,8 +136,9 @@ Verified locally on PostgreSQL 18:
 - self-triggered background maintenance smoke passed and converged committed
   debt without an explicit pg_cron call;
 - `scripts/test_query_first_eventual_tail_smoke.py` passed with 250k documents:
-  `inserted=4`, `carried=2`, then a second maintenance pass converged the index
-  to a clean state;
+  concurrent inserts remained searchable, and retryable maintenance converged
+  the index to a clean state even when a self-triggered worker raced the
+  explicit maintenance call;
 - `scripts/test_query_first_eventual_cancel_smoke.py` passed with 250k
   documents: terminating the maintenance backend left the old index readable
   with retryable debt, then a second maintenance pass converged the index to a

@@ -77,6 +77,7 @@ def setup_schema(args: argparse.Namespace) -> None:
                 k1 = 1.5,
                 b = 0.75,
                 delta = 0.5,
+                consistency = 'eventual',
                 auto_rebuild_threshold = 10000
             );
         ''',

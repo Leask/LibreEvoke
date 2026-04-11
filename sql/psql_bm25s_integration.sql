@@ -2679,19 +2679,54 @@ CREATE INDEX docs_ids_eventual_policy_bm25_idx
     ON docs_ids_eventual_policy USING psql_bm25s (token_ids)
     WITH (
         consistency = 'eventual',
-        foreground_rebuild = false,
         auto_rebuild_threshold = 1000,
         query_overlay_max_records = 1234,
         query_overlay_max_bytes = 5678,
         query_overlay_timeout_ms = 9,
-        background_maintain = true,
-        background_maintain_cooldown_ms = 10,
-        background_maintain_max_indexes = 3
+        maintenance_worker_cooldown_ms = 10,
+        maintenance_worker_max_indexes = 3
     );
 
 COPY (
     SELECT public.psql_bm25s_index_maintenance_policy_details(
         'bm25_it.docs_ids_eventual_policy_bm25_idx'::regclass
+    )
+) TO STDOUT;
+
+CREATE TABLE docs_default_policy (
+    id int primary key,
+    tokens text[] not null
+);
+
+INSERT INTO docs_default_policy VALUES
+    (1, ARRAY['default','policy']);
+
+CREATE INDEX docs_default_policy_bm25_idx
+    ON docs_default_policy USING psql_bm25s (tokens);
+
+COPY (
+    SELECT public.psql_bm25s_index_maintenance_policy(
+        'bm25_it.docs_default_policy_bm25_idx'::regclass
+    )
+) TO STDOUT;
+
+CREATE TABLE docs_eventual_default_policy (
+    id int primary key,
+    tokens text[] not null
+);
+
+INSERT INTO docs_eventual_default_policy VALUES
+    (1, ARRAY['eventual','default']);
+
+CREATE INDEX docs_eventual_default_policy_bm25_idx
+    ON docs_eventual_default_policy USING psql_bm25s (tokens)
+    WITH (
+        consistency = 'eventual'
+    );
+
+COPY (
+    SELECT public.psql_bm25s_index_maintenance_policy_details(
+        'bm25_it.docs_eventual_default_policy_bm25_idx'::regclass
     )
 ) TO STDOUT;
 
@@ -2708,7 +2743,6 @@ CREATE INDEX docs_text_eventual_budget_bm25_idx
     ON docs_text_eventual_budget USING psql_bm25s (tokens)
     WITH (
         consistency = 'eventual',
-        foreground_rebuild = false,
         auto_rebuild_threshold = 10,
         query_overlay_max_records = 1
     );
@@ -2788,8 +2822,7 @@ INSERT INTO docs_text_exact_budget VALUES
 CREATE INDEX docs_text_exact_budget_bm25_idx
     ON docs_text_exact_budget USING psql_bm25s (tokens)
     WITH (
-        auto_rebuild_threshold = 10,
-        query_overlay_max_records = 1
+        auto_rebuild_threshold = 10
     );
 
 INSERT INTO docs_text_exact_budget VALUES
@@ -2813,6 +2846,36 @@ COPY (
     ORDER BY id
 ) TO STDOUT;
 
+CREATE TABLE docs_invalid_policy_options (
+    id int primary key,
+    tokens text[] not null
+);
+
+CREATE INDEX docs_invalid_realtime_overlay_bm25_idx
+    ON docs_invalid_policy_options USING psql_bm25s (tokens)
+    WITH (
+        query_overlay_max_records = 1
+    );
+
+CREATE INDEX docs_invalid_eventual_delta_bytes_bm25_idx
+    ON docs_invalid_policy_options USING psql_bm25s (tokens)
+    WITH (
+        consistency = 'eventual',
+        auto_rebuild_delta_bytes = 10
+    );
+
+CREATE INDEX docs_invalid_manual_threshold_bm25_idx
+    ON docs_invalid_policy_options USING psql_bm25s (tokens)
+    WITH (
+        consistency = 'manual',
+        auto_rebuild_threshold = 10
+    );
+
+ALTER INDEX docs_default_policy_bm25_idx
+    SET (
+        query_overlay_timeout_ms = 1
+    );
+
 CREATE TABLE docs_text_eventual_unchanged (
     id int primary key,
     marker int not null,
@@ -2830,7 +2893,6 @@ CREATE INDEX docs_text_eventual_unchanged_bm25_idx
     ON docs_text_eventual_unchanged USING psql_bm25s (tokens)
     WITH (
         consistency = 'eventual',
-        foreground_rebuild = false,
         auto_rebuild_threshold = 10
     );
 
@@ -2875,7 +2937,6 @@ CREATE INDEX docs_text_eventual_online_bm25_idx
     ON docs_text_eventual_online USING psql_bm25s (tokens)
     WITH (
         consistency = 'eventual',
-        foreground_rebuild = false,
         auto_rebuild_threshold = 10
     );
 

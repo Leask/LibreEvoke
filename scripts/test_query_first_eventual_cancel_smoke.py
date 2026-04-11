@@ -93,7 +93,6 @@ def setup_schema(args: argparse.Namespace) -> None:
             ON {SCHEMA}.docs USING psql_bm25s (tokens)
             WITH (
                 consistency = 'eventual',
-                foreground_rebuild = false,
                 auto_rebuild_threshold = 1000000
             );
 
@@ -185,6 +184,30 @@ def readable_hit_count(args: argparse.Namespace) -> int:
     return int(value)
 
 
+def maintain_until_clean(args: argparse.Namespace) -> str:
+    deadline = time.monotonic() + args.maintenance_timeout
+    last_result = ''
+
+    while time.monotonic() < deadline:
+        last_result = scalar_sql(
+            args,
+            (
+                'SELECT public.psql_bm25s_try_maintain_index('
+                f"'{SCHEMA}.docs_bm25_idx'::regclass);"
+            ),
+        )
+        try:
+            assert_clean_state(maintenance_state(args))
+            return last_result
+        except AssertionError:
+            time.sleep(0.5)
+
+    raise AssertionError(
+        'maintenance did not converge before timeout: '
+        f'{last_result}'
+    )
+
+
 def main() -> None:
     args = parse_args()
     setup_schema(args)
@@ -214,13 +237,7 @@ def main() -> None:
         if hits <= 0:
             raise AssertionError('old base index was not readable')
 
-        result = scalar_sql(
-            args,
-            (
-                'SELECT public.psql_bm25s_try_maintain_index('
-                f"'{SCHEMA}.docs_bm25_idx'::regclass);"
-            ),
-        )
+        result = maintain_until_clean(args)
         final_state = maintenance_state(args)
         assert_clean_state(final_state)
 

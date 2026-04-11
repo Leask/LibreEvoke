@@ -10,9 +10,7 @@ with:
 
 ```sql
 WITH (
-    consistency = 'eventual',
-    foreground_rebuild = false,
-    background_maintain = true
+    consistency = 'eventual'
 );
 ```
 
@@ -23,8 +21,7 @@ intended to change behavior.
 
 - committed write, UPDATE, and VACUUM debt can wake a dynamic background worker;
 - later BM25 queries can also wake a worker when committed pending debt exists;
-- the worker scans only opted-in query-first eventual indexes with
-  `background_maintain = true`;
+- the worker scans only opted-in query-first eventual indexes;
 - each worker uses the existing non-blocking staged maintenance path;
 - duplicate launches are tolerated by short-lock `try_maintain` semantics;
 - skipped unchanged-key update debt is batched until commit, avoiding one
