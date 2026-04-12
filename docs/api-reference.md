@@ -297,9 +297,9 @@ retryable no-op result. Append-only delta records created while the replacement
 was building are carried forward after the swap; non-tail-compatible concurrent
 changes still return a retryable no-op result.
 
-`psql_bm25s_maintain_due_indexes(...)` scans due `eventual` indexes and calls
-the same try-maintenance primitive. It is suitable for pg_cron, systemd timers,
-or application schedulers.
+`psql_bm25s_maintain_due_indexes(...)` scans due `eventual` indexes owned by
+the current role, then calls the same try-maintenance primitive. It is suitable
+for pg_cron, systemd timers, or application schedulers.
 
 `psql_bm25s_index_maintenance_policy_details(...)` exposes the extended
 maintenance reloptions while `psql_bm25s_index_maintenance_policy(...)` keeps

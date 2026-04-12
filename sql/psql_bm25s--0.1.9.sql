@@ -487,7 +487,6 @@ DECLARE
     candidate regclass;
     extension_schema name;
     attempt text;
-    policy text;
     emitted integer := 0;
 BEGIN
     IF max_indexes IS NULL OR max_indexes < 1 THEN
@@ -513,18 +512,11 @@ BEGIN
           AND am.amname = 'psql_bm25s'
           AND i.indisvalid
           AND i.indisready
+          AND pg_catalog.pg_has_role(c.relowner, 'USAGE')
+          AND coalesce(c.reloptions, ARRAY[]::text[])
+              @> ARRAY['consistency=eventual']::text[]
         ORDER BY c.oid
     LOOP
-        EXECUTE format(
-            'SELECT %I.psql_bm25s_index_maintenance_policy_details($1)',
-            extension_schema
-        )
-        INTO policy
-        USING candidate;
-        IF policy NOT LIKE '%consistency=eventual%' THEN
-            CONTINUE;
-        END IF;
-
         EXECUTE format(
             'SELECT %I.psql_bm25s_try_maintain_index($1)',
             extension_schema

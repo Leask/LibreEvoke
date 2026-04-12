@@ -155,8 +155,8 @@ These parameters can only be explicitly set when
   primitive. It returns retryable no-op results when locks are busy or the
   staged payload is invalidated by non-tail-compatible concurrent changes.
 - `psql_bm25s_maintain_due_indexes(max_indexes integer DEFAULT 1)` scans due
-  `eventual` indexes in the current database and calls the same non-blocking
-  maintenance primitive.
+  `eventual` indexes owned by the current role in the current database and
+  calls the same non-blocking maintenance primitive.
 - `psql_bm25s_refresh_index(regclass)` forces a refresh of the named index.
 
 For query-first eventual indexes, `psql_bm25s_try_maintain_index(...)` uses

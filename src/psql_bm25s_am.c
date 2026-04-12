@@ -30,6 +30,7 @@
 #include "storage/bufpage.h"
 #include "storage/itemptr.h"
 #include "storage/lmgr.h"
+#include "utils/acl.h"
 #include "utils/array.h"
 #include "utils/builtins.h"
 #include "utils/catcache.h"
@@ -529,6 +530,7 @@ static void psql_bm25s_am_cache_load_overlay(
     const psql_bm25s_am_meta_page *meta
 );
 static void psql_bm25s_am_require_index_relation(Relation indexRelation);
+static void psql_bm25s_am_require_index_owner(Relation indexRelation);
 static text *psql_bm25s_am_describe_relation(Relation indexRelation);
 static void psql_bm25s_am_mark_replaced_docs(
     Relation indexRelation,
@@ -5605,6 +5607,23 @@ psql_bm25s_am_require_index_relation(Relation indexRelation)
         indexRelation->rd_rel->relam != am_oid)
     {
         ereport(ERROR, (errmsg("relation is not a psql_bm25s index")));
+    }
+}
+
+static void
+psql_bm25s_am_require_index_owner(Relation indexRelation)
+{
+    if (!object_ownercheck(
+            RelationRelationId,
+            RelationGetRelid(indexRelation),
+            GetUserId()
+        ))
+    {
+        aclcheck_error(
+            ACLCHECK_NOT_OWNER,
+            OBJECT_INDEX,
+            RelationGetRelationName(indexRelation)
+        );
     }
 }
 
@@ -14166,6 +14185,7 @@ psql_bm25s_refresh_index(PG_FUNCTION_ARGS)
     psql_bm25s_init_reloptions();
     indexRelation = index_open(index_oid, AccessExclusiveLock);
     psql_bm25s_am_require_index_relation(indexRelation);
+    psql_bm25s_am_require_index_owner(indexRelation);
     indexInfo = BuildIndexInfo(indexRelation);
     CommandCounterIncrement();
     psql_bm25s_am_reindex_relation(indexRelation, indexInfo);
@@ -14193,6 +14213,7 @@ psql_bm25s_maintain_index(PG_FUNCTION_ARGS)
     psql_bm25s_init_reloptions();
     indexRelation = index_open(index_oid, AccessExclusiveLock);
     psql_bm25s_am_require_index_relation(indexRelation);
+    psql_bm25s_am_require_index_owner(indexRelation);
     psql_bm25s_am_read_meta(indexRelation, &meta);
     if (!psql_bm25s_am_meta_has_pending_maintenance(&meta) &&
         (meta.flags & PSQL_BM25S_AM_FLAG_STALE) == 0)
@@ -14240,6 +14261,7 @@ psql_bm25s_am_try_maintain_index_oid(Oid index_oid)
     PG_TRY();
     {
         psql_bm25s_am_require_index_relation(indexRelation);
+        psql_bm25s_am_require_index_owner(indexRelation);
         use_online =
             psql_bm25s_am_eventual_policy_enabled(indexRelation) &&
             !psql_bm25s_am_foreground_maintenance_enabled(indexRelation);
@@ -14380,6 +14402,9 @@ psql_bm25s_am_maintenance_worker_due_indexes(int max_indexes)
         "AND am.amname = 'psql_bm25s' "
         "AND i.indisvalid "
         "AND i.indisready "
+        "AND pg_catalog.pg_has_role(c.relowner, 'USAGE') "
+        "AND COALESCE(c.reloptions, ARRAY[]::text[]) "
+        "@> ARRAY['consistency=eventual']::text[] "
         "ORDER BY c.oid",
         true,
         0
