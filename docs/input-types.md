@@ -55,6 +55,9 @@ by the SQL helpers:
 - optional English Porter stemming
 - optional Latin-diacritic folding
 
+For the index-level scalar text parameters, see
+[Index Parameters](index-parameters.md#text-processing-parameters).
+
 ## Performance Characteristics
 
 ### `int4[]`

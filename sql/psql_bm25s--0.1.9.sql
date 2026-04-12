@@ -102,6 +102,11 @@ RETURNS text
 AS 'MODULE_PATHNAME', 'psql_bm25s_index_maintenance_policy'
 LANGUAGE C STABLE PARALLEL SAFE;
 
+CREATE FUNCTION psql_bm25s_index_maintenance_policy_details(index_name regclass)
+RETURNS text
+AS 'MODULE_PATHNAME', 'psql_bm25s_index_maintenance_policy_details'
+LANGUAGE C STABLE PARALLEL SAFE;
+
 CREATE FUNCTION psql_bm25s_recommend_maintenance_policy(
     index_name regclass,
     profile text DEFAULT 'balanced'
@@ -113,6 +118,7 @@ LANGUAGE C STABLE PARALLEL SAFE;
 CREATE FUNCTION psql_bm25s_fast_path_advice(index_name regclass)
 RETURNS jsonb
 LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     WITH idx AS (
         SELECT
@@ -280,6 +286,7 @@ CREATE FUNCTION psql_bm25s_plan_fast_path(
 )
 RETURNS jsonb
 LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     WITH RECURSIVE target AS (
         SELECT relname
@@ -431,13 +438,28 @@ LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
 AS $$
 DECLARE
     explain_row text;
+    extension_schema name;
+    result jsonb;
 BEGIN
+    SELECT n.nspname
+    INTO extension_schema
+    FROM pg_extension e
+    JOIN pg_namespace n ON n.oid = e.extnamespace
+    WHERE e.extname = 'psql_bm25s';
+
+    IF extension_schema IS NULL THEN
+        RAISE EXCEPTION 'psql_bm25s extension schema not found';
+    END IF;
+
     EXECUTE 'EXPLAIN (FORMAT JSON) ' || sql_text
         INTO explain_row;
-    RETURN psql_bm25s_plan_fast_path(
-        index_name,
-        explain_row::jsonb
-    );
+    EXECUTE format(
+        'SELECT %I.psql_bm25s_plan_fast_path($1, $2)',
+        extension_schema
+    )
+    INTO result
+    USING index_name, explain_row::jsonb;
+    RETURN result;
 END;
 $$;
 
@@ -445,6 +467,76 @@ CREATE FUNCTION psql_bm25s_refresh_index(index_name regclass)
 RETURNS text
 AS 'MODULE_PATHNAME', 'psql_bm25s_refresh_index'
 LANGUAGE C VOLATILE PARALLEL UNSAFE;
+
+CREATE FUNCTION psql_bm25s_maintain_index(index_name regclass)
+RETURNS text
+AS 'MODULE_PATHNAME', 'psql_bm25s_maintain_index'
+LANGUAGE C VOLATILE PARALLEL UNSAFE;
+
+CREATE FUNCTION psql_bm25s_try_maintain_index(index_name regclass)
+RETURNS text
+AS 'MODULE_PATHNAME', 'psql_bm25s_try_maintain_index'
+LANGUAGE C VOLATILE PARALLEL UNSAFE;
+
+CREATE FUNCTION psql_bm25s_maintain_due_indexes(max_indexes integer DEFAULT 1)
+RETURNS TABLE(index_oid regclass, result text)
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    candidate regclass;
+    extension_schema name;
+    attempt text;
+    emitted integer := 0;
+BEGIN
+    IF max_indexes IS NULL OR max_indexes < 1 THEN
+        RETURN;
+    END IF;
+
+    SELECT n.nspname
+    INTO extension_schema
+    FROM pg_extension e
+    JOIN pg_namespace n ON n.oid = e.extnamespace
+    WHERE e.extname = 'psql_bm25s';
+
+    IF extension_schema IS NULL THEN
+        RAISE EXCEPTION 'psql_bm25s extension schema not found';
+    END IF;
+
+    FOR candidate IN
+        SELECT c.oid::regclass
+        FROM pg_catalog.pg_class c
+        JOIN pg_catalog.pg_am am ON am.oid = c.relam
+        JOIN pg_catalog.pg_index i ON i.indexrelid = c.oid
+        WHERE c.relkind = 'i'
+          AND am.amname = 'psql_bm25s'
+          AND i.indisvalid
+          AND i.indisready
+          AND pg_catalog.pg_has_role(c.relowner, 'USAGE')
+          AND coalesce(c.reloptions, ARRAY[]::text[])
+              @> ARRAY['consistency=eventual']::text[]
+        ORDER BY c.oid
+    LOOP
+        EXECUTE format(
+            'SELECT %I.psql_bm25s_try_maintain_index($1)',
+            extension_schema
+        )
+        INTO attempt
+        USING candidate;
+        IF attempt NOT LIKE '%reason=no_pending%'
+           AND attempt NOT LIKE '%reason=lock_busy%'
+           AND attempt NOT LIKE '%reason=concurrent_change%' THEN
+            index_oid := candidate;
+            result := attempt;
+            RETURN NEXT;
+            emitted := emitted + 1;
+            IF emitted >= max_indexes THEN
+                RETURN;
+            END IF;
+        END IF;
+    END LOOP;
+END;
+$$;
 
 CREATE FUNCTION psql_bm25s_score_ids_op(doc_ids int4[], query_ids int4[])
 RETURNS float8
@@ -499,6 +591,7 @@ CREATE FUNCTION psql_bm25s_score_scalar_text_op(
 )
 RETURNS float8
 LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT CASE
         WHEN COALESCE(array_ndims($2), 0) <> 1 THEN 0::float8
@@ -515,6 +608,7 @@ CREATE FUNCTION psql_bm25s_score_scalar_text_op(
 )
 RETURNS float8
 LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT CASE
         WHEN COALESCE(array_ndims($2), 0) <> 1 THEN 0::float8
@@ -531,6 +625,7 @@ CREATE FUNCTION psql_bm25s_score_scalar_text_op(
 )
 RETURNS float8
 LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT CASE
         WHEN COALESCE(array_ndims($2), 0) <> 1 THEN 0::float8
@@ -547,6 +642,7 @@ CREATE FUNCTION psql_bm25s_score_scalar_text_op(
 )
 RETURNS float8
 LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT CASE
         WHEN COALESCE(array_ndims($2), 0) <> 1 THEN 0::float8
@@ -563,6 +659,7 @@ CREATE FUNCTION psql_bm25s_match_query_scalar_op(
 )
 RETURNS boolean
 LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT psql_bm25s_match_query_tokens(
         psql_bm25s_tokenize_text($1, true, NULL, false, false),
@@ -580,6 +677,7 @@ CREATE FUNCTION psql_bm25s_match_query_scalar_op(
 )
 RETURNS boolean
 LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT psql_bm25s_match_query_tokens(
         psql_bm25s_tokenize_text($1::text, true, NULL, false, false),
@@ -892,6 +990,7 @@ CREATE FUNCTION psql_bm25s_ranked_query(
 )
 RETURNS psql_bm25s_ranked_query
 LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT ROW(
         $1,
@@ -913,6 +1012,7 @@ CREATE FUNCTION psql_bm25s_ranked_query(
 )
 RETURNS psql_bm25s_ranked_query
 LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT psql_bm25s_ranked_query(
         psql_bm25s_query($1, $2, $5, $6, $7, $8),
@@ -927,6 +1027,7 @@ CREATE FUNCTION psql_bm25s_weighted_query(
 )
 RETURNS psql_bm25s_weighted_query
 LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT ROW($1, COALESCE($2, 1.0))::psql_bm25s_weighted_query
 $$;
@@ -942,6 +1043,7 @@ CREATE FUNCTION psql_bm25s_weighted_query(
 )
 RETURNS psql_bm25s_weighted_query
 LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT psql_bm25s_weighted_query(
         psql_bm25s_query($1, $2, $4, $5, $6, $7),
@@ -960,6 +1062,7 @@ CREATE FUNCTION psql_bm25s_weighted_queries(
 )
 RETURNS psql_bm25s_weighted_query[]
 LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT COALESCE(
         array_agg(
@@ -985,6 +1088,7 @@ CREATE FUNCTION psql_bm25s_field_query(
 )
 RETURNS psql_bm25s_field_query
 LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT ROW($1, $2)::psql_bm25s_field_query
 $$;
@@ -996,6 +1100,7 @@ CREATE FUNCTION psql_bm25s_field_query(
 )
 RETURNS psql_bm25s_field_query
 LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT psql_bm25s_field_query(
         $1,
@@ -1015,6 +1120,7 @@ CREATE FUNCTION psql_bm25s_field_query(
 )
 RETURNS psql_bm25s_field_query
 LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT psql_bm25s_field_query(
         $1,
@@ -1042,6 +1148,7 @@ CREATE FUNCTION psql_bm25s_field_queries(
 )
 RETURNS psql_bm25s_field_query[]
 LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT COALESCE(
         array_agg(
@@ -1069,6 +1176,7 @@ CREATE FUNCTION psql_bm25s_search_prepared_query(
 )
 RETURNS SETOF psql_bm25s_hit
 LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT *
     FROM psql_bm25s_search_query_cfg(
@@ -1090,6 +1198,7 @@ CREATE FUNCTION psql_bm25s_search(
 )
 RETURNS SETOF psql_bm25s_hit
 LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT *
     FROM psql_bm25s_search_prepared_query($1, $2, $3)
@@ -1107,6 +1216,7 @@ CREATE FUNCTION psql_bm25s_search(
 )
 RETURNS SETOF psql_bm25s_hit
 LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT *
     FROM psql_bm25s_query_hits($1, $2, $3, $4, $5, $6, $7, $8)
@@ -1117,6 +1227,7 @@ CREATE FUNCTION psql_bm25s_filter_query(
 )
 RETURNS psql_bm25s_prepared_query
 LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT ($1).prepared_query
 $$;
@@ -1126,6 +1237,7 @@ CREATE FUNCTION psql_bm25s_order_tokens(
 )
 RETURNS text[]
 LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT psql_bm25s_tokenize_text(
         ($1).query_text,
@@ -1141,6 +1253,7 @@ CREATE FUNCTION psql_bm25s_order_tokens(
 )
 RETURNS text[]
 LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT ($1).order_tokens
 $$;
@@ -1155,6 +1268,7 @@ CREATE FUNCTION psql_bm25s_order_tokens(
 )
 RETURNS text[]
 LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT psql_bm25s_order_tokens(
         psql_bm25s_query($1, $2, $3, $4, $5, $6)
@@ -1168,6 +1282,7 @@ CREATE FUNCTION psql_bm25s_hits(
 )
 RETURNS SETOF psql_bm25s_hit
 LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT *
     FROM psql_bm25s_search_prepared_query($1, $2, $3)
@@ -1178,6 +1293,7 @@ CREATE FUNCTION psql_bm25s_hits(
 )
 RETURNS SETOF psql_bm25s_hit
 LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT *
     FROM psql_bm25s_search_prepared_query(
@@ -1199,6 +1315,7 @@ CREATE FUNCTION psql_bm25s_hits(
 )
 RETURNS SETOF psql_bm25s_hit
 LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT *
     FROM psql_bm25s_query_hits($1, $2, $3, $4, $5, $6, $7, $8)
@@ -1216,6 +1333,7 @@ CREATE FUNCTION psql_bm25s_query_hits(
 )
 RETURNS SETOF psql_bm25s_hit
 LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT *
     FROM psql_bm25s_search_query_cfg(
@@ -1237,6 +1355,7 @@ CREATE FUNCTION psql_bm25s_search_prepared_query_result(
 )
 RETURNS psql_bm25s_result
 LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT psql_bm25s_search_query_result_cfg(
         ($1).index_name,
@@ -1255,6 +1374,7 @@ CREATE FUNCTION psql_bm25s_search(
 )
 RETURNS SETOF psql_bm25s_hit
 LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT *
     FROM psql_bm25s_hits($1)
@@ -1267,6 +1387,7 @@ CREATE FUNCTION psql_bm25s_search_result(
 )
 RETURNS psql_bm25s_result
 LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT psql_bm25s_search_prepared_query_result($1, $2, $3)
 $$;
@@ -1276,6 +1397,7 @@ CREATE FUNCTION psql_bm25s_search_result(
 )
 RETURNS psql_bm25s_result
 LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT psql_bm25s_search_prepared_query_result(
         ($1).prepared_query,
@@ -1296,6 +1418,7 @@ CREATE FUNCTION psql_bm25s_search_result(
 )
 RETURNS psql_bm25s_result
 LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT psql_bm25s_search_query_result_cfg(
         $1,
@@ -1318,6 +1441,7 @@ CREATE FUNCTION psql_bm25s_fuse_results(
 )
 RETURNS psql_bm25s_result
 LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     WITH left_hits AS (
         SELECT
@@ -1384,6 +1508,7 @@ CREATE FUNCTION psql_bm25s_search_fields(
 )
 RETURNS psql_bm25s_result
 LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT psql_bm25s_search_field_queries(
         psql_bm25s_field_queries(
@@ -1416,6 +1541,7 @@ CREATE FUNCTION psql_bm25s_search_fields(
 )
 RETURNS psql_bm25s_result
 LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT psql_bm25s_search_weighted_queries(
         psql_bm25s_weighted_queries(
@@ -1441,6 +1567,7 @@ CREATE FUNCTION psql_bm25s_search_field_queries(
 )
 RETURNS psql_bm25s_result
 LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT psql_bm25s_search_weighted_queries(
         COALESCE(
@@ -1466,6 +1593,7 @@ CREATE FUNCTION psql_bm25s_search_weighted_queries(
 )
 RETURNS psql_bm25s_result
 LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     WITH queries AS (
         SELECT
@@ -1515,6 +1643,7 @@ CREATE FUNCTION psql_bm25s_match_prepared_query(
 )
 RETURNS boolean
 LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT psql_bm25s_match_query_tokens(
         $1,
@@ -1532,6 +1661,7 @@ CREATE FUNCTION psql_bm25s_match_prepared_query(
 )
 RETURNS boolean
 LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT psql_bm25s_match_query_tokens(
         $1,
@@ -1549,6 +1679,7 @@ CREATE FUNCTION psql_bm25s_match_prepared_query(
 )
 RETURNS boolean
 LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT psql_bm25s_match_prepared_query(
         psql_bm25s_tokenize_text(
@@ -1568,6 +1699,7 @@ CREATE FUNCTION psql_bm25s_match_prepared_query(
 )
 RETURNS boolean
 LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT psql_bm25s_match_prepared_query(
         psql_bm25s_tokenize_text(
@@ -1592,6 +1724,7 @@ CREATE FUNCTION psql_bm25s_match_query(
 )
 RETURNS boolean
 LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT psql_bm25s_match_prepared_query(
         $1,
@@ -1610,6 +1743,7 @@ CREATE FUNCTION psql_bm25s_match_query(
 )
 RETURNS boolean
 LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT psql_bm25s_match_prepared_query(
         $1,
@@ -1628,6 +1762,7 @@ CREATE FUNCTION psql_bm25s_match_query(
 )
 RETURNS boolean
 LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT psql_bm25s_match_prepared_query(
         $1,
@@ -1646,6 +1781,7 @@ CREATE FUNCTION psql_bm25s_match_query(
 )
 RETURNS boolean
 LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT psql_bm25s_match_prepared_query(
         $1,
@@ -1675,6 +1811,7 @@ CREATE FUNCTION psql_bm25s_match_prepared_query_scalar_op(
 )
 RETURNS boolean
 LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT psql_bm25s_match_prepared_query(
         psql_bm25s_tokenize_text(
@@ -1694,6 +1831,7 @@ CREATE FUNCTION psql_bm25s_match_prepared_query_scalar_op(
 )
 RETURNS boolean
 LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT psql_bm25s_match_prepared_query(
         psql_bm25s_tokenize_text(
@@ -1753,6 +1891,7 @@ CREATE FUNCTION psql_bm25s_score_query_tokens(
 )
 RETURNS float8
 LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     WITH query_tokens AS (
         SELECT psql_bm25s_tokenize_text($2, $3, $4, $5, $6) AS tokens
@@ -1775,6 +1914,7 @@ CREATE FUNCTION psql_bm25s_score_query_tokens(
 )
 RETURNS float8
 LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     WITH query_tokens AS (
         SELECT psql_bm25s_tokenize_text($2, $3, $4, $5, $6) AS tokens
@@ -1793,6 +1933,7 @@ CREATE FUNCTION psql_bm25s_score_prepared_query(
 )
 RETURNS float8
 LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT psql_bm25s_score_query_tokens(
         $1,
@@ -1810,6 +1951,7 @@ CREATE FUNCTION psql_bm25s_score_prepared_query(
 )
 RETURNS float8
 LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT psql_bm25s_score_query_tokens(
         $1,
@@ -1827,6 +1969,7 @@ CREATE FUNCTION psql_bm25s_score_prepared_query(
 )
 RETURNS float8
 LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT psql_bm25s_score_query_tokens(
         psql_bm25s_tokenize_text(
@@ -1850,6 +1993,7 @@ CREATE FUNCTION psql_bm25s_score_prepared_query(
 )
 RETURNS float8
 LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT psql_bm25s_score_query_tokens(
         psql_bm25s_tokenize_text(
@@ -1878,6 +2022,7 @@ CREATE FUNCTION psql_bm25s_score_query(
 )
 RETURNS float8
 LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT psql_bm25s_score_prepared_query(
         $1,
@@ -1896,6 +2041,7 @@ CREATE FUNCTION psql_bm25s_score_query(
 )
 RETURNS float8
 LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT psql_bm25s_score_prepared_query(
         $1,
@@ -1914,6 +2060,7 @@ CREATE FUNCTION psql_bm25s_score_query(
 )
 RETURNS float8
 LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT psql_bm25s_score_prepared_query(
         $1,
@@ -1932,6 +2079,7 @@ CREATE FUNCTION psql_bm25s_score_query(
 )
 RETURNS float8
 LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT psql_bm25s_score_prepared_query(
         $1,
@@ -2024,6 +2172,7 @@ CREATE FUNCTION psql_bm25s_highlight_tokens(
 )
 RETURNS text
 LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT psql_bm25s_highlight_tokens(
         psql_bm25s_tokenize_text($1, false, NULL, false, false),
@@ -2041,6 +2190,7 @@ CREATE FUNCTION psql_bm25s_highlight_tokens(
 )
 RETURNS text
 LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT psql_bm25s_highlight_tokens(
         psql_bm25s_tokenize_text($1::text, false, NULL, false, false),
@@ -2090,6 +2240,7 @@ CREATE FUNCTION psql_bm25s_highlight_tokens_cfg(
 )
 RETURNS text
 LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT psql_bm25s_highlight_tokens_cfg(
         psql_bm25s_tokenize_text($1, $5, $6, $7, $8),
@@ -2115,6 +2266,7 @@ CREATE FUNCTION psql_bm25s_highlight_tokens_cfg(
 )
 RETURNS text
 LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT psql_bm25s_highlight_tokens_cfg(
         psql_bm25s_tokenize_text($1::text, $5, $6, $7, $8),
@@ -2159,6 +2311,7 @@ CREATE FUNCTION psql_bm25s_snippet_tokens(
 )
 RETURNS text
 LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT psql_bm25s_snippet_tokens(
         psql_bm25s_tokenize_text($1, false, NULL, false, false),
@@ -2178,6 +2331,7 @@ CREATE FUNCTION psql_bm25s_snippet_tokens(
 )
 RETURNS text
 LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT psql_bm25s_snippet_tokens(
         psql_bm25s_tokenize_text($1::text, false, NULL, false, false),
@@ -2216,6 +2370,7 @@ CREATE FUNCTION psql_bm25s_snippet_tokens_cfg(
 )
 RETURNS text
 LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT psql_bm25s_snippet_tokens_cfg(
         psql_bm25s_tokenize_text($1, $6, $7, $8, $9),
@@ -2243,6 +2398,7 @@ CREATE FUNCTION psql_bm25s_snippet_tokens_cfg(
 )
 RETURNS text
 LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+SET search_path FROM CURRENT
 AS $$
     SELECT psql_bm25s_snippet_tokens_cfg(
         psql_bm25s_tokenize_text($1::text, $6, $7, $8, $9),

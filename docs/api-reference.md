@@ -279,9 +279,36 @@ Important:
 - `psql_bm25s_index_describe(regclass)`
 - `psql_bm25s_index_maintenance_state(regclass)`
 - `psql_bm25s_index_maintenance_policy(regclass)`
+- `psql_bm25s_index_maintenance_policy_details(regclass)`
 - `psql_bm25s_recommend_maintenance_policy(regclass, profile text)`
 - `psql_bm25s_refresh_index(regclass)`
+- `psql_bm25s_maintain_index(regclass)`
+- `psql_bm25s_try_maintain_index(regclass)`
+- `psql_bm25s_maintain_due_indexes(max_indexes integer DEFAULT 1)`
 - `psql_bm25s_describe(psql_bm25s_index)`
+
+`psql_bm25s_maintain_index(...)` is intended for scheduled convergence of
+pending or stale indexes. It no-ops when no maintenance is needed.
+
+`psql_bm25s_try_maintain_index(...)` is the non-blocking scheduler primitive.
+For query-first eventual indexes, it builds a replacement payload first and
+takes only a short non-blocking swap lock. If the lock is busy, it returns a
+retryable no-op result. Append-only delta records created while the replacement
+was building are carried forward after the swap; non-tail-compatible concurrent
+changes still return a retryable no-op result.
+
+`psql_bm25s_maintain_due_indexes(...)` scans due `eventual` indexes owned by
+the current role, then calls the same try-maintenance primitive. It is suitable
+for pg_cron, systemd timers, or application schedulers.
+
+`psql_bm25s_index_maintenance_policy_details(...)` exposes the extended
+maintenance reloptions while `psql_bm25s_index_maintenance_policy(...)` keeps
+the compact output shape.
+
+See [Index Policy](index_policy.md) for consistency modes, maintenance
+behavior, and scheduler guidance.
+See [Index Parameters](index-parameters.md) for the complete
+`CREATE INDEX ... WITH (...)` option reference.
 
 ## Policy Recommendation Profiles
 

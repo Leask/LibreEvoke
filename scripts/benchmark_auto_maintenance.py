@@ -77,6 +77,16 @@ def measure_query(
     )
 
 
+def maintenance_state(cur: psycopg.Cursor, index_name: str) -> str:
+    cur.execute(
+        '''
+        SELECT public.psql_bm25s_index_maintenance_state(%s::regclass)
+        ''',
+        (index_name,),
+    )
+    return str(cur.fetchone()[0])
+
+
 def insert_rows(cur: psycopg.Cursor, table_name: str, rows: list[tuple[int, list[int]]]) -> float:
     start = time.perf_counter()
     cur.executemany(
@@ -124,9 +134,20 @@ def setup_table(
     cur: psycopg.Cursor,
     table_name: str,
     docs: list[tuple[int, list[int]]],
-    auto_maintain: bool,
+    consistency: str = 'realtime',
     auto_rebuild_threshold: int = 0,
 ) -> None:
+    reloptions = [
+        "method = 'lucene'",
+        "idf_method = 'lucene'",
+        f"consistency = '{consistency}'",
+    ]
+    if consistency != 'manual':
+        reloptions.append(
+            f'auto_rebuild_threshold = {auto_rebuild_threshold}'
+        )
+    reloptions_sql = ',\n                '.join(reloptions)
+
     cur.execute(f'DROP TABLE IF EXISTS {table_name} CASCADE')
     cur.execute(
         f'''
@@ -140,30 +161,15 @@ def setup_table(
         f'INSERT INTO {table_name} (id, token_ids) VALUES (%s, %s)',
         docs,
     )
-    if auto_maintain:
-        cur.execute(
-            f'''
-            CREATE INDEX {table_name}_bm25_idx
-                ON {table_name} USING psql_bm25s (token_ids)
-                WITH (
-                    method = 'lucene',
-                    idf_method = 'lucene',
-                    auto_rebuild_threshold = {auto_rebuild_threshold}
-                )
-            '''
-        )
-    else:
-        cur.execute(
-            f'''
-            CREATE INDEX {table_name}_bm25_idx
-                ON {table_name} USING psql_bm25s (token_ids)
-                WITH (
-                    method = 'lucene',
-                    idf_method = 'lucene',
-                    auto_maintain = false
-                )
-            '''
-        )
+    cur.execute(
+        f'''
+        CREATE INDEX {table_name}_bm25_idx
+            ON {table_name} USING psql_bm25s (token_ids)
+            WITH (
+                {reloptions_sql}
+            )
+        '''
+    )
 
 
 def main() -> None:
@@ -194,28 +200,25 @@ def main() -> None:
     with psycopg.connect(f'dbname={DB_NAME}') as conn:
         with conn.cursor() as cur:
             cur.execute('CREATE EXTENSION psql_bm25s')
-            setup_table(cur, 'docs_manual', docs, auto_maintain=False)
-            setup_table(cur, 'docs_auto', docs, auto_maintain=True)
-            setup_table(cur, 'docs_auto_txn', docs, auto_maintain=True)
+            setup_table(cur, 'docs_manual', docs, consistency='manual')
+            setup_table(cur, 'docs_auto', docs)
+            setup_table(cur, 'docs_auto_txn', docs)
             setup_table(
                 cur,
                 'docs_auto_threshold_update',
                 docs,
-                auto_maintain=True,
                 auto_rebuild_threshold=200,
             )
             setup_table(
                 cur,
                 'docs_auto_threshold',
                 docs,
-                auto_maintain=True,
                 auto_rebuild_threshold=200,
             )
             setup_table(
                 cur,
                 'docs_auto_threshold_delete',
                 docs,
-                auto_maintain=True,
                 auto_rebuild_threshold=200,
             )
             conn.commit()
@@ -251,6 +254,10 @@ def main() -> None:
             except Exception as exc:  # pragma: no cover
                 manual_insert_error = str(exc).splitlines()[0]
                 conn.rollback()
+            manual_state_after_insert_query = maintenance_state(
+                cur,
+                'docs_manual_bm25_idx',
+            )
 
             cur.execute(
                 "SELECT public.psql_bm25s_refresh_index('docs_manual_bm25_idx'::regclass)"
@@ -286,6 +293,10 @@ def main() -> None:
             except Exception as exc:  # pragma: no cover
                 manual_update_error = str(exc).splitlines()[0]
                 conn.rollback()
+            manual_state_after_update_query = maintenance_state(
+                cur,
+                'docs_manual_bm25_idx',
+            )
 
             cur.execute(
                 "SELECT public.psql_bm25s_refresh_index('docs_manual_bm25_idx'::regclass)"
@@ -327,6 +338,10 @@ def main() -> None:
             except Exception as exc:  # pragma: no cover
                 manual_delete_vacuum_error = str(exc).splitlines()[0]
                 conn.rollback()
+            manual_state_after_delete_vacuum_query = maintenance_state(
+                cur,
+                'docs_manual_bm25_idx',
+            )
 
             cur.execute(
                 "SELECT public.psql_bm25s_refresh_index('docs_manual_bm25_idx'::regclass)"
@@ -510,11 +525,13 @@ def main() -> None:
         'manual_insert_ms': manual_insert_ms,
         'auto_insert_ms': auto_insert_ms,
         'manual_query_after_insert': manual_insert_error,
+        'manual_state_after_insert_query': manual_state_after_insert_query,
         'manual_after_insert_refresh': manual_after_insert.__dict__,
         'auto_after_insert': auto_after_insert.__dict__,
         'manual_update_ms': manual_update_ms,
         'auto_update_ms': auto_update_ms,
         'manual_query_after_update': manual_update_error,
+        'manual_state_after_update_query': manual_state_after_update_query,
         'manual_after_update_refresh': manual_after_update.__dict__,
         'auto_after_update': auto_after_update.__dict__,
         'manual_delete_ms': manual_delete_ms,
@@ -524,6 +541,8 @@ def main() -> None:
         'manual_vacuum_ms': manual_vacuum_ms,
         'auto_vacuum_ms': auto_vacuum_ms,
         'manual_query_after_delete_vacuum': manual_delete_vacuum_error,
+        'manual_state_after_delete_vacuum_query':
+            manual_state_after_delete_vacuum_query,
         'manual_after_delete_refresh': manual_after_delete_refresh.__dict__,
         'auto_after_delete_vacuum': auto_after_delete_vacuum.__dict__,
         'auto_txn_insert_update_ms': auto_txn_insert_update_ms,

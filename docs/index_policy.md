@@ -1,0 +1,222 @@
+# Index Policy
+
+`psql_bm25s` uses one public maintenance switch:
+`consistency`. The option selects the contract between write cost, query
+freshness, and automatic convergence.
+
+For the complete `CREATE INDEX ... WITH (...)` parameter reference, see
+[Index Parameters](index-parameters.md).
+
+## Consistency Policies
+
+| Policy | Best fit | Design and internal logic | Query behavior | Write and convergence behavior | Optional parameters |
+| --- | --- | --- | --- | --- | --- |
+| `realtime` | Ordinary mutable tables that need committed writes to be visible to BM25 queries immediately. This is the default. | The index records maintenance debt and keeps canonical reads exact. Pending state is either merged through a bounded overlay or consolidated by foreground maintenance when required. | Canonical reads preserve exact committed BM25 semantics. A query may wait for in-flight maintenance to stabilize, use an exact base-plus-delta overlay, or trigger required foreground maintenance. | `INSERT`, `UPDATE`, `DELETE`, and `VACUUM` participate in automatic maintenance. Repeated writes in one top-level transaction are batched. | `auto_rebuild_threshold`, `auto_rebuild_delta_bytes`, `auto_rebuild_churn_ratio` tune when pending debt should consolidate. |
+| `eventual` | Large RAG and AI knowledge-base tables where read/write latency matters more than immediate BM25 freshness. | The index is query-first. Writes record durable maintenance debt, but foreground queries and writers do not perform long rebuilds. Small pending deltas can be overlaid; larger or unstable state returns the stable base index and converges later. | Queries stay responsive. They use bounded overlays when cheap and otherwise return base-index results with maintenance debt left for convergence. Short-term stale BM25 results are allowed by design. | Committed write debt, VACUUM cleanup, and later query traffic can wake a bounded dynamic maintenance worker. External schedulers may also call the maintenance helpers. Canceled maintenance before the final swap is retryable and leaves the old index plus debt intact. | `auto_rebuild_threshold` gives a pending-debt scale. `query_overlay_max_records`, `query_overlay_max_bytes`, and `query_overlay_timeout_ms` bound per-query overlay work. `maintenance_worker_cooldown_ms` and `maintenance_worker_max_indexes` bound self-triggered worker launches. |
+| `manual` | Mostly static corpora, benchmark runs, or deployments that refresh indexes explicitly. | Writes do not record exact delta payloads or delete tombstones. `INSERT` and `UPDATE` mark the index stale and may increment lightweight pending-write counters; `VACUUM` marks stale for deletes. The base index remains readable until an explicit maintenance job rebuilds it. | Queries return the current base-index result and emit a stale-index `NOTICE` when the index has pending stale state. Results are usable but not fresh. | No self-triggered background maintenance runs for this policy. Use `psql_bm25s_maintain_index(...)`, `psql_bm25s_try_maintain_index(...)`, `psql_bm25s_refresh_index(...)`, or `REINDEX INDEX` on an explicit schedule. | Usually no extra maintenance parameters. Use a scheduler such as pg_cron only when explicit periodic refresh is desired. |
+
+## Defaults and Valid Parameters
+
+When `consistency` is omitted, `psql_bm25s` uses `realtime`. This matches the
+PostgreSQL default expectation that committed writes should be visible to later
+queries without opting into stale results.
+
+Maintenance reloptions are validated against the selected consistency policy.
+Only explicitly supplied reloptions are checked; internal default values do not
+make unrelated parameters active.
+
+| Policy | Valid maintenance parameters | Invalid maintenance parameters |
+| --- | --- | --- |
+| `realtime` | `auto_rebuild_threshold`, `auto_rebuild_delta_bytes`, `auto_rebuild_churn_ratio` | `query_overlay_max_records`, `query_overlay_max_bytes`, `query_overlay_timeout_ms`, `maintenance_worker_cooldown_ms`, `maintenance_worker_max_indexes` |
+| `eventual` | `auto_rebuild_threshold`, `query_overlay_max_records`, `query_overlay_max_bytes`, `query_overlay_timeout_ms`, `maintenance_worker_cooldown_ms`, `maintenance_worker_max_indexes` | `auto_rebuild_delta_bytes`, `auto_rebuild_churn_ratio` |
+| `manual` | none | all automatic-maintenance, overlay, and worker parameters |
+
+The default realtime thresholds are all disabled:
+
+- `auto_rebuild_threshold = 0`
+- `auto_rebuild_delta_bytes = 0`
+- `auto_rebuild_churn_ratio = 0.0`
+
+That preserves the original eager strong-consistency behavior unless the user
+explicitly chooses deferred realtime consolidation.
+
+The default eventual overlay and worker limits are intentionally conservative:
+
+- `auto_rebuild_threshold = 50000`
+- `query_overlay_max_records = 50000`
+- `query_overlay_max_bytes = 16777216`
+- `query_overlay_timeout_ms = 25`
+- `maintenance_worker_cooldown_ms = 60000`
+- `maintenance_worker_max_indexes = 1`
+
+These defaults allow bounded committed deltas to stay searchable before
+convergence, bound foreground query work, and avoid launching many background
+workers from normal query/write traffic. Set `auto_rebuild_threshold = 0`
+explicitly only when the lowest write-path payload cost is more important than
+short-term delta searchability.
+
+## Scenario Presets
+
+Default realtime index:
+
+```sql
+CREATE INDEX docs_body_bm25_idx
+    ON docs USING psql_bm25s (body)
+    WITH (
+        consistency = 'realtime'
+    );
+```
+
+Query-first knowledge-base index:
+
+```sql
+CREATE INDEX docs_body_bm25_idx
+    ON docs USING psql_bm25s (body)
+    WITH (
+        consistency = 'eventual'
+    );
+```
+
+Manual-refresh index:
+
+```sql
+CREATE INDEX docs_body_bm25_idx
+    ON docs USING psql_bm25s (body)
+    WITH (
+        consistency = 'manual'
+    );
+```
+
+## Maintenance Mechanics
+
+The index stores exact BM25 payloads plus maintenance metadata on the metapage:
+
+- `pending_write_tuples`
+- `pending_delete_tuples`
+- `delta_records`
+- `delta_bytes`
+- `stale`
+- `rebuild_count`
+
+Realtime and eventual policies record automatic-maintenance debt. Manual policy
+does not store exact delta payloads and does not materialize delete tombstones.
+Its pending counters are only lightweight stale-state signals for explicit
+refresh tooling, not data that can be overlaid into exact query results.
+
+For text-like indexes, eventual consistency has an important write-path
+optimization: when PostgreSQL reports that an indexed value is unchanged,
+`psql_bm25s` can skip storing a full delta payload and batch lightweight debt
+until commit. This is the path intended for large backfills that update
+non-indexed columns on knowledge-base tables.
+
+`DELETE` correctness is synchronized through normal PostgreSQL `VACUUM`.
+VACUUM materializes delete tombstones for exact deferred overlays in automatic
+policies. In manual policy, VACUUM marks the index stale.
+
+## Parameters
+
+Core policy parameter:
+
+| Parameter | Default | Applies to | Meaning |
+| --- | --- | --- | --- |
+| `consistency` | `'realtime'` | all indexes | Selects the maintenance contract: `'realtime'`, `'eventual'`, or `'manual'`. |
+
+Automatic maintenance debt parameters:
+
+| Parameter | Default | Meaning |
+| --- | --- | --- |
+| `auto_rebuild_threshold` | `0` for `realtime`, `50000` for `eventual` | Valid with `realtime` and `eventual`. In realtime, pending write/delete counts at or above this value make consolidation eligible. In eventual, a positive value enables exact delta payloads for small pending changes before convergence. |
+| `auto_rebuild_delta_bytes` | `0` | Valid only with `realtime`. Pending delta-byte threshold for consolidation. `0` disables this byte threshold. |
+| `auto_rebuild_churn_ratio` | `0.0` | Valid only with `realtime`. Pending changes divided by indexed document count. Positive values consolidate after enough churn. |
+
+Eventual query and worker parameters:
+
+| Parameter | Default | Meaning |
+| --- | --- | --- |
+| `query_overlay_max_records` | `50000` | Maximum pending delta records a query may merge inline. `0` disables inline overlay. |
+| `query_overlay_max_bytes` | `16777216` | Maximum pending delta bytes a query may merge inline. `0` disables inline overlay. |
+| `query_overlay_timeout_ms` | `25` | Best-effort overlay time budget. If exceeded, the query returns the base-index result. |
+| `maintenance_worker_cooldown_ms` | `60000` | Per-backend cooldown before launching another self-triggered maintenance worker. |
+| `maintenance_worker_max_indexes` | `1` | Maximum number of due indexes a self-triggered worker may attempt in one run. |
+
+These parameters can only be explicitly set when
+`consistency = 'eventual'`. They do not weaken realtime query behavior.
+
+## Maintenance APIs
+
+- `psql_bm25s_index_maintenance_state(regclass)` reports pending writes,
+  pending deletes, delta records, delta bytes, rebuild count, and stale state.
+- `psql_bm25s_index_maintenance_policy(regclass)` reports the compact policy.
+- `psql_bm25s_index_maintenance_policy_details(regclass)` reports the expanded
+  policy parameters.
+- `psql_bm25s_maintain_index(regclass)` rebuilds when pending or stale state
+  exists, and otherwise returns a no-op result.
+- `psql_bm25s_try_maintain_index(regclass)` is the non-blocking scheduler
+  primitive. It returns retryable no-op results when locks are busy or the
+  staged payload is invalidated by non-tail-compatible concurrent changes.
+- `psql_bm25s_maintain_due_indexes(max_indexes integer DEFAULT 1)` scans due
+  `eventual` indexes owned by the current role in the current database and
+  calls the same non-blocking maintenance primitive.
+- `psql_bm25s_refresh_index(regclass)` forces a refresh of the named index.
+
+For query-first eventual indexes, `psql_bm25s_try_maintain_index(...)` uses
+staged online-ish maintenance: it builds the replacement payload from a normal
+MVCC heap snapshot, takes a short non-blocking swap lock, carries compatible
+append-only delta tails forward, and leaves the previous valid base index plus
+maintenance debt intact when canceled before the final swap. The current V1
+swap still rewrites the active index relation inside a short critical section.
+The fully generationed publish protocol needed for boring crash semantics
+during every publish phase is documented in
+[Online Maintenance Future Plan](online-maintenance-future-plan.md).
+
+## Scheduling With pg_cron
+
+`pg_cron` is optional. The extension can already wake a dynamic worker for
+`eventual` indexes when committed write debt, VACUUM cleanup, or later query
+traffic is observed. Use pg_cron only when you want a time-based maintenance
+wakeup.
+
+Minimal setup:
+
+1. Add `pg_cron` to `shared_preload_libraries` and restart PostgreSQL.
+2. Create `pg_cron` in the scheduling database.
+3. Schedule one lightweight SQL maintenance command per target database.
+
+For `eventual` indexes, schedule the due-index helper:
+
+```sql
+SELECT psql_bm25s_maintain_due_indexes(2);
+```
+
+For `manual` indexes, schedule explicit index maintenance:
+
+```sql
+SELECT psql_bm25s_try_maintain_index('docs_body_bm25_idx'::regclass);
+```
+
+Use `psql_bm25s_maintain_index(...)` instead of
+`psql_bm25s_try_maintain_index(...)` only when the scheduled job is allowed to
+wait for the required locks. Manual indexes are not discovered by
+`psql_bm25s_maintain_due_indexes(...)`; list them explicitly in the scheduled
+SQL.
+
+## Operational Guidance
+
+- Use `realtime` unless there is a clear reason to trade freshness for
+  foreground latency.
+- Use `eventual` for large knowledge-base tables where short-term stale search
+  results are acceptable and automatic convergence is desired.
+- Use `manual` for static benchmark paths, one-shot imports, or systems where
+  index refresh is controlled by an external job.
+- Monitor maintenance with
+  `psql_bm25s_index_maintenance_state('index_name'::regclass)`.
+- Prefer `psql_bm25s_try_maintain_index(...)` in unattended jobs because it is
+  retryable and avoids waiting on busy locks.
+
+Representative benchmark summaries are collected in
+[Mutable Maintenance Benchmarks](performance/mutable-maintenance-benchmarks.md).
+The archived detailed checkpoint report is stored in
+[Index Maintenance Benchmark](performance/reports/index-maintenance-benchmark.md).
+For the larger storage-format direction behind a more PostgreSQL-concurrent
+maintenance design, see
+[Online Maintenance Future Plan](online-maintenance-future-plan.md).

@@ -179,6 +179,11 @@ extension in the target database:
 CREATE EXTENSION psql_bm25s;
 ```
 
+If you want a non-`public` extension schema, choose it at creation time with
+`CREATE EXTENSION psql_bm25s WITH SCHEMA ext;`. The extension is not
+relocatable after creation because SQL helper functions capture the extension
+schema for safe wrapper resolution.
+
 ### 2. Run the Docker image from GitHub Packages
 
 Prebuilt PostgreSQL 18 images are published to:
@@ -325,9 +330,11 @@ Related docs:
 - [Supported Input Types](docs/input-types.md)
 - [Multi-Column Fusion Indexes](docs/multicolumn-fusion-indexes.md)
 - [Multi-Field Search](docs/multi-field-search.md)
+- [Index Policy](docs/index_policy.md)
 
-If you want the highest and most stable search-path performance, you can
-disable automatic maintenance and manage index refresh manually instead:
+If you want the highest and most stable search-path performance for a mostly
+static benchmark or batch-refreshed corpus, use manual consistency and refresh
+explicitly:
 
 ```sql
 DROP INDEX IF EXISTS docs_bm25_idx;
@@ -337,7 +344,7 @@ CREATE INDEX docs_bm25_idx
     WITH (
         method = 'lucene',
         idf_method = 'lucene',
-        auto_maintain = false
+        consistency = 'manual'
     );
 
 SELECT psql_bm25s_refresh_index('docs_bm25_idx'::regclass);
@@ -395,6 +402,8 @@ Current design highlights:
 - threshold-bounded deferred maintenance
 - exact base-plus-delta overlays for bounded deferred `INSERT` /
   `UPDATE`
+- opt-in query-first eventual maintenance for stale-tolerant large
+  knowledge-base workloads
 - exact vacuum-driven tombstones for `DELETE`
 - maintenance-state introspection and policy recommendation
 - restart, crash-recovery, and physical-replication-safe storage
@@ -404,17 +413,30 @@ single-payload `bm25s`-style storage approach.
 
 Current maintenance reloptions:
 
-- `auto_maintain`
+- `consistency`
 - `auto_rebuild_threshold`
 - `auto_rebuild_delta_bytes`
 - `auto_rebuild_churn_ratio`
+- `query_overlay_max_records`
+- `query_overlay_max_bytes`
+- `query_overlay_timeout_ms`
+- `maintenance_worker_cooldown_ms`
+- `maintenance_worker_max_indexes`
+
+For the full `CREATE INDEX ... WITH (...)` parameter reference, including
+scoring, scalar-text tokenization, exact maintenance, and query-first eventual
+presets, see [Index Parameters](docs/index-parameters.md).
 
 Current maintenance helpers:
 
 - `psql_bm25s_index_maintenance_state(regclass)`
 - `psql_bm25s_index_maintenance_policy(regclass)`
+- `psql_bm25s_index_maintenance_policy_details(regclass)`
 - `psql_bm25s_recommend_maintenance_policy(regclass, profile text)`
 - `psql_bm25s_refresh_index(regclass)`
+- `psql_bm25s_maintain_index(regclass)`
+- `psql_bm25s_try_maintain_index(regclass)`
+- `psql_bm25s_maintain_due_indexes(max_indexes integer DEFAULT 1)`
 
 ## Durability and Replication
 
@@ -509,11 +531,13 @@ Check these links for detailed documentation:
 - [Engineering blog draft](docs/blog.md)
 - [Technical Report](docs/technical-report.md)
 - [API Reference](docs/api-reference.md)
+- [Index Parameters](docs/index-parameters.md)
 - [Supported Input Types](docs/input-types.md)
 - [Query Semantics](docs/query-semantics.md)
 - [Multi-Field Search](docs/multi-field-search.md)
 - [Field-Aware Index Planning](docs/field-aware-index-planning.md)
-- [Mutable Index Maintenance](docs/mutable-index-maintenance.md)
+- [Index Policy](docs/index_policy.md)
+- [Online Maintenance Future Plan](docs/online-maintenance-future-plan.md)
 - [Performance and Benchmarks](docs/performance/README.md)
 - [Testing and Validation](docs/testing-and-validation.md)
 - [Competitive Analysis](docs/analysis/README.md)
@@ -527,6 +551,7 @@ one more round of local collector tweaks:
 See also:
 
 - [Field-Aware Index Planning](docs/field-aware-index-planning.md)
+- [Online Maintenance Future Plan](docs/online-maintenance-future-plan.md)
 
 1. deeper storage and representation work for lower read-path overhead
 2. stronger heap and `text[]` fetch redesign, especially for phrase- and

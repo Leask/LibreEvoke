@@ -327,3 +327,6 @@ That is intentional:
 - default behavior stays stable
 - callers opt into normalization policy explicitly
 - benchmark semantics do not silently drift
+
+For index-level scalar text defaults and reloptions, see
+[Index Parameters](index-parameters.md#text-processing-parameters).

@@ -1,0 +1,94 @@
+# Index Parameters
+
+`psql_bm25s` exposes index parameters as PostgreSQL reloptions:
+
+```sql
+CREATE INDEX docs_body_bm25_idx
+    ON docs USING psql_bm25s (body)
+    WITH (
+        method = 'lucene',
+        idf_method = 'lucene',
+        k1 = 1.5,
+        b = 0.75
+    );
+```
+
+This page is the compact reference for those `WITH (...)` options. Use it
+together with [Supported Input Types](input-types.md) and
+[Index Policy](index_policy.md).
+
+## Policy Guide
+
+This page lists every index reloption. For scenario-based presets, the behavior
+of `consistency = 'realtime'`, `'eventual'`, and `'manual'`, and scheduler
+guidance, see [Index Policy](index_policy.md).
+
+## Scoring Parameters
+
+These parameters affect the stored BM25 payload. Set them before building the
+index. If you change them later with `ALTER INDEX ... SET (...)`, rebuild the
+index before relying on the new scoring behavior.
+
+| Parameter | Default | Meaning |
+| --- | --- | --- |
+| `method` | `'lucene'` | BM25 scoring variant used for term weighting. Supported values are `'robertson'`, `'lucene'`, `'atire'`, `'bm25l'`, and `'bm25+'`. |
+| `idf_method` | `'lucene'` | IDF variant. It accepts the same values as `method`. |
+| `k1` | `1.5` | BM25 term-frequency saturation parameter. |
+| `b` | `0.75` | BM25 document-length normalization parameter. |
+| `delta` | `0.5` | Delta parameter used by the BM25L and BM25+ variants. |
+| `create_empty_token` | `true` | Adds an empty token for integer-token indexes so empty documents can still be represented consistently. |
+
+## Text Processing Parameters
+
+These parameters apply to scalar `text` and `varchar` indexes, where the
+extension tokenizes raw text at the index boundary. Pretokenized `text[]`,
+`varchar[]`, and `int4[]` inputs are already token streams and do not need this
+index-time scalar tokenizer path.
+
+| Parameter | Default | Meaning |
+| --- | --- | --- |
+| `text_lowercase` | `true` | Applies Unicode-aware case folding before indexing scalar text. |
+| `text_stopwords` | `NULL` | Comma-separated stopword list for scalar text tokenization. `NULL` means no index-level stopword filter. |
+| `text_stem_english` | `false` | Applies English Porter stemming to scalar text tokens. |
+| `text_fold_diacritics` | `false` | Folds Latin diacritics before indexing scalar text. |
+
+Index-bound query helpers such as `psql_bm25s_query(index_name, ...)` inherit
+omitted scalar text options from the named index. Raw SQL expressions outside a
+real index scan do not silently discover hidden index reloptions; use the
+index-bound helpers when text-processing alignment matters.
+
+## Maintenance Parameters
+
+These parameters control how mutable indexes react to `INSERT`, `UPDATE`,
+`DELETE`, and `VACUUM`. They are validated against the selected `consistency`
+policy. Parameters that do not apply to that policy must be removed instead of
+being set to their default values.
+
+| Parameter | Default | Meaning |
+| --- | --- | --- |
+| `consistency` | `'realtime'` | Selects the maintenance consistency model. `'realtime'` preserves strong freshness and may maintain in foreground paths. `'eventual'` records automatic-maintenance debt and allows bounded stale results so foreground work can stay fast. `'manual'` marks writes stale, may update lightweight pending counts, and requires explicit maintenance. |
+| `auto_rebuild_threshold` | `0` for `realtime`, `50000` for `eventual` | Valid with `realtime` and `eventual`. In realtime, pending write/delete counts at or above this value make consolidation eligible. In eventual, a positive value enables exact delta payloads for small pending changes before convergence. |
+| `auto_rebuild_delta_bytes` | `0` | Valid only with `realtime`. Pending delta-byte threshold for foreground maintenance. `0` disables the byte threshold. |
+| `auto_rebuild_churn_ratio` | `0.0` | Valid only with `realtime`. Pending change count divided by indexed document count. A positive value triggers foreground maintenance when churn reaches that ratio. |
+
+In realtime mode, threshold-bounded deferral still preserves exact committed
+query results because canonical reads use a bounded base-plus-delta overlay or
+perform required foreground maintenance.
+
+## Eventual Consistency Parameters
+
+These parameters only affect foreground read behavior when
+`consistency = 'eventual'`. That explicit consistency setting prevents
+accidental weakening of realtime semantics.
+
+| Parameter | Default | Meaning |
+| --- | --- | --- |
+| `query_overlay_max_records` | `50000` | Maximum pending delta records that a query may merge inline under the eventual policy. `0` disables inline overlay. |
+| `query_overlay_max_bytes` | `16777216` | Maximum pending delta bytes that a query may merge inline under the eventual policy. `0` disables inline overlay. |
+| `query_overlay_timeout_ms` | `25` | Best-effort query overlay time budget. If overlay work exceeds the budget, the query returns the base-index result. |
+| `maintenance_worker_cooldown_ms` | `60000` | Per-backend cooldown before launching another maintenance worker. This limits repeated fire-and-forget wakeups. |
+| `maintenance_worker_max_indexes` | `1` | Maximum number of due indexes a self-triggered worker may attempt in one run. |
+
+See [Index Policy](index_policy.md) for the operational behavior of these
+parameters, their policy-specific validity rules, and minimal scheduler
+guidance.

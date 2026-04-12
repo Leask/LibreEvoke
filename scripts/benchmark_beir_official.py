@@ -477,7 +477,6 @@ def benchmark_postgres_ids(
     query_id_tokens: list[list[int]],
     top_k: int,
     reuse_db: bool,
-    auto_maintain: bool,
 ) -> dict[str, Any]:
     db_name = f'{DB_PREFIX}{dataset.replace("-", "_")}'
     ensure_database(db_name)
@@ -513,9 +512,8 @@ def benchmark_postgres_ids(
             cur.execute('DROP INDEX IF EXISTS bench.docs_ids_bm25_idx')
 
             started = time.perf_counter()
-            auto_maintain_sql = 'true' if auto_maintain else 'false'
             cur.execute(
-                f"""
+                """
                 CREATE INDEX docs_ids_bm25_idx
                 ON bench.docs_ids USING psql_bm25s (token_ids)
                 WITH (
@@ -525,7 +523,7 @@ def benchmark_postgres_ids(
                     b = 0.75,
                     delta = 0.5,
                     create_empty_token = true,
-                    auto_maintain = {auto_maintain_sql}
+                    consistency = 'manual'
                 )
                 """
             )
@@ -569,7 +567,6 @@ def maybe_benchmark_postgres_text(
     vocab_by_id: list[str],
     top_k: int,
     reuse_db: bool,
-    auto_maintain: bool,
 ) -> dict[str, Any]:
     db_name = f'{DB_PREFIX}{dataset.replace("-", "_")}_text'
 
@@ -609,9 +606,8 @@ def maybe_benchmark_postgres_text(
             cur.execute('DROP INDEX IF EXISTS bench.docs_tokens_bm25_idx')
 
             started = time.perf_counter()
-            auto_maintain_sql = 'true' if auto_maintain else 'false'
             cur.execute(
-                f"""
+                """
                 CREATE INDEX docs_tokens_bm25_idx
                 ON bench.docs_tokens USING psql_bm25s (tokens)
                 WITH (
@@ -620,7 +616,7 @@ def maybe_benchmark_postgres_text(
                     k1 = 1.5,
                     b = 0.75,
                     delta = 0.5,
-                    auto_maintain = {auto_maintain_sql}
+                    consistency = 'manual'
                 )
                 """
             )
@@ -781,7 +777,6 @@ def run_dataset(
     top_k: int,
     reuse_db: bool,
     skip_upstream: bool,
-    auto_maintain: bool,
 ) -> dict[str, Any]:
     corpus_ids, corpus_texts, query_texts = load_dataset(dataset, datasets_dir)
     corpus_tokenized, query_ids, vocab_by_id = tokenize_dataset(
@@ -801,7 +796,6 @@ def run_dataset(
             query_ids,
             top_k,
             reuse_db,
-            auto_maintain,
         )
     if not skip_upstream:
         result['upstream_bm25s'] = benchmark_upstream(
@@ -818,7 +812,6 @@ def run_dataset(
             vocab_by_id,
             top_k,
             reuse_db,
-            auto_maintain,
         )
 
     del corpus_ids
@@ -840,7 +833,6 @@ def run_dataset_with_retries(
     reuse_db: bool,
     skip_upstream: bool,
     retry_failures: int,
-    auto_maintain: bool,
 ) -> dict[str, Any]:
     max_attempts = retry_failures + 1
     for attempt in range(1, max_attempts + 1):
@@ -852,7 +844,6 @@ def run_dataset_with_retries(
                 top_k,
                 reuse_db,
                 skip_upstream,
-                auto_maintain,
             )
             if attempt > 1:
                 result['retry_attempts'] = attempt - 1
@@ -933,12 +924,6 @@ def parse_args() -> argparse.Namespace:
         default=0,
         help='Retry a failed dataset this many times after resetting its benchmark DBs.',
     )
-    parser.add_argument(
-        '--auto-maintain',
-        choices=['true', 'false'],
-        default='false',
-        help='Whether benchmark indexes should use auto_maintain.',
-    )
     return parser.parse_args()
 
 
@@ -980,7 +965,6 @@ def main() -> int:
                 args.reuse_db,
                 args.skip_upstream,
                 args.retry_failures,
-                args.auto_maintain == 'true',
             )
             payload['results'][dataset]['wall_time_s'] = (
                 time.perf_counter() - started

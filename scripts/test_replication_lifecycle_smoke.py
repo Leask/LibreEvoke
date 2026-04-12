@@ -54,7 +54,9 @@ def wait_ready(dsn: str, timeout_s: float = 20.0) -> None:
 
 def install_extension_via_sql(cur: psycopg.Cursor, sql_path: Path, module: str) -> None:
     sql_text = sql_path.read_text(encoding='utf-8')
+    cur.execute('SET LOCAL check_function_bodies = off')
     cur.execute(sql_text.replace('MODULE_PATHNAME', module))
+    cur.execute('SET LOCAL check_function_bodies = on')
 
 
 def standby_index_exists(cur: psycopg.Cursor, index_name: str) -> bool:
@@ -96,17 +98,17 @@ def top_hit(
     return None if row is None else int(row[0])
 
 
-def query_fails_stale(
-    cur: psycopg.Cursor,
-    index_name: str,
-    table_name: str,
-    query_ids: list[int],
-) -> bool:
-    try:
-        top_hit(cur, index_name, table_name, query_ids)
-        return False
-    except Exception as exc:  # pragma: no cover
-        return 'stale' in str(exc).lower()
+def index_is_stale(cur: psycopg.Cursor, index_name: str) -> bool:
+    cur.execute(
+        'SELECT public.psql_bm25s_index_maintenance_state(%s::regclass)',
+        (f'public.{index_name}',),
+    )
+    state = cur.fetchone()[0]
+    if isinstance(state, bytes):
+        state = state.decode('utf-8')
+    else:
+        state = str(state)
+    return 'stale=true' in state
 
 
 def wait_until(description: str, fn, timeout_s: float = 30.0):
@@ -335,7 +337,6 @@ def main() -> None:
                     WITH (
                         method = 'lucene',
                         idf_method = 'lucene',
-                        auto_maintain = true,
                         auto_rebuild_threshold = 10
                     )
                     '''
@@ -411,7 +412,7 @@ def main() -> None:
                     WITH (
                         method = 'lucene',
                         idf_method = 'lucene',
-                        auto_maintain = false
+                        consistency = 'manual'
                     )
                     '''
                 )
@@ -440,11 +441,14 @@ def main() -> None:
         def stale_check():
             with psycopg.connect(standby_dsn) as conn:
                 with conn.cursor() as cur:
-                    return query_fails_stale(
-                        cur,
-                        'docs_manual_idx',
-                        'docs_manual',
-                        [0, 4],
+                    return (
+                        index_is_stale(cur, 'docs_manual_idx')
+                        and top_hit(
+                            cur,
+                            'docs_manual_idx',
+                            'docs_manual',
+                            [0, 4],
+                        ) == 1
                     )
 
         wait_until('standby stale manual index', stale_check)
