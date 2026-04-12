@@ -15,13 +15,13 @@ CREATE INDEX docs_body_bm25_idx
 
 This page is the compact reference for those `WITH (...)` options. Use it
 together with [Supported Input Types](input-types.md) and
-[Index Policy](index_policy.md).
+[Index Policy](index-policy.md).
 
 ## Policy Guide
 
 This page lists every index reloption. For scenario-based presets, the behavior
 of `consistency = 'realtime'`, `'eventual'`, and `'manual'`, and scheduler
-guidance, see [Index Policy](index_policy.md).
+guidance, see [Index Policy](index-policy.md).
 
 ## Scoring Parameters
 
@@ -89,6 +89,6 @@ accidental weakening of realtime semantics.
 | `maintenance_worker_cooldown_ms` | `60000` | Per-backend cooldown before launching another maintenance worker. This limits repeated fire-and-forget wakeups. |
 | `maintenance_worker_max_indexes` | `1` | Maximum number of due indexes a self-triggered worker may attempt in one run. |
 
-See [Index Policy](index_policy.md) for the operational behavior of these
+See [Index Policy](index-policy.md) for the operational behavior of these
 parameters, their policy-specific validity rules, and minimal scheduler
 guidance.

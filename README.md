@@ -330,7 +330,7 @@ Related docs:
 - [Supported Input Types](docs/input-types.md)
 - [Multi-Column Fusion Indexes](docs/multicolumn-fusion-indexes.md)
 - [Multi-Field Search](docs/multi-field-search.md)
-- [Index Policy](docs/index_policy.md)
+- [Index Policy](docs/index-policy.md)
 
 If you want the highest and most stable search-path performance for a mostly
 static benchmark or batch-refreshed corpus, use manual consistency and refresh
@@ -536,7 +536,7 @@ Check these links for detailed documentation:
 - [Query Semantics](docs/query-semantics.md)
 - [Multi-Field Search](docs/multi-field-search.md)
 - [Field-Aware Index Planning](docs/field-aware-index-planning.md)
-- [Index Policy](docs/index_policy.md)
+- [Index Policy](docs/index-policy.md)
 - [Online Maintenance Future Plan](docs/online-maintenance-future-plan.md)
 - [Performance and Benchmarks](docs/performance/README.md)
 - [Testing and Validation](docs/testing-and-validation.md)

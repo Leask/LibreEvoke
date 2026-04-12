@@ -90,7 +90,7 @@ Those ideas are reflected throughout the documentation:
 
 - [Architecture and Design](architecture-and-design.md)
 - [API Reference](api-reference.md)
-- [Index Policy](index_policy.md)
+- [Index Policy](index-policy.md)
 - [Technical Report](technical-report.md)
 
 ## The Engineering Harness

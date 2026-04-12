@@ -5,7 +5,7 @@ This file tracks only the remaining work for the
 implementation notes, and validation details have been moved into the main
 documentation:
 
-- [Index Policy](docs/index_policy.md)
+- [Index Policy](docs/index-policy.md)
 - [Testing and Validation](docs/testing-and-validation.md)
 - [Online Maintenance Future Plan](docs/online-maintenance-future-plan.md)
 - [Query-First Eventual Background Maintenance Report](docs/performance/reports/query-first-eventual-background-maintenance.md)

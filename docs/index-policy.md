@@ -9,11 +9,67 @@ For the complete `CREATE INDEX ... WITH (...)` parameter reference, see
 
 ## Consistency Policies
 
-| Policy | Best fit | Design and internal logic | Query behavior | Write and convergence behavior | Optional parameters |
-| --- | --- | --- | --- | --- | --- |
-| `realtime` | Ordinary mutable tables that need committed writes to be visible to BM25 queries immediately. This is the default. | The index records maintenance debt and keeps canonical reads exact. Pending state is either merged through a bounded overlay or consolidated by foreground maintenance when required. | Canonical reads preserve exact committed BM25 semantics. A query may wait for in-flight maintenance to stabilize, use an exact base-plus-delta overlay, or trigger required foreground maintenance. | `INSERT`, `UPDATE`, `DELETE`, and `VACUUM` participate in automatic maintenance. Repeated writes in one top-level transaction are batched. | `auto_rebuild_threshold`, `auto_rebuild_delta_bytes`, `auto_rebuild_churn_ratio` tune when pending debt should consolidate. |
-| `eventual` | Large RAG and AI knowledge-base tables where read/write latency matters more than immediate BM25 freshness. | The index is query-first. Writes record durable maintenance debt, but foreground queries and writers do not perform long rebuilds. Small pending deltas can be overlaid; larger or unstable state returns the stable base index and converges later. | Queries stay responsive. They use bounded overlays when cheap and otherwise return base-index results with maintenance debt left for convergence. Short-term stale BM25 results are allowed by design. | Committed write debt, VACUUM cleanup, and later query traffic can wake a bounded dynamic maintenance worker. External schedulers may also call the maintenance helpers. Canceled maintenance before the final swap is retryable and leaves the old index plus debt intact. | `auto_rebuild_threshold` gives a pending-debt scale. `query_overlay_max_records`, `query_overlay_max_bytes`, and `query_overlay_timeout_ms` bound per-query overlay work. `maintenance_worker_cooldown_ms` and `maintenance_worker_max_indexes` bound self-triggered worker launches. |
-| `manual` | Mostly static corpora, benchmark runs, or deployments that refresh indexes explicitly. | Writes do not record exact delta payloads or delete tombstones. `INSERT` and `UPDATE` mark the index stale and may increment lightweight pending-write counters; `VACUUM` marks stale for deletes. The base index remains readable until an explicit maintenance job rebuilds it. | Queries return the current base-index result and emit a stale-index `NOTICE` when the index has pending stale state. Results are usable but not fresh. | No self-triggered background maintenance runs for this policy. Use `psql_bm25s_maintain_index(...)`, `psql_bm25s_try_maintain_index(...)`, `psql_bm25s_refresh_index(...)`, or `REINDEX INDEX` on an explicit schedule. | Usually no extra maintenance parameters. Use a scheduler such as pg_cron only when explicit periodic refresh is desired. |
+| Policy | Best Fit | Query Contract | Write And Convergence | Optional Parameters |
+| --- | --- | --- | --- | --- |
+| `realtime` | Default for ordinary mutable tables.<br>Committed writes should be searchable immediately. | Exact committed BM25 semantics.<br>Queries may wait, use exact overlay, or trigger required foreground maintenance. | Records exact maintenance debt.<br>`INSERT`, `UPDATE`, `DELETE`, and `VACUUM` participate automatically. | `auto_rebuild_threshold`<br>`auto_rebuild_delta_bytes`<br>`auto_rebuild_churn_ratio` |
+| `eventual` | Large RAG and AI knowledge-base tables.<br>Read/write latency matters more than immediate BM25 freshness. | Query-first and responsive.<br>May return stable base-index results while maintenance catches up. | Records durable debt.<br>Bounded workers or schedulers converge the index later. | `auto_rebuild_threshold`<br>`query_overlay_max_records`<br>`query_overlay_max_bytes`<br>`query_overlay_timeout_ms`<br>`maintenance_worker_cooldown_ms`<br>`maintenance_worker_max_indexes` |
+| `manual` | Mostly static corpora, benchmarks, and explicit refresh jobs. | Reads the current base index.<br>Emits a stale-index `NOTICE` when pending stale state exists. | Marks stale with lightweight counters.<br>No self-triggered maintenance. | Usually none.<br>Use explicit maintenance APIs or an external scheduler. |
+
+## Policy Details
+
+### `realtime`
+
+Use `realtime` for mutable tables where BM25 results must reflect committed
+writes immediately. This is the default and is closest to PostgreSQL's usual
+index freshness expectation.
+
+Internally, the index records exact maintenance debt. Pending state is either
+merged through an exact bounded overlay or consolidated by foreground
+maintenance when required.
+
+Canonical reads preserve exact committed BM25 semantics. A query may wait for
+in-flight maintenance to stabilize, use an exact base-plus-delta overlay, or
+trigger required foreground maintenance.
+
+`INSERT`, `UPDATE`, `DELETE`, and `VACUUM` participate in automatic
+maintenance. Repeated writes in one top-level transaction are batched.
+
+### `eventual`
+
+Use `eventual` for large RAG and AI knowledge-base tables where foreground
+read/write latency matters more than immediate BM25 freshness.
+
+Internally, the index is query-first. Writes record durable maintenance debt,
+but foreground queries and writers do not perform long rebuilds. Small pending
+deltas can be overlaid; larger or unstable pending state returns the stable
+base index and converges later.
+
+Queries stay responsive by design. They use bounded overlays when cheap and
+otherwise return base-index results with maintenance debt left for convergence.
+Short-term stale BM25 results are allowed.
+
+Committed write debt, `VACUUM` cleanup, and later query traffic can wake a
+bounded dynamic maintenance worker. External schedulers may also call the
+maintenance helpers. Canceled maintenance before the final swap is retryable
+and leaves the old index plus debt intact.
+
+### `manual`
+
+Use `manual` for mostly static corpora, benchmark runs, one-shot imports, or
+deployments that refresh indexes explicitly.
+
+Internally, writes do not record exact delta payloads or delete tombstones.
+`INSERT` and `UPDATE` mark the index stale and may increment lightweight
+pending-write counters. `VACUUM` marks stale for deletes. The base index remains
+readable until an explicit maintenance job rebuilds it.
+
+Queries return the current base-index result and emit a stale-index `NOTICE`
+when the index has pending stale state. Results are usable, but they are not
+fresh until maintenance runs.
+
+No self-triggered background maintenance runs for this policy. Use
+`psql_bm25s_maintain_index(...)`, `psql_bm25s_try_maintain_index(...)`,
+`psql_bm25s_refresh_index(...)`, or `REINDEX INDEX` on an explicit schedule.
 
 ## Defaults and Valid Parameters
 

@@ -305,7 +305,7 @@ for pg_cron, systemd timers, or application schedulers.
 maintenance reloptions while `psql_bm25s_index_maintenance_policy(...)` keeps
 the compact output shape.
 
-See [Index Policy](index_policy.md) for consistency modes, maintenance
+See [Index Policy](index-policy.md) for consistency modes, maintenance
 behavior, and scheduler guidance.
 See [Index Parameters](index-parameters.md) for the complete
 `CREATE INDEX ... WITH (...)` option reference.
