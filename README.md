@@ -152,7 +152,7 @@ Current matrix readout:
 
 ## Quick Start
 
-You can get started in two common ways:
+You can get started in three common ways:
 
 ### 1. Install from GitHub Releases
 
@@ -213,15 +213,14 @@ docker run -d \
 The image init scripts create `psql_bm25s` in `postgres`, `template1`,
 and the optional `POSTGRES_DB` database on first boot.
 
+### 3. Build from source
+
 For source builds, local validation, and release workflow notes, see
 [Contribution](docs/Contribution.md).
 
-After installing the extension by either route, open `psql` and run a small
-reproducible example.
-
-This example starts from a plain `text` column so the first index can
-look like a typical PostgreSQL schema instead of a pretokenized
-pipeline.
+After installing the extension, open `psql` and run the smallest useful
+example: insert rows, index a `text` column with default options, and
+run a top-k BM25 query.
 
 ```sql
 CREATE EXTENSION psql_bm25s;
@@ -235,23 +234,13 @@ CREATE TABLE docs (
 );
 
 INSERT INTO docs (id, title, body) VALUES
-    (1, 'red apple', 'red apple fruit salad'),
-    (2, 'green apple', 'green apple fruit slices'),
-    (3, 'orange citrus', 'orange citrus fruit bowl'),
-    (4, 'yellow banana', 'yellow banana fruit smoothie'),
-    (5, 'berry basket', 'berry strawberry fruit dessert'),
-    (6, 'black cat', 'black cat animal pet'),
-    (7, 'brown dog', 'brown dog animal pet'),
-    (8, 'small bird', 'small bird animal'),
-    (9, 'cat and dog', 'cat dog animal pet'),
-    (10, 'fruit smoothie', 'apple banana fruit drink');
+    (1, 'red apple', 'fresh red apple fruit'),
+    (2, 'green apple', 'green apple slices'),
+    (3, 'orange citrus', 'orange citrus fruit'),
+    (4, 'cat guide', 'small cat animal care');
 
 CREATE INDEX docs_bm25_idx
-    ON docs USING psql_bm25s (body)
-    WITH (
-        method = 'lucene',
-        idf_method = 'lucene'
-    );
+    ON docs USING psql_bm25s (body);
 
 SELECT d.id, d.title, h.score
 FROM psql_bm25s_search_query_result(
@@ -263,84 +252,18 @@ JOIN docs AS d ON d.ctid = h.ctid
 ORDER BY h.score DESC, d.id;
 ```
 
-This is the simplest entry point when your source column is raw `text`
-or `varchar`. If your application already owns tokenization, see
-[Supported Input Types](docs/input-types.md) for the pretokenized
-`text[]`, `varchar[]`, and `int4[]` paths.
-
-If you want a more SQL-native query shape, start with `<=>`. It is
-natural when the goal is "search and sort by relevance" inside a normal
-`SELECT`:
-
-```sql
-SELECT id, title
-FROM docs
-ORDER BY body <=> psql_bm25s_order_tokens(
-    'docs_bm25_idx'::regclass,
-    'apple fruit'
-) ASC, id
-LIMIT 5;
-```
-
-Use `@@` when you want a boolean filter, then combine it with `<=>` if
-you also want relevance ordering inside the filtered set:
-
-```sql
-SELECT id, title
-FROM docs
-WHERE body @@ 'cat OR dog OR pet'
-ORDER BY body <=> psql_bm25s_order_tokens(
-    'docs_bm25_idx'::regclass,
-    'pet animal'
-) ASC, id
-LIMIT 5;
-```
-
-Semantic note:
-
-- `psql_bm25s_search_tokens_result(...)` is the canonical exact BM25 API
-- `psql_bm25s_search_query_result(...)` is the simplest onboarding path
-  for raw `text` or `varchar` columns
-- `<=>` is the SQL-facing ranking operator, and it only matches true
-  BM25 ordering when PostgreSQL chooses a real `psql_bm25s` index scan
-- `@@` is a boolean document-match predicate, not a ranking API
-
-The practical rule is:
-
-- use `psql_bm25s_search_query_result(...)` when you want the most
-  direct raw-text start
-- use `psql_bm25s_search_tokens_result(...)` or
-  `psql_bm25s_search_ids_result(...)` for the clearest exact BM25 path
-- use `<=>` when you want SQL-native ranking
-- use `@@` when you want SQL-native boolean filtering
-- combine `@@` and `<=>` when you want both filtering and ranking
-
-Related docs:
+The extension also supports `varchar`, pretokenized `text[]` and
+`varchar[]`, and integer token id arrays for applications that own
+tokenization. Indexes default to realtime consistency, with eventual and
+manual consistency available for write-heavy or batch-maintained corpora.
+For SQL operators, multi-field search, hybrid vector/BM25 fusion, and
+maintenance policy examples, start with:
 
 - [Supported Input Types](docs/input-types.md)
-- [Multi-Column Fusion Indexes](docs/multicolumn-fusion-indexes.md)
+- [Query Semantics](docs/query-semantics.md)
 - [Multi-Field Search](docs/multi-field-search.md)
 - [Hybrid Vector/BM25 Search](docs/hybrid-search.md)
-- [Hybrid Fusion Engine](docs/hybrid-fusion-engine.md)
 - [Index Policy](docs/index-policy.md)
-
-If you want the highest and most stable search-path performance for a mostly
-static benchmark or batch-refreshed corpus, use manual consistency and refresh
-explicitly:
-
-```sql
-DROP INDEX IF EXISTS docs_bm25_idx;
-
-CREATE INDEX docs_bm25_idx
-    ON docs USING psql_bm25s (body)
-    WITH (
-        method = 'lucene',
-        idf_method = 'lucene',
-        consistency = 'manual'
-    );
-
-SELECT psql_bm25s_refresh_index('docs_bm25_idx'::regclass);
-```
 
 ## Canonical Retrieval APIs
 
