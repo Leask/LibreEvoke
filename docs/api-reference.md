@@ -106,6 +106,10 @@ For a full advanced example of weighted title/abstract/body search, see
 For one-index fused `text[]` retrieval across multiple indexed columns,
 see [Multi-Column Fusion Indexes](multicolumn-fusion-indexes.md).
 
+For BM25/vector late fusion that keeps vector extensions optional, see
+[Hybrid Vector/BM25 Search](hybrid-search.md) and
+[Hybrid Fusion Engine](hybrid-fusion-engine.md).
+
 For type-specific usage guidance, see
 [Supported Input Types](input-types.md).
 
@@ -192,6 +196,51 @@ normalization options.
 For end-to-end examples, see
 [Multi-Field Search](multi-field-search.md) and
 [Multi-Column Fusion Indexes](multicolumn-fusion-indexes.md).
+
+## Hybrid Vector/BM25 Fusion
+
+Hybrid fusion accepts generic candidate rows and therefore does not require
+`pgvector`, VectorChord, or any vector type at extension install time.
+
+Types:
+
+- `psql_bm25s_hybrid_candidate`
+- `psql_bm25s_hybrid_hit`
+
+Candidate constructors:
+
+- `psql_bm25s_hybrid_candidate(source_name, ctid, raw_value, source_rank, weight, normalizer, direction)`
+- `psql_bm25s_hybrid_bm25_candidate(source_name, ctid, score, source_rank, weight, normalizer)`
+- `psql_bm25s_hybrid_vector_candidate(source_name, ctid, distance, source_rank, weight, normalizer)`
+- `psql_bm25s_hybrid_bm25_candidates(source_name, index_name, query_text, weight, candidate_k, normalizer, ...)`
+
+Fusion:
+
+- `psql_bm25s_hybrid_fuse_candidates(candidates, k, fusion, rrf_k, epsilon)`
+
+The public fusion function is C-backed. A slower
+`psql_bm25s_hybrid_fuse_candidates_sql_reference(...)` function is kept for
+diagnostics and regression comparison.
+
+See [Hybrid Fusion Engine](hybrid-fusion-engine.md) for the execution model,
+performance boundary, and validation coverage.
+
+Supported fusion methods:
+
+- `rrf`
+- `score`
+
+Supported score normalizers:
+
+- `identity`
+- `negative_distance`
+- `inverse_distance`
+- `minmax`
+- `zscore`
+- `rank`
+
+Use `rrf` as the default for mixed BM25/vector retrieval. Use `score` only
+when the application has chosen and benchmarked a normalization strategy.
 
 ## Operators
 

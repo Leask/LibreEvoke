@@ -1040,6 +1040,407 @@ COPY (
 
 COPY (
     SELECT
+        h.ctid::text,
+        round(h.score::numeric, 6)::text,
+        h.source_count::text,
+        h.source_names::text,
+        h.ranks::text
+    FROM public.psql_bm25s_hybrid_fuse_candidates(
+        ARRAY[
+            public.psql_bm25s_hybrid_bm25_candidate(
+                'title',
+                '(0,1)'::tid,
+                4.0,
+                1,
+                2.0
+            ),
+            public.psql_bm25s_hybrid_vector_candidate(
+                'embedding',
+                '(0,1)'::tid,
+                0.4,
+                2,
+                1.0
+            ),
+            public.psql_bm25s_hybrid_vector_candidate(
+                'embedding',
+                '(0,2)'::tid,
+                0.1,
+                1,
+                1.0
+            )
+        ]::public.psql_bm25s_hybrid_candidate[],
+        3,
+        'rrf',
+        60.0
+    ) AS h
+) TO STDOUT;
+
+COPY (
+    SELECT
+        h.ctid::text,
+        round(h.score::numeric, 6)::text,
+        h.source_names::text,
+        h.normalized_scores::text,
+        h.weighted_scores::text
+    FROM public.psql_bm25s_hybrid_fuse_candidates(
+        ARRAY[
+            public.psql_bm25s_hybrid_candidate(
+                'title',
+                '(0,1)'::tid,
+                10.0,
+                1,
+                2.0,
+                'minmax',
+                'higher_is_better'
+            ),
+            public.psql_bm25s_hybrid_candidate(
+                'title',
+                '(0,2)'::tid,
+                5.0,
+                2,
+                2.0,
+                'minmax',
+                'higher_is_better'
+            ),
+            public.psql_bm25s_hybrid_candidate(
+                'embedding',
+                '(0,1)'::tid,
+                0.4,
+                2,
+                3.0,
+                'minmax',
+                'lower_is_better'
+            ),
+            public.psql_bm25s_hybrid_candidate(
+                'embedding',
+                '(0,2)'::tid,
+                0.1,
+                1,
+                3.0,
+                'minmax',
+                'lower_is_better'
+            )
+        ]::public.psql_bm25s_hybrid_candidate[],
+        2,
+        'score'
+    ) AS h
+) TO STDOUT;
+
+COPY (
+    SELECT
+        h.ctid::text,
+        round(h.score::numeric, 6)::text,
+        round((h.normalized_scores)[1]::numeric, 6)::text
+    FROM public.psql_bm25s_hybrid_fuse_candidates(
+        ARRAY[
+            public.psql_bm25s_hybrid_candidate(
+                'z',
+                '(0,1)'::tid,
+                1.0,
+                1,
+                1.0,
+                'zscore',
+                'higher_is_better'
+            ),
+            public.psql_bm25s_hybrid_candidate(
+                'z',
+                '(0,2)'::tid,
+                2.0,
+                2,
+                1.0,
+                'zscore',
+                'higher_is_better'
+            ),
+            public.psql_bm25s_hybrid_candidate(
+                'z',
+                '(0,3)'::tid,
+                3.0,
+                3,
+                1.0,
+                'zscore',
+                'higher_is_better'
+            )
+        ]::public.psql_bm25s_hybrid_candidate[],
+        3,
+        'score'
+    ) AS h
+) TO STDOUT;
+
+COPY (
+    SELECT
+        h.ctid::text,
+        round(h.score::numeric, 6)::text,
+        h.source_names::text,
+        h.raw_values::text
+    FROM public.psql_bm25s_hybrid_fuse_candidates(
+        ARRAY[
+            public.psql_bm25s_hybrid_candidate(
+                'ranked',
+                '(0,1)'::tid,
+                99.0,
+                2,
+                1.0,
+                'rank',
+                'higher_is_better'
+            ),
+            public.psql_bm25s_hybrid_vector_candidate(
+                'distance',
+                '(0,1)'::tid,
+                0.5,
+                1,
+                1.0,
+                'inverse_distance'
+            )
+        ]::public.psql_bm25s_hybrid_candidate[],
+        1,
+        'score'
+    ) AS h
+) TO STDOUT;
+
+COPY (
+    SELECT count(*)::text
+    FROM public.psql_bm25s_hybrid_fuse_candidates(
+        ARRAY[]::public.psql_bm25s_hybrid_candidate[],
+        10,
+        'rrf'
+    )
+) TO STDOUT;
+
+COPY (
+    SELECT
+        h.ctid::text,
+        round(h.score::numeric, 6)::text,
+        h.normalized_scores::text
+    FROM public.psql_bm25s_hybrid_fuse_candidates(
+        ARRAY[
+            public.psql_bm25s_hybrid_candidate(
+                'single',
+                '(0,1)'::tid,
+                42.0,
+                1,
+                1.0,
+                'minmax',
+                'higher_is_better'
+            )
+        ]::public.psql_bm25s_hybrid_candidate[],
+        1,
+        'score'
+    ) AS h
+) TO STDOUT;
+
+COPY (
+    SELECT
+        h.ctid::text,
+        round(h.score::numeric, 6)::text,
+        h.normalized_scores::text
+    FROM public.psql_bm25s_hybrid_fuse_candidates(
+        ARRAY[
+            public.psql_bm25s_hybrid_candidate(
+                'flat',
+                '(0,1)'::tid,
+                7.0,
+                1,
+                1.0,
+                'zscore',
+                'higher_is_better'
+            ),
+            public.psql_bm25s_hybrid_candidate(
+                'flat',
+                '(0,2)'::tid,
+                7.0,
+                2,
+                1.0,
+                'zscore',
+                'higher_is_better'
+            )
+        ]::public.psql_bm25s_hybrid_candidate[],
+        2,
+        'score'
+    ) AS h
+) TO STDOUT;
+
+COPY (
+    SELECT
+        h.ctid::text,
+        h.raw_values::text,
+        h.ranks::text
+    FROM public.psql_bm25s_hybrid_fuse_candidates(
+        ARRAY[
+            public.psql_bm25s_hybrid_vector_candidate(
+                'distance',
+                '(0,1)'::tid,
+                0.9,
+                1,
+                1.0,
+                'rank'
+            ),
+            public.psql_bm25s_hybrid_vector_candidate(
+                'distance',
+                '(0,1)'::tid,
+                0.1,
+                1,
+                1.0,
+                'rank'
+            )
+        ]::public.psql_bm25s_hybrid_candidate[],
+        1,
+        'score'
+    ) AS h
+) TO STDOUT;
+
+COPY (
+    SELECT
+        count(*)::text
+    FROM public.psql_bm25s_hybrid_fuse_candidates(
+        ARRAY[
+            public.psql_bm25s_hybrid_candidate(
+                'bad',
+                '(0,1)'::tid,
+                'NaN'::real,
+                1,
+                1.0,
+                'identity',
+                'higher_is_better'
+            ),
+            public.psql_bm25s_hybrid_candidate(
+                'bad',
+                '(0,2)'::tid,
+                'Infinity'::real,
+                2,
+                1.0,
+                'identity',
+                'higher_is_better'
+            ),
+            public.psql_bm25s_hybrid_candidate(
+                'bad',
+                '(0,3)'::tid,
+                '-Infinity'::real,
+                3,
+                1.0,
+                'identity',
+                'higher_is_better'
+            )
+        ]::public.psql_bm25s_hybrid_candidate[],
+        3,
+        'score'
+    )
+) TO STDOUT;
+
+COPY (
+    WITH candidates AS (
+        SELECT ARRAY[
+            public.psql_bm25s_hybrid_candidate(
+                'title',
+                '(0,1)'::tid,
+                10.0,
+                1,
+                2.0,
+                'minmax',
+                'higher_is_better'
+            ),
+            public.psql_bm25s_hybrid_candidate(
+                'title',
+                '(0,2)'::tid,
+                5.0,
+                2,
+                2.0,
+                'minmax',
+                'higher_is_better'
+            ),
+            public.psql_bm25s_hybrid_vector_candidate(
+                'embedding',
+                '(0,1)'::tid,
+                0.4,
+                2,
+                3.0,
+                'minmax'
+            ),
+            public.psql_bm25s_hybrid_vector_candidate(
+                'embedding',
+                '(0,2)'::tid,
+                0.1,
+                1,
+                3.0,
+                'minmax'
+            )
+        ]::public.psql_bm25s_hybrid_candidate[] AS arr
+    ),
+    fast_path AS (
+        SELECT
+            h.ctid::text AS ctid,
+            round(h.score::numeric, 6)::text AS score,
+            h.source_count::text AS source_count,
+            h.source_names::text AS source_names,
+            h.raw_values::text AS raw_values,
+            h.normalized_scores::text AS normalized_scores,
+            h.weighted_scores::text AS weighted_scores,
+            h.ranks::text AS ranks
+        FROM candidates
+        CROSS JOIN LATERAL public.psql_bm25s_hybrid_fuse_candidates(
+            candidates.arr,
+            2,
+            'score'
+        ) AS h
+    ),
+    reference_path AS (
+        SELECT
+            h.ctid::text AS ctid,
+            round(h.score::numeric, 6)::text AS score,
+            h.source_count::text AS source_count,
+            h.source_names::text AS source_names,
+            h.raw_values::text AS raw_values,
+            h.normalized_scores::text AS normalized_scores,
+            h.weighted_scores::text AS weighted_scores,
+            h.ranks::text AS ranks
+        FROM candidates
+        CROSS JOIN LATERAL
+            public.psql_bm25s_hybrid_fuse_candidates_sql_reference(
+                candidates.arr,
+                2,
+                'score'
+            ) AS h
+    ),
+    diff AS (
+        SELECT * FROM fast_path
+        EXCEPT ALL
+        SELECT * FROM reference_path
+        UNION ALL
+        SELECT * FROM reference_path
+        EXCEPT ALL
+        SELECT * FROM fast_path
+    )
+    SELECT count(*)::text
+    FROM diff
+) TO STDOUT;
+
+COPY (
+    WITH candidates AS (
+        SELECT array_agg(c) AS arr
+        FROM public.psql_bm25s_hybrid_bm25_candidates(
+            'tokens',
+            'bm25_it.docs_tokens_bm25_idx'::regclass,
+            'bird',
+            2.0,
+            3
+        ) AS c
+    )
+    SELECT
+        d.id::text,
+        round(h.score::numeric, 6)::text,
+        h.source_names::text,
+        h.ranks::text
+    FROM candidates
+    CROSS JOIN LATERAL public.psql_bm25s_hybrid_fuse_candidates(
+        candidates.arr,
+        3,
+        'rrf'
+    ) AS h
+    JOIN bm25_it.docs_tokens d ON d.ctid = h.ctid
+    ORDER BY h.score DESC, d.id
+) TO STDOUT;
+
+COPY (
+    SELECT
         (r).doc_ids::text,
         (r).scores::text
     FROM (

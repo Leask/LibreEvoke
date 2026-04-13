@@ -120,6 +120,21 @@ options matter, prefer:
 - `column @@@ psql_bm25s_query(...)`
 - `psql_bm25s_match_query(column, index_name, query_text, ...)`
 
+Future scalar ergonomics may add an explicit default index binding for
+plain `column @@ 'query text'`. That binding would be opt-in, attached to
+one scalar `text` or `varchar` column, and would name exactly one
+concrete `psql_bm25s` index. With such a binding, raw scalar `@@` could
+reuse the existing prepared-query path and behave like:
+
+- `column @@@ psql_bm25s_query(bound_index, 'query text')`
+
+The important design constraint is that this must not become hidden
+index guessing. The same column can have multiple `psql_bm25s` indexes
+with different text reloptions, so any future binding must reject
+ambiguous defaults, reject multicolumn fusion indexes, and remain
+catalog-visible or metadata-visible. Without an explicit binding, raw
+scalar `@@` should keep its current convenience-predicate semantics.
+
 ## @@@ Prepared Predicate
 
 `tokens @@@ psql_bm25s_query(...)` is:
@@ -314,6 +329,30 @@ further:
 
 For concrete SQL examples of weighted multi-field search, see
 [Multi-Field Search](multi-field-search.md).
+
+## Hybrid Vector/BM25 Fusion
+
+Hybrid search extends the same late-fusion model to non-BM25 sources. The
+core extension still does not depend on vector extensions. Instead, vector
+queries supply ordinary candidates with:
+
+- `ctid`
+- raw distance or similarity
+- source rank
+- source weight
+- normalization metadata
+
+`psql_bm25s_hybrid_fuse_candidates(...)` then combines those candidates with
+BM25 candidates inside PostgreSQL.
+
+The default fusion method is `rrf`, because it uses only source-local ranks
+and weights. This avoids comparing raw BM25 scores with vector distances.
+Advanced score fusion is available through explicit normalizers such as
+`minmax`, `zscore`, `negative_distance`, and `inverse_distance`.
+
+For the full API, VectorChord-style examples, and engine-level behavior, see
+[Hybrid Vector/BM25 Search](hybrid-search.md) and
+[Hybrid Fusion Engine](hybrid-fusion-engine.md).
 
 ## Query-Time Normalization
 
