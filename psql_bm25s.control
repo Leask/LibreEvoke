@@ -1,4 +1,4 @@
 comment = 'BM25 extension inspired by bm25s for PostgreSQL'
-default_version = '0.2.0'
+default_version = '0.3.0'
 module_pathname = '$libdir/psql_bm25s'
 relocatable = false

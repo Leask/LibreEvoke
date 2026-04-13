@@ -37,6 +37,10 @@ Raw data used by this page:
 - `official-beir-pg18-comparison-current-2026-04-02.json`
 - `pg18-beir-extension-matrix-current-2026-04-02.json`
 
+Feature-specific local checks:
+
+- [Hybrid Fusion Benchmark](reports/hybrid-fusion-benchmark.md)
+
 Full raw per-task archives:
 
 - `data/raw/pg18-beir-extension-matrix-2026-03-31/`

@@ -52,6 +52,8 @@ Current mainline capabilities:
 - maintenance introspection and recommendation helpers
 - PostgreSQL-native durability and physical replication compatibility
 - weighted multi-index query fusion helpers for field-aware retrieval
+- hybrid BM25/vector late-fusion helpers without a hard vector extension
+  dependency
 
 ## Upstream Inspiration
 
@@ -330,6 +332,7 @@ Related docs:
 - [Supported Input Types](docs/input-types.md)
 - [Multi-Column Fusion Indexes](docs/multicolumn-fusion-indexes.md)
 - [Multi-Field Search](docs/multi-field-search.md)
+- [Hybrid Vector/BM25 Search](docs/hybrid-search.md)
 - [Index Policy](docs/index-policy.md)
 
 If you want the highest and most stable search-path performance for a mostly
@@ -533,6 +536,7 @@ Check these links for detailed documentation:
 - [API Reference](docs/api-reference.md)
 - [Index Parameters](docs/index-parameters.md)
 - [Supported Input Types](docs/input-types.md)
+- [Hybrid Vector/BM25 Search](docs/hybrid-search.md)
 - [Query Semantics](docs/query-semantics.md)
 - [Multi-Field Search](docs/multi-field-search.md)
 - [Field-Aware Index Planning](docs/field-aware-index-planning.md)

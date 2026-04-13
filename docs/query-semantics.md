@@ -315,6 +315,29 @@ further:
 For concrete SQL examples of weighted multi-field search, see
 [Multi-Field Search](multi-field-search.md).
 
+## Hybrid Vector/BM25 Fusion
+
+Hybrid search extends the same late-fusion model to non-BM25 sources. The
+core extension still does not depend on vector extensions. Instead, vector
+queries supply ordinary candidates with:
+
+- `ctid`
+- raw distance or similarity
+- source rank
+- source weight
+- normalization metadata
+
+`psql_bm25s_hybrid_fuse_candidates(...)` then combines those candidates with
+BM25 candidates inside PostgreSQL.
+
+The default fusion method is `rrf`, because it uses only source-local ranks
+and weights. This avoids comparing raw BM25 scores with vector distances.
+Advanced score fusion is available through explicit normalizers such as
+`minmax`, `zscore`, `negative_distance`, and `inverse_distance`.
+
+For the full API and VectorChord-style examples, see
+[Hybrid Vector/BM25 Search](hybrid-search.md).
+
 ## Query-Time Normalization
 
 Optional normalization controls are explicit, not silent global defaults:
