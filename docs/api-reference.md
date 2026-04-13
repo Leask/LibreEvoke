@@ -107,7 +107,8 @@ For one-index fused `text[]` retrieval across multiple indexed columns,
 see [Multi-Column Fusion Indexes](multicolumn-fusion-indexes.md).
 
 For BM25/vector late fusion that keeps vector extensions optional, see
-[Hybrid Vector/BM25 Search](hybrid-search.md).
+[Hybrid Vector/BM25 Search](hybrid-search.md) and
+[Hybrid Fusion Engine](hybrid-fusion-engine.md).
 
 For type-specific usage guidance, see
 [Supported Input Types](input-types.md).
@@ -220,6 +221,9 @@ Fusion:
 The public fusion function is C-backed. A slower
 `psql_bm25s_hybrid_fuse_candidates_sql_reference(...)` function is kept for
 diagnostics and regression comparison.
+
+See [Hybrid Fusion Engine](hybrid-fusion-engine.md) for the execution model,
+performance boundary, and validation coverage.
 
 Supported fusion methods:
 

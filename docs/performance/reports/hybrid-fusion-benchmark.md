@@ -82,6 +82,9 @@ extensions. The expensive fusion work itself is now C-backed, which makes
 candidate pools in the low thousands practical for database-internal weighted
 top-k.
 
+For the API boundary and execution model behind these measurements, see
+[Hybrid Fusion Engine](../../hybrid-fusion-engine.md).
+
 The existing BM25 weighted-query path remains much faster for BM25-only
 retrieval. Applications that do not need vector candidates should keep using
 the existing BM25 helpers.

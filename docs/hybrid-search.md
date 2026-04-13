@@ -55,6 +55,9 @@ implementation remains available as
 regression comparison, but application queries should use the public C-backed
 function.
 
+For implementation boundaries, performance expectations, and validation
+coverage, see [Hybrid Fusion Engine](hybrid-fusion-engine.md).
+
 ## Default Fusion: RRF
 
 The default fusion method is reciprocal rank fusion:

@@ -335,8 +335,9 @@ and weights. This avoids comparing raw BM25 scores with vector distances.
 Advanced score fusion is available through explicit normalizers such as
 `minmax`, `zscore`, `negative_distance`, and `inverse_distance`.
 
-For the full API and VectorChord-style examples, see
-[Hybrid Vector/BM25 Search](hybrid-search.md).
+For the full API, VectorChord-style examples, and engine-level behavior, see
+[Hybrid Vector/BM25 Search](hybrid-search.md) and
+[Hybrid Fusion Engine](hybrid-fusion-engine.md).
 
 ## Query-Time Normalization
 
