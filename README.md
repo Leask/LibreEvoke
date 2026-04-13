@@ -405,55 +405,33 @@ boundaries, performance guidance, and validation coverage.
 
 ## Mutable-Workload Index Design
 
-The mainline extension now includes a PostgreSQL-native maintenance
-design that extends the original `bm25s` storage model.
+`psql_bm25s` extends the original static `bm25s` storage idea with
+PostgreSQL-native mutable-index maintenance. The goal is to keep BM25
+semantics stable while making `INSERT`, `UPDATE`, `DELETE`, `VACUUM`,
+restart, crash recovery, and physical replication operationally manageable.
 
-The goal is not to change BM25 semantics. The goal is to make the index
-more maintainable and operationally useful for database workloads.
+The public maintenance switch is `consistency`:
 
-Current design highlights:
+- `realtime`: default strong-freshness behavior for ordinary mutable tables
+- `eventual`: query-first behavior for large knowledge bases that can
+  tolerate short-term stale BM25 results while maintenance converges
+- `manual`: explicit-refresh behavior for static corpora, benchmarks, and
+  externally scheduled maintenance
 
-- exact-stats storage payload in the serialized format
-- persisted maintenance metadata on the index metapage
-- top-level transaction batching for repeated writes
-- threshold-bounded deferred maintenance
-- exact base-plus-delta overlays for bounded deferred `INSERT` /
-  `UPDATE`
-- opt-in query-first eventual maintenance for stale-tolerant large
-  knowledge-base workloads
-- exact vacuum-driven tombstones for `DELETE`
-- maintenance-state introspection and policy recommendation
-- restart, crash-recovery, and physical-replication-safe storage
+The implementation records maintenance debt on the index, batches repeated
+writes, supports bounded overlays where appropriate, uses VACUUM-driven delete
+cleanup, and exposes inspection plus maintenance helpers for operators.
 
-This is the main architectural enhancement over the original
-single-payload `bm25s`-style storage approach.
+For details:
 
-Current maintenance reloptions:
-
-- `consistency`
-- `auto_rebuild_threshold`
-- `auto_rebuild_delta_bytes`
-- `auto_rebuild_churn_ratio`
-- `query_overlay_max_records`
-- `query_overlay_max_bytes`
-- `query_overlay_timeout_ms`
-- `maintenance_worker_cooldown_ms`
-- `maintenance_worker_max_indexes`
-
-For the full `CREATE INDEX ... WITH (...)` parameter reference, including
-scoring, scalar-text tokenization, exact maintenance, and query-first eventual
-presets, see [Index Parameters](docs/index-parameters.md).
-
-Current maintenance helpers:
-
-- `psql_bm25s_index_maintenance_state(regclass)`
-- `psql_bm25s_index_maintenance_policy(regclass)`
-- `psql_bm25s_index_maintenance_policy_details(regclass)`
-- `psql_bm25s_recommend_maintenance_policy(regclass, profile text)`
-- `psql_bm25s_refresh_index(regclass)`
-- `psql_bm25s_maintain_index(regclass)`
-- `psql_bm25s_try_maintain_index(regclass)`
-- `psql_bm25s_maintain_due_indexes(max_indexes integer DEFAULT 1)`
+- [Index Policy](docs/index-policy.md) explains the three consistency modes,
+  write/query behavior, maintenance helpers, and scheduler guidance.
+- [Index Parameters](docs/index-parameters.md) is the compact reference for
+  `CREATE INDEX ... WITH (...)` reloptions.
+- [Architecture and Design](docs/architecture-and-design.md) summarizes the
+  storage and access-method design behind mutable indexes.
+- [Online Maintenance Future Plan](docs/online-maintenance-future-plan.md)
+  records the larger future direction for generationed publish semantics.
 
 ## Durability and Replication
 
