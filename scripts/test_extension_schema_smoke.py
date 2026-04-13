@@ -221,8 +221,8 @@ def main() -> None:
     run_case(
         args,
         args.upgrade_db,
-        "VERSION '0.1.8'",
-        "ALTER EXTENSION psql_bm25s UPDATE TO '0.1.9';",
+        "VERSION '0.1.9'",
+        "ALTER EXTENSION psql_bm25s UPDATE TO '0.2.0';",
     )
     run_relocation_guard(args)
     print('extension schema smoke passed')

@@ -60,7 +60,7 @@ python3 scripts/test_extension_schema_smoke.py \
     --psql /opt/homebrew/opt/postgresql@18/bin/psql
 ```
 
-This script verifies fresh install and `0.1.8` to `0.1.9` upgrade when the
+This script verifies fresh install and `0.1.9` to `0.2.0` upgrade when the
 extension is created in a non-`public` schema. It also verifies that
 `ALTER EXTENSION ... SET SCHEMA` is rejected, because SQL helper functions
 capture the extension schema for safe wrapper resolution.
