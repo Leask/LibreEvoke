@@ -120,6 +120,21 @@ options matter, prefer:
 - `column @@@ psql_bm25s_query(...)`
 - `psql_bm25s_match_query(column, index_name, query_text, ...)`
 
+Future scalar ergonomics may add an explicit default index binding for
+plain `column @@ 'query text'`. That binding would be opt-in, attached to
+one scalar `text` or `varchar` column, and would name exactly one
+concrete `psql_bm25s` index. With such a binding, raw scalar `@@` could
+reuse the existing prepared-query path and behave like:
+
+- `column @@@ psql_bm25s_query(bound_index, 'query text')`
+
+The important design constraint is that this must not become hidden
+index guessing. The same column can have multiple `psql_bm25s` indexes
+with different text reloptions, so any future binding must reject
+ambiguous defaults, reject multicolumn fusion indexes, and remain
+catalog-visible or metadata-visible. Without an explicit binding, raw
+scalar `@@` should keep its current convenience-predicate semantics.
+
 ## @@@ Prepared Predicate
 
 `tokens @@@ psql_bm25s_query(...)` is:
