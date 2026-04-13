@@ -252,10 +252,13 @@ JOIN docs AS d ON d.ctid = h.ctid
 ORDER BY h.score DESC, d.id;
 ```
 
+With no `WITH (...)` options, the index uses Lucene-style BM25 and IDF
+defaults with the `realtime` consistency policy.
+
 The extension also supports `varchar`, pretokenized `text[]` and
 `varchar[]`, and integer token id arrays for applications that own
-tokenization. Indexes default to realtime consistency, with eventual and
-manual consistency available for write-heavy or batch-maintained corpora.
+tokenization. Eventual and manual consistency are available for write-heavy
+or batch-maintained corpora.
 For SQL operators, multi-field search, hybrid vector/BM25 fusion, and
 maintenance policy examples, start with:
 
