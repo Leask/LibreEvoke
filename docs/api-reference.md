@@ -217,6 +217,10 @@ Fusion:
 
 - `psql_bm25s_hybrid_fuse_candidates(candidates, k, fusion, rrf_k, epsilon)`
 
+The public fusion function is C-backed. A slower
+`psql_bm25s_hybrid_fuse_candidates_sql_reference(...)` function is kept for
+diagnostics and regression comparison.
+
 Supported fusion methods:
 
 - `rrf`

@@ -172,10 +172,14 @@ Raw BM25 scores and vector distances are not comparable.
 - [x] Bump the feature branch to the next extension version after the SQL
   surface is finalized.
 
-- [ ] Open a PR to `main` after local tests and benchmark checks pass.
+- [x] Open a PR to `main` after local tests and benchmark checks pass.
 
 ## Follow-Up Optimization
 
-- [ ] Consider a C-level hybrid fusion fast path if production workloads need
-  high-QPS hybrid retrieval with candidate pools above roughly 1000 rows per
-  source.
+- [x] Add a C-level hybrid fusion fast path while keeping the SQL reference
+  implementation available for diagnostics.
+
+- [ ] Consider a streaming/table-source hybrid API if production workloads
+  need very high-QPS hybrid retrieval with candidate pools far above 5000 rows
+  per source. The current public API still accepts one generic composite
+  candidate array so the extension can stay independent from vector types.

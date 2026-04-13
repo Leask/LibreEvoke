@@ -1446,6 +1446,93 @@ COPY (
 0
 COPY (
     WITH candidates AS (
+        SELECT ARRAY[
+            public.psql_bm25s_hybrid_candidate(
+                'title',
+                '(0,1)'::tid,
+                10.0,
+                1,
+                2.0,
+                'minmax',
+                'higher_is_better'
+            ),
+            public.psql_bm25s_hybrid_candidate(
+                'title',
+                '(0,2)'::tid,
+                5.0,
+                2,
+                2.0,
+                'minmax',
+                'higher_is_better'
+            ),
+            public.psql_bm25s_hybrid_vector_candidate(
+                'embedding',
+                '(0,1)'::tid,
+                0.4,
+                2,
+                3.0,
+                'minmax'
+            ),
+            public.psql_bm25s_hybrid_vector_candidate(
+                'embedding',
+                '(0,2)'::tid,
+                0.1,
+                1,
+                3.0,
+                'minmax'
+            )
+        ]::public.psql_bm25s_hybrid_candidate[] AS arr
+    ),
+    fast_path AS (
+        SELECT
+            h.ctid::text AS ctid,
+            round(h.score::numeric, 6)::text AS score,
+            h.source_count::text AS source_count,
+            h.source_names::text AS source_names,
+            h.raw_values::text AS raw_values,
+            h.normalized_scores::text AS normalized_scores,
+            h.weighted_scores::text AS weighted_scores,
+            h.ranks::text AS ranks
+        FROM candidates
+        CROSS JOIN LATERAL public.psql_bm25s_hybrid_fuse_candidates(
+            candidates.arr,
+            2,
+            'score'
+        ) AS h
+    ),
+    reference_path AS (
+        SELECT
+            h.ctid::text AS ctid,
+            round(h.score::numeric, 6)::text AS score,
+            h.source_count::text AS source_count,
+            h.source_names::text AS source_names,
+            h.raw_values::text AS raw_values,
+            h.normalized_scores::text AS normalized_scores,
+            h.weighted_scores::text AS weighted_scores,
+            h.ranks::text AS ranks
+        FROM candidates
+        CROSS JOIN LATERAL
+            public.psql_bm25s_hybrid_fuse_candidates_sql_reference(
+                candidates.arr,
+                2,
+                'score'
+            ) AS h
+    ),
+    diff AS (
+        SELECT * FROM fast_path
+        EXCEPT ALL
+        SELECT * FROM reference_path
+        UNION ALL
+        SELECT * FROM reference_path
+        EXCEPT ALL
+        SELECT * FROM fast_path
+    )
+    SELECT count(*)::text
+    FROM diff
+) TO STDOUT;
+0
+COPY (
+    WITH candidates AS (
         SELECT array_agg(c) AS arr
         FROM public.psql_bm25s_hybrid_bm25_candidates(
             'tokens',

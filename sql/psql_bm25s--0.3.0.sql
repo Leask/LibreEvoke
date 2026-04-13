@@ -1813,7 +1813,7 @@ AS $$
     ORDER BY h.score DESC, h.ctid::text
 $$;
 
-CREATE FUNCTION psql_bm25s_hybrid_fuse_candidates(
+CREATE FUNCTION psql_bm25s_hybrid_fuse_candidates_sql_reference(
     candidates psql_bm25s_hybrid_candidate[],
     k int4 DEFAULT 10,
     fusion text DEFAULT 'rrf',
@@ -2006,6 +2006,17 @@ AS $$
     ORDER BY score DESC, ctid::text
     LIMIT GREATEST(COALESCE($2, 10), 0)
 $$;
+
+CREATE FUNCTION psql_bm25s_hybrid_fuse_candidates(
+    candidates psql_bm25s_hybrid_candidate[],
+    k int4 DEFAULT 10,
+    fusion text DEFAULT 'rrf',
+    rrf_k real DEFAULT 60.0,
+    epsilon real DEFAULT 0.000001
+)
+RETURNS SETOF psql_bm25s_hybrid_hit
+AS 'MODULE_PATHNAME', 'psql_bm25s_hybrid_fuse_candidates'
+LANGUAGE C STABLE PARALLEL SAFE;
 
 CREATE FUNCTION psql_bm25s_match_prepared_query(
     doc_tokens text[],
