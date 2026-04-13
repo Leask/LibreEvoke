@@ -82,10 +82,12 @@ These let SQL bind a parsed query configuration to an explicit index
 context without changing the canonical execution path.
 
 For scalar `text` and `varchar` indexes, omitted query options in
-`psql_bm25s_prepare_query(index_name, ...)` and
-`psql_bm25s_query(index_name, ...)` inherit the named index's text
-reloptions. That makes prepared-query predicates and helper functions
-stable even when the surrounding SQL does not use a real index scan.
+index-bound raw-query helpers inherit the named index's text reloptions.
+That includes `psql_bm25s_prepare_query(index_name, ...)`,
+`psql_bm25s_query(index_name, ...)`, `psql_bm25s_query_hits(...)`, and
+the short `psql_bm25s_search(...)`/`psql_bm25s_hits(...)` wrappers. This
+makes prepared-query predicates and helper functions stable even when the
+surrounding SQL does not use a real index scan.
 
 `psql_bm25s_ranked_query(...)` packages:
 

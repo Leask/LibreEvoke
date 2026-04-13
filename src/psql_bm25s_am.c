@@ -7898,7 +7898,7 @@ psql_bm25s_am_read_index_text_options(
     }
 
     psql_bm25s_am_finalize_text_options(
-        false,
+        true,
         false,
         false,
         NULL,
