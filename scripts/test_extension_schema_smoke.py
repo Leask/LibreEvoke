@@ -143,6 +143,37 @@ def wrapper_smoke_sql(version_sql: str, upgrade_sql: str = '') -> str:
     ) r;
 
     SELECT count(*)
+    FROM ext.psql_bm25s_hybrid_fuse_candidates(
+        ARRAY[
+            ext.psql_bm25s_hybrid_bm25_candidate(
+                'body',
+                '(0,1)'::tid,
+                1.0,
+                1,
+                2.0
+            ),
+            ext.psql_bm25s_hybrid_vector_candidate(
+                'embedding',
+                '(0,1)'::tid,
+                0.2,
+                1,
+                1.0,
+                'minmax'
+            ),
+            ext.psql_bm25s_hybrid_vector_candidate(
+                'embedding',
+                '(0,2)'::tid,
+                0.4,
+                2,
+                1.0,
+                'minmax'
+            )
+        ]::ext.psql_bm25s_hybrid_candidate[],
+        2,
+        'score'
+    ) h;
+
+    SELECT count(*)
     FROM public.docs
     WHERE body OPERATOR(ext.@@) 'alpha';
 

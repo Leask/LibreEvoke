@@ -74,6 +74,9 @@ synthetic vector-like candidates so the test suite does not require
 - mixed BM25-like and vector-distance-like candidates
 - BM25 adapter output from `psql_bm25s_query_hits(...)`
 
+The schema smoke test also calls the hybrid fusion API from a non-`public`
+extension schema, including the `0.2.0` to `0.3.0` upgrade path.
+
 Focused query-first eventual maintenance smoke:
 
 ```bash
