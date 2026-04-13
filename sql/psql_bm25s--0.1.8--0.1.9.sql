@@ -285,6 +285,39 @@ AS $$
     )
 $$;
 
+CREATE OR REPLACE FUNCTION psql_bm25s_field_queries(
+    field_names text[],
+    index_names regclass[],
+    query_text text,
+    weights real[] DEFAULT NULL,
+    lowercase boolean DEFAULT NULL,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
+)
+RETURNS psql_bm25s_field_query[]
+LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT COALESCE(
+        array_agg(
+            psql_bm25s_field_query(
+                COALESCE(field_names[i], format('field_%s', i)),
+                index_names[i],
+                query_text,
+                COALESCE(weights[i], 1.0),
+                lowercase,
+                stopwords,
+                stem_english,
+                fold_diacritics
+            )
+            ORDER BY i
+        ),
+        ARRAY[]::psql_bm25s_field_query[]
+    )
+    FROM generate_subscripts(COALESCE(index_names, ARRAY[]::regclass[]), 1) AS i
+$$;
+
 CREATE OR REPLACE FUNCTION psql_bm25s_order_tokens(
     index_name regclass,
     query_text text,
@@ -299,6 +332,151 @@ SET search_path FROM CURRENT
 AS $$
     SELECT psql_bm25s_order_tokens(
         psql_bm25s_query($1, $2, $3, $4, $5, $6)
+    )
+$$;
+
+CREATE OR REPLACE FUNCTION psql_bm25s_search(
+    index_name regclass,
+    query_text text,
+    k int4 DEFAULT 10,
+    weight_mask real[] DEFAULT NULL,
+    lowercase boolean DEFAULT NULL,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
+)
+RETURNS SETOF psql_bm25s_hit
+LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT *
+    FROM psql_bm25s_query_hits($1, $2, $3, $4, $5, $6, $7, $8)
+$$;
+
+CREATE OR REPLACE FUNCTION psql_bm25s_hits(
+    index_name regclass,
+    query_text text,
+    k int4 DEFAULT 10,
+    weight_mask real[] DEFAULT NULL,
+    lowercase boolean DEFAULT NULL,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
+)
+RETURNS SETOF psql_bm25s_hit
+LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT *
+    FROM psql_bm25s_query_hits($1, $2, $3, $4, $5, $6, $7, $8)
+$$;
+
+CREATE OR REPLACE FUNCTION psql_bm25s_query_hits(
+    index_name regclass,
+    query_text text,
+    k int4 DEFAULT 10,
+    weight_mask real[] DEFAULT NULL,
+    lowercase boolean DEFAULT NULL,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
+)
+RETURNS SETOF psql_bm25s_hit
+LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT *
+    FROM psql_bm25s_search_prepared_query(
+        psql_bm25s_query($1, $2, $5, $6, $7, $8),
+        $3,
+        $4
+    )
+$$;
+
+CREATE OR REPLACE FUNCTION psql_bm25s_search_result(
+    index_name regclass,
+    query_text text,
+    k int4 DEFAULT 10,
+    weight_mask real[] DEFAULT NULL,
+    lowercase boolean DEFAULT NULL,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
+)
+RETURNS psql_bm25s_result
+LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT psql_bm25s_search_prepared_query_result(
+        psql_bm25s_query($1, $2, $5, $6, $7, $8),
+        $3,
+        $4
+    )
+$$;
+
+CREATE OR REPLACE FUNCTION psql_bm25s_search_fields(
+    field_names text[],
+    index_names regclass[],
+    query_text text,
+    weights real[] DEFAULT NULL,
+    k int4 DEFAULT 10,
+    candidate_k int4 DEFAULT NULL,
+    weight_mask real[] DEFAULT NULL,
+    lowercase boolean DEFAULT NULL,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
+)
+RETURNS psql_bm25s_result
+LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT psql_bm25s_search_field_queries(
+        psql_bm25s_field_queries(
+            $1,
+            $2,
+            $3,
+            $4,
+            $8,
+            $9,
+            $10,
+            $11
+        ),
+        $5,
+        $6,
+        $7
+    )
+$$;
+
+CREATE OR REPLACE FUNCTION psql_bm25s_search_fields(
+    index_names regclass[],
+    query_text text,
+    weights real[] DEFAULT NULL,
+    k int4 DEFAULT 10,
+    candidate_k int4 DEFAULT NULL,
+    weight_mask real[] DEFAULT NULL,
+    lowercase boolean DEFAULT NULL,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
+)
+RETURNS psql_bm25s_result
+LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT psql_bm25s_search_weighted_queries(
+        psql_bm25s_weighted_queries(
+            $1,
+            $2,
+            $3,
+            $7,
+            $8,
+            $9,
+            $10
+        ),
+        $4,
+        $5,
+        $6
     )
 $$;
 

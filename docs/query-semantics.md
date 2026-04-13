@@ -81,9 +81,11 @@ prepared-query variants.
 For scalar `text` and `varchar`, these helper overloads are also the
 clearest non-index-scan way to apply explicit query normalization
 options to a raw document value. When a scalar index is named and those
-options are omitted, `psql_bm25s_query(index_name, ...)` resolves them
-from the index reloptions and stores the concrete values in the
-prepared-query payload.
+options are omitted, index-bound helpers resolve them from the index
+reloptions. `psql_bm25s_query(index_name, ...)` stores the concrete
+values in the prepared-query payload, and score-carrying wrappers such as
+`psql_bm25s_query_hits(...)`, `psql_bm25s_search(...)`, and
+`psql_bm25s_hits(...)` route through that same prepared-query path.
 
 In particular, the local score helpers should be read as:
 
@@ -315,7 +317,7 @@ For concrete SQL examples of weighted multi-field search, see
 
 ## Query-Time Normalization
 
-Optional normalization controls are explicit, not silent defaults:
+Optional normalization controls are explicit, not silent global defaults:
 
 - `lowercase`
 - `stopwords`
@@ -324,7 +326,8 @@ Optional normalization controls are explicit, not silent defaults:
 
 That is intentional:
 
-- default behavior stays stable
+- index-bound helpers inherit the named index's text reloptions when
+  these options are omitted
 - callers opt into normalization policy explicitly
 - benchmark semantics do not silently drift
 

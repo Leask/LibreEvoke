@@ -417,6 +417,65 @@ COPY (
 ) TO STDOUT;
 RESET enable_seqscan;
 
+CREATE TABLE docs_text_scalar_default (
+    id int primary key,
+    content text not null
+);
+
+INSERT INTO docs_text_scalar_default VALUES
+    (1, 'Cat bird'),
+    (2, 'dog friend'),
+    (3, 'CAT');
+
+CREATE INDEX docs_text_scalar_default_bm25_idx
+    ON docs_text_scalar_default USING psql_bm25s (content);
+
+COPY (
+    SELECT
+        (q).lowercase::text,
+        (q).stem_english::text,
+        (q).fold_diacritics::text
+    FROM (
+        SELECT public.psql_bm25s_query(
+            'bm25_it.docs_text_scalar_default_bm25_idx'::regclass,
+            'CAT'
+        ) AS q
+    ) prepared
+) TO STDOUT;
+
+COPY (
+    SELECT public.psql_bm25s_order_tokens(
+        'bm25_it.docs_text_scalar_default_bm25_idx'::regclass,
+        'CAT'
+    )::text
+) TO STDOUT;
+
+COPY (
+    SELECT id
+    FROM public.psql_bm25s_search_query(
+        'bm25_it.docs_text_scalar_default_bm25_idx'::regclass,
+        'CAT',
+        10,
+        NULL
+    ) h
+    JOIN bm25_it.docs_text_scalar_default d ON d.ctid = h.ctid
+    WHERE h.score > 0
+    ORDER BY id
+) TO STDOUT;
+
+COPY (
+    SELECT id
+    FROM public.psql_bm25s_query_hits(
+        'bm25_it.docs_text_scalar_default_bm25_idx'::regclass,
+        'CAT',
+        10,
+        NULL
+    ) h
+    JOIN bm25_it.docs_text_scalar_default d ON d.ctid = h.ctid
+    WHERE h.score > 0
+    ORDER BY id
+) TO STDOUT;
+
 CREATE TABLE docs_varchar_scalar (
     id int primary key,
     content varchar not null

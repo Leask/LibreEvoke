@@ -52,10 +52,12 @@ index-time scalar tokenizer path.
 | `text_stem_english` | `false` | Applies English Porter stemming to scalar text tokens. |
 | `text_fold_diacritics` | `false` | Folds Latin diacritics before indexing scalar text. |
 
-Index-bound query helpers such as `psql_bm25s_query(index_name, ...)` inherit
-omitted scalar text options from the named index. Raw SQL expressions outside a
-real index scan do not silently discover hidden index reloptions; use the
-index-bound helpers when text-processing alignment matters.
+Index-bound query helpers such as `psql_bm25s_query(index_name, ...)`,
+`psql_bm25s_query_hits(index_name, ...)`, and
+`psql_bm25s_search(index_name, ...)` inherit omitted scalar text options from
+the named index. Raw SQL expressions outside a real index scan do not silently
+discover hidden index reloptions; use the index-bound helpers when
+text-processing alignment matters.
 
 ## Maintenance Parameters
 

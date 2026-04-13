@@ -1141,13 +1141,13 @@ CREATE FUNCTION psql_bm25s_field_queries(
     index_names regclass[],
     query_text text,
     weights real[] DEFAULT NULL,
-    lowercase boolean DEFAULT false,
+    lowercase boolean DEFAULT NULL,
     stopwords text[] DEFAULT NULL,
-    stem_english boolean DEFAULT false,
-    fold_diacritics boolean DEFAULT false
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
 )
 RETURNS psql_bm25s_field_query[]
-LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+LANGUAGE SQL STABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
     SELECT COALESCE(
@@ -1209,10 +1209,10 @@ CREATE FUNCTION psql_bm25s_search(
     query_text text,
     k int4 DEFAULT 10,
     weight_mask real[] DEFAULT NULL,
-    lowercase boolean DEFAULT false,
+    lowercase boolean DEFAULT NULL,
     stopwords text[] DEFAULT NULL,
-    stem_english boolean DEFAULT false,
-    fold_diacritics boolean DEFAULT false
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
 )
 RETURNS SETOF psql_bm25s_hit
 LANGUAGE SQL STABLE PARALLEL SAFE
@@ -1308,10 +1308,10 @@ CREATE FUNCTION psql_bm25s_hits(
     query_text text,
     k int4 DEFAULT 10,
     weight_mask real[] DEFAULT NULL,
-    lowercase boolean DEFAULT false,
+    lowercase boolean DEFAULT NULL,
     stopwords text[] DEFAULT NULL,
-    stem_english boolean DEFAULT false,
-    fold_diacritics boolean DEFAULT false
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
 )
 RETURNS SETOF psql_bm25s_hit
 LANGUAGE SQL STABLE PARALLEL SAFE
@@ -1326,25 +1326,20 @@ CREATE FUNCTION psql_bm25s_query_hits(
     query_text text,
     k int4 DEFAULT 10,
     weight_mask real[] DEFAULT NULL,
-    lowercase boolean DEFAULT false,
+    lowercase boolean DEFAULT NULL,
     stopwords text[] DEFAULT NULL,
-    stem_english boolean DEFAULT false,
-    fold_diacritics boolean DEFAULT false
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
 )
 RETURNS SETOF psql_bm25s_hit
 LANGUAGE SQL STABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
     SELECT *
-    FROM psql_bm25s_search_query_cfg(
-        $1,
-        $2,
+    FROM psql_bm25s_search_prepared_query(
+        psql_bm25s_query($1, $2, $5, $6, $7, $8),
         $3,
-        $4,
-        $5,
-        $6,
-        $7,
-        $8
+        $4
     )
 $$;
 
@@ -1411,24 +1406,19 @@ CREATE FUNCTION psql_bm25s_search_result(
     query_text text,
     k int4 DEFAULT 10,
     weight_mask real[] DEFAULT NULL,
-    lowercase boolean DEFAULT false,
+    lowercase boolean DEFAULT NULL,
     stopwords text[] DEFAULT NULL,
-    stem_english boolean DEFAULT false,
-    fold_diacritics boolean DEFAULT false
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
 )
 RETURNS psql_bm25s_result
 LANGUAGE SQL STABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
-    SELECT psql_bm25s_search_query_result_cfg(
-        $1,
-        $2,
+    SELECT psql_bm25s_search_prepared_query_result(
+        psql_bm25s_query($1, $2, $5, $6, $7, $8),
         $3,
-        $4,
-        $5,
-        $6,
-        $7,
-        $8
+        $4
     )
 $$;
 
@@ -1501,10 +1491,10 @@ CREATE FUNCTION psql_bm25s_search_fields(
     k int4 DEFAULT 10,
     candidate_k int4 DEFAULT NULL,
     weight_mask real[] DEFAULT NULL,
-    lowercase boolean DEFAULT false,
+    lowercase boolean DEFAULT NULL,
     stopwords text[] DEFAULT NULL,
-    stem_english boolean DEFAULT false,
-    fold_diacritics boolean DEFAULT false
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
 )
 RETURNS psql_bm25s_result
 LANGUAGE SQL STABLE PARALLEL SAFE
@@ -1534,10 +1524,10 @@ CREATE FUNCTION psql_bm25s_search_fields(
     k int4 DEFAULT 10,
     candidate_k int4 DEFAULT NULL,
     weight_mask real[] DEFAULT NULL,
-    lowercase boolean DEFAULT false,
+    lowercase boolean DEFAULT NULL,
     stopwords text[] DEFAULT NULL,
-    stem_english boolean DEFAULT false,
-    fold_diacritics boolean DEFAULT false
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
 )
 RETURNS psql_bm25s_result
 LANGUAGE SQL STABLE PARALLEL SAFE
