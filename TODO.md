@@ -97,7 +97,7 @@ Raw BM25 scores and vector distances are not comparable.
   - empty source returns no rows
   - single-row min/max returns `1.0`
   - zero standard deviation returns a neutral score
-  - NULL/NaN scores are ignored or rejected explicitly
+  - NULL, NaN, and infinite scores are ignored or rejected explicitly
 
 - [x] Return enough debug data to explain final ordering:
 

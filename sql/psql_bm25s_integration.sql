@@ -1260,6 +1260,73 @@ COPY (
 ) TO STDOUT;
 
 COPY (
+    SELECT
+        h.ctid::text,
+        h.raw_values::text,
+        h.ranks::text
+    FROM public.psql_bm25s_hybrid_fuse_candidates(
+        ARRAY[
+            public.psql_bm25s_hybrid_vector_candidate(
+                'distance',
+                '(0,1)'::tid,
+                0.9,
+                1,
+                1.0,
+                'rank'
+            ),
+            public.psql_bm25s_hybrid_vector_candidate(
+                'distance',
+                '(0,1)'::tid,
+                0.1,
+                1,
+                1.0,
+                'rank'
+            )
+        ]::public.psql_bm25s_hybrid_candidate[],
+        1,
+        'score'
+    ) AS h
+) TO STDOUT;
+
+COPY (
+    SELECT
+        count(*)::text
+    FROM public.psql_bm25s_hybrid_fuse_candidates(
+        ARRAY[
+            public.psql_bm25s_hybrid_candidate(
+                'bad',
+                '(0,1)'::tid,
+                'NaN'::real,
+                1,
+                1.0,
+                'identity',
+                'higher_is_better'
+            ),
+            public.psql_bm25s_hybrid_candidate(
+                'bad',
+                '(0,2)'::tid,
+                'Infinity'::real,
+                2,
+                1.0,
+                'identity',
+                'higher_is_better'
+            ),
+            public.psql_bm25s_hybrid_candidate(
+                'bad',
+                '(0,3)'::tid,
+                '-Infinity'::real,
+                3,
+                1.0,
+                'identity',
+                'higher_is_better'
+            )
+        ]::public.psql_bm25s_hybrid_candidate[],
+        3,
+        'score'
+    )
+) TO STDOUT;
+
+COPY (
     WITH candidates AS (
         SELECT array_agg(c) AS arr
         FROM public.psql_bm25s_hybrid_bm25_candidates(

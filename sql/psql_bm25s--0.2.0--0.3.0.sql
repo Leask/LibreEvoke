@@ -216,7 +216,8 @@ AS $$
         WHERE
             (c).ctid IS NOT NULL
             AND (c).raw_value IS NOT NULL
-            AND (c).raw_value::text <> 'NaN'
+            AND (c).raw_value > '-Infinity'::real
+            AND (c).raw_value < 'Infinity'::real
     ),
     normalized_input AS (
         SELECT
@@ -269,6 +270,7 @@ AS $$
             n.ctid,
             n.raw_value,
             n.source_rank,
+            n.direction,
             n.weight,
             CASE
                 WHEN p.fusion_method = 'rrf'
@@ -318,6 +320,7 @@ AS $$
             ctid,
             raw_value,
             source_rank,
+            direction,
             normalized_score,
             normalized_score * weight AS weighted_score
         FROM scored
@@ -333,7 +336,14 @@ AS $$
                     ORDER BY
                         w.weighted_score DESC,
                         w.source_rank,
-                        w.raw_value DESC
+                        CASE
+                            WHEN w.direction = 'lower_is_better'
+                            THEN w.raw_value
+                        END ASC NULLS LAST,
+                        CASE
+                            WHEN w.direction = 'higher_is_better'
+                            THEN w.raw_value
+                        END DESC NULLS LAST
                 ) AS duplicate_rank
             FROM weighted w
         ) d

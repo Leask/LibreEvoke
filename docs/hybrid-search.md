@@ -81,7 +81,7 @@ Degenerate cases are handled deliberately:
 - empty inputs return no rows
 - single-row `minmax` sources normalize to `1.0`
 - zero-variance `zscore` sources normalize to `0.0`
-- NULL and NaN raw values are ignored
+- NULL, NaN, and infinite raw values are ignored
 
 For mixed BM25/vector workloads, prefer `rrf` first. Use score fusion only
 after measuring whether a specific normalization improves result quality.
