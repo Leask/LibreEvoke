@@ -1,3 +1,48 @@
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1
+        FROM pg_type t
+        JOIN pg_namespace n ON n.oid = t.typnamespace
+        WHERE t.typname = 'psql_bm25s_ranked_query'
+          AND n.nspname = current_schema()
+    ) THEN
+        CREATE TYPE psql_bm25s_ranked_query AS (
+            prepared_query psql_bm25s_prepared_query,
+            order_tokens text[],
+            k int4,
+            weight_mask real[]
+        );
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1
+        FROM pg_type t
+        JOIN pg_namespace n ON n.oid = t.typnamespace
+        WHERE t.typname = 'psql_bm25s_weighted_query'
+          AND n.nspname = current_schema()
+    ) THEN
+        CREATE TYPE psql_bm25s_weighted_query AS (
+            prepared_query psql_bm25s_prepared_query,
+            weight real
+        );
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1
+        FROM pg_type t
+        JOIN pg_namespace n ON n.oid = t.typnamespace
+        WHERE t.typname = 'psql_bm25s_field_query'
+          AND n.nspname = current_schema()
+    ) THEN
+        CREATE TYPE psql_bm25s_field_query AS (
+            field_name text,
+            weighted_query psql_bm25s_weighted_query
+        );
+    END IF;
+END;
+$$;
+
 CREATE OR REPLACE FUNCTION psql_bm25s_fast_path_advice(index_name regclass)
 RETURNS jsonb
 LANGUAGE SQL STABLE PARALLEL SAFE
