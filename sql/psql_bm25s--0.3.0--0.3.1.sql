@@ -1,0 +1,2 @@
+-- generated release upgrade
+-- SQL surface unchanged from 0.3.0 to 0.3.1
