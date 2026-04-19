@@ -1,8 +1,13 @@
 #include "postgres.h"
 
 #include <ctype.h>
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <float.h>
 #include <math.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include "access/amapi.h"
 #include "access/genam.h"
@@ -29,12 +34,19 @@
 #include "postmaster/bgworker.h"
 #include "storage/bufmgr.h"
 #include "storage/bufpage.h"
+#include "storage/dsm.h"
+#include "storage/ipc.h"
 #include "storage/itemptr.h"
+#include "storage/lock.h"
 #include "storage/lmgr.h"
+#include "storage/lwlock.h"
+#include "storage/shmem.h"
+#include "storage/spin.h"
 #include "utils/acl.h"
 #include "utils/array.h"
 #include "utils/builtins.h"
 #include "utils/catcache.h"
+#include "utils/guc.h"
 #include "utils/hsearch.h"
 #include "utils/lsyscache.h"
 #include "utils/memutils.h"
@@ -60,6 +72,32 @@
 
 #define PSQL_BM25S_AM_FLAG_STALE UINT16_C(0x0001)
 #define PSQL_BM25S_AM_DEFAULT_EVENTUAL_REBUILD_THRESHOLD 50000
+#define PSQL_BM25S_AM_DEFAULT_WORKSPACE_CACHE_BYTES (32 * 1024 * 1024)
+#define PSQL_BM25S_AM_DEFAULT_WORKSPACE_IDLE_TIMEOUT_MS 60000
+#define PSQL_BM25S_AM_MAX_WORKSPACE_CACHE_BYTES INT_MAX
+#define PSQL_BM25S_AM_MAX_WORKSPACE_IDLE_TIMEOUT_MS INT_MAX
+#define PSQL_BM25S_AM_GENERATION_MAGIC UINT32_C(0x47323542)
+#define PSQL_BM25S_AM_GENERATION_VERSION 1
+#define PSQL_BM25S_STORAGE_MAGIC UINT32_C(0x424D3235)
+#define PSQL_BM25S_STORAGE_CURRENT_VERSION 2U
+#define PSQL_BM25S_STORAGE_FLAG_HAS_NONOCCURRENCE UINT16_C(0x0001)
+#define PSQL_BM25S_STORAGE_FLAG_HAS_VOCAB UINT16_C(0x0002)
+#define PSQL_BM25S_STORAGE_FLAG_HAS_EMPTY_TOKEN UINT16_C(0x0004)
+#define PSQL_BM25S_STORAGE_FLAG_HAS_EXACT_STATS UINT16_C(0x0008)
+#define PSQL_BM25S_STORAGE_FLAG_KNOWN_MASK                                  \
+    (PSQL_BM25S_STORAGE_FLAG_HAS_NONOCCURRENCE |                            \
+     PSQL_BM25S_STORAGE_FLAG_HAS_VOCAB |                                    \
+     PSQL_BM25S_STORAGE_FLAG_HAS_EMPTY_TOKEN |                              \
+     PSQL_BM25S_STORAGE_FLAG_HAS_EXACT_STATS)
+#define PSQL_BM25S_AM_DESCRIPTOR_MAGIC UINT32_C(0x44323542)
+#define PSQL_BM25S_AM_DESCRIPTOR_VERSION 1
+#define PSQL_BM25S_AM_SHARED_GENERATION_MIN_SIZE (256 * 1024 * 1024)
+#define PSQL_BM25S_AM_GENERATION_ADVISORY_LOCK 1
+#define PSQL_BM25S_AM_GENERATION_LOCK_TAG UINT32_C(0x32534247)
+#define PSQL_BM25S_AM_SHARED_PRELOAD_MAGIC UINT32_C(0x50323542)
+#define PSQL_BM25S_AM_SHARED_PRELOAD_VERSION 1
+#define PSQL_BM25S_AM_SHARED_PRELOAD_MAX_ENTRIES 128
+#define PSQL_BM25S_AM_SHARED_PRELOAD_MAX_MB 1048576
 
 typedef struct psql_bm25s_tid_builder
 {
@@ -299,21 +337,100 @@ typedef struct psql_bm25s_am_vocab_item
     uint32_t token_id;
 } psql_bm25s_am_vocab_item;
 
-typedef struct psql_bm25s_am_cache_entry
+typedef struct psql_bm25s_am_generation_block_header
 {
+    uint32 magic;
+    uint32 version;
+    psql_bm25s_params params;
+    uint32_t num_docs;
+    uint32_t vocab_size;
+    uint64_t data_len;
+    bool has_empty_token;
+    uint32_t empty_token_id;
+    size_t total_size;
+    size_t data_offset;
+    size_t indices_offset;
+    size_t indptr_offset;
+    size_t term_frequencies_offset;
+    size_t doc_lengths_offset;
+    size_t doc_frequencies_offset;
+    size_t nonoccurrence_offset;
+    size_t doc_tids_offset;
+    size_t vocab_offsets_offset;
+    size_t vocab_bytes_offset;
+    size_t vocab_bytes_len;
+    size_t sorted_vocab_ids_offset;
+} psql_bm25s_am_generation_block_header;
+
+typedef struct psql_bm25s_am_generation_descriptor
+{
+    uint32 magic;
+    uint32 version;
+    Oid database_oid;
     Oid index_oid;
     RelFileLocator locator;
     psql_bm25s_am_meta_page meta;
-    MemoryContext mcxt;
+    dsm_handle handle;
+    Size mapped_size;
+} psql_bm25s_am_generation_descriptor;
+
+typedef struct psql_bm25s_am_shared_preload_entry
+{
+    bool in_use;
+    bool ready;
+    Oid database_oid;
+    Oid index_oid;
+    RelFileLocator locator;
+    psql_bm25s_am_meta_page meta;
+    Size offset;
+    Size mapped_size;
+} psql_bm25s_am_shared_preload_entry;
+
+typedef struct psql_bm25s_am_shared_preload_control
+{
+    uint32 magic;
+    uint32 version;
+    slock_t mutex;
+    Size arena_size;
+    Size used;
+    psql_bm25s_am_shared_preload_entry entries[
+        PSQL_BM25S_AM_SHARED_PRELOAD_MAX_ENTRIES
+    ];
+} psql_bm25s_am_shared_preload_control;
+
+typedef struct psql_bm25s_am_cache_generation
+{
+    RelFileLocator locator;
+    psql_bm25s_am_meta_page meta;
+    void *block;
+    dsm_segment *segment;
     ItemPointerData *doc_tids;
     psql_bm25s_index index;
+    size_t *vocab_offsets;
+    uint32_t *sorted_vocab_ids;
     psql_bm25s_am_vocab_item *sorted_vocab;
+    bool delta_overlay_materialized;
+    bool index_owns_allocations;
+    bool block_owns_allocation;
+    bool mapping_pinned;
+} psql_bm25s_am_cache_generation;
+
+typedef struct psql_bm25s_am_cache_workspace
+{
     float *score_workspace;
     uint8_t *candidate_workspace;
     uint32_t *touched_doc_ids;
     size_t touched_doc_capacity;
     size_t touched_doc_len;
-    bool delta_overlay_materialized;
+    TimestampTz last_used;
+} psql_bm25s_am_cache_workspace;
+
+typedef struct psql_bm25s_am_cache_entry
+{
+    Oid index_oid;
+    MemoryContext mcxt;
+    psql_bm25s_am_cache_generation generation;
+    psql_bm25s_am_cache_workspace workspace;
 } psql_bm25s_am_cache_entry;
 
 typedef struct psql_bm25s_am_cache_state
@@ -402,6 +519,15 @@ typedef struct psql_bm25s_am_scan_opaque
 static void psql_bm25s_am_scan_opaque_reset(
     psql_bm25s_am_scan_opaque *opaque
 );
+static void psql_bm25s_am_cache_build_sorted_vocab(
+    psql_bm25s_am_cache_entry *entry
+);
+static char *psql_bm25s_am_generation_ptr(void *block, size_t offset);
+static bool psql_bm25s_am_shared_preload_available(void);
+static char *psql_bm25s_am_shared_preload_arena_base(void);
+Datum psql_bm25s_generation_cache_clear(PG_FUNCTION_ARGS);
+Datum psql_bm25s_generation_cache_state(PG_FUNCTION_ARGS);
+Datum psql_bm25s_generation_cache_preload(PG_FUNCTION_ARGS);
 static void psql_bm25s_am_scan_init(
     IndexScanDesc scan,
     psql_bm25s_am_scan_opaque *opaque
@@ -698,6 +824,16 @@ static bool psql_bm25s_am_xact_callback_registered = false;
 static bool psql_bm25s_am_flush_running = false;
 static bool psql_bm25s_am_has_background_launch_time = false;
 static TimestampTz psql_bm25s_am_last_background_launch = 0;
+static bool psql_bm25s_am_workspace_gucs_initialized = false;
+static bool psql_bm25s_am_shared_preload_gucs_initialized = false;
+static int psql_bm25s_shared_generation_cache_size_mb = 0;
+static int psql_bm25s_workspace_cache_bytes =
+    PSQL_BM25S_AM_DEFAULT_WORKSPACE_CACHE_BYTES;
+static int psql_bm25s_workspace_idle_timeout_ms =
+    PSQL_BM25S_AM_DEFAULT_WORKSPACE_IDLE_TIMEOUT_MS;
+static shmem_request_hook_type psql_bm25s_prev_shmem_request_hook = NULL;
+static shmem_startup_hook_type psql_bm25s_prev_shmem_startup_hook = NULL;
+static psql_bm25s_am_shared_preload_control *psql_bm25s_shared_preload = NULL;
 
 static const relopt_enum_elt_def psql_bm25s_method_members[] = {
     {"robertson", PSQL_BM25S_METHOD_ROBERTSON},
@@ -803,6 +939,30 @@ psql_bm25s_am_cmp_vocab_item(const void *lhs, const void *rhs)
 }
 
 static size_t
+psql_bm25s_am_generation_vocab_size(
+    const psql_bm25s_am_cache_entry *entry
+)
+{
+    return entry->generation.index.vocab_size;
+}
+
+static const char *
+psql_bm25s_am_generation_vocab_token(
+    const psql_bm25s_am_cache_entry *entry,
+    uint32_t token_id
+)
+{
+    if (entry->generation.vocab_offsets != NULL)
+    {
+        return psql_bm25s_am_generation_ptr(
+            entry->generation.block,
+            entry->generation.vocab_offsets[token_id]
+        );
+    }
+    return entry->generation.index.vocab[token_id];
+}
+
+static size_t
 psql_bm25s_am_vocab_lower_bound(
     const psql_bm25s_am_cache_entry *entry,
     const char *token
@@ -811,12 +971,25 @@ psql_bm25s_am_vocab_lower_bound(
     size_t left = 0;
     size_t right;
 
-    right = entry->index.vocab_size;
+    right = psql_bm25s_am_generation_vocab_size(entry);
     while (left < right)
     {
         size_t mid = left + (right - left) / 2;
+        const char *mid_token;
 
-        if (strcmp(entry->sorted_vocab[mid].token, token) < 0)
+        if (entry->generation.sorted_vocab_ids != NULL)
+        {
+            mid_token = psql_bm25s_am_generation_vocab_token(
+                entry,
+                entry->generation.sorted_vocab_ids[mid]
+            );
+        }
+        else
+        {
+            mid_token = entry->generation.sorted_vocab[mid].token;
+        }
+
+        if (strcmp(mid_token, token) < 0)
         {
             left = mid + 1;
         }
@@ -827,6 +1000,35 @@ psql_bm25s_am_vocab_lower_bound(
     }
 
     return left;
+}
+
+static const char *
+psql_bm25s_am_sorted_vocab_token(
+    const psql_bm25s_am_cache_entry *entry,
+    size_t pos
+)
+{
+    if (entry->generation.sorted_vocab_ids != NULL)
+    {
+        return psql_bm25s_am_generation_vocab_token(
+            entry,
+            entry->generation.sorted_vocab_ids[pos]
+        );
+    }
+    return entry->generation.sorted_vocab[pos].token;
+}
+
+static uint32_t
+psql_bm25s_am_sorted_vocab_token_id(
+    const psql_bm25s_am_cache_entry *entry,
+    size_t pos
+)
+{
+    if (entry->generation.sorted_vocab_ids != NULL)
+    {
+        return entry->generation.sorted_vocab_ids[pos];
+    }
+    return entry->generation.sorted_vocab[pos].token_id;
 }
 
 static bool
@@ -845,6 +1047,93 @@ psql_bm25s_am_checked_mul_size(size_t a, size_t b, size_t *out)
 
     *out = a * b;
     return true;
+}
+
+static bool
+psql_bm25s_am_checked_add_size(size_t a, size_t b, size_t *out)
+{
+    if (a > ((size_t) -1) - b)
+    {
+        return false;
+    }
+
+    *out = a + b;
+    return true;
+}
+
+static bool
+psql_bm25s_am_generation_reserve(
+    size_t *cursor,
+    size_t bytes,
+    size_t *offset_out
+)
+{
+    size_t aligned;
+    size_t next;
+
+    aligned = MAXALIGN(*cursor);
+    if (!psql_bm25s_am_checked_add_size(aligned, bytes, &next))
+    {
+        return false;
+    }
+
+    *offset_out = aligned;
+    *cursor = next;
+    return true;
+}
+
+static char *
+psql_bm25s_am_generation_ptr(void *block, size_t offset)
+{
+    if (offset == 0)
+    {
+        return NULL;
+    }
+
+    return ((char *) block) + offset;
+}
+
+static uint16_t
+psql_bm25s_am_read_u16_le(const uint8_t *src)
+{
+    return (uint16_t) src[0] |
+           (uint16_t) ((uint16_t) src[1] << 8);
+}
+
+static uint32_t
+psql_bm25s_am_read_u32_le(const uint8_t *src)
+{
+    return (uint32_t) src[0] |
+           ((uint32_t) src[1] << 8) |
+           ((uint32_t) src[2] << 16) |
+           ((uint32_t) src[3] << 24);
+}
+
+static uint64_t
+psql_bm25s_am_read_u64_le(const uint8_t *src)
+{
+    uint64_t value = 0;
+    size_t i;
+
+    for (i = 0; i < 8; i++)
+    {
+        value |= ((uint64_t) src[i]) << (i * 8);
+    }
+
+    return value;
+}
+
+static float
+psql_bm25s_am_read_f32_le(const uint8_t *src)
+{
+    union
+    {
+        float f;
+        uint32_t u;
+    } conv;
+
+    conv.u = psql_bm25s_am_read_u32_le(src);
+    return conv.f;
 }
 
 static void
@@ -882,22 +1171,189 @@ psql_bm25s_am_cache_entry_reset(psql_bm25s_am_cache_entry *entry)
         return;
     }
 
+    if (entry->generation.block != NULL &&
+        entry->generation.block_owns_allocation)
+    {
+        free(entry->generation.block);
+    }
+    if (entry->generation.segment != NULL)
+    {
+        if (entry->generation.mapping_pinned)
+        {
+            dsm_unpin_mapping(entry->generation.segment);
+        }
+        dsm_detach(entry->generation.segment);
+    }
     if (entry->mcxt != NULL)
     {
         MemoryContextDelete(entry->mcxt);
     }
-    psql_bm25s_index_free(&entry->index);
-    memset(&entry->locator, 0, sizeof(entry->locator));
-    memset(&entry->meta, 0, sizeof(entry->meta));
+    if (entry->generation.index_owns_allocations)
+    {
+        psql_bm25s_index_free(&entry->generation.index);
+    }
+    else
+    {
+        psql_bm25s_index_init(&entry->generation.index);
+    }
+    memset(&entry->generation.locator, 0, sizeof(entry->generation.locator));
+    memset(&entry->generation.meta, 0, sizeof(entry->generation.meta));
     entry->mcxt = NULL;
-    entry->doc_tids = NULL;
-    entry->sorted_vocab = NULL;
-    entry->score_workspace = NULL;
-    entry->candidate_workspace = NULL;
-    entry->touched_doc_ids = NULL;
-    entry->touched_doc_capacity = 0;
-    entry->touched_doc_len = 0;
-    entry->delta_overlay_materialized = false;
+    entry->generation.block = NULL;
+    entry->generation.segment = NULL;
+    entry->generation.doc_tids = NULL;
+    entry->generation.vocab_offsets = NULL;
+    entry->generation.sorted_vocab_ids = NULL;
+    entry->generation.sorted_vocab = NULL;
+    entry->workspace.score_workspace = NULL;
+    entry->workspace.candidate_workspace = NULL;
+    entry->workspace.touched_doc_ids = NULL;
+    entry->workspace.touched_doc_capacity = 0;
+    entry->workspace.touched_doc_len = 0;
+    entry->workspace.last_used = 0;
+    entry->generation.delta_overlay_materialized = false;
+    entry->generation.index_owns_allocations = false;
+    entry->generation.block_owns_allocation = false;
+    entry->generation.mapping_pinned = false;
+}
+
+static Size
+psql_bm25s_am_cache_workspace_bytes(
+    const psql_bm25s_am_cache_entry *entry
+)
+{
+    Size bytes = 0;
+
+    if (entry == NULL)
+    {
+        return 0;
+    }
+    if (entry->workspace.score_workspace != NULL)
+    {
+        bytes += sizeof(*entry->workspace.score_workspace) *
+            entry->generation.index.num_docs;
+    }
+    if (entry->workspace.candidate_workspace != NULL)
+    {
+        bytes += sizeof(*entry->workspace.candidate_workspace) *
+            entry->generation.index.num_docs;
+    }
+    if (entry->workspace.touched_doc_ids != NULL)
+    {
+        bytes += sizeof(*entry->workspace.touched_doc_ids) *
+            entry->workspace.touched_doc_capacity;
+    }
+
+    return bytes;
+}
+
+static void
+psql_bm25s_am_cache_release_workspace(psql_bm25s_am_cache_entry *entry)
+{
+    if (entry == NULL)
+    {
+        return;
+    }
+    if (entry->workspace.score_workspace != NULL)
+    {
+        pfree(entry->workspace.score_workspace);
+    }
+    if (entry->workspace.candidate_workspace != NULL)
+    {
+        pfree(entry->workspace.candidate_workspace);
+    }
+    if (entry->workspace.touched_doc_ids != NULL)
+    {
+        pfree(entry->workspace.touched_doc_ids);
+    }
+
+    entry->workspace.score_workspace = NULL;
+    entry->workspace.candidate_workspace = NULL;
+    entry->workspace.touched_doc_ids = NULL;
+    entry->workspace.touched_doc_capacity = 0;
+    entry->workspace.touched_doc_len = 0;
+    entry->workspace.last_used = 0;
+}
+
+static void
+psql_bm25s_am_cache_maybe_shrink_workspace(
+    psql_bm25s_am_cache_entry *entry
+)
+{
+    Size bytes;
+
+    bytes = psql_bm25s_am_cache_workspace_bytes(entry);
+    if (bytes == 0)
+    {
+        return;
+    }
+    if (psql_bm25s_workspace_cache_bytes >= 0 &&
+        bytes > (Size) psql_bm25s_workspace_cache_bytes)
+    {
+        psql_bm25s_am_cache_release_workspace(entry);
+        return;
+    }
+
+    entry->workspace.last_used = GetCurrentTimestamp();
+}
+
+static void
+psql_bm25s_am_cache_maybe_shrink_idle_workspace(
+    psql_bm25s_am_cache_entry *entry
+)
+{
+    Size bytes;
+    TimestampTz now;
+
+    bytes = psql_bm25s_am_cache_workspace_bytes(entry);
+    if (bytes == 0)
+    {
+        return;
+    }
+    if (psql_bm25s_workspace_cache_bytes >= 0 &&
+        bytes > (Size) psql_bm25s_workspace_cache_bytes)
+    {
+        psql_bm25s_am_cache_release_workspace(entry);
+        return;
+    }
+    if (entry == NULL ||
+        entry->workspace.last_used == 0 ||
+        psql_bm25s_workspace_idle_timeout_ms < 0)
+    {
+        return;
+    }
+
+    now = GetCurrentTimestamp();
+    if (psql_bm25s_workspace_idle_timeout_ms == 0 ||
+        TimestampDifferenceExceeds(
+            entry->workspace.last_used,
+            now,
+            psql_bm25s_workspace_idle_timeout_ms
+        ))
+    {
+        psql_bm25s_am_cache_release_workspace(entry);
+    }
+}
+
+static void
+psql_bm25s_am_cache_reset_all(void)
+{
+    size_t i;
+
+    if (psql_bm25s_am_cache.mcxt == NULL)
+    {
+        return;
+    }
+    for (i = 0; i < psql_bm25s_am_cache.len; i++)
+    {
+        psql_bm25s_am_cache_entry_reset(&psql_bm25s_am_cache.entries[i]);
+        memset(
+            &psql_bm25s_am_cache.entries[i],
+            0,
+            sizeof(psql_bm25s_am_cache.entries[i])
+        );
+    }
+    psql_bm25s_am_cache.len = 0;
 }
 
 static void
@@ -915,6 +1371,1809 @@ psql_bm25s_am_search_state_reset(psql_bm25s_search_state *state)
     }
     psql_bm25s_topk_result_free(&state->topk);
     state->pos = 0;
+}
+
+static bool
+psql_bm25s_am_generation_block_layout_serialized(
+    const psql_bm25s_am_payload *payload,
+    uint16_t flags,
+    psql_bm25s_am_generation_block_header *header
+)
+{
+    size_t cursor = sizeof(*header);
+    size_t bytes;
+    size_t vocab_bytes = 0;
+    const uint8_t *ptr;
+    size_t remaining;
+    uint32_t i;
+
+    if (payload == NULL || payload->index_bytes == NULL || header == NULL ||
+        payload->index_bytes_len < PSQL_BM25S_HEADER_SIZE)
+    {
+        return false;
+    }
+
+    ptr = payload->index_bytes + PSQL_BM25S_HEADER_SIZE;
+    remaining = payload->index_bytes_len - PSQL_BM25S_HEADER_SIZE;
+
+    if (!psql_bm25s_am_checked_mul_size(
+            (size_t) header->data_len,
+            sizeof(float),
+            &bytes) ||
+        bytes > remaining ||
+        !psql_bm25s_am_generation_reserve(
+            &cursor,
+            bytes,
+            &header->data_offset))
+    {
+        return false;
+    }
+    ptr += bytes;
+    remaining -= bytes;
+
+    if (!psql_bm25s_am_checked_mul_size(
+            (size_t) header->data_len,
+            sizeof(uint32_t),
+            &bytes) ||
+        bytes > remaining ||
+        !psql_bm25s_am_generation_reserve(
+            &cursor,
+            bytes,
+            &header->indices_offset))
+    {
+        return false;
+    }
+    ptr += bytes;
+    remaining -= bytes;
+
+    if (!psql_bm25s_am_checked_mul_size(
+            (size_t) header->vocab_size + 1,
+            sizeof(uint64_t),
+            &bytes) ||
+        bytes > remaining ||
+        !psql_bm25s_am_generation_reserve(
+            &cursor,
+            bytes,
+            &header->indptr_offset))
+    {
+        return false;
+    }
+    ptr += bytes;
+    remaining -= bytes;
+
+    if ((flags & PSQL_BM25S_STORAGE_FLAG_HAS_EXACT_STATS) != 0)
+    {
+        if (!psql_bm25s_am_checked_mul_size(
+                (size_t) header->data_len,
+                sizeof(uint32_t),
+                &bytes) ||
+            bytes > remaining ||
+            !psql_bm25s_am_generation_reserve(
+                &cursor,
+                bytes,
+                &header->term_frequencies_offset))
+        {
+            return false;
+        }
+        ptr += bytes;
+        remaining -= bytes;
+
+        if (!psql_bm25s_am_checked_mul_size(
+                (size_t) header->num_docs,
+                sizeof(uint32_t),
+                &bytes) ||
+            bytes > remaining ||
+            !psql_bm25s_am_generation_reserve(
+                &cursor,
+                bytes,
+                &header->doc_lengths_offset))
+        {
+            return false;
+        }
+        ptr += bytes;
+        remaining -= bytes;
+
+        if (!psql_bm25s_am_checked_mul_size(
+                (size_t) header->vocab_size,
+                sizeof(uint32_t),
+                &bytes) ||
+            bytes > remaining ||
+            !psql_bm25s_am_generation_reserve(
+                &cursor,
+                bytes,
+                &header->doc_frequencies_offset))
+        {
+            return false;
+        }
+        ptr += bytes;
+        remaining -= bytes;
+    }
+
+    if ((flags & PSQL_BM25S_STORAGE_FLAG_HAS_NONOCCURRENCE) != 0)
+    {
+        if (!psql_bm25s_am_checked_mul_size(
+                (size_t) header->vocab_size,
+                sizeof(float),
+                &bytes) ||
+            bytes > remaining ||
+            !psql_bm25s_am_generation_reserve(
+                &cursor,
+                bytes,
+                &header->nonoccurrence_offset))
+        {
+            return false;
+        }
+        ptr += bytes;
+        remaining -= bytes;
+    }
+
+    if (payload->meta.tid_bytes_len > 0)
+    {
+        if (!psql_bm25s_am_generation_reserve(
+                &cursor,
+                (size_t) payload->meta.tid_bytes_len,
+                &header->doc_tids_offset))
+        {
+            return false;
+        }
+    }
+
+    if ((flags & PSQL_BM25S_STORAGE_FLAG_HAS_VOCAB) != 0)
+    {
+        if (!psql_bm25s_am_checked_mul_size(
+                (size_t) header->vocab_size,
+                sizeof(size_t),
+                &bytes) ||
+            !psql_bm25s_am_generation_reserve(
+                &cursor,
+                bytes,
+                &header->vocab_offsets_offset))
+        {
+            return false;
+        }
+
+        for (i = 0; i < header->vocab_size; i++)
+        {
+            uint32_t token_len;
+            size_t token_bytes;
+
+            if (remaining < sizeof(uint32_t))
+            {
+                return false;
+            }
+            token_len = psql_bm25s_am_read_u32_le(ptr);
+            ptr += sizeof(uint32_t);
+            remaining -= sizeof(uint32_t);
+            if (token_len > remaining)
+            {
+                return false;
+            }
+            token_bytes = (size_t) token_len + 1;
+            if (!psql_bm25s_am_checked_add_size(
+                    vocab_bytes,
+                    token_bytes,
+                    &vocab_bytes))
+            {
+                return false;
+            }
+            ptr += token_len;
+            remaining -= token_len;
+        }
+        header->vocab_bytes_len = vocab_bytes;
+        if (!psql_bm25s_am_generation_reserve(
+                &cursor,
+                vocab_bytes,
+                &header->vocab_bytes_offset))
+        {
+            return false;
+        }
+        if (!psql_bm25s_am_checked_mul_size(
+                (size_t) header->vocab_size,
+                sizeof(uint32_t),
+                &bytes) ||
+            !psql_bm25s_am_generation_reserve(
+                &cursor,
+                bytes,
+                &header->sorted_vocab_ids_offset))
+        {
+            return false;
+        }
+    }
+
+    if (remaining != 0)
+    {
+        return false;
+    }
+
+    header->total_size = MAXALIGN(cursor);
+    return true;
+}
+
+static bool
+psql_bm25s_am_generation_parse_serialized_header(
+    const psql_bm25s_am_payload *payload,
+    uint16_t *flags_out,
+    psql_bm25s_am_generation_block_header *header
+)
+{
+    uint16_t version;
+    uint16_t flags;
+
+    if (payload == NULL || payload->index_bytes == NULL ||
+        payload->index_bytes_len < PSQL_BM25S_HEADER_SIZE ||
+        flags_out == NULL || header == NULL)
+    {
+        return false;
+    }
+    if (psql_bm25s_am_read_u32_le(payload->index_bytes) !=
+        PSQL_BM25S_STORAGE_MAGIC)
+    {
+        return false;
+    }
+
+    version = psql_bm25s_am_read_u16_le(payload->index_bytes + 4);
+    if (version != 1U && version != PSQL_BM25S_STORAGE_CURRENT_VERSION)
+    {
+        return false;
+    }
+
+    flags = psql_bm25s_am_read_u16_le(payload->index_bytes + 6);
+    if ((flags & ~PSQL_BM25S_STORAGE_FLAG_KNOWN_MASK) != 0)
+    {
+        return false;
+    }
+
+    memset(header, 0, sizeof(*header));
+    header->magic = PSQL_BM25S_AM_GENERATION_MAGIC;
+    header->version = PSQL_BM25S_AM_GENERATION_VERSION;
+    header->params.method =
+        (psql_bm25s_method) psql_bm25s_am_read_u32_le(
+            payload->index_bytes + 8
+        );
+    header->params.idf_method =
+        (psql_bm25s_method) psql_bm25s_am_read_u32_le(
+            payload->index_bytes + 12
+        );
+    header->params.k1 = psql_bm25s_am_read_f32_le(payload->index_bytes + 16);
+    header->params.b = psql_bm25s_am_read_f32_le(payload->index_bytes + 20);
+    header->params.delta =
+        psql_bm25s_am_read_f32_le(payload->index_bytes + 24);
+    header->num_docs = psql_bm25s_am_read_u32_le(payload->index_bytes + 28);
+    header->vocab_size = psql_bm25s_am_read_u32_le(payload->index_bytes + 32);
+    header->data_len = psql_bm25s_am_read_u64_le(payload->index_bytes + 36);
+    header->empty_token_id =
+        psql_bm25s_am_read_u32_le(payload->index_bytes + 44);
+    header->has_empty_token =
+        (flags & PSQL_BM25S_STORAGE_FLAG_HAS_EMPTY_TOKEN) != 0;
+
+    if (header->data_len > (uint64_t) UINT32_MAX ||
+        header->vocab_size == UINT32_MAX ||
+        (header->has_empty_token &&
+         header->empty_token_id >= header->vocab_size))
+    {
+        return false;
+    }
+
+    *flags_out = flags;
+    return psql_bm25s_am_generation_block_layout_serialized(
+        payload,
+        flags,
+        header
+    );
+}
+
+static void
+psql_bm25s_am_generation_descriptor_init(
+    psql_bm25s_am_generation_descriptor *descriptor,
+    Relation indexRelation,
+    const psql_bm25s_am_meta_page *meta,
+    dsm_handle handle,
+    Size mapped_size
+)
+{
+    memset(descriptor, 0, sizeof(*descriptor));
+    descriptor->magic = PSQL_BM25S_AM_DESCRIPTOR_MAGIC;
+    descriptor->version = PSQL_BM25S_AM_DESCRIPTOR_VERSION;
+    descriptor->database_oid = MyDatabaseId;
+    descriptor->index_oid = RelationGetRelid(indexRelation);
+    descriptor->locator = indexRelation->rd_locator;
+    descriptor->meta = *meta;
+    descriptor->handle = handle;
+    descriptor->mapped_size = mapped_size;
+}
+
+static bool
+psql_bm25s_am_generation_descriptor_matches(
+    const psql_bm25s_am_generation_descriptor *descriptor,
+    Relation indexRelation,
+    const psql_bm25s_am_meta_page *meta
+)
+{
+    return descriptor->magic == PSQL_BM25S_AM_DESCRIPTOR_MAGIC &&
+        descriptor->version == PSQL_BM25S_AM_DESCRIPTOR_VERSION &&
+        descriptor->database_oid == MyDatabaseId &&
+        descriptor->index_oid == RelationGetRelid(indexRelation) &&
+        RelFileLocatorEquals(descriptor->locator, indexRelation->rd_locator) &&
+        descriptor->meta.magic == meta->magic &&
+        descriptor->meta.version == meta->version &&
+        descriptor->meta.page_kind == meta->page_kind &&
+        descriptor->meta.flags == meta->flags &&
+        descriptor->meta.cache_epoch == meta->cache_epoch &&
+        descriptor->meta.source_type == meta->source_type &&
+        descriptor->meta.num_docs == meta->num_docs &&
+        descriptor->meta.tid_bytes_len == meta->tid_bytes_len &&
+        descriptor->meta.index_bytes_len == meta->index_bytes_len &&
+        descriptor->meta.delta_record_count == meta->delta_record_count &&
+        descriptor->meta.delta_bytes_len == meta->delta_bytes_len &&
+        descriptor->meta.pending_write_tuples == meta->pending_write_tuples &&
+        descriptor->meta.pending_delete_tuples == meta->pending_delete_tuples &&
+        descriptor->mapped_size > sizeof(psql_bm25s_am_generation_block_header);
+}
+
+static bool
+psql_bm25s_am_generation_descriptor_path(
+    Relation indexRelation,
+    const psql_bm25s_am_meta_page *meta,
+    char *path,
+    size_t path_len
+)
+{
+    RelFileLocator locator = indexRelation->rd_locator;
+    int written;
+
+    written = snprintf(
+        path,
+        path_len,
+        "%s/psql_bm25s_generation_cache/%u_%u_%u_%u_%u_%u.desc",
+        DataDir,
+        MyDatabaseId,
+        RelationGetRelid(indexRelation),
+        locator.spcOid,
+        locator.dbOid,
+        locator.relNumber,
+        meta->cache_epoch
+    );
+    return written > 0 && (size_t) written < path_len;
+}
+
+static bool
+psql_bm25s_am_generation_publish_failure_path(
+    Relation indexRelation,
+    const psql_bm25s_am_meta_page *meta,
+    char *path,
+    size_t path_len
+)
+{
+    RelFileLocator locator = indexRelation->rd_locator;
+    int written;
+
+    written = snprintf(
+        path,
+        path_len,
+        "%s/psql_bm25s_generation_cache/%u_%u_%u_%u_%u_%u.fail",
+        DataDir,
+        MyDatabaseId,
+        RelationGetRelid(indexRelation),
+        locator.spcOid,
+        locator.dbOid,
+        locator.relNumber,
+        meta->cache_epoch
+    );
+    return written > 0 && (size_t) written < path_len;
+}
+
+static void
+psql_bm25s_am_generation_descriptor_ensure_dir(void)
+{
+    char dir[MAXPGPATH];
+    int written;
+
+    written = snprintf(
+        dir,
+        sizeof(dir),
+        "%s/psql_bm25s_generation_cache",
+        DataDir
+    );
+    if (written <= 0 || (size_t) written >= sizeof(dir))
+    {
+        ereport(ERROR, (errmsg("psql_bm25s generation cache path is too long")));
+    }
+    if (mkdir(dir, S_IRWXU) != 0 && errno != EEXIST)
+    {
+        ereport(
+            ERROR,
+            (
+                errcode_for_file_access(),
+                errmsg("could not create psql_bm25s generation cache directory")
+            )
+        );
+    }
+}
+
+static bool
+psql_bm25s_am_generation_dsm_share_eligible(
+    const psql_bm25s_am_meta_page *meta
+)
+{
+    return meta->index_bytes_len >= PSQL_BM25S_AM_SHARED_GENERATION_MIN_SIZE;
+}
+
+static bool
+psql_bm25s_am_generation_share_required(
+    const psql_bm25s_am_meta_page *meta
+)
+{
+    return psql_bm25s_am_shared_preload_available() ||
+        psql_bm25s_am_generation_dsm_share_eligible(meta);
+}
+
+static bool
+psql_bm25s_am_generation_local_selected(
+    const psql_bm25s_am_meta_page *meta
+)
+{
+    return !psql_bm25s_am_generation_share_required(meta);
+}
+
+static int
+psql_bm25s_am_generation_try_publish_lock(
+    Relation indexRelation,
+    const psql_bm25s_am_meta_page *meta
+)
+{
+    LOCKTAG tag;
+    LockAcquireResult result;
+
+    SET_LOCKTAG_ADVISORY(
+        tag,
+        MyDatabaseId,
+        PSQL_BM25S_AM_GENERATION_LOCK_TAG,
+        RelationGetRelid(indexRelation),
+        meta->cache_epoch
+    );
+    result = LockAcquire(&tag, ExclusiveLock, false, true);
+    if (result == LOCKACQUIRE_NOT_AVAIL)
+    {
+        return -1;
+    }
+    return PSQL_BM25S_AM_GENERATION_ADVISORY_LOCK;
+}
+
+static void
+psql_bm25s_am_generation_publish_unlock(
+    Relation indexRelation,
+    const psql_bm25s_am_meta_page *meta,
+    int lock_id
+)
+{
+    LOCKTAG tag;
+
+    if (lock_id < 0)
+    {
+        return;
+    }
+
+    SET_LOCKTAG_ADVISORY(
+        tag,
+        MyDatabaseId,
+        PSQL_BM25S_AM_GENERATION_LOCK_TAG,
+        RelationGetRelid(indexRelation),
+        meta->cache_epoch
+    );
+    LockRelease(&tag, ExclusiveLock, false);
+}
+
+static int
+psql_bm25s_am_generation_wait_for_publish_lock(
+    Relation indexRelation,
+    const psql_bm25s_am_meta_page *meta
+)
+{
+    LOCKTAG tag;
+
+    SET_LOCKTAG_ADVISORY(
+        tag,
+        MyDatabaseId,
+        PSQL_BM25S_AM_GENERATION_LOCK_TAG,
+        RelationGetRelid(indexRelation),
+        meta->cache_epoch
+    );
+    LockAcquire(&tag, ExclusiveLock, false, false);
+    return PSQL_BM25S_AM_GENERATION_ADVISORY_LOCK;
+}
+
+static void
+psql_bm25s_am_generation_publish_failure_unlink(
+    Relation indexRelation,
+    const psql_bm25s_am_meta_page *meta
+)
+{
+    char path[MAXPGPATH];
+
+    if (!psql_bm25s_am_generation_publish_failure_path(
+            indexRelation,
+            meta,
+            path,
+            sizeof(path)))
+    {
+        return;
+    }
+    if (unlink(path) != 0 && errno != ENOENT)
+    {
+        ereport(
+            WARNING,
+            (
+                errcode_for_file_access(),
+                errmsg("could not remove psql_bm25s generation failure marker")
+            )
+        );
+    }
+}
+
+static void
+psql_bm25s_am_generation_publish_failure_write(
+    Relation indexRelation,
+    const psql_bm25s_am_meta_page *meta
+)
+{
+    char path[MAXPGPATH];
+    int fd;
+
+    psql_bm25s_am_generation_descriptor_ensure_dir();
+    if (!psql_bm25s_am_generation_publish_failure_path(
+            indexRelation,
+            meta,
+            path,
+            sizeof(path)))
+    {
+        return;
+    }
+
+    fd = open(path, O_CREAT | O_TRUNC | O_WRONLY, S_IRUSR | S_IWUSR);
+    if (fd < 0)
+    {
+        return;
+    }
+    close(fd);
+}
+
+static bool
+psql_bm25s_am_generation_descriptor_read(
+    Relation indexRelation,
+    const psql_bm25s_am_meta_page *meta,
+    psql_bm25s_am_generation_descriptor *descriptor
+)
+{
+    char path[MAXPGPATH];
+    int fd;
+    ssize_t bytes_read;
+
+    if (!psql_bm25s_am_generation_descriptor_path(
+            indexRelation,
+            meta,
+            path,
+            sizeof(path)))
+    {
+        return false;
+    }
+
+    fd = open(path, O_RDONLY);
+    if (fd < 0)
+    {
+        return false;
+    }
+    bytes_read = read(fd, descriptor, sizeof(*descriptor));
+    close(fd);
+    if (bytes_read != (ssize_t) sizeof(*descriptor))
+    {
+        return false;
+    }
+
+    return psql_bm25s_am_generation_descriptor_matches(
+        descriptor,
+        indexRelation,
+        meta
+    );
+}
+
+static void
+psql_bm25s_am_generation_descriptor_unlink(
+    Relation indexRelation,
+    const psql_bm25s_am_meta_page *meta
+)
+{
+    char path[MAXPGPATH];
+
+    if (!psql_bm25s_am_generation_descriptor_path(
+            indexRelation,
+            meta,
+            path,
+            sizeof(path)))
+    {
+        return;
+    }
+    if (unlink(path) != 0 && errno != ENOENT)
+    {
+        ereport(
+            WARNING,
+            (
+                errcode_for_file_access(),
+                errmsg("could not remove stale psql_bm25s generation descriptor")
+            )
+        );
+    }
+}
+
+static bool
+psql_bm25s_am_generation_descriptor_read_file(
+    const char *path,
+    psql_bm25s_am_generation_descriptor *descriptor
+)
+{
+    int fd;
+    ssize_t bytes_read;
+
+    fd = open(path, O_RDONLY);
+    if (fd < 0)
+    {
+        return false;
+    }
+    bytes_read = read(fd, descriptor, sizeof(*descriptor));
+    close(fd);
+    if (bytes_read != (ssize_t) sizeof(*descriptor))
+    {
+        return false;
+    }
+    return descriptor->magic == PSQL_BM25S_AM_DESCRIPTOR_MAGIC &&
+        descriptor->version == PSQL_BM25S_AM_DESCRIPTOR_VERSION;
+}
+
+static void
+psql_bm25s_am_generation_descriptor_prune(
+    Relation indexRelation,
+    const psql_bm25s_am_meta_page *meta
+)
+{
+    char dir_path[MAXPGPATH];
+    DIR *dir;
+    struct dirent *de;
+    int written;
+
+    written = snprintf(
+        dir_path,
+        sizeof(dir_path),
+        "%s/psql_bm25s_generation_cache",
+        DataDir
+    );
+    if (written <= 0 || (size_t) written >= sizeof(dir_path))
+    {
+        return;
+    }
+
+    dir = opendir(dir_path);
+    if (dir == NULL)
+    {
+        return;
+    }
+
+    while ((de = readdir(dir)) != NULL)
+    {
+        psql_bm25s_am_generation_descriptor descriptor;
+        char path[MAXPGPATH];
+        size_t name_len = strlen(de->d_name);
+        if (name_len < 6 || strcmp(de->d_name + name_len - 5, ".desc") != 0)
+        {
+            continue;
+        }
+        written = snprintf(path, sizeof(path), "%s/%s", dir_path, de->d_name);
+        if (written <= 0 || (size_t) written >= sizeof(path))
+        {
+            continue;
+        }
+        if (!psql_bm25s_am_generation_descriptor_read_file(
+                path,
+                &descriptor))
+        {
+            continue;
+        }
+        if (descriptor.database_oid != MyDatabaseId ||
+            descriptor.index_oid != RelationGetRelid(indexRelation))
+        {
+            continue;
+        }
+        if (RelFileLocatorEquals(descriptor.locator, indexRelation->rd_locator) &&
+            descriptor.meta.cache_epoch == meta->cache_epoch)
+        {
+            continue;
+        }
+
+        PG_TRY();
+        {
+            dsm_unpin_segment(descriptor.handle);
+        }
+        PG_CATCH();
+        {
+            FlushErrorState();
+        }
+        PG_END_TRY();
+
+        unlink(path);
+    }
+    closedir(dir);
+}
+
+static void
+psql_bm25s_am_generation_descriptor_write(
+    Relation indexRelation,
+    const psql_bm25s_am_meta_page *meta,
+    const psql_bm25s_am_generation_descriptor *descriptor
+)
+{
+    char path[MAXPGPATH];
+    char tmp_path[MAXPGPATH];
+    int written;
+    int fd;
+    ssize_t bytes_written;
+
+    psql_bm25s_am_generation_descriptor_ensure_dir();
+    psql_bm25s_am_generation_descriptor_prune(indexRelation, meta);
+    if (!psql_bm25s_am_generation_descriptor_path(
+            indexRelation,
+            meta,
+            path,
+            sizeof(path)))
+    {
+        ereport(ERROR, (errmsg("psql_bm25s generation cache path is too long")));
+    }
+    written = snprintf(tmp_path, sizeof(tmp_path), "%s.%d.tmp", path, MyProcPid);
+    if (written <= 0 || (size_t) written >= sizeof(tmp_path))
+    {
+        ereport(ERROR, (errmsg("psql_bm25s generation cache path is too long")));
+    }
+
+    fd = open(tmp_path, O_CREAT | O_TRUNC | O_WRONLY, S_IRUSR | S_IWUSR);
+    if (fd < 0)
+    {
+        ereport(
+            ERROR,
+            (
+                errcode_for_file_access(),
+                errmsg("could not create psql_bm25s generation descriptor")
+            )
+        );
+    }
+    bytes_written = write(fd, descriptor, sizeof(*descriptor));
+    if (close(fd) != 0 || bytes_written != (ssize_t) sizeof(*descriptor))
+    {
+        unlink(tmp_path);
+        ereport(
+            ERROR,
+            (
+                errcode_for_file_access(),
+                errmsg("could not write psql_bm25s generation descriptor")
+            )
+        );
+    }
+    if (rename(tmp_path, path) != 0)
+    {
+        unlink(tmp_path);
+        ereport(
+            ERROR,
+            (
+                errcode_for_file_access(),
+                errmsg("could not publish psql_bm25s generation descriptor")
+            )
+        );
+    }
+}
+
+static void
+psql_bm25s_am_generation_attach_index(
+    psql_bm25s_am_cache_generation *generation,
+    MemoryContext mcxt
+)
+{
+    psql_bm25s_am_generation_block_header *header;
+
+    (void) mcxt;
+
+    header = (psql_bm25s_am_generation_block_header *) generation->block;
+    psql_bm25s_index_init(&generation->index);
+
+    generation->index.params = header->params;
+    generation->index.num_docs = header->num_docs;
+    generation->index.vocab_size = header->vocab_size;
+    generation->index.data_len = header->data_len;
+    generation->index.has_empty_token = header->has_empty_token;
+    generation->index.empty_token_id = header->empty_token_id;
+    generation->index.data = (float *) psql_bm25s_am_generation_ptr(
+        generation->block,
+        header->data_offset
+    );
+    generation->index.indices = (uint32_t *) psql_bm25s_am_generation_ptr(
+        generation->block,
+        header->indices_offset
+    );
+    generation->index.indptr = (uint64_t *) psql_bm25s_am_generation_ptr(
+        generation->block,
+        header->indptr_offset
+    );
+    generation->index.term_frequencies =
+        (uint32_t *) psql_bm25s_am_generation_ptr(
+            generation->block,
+            header->term_frequencies_offset
+        );
+    generation->index.doc_lengths =
+        (uint32_t *) psql_bm25s_am_generation_ptr(
+            generation->block,
+            header->doc_lengths_offset
+        );
+    generation->index.doc_frequencies =
+        (uint32_t *) psql_bm25s_am_generation_ptr(
+            generation->block,
+            header->doc_frequencies_offset
+        );
+    generation->index.nonoccurrence =
+        (float *) psql_bm25s_am_generation_ptr(
+            generation->block,
+            header->nonoccurrence_offset
+        );
+    generation->doc_tids = (ItemPointerData *) psql_bm25s_am_generation_ptr(
+        generation->block,
+        header->doc_tids_offset
+    );
+    generation->sorted_vocab_ids =
+        (uint32_t *) psql_bm25s_am_generation_ptr(
+            generation->block,
+            header->sorted_vocab_ids_offset
+        );
+
+    if (header->vocab_offsets_offset == 0)
+    {
+        generation->index.vocab = NULL;
+        generation->vocab_offsets = NULL;
+    }
+    else
+    {
+        generation->index.vocab = NULL;
+        generation->vocab_offsets = (size_t *) psql_bm25s_am_generation_ptr(
+            generation->block,
+            header->vocab_offsets_offset
+        );
+    }
+
+    generation->index_owns_allocations = false;
+}
+
+static void
+psql_bm25s_am_generation_copy_array(
+    void *block,
+    size_t offset,
+    const void *src,
+    size_t bytes
+)
+{
+    if (offset == 0 || src == NULL || bytes == 0)
+    {
+        return;
+    }
+
+    memcpy(psql_bm25s_am_generation_ptr(block, offset), src, bytes);
+}
+
+static void
+psql_bm25s_am_generation_read_f32_array(
+    void *block,
+    size_t offset,
+    const uint8_t **ptr,
+    size_t count
+)
+{
+    float *dst;
+    size_t i;
+
+    if (offset == 0 || count == 0)
+    {
+        return;
+    }
+
+    dst = (float *) psql_bm25s_am_generation_ptr(block, offset);
+    for (i = 0; i < count; i++)
+    {
+        dst[i] = psql_bm25s_am_read_f32_le(*ptr);
+        *ptr += sizeof(float);
+    }
+}
+
+static void
+psql_bm25s_am_generation_read_u32_array(
+    void *block,
+    size_t offset,
+    const uint8_t **ptr,
+    size_t count
+)
+{
+    uint32_t *dst;
+    size_t i;
+
+    if (offset == 0 || count == 0)
+    {
+        return;
+    }
+
+    dst = (uint32_t *) psql_bm25s_am_generation_ptr(block, offset);
+    for (i = 0; i < count; i++)
+    {
+        dst[i] = psql_bm25s_am_read_u32_le(*ptr);
+        *ptr += sizeof(uint32_t);
+    }
+}
+
+static void
+psql_bm25s_am_generation_read_u64_array(
+    void *block,
+    size_t offset,
+    const uint8_t **ptr,
+    size_t count
+)
+{
+    uint64_t *dst;
+    size_t i;
+
+    if (offset == 0 || count == 0)
+    {
+        return;
+    }
+
+    dst = (uint64_t *) psql_bm25s_am_generation_ptr(block, offset);
+    for (i = 0; i < count; i++)
+    {
+        dst[i] = psql_bm25s_am_read_u64_le(*ptr);
+        *ptr += sizeof(uint64_t);
+    }
+}
+
+static bool
+psql_bm25s_am_generation_validate_block_header(
+    const psql_bm25s_am_generation_block_header *header
+)
+{
+    size_t bytes;
+    size_t end;
+
+    if (header == NULL ||
+        header->magic != PSQL_BM25S_AM_GENERATION_MAGIC ||
+        header->version != PSQL_BM25S_AM_GENERATION_VERSION ||
+        header->total_size <= sizeof(*header))
+    {
+        return false;
+    }
+
+#define PSQL_BM25S_AM_CHECK_RANGE(offset, count, type)                       \
+    do                                                                       \
+    {                                                                        \
+        if ((count) == 0)                                                     \
+        {                                                                    \
+            break;                                                           \
+        }                                                                    \
+        if ((offset) == 0 ||                                                 \
+            !psql_bm25s_am_checked_mul_size((count), sizeof(type), &bytes) ||\
+            !psql_bm25s_am_checked_add_size((offset), bytes, &end) ||        \
+            end > header->total_size)                                        \
+        {                                                                    \
+            return false;                                                    \
+        }                                                                    \
+    } while (0)
+
+    PSQL_BM25S_AM_CHECK_RANGE(
+        header->data_offset,
+        (size_t) header->data_len,
+        float
+    );
+    PSQL_BM25S_AM_CHECK_RANGE(
+        header->indices_offset,
+        (size_t) header->data_len,
+        uint32_t
+    );
+    PSQL_BM25S_AM_CHECK_RANGE(
+        header->indptr_offset,
+        (size_t) header->vocab_size + 1,
+        uint64_t
+    );
+    PSQL_BM25S_AM_CHECK_RANGE(
+        header->doc_tids_offset,
+        (size_t) header->num_docs,
+        ItemPointerData
+    );
+    if (header->vocab_offsets_offset != 0)
+    {
+        PSQL_BM25S_AM_CHECK_RANGE(
+            header->vocab_offsets_offset,
+            (size_t) header->vocab_size,
+            size_t
+        );
+    }
+    if (header->vocab_bytes_offset != 0)
+    {
+        PSQL_BM25S_AM_CHECK_RANGE(
+            header->vocab_bytes_offset,
+            header->vocab_bytes_len,
+            char
+        );
+    }
+    if (header->sorted_vocab_ids_offset != 0)
+    {
+        PSQL_BM25S_AM_CHECK_RANGE(
+            header->sorted_vocab_ids_offset,
+            (size_t) header->vocab_size,
+            uint32_t
+        );
+    }
+    if (header->term_frequencies_offset != 0)
+    {
+        PSQL_BM25S_AM_CHECK_RANGE(
+            header->term_frequencies_offset,
+            (size_t) header->data_len,
+            uint32_t
+        );
+    }
+    if (header->doc_lengths_offset != 0)
+    {
+        PSQL_BM25S_AM_CHECK_RANGE(
+            header->doc_lengths_offset,
+            (size_t) header->num_docs,
+            uint32_t
+        );
+    }
+    if (header->doc_frequencies_offset != 0)
+    {
+        PSQL_BM25S_AM_CHECK_RANGE(
+            header->doc_frequencies_offset,
+            (size_t) header->vocab_size,
+            uint32_t
+        );
+    }
+    if (header->nonoccurrence_offset != 0)
+    {
+        PSQL_BM25S_AM_CHECK_RANGE(
+            header->nonoccurrence_offset,
+            (size_t) header->vocab_size,
+            float
+        );
+    }
+
+#undef PSQL_BM25S_AM_CHECK_RANGE
+
+    return true;
+}
+
+static bool
+psql_bm25s_am_generation_validate_postings(
+    const psql_bm25s_am_cache_generation *generation
+)
+{
+    const psql_bm25s_index *index = &generation->index;
+    size_t i;
+    uint64_t last = 0;
+
+    if (index->indptr == NULL || index->indptr[0] != 0)
+    {
+        return false;
+    }
+
+    for (i = 0; i < (size_t) index->vocab_size + 1; i++)
+    {
+        uint64_t current = index->indptr[i];
+
+        if (current < last || current > index->data_len)
+        {
+            return false;
+        }
+        last = current;
+    }
+    if (last != index->data_len)
+    {
+        return false;
+    }
+
+    for (i = 0; i < index->data_len; i++)
+    {
+        if (index->indices[i] >= index->num_docs)
+        {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+static void
+psql_bm25s_am_generation_fill_sorted_vocab_ids(
+    void *block,
+    const psql_bm25s_am_generation_block_header *header
+)
+{
+    psql_bm25s_am_vocab_item *items;
+    uint32_t *sorted_ids;
+    size_t *vocab_offsets;
+    size_t bytes;
+    uint32_t i;
+
+    if (header->sorted_vocab_ids_offset == 0 || header->vocab_size == 0)
+    {
+        return;
+    }
+    if (!psql_bm25s_am_checked_mul_size(
+            (size_t) header->vocab_size,
+            sizeof(*items),
+            &bytes))
+    {
+        psql_bm25s_am_oom();
+    }
+    items = malloc(bytes);
+    if (items == NULL)
+    {
+        psql_bm25s_am_oom();
+    }
+    sorted_ids = (uint32_t *) psql_bm25s_am_generation_ptr(
+        block,
+        header->sorted_vocab_ids_offset
+    );
+    vocab_offsets = (size_t *) psql_bm25s_am_generation_ptr(
+        block,
+        header->vocab_offsets_offset
+    );
+
+    for (i = 0; i < header->vocab_size; i++)
+    {
+        items[i].token = psql_bm25s_am_generation_ptr(block, vocab_offsets[i]);
+        items[i].token_id = i;
+    }
+    qsort(
+        items,
+        header->vocab_size,
+        sizeof(*items),
+        psql_bm25s_am_cmp_vocab_item
+    );
+    for (i = 0; i < header->vocab_size; i++)
+    {
+        sorted_ids[i] = items[i].token_id;
+    }
+    free(items);
+}
+
+static void
+psql_bm25s_am_generation_fill_block_from_payload(
+    void *block,
+    const psql_bm25s_am_generation_block_header *header,
+    uint16_t flags,
+    const psql_bm25s_am_payload *payload
+)
+{
+    const uint8_t *ptr;
+
+    ptr = payload->index_bytes + PSQL_BM25S_HEADER_SIZE;
+    psql_bm25s_am_generation_read_f32_array(
+        block,
+        header->data_offset,
+        &ptr,
+        (size_t) header->data_len
+    );
+    psql_bm25s_am_generation_read_u32_array(
+        block,
+        header->indices_offset,
+        &ptr,
+        (size_t) header->data_len
+    );
+    psql_bm25s_am_generation_read_u64_array(
+        block,
+        header->indptr_offset,
+        &ptr,
+        (size_t) header->vocab_size + 1
+    );
+
+    if ((flags & PSQL_BM25S_STORAGE_FLAG_HAS_EXACT_STATS) != 0)
+    {
+        psql_bm25s_am_generation_read_u32_array(
+            block,
+            header->term_frequencies_offset,
+            &ptr,
+            (size_t) header->data_len
+        );
+        psql_bm25s_am_generation_read_u32_array(
+            block,
+            header->doc_lengths_offset,
+            &ptr,
+            (size_t) header->num_docs
+        );
+        psql_bm25s_am_generation_read_u32_array(
+            block,
+            header->doc_frequencies_offset,
+            &ptr,
+            (size_t) header->vocab_size
+        );
+    }
+
+    if ((flags & PSQL_BM25S_STORAGE_FLAG_HAS_NONOCCURRENCE) != 0)
+    {
+        psql_bm25s_am_generation_read_f32_array(
+            block,
+            header->nonoccurrence_offset,
+            &ptr,
+            (size_t) header->vocab_size
+        );
+    }
+
+    psql_bm25s_am_generation_copy_array(
+        block,
+        header->doc_tids_offset,
+        payload->doc_tids,
+        (size_t) payload->meta.tid_bytes_len
+    );
+
+    if ((flags & PSQL_BM25S_STORAGE_FLAG_HAS_VOCAB) != 0)
+    {
+        size_t *vocab_offsets;
+        char *vocab_bytes;
+        size_t vocab_pos = 0;
+        uint32_t i;
+
+        vocab_offsets = (size_t *) psql_bm25s_am_generation_ptr(
+            block,
+            header->vocab_offsets_offset
+        );
+        vocab_bytes = psql_bm25s_am_generation_ptr(
+            block,
+            header->vocab_bytes_offset
+        );
+        for (i = 0; i < header->vocab_size; i++)
+        {
+            uint32_t token_len = psql_bm25s_am_read_u32_le(ptr);
+
+            ptr += sizeof(uint32_t);
+            vocab_offsets[i] = header->vocab_bytes_offset + vocab_pos;
+            memcpy(vocab_bytes + vocab_pos, ptr, token_len);
+            vocab_bytes[vocab_pos + token_len] = '\0';
+            vocab_pos += (size_t) token_len + 1;
+            ptr += token_len;
+        }
+        psql_bm25s_am_generation_fill_sorted_vocab_ids(block, header);
+    }
+}
+
+static void
+psql_bm25s_am_generation_build_block_from_payload(
+    psql_bm25s_am_cache_generation *generation,
+    MemoryContext mcxt,
+    const psql_bm25s_am_payload *payload
+)
+{
+    psql_bm25s_am_generation_block_header header;
+    psql_bm25s_am_generation_block_header *block_header;
+    uint16_t flags;
+    void *block;
+
+    if (!psql_bm25s_am_generation_parse_serialized_header(
+            payload,
+            &flags,
+            &header))
+    {
+        ereport(ERROR, (errmsg("invalid serialized bm25 index payload")));
+    }
+
+    block = malloc(header.total_size);
+    if (block == NULL)
+    {
+        psql_bm25s_am_oom();
+    }
+    memset(block, 0, header.total_size);
+    block_header = (psql_bm25s_am_generation_block_header *) block;
+    *block_header = header;
+    psql_bm25s_am_generation_fill_block_from_payload(
+        block,
+        &header,
+        flags,
+        payload
+    );
+
+    generation->block = block;
+    generation->block_owns_allocation = true;
+    psql_bm25s_am_generation_attach_index(generation, mcxt);
+    if (!psql_bm25s_am_generation_validate_postings(generation))
+    {
+        ereport(ERROR, (errmsg("invalid bm25 postings in generation payload")));
+    }
+}
+
+static bool
+psql_bm25s_am_generation_attach_shared_internal(
+    psql_bm25s_am_cache_entry *entry,
+    Relation indexRelation,
+    const psql_bm25s_am_meta_page *meta,
+    bool unlink_on_failure
+)
+{
+    psql_bm25s_am_generation_descriptor descriptor;
+    psql_bm25s_am_generation_block_header *header;
+    dsm_segment *segment;
+    void *block;
+
+    if (!psql_bm25s_am_generation_descriptor_read(
+            indexRelation,
+            meta,
+            &descriptor))
+    {
+        return false;
+    }
+
+    segment = dsm_attach(descriptor.handle);
+    if (segment == NULL)
+    {
+        if (unlink_on_failure)
+        {
+            psql_bm25s_am_generation_descriptor_unlink(indexRelation, meta);
+        }
+        return false;
+    }
+    dsm_pin_mapping(segment);
+    block = dsm_segment_address(segment);
+    if (block == NULL ||
+        dsm_segment_map_length(segment) != descriptor.mapped_size)
+    {
+        dsm_unpin_mapping(segment);
+        dsm_detach(segment);
+        if (unlink_on_failure)
+        {
+            psql_bm25s_am_generation_descriptor_unlink(indexRelation, meta);
+        }
+        return false;
+    }
+
+    header = (psql_bm25s_am_generation_block_header *) block;
+    if (header->total_size != descriptor.mapped_size ||
+        !psql_bm25s_am_generation_validate_block_header(header))
+    {
+        dsm_unpin_mapping(segment);
+        dsm_detach(segment);
+        if (unlink_on_failure)
+        {
+            psql_bm25s_am_generation_descriptor_unlink(indexRelation, meta);
+        }
+        return false;
+    }
+
+    entry->mcxt = AllocSetContextCreate(
+        psql_bm25s_am_cache.mcxt,
+        "psql_bm25s cache entry",
+        ALLOCSET_START_SMALL_SIZES
+    );
+    entry->generation.block = block;
+    entry->generation.segment = segment;
+    entry->generation.mapping_pinned = true;
+    entry->generation.locator = indexRelation->rd_locator;
+    entry->generation.meta = *meta;
+    entry->generation.delta_overlay_materialized = false;
+    psql_bm25s_am_generation_attach_index(&entry->generation, entry->mcxt);
+    psql_bm25s_am_cache_build_sorted_vocab(entry);
+    return true;
+}
+
+static bool
+psql_bm25s_am_generation_attach_shared(
+    psql_bm25s_am_cache_entry *entry,
+    Relation indexRelation,
+    const psql_bm25s_am_meta_page *meta
+)
+{
+    return psql_bm25s_am_generation_attach_shared_internal(
+        entry,
+        indexRelation,
+        meta,
+        true
+    );
+}
+
+static bool
+psql_bm25s_am_generation_build_shared_from_payload(
+    psql_bm25s_am_cache_entry *entry,
+    Relation indexRelation,
+    const psql_bm25s_am_payload *payload
+)
+{
+    psql_bm25s_am_generation_block_header header;
+    psql_bm25s_am_generation_block_header *block_header;
+    psql_bm25s_am_generation_descriptor descriptor;
+    uint16_t flags;
+    dsm_segment *segment;
+    void *block;
+
+    if (!psql_bm25s_am_generation_parse_serialized_header(
+            payload,
+            &flags,
+            &header))
+    {
+        ereport(ERROR, (errmsg("invalid serialized bm25 index payload")));
+    }
+
+    if (header.total_size < PSQL_BM25S_AM_SHARED_GENERATION_MIN_SIZE)
+    {
+        return false;
+    }
+    segment = dsm_create((Size) header.total_size, DSM_CREATE_NULL_IF_MAXSEGMENTS);
+    if (segment == NULL)
+    {
+        return false;
+    }
+    dsm_pin_segment(segment);
+    dsm_pin_mapping(segment);
+    block = dsm_segment_address(segment);
+    memset(block, 0, header.total_size);
+    block_header = (psql_bm25s_am_generation_block_header *) block;
+    *block_header = header;
+    psql_bm25s_am_generation_fill_block_from_payload(
+        block,
+        &header,
+        flags,
+        payload
+    );
+
+    entry->mcxt = AllocSetContextCreate(
+        psql_bm25s_am_cache.mcxt,
+        "psql_bm25s cache entry",
+        ALLOCSET_START_SMALL_SIZES
+    );
+    entry->generation.block = block;
+    entry->generation.segment = segment;
+    entry->generation.mapping_pinned = true;
+    entry->generation.locator = indexRelation->rd_locator;
+    entry->generation.meta = payload->meta;
+    entry->generation.delta_overlay_materialized = false;
+    psql_bm25s_am_generation_attach_index(&entry->generation, entry->mcxt);
+    if (!psql_bm25s_am_generation_validate_postings(&entry->generation))
+    {
+        psql_bm25s_am_cache_entry_reset(entry);
+        return false;
+    }
+    psql_bm25s_am_cache_build_sorted_vocab(entry);
+
+    psql_bm25s_am_generation_descriptor_init(
+        &descriptor,
+        indexRelation,
+        &payload->meta,
+        dsm_segment_handle(segment),
+        (Size) header.total_size
+    );
+    psql_bm25s_am_generation_descriptor_write(
+        indexRelation,
+        &payload->meta,
+        &descriptor
+    );
+    return true;
+}
+
+static bool
+psql_bm25s_am_shared_preload_entry_matches(
+    const psql_bm25s_am_shared_preload_entry *shared_entry,
+    Relation indexRelation,
+    const psql_bm25s_am_meta_page *meta
+)
+{
+    if (shared_entry == NULL || !shared_entry->in_use ||
+        !shared_entry->ready)
+    {
+        return false;
+    }
+
+    return shared_entry->database_oid == MyDatabaseId &&
+        shared_entry->index_oid == RelationGetRelid(indexRelation) &&
+        RelFileLocatorEquals(shared_entry->locator, indexRelation->rd_locator) &&
+        shared_entry->meta.magic == meta->magic &&
+        shared_entry->meta.version == meta->version &&
+        shared_entry->meta.page_kind == meta->page_kind &&
+        shared_entry->meta.flags == meta->flags &&
+        shared_entry->meta.cache_epoch == meta->cache_epoch &&
+        shared_entry->meta.source_type == meta->source_type &&
+        shared_entry->meta.num_docs == meta->num_docs &&
+        shared_entry->meta.tid_bytes_len == meta->tid_bytes_len &&
+        shared_entry->meta.index_bytes_len == meta->index_bytes_len &&
+        shared_entry->meta.delta_record_count == meta->delta_record_count &&
+        shared_entry->meta.delta_bytes_len == meta->delta_bytes_len &&
+        shared_entry->meta.pending_write_tuples ==
+            meta->pending_write_tuples &&
+        shared_entry->meta.pending_delete_tuples ==
+            meta->pending_delete_tuples &&
+        shared_entry->mapped_size >
+            sizeof(psql_bm25s_am_generation_block_header);
+}
+
+static bool
+psql_bm25s_am_generation_attach_preload(
+    psql_bm25s_am_cache_entry *entry,
+    Relation indexRelation,
+    const psql_bm25s_am_meta_page *meta
+)
+{
+    psql_bm25s_am_generation_block_header *header;
+    Size offset = 0;
+    Size mapped_size = 0;
+    char *arena_base;
+    void *block;
+    int i;
+
+    if (!psql_bm25s_am_shared_preload_available())
+    {
+        return false;
+    }
+
+    SpinLockAcquire(&psql_bm25s_shared_preload->mutex);
+    for (i = 0; i < PSQL_BM25S_AM_SHARED_PRELOAD_MAX_ENTRIES; i++)
+    {
+        psql_bm25s_am_shared_preload_entry *shared_entry;
+
+        shared_entry = &psql_bm25s_shared_preload->entries[i];
+        if (psql_bm25s_am_shared_preload_entry_matches(
+                shared_entry,
+                indexRelation,
+                meta))
+        {
+            offset = shared_entry->offset;
+            mapped_size = shared_entry->mapped_size;
+            break;
+        }
+    }
+    SpinLockRelease(&psql_bm25s_shared_preload->mutex);
+
+    if (mapped_size == 0)
+    {
+        return false;
+    }
+
+    arena_base = psql_bm25s_am_shared_preload_arena_base();
+    if (arena_base == NULL ||
+        offset > psql_bm25s_shared_preload->arena_size ||
+        mapped_size > psql_bm25s_shared_preload->arena_size - offset)
+    {
+        return false;
+    }
+
+    block = arena_base + offset;
+    header = (psql_bm25s_am_generation_block_header *) block;
+    if (header->total_size != mapped_size ||
+        !psql_bm25s_am_generation_validate_block_header(header))
+    {
+        return false;
+    }
+
+    entry->mcxt = AllocSetContextCreate(
+        psql_bm25s_am_cache.mcxt,
+        "psql_bm25s cache entry",
+        ALLOCSET_START_SMALL_SIZES
+    );
+    entry->generation.block = block;
+    entry->generation.locator = indexRelation->rd_locator;
+    entry->generation.meta = *meta;
+    entry->generation.delta_overlay_materialized = false;
+    psql_bm25s_am_generation_attach_index(&entry->generation, entry->mcxt);
+    psql_bm25s_am_cache_build_sorted_vocab(entry);
+    return true;
+}
+
+static bool
+psql_bm25s_am_shared_preload_reserve_entry(
+    Relation indexRelation,
+    const psql_bm25s_am_meta_page *meta,
+    Size mapped_size,
+    Size *offset_out,
+    int *slot_out,
+    bool *reserved_new_out
+)
+{
+    Size offset;
+    Size end;
+    int free_slot = -1;
+    int i;
+
+    if (!psql_bm25s_am_shared_preload_available())
+    {
+        return false;
+    }
+
+    SpinLockAcquire(&psql_bm25s_shared_preload->mutex);
+    for (i = 0; i < PSQL_BM25S_AM_SHARED_PRELOAD_MAX_ENTRIES; i++)
+    {
+        psql_bm25s_am_shared_preload_entry *shared_entry;
+
+        shared_entry = &psql_bm25s_shared_preload->entries[i];
+        if (psql_bm25s_am_shared_preload_entry_matches(
+                shared_entry,
+                indexRelation,
+                meta))
+        {
+            *offset_out = shared_entry->offset;
+            *slot_out = i;
+            *reserved_new_out = false;
+            SpinLockRelease(&psql_bm25s_shared_preload->mutex);
+            return true;
+        }
+        if (!shared_entry->in_use && free_slot < 0)
+        {
+            free_slot = i;
+        }
+    }
+
+    offset = MAXALIGN(psql_bm25s_shared_preload->used);
+    if (free_slot < 0 ||
+        !psql_bm25s_am_checked_add_size(offset, mapped_size, &end) ||
+        end > psql_bm25s_shared_preload->arena_size)
+    {
+        SpinLockRelease(&psql_bm25s_shared_preload->mutex);
+        return false;
+    }
+
+    psql_bm25s_shared_preload->used = MAXALIGN(end);
+    memset(
+        &psql_bm25s_shared_preload->entries[free_slot],
+        0,
+        sizeof(psql_bm25s_shared_preload->entries[free_slot])
+    );
+    psql_bm25s_shared_preload->entries[free_slot].in_use = true;
+    psql_bm25s_shared_preload->entries[free_slot].ready = false;
+    psql_bm25s_shared_preload->entries[free_slot].database_oid = MyDatabaseId;
+    psql_bm25s_shared_preload->entries[free_slot].index_oid =
+        RelationGetRelid(indexRelation);
+    psql_bm25s_shared_preload->entries[free_slot].locator =
+        indexRelation->rd_locator;
+    psql_bm25s_shared_preload->entries[free_slot].meta = *meta;
+    psql_bm25s_shared_preload->entries[free_slot].offset = offset;
+    psql_bm25s_shared_preload->entries[free_slot].mapped_size = mapped_size;
+    *offset_out = offset;
+    *slot_out = free_slot;
+    *reserved_new_out = true;
+    SpinLockRelease(&psql_bm25s_shared_preload->mutex);
+    return true;
+}
+
+static void
+psql_bm25s_am_shared_preload_entry_publish(int slot, bool ready)
+{
+    if (!psql_bm25s_am_shared_preload_available() ||
+        slot < 0 ||
+        slot >= PSQL_BM25S_AM_SHARED_PRELOAD_MAX_ENTRIES)
+    {
+        return;
+    }
+
+    SpinLockAcquire(&psql_bm25s_shared_preload->mutex);
+    psql_bm25s_shared_preload->entries[slot].ready = ready;
+    if (!ready)
+    {
+        psql_bm25s_shared_preload->entries[slot].in_use = false;
+    }
+    SpinLockRelease(&psql_bm25s_shared_preload->mutex);
+}
+
+static bool
+psql_bm25s_am_generation_build_preload_from_payload(
+    psql_bm25s_am_cache_entry *entry,
+    Relation indexRelation,
+    const psql_bm25s_am_payload *payload
+)
+{
+    psql_bm25s_am_generation_block_header header;
+    psql_bm25s_am_generation_block_header *block_header;
+    uint16_t flags;
+    Size offset = 0;
+    int slot = -1;
+    bool reserved_new = false;
+    void *block;
+    char *arena_base;
+
+    if (!psql_bm25s_am_shared_preload_available() ||
+        payload == NULL ||
+        payload->meta.index_bytes_len == 0)
+    {
+        return false;
+    }
+    if (!psql_bm25s_am_generation_parse_serialized_header(
+            payload,
+            &flags,
+            &header))
+    {
+        ereport(ERROR, (errmsg("invalid serialized bm25 index payload")));
+    }
+
+    if (!psql_bm25s_am_shared_preload_reserve_entry(
+            indexRelation,
+            &payload->meta,
+            (Size) header.total_size,
+            &offset,
+            &slot,
+            &reserved_new))
+    {
+        return false;
+    }
+
+    if (psql_bm25s_am_generation_attach_preload(
+            entry,
+            indexRelation,
+            &payload->meta))
+    {
+        return true;
+    }
+    if (!reserved_new)
+    {
+        return false;
+    }
+
+    arena_base = psql_bm25s_am_shared_preload_arena_base();
+    if (arena_base == NULL)
+    {
+        psql_bm25s_am_shared_preload_entry_publish(slot, false);
+        return false;
+    }
+    block = arena_base + offset;
+    memset(block, 0, header.total_size);
+    block_header = (psql_bm25s_am_generation_block_header *) block;
+    *block_header = header;
+    psql_bm25s_am_generation_fill_block_from_payload(
+        block,
+        &header,
+        flags,
+        payload
+    );
+
+    entry->mcxt = AllocSetContextCreate(
+        psql_bm25s_am_cache.mcxt,
+        "psql_bm25s cache entry",
+        ALLOCSET_START_SMALL_SIZES
+    );
+    entry->generation.block = block;
+    entry->generation.locator = indexRelation->rd_locator;
+    entry->generation.meta = payload->meta;
+    entry->generation.delta_overlay_materialized = false;
+    psql_bm25s_am_generation_attach_index(&entry->generation, entry->mcxt);
+    if (!psql_bm25s_am_generation_validate_postings(&entry->generation))
+    {
+        psql_bm25s_am_shared_preload_entry_publish(slot, false);
+        psql_bm25s_am_cache_entry_reset(entry);
+        return false;
+    }
+    psql_bm25s_am_cache_build_sorted_vocab(entry);
+    psql_bm25s_am_shared_preload_entry_publish(slot, true);
+    return true;
+}
+
+static bool
+psql_bm25s_am_generation_block_is_preload(const void *block)
+{
+    char *arena_base;
+    const char *ptr = (const char *) block;
+
+    arena_base = psql_bm25s_am_shared_preload_arena_base();
+    if (arena_base == NULL || block == NULL)
+    {
+        return false;
+    }
+    return ptr >= arena_base &&
+        ptr < arena_base + psql_bm25s_shared_preload->arena_size;
+}
+
+static const char *
+psql_bm25s_am_cache_entry_tier(const psql_bm25s_am_cache_entry *entry)
+{
+    if (entry == NULL || entry->mcxt == NULL || entry->generation.block == NULL)
+    {
+        return "none";
+    }
+    if (psql_bm25s_am_generation_block_is_preload(entry->generation.block))
+    {
+        return "shared_preload";
+    }
+    if (entry->generation.segment != NULL)
+    {
+        return "dsm";
+    }
+    return "backend_local";
 }
 
 static void
@@ -986,20 +3245,20 @@ psql_bm25s_am_cache_entry_matches(
 )
 {
     return entry->mcxt != NULL &&
-        RelFileLocatorEquals(entry->locator, indexRelation->rd_locator) &&
-        entry->meta.magic == meta->magic &&
-        entry->meta.version == meta->version &&
-        entry->meta.page_kind == meta->page_kind &&
-        entry->meta.flags == meta->flags &&
-        entry->meta.cache_epoch == meta->cache_epoch &&
-        entry->meta.source_type == meta->source_type &&
-        entry->meta.num_docs == meta->num_docs &&
-        entry->meta.delta_record_count == meta->delta_record_count &&
-        entry->meta.delta_bytes_len == meta->delta_bytes_len &&
-        entry->meta.pending_write_tuples == meta->pending_write_tuples &&
-        entry->meta.pending_delete_tuples == meta->pending_delete_tuples &&
-        entry->meta.tid_bytes_len == meta->tid_bytes_len &&
-        entry->meta.index_bytes_len == meta->index_bytes_len;
+        RelFileLocatorEquals(entry->generation.locator, indexRelation->rd_locator) &&
+        entry->generation.meta.magic == meta->magic &&
+        entry->generation.meta.version == meta->version &&
+        entry->generation.meta.page_kind == meta->page_kind &&
+        entry->generation.meta.flags == meta->flags &&
+        entry->generation.meta.cache_epoch == meta->cache_epoch &&
+        entry->generation.meta.source_type == meta->source_type &&
+        entry->generation.meta.num_docs == meta->num_docs &&
+        entry->generation.meta.delta_record_count == meta->delta_record_count &&
+        entry->generation.meta.delta_bytes_len == meta->delta_bytes_len &&
+        entry->generation.meta.pending_write_tuples == meta->pending_write_tuples &&
+        entry->generation.meta.pending_delete_tuples == meta->pending_delete_tuples &&
+        entry->generation.meta.tid_bytes_len == meta->tid_bytes_len &&
+        entry->generation.meta.index_bytes_len == meta->index_bytes_len;
 }
 
 static void
@@ -1007,24 +3266,28 @@ psql_bm25s_am_cache_build_sorted_vocab(psql_bm25s_am_cache_entry *entry)
 {
     size_t i;
 
-    if (entry->index.vocab == NULL || entry->index.vocab_size == 0)
+    if (entry->generation.sorted_vocab_ids != NULL)
+    {
+        return;
+    }
+    if (entry->generation.index.vocab == NULL || entry->generation.index.vocab_size == 0)
     {
         return;
     }
 
-    entry->sorted_vocab = MemoryContextAlloc(
+    entry->generation.sorted_vocab = MemoryContextAlloc(
         entry->mcxt,
-        sizeof(*entry->sorted_vocab) * entry->index.vocab_size
+        sizeof(*entry->generation.sorted_vocab) * entry->generation.index.vocab_size
     );
-    for (i = 0; i < entry->index.vocab_size; i++)
+    for (i = 0; i < entry->generation.index.vocab_size; i++)
     {
-        entry->sorted_vocab[i].token = entry->index.vocab[i];
-        entry->sorted_vocab[i].token_id = (uint32_t) i;
+        entry->generation.sorted_vocab[i].token = entry->generation.index.vocab[i];
+        entry->generation.sorted_vocab[i].token_id = (uint32_t) i;
     }
     qsort(
-        entry->sorted_vocab,
-        entry->index.vocab_size,
-        sizeof(*entry->sorted_vocab),
+        entry->generation.sorted_vocab,
+        entry->generation.index.vocab_size,
+        sizeof(*entry->generation.sorted_vocab),
         psql_bm25s_am_cmp_vocab_item
     );
 }
@@ -2208,10 +4471,195 @@ psql_bm25s_init_reloptions(void)
     psql_bm25s_relopts_initialized = true;
 }
 
+static Size
+psql_bm25s_am_shared_preload_arena_size(void)
+{
+    uint64 bytes;
+
+    if (psql_bm25s_shared_generation_cache_size_mb <= 0)
+    {
+        return 0;
+    }
+
+    bytes = (uint64) psql_bm25s_shared_generation_cache_size_mb * 1024ULL *
+        1024ULL;
+    if (bytes > (uint64) SIZE_MAX)
+    {
+        ereport(ERROR, (errmsg("psql_bm25s shared generation cache is too large")));
+    }
+    return (Size) bytes;
+}
+
+static Size
+psql_bm25s_am_shared_preload_shmem_size(void)
+{
+    Size arena_size;
+
+    arena_size = psql_bm25s_am_shared_preload_arena_size();
+    if (arena_size == 0)
+    {
+        return 0;
+    }
+    return MAXALIGN(sizeof(psql_bm25s_am_shared_preload_control)) + arena_size;
+}
+
+static bool
+psql_bm25s_am_shared_preload_available(void)
+{
+    return psql_bm25s_shared_preload != NULL &&
+        psql_bm25s_shared_preload->magic ==
+            PSQL_BM25S_AM_SHARED_PRELOAD_MAGIC &&
+        psql_bm25s_shared_preload->version ==
+            PSQL_BM25S_AM_SHARED_PRELOAD_VERSION;
+}
+
+static char *
+psql_bm25s_am_shared_preload_arena_base(void)
+{
+    if (!psql_bm25s_am_shared_preload_available())
+    {
+        return NULL;
+    }
+    return ((char *) psql_bm25s_shared_preload) +
+        MAXALIGN(sizeof(psql_bm25s_am_shared_preload_control));
+}
+
+static void
+psql_bm25s_am_shmem_request(void)
+{
+    Size shmem_size;
+
+    if (psql_bm25s_prev_shmem_request_hook != NULL)
+    {
+        psql_bm25s_prev_shmem_request_hook();
+    }
+
+    shmem_size = psql_bm25s_am_shared_preload_shmem_size();
+    if (shmem_size > 0)
+    {
+        RequestAddinShmemSpace(shmem_size);
+    }
+}
+
+static void
+psql_bm25s_am_shmem_startup(void)
+{
+    Size shmem_size;
+    Size arena_size;
+    bool found;
+
+    if (psql_bm25s_prev_shmem_startup_hook != NULL)
+    {
+        psql_bm25s_prev_shmem_startup_hook();
+    }
+
+    shmem_size = psql_bm25s_am_shared_preload_shmem_size();
+    if (shmem_size == 0)
+    {
+        return;
+    }
+
+    LWLockAcquire(AddinShmemInitLock, LW_EXCLUSIVE);
+    psql_bm25s_shared_preload = ShmemInitStruct(
+        "psql_bm25s shared generation cache",
+        shmem_size,
+        &found
+    );
+    if (!found)
+    {
+        arena_size = psql_bm25s_am_shared_preload_arena_size();
+        memset(psql_bm25s_shared_preload, 0, shmem_size);
+        psql_bm25s_shared_preload->magic =
+            PSQL_BM25S_AM_SHARED_PRELOAD_MAGIC;
+        psql_bm25s_shared_preload->version =
+            PSQL_BM25S_AM_SHARED_PRELOAD_VERSION;
+        SpinLockInit(&psql_bm25s_shared_preload->mutex);
+        psql_bm25s_shared_preload->arena_size = arena_size;
+        psql_bm25s_shared_preload->used = 0;
+    }
+    LWLockRelease(AddinShmemInitLock);
+}
+
+static void
+psql_bm25s_am_init_gucs(void)
+{
+    if (!psql_bm25s_am_workspace_gucs_initialized)
+    {
+        DefineCustomIntVariable(
+            "psql_bm25s.workspace_cache_bytes",
+            "Sets the retained per-backend query workspace budget.",
+            "Mutable score/candidate workspaces larger than this budget are "
+            "released after a query finishes. Set to 0 to release all query "
+            "workspace after each query or -1 to retain it without a size "
+            "limit in the backend.",
+            &psql_bm25s_workspace_cache_bytes,
+            PSQL_BM25S_AM_DEFAULT_WORKSPACE_CACHE_BYTES,
+            -1,
+            PSQL_BM25S_AM_MAX_WORKSPACE_CACHE_BYTES,
+            PGC_USERSET,
+            GUC_UNIT_BYTE,
+            NULL,
+            NULL,
+            NULL
+        );
+        DefineCustomIntVariable(
+            "psql_bm25s.workspace_idle_timeout",
+            "Sets the idle timeout for retained per-backend query workspace.",
+            "Retained mutable query workspace is released lazily when the "
+            "backend next touches a psql_bm25s index after this timeout. "
+            "Set to -1 to disable idle-time workspace release.",
+            &psql_bm25s_workspace_idle_timeout_ms,
+            PSQL_BM25S_AM_DEFAULT_WORKSPACE_IDLE_TIMEOUT_MS,
+            -1,
+            PSQL_BM25S_AM_MAX_WORKSPACE_IDLE_TIMEOUT_MS,
+            PGC_USERSET,
+            GUC_UNIT_MS,
+            NULL,
+            NULL,
+            NULL
+        );
+        psql_bm25s_am_workspace_gucs_initialized = true;
+    }
+
+    if (!process_shared_preload_libraries_in_progress ||
+        psql_bm25s_am_shared_preload_gucs_initialized)
+    {
+        return;
+    }
+
+    DefineCustomIntVariable(
+        "psql_bm25s.shared_generation_cache_size",
+        "Sets the optional shared-preload generation cache size.",
+        "When psql_bm25s is loaded through shared_preload_libraries, this "
+        "reserves a main shared-memory arena for immutable BM25 generations. "
+        "A value of 0 disables the shared-preload arena and keeps the "
+        "zero-configuration DSM path plus the small-index backend-local path.",
+        &psql_bm25s_shared_generation_cache_size_mb,
+        0,
+        0,
+        PSQL_BM25S_AM_SHARED_PRELOAD_MAX_MB,
+        PGC_POSTMASTER,
+        GUC_UNIT_MB,
+        NULL,
+        NULL,
+        NULL
+    );
+    psql_bm25s_am_shared_preload_gucs_initialized = true;
+}
+
 void
 _PG_init(void)
 {
+    psql_bm25s_am_init_gucs();
     psql_bm25s_init_reloptions();
+    if (process_shared_preload_libraries_in_progress &&
+        psql_bm25s_am_shared_preload_shmem_size() > 0)
+    {
+        psql_bm25s_prev_shmem_request_hook = shmem_request_hook;
+        shmem_request_hook = psql_bm25s_am_shmem_request;
+        psql_bm25s_prev_shmem_startup_hook = shmem_startup_hook;
+        shmem_startup_hook = psql_bm25s_am_shmem_startup;
+    }
     if (!psql_bm25s_am_xact_callback_registered)
     {
         RegisterXactCallback(psql_bm25s_am_xact_callback, NULL);
@@ -4950,19 +7398,20 @@ psql_bm25s_am_cache_load_overlay(
     oldcontext = MemoryContextSwitchTo(entry->mcxt);
     if (overlay_tids.len > 0)
     {
-        entry->doc_tids = palloc(sizeof(*entry->doc_tids) * overlay_tids.len);
+        entry->generation.doc_tids = palloc(sizeof(*entry->generation.doc_tids) * overlay_tids.len);
         memcpy(
-            entry->doc_tids,
+            entry->generation.doc_tids,
             overlay_tids.tids,
-            sizeof(*entry->doc_tids) * overlay_tids.len
+            sizeof(*entry->generation.doc_tids) * overlay_tids.len
         );
     }
     MemoryContextSwitchTo(oldcontext);
 
-    entry->locator = indexRelation->rd_locator;
-    entry->meta = *meta;
-    entry->index = overlay_index;
-    entry->delta_overlay_materialized = true;
+    entry->generation.locator = indexRelation->rd_locator;
+    entry->generation.meta = *meta;
+    entry->generation.index = overlay_index;
+    entry->generation.delta_overlay_materialized = true;
+    entry->generation.index_owns_allocations = true;
     psql_bm25s_am_cache_build_sorted_vocab(entry);
 
     psql_bm25s_index_free(&base_index);
@@ -5471,13 +7920,17 @@ psql_bm25s_am_get_cached_index(
     psql_bm25s_am_meta_page meta;
     psql_bm25s_am_cache_entry *entry;
     psql_bm25s_am_payload payload;
-    psql_bm25s_index index;
-    psql_bm25s_status status;
     MemoryContext oldcontext;
     bool use_delta_overlay = false;
     bool materialize_delta_overlay = false;
     bool maintenance_stable = true;
     bool eventual_policy;
+    bool dsm_share_eligible;
+    bool local_selected;
+    bool shared_preload_available;
+    bool shared_required;
+    volatile int generation_lock_fd = -1;
+    volatile bool cache_load_locked = false;
 
     eventual_policy =
         psql_bm25s_am_eventual_policy_enabled(indexRelation);
@@ -5549,55 +8002,253 @@ psql_bm25s_am_get_cached_index(
     entry = psql_bm25s_am_cache_get_entry(RelationGetRelid(indexRelation));
     if (psql_bm25s_am_cache_entry_matches(entry, indexRelation, &meta))
     {
-        if (!materialize_delta_overlay || entry->delta_overlay_materialized)
+        psql_bm25s_am_cache_maybe_shrink_idle_workspace(entry);
+        if (!materialize_delta_overlay || entry->generation.delta_overlay_materialized)
         {
             return entry;
         }
     }
 
     psql_bm25s_am_cache_entry_reset(entry);
-    if (materialize_delta_overlay)
+    LockRelation(indexRelation, ShareLock);
+    cache_load_locked = true;
+    PG_TRY();
     {
-        psql_bm25s_am_cache_load_overlay(entry, indexRelation, &meta);
-        return entry;
-    }
+        psql_bm25s_am_read_meta(indexRelation, &meta);
+        use_delta_overlay = false;
+        if (psql_bm25s_am_maintenance_tracking_enabled(indexRelation) &&
+            psql_bm25s_am_meta_has_pending_maintenance(&meta) &&
+            psql_bm25s_am_can_use_delta_overlay(&meta) &&
+            psql_bm25s_am_query_overlay_within_budget(indexRelation, &meta))
+        {
+            use_delta_overlay = true;
+        }
+        materialize_delta_overlay = use_delta_overlay &&
+            (
+                meta.source_type == INT4ARRAYOID ||
+                (
+                    !eventual_policy &&
+                    psql_bm25s_am_source_type_is_textlike(meta.source_type)
+                )
+            );
+        if (meta.source_type != expected_source_type)
+        {
+            ereport(
+                ERROR,
+                (errmsg("query function does not match indexed column type"))
+            );
+        }
+        if (materialize_delta_overlay)
+        {
+            psql_bm25s_am_cache_load_overlay(entry, indexRelation, &meta);
+        }
+        else
+        {
+            dsm_share_eligible =
+                psql_bm25s_am_generation_dsm_share_eligible(&meta);
+            shared_preload_available =
+                psql_bm25s_am_shared_preload_available();
+            shared_required =
+                psql_bm25s_am_generation_share_required(&meta);
+            local_selected =
+                psql_bm25s_am_generation_local_selected(&meta);
+            if (shared_preload_available &&
+                psql_bm25s_am_generation_attach_preload(
+                    entry,
+                    indexRelation,
+                    &meta))
+            {
+                /* attached below */
+            }
+            else if (dsm_share_eligible &&
+                psql_bm25s_am_generation_attach_shared(
+                    entry,
+                    indexRelation,
+                    &meta))
+            {
+                /* attached below */
+            }
+            else
+            {
+                memset(&payload, 0, sizeof(payload));
+                if (!local_selected)
+                {
+                    bool lock_acquired = false;
 
-    memset(&payload, 0, sizeof(payload));
-    psql_bm25s_index_init(&index);
-    psql_bm25s_am_load_payload(indexRelation, true, &payload);
-    status = psql_bm25s_deserialize_index(
-        payload.index_bytes,
-        payload.index_bytes_len,
-        &index
-    );
-    if (status != PSQL_BM25S_OK)
+                    generation_lock_fd =
+                        psql_bm25s_am_generation_try_publish_lock(
+                            indexRelation,
+                            &meta
+                        );
+                    if (generation_lock_fd < 0)
+                    {
+                        generation_lock_fd =
+                            psql_bm25s_am_generation_wait_for_publish_lock(
+                                indexRelation,
+                                &meta
+                            );
+                    }
+                    if (generation_lock_fd >= 0)
+                    {
+                        bool shared_built = false;
+
+                        lock_acquired = true;
+                        psql_bm25s_am_generation_publish_failure_unlink(
+                            indexRelation,
+                            &meta
+                        );
+                        if (shared_preload_available &&
+                            psql_bm25s_am_generation_attach_preload(
+                                entry,
+                                indexRelation,
+                                &meta))
+                        {
+                            shared_built = true;
+                        }
+                        else if (dsm_share_eligible &&
+                                 psql_bm25s_am_generation_attach_shared(
+                                     entry,
+                                     indexRelation,
+                                     &meta))
+                        {
+                            shared_built = true;
+                        }
+                        else
+                        {
+                            psql_bm25s_am_load_payload(
+                                indexRelation,
+                                true,
+                                &payload
+                            );
+                            if (shared_preload_available)
+                            {
+                                shared_built =
+                                    psql_bm25s_am_generation_build_preload_from_payload(
+                                        entry,
+                                        indexRelation,
+                                        &payload
+                                    );
+                            }
+                            if (!shared_built && dsm_share_eligible)
+                            {
+                                shared_built =
+                                    psql_bm25s_am_generation_build_shared_from_payload(
+                                        entry,
+                                        indexRelation,
+                                        &payload
+                                    );
+                            }
+                            if (!shared_built)
+                            {
+                                psql_bm25s_am_generation_publish_failure_write(
+                                    indexRelation,
+                                    &meta
+                                );
+                                if (shared_required)
+                                {
+                                    psql_bm25s_am_payload_free(&payload);
+                                    psql_bm25s_am_generation_publish_unlock(
+                                        indexRelation,
+                                        &meta,
+                                        (int) generation_lock_fd
+                                    );
+                                    generation_lock_fd = -1;
+                                    ereport(
+                                        ERROR,
+                                        (
+                                            errmsg(
+                                                "could not publish psql_bm25s generation to required shared cache"
+                                            ),
+                                            errhint(
+                                                "Clear stale generation cache state, "
+                                                "increase shared generation cache "
+                                                "capacity, disable the optional "
+                                                "shared-preload arena, or retry "
+                                                "after shared memory pressure is "
+                                                "lower."
+                                            )
+                                        )
+                                    );
+                                }
+                            }
+                        }
+                        if (shared_built)
+                        {
+                            psql_bm25s_am_generation_publish_failure_unlink(
+                                indexRelation,
+                                &meta
+                            );
+                        }
+                        psql_bm25s_am_generation_publish_unlock(
+                            indexRelation,
+                            &meta,
+                            (int) generation_lock_fd
+                        );
+                        generation_lock_fd = -1;
+                    }
+                    if (!lock_acquired)
+                    {
+                        ereport(
+                            ERROR,
+                            (
+                                errmsg(
+                                    "could not acquire psql_bm25s generation "
+                                    "publish lock"
+                                )
+                            )
+                        );
+                    }
+                }
+                else
+                {
+                    psql_bm25s_am_load_payload(indexRelation, true, &payload);
+                }
+
+                if (entry->mcxt == NULL)
+                {
+                    entry->mcxt = AllocSetContextCreate(
+                        psql_bm25s_am_cache.mcxt,
+                        "psql_bm25s cache entry",
+                        ALLOCSET_START_SMALL_SIZES
+                    );
+                    oldcontext = MemoryContextSwitchTo(entry->mcxt);
+                    psql_bm25s_am_generation_build_block_from_payload(
+                        &entry->generation,
+                        entry->mcxt,
+                        &payload
+                    );
+                    MemoryContextSwitchTo(oldcontext);
+
+                    entry->generation.locator = indexRelation->rd_locator;
+                    entry->generation.meta = payload.meta;
+                    entry->generation.delta_overlay_materialized = false;
+                    psql_bm25s_am_cache_build_sorted_vocab(entry);
+                }
+                psql_bm25s_am_payload_free(&payload);
+            }
+        }
+        UnlockRelation(indexRelation, ShareLock);
+        cache_load_locked = false;
+    }
+    PG_CATCH();
     {
-        psql_bm25s_am_payload_free(&payload);
-        ereport(ERROR, (errmsg("failed to deserialize bm25 index: %s",
-                               psql_bm25s_strerror(status))));
+        if (generation_lock_fd >= 0)
+        {
+            psql_bm25s_am_generation_publish_unlock(
+                indexRelation,
+                &meta,
+                (int) generation_lock_fd
+            );
+            generation_lock_fd = -1;
+        }
+        if (cache_load_locked)
+        {
+            UnlockRelation(indexRelation, ShareLock);
+            cache_load_locked = false;
+        }
+        PG_RE_THROW();
     }
-
-    entry->mcxt = AllocSetContextCreate(
-        psql_bm25s_am_cache.mcxt,
-        "psql_bm25s cache entry",
-        ALLOCSET_START_SMALL_SIZES
-    );
-    oldcontext = MemoryContextSwitchTo(entry->mcxt);
-    if (payload.meta.tid_bytes_len > 0)
-    {
-        size_t tid_bytes_len = (size_t) payload.meta.tid_bytes_len;
-
-        entry->doc_tids = palloc(tid_bytes_len);
-        memcpy(entry->doc_tids, payload.doc_tids, tid_bytes_len);
-    }
-    MemoryContextSwitchTo(oldcontext);
-
-    entry->locator = indexRelation->rd_locator;
-    entry->meta = payload.meta;
-    entry->index = index;
-    entry->delta_overlay_materialized = false;
-    psql_bm25s_am_cache_build_sorted_vocab(entry);
-    psql_bm25s_am_payload_free(&payload);
+    PG_END_TRY();
     return entry;
 }
 
@@ -5621,7 +8272,9 @@ psql_bm25s_am_query_token_ids_cached(
 
     *query_ids_out = NULL;
     *query_len_out = 0;
-    if (entry->sorted_vocab == NULL && entry->index.vocab_size > 0)
+    if (entry->generation.sorted_vocab_ids == NULL &&
+        entry->generation.sorted_vocab == NULL &&
+        entry->generation.index.vocab_size > 0)
     {
         return PSQL_BM25S_ERR_INVALID;
     }
@@ -5641,8 +8294,7 @@ psql_bm25s_am_query_token_ids_cached(
 
     for (i = 0; i < num_tokens; i++)
     {
-        psql_bm25s_am_vocab_item key;
-        psql_bm25s_am_vocab_item *match;
+        size_t pos;
 
         if (tokens[i] == NULL)
         {
@@ -5650,18 +8302,12 @@ psql_bm25s_am_query_token_ids_cached(
             return PSQL_BM25S_ERR_INVALID;
         }
 
-        key.token = tokens[i];
-        key.token_id = 0;
-        match = bsearch(
-            &key,
-            entry->sorted_vocab,
-            entry->index.vocab_size,
-            sizeof(*entry->sorted_vocab),
-            psql_bm25s_am_cmp_vocab_item
-        );
-        if (match != NULL)
+        pos = psql_bm25s_am_vocab_lower_bound(entry, tokens[i]);
+        if (pos < entry->generation.index.vocab_size &&
+            strcmp(psql_bm25s_am_sorted_vocab_token(entry, pos), tokens[i]) == 0)
         {
-            query_ids[*query_len_out] = match->token_id;
+            query_ids[*query_len_out] =
+                psql_bm25s_am_sorted_vocab_token_id(entry, pos);
             (*query_len_out)++;
         }
     }
@@ -6933,16 +9579,16 @@ psql_bm25s_am_cache_reset_sparse_workspace(psql_bm25s_am_cache_entry *entry)
 {
     size_t i;
 
-    if (entry == NULL || entry->score_workspace == NULL)
+    if (entry == NULL || entry->workspace.score_workspace == NULL)
     {
         return;
     }
 
-    for (i = 0; i < entry->touched_doc_len; i++)
+    for (i = 0; i < entry->workspace.touched_doc_len; i++)
     {
-        entry->score_workspace[entry->touched_doc_ids[i]] = 0.0f;
+        entry->workspace.score_workspace[entry->workspace.touched_doc_ids[i]] = 0.0f;
     }
-    entry->touched_doc_len = 0;
+    entry->workspace.touched_doc_len = 0;
 }
 
 static void
@@ -6959,28 +9605,30 @@ psql_bm25s_am_cache_ensure_sparse_workspace(
         ereport(ERROR, (errmsg("psql_bm25s cache entry is missing")));
     }
 
-    if (entry->score_workspace == NULL)
+    if (entry->workspace.score_workspace == NULL)
     {
-        score_bytes = sizeof(*entry->score_workspace) * entry->index.num_docs;
+        score_bytes = sizeof(*entry->workspace.score_workspace) * entry->generation.index.num_docs;
         oldcontext = MemoryContextSwitchTo(entry->mcxt);
-        entry->score_workspace = palloc0(score_bytes);
+        entry->workspace.score_workspace = palloc0(score_bytes);
         MemoryContextSwitchTo(oldcontext);
+        entry->workspace.last_used = GetCurrentTimestamp();
     }
 
-    if (entry->touched_doc_capacity < entry->index.num_docs)
+    if (entry->workspace.touched_doc_capacity < entry->generation.index.num_docs)
     {
-        touched_bytes = sizeof(*entry->touched_doc_ids) * entry->index.num_docs;
+        touched_bytes = sizeof(*entry->workspace.touched_doc_ids) * entry->generation.index.num_docs;
         oldcontext = MemoryContextSwitchTo(entry->mcxt);
-        if (entry->touched_doc_ids == NULL)
+        if (entry->workspace.touched_doc_ids == NULL)
         {
-            entry->touched_doc_ids = palloc(touched_bytes);
+            entry->workspace.touched_doc_ids = palloc(touched_bytes);
         }
         else
         {
-            entry->touched_doc_ids = repalloc(entry->touched_doc_ids, touched_bytes);
+            entry->workspace.touched_doc_ids = repalloc(entry->workspace.touched_doc_ids, touched_bytes);
         }
         MemoryContextSwitchTo(oldcontext);
-        entry->touched_doc_capacity = entry->index.num_docs;
+        entry->workspace.touched_doc_capacity = entry->generation.index.num_docs;
+        entry->workspace.last_used = GetCurrentTimestamp();
     }
 }
 
@@ -6997,15 +9645,16 @@ psql_bm25s_am_cache_ensure_candidate_workspace(
         ereport(ERROR, (errmsg("psql_bm25s cache entry is missing")));
     }
 
-    if (entry->candidate_workspace != NULL)
+    if (entry->workspace.candidate_workspace != NULL)
     {
         return;
     }
 
-    bytes = sizeof(*entry->candidate_workspace) * entry->index.num_docs;
+    bytes = sizeof(*entry->workspace.candidate_workspace) * entry->generation.index.num_docs;
     oldcontext = MemoryContextSwitchTo(entry->mcxt);
-    entry->candidate_workspace = palloc0(bytes);
+    entry->workspace.candidate_workspace = palloc0(bytes);
     MemoryContextSwitchTo(oldcontext);
+    entry->workspace.last_used = GetCurrentTimestamp();
 }
 
 static void
@@ -7050,7 +9699,7 @@ psql_bm25s_am_can_use_sparse_path(
     ArrayType *weight_mask_array
 )
 {
-    return entry->index.nonoccurrence == NULL && weight_mask_array == NULL;
+    return entry->generation.index.nonoccurrence == NULL && weight_mask_array == NULL;
 }
 
 static void
@@ -7072,7 +9721,7 @@ psql_bm25s_am_prepare_search_state_sparse(
     size_t i;
     psql_bm25s_status status;
 
-    wanted_k = Min(requested_k, (size_t) entry->index.num_docs);
+    wanted_k = Min(requested_k, (size_t) entry->generation.index.num_docs);
     memset(state_out, 0, sizeof(*state_out));
     if (wanted_k == 0)
     {
@@ -7094,7 +9743,7 @@ psql_bm25s_am_prepare_search_state_sparse(
 
     for (i = 0; i < query_len; i++)
     {
-        if (query_ids[i] < entry->index.vocab_size)
+        if (query_ids[i] < entry->generation.index.vocab_size)
         {
             filtered_ids[filtered_len++] = query_ids[i];
         }
@@ -7103,26 +9752,26 @@ psql_bm25s_am_prepare_search_state_sparse(
     for (i = 0; i < filtered_len; i++)
     {
         uint32_t token_id = filtered_ids[i];
-        uint64_t start = entry->index.indptr[token_id];
-        uint64_t end = entry->index.indptr[token_id + 1];
+        uint64_t start = entry->generation.index.indptr[token_id];
+        uint64_t end = entry->generation.index.indptr[token_id + 1];
         uint64_t j;
 
         for (j = start; j < end; j++)
         {
-            uint32_t doc_id = entry->index.indices[j];
+            uint32_t doc_id = entry->generation.index.indices[j];
 
-            if (entry->score_workspace[doc_id] == 0.0f)
+            if (entry->workspace.score_workspace[doc_id] == 0.0f)
             {
-                entry->touched_doc_ids[entry->touched_doc_len++] = doc_id;
+                entry->workspace.touched_doc_ids[entry->workspace.touched_doc_len++] = doc_id;
             }
-            entry->score_workspace[doc_id] += entry->index.data[j];
+            entry->workspace.score_workspace[doc_id] += entry->generation.index.data[j];
         }
     }
 
     status = psql_bm25s_topk_subset(
-        entry->score_workspace,
-        entry->touched_doc_ids,
-        entry->touched_doc_len,
+        entry->workspace.score_workspace,
+        entry->workspace.touched_doc_ids,
+        entry->workspace.touched_doc_len,
         wanted_k,
         true,
         true,
@@ -7140,7 +9789,7 @@ psql_bm25s_am_prepare_search_state_sparse(
     {
         uint32_t doc_id = ranked.doc_ids[i];
 
-        if (!psql_bm25s_am_tid_visible(&visibility, &entry->doc_tids[doc_id]))
+        if (!psql_bm25s_am_tid_visible(&visibility, &entry->generation.doc_tids[doc_id]))
         {
             continue;
         }
@@ -7148,7 +9797,7 @@ psql_bm25s_am_prepare_search_state_sparse(
         psql_bm25s_am_append_search_hit(
             state_out,
             visible,
-            &entry->doc_tids[doc_id],
+            &entry->generation.doc_tids[doc_id],
             doc_id,
             ranked.scores[i]
         );
@@ -7160,14 +9809,14 @@ psql_bm25s_am_prepare_search_state_sparse(
         uint32_t doc_id;
 
         for (doc_id = 0;
-             doc_id < entry->index.num_docs && visible < wanted_k;
+             doc_id < entry->generation.index.num_docs && visible < wanted_k;
              doc_id++)
         {
-            if (entry->score_workspace[doc_id] > 0.0f)
+            if (entry->workspace.score_workspace[doc_id] > 0.0f)
             {
                 continue;
             }
-            if (!psql_bm25s_am_tid_visible(&visibility, &entry->doc_tids[doc_id]))
+            if (!psql_bm25s_am_tid_visible(&visibility, &entry->generation.doc_tids[doc_id]))
             {
                 continue;
             }
@@ -7175,7 +9824,7 @@ psql_bm25s_am_prepare_search_state_sparse(
             psql_bm25s_am_append_search_hit(
                 state_out,
                 visible,
-                &entry->doc_tids[doc_id],
+                &entry->generation.doc_tids[doc_id],
                 doc_id,
                 0.0f
             );
@@ -7214,6 +9863,10 @@ psql_bm25s_am_scan_opaque_reset(psql_bm25s_am_scan_opaque *opaque)
     if (opaque->use_sparse && opaque->entry != NULL)
     {
         psql_bm25s_am_cache_reset_sparse_workspace(opaque->entry);
+    }
+    if (opaque->entry != NULL)
+    {
+        psql_bm25s_am_cache_maybe_shrink_workspace(opaque->entry);
     }
 
     memset(opaque, 0, sizeof(*opaque));
@@ -7531,7 +10184,7 @@ psql_bm25s_am_scan_init(IndexScanDesc scan, psql_bm25s_am_scan_opaque *opaque)
 
         for (i = 0; i < query_len; i++)
         {
-            if (query_ids[i] < opaque->entry->index.vocab_size)
+            if (query_ids[i] < opaque->entry->generation.index.vocab_size)
             {
                 filtered_ids[filtered_len++] = query_ids[i];
             }
@@ -7540,30 +10193,30 @@ psql_bm25s_am_scan_init(IndexScanDesc scan, psql_bm25s_am_scan_opaque *opaque)
         for (i = 0; i < filtered_len; i++)
         {
             uint32_t token_id = filtered_ids[i];
-            uint64_t start = opaque->entry->index.indptr[token_id];
-            uint64_t end = opaque->entry->index.indptr[token_id + 1];
+            uint64_t start = opaque->entry->generation.index.indptr[token_id];
+            uint64_t end = opaque->entry->generation.index.indptr[token_id + 1];
             uint64_t j;
 
             for (j = start; j < end; j++)
             {
-                uint32_t doc_id = opaque->entry->index.indices[j];
+                uint32_t doc_id = opaque->entry->generation.index.indices[j];
 
-                if (opaque->entry->score_workspace[doc_id] == 0.0f)
+                if (opaque->entry->workspace.score_workspace[doc_id] == 0.0f)
                 {
-                    opaque->entry->touched_doc_ids[
-                        opaque->entry->touched_doc_len++
+                    opaque->entry->workspace.touched_doc_ids[
+                        opaque->entry->workspace.touched_doc_len++
                     ] = doc_id;
                 }
-                opaque->entry->score_workspace[doc_id] +=
-                    opaque->entry->index.data[j];
+                opaque->entry->workspace.score_workspace[doc_id] +=
+                    opaque->entry->generation.index.data[j];
             }
         }
 
         status = psql_bm25s_topk_subset(
-            opaque->entry->score_workspace,
-            opaque->entry->touched_doc_ids,
-            opaque->entry->touched_doc_len,
-            opaque->entry->touched_doc_len,
+            opaque->entry->workspace.score_workspace,
+            opaque->entry->workspace.touched_doc_ids,
+            opaque->entry->workspace.touched_doc_len,
+            opaque->entry->workspace.touched_doc_len,
             true,
             true,
             &opaque->ranked
@@ -7580,7 +10233,7 @@ psql_bm25s_am_scan_init(IndexScanDesc scan, psql_bm25s_am_scan_opaque *opaque)
         float *scores = NULL;
 
         status = psql_bm25s_scores_from_ids(
-            &opaque->entry->index,
+            &opaque->entry->generation.index,
             query_ids,
             query_len,
             NULL,
@@ -7594,8 +10247,8 @@ psql_bm25s_am_scan_init(IndexScanDesc scan, psql_bm25s_am_scan_opaque *opaque)
 
         status = psql_bm25s_topk(
             scores,
-            opaque->entry->index.num_docs,
-            opaque->entry->index.num_docs,
+            opaque->entry->generation.index.num_docs,
+            opaque->entry->generation.index.num_docs,
             true,
             &opaque->ranked
         );
@@ -7646,19 +10299,19 @@ psql_bm25s_am_scan_next_hit(
             uint32_t doc_id = opaque->ranked.doc_ids[pos];
 
             if (!psql_bm25s_am_tid_visible(&opaque->visibility,
-                                           &opaque->entry->doc_tids[doc_id]))
+                                           &opaque->entry->generation.doc_tids[doc_id]))
             {
                 continue;
             }
             if (opaque->verify_query_active &&
                 !psql_bm25s_am_scan_doc_matches_verify_query(
                     opaque,
-                    &opaque->entry->doc_tids[doc_id]))
+                    &opaque->entry->generation.doc_tids[doc_id]))
             {
                 continue;
             }
 
-            *tid_out = opaque->entry->doc_tids[doc_id];
+            *tid_out = opaque->entry->generation.doc_tids[doc_id];
             *doc_id_out = doc_id;
             *score_out = opaque->ranked.scores[pos];
             return true;
@@ -7674,28 +10327,28 @@ psql_bm25s_am_scan_next_hit(
             return false;
         }
 
-        while (opaque->next_zero_doc_id < opaque->entry->index.num_docs)
+        while (opaque->next_zero_doc_id < opaque->entry->generation.index.num_docs)
         {
             uint32_t doc_id = opaque->next_zero_doc_id++;
 
-            if (opaque->entry->score_workspace[doc_id] > 0.0f)
+            if (opaque->entry->workspace.score_workspace[doc_id] > 0.0f)
             {
                 continue;
             }
             if (!psql_bm25s_am_tid_visible(&opaque->visibility,
-                                           &opaque->entry->doc_tids[doc_id]))
+                                           &opaque->entry->generation.doc_tids[doc_id]))
             {
                 continue;
             }
             if (opaque->verify_query_active &&
                 !psql_bm25s_am_scan_doc_matches_verify_query(
                     opaque,
-                    &opaque->entry->doc_tids[doc_id]))
+                    &opaque->entry->generation.doc_tids[doc_id]))
             {
                 continue;
             }
 
-            *tid_out = opaque->entry->doc_tids[doc_id];
+            *tid_out = opaque->entry->generation.doc_tids[doc_id];
             *doc_id_out = doc_id;
             *score_out = 0.0f;
             return true;
@@ -8899,10 +11552,10 @@ psql_bm25s_am_prepare_search_state(
 
     weight_mask = psql_bm25s_array_read_weight_mask(
         weight_mask_array,
-        entry->index.num_docs
+        entry->generation.index.num_docs
     );
     status = psql_bm25s_scores_from_ids(
-        &entry->index,
+        &entry->generation.index,
         query_ids,
         query_len,
         weight_mask,
@@ -8918,10 +11571,10 @@ psql_bm25s_am_prepare_search_state(
                                psql_bm25s_strerror(status))));
     }
 
-    rank_k = Min((size_t) entry->index.num_docs, Max(requested_k, (size_t) 1));
+    rank_k = Min((size_t) entry->generation.index.num_docs, Max(requested_k, (size_t) 1));
     status = psql_bm25s_topk(
         scores,
-        entry->index.num_docs,
+        entry->generation.index.num_docs,
         rank_k,
         true,
         &ranked
@@ -8939,21 +11592,21 @@ psql_bm25s_am_prepare_search_state(
 
     psql_bm25s_am_visibility_begin(heapRelation, &visibility);
     psql_bm25s_am_collect_visible_hits(
-        entry->doc_tids,
+        entry->generation.doc_tids,
         &ranked,
         requested_k,
         &visibility,
         state_out
     );
 
-    if (state_out->topk.len < requested_k && rank_k < entry->index.num_docs)
+    if (state_out->topk.len < requested_k && rank_k < entry->generation.index.num_docs)
     {
         psql_bm25s_topk_result_free(&ranked);
         memset(&ranked, 0, sizeof(ranked));
         status = psql_bm25s_topk(
             scores,
-            entry->index.num_docs,
-            entry->index.num_docs,
+            entry->generation.index.num_docs,
+            entry->generation.index.num_docs,
             true,
             &ranked
         );
@@ -8975,7 +11628,7 @@ psql_bm25s_am_prepare_search_state(
         psql_bm25s_topk_result_free(&state_out->topk);
         memset(state_out, 0, sizeof(*state_out));
         psql_bm25s_am_collect_visible_hits(
-            entry->doc_tids,
+            entry->generation.doc_tids,
             &ranked,
             requested_k,
             &visibility,
@@ -9121,19 +11774,19 @@ psql_bm25s_am_merge_textlike_delta_tokens(
         psql_bm25s_am_eventual_policy_enabled(indexRelation);
     INSTR_TIME_SET_CURRENT(overlay_start);
     if (entry == NULL || requested_k == 0 || weight_mask != NULL ||
-        entry->delta_overlay_materialized)
+        entry->generation.delta_overlay_materialized)
     {
         return;
     }
-    if (!psql_bm25s_am_source_type_is_textlike(entry->meta.source_type) ||
-        entry->meta.pending_write_tuples == 0 ||
-        entry->meta.delta_record_count == 0)
+    if (!psql_bm25s_am_source_type_is_textlike(entry->generation.meta.source_type) ||
+        entry->generation.meta.pending_write_tuples == 0 ||
+        entry->generation.meta.delta_record_count == 0)
     {
         return;
     }
     if (!psql_bm25s_am_query_overlay_within_budget(
             indexRelation,
-            &entry->meta
+            &entry->generation.meta
         ))
     {
         return;
@@ -9149,7 +11802,7 @@ psql_bm25s_am_merge_textlike_delta_tokens(
     psql_bm25s_am_read_meta(indexRelation, &meta);
     if (!psql_bm25s_am_meta_has_pending_maintenance(&meta) ||
         !psql_bm25s_am_can_use_delta_overlay(&meta) ||
-        meta.delta_record_count != entry->meta.delta_record_count ||
+        meta.delta_record_count != entry->generation.meta.delta_record_count ||
         !psql_bm25s_am_query_overlay_within_budget(indexRelation, &meta))
     {
         return;
@@ -9186,26 +11839,26 @@ psql_bm25s_am_merge_textlike_delta_tokens(
     }
 
     memset(&delta_entry, 0, sizeof(delta_entry));
-    psql_bm25s_index_init(&delta_entry.index);
+    psql_bm25s_index_init(&delta_entry.generation.index);
     delta_entry.index_oid = RelationGetRelid(indexRelation);
-    delta_entry.locator = indexRelation->rd_locator;
-    delta_entry.meta = meta;
-    delta_entry.meta.num_docs = (uint32) delta_docs.len;
-    delta_entry.meta.pending_write_tuples = 0;
-    delta_entry.meta.pending_delete_tuples = 0;
-    delta_entry.meta.delta_record_count = 0;
-    delta_entry.meta.delta_bytes_len = 0;
-    delta_entry.doc_tids = delta_tids.tids;
+    delta_entry.generation.locator = indexRelation->rd_locator;
+    delta_entry.generation.meta = meta;
+    delta_entry.generation.meta.num_docs = (uint32) delta_docs.len;
+    delta_entry.generation.meta.pending_write_tuples = 0;
+    delta_entry.generation.meta.pending_delete_tuples = 0;
+    delta_entry.generation.meta.delta_record_count = 0;
+    delta_entry.generation.meta.delta_bytes_len = 0;
+    delta_entry.generation.doc_tids = delta_tids.tids;
 
     status = psql_bm25s_build_index_from_tokens(
         delta_docs.docs,
         delta_docs.len,
-        &entry->index.params,
-        &delta_entry.index
+        &entry->generation.index.params,
+        &delta_entry.generation.index
     );
     if (status != PSQL_BM25S_OK)
     {
-        psql_bm25s_index_free(&delta_entry.index);
+        psql_bm25s_index_free(&delta_entry.generation.index);
         psql_bm25s_tid_builder_free(&delta_tids);
         psql_bm25s_docid_builder_free(&deleted_doc_ids);
         psql_bm25s_builder_tokens_free(&delta_docs);
@@ -9214,7 +11867,7 @@ psql_bm25s_am_merge_textlike_delta_tokens(
     }
     if (psql_bm25s_am_query_overlay_timed_out(indexRelation, overlay_start))
     {
-        psql_bm25s_index_free(&delta_entry.index);
+        psql_bm25s_index_free(&delta_entry.generation.index);
         psql_bm25s_tid_builder_free(&delta_tids);
         psql_bm25s_docid_builder_free(&deleted_doc_ids);
         psql_bm25s_builder_tokens_free(&delta_docs);
@@ -9240,13 +11893,13 @@ psql_bm25s_am_merge_textlike_delta_tokens(
     );
     for (i = 0; i < delta_state.topk.len; i++)
     {
-        delta_state.topk.doc_ids[i] += entry->index.num_docs;
+        delta_state.topk.doc_ids[i] += entry->generation.index.num_docs;
     }
 
     psql_bm25s_am_merge_search_states(state_out, &delta_state, requested_k);
 
     psql_bm25s_am_search_state_reset(&delta_state);
-    psql_bm25s_index_free(&delta_entry.index);
+    psql_bm25s_index_free(&delta_entry.generation.index);
     MemoryContextDelete(delta_mcxt);
     psql_bm25s_tid_builder_free(&delta_tids);
     psql_bm25s_docid_builder_free(&deleted_doc_ids);
@@ -9541,10 +12194,13 @@ psql_bm25s_am_expand_exact_query_term_ids(
     {
         size_t pos = psql_bm25s_am_vocab_lower_bound(entry, term->tokens[0]);
 
-        if (pos < entry->index.vocab_size &&
-            strcmp(entry->sorted_vocab[pos].token, term->tokens[0]) == 0)
+        if (pos < entry->generation.index.vocab_size &&
+            strcmp(
+                psql_bm25s_am_sorted_vocab_token(entry, pos),
+                term->tokens[0]) == 0)
         {
-            token_ids[len++] = entry->sorted_vocab[pos].token_id;
+            token_ids[len++] =
+                psql_bm25s_am_sorted_vocab_token_id(entry, pos);
         }
     }
     else
@@ -9553,13 +12209,16 @@ psql_bm25s_am_expand_exact_query_term_ids(
         {
             size_t pos = psql_bm25s_am_vocab_lower_bound(entry, term->tokens[i]);
 
-            if (pos >= entry->index.vocab_size ||
-                strcmp(entry->sorted_vocab[pos].token, term->tokens[i]) != 0)
+            if (pos >= entry->generation.index.vocab_size ||
+                strcmp(
+                    psql_bm25s_am_sorted_vocab_token(entry, pos),
+                    term->tokens[i]) != 0)
             {
                 continue;
             }
 
-            token_ids[len++] = entry->sorted_vocab[pos].token_id;
+            token_ids[len++] =
+                psql_bm25s_am_sorted_vocab_token_id(entry, pos);
         }
     }
 
@@ -9601,8 +12260,10 @@ psql_bm25s_am_expand_query_term_ids(
         {
             size_t pos = psql_bm25s_am_vocab_lower_bound(entry, term->tokens[i]);
 
-            if (pos >= entry->index.vocab_size ||
-                strcmp(entry->sorted_vocab[pos].token, term->tokens[i]) != 0)
+            if (pos >= entry->generation.index.vocab_size ||
+                strcmp(
+                    psql_bm25s_am_sorted_vocab_token(entry, pos),
+                    term->tokens[i]) != 0)
             {
                 continue;
             }
@@ -9630,7 +12291,8 @@ psql_bm25s_am_expand_query_term_ids(
                 token_ids = resized;
             }
 
-            token_ids[len++] = entry->sorted_vocab[pos].token_id;
+            token_ids[len++] =
+                psql_bm25s_am_sorted_vocab_token_id(entry, pos);
         }
 
         *token_ids_out = token_ids;
@@ -9641,15 +12303,18 @@ psql_bm25s_am_expand_query_term_ids(
     lower = psql_bm25s_am_vocab_lower_bound(entry, term->tokens[0]);
     if (term->kind == PSQL_BM25S_QUERY_TERM)
     {
-        if (lower < entry->index.vocab_size &&
-            strcmp(entry->sorted_vocab[lower].token, term->tokens[0]) == 0)
+        if (lower < entry->generation.index.vocab_size &&
+            strcmp(
+                psql_bm25s_am_sorted_vocab_token(entry, lower),
+                term->tokens[0]) == 0)
         {
             token_ids = malloc(sizeof(*token_ids));
             if (token_ids == NULL)
             {
                 return PSQL_BM25S_ERR_NOMEM;
             }
-            token_ids[0] = entry->sorted_vocab[lower].token_id;
+            token_ids[0] =
+                psql_bm25s_am_sorted_vocab_token_id(entry, lower);
             len = 1;
         }
     }
@@ -9657,13 +12322,13 @@ psql_bm25s_am_expand_query_term_ids(
     {
         size_t prefix_len = psql_bm25s_am_query_term_token_len(term, 0);
 
-        for (i = lower; i < entry->index.vocab_size; i++)
+        for (i = lower; i < entry->generation.index.vocab_size; i++)
         {
             size_t bytes;
             uint32_t *resized;
 
             if (strncmp(
-                    entry->sorted_vocab[i].token,
+                    psql_bm25s_am_sorted_vocab_token(entry, i),
                     term->tokens[0],
                     prefix_len) != 0)
             {
@@ -9690,7 +12355,8 @@ psql_bm25s_am_expand_query_term_ids(
                 token_ids = resized;
             }
 
-            token_ids[len++] = entry->sorted_vocab[i].token_id;
+            token_ids[len++] =
+                psql_bm25s_am_sorted_vocab_token_id(entry, i);
         }
     }
 
@@ -10465,9 +13131,9 @@ psql_bm25s_am_union_candidate_id_sets(
     {
         uint32_t doc_id = left_ids[i];
 
-        if (entry->candidate_workspace[doc_id] == 0)
+        if (entry->workspace.candidate_workspace[doc_id] == 0)
         {
-            entry->candidate_workspace[doc_id] = 1;
+            entry->workspace.candidate_workspace[doc_id] = 1;
             candidate_ids[candidate_len++] = doc_id;
         }
     }
@@ -10475,15 +13141,15 @@ psql_bm25s_am_union_candidate_id_sets(
     {
         uint32_t doc_id = right_ids[i];
 
-        if (entry->candidate_workspace[doc_id] == 0)
+        if (entry->workspace.candidate_workspace[doc_id] == 0)
         {
-            entry->candidate_workspace[doc_id] = 1;
+            entry->workspace.candidate_workspace[doc_id] = 1;
             candidate_ids[candidate_len++] = doc_id;
         }
     }
     for (i = 0; i < candidate_len; i++)
     {
-        entry->candidate_workspace[candidate_ids[i]] = 0;
+        entry->workspace.candidate_workspace[candidate_ids[i]] = 0;
     }
 
     *candidate_ids_out = candidate_ids;
@@ -10545,20 +13211,20 @@ psql_bm25s_am_intersect_candidate_id_sets(
     psql_bm25s_am_cache_ensure_candidate_workspace(entry);
     for (i = 0; i < probe_len; i++)
     {
-        entry->candidate_workspace[probe_ids[i]] = 1;
+        entry->workspace.candidate_workspace[probe_ids[i]] = 1;
     }
     for (i = 0; i < seed_len; i++)
     {
         uint32_t doc_id = seed_ids[i];
 
-        if (entry->candidate_workspace[doc_id] == 1)
+        if (entry->workspace.candidate_workspace[doc_id] == 1)
         {
             candidate_ids[candidate_len++] = doc_id;
         }
     }
     for (i = 0; i < probe_len; i++)
     {
-        entry->candidate_workspace[probe_ids[i]] = 0;
+        entry->workspace.candidate_workspace[probe_ids[i]] = 0;
     }
 
     *candidate_ids_out = candidate_ids;
@@ -10761,18 +13427,18 @@ psql_bm25s_am_collect_phrase_term_candidate_ids(
         for (i = 1; i < token_len; i++)
         {
             uint32_t token_id = ordered_token_ids[i];
-            uint64_t token_span = token_id < entry->index.vocab_size ?
-                (entry->index.indptr[token_id + 1] -
-                 entry->index.indptr[token_id]) :
+            uint64_t token_span = token_id < entry->generation.index.vocab_size ?
+                (entry->generation.index.indptr[token_id + 1] -
+                 entry->generation.index.indptr[token_id]) :
                 UINT64_MAX;
             size_t j = i;
 
             while (j > 0)
             {
                 uint32_t prev_id = ordered_token_ids[j - 1];
-                uint64_t prev_span = prev_id < entry->index.vocab_size ?
-                    (entry->index.indptr[prev_id + 1] -
-                     entry->index.indptr[prev_id]) :
+                uint64_t prev_span = prev_id < entry->generation.index.vocab_size ?
+                    (entry->generation.index.indptr[prev_id + 1] -
+                     entry->generation.index.indptr[prev_id]) :
                     UINT64_MAX;
 
                 if (prev_span <= token_span)
@@ -10802,14 +13468,14 @@ psql_bm25s_am_collect_phrase_term_candidate_ids(
             uint64_t j;
             size_t write_len = 0;
 
-            if (token_id >= entry->index.vocab_size)
+            if (token_id >= entry->generation.index.vocab_size)
             {
                 candidate_len = 0;
                 break;
             }
 
-            start = entry->index.indptr[token_id];
-            end = entry->index.indptr[token_id + 1];
+            start = entry->generation.index.indptr[token_id];
+            end = entry->generation.index.indptr[token_id + 1];
             if (start == end)
             {
                 candidate_len = 0;
@@ -10819,13 +13485,13 @@ psql_bm25s_am_collect_phrase_term_candidate_ids(
             psql_bm25s_am_cache_ensure_candidate_workspace(entry);
             for (j = start; j < end; j++)
             {
-                entry->candidate_workspace[entry->index.indices[j]] = 1;
+                entry->workspace.candidate_workspace[entry->generation.index.indices[j]] = 1;
             }
             for (j = 0; j < candidate_len; j++)
             {
                 uint32_t doc_id = candidate_ids[j];
 
-                if (entry->candidate_workspace[doc_id] == 0)
+                if (entry->workspace.candidate_workspace[doc_id] == 0)
                 {
                     continue;
                 }
@@ -10833,7 +13499,7 @@ psql_bm25s_am_collect_phrase_term_candidate_ids(
             }
             for (j = start; j < end; j++)
             {
-                entry->candidate_workspace[entry->index.indices[j]] = 0;
+                entry->workspace.candidate_workspace[entry->generation.index.indices[j]] = 0;
             }
             candidate_len = write_len;
         }
@@ -10991,10 +13657,10 @@ psql_bm25s_am_prepare_filtered_query_search_state(
 
     weight_mask = psql_bm25s_array_read_weight_mask(
         weight_mask_array,
-        entry->index.num_docs
+        entry->generation.index.num_docs
     );
     status = psql_bm25s_scores_from_ids(
-        &entry->index,
+        &entry->generation.index,
         plan->positive_ids,
         plan->positive_len,
         weight_mask,
@@ -11035,7 +13701,7 @@ psql_bm25s_am_prepare_filtered_query_search_state(
 
     psql_bm25s_am_visibility_begin(heapRelation, &visibility);
     psql_bm25s_am_collect_visible_hits(
-        entry->doc_tids,
+        entry->generation.doc_tids,
         &ranked,
         requested_k,
         &visibility,
@@ -11073,7 +13739,7 @@ psql_bm25s_am_prepare_filtered_query_search_state(
         psql_bm25s_topk_result_free(&state_out->topk);
         memset(state_out, 0, sizeof(*state_out));
         psql_bm25s_am_collect_visible_hits(
-            entry->doc_tids,
+            entry->generation.doc_tids,
             &ranked,
             requested_k,
             &visibility,
@@ -11925,7 +14591,7 @@ psql_bm25s_am_collect_verified_hits(
                 natts,
                 source_type,
                 &text_options,
-                &entry->doc_tids[doc_id],
+                &entry->generation.doc_tids[doc_id],
                 GetActiveSnapshot(),
                 &doc))
         {
@@ -11941,7 +14607,7 @@ psql_bm25s_am_collect_verified_hits(
             psql_bm25s_am_append_search_hit(
                 state_out,
                 accepted,
-                &entry->doc_tids[doc_id],
+                &entry->generation.doc_tids[doc_id],
                 doc_id,
                 ranked->scores[i]
             );
@@ -11989,10 +14655,10 @@ psql_bm25s_am_prepare_verified_query_search_state_with_candidates(
 
     weight_mask = psql_bm25s_array_read_weight_mask(
         weight_mask_array,
-        entry->index.num_docs
+        entry->generation.index.num_docs
     );
     status = psql_bm25s_scores_from_ids(
-        &entry->index,
+        &entry->generation.index,
         query_ids,
         query_len,
         weight_mask,
@@ -12110,7 +14776,7 @@ psql_bm25s_am_prepare_verified_query_search_state(
     if (query_len == 0)
     {
         if (!psql_bm25s_am_checked_mul_size(
-                entry->index.num_docs,
+                entry->generation.index.num_docs,
                 sizeof(*all_doc_ids),
                 &bytes))
         {
@@ -12121,7 +14787,7 @@ psql_bm25s_am_prepare_verified_query_search_state(
         {
             psql_bm25s_am_oom();
         }
-        for (i = 0; i < entry->index.num_docs; i++)
+        for (i = 0; i < entry->generation.index.num_docs; i++)
         {
             all_doc_ids[i] = (uint32_t) i;
         }
@@ -12132,7 +14798,7 @@ psql_bm25s_am_prepare_verified_query_search_state(
             heapRelation,
             query,
             all_doc_ids,
-            entry->index.num_docs,
+            entry->generation.index.num_docs,
             query_ids,
             query_len,
             weight_mask_array,
@@ -12304,13 +14970,13 @@ psql_bm25s_am_collect_candidate_ids_from_query_ids(
 
     if (query_len == 0)
     {
-        if (!all_docs_if_empty || entry->index.num_docs == 0)
+        if (!all_docs_if_empty || entry->generation.index.num_docs == 0)
         {
             return;
         }
 
         if (!psql_bm25s_am_checked_mul_size(
-                entry->index.num_docs,
+                entry->generation.index.num_docs,
                 sizeof(*candidate_ids),
                 &bytes))
         {
@@ -12321,13 +14987,13 @@ psql_bm25s_am_collect_candidate_ids_from_query_ids(
         {
             psql_bm25s_am_oom();
         }
-        for (i = 0; i < entry->index.num_docs; i++)
+        for (i = 0; i < entry->generation.index.num_docs; i++)
         {
             candidate_ids[i] = (uint32_t) i;
         }
 
         *candidate_ids_out = candidate_ids;
-        *candidate_len_out = entry->index.num_docs;
+        *candidate_len_out = entry->generation.index.num_docs;
         return;
     }
 
@@ -12341,31 +15007,31 @@ psql_bm25s_am_collect_candidate_ids_from_query_ids(
         uint64_t end;
         uint64_t pos;
 
-        if (token_id >= entry->index.vocab_size)
+        if (token_id >= entry->generation.index.vocab_size)
         {
             continue;
         }
 
-        start = entry->index.indptr[token_id];
-        end = entry->index.indptr[token_id + 1];
+        start = entry->generation.index.indptr[token_id];
+        end = entry->generation.index.indptr[token_id + 1];
         for (pos = start; pos < end; pos++)
         {
-            uint32_t doc_id = entry->index.indices[pos];
+            uint32_t doc_id = entry->generation.index.indices[pos];
 
-            if (entry->score_workspace[doc_id] != 0.0f)
+            if (entry->workspace.score_workspace[doc_id] != 0.0f)
             {
                 continue;
             }
 
-            entry->score_workspace[doc_id] = 1.0f;
-            entry->touched_doc_ids[entry->touched_doc_len++] = doc_id;
+            entry->workspace.score_workspace[doc_id] = 1.0f;
+            entry->workspace.touched_doc_ids[entry->workspace.touched_doc_len++] = doc_id;
         }
     }
 
-    if (entry->touched_doc_len > 0)
+    if (entry->workspace.touched_doc_len > 0)
     {
         if (!psql_bm25s_am_checked_mul_size(
-                entry->touched_doc_len,
+                entry->workspace.touched_doc_len,
                 sizeof(*candidate_ids),
                 &bytes))
         {
@@ -12379,9 +15045,9 @@ psql_bm25s_am_collect_candidate_ids_from_query_ids(
             psql_bm25s_am_oom();
         }
 
-        for (i = 0; i < entry->touched_doc_len; i++)
+        for (i = 0; i < entry->workspace.touched_doc_len; i++)
         {
-            candidate_ids[candidate_len++] = entry->touched_doc_ids[i];
+            candidate_ids[candidate_len++] = entry->workspace.touched_doc_ids[i];
         }
     }
 
@@ -12493,7 +15159,7 @@ psql_bm25s_am_collect_query_candidate_ids(
             psql_bm25s_am_cache_ensure_candidate_workspace(entry);
             for (i = 0; i < must_candidate_len; i++)
             {
-                entry->candidate_workspace[must_candidate_ids[i]] = 1;
+                entry->workspace.candidate_workspace[must_candidate_ids[i]] = 1;
             }
 
             for (clause_index = 0; clause_index < plan->len; clause_index++)
@@ -12510,17 +15176,17 @@ psql_bm25s_am_collect_query_candidate_ids(
                 for (j = 0; j < clause->len; j++)
                 {
                     uint32_t token_id = clause->token_ids[j];
-                    uint64_t start = entry->index.indptr[token_id];
-                    uint64_t end = entry->index.indptr[token_id + 1];
+                    uint64_t start = entry->generation.index.indptr[token_id];
+                    uint64_t end = entry->generation.index.indptr[token_id + 1];
                     uint64_t pos;
 
                     for (pos = start; pos < end; pos++)
                     {
-                        uint32_t doc_id = entry->index.indices[pos];
+                        uint32_t doc_id = entry->generation.index.indices[pos];
 
-                        if (entry->candidate_workspace[doc_id] == 1)
+                        if (entry->workspace.candidate_workspace[doc_id] == 1)
                         {
-                            entry->candidate_workspace[doc_id] = 2;
+                            entry->workspace.candidate_workspace[doc_id] = 2;
                         }
                     }
                 }
@@ -12530,11 +15196,11 @@ psql_bm25s_am_collect_query_candidate_ids(
             {
                 uint32_t doc_id = must_candidate_ids[i];
 
-                if (entry->candidate_workspace[doc_id] == 1)
+                if (entry->workspace.candidate_workspace[doc_id] == 1)
                 {
                     must_candidate_ids[kept_len++] = doc_id;
                 }
-                entry->candidate_workspace[doc_id] = 0;
+                entry->workspace.candidate_workspace[doc_id] = 0;
             }
 
             *candidate_ids_out = must_candidate_ids;
@@ -12571,13 +15237,13 @@ psql_bm25s_am_collect_query_candidate_ids(
             {
                 uint32_t token_id = clause->token_ids[j];
 
-                if (token_id >= entry->index.vocab_size)
+                if (token_id >= entry->generation.index.vocab_size)
                 {
                     continue;
                 }
                 clause_span += (size_t)
-                    (entry->index.indptr[token_id + 1] -
-                     entry->index.indptr[token_id]);
+                    (entry->generation.index.indptr[token_id + 1] -
+                     entry->generation.index.indptr[token_id]);
             }
 
             if (first_must == NULL)
@@ -12625,7 +15291,7 @@ psql_bm25s_am_collect_query_candidate_ids(
             psql_bm25s_am_cache_ensure_candidate_workspace(entry);
             for (i = 0; i < seed_candidate_len; i++)
             {
-                entry->candidate_workspace[seed_candidate_ids[i]] = 1;
+                entry->workspace.candidate_workspace[seed_candidate_ids[i]] = 1;
             }
 
             for (j = 0; j < probe_clause->len; j++)
@@ -12635,20 +15301,20 @@ psql_bm25s_am_collect_query_candidate_ids(
                 uint64_t end;
                 uint64_t pos;
 
-                if (token_id >= entry->index.vocab_size)
+                if (token_id >= entry->generation.index.vocab_size)
                 {
                     continue;
                 }
 
-                start = entry->index.indptr[token_id];
-                end = entry->index.indptr[token_id + 1];
+                start = entry->generation.index.indptr[token_id];
+                end = entry->generation.index.indptr[token_id + 1];
                 for (pos = start; pos < end; pos++)
                 {
-                    uint32_t doc_id = entry->index.indices[pos];
+                    uint32_t doc_id = entry->generation.index.indices[pos];
 
-                    if (entry->candidate_workspace[doc_id] == 1)
+                    if (entry->workspace.candidate_workspace[doc_id] == 1)
                     {
-                        entry->candidate_workspace[doc_id] = 2;
+                        entry->workspace.candidate_workspace[doc_id] = 2;
                     }
                 }
             }
@@ -12657,11 +15323,11 @@ psql_bm25s_am_collect_query_candidate_ids(
             {
                 uint32_t doc_id = seed_candidate_ids[i];
 
-                if (entry->candidate_workspace[doc_id] == 2)
+                if (entry->workspace.candidate_workspace[doc_id] == 2)
                 {
                     seed_candidate_ids[kept_len++] = doc_id;
                 }
-                entry->candidate_workspace[doc_id] = 0;
+                entry->workspace.candidate_workspace[doc_id] = 0;
             }
 
             *candidate_ids_out = seed_candidate_ids;
@@ -12726,13 +15392,13 @@ psql_bm25s_am_collect_query_candidate_ids(
             {
                 uint32_t token_id = clause->token_ids[j];
 
-                if (token_id >= entry->index.vocab_size)
+                if (token_id >= entry->generation.index.vocab_size)
                 {
                     continue;
                 }
                 clause_span += (size_t)
-                    (entry->index.indptr[token_id + 1] -
-                     entry->index.indptr[token_id]);
+                    (entry->generation.index.indptr[token_id + 1] -
+                     entry->generation.index.indptr[token_id]);
             }
 
             must_clauses[must_index] = clause;
@@ -12787,7 +15453,7 @@ psql_bm25s_am_collect_query_candidate_ids(
                 psql_bm25s_am_cache_ensure_candidate_workspace(entry);
                 for (i = 0; i < intersection_candidate_len; i++)
                 {
-                    entry->candidate_workspace[
+                    entry->workspace.candidate_workspace[
                         intersection_candidate_ids[i]
                     ] = 1;
                 }
@@ -12809,20 +15475,20 @@ psql_bm25s_am_collect_query_candidate_ids(
                         uint64_t end;
                         uint64_t pos;
 
-                        if (token_id >= entry->index.vocab_size)
+                        if (token_id >= entry->generation.index.vocab_size)
                         {
                             continue;
                         }
 
-                        start = entry->index.indptr[token_id];
-                        end = entry->index.indptr[token_id + 1];
+                        start = entry->generation.index.indptr[token_id];
+                        end = entry->generation.index.indptr[token_id + 1];
                         for (pos = start; pos < end; pos++)
                         {
-                            uint32_t doc_id = entry->index.indices[pos];
+                            uint32_t doc_id = entry->generation.index.indices[pos];
 
-                            if (entry->candidate_workspace[doc_id] == 1)
+                            if (entry->workspace.candidate_workspace[doc_id] == 1)
                             {
-                                entry->candidate_workspace[doc_id] = 2;
+                                entry->workspace.candidate_workspace[doc_id] = 2;
                             }
                         }
                     }
@@ -12831,14 +15497,14 @@ psql_bm25s_am_collect_query_candidate_ids(
                     {
                         uint32_t doc_id = intersection_candidate_ids[i];
 
-                        if (entry->candidate_workspace[doc_id] == 2)
+                        if (entry->workspace.candidate_workspace[doc_id] == 2)
                         {
                             intersection_candidate_ids[kept_len++] = doc_id;
-                            entry->candidate_workspace[doc_id] = 1;
+                            entry->workspace.candidate_workspace[doc_id] = 1;
                         }
                         else
                         {
-                            entry->candidate_workspace[doc_id] = 0;
+                            entry->workspace.candidate_workspace[doc_id] = 0;
                         }
                     }
                     intersection_candidate_len = kept_len;
@@ -12846,7 +15512,7 @@ psql_bm25s_am_collect_query_candidate_ids(
 
                 for (i = 0; i < intersection_candidate_len; i++)
                 {
-                    entry->candidate_workspace[
+                    entry->workspace.candidate_workspace[
                         intersection_candidate_ids[i]
                     ] = 0;
                 }
@@ -12869,13 +15535,13 @@ psql_bm25s_am_collect_query_candidate_ids(
     if (plan->must_clause_count > 0)
     {
         if (!psql_bm25s_am_checked_mul_size(
-                entry->index.num_docs,
+                entry->generation.index.num_docs,
                 sizeof(*must_counts),
                 &bytes))
         {
             psql_bm25s_am_oom();
         }
-        must_counts = calloc(entry->index.num_docs, sizeof(*must_counts));
+        must_counts = calloc(entry->generation.index.num_docs, sizeof(*must_counts));
         last_must_clause = malloc(bytes);
         if (must_counts == NULL || last_must_clause == NULL)
         {
@@ -12888,7 +15554,7 @@ psql_bm25s_am_collect_query_candidate_ids(
 
     if (plan->has_must_not)
     {
-        excluded = calloc(entry->index.num_docs, sizeof(*excluded));
+        excluded = calloc(entry->generation.index.num_docs, sizeof(*excluded));
         if (excluded == NULL)
         {
             free(must_counts);
@@ -12914,19 +15580,19 @@ psql_bm25s_am_collect_query_candidate_ids(
         for (j = 0; j < clause->len; j++)
         {
             uint32_t token_id = clause->token_ids[j];
-            uint64_t start = entry->index.indptr[token_id];
-            uint64_t end = entry->index.indptr[token_id + 1];
+            uint64_t start = entry->generation.index.indptr[token_id];
+            uint64_t end = entry->generation.index.indptr[token_id + 1];
             uint64_t pos;
 
             for (pos = start; pos < end; pos++)
             {
-                uint32_t doc_id = entry->index.indices[pos];
+                uint32_t doc_id = entry->generation.index.indices[pos];
 
                 if (clause->occur != PSQL_BM25S_QUERY_MUST_NOT &&
-                    entry->score_workspace[doc_id] == 0.0f)
+                    entry->workspace.score_workspace[doc_id] == 0.0f)
                 {
-                    entry->score_workspace[doc_id] = 1.0f;
-                    entry->touched_doc_ids[entry->touched_doc_len++] = doc_id;
+                    entry->workspace.score_workspace[doc_id] = 1.0f;
+                    entry->workspace.touched_doc_ids[entry->workspace.touched_doc_len++] = doc_id;
                 }
 
                 if (clause->occur == PSQL_BM25S_QUERY_MUST_NOT)
@@ -12943,10 +15609,10 @@ psql_bm25s_am_collect_query_candidate_ids(
         }
     }
 
-    if (entry->touched_doc_len > 0)
+    if (entry->workspace.touched_doc_len > 0)
     {
         if (!psql_bm25s_am_checked_mul_size(
-                entry->touched_doc_len,
+                entry->workspace.touched_doc_len,
                 sizeof(*candidate_ids),
                 &bytes))
         {
@@ -12967,9 +15633,9 @@ psql_bm25s_am_collect_query_candidate_ids(
         }
     }
 
-    for (i = 0; i < entry->touched_doc_len; i++)
+    for (i = 0; i < entry->workspace.touched_doc_len; i++)
     {
-        uint32_t doc_id = entry->touched_doc_ids[i];
+        uint32_t doc_id = entry->workspace.touched_doc_ids[i];
 
         if (excluded != NULL && excluded[doc_id])
         {
@@ -13668,12 +16334,12 @@ psql_bm25s_am_should_use_candidate_restricted_sparse(
     {
         return false;
     }
-    if (candidate_len >= (size_t) entry->index.num_docs)
+    if (candidate_len >= (size_t) entry->generation.index.num_docs)
     {
         return false;
     }
 
-    return candidate_len <= ((size_t) entry->index.num_docs / 2);
+    return candidate_len <= ((size_t) entry->generation.index.num_docs / 2);
 }
 
 static void
@@ -13717,7 +16383,7 @@ psql_bm25s_am_rank_candidate_ids(
         psql_bm25s_am_cache_reset_sparse_workspace(entry);
         for (i = 0; i < candidate_len; i++)
         {
-            entry->candidate_workspace[candidate_ids[i]] = 1;
+            entry->workspace.candidate_workspace[candidate_ids[i]] = 1;
         }
         for (i = 0; i < query_len; i++)
         {
@@ -13726,34 +16392,34 @@ psql_bm25s_am_rank_candidate_ids(
             uint64_t end;
             uint64_t j;
 
-            if (token_id >= entry->index.vocab_size)
+            if (token_id >= entry->generation.index.vocab_size)
             {
                 continue;
             }
 
-            start = entry->index.indptr[token_id];
-            end = entry->index.indptr[token_id + 1];
+            start = entry->generation.index.indptr[token_id];
+            end = entry->generation.index.indptr[token_id + 1];
             for (j = start; j < end; j++)
             {
-                uint32_t doc_id = entry->index.indices[j];
+                uint32_t doc_id = entry->generation.index.indices[j];
 
-                if (entry->candidate_workspace[doc_id] == 0)
+                if (entry->workspace.candidate_workspace[doc_id] == 0)
                 {
                     continue;
                 }
-                if (entry->score_workspace[doc_id] == 0.0f)
+                if (entry->workspace.score_workspace[doc_id] == 0.0f)
                 {
-                    entry->touched_doc_ids[entry->touched_doc_len++] = doc_id;
+                    entry->workspace.touched_doc_ids[entry->workspace.touched_doc_len++] = doc_id;
                 }
-                entry->score_workspace[doc_id] += entry->index.data[j];
+                entry->workspace.score_workspace[doc_id] += entry->generation.index.data[j];
             }
         }
 
-        if (entry->touched_doc_len == 0)
+        if (entry->workspace.touched_doc_len == 0)
         {
             for (i = 0; i < candidate_len; i++)
             {
-                entry->candidate_workspace[candidate_ids[i]] = 0;
+                entry->workspace.candidate_workspace[candidate_ids[i]] = 0;
             }
             psql_bm25s_am_cache_reset_sparse_workspace(entry);
             psql_bm25s_am_init_zero_score_ranked(
@@ -13765,10 +16431,10 @@ psql_bm25s_am_rank_candidate_ids(
         }
 
         status = psql_bm25s_topk_subset(
-            entry->score_workspace,
-            entry->touched_doc_ids,
-            entry->touched_doc_len,
-            entry->touched_doc_len,
+            entry->workspace.score_workspace,
+            entry->workspace.touched_doc_ids,
+            entry->workspace.touched_doc_len,
+            entry->workspace.touched_doc_len,
             true,
             false,
             &positive_ranked
@@ -13777,7 +16443,7 @@ psql_bm25s_am_rank_candidate_ids(
         {
             for (i = 0; i < candidate_len; i++)
             {
-                entry->candidate_workspace[candidate_ids[i]] = 0;
+                entry->workspace.candidate_workspace[candidate_ids[i]] = 0;
             }
             psql_bm25s_am_cache_reset_sparse_workspace(entry);
             ereport(ERROR, (errmsg("failed to rank filtered ordered scan: %s",
@@ -13796,11 +16462,11 @@ psql_bm25s_am_rank_candidate_ids(
         {
             uint32_t doc_id = candidate_ids[i];
 
-            if (entry->score_workspace[doc_id] == 0.0f)
+            if (entry->workspace.score_workspace[doc_id] == 0.0f)
             {
                 ranked_out->doc_ids[positive_len++] = doc_id;
             }
-            entry->candidate_workspace[doc_id] = 0;
+            entry->workspace.candidate_workspace[doc_id] = 0;
         }
         if (positive_len > positive_ranked.len)
         {
@@ -13821,7 +16487,7 @@ psql_bm25s_am_rank_candidate_ids(
         float *scores = NULL;
 
         status = psql_bm25s_scores_from_ids(
-            &entry->index,
+            &entry->generation.index,
             query_ids,
             query_len,
             NULL,
@@ -13886,7 +16552,7 @@ psql_bm25s_am_rank_candidate_ids_prefix(
         psql_bm25s_am_cache_reset_sparse_workspace(entry);
         for (i = 0; i < candidate_len; i++)
         {
-            entry->candidate_workspace[candidate_ids[i]] = 1;
+            entry->workspace.candidate_workspace[candidate_ids[i]] = 1;
         }
         for (i = 0; i < query_len; i++)
         {
@@ -13895,39 +16561,39 @@ psql_bm25s_am_rank_candidate_ids_prefix(
             uint64_t end;
             uint64_t j;
 
-            if (token_id >= entry->index.vocab_size)
+            if (token_id >= entry->generation.index.vocab_size)
             {
                 continue;
             }
 
-            start = entry->index.indptr[token_id];
-            end = entry->index.indptr[token_id + 1];
+            start = entry->generation.index.indptr[token_id];
+            end = entry->generation.index.indptr[token_id + 1];
             for (j = start; j < end; j++)
             {
-                uint32_t doc_id = entry->index.indices[j];
+                uint32_t doc_id = entry->generation.index.indices[j];
 
-                if (entry->candidate_workspace[doc_id] == 0)
+                if (entry->workspace.candidate_workspace[doc_id] == 0)
                 {
                     continue;
                 }
-                if (entry->score_workspace[doc_id] == 0.0f)
+                if (entry->workspace.score_workspace[doc_id] == 0.0f)
                 {
-                    entry->touched_doc_ids[entry->touched_doc_len++] = doc_id;
+                    entry->workspace.touched_doc_ids[entry->workspace.touched_doc_len++] = doc_id;
                 }
-                entry->score_workspace[doc_id] += entry->index.data[j];
+                entry->workspace.score_workspace[doc_id] += entry->generation.index.data[j];
             }
         }
 
         psql_bm25s_am_init_ranked_storage(wanted, ranked_out);
-        if (entry->touched_doc_len > 0)
+        if (entry->workspace.touched_doc_len > 0)
         {
             psql_bm25s_status status;
-            size_t positive_wanted = Min(wanted, entry->touched_doc_len);
+            size_t positive_wanted = Min(wanted, entry->workspace.touched_doc_len);
 
             status = psql_bm25s_topk_subset(
-                entry->score_workspace,
-                entry->touched_doc_ids,
-                entry->touched_doc_len,
+                entry->workspace.score_workspace,
+                entry->workspace.touched_doc_ids,
+                entry->workspace.touched_doc_len,
                 positive_wanted,
                 true,
                 false,
@@ -13937,7 +16603,7 @@ psql_bm25s_am_rank_candidate_ids_prefix(
             {
                 for (i = 0; i < candidate_len; i++)
                 {
-                    entry->candidate_workspace[candidate_ids[i]] = 0;
+                    entry->workspace.candidate_workspace[candidate_ids[i]] = 0;
                 }
                 psql_bm25s_am_cache_reset_sparse_workspace(entry);
                 psql_bm25s_topk_result_free(ranked_out);
@@ -13957,7 +16623,7 @@ psql_bm25s_am_rank_candidate_ids_prefix(
         {
             uint32_t doc_id = candidate_ids[i];
 
-            if (entry->score_workspace[doc_id] > 0.0f)
+            if (entry->workspace.score_workspace[doc_id] > 0.0f)
             {
                 continue;
             }
@@ -13970,7 +16636,7 @@ psql_bm25s_am_rank_candidate_ids_prefix(
 
         for (i = 0; i < candidate_len; i++)
         {
-            entry->candidate_workspace[candidate_ids[i]] = 0;
+            entry->workspace.candidate_workspace[candidate_ids[i]] = 0;
         }
         psql_bm25s_am_cache_reset_sparse_workspace(entry);
         return;
@@ -13981,7 +16647,7 @@ psql_bm25s_am_rank_candidate_ids_prefix(
         psql_bm25s_status status;
 
         status = psql_bm25s_scores_from_ids(
-            &entry->index,
+            &entry->generation.index,
             query_ids,
             query_len,
             NULL,
@@ -14876,6 +17542,283 @@ psql_bm25s_tokenize_text_sql(PG_FUNCTION_ARGS)
     PG_RETURN_ARRAYTYPE_P(result);
 }
 
+PG_FUNCTION_INFO_V1(psql_bm25s_generation_cache_clear);
+Datum
+psql_bm25s_generation_cache_clear(PG_FUNCTION_ARGS)
+{
+    char dir_path[MAXPGPATH];
+    DIR *dir;
+    struct dirent *de;
+    int cleared = 0;
+    int written;
+
+    psql_bm25s_am_cache_reset_all();
+    if (psql_bm25s_am_shared_preload_available())
+    {
+        int i;
+
+        SpinLockAcquire(&psql_bm25s_shared_preload->mutex);
+        for (i = 0; i < PSQL_BM25S_AM_SHARED_PRELOAD_MAX_ENTRIES; i++)
+        {
+            if (psql_bm25s_shared_preload->entries[i].in_use)
+            {
+                memset(
+                    &psql_bm25s_shared_preload->entries[i],
+                    0,
+                    sizeof(psql_bm25s_shared_preload->entries[i])
+                );
+                cleared++;
+            }
+        }
+        SpinLockRelease(&psql_bm25s_shared_preload->mutex);
+    }
+
+    written = snprintf(
+        dir_path,
+        sizeof(dir_path),
+        "%s/psql_bm25s_generation_cache",
+        DataDir
+    );
+    if (written <= 0 || (size_t) written >= sizeof(dir_path))
+    {
+        ereport(ERROR, (errmsg("psql_bm25s generation cache path is too long")));
+    }
+
+    dir = opendir(dir_path);
+    if (dir == NULL)
+    {
+        if (errno == ENOENT)
+        {
+            PG_RETURN_INT32(0);
+        }
+        ereport(
+            ERROR,
+            (
+                errcode_for_file_access(),
+                errmsg("could not open psql_bm25s generation cache directory")
+            )
+        );
+    }
+
+    while ((de = readdir(dir)) != NULL)
+    {
+        psql_bm25s_am_generation_descriptor descriptor;
+        char path[MAXPGPATH];
+        size_t name_len = strlen(de->d_name);
+        bool descriptor_file;
+        bool tmp_descriptor_file;
+        bool lock_file;
+        bool failure_file;
+
+        descriptor_file =
+            name_len >= 6 && strcmp(de->d_name + name_len - 5, ".desc") == 0;
+        tmp_descriptor_file =
+            name_len >= 10 &&
+            strcmp(de->d_name + name_len - 4, ".tmp") == 0 &&
+            strstr(de->d_name, ".desc.") != NULL;
+        lock_file =
+            name_len >= 6 && strcmp(de->d_name + name_len - 5, ".lock") == 0;
+        failure_file =
+            name_len >= 6 && strcmp(de->d_name + name_len - 5, ".fail") == 0;
+        if (!descriptor_file &&
+            !tmp_descriptor_file &&
+            !lock_file &&
+            !failure_file)
+        {
+            continue;
+        }
+        written = snprintf(path, sizeof(path), "%s/%s", dir_path, de->d_name);
+        if (written <= 0 || (size_t) written >= sizeof(path))
+        {
+            continue;
+        }
+        if (tmp_descriptor_file || lock_file || failure_file)
+        {
+            if (unlink(path) == 0 || errno == ENOENT)
+            {
+                cleared++;
+            }
+            continue;
+        }
+        if (!psql_bm25s_am_generation_descriptor_read_file(
+                path,
+                &descriptor))
+        {
+            if (unlink(path) == 0 || errno == ENOENT)
+            {
+                cleared++;
+            }
+            continue;
+        }
+        PG_TRY();
+        {
+            dsm_unpin_segment(descriptor.handle);
+        }
+        PG_CATCH();
+        {
+            FlushErrorState();
+        }
+        PG_END_TRY();
+
+        if (unlink(path) == 0 || errno == ENOENT)
+        {
+            cleared++;
+        }
+    }
+    closedir(dir);
+
+    PG_RETURN_INT32(cleared);
+}
+
+PG_FUNCTION_INFO_V1(psql_bm25s_generation_cache_state);
+Datum
+psql_bm25s_generation_cache_state(PG_FUNCTION_ARGS)
+{
+    Oid index_oid = PG_GETARG_OID(0);
+    Relation indexRelation;
+    psql_bm25s_am_meta_page meta;
+    psql_bm25s_am_generation_descriptor descriptor;
+    char path[MAXPGPATH];
+    struct stat st;
+    bool dsm_share_eligible;
+    bool share_required;
+    bool descriptor_present = false;
+    bool descriptor_valid = false;
+    bool shared_preload_available;
+    Size shared_preload_arena_size = 0;
+    Size shared_preload_used = 0;
+    int shared_preload_entries = 0;
+    int shared_preload_ready_entries = 0;
+    Size mapped_size = 0;
+    text *result;
+    char *state;
+
+    psql_bm25s_init_reloptions();
+    indexRelation = index_open(index_oid, AccessShareLock);
+    psql_bm25s_am_require_index_relation(indexRelation);
+    psql_bm25s_am_read_meta(indexRelation, &meta);
+
+    dsm_share_eligible = psql_bm25s_am_generation_dsm_share_eligible(&meta);
+    share_required = psql_bm25s_am_generation_share_required(&meta);
+    if (psql_bm25s_am_generation_descriptor_path(
+            indexRelation,
+            &meta,
+            path,
+            sizeof(path)))
+    {
+        descriptor_present = stat(path, &st) == 0;
+        descriptor_valid = psql_bm25s_am_generation_descriptor_read(
+            indexRelation,
+            &meta,
+            &descriptor
+        );
+        if (descriptor_valid)
+        {
+            mapped_size = descriptor.mapped_size;
+        }
+    }
+    shared_preload_available = psql_bm25s_am_shared_preload_available();
+    if (shared_preload_available)
+    {
+        int i;
+
+        SpinLockAcquire(&psql_bm25s_shared_preload->mutex);
+        shared_preload_arena_size = psql_bm25s_shared_preload->arena_size;
+        shared_preload_used = psql_bm25s_shared_preload->used;
+        for (i = 0; i < PSQL_BM25S_AM_SHARED_PRELOAD_MAX_ENTRIES; i++)
+        {
+            if (psql_bm25s_shared_preload->entries[i].in_use)
+            {
+                shared_preload_entries++;
+                if (psql_bm25s_shared_preload->entries[i].ready)
+                {
+                    shared_preload_ready_entries++;
+                }
+            }
+        }
+        SpinLockRelease(&psql_bm25s_shared_preload->mutex);
+    }
+
+    state = psprintf(
+        "psql_bm25s_generation_cache_state("
+        "cache_epoch=%llu, "
+        "share_eligible=%s, "
+        "share_required=%s, "
+        "descriptor_present=%s, "
+        "descriptor_valid=%s, "
+        "mapped_size=%zu, "
+        "shared_preload_configured_mb=%d, "
+        "shared_preload_available=%s, "
+        "shared_preload_arena_size=%zu, "
+        "shared_preload_used=%zu, "
+        "shared_preload_entries=%d, "
+        "shared_preload_ready_entries=%d, "
+        "index_bytes=%llu, "
+        "docs=%u, "
+        "locator=%u/%u/%u)",
+        (unsigned long long) meta.cache_epoch,
+        dsm_share_eligible ? "true" : "false",
+        share_required ? "true" : "false",
+        descriptor_present ? "true" : "false",
+        descriptor_valid ? "true" : "false",
+        (size_t) mapped_size,
+        psql_bm25s_shared_generation_cache_size_mb,
+        shared_preload_available ? "true" : "false",
+        (size_t) shared_preload_arena_size,
+        (size_t) shared_preload_used,
+        shared_preload_entries,
+        shared_preload_ready_entries,
+        (unsigned long long) meta.index_bytes_len,
+        meta.num_docs,
+        indexRelation->rd_locator.spcOid,
+        indexRelation->rd_locator.dbOid,
+        indexRelation->rd_locator.relNumber
+    );
+    result = cstring_to_text(state);
+    pfree(state);
+    index_close(indexRelation, AccessShareLock);
+
+    PG_RETURN_TEXT_P(result);
+}
+
+PG_FUNCTION_INFO_V1(psql_bm25s_generation_cache_preload);
+Datum
+psql_bm25s_generation_cache_preload(PG_FUNCTION_ARGS)
+{
+    Oid index_oid = PG_GETARG_OID(0);
+    Relation indexRelation;
+    psql_bm25s_am_meta_page meta;
+    psql_bm25s_am_cache_entry *entry;
+    const char *tier;
+    text *result;
+    char *state;
+
+    psql_bm25s_init_reloptions();
+    indexRelation = index_open(index_oid, AccessShareLock);
+    psql_bm25s_am_require_index_relation(indexRelation);
+    psql_bm25s_am_read_meta(indexRelation, &meta);
+    entry = psql_bm25s_am_get_cached_index(indexRelation, meta.source_type);
+    tier = psql_bm25s_am_cache_entry_tier(entry);
+    state = psprintf(
+        "psql_bm25s_generation_cache_preload("
+        "index_oid=%u, "
+        "cache_epoch=%llu, "
+        "tier=%s, "
+        "docs=%u, "
+        "index_bytes=%llu)",
+        index_oid,
+        (unsigned long long) entry->generation.meta.cache_epoch,
+        tier,
+        entry->generation.meta.num_docs,
+        (unsigned long long) entry->generation.meta.index_bytes_len
+    );
+    result = cstring_to_text(state);
+    pfree(state);
+    index_close(indexRelation, AccessShareLock);
+
+    PG_RETURN_TEXT_P(result);
+}
+
 PG_FUNCTION_INFO_V1(psql_bm25s_handler);
 Datum
 psql_bm25s_handler(PG_FUNCTION_ARGS)
@@ -15463,6 +18406,7 @@ psql_bm25s_search_ids(PG_FUNCTION_ARGS)
         pfree(query_ids);
         table_close(heapRelation, AccessShareLock);
         index_close(indexRelation, AccessShareLock);
+        psql_bm25s_am_cache_maybe_shrink_workspace(entry);
 
         funcctx->user_fctx = state;
         if (get_call_result_type(fcinfo, NULL, &funcctx->tuple_desc) !=
@@ -15537,6 +18481,7 @@ psql_bm25s_search_ids_result(PG_FUNCTION_ARGS)
     pfree(query_ids);
     table_close(heapRelation, AccessShareLock);
     index_close(indexRelation, AccessShareLock);
+    psql_bm25s_am_cache_maybe_shrink_workspace(entry);
 
     record = psql_bm25s_am_make_topk_record(fcinfo, &state.topk);
     psql_bm25s_am_search_state_reset(&state);
@@ -15600,6 +18545,7 @@ psql_bm25s_search_tokens(PG_FUNCTION_ARGS)
         psql_bm25s_am_free_query_tokens(query_tokens, query_len);
         table_close(heapRelation, AccessShareLock);
         index_close(indexRelation, AccessShareLock);
+        psql_bm25s_am_cache_maybe_shrink_workspace(entry);
 
         funcctx->user_fctx = state;
         if (get_call_result_type(fcinfo, NULL, &funcctx->tuple_desc) !=
@@ -15684,6 +18630,7 @@ psql_bm25s_search_tokens_result(PG_FUNCTION_ARGS)
     psql_bm25s_am_free_query_tokens(query_tokens, query_len);
     table_close(heapRelation, AccessShareLock);
     index_close(indexRelation, AccessShareLock);
+    psql_bm25s_am_cache_maybe_shrink_workspace(entry);
 
     record = psql_bm25s_am_make_topk_record(fcinfo, &state.topk);
     psql_bm25s_am_search_state_reset(&state);
@@ -15738,6 +18685,7 @@ psql_bm25s_search_query(PG_FUNCTION_ARGS)
         );
         table_close(heapRelation, AccessShareLock);
         index_close(indexRelation, AccessShareLock);
+        psql_bm25s_am_cache_maybe_shrink_workspace(entry);
 
         funcctx->user_fctx = state;
         if (get_call_result_type(fcinfo, NULL, &funcctx->tuple_desc) !=
@@ -15813,6 +18761,7 @@ psql_bm25s_search_query_result(PG_FUNCTION_ARGS)
     );
     table_close(heapRelation, AccessShareLock);
     index_close(indexRelation, AccessShareLock);
+    psql_bm25s_am_cache_maybe_shrink_workspace(entry);
 
     record = psql_bm25s_am_make_topk_record(fcinfo, &state.topk);
     psql_bm25s_am_search_state_reset(&state);
@@ -15886,6 +18835,7 @@ psql_bm25s_search_query_cfg(PG_FUNCTION_ARGS)
         psql_bm25s_am_free_query_tokens(stopwords, stopword_len);
         table_close(heapRelation, AccessShareLock);
         index_close(indexRelation, AccessShareLock);
+        psql_bm25s_am_cache_maybe_shrink_workspace(entry);
 
         funcctx->user_fctx = state;
         if (get_call_result_type(fcinfo, NULL, &funcctx->tuple_desc) !=
@@ -15980,6 +18930,7 @@ psql_bm25s_search_query_result_cfg(PG_FUNCTION_ARGS)
     psql_bm25s_am_free_query_tokens(stopwords, stopword_len);
     table_close(heapRelation, AccessShareLock);
     index_close(indexRelation, AccessShareLock);
+    psql_bm25s_am_cache_maybe_shrink_workspace(entry);
 
     record = psql_bm25s_am_make_topk_record(fcinfo, &state.topk);
     psql_bm25s_am_search_state_reset(&state);

@@ -340,6 +340,10 @@ For details:
 
 - [Index Policy](docs/index-policy.md) explains the three consistency modes,
   write/query behavior, maintenance helpers, and scheduler guidance.
+- [Shared Generation Cache](docs/shared-generation-cache.md) explains the
+  shared immutable cache tiers for large connection-pool deployments,
+  including the zero-configuration DSM path and the optional
+  `shared_preload_libraries` arena.
 - [Index Parameters](docs/index-parameters.md) is the compact reference for
   `CREATE INDEX ... WITH (...)` reloptions.
 - [Architecture and Design](docs/architecture-and-design.md) summarizes the
@@ -383,6 +387,7 @@ Check these links for detailed documentation:
 - [Multi-Field Search](docs/multi-field-search.md)
 - [Field-Aware Index Planning](docs/field-aware-index-planning.md)
 - [Index Policy](docs/index-policy.md)
+- [Shared Generation Cache](docs/shared-generation-cache.md)
 - [Online Maintenance Future Plan](docs/online-maintenance-future-plan.md)
 - [Performance and Benchmarks](docs/performance/README.md)
 - [Testing and Validation](docs/testing-and-validation.md)

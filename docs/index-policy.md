@@ -214,6 +214,13 @@ These parameters can only be explicitly set when
   `eventual` indexes owned by the current role in the current database and
   calls the same non-blocking maintenance primitive.
 - `psql_bm25s_refresh_index(regclass)` forces a refresh of the named index.
+- `psql_bm25s_generation_cache_clear()` clears backend-local cache state and
+  best-effort volatile shared-generation descriptors.
+- `psql_bm25s_generation_cache_state(regclass)` reports the observable
+  generation key, shared-cache eligibility, descriptor validity, and mapped
+  shared memory size for one index.
+- `psql_bm25s_generation_cache_preload(regclass)` warms the best available
+  generation-cache tier for one index before application traffic arrives.
 
 For query-first eventual indexes, `psql_bm25s_try_maintain_index(...)` uses
 staged online-ish maintenance: it builds the replacement payload from a normal
@@ -224,6 +231,57 @@ swap still rewrites the active index relation inside a short critical section.
 The fully generationed publish protocol needed for boring crash semantics
 during every publish phase is documented in
 [Online Maintenance Future Plan](online-maintenance-future-plan.md).
+
+## Shared Generation Cache
+
+Large immutable index payloads may be decoded into a server-wide DSM-backed
+generation cache. The durable source of truth remains the PostgreSQL index
+relation; the shared generation is a volatile acceleration structure.
+
+For the full deployment model, connection-pool guidance, DSM V2 behavior, and
+optional `shared_preload_libraries` arena, see
+[Shared Generation Cache](shared-generation-cache.md).
+
+The generation key includes:
+
+- database OID
+- index OID
+- relfilenode locator
+- index metapage version and flags
+- `cache_epoch`
+- payload sizes, document counts, and pending-delta counters
+
+Backends attach to a shared generation only when the current metapage still
+matches the descriptor. Small indexes without the optional shared-preload
+arena can use the selected backend-local cache path. For generations that are
+intended to be shared, the extension waits for the active publisher, retries
+attach, publishes into shared memory, or reports a shared-cache error. It does
+not silently load many private backend-local copies for a share-required
+generation.
+
+`REINDEX`, `psql_bm25s_refresh_index(...)`, blocking maintenance, and staged
+eventual maintenance all publish a new observable generation key. Existing
+readers keep using the generation they already attached to; new readers attach
+the latest valid generation or rebuild a local view from the index relation.
+
+Operational notes:
+
+- The shared cache is enabled by default for sufficiently large payloads.
+- Small and medium indexes skip descriptor lookup to avoid adding overhead to
+  the hot path unless the optional shared-preload arena is active.
+- `psql_bm25s_generation_cache_state(...)` is for diagnostics and tests; it is
+  not needed in normal query paths.
+- `psql_bm25s_generation_cache_preload(...)` is useful in deployment hooks,
+  rolling restarts, or scheduled warmup jobs for large connection pools.
+- `psql_bm25s_generation_cache_clear()` is an operational cleanup tool. It can
+  remove descriptors, but the next reader can always reconstruct from the
+  index relation.
+- The first backend still pays the cost to read and publish the generation.
+  Later backends can share immutable memory, but first-query latency can still
+  be dominated by DSM attach/mapping cost on some platforms.
+- Large connection-pool deployments should treat the current DSM path as the
+  zero-configuration sharing tier. The optional shared-preload arena is the
+  target path for the lowest fresh-backend first-query cost.
 
 ## Scheduling With pg_cron
 

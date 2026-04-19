@@ -1,0 +1,238 @@
+# Shared Generation Cache
+
+`psql_bm25s` can keep large immutable decoded index payloads in a
+server-visible generation cache. The goal is to reduce repeated cold-load,
+decode, copy, and memory cost when many PostgreSQL backends query the same
+large BM25 index.
+
+For per-backend workspace limits, connection-pool sizing, and active warmup
+commands, see [Connection Memory and Index Prewarming](connection-memory.md).
+
+The durable source of truth remains the PostgreSQL index relation. Shared
+generation cache entries are volatile acceleration structures. Small indexes
+without the optional shared-preload arena can still use a selected
+backend-local cache path. For generations that are intended to be shared, the
+extension waits for a publisher or reports a shared-cache error instead of
+silently loading many private copies across a connection pool.
+
+## Why This Matters For Connection Pools
+
+Large RAG and knowledge-base deployments often have:
+
+- a large upstream connection pool;
+- several application services wrapping the same database;
+- many PostgreSQL backend processes touching the same large BM25 indexes;
+- cold or recycled connections that need a fast first query.
+
+Without a server-visible generation cache, each backend may independently load
+and decode the same large immutable payload. That wastes memory and makes
+first-query latency expensive under connection churn.
+
+The cache design is tiered so high-performance deployments can opt into a
+stronger PostgreSQL configuration, while smaller deployments still work without
+extra setup.
+
+## Cache Tiers
+
+### Tier 0: Backend-Local Selected Path
+
+This path is selected when the immutable generation is small and the optional
+shared-preload arena is not active. A backend reads the index relation,
+decodes the payload, and keeps its own local cache.
+
+Use cases:
+
+- small indexes;
+- development environments;
+- materialized delta overlays that are query/transaction-sensitive.
+
+Properties:
+
+- no special PostgreSQL configuration;
+- lowest operational risk;
+- highest repeated memory and first-query cost under many backends.
+
+### Tier 1: DSM V2 Zero-Configuration Cache
+
+The DSM path keeps immutable generation blocks in PostgreSQL dynamic shared
+memory. It is automatic and does not require
+`shared_preload_libraries`.
+
+This path is the zero-configuration production sharing tier:
+
+- the first backend publishes a large immutable generation;
+- later backends attach the same generation when the generation key matches;
+- descriptors, failure markers, and registry state are volatile;
+- the index relation remains the durable source of truth;
+- large share-eligible indexes wait behind the active publisher. If shared
+  publication itself cannot succeed, the query errors rather than silently
+  loading many private copies across a connection pool.
+
+DSM V2 adds:
+
+- per-generation single-flight coordination with PostgreSQL advisory locks, so
+  many cold backends do not all publish the same generation;
+- blocking, interruptible waits behind the active publisher for large
+  share-eligible generations. A waiting backend rechecks shared cache state
+  after the publisher releases the generation lock instead of timing out into
+  its own backend-local copy;
+- serialized large-segment attach after a publish, avoiding concurrent attach
+  stampedes under connection churn;
+- cold-load `ShareLock` protection so maintenance rewrites cannot change the
+  index relation while a backend is reading raw payload pages;
+- publish-failure markers and cache clear cleanup for failed publishes,
+  corrupt descriptors, interrupted temp descriptors, and old lock files;
+- a connection-churn benchmark that measures first-query latency across fresh
+  PostgreSQL backends.
+
+DSM still has a hard limit: every backend may need to attach/map the DSM
+segment. For very large indexes, that mapping cost can be visible even when
+decode/copy is avoided.
+
+### Tier 2: Optional Shared-Preload Arena
+
+The strongest path is an optional shared-memory arena initialized by
+`shared_preload_libraries`.
+
+Deployment shape:
+
+```conf
+shared_preload_libraries = 'psql_bm25s'
+psql_bm25s.shared_generation_cache_size = '8GB'
+```
+
+In this mode, PostgreSQL reserves the cache arena during server start. Backend
+processes inherit the mapping from the postmaster, so a fresh backend should
+only need registry lookup and a lightweight local view before querying a
+resident generation.
+
+This is the intended path for large connection-pool services where first-query
+latency matters.
+
+Properties:
+
+- optional, never required for correctness;
+- best fit for large indexes and many PostgreSQL backends;
+- requires PostgreSQL configuration and restart;
+- cache size is bounded by configured shared memory;
+- when the arena is active, immutable generations are intended to be shared.
+  If publication cannot succeed and no DSM tier can publish the generation,
+  the query reports an error instead of silently falling back to private
+  backend-local copies.
+
+## Lookup Order
+
+The intended production lookup order is:
+
+1. Try the optional shared-preload arena when it is configured and the
+   generation is resident.
+2. Try the zero-configuration DSM cache.
+3. Use backend-local decode only when the generation is explicitly selected
+   for the local path, such as a small index without shared-preload or a
+   materialized overlay.
+
+This keeps deployment flexible:
+
+- operators who can change PostgreSQL config get the lowest connection-pool
+  first-query cost;
+- operators who cannot change config still get DSM-based memory sharing;
+- share-intended generations avoid silent private-copy amplification.
+
+## Generation Key
+
+A shared generation is valid only when the current index metapage matches the
+generation key.
+
+The key includes:
+
+- database OID;
+- index OID;
+- relfilenode locator;
+- metapage version and flags;
+- `cache_epoch`;
+- source type;
+- payload sizes;
+- document count;
+- pending delta counters.
+
+`REINDEX`, `psql_bm25s_refresh_index(...)`,
+`psql_bm25s_maintain_index(...)`, and staged eventual maintenance all produce
+a new observable generation key.
+
+## Operational APIs
+
+Current diagnostics:
+
+- `psql_bm25s_generation_cache_state(index regclass)` reports observable
+  generation key details, DSM share eligibility, whether sharing is currently
+  required, descriptor validity, mapped DSM size, shared-preload
+  configuration, shared-preload availability, resident entry counts, and
+  arena usage.
+- `psql_bm25s_generation_cache_clear()` clears backend-local state and
+  best-effort volatile shared-generation descriptors, failure markers,
+  interrupted temp descriptors, old lock files, and shared-preload registry
+  entries. It does not reclaim already reserved main shared-memory bytes,
+  because live backend-local views may still point at old immutable blocks.
+- `psql_bm25s_generation_cache_preload(index regclass)` warms the best
+  available cache tier for one index. In a configured shared-preload
+  deployment, it can populate the main shared-memory arena before application
+  traffic reaches the connection pool.
+
+Workspace retention is intentionally controlled separately from immutable
+generation sharing. `psql_bm25s.workspace_cache_bytes` defaults to `32MB` per
+backend and `psql_bm25s.workspace_idle_timeout` defaults to `60s`; see
+[Connection Memory and Index Prewarming](connection-memory.md) for sizing
+guidance.
+
+Planned production diagnostics should also report:
+
+- active cache tier: `shared_preload`, `dsm`, or `backend_local`;
+- failed attach count;
+- evicted or invalidated generation count;
+
+## Benchmark Requirements
+
+The normal query/build benchmark matrix must remain non-regressing.
+
+Additional cache-specific benchmarks should cover:
+
+- many fresh PostgreSQL backends querying the same large index;
+- first-query latency distribution for backend-local, DSM, and shared-preload
+  tiers;
+- resident shared-memory bytes and per-backend private memory;
+- repeated `REINDEX` or maintenance generation changes;
+- descriptor corruption, shared-memory attach failure, and required-share
+  error behavior.
+
+Current connection-churn harness:
+
+```bash
+python3 scripts/benchmark_generation_cache_churn.py \
+    --dataset webis-touche2020 \
+    --max-cases 50 \
+    --connections 4 \
+    --parallelism 4 \
+    --cases-per-connection 1
+```
+
+The key production benchmark is not only query QPS. It is also:
+
+```text
+fresh backend first-query latency under connection-pool churn
+```
+
+That benchmark is required before promoting the optional shared-preload path
+as the recommended deployment for large multi-application services.
+
+Current shared-preload smoke:
+
+```bash
+python3 scripts/test_shared_preload_generation_cache.py \
+    --bindir /opt/homebrew/opt/postgresql@18/bin
+```
+
+The smoke starts a temporary PostgreSQL cluster with `psql_bm25s` in
+`shared_preload_libraries`, configures a bounded main shared-memory arena,
+builds a small BM25 index, prewarms it, runs queries from independent `psql`
+backends, and asserts that the shared-preload arena has one ready resident
+generation.
