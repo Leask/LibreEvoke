@@ -5653,7 +5653,7 @@ psql_bm25s_am_collect_field_token_doc_from_values(
         }
         else if (tokens != NULL)
         {
-            pfree(tokens);
+            psql_bm25s_am_free_query_tokens(tokens, token_len);
         }
     }
 }
