@@ -59,6 +59,18 @@ the named index. Raw SQL expressions outside a real index scan do not silently
 discover hidden index reloptions; use the index-bound helpers when
 text-processing alignment matters.
 
+## Multicolumn Parameters
+
+These parameters apply only to multicolumn `text[]`, `varchar[]`, `text`,
+and `varchar` indexes.
+
+| Parameter | Default | Meaning |
+| --- | --- | --- |
+| `field_aware` | `false` | When `false`, a multicolumn index is a fused-document index. When `true`, each indexed column gets a field-scoped internal token namespace. Generic direct APIs search all fields with equal weight for token and simple raw term queries; `psql_bm25s_search_field_tokens(...)` and `psql_bm25s_search_fields_physical(...)` can apply query-time field weights inside one physical index. This is field-aware physical retrieval, not BM25F and not per-field length normalization. |
+
+See [Multi-Column Fusion Indexes](multicolumn-fusion-indexes.md) and
+[Field-Aware Physical Indexes](field-aware-physical-indexes.md).
+
 ## Maintenance Parameters
 
 These parameters control how mutable indexes react to `INSERT`, `UPDATE`,

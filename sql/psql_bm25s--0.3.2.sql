@@ -160,7 +160,12 @@ AS $$
         SELECT
             am.amname AS access_method,
             i.indnatts AS indnatts,
-            a.atttypid::regtype::text AS doc_type
+            a.atttypid::regtype::text AS doc_type,
+            EXISTS (
+                SELECT 1
+                FROM unnest(coalesce(idx.reloptions, ARRAY[]::text[])) AS opt
+                WHERE opt = 'field_aware=true'
+            ) AS field_aware
         FROM pg_class idx
         JOIN pg_index i
             ON i.indexrelid = idx.oid
@@ -187,6 +192,34 @@ AS $$
                 'recommended_order', NULL,
                 'notes', to_jsonb(ARRAY[
                     'Index does not use the psql_bm25s access method.'
+                ]::text[])
+            )
+        WHEN indnatts > 1
+            AND field_aware
+            AND doc_type IN (
+                'text[]',
+                'character varying[]',
+                'varchar[]',
+                'text',
+                'character varying',
+                'varchar'
+            ) THEN
+            jsonb_build_object(
+                'index_name', $1::text,
+                'access_method', access_method,
+                'doc_type', doc_type,
+                'supports_plain_match', false,
+                'supports_prepared_match', false,
+                'supports_ordering', false,
+                'supports_filtered_ranked', false,
+                'canonical_api',
+                    'psql_bm25s_search_field_tokens(index_name, query_tokens, field_names, weights, ...)',
+                'recommended_filter', NULL,
+                'recommended_order', NULL,
+                'notes', to_jsonb(ARRAY[
+                    'Field-aware physical indexes use field-scoped internal tokens.',
+                    'Generic token and simple raw-query APIs search all fields with equal weight.',
+                    'Use psql_bm25s_search_field_tokens(...) or psql_bm25s_search_fields_physical(...) for custom field weights.'
                 ]::text[])
             )
         WHEN indnatts > 1
@@ -946,6 +979,38 @@ CREATE FUNCTION psql_bm25s_search_tokens_result(
 RETURNS psql_bm25s_result
 AS 'MODULE_PATHNAME', 'psql_bm25s_search_tokens_result'
 LANGUAGE C STABLE PARALLEL SAFE;
+
+CREATE FUNCTION psql_bm25s_search_field_tokens(
+    index_name regclass,
+    query_tokens text[],
+    field_names text[],
+    weights real[] DEFAULT NULL,
+    k int4 DEFAULT 10
+)
+RETURNS SETOF psql_bm25s_hit
+AS 'MODULE_PATHNAME', 'psql_bm25s_search_field_tokens'
+LANGUAGE C STABLE PARALLEL SAFE;
+
+CREATE FUNCTION psql_bm25s_search_fields_physical(
+    index_name regclass,
+    query_text text,
+    field_names text[],
+    weights real[] DEFAULT NULL,
+    k int4 DEFAULT 10
+)
+RETURNS SETOF psql_bm25s_hit
+LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT *
+    FROM psql_bm25s_search_field_tokens(
+        $1,
+        psql_bm25s_order_tokens($1, $2),
+        $3,
+        $4,
+        $5
+    )
+$$;
 
 CREATE FUNCTION psql_bm25s_search_query(
     index_name regclass,

@@ -67,6 +67,8 @@ Prepared/index-bound query values:
 - `psql_bm25s_search_field_queries(field_queries[], k, candidate_k, weight_mask)`
 - `psql_bm25s_search_fields(index_names[], query_text, weights, k, candidate_k, weight_mask, ...)`
 - `psql_bm25s_search_fields(field_names[], index_names[], query_text, weights, k, candidate_k, weight_mask, ...)`
+- `psql_bm25s_search_field_tokens(index_name, query_tokens, field_names, weights, k)`
+- `psql_bm25s_search_fields_physical(index_name, query_text, field_names, weights, k)`
 - `psql_bm25s_hits(index_name, query_text, ...)`
 - `psql_bm25s_order_tokens(prepared_query)`
 - `psql_bm25s_order_tokens(ranked_query)`
@@ -105,6 +107,16 @@ For a full advanced example of weighted title/abstract/body search, see
 
 For one-index fused `text[]` retrieval across multiple indexed columns,
 see [Multi-Column Fusion Indexes](multicolumn-fusion-indexes.md).
+
+For one-index field-aware physical retrieval over a multicolumn index
+created with `field_aware = true`, generic direct APIs search all fields
+with equal weight for token and simple raw term queries. Use
+`psql_bm25s_search_field_tokens(...)` or
+`psql_bm25s_search_fields_physical(...)` when a query needs custom
+field weights or a field subset. The physical engine stores field-scoped
+terms in one BM25 payload, but it does not implement BM25F or per-field
+length normalization. See
+[Field-Aware Physical Indexes](field-aware-physical-indexes.md).
 
 For BM25/vector late fusion that keeps vector extensions optional, see
 [Hybrid Vector/BM25 Search](hybrid-search.md) and
@@ -196,6 +208,9 @@ normalization options.
 For end-to-end examples, see
 [Multi-Field Search](multi-field-search.md) and
 [Multi-Column Fusion Indexes](multicolumn-fusion-indexes.md).
+
+For the opt-in single-index field-aware physical engine, see
+[Field-Aware Physical Indexes](field-aware-physical-indexes.md).
 
 ## Hybrid Vector/BM25 Fusion
 

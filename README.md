@@ -29,6 +29,8 @@ Current mainline capabilities:
   - `int4[]`
 - multicolumn fusion indexes over `text[]`, `varchar[]`, `text`, or
   `varchar` columns
+- opt-in field-aware physical multicolumn indexes with query-time field
+  weights
 - canonical exact BM25 retrieval APIs:
   - `psql_bm25s_search_tokens_result(...)`
   - `psql_bm25s_search_ids_result(...)`
@@ -265,6 +267,7 @@ maintenance policy examples, start with:
 - [Supported Input Types](docs/input-types.md)
 - [Query Semantics](docs/query-semantics.md)
 - [Multi-Field Search](docs/multi-field-search.md)
+- [Field-Aware Physical Indexes](docs/field-aware-physical-indexes.md)
 - [Hybrid Vector/BM25 Search](docs/hybrid-search.md)
 - [Index Policy](docs/index-policy.md)
 
@@ -385,7 +388,7 @@ Check these links for detailed documentation:
 - [Hybrid Fusion Engine](docs/hybrid-fusion-engine.md)
 - [Query Semantics](docs/query-semantics.md)
 - [Multi-Field Search](docs/multi-field-search.md)
-- [Field-Aware Index Planning](docs/field-aware-index-planning.md)
+- [Field-Aware Physical Indexes](docs/field-aware-physical-indexes.md)
 - [Index Policy](docs/index-policy.md)
 - [Shared Generation Cache](docs/shared-generation-cache.md)
 - [Online Maintenance Future Plan](docs/online-maintenance-future-plan.md)
@@ -401,7 +404,6 @@ one more round of local collector tweaks:
 
 See also:
 
-- [Field-Aware Index Planning](docs/field-aware-index-planning.md)
 - [Online Maintenance Future Plan](docs/online-maintenance-future-plan.md)
 
 1. deeper storage and representation work for lower read-path overhead
@@ -415,5 +417,4 @@ See also:
 7. better native APIs for pretokenized corpora
 8. richer tokenizer and normalization profiles
 9. longer-run maintenance policy tuning and workload replay
-10. future index-format research for phrase-heavy workloads
-11. richer presentation helpers beyond token-stream output
+10. richer presentation helpers beyond token-stream output
