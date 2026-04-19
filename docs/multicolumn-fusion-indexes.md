@@ -44,7 +44,7 @@ from multiple tokenized sources.
 
 ## What This Feature Is Not
 
-This is not a full field-aware BM25F design.
+The default multicolumn index is not a full field-aware BM25F design.
 
 It does not keep separate:
 
@@ -55,7 +55,50 @@ It does not keep separate:
 
 If you need per-field weighting or per-field retrieval semantics, use
 the stable multi-index fusion helpers documented in
-[Multi-Field Search](multi-field-search.md).
+[Multi-Field Search](multi-field-search.md), or use the physical
+multi-field engine enabled by `field_aware = true` and documented in
+[Field-Aware Physical Indexes](field-aware-physical-indexes.md).
+
+## Field-Aware Physical Engine
+
+For multicolumn `text[]`, `varchar[]`, `text`, or `varchar` indexes, the
+index can preserve field identity inside one physical BM25 payload:
+
+```sql
+CREATE INDEX docs_field_bm25_idx
+    ON docs USING psql_bm25s (title_tokens, body_tokens)
+    WITH (field_aware = true);
+```
+
+This mode stores field-scoped internal tokens and can be queried with
+query-time field weights:
+
+```sql
+SELECT d.id, h.score
+FROM psql_bm25s_search_field_tokens(
+    'docs_field_bm25_idx'::regclass,
+    ARRAY['bird'],
+    ARRAY['title_tokens', 'body_tokens'],
+    ARRAY[3.0, 1.0]::real[],
+    10
+) AS h
+JOIN docs AS d ON d.ctid = h.ctid
+ORDER BY h.score DESC, d.id;
+```
+
+For scalar text columns, `psql_bm25s_search_fields_physical(...)`
+tokenizes the query text with the index text options before the
+field-aware search.
+
+Generic text retrieval APIs search all indexed fields with equal weight
+on `field_aware = true` indexes for token and simple raw term queries.
+Use the field-aware APIs above when the query needs a field subset or
+custom per-field weights. Complex raw-query semantics such as phrases
+and boolean filters remain available on non-field-aware fused indexes.
+
+This is one physical BM25 payload with field-scoped terms, not BM25F
+and not multiple internal sub-indexes. Combined document length
+normalization still applies.
 
 ## Current Query Surface
 
@@ -115,6 +158,12 @@ So the practical rule is:
 
 - use direct regclass retrieval APIs for multicolumn fusion indexes
 - use operator scans on single-column indexes
+- on `field_aware = true` multicolumn indexes, generic direct APIs
+  search all fields with equal weight for token and simple raw term
+  queries
+- use `psql_bm25s_search_field_tokens(...)` or
+  `psql_bm25s_search_fields_physical(...)` when a `field_aware = true`
+  query needs custom field weights or a field subset
 
 ## Build And Refresh Semantics
 
@@ -145,7 +194,7 @@ That means:
 - `"cat bird"` can match if `cat` is at the end of one indexed column
   and `bird` is at the start of the next one in the fused order
 
-This is a deliberate V1 tradeoff. The feature is a fused-document index,
+This is a deliberate tradeoff. The feature is a fused-document index,
 not a field-isolated query model.
 
 If that phrase behavior is not acceptable for your application, keep
@@ -171,16 +220,20 @@ Typical examples:
 
 ## When Not To Use It
 
-Do not use a multicolumn fusion index when:
+Do not use the default fused-document multicolumn index when:
 
 - you need `title^3 + body^1` style weighting inside one query
 - you need field-isolated phrase semantics
 - you want SQL operator scans over the same index
 
-For those cases, keep separate single-column indexes and use:
+For the exact reference model, keep separate single-column indexes and
+use:
 
 - `psql_bm25s_search_weighted_queries(...)`
 - `psql_bm25s_search_field_queries(...)`
 - `psql_bm25s_search_fields(...)`
 
-See [Multi-Field Search](multi-field-search.md).
+If one physical index is more important than BM25F-style field
+normalization, use `field_aware = true` and the physical field-aware
+helpers instead. See [Multi-Field Search](multi-field-search.md) and
+[Field-Aware Physical Indexes](field-aware-physical-indexes.md).

@@ -177,6 +177,7 @@ typedef struct psql_bm25s_am_options
     bool text_lowercase;
     bool text_stem_english;
     bool text_fold_diacritics;
+    bool field_aware;
     int text_stopwords;
 } psql_bm25s_am_options;
 
@@ -528,6 +529,7 @@ static char *psql_bm25s_am_shared_preload_arena_base(void);
 Datum psql_bm25s_generation_cache_clear(PG_FUNCTION_ARGS);
 Datum psql_bm25s_generation_cache_state(PG_FUNCTION_ARGS);
 Datum psql_bm25s_generation_cache_preload(PG_FUNCTION_ARGS);
+Datum psql_bm25s_search_field_tokens(PG_FUNCTION_ARGS);
 static void psql_bm25s_am_scan_init(
     IndexScanDesc scan,
     psql_bm25s_am_scan_opaque *opaque
@@ -635,6 +637,20 @@ static void psql_bm25s_am_prepare_tokens_search_state(
     size_t requested_k,
     psql_bm25s_search_state *state_out
 );
+static void psql_bm25s_am_prepare_field_tokens_search_state(
+    psql_bm25s_am_cache_entry *entry,
+    Relation indexRelation,
+    Relation heapRelation,
+    char **query_tokens,
+    size_t query_len,
+    int *field_indexes,
+    float *field_weights,
+    size_t num_fields,
+    ArrayType *weight_mask,
+    size_t requested_k,
+    bool include_delta,
+    psql_bm25s_search_state *state_out
+);
 static void psql_bm25s_am_merge_textlike_delta_tokens(
     psql_bm25s_am_cache_entry *entry,
     Relation indexRelation,
@@ -644,6 +660,25 @@ static void psql_bm25s_am_merge_textlike_delta_tokens(
     ArrayType *weight_mask,
     size_t requested_k,
     psql_bm25s_search_state *state_out
+);
+static void psql_bm25s_am_merge_field_delta_tokens(
+    psql_bm25s_am_cache_entry *entry,
+    Relation indexRelation,
+    Relation heapRelation,
+    char **query_tokens,
+    size_t query_len,
+    int *field_indexes,
+    float *field_weights,
+    size_t num_fields,
+    ArrayType *weight_mask,
+    size_t requested_k,
+    psql_bm25s_search_state *state_out
+);
+static void psql_bm25s_am_read_all_field_specs(
+    Relation indexRelation,
+    int **field_indexes_out,
+    float **field_weights_out,
+    size_t *num_fields_out
 );
 static void psql_bm25s_am_read_meta(
     Relation indexRelation,
@@ -921,6 +956,11 @@ static const relopt_parse_elt psql_bm25s_relopt_elems[] = {
         "text_fold_diacritics",
         RELOPT_TYPE_BOOL,
         offsetof(psql_bm25s_am_options, text_fold_diacritics)
+    },
+    {
+        "field_aware",
+        RELOPT_TYPE_BOOL,
+        offsetof(psql_bm25s_am_options, field_aware)
     },
     {
         "text_stopwords",
@@ -4459,6 +4499,13 @@ psql_bm25s_init_reloptions(void)
         false,
         AccessExclusiveLock
     );
+    add_bool_reloption(
+        psql_bm25s_relopt_kind,
+        "field_aware",
+        "Preserve indexed column identity inside multicolumn text-like indexes",
+        false,
+        AccessExclusiveLock
+    );
     add_string_reloption(
         psql_bm25s_relopt_kind,
         "text_stopwords",
@@ -4941,6 +4988,20 @@ static int
 psql_bm25s_am_index_natts(Relation indexRelation)
 {
     return indexRelation->rd_att->natts;
+}
+
+static bool
+psql_bm25s_am_field_aware_enabled(Relation indexRelation)
+{
+    psql_bm25s_am_options *options;
+
+    options = (psql_bm25s_am_options *) indexRelation->rd_options;
+    if (options == NULL)
+    {
+        return false;
+    }
+
+    return options->field_aware;
 }
 
 static bool
@@ -5442,6 +5503,161 @@ psql_bm25s_am_collect_token_doc_from_values(
     }
 }
 
+static char *
+psql_bm25s_am_make_field_token(int field_index, const char *token)
+{
+    int written;
+    size_t len;
+    char *field_token;
+
+    if (token == NULL)
+    {
+        ereport(ERROR, (errmsg("field-aware indexed tokens cannot be NULL")));
+    }
+    written = snprintf(NULL, 0, "\x1F" "f%d" "\x1F" "%s", field_index, token);
+    if (written < 0)
+    {
+        ereport(ERROR, (errmsg("failed to build field-aware token")));
+    }
+    len = (size_t) written + 1;
+    field_token = palloc(len);
+    written = snprintf(
+        field_token,
+        len,
+        "\x1F" "f%d" "\x1F" "%s",
+        field_index,
+        token
+    );
+    if (written < 0 || (size_t) written >= len)
+    {
+        pfree(field_token);
+        ereport(ERROR, (errmsg("failed to build field-aware token")));
+    }
+    return field_token;
+}
+
+static void
+psql_bm25s_am_append_field_tokens(
+    psql_bm25s_doc_tokens *doc_out,
+    int field_index,
+    char **tokens,
+    size_t token_len
+)
+{
+    size_t new_len;
+    size_t bytes;
+    size_t i;
+
+    if (token_len == 0)
+    {
+        return;
+    }
+    if (doc_out->len > SIZE_MAX - token_len)
+    {
+        psql_bm25s_am_free_token_doc(doc_out);
+        ereport(ERROR, (errmsg("indexed document is too large")));
+    }
+    new_len = doc_out->len + token_len;
+    if (!psql_bm25s_am_checked_mul_size(
+            new_len,
+            sizeof(*doc_out->tokens),
+            &bytes))
+    {
+        psql_bm25s_am_free_token_doc(doc_out);
+        ereport(ERROR, (errmsg("indexed document is too large")));
+    }
+
+    if (doc_out->tokens == NULL)
+    {
+        doc_out->tokens = palloc(bytes);
+    }
+    else
+    {
+        doc_out->tokens = repalloc((void *) doc_out->tokens, bytes);
+    }
+
+    for (i = 0; i < token_len; i++)
+    {
+        doc_out->tokens[doc_out->len + i] =
+            psql_bm25s_am_make_field_token(field_index, tokens[i]);
+    }
+    doc_out->len = new_len;
+}
+
+static void
+psql_bm25s_am_collect_field_token_doc_from_values(
+    Datum *values,
+    bool *isnull,
+    int natts,
+    Oid source_type,
+    const psql_bm25s_text_options *text_options,
+    psql_bm25s_doc_tokens *doc_out
+)
+{
+    int i;
+
+    memset(doc_out, 0, sizeof(*doc_out));
+    for (i = 0; i < natts; i++)
+    {
+        char **tokens = NULL;
+        size_t token_len = 0;
+        psql_bm25s_doc_tokens scalar_doc = {0};
+
+        if (isnull[i])
+        {
+            continue;
+        }
+
+        if (psql_bm25s_am_source_type_is_text_array(source_type))
+        {
+            ArrayType *array = DatumGetArrayTypeP(values[i]);
+
+            tokens = psql_bm25s_array_read_doc_tokens(array, &token_len);
+        }
+        else if (psql_bm25s_am_source_type_is_scalar_text(source_type))
+        {
+            const psql_bm25s_text_options *effective_options = text_options;
+            psql_bm25s_text_options default_options;
+
+            if (effective_options == NULL)
+            {
+                psql_bm25s_text_options_init(&default_options);
+                effective_options = &default_options;
+            }
+            psql_bm25s_am_tokenize_scalar_datum(
+                values[i],
+                effective_options,
+                &scalar_doc
+            );
+            tokens = (char **) scalar_doc.tokens;
+            token_len = scalar_doc.len;
+        }
+        else
+        {
+            psql_bm25s_am_free_token_doc(doc_out);
+            ereport(
+                ERROR,
+                (
+                    errmsg(
+                        "psql_bm25s field-aware indexes require text[], "
+                        "varchar[], text, or varchar columns"
+                    )
+                )
+            );
+        }
+
+        psql_bm25s_am_append_field_tokens(doc_out, i, tokens, token_len);
+        if (scalar_doc.tokens != NULL)
+        {
+            psql_bm25s_am_free_token_doc(&scalar_doc);
+        }
+        else if (tokens != NULL)
+        {
+            psql_bm25s_am_free_query_tokens(tokens, token_len);
+        }
+    }
+}
+
 static ArrayType *
 psql_bm25s_am_build_fused_text_array(
     Datum *values,
@@ -5455,6 +5671,31 @@ psql_bm25s_am_build_fused_text_array(
     ArrayType *array;
 
     psql_bm25s_am_collect_token_doc_from_values(
+        values,
+        isnull,
+        natts,
+        source_type,
+        text_options,
+        &doc
+    );
+    array = psql_bm25s_am_text_array_from_cstrings((char **) doc.tokens, doc.len);
+    psql_bm25s_am_free_token_doc(&doc);
+    return array;
+}
+
+static ArrayType *
+psql_bm25s_am_build_field_aware_text_array(
+    Datum *values,
+    bool *isnull,
+    int natts,
+    Oid source_type,
+    const psql_bm25s_text_options *text_options
+)
+{
+    psql_bm25s_doc_tokens doc = {0};
+    ArrayType *array;
+
+    psql_bm25s_am_collect_field_token_doc_from_values(
         values,
         isnull,
         natts,
@@ -5527,14 +5768,28 @@ psql_bm25s_am_build_callback(
             {
                 return;
             }
-            psql_bm25s_am_collect_token_doc_from_values(
-                values,
-                isnull,
-                build_state->natts,
-                build_state->source_type,
-                &build_state->text_options,
-                &doc
-            );
+            if (psql_bm25s_am_field_aware_enabled(indexRelation))
+            {
+                psql_bm25s_am_collect_field_token_doc_from_values(
+                    values,
+                    isnull,
+                    build_state->natts,
+                    build_state->source_type,
+                    &build_state->text_options,
+                    &doc
+                );
+            }
+            else
+            {
+                psql_bm25s_am_collect_token_doc_from_values(
+                    values,
+                    isnull,
+                    build_state->natts,
+                    build_state->source_type,
+                    &build_state->text_options,
+                    &doc
+                );
+            }
             psql_bm25s_am_append_tid(&build_state->tids, tid);
             psql_bm25s_am_append_owned_token_doc(&build_state->token_docs, &doc);
             break;
@@ -8706,6 +8961,32 @@ psql_bm25s_am_build_replacement(
         source_type,
         build_state.natts
     );
+    if (psql_bm25s_am_field_aware_enabled(indexRelation))
+    {
+        if (build_state.natts <= 1)
+        {
+            ereport(
+                ERROR,
+                (
+                    errmsg(
+                        "psql_bm25s field_aware indexes require multiple indexed columns"
+                    )
+                )
+            );
+        }
+        if (!psql_bm25s_am_source_type_is_textlike(source_type))
+        {
+            ereport(
+                ERROR,
+                (
+                    errmsg(
+                        "psql_bm25s field_aware indexes require text[], "
+                        "varchar[], text, or varchar columns"
+                    )
+                )
+            );
+        }
+    }
     if (psql_bm25s_am_source_type_is_scalar_text(source_type))
     {
         psql_bm25s_am_read_index_text_options(
@@ -8937,13 +9218,26 @@ psql_bm25s_aminsert(
                         &text_stopword_len
                     );
                 }
-                fused_array = psql_bm25s_am_build_fused_text_array(
-                    values,
-                    isnull,
-                    natts,
-                    source_type,
-                    &text_options
-                );
+                if (psql_bm25s_am_field_aware_enabled(indexRelation))
+                {
+                    fused_array = psql_bm25s_am_build_field_aware_text_array(
+                        values,
+                        isnull,
+                        natts,
+                        source_type,
+                        &text_options
+                    );
+                }
+                else
+                {
+                    fused_array = psql_bm25s_am_build_fused_text_array(
+                        values,
+                        isnull,
+                        natts,
+                        source_type,
+                        &text_options
+                    );
+                }
                 psql_bm25s_am_note_delta_record(
                     indexRelation,
                     heap_tid,
@@ -10085,7 +10379,11 @@ psql_bm25s_am_scan_init(IndexScanDesc scan, psql_bm25s_am_scan_opaque *opaque)
             ERROR,
             (
                 errmsg("psql_bm25s operator scans do not support multicolumn fusion indexes"),
-                errhint("Use psql_bm25s_search_tokens_result(), psql_bm25s_search_query_result(), or prepared-query helpers with the index regclass.")
+                errhint(
+                    "Use direct regclass retrieval helpers; for field_aware "
+                    "indexes use psql_bm25s_search_field_tokens() or "
+                    "psql_bm25s_search_fields_physical()."
+                )
             )
         );
     }
@@ -11645,6 +11943,188 @@ psql_bm25s_am_prepare_search_state(
     free(scores);
 }
 
+static void
+psql_bm25s_am_prepare_field_tokens_search_state(
+    psql_bm25s_am_cache_entry *entry,
+    Relation indexRelation,
+    Relation heapRelation,
+    char **query_tokens,
+    size_t query_len,
+    int *field_indexes,
+    float *field_weights,
+    size_t num_fields,
+    ArrayType *weight_mask_array,
+    size_t requested_k,
+    bool include_delta,
+    psql_bm25s_search_state *state_out
+)
+{
+    float *scores = NULL;
+    float *weight_mask = NULL;
+    psql_bm25s_topk_result ranked = {0};
+    psql_bm25s_am_visibility_ctx visibility = {0};
+    psql_bm25s_status status;
+    size_t rank_k;
+    size_t bytes;
+    size_t field_idx;
+
+    memset(state_out, 0, sizeof(*state_out));
+    if (entry == NULL)
+    {
+        ereport(ERROR, (errmsg("psql_bm25s cache entry is missing")));
+    }
+    if (!psql_bm25s_am_field_aware_enabled(indexRelation))
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("psql_bm25s field-aware search requires field_aware=true")
+            )
+        );
+    }
+    if (!psql_bm25s_am_checked_mul_size(
+            entry->generation.index.num_docs,
+            sizeof(*scores),
+            &bytes))
+    {
+        ereport(ERROR, (errmsg("psql_bm25s score workspace is too large")));
+    }
+    scores = palloc0(bytes);
+    weight_mask = psql_bm25s_array_read_weight_mask(
+        weight_mask_array,
+        entry->generation.index.num_docs
+    );
+
+    for (field_idx = 0; field_idx < num_fields; field_idx++)
+    {
+        char **field_tokens = NULL;
+        uint32_t *query_ids = NULL;
+        size_t query_id_len = 0;
+        float *field_scores = NULL;
+        size_t i;
+
+        if (!psql_bm25s_am_checked_mul_size(
+                query_len,
+                sizeof(*field_tokens),
+                &bytes))
+        {
+            pfree(scores);
+            if (weight_mask != NULL)
+            {
+                pfree(weight_mask);
+            }
+            ereport(ERROR, (errmsg("psql_bm25s query is too large")));
+        }
+        field_tokens = palloc0(bytes);
+        for (i = 0; i < query_len; i++)
+        {
+            field_tokens[i] = psql_bm25s_am_make_field_token(
+                field_indexes[field_idx],
+                query_tokens[i]
+            );
+        }
+
+        status = psql_bm25s_am_query_token_ids_cached(
+            entry,
+            field_tokens,
+            query_len,
+            &query_ids,
+            &query_id_len
+        );
+        for (i = 0; i < query_len; i++)
+        {
+            pfree(field_tokens[i]);
+        }
+        pfree(field_tokens);
+        if (status != PSQL_BM25S_OK)
+        {
+            pfree(scores);
+            if (weight_mask != NULL)
+            {
+                pfree(weight_mask);
+            }
+            ereport(ERROR, (errmsg("failed to resolve field query tokens: %s",
+                                   psql_bm25s_strerror(status))));
+        }
+
+        status = psql_bm25s_scores_from_ids(
+            &entry->generation.index,
+            query_ids,
+            query_id_len,
+            weight_mask,
+            &field_scores
+        );
+        free(query_ids);
+        if (status != PSQL_BM25S_OK)
+        {
+            pfree(scores);
+            if (weight_mask != NULL)
+            {
+                pfree(weight_mask);
+            }
+            ereport(ERROR, (errmsg("failed to score field query: %s",
+                                   psql_bm25s_strerror(status))));
+        }
+        for (i = 0; i < entry->generation.index.num_docs; i++)
+        {
+            scores[i] += field_scores[i] * field_weights[field_idx];
+        }
+        free(field_scores);
+    }
+
+    rank_k = Min((size_t) entry->generation.index.num_docs, Max(requested_k, (size_t) 1));
+    status = psql_bm25s_topk(
+        scores,
+        entry->generation.index.num_docs,
+        rank_k,
+        true,
+        &ranked
+    );
+    if (status != PSQL_BM25S_OK)
+    {
+        pfree(scores);
+        if (weight_mask != NULL)
+        {
+            pfree(weight_mask);
+        }
+        ereport(ERROR, (errmsg("failed to compute field-aware top-k: %s",
+                               psql_bm25s_strerror(status))));
+    }
+
+    psql_bm25s_am_visibility_begin(heapRelation, &visibility);
+    psql_bm25s_am_collect_visible_hits(
+        entry->generation.doc_tids,
+        &ranked,
+        requested_k,
+        &visibility,
+        state_out
+    );
+    psql_bm25s_am_visibility_end(&visibility);
+    psql_bm25s_topk_result_free(&ranked);
+    if (weight_mask != NULL)
+    {
+        pfree(weight_mask);
+    }
+    pfree(scores);
+
+    if (include_delta)
+    {
+        psql_bm25s_am_merge_field_delta_tokens(
+            entry,
+            indexRelation,
+            heapRelation,
+            query_tokens,
+            query_len,
+            field_indexes,
+            field_weights,
+            num_fields,
+            weight_mask_array,
+            requested_k,
+            state_out
+        );
+    }
+}
+
 static bool
 psql_bm25s_am_search_state_has_tid(
     const psql_bm25s_search_state *state,
@@ -11907,6 +12387,172 @@ psql_bm25s_am_merge_textlike_delta_tokens(
 }
 
 static void
+psql_bm25s_am_merge_field_delta_tokens(
+    psql_bm25s_am_cache_entry *entry,
+    Relation indexRelation,
+    Relation heapRelation,
+    char **query_tokens,
+    size_t query_len,
+    int *field_indexes,
+    float *field_weights,
+    size_t num_fields,
+    ArrayType *weight_mask,
+    size_t requested_k,
+    psql_bm25s_search_state *state_out
+)
+{
+    psql_bm25s_am_meta_page meta;
+    psql_bm25s_doc_tokens_builder delta_docs = {0};
+    psql_bm25s_tid_builder delta_tids = {0};
+    psql_bm25s_docid_builder deleted_doc_ids = {0};
+    psql_bm25s_am_cache_entry delta_entry;
+    psql_bm25s_search_state delta_state = {0};
+    psql_bm25s_status status;
+    MemoryContext delta_mcxt;
+    instr_time overlay_start;
+    bool eventual_policy;
+    size_t i;
+
+    eventual_policy = psql_bm25s_am_eventual_policy_enabled(indexRelation);
+    INSTR_TIME_SET_CURRENT(overlay_start);
+    if (entry == NULL || requested_k == 0 || weight_mask != NULL ||
+        entry->generation.delta_overlay_materialized)
+    {
+        return;
+    }
+    if (!psql_bm25s_am_source_type_is_textlike(entry->generation.meta.source_type) ||
+        entry->generation.meta.pending_write_tuples == 0 ||
+        entry->generation.meta.delta_record_count == 0)
+    {
+        return;
+    }
+    if (!psql_bm25s_am_query_overlay_within_budget(
+            indexRelation,
+            &entry->generation.meta
+        ))
+    {
+        return;
+    }
+    if (!psql_bm25s_am_wait_for_pending_maintenance(
+            indexRelation,
+            !eventual_policy
+        ))
+    {
+        return;
+    }
+
+    psql_bm25s_am_read_meta(indexRelation, &meta);
+    if (!psql_bm25s_am_meta_has_pending_maintenance(&meta) ||
+        !psql_bm25s_am_can_use_delta_overlay(&meta) ||
+        meta.delta_record_count != entry->generation.meta.delta_record_count ||
+        !psql_bm25s_am_query_overlay_within_budget(indexRelation, &meta))
+    {
+        return;
+    }
+
+    psql_bm25s_am_load_delta_state(
+        indexRelation,
+        meta.source_type,
+        NULL,
+        &delta_docs,
+        &delta_tids,
+        &deleted_doc_ids
+    );
+    if (psql_bm25s_am_query_overlay_timed_out(indexRelation, overlay_start))
+    {
+        psql_bm25s_tid_builder_free(&delta_tids);
+        psql_bm25s_docid_builder_free(&deleted_doc_ids);
+        psql_bm25s_builder_tokens_free(&delta_docs);
+        return;
+    }
+    if (delta_tids.len + deleted_doc_ids.len != meta.delta_record_count)
+    {
+        psql_bm25s_tid_builder_free(&delta_tids);
+        psql_bm25s_docid_builder_free(&deleted_doc_ids);
+        psql_bm25s_builder_tokens_free(&delta_docs);
+        ereport(ERROR, (errmsg("psql_bm25s delta record count mismatch")));
+    }
+    if (delta_docs.len == 0)
+    {
+        psql_bm25s_tid_builder_free(&delta_tids);
+        psql_bm25s_docid_builder_free(&deleted_doc_ids);
+        psql_bm25s_builder_tokens_free(&delta_docs);
+        return;
+    }
+
+    memset(&delta_entry, 0, sizeof(delta_entry));
+    psql_bm25s_index_init(&delta_entry.generation.index);
+    delta_entry.index_oid = RelationGetRelid(indexRelation);
+    delta_entry.generation.locator = indexRelation->rd_locator;
+    delta_entry.generation.meta = meta;
+    delta_entry.generation.meta.num_docs = (uint32) delta_docs.len;
+    delta_entry.generation.meta.pending_write_tuples = 0;
+    delta_entry.generation.meta.pending_delete_tuples = 0;
+    delta_entry.generation.meta.delta_record_count = 0;
+    delta_entry.generation.meta.delta_bytes_len = 0;
+    delta_entry.generation.doc_tids = delta_tids.tids;
+
+    status = psql_bm25s_build_index_from_tokens(
+        delta_docs.docs,
+        delta_docs.len,
+        &entry->generation.index.params,
+        &delta_entry.generation.index
+    );
+    if (status != PSQL_BM25S_OK)
+    {
+        psql_bm25s_index_free(&delta_entry.generation.index);
+        psql_bm25s_tid_builder_free(&delta_tids);
+        psql_bm25s_docid_builder_free(&deleted_doc_ids);
+        psql_bm25s_builder_tokens_free(&delta_docs);
+        ereport(ERROR, (errmsg("failed to build delta bm25 overlay: %s",
+                               psql_bm25s_strerror(status))));
+    }
+    if (psql_bm25s_am_query_overlay_timed_out(indexRelation, overlay_start))
+    {
+        psql_bm25s_index_free(&delta_entry.generation.index);
+        psql_bm25s_tid_builder_free(&delta_tids);
+        psql_bm25s_docid_builder_free(&deleted_doc_ids);
+        psql_bm25s_builder_tokens_free(&delta_docs);
+        return;
+    }
+
+    delta_mcxt = AllocSetContextCreate(
+        CurrentMemoryContext,
+        "psql_bm25s field delta overlay",
+        ALLOCSET_START_SMALL_SIZES
+    );
+    delta_entry.mcxt = delta_mcxt;
+    psql_bm25s_am_cache_build_sorted_vocab(&delta_entry);
+    psql_bm25s_am_prepare_field_tokens_search_state(
+        &delta_entry,
+        indexRelation,
+        heapRelation,
+        query_tokens,
+        query_len,
+        field_indexes,
+        field_weights,
+        num_fields,
+        NULL,
+        requested_k,
+        false,
+        &delta_state
+    );
+    for (i = 0; i < delta_state.topk.len; i++)
+    {
+        delta_state.topk.doc_ids[i] += entry->generation.index.num_docs;
+    }
+
+    psql_bm25s_am_merge_search_states(state_out, &delta_state, requested_k);
+
+    psql_bm25s_am_search_state_reset(&delta_state);
+    psql_bm25s_index_free(&delta_entry.generation.index);
+    MemoryContextDelete(delta_mcxt);
+    psql_bm25s_tid_builder_free(&delta_tids);
+    psql_bm25s_docid_builder_free(&deleted_doc_ids);
+    psql_bm25s_builder_tokens_free(&delta_docs);
+}
+
+static void
 psql_bm25s_am_free_query_tokens(char **query_tokens, size_t query_len)
 {
     size_t i;
@@ -11942,6 +12588,37 @@ psql_bm25s_am_prepare_tokens_search_state(
     uint32_t *query_ids = NULL;
     size_t query_id_len = 0;
     psql_bm25s_status status;
+
+    if (psql_bm25s_am_field_aware_enabled(indexRelation))
+    {
+        int *field_indexes = NULL;
+        float *field_weights = NULL;
+        size_t num_fields = 0;
+
+        psql_bm25s_am_read_all_field_specs(
+            indexRelation,
+            &field_indexes,
+            &field_weights,
+            &num_fields
+        );
+        psql_bm25s_am_prepare_field_tokens_search_state(
+            entry,
+            indexRelation,
+            heapRelation,
+            query_tokens,
+            query_len,
+            field_indexes,
+            field_weights,
+            num_fields,
+            weight_mask,
+            requested_k,
+            true,
+            state_out
+        );
+        pfree(field_indexes);
+        pfree(field_weights);
+        return;
+    }
 
     status = psql_bm25s_am_query_token_ids_cached(
         entry,
@@ -13786,6 +14463,23 @@ psql_bm25s_am_prepare_raw_query_search_state_with_options(
     {
         psql_bm25s_query_free(&query);
         ereport(ERROR, (errmsg("query produced no searchable tokens")));
+    }
+    if (psql_bm25s_am_field_aware_enabled(indexRelation) &&
+        !psql_bm25s_query_is_simple_term_query(&query))
+    {
+        psql_bm25s_query_free(&query);
+        ereport(
+            ERROR,
+            (
+                errmsg(
+                    "field-aware generic raw queries support simple terms only"
+                ),
+                errhint(
+                    "Use psql_bm25s_search_field_tokens() with explicit "
+                    "tokens for field-aware weighted retrieval."
+                )
+            )
+        );
     }
 
     if (psql_bm25s_query_is_simple_term_query(&query))
@@ -18357,6 +19051,298 @@ psql_bm25s_maintenance_worker_main(Datum main_arg)
         }
     }
     PG_END_TRY();
+}
+
+static int
+psql_bm25s_am_find_index_field(Relation indexRelation, const char *field_name)
+{
+    int i;
+
+    if (field_name == NULL || field_name[0] == '\0')
+    {
+        ereport(ERROR, (errmsg("field names cannot be empty")));
+    }
+    for (i = 0; i < psql_bm25s_am_index_natts(indexRelation); i++)
+    {
+        Form_pg_attribute attr = TupleDescAttr(indexRelation->rd_att, i);
+
+        if (!attr->attisdropped &&
+            strcmp(NameStr(attr->attname), field_name) == 0)
+        {
+            return i;
+        }
+    }
+    ereport(
+        ERROR,
+        (
+            errmsg("field \"%s\" is not part of the psql_bm25s index", field_name)
+        )
+    );
+    return -1;
+}
+
+static void
+psql_bm25s_am_read_field_specs(
+    Relation indexRelation,
+    ArrayType *field_names_array,
+    ArrayType *weights_array,
+    int **field_indexes_out,
+    float **field_weights_out,
+    size_t *num_fields_out
+)
+{
+    Datum *field_datums = NULL;
+    bool *field_nulls = NULL;
+    int field_count = 0;
+    Datum *weight_datums = NULL;
+    bool *weight_nulls = NULL;
+    int weight_count = 0;
+    int *field_indexes;
+    float *field_weights;
+    int i;
+
+    *field_indexes_out = NULL;
+    *field_weights_out = NULL;
+    *num_fields_out = 0;
+    deconstruct_array(
+        field_names_array,
+        TEXTOID,
+        -1,
+        false,
+        TYPALIGN_INT,
+        &field_datums,
+        &field_nulls,
+        &field_count
+    );
+    if (field_count <= 0)
+    {
+        ereport(ERROR, (errmsg("at least one field name is required")));
+    }
+    if (weights_array != NULL)
+    {
+        deconstruct_array(
+            weights_array,
+            FLOAT4OID,
+            4,
+            true,
+            TYPALIGN_INT,
+            &weight_datums,
+            &weight_nulls,
+            &weight_count
+        );
+        if (weight_count != field_count)
+        {
+            ereport(
+                ERROR,
+                (
+                    errmsg("field_names and weights must have the same length")
+                )
+            );
+        }
+    }
+
+    field_indexes = palloc(sizeof(*field_indexes) * (size_t) field_count);
+    field_weights = palloc(sizeof(*field_weights) * (size_t) field_count);
+    for (i = 0; i < field_count; i++)
+    {
+        char *field_name;
+
+        if (field_nulls[i])
+        {
+            ereport(ERROR, (errmsg("field_names cannot contain NULLs")));
+        }
+        field_name = TextDatumGetCString(field_datums[i]);
+        field_indexes[i] = psql_bm25s_am_find_index_field(
+            indexRelation,
+            field_name
+        );
+        pfree(field_name);
+        if (weights_array == NULL)
+        {
+            field_weights[i] = 1.0f;
+        }
+        else if (weight_nulls[i])
+        {
+            ereport(ERROR, (errmsg("weights cannot contain NULLs")));
+        }
+        else
+        {
+            field_weights[i] = DatumGetFloat4(weight_datums[i]);
+        }
+    }
+
+    if (field_datums != NULL)
+    {
+        pfree(field_datums);
+    }
+    if (field_nulls != NULL)
+    {
+        pfree(field_nulls);
+    }
+    if (weight_datums != NULL)
+    {
+        pfree(weight_datums);
+    }
+    if (weight_nulls != NULL)
+    {
+        pfree(weight_nulls);
+    }
+
+    *field_indexes_out = field_indexes;
+    *field_weights_out = field_weights;
+    *num_fields_out = (size_t) field_count;
+}
+
+static void
+psql_bm25s_am_read_all_field_specs(
+    Relation indexRelation,
+    int **field_indexes_out,
+    float **field_weights_out,
+    size_t *num_fields_out
+)
+{
+    int natts = psql_bm25s_am_index_natts(indexRelation);
+    int *field_indexes;
+    float *field_weights;
+    int i;
+
+    if (natts <= 0)
+    {
+        ereport(ERROR, (errmsg("psql_bm25s index has no fields")));
+    }
+
+    field_indexes = palloc(sizeof(*field_indexes) * (size_t) natts);
+    field_weights = palloc(sizeof(*field_weights) * (size_t) natts);
+    for (i = 0; i < natts; i++)
+    {
+        field_indexes[i] = i;
+        field_weights[i] = 1.0f;
+    }
+
+    *field_indexes_out = field_indexes;
+    *field_weights_out = field_weights;
+    *num_fields_out = (size_t) natts;
+}
+
+PG_FUNCTION_INFO_V1(psql_bm25s_search_field_tokens);
+Datum
+psql_bm25s_search_field_tokens(PG_FUNCTION_ARGS)
+{
+    FuncCallContext *funcctx;
+    psql_bm25s_search_state *state;
+
+    if (SRF_IS_FIRSTCALL())
+    {
+        MemoryContext oldcontext;
+        Oid index_oid = PG_GETARG_OID(0);
+        ArrayType *query_array = PG_GETARG_ARRAYTYPE_P(1);
+        ArrayType *field_names = PG_GETARG_ARRAYTYPE_P(2);
+        ArrayType *weights = PG_ARGISNULL(3) ? NULL : PG_GETARG_ARRAYTYPE_P(3);
+        int32 k = PG_GETARG_INT32(4);
+        Relation indexRelation;
+        Relation heapRelation;
+        psql_bm25s_am_cache_entry *entry;
+        Oid source_type;
+        char **query_tokens;
+        size_t query_len;
+        int *field_indexes;
+        float *field_weights;
+        size_t num_fields;
+
+        psql_bm25s_init_reloptions();
+        if (k < 0)
+        {
+            ereport(ERROR, (errmsg("k must be non-negative")));
+        }
+
+        funcctx = SRF_FIRSTCALL_INIT();
+        oldcontext = MemoryContextSwitchTo(funcctx->multi_call_memory_ctx);
+        state = palloc0(sizeof(*state));
+
+        indexRelation = index_open(index_oid, AccessShareLock);
+        psql_bm25s_am_require_index_relation(indexRelation);
+        if (!psql_bm25s_am_is_multicol_index(indexRelation))
+        {
+            ereport(
+                ERROR,
+                (
+                    errmsg(
+                        "psql_bm25s field-aware search requires a multicolumn index"
+                    )
+                )
+            );
+        }
+        source_type = psql_bm25s_am_require_textlike_source_type(
+            indexRelation,
+            "psql_bm25s field-aware searches require a text-like index"
+        );
+        entry = psql_bm25s_am_get_cached_index(indexRelation, source_type);
+        heapRelation = table_open(indexRelation->rd_index->indrelid, AccessShareLock);
+        query_tokens = psql_bm25s_array_read_query_tokens(
+            query_array,
+            &query_len
+        );
+        psql_bm25s_am_read_field_specs(
+            indexRelation,
+            field_names,
+            weights,
+            &field_indexes,
+            &field_weights,
+            &num_fields
+        );
+        psql_bm25s_am_prepare_field_tokens_search_state(
+            entry,
+            indexRelation,
+            heapRelation,
+            query_tokens,
+            query_len,
+            field_indexes,
+            field_weights,
+            num_fields,
+            NULL,
+            (size_t) k,
+            true,
+            state
+        );
+
+        pfree(field_indexes);
+        pfree(field_weights);
+        psql_bm25s_am_free_query_tokens(query_tokens, query_len);
+        table_close(heapRelation, AccessShareLock);
+        index_close(indexRelation, AccessShareLock);
+        psql_bm25s_am_cache_maybe_shrink_workspace(entry);
+
+        funcctx->user_fctx = state;
+        if (get_call_result_type(fcinfo, NULL, &funcctx->tuple_desc) !=
+            TYPEFUNC_COMPOSITE)
+        {
+            ereport(ERROR, (errmsg("could not resolve result record type")));
+        }
+        BlessTupleDesc(funcctx->tuple_desc);
+        MemoryContextSwitchTo(oldcontext);
+    }
+
+    funcctx = SRF_PERCALL_SETUP();
+    state = funcctx->user_fctx;
+
+    if (state->pos < state->topk.len)
+    {
+        Datum values[3];
+        bool nulls[3] = {false, false, false};
+        HeapTuple tuple;
+        size_t pos = state->pos++;
+
+        values[0] = ItemPointerGetDatum(&state->tids[pos]);
+        values[1] = Int32GetDatum((int32) state->topk.doc_ids[pos]);
+        values[2] = Float4GetDatum(state->topk.scores[pos]);
+        tuple = heap_form_tuple(funcctx->tuple_desc, values, nulls);
+        SRF_RETURN_NEXT(funcctx, HeapTupleGetDatum(tuple));
+    }
+
+    psql_bm25s_am_search_state_reset(state);
+    pfree(state);
+    funcctx->user_fctx = NULL;
+    SRF_RETURN_DONE(funcctx);
 }
 
 PG_FUNCTION_INFO_V1(psql_bm25s_search_ids);

@@ -1000,6 +1000,17 @@ CREATE INDEX docs_tokens_multi_fused_bm25_idx
     ON docs_tokens_multi USING psql_bm25s (title_tokens, body_tokens)
     WITH (method = 'lucene', idf_method = 'lucene', k1 = 1.5, b = 0.75, delta = 0.5);
 
+CREATE INDEX docs_tokens_multi_field_bm25_idx
+    ON docs_tokens_multi USING psql_bm25s (title_tokens, body_tokens)
+    WITH (
+        method = 'lucene',
+        idf_method = 'lucene',
+        k1 = 1.5,
+        b = 0.75,
+        delta = 0.5,
+        field_aware = true
+    );
+
 CREATE INDEX docs_tokens_multi_combined_bm25_idx
     ON docs_tokens_multi USING psql_bm25s (combined_tokens)
     WITH (method = 'lucene', idf_method = 'lucene', k1 = 1.5, b = 0.75, delta = 0.5);
@@ -1016,6 +1027,126 @@ COPY (
             NULL
         ) AS r
     ) s
+) TO STDOUT;
+
+COPY (
+    SELECT d.id, round(h.score::numeric, 6)::text
+    FROM public.psql_bm25s_search_field_tokens(
+        'bm25_it.docs_tokens_multi_field_bm25_idx'::regclass,
+        ARRAY['bird'],
+        ARRAY['title_tokens', 'body_tokens'],
+        ARRAY[3.0, 1.0]::real[],
+        6
+    ) h
+    JOIN bm25_it.docs_tokens_multi d ON d.ctid = h.ctid
+    ORDER BY h.score DESC, d.id
+) TO STDOUT;
+
+COPY (
+    SELECT d.id, round(h.score::numeric, 6)::text
+    FROM public.psql_bm25s_search_fields_physical(
+        'bm25_it.docs_tokens_multi_field_bm25_idx'::regclass,
+        'bird',
+        ARRAY['title_tokens', 'body_tokens'],
+        ARRAY[3.0, 1.0]::real[],
+        6
+    ) h
+    JOIN bm25_it.docs_tokens_multi d ON d.ctid = h.ctid
+    ORDER BY h.score DESC, d.id
+) TO STDOUT;
+
+COPY (
+    WITH generic AS (
+        SELECT d.id, round(h.score::numeric, 6)::text AS score
+        FROM public.psql_bm25s_search_tokens(
+            'bm25_it.docs_tokens_multi_field_bm25_idx'::regclass,
+            ARRAY['bird'],
+            6,
+            NULL
+        ) h
+        JOIN bm25_it.docs_tokens_multi d ON d.ctid = h.ctid
+    ),
+    explicit AS (
+        SELECT d.id, round(h.score::numeric, 6)::text AS score
+        FROM public.psql_bm25s_search_field_tokens(
+            'bm25_it.docs_tokens_multi_field_bm25_idx'::regclass,
+            ARRAY['bird'],
+            ARRAY['title_tokens', 'body_tokens'],
+            ARRAY[1.0, 1.0]::real[],
+            6
+        ) h
+        JOIN bm25_it.docs_tokens_multi d ON d.ctid = h.ctid
+    )
+    SELECT
+        generic.id,
+        generic.score,
+        explicit.score,
+        (generic.score = explicit.score)::text AS equal_weight_match
+    FROM generic
+    JOIN explicit USING (id)
+    ORDER BY generic.score::numeric DESC, generic.id
+) TO STDOUT;
+
+COPY (
+    SELECT d.id, round(h.score::numeric, 6)::text
+    FROM public.psql_bm25s_search_query(
+        'bm25_it.docs_tokens_multi_field_bm25_idx'::regclass,
+        'bird',
+        6,
+        NULL
+    ) h
+    JOIN bm25_it.docs_tokens_multi d ON d.ctid = h.ctid
+    ORDER BY h.score DESC, d.id
+) TO STDOUT;
+SELECT public.psql_bm25s_search_query_result(
+    'bm25_it.docs_tokens_multi_field_bm25_idx'::regclass,
+    '"bird cat"',
+    3,
+    NULL
+);
+COPY (
+    SELECT
+    public.psql_bm25s_fast_path_advice(
+        'bm25_it.docs_tokens_multi_field_bm25_idx'::regclass
+    )->>'canonical_api'
+) TO STDOUT;
+
+CREATE TABLE docs_tokens_multi_field_delta (
+    id int primary key,
+    title_tokens text[],
+    body_tokens text[]
+);
+
+INSERT INTO docs_tokens_multi_field_delta VALUES
+    (1, ARRAY['cat'], ARRAY['feline']),
+    (2, ARRAY['dog'], ARRAY['bird']);
+
+CREATE INDEX docs_tokens_multi_field_delta_bm25_idx
+    ON docs_tokens_multi_field_delta USING psql_bm25s (title_tokens, body_tokens)
+    WITH (
+        method = 'lucene',
+        idf_method = 'lucene',
+        k1 = 1.5,
+        b = 0.75,
+        delta = 0.5,
+        field_aware = true,
+        auto_rebuild_threshold = 10
+    );
+
+INSERT INTO docs_tokens_multi_field_delta VALUES
+    (3, ARRAY['bird'], ARRAY['cat']);
+
+COPY (
+    SELECT d.id, round(h.score::numeric, 6)::text
+    FROM public.psql_bm25s_search_field_tokens(
+        'bm25_it.docs_tokens_multi_field_delta_bm25_idx'::regclass,
+        ARRAY['bird'],
+        ARRAY['title_tokens', 'body_tokens'],
+        ARRAY[3.0, 1.0]::real[],
+        5
+    ) h
+    JOIN bm25_it.docs_tokens_multi_field_delta d ON d.ctid = h.ctid
+    ORDER BY h.score DESC, d.id
 ) TO STDOUT;
 
 CREATE TABLE docs_tokens_multi_varchar (
@@ -1567,6 +1698,19 @@ CREATE INDEX docs_text_multi_scalar_combined_bm25_idx
         text_fold_diacritics = true
     );
 
+CREATE INDEX docs_text_multi_scalar_field_bm25_idx
+    ON docs_text_multi_scalar USING psql_bm25s (title_text, body_text)
+    WITH (
+        method = 'lucene',
+        idf_method = 'lucene',
+        k1 = 1.5,
+        b = 0.75,
+        delta = 0.5,
+        text_lowercase = true,
+        text_fold_diacritics = true,
+        field_aware = true
+    );
+
 COPY (
     SELECT
         (r).doc_ids::text,
@@ -1637,6 +1781,51 @@ COPY (
         advice->>'supports_filtered_ranked',
         advice->>'canonical_api'
     FROM advice
+) TO STDOUT;
+
+COPY (
+    SELECT d.id, round(h.score::numeric, 6)::text
+    FROM public.psql_bm25s_search_fields_physical(
+        'bm25_it.docs_text_multi_scalar_field_bm25_idx'::regclass,
+        'CAFE bird',
+        ARRAY['title_text', 'body_text'],
+        ARRAY[2.0, 1.0]::real[],
+        6
+    ) h
+    JOIN bm25_it.docs_text_multi_scalar d ON d.ctid = h.ctid
+    ORDER BY h.score DESC, d.id
+) TO STDOUT;
+
+COPY (
+    WITH generic AS (
+        SELECT d.id, round(h.score::numeric, 6)::text AS score
+        FROM public.psql_bm25s_search_query(
+            'bm25_it.docs_text_multi_scalar_field_bm25_idx'::regclass,
+            'CAFE',
+            6,
+            NULL
+        ) h
+        JOIN bm25_it.docs_text_multi_scalar d ON d.ctid = h.ctid
+    ),
+    explicit AS (
+        SELECT d.id, round(h.score::numeric, 6)::text AS score
+        FROM public.psql_bm25s_search_fields_physical(
+            'bm25_it.docs_text_multi_scalar_field_bm25_idx'::regclass,
+            'CAFE',
+            ARRAY['title_text', 'body_text'],
+            ARRAY[1.0, 1.0]::real[],
+            6
+        ) h
+        JOIN bm25_it.docs_text_multi_scalar d ON d.ctid = h.ctid
+    )
+    SELECT
+        generic.id,
+        generic.score,
+        explicit.score,
+        (generic.score = explicit.score)::text AS equal_weight_match
+    FROM generic
+    JOIN explicit USING (id)
+    ORDER BY generic.score::numeric DESC, generic.id
 ) TO STDOUT;
 
 CREATE TABLE docs_varchar_multi_scalar (
