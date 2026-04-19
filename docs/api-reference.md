@@ -336,6 +336,9 @@ Important:
 - `psql_bm25s_maintain_index(regclass)`
 - `psql_bm25s_try_maintain_index(regclass)`
 - `psql_bm25s_maintain_due_indexes(max_indexes integer DEFAULT 1)`
+- `psql_bm25s_generation_cache_clear()`
+- `psql_bm25s_generation_cache_state(regclass)`
+- `psql_bm25s_generation_cache_preload(regclass)`
 - `psql_bm25s_describe(psql_bm25s_index)`
 
 `psql_bm25s_maintain_index(...)` is intended for scheduled convergence of
@@ -356,8 +359,31 @@ for pg_cron, systemd timers, or application schedulers.
 maintenance reloptions while `psql_bm25s_index_maintenance_policy(...)` keeps
 the compact output shape.
 
+`psql_bm25s_generation_cache_state(...)` reports the observable immutable
+generation key and shared-cache state for one index, including DSM descriptor
+state and optional shared-preload arena counters. Use it for debugging shared
+generation reuse and invalidation, not in latency-sensitive query paths.
+
+`psql_bm25s_generation_cache_clear()` clears backend-local cache state and
+best-effort volatile shared-generation descriptors, failure markers,
+interrupted temp descriptors, old lock files, and shared-preload registry
+entries. It does not modify durable index contents; later readers can rebuild
+from the index relation.
+
+`psql_bm25s_generation_cache_preload(...)` opens the index and warms the best
+available generation-cache tier for the current deployment. In a configured
+shared-preload deployment it can populate the main shared-memory arena before
+application traffic reaches an index; otherwise it warms the DSM tier for
+share-eligible generations or the selected backend-local path for small
+indexes.
+
 See [Index Policy](index-policy.md) for consistency modes, maintenance
 behavior, and scheduler guidance.
+See [Shared Generation Cache](shared-generation-cache.md) for cache tiers,
+large connection-pool deployment guidance, and the optional shared-preload
+arena.
+See [Connection Memory and Index Prewarming](connection-memory.md) for
+workspace retention settings, memory sizing, and active warmup examples.
 See [Index Parameters](index-parameters.md) for the complete
 `CREATE INDEX ... WITH (...)` option reference.
 

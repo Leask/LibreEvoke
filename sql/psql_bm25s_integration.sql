@@ -22,6 +22,23 @@ SELECT public.psql_bm25s_index_describe('bm25_it.docs_tokens_bm25_idx'::regclass
 SELECT public.psql_bm25s_index_maintenance_state(
     'bm25_it.docs_tokens_bm25_idx'::regclass
 );
+COPY (
+    SELECT public.psql_bm25s_generation_cache_clear() >= 0
+) TO STDOUT;
+
+COPY (
+    SELECT
+        public.psql_bm25s_generation_cache_state(
+            'bm25_it.docs_tokens_bm25_idx'::regclass
+        ) ~ 'cache_epoch=1, share_eligible=false'
+) TO STDOUT;
+
+COPY (
+    SELECT
+        public.psql_bm25s_generation_cache_preload(
+            'bm25_it.docs_tokens_bm25_idx'::regclass
+        ) ~ 'tier=backend_local'
+) TO STDOUT;
 
 COPY (
     WITH advice AS (
@@ -2537,7 +2554,25 @@ COPY (
     )
 ) TO STDOUT;
 
+CREATE TEMP TABLE generation_epoch_probe AS
+SELECT substring(
+    public.psql_bm25s_generation_cache_state(
+        'bm25_it.docs_ids_bm25_idx'::regclass
+    ) FROM 'cache_epoch=([0-9]+)'
+)::bigint AS epoch;
+
 SELECT public.psql_bm25s_refresh_index('bm25_it.docs_ids_bm25_idx'::regclass);
+
+COPY (
+    SELECT substring(
+        public.psql_bm25s_generation_cache_state(
+            'bm25_it.docs_ids_bm25_idx'::regclass
+        ) FROM 'cache_epoch=([0-9]+)'
+    )::bigint > (SELECT epoch FROM generation_epoch_probe)
+) TO STDOUT;
+
+DROP TABLE generation_epoch_probe;
+
 SELECT public.psql_bm25s_index_describe('bm25_it.docs_ids_bm25_idx'::regclass);
 SELECT public.psql_bm25s_index_maintenance_state(
     'bm25_it.docs_ids_bm25_idx'::regclass
@@ -2663,6 +2698,34 @@ COPY (
         NULL
     )
 ) TO STDOUT;
+
+COPY (
+    SELECT current_setting('psql_bm25s.workspace_cache_bytes') IS NOT NULL
+) TO STDOUT;
+COPY (
+    SELECT current_setting('psql_bm25s.workspace_idle_timeout') IS NOT NULL
+) TO STDOUT;
+
+SET psql_bm25s.workspace_cache_bytes = '0';
+SET psql_bm25s.workspace_idle_timeout = '0ms';
+
+COPY (
+    SELECT count(*)
+    FROM public.psql_bm25s_search_ids(
+        'bm25_it.docs_ids_auto_bm25_idx'::regclass,
+        ARRAY[0,2],
+        3,
+        NULL
+    ) h
+) TO STDOUT;
+
+RESET psql_bm25s.workspace_cache_bytes;
+RESET psql_bm25s.workspace_idle_timeout;
+
+SET psql_bm25s.workspace_cache_bytes = '-1';
+SET psql_bm25s.workspace_idle_timeout = '-1';
+RESET psql_bm25s.workspace_cache_bytes;
+RESET psql_bm25s.workspace_idle_timeout;
 
 SET search_path = bm25_it;
 DO $$
@@ -3515,11 +3578,28 @@ COPY (
     )
 ) TO STDOUT;
 
+CREATE TEMP TABLE maintain_epoch_probe AS
+SELECT substring(
+    public.psql_bm25s_generation_cache_state(
+        'bm25_it.docs_text_eventual_unchanged_bm25_idx'::regclass
+    ) FROM 'cache_epoch=([0-9]+)'
+)::bigint AS epoch;
+
 COPY (
     SELECT public.psql_bm25s_maintain_index(
         'bm25_it.docs_text_eventual_unchanged_bm25_idx'::regclass
     )
 ) TO STDOUT;
+
+COPY (
+    SELECT substring(
+        public.psql_bm25s_generation_cache_state(
+            'bm25_it.docs_text_eventual_unchanged_bm25_idx'::regclass
+        ) FROM 'cache_epoch=([0-9]+)'
+    )::bigint > (SELECT epoch FROM maintain_epoch_probe)
+) TO STDOUT;
+
+DROP TABLE maintain_epoch_probe;
 
 COPY (
     SELECT public.psql_bm25s_index_maintenance_state(
@@ -3532,6 +3612,21 @@ COPY (
         'bm25_it.docs_text_eventual_unchanged_bm25_idx'::regclass
     )
 ) TO STDOUT;
+
+CREATE TEMP TABLE reindex_generation_probe AS
+SELECT public.psql_bm25s_generation_cache_state(
+    'bm25_it.docs_text_eventual_unchanged_bm25_idx'::regclass
+) AS state;
+
+REINDEX INDEX bm25_it.docs_text_eventual_unchanged_bm25_idx;
+
+COPY (
+    SELECT public.psql_bm25s_generation_cache_state(
+        'bm25_it.docs_text_eventual_unchanged_bm25_idx'::regclass
+    ) <> (SELECT state FROM reindex_generation_probe)
+) TO STDOUT;
+
+DROP TABLE reindex_generation_probe;
 
 CREATE TABLE docs_text_eventual_online (
     id int primary key,
@@ -3552,11 +3647,28 @@ CREATE INDEX docs_text_eventual_online_bm25_idx
 INSERT INTO docs_text_eventual_online VALUES
     (3, ARRAY['online','delta']);
 
+CREATE TEMP TABLE online_epoch_probe AS
+SELECT substring(
+    public.psql_bm25s_generation_cache_state(
+        'bm25_it.docs_text_eventual_online_bm25_idx'::regclass
+    ) FROM 'cache_epoch=([0-9]+)'
+)::bigint AS epoch;
+
 COPY (
     SELECT public.psql_bm25s_try_maintain_index(
         'bm25_it.docs_text_eventual_online_bm25_idx'::regclass
     )
 ) TO STDOUT;
+
+COPY (
+    SELECT substring(
+        public.psql_bm25s_generation_cache_state(
+            'bm25_it.docs_text_eventual_online_bm25_idx'::regclass
+        ) FROM 'cache_epoch=([0-9]+)'
+    )::bigint > (SELECT epoch FROM online_epoch_probe)
+) TO STDOUT;
+
+DROP TABLE online_epoch_probe;
 
 COPY (
     SELECT public.psql_bm25s_index_maintenance_state(
@@ -3567,11 +3679,28 @@ COPY (
 INSERT INTO docs_text_eventual_online VALUES
     (4, ARRAY['online','cron']);
 
+CREATE TEMP TABLE due_epoch_probe AS
+SELECT substring(
+    public.psql_bm25s_generation_cache_state(
+        'bm25_it.docs_text_eventual_online_bm25_idx'::regclass
+    ) FROM 'cache_epoch=([0-9]+)'
+)::bigint AS epoch;
+
 COPY (
     SELECT index_oid::text || '|' || result
     FROM public.psql_bm25s_maintain_due_indexes(10)
     WHERE index_oid = 'bm25_it.docs_text_eventual_online_bm25_idx'::regclass
 ) TO STDOUT;
+
+COPY (
+    SELECT substring(
+        public.psql_bm25s_generation_cache_state(
+            'bm25_it.docs_text_eventual_online_bm25_idx'::regclass
+        ) FROM 'cache_epoch=([0-9]+)'
+    )::bigint > (SELECT epoch FROM due_epoch_probe)
+) TO STDOUT;
+
+DROP TABLE due_epoch_probe;
 
 COPY (
     SELECT public.psql_bm25s_index_maintenance_state(

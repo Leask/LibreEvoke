@@ -34,6 +34,7 @@ make installcheck
 - maintenance-state introspection
 - maintenance-policy introspection
 - maintenance-policy recommendation
+- shared generation cache diagnostics and invalidation checks
 
 ## Mutable-Maintenance Smoke Tests
 
@@ -79,6 +80,59 @@ synthetic vector-like candidates so the test suite does not require
 
 The schema smoke test also calls the hybrid fusion API from a non-`public`
 extension schema, including the `0.2.0` to `0.3.0` upgrade path.
+
+Shared generation diagnostics are covered by the main integration regression.
+The regression checks that small indexes stay off the shared-cache descriptor
+path, that `cache_epoch` advances after explicit refresh, and that
+maintenance/REINDEX paths produce a new observable generation key.
+
+The cache deployment model and connection-pool benchmark requirements are
+documented in [Shared Generation Cache](shared-generation-cache.md). Runtime
+memory sizing, workspace retention, and active warmup guidance are documented
+in [Connection Memory and Index Prewarming](connection-memory.md).
+
+Focused generation cache lifecycle smoke:
+
+```bash
+python3 scripts/test_generation_cache_smoke.py \
+    --psql /opt/homebrew/opt/postgresql@18/bin/psql \
+    --dbname contrib_regression
+```
+
+This script verifies that operational cache clear removes corrupt descriptor
+files, interrupted descriptor temp files, stale lock files, and failure
+markers. It also uses independent psql backends to verify that maintenance
+publishes a new observable generation key and that the new generation is
+searchable.
+
+Focused shared-preload generation cache smoke:
+
+```bash
+python3 scripts/test_shared_preload_generation_cache.py \
+    --bindir /opt/homebrew/opt/postgresql@18/bin
+```
+
+This script starts a temporary PostgreSQL cluster with
+`shared_preload_libraries = 'psql_bm25s'`, configures
+`psql_bm25s.shared_generation_cache_size`, creates a BM25 index, prewarms it,
+queries it from independent `psql` backends, and verifies that the main
+shared-memory arena has one ready resident generation.
+
+Focused generation cache connection-churn benchmark:
+
+```bash
+python3 scripts/benchmark_generation_cache_churn.py \
+    --dataset webis-touche2020 \
+    --max-cases 50 \
+    --connections 4 \
+    --parallelism 4 \
+    --cases-per-connection 1
+```
+
+This benchmark prepares a large enough index to use the DSM generation cache,
+clears volatile cache state, then launches fresh PostgreSQL backends against
+the same index. The expected DSM V2 behavior is single-flight publish,
+serialized attach, and a valid descriptor after the run.
 
 Focused query-first eventual maintenance smoke:
 
