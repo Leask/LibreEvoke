@@ -17589,7 +17589,7 @@ psql_bm25s_generation_cache_clear(PG_FUNCTION_ARGS)
     {
         if (errno == ENOENT)
         {
-            PG_RETURN_INT32(0);
+            PG_RETURN_INT32(cleared);
         }
         ereport(
             ERROR,
