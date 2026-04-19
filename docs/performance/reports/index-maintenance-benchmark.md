@@ -20,7 +20,7 @@ The benchmark setup was:
 - 100 deleted documents
 - 200 measured queries
 - `top_k = 20`
-- `int4[]` / `psql_bm25s_search_ids_result(...)`
+- `int4[]` / `psql_bm25s_search_ids(...)`
 
 Raw output is stored in
 `auto-maintenance-2026-03-23.json`.

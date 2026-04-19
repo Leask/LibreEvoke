@@ -10657,64 +10657,6 @@ psql_bm25s_am_scan_next_hit(
 }
 
 static ArrayType *
-psql_bm25s_am_int4_array_from_result(const psql_bm25s_topk_result *result)
-{
-    Datum *values;
-    size_t i;
-    ArrayType *array;
-
-    if (result->len == 0)
-    {
-        return construct_empty_array(INT4OID);
-    }
-
-    values = palloc(sizeof(*values) * result->len);
-    for (i = 0; i < result->len; i++)
-    {
-        values[i] = Int32GetDatum((int32) result->doc_ids[i]);
-    }
-    array = construct_array(
-        values,
-        (int) result->len,
-        INT4OID,
-        4,
-        true,
-        TYPALIGN_INT
-    );
-    pfree(values);
-    return array;
-}
-
-static ArrayType *
-psql_bm25s_am_float4_array_from_result(const psql_bm25s_topk_result *result)
-{
-    Datum *values;
-    size_t i;
-    ArrayType *array;
-
-    if (result->len == 0)
-    {
-        return construct_empty_array(FLOAT4OID);
-    }
-
-    values = palloc(sizeof(*values) * result->len);
-    for (i = 0; i < result->len; i++)
-    {
-        values[i] = Float4GetDatum(result->scores[i]);
-    }
-    array = construct_array(
-        values,
-        (int) result->len,
-        FLOAT4OID,
-        4,
-        true,
-        TYPALIGN_INT
-    );
-    pfree(values);
-    return array;
-}
-
-static ArrayType *
 psql_bm25s_am_float4_array_from_values(const float4 *items, size_t len)
 {
     Datum *values;
@@ -11031,29 +10973,6 @@ psql_bm25s_am_read_text_options(
         stopwords_out,
         num_stopwords_out
     );
-}
-
-static Datum
-psql_bm25s_am_make_topk_record(
-    FunctionCallInfo fcinfo,
-    const psql_bm25s_topk_result *result
-)
-{
-    TupleDesc tupdesc;
-    HeapTuple tuple;
-    Datum values[2];
-    bool nulls[2] = {false, false};
-
-    if (get_call_result_type(fcinfo, NULL, &tupdesc) != TYPEFUNC_COMPOSITE)
-    {
-        ereport(ERROR, (errmsg("could not resolve result record type")));
-    }
-
-    BlessTupleDesc(tupdesc);
-    values[0] = PointerGetDatum(psql_bm25s_am_int4_array_from_result(result));
-    values[1] = PointerGetDatum(psql_bm25s_am_float4_array_from_result(result));
-    tuple = heap_form_tuple(tupdesc, values, nulls);
-    return HeapTupleGetDatum(tuple);
 }
 
 static char *
@@ -18569,40 +18488,6 @@ psql_bm25s_handler(PG_FUNCTION_ARGS)
     PG_RETURN_POINTER(amroutine);
 }
 
-PG_FUNCTION_INFO_V1(psql_bm25s_index_value);
-Datum
-psql_bm25s_index_value(PG_FUNCTION_ARGS)
-{
-    Oid index_oid = PG_GETARG_OID(0);
-    Relation indexRelation;
-    psql_bm25s_am_payload payload;
-    bytea *result;
-
-    psql_bm25s_init_reloptions();
-    memset(&payload, 0, sizeof(payload));
-    indexRelation = index_open(index_oid, AccessShareLock);
-    psql_bm25s_am_require_index_relation(indexRelation);
-    psql_bm25s_am_load_payload(indexRelation, false, &payload);
-    index_close(indexRelation, AccessShareLock);
-
-    if (payload.index_bytes_len > (size_t) (MaxAllocSize - VARHDRSZ))
-    {
-        psql_bm25s_am_payload_free(&payload);
-        ereport(
-            ERROR,
-            (
-                errmsg("psql_bm25s index value is too large to return as bytea")
-            )
-        );
-    }
-
-    result = (bytea *) palloc(VARHDRSZ + payload.index_bytes_len);
-    SET_VARSIZE(result, VARHDRSZ + payload.index_bytes_len);
-    memcpy(VARDATA(result), payload.index_bytes, payload.index_bytes_len);
-    psql_bm25s_am_payload_free(&payload);
-    PG_RETURN_BYTEA_P(result);
-}
-
 PG_FUNCTION_INFO_V1(psql_bm25s_index_describe);
 Datum
 psql_bm25s_index_describe(PG_FUNCTION_ARGS)
@@ -19427,53 +19312,6 @@ psql_bm25s_search_ids(PG_FUNCTION_ARGS)
     SRF_RETURN_DONE(funcctx);
 }
 
-PG_FUNCTION_INFO_V1(psql_bm25s_search_ids_result);
-Datum
-psql_bm25s_search_ids_result(PG_FUNCTION_ARGS)
-{
-    Oid index_oid = PG_GETARG_OID(0);
-    ArrayType *query_array = PG_GETARG_ARRAYTYPE_P(1);
-    int32 k = PG_GETARG_INT32(2);
-    ArrayType *weight_mask = PG_ARGISNULL(3) ? NULL : PG_GETARG_ARRAYTYPE_P(3);
-    Relation indexRelation;
-    Relation heapRelation;
-    psql_bm25s_am_cache_entry *entry;
-    size_t query_len;
-    uint32_t *query_ids;
-    psql_bm25s_search_state state;
-    Datum record;
-
-    psql_bm25s_init_reloptions();
-    if (k < 0)
-    {
-        ereport(ERROR, (errmsg("k must be non-negative")));
-    }
-
-    memset(&state, 0, sizeof(state));
-    indexRelation = index_open(index_oid, AccessShareLock);
-    psql_bm25s_am_require_index_relation(indexRelation);
-    entry = psql_bm25s_am_get_cached_index(indexRelation, INT4ARRAYOID);
-    heapRelation = table_open(indexRelation->rd_index->indrelid, AccessShareLock);
-    query_ids = psql_bm25s_array_read_query_ids(query_array, &query_len);
-    psql_bm25s_am_prepare_search_state(
-        entry,
-        heapRelation,
-        query_ids,
-        query_len,
-        weight_mask,
-        (size_t) k,
-        &state
-    );
-    pfree(query_ids);
-    table_close(heapRelation, AccessShareLock);
-    index_close(indexRelation, AccessShareLock);
-    psql_bm25s_am_cache_maybe_shrink_workspace(entry);
-
-    record = psql_bm25s_am_make_topk_record(fcinfo, &state.topk);
-    psql_bm25s_am_search_state_reset(&state);
-    PG_RETURN_DATUM(record);
-}
-
 PG_FUNCTION_INFO_V1(psql_bm25s_search_tokens);
 Datum
 psql_bm25s_search_tokens(PG_FUNCTION_ARGS)
@@ -19566,63 +19404,6 @@ psql_bm25s_search_tokens(PG_FUNCTION_ARGS)
     SRF_RETURN_DONE(funcctx);
 }
 
-PG_FUNCTION_INFO_V1(psql_bm25s_search_tokens_result);
-Datum
-psql_bm25s_search_tokens_result(PG_FUNCTION_ARGS)
-{
-    Oid index_oid = PG_GETARG_OID(0);
-    ArrayType *query_array = PG_GETARG_ARRAYTYPE_P(1);
-    int32 k = PG_GETARG_INT32(2);
-    ArrayType *weight_mask = PG_ARGISNULL(3) ? NULL : PG_GETARG_ARRAYTYPE_P(3);
-    Relation indexRelation;
-    Relation heapRelation;
-    psql_bm25s_am_cache_entry *entry;
-    Oid source_type;
-    char **query_tokens;
-    size_t query_len;
-    psql_bm25s_search_state state;
-    Datum record;
-
-    psql_bm25s_init_reloptions();
-    if (k < 0)
-    {
-        ereport(ERROR, (errmsg("k must be non-negative")));
-    }
-
-    memset(&state, 0, sizeof(state));
-    indexRelation = index_open(index_oid, AccessShareLock);
-    psql_bm25s_am_require_index_relation(indexRelation);
-    source_type = psql_bm25s_am_require_textlike_source_type(
-        indexRelation,
-        "psql_bm25s token searches require a text[], varchar[], text, or varchar index"
-    );
-    entry = psql_bm25s_am_get_cached_index(indexRelation, source_type);
-    heapRelation = table_open(indexRelation->rd_index->indrelid, AccessShareLock);
-    query_tokens = psql_bm25s_array_read_query_tokens(
-        query_array,
-        &query_len
-    );
-    psql_bm25s_am_prepare_tokens_search_state(
-        entry,
-        indexRelation,
-        heapRelation,
-        query_tokens,
-        query_len,
-        weight_mask,
-        (size_t) k,
-        &state
-    );
-
-    psql_bm25s_am_free_query_tokens(query_tokens, query_len);
-    table_close(heapRelation, AccessShareLock);
-    index_close(indexRelation, AccessShareLock);
-    psql_bm25s_am_cache_maybe_shrink_workspace(entry);
-
-    record = psql_bm25s_am_make_topk_record(fcinfo, &state.topk);
-    psql_bm25s_am_search_state_reset(&state);
-    PG_RETURN_DATUM(record);
-}
-
 PG_FUNCTION_INFO_V1(psql_bm25s_search_query);
 Datum
 psql_bm25s_search_query(PG_FUNCTION_ARGS)
@@ -19704,54 +19485,6 @@ psql_bm25s_search_query(PG_FUNCTION_ARGS)
     pfree(state);
     funcctx->user_fctx = NULL;
     SRF_RETURN_DONE(funcctx);
-}
-
-PG_FUNCTION_INFO_V1(psql_bm25s_search_query_result);
-Datum
-psql_bm25s_search_query_result(PG_FUNCTION_ARGS)
-{
-    Oid index_oid = PG_GETARG_OID(0);
-    text *query_text = PG_GETARG_TEXT_PP(1);
-    int32 k = PG_GETARG_INT32(2);
-    ArrayType *weight_mask = PG_ARGISNULL(3) ? NULL : PG_GETARG_ARRAYTYPE_P(3);
-    Relation indexRelation;
-    Relation heapRelation;
-    psql_bm25s_am_cache_entry *entry;
-    Oid source_type;
-    psql_bm25s_search_state state;
-    Datum record;
-
-    psql_bm25s_init_reloptions();
-    if (k < 0)
-    {
-        ereport(ERROR, (errmsg("k must be non-negative")));
-    }
-
-    memset(&state, 0, sizeof(state));
-    indexRelation = index_open(index_oid, AccessShareLock);
-    psql_bm25s_am_require_index_relation(indexRelation);
-    source_type = psql_bm25s_am_require_textlike_source_type(
-        indexRelation,
-        "psql_bm25s raw queries require a text[], varchar[], text, or varchar index"
-    );
-    entry = psql_bm25s_am_get_cached_index(indexRelation, source_type);
-    heapRelation = table_open(indexRelation->rd_index->indrelid, AccessShareLock);
-    psql_bm25s_am_prepare_raw_query_search_state(
-        entry,
-        indexRelation,
-        heapRelation,
-        query_text,
-        weight_mask,
-        (size_t) k,
-        &state
-    );
-    table_close(heapRelation, AccessShareLock);
-    index_close(indexRelation, AccessShareLock);
-    psql_bm25s_am_cache_maybe_shrink_workspace(entry);
-
-    record = psql_bm25s_am_make_topk_record(fcinfo, &state.topk);
-    psql_bm25s_am_search_state_reset(&state);
-    PG_RETURN_DATUM(record);
 }
 
 PG_FUNCTION_INFO_V1(psql_bm25s_search_query_cfg);
@@ -19854,73 +19587,6 @@ psql_bm25s_search_query_cfg(PG_FUNCTION_ARGS)
     pfree(state);
     funcctx->user_fctx = NULL;
     SRF_RETURN_DONE(funcctx);
-}
-
-PG_FUNCTION_INFO_V1(psql_bm25s_search_query_result_cfg);
-Datum
-psql_bm25s_search_query_result_cfg(PG_FUNCTION_ARGS)
-{
-    Oid index_oid = PG_GETARG_OID(0);
-    text *query_text = PG_GETARG_TEXT_PP(1);
-    int32 k = PG_GETARG_INT32(2);
-    ArrayType *weight_mask = PG_ARGISNULL(3) ? NULL : PG_GETARG_ARRAYTYPE_P(3);
-    bool lowercase = PG_GETARG_BOOL(4);
-    ArrayType *stopwords_array = PG_ARGISNULL(5) ? NULL : PG_GETARG_ARRAYTYPE_P(5);
-    bool stem_english = PG_ARGISNULL(6) ? false : PG_GETARG_BOOL(6);
-    bool fold_diacritics = PG_ARGISNULL(7) ? false : PG_GETARG_BOOL(7);
-    Relation indexRelation;
-    Relation heapRelation;
-    psql_bm25s_am_cache_entry *entry;
-    Oid source_type;
-    psql_bm25s_search_state state;
-    psql_bm25s_text_options options;
-    char **stopwords = NULL;
-    size_t stopword_len = 0;
-    Datum record;
-
-    psql_bm25s_init_reloptions();
-    if (k < 0)
-    {
-        ereport(ERROR, (errmsg("k must be non-negative")));
-    }
-
-    memset(&state, 0, sizeof(state));
-    psql_bm25s_am_read_text_options(
-        lowercase,
-        stem_english,
-        fold_diacritics,
-        stopwords_array,
-        &options,
-        &stopwords,
-        &stopword_len
-    );
-
-    indexRelation = index_open(index_oid, AccessShareLock);
-    psql_bm25s_am_require_index_relation(indexRelation);
-    source_type = psql_bm25s_am_require_textlike_source_type(
-        indexRelation,
-        "psql_bm25s raw queries require a text[], varchar[], text, or varchar index"
-    );
-    entry = psql_bm25s_am_get_cached_index(indexRelation, source_type);
-    heapRelation = table_open(indexRelation->rd_index->indrelid, AccessShareLock);
-    psql_bm25s_am_prepare_raw_query_search_state_with_options(
-        entry,
-        indexRelation,
-        heapRelation,
-        query_text,
-        &options,
-        weight_mask,
-        (size_t) k,
-        &state
-    );
-    psql_bm25s_am_free_query_tokens(stopwords, stopword_len);
-    table_close(heapRelation, AccessShareLock);
-    index_close(indexRelation, AccessShareLock);
-    psql_bm25s_am_cache_maybe_shrink_workspace(entry);
-
-    record = psql_bm25s_am_make_topk_record(fcinfo, &state.topk);
-    psql_bm25s_am_search_state_reset(&state);
-    PG_RETURN_DATUM(record);
 }
 
 PG_FUNCTION_INFO_V1(psql_bm25s_hybrid_fuse_candidates);

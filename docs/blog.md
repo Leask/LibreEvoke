@@ -80,8 +80,8 @@ That design pressure produced the mainline shape of the extension:
 
 - a PostgreSQL-native access method
 - canonical exact retrieval APIs such as
-  `psql_bm25s_search_ids_result(...)` and
-  `psql_bm25s_search_tokens_result(...)`
+  `psql_bm25s_search_ids(...)` and
+  `psql_bm25s_search_tokens(...)`
 - SQL convenience surfaces for developer ergonomics
 - mutable index maintenance that does not collapse under row churn
 - crash recovery and physical replication compatibility

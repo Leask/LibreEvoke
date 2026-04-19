@@ -3,6 +3,283 @@ CREATE EXTENSION psql_bm25s WITH SCHEMA public;
 CREATE SCHEMA bm25_it;
 SET search_path = bm25_it, public;
 
+COPY (
+    SELECT count(*)::text
+    FROM pg_proc p
+    JOIN pg_namespace n
+        ON n.oid = p.pronamespace
+    WHERE n.nspname = 'public'
+      AND p.proname IN (
+        'psql_bm25s_hybrid_check_direction',
+        'psql_bm25s_hybrid_check_fusion',
+        'psql_bm25s_hybrid_check_normalizer',
+        'psql_bm25s_hybrid_fuse_candidates_sql_reference'
+      )
+) TO STDOUT;
+
+COPY (
+    SELECT count(*)::text
+    FROM pg_proc p
+    JOIN pg_namespace n
+        ON n.oid = p.pronamespace
+    WHERE n.nspname = 'public'
+      AND p.proname IN (
+        'psql_bm25s_build_ids',
+        'psql_bm25s_build_tokens',
+        'psql_bm25s_describe',
+        'psql_bm25s_from_bytea',
+        'psql_bm25s_index_value',
+        'psql_bm25s_num_docs',
+        'psql_bm25s_to_bytea',
+        'psql_bm25s_topk_ids',
+        'psql_bm25s_topk_tokens',
+        'psql_bm25s_vocab_size'
+      )
+) TO STDOUT;
+
+CREATE FUNCTION bm25_it.hit_arrays(hits public.psql_bm25s_hit[])
+RETURNS public.psql_bm25s_result
+LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+AS $$
+    SELECT ROW(
+        COALESCE(
+            array_agg((h).doc_id ORDER BY (h).score DESC, (h).doc_id),
+            ARRAY[]::int4[]
+        ),
+        COALESCE(
+            array_agg((h).score ORDER BY (h).score DESC, (h).doc_id),
+            ARRAY[]::real[]
+        )
+    )::public.psql_bm25s_result
+    FROM unnest(COALESCE($1, ARRAY[]::public.psql_bm25s_hit[])) AS h
+$$;
+
+CREATE FUNCTION bm25_it.search_ids(
+    index_name regclass,
+    query_ids int4[],
+    k int4 DEFAULT 10,
+    weight_mask real[] DEFAULT NULL
+)
+RETURNS public.psql_bm25s_result
+LANGUAGE SQL STABLE PARALLEL SAFE
+AS $$
+    SELECT bm25_it.hit_arrays(ARRAY(
+        SELECT h
+        FROM public.psql_bm25s_search_ids($1, $2, $3, $4) AS h
+    ))
+$$;
+
+CREATE FUNCTION bm25_it.search_tokens(
+    index_name regclass,
+    query_tokens text[],
+    k int4 DEFAULT 10,
+    weight_mask real[] DEFAULT NULL
+)
+RETURNS public.psql_bm25s_result
+LANGUAGE SQL STABLE PARALLEL SAFE
+AS $$
+    SELECT bm25_it.hit_arrays(ARRAY(
+        SELECT h
+        FROM public.psql_bm25s_search_tokens($1, $2, $3, $4) AS h
+    ))
+$$;
+
+CREATE FUNCTION bm25_it.search_query(
+    index_name regclass,
+    query_text text,
+    k int4 DEFAULT 10,
+    weight_mask real[] DEFAULT NULL
+)
+RETURNS public.psql_bm25s_result
+LANGUAGE SQL STABLE PARALLEL SAFE
+AS $$
+    SELECT bm25_it.hit_arrays(ARRAY(
+        SELECT h
+        FROM public.psql_bm25s_search_query($1, $2, $3, $4) AS h
+    ))
+$$;
+
+CREATE FUNCTION bm25_it.search_query_cfg(
+    index_name regclass,
+    query_text text,
+    k int4 DEFAULT 10,
+    weight_mask real[] DEFAULT NULL,
+    lowercase boolean DEFAULT false,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT false,
+    fold_diacritics boolean DEFAULT false
+)
+RETURNS public.psql_bm25s_result
+LANGUAGE SQL STABLE PARALLEL SAFE
+AS $$
+    SELECT bm25_it.hit_arrays(ARRAY(
+        SELECT h
+        FROM public.psql_bm25s_search_query_cfg(
+            $1,
+            $2,
+            $3,
+            $4,
+            $5,
+            $6,
+            $7,
+            $8
+        ) AS h
+    ))
+$$;
+
+CREATE FUNCTION bm25_it.search_prepared_query(
+    prepared_query public.psql_bm25s_prepared_query,
+    k int4 DEFAULT 10,
+    weight_mask real[] DEFAULT NULL
+)
+RETURNS public.psql_bm25s_result
+LANGUAGE SQL STABLE PARALLEL SAFE
+AS $$
+    SELECT bm25_it.hit_arrays(ARRAY(
+        SELECT h
+        FROM public.psql_bm25s_search_prepared_query($1, $2, $3) AS h
+    ))
+$$;
+
+CREATE FUNCTION bm25_it.search(
+    prepared_query public.psql_bm25s_prepared_query,
+    k int4 DEFAULT 10,
+    weight_mask real[] DEFAULT NULL
+)
+RETURNS public.psql_bm25s_result
+LANGUAGE SQL STABLE PARALLEL SAFE
+AS $$
+    SELECT bm25_it.hit_arrays(ARRAY(
+        SELECT h
+        FROM public.psql_bm25s_search($1, $2, $3) AS h
+    ))
+$$;
+
+CREATE FUNCTION bm25_it.search(ranked_query public.psql_bm25s_ranked_query)
+RETURNS public.psql_bm25s_result
+LANGUAGE SQL STABLE PARALLEL SAFE
+AS $$
+    SELECT bm25_it.hit_arrays(ARRAY(
+        SELECT h
+        FROM public.psql_bm25s_search($1) AS h
+    ))
+$$;
+
+CREATE FUNCTION bm25_it.search(
+    index_name regclass,
+    query_text text,
+    k int4 DEFAULT 10,
+    weight_mask real[] DEFAULT NULL,
+    lowercase boolean DEFAULT NULL,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
+)
+RETURNS public.psql_bm25s_result
+LANGUAGE SQL STABLE PARALLEL SAFE
+AS $$
+    SELECT bm25_it.hit_arrays(ARRAY(
+        SELECT h
+        FROM public.psql_bm25s_search($1, $2, $3, $4, $5, $6, $7, $8) AS h
+    ))
+$$;
+
+CREATE FUNCTION bm25_it.search_fields(
+    field_names text[],
+    index_names regclass[],
+    query_text text,
+    weights real[] DEFAULT NULL,
+    k int4 DEFAULT 10,
+    candidate_k int4 DEFAULT NULL,
+    weight_mask real[] DEFAULT NULL,
+    lowercase boolean DEFAULT NULL,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
+)
+RETURNS public.psql_bm25s_result
+LANGUAGE SQL STABLE PARALLEL SAFE
+AS $$
+    SELECT bm25_it.hit_arrays(ARRAY(
+        SELECT h
+        FROM public.psql_bm25s_search_fields(
+            $1,
+            $2,
+            $3,
+            $4,
+            $5,
+            $6,
+            $7,
+            $8,
+            $9,
+            $10,
+            $11
+        ) AS h
+    ))
+$$;
+
+CREATE FUNCTION bm25_it.search_fields(
+    index_names regclass[],
+    query_text text,
+    weights real[] DEFAULT NULL,
+    k int4 DEFAULT 10,
+    candidate_k int4 DEFAULT NULL,
+    weight_mask real[] DEFAULT NULL,
+    lowercase boolean DEFAULT NULL,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
+)
+RETURNS public.psql_bm25s_result
+LANGUAGE SQL STABLE PARALLEL SAFE
+AS $$
+    SELECT bm25_it.hit_arrays(ARRAY(
+        SELECT h
+        FROM public.psql_bm25s_search_fields(
+            $1,
+            $2,
+            $3,
+            $4,
+            $5,
+            $6,
+            $7,
+            $8,
+            $9,
+            $10
+        ) AS h
+    ))
+$$;
+
+CREATE FUNCTION bm25_it.search_field_queries(
+    field_queries public.psql_bm25s_field_query[],
+    k int4 DEFAULT 10,
+    candidate_k int4 DEFAULT NULL,
+    weight_mask real[] DEFAULT NULL
+)
+RETURNS public.psql_bm25s_result
+LANGUAGE SQL STABLE PARALLEL SAFE
+AS $$
+    SELECT bm25_it.hit_arrays(ARRAY(
+        SELECT h
+        FROM public.psql_bm25s_search_field_queries($1, $2, $3, $4) AS h
+    ))
+$$;
+
+CREATE FUNCTION bm25_it.search_weighted_queries(
+    weighted_queries public.psql_bm25s_weighted_query[],
+    k int4 DEFAULT 10,
+    candidate_k int4 DEFAULT NULL,
+    weight_mask real[] DEFAULT NULL
+)
+RETURNS public.psql_bm25s_result
+LANGUAGE SQL STABLE PARALLEL SAFE
+AS $$
+    SELECT bm25_it.hit_arrays(ARRAY(
+        SELECT h
+        FROM public.psql_bm25s_search_weighted_queries($1, $2, $3, $4) AS h
+    ))
+$$;
+
 CREATE TABLE docs_tokens (
     id int primary key,
     tokens text[] not null
@@ -90,46 +367,8 @@ COPY (
 ) TO STDOUT;
 RESET enable_seqscan;
 
-SELECT public.psql_bm25s_describe(public.psql_bm25s_index_value('bm25_it.docs_tokens_bm25_idx'::regclass));
-SELECT public.psql_bm25s_describe(
-    (
-        public.psql_bm25s_index_value('bm25_it.docs_tokens_bm25_idx'::regclass)::text
-    )::public.psql_bm25s_index
-);
-SELECT public.psql_bm25s_describe(
-    public.psql_bm25s_from_bytea(
-        public.psql_bm25s_to_bytea(
-            public.psql_bm25s_index_value(
-                'bm25_it.docs_tokens_bm25_idx'::regclass
-            )
-        )
-    )
-);
-
-SELECT *
-FROM public.psql_bm25s_topk_tokens(
-    (
-        public.psql_bm25s_index_value('bm25_it.docs_tokens_bm25_idx'::regclass)::text
-    )::public.psql_bm25s_index,
-    ARRAY['bird','cat','missing'],
-    3,
-    true,
-    NULL
-);
-
-SELECT *
-FROM public.psql_bm25s_topk_tokens(
-    public.psql_bm25s_from_bytea(
-        public.psql_bm25s_to_bytea(
-            public.psql_bm25s_index_value(
-                'bm25_it.docs_tokens_bm25_idx'::regclass
-            )
-        )
-    ),
-    ARRAY['bird','cat','missing'],
-    3,
-    true,
-    NULL
+SELECT public.psql_bm25s_index_describe(
+    'bm25_it.docs_tokens_bm25_idx'::regclass
 );
 
 SELECT id, score
@@ -143,7 +382,7 @@ JOIN bm25_it.docs_tokens d ON d.ctid = h.ctid
 ORDER BY score DESC, id;
 
 SELECT *
-FROM public.psql_bm25s_search_tokens_result(
+FROM public.psql_bm25s_search_tokens(
     'bm25_it.docs_tokens_bm25_idx'::regclass,
     ARRAY['bird','cat','missing'],
     3,
@@ -161,7 +400,7 @@ JOIN bm25_it.docs_tokens d ON d.ctid = h.ctid
 ORDER BY score DESC, id;
 
 SELECT *
-FROM public.psql_bm25s_search_query_result(
+FROM public.psql_bm25s_search_query(
     'bm25_it.docs_tokens_bm25_idx'::regclass,
     'bird cat missing',
     3,
@@ -207,7 +446,7 @@ COPY (
 
 COPY (
     SELECT doc_ids, scores
-    FROM public.psql_bm25s_search_tokens_result(
+    FROM bm25_it.search_tokens(
         'bm25_it.docs_tokens_varchar_bm25_idx'::regclass,
         ARRAY['bird','cat','missing'],
         3,
@@ -635,7 +874,7 @@ SELECT public.psql_bm25s_score_prepared_query(
 ) > 0;
 
 SELECT *
-FROM public.psql_bm25s_search_query_result(
+FROM public.psql_bm25s_search_query(
     'bm25_it.docs_tokens_bm25_idx'::regclass,
     '+cat -bird',
     3,
@@ -643,7 +882,7 @@ FROM public.psql_bm25s_search_query_result(
 );
 
 SELECT *
-FROM public.psql_bm25s_search_query_result(
+FROM public.psql_bm25s_search_query(
     'bm25_it.docs_tokens_bm25_idx'::regclass,
     'bi* cat',
     3,
@@ -651,7 +890,7 @@ FROM public.psql_bm25s_search_query_result(
 );
 
 SELECT *
-FROM public.psql_bm25s_search_query_result(
+FROM public.psql_bm25s_search_query(
     'bm25_it.docs_tokens_bm25_idx'::regclass,
     '"cat bird"',
     3,
@@ -659,7 +898,7 @@ FROM public.psql_bm25s_search_query_result(
 );
 
 SELECT *
-FROM public.psql_bm25s_search_query_result(
+FROM public.psql_bm25s_search_query(
     'bm25_it.docs_tokens_bm25_idx'::regclass,
     'cat AND bird',
     3,
@@ -667,7 +906,7 @@ FROM public.psql_bm25s_search_query_result(
 );
 
 SELECT *
-FROM public.psql_bm25s_search_query_result(
+FROM public.psql_bm25s_search_query(
     'bm25_it.docs_tokens_bm25_idx'::regclass,
     'cat AND NOT bird',
     3,
@@ -675,7 +914,7 @@ FROM public.psql_bm25s_search_query_result(
 );
 
 SELECT *
-FROM public.psql_bm25s_search_query_result(
+FROM public.psql_bm25s_search_query(
     'bm25_it.docs_tokens_bm25_idx'::regclass,
     'cat OR bird AND missing',
     3,
@@ -683,7 +922,7 @@ FROM public.psql_bm25s_search_query_result(
 );
 
 SELECT *
-FROM public.psql_bm25s_search_query_result(
+FROM public.psql_bm25s_search_query(
     'bm25_it.docs_tokens_bm25_idx'::regclass,
     'cat AND (bird OR dog)',
     3,
@@ -691,7 +930,7 @@ FROM public.psql_bm25s_search_query_result(
 );
 
 SELECT *
-FROM public.psql_bm25s_search_query_result(
+FROM public.psql_bm25s_search_query(
     'bm25_it.docs_tokens_bm25_idx'::regclass,
     'cat AND NOT (bird OR dog)',
     3,
@@ -699,7 +938,7 @@ FROM public.psql_bm25s_search_query_result(
 );
 
 SELECT *
-FROM public.psql_bm25s_search_query_result(
+FROM public.psql_bm25s_search_query(
     'bm25_it.docs_tokens_bm25_idx'::regclass,
     '"cat bird" OR (cat AND feline)',
     3,
@@ -707,7 +946,7 @@ FROM public.psql_bm25s_search_query_result(
 );
 
 SELECT *
-FROM public.psql_bm25s_search_query_result_cfg(
+FROM public.psql_bm25s_search_query_cfg(
     'bm25_it.docs_tokens_bm25_idx'::regclass,
     'CAT and BIRD',
     3,
@@ -729,7 +968,7 @@ JOIN bm25_it.docs_tokens d ON d.ctid = h.ctid
 ORDER BY score DESC, id;
 
 SELECT *
-FROM public.psql_bm25s_search_query_result_cfg(
+FROM public.psql_bm25s_search_query_cfg(
     'bm25_it.docs_tokens_bm25_idx'::regclass,
     '"CAT BIRD"',
     3,
@@ -909,7 +1148,7 @@ COPY (
         (r).doc_ids::text,
         (r).scores::text
     FROM (
-        SELECT public.psql_bm25s_search_prepared_query_result(
+        SELECT bm25_it.search_prepared_query(
             public.psql_bm25s_prepare_query(
                 'bm25_it.docs_tokens_bm25_idx'::regclass,
                 'CAT and BIRD',
@@ -966,7 +1205,7 @@ COPY (
         (r).doc_ids::text,
         (r).scores::text
     FROM (
-        SELECT public.psql_bm25s_search_fields(
+        SELECT bm25_it.search_fields(
             ARRAY['title', 'body']::text[],
             ARRAY[
                 'bm25_it.docs_tokens_bm25_idx'::regclass,
@@ -1020,7 +1259,7 @@ COPY (
         (r).doc_ids::text,
         (r).scores::text
     FROM (
-        SELECT public.psql_bm25s_search_tokens_result(
+        SELECT bm25_it.search_tokens(
             'bm25_it.docs_tokens_multi_fused_bm25_idx'::regclass,
             ARRAY['cat', 'bird'],
             5,
@@ -1098,7 +1337,7 @@ COPY (
     JOIN bm25_it.docs_tokens_multi d ON d.ctid = h.ctid
     ORDER BY h.score DESC, d.id
 ) TO STDOUT;
-SELECT public.psql_bm25s_search_query_result(
+SELECT bm25_it.search_query(
     'bm25_it.docs_tokens_multi_field_bm25_idx'::regclass,
     '"bird cat"',
     3,
@@ -1177,7 +1416,7 @@ COPY (
         (r).doc_ids::text,
         (r).scores::text
     FROM (
-        SELECT public.psql_bm25s_search_tokens_result(
+        SELECT bm25_it.search_tokens(
             'bm25_it.docs_tokens_multi_varchar_fused_bm25_idx'::regclass,
             ARRAY['cat', 'bird'],
             5,
@@ -1476,93 +1715,6 @@ COPY (
 
 COPY (
     WITH candidates AS (
-        SELECT ARRAY[
-            public.psql_bm25s_hybrid_candidate(
-                'title',
-                '(0,1)'::tid,
-                10.0,
-                1,
-                2.0,
-                'minmax',
-                'higher_is_better'
-            ),
-            public.psql_bm25s_hybrid_candidate(
-                'title',
-                '(0,2)'::tid,
-                5.0,
-                2,
-                2.0,
-                'minmax',
-                'higher_is_better'
-            ),
-            public.psql_bm25s_hybrid_vector_candidate(
-                'embedding',
-                '(0,1)'::tid,
-                0.4,
-                2,
-                3.0,
-                'minmax'
-            ),
-            public.psql_bm25s_hybrid_vector_candidate(
-                'embedding',
-                '(0,2)'::tid,
-                0.1,
-                1,
-                3.0,
-                'minmax'
-            )
-        ]::public.psql_bm25s_hybrid_candidate[] AS arr
-    ),
-    fast_path AS (
-        SELECT
-            h.ctid::text AS ctid,
-            round(h.score::numeric, 6)::text AS score,
-            h.source_count::text AS source_count,
-            h.source_names::text AS source_names,
-            h.raw_values::text AS raw_values,
-            h.normalized_scores::text AS normalized_scores,
-            h.weighted_scores::text AS weighted_scores,
-            h.ranks::text AS ranks
-        FROM candidates
-        CROSS JOIN LATERAL public.psql_bm25s_hybrid_fuse_candidates(
-            candidates.arr,
-            2,
-            'score'
-        ) AS h
-    ),
-    reference_path AS (
-        SELECT
-            h.ctid::text AS ctid,
-            round(h.score::numeric, 6)::text AS score,
-            h.source_count::text AS source_count,
-            h.source_names::text AS source_names,
-            h.raw_values::text AS raw_values,
-            h.normalized_scores::text AS normalized_scores,
-            h.weighted_scores::text AS weighted_scores,
-            h.ranks::text AS ranks
-        FROM candidates
-        CROSS JOIN LATERAL
-            public.psql_bm25s_hybrid_fuse_candidates_sql_reference(
-                candidates.arr,
-                2,
-                'score'
-            ) AS h
-    ),
-    diff AS (
-        SELECT * FROM fast_path
-        EXCEPT ALL
-        SELECT * FROM reference_path
-        UNION ALL
-        SELECT * FROM reference_path
-        EXCEPT ALL
-        SELECT * FROM fast_path
-    )
-    SELECT count(*)::text
-    FROM diff
-) TO STDOUT;
-
-COPY (
-    WITH candidates AS (
         SELECT array_agg(c) AS arr
         FROM public.psql_bm25s_hybrid_bm25_candidates(
             'tokens',
@@ -1592,7 +1744,7 @@ COPY (
         (r).doc_ids::text,
         (r).scores::text
     FROM (
-        SELECT public.psql_bm25s_search_tokens_result(
+        SELECT bm25_it.search_tokens(
             'bm25_it.docs_tokens_multi_varchar_combined_bm25_idx'::regclass,
             ARRAY['cat', 'bird'],
             5,
@@ -1606,7 +1758,7 @@ COPY (
         (r).doc_ids::text,
         (r).scores::text
     FROM (
-        SELECT public.psql_bm25s_search_tokens_result(
+        SELECT bm25_it.search_tokens(
             'bm25_it.docs_tokens_multi_combined_bm25_idx'::regclass,
             ARRAY['cat', 'bird'],
             5,
@@ -1620,7 +1772,7 @@ COPY (
         (r).doc_ids::text,
         (r).scores::text
     FROM (
-        SELECT public.psql_bm25s_search_query_result(
+        SELECT bm25_it.search_query(
             'bm25_it.docs_tokens_multi_fused_bm25_idx'::regclass,
             '"cat bird"',
             5,
@@ -1634,7 +1786,7 @@ COPY (
         (r).doc_ids::text,
         (r).scores::text
     FROM (
-        SELECT public.psql_bm25s_search_query_result(
+        SELECT bm25_it.search_query(
             'bm25_it.docs_tokens_multi_combined_bm25_idx'::regclass,
             '"cat bird"',
             5,
@@ -1716,7 +1868,7 @@ COPY (
         (r).doc_ids::text,
         (r).scores::text
     FROM (
-        SELECT public.psql_bm25s_search_query_result(
+        SELECT bm25_it.search_query(
             'bm25_it.docs_text_multi_scalar_fused_bm25_idx'::regclass,
             'cat bird',
             5,
@@ -1730,7 +1882,7 @@ COPY (
         (r).doc_ids::text,
         (r).scores::text
     FROM (
-        SELECT public.psql_bm25s_search_query_result(
+        SELECT bm25_it.search_query(
             'bm25_it.docs_text_multi_scalar_combined_bm25_idx'::regclass,
             'cat bird',
             5,
@@ -1744,7 +1896,7 @@ COPY (
         (r).doc_ids::text,
         (r).scores::text
     FROM (
-        SELECT public.psql_bm25s_search_query_result(
+        SELECT bm25_it.search_query(
             'bm25_it.docs_text_multi_scalar_fused_bm25_idx'::regclass,
             '"cafe bird"',
             5,
@@ -1758,7 +1910,7 @@ COPY (
         (r).doc_ids::text,
         (r).scores::text
     FROM (
-        SELECT public.psql_bm25s_search_query_result(
+        SELECT bm25_it.search_query(
             'bm25_it.docs_text_multi_scalar_combined_bm25_idx'::regclass,
             '"cafe bird"',
             5,
@@ -1872,7 +2024,7 @@ COPY (
         (r).doc_ids::text,
         (r).scores::text
     FROM (
-        SELECT public.psql_bm25s_search_query_result(
+        SELECT bm25_it.search_query(
             'bm25_it.docs_varchar_multi_scalar_fused_bm25_idx'::regclass,
             'cat bird',
             5,
@@ -1886,7 +2038,7 @@ COPY (
         (r).doc_ids::text,
         (r).scores::text
     FROM (
-        SELECT public.psql_bm25s_search_query_result(
+        SELECT bm25_it.search_query(
             'bm25_it.docs_varchar_multi_scalar_combined_bm25_idx'::regclass,
             'cat bird',
             5,
@@ -1900,7 +2052,7 @@ COPY (
         (r).doc_ids::text,
         (r).scores::text
     FROM (
-        SELECT public.psql_bm25s_search_fields(
+        SELECT bm25_it.search_fields(
             ARRAY[
                 'bm25_it.docs_tokens_bm25_idx'::regclass,
                 'bm25_it.docs_tokens_bm25_idx'::regclass
@@ -1919,7 +2071,7 @@ COPY (
         (r).doc_ids::text,
         (r).scores::text
     FROM (
-        SELECT public.psql_bm25s_search_field_queries(
+        SELECT bm25_it.search_field_queries(
             ARRAY[
                 public.psql_bm25s_field_query(
                     'title',
@@ -1946,7 +2098,7 @@ COPY (
         (r).doc_ids::text,
         (r).scores::text
     FROM (
-        SELECT public.psql_bm25s_search_weighted_queries(
+        SELECT bm25_it.search_weighted_queries(
             ARRAY[
                 public.psql_bm25s_weighted_query(
                     'bm25_it.docs_tokens_bm25_idx'::regclass,
@@ -1971,7 +2123,7 @@ COPY (
         (r).doc_ids::text,
         (r).scores::text
     FROM (
-        SELECT public.psql_bm25s_search_result(
+        SELECT bm25_it.search(
             public.psql_bm25s_query(
                 'bm25_it.docs_tokens_bm25_idx'::regclass,
                 'CAT and BIRD',
@@ -1989,7 +2141,7 @@ COPY (
         (r).doc_ids::text,
         (r).scores::text
     FROM (
-        SELECT public.psql_bm25s_search_result(
+        SELECT bm25_it.search(
             public.psql_bm25s_ranked_query(
                 'bm25_it.docs_tokens_bm25_idx'::regclass,
                 'CAT and BIRD',
@@ -2007,23 +2159,32 @@ COPY (
         (r).doc_ids::text,
         (r).scores::text
     FROM (
-        SELECT public.psql_bm25s_fuse_results(
-            public.psql_bm25s_search_result(
-                'bm25_it.docs_tokens_bm25_idx'::regclass,
-                'bird',
-                3,
-                NULL
-            ),
+        SELECT bm25_it.hit_arrays(ARRAY(
+            SELECT h
+            FROM public.psql_bm25s_fuse_hits(
+                ARRAY(
+                    SELECT h
+                    FROM public.psql_bm25s_search(
+                        'bm25_it.docs_tokens_bm25_idx'::regclass,
+                        'bird',
+                        3,
+                        NULL
+                    ) AS h
+                ),
             2.0,
-            public.psql_bm25s_search_result(
-                'bm25_it.docs_tokens_bm25_idx'::regclass,
-                'cat',
-                3,
-                NULL
-            ),
+                ARRAY(
+                    SELECT h
+                    FROM public.psql_bm25s_search(
+                        'bm25_it.docs_tokens_bm25_idx'::regclass,
+                        'cat',
+                        3,
+                        NULL
+                    ) AS h
+                ),
             1.0,
             3
-        ) AS r
+            ) AS h
+        )) AS r
     ) s
 ) TO STDOUT;
 
@@ -2032,7 +2193,7 @@ COPY (
         (r).doc_ids::text,
         (r).scores::text
     FROM (
-        SELECT public.psql_bm25s_search_result(
+        SELECT bm25_it.search(
             'bm25_it.docs_tokens_bm25_idx'::regclass,
             'CAT and BIRD',
             3,
@@ -2684,7 +2845,7 @@ COPY (
 
 COPY (
     SELECT doc_ids::text || '|' || scores::text
-    FROM public.psql_bm25s_search_ids_result(
+    FROM bm25_it.search_ids(
         'bm25_it.docs_ids_bm25_idx'::regclass,
         ARRAY[0,2],
         3,
@@ -2735,7 +2896,7 @@ COPY (
 
 COPY (
     SELECT doc_ids::text || '|' || scores::text
-    FROM public.psql_bm25s_search_ids_result(
+    FROM bm25_it.search_ids(
         'bm25_it.docs_ids_bm25_idx'::regclass,
         ARRAY[0,2],
         3,
@@ -2880,7 +3041,7 @@ ORDER BY score DESC, id;
 
 COPY (
     SELECT doc_ids, scores
-    FROM public.psql_bm25s_search_ids_result(
+    FROM bm25_it.search_ids(
         'bm25_it.docs_ids_auto_bm25_idx'::regclass,
         ARRAY[0,2],
         3,
@@ -2967,7 +3128,7 @@ COPY (
 
 COPY (
     SELECT doc_ids::text || '|' || scores::text
-    FROM public.psql_bm25s_search_query_result(
+    FROM bm25_it.search_query(
         'bm25_it.docs_text_eager_unchanged_bm25_idx'::regclass,
         'cancer',
         2,
@@ -3015,7 +3176,7 @@ COPY (
 
 COPY (
     SELECT doc_ids::text || '|' || scores::text
-    FROM public.psql_bm25s_search_query_result(
+    FROM bm25_it.search_query(
         'bm25_it.docs_expr_eager_commit_bm25_idx'::regclass,
         'cancer',
         1,
@@ -3048,7 +3209,7 @@ WITH (
 
 COPY (
     SELECT doc_ids::text || '|' || scores::text AS tie_result
-    FROM public.psql_bm25s_search_ids_result(
+    FROM bm25_it.search_ids(
         'bm25_it.docs_ids_ties_bm25_idx'::regclass,
         ARRAY[0],
         2,
@@ -3107,7 +3268,7 @@ JOIN bm25_it.docs_ids_auto_txn d ON d.ctid = h.ctid
 ORDER BY score DESC, id;
 
 SELECT *
-FROM public.psql_bm25s_search_ids_result(
+FROM public.psql_bm25s_search_ids(
     'bm25_it.docs_ids_auto_txn_bm25_idx'::regclass,
     ARRAY[0,2],
     3,
@@ -3144,7 +3305,7 @@ SELECT public.psql_bm25s_index_maintenance_state(
 );
 
 SELECT *
-FROM public.psql_bm25s_search_ids_result(
+FROM public.psql_bm25s_search_ids(
     'bm25_it.docs_ids_auto_query_bm25_idx'::regclass,
     ARRAY[0,2],
     3,
@@ -3192,7 +3353,7 @@ COPY (
 ) TO STDOUT;
 
 SELECT *
-FROM public.psql_bm25s_search_ids_result(
+FROM public.psql_bm25s_search_ids(
     'bm25_it.docs_ids_auto_threshold_bm25_idx'::regclass,
     ARRAY[0,2],
     3,
@@ -3276,7 +3437,7 @@ SELECT public.psql_bm25s_index_maintenance_state(
 );
 
 SELECT *
-FROM public.psql_bm25s_search_ids_result(
+FROM public.psql_bm25s_search_ids(
     'bm25_it.docs_ids_auto_threshold_update_bm25_idx'::regclass,
     ARRAY[0,4],
     2,
@@ -3335,7 +3496,7 @@ COPY (
 ) TO STDOUT;
 
 SELECT *
-FROM public.psql_bm25s_search_ids_result(
+FROM public.psql_bm25s_search_ids(
     'bm25_it.docs_ids_auto_threshold_bytes_bm25_idx'::regclass,
     ARRAY[0,4],
     2,
@@ -3898,7 +4059,7 @@ COPY (
 ) TO STDOUT;
 
 SELECT *
-FROM public.psql_bm25s_search_ids_result(
+FROM public.psql_bm25s_search_ids(
     'bm25_it.docs_ids_auto_threshold_ratio_bm25_idx'::regclass,
     ARRAY[0,4],
     2,
@@ -3975,7 +4136,7 @@ ORDER BY score DESC, id;
 
 COPY (
     SELECT doc_ids, scores
-    FROM public.psql_bm25s_search_ids_result(
+    FROM bm25_it.search_ids(
         'bm25_it.docs_ids_auto_bm25_idx'::regclass,
         ARRAY[0,2],
         3,
@@ -4006,7 +4167,7 @@ ORDER BY score DESC, id;
 
 COPY (
     SELECT doc_ids, scores
-    FROM public.psql_bm25s_search_ids_result(
+    FROM bm25_it.search_ids(
         'bm25_it.docs_ids_auto_bm25_idx'::regclass,
         ARRAY[0,2],
         3,

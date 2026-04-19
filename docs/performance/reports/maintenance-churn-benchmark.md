@@ -17,7 +17,7 @@ Workload:
   - 50 deletes
   - one `VACUUM`
 - 100 measured BM25 queries after each cycle
-- `int4[]` / `psql_bm25s_search_ids_result(...)`
+- `int4[]` / `psql_bm25s_search_ids(...)`
 
 Compared maintenance modes:
 

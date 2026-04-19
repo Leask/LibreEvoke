@@ -7,8 +7,8 @@ function in implementation order.
 
 Preferred exact BM25 APIs:
 
-- `psql_bm25s_search_ids_result(regclass, int4[], k, weight_mask)`
-- `psql_bm25s_search_tokens_result(regclass, text[], k, weight_mask)`
+- `psql_bm25s_search_ids(regclass, int4[], k, weight_mask)`
+- `psql_bm25s_search_tokens(regclass, text[], k, weight_mask)`
 
 These are the canonical exact BM25 interfaces and the main performance
 path.
@@ -20,11 +20,6 @@ They are also the recommended exact retrieval surface for multicolumn
 fusion indexes. See
 [Multi-Column Fusion Indexes](multicolumn-fusion-indexes.md).
 
-Set-returning equivalents:
-
-- `psql_bm25s_search_ids(...)`
-- `psql_bm25s_search_tokens(...)`
-
 ## Raw Query Retrieval
 
 Convenience retrieval over text-backed indexes:
@@ -35,9 +30,7 @@ Convenience retrieval over text-backed indexes:
 - `varchar`
 
 - `psql_bm25s_search_query(...)`
-- `psql_bm25s_search_query_result(...)`
 - `psql_bm25s_search_query_cfg(...)`
-- `psql_bm25s_search_query_result_cfg(...)`
 
 The `_cfg(...)` variants expose optional:
 
@@ -59,9 +52,7 @@ Prepared/index-bound query values:
 - `psql_bm25s_plan_fast_path(index_name, explain_plan_json)`
 - `psql_bm25s_explain_fast_path(index_name, sql_text)`
 - `psql_bm25s_search_prepared_query(...)`
-- `psql_bm25s_search_prepared_query_result(...)`
 - `psql_bm25s_search(...)`
-- `psql_bm25s_search_result(...)`
 - `psql_bm25s_filter_query(ranked_query)`
 - `psql_bm25s_search_weighted_queries(weighted_queries[], k, candidate_k, weight_mask)`
 - `psql_bm25s_search_field_queries(field_queries[], k, candidate_k, weight_mask)`
@@ -146,7 +137,6 @@ Short raw-query overloads also exist for:
 
 - `psql_bm25s_hits(index_name, query_text, ...)`
 - `psql_bm25s_search(index_name, query_text, ...)`
-- `psql_bm25s_search_result(index_name, query_text, ...)`
 
 These are convenience overloads over the same exact query implementation.
 
@@ -155,7 +145,7 @@ Recommended score-carrying SQL surface:
 - `psql_bm25s_hits(...)`
 - `psql_bm25s_query_hits(...)`
 - `psql_bm25s_search(index_name, query_text, ...)`
-- `psql_bm25s_fuse_results(left_result, left_weight, right_result, right_weight, k)`
+- `psql_bm25s_fuse_hits(left_hits, left_weight, right_hits, right_weight, k)`
 
 These return `psql_bm25s_hit`, which carries:
 
@@ -175,15 +165,14 @@ This is preferred over a hypothetical scalar `score(id)` API because:
 
 For limited multi-field or multi-index score fusion, use:
 
-- `psql_bm25s_fuse_results(...)`
+- `psql_bm25s_fuse_hits(...)`
 - `psql_bm25s_weighted_query(...)`
 - `psql_bm25s_field_query(...)`
 - `psql_bm25s_search_weighted_queries(...)`
 - `psql_bm25s_search_field_queries(...)`
 
-This fuses two query-scoped result sets by weighted score sum and
-returns another `psql_bm25s_result`. It is intended for post-retrieval
- composition of top-k result sets, not as a replacement for the
+These helpers return `SETOF psql_bm25s_hit`. Fusion is post-retrieval
+composition of query-scoped hit rows, not a replacement for the
 underlying exact retrieval path.
 
 `psql_bm25s_search_weighted_queries(...)` is the more structured helper
@@ -233,9 +222,7 @@ Fusion:
 
 - `psql_bm25s_hybrid_fuse_candidates(candidates, k, fusion, rrf_k, epsilon)`
 
-The public fusion function is C-backed. A slower
-`psql_bm25s_hybrid_fuse_candidates_sql_reference(...)` function is kept for
-diagnostics and regression comparison.
+The public fusion function is C-backed and is the supported API surface.
 
 See [Hybrid Fusion Engine](hybrid-fusion-engine.md) for the execution model,
 performance boundary, and validation coverage.
@@ -290,8 +277,8 @@ Important:
 - `<=>` is only true BM25 ordering when PostgreSQL chooses a real
   `psql_bm25s` index scan
 - if you need the clearest exact BM25 contract regardless of planner
-  shape, prefer `psql_bm25s_search_tokens_result(...)` or
-  `psql_bm25s_search_ids_result(...)`
+  shape, prefer `psql_bm25s_search_tokens(...)` or
+  `psql_bm25s_search_ids(...)`
 - use `psql_bm25s_fast_path_advice(index_name)` when you want a compact
   summary of which SQL shapes are eligible for that index
 
@@ -330,18 +317,8 @@ Important:
 - when scalar text options matter outside a real index scan, pass them
   explicitly through the helper overloads
 
-## Standalone Builder / Value APIs
-
-- `psql_bm25s_build_tokens(jsonb, ...)`
-- `psql_bm25s_build_ids(jsonb, ...)`
-- `psql_bm25s_prepare_query(regclass, text, ...)`
-- `psql_bm25s_query(regclass, text, ...)`
-- `psql_bm25s_topk_tokens(psql_bm25s_index, text[], ...)`
-- `psql_bm25s_topk_ids(psql_bm25s_index, int4[], ...)`
-
 ## Introspection and Maintenance
 
-- `psql_bm25s_index_value(regclass)`
 - `psql_bm25s_index_describe(regclass)`
 - `psql_bm25s_index_maintenance_state(regclass)`
 - `psql_bm25s_index_maintenance_policy(regclass)`
@@ -354,7 +331,6 @@ Important:
 - `psql_bm25s_generation_cache_clear()`
 - `psql_bm25s_generation_cache_state(regclass)`
 - `psql_bm25s_generation_cache_preload(regclass)`
-- `psql_bm25s_describe(psql_bm25s_index)`
 
 `psql_bm25s_maintain_index(...)` is intended for scheduled convergence of
 pending or stale indexes. It no-ops when no maintenance is needed.

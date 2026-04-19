@@ -243,10 +243,10 @@ def benchmark_psql_bm25s_ids(
             latencies_ms: list[float] = []
             query_sql = """
                 SELECT
-                    coalesce(array_length(doc_ids, 1), 0),
-                    coalesce(doc_ids[1], 0),
-                    coalesce(scores[1], 0::real)
-                FROM public.psql_bm25s_search_ids_result(
+                    count(*),
+                    coalesce(min(doc_id), 0),
+                    coalesce(max(score), 0::real)
+                FROM public.psql_bm25s_search_ids(
                     'bench.docs_ids_bm25_idx'::regclass,
                     %s::int4[],
                     %s::int4,
@@ -328,10 +328,10 @@ def benchmark_psql_bm25s_text(
             latencies_ms: list[float] = []
             query_sql = """
                 SELECT
-                    coalesce(array_length(doc_ids, 1), 0),
-                    coalesce(doc_ids[1], 0),
-                    coalesce(scores[1], 0::real)
-                FROM public.psql_bm25s_search_tokens_result(
+                    count(*),
+                    coalesce(min(doc_id), 0),
+                    coalesce(max(score), 0::real)
+                FROM public.psql_bm25s_search_tokens(
                     'bench.docs_tokens_bm25_idx'::regclass,
                     %s::text[],
                     %s::int4,

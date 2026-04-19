@@ -28,7 +28,7 @@ make installcheck
 - raw-query retrieval
 - `@@` predicate behavior
 - `<=>` ordered scans
-- `psql_bm25s_index` round-trip behavior
+- table-index diagnostics through supported SQL helpers
 - automatic maintenance
 - manual stale mode
 - maintenance-state introspection
@@ -218,7 +218,7 @@ instead of silently degrading into a broader executor path.
 If a new helper only wraps an existing exact surface, the benchmark gate
 can stay narrow. At minimum it should cover:
 
-- one canonical `_result(...)` case
+- one canonical `rowset` case
 - one combined filter/rank SQL case
 
 If a new helper changes how filtered/ranked SQL is composed, it should
@@ -233,7 +233,7 @@ The structured field-aware helpers have one focused benchmark slice:
 
 It validates:
 
-- result equivalence against explicit `psql_bm25s_fuse_results(...)`
+- result equivalence against explicit `psql_bm25s_fuse_hits(...)`
 - latency overhead for:
   - `psql_bm25s_search_weighted_queries(...)`
   - `psql_bm25s_search_field_queries(...)`

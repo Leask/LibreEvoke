@@ -7,8 +7,8 @@ which surfaces are convenience or planner integration layers.
 
 The canonical exact BM25 contract is defined by:
 
-- `psql_bm25s_search_ids_result(...)`
-- `psql_bm25s_search_tokens_result(...)`
+- `psql_bm25s_search_ids(...)`
+- `psql_bm25s_search_tokens(...)`
 
 These should be treated as the ground truth for:
 
@@ -21,7 +21,7 @@ For supported source-column types and their trade-offs, see
 
 ## Raw Query Retrieval
 
-`psql_bm25s_search_query_result(...)` is the SQL convenience surface for
+`psql_bm25s_search_query(...)` is the SQL convenience surface for
 text-backed indexes:
 
 - `text[]`
@@ -44,7 +44,7 @@ they can use bounded verification over ranked candidates.
 
 `psql_bm25s_prepare_query(...)` creates an explicit index-bound query
 value for the same raw-query surface used by
-`psql_bm25s_search_query_result_cfg(...)`.
+`psql_bm25s_search_query_cfg(...)`.
 
 `psql_bm25s_query(...)` is the shorter SQL-facing alias for the same
 prepared query value.
@@ -52,9 +52,7 @@ prepared query value.
 That prepared value can then be executed through:
 
 - `psql_bm25s_search_prepared_query(...)`
-- `psql_bm25s_search_prepared_query_result(...)`
 - `psql_bm25s_search(...)`
-- `psql_bm25s_search_result(...)`
 - `psql_bm25s_match_query(...)`
 - `psql_bm25s_match_prepared_query(...)`
 - `psql_bm25s_score_query(...)`
@@ -69,7 +67,6 @@ explicitly, the same path is also exposed through direct overloads:
 
 - `psql_bm25s_hits(index_name, query_text, ...)`
 - `psql_bm25s_search(index_name, query_text, ...)`
-- `psql_bm25s_search_result(index_name, query_text, ...)`
 
 The local match and score helpers are document-local helpers. They are
 useful for SQL composition and diagnostics, but they are not a
@@ -294,10 +291,10 @@ because:
 When an application needs to combine two query-scoped result sets, the
 intended low-risk helper is:
 
-- `psql_bm25s_fuse_results(left_result, left_weight, right_result, right_weight, k)`
+- `psql_bm25s_fuse_hits(left_hits, left_weight, right_hits, right_weight, k)`
 
 This helper performs weighted score fusion after exact retrieval. It
-operates only on the already-materialized top-k result sets, so it does
+operates only on already-materialized top-k hit rows, so it does
 not alter the underlying index access path.
 
 For a small number of field- or index-specific prepared queries, the

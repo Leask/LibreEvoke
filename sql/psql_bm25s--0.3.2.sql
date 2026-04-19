@@ -98,16 +98,6 @@ CREATE ACCESS METHOD psql_bm25s TYPE INDEX HANDLER psql_bm25s_handler;
 COMMENT ON ACCESS METHOD psql_bm25s IS
 'BM25S index access method backed by a serialized eager sparse index';
 
-CREATE FUNCTION psql_bm25s_describe(index_value psql_bm25s_index)
-RETURNS text
-AS 'MODULE_PATHNAME', 'psql_bm25s_describe'
-LANGUAGE C IMMUTABLE PARALLEL SAFE;
-
-CREATE FUNCTION psql_bm25s_index_value(index_name regclass)
-RETURNS psql_bm25s_index
-AS 'MODULE_PATHNAME', 'psql_bm25s_index_value'
-LANGUAGE C STABLE PARALLEL SAFE;
-
 CREATE FUNCTION psql_bm25s_index_describe(index_name regclass)
 RETURNS text
 AS 'MODULE_PATHNAME', 'psql_bm25s_index_describe'
@@ -233,13 +223,13 @@ AS $$
                 'supports_ordering', false,
                 'supports_filtered_ranked', false,
                 'canonical_api',
-                    'psql_bm25s_search_tokens_result(index_name, query_tokens, ...)',
+                    'psql_bm25s_search_tokens(index_name, query_tokens, ...)',
                 'recommended_filter', NULL,
                 'recommended_order', NULL,
                 'notes', to_jsonb(ARRAY[
                     'Multicolumn fusion indexes use direct regclass retrieval APIs.',
                     '@@, @@@, and <=> are not exposed for multicolumn fusion indexes.',
-                    'Use psql_bm25s_search_tokens_result(...) or psql_bm25s_search_query_result(...) for fused retrieval.'
+                    'Use psql_bm25s_search_tokens(...) or psql_bm25s_search_query(...) for fused retrieval.'
                 ]::text[])
             )
         WHEN indnatts > 1
@@ -253,7 +243,7 @@ AS $$
                 'supports_ordering', false,
                 'supports_filtered_ranked', false,
                 'canonical_api',
-                    'psql_bm25s_search_query_result(index_name, query_text, ...)',
+                    'psql_bm25s_search_query(index_name, query_text, ...)',
                 'recommended_filter', NULL,
                 'recommended_order', NULL,
                 'notes', to_jsonb(ARRAY[
@@ -272,7 +262,7 @@ AS $$
                 'supports_ordering', true,
                 'supports_filtered_ranked', true,
                 'canonical_api',
-                    'psql_bm25s_search_result(index_name, query_text, ...)',
+                    'psql_bm25s_search(index_name, query_text, ...)',
                 'recommended_filter',
                     'tokens @@@ psql_bm25s_query(index_name, query_text, ...)',
                 'recommended_order',
@@ -294,7 +284,7 @@ AS $$
                 'supports_ordering', true,
                 'supports_filtered_ranked', true,
                 'canonical_api',
-                    'psql_bm25s_search_query_result(index_name, query_text, ...)',
+                    'psql_bm25s_search_query(index_name, query_text, ...)',
                 'recommended_filter',
                     'column @@@ psql_bm25s_query(index_name, query_text, ...)',
                 'recommended_order',
@@ -319,14 +309,14 @@ AS $$
                 'supports_ordering', true,
                 'supports_filtered_ranked', false,
                 'canonical_api',
-                    'psql_bm25s_search_ids_result(index_name, query_ids, ...)',
+                    'psql_bm25s_search_ids(index_name, query_ids, ...)',
                 'recommended_filter', NULL,
                 'recommended_order',
                     'ORDER BY token_ids <=> query_ids ASC LIMIT k',
                 'notes', to_jsonb(ARRAY[
                     'int4[] indexes only expose ordered retrieval through <=>.',
                     'No @@ or @@@ predicate operators are defined for int4[] indexes.',
-                    'Use the ids result API for the clearest exact BM25 contract.'
+                    'Use psql_bm25s_search_ids(...) for the clearest exact BM25 contract.'
                 ]::text[])
             )
         ELSE
@@ -865,81 +855,6 @@ DEFAULT FOR TYPE int4[] USING psql_bm25s AS
     OPERATOR 1 <=> (int4[], int4[]) FOR ORDER BY pg_catalog.float_ops,
     STORAGE int4[];
 
-CREATE FUNCTION psql_bm25s_to_bytea(index_value psql_bm25s_index)
-RETURNS bytea
-AS 'MODULE_PATHNAME', 'psql_bm25s_to_bytea'
-LANGUAGE C IMMUTABLE PARALLEL SAFE;
-
-CREATE FUNCTION psql_bm25s_from_bytea(raw bytea)
-RETURNS psql_bm25s_index
-AS 'MODULE_PATHNAME', 'psql_bm25s_from_bytea'
-LANGUAGE C IMMUTABLE PARALLEL SAFE;
-
-CREATE CAST (psql_bm25s_index AS bytea)
-WITH FUNCTION psql_bm25s_to_bytea(psql_bm25s_index)
-AS ASSIGNMENT;
-
-CREATE CAST (bytea AS psql_bm25s_index)
-WITH FUNCTION psql_bm25s_from_bytea(bytea)
-AS ASSIGNMENT;
-
-CREATE FUNCTION psql_bm25s_build_ids(
-    corpus jsonb,
-    method text DEFAULT 'lucene',
-    idf_method text DEFAULT NULL,
-    k1 real DEFAULT 1.5,
-    b real DEFAULT 0.75,
-    delta real DEFAULT 0.5,
-    create_empty_token boolean DEFAULT true
-)
-RETURNS psql_bm25s_index
-AS 'MODULE_PATHNAME', 'psql_bm25s_build_ids'
-LANGUAGE C IMMUTABLE PARALLEL SAFE;
-
-CREATE FUNCTION psql_bm25s_build_tokens(
-    corpus jsonb,
-    method text DEFAULT 'lucene',
-    idf_method text DEFAULT NULL,
-    k1 real DEFAULT 1.5,
-    b real DEFAULT 0.75,
-    delta real DEFAULT 0.5
-)
-RETURNS psql_bm25s_index
-AS 'MODULE_PATHNAME', 'psql_bm25s_build_tokens'
-LANGUAGE C IMMUTABLE PARALLEL SAFE;
-
-CREATE FUNCTION psql_bm25s_num_docs(index_value psql_bm25s_index)
-RETURNS int4
-AS 'MODULE_PATHNAME', 'psql_bm25s_num_docs'
-LANGUAGE C IMMUTABLE PARALLEL SAFE;
-
-CREATE FUNCTION psql_bm25s_vocab_size(index_value psql_bm25s_index)
-RETURNS int4
-AS 'MODULE_PATHNAME', 'psql_bm25s_vocab_size'
-LANGUAGE C IMMUTABLE PARALLEL SAFE;
-
-CREATE FUNCTION psql_bm25s_topk_ids(
-    index_value psql_bm25s_index,
-    query_ids int4[],
-    k int4 DEFAULT 10,
-    sorted boolean DEFAULT true,
-    weight_mask real[] DEFAULT NULL
-)
-RETURNS psql_bm25s_result
-AS 'MODULE_PATHNAME', 'psql_bm25s_topk_ids'
-LANGUAGE C IMMUTABLE PARALLEL SAFE;
-
-CREATE FUNCTION psql_bm25s_topk_tokens(
-    index_value psql_bm25s_index,
-    query_tokens text[],
-    k int4 DEFAULT 10,
-    sorted boolean DEFAULT true,
-    weight_mask real[] DEFAULT NULL
-)
-RETURNS psql_bm25s_result
-AS 'MODULE_PATHNAME', 'psql_bm25s_topk_tokens'
-LANGUAGE C IMMUTABLE PARALLEL SAFE;
-
 CREATE FUNCTION psql_bm25s_search_ids(
     index_name regclass,
     query_ids int4[],
@@ -950,16 +865,6 @@ RETURNS SETOF psql_bm25s_hit
 AS 'MODULE_PATHNAME', 'psql_bm25s_search_ids'
 LANGUAGE C STABLE PARALLEL SAFE;
 
-CREATE FUNCTION psql_bm25s_search_ids_result(
-    index_name regclass,
-    query_ids int4[],
-    k int4 DEFAULT 10,
-    weight_mask real[] DEFAULT NULL
-)
-RETURNS psql_bm25s_result
-AS 'MODULE_PATHNAME', 'psql_bm25s_search_ids_result'
-LANGUAGE C STABLE PARALLEL SAFE;
-
 CREATE FUNCTION psql_bm25s_search_tokens(
     index_name regclass,
     query_tokens text[],
@@ -968,16 +873,6 @@ CREATE FUNCTION psql_bm25s_search_tokens(
 )
 RETURNS SETOF psql_bm25s_hit
 AS 'MODULE_PATHNAME', 'psql_bm25s_search_tokens'
-LANGUAGE C STABLE PARALLEL SAFE;
-
-CREATE FUNCTION psql_bm25s_search_tokens_result(
-    index_name regclass,
-    query_tokens text[],
-    k int4 DEFAULT 10,
-    weight_mask real[] DEFAULT NULL
-)
-RETURNS psql_bm25s_result
-AS 'MODULE_PATHNAME', 'psql_bm25s_search_tokens_result'
 LANGUAGE C STABLE PARALLEL SAFE;
 
 CREATE FUNCTION psql_bm25s_search_field_tokens(
@@ -1022,16 +917,6 @@ RETURNS SETOF psql_bm25s_hit
 AS 'MODULE_PATHNAME', 'psql_bm25s_search_query'
 LANGUAGE C STABLE PARALLEL SAFE;
 
-CREATE FUNCTION psql_bm25s_search_query_result(
-    index_name regclass,
-    query_text text,
-    k int4 DEFAULT 10,
-    weight_mask real[] DEFAULT NULL
-)
-RETURNS psql_bm25s_result
-AS 'MODULE_PATHNAME', 'psql_bm25s_search_query_result'
-LANGUAGE C STABLE PARALLEL SAFE;
-
 CREATE FUNCTION psql_bm25s_search_query_cfg(
     index_name regclass,
     query_text text,
@@ -1044,20 +929,6 @@ CREATE FUNCTION psql_bm25s_search_query_cfg(
 )
 RETURNS SETOF psql_bm25s_hit
 AS 'MODULE_PATHNAME', 'psql_bm25s_search_query_cfg'
-LANGUAGE C STABLE PARALLEL SAFE;
-
-CREATE FUNCTION psql_bm25s_search_query_result_cfg(
-    index_name regclass,
-    query_text text,
-    k int4 DEFAULT 10,
-    weight_mask real[] DEFAULT NULL,
-    lowercase boolean DEFAULT false,
-    stopwords text[] DEFAULT NULL,
-    stem_english boolean DEFAULT false,
-    fold_diacritics boolean DEFAULT false
-)
-RETURNS psql_bm25s_result
-AS 'MODULE_PATHNAME', 'psql_bm25s_search_query_result_cfg'
 LANGUAGE C STABLE PARALLEL SAFE;
 
 CREATE FUNCTION psql_bm25s_prepare_query(
@@ -1444,27 +1315,6 @@ AS $$
     )
 $$;
 
-CREATE FUNCTION psql_bm25s_search_prepared_query_result(
-    prepared_query psql_bm25s_prepared_query,
-    k int4 DEFAULT 10,
-    weight_mask real[] DEFAULT NULL
-)
-RETURNS psql_bm25s_result
-LANGUAGE SQL STABLE PARALLEL SAFE
-SET search_path FROM CURRENT
-AS $$
-    SELECT psql_bm25s_search_query_result_cfg(
-        ($1).index_name,
-        ($1).query_text,
-        $2,
-        $3,
-        ($1).lowercase,
-        ($1).stopwords,
-        ($1).stem_english,
-        ($1).fold_diacritics
-    )
-$$;
-
 CREATE FUNCTION psql_bm25s_search(
     ranked_query psql_bm25s_ranked_query
 )
@@ -1476,112 +1326,67 @@ AS $$
     FROM psql_bm25s_hits($1)
 $$;
 
-CREATE FUNCTION psql_bm25s_search_result(
-    prepared_query psql_bm25s_prepared_query,
-    k int4 DEFAULT 10,
-    weight_mask real[] DEFAULT NULL
-)
-RETURNS psql_bm25s_result
-LANGUAGE SQL STABLE PARALLEL SAFE
-SET search_path FROM CURRENT
-AS $$
-    SELECT psql_bm25s_search_prepared_query_result($1, $2, $3)
-$$;
-
-CREATE FUNCTION psql_bm25s_search_result(
-    ranked_query psql_bm25s_ranked_query
-)
-RETURNS psql_bm25s_result
-LANGUAGE SQL STABLE PARALLEL SAFE
-SET search_path FROM CURRENT
-AS $$
-    SELECT psql_bm25s_search_prepared_query_result(
-        ($1).prepared_query,
-        ($1).k,
-        ($1).weight_mask
-    )
-$$;
-
-CREATE FUNCTION psql_bm25s_search_result(
-    index_name regclass,
-    query_text text,
-    k int4 DEFAULT 10,
-    weight_mask real[] DEFAULT NULL,
-    lowercase boolean DEFAULT NULL,
-    stopwords text[] DEFAULT NULL,
-    stem_english boolean DEFAULT NULL,
-    fold_diacritics boolean DEFAULT NULL
-)
-RETURNS psql_bm25s_result
-LANGUAGE SQL STABLE PARALLEL SAFE
-SET search_path FROM CURRENT
-AS $$
-    SELECT psql_bm25s_search_prepared_query_result(
-        psql_bm25s_query($1, $2, $5, $6, $7, $8),
-        $3,
-        $4
-    )
-$$;
-
-CREATE FUNCTION psql_bm25s_fuse_results(
-    left_result psql_bm25s_result,
+CREATE FUNCTION psql_bm25s_fuse_hits(
+    left_hits psql_bm25s_hit[],
     left_weight real,
-    right_result psql_bm25s_result,
+    right_hits psql_bm25s_hit[],
     right_weight real,
     k int4 DEFAULT NULL
 )
-RETURNS psql_bm25s_result
+RETURNS SETOF psql_bm25s_hit
 LANGUAGE SQL IMMUTABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
     WITH left_hits AS (
         SELECT
-            doc_id,
-            score::float8 * COALESCE($2, 1.0)::float8 AS score
-        FROM unnest(
-            COALESCE(($1).doc_ids, ARRAY[]::int4[]),
-            COALESCE(($1).scores, ARRAY[]::real[])
-        ) AS t(doc_id, score)
+            (h).ctid AS ctid,
+            (h).doc_id AS doc_id,
+            (h).score::float8 * COALESCE($2, 1.0)::float8 AS score
+        FROM unnest(COALESCE($1, ARRAY[]::psql_bm25s_hit[])) AS h
     ),
     right_hits AS (
         SELECT
-            doc_id,
-            score::float8 * COALESCE($4, 1.0)::float8 AS score
-        FROM unnest(
-            COALESCE(($3).doc_ids, ARRAY[]::int4[]),
-            COALESCE(($3).scores, ARRAY[]::real[])
-        ) AS t(doc_id, score)
+            (h).ctid AS ctid,
+            (h).doc_id AS doc_id,
+            (h).score::float8 * COALESCE($4, 1.0)::float8 AS score
+        FROM unnest(COALESCE($3, ARRAY[]::psql_bm25s_hit[])) AS h
     ),
     fused AS (
         SELECT
-            doc_id,
+            ctid,
+            MIN(doc_id) AS doc_id,
             SUM(score) AS score
         FROM (
             SELECT * FROM left_hits
             UNION ALL
             SELECT * FROM right_hits
         ) s
-        GROUP BY doc_id
-    ),
-    ranked AS (
-        SELECT
-            doc_id,
-            score::real AS score
-        FROM fused
-        ORDER BY score DESC, doc_id
-        LIMIT COALESCE(
-            $5,
-            GREATEST(
-                COALESCE(cardinality(($1).doc_ids), 0),
-                COALESCE(cardinality(($3).doc_ids), 0)
-            )
+        GROUP BY ctid
+    )
+    SELECT ctid, doc_id, score::real
+    FROM fused
+    ORDER BY score DESC, ctid::text
+    LIMIT COALESCE(
+        $5,
+        GREATEST(
+            COALESCE(cardinality($1), 0),
+            COALESCE(cardinality($3), 0)
         )
     )
-    SELECT ROW(
-        COALESCE(array_agg(doc_id ORDER BY score DESC, doc_id), ARRAY[]::int4[]),
-        COALESCE(array_agg(score ORDER BY score DESC, doc_id), ARRAY[]::real[])
-    )::psql_bm25s_result
-    FROM ranked
+$$;
+
+CREATE FUNCTION psql_bm25s_fuse_hits(
+    hits psql_bm25s_hit[],
+    k int4 DEFAULT NULL
+)
+RETURNS SETOF psql_bm25s_hit
+LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT (h).ctid, (h).doc_id, (h).score
+    FROM unnest(COALESCE($1, ARRAY[]::psql_bm25s_hit[])) AS h
+    ORDER BY (h).score DESC, (h).ctid::text
+    LIMIT COALESCE($2, COALESCE(cardinality($1), 0))
 $$;
 
 CREATE FUNCTION psql_bm25s_search_fields(
@@ -1597,11 +1402,12 @@ CREATE FUNCTION psql_bm25s_search_fields(
     stem_english boolean DEFAULT NULL,
     fold_diacritics boolean DEFAULT NULL
 )
-RETURNS psql_bm25s_result
+RETURNS SETOF psql_bm25s_hit
 LANGUAGE SQL STABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
-    SELECT psql_bm25s_search_field_queries(
+    SELECT *
+    FROM psql_bm25s_search_field_queries(
         psql_bm25s_field_queries(
             $1,
             $2,
@@ -1630,11 +1436,12 @@ CREATE FUNCTION psql_bm25s_search_fields(
     stem_english boolean DEFAULT NULL,
     fold_diacritics boolean DEFAULT NULL
 )
-RETURNS psql_bm25s_result
+RETURNS SETOF psql_bm25s_hit
 LANGUAGE SQL STABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
-    SELECT psql_bm25s_search_weighted_queries(
+    SELECT *
+    FROM psql_bm25s_search_weighted_queries(
         psql_bm25s_weighted_queries(
             $1,
             $2,
@@ -1656,11 +1463,12 @@ CREATE FUNCTION psql_bm25s_search_field_queries(
     candidate_k int4 DEFAULT NULL,
     weight_mask real[] DEFAULT NULL
 )
-RETURNS psql_bm25s_result
+RETURNS SETOF psql_bm25s_hit
 LANGUAGE SQL STABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
-    SELECT psql_bm25s_search_weighted_queries(
+    SELECT *
+    FROM psql_bm25s_search_weighted_queries(
         COALESCE(
             ARRAY(
                 SELECT (q).weighted_query
@@ -1682,7 +1490,7 @@ CREATE FUNCTION psql_bm25s_search_weighted_queries(
     candidate_k int4 DEFAULT NULL,
     weight_mask real[] DEFAULT NULL
 )
-RETURNS psql_bm25s_result
+RETURNS SETOF psql_bm25s_hit
 LANGUAGE SQL STABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
@@ -1692,98 +1500,63 @@ AS $$
             COALESCE((q).weight, 1.0)::float8 AS weight
         FROM unnest(COALESCE($1, ARRAY[]::psql_bm25s_weighted_query[])) AS q
     ),
-    result_sets AS (
+    hits AS (
         SELECT
-            weight,
-            psql_bm25s_search_prepared_query_result(
-                prepared_query,
-                COALESCE($3, $2),
-                $4
-            ) AS result_set
-        FROM queries
+            h.ctid,
+            h.doc_id,
+            h.score::float8 * q.weight AS score
+        FROM queries q
+        CROSS JOIN LATERAL psql_bm25s_search_prepared_query(
+            q.prepared_query,
+            COALESCE($3, $2),
+            $4
+        ) AS h
     ),
     fused AS (
         SELECT
-            doc_id,
-            SUM(score::float8 * weight) AS score
-        FROM result_sets r
-        CROSS JOIN LATERAL unnest(
-            COALESCE((r.result_set).doc_ids, ARRAY[]::int4[]),
-            COALESCE((r.result_set).scores, ARRAY[]::real[])
-        ) AS h(doc_id, score)
-        GROUP BY doc_id
-    ),
-    ranked AS (
-        SELECT
-            doc_id,
-            score::real AS score
-        FROM fused
-        ORDER BY score DESC, doc_id
-        LIMIT $2
+            ctid,
+            MIN(doc_id) AS doc_id,
+            SUM(score) AS score
+        FROM hits
+        GROUP BY ctid
     )
-    SELECT ROW(
-        COALESCE(array_agg(doc_id ORDER BY score DESC, doc_id), ARRAY[]::int4[]),
-        COALESCE(array_agg(score ORDER BY score DESC, doc_id), ARRAY[]::real[])
-    )::psql_bm25s_result
-    FROM ranked
+    SELECT ctid, doc_id, score::real
+    FROM fused
+    ORDER BY score DESC, ctid::text
+    LIMIT $2
 $$;
 
-CREATE FUNCTION psql_bm25s_hybrid_check_fusion(fusion text)
-RETURNS text
-LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE
+CREATE FUNCTION psql_bm25s_search_weighted_queries(
+    weighted_queries psql_bm25s_weighted_query[],
+    query_text text,
+    k int4 DEFAULT 10,
+    candidate_k int4 DEFAULT NULL,
+    weight_mask real[] DEFAULT NULL
+)
+RETURNS SETOF psql_bm25s_hit
+LANGUAGE SQL STABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
-DECLARE
-    value text := lower(COALESCE(fusion, 'rrf'));
-BEGIN
-    IF value NOT IN ('rrf', 'score') THEN
-        RAISE EXCEPTION 'unsupported psql_bm25s hybrid fusion method: %',
-            fusion
-            USING HINT = 'Use rrf or score.';
-    END IF;
-    RETURN value;
-END;
-$$;
-
-CREATE FUNCTION psql_bm25s_hybrid_check_normalizer(normalizer text)
-RETURNS text
-LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE
-SET search_path FROM CURRENT
-AS $$
-DECLARE
-    value text := lower(COALESCE(normalizer, 'identity'));
-BEGIN
-    IF value NOT IN (
-        'identity',
-        'negative_distance',
-        'inverse_distance',
-        'minmax',
-        'zscore',
-        'rank'
-    ) THEN
-        RAISE EXCEPTION 'unsupported psql_bm25s hybrid normalizer: %',
-            normalizer
-            USING HINT = 'Use identity, negative_distance, inverse_distance, minmax, zscore, or rank.';
-    END IF;
-    RETURN value;
-END;
-$$;
-
-CREATE FUNCTION psql_bm25s_hybrid_check_direction(direction text)
-RETURNS text
-LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE
-SET search_path FROM CURRENT
-AS $$
-DECLARE
-    value text := lower(COALESCE(direction, 'higher_is_better'));
-BEGIN
-    IF value NOT IN ('higher_is_better', 'lower_is_better') THEN
-        RAISE EXCEPTION 'unsupported psql_bm25s hybrid direction: %',
-            direction
-            USING HINT = 'Use higher_is_better or lower_is_better.';
-    END IF;
-    RETURN value;
-END;
+    SELECT *
+    FROM psql_bm25s_search_weighted_queries(
+        ARRAY(
+            SELECT psql_bm25s_weighted_query(
+                ((q).prepared_query).index_name,
+                $2,
+                (q).weight,
+                ((q).prepared_query).lowercase,
+                ((q).prepared_query).stopwords,
+                ((q).prepared_query).stem_english,
+                ((q).prepared_query).fold_diacritics
+            )
+            FROM unnest(
+                COALESCE($1, ARRAY[]::psql_bm25s_weighted_query[])
+            ) AS q
+        ),
+        $3,
+        $4,
+        $5
+    )
 $$;
 
 CREATE FUNCTION psql_bm25s_hybrid_candidate(
@@ -1796,18 +1569,40 @@ CREATE FUNCTION psql_bm25s_hybrid_candidate(
     direction text DEFAULT 'higher_is_better'
 )
 RETURNS psql_bm25s_hybrid_candidate
-LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
-    SELECT ROW(
+DECLARE
+    normalized_normalizer text := lower(COALESCE($6, 'identity'));
+    normalized_direction text := lower(COALESCE($7, 'higher_is_better'));
+BEGIN
+    IF normalized_normalizer NOT IN (
+        'identity',
+        'negative_distance',
+        'inverse_distance',
+        'minmax',
+        'zscore',
+        'rank'
+    ) THEN
+        RAISE EXCEPTION 'unsupported psql_bm25s hybrid normalizer: %',
+            $6
+            USING HINT = 'Use identity, negative_distance, inverse_distance, minmax, zscore, or rank.';
+    END IF;
+    IF normalized_direction NOT IN ('higher_is_better', 'lower_is_better') THEN
+        RAISE EXCEPTION 'unsupported psql_bm25s hybrid direction: %',
+            $7
+            USING HINT = 'Use higher_is_better or lower_is_better.';
+    END IF;
+    RETURN ROW(
         COALESCE(NULLIF($1, ''), 'source'),
         $2,
         $3,
         $4,
         COALESCE($5, 1.0),
-        psql_bm25s_hybrid_check_normalizer($6),
-        psql_bm25s_hybrid_check_direction($7)
-    )::psql_bm25s_hybrid_candidate
+        normalized_normalizer,
+        normalized_direction
+    )::psql_bm25s_hybrid_candidate;
+END;
 $$;
 
 CREATE FUNCTION psql_bm25s_hybrid_bm25_candidate(
@@ -1891,200 +1686,6 @@ AS $$
         $10
     ) AS h
     ORDER BY h.score DESC, h.ctid::text
-$$;
-
-CREATE FUNCTION psql_bm25s_hybrid_fuse_candidates_sql_reference(
-    candidates psql_bm25s_hybrid_candidate[],
-    k int4 DEFAULT 10,
-    fusion text DEFAULT 'rrf',
-    rrf_k real DEFAULT 60.0,
-    epsilon real DEFAULT 0.000001
-)
-RETURNS SETOF psql_bm25s_hybrid_hit
-LANGUAGE SQL STABLE PARALLEL SAFE
-SET search_path FROM CURRENT
-AS $$
-    WITH params AS (
-        SELECT
-            psql_bm25s_hybrid_check_fusion($3) AS fusion_method,
-            GREATEST(COALESCE($4, 60.0), 0.000001)::float8 AS rrf_k,
-            GREATEST(COALESCE($5, 0.000001), 0.000000000001)::float8 AS epsilon
-    ),
-    raw_input AS (
-        SELECT
-            COALESCE(NULLIF((c).source_name, ''), 'source') AS source_name,
-            (c).ctid AS ctid,
-            (c).raw_value::float8 AS raw_value,
-            (c).source_rank AS source_rank,
-            COALESCE((c).weight, 1.0)::float8 AS weight,
-            psql_bm25s_hybrid_check_direction((c).direction) AS direction,
-            (c).normalizer AS normalizer
-        FROM unnest(
-            COALESCE($1, ARRAY[]::psql_bm25s_hybrid_candidate[])
-        ) AS c
-        WHERE
-            (c).ctid IS NOT NULL
-            AND (c).raw_value IS NOT NULL
-            AND (c).raw_value > '-Infinity'::real
-            AND (c).raw_value < 'Infinity'::real
-    ),
-    normalized_input AS (
-        SELECT
-            source_name,
-            ctid,
-            raw_value,
-            weight,
-            direction,
-            psql_bm25s_hybrid_check_normalizer(
-                COALESCE(
-                    normalizer,
-                    CASE
-                        WHEN direction = 'lower_is_better'
-                        THEN 'negative_distance'
-                        ELSE 'identity'
-                    END
-                )
-            ) AS normalizer,
-            COALESCE(
-                NULLIF(source_rank, 0),
-                row_number() OVER (
-                    PARTITION BY source_name
-                    ORDER BY
-                        CASE
-                            WHEN direction = 'lower_is_better'
-                            THEN raw_value
-                        END ASC NULLS LAST,
-                        CASE
-                            WHEN direction = 'higher_is_better'
-                            THEN raw_value
-                        END DESC NULLS LAST,
-                        ctid::text
-                )::int4
-            ) AS source_rank
-        FROM raw_input
-    ),
-    stats AS (
-        SELECT
-            source_name,
-            min(raw_value) AS min_value,
-            max(raw_value) AS max_value,
-            avg(raw_value) AS avg_value,
-            stddev_pop(raw_value) AS stddev_value
-        FROM normalized_input
-        GROUP BY source_name
-    ),
-    scored AS (
-        SELECT
-            n.source_name,
-            n.ctid,
-            n.raw_value,
-            n.source_rank,
-            n.direction,
-            n.weight,
-            CASE
-                WHEN p.fusion_method = 'rrf'
-                THEN 1.0 / (p.rrf_k + n.source_rank)
-                WHEN n.normalizer = 'identity'
-                THEN
-                    CASE
-                        WHEN n.direction = 'lower_is_better'
-                        THEN -n.raw_value
-                        ELSE n.raw_value
-                    END
-                WHEN n.normalizer = 'negative_distance'
-                THEN -n.raw_value
-                WHEN n.normalizer = 'inverse_distance'
-                THEN 1.0 / GREATEST(p.epsilon, n.raw_value + p.epsilon)
-                WHEN n.normalizer = 'minmax'
-                THEN
-                    CASE
-                        WHEN s.max_value = s.min_value
-                        THEN 1.0
-                        WHEN n.direction = 'lower_is_better'
-                        THEN (s.max_value - n.raw_value)
-                            / (s.max_value - s.min_value)
-                        ELSE (n.raw_value - s.min_value)
-                            / (s.max_value - s.min_value)
-                    END
-                WHEN n.normalizer = 'zscore'
-                THEN
-                    CASE
-                        WHEN s.stddev_value IS NULL OR s.stddev_value = 0.0
-                        THEN 0.0
-                        WHEN n.direction = 'lower_is_better'
-                        THEN (s.avg_value - n.raw_value) / s.stddev_value
-                        ELSE (n.raw_value - s.avg_value) / s.stddev_value
-                    END
-                WHEN n.normalizer = 'rank'
-                THEN 1.0 / GREATEST(n.source_rank, 1)
-            END AS normalized_score
-        FROM normalized_input n
-        JOIN stats s ON s.source_name = n.source_name
-        CROSS JOIN params p
-        WHERE n.source_rank IS NULL OR n.source_rank > 0
-    ),
-    weighted AS (
-        SELECT
-            source_name,
-            ctid,
-            raw_value,
-            source_rank,
-            direction,
-            normalized_score,
-            normalized_score * weight AS weighted_score
-        FROM scored
-        WHERE normalized_score IS NOT NULL
-    ),
-    deduped AS (
-        SELECT *
-        FROM (
-            SELECT
-                w.*,
-                row_number() OVER (
-                    PARTITION BY w.source_name, w.ctid
-                    ORDER BY
-                        w.weighted_score DESC,
-                        w.source_rank,
-                        CASE
-                            WHEN w.direction = 'lower_is_better'
-                            THEN w.raw_value
-                        END ASC NULLS LAST,
-                        CASE
-                            WHEN w.direction = 'higher_is_better'
-                            THEN w.raw_value
-                        END DESC NULLS LAST
-                ) AS duplicate_rank
-            FROM weighted w
-        ) d
-        WHERE duplicate_rank = 1
-    ),
-    fused AS (
-        SELECT
-            ctid,
-            sum(weighted_score) AS score,
-            count(*)::int4 AS source_count,
-            array_agg(source_name ORDER BY source_name) AS source_names,
-            array_agg(raw_value::real ORDER BY source_name) AS raw_values,
-            array_agg(normalized_score::real ORDER BY source_name)
-                AS normalized_scores,
-            array_agg(weighted_score::real ORDER BY source_name)
-                AS weighted_scores,
-            array_agg(source_rank ORDER BY source_name) AS ranks
-        FROM deduped
-        GROUP BY ctid
-    )
-    SELECT
-        ctid,
-        score::real,
-        source_count,
-        source_names,
-        raw_values,
-        normalized_scores,
-        weighted_scores,
-        ranks
-    FROM fused
-    ORDER BY score DESC, ctid::text
-    LIMIT GREATEST(COALESCE($2, 10), 0)
 $$;
 
 CREATE FUNCTION psql_bm25s_hybrid_fuse_candidates(

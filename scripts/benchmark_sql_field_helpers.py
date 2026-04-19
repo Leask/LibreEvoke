@@ -202,31 +202,47 @@ def main() -> None:
     queries = list(DEFAULT_QUERIES)
     sql_variants = {
         'baseline_fused': f"""
-            SELECT (r).doc_ids, (r).scores
-            FROM (
-                SELECT public.psql_bm25s_fuse_results(
-                    public.psql_bm25s_search_result(
-                        'bench.title_tokens_bm25_idx'::regclass,
-                        %(query)s::text,
-                        {args.candidate_k},
-                        NULL::real[]
+            WITH hits AS (
+                SELECT *
+                FROM public.psql_bm25s_fuse_hits(
+                    ARRAY(
+                        SELECT h
+                        FROM public.psql_bm25s_search(
+                            'bench.title_tokens_bm25_idx'::regclass,
+                            %(query)s::text,
+                            {args.candidate_k},
+                            NULL::real[]
+                        ) AS h
                     ),
                     2.0,
-                    public.psql_bm25s_search_result(
-                        'bench.body_tokens_bm25_idx'::regclass,
-                        %(query)s::text,
-                        {args.candidate_k},
-                        NULL::real[]
+                    ARRAY(
+                        SELECT h
+                        FROM public.psql_bm25s_search(
+                            'bench.body_tokens_bm25_idx'::regclass,
+                            %(query)s::text,
+                            {args.candidate_k},
+                            NULL::real[]
+                        ) AS h
                     ),
                     1.0,
                     {args.k}
-                ) AS r
-            ) s
+                )
+            )
+            SELECT
+                COALESCE(
+                    array_agg(doc_id ORDER BY score DESC, ctid::text),
+                    ARRAY[]::int4[]
+                ) AS doc_ids,
+                COALESCE(
+                    array_agg(score ORDER BY score DESC, ctid::text),
+                    ARRAY[]::real[]
+                ) AS scores
+            FROM hits
         """,
         'weighted_queries': f"""
-            SELECT (r).doc_ids, (r).scores
-            FROM (
-                SELECT public.psql_bm25s_search_weighted_queries(
+            WITH hits AS (
+                SELECT *
+                FROM public.psql_bm25s_search_weighted_queries(
                     ARRAY[
                         public.psql_bm25s_weighted_query(
                             'bench.title_tokens_bm25_idx'::regclass,
@@ -242,13 +258,23 @@ def main() -> None:
                     {args.k},
                     {args.candidate_k},
                     NULL::real[]
-                ) AS r
-            ) s
+                )
+            )
+            SELECT
+                COALESCE(
+                    array_agg(doc_id ORDER BY score DESC, ctid::text),
+                    ARRAY[]::int4[]
+                ) AS doc_ids,
+                COALESCE(
+                    array_agg(score ORDER BY score DESC, ctid::text),
+                    ARRAY[]::real[]
+                ) AS scores
+            FROM hits
         """,
         'field_queries': f"""
-            SELECT (r).doc_ids, (r).scores
-            FROM (
-                SELECT public.psql_bm25s_search_field_queries(
+            WITH hits AS (
+                SELECT *
+                FROM public.psql_bm25s_search_field_queries(
                     ARRAY[
                         public.psql_bm25s_field_query(
                             'title',
@@ -266,13 +292,23 @@ def main() -> None:
                     {args.k},
                     {args.candidate_k},
                     NULL::real[]
-                ) AS r
-            ) s
+                )
+            )
+            SELECT
+                COALESCE(
+                    array_agg(doc_id ORDER BY score DESC, ctid::text),
+                    ARRAY[]::int4[]
+                ) AS doc_ids,
+                COALESCE(
+                    array_agg(score ORDER BY score DESC, ctid::text),
+                    ARRAY[]::real[]
+                ) AS scores
+            FROM hits
         """,
         'search_fields_named': f"""
-            SELECT (r).doc_ids, (r).scores
-            FROM (
-                SELECT public.psql_bm25s_search_fields(
+            WITH hits AS (
+                SELECT *
+                FROM public.psql_bm25s_search_fields(
                     ARRAY['title', 'body']::text[],
                     ARRAY[
                         'bench.title_tokens_bm25_idx'::regclass,
@@ -283,13 +319,23 @@ def main() -> None:
                     {args.k},
                     {args.candidate_k},
                     NULL::real[]
-                ) AS r
-            ) s
+                )
+            )
+            SELECT
+                COALESCE(
+                    array_agg(doc_id ORDER BY score DESC, ctid::text),
+                    ARRAY[]::int4[]
+                ) AS doc_ids,
+                COALESCE(
+                    array_agg(score ORDER BY score DESC, ctid::text),
+                    ARRAY[]::real[]
+                ) AS scores
+            FROM hits
         """,
         'search_fields_short': f"""
-            SELECT (r).doc_ids, (r).scores
-            FROM (
-                SELECT public.psql_bm25s_search_fields(
+            WITH hits AS (
+                SELECT *
+                FROM public.psql_bm25s_search_fields(
                     ARRAY[
                         'bench.title_tokens_bm25_idx'::regclass,
                         'bench.body_tokens_bm25_idx'::regclass
@@ -299,8 +345,18 @@ def main() -> None:
                     {args.k},
                     {args.candidate_k},
                     NULL::real[]
-                ) AS r
-            ) s
+                )
+            )
+            SELECT
+                COALESCE(
+                    array_agg(doc_id ORDER BY score DESC, ctid::text),
+                    ARRAY[]::int4[]
+                ) AS doc_ids,
+                COALESCE(
+                    array_agg(score ORDER BY score DESC, ctid::text),
+                    ARRAY[]::real[]
+                ) AS scores
+            FROM hits
         """,
     }
 

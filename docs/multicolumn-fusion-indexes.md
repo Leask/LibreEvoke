@@ -104,15 +104,15 @@ normalization still applies.
 
 Recommended APIs for multicolumn fusion indexes:
 
-- `psql_bm25s_search_tokens_result(...)`
-- `psql_bm25s_search_query_result(...)`
+- `psql_bm25s_search_tokens(...)`
+- `psql_bm25s_search_query(...)`
 - prepared-query helpers built on the same regclass retrieval path
 
 Example token query:
 
 ```sql
 SELECT d.id, h.score
-FROM psql_bm25s_search_tokens_result(
+FROM psql_bm25s_search_tokens(
     'docs_fused_bm25_idx'::regclass,
     ARRAY['cat', 'bird'],
     10,
@@ -126,7 +126,7 @@ Example raw query:
 
 ```sql
 SELECT d.id, h.score
-FROM psql_bm25s_search_query_result(
+FROM psql_bm25s_search_query(
     'docs_fused_bm25_idx'::regclass,
     'cat AND bird',
     10,

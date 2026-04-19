@@ -203,12 +203,12 @@ def extension_is_current(cur: psycopg.Cursor[Any]) -> bool:
             EXISTS (
                 SELECT 1
                 FROM pg_proc
-                WHERE proname = 'psql_bm25s_search_ids_result'
+                WHERE proname = 'psql_bm25s_search_ids'
             )
             AND EXISTS (
                 SELECT 1
                 FROM pg_proc
-                WHERE proname = 'psql_bm25s_search_tokens_result'
+                WHERE proname = 'psql_bm25s_search_tokens'
             )
         """
     )
@@ -536,10 +536,10 @@ def benchmark_postgres_ids(
             latencies_ms: list[float] = []
             query_sql = """
                 SELECT
-                    coalesce(array_length(doc_ids, 1), 0),
-                    coalesce(doc_ids[1], 0),
-                    coalesce(scores[1], 0::real)
-                FROM public.psql_bm25s_search_ids_result(
+                    count(*),
+                    coalesce(min(doc_id), 0),
+                    coalesce(max(score), 0::real)
+                FROM public.psql_bm25s_search_ids(
                     'bench.docs_ids_bm25_idx'::regclass,
                     %s::int4[],
                     %s::int4,
@@ -629,10 +629,10 @@ def maybe_benchmark_postgres_text(
             latencies_ms: list[float] = []
             query_sql = """
                 SELECT
-                    coalesce(array_length(doc_ids, 1), 0),
-                    coalesce(doc_ids[1], 0),
-                    coalesce(scores[1], 0::real)
-                FROM public.psql_bm25s_search_tokens_result(
+                    count(*),
+                    coalesce(min(doc_id), 0),
+                    coalesce(max(score), 0::real)
+                FROM public.psql_bm25s_search_tokens(
                     'bench.docs_tokens_bm25_idx'::regclass,
                     %s::text[],
                     %s::int4,

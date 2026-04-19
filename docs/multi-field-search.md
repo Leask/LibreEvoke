@@ -72,26 +72,34 @@ This is the most explicit advanced shape. It is also the easiest one to
 reason about.
 
 ```sql
-SELECT d.id, d.title, h.score
-FROM psql_bm25s_hits(
-    psql_bm25s_fuse_results(
-        psql_bm25s_search_result(
-            'docs_title_bm25_idx'::regclass,
-            'cancer therapy',
-            20,
-            NULL
+WITH fused AS (
+    SELECT *
+    FROM psql_bm25s_fuse_hits(
+        ARRAY(
+            SELECT h
+            FROM psql_bm25s_search(
+                'docs_title_bm25_idx'::regclass,
+                'cancer therapy',
+                20,
+                NULL
+            ) AS h
         ),
         3.0,
-        psql_bm25s_search_result(
-            'docs_abstract_bm25_idx'::regclass,
-            'cancer therapy',
-            20,
-            NULL
+        ARRAY(
+            SELECT h
+            FROM psql_bm25s_search(
+                'docs_abstract_bm25_idx'::regclass,
+                'cancer therapy',
+                20,
+                NULL
+            ) AS h
         ),
         1.5,
         10
     )
-) AS h
+)
+SELECT d.id, d.title, h.score
+FROM fused AS h
 JOIN docs AS d ON d.ctid = h.ctid
 ORDER BY h.score DESC, d.id;
 ```
@@ -259,7 +267,7 @@ by row later.
 
 Use these in increasing order of abstraction:
 
-- `psql_bm25s_fuse_results(...)`
+- `psql_bm25s_fuse_hits(...)`
   - most explicit
 - `psql_bm25s_weighted_query(...)`
   - weighted prepared query

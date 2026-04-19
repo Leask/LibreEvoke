@@ -7,7 +7,7 @@ field-aware SQL helpers added on the `codex/sql-enhancements` branch.
 
 It compares:
 
-- explicit baseline fusion with `psql_bm25s_fuse_results(...)`
+- explicit baseline fusion with `psql_bm25s_fuse_hits(...)`
 - `psql_bm25s_search_weighted_queries(...)`
 - `psql_bm25s_search_field_queries(...)`
 - `psql_bm25s_search_fields(field_names[], ...)`

@@ -59,11 +59,6 @@ def parse_args() -> argparse.Namespace:
         default=DEFAULT_OUTPUT,
         help='JSON output path.',
     )
-    parser.add_argument(
-        '--include-sql-reference',
-        action='store_true',
-        help='Also benchmark the slower SQL reference fusion implementation.',
-    )
     return parser.parse_args()
 
 
@@ -188,14 +183,13 @@ def vector_candidate_sql(candidate_k: int) -> str:
 def sql_variants(
     k: int,
     candidate_k: int,
-    include_sql_reference: bool,
 ) -> dict[str, str]:
     vector_sql = vector_candidate_sql(candidate_k)
     variants = {
         'bm25_weighted_queries': f"""
-            SELECT (r).doc_ids, (r).scores
-            FROM (
-                SELECT public.psql_bm25s_search_weighted_queries(
+            WITH hits AS (
+                SELECT *
+                FROM public.psql_bm25s_search_weighted_queries(
                     ARRAY[
                         public.psql_bm25s_weighted_query(
                             'bench.title_tokens_bm25_idx'::regclass,
@@ -211,8 +205,12 @@ def sql_variants(
                     {k},
                     {candidate_k},
                     NULL::real[]
-                ) AS r
-            ) s
+                )
+            )
+            SELECT
+                array_agg(doc_id ORDER BY score DESC, ctid::text),
+                array_agg(score ORDER BY score DESC, ctid::text)
+            FROM hits
         """,
         'hybrid_rrf_two_bm25': f"""
             WITH title_candidates AS (
@@ -344,19 +342,6 @@ def sql_variants(
             JOIN bench.docs AS d ON d.ctid = h.ctid
         """,
     }
-    if include_sql_reference:
-        variants['hybrid_rrf_bm25_vector_sql_reference'] = variants[
-            'hybrid_rrf_bm25_vector'
-        ].replace(
-            'public.psql_bm25s_hybrid_fuse_candidates(',
-            'public.psql_bm25s_hybrid_fuse_candidates_sql_reference(',
-        )
-        variants['hybrid_score_minmax_bm25_vector_sql_reference'] = variants[
-            'hybrid_score_minmax_bm25_vector'
-        ].replace(
-            'public.psql_bm25s_hybrid_fuse_candidates(',
-            'public.psql_bm25s_hybrid_fuse_candidates_sql_reference(',
-        )
     return variants
 
 
@@ -408,7 +393,6 @@ def main() -> None:
         'k': args.k,
         'candidate_ks': candidate_ks,
         'repeats': args.repeats,
-        'include_sql_reference': args.include_sql_reference,
         'variants': {},
     }
 
@@ -442,7 +426,6 @@ def main() -> None:
                     for name, sql_text in sql_variants(
                         args.k,
                         candidate_k,
-                        args.include_sql_reference,
                     ).items():
                         results['variants'][key][name] = benchmark_variant(
                             cur,

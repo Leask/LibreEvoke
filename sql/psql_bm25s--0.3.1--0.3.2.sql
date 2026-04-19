@@ -1,4 +1,218 @@
--- 0.3.2 adds the field-aware physical multicolumn retrieval surface.
+-- 0.3.2 adds the field-aware physical multicolumn retrieval surface
+-- and makes user-facing search APIs consistently return hit rowsets.
+
+DROP FUNCTION IF EXISTS psql_bm25s_search_fields(
+    text[],
+    regclass[],
+    text,
+    real[],
+    int4,
+    int4,
+    real[],
+    boolean,
+    text[],
+    boolean,
+    boolean
+);
+
+DROP FUNCTION IF EXISTS psql_bm25s_search_fields(
+    regclass[],
+    text,
+    real[],
+    int4,
+    int4,
+    real[],
+    boolean,
+    text[],
+    boolean,
+    boolean
+);
+
+DROP FUNCTION IF EXISTS psql_bm25s_search_field_queries(
+    psql_bm25s_field_query[],
+    int4,
+    int4,
+    real[]
+);
+
+DROP FUNCTION IF EXISTS psql_bm25s_search_weighted_queries(
+    psql_bm25s_weighted_query[],
+    int4,
+    int4,
+    real[]
+);
+
+DROP FUNCTION IF EXISTS psql_bm25s_search_weighted_queries(
+    psql_bm25s_weighted_query[],
+    text,
+    int4,
+    int4,
+    real[]
+);
+
+DROP FUNCTION IF EXISTS psql_bm25s_fuse_results(
+    psql_bm25s_result,
+    real,
+    psql_bm25s_result,
+    real,
+    int4
+);
+
+DROP FUNCTION IF EXISTS psql_bm25s_search_result(
+    psql_bm25s_prepared_query,
+    int4,
+    real[]
+);
+
+DROP FUNCTION IF EXISTS psql_bm25s_search_result(psql_bm25s_ranked_query);
+
+DROP FUNCTION IF EXISTS psql_bm25s_search_result(
+    regclass,
+    text,
+    int4,
+    real[],
+    boolean,
+    text[],
+    boolean,
+    boolean
+);
+
+DROP FUNCTION IF EXISTS psql_bm25s_search_prepared_query_result(
+    psql_bm25s_prepared_query,
+    int4,
+    real[]
+);
+
+DROP FUNCTION IF EXISTS psql_bm25s_search_ids_result(
+    regclass,
+    int4[],
+    int4,
+    real[]
+);
+
+DROP FUNCTION IF EXISTS psql_bm25s_search_tokens_result(
+    regclass,
+    text[],
+    int4,
+    real[]
+);
+
+DROP FUNCTION IF EXISTS psql_bm25s_search_query_result(
+    regclass,
+    text,
+    int4,
+    real[]
+);
+
+DROP FUNCTION IF EXISTS psql_bm25s_search_query_result_cfg(
+    regclass,
+    text,
+    int4,
+    real[],
+    boolean,
+    text[],
+    boolean,
+    boolean
+);
+
+DROP FUNCTION IF EXISTS psql_bm25s_hybrid_fuse_candidates_sql_reference(
+    psql_bm25s_hybrid_candidate[],
+    int4,
+    text,
+    real,
+    real
+);
+
+CREATE OR REPLACE FUNCTION psql_bm25s_hybrid_candidate(
+    source_name text,
+    ctid tid,
+    raw_value real,
+    source_rank int4,
+    weight real DEFAULT 1.0,
+    normalizer text DEFAULT 'identity',
+    direction text DEFAULT 'higher_is_better'
+)
+RETURNS psql_bm25s_hybrid_candidate
+LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    normalized_normalizer text := lower(COALESCE($6, 'identity'));
+    normalized_direction text := lower(COALESCE($7, 'higher_is_better'));
+BEGIN
+    IF normalized_normalizer NOT IN (
+        'identity',
+        'negative_distance',
+        'inverse_distance',
+        'minmax',
+        'zscore',
+        'rank'
+    ) THEN
+        RAISE EXCEPTION 'unsupported psql_bm25s hybrid normalizer: %',
+            $6
+            USING HINT = 'Use identity, negative_distance, inverse_distance, minmax, zscore, or rank.';
+    END IF;
+    IF normalized_direction NOT IN ('higher_is_better', 'lower_is_better') THEN
+        RAISE EXCEPTION 'unsupported psql_bm25s hybrid direction: %',
+            $7
+            USING HINT = 'Use higher_is_better or lower_is_better.';
+    END IF;
+    RETURN ROW(
+        COALESCE(NULLIF($1, ''), 'source'),
+        $2,
+        $3,
+        $4,
+        COALESCE($5, 1.0),
+        normalized_normalizer,
+        normalized_direction
+    )::psql_bm25s_hybrid_candidate;
+END;
+$$;
+
+DROP FUNCTION IF EXISTS psql_bm25s_hybrid_check_fusion(text);
+DROP FUNCTION IF EXISTS psql_bm25s_hybrid_check_normalizer(text);
+DROP FUNCTION IF EXISTS psql_bm25s_hybrid_check_direction(text);
+
+DROP CAST IF EXISTS (psql_bm25s_index AS bytea);
+DROP CAST IF EXISTS (bytea AS psql_bm25s_index);
+
+DROP FUNCTION IF EXISTS psql_bm25s_describe(psql_bm25s_index);
+DROP FUNCTION IF EXISTS psql_bm25s_index_value(regclass);
+DROP FUNCTION IF EXISTS psql_bm25s_to_bytea(psql_bm25s_index);
+DROP FUNCTION IF EXISTS psql_bm25s_from_bytea(bytea);
+DROP FUNCTION IF EXISTS psql_bm25s_build_ids(
+    jsonb,
+    text,
+    text,
+    real,
+    real,
+    real,
+    boolean
+);
+DROP FUNCTION IF EXISTS psql_bm25s_build_tokens(
+    jsonb,
+    text,
+    text,
+    real,
+    real,
+    real
+);
+DROP FUNCTION IF EXISTS psql_bm25s_num_docs(psql_bm25s_index);
+DROP FUNCTION IF EXISTS psql_bm25s_vocab_size(psql_bm25s_index);
+DROP FUNCTION IF EXISTS psql_bm25s_topk_ids(
+    psql_bm25s_index,
+    int4[],
+    int4,
+    boolean,
+    real[]
+);
+DROP FUNCTION IF EXISTS psql_bm25s_topk_tokens(
+    psql_bm25s_index,
+    text[],
+    int4,
+    boolean,
+    real[]
+);
 
 CREATE OR REPLACE FUNCTION psql_bm25s_fast_path_advice(index_name regclass)
 RETURNS jsonb
@@ -82,13 +296,13 @@ AS $$
                 'supports_ordering', false,
                 'supports_filtered_ranked', false,
                 'canonical_api',
-                    'psql_bm25s_search_tokens_result(index_name, query_tokens, ...)',
+                    'psql_bm25s_search_tokens(index_name, query_tokens, ...)',
                 'recommended_filter', NULL,
                 'recommended_order', NULL,
                 'notes', to_jsonb(ARRAY[
                     'Multicolumn fusion indexes use direct regclass retrieval APIs.',
                     '@@, @@@, and <=> are not exposed for multicolumn fusion indexes.',
-                    'Use psql_bm25s_search_tokens_result(...) or psql_bm25s_search_query_result(...) for fused retrieval.'
+                    'Use psql_bm25s_search_tokens(...) or psql_bm25s_search_query(...) for fused retrieval.'
                 ]::text[])
             )
         WHEN indnatts > 1
@@ -102,7 +316,7 @@ AS $$
                 'supports_ordering', false,
                 'supports_filtered_ranked', false,
                 'canonical_api',
-                    'psql_bm25s_search_query_result(index_name, query_text, ...)',
+                    'psql_bm25s_search_query(index_name, query_text, ...)',
                 'recommended_filter', NULL,
                 'recommended_order', NULL,
                 'notes', to_jsonb(ARRAY[
@@ -121,7 +335,7 @@ AS $$
                 'supports_ordering', true,
                 'supports_filtered_ranked', true,
                 'canonical_api',
-                    'psql_bm25s_search_result(index_name, query_text, ...)',
+                    'psql_bm25s_search(index_name, query_text, ...)',
                 'recommended_filter',
                     'tokens @@@ psql_bm25s_query(index_name, query_text, ...)',
                 'recommended_order',
@@ -143,7 +357,7 @@ AS $$
                 'supports_ordering', true,
                 'supports_filtered_ranked', true,
                 'canonical_api',
-                    'psql_bm25s_search_query_result(index_name, query_text, ...)',
+                    'psql_bm25s_search_query(index_name, query_text, ...)',
                 'recommended_filter',
                     'column @@@ psql_bm25s_query(index_name, query_text, ...)',
                 'recommended_order',
@@ -168,14 +382,14 @@ AS $$
                 'supports_ordering', true,
                 'supports_filtered_ranked', false,
                 'canonical_api',
-                    'psql_bm25s_search_ids_result(index_name, query_ids, ...)',
+                    'psql_bm25s_search_ids(index_name, query_ids, ...)',
                 'recommended_filter', NULL,
                 'recommended_order',
                     'ORDER BY token_ids <=> query_ids ASC LIMIT k',
                 'notes', to_jsonb(ARRAY[
                     'int4[] indexes only expose ordered retrieval through <=>.',
                     'No @@ or @@@ predicate operators are defined for int4[] indexes.',
-                    'Use the ids result API for the clearest exact BM25 contract.'
+                    'Use the ids rowset API for the clearest exact BM25 contract.'
                 ]::text[])
             )
         ELSE
@@ -224,6 +438,239 @@ AS $$
     FROM psql_bm25s_search_field_tokens(
         $1,
         psql_bm25s_order_tokens($1, $2),
+        $3,
+        $4,
+        $5
+    )
+$$;
+
+CREATE FUNCTION psql_bm25s_fuse_hits(
+    left_hits psql_bm25s_hit[],
+    left_weight real,
+    right_hits psql_bm25s_hit[],
+    right_weight real,
+    k int4 DEFAULT NULL
+)
+RETURNS SETOF psql_bm25s_hit
+LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    WITH left_hits AS (
+        SELECT
+            (h).ctid AS ctid,
+            (h).doc_id AS doc_id,
+            (h).score::float8 * COALESCE($2, 1.0)::float8 AS score
+        FROM unnest(COALESCE($1, ARRAY[]::psql_bm25s_hit[])) AS h
+    ),
+    right_hits AS (
+        SELECT
+            (h).ctid AS ctid,
+            (h).doc_id AS doc_id,
+            (h).score::float8 * COALESCE($4, 1.0)::float8 AS score
+        FROM unnest(COALESCE($3, ARRAY[]::psql_bm25s_hit[])) AS h
+    ),
+    fused AS (
+        SELECT
+            ctid,
+            MIN(doc_id) AS doc_id,
+            SUM(score) AS score
+        FROM (
+            SELECT * FROM left_hits
+            UNION ALL
+            SELECT * FROM right_hits
+        ) s
+        GROUP BY ctid
+    )
+    SELECT ctid, doc_id, score::real
+    FROM fused
+    ORDER BY score DESC, ctid::text
+    LIMIT COALESCE(
+        $5,
+        GREATEST(
+            COALESCE(cardinality($1), 0),
+            COALESCE(cardinality($3), 0)
+        )
+    )
+$$;
+
+CREATE FUNCTION psql_bm25s_fuse_hits(
+    hits psql_bm25s_hit[],
+    k int4 DEFAULT NULL
+)
+RETURNS SETOF psql_bm25s_hit
+LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT (h).ctid, (h).doc_id, (h).score
+    FROM unnest(COALESCE($1, ARRAY[]::psql_bm25s_hit[])) AS h
+    ORDER BY (h).score DESC, (h).ctid::text
+    LIMIT COALESCE($2, COALESCE(cardinality($1), 0))
+$$;
+
+CREATE FUNCTION psql_bm25s_search_fields(
+    field_names text[],
+    index_names regclass[],
+    query_text text,
+    weights real[] DEFAULT NULL,
+    k int4 DEFAULT 10,
+    candidate_k int4 DEFAULT NULL,
+    weight_mask real[] DEFAULT NULL,
+    lowercase boolean DEFAULT NULL,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
+)
+RETURNS SETOF psql_bm25s_hit
+LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT *
+    FROM psql_bm25s_search_field_queries(
+        psql_bm25s_field_queries(
+            $1,
+            $2,
+            $3,
+            $4,
+            $8,
+            $9,
+            $10,
+            $11
+        ),
+        $5,
+        $6,
+        $7
+    )
+$$;
+
+CREATE FUNCTION psql_bm25s_search_fields(
+    index_names regclass[],
+    query_text text,
+    weights real[] DEFAULT NULL,
+    k int4 DEFAULT 10,
+    candidate_k int4 DEFAULT NULL,
+    weight_mask real[] DEFAULT NULL,
+    lowercase boolean DEFAULT NULL,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
+)
+RETURNS SETOF psql_bm25s_hit
+LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT *
+    FROM psql_bm25s_search_weighted_queries(
+        psql_bm25s_weighted_queries(
+            $1,
+            $2,
+            $3,
+            $7,
+            $8,
+            $9,
+            $10
+        ),
+        $4,
+        $5,
+        $6
+    )
+$$;
+
+CREATE FUNCTION psql_bm25s_search_field_queries(
+    field_queries psql_bm25s_field_query[],
+    k int4 DEFAULT 10,
+    candidate_k int4 DEFAULT NULL,
+    weight_mask real[] DEFAULT NULL
+)
+RETURNS SETOF psql_bm25s_hit
+LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT *
+    FROM psql_bm25s_search_weighted_queries(
+        COALESCE(
+            ARRAY(
+                SELECT (q).weighted_query
+                FROM unnest(
+                    COALESCE($1, ARRAY[]::psql_bm25s_field_query[])
+                ) AS q
+            ),
+            ARRAY[]::psql_bm25s_weighted_query[]
+        ),
+        $2,
+        $3,
+        $4
+    )
+$$;
+
+CREATE FUNCTION psql_bm25s_search_weighted_queries(
+    weighted_queries psql_bm25s_weighted_query[],
+    k int4 DEFAULT 10,
+    candidate_k int4 DEFAULT NULL,
+    weight_mask real[] DEFAULT NULL
+)
+RETURNS SETOF psql_bm25s_hit
+LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    WITH queries AS (
+        SELECT
+            (q).prepared_query AS prepared_query,
+            COALESCE((q).weight, 1.0)::float8 AS weight
+        FROM unnest(COALESCE($1, ARRAY[]::psql_bm25s_weighted_query[])) AS q
+    ),
+    hits AS (
+        SELECT
+            h.ctid,
+            h.doc_id,
+            h.score::float8 * q.weight AS score
+        FROM queries q
+        CROSS JOIN LATERAL psql_bm25s_search_prepared_query(
+            q.prepared_query,
+            COALESCE($3, $2),
+            $4
+        ) AS h
+    ),
+    fused AS (
+        SELECT
+            ctid,
+            MIN(doc_id) AS doc_id,
+            SUM(score) AS score
+        FROM hits
+        GROUP BY ctid
+    )
+    SELECT ctid, doc_id, score::real
+    FROM fused
+    ORDER BY score DESC, ctid::text
+    LIMIT $2
+$$;
+
+CREATE FUNCTION psql_bm25s_search_weighted_queries(
+    weighted_queries psql_bm25s_weighted_query[],
+    query_text text,
+    k int4 DEFAULT 10,
+    candidate_k int4 DEFAULT NULL,
+    weight_mask real[] DEFAULT NULL
+)
+RETURNS SETOF psql_bm25s_hit
+LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT *
+    FROM psql_bm25s_search_weighted_queries(
+        ARRAY(
+            SELECT psql_bm25s_weighted_query(
+                ((q).prepared_query).index_name,
+                $2,
+                (q).weight,
+                ((q).prepared_query).lowercase,
+                ((q).prepared_query).stopwords,
+                ((q).prepared_query).stem_english,
+                ((q).prepared_query).fold_diacritics
+            )
+            FROM unnest(
+                COALESCE($1, ARRAY[]::psql_bm25s_weighted_query[])
+            ) AS q
+        ),
         $3,
         $4,
         $5

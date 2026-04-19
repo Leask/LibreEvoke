@@ -49,11 +49,8 @@ The debug fields are part of the API because hybrid ranking is only useful
 when the final order can be inspected and tuned.
 
 `psql_bm25s_hybrid_fuse_candidates(...)` uses a C fast path for the actual
-normalization, de-duplication, grouping, and final ordering. The SQL reference
-implementation remains available as
-`psql_bm25s_hybrid_fuse_candidates_sql_reference(...)` for diagnostics and
-regression comparison, but application queries should use the public C-backed
-function.
+normalization, de-duplication, grouping, and final ordering. Application
+queries should use that public C-backed function directly.
 
 For implementation boundaries, performance expectations, and validation
 coverage, see [Hybrid Fusion Engine](hybrid-fusion-engine.md).

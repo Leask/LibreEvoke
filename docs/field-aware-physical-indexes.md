@@ -104,9 +104,7 @@ Pass `NULL` for weights, or omit the argument, to use equal weights.
 Generic direct APIs work on field-aware physical indexes:
 
 - `psql_bm25s_search_tokens(...)`
-- `psql_bm25s_search_tokens_result(...)`
 - `psql_bm25s_search_query(...)`
-- `psql_bm25s_search_query_result(...)`
 
 On `field_aware = true` indexes, these APIs search every indexed field with
 equal weight for token queries and simple raw term queries. Use the explicit

@@ -77,16 +77,6 @@ CREATE ACCESS METHOD psql_bm25s TYPE INDEX HANDLER psql_bm25s_handler;
 COMMENT ON ACCESS METHOD psql_bm25s IS
 'BM25S index access method backed by a serialized eager sparse index';
 
-CREATE FUNCTION psql_bm25s_describe(index_value psql_bm25s_index)
-RETURNS text
-AS 'MODULE_PATHNAME', 'psql_bm25s_describe'
-LANGUAGE C IMMUTABLE PARALLEL SAFE;
-
-CREATE FUNCTION psql_bm25s_index_value(index_name regclass)
-RETURNS psql_bm25s_index
-AS 'MODULE_PATHNAME', 'psql_bm25s_index_value'
-LANGUAGE C STABLE PARALLEL SAFE;
-
 CREATE FUNCTION psql_bm25s_index_describe(index_name regclass)
 RETURNS text
 AS 'MODULE_PATHNAME', 'psql_bm25s_index_describe'
@@ -795,81 +785,6 @@ CREATE OPERATOR CLASS psql_bm25s_int4_array_ops
 DEFAULT FOR TYPE int4[] USING psql_bm25s AS
     OPERATOR 1 <=> (int4[], int4[]) FOR ORDER BY pg_catalog.float_ops,
     STORAGE int4[];
-
-CREATE FUNCTION psql_bm25s_to_bytea(index_value psql_bm25s_index)
-RETURNS bytea
-AS 'MODULE_PATHNAME', 'psql_bm25s_to_bytea'
-LANGUAGE C IMMUTABLE PARALLEL SAFE;
-
-CREATE FUNCTION psql_bm25s_from_bytea(raw bytea)
-RETURNS psql_bm25s_index
-AS 'MODULE_PATHNAME', 'psql_bm25s_from_bytea'
-LANGUAGE C IMMUTABLE PARALLEL SAFE;
-
-CREATE CAST (psql_bm25s_index AS bytea)
-WITH FUNCTION psql_bm25s_to_bytea(psql_bm25s_index)
-AS ASSIGNMENT;
-
-CREATE CAST (bytea AS psql_bm25s_index)
-WITH FUNCTION psql_bm25s_from_bytea(bytea)
-AS ASSIGNMENT;
-
-CREATE FUNCTION psql_bm25s_build_ids(
-    corpus jsonb,
-    method text DEFAULT 'lucene',
-    idf_method text DEFAULT NULL,
-    k1 real DEFAULT 1.5,
-    b real DEFAULT 0.75,
-    delta real DEFAULT 0.5,
-    create_empty_token boolean DEFAULT true
-)
-RETURNS psql_bm25s_index
-AS 'MODULE_PATHNAME', 'psql_bm25s_build_ids'
-LANGUAGE C IMMUTABLE PARALLEL SAFE;
-
-CREATE FUNCTION psql_bm25s_build_tokens(
-    corpus jsonb,
-    method text DEFAULT 'lucene',
-    idf_method text DEFAULT NULL,
-    k1 real DEFAULT 1.5,
-    b real DEFAULT 0.75,
-    delta real DEFAULT 0.5
-)
-RETURNS psql_bm25s_index
-AS 'MODULE_PATHNAME', 'psql_bm25s_build_tokens'
-LANGUAGE C IMMUTABLE PARALLEL SAFE;
-
-CREATE FUNCTION psql_bm25s_num_docs(index_value psql_bm25s_index)
-RETURNS int4
-AS 'MODULE_PATHNAME', 'psql_bm25s_num_docs'
-LANGUAGE C IMMUTABLE PARALLEL SAFE;
-
-CREATE FUNCTION psql_bm25s_vocab_size(index_value psql_bm25s_index)
-RETURNS int4
-AS 'MODULE_PATHNAME', 'psql_bm25s_vocab_size'
-LANGUAGE C IMMUTABLE PARALLEL SAFE;
-
-CREATE FUNCTION psql_bm25s_topk_ids(
-    index_value psql_bm25s_index,
-    query_ids int4[],
-    k int4 DEFAULT 10,
-    sorted boolean DEFAULT true,
-    weight_mask real[] DEFAULT NULL
-)
-RETURNS psql_bm25s_result
-AS 'MODULE_PATHNAME', 'psql_bm25s_topk_ids'
-LANGUAGE C IMMUTABLE PARALLEL SAFE;
-
-CREATE FUNCTION psql_bm25s_topk_tokens(
-    index_value psql_bm25s_index,
-    query_tokens text[],
-    k int4 DEFAULT 10,
-    sorted boolean DEFAULT true,
-    weight_mask real[] DEFAULT NULL
-)
-RETURNS psql_bm25s_result
-AS 'MODULE_PATHNAME', 'psql_bm25s_topk_tokens'
-LANGUAGE C IMMUTABLE PARALLEL SAFE;
 
 CREATE FUNCTION psql_bm25s_search_ids(
     index_name regclass,

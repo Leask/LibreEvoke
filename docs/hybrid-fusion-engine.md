@@ -27,9 +27,6 @@ hybrid ranking experiments inside PostgreSQL:
 - Vector candidate constructors that accept ordinary SQL distances.
 - A public C-backed fusion function,
   `psql_bm25s_hybrid_fuse_candidates(...)`.
-- A SQL reference implementation,
-  `psql_bm25s_hybrid_fuse_candidates_sql_reference(...)`, kept for
-  diagnostics and regression comparison.
 - Reciprocal-rank fusion through `fusion => 'rrf'`.
 - Weighted score fusion through `fusion => 'score'`.
 - Explicit normalizers: `identity`, `negative_distance`,
@@ -199,12 +196,6 @@ Use the public C-backed function in application queries:
 
 ```sql
 psql_bm25s_hybrid_fuse_candidates(...)
-```
-
-Keep the SQL reference function for diagnostics only:
-
-```sql
-psql_bm25s_hybrid_fuse_candidates_sql_reference(...)
 ```
 
 Recommended defaults:

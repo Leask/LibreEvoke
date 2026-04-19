@@ -17,7 +17,6 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--psql', default='psql')
     parser.add_argument('--admin-db', default='postgres')
     parser.add_argument('--fresh-db', default='psql_bm25s_schema_fresh_smoke')
-    parser.add_argument('--upgrade-db', default='psql_bm25s_schema_upgrade_smoke')
     parser.add_argument(
         '--relocate-db',
         default='psql_bm25s_schema_relocate_smoke',
@@ -136,7 +135,7 @@ def wrapper_smoke_sql(version_sql: str, upgrade_sql: str = '') -> str:
     ) r;
 
     SELECT count(*)
-    FROM ext.psql_bm25s_search_query_result(
+    FROM ext.psql_bm25s_search_query(
         'public.docs_body_idx'::regclass,
         'alpha',
         2
@@ -249,12 +248,6 @@ def run_relocation_guard(args: argparse.Namespace) -> None:
 def main() -> None:
     args = parse_args()
     run_case(args, args.fresh_db, '')
-    run_case(
-        args,
-        args.upgrade_db,
-        "VERSION '0.2.0'",
-        "ALTER EXTENSION psql_bm25s UPDATE TO '0.3.0';",
-    )
     run_relocation_guard(args)
     print('extension schema smoke passed')
 
