@@ -239,7 +239,7 @@ def query_worker(
                         cur.execute(
                             '''
                             SELECT count(*)
-                            FROM public.psql_bm25s_search_tokens(
+                            FROM public.psql_bm25s_query_tokens(
                                 %s::regclass,
                                 ARRAY['cancer'],
                                 %s,

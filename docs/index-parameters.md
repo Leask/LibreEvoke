@@ -52,9 +52,9 @@ index-time scalar tokenizer path.
 | `text_stem_english` | `false` | Applies English Porter stemming to scalar text tokens. |
 | `text_fold_diacritics` | `false` | Folds Latin diacritics before indexing scalar text. |
 
-Index-bound query helpers such as `psql_bm25s_query(index_name, ...)`,
-`psql_bm25s_search_query(index_name, ...)`, and
-`psql_bm25s_search_prepared_query(...)` inherit omitted scalar text options
+Index-bound query helpers such as `psql_bm25s_prepared_query(index_name, ...)`,
+`psql_bm25s_query(index_name, ...)`, and
+`psql_bm25s_query_prepared(...)` inherit omitted scalar text options
 from the named index. Raw SQL expressions outside a real index scan do not
 silently discover hidden index reloptions; use the index-bound helpers when
 text-processing alignment matters.
@@ -66,10 +66,10 @@ and `varchar` indexes.
 
 | Parameter | Default | Meaning |
 | --- | --- | --- |
-| `field_aware` | `false` | When `false`, a multicolumn index is a fused-document index. When `true`, each indexed column gets a field-scoped internal token namespace. Generic direct APIs search all fields with equal weight for token and simple raw term queries; `psql_bm25s_search_field_tokens(...)` and `psql_bm25s_search_fields_physical(...)` can apply query-time field weights inside one physical index. This is field-aware physical retrieval, not BM25F and not per-field length normalization. |
+| `field_aware` | `false` | When `false`, a multicolumn index is a fused-document index. When `true`, each indexed column gets a field-scoped internal token namespace. Generic direct APIs search all fields with equal weight for token and simple raw term queries; `psql_bm25s_field_aware_query_tokens(...)` and `psql_bm25s_field_aware_query(...)` can apply query-time field weights inside one multicolumn index. This is field-aware retrieval, not BM25F and not per-field length normalization. |
 
 See [Multi-Column Fusion Indexes](multicolumn-fusion-indexes.md) and
-[Field-Aware Physical Indexes](field-aware-physical-indexes.md).
+[Field-Aware Indexes](field-aware-indexes.md).
 
 ## Maintenance Parameters
 

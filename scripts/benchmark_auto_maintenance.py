@@ -56,7 +56,7 @@ def measure_query(
         cur.execute(
             '''
             SELECT *
-            FROM public.psql_bm25s_search_ids(
+            FROM public.psql_bm25s_query_ids(
                 %s::regclass,
                 %s::int4[],
                 %s,
@@ -252,7 +252,7 @@ def main() -> None:
                 cur.execute(
                     '''
                     SELECT *
-                    FROM public.psql_bm25s_search_ids(
+                    FROM public.psql_bm25s_query_ids(
                         'docs_manual_bm25_idx'::regclass,
                         %s::int4[],
                         %s,
@@ -291,7 +291,7 @@ def main() -> None:
                 cur.execute(
                     '''
                     SELECT *
-                    FROM public.psql_bm25s_search_ids(
+                    FROM public.psql_bm25s_query_ids(
                         'docs_manual_bm25_idx'::regclass,
                         %s::int4[],
                         %s,
@@ -336,7 +336,7 @@ def main() -> None:
                 cur.execute(
                     '''
                     SELECT *
-                    FROM public.psql_bm25s_search_ids(
+                    FROM public.psql_bm25s_query_ids(
                         'docs_manual_bm25_idx'::regclass,
                         %s::int4[],
                         %s,
@@ -395,7 +395,7 @@ def main() -> None:
             cur.execute(
                 '''
                 SELECT *
-                FROM public.psql_bm25s_search_ids(
+                FROM public.psql_bm25s_query_ids(
                     'docs_auto_threshold_bm25_idx'::regclass,
                     %s::int4[],
                     %s,
@@ -430,7 +430,7 @@ def main() -> None:
             cur.execute(
                 '''
                 SELECT *
-                FROM public.psql_bm25s_search_ids(
+                FROM public.psql_bm25s_query_ids(
                     'docs_auto_threshold_update_bm25_idx'::regclass,
                     %s::int4[],
                     %s,
@@ -469,7 +469,7 @@ def main() -> None:
             cur.execute(
                 '''
                 SELECT *
-                FROM public.psql_bm25s_search_ids(
+                FROM public.psql_bm25s_query_ids(
                     'docs_auto_threshold_delete_bm25_idx'::regclass,
                     %s::int4[],
                     %s,

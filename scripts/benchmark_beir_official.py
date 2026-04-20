@@ -203,12 +203,12 @@ def extension_is_current(cur: psycopg.Cursor[Any]) -> bool:
             EXISTS (
                 SELECT 1
                 FROM pg_proc
-                WHERE proname = 'psql_bm25s_search_ids'
+                WHERE proname = 'psql_bm25s_query_ids'
             )
             AND EXISTS (
                 SELECT 1
                 FROM pg_proc
-                WHERE proname = 'psql_bm25s_search_tokens'
+                WHERE proname = 'psql_bm25s_query_tokens'
             )
         """
     )
@@ -539,7 +539,7 @@ def benchmark_postgres_ids(
                     count(*),
                     coalesce(min(doc_id), 0),
                     coalesce(max(score), 0::real)
-                FROM public.psql_bm25s_search_ids(
+                FROM public.psql_bm25s_query_ids(
                     'bench.docs_ids_bm25_idx'::regclass,
                     %s::int4[],
                     %s::int4,
@@ -632,7 +632,7 @@ def maybe_benchmark_postgres_text(
                     count(*),
                     coalesce(min(doc_id), 0),
                     coalesce(max(score), 0::real)
-                FROM public.psql_bm25s_search_tokens(
+                FROM public.psql_bm25s_query_tokens(
                     'bench.docs_tokens_bm25_idx'::regclass,
                     %s::text[],
                     %s::int4,

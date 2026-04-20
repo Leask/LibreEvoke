@@ -80,7 +80,7 @@ def top_hit_id(cur: psycopg.Cursor, index_name: str, table_name: str) -> int:
     cur.execute(
         f'''
         SELECT d.id
-        FROM public.psql_bm25s_search_ids(
+        FROM public.psql_bm25s_query_ids(
             '{index_name}'::regclass,
             ARRAY[0,4]::int4[],
             1,
@@ -103,7 +103,7 @@ def matching_ids(
     cur.execute(
         f'''
         SELECT d.id
-        FROM public.psql_bm25s_search_ids(
+        FROM public.psql_bm25s_query_ids(
             '{index_name}'::regclass,
             %s::int4[],
             8,

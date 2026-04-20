@@ -17,11 +17,15 @@ COPY (
         'psql_bm25s_match_query_tokens',
         'psql_bm25s_query_hits',
         'psql_bm25s_search',
+        'psql_bm25s_search_ids',
         'psql_bm25s_search_ids_result',
+        'psql_bm25s_search_prepared_query',
         'psql_bm25s_search_prepared_query_result',
+        'psql_bm25s_search_query',
         'psql_bm25s_search_query_result',
         'psql_bm25s_search_query_result_cfg',
         'psql_bm25s_search_result',
+        'psql_bm25s_search_tokens',
         'psql_bm25s_search_tokens_result',
         'psql_bm25s_score_query_tokens'
       )
@@ -34,6 +38,17 @@ COPY (
         ON n.oid = t.typnamespace
     WHERE n.nspname = 'public'
       AND t.typname = 'psql_bm25s_result'
+) TO STDOUT;
+0
+COPY (
+    SELECT count(*)::text
+    FROM pg_proc p
+    JOIN pg_namespace n
+        ON n.oid = p.pronamespace
+    WHERE n.nspname = 'public'
+      AND p.proname = 'psql_bm25s_query'
+      AND pg_get_function_identity_arguments(p.oid)
+          = 'index_name regclass, query_text text, lowercase boolean, stopwords text[], stem_english boolean, fold_diacritics boolean'
 ) TO STDOUT;
 0
 COPY (
@@ -83,7 +98,7 @@ AS $$
     SELECT *
     FROM bm25_it.hit_arrays(ARRAY(
         SELECT h
-        FROM public.psql_bm25s_search_ids($1, $2, $3, $4) AS h
+        FROM public.psql_bm25s_query_ids($1, $2, $3, $4) AS h
     ))
 $$;
 CREATE FUNCTION bm25_it.search_tokens(
@@ -98,7 +113,7 @@ AS $$
     SELECT *
     FROM bm25_it.hit_arrays(ARRAY(
         SELECT h
-        FROM public.psql_bm25s_search_tokens($1, $2, $3, $4) AS h
+        FROM public.psql_bm25s_query_tokens($1, $2, $3, $4) AS h
     ))
 $$;
 CREATE FUNCTION bm25_it.search_query(
@@ -113,7 +128,7 @@ AS $$
     SELECT *
     FROM bm25_it.hit_arrays(ARRAY(
         SELECT h
-        FROM public.psql_bm25s_search_query($1, $2, $3, $4) AS h
+        FROM public.psql_bm25s_query($1, $2, $3, $4) AS h
     ))
 $$;
 CREATE FUNCTION bm25_it.search_query_cfg(
@@ -132,7 +147,7 @@ AS $$
     SELECT *
     FROM bm25_it.hit_arrays(ARRAY(
         SELECT h
-        FROM public.psql_bm25s_search_query(
+        FROM public.psql_bm25s_query(
             $1,
             $2,
             $3,
@@ -155,7 +170,7 @@ AS $$
     SELECT *
     FROM bm25_it.hit_arrays(ARRAY(
         SELECT h
-        FROM public.psql_bm25s_search_prepared_query($1, $2, $3) AS h
+        FROM public.psql_bm25s_query_prepared($1, $2, $3) AS h
     ))
 $$;
 CREATE FUNCTION bm25_it.search(
@@ -169,7 +184,7 @@ AS $$
     SELECT *
     FROM bm25_it.hit_arrays(ARRAY(
         SELECT h
-        FROM public.psql_bm25s_search_prepared_query($1, $2, $3) AS h
+        FROM public.psql_bm25s_query_prepared($1, $2, $3) AS h
     ))
 $$;
 CREATE FUNCTION bm25_it.search(ranked_query public.psql_bm25s_result_ranked_query)
@@ -179,7 +194,7 @@ AS $$
     SELECT *
     FROM bm25_it.hit_arrays(ARRAY(
         SELECT h
-        FROM public.psql_bm25s_search_prepared_query(
+        FROM public.psql_bm25s_query_prepared(
             ($1).prepared_query,
             ($1).k,
             ($1).weight_mask
@@ -202,8 +217,8 @@ AS $$
     SELECT *
     FROM bm25_it.hit_arrays(ARRAY(
         SELECT h
-        FROM public.psql_bm25s_search_prepared_query(
-            public.psql_bm25s_query($1, $2, $5, $6, $7, $8),
+        FROM public.psql_bm25s_query_prepared(
+            public.psql_bm25s_prepared_query($1, $2, $5, $6, $7, $8),
             $3,
             $4
         ) AS h
@@ -365,7 +380,7 @@ COPY (
         advice->>'recommended_order'
     FROM advice
 ) TO STDOUT;
-psql_bm25s	text[]	true	true	true	true	psql_bm25s_search_query(index_name, query_text, ...)	tokens @@@ psql_bm25s_query(index_name, query_text, ...)	ORDER BY tokens <=> psql_bm25s_order_tokens(index_name, query_text, ...) ASC LIMIT k
+psql_bm25s	text[]	true	true	true	true	psql_bm25s_query(index_name, query_text, ...)	tokens @@@ psql_bm25s_prepared_query(index_name, query_text, ...)	ORDER BY tokens <=> psql_bm25s_order_tokens(index_name, query_text, ...) ASC LIMIT k
 SET enable_seqscan = off;
 COPY (
     WITH plan_info AS (
@@ -374,7 +389,7 @@ COPY (
             $q$
                 SELECT id
                 FROM bm25_it.docs_tokens
-                WHERE tokens @@@ public.psql_bm25s_query(
+                WHERE tokens @@@ public.psql_bm25s_prepared_query(
                     'bm25_it.docs_tokens_bm25_idx'::regclass,
                     'bird cat missing'
                 )
@@ -404,7 +419,7 @@ COPY (
 ) TO STDOUT;
 (docs_tokens_bm25_idx,text[],4,246,2,f,realtime,1,0,0,0,0,0,0,0,,,,,)
 SELECT id, score
-FROM public.psql_bm25s_search_tokens(
+FROM public.psql_bm25s_query_tokens(
     'bm25_it.docs_tokens_bm25_idx'::regclass,
     ARRAY['bird','cat','missing'],
     3,
@@ -420,7 +435,7 @@ ORDER BY score DESC, id;
 (3 rows)
 
 SELECT *
-FROM public.psql_bm25s_search_tokens(
+FROM public.psql_bm25s_query_tokens(
     'bm25_it.docs_tokens_bm25_idx'::regclass,
     ARRAY['bird','cat','missing'],
     3,
@@ -434,7 +449,7 @@ FROM public.psql_bm25s_search_tokens(
 (3 rows)
 
 SELECT id, score
-FROM public.psql_bm25s_search_query(
+FROM public.psql_bm25s_query(
     'bm25_it.docs_tokens_bm25_idx'::regclass,
     'bird cat missing',
     3,
@@ -450,7 +465,7 @@ ORDER BY score DESC, id;
 (3 rows)
 
 SELECT *
-FROM public.psql_bm25s_search_query(
+FROM public.psql_bm25s_query(
     'bm25_it.docs_tokens_bm25_idx'::regclass,
     'bird cat missing',
     3,
@@ -518,7 +533,7 @@ COPY (
 COPY (
     SELECT id
     FROM bm25_it.docs_tokens_varchar
-    WHERE tokens @@@ public.psql_bm25s_query(
+    WHERE tokens @@@ public.psql_bm25s_prepared_query(
         'bm25_it.docs_tokens_varchar_bm25_idx'::regclass,
         'cat'
     )
@@ -582,10 +597,10 @@ COPY (
         COALESCE(advice->>'recommended_order', '<null>')
     FROM advice
 ) TO STDOUT;
-psql_bm25s	text	true	true	true	true	psql_bm25s_search_query(index_name, query_text, ...)	column @@@ psql_bm25s_query(index_name, query_text, ...)	ORDER BY column <=> psql_bm25s_order_tokens(index_name, query_text, ...) ASC LIMIT k
+psql_bm25s	text	true	true	true	true	psql_bm25s_query(index_name, query_text, ...)	column @@@ psql_bm25s_prepared_query(index_name, query_text, ...)	ORDER BY column <=> psql_bm25s_order_tokens(index_name, query_text, ...) ASC LIMIT k
 COPY (
     SELECT id
-    FROM public.psql_bm25s_search_query(
+    FROM public.psql_bm25s_query(
         'bm25_it.docs_text_scalar_bm25_idx'::regclass,
         'cafe bird',
         2,
@@ -598,7 +613,7 @@ COPY (
 3
 COPY (
     SELECT id
-    FROM public.psql_bm25s_search_tokens(
+    FROM public.psql_bm25s_query_tokens(
         'bm25_it.docs_text_scalar_bm25_idx'::regclass,
         ARRAY['cat'],
         2,
@@ -616,7 +631,7 @@ COPY (
         (q).stem_english,
         (q).fold_diacritics
     FROM (
-        SELECT public.psql_bm25s_query(
+        SELECT public.psql_bm25s_prepared_query(
             'bm25_it.docs_text_scalar_bm25_idx'::regclass,
             'CAFE BIRD'
         ) AS q
@@ -668,7 +683,7 @@ COPY (
             $q$
                 SELECT id
                 FROM bm25_it.docs_text_scalar
-                WHERE content @@@ public.psql_bm25s_query(
+                WHERE content @@@ public.psql_bm25s_prepared_query(
                     'bm25_it.docs_text_scalar_bm25_idx'::regclass,
                     'cafe bird',
                     true,
@@ -708,7 +723,7 @@ COPY (
 COPY (
     SELECT id
     FROM bm25_it.docs_text_scalar
-    WHERE content @@@ public.psql_bm25s_query(
+    WHERE content @@@ public.psql_bm25s_prepared_query(
         'bm25_it.docs_text_scalar_bm25_idx'::regclass,
         'cafe bird',
         true,
@@ -745,7 +760,7 @@ COPY (
         (q).stem_english::text,
         (q).fold_diacritics::text
     FROM (
-        SELECT public.psql_bm25s_query(
+        SELECT public.psql_bm25s_prepared_query(
             'bm25_it.docs_text_scalar_default_bm25_idx'::regclass,
             'CAT'
         ) AS q
@@ -761,7 +776,7 @@ COPY (
 {cat}
 COPY (
     SELECT id
-    FROM public.psql_bm25s_search_query(
+    FROM public.psql_bm25s_query(
         'bm25_it.docs_text_scalar_default_bm25_idx'::regclass,
         'CAT',
         10,
@@ -775,7 +790,7 @@ COPY (
 3
 COPY (
     SELECT id
-    FROM public.psql_bm25s_search_query(
+    FROM public.psql_bm25s_query(
         'bm25_it.docs_text_scalar_default_bm25_idx'::regclass,
         'CAT',
         10,
@@ -826,10 +841,10 @@ COPY (
         COALESCE(advice->>'recommended_order', '<null>')
     FROM advice
 ) TO STDOUT;
-psql_bm25s	character varying	true	true	true	true	psql_bm25s_search_query(index_name, query_text, ...)	column @@@ psql_bm25s_query(index_name, query_text, ...)	ORDER BY column <=> psql_bm25s_order_tokens(index_name, query_text, ...) ASC LIMIT k
+psql_bm25s	character varying	true	true	true	true	psql_bm25s_query(index_name, query_text, ...)	column @@@ psql_bm25s_prepared_query(index_name, query_text, ...)	ORDER BY column <=> psql_bm25s_order_tokens(index_name, query_text, ...) ASC LIMIT k
 COPY (
     SELECT id
-    FROM public.psql_bm25s_search_query(
+    FROM public.psql_bm25s_query(
         'bm25_it.docs_varchar_scalar_bm25_idx'::regclass,
         'cafe bird',
         2,
@@ -863,7 +878,7 @@ COPY (
 COPY (
     SELECT id
     FROM bm25_it.docs_varchar_scalar
-    WHERE content @@@ public.psql_bm25s_query(
+    WHERE content @@@ public.psql_bm25s_prepared_query(
         'bm25_it.docs_varchar_scalar_bm25_idx'::regclass,
         'cafe bird',
         true,
@@ -914,7 +929,7 @@ SELECT public.psql_bm25s_score_query(
 
 SELECT public.psql_bm25s_match_prepared_query(
     'Café bird'::varchar,
-    public.psql_bm25s_query(
+    public.psql_bm25s_prepared_query(
         'bm25_it.docs_varchar_scalar_bm25_idx'::regclass,
         'cafe bird',
         true,
@@ -930,7 +945,7 @@ SELECT public.psql_bm25s_match_prepared_query(
 
 SELECT public.psql_bm25s_score_prepared_query(
     'Café bird'::varchar,
-    public.psql_bm25s_query(
+    public.psql_bm25s_prepared_query(
         'bm25_it.docs_varchar_scalar_bm25_idx'::regclass,
         'cafe bird',
         true,
@@ -945,7 +960,7 @@ SELECT public.psql_bm25s_score_prepared_query(
 (1 row)
 
 SELECT *
-FROM public.psql_bm25s_search_query(
+FROM public.psql_bm25s_query(
     'bm25_it.docs_tokens_bm25_idx'::regclass,
     '+cat -bird',
     3,
@@ -957,7 +972,7 @@ FROM public.psql_bm25s_search_query(
 (1 row)
 
 SELECT *
-FROM public.psql_bm25s_search_query(
+FROM public.psql_bm25s_query(
     'bm25_it.docs_tokens_bm25_idx'::regclass,
     'bi* cat',
     3,
@@ -971,7 +986,7 @@ FROM public.psql_bm25s_search_query(
 (3 rows)
 
 SELECT *
-FROM public.psql_bm25s_search_query(
+FROM public.psql_bm25s_query(
     'bm25_it.docs_tokens_bm25_idx'::regclass,
     '"cat bird"',
     3,
@@ -983,7 +998,7 @@ FROM public.psql_bm25s_search_query(
 (1 row)
 
 SELECT *
-FROM public.psql_bm25s_search_query(
+FROM public.psql_bm25s_query(
     'bm25_it.docs_tokens_bm25_idx'::regclass,
     'cat AND bird',
     3,
@@ -995,7 +1010,7 @@ FROM public.psql_bm25s_search_query(
 (1 row)
 
 SELECT *
-FROM public.psql_bm25s_search_query(
+FROM public.psql_bm25s_query(
     'bm25_it.docs_tokens_bm25_idx'::regclass,
     'cat AND NOT bird',
     3,
@@ -1007,7 +1022,7 @@ FROM public.psql_bm25s_search_query(
 (1 row)
 
 SELECT *
-FROM public.psql_bm25s_search_query(
+FROM public.psql_bm25s_query(
     'bm25_it.docs_tokens_bm25_idx'::regclass,
     'cat OR bird AND missing',
     3,
@@ -1020,7 +1035,7 @@ FROM public.psql_bm25s_search_query(
 (2 rows)
 
 SELECT *
-FROM public.psql_bm25s_search_query(
+FROM public.psql_bm25s_query(
     'bm25_it.docs_tokens_bm25_idx'::regclass,
     'cat AND (bird OR dog)',
     3,
@@ -1032,7 +1047,7 @@ FROM public.psql_bm25s_search_query(
 (1 row)
 
 SELECT *
-FROM public.psql_bm25s_search_query(
+FROM public.psql_bm25s_query(
     'bm25_it.docs_tokens_bm25_idx'::regclass,
     'cat AND NOT (bird OR dog)',
     3,
@@ -1044,7 +1059,7 @@ FROM public.psql_bm25s_search_query(
 (1 row)
 
 SELECT *
-FROM public.psql_bm25s_search_query(
+FROM public.psql_bm25s_query(
     'bm25_it.docs_tokens_bm25_idx'::regclass,
     '"cat bird" OR (cat AND feline)',
     3,
@@ -1057,7 +1072,7 @@ FROM public.psql_bm25s_search_query(
 (2 rows)
 
 SELECT *
-FROM public.psql_bm25s_search_query(
+FROM public.psql_bm25s_query(
     'bm25_it.docs_tokens_bm25_idx'::regclass,
     'CAT and BIRD',
     3,
@@ -1073,7 +1088,7 @@ FROM public.psql_bm25s_search_query(
 (3 rows)
 
 SELECT id, score
-FROM public.psql_bm25s_search_query(
+FROM public.psql_bm25s_query(
     'bm25_it.docs_tokens_bm25_idx'::regclass,
     'CAT and BIRD',
     3,
@@ -1091,7 +1106,7 @@ ORDER BY score DESC, id;
 (3 rows)
 
 SELECT *
-FROM public.psql_bm25s_search_query(
+FROM public.psql_bm25s_query(
     'bm25_it.docs_tokens_bm25_idx'::regclass,
     '"CAT BIRD"',
     3,
@@ -1113,7 +1128,7 @@ COPY (
         (q).stem_english::text,
         (q).fold_diacritics::text
     FROM (
-        SELECT public.psql_bm25s_query(
+        SELECT public.psql_bm25s_prepared_query(
             'bm25_it.docs_tokens_bm25_idx'::regclass,
             'CAT and BIRD',
             true,
@@ -1131,7 +1146,7 @@ COPY (
         (q).stem_english::text,
         (q).fold_diacritics::text
     FROM (
-        SELECT public.psql_bm25s_query(
+        SELECT public.psql_bm25s_prepared_query(
             'bm25_it.docs_tokens_bm25_idx'::regclass,
             'CAT and BIRD',
             true,
@@ -1142,8 +1157,8 @@ COPY (
 docs_tokens_bm25_idx	CAT and BIRD	true	{and}	false	false
 COPY (
     SELECT id, score
-    FROM public.psql_bm25s_search_prepared_query(
-        public.psql_bm25s_query(
+    FROM public.psql_bm25s_query_prepared(
+        public.psql_bm25s_prepared_query(
             'bm25_it.docs_tokens_bm25_idx'::regclass,
             'CAT and BIRD',
             true,
@@ -1160,8 +1175,8 @@ COPY (
 2	0
 COPY (
     SELECT id, score
-    FROM public.psql_bm25s_search_prepared_query(
-        public.psql_bm25s_query(
+    FROM public.psql_bm25s_query_prepared(
+        public.psql_bm25s_prepared_query(
             'bm25_it.docs_tokens_bm25_idx'::regclass,
             'CAT and BIRD',
             true,
@@ -1177,7 +1192,7 @@ COPY (
 1	0.3412417
 2	0
 COPY (
-    SELECT public.psql_bm25s_query(
+    SELECT public.psql_bm25s_prepared_query(
         'bm25_it.docs_tokens_bm25_idx'::regclass,
         'bird cat missing'
     ) IS NULL
@@ -1192,7 +1207,7 @@ COPY (
 {bird,cat,missing}
 COPY (
     SELECT public.psql_bm25s_order_tokens(
-        public.psql_bm25s_query(
+        public.psql_bm25s_prepared_query(
             'bm25_it.docs_tokens_bm25_idx'::regclass,
             'bird cat missing'
         )
@@ -1230,7 +1245,7 @@ COPY (
     )
     SELECT id, score
     FROM rq
-    CROSS JOIN LATERAL public.psql_bm25s_search_prepared_query(
+    CROSS JOIN LATERAL public.psql_bm25s_query_prepared(
         (rq.query).prepared_query,
         (rq.query).k,
         (rq.query).weight_mask
@@ -1252,8 +1267,8 @@ COPY (
 {bird,cat,missing}
 COPY (
     SELECT id, score
-    FROM public.psql_bm25s_search_prepared_query(
-        public.psql_bm25s_query(
+    FROM public.psql_bm25s_query_prepared(
+        public.psql_bm25s_prepared_query(
             'bm25_it.docs_tokens_bm25_idx'::regclass,
             'CAT and BIRD',
             true,
@@ -1270,8 +1285,8 @@ COPY (
 2	0
 COPY (
     SELECT id, score
-    FROM public.psql_bm25s_search_prepared_query(
-        public.psql_bm25s_query(
+    FROM public.psql_bm25s_query_prepared(
+        public.psql_bm25s_prepared_query(
             'bm25_it.docs_tokens_bm25_idx'::regclass,
             'CAT and BIRD',
             true,
@@ -1294,7 +1309,7 @@ COPY (
         (r).scores::text
     FROM (
         SELECT bm25_it.search_prepared_query(
-            public.psql_bm25s_query(
+            public.psql_bm25s_prepared_query(
                 'bm25_it.docs_tokens_bm25_idx'::regclass,
                 'CAT and BIRD',
                 true,
@@ -1410,7 +1425,7 @@ COPY (
 {1,4,3,5,2}	{0.33957452,0.33957452,0.22217876,0.22217876,0.2096026}
 COPY (
     SELECT d.id, round(h.score::numeric, 6)::text
-    FROM public.psql_bm25s_search_field_tokens(
+    FROM public.psql_bm25s_field_aware_query_tokens(
         'bm25_it.docs_tokens_multi_field_bm25_idx'::regclass,
         ARRAY['bird'],
         ARRAY['title_tokens', 'body_tokens'],
@@ -1428,7 +1443,7 @@ COPY (
 4	0.000000
 COPY (
     SELECT d.id, round(h.score::numeric, 6)::text
-    FROM public.psql_bm25s_search_fields_physical(
+    FROM public.psql_bm25s_field_aware_query(
         'bm25_it.docs_tokens_multi_field_bm25_idx'::regclass,
         'bird',
         ARRAY['title_tokens', 'body_tokens'],
@@ -1447,7 +1462,7 @@ COPY (
 COPY (
     WITH generic AS (
         SELECT d.id, round(h.score::numeric, 6)::text AS score
-        FROM public.psql_bm25s_search_tokens(
+        FROM public.psql_bm25s_query_tokens(
             'bm25_it.docs_tokens_multi_field_bm25_idx'::regclass,
             ARRAY['bird'],
             6,
@@ -1457,7 +1472,7 @@ COPY (
     ),
     explicit AS (
         SELECT d.id, round(h.score::numeric, 6)::text AS score
-        FROM public.psql_bm25s_search_field_tokens(
+        FROM public.psql_bm25s_field_aware_query_tokens(
             'bm25_it.docs_tokens_multi_field_bm25_idx'::regclass,
             ARRAY['bird'],
             ARRAY['title_tokens', 'body_tokens'],
@@ -1483,7 +1498,7 @@ COPY (
 4	0.000000	0.000000	true
 COPY (
     SELECT d.id, round(h.score::numeric, 6)::text
-    FROM public.psql_bm25s_search_query(
+    FROM public.psql_bm25s_query(
         'bm25_it.docs_tokens_multi_field_bm25_idx'::regclass,
         'bird',
         6,
@@ -1505,7 +1520,7 @@ SELECT bm25_it.search_query(
     NULL
 );
 ERROR:  field-aware generic raw queries support simple terms only
-HINT:  Use psql_bm25s_search_field_tokens() with explicit tokens for field-aware weighted retrieval.
+HINT:  Use psql_bm25s_field_aware_query_tokens() with explicit tokens for field-aware weighted retrieval.
 CONTEXT:  SQL function "search_query" statement 1
 COPY (
     SELECT
@@ -1513,7 +1528,7 @@ COPY (
         'bm25_it.docs_tokens_multi_field_bm25_idx'::regclass
     )->>'canonical_api'
 ) TO STDOUT;
-psql_bm25s_search_field_tokens(index_name, query_tokens, field_names, weights, ...)
+psql_bm25s_field_aware_query_tokens(index_name, query_tokens, field_names, weights, ...)
 CREATE TABLE docs_tokens_multi_field_delta (
     id int primary key,
     title_tokens text[],
@@ -1537,7 +1552,7 @@ INSERT INTO docs_tokens_multi_field_delta VALUES
     (3, ARRAY['bird'], ARRAY['cat']);
 COPY (
     SELECT d.id, round(h.score::numeric, 6)::text
-    FROM public.psql_bm25s_search_field_tokens(
+    FROM public.psql_bm25s_field_aware_query_tokens(
         'bm25_it.docs_tokens_multi_field_delta_bm25_idx'::regclass,
         ARRAY['bird'],
         ARRAY['title_tokens', 'body_tokens'],
@@ -1965,7 +1980,7 @@ DO $$
 BEGIN
     PERFORM id
     FROM docs_tokens_multi
-    WHERE title_tokens @@@ public.psql_bm25s_query(
+    WHERE title_tokens @@@ public.psql_bm25s_prepared_query(
         'bm25_it.docs_tokens_multi_fused_bm25_idx'::regclass,
         'cat'
     );
@@ -2094,10 +2109,10 @@ COPY (
         advice->>'canonical_api'
     FROM advice
 ) TO STDOUT;
-text	false	false	false	false	psql_bm25s_search_query(index_name, query_text, ...)
+text	false	false	false	false	psql_bm25s_query(index_name, query_text, ...)
 COPY (
     SELECT d.id, round(h.score::numeric, 6)::text
-    FROM public.psql_bm25s_search_fields_physical(
+    FROM public.psql_bm25s_field_aware_query(
         'bm25_it.docs_text_multi_scalar_field_bm25_idx'::regclass,
         'CAFE bird',
         ARRAY['title_text', 'body_text'],
@@ -2116,7 +2131,7 @@ COPY (
 COPY (
     WITH generic AS (
         SELECT d.id, round(h.score::numeric, 6)::text AS score
-        FROM public.psql_bm25s_search_query(
+        FROM public.psql_bm25s_query(
             'bm25_it.docs_text_multi_scalar_field_bm25_idx'::regclass,
             'CAFE',
             6,
@@ -2126,7 +2141,7 @@ COPY (
     ),
     explicit AS (
         SELECT d.id, round(h.score::numeric, 6)::text AS score
-        FROM public.psql_bm25s_search_fields_physical(
+        FROM public.psql_bm25s_field_aware_query(
             'bm25_it.docs_text_multi_scalar_field_bm25_idx'::regclass,
             'CAFE',
             ARRAY['title_text', 'body_text'],
@@ -2290,7 +2305,7 @@ COPY (
         (r).scores::text
     FROM (
         SELECT bm25_it.search(
-            public.psql_bm25s_query(
+            public.psql_bm25s_prepared_query(
                 'bm25_it.docs_tokens_bm25_idx'::regclass,
                 'CAT and BIRD',
                 true,
@@ -2330,7 +2345,7 @@ COPY (
             FROM public.psql_bm25s_fuse(
                 ARRAY(
                     SELECT h
-                    FROM public.psql_bm25s_search_query(
+                    FROM public.psql_bm25s_query(
                         'bm25_it.docs_tokens_bm25_idx'::regclass,
                         'bird',
                         3,
@@ -2340,7 +2355,7 @@ COPY (
             2.0,
                 ARRAY(
                     SELECT h
-                    FROM public.psql_bm25s_search_query(
+                    FROM public.psql_bm25s_query(
                         'bm25_it.docs_tokens_bm25_idx'::regclass,
                         'cat',
                         3,
@@ -2372,8 +2387,8 @@ COPY (
 {2,0,1}	{0.8190589,0.3412417,0}
 COPY (
     SELECT id, score
-    FROM public.psql_bm25s_search_prepared_query(
-        public.psql_bm25s_query(
+    FROM public.psql_bm25s_query_prepared(
+        public.psql_bm25s_prepared_query(
             'bm25_it.docs_tokens_bm25_idx'::regclass,
             'CAT and BIRD',
             true,
@@ -2393,7 +2408,7 @@ COPY (
     FROM bm25_it.docs_tokens
     WHERE public.psql_bm25s_match_prepared_query(
         tokens,
-        public.psql_bm25s_query(
+        public.psql_bm25s_prepared_query(
             'bm25_it.docs_tokens_bm25_idx'::regclass,
             'CAT and BIRD',
             true,
@@ -2421,7 +2436,7 @@ COPY (
 COPY (
     SELECT id
     FROM bm25_it.docs_tokens
-    WHERE tokens @@@ public.psql_bm25s_query(
+    WHERE tokens @@@ public.psql_bm25s_prepared_query(
         'bm25_it.docs_tokens_bm25_idx'::regclass,
         'CAT and BIRD',
         true,
@@ -2433,8 +2448,8 @@ COPY (
 3
 COPY (
     SELECT id, score
-    FROM public.psql_bm25s_search_prepared_query(
-        public.psql_bm25s_query(
+    FROM public.psql_bm25s_query_prepared(
+        public.psql_bm25s_prepared_query(
             'bm25_it.docs_tokens_bm25_idx'::regclass,
             'CAT and BIRD',
             true,
@@ -2467,7 +2482,7 @@ COPY (
 COPY (
     SELECT id, public.psql_bm25s_score_prepared_query(
         tokens,
-        public.psql_bm25s_query(
+        public.psql_bm25s_prepared_query(
             'bm25_it.docs_tokens_bm25_idx'::regclass,
             'CAT and BIRD',
             true,
@@ -2595,16 +2610,16 @@ WHERE tokens @@ 'cat';
 EXPLAIN (COSTS OFF)
 SELECT id
 FROM bm25_it.docs_tokens
-WHERE tokens @@@ public.psql_bm25s_query(
+WHERE tokens @@@ public.psql_bm25s_prepared_query(
     'bm25_it.docs_tokens_bm25_idx'::regclass,
     'CAT and BIRD',
     true,
     ARRAY['and']::text[]
 );
 Bitmap Heap Scan on docs_tokens
-  Recheck Cond: (tokens @@@ psql_bm25s_query('docs_tokens_bm25_idx'::regclass, 'CAT and BIRD'::text, true, '{and}'::text[], NULL::boolean, NULL::boolean))
+  Recheck Cond: (tokens @@@ psql_bm25s_prepared_query('docs_tokens_bm25_idx'::regclass, 'CAT and BIRD'::text, true, '{and}'::text[], NULL::boolean, NULL::boolean))
   ->  Bitmap Index Scan on docs_tokens_bm25_idx
-        Index Cond: (tokens @@@ psql_bm25s_query('docs_tokens_bm25_idx'::regclass, 'CAT and BIRD'::text, true, '{and}'::text[], NULL::boolean, NULL::boolean))
+        Index Cond: (tokens @@@ psql_bm25s_prepared_query('docs_tokens_bm25_idx'::regclass, 'CAT and BIRD'::text, true, '{and}'::text[], NULL::boolean, NULL::boolean))
 \pset format aligned
 \pset tuples_only off
 SELECT id
@@ -2673,12 +2688,12 @@ LIMIT 2;
 COPY (
     SELECT id
     FROM bm25_it.docs_tokens
-    WHERE tokens @@@ public.psql_bm25s_query(
+    WHERE tokens @@@ public.psql_bm25s_prepared_query(
         'bm25_it.docs_tokens_bm25_idx'::regclass,
         'cat'
     )
     ORDER BY tokens <=> public.psql_bm25s_order_tokens(
-        public.psql_bm25s_query(
+        public.psql_bm25s_prepared_query(
             'bm25_it.docs_tokens_bm25_idx'::regclass,
             'bird cat missing'
         )
@@ -2955,7 +2970,7 @@ CREATE INDEX docs_tokens_stem_bm25_idx
     ON docs_tokens_stem USING psql_bm25s (tokens)
     WITH (method = 'lucene', idf_method = 'lucene', k1 = 1.5, b = 0.75, delta = 0.5);
 SELECT id
-FROM public.psql_bm25s_search_query(
+FROM public.psql_bm25s_query(
     'bm25_it.docs_tokens_stem_bm25_idx'::regclass,
     'running',
     2,
@@ -3029,7 +3044,7 @@ CREATE INDEX docs_tokens_fold_bm25_idx
     ON docs_tokens_fold USING psql_bm25s (tokens)
     WITH (method = 'lucene', idf_method = 'lucene', k1 = 1.5, b = 0.75, delta = 0.5);
 SELECT id
-FROM public.psql_bm25s_search_query(
+FROM public.psql_bm25s_query(
     'bm25_it.docs_tokens_fold_bm25_idx'::regclass,
     'cafe',
     2,
@@ -3150,7 +3165,7 @@ COPY (
 (docs_ids_bm25_idx,integer[],4,236,2,f,manual,1,0,0,0,0,,,,,,,,)
 COPY (
     SELECT id::text || '|' || score::text
-    FROM public.psql_bm25s_search_ids(
+    FROM public.psql_bm25s_query_ids(
         'bm25_it.docs_ids_bm25_idx'::regclass,
         ARRAY[0,2],
         3,
@@ -3221,7 +3236,7 @@ COPY (
 (docs_ids_bm25_idx,query_first,high,"WITH (consistency = 'eventual')",eventual,,,,f,t,4,1,"query-first guidance favors bounded stale reads with automatic background convergence")
 COPY (
     SELECT id::text || '|' || score::text
-    FROM public.psql_bm25s_search_ids(
+    FROM public.psql_bm25s_query_ids(
         'bm25_it.docs_ids_bm25_idx'::regclass,
         ARRAY[0,2],
         3,
@@ -3281,7 +3296,7 @@ COPY (
 ) TO STDOUT;
 (docs_ids_bm25_idx,integer[],5,280,2,f,manual,2,0,0,0,0,,,,,,,,)
 SELECT id, score
-FROM public.psql_bm25s_search_ids(
+FROM public.psql_bm25s_query_ids(
     'bm25_it.docs_ids_bm25_idx'::regclass,
     ARRAY[0,2],
     3,
@@ -3367,7 +3382,7 @@ COPY (
         advice->>'recommended_order'
     FROM advice
 ) TO STDOUT;
-psql_bm25s	integer[]	false	false	true	false	psql_bm25s_search_ids(index_name, query_ids, ...)	<null>	ORDER BY token_ids <=> query_ids ASC LIMIT k
+psql_bm25s	integer[]	false	false	true	false	psql_bm25s_query_ids(index_name, query_ids, ...)	<null>	ORDER BY token_ids <=> query_ids ASC LIMIT k
 SET enable_seqscan = off;
 COPY (
     WITH explain_info AS (
@@ -3399,7 +3414,7 @@ COPY (
 ) TO STDOUT;
 (docs_ids_auto_bm25_idx,integer[],5,280,2,f,realtime,2,0,0,0,0,0,0,0,,,,,)
 SELECT id, score
-FROM public.psql_bm25s_search_ids(
+FROM public.psql_bm25s_query_ids(
     'bm25_it.docs_ids_auto_bm25_idx'::regclass,
     ARRAY[0,2],
     3,
@@ -3436,7 +3451,7 @@ SET psql_bm25s.workspace_cache_bytes = '0';
 SET psql_bm25s.workspace_idle_timeout = '0ms';
 COPY (
     SELECT count(*)
-    FROM public.psql_bm25s_search_ids(
+    FROM public.psql_bm25s_query_ids(
         'bm25_it.docs_ids_auto_bm25_idx'::regclass,
         ARRAY[0,2],
         3,
@@ -3623,7 +3638,7 @@ COPY (
 ) TO STDOUT;
 (docs_ids_auto_txn_bm25_idx,integer[],5,292,2,f,realtime,2,0,0,0,0,0,0,0,,,,,)
 SELECT id, score
-FROM public.psql_bm25s_search_ids(
+FROM public.psql_bm25s_query_ids(
     'bm25_it.docs_ids_auto_txn_bm25_idx'::regclass,
     ARRAY[0,2],
     3,
@@ -3639,7 +3654,7 @@ ORDER BY score DESC, id;
 (3 rows)
 
 SELECT *
-FROM public.psql_bm25s_search_ids(
+FROM public.psql_bm25s_query_ids(
     'bm25_it.docs_ids_auto_txn_bm25_idx'::regclass,
     ARRAY[0,2],
     3,
@@ -3680,7 +3695,7 @@ COPY (
 ) TO STDOUT;
 (docs_ids_auto_query_bm25_idx,integer[],4,236,2,f,realtime,1,1,0,0,0,0,0,0,,,,,)
 SELECT *
-FROM public.psql_bm25s_search_ids(
+FROM public.psql_bm25s_query_ids(
     'bm25_it.docs_ids_auto_query_bm25_idx'::regclass,
     ARRAY[0,2],
     3,
@@ -3735,7 +3750,7 @@ COPY (
 ) TO STDOUT;
 (docs_ids_auto_threshold_bm25_idx,write_tolerant_query_first,medium,"WITH (consistency = 'eventual')",eventual,,,,f,f,4,1,"eventual consistency minimizes foreground write and query maintenance while converging automatically")
 SELECT *
-FROM public.psql_bm25s_search_ids(
+FROM public.psql_bm25s_query_ids(
     'bm25_it.docs_ids_auto_threshold_bm25_idx'::regclass,
     ARRAY[0,2],
     3,
@@ -3781,7 +3796,7 @@ COPY (
 (docs_text_auto_threshold_bm25_idx,text[],3,276,3,f,realtime,1,1,0,1,48,10,0,0,,,,,)
 COPY (
     SELECT d.id, h.score
-    FROM public.psql_bm25s_search_tokens(
+    FROM public.psql_bm25s_query_tokens(
         'bm25_it.docs_text_auto_threshold_bm25_idx'::regclass,
         ARRAY['fresh'],
         3,
@@ -3823,7 +3838,7 @@ COPY (
 ) TO STDOUT;
 (docs_ids_auto_threshold_update_bm25_idx,integer[],4,236,3,f,realtime,1,1,0,1,32,10,0,0,,,,,)
 SELECT *
-FROM public.psql_bm25s_search_ids(
+FROM public.psql_bm25s_query_ids(
     'bm25_it.docs_ids_auto_threshold_update_bm25_idx'::regclass,
     ARRAY[0,4],
     2,
@@ -3890,7 +3905,7 @@ COPY (
 ) TO STDOUT;
 (docs_ids_auto_threshold_bytes_bm25_idx,integer[],5,280,2,f,realtime,2,0,0,0,0,10,16,0,,,,,)
 SELECT *
-FROM public.psql_bm25s_search_ids(
+FROM public.psql_bm25s_query_ids(
     'bm25_it.docs_ids_auto_threshold_bytes_bm25_idx'::regclass,
     ARRAY[0,4],
     2,
@@ -4079,7 +4094,7 @@ INSERT INTO docs_text_eventual_budget VALUES
     (3, ARRAY['eventual','first']);
 COPY (
     SELECT id
-    FROM public.psql_bm25s_search_query(
+    FROM public.psql_bm25s_query(
         'bm25_it.docs_text_eventual_budget_bm25_idx'::regclass,
         'eventual',
         10,
@@ -4098,7 +4113,7 @@ INSERT INTO docs_text_eventual_budget VALUES
     (4, ARRAY['eventual','second']);
 COPY (
     SELECT id
-    FROM public.psql_bm25s_search_query(
+    FROM public.psql_bm25s_query(
         'bm25_it.docs_text_eventual_budget_bm25_idx'::regclass,
         'eventual',
         10,
@@ -4120,7 +4135,7 @@ COPY (
 psql_bm25s_access_index(type=text[], docs=4, bytes=296, pages=2, stale=false)
 COPY (
     SELECT id
-    FROM public.psql_bm25s_search_query(
+    FROM public.psql_bm25s_query(
         'bm25_it.docs_text_eventual_budget_bm25_idx'::regclass,
         'eventual',
         10,
@@ -4153,7 +4168,7 @@ INSERT INTO docs_text_exact_budget VALUES
     (4, ARRAY['exact','second']);
 COPY (
     SELECT id
-    FROM public.psql_bm25s_search_query(
+    FROM public.psql_bm25s_query(
         'bm25_it.docs_text_exact_budget_bm25_idx'::regclass,
         'exact',
         10,
@@ -4192,7 +4207,7 @@ FROM public.psql_bm25s_index_details(
 );
 CREATE TEMP TABLE docs_text_exact_delete_before AS
 SELECT d.id, h.score
-FROM public.psql_bm25s_search_query(
+FROM public.psql_bm25s_query(
     'bm25_it.docs_text_exact_delete_budget_bm25_idx'::regclass,
     'deleteprobe',
     10,
@@ -4212,7 +4227,7 @@ COPY (
 psql_bm25s_access_index(type=text[], docs=2, bytes=200, pages=2, stale=false)
 CREATE TEMP TABLE docs_text_exact_delete_after AS
 SELECT d.id, h.score
-FROM public.psql_bm25s_search_query(
+FROM public.psql_bm25s_query(
     'bm25_it.docs_text_exact_delete_budget_bm25_idx'::regclass,
     'deleteprobe',
     10,
@@ -4415,7 +4430,7 @@ COPY (
 ) TO STDOUT;
 (docs_text_eventual_online_bm25_idx,text[],4,273,2,f,eventual,3,0,0,0,0,10,,,50000,16777216,25,60000,1)
 SELECT *
-FROM public.psql_bm25s_search_ids(
+FROM public.psql_bm25s_query_ids(
     'bm25_it.docs_ids_auto_threshold_ratio_bm25_idx'::regclass,
     ARRAY[0,4],
     2,
@@ -4457,7 +4472,7 @@ COPY (
 ) TO STDOUT;
 (docs_ids_auto_threshold_delete_bm25_idx,integer[],4,236,3,f,realtime,1,0,1,1,4,10,0,0,,,,,)
 SELECT d.id, h.score
-FROM public.psql_bm25s_search_ids(
+FROM public.psql_bm25s_query_ids(
     'bm25_it.docs_ids_auto_threshold_delete_bm25_idx'::regclass,
     ARRAY[1,2],
     3,
@@ -4494,7 +4509,7 @@ COPY (
 ) TO STDOUT;
 (docs_ids_auto_bm25_idx,integer[],4,236,2,f,realtime,3,0,0,0,0,0,0,0,,,,,)
 SELECT id, score
-FROM public.psql_bm25s_search_ids(
+FROM public.psql_bm25s_query_ids(
     'bm25_it.docs_ids_auto_bm25_idx'::regclass,
     ARRAY[0,2],
     3,
@@ -4535,7 +4550,7 @@ COPY (
 ) TO STDOUT;
 (docs_ids_auto_bm25_idx,integer[],4,264,2,f,realtime,4,0,0,0,0,0,0,0,,,,,)
 SELECT id, score
-FROM public.psql_bm25s_search_ids(
+FROM public.psql_bm25s_query_ids(
     'bm25_it.docs_ids_auto_bm25_idx'::regclass,
     ARRAY[0,2],
     3,

@@ -15,8 +15,8 @@ The current project reference is the latest PG18 `15 x 5` BEIR matrix:
 The exact BM25 PostgreSQL APIs remain the main anchor for
 `psql_bm25s` performance claims:
 
-- `psql_bm25s_search_ids(...)`
-- `psql_bm25s_search_tokens(...)`
+- `psql_bm25s_query_ids(...)`
+- `psql_bm25s_query_tokens(...)`
 
 The published matrix on this page is intentionally based on the
 pretokenized index paths:
@@ -101,8 +101,8 @@ Benchmark scope:
 - upstream path: Python `bm25s` carried forward from the stable
   `2026-03-31` matrix
 - PostgreSQL paths:
-  - `psql_bm25s_search_ids(...)` refreshed on `2026-04-02`
-  - `psql_bm25s_search_tokens(...)` refreshed on `2026-04-02`
+  - `psql_bm25s_query_ids(...)` refreshed on `2026-04-02`
+  - `psql_bm25s_query_tokens(...)` refreshed on `2026-04-02`
   - ParadeDB `pg_search` carried forward from `2026-03-31`
   - TensorChord `vchord_bm25` carried forward from `2026-03-31`
 
@@ -264,7 +264,7 @@ Build-time trend highlights:
 - The current ship reference is the refreshed PG18 `15 x 5` matrix, not
   the older localhost study.
 - If throughput is the priority today, the recommended path is still
-  `int4[]` plus `psql_bm25s_search_ids(...)`.
+  `int4[]` plus `psql_bm25s_query_ids(...)`.
 - `text[]` remains a strong, exact, and practical alternative when the
   token-array path is not desirable.
 - The published cross-engine matrix is still anchored to the

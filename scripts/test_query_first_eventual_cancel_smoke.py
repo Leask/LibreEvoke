@@ -177,7 +177,7 @@ def readable_hit_count(args: argparse.Namespace) -> int:
         args,
         f'''
         SELECT count(*)
-        FROM public.psql_bm25s_search_tokens(
+        FROM public.psql_bm25s_query_tokens(
             '{SCHEMA}.docs_bm25_idx'::regclass,
             ARRAY['base'],
             10,

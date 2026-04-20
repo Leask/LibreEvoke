@@ -13,7 +13,7 @@ Representative maintenance checkpoint:
 - 100 deletes
 - 200 measured exact BM25 queries
 - canonical query path:
-  `psql_bm25s_search_ids(...)`
+  `psql_bm25s_query_ids(...)`
 
 Primary source report:
 

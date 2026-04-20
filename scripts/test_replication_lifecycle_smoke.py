@@ -82,7 +82,7 @@ def top_hit(
     cur.execute(
         f'''
         SELECT d.id
-        FROM public.psql_bm25s_search_ids(
+        FROM public.psql_bm25s_query_ids(
             '{index_name}'::regclass,
             %s::int4[],
             1,

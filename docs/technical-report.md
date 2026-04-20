@@ -454,8 +454,8 @@ database index.
 
 The extension defines two canonical exact retrieval surfaces:
 
-- `psql_bm25s_search_ids(...)`
-- `psql_bm25s_search_tokens(...)`
+- `psql_bm25s_query_ids(...)`
+- `psql_bm25s_query_tokens(...)`
 
 These functions are the clearest definition of the exact BM25 contract
 in this project and are the primary performance path. Other SQL

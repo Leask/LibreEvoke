@@ -3,12 +3,15 @@
 This page groups the SQL surface by role instead of listing every
 function in implementation order.
 
+For the full signature inventory, result types, operational helpers, and
+catalog-visible support functions, see [Functions](Functions.md).
+
 ## Canonical Exact Retrieval
 
 Preferred exact BM25 APIs:
 
-- `psql_bm25s_search_ids(regclass, int4[], k, weight_mask)`
-- `psql_bm25s_search_tokens(regclass, text[], k, weight_mask)`
+- `psql_bm25s_query_ids(regclass, int4[], k, weight_mask)`
+- `psql_bm25s_query_tokens(regclass, text[], k, weight_mask)`
 
 These are the canonical exact BM25 interfaces and the main performance
 path.
@@ -29,7 +32,7 @@ Convenience retrieval over text-backed indexes:
 - `text`
 - `varchar`
 
-- `psql_bm25s_search_query(...)`
+- `psql_bm25s_query(...)`
 
 The optional tail arguments expose explicit query-time normalization:
 
@@ -40,20 +43,20 @@ The optional tail arguments expose explicit query-time normalization:
 
 Prepared/index-bound query values:
 
-- `psql_bm25s_query(...)`
+- `psql_bm25s_prepared_query(...)`
 - `psql_bm25s_ranked_query(...)`
 - `psql_bm25s_weighted_query(...)`
 - `psql_bm25s_field_query(...)`
 - `psql_bm25s_weighted_queries(index_names[], query_text, weights, ...)`
 - `psql_bm25s_field_queries(field_names[], index_names[], query_text, weights, ...)`
-- `psql_bm25s_search_prepared_query(...)`
+- `psql_bm25s_query_prepared(...)`
 - `psql_bm25s_filter_query(ranked_query)`
 - `psql_bm25s_search_weighted_queries(weighted_queries[], k, candidate_k, weight_mask)`
 - `psql_bm25s_search_field_queries(field_queries[], k, candidate_k, weight_mask)`
 - `psql_bm25s_search_indexes(index_names[], query_text, weights, k, candidate_k, weight_mask, ...)`
 - `psql_bm25s_search_indexes(field_names[], index_names[], query_text, weights, k, candidate_k, weight_mask, ...)`
-- `psql_bm25s_search_field_tokens(index_name, query_tokens, field_names, weights, k)`
-- `psql_bm25s_search_fields_physical(index_name, query_text, field_names, weights, k)`
+- `psql_bm25s_field_aware_query_tokens(index_name, query_tokens, field_names, weights, k)`
+- `psql_bm25s_field_aware_query(index_name, query_text, field_names, weights, k)`
 - `psql_bm25s_order_tokens(prepared_query)`
 - `psql_bm25s_order_tokens(ranked_query)`
 - `psql_bm25s_order_tokens(index_name, query_text, ...)`
@@ -63,9 +66,9 @@ context without changing the canonical execution path.
 
 For scalar `text` and `varchar` indexes, omitted query options in
 index-bound raw-query helpers inherit the named index's text reloptions.
-That includes `psql_bm25s_query(index_name, ...)`,
-`psql_bm25s_search_query(...)`, and
-`psql_bm25s_search_prepared_query(...)`. This
+That includes `psql_bm25s_prepared_query(index_name, ...)`,
+`psql_bm25s_query(...)`, and
+`psql_bm25s_query_prepared(...)`. This
 makes prepared-query predicates and helper functions stable even when the
 surrounding SQL does not use a real index scan.
 
@@ -86,15 +89,15 @@ For a full advanced example of weighted title/abstract/body search, see
 For one-index fused `text[]` retrieval across multiple indexed columns,
 see [Multi-Column Fusion Indexes](multicolumn-fusion-indexes.md).
 
-For one-index field-aware physical retrieval over a multicolumn index
+For one-index field-aware retrieval over a multicolumn index
 created with `field_aware = true`, generic direct APIs search all fields
 with equal weight for token and simple raw term queries. Use
-`psql_bm25s_search_field_tokens(...)` or
-`psql_bm25s_search_fields_physical(...)` when a query needs custom
-field weights or a field subset. The physical engine stores field-scoped
-terms in one BM25 payload, but it does not implement BM25F or per-field
-length normalization. See
-[Field-Aware Physical Indexes](field-aware-physical-indexes.md).
+`psql_bm25s_field_aware_query_tokens(...)` or
+`psql_bm25s_field_aware_query(...)` when a query needs custom
+field weights or a field subset. The field-aware engine stores
+field-scoped terms in one BM25 payload, but it does not implement BM25F
+or per-field length normalization. See
+[Field-Aware Indexes](field-aware-indexes.md).
 
 For BM25/vector late fusion that keeps vector extensions optional, see
 [Hybrid Vector/BM25 Search](hybrid-search.md) and
@@ -105,8 +108,8 @@ For type-specific usage guidance, see
 
 Recommended score-carrying SQL surface:
 
-- `psql_bm25s_search_query(...)`
-- `psql_bm25s_search_prepared_query(...)`
+- `psql_bm25s_query(...)`
+- `psql_bm25s_query_prepared(...)`
 - `psql_bm25s_fuse(left_hits, left_weight, right_hits, right_weight, k)`
 
 These return `psql_bm25s_result_hit`, which carries:
@@ -160,8 +163,8 @@ For end-to-end examples, see
 [Multi-Field Search](multi-field-search.md) and
 [Multi-Column Fusion Indexes](multicolumn-fusion-indexes.md).
 
-For the opt-in single-index field-aware physical engine, see
-[Field-Aware Physical Indexes](field-aware-physical-indexes.md).
+For the opt-in single-index field-aware engine, see
+[Field-Aware Indexes](field-aware-indexes.md).
 
 ## Hybrid Vector/BM25 Fusion
 
@@ -211,16 +214,16 @@ when the application has chosen and benchmarked a normalization strategy.
 Document predicate:
 
 - `tokens @@ 'query text'`
-- `tokens @@@ psql_bm25s_query(...)`
+- `tokens @@@ psql_bm25s_prepared_query(...)`
 - `tokens @@@ psql_bm25s_filter_query(psql_bm25s_ranked_query(...))`
 - `column @@ 'query text'`
-- `column @@@ psql_bm25s_query(...)`
+- `column @@@ psql_bm25s_prepared_query(...)`
 
 Ordered retrieval surface:
 
 - `ORDER BY tokens <=> ... ASC LIMIT k`
 - `ORDER BY token_ids <=> ... ASC LIMIT k`
-- `ORDER BY tokens <=> psql_bm25s_order_tokens(psql_bm25s_query(...))`
+- `ORDER BY tokens <=> psql_bm25s_order_tokens(psql_bm25s_prepared_query(...))`
 - `ORDER BY tokens <=> psql_bm25s_order_tokens(psql_bm25s_ranked_query(...))`
 - `ORDER BY tokens <=> psql_bm25s_order_tokens(index_name, query_text, ...)`
 
@@ -233,13 +236,13 @@ Important:
 - `@@` is useful for filtering, not for ranking
 - for scalar `text` and `varchar`, raw `@@` outside a real index scan
   does not discover hidden index reloptions on its own
-- for scalar `text` and `varchar`, `@@@ psql_bm25s_query(...)`
+- for scalar `text` and `varchar`, `@@@ psql_bm25s_prepared_query(...)`
   inherits omitted query options from the named index reloptions
 - `<=>` is only true BM25 ordering when PostgreSQL chooses a real
   `psql_bm25s` index scan
 - if you need the clearest exact BM25 contract regardless of planner
-  shape, prefer `psql_bm25s_search_tokens(...)` or
-  `psql_bm25s_search_ids(...)`
+  shape, prefer `psql_bm25s_query_tokens(...)` or
+  `psql_bm25s_query_ids(...)`
 
 ## Local Scalar / Token Helpers
 

@@ -218,13 +218,13 @@ AS $$
                 'supports_ordering', false,
                 'supports_filtered_ranked', false,
                 'canonical_api',
-                    'psql_bm25s_search_field_tokens(index_name, query_tokens, field_names, weights, ...)',
+                    'psql_bm25s_field_aware_query_tokens(index_name, query_tokens, field_names, weights, ...)',
                 'recommended_filter', NULL,
                 'recommended_order', NULL,
                 'notes', to_jsonb(ARRAY[
-                    'Field-aware physical indexes use field-scoped internal tokens.',
+                    'Field-aware indexes use field-scoped internal tokens.',
                     'Generic token and simple raw-query APIs search all fields with equal weight.',
-                    'Use psql_bm25s_search_field_tokens(...) or psql_bm25s_search_fields_physical(...) for custom field weights.'
+                    'Use psql_bm25s_field_aware_query_tokens(...) or psql_bm25s_field_aware_query(...) for custom field weights.'
                 ]::text[])
             )
         WHEN indnatts > 1
@@ -238,13 +238,13 @@ AS $$
                 'supports_ordering', false,
                 'supports_filtered_ranked', false,
                 'canonical_api',
-                    'psql_bm25s_search_tokens(index_name, query_tokens, ...)',
+                    'psql_bm25s_query_tokens(index_name, query_tokens, ...)',
                 'recommended_filter', NULL,
                 'recommended_order', NULL,
                 'notes', to_jsonb(ARRAY[
                     'Multicolumn fusion indexes use direct regclass retrieval APIs.',
                     '@@, @@@, and <=> are not exposed for multicolumn fusion indexes.',
-                    'Use psql_bm25s_search_tokens(...) or psql_bm25s_search_query(...) for fused retrieval.'
+                    'Use psql_bm25s_query_tokens(...) or psql_bm25s_query(...) for fused retrieval.'
                 ]::text[])
             )
         WHEN indnatts > 1
@@ -258,7 +258,7 @@ AS $$
                 'supports_ordering', false,
                 'supports_filtered_ranked', false,
                 'canonical_api',
-                    'psql_bm25s_search_query(index_name, query_text, ...)',
+                    'psql_bm25s_query(index_name, query_text, ...)',
                 'recommended_filter', NULL,
                 'recommended_order', NULL,
                 'notes', to_jsonb(ARRAY[
@@ -277,9 +277,9 @@ AS $$
                 'supports_ordering', true,
                 'supports_filtered_ranked', true,
                 'canonical_api',
-                    'psql_bm25s_search_query(index_name, query_text, ...)',
+                    'psql_bm25s_query(index_name, query_text, ...)',
                 'recommended_filter',
-                    'tokens @@@ psql_bm25s_query(index_name, query_text, ...)',
+                    'tokens @@@ psql_bm25s_prepared_query(index_name, query_text, ...)',
                 'recommended_order',
                     'ORDER BY tokens <=> psql_bm25s_order_tokens(index_name, query_text, ...) ASC LIMIT k',
                 'notes', to_jsonb(ARRAY[
@@ -299,9 +299,9 @@ AS $$
                 'supports_ordering', true,
                 'supports_filtered_ranked', true,
                 'canonical_api',
-                    'psql_bm25s_search_query(index_name, query_text, ...)',
+                    'psql_bm25s_query(index_name, query_text, ...)',
                 'recommended_filter',
-                    'column @@@ psql_bm25s_query(index_name, query_text, ...)',
+                    'column @@@ psql_bm25s_prepared_query(index_name, query_text, ...)',
                 'recommended_order',
                     'ORDER BY column <=> psql_bm25s_order_tokens(index_name, query_text, ...) ASC LIMIT k',
                 'notes', to_jsonb(ARRAY[
@@ -309,8 +309,8 @@ AS $$
                     '@@@ is the structured prepared-query predicate and is preferred when text options matter.',
                     '<=> aligns to BM25 ordering only when PostgreSQL uses a real psql_bm25s index scan.',
                     'Outside a real index scan, scalar text and varchar operators use explicit query options, not hidden index reloptions.',
-                    'psql_bm25s_query(index_name, ...) resolves omitted scalar text options from the named index reloptions.',
-                    'When text options matter outside index scans, prefer psql_bm25s_match_query(...), psql_bm25s_score_query(...), or explicit psql_bm25s_query(...) and psql_bm25s_order_tokens(...).',
+                    'psql_bm25s_prepared_query(index_name, ...) resolves omitted scalar text options from the named index reloptions.',
+                    'When text options matter outside index scans, prefer psql_bm25s_match_query(...), psql_bm25s_score_query(...), or explicit psql_bm25s_prepared_query(...) and psql_bm25s_order_tokens(...).',
                     'Phrase and verified retrieval retokenize heap values with the index text options.'
                 ]::text[])
             )
@@ -324,14 +324,14 @@ AS $$
                 'supports_ordering', true,
                 'supports_filtered_ranked', false,
                 'canonical_api',
-                    'psql_bm25s_search_ids(index_name, query_ids, ...)',
+                    'psql_bm25s_query_ids(index_name, query_ids, ...)',
                 'recommended_filter', NULL,
                 'recommended_order',
                     'ORDER BY token_ids <=> query_ids ASC LIMIT k',
                 'notes', to_jsonb(ARRAY[
                     'int4[] indexes only expose ordered retrieval through <=>.',
                     'No @@ or @@@ predicate operators are defined for int4[] indexes.',
-                    'Use psql_bm25s_search_ids(...) for the clearest exact BM25 contract.'
+                    'Use psql_bm25s_query_ids(...) for the clearest exact BM25 contract.'
                 ]::text[])
             )
         ELSE
@@ -862,7 +862,7 @@ DEFAULT FOR TYPE int4[] USING psql_bm25s AS
     OPERATOR 1 <=> (int4[], int4[]) FOR ORDER BY pg_catalog.float_ops,
     STORAGE int4[];
 
-CREATE FUNCTION psql_bm25s_search_ids(
+CREATE FUNCTION psql_bm25s_query_ids(
     index_name regclass,
     query_ids int4[],
     k int4 DEFAULT 10,
@@ -872,7 +872,7 @@ RETURNS SETOF psql_bm25s_result_hit
 AS 'MODULE_PATHNAME', 'psql_bm25s_search_ids'
 LANGUAGE C STABLE PARALLEL SAFE;
 
-CREATE FUNCTION psql_bm25s_search_tokens(
+CREATE FUNCTION psql_bm25s_query_tokens(
     index_name regclass,
     query_tokens text[],
     k int4 DEFAULT 10,
@@ -882,7 +882,7 @@ RETURNS SETOF psql_bm25s_result_hit
 AS 'MODULE_PATHNAME', 'psql_bm25s_search_tokens'
 LANGUAGE C STABLE PARALLEL SAFE;
 
-CREATE FUNCTION psql_bm25s_search_field_tokens(
+CREATE FUNCTION psql_bm25s_field_aware_query_tokens(
     index_name regclass,
     query_tokens text[],
     field_names text[],
@@ -890,10 +890,10 @@ CREATE FUNCTION psql_bm25s_search_field_tokens(
     k int4 DEFAULT 10
 )
 RETURNS SETOF psql_bm25s_result_hit
-AS 'MODULE_PATHNAME', 'psql_bm25s_search_field_tokens'
+AS 'MODULE_PATHNAME', 'psql_bm25s_field_aware_query_tokens'
 LANGUAGE C STABLE PARALLEL SAFE;
 
-CREATE FUNCTION psql_bm25s_search_fields_physical(
+CREATE FUNCTION psql_bm25s_field_aware_query(
     index_name regclass,
     query_text text,
     field_names text[],
@@ -905,7 +905,7 @@ LANGUAGE SQL STABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
     SELECT *
-    FROM psql_bm25s_search_field_tokens(
+    FROM psql_bm25s_field_aware_query_tokens(
         $1,
         psql_bm25s_order_tokens($1, $2),
         $3,
@@ -914,7 +914,7 @@ AS $$
     )
 $$;
 
-CREATE FUNCTION psql_bm25s_search_query(
+CREATE FUNCTION psql_bm25s_query(
     index_name regclass,
     query_text text,
     k int4 DEFAULT 10,
@@ -930,7 +930,7 @@ LANGUAGE C STABLE PARALLEL SAFE;
 
 
 
-CREATE FUNCTION psql_bm25s_query(
+CREATE FUNCTION psql_bm25s_prepared_query(
     index_name regclass,
     query_text text,
     lowercase boolean DEFAULT NULL,
@@ -974,7 +974,7 @@ LANGUAGE SQL STABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
     SELECT psql_bm25s_ranked_query(
-        psql_bm25s_query($1, $2, $5, $6, $7, $8),
+        psql_bm25s_prepared_query($1, $2, $5, $6, $7, $8),
         $3,
         $4
     )
@@ -1005,7 +1005,7 @@ LANGUAGE SQL STABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
     SELECT psql_bm25s_weighted_query(
-        psql_bm25s_query($1, $2, $4, $5, $6, $7),
+        psql_bm25s_prepared_query($1, $2, $4, $5, $6, $7),
         $3
     )
 $$;
@@ -1128,7 +1128,7 @@ AS $$
     FROM generate_subscripts(COALESCE(index_names, ARRAY[]::regclass[]), 1) AS i
 $$;
 
-CREATE FUNCTION psql_bm25s_search_prepared_query(
+CREATE FUNCTION psql_bm25s_query_prepared(
     prepared_query psql_bm25s_result_prepared_query,
     k int4 DEFAULT 10,
     weight_mask real[] DEFAULT NULL
@@ -1138,7 +1138,7 @@ LANGUAGE SQL STABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
     SELECT *
-    FROM psql_bm25s_search_query(
+    FROM psql_bm25s_query(
         ($1).index_name,
         ($1).query_text,
         $2,
@@ -1201,7 +1201,7 @@ LANGUAGE SQL STABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
     SELECT psql_bm25s_order_tokens(
-        psql_bm25s_query($1, $2, $3, $4, $5, $6)
+        psql_bm25s_prepared_query($1, $2, $3, $4, $5, $6)
     )
 $$;
 CREATE FUNCTION psql_bm25s_fuse(
@@ -1384,7 +1384,7 @@ AS $$
             h.doc_id,
             h.score::float8 * q.weight AS score
         FROM queries q
-        CROSS JOIN LATERAL psql_bm25s_search_prepared_query(
+        CROSS JOIN LATERAL psql_bm25s_query_prepared(
             q.prepared_query,
             COALESCE($3, $2),
             $4
@@ -1553,8 +1553,8 @@ AS $$
         $4,
         $6
     )
-    FROM psql_bm25s_search_prepared_query(
-        psql_bm25s_query($2, $3, $7, $8, $9, $10),
+    FROM psql_bm25s_query_prepared(
+        psql_bm25s_prepared_query($2, $3, $7, $8, $9, $10),
         GREATEST(COALESCE($5, 100), 0),
         NULL
     ) AS h
@@ -1671,7 +1671,7 @@ SET search_path FROM CURRENT
 AS $$
     SELECT psql_bm25s_match_prepared_query(
         $1,
-        psql_bm25s_query($2, $3, $4, $5, $6, $7)
+        psql_bm25s_prepared_query($2, $3, $4, $5, $6, $7)
     )
 $$;
 
@@ -1690,7 +1690,7 @@ SET search_path FROM CURRENT
 AS $$
     SELECT psql_bm25s_match_prepared_query(
         $1,
-        psql_bm25s_query($2, $3, $4, $5, $6, $7)
+        psql_bm25s_prepared_query($2, $3, $4, $5, $6, $7)
     )
 $$;
 
@@ -1709,7 +1709,7 @@ SET search_path FROM CURRENT
 AS $$
     SELECT psql_bm25s_match_prepared_query(
         $1,
-        psql_bm25s_query($2, $3, $4, $5, $6, $7)
+        psql_bm25s_prepared_query($2, $3, $4, $5, $6, $7)
     )
 $$;
 
@@ -1728,7 +1728,7 @@ SET search_path FROM CURRENT
 AS $$
     SELECT psql_bm25s_match_prepared_query(
         $1,
-        psql_bm25s_query($2, $3, $4, $5, $6, $7)
+        psql_bm25s_prepared_query($2, $3, $4, $5, $6, $7)
     )
 $$;
 
@@ -1913,7 +1913,7 @@ SET search_path FROM CURRENT
 AS $$
     SELECT psql_bm25s_score_prepared_query(
         $1,
-        psql_bm25s_query($2, $3, $4, $5, $6, $7)
+        psql_bm25s_prepared_query($2, $3, $4, $5, $6, $7)
     )
 $$;
 
@@ -1932,7 +1932,7 @@ SET search_path FROM CURRENT
 AS $$
     SELECT psql_bm25s_score_prepared_query(
         $1,
-        psql_bm25s_query($2, $3, $4, $5, $6, $7)
+        psql_bm25s_prepared_query($2, $3, $4, $5, $6, $7)
     )
 $$;
 
@@ -1951,7 +1951,7 @@ SET search_path FROM CURRENT
 AS $$
     SELECT psql_bm25s_score_prepared_query(
         $1,
-        psql_bm25s_query($2, $3, $4, $5, $6, $7)
+        psql_bm25s_prepared_query($2, $3, $4, $5, $6, $7)
     )
 $$;
 
@@ -1970,7 +1970,7 @@ SET search_path FROM CURRENT
 AS $$
     SELECT psql_bm25s_score_prepared_query(
         $1,
-        psql_bm25s_query($2, $3, $4, $5, $6, $7)
+        psql_bm25s_prepared_query($2, $3, $4, $5, $6, $7)
     )
 $$;
 

@@ -29,14 +29,14 @@ Current mainline capabilities:
   - `int4[]`
 - multicolumn fusion indexes over `text[]`, `varchar[]`, `text`, or
   `varchar` columns
-- opt-in field-aware physical multicolumn indexes with query-time field
+- opt-in field-aware multicolumn indexes with query-time field
   weights
 - canonical exact BM25 retrieval APIs:
-  - `psql_bm25s_search_tokens(...)`
-  - `psql_bm25s_search_ids(...)`
+  - `psql_bm25s_query_tokens(...)`
+  - `psql_bm25s_query_ids(...)`
 - SQL-facing convenience surfaces:
-  - `psql_bm25s_search_query(...)`
-  - `psql_bm25s_search_prepared_query(...)`
+  - `psql_bm25s_query(...)`
+  - `psql_bm25s_query_prepared(...)`
   - `tokens @@ 'query text'`
   - `ORDER BY tokens <=> ... ASC LIMIT k`
   - `ORDER BY token_ids <=> ... ASC LIMIT k`
@@ -245,7 +245,7 @@ CREATE INDEX docs_bm25_idx
     ON docs USING psql_bm25s (body);
 
 SELECT d.id, d.title, h.score
-FROM psql_bm25s_search_query(
+FROM psql_bm25s_query(
     'docs_bm25_idx'::regclass,
     'apple fruit',
     5
@@ -267,7 +267,7 @@ maintenance policy examples, start with:
 - [Supported Input Types](docs/input-types.md)
 - [Query Semantics](docs/query-semantics.md)
 - [Multi-Field Search](docs/multi-field-search.md)
-- [Field-Aware Physical Indexes](docs/field-aware-physical-indexes.md)
+- [Field-Aware Indexes](docs/field-aware-indexes.md)
 - [Hybrid Vector/BM25 Search](docs/hybrid-search.md)
 - [Index Policy](docs/index-policy.md)
 
@@ -275,8 +275,8 @@ maintenance policy examples, start with:
 
 Use these as the default exact BM25 entry points:
 
-- `psql_bm25s_search_ids(...)`
-- `psql_bm25s_search_tokens(...)`
+- `psql_bm25s_query_ids(...)`
+- `psql_bm25s_query_tokens(...)`
 
 These are the clearest semantic surface and the main benchmark path.
 
@@ -285,11 +285,11 @@ These are the clearest semantic surface and the main benchmark path.
 The extension exposes three layers of query surface:
 
 1. Canonical exact BM25 APIs
-   - `psql_bm25s_search_ids(...)`
-   - `psql_bm25s_search_tokens(...)`
+   - `psql_bm25s_query_ids(...)`
+   - `psql_bm25s_query_tokens(...)`
 2. SQL convenience retrieval
-   - `psql_bm25s_search_query(...)`
-   - `psql_bm25s_search_prepared_query(...)`
+   - `psql_bm25s_query(...)`
+   - `psql_bm25s_query_prepared(...)`
 3. Planner/operator integration
    - `@@`
    - `<=>`
@@ -382,13 +382,14 @@ Check these links for detailed documentation:
 - [Engineering blog draft](docs/blog.md)
 - [Technical Report](docs/technical-report.md)
 - [API Reference](docs/api-reference.md)
+- [Functions](docs/Functions.md)
 - [Index Parameters](docs/index-parameters.md)
 - [Supported Input Types](docs/input-types.md)
 - [Hybrid Vector/BM25 Search](docs/hybrid-search.md)
 - [Hybrid Fusion Engine](docs/hybrid-fusion-engine.md)
 - [Query Semantics](docs/query-semantics.md)
 - [Multi-Field Search](docs/multi-field-search.md)
-- [Field-Aware Physical Indexes](docs/field-aware-physical-indexes.md)
+- [Field-Aware Indexes](docs/field-aware-indexes.md)
 - [Index Policy](docs/index-policy.md)
 - [Shared Generation Cache](docs/shared-generation-cache.md)
 - [Online Maintenance Future Plan](docs/online-maintenance-future-plan.md)

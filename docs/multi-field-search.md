@@ -3,8 +3,8 @@
 This page shows the intended advanced SQL patterns for multi-field
 search on top of the current stable helper surface.
 
-If you want one physical BM25 index over several `text[]` columns
-instead, see [Multi-Column Fusion Indexes](multicolumn-fusion-indexes.md).
+If you want one BM25 index over several `text[]` columns instead, see
+[Multi-Column Fusion Indexes](multicolumn-fusion-indexes.md).
 
 The goal is not drop-in compatibility with another extension. The goal
 is to make the common application shape easy to express while keeping
@@ -38,7 +38,7 @@ That means:
 - there is no hidden cross-field scoring engine
 - field names are metadata, not implicit scoring signals
 - the canonical exact retrieval path is still the foundation
-- one physical fusion index is a different feature with different
+- one single-index fusion mode is a different feature with different
   semantics; see [Multi-Column Fusion Indexes](multicolumn-fusion-indexes.md)
 
 ## Schema Shape
@@ -77,7 +77,7 @@ WITH fused AS (
     FROM psql_bm25s_fuse(
         ARRAY(
             SELECT h
-            FROM psql_bm25s_search_query(
+            FROM psql_bm25s_query(
                 'docs_title_bm25_idx'::regclass,
                 'cancer therapy',
                 20,
@@ -87,7 +87,7 @@ WITH fused AS (
         3.0,
         ARRAY(
             SELECT h
-            FROM psql_bm25s_search_query(
+            FROM psql_bm25s_query(
                 'docs_abstract_bm25_idx'::regclass,
                 'cancer therapy',
                 20,

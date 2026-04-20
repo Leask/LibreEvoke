@@ -3,12 +3,14 @@
 This page explains which surface defines the real BM25 contract and
 which surfaces are convenience or planner integration layers.
 
+For a complete SQL function inventory, see [Functions](Functions.md).
+
 ## Canonical BM25 Surface
 
 The canonical exact BM25 contract is defined by:
 
-- `psql_bm25s_search_ids(...)`
-- `psql_bm25s_search_tokens(...)`
+- `psql_bm25s_query_ids(...)`
+- `psql_bm25s_query_tokens(...)`
 
 These should be treated as the ground truth for:
 
@@ -21,7 +23,7 @@ For supported source-column types and their trade-offs, see
 
 ## Raw Query Retrieval
 
-`psql_bm25s_search_query(...)` is the SQL convenience surface for
+`psql_bm25s_query(...)` is the SQL convenience surface for
 text-backed indexes:
 
 - `text[]`
@@ -42,13 +44,13 @@ they can use bounded verification over ranked candidates.
 
 ## Prepared Query Values
 
-`psql_bm25s_query(...)` creates an explicit index-bound prepared query
+`psql_bm25s_prepared_query(...)` creates an explicit index-bound prepared query
 value for the same raw-query surface used by
-`psql_bm25s_search_query(...)`.
+`psql_bm25s_query(...)`.
 
 That prepared value can then be executed as top-k retrieval through:
 
-- `psql_bm25s_search_prepared_query(...)`
+- `psql_bm25s_query_prepared(...)`
 
 It can also be reused by document-local helpers:
 
@@ -58,7 +60,7 @@ It can also be reused by document-local helpers:
 - `psql_bm25s_score_prepared_query(...)`
 
 This is a structured SQL wrapper, not a new scoring model. Top-k
-execution still belongs to the search functions. The local match and
+execution still belongs to the query functions. The local match and
 score helpers reuse the same query parsing and normalization controls,
 but they evaluate one provided document value at a time.
 
@@ -66,17 +68,17 @@ The local match and score helpers are document-local helpers. They are
 useful for SQL composition and diagnostics, but they are not a
 replacement for the canonical top-k retrieval path.
 
-Use `psql_bm25s_search_query(...)` for direct raw-text retrieval, or
-`psql_bm25s_search_prepared_query(...)` when a prepared query value is
+Use `psql_bm25s_query(...)` for direct raw-text retrieval, or
+`psql_bm25s_query_prepared(...)` when a prepared query value is
 already available.
 
 For scalar `text` and `varchar`, these helper overloads are also the
 clearest non-index-scan way to apply explicit query normalization
 options to a raw document value. When a scalar index is named and those
 options are omitted, index-bound helpers resolve them from the index
-reloptions. `psql_bm25s_query(index_name, ...)` stores the concrete
+reloptions. `psql_bm25s_prepared_query(index_name, ...)` stores the concrete
 values in the prepared-query payload, and
-`psql_bm25s_search_prepared_query(...)` routes through that same
+`psql_bm25s_query_prepared(...)` routes through that same
 prepared-query path.
 
 In particular, the local score helpers should be read as:
@@ -110,7 +112,7 @@ still a local predicate over the operator's explicit query options. It
 does not discover hidden index reloptions on its own. When those text
 options matter, prefer:
 
-- `column @@@ psql_bm25s_query(...)`
+- `column @@@ psql_bm25s_prepared_query(...)`
 - `psql_bm25s_match_query(column, index_name, query_text, ...)`
 
 Future scalar ergonomics may add an explicit default index binding for
@@ -119,7 +121,7 @@ one scalar `text` or `varchar` column, and would name exactly one
 concrete `psql_bm25s` index. With such a binding, raw scalar `@@` could
 reuse the existing prepared-query path and behave like:
 
-- `column @@@ psql_bm25s_query(bound_index, 'query text')`
+- `column @@@ psql_bm25s_prepared_query(bound_index, 'query text')`
 
 The important design constraint is that this must not become hidden
 index guessing. The same column can have multiple `psql_bm25s` indexes
@@ -130,14 +132,14 @@ scalar `@@` should keep its current convenience-predicate semantics.
 
 ## @@@ Prepared Predicate
 
-`tokens @@@ psql_bm25s_query(...)` is:
+`tokens @@@ psql_bm25s_prepared_query(...)` is:
 
 - a prepared-query boolean predicate
 - bound to an explicit `psql_bm25s` index
 - a more SQL-native raw-query entry surface than direct helper calls
 
 For scalar `text` and `varchar`, omitted query options inherit the named
-index's text reloptions at `psql_bm25s_query(index_name, ...)` creation
+index's text reloptions at `psql_bm25s_prepared_query(index_name, ...)` creation
 time. That makes the prepared-query path stable even when PostgreSQL
 does not use a real index scan for the surrounding SQL.
 
@@ -233,7 +235,7 @@ For text-backed indexes, the recommended filtered/ranked SQL shapes are:
   - `WHERE tokens @@ 'query text'`
   - `ORDER BY tokens <=> psql_bm25s_order_tokens(index_name, query_text) ASC`
 - prepared filter plus order:
-  - `WHERE tokens @@@ psql_bm25s_query(index_name, query_text, ...)`
+  - `WHERE tokens @@@ psql_bm25s_prepared_query(index_name, query_text, ...)`
   - `ORDER BY tokens <=> psql_bm25s_order_tokens(index_name, query_text, ...) ASC`
 - ranked bundle:
   - `WHERE tokens @@@ psql_bm25s_filter_query(ranked_query)`
@@ -269,8 +271,8 @@ the extension's intended behavior.
 When a caller needs "the rows for this query" and "the score for each
 row" together, the preferred SQL surface is:
 
-- `psql_bm25s_search_query(index_name, query_text, ...)`
-- `psql_bm25s_search_prepared_query(prepared_query, ...)`
+- `psql_bm25s_query(index_name, query_text, ...)`
+- `psql_bm25s_query_prepared(prepared_query, ...)`
 
 These return `psql_bm25s_result_hit` rows with:
 

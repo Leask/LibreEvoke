@@ -122,11 +122,15 @@ def wrapper_smoke_sql(version_sql: str, upgrade_sql: str = '') -> str:
             'psql_bm25s_hits',
             'psql_bm25s_query_hits',
             'psql_bm25s_search',
+            'psql_bm25s_search_ids',
             'psql_bm25s_search_ids_result',
+            'psql_bm25s_search_prepared_query',
             'psql_bm25s_search_prepared_query_result',
+            'psql_bm25s_search_query',
             'psql_bm25s_search_query_result',
             'psql_bm25s_search_query_result_cfg',
             'psql_bm25s_search_result',
+            'psql_bm25s_search_tokens',
             'psql_bm25s_search_tokens_result',
             'psql_bm25s_score_query_tokens',
             'psql_bm25s_to_bytea',
@@ -151,6 +155,20 @@ def wrapper_smoke_sql(version_sql: str, upgrade_sql: str = '') -> str:
 
         IF removed_type_count <> 0 THEN
             RAISE EXCEPTION 'removed result type is still visible';
+        END IF;
+
+        SELECT count(*)
+        INTO removed_function_count
+        FROM pg_proc p
+        JOIN pg_namespace n
+            ON n.oid = p.pronamespace
+        WHERE n.nspname = 'ext'
+          AND p.proname = 'psql_bm25s_query'
+          AND pg_get_function_identity_arguments(p.oid)
+              = 'index_name regclass, query_text text, lowercase boolean, stopwords text[], stem_english boolean, fold_diacritics boolean';
+
+        IF removed_function_count <> 0 THEN
+            RAISE EXCEPTION 'old prepared-query builder is still visible';
         END IF;
     END;
     $$;
@@ -201,7 +219,7 @@ def wrapper_smoke_sql(version_sql: str, upgrade_sql: str = '') -> str:
     ) r;
 
     SELECT count(*)
-    FROM ext.psql_bm25s_search_query(
+    FROM ext.psql_bm25s_query(
         'public.docs_body_idx'::regclass,
         'alpha',
         2

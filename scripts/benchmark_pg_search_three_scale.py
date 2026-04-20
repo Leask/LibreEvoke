@@ -283,7 +283,7 @@ def benchmark_psql_bm25s_ids(
                     count(*),
                     coalesce(min(doc_id), 0),
                     coalesce(max(score), 0::real)
-                FROM public.psql_bm25s_search_ids(
+                FROM public.psql_bm25s_query_ids(
                     'bench.docs_ids_bm25_idx'::regclass,
                     %s::int4[],
                     %s::int4,

@@ -548,7 +548,7 @@ static char *psql_bm25s_am_shared_preload_arena_base(void);
 Datum psql_bm25s_generation_cache_clear(PG_FUNCTION_ARGS);
 Datum psql_bm25s_generation_cache_state(PG_FUNCTION_ARGS);
 Datum psql_bm25s_generation_cache_preload(PG_FUNCTION_ARGS);
-Datum psql_bm25s_search_field_tokens(PG_FUNCTION_ARGS);
+Datum psql_bm25s_field_aware_query_tokens(PG_FUNCTION_ARGS);
 static void psql_bm25s_am_scan_init(
     IndexScanDesc scan,
     psql_bm25s_am_scan_opaque *opaque
@@ -10463,8 +10463,8 @@ psql_bm25s_am_scan_init(IndexScanDesc scan, psql_bm25s_am_scan_opaque *opaque)
                 errmsg("psql_bm25s operator scans do not support multicolumn fusion indexes"),
                 errhint(
                     "Use direct regclass retrieval helpers; for field_aware "
-                    "indexes use psql_bm25s_search_field_tokens() or "
-                    "psql_bm25s_search_fields_physical()."
+                    "indexes use psql_bm25s_field_aware_query_tokens() or "
+                    "psql_bm25s_field_aware_query()."
                 )
             )
         );
@@ -14476,7 +14476,7 @@ psql_bm25s_am_prepare_raw_query_search_state_with_options(
                     "field-aware generic raw queries support simple terms only"
                 ),
                 errhint(
-                    "Use psql_bm25s_search_field_tokens() with explicit "
+                    "Use psql_bm25s_field_aware_query_tokens() with explicit "
                     "tokens for field-aware weighted retrieval."
                 )
             )
@@ -19322,9 +19322,9 @@ psql_bm25s_am_read_all_field_specs(
     *num_fields_out = (size_t) natts;
 }
 
-PG_FUNCTION_INFO_V1(psql_bm25s_search_field_tokens);
+PG_FUNCTION_INFO_V1(psql_bm25s_field_aware_query_tokens);
 Datum
-psql_bm25s_search_field_tokens(PG_FUNCTION_ARGS)
+psql_bm25s_field_aware_query_tokens(PG_FUNCTION_ARGS)
 {
     FuncCallContext *funcctx;
     psql_bm25s_search_state *state;

@@ -1,20 +1,20 @@
-# Field-Aware Physical Indexes
+# Field-Aware Indexes
 
 `psql_bm25s` supports field-aware retrieval in two production shapes:
 
 - separate single-column indexes fused at query time
-- one multicolumn physical index with `field_aware = true`
+- one multicolumn index with `field_aware = true`
 
-The second shape is the new physical multi-field engine. It preserves field
+The second shape is the single-index field-aware mode. It preserves field
 identity inside one BM25 payload and allows query-time field weighting without
 building one index per field.
 
 ## When To Use This
 
-Use a field-aware physical index when:
+Use a field-aware index when:
 
 - the table has several searchable text-like fields
-- one physical index is operationally simpler than several field indexes
+- one index object is operationally simpler than several field indexes
 - queries need weights such as `title^3 + body^1`
 - BM25F-style per-field length normalization is not required
 
@@ -26,7 +26,7 @@ multicolumn index documented in
 
 ## Supported Column Types
 
-Field-aware physical indexes are available for multicolumn indexes whose
+Field-aware indexes are available for multicolumn indexes whose
 indexed columns are all one of these homogeneous text-like types:
 
 - `text[]`
@@ -65,11 +65,11 @@ field identity is not preserved.
 
 ## Query With Field Weights
 
-For token arrays, use `psql_bm25s_search_field_tokens(...)`:
+For token arrays, use `psql_bm25s_field_aware_query_tokens(...)`:
 
 ```sql
 SELECT d.id, h.score
-FROM psql_bm25s_search_field_tokens(
+FROM psql_bm25s_field_aware_query_tokens(
     'docs_field_bm25_idx'::regclass,
     ARRAY['bird'],
     ARRAY['title_tokens', 'body_tokens'],
@@ -81,12 +81,12 @@ ORDER BY h.score DESC, d.id;
 ```
 
 For scalar `text` or `varchar` fields, use
-`psql_bm25s_search_fields_physical(...)` so the query text is tokenized with
+`psql_bm25s_field_aware_query(...)` so the query text is tokenized with
 the index text options before field-aware retrieval:
 
 ```sql
 SELECT d.id, h.score
-FROM psql_bm25s_search_fields_physical(
+FROM psql_bm25s_field_aware_query(
     'docs_text_field_bm25_idx'::regclass,
     'bird migration',
     ARRAY['title', 'body'],
@@ -101,10 +101,10 @@ Pass `NULL` for weights, or omit the argument, to use equal weights.
 
 ## Generic Query Behavior
 
-Generic direct APIs work on field-aware physical indexes:
+Generic direct APIs work on field-aware indexes:
 
-- `psql_bm25s_search_tokens(...)`
-- `psql_bm25s_search_query(...)`
+- `psql_bm25s_query_tokens(...)`
+- `psql_bm25s_query(...)`
 
 On `field_aware = true` indexes, these APIs search every indexed field with
 equal weight for token queries and simple raw term queries. Use the explicit
@@ -118,17 +118,17 @@ non-field-aware planning to field-scoped terms.
 
 ## Internal Semantics
 
-The physical engine stores field-scoped internal tokens in one BM25 payload.
+The field-aware engine stores field-scoped internal tokens in one BM25 payload.
 For example:
 
 - `title_tokens = ARRAY['bird']` becomes one internal token namespace
 - `body_tokens = ARRAY['bird']` becomes a different internal token namespace
 - a query over both fields scores both streams and sums the weighted scores
 
-This gives one physical index with query-time field weighting. It is not
-BM25F:
+This gives one multicolumn BM25 index with query-time field weighting. It is
+not BM25F:
 
-- document length normalization uses the combined physical document length
+- document length normalization uses the combined indexed document length
 - there is no per-field length normalization
 - there is no per-field explain output
 - phrase and boolean verification are not field-isolated in the generic path
@@ -154,13 +154,13 @@ Use a default multicolumn fused-document index when:
 
 Use `field_aware = true` when:
 
-- one physical index object is preferred
+- one multicolumn index object is preferred
 - query-time field weights are required
 - BM25F-style per-field normalization is not required
 
 ## Current Limits
 
-The current field-aware physical engine deliberately does not implement:
+The current field-aware engine deliberately does not implement:
 
 - BM25F scoring
 - per-field length normalization

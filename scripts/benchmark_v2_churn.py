@@ -130,7 +130,7 @@ def measure_query(
         cur.execute(
             '''
             SELECT *
-            FROM public.psql_bm25s_search_ids(
+            FROM public.psql_bm25s_query_ids(
                 %s::regclass,
                 %s::int4[],
                 %s,
