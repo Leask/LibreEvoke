@@ -456,7 +456,7 @@ def main() -> None:
         with psycopg.connect(primary_dsn) as conn:
             with conn.cursor() as cur:
                 cur.execute(
-                    "SELECT public.psql_bm25s_refresh_index("
+                    "SELECT public.psql_bm25s_index_refresh("
                     "'docs_manual_idx'::regclass)"
                 )
             conn.commit()

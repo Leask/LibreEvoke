@@ -25,7 +25,7 @@ simpler and faster.
 
 ## Candidate Model
 
-The fusion layer operates on `psql_bm25s_hybrid_candidate` values:
+The fusion layer operates on `psql_bm25s_result_hybrid_candidate` values:
 
 - `source_name`: stable source label such as `title`, `body`, or `embedding`
 - `ctid`: row identity for same-table fusion within one statement
@@ -35,7 +35,7 @@ The fusion layer operates on `psql_bm25s_hybrid_candidate` values:
 - `normalizer`: score normalization strategy
 - `direction`: whether higher or lower raw values are better
 
-The output is a set of `psql_bm25s_hybrid_hit` rows with:
+The output is a set of `psql_bm25s_result_hybrid_hit` rows with:
 
 - final fused score
 - source count

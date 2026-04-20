@@ -40,7 +40,6 @@ The optional tail arguments expose explicit query-time normalization:
 
 Prepared/index-bound query values:
 
-- `psql_bm25s_prepare_query(...)`
 - `psql_bm25s_query(...)`
 - `psql_bm25s_ranked_query(...)`
 - `psql_bm25s_weighted_query(...)`
@@ -48,8 +47,8 @@ Prepared/index-bound query values:
 - `psql_bm25s_weighted_queries(index_names[], query_text, weights, ...)`
 - `psql_bm25s_field_queries(field_names[], index_names[], query_text, weights, ...)`
 - `psql_bm25s_fast_path_advice(index_name)`
-- `psql_bm25s_plan_fast_path(index_name, explain_plan_json)`
-- `psql_bm25s_explain_fast_path(index_name, sql_text)`
+- `psql_bm25s_fast_path_plan(index_name, explain_plan_json)`
+- `psql_bm25s_fast_path_explain(index_name, sql_text)`
 - `psql_bm25s_search_prepared_query(...)`
 - `psql_bm25s_filter_query(ranked_query)`
 - `psql_bm25s_search_weighted_queries(weighted_queries[], k, candidate_k, weight_mask)`
@@ -71,8 +70,8 @@ context without changing the canonical execution path.
 
 For scalar `text` and `varchar` indexes, omitted query options in
 index-bound raw-query helpers inherit the named index's text reloptions.
-That includes `psql_bm25s_prepare_query(index_name, ...)`,
-`psql_bm25s_query(index_name, ...)`, `psql_bm25s_search_query(...)`, and
+That includes `psql_bm25s_query(index_name, ...)`,
+`psql_bm25s_search_query(...)`, and
 `psql_bm25s_search_prepared_query(...)`. This
 makes prepared-query predicates and helper functions stable even when the
 surrounding SQL does not use a real index scan.
@@ -119,8 +118,8 @@ For type-specific usage guidance, see
 - the canonical API
 - the recommended SQL filter/order shape
 
-`psql_bm25s_plan_fast_path(...)` and
-`psql_bm25s_explain_fast_path(...)` report whether a concrete plan
+`psql_bm25s_fast_path_plan(...)` and
+`psql_bm25s_fast_path_explain(...)` report whether a concrete plan
 actually used:
 
 - a `psql_bm25s` index node
@@ -134,7 +133,7 @@ Recommended score-carrying SQL surface:
 - `psql_bm25s_search_prepared_query(...)`
 - `psql_bm25s_fuse_hits(left_hits, left_weight, right_hits, right_weight, k)`
 
-These return `psql_bm25s_hit`, which carries:
+These return `psql_bm25s_result_hit`, which carries:
 
 - `ctid`
 - `doc_id`
@@ -158,7 +157,7 @@ For limited multi-field or multi-index score fusion, use:
 - `psql_bm25s_search_weighted_queries(...)`
 - `psql_bm25s_search_field_queries(...)`
 
-These helpers return `SETOF psql_bm25s_hit`. Fusion is post-retrieval
+These helpers return `SETOF psql_bm25s_result_hit`. Fusion is post-retrieval
 composition of query-scoped hit rows, not a replacement for the
 underlying exact retrieval path.
 
@@ -195,8 +194,8 @@ Hybrid fusion accepts generic candidate rows and therefore does not require
 
 Types:
 
-- `psql_bm25s_hybrid_candidate`
-- `psql_bm25s_hybrid_hit`
+- `psql_bm25s_result_hybrid_candidate`
+- `psql_bm25s_result_hybrid_hit`
 
 Candidate constructors:
 
@@ -273,14 +272,14 @@ Important:
 
 - `psql_bm25s_tokenize_text(text, ...)`
 - `psql_bm25s_normalize_tokens(text[], ...)`
-- `psql_bm25s_match_prepared_query(text[], psql_bm25s_prepared_query)`
-- `psql_bm25s_match_prepared_query(text, psql_bm25s_prepared_query)`
-- `psql_bm25s_match_prepared_query(varchar, psql_bm25s_prepared_query)`
+- `psql_bm25s_match_prepared_query(text[], psql_bm25s_result_prepared_query)`
+- `psql_bm25s_match_prepared_query(text, psql_bm25s_result_prepared_query)`
+- `psql_bm25s_match_prepared_query(varchar, psql_bm25s_result_prepared_query)`
 - `psql_bm25s_match_query(text, index_name, query_text, ...)`
 - `psql_bm25s_match_query(varchar, index_name, query_text, ...)`
-- `psql_bm25s_score_prepared_query(text[], psql_bm25s_prepared_query)`
-- `psql_bm25s_score_prepared_query(text, psql_bm25s_prepared_query)`
-- `psql_bm25s_score_prepared_query(varchar, psql_bm25s_prepared_query)`
+- `psql_bm25s_score_prepared_query(text[], psql_bm25s_result_prepared_query)`
+- `psql_bm25s_score_prepared_query(text, psql_bm25s_result_prepared_query)`
+- `psql_bm25s_score_prepared_query(varchar, psql_bm25s_result_prepared_query)`
 - `psql_bm25s_score_query(text, index_name, query_text, ...)`
 - `psql_bm25s_score_query(varchar, index_name, query_text, ...)`
 - `psql_bm25s_highlight_tokens(text[], text, ...)`
@@ -306,26 +305,26 @@ Important:
 - `psql_bm25s_index_maintenance_state(regclass)`
 - `psql_bm25s_index_maintenance_policy(regclass)`
 - `psql_bm25s_index_maintenance_policy_details(regclass)`
-- `psql_bm25s_recommend_maintenance_policy(regclass, profile text)`
-- `psql_bm25s_refresh_index(regclass)`
-- `psql_bm25s_maintain_index(regclass)`
-- `psql_bm25s_try_maintain_index(regclass)`
-- `psql_bm25s_maintain_due_indexes(max_indexes integer DEFAULT 1)`
+- `psql_bm25s_index_maintenance_policy_recommend(regclass, profile text)`
+- `psql_bm25s_index_refresh(regclass)`
+- `psql_bm25s_index_maintain(regclass)`
+- `psql_bm25s_index_try_maintain(regclass)`
+- `psql_bm25s_index_maintain_due(max_indexes integer DEFAULT 1)`
 - `psql_bm25s_generation_cache_clear()`
 - `psql_bm25s_generation_cache_state(regclass)`
 - `psql_bm25s_generation_cache_preload(regclass)`
 
-`psql_bm25s_maintain_index(...)` is intended for scheduled convergence of
+`psql_bm25s_index_maintain(...)` is intended for scheduled convergence of
 pending or stale indexes. It no-ops when no maintenance is needed.
 
-`psql_bm25s_try_maintain_index(...)` is the non-blocking scheduler primitive.
+`psql_bm25s_index_try_maintain(...)` is the non-blocking scheduler primitive.
 For query-first eventual indexes, it builds a replacement payload first and
 takes only a short non-blocking swap lock. If the lock is busy, it returns a
 retryable no-op result. Append-only delta records created while the replacement
 was building are carried forward after the swap; non-tail-compatible concurrent
 changes still return a retryable no-op result.
 
-`psql_bm25s_maintain_due_indexes(...)` scans due `eventual` indexes owned by
+`psql_bm25s_index_maintain_due(...)` scans due `eventual` indexes owned by
 the current role, then calls the same try-maintenance primitive. It is suitable
 for pg_cron, systemd timers, or application schedulers.
 

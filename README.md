@@ -295,7 +295,7 @@ The extension exposes three layers of query surface:
    - `<=>`
 
 The canonical exact BM25 contract is defined by rowset retrieval APIs
-that return `psql_bm25s_hit` rows. They are the main benchmark path and
+that return `psql_bm25s_result_hit` rows. They are the main benchmark path and
 the clearest semantic surface.
 
 Important semantic boundaries:

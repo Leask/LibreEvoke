@@ -7933,7 +7933,7 @@ psql_bm25s_am_load_payload(
             (
                 errmsg("psql_bm25s index is stale"),
                 errhint(
-                    "Run psql_bm25s_maintain_index or REINDEX INDEX "
+                    "Run psql_bm25s_index_maintain or REINDEX INDEX "
                     "to refresh it."
                 )
             )
@@ -8247,7 +8247,7 @@ psql_bm25s_am_get_cached_index(
             (
                 errmsg("psql_bm25s index is stale"),
                 errhint(
-                    "Run psql_bm25s_maintain_index or REINDEX INDEX "
+                    "Run psql_bm25s_index_maintain or REINDEX INDEX "
                     "to refresh it."
                 )
             )

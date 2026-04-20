@@ -144,7 +144,7 @@ FROM psql_bm25s_search_field_queries(
             'cancer therapy',
             1.0
         )
-    ]::psql_bm25s_field_query[],
+    ]::psql_bm25s_result_field_query[],
     10,
     30,
     NULL

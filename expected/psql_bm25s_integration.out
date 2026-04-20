@@ -56,7 +56,7 @@ COPY (
       )
 ) TO STDOUT;
 0
-CREATE FUNCTION bm25_it.hit_arrays(hits public.psql_bm25s_hit[])
+CREATE FUNCTION bm25_it.hit_arrays(hits public.psql_bm25s_result_hit[])
 RETURNS TABLE(doc_ids int4[], scores real[])
 LANGUAGE SQL IMMUTABLE PARALLEL SAFE
 AS $$
@@ -69,7 +69,7 @@ AS $$
             array_agg((h).score ORDER BY (h).score DESC, (h).doc_id),
             ARRAY[]::real[]
         ) AS scores
-    FROM unnest(COALESCE($1, ARRAY[]::public.psql_bm25s_hit[])) AS h
+    FROM unnest(COALESCE($1, ARRAY[]::public.psql_bm25s_result_hit[])) AS h
 $$;
 CREATE FUNCTION bm25_it.search_ids(
     index_name regclass,
@@ -145,7 +145,7 @@ AS $$
     ))
 $$;
 CREATE FUNCTION bm25_it.search_prepared_query(
-    prepared_query public.psql_bm25s_prepared_query,
+    prepared_query public.psql_bm25s_result_prepared_query,
     k int4 DEFAULT 10,
     weight_mask real[] DEFAULT NULL
 )
@@ -159,7 +159,7 @@ AS $$
     ))
 $$;
 CREATE FUNCTION bm25_it.search(
-    prepared_query public.psql_bm25s_prepared_query,
+    prepared_query public.psql_bm25s_result_prepared_query,
     k int4 DEFAULT 10,
     weight_mask real[] DEFAULT NULL
 )
@@ -172,7 +172,7 @@ AS $$
         FROM public.psql_bm25s_search_prepared_query($1, $2, $3) AS h
     ))
 $$;
-CREATE FUNCTION bm25_it.search(ranked_query public.psql_bm25s_ranked_query)
+CREATE FUNCTION bm25_it.search(ranked_query public.psql_bm25s_result_ranked_query)
 RETURNS TABLE(doc_ids int4[], scores real[])
 LANGUAGE SQL STABLE PARALLEL SAFE
 AS $$
@@ -276,7 +276,7 @@ AS $$
     ))
 $$;
 CREATE FUNCTION bm25_it.search_field_queries(
-    field_queries public.psql_bm25s_field_query[],
+    field_queries public.psql_bm25s_result_field_query[],
     k int4 DEFAULT 10,
     candidate_k int4 DEFAULT NULL,
     weight_mask real[] DEFAULT NULL
@@ -291,7 +291,7 @@ AS $$
     ))
 $$;
 CREATE FUNCTION bm25_it.search_weighted_queries(
-    weighted_queries public.psql_bm25s_weighted_query[],
+    weighted_queries public.psql_bm25s_result_weighted_query[],
     k int4 DEFAULT 10,
     candidate_k int4 DEFAULT NULL,
     weight_mask real[] DEFAULT NULL
@@ -371,7 +371,7 @@ psql_bm25s	text[]	true	true	true	true	psql_bm25s_search_query(index_name, query_
 SET enable_seqscan = off;
 COPY (
     WITH plan_info AS (
-        SELECT public.psql_bm25s_explain_fast_path(
+        SELECT public.psql_bm25s_fast_path_explain(
             'bm25_it.docs_tokens_bm25_idx'::regclass,
             $q$
                 SELECT id
@@ -667,7 +667,7 @@ COPY (
 SET enable_seqscan = off;
 COPY (
     WITH plan_info AS (
-        SELECT public.psql_bm25s_explain_fast_path(
+        SELECT public.psql_bm25s_fast_path_explain(
             'bm25_it.docs_text_scalar_bm25_idx'::regclass,
             $q$
                 SELECT id
@@ -1117,7 +1117,7 @@ COPY (
         (q).stem_english::text,
         (q).fold_diacritics::text
     FROM (
-        SELECT public.psql_bm25s_prepare_query(
+        SELECT public.psql_bm25s_query(
             'bm25_it.docs_tokens_bm25_idx'::regclass,
             'CAT and BIRD',
             true,
@@ -1147,7 +1147,7 @@ docs_tokens_bm25_idx	CAT and BIRD	true	{and}	false	false
 COPY (
     SELECT id, score
     FROM public.psql_bm25s_search_prepared_query(
-        public.psql_bm25s_prepare_query(
+        public.psql_bm25s_query(
             'bm25_it.docs_tokens_bm25_idx'::regclass,
             'CAT and BIRD',
             true,
@@ -1298,7 +1298,7 @@ COPY (
         (r).scores::text
     FROM (
         SELECT bm25_it.search_prepared_query(
-            public.psql_bm25s_prepare_query(
+            public.psql_bm25s_query(
                 'bm25_it.docs_tokens_bm25_idx'::regclass,
                 'CAT and BIRD',
                 true,
@@ -1617,7 +1617,7 @@ COPY (
                 1,
                 1.0
             )
-        ]::public.psql_bm25s_hybrid_candidate[],
+        ]::public.psql_bm25s_result_hybrid_candidate[],
         3,
         'rrf',
         60.0
@@ -1670,7 +1670,7 @@ COPY (
                 'minmax',
                 'lower_is_better'
             )
-        ]::public.psql_bm25s_hybrid_candidate[],
+        ]::public.psql_bm25s_result_hybrid_candidate[],
         2,
         'score'
     ) AS h
@@ -1711,7 +1711,7 @@ COPY (
                 'zscore',
                 'higher_is_better'
             )
-        ]::public.psql_bm25s_hybrid_candidate[],
+        ]::public.psql_bm25s_result_hybrid_candidate[],
         3,
         'score'
     ) AS h
@@ -1744,7 +1744,7 @@ COPY (
                 1.0,
                 'inverse_distance'
             )
-        ]::public.psql_bm25s_hybrid_candidate[],
+        ]::public.psql_bm25s_result_hybrid_candidate[],
         1,
         'score'
     ) AS h
@@ -1753,7 +1753,7 @@ COPY (
 COPY (
     SELECT count(*)::text
     FROM public.psql_bm25s_hybrid_fuse_candidates(
-        ARRAY[]::public.psql_bm25s_hybrid_candidate[],
+        ARRAY[]::public.psql_bm25s_result_hybrid_candidate[],
         10,
         'rrf'
     )
@@ -1775,7 +1775,7 @@ COPY (
                 'minmax',
                 'higher_is_better'
             )
-        ]::public.psql_bm25s_hybrid_candidate[],
+        ]::public.psql_bm25s_result_hybrid_candidate[],
         1,
         'score'
     ) AS h
@@ -1806,7 +1806,7 @@ COPY (
                 'zscore',
                 'higher_is_better'
             )
-        ]::public.psql_bm25s_hybrid_candidate[],
+        ]::public.psql_bm25s_result_hybrid_candidate[],
         2,
         'score'
     ) AS h
@@ -1836,7 +1836,7 @@ COPY (
                 1.0,
                 'rank'
             )
-        ]::public.psql_bm25s_hybrid_candidate[],
+        ]::public.psql_bm25s_result_hybrid_candidate[],
         1,
         'score'
     ) AS h
@@ -1874,7 +1874,7 @@ COPY (
                 'identity',
                 'higher_is_better'
             )
-        ]::public.psql_bm25s_hybrid_candidate[],
+        ]::public.psql_bm25s_result_hybrid_candidate[],
         3,
         'score'
     )
@@ -2255,7 +2255,7 @@ COPY (
                     'cat',
                     1.0
                 )
-            ]::public.psql_bm25s_field_query[],
+            ]::public.psql_bm25s_result_field_query[],
             3,
             3,
             NULL
@@ -2280,7 +2280,7 @@ COPY (
                     'cat',
                     1.0
                 )
-            ]::public.psql_bm25s_weighted_query[],
+            ]::public.psql_bm25s_result_weighted_query[],
             3,
             3,
             NULL
@@ -3221,7 +3221,7 @@ SELECT public.psql_bm25s_index_maintenance_state(
 (1 row)
 
 COPY (
-    SELECT public.psql_bm25s_recommend_maintenance_policy(
+    SELECT public.psql_bm25s_index_maintenance_policy_recommend(
         'bm25_it.docs_ids_bm25_idx'::regclass,
         'query_first'
     )
@@ -3239,7 +3239,7 @@ COPY (
     ORDER BY score DESC, id
 ) TO STDOUT;
 NOTICE:  psql_bm25s index is stale
-HINT:  Run psql_bm25s_maintain_index or REINDEX INDEX to refresh it.
+HINT:  Run psql_bm25s_index_maintain or REINDEX INDEX to refresh it.
 3|2.895376
 1|2.0986013
 2|1.8808074
@@ -3253,7 +3253,7 @@ COPY (
     )
 ) TO STDOUT;
 NOTICE:  psql_bm25s index is stale
-HINT:  Run psql_bm25s_maintain_index or REINDEX INDEX to refresh it.
+HINT:  Run psql_bm25s_index_maintain or REINDEX INDEX to refresh it.
 {2,0,1}|{2.895376,2.0986013,1.8808074}
 CREATE TEMP TABLE generation_epoch_probe AS
 SELECT substring(
@@ -3261,12 +3261,12 @@ SELECT substring(
         'bm25_it.docs_ids_bm25_idx'::regclass
     ) FROM 'cache_epoch=([0-9]+)'
 )::bigint AS epoch;
-SELECT public.psql_bm25s_refresh_index('bm25_it.docs_ids_bm25_idx'::regclass);
-                             psql_bm25s_refresh_index                             
-----------------------------------------------------------------------------------
- psql_bm25s_access_index(type=integer[], docs=5, bytes=280, pages=2, stale=false)
-(1 row)
-
+COPY (
+    SELECT public.psql_bm25s_index_refresh(
+        'bm25_it.docs_ids_bm25_idx'::regclass
+    )
+) TO STDOUT;
+psql_bm25s_access_index(type=integer[], docs=5, bytes=280, pages=2, stale=false)
 COPY (
     SELECT substring(
         public.psql_bm25s_generation_cache_state(
@@ -3383,7 +3383,7 @@ psql_bm25s	integer[]	false	false	true	false	psql_bm25s_search_ids(index_name, qu
 SET enable_seqscan = off;
 COPY (
     WITH explain_info AS (
-        SELECT public.psql_bm25s_explain_fast_path(
+        SELECT public.psql_bm25s_fast_path_explain(
             'bm25_it.docs_ids_auto_bm25_idx'::regclass,
             $q$
                 SELECT id
@@ -3468,7 +3468,7 @@ SET search_path = bm25_it;
 DO $$
 BEGIN
     PERFORM *
-    FROM public.psql_bm25s_maintain_due_indexes(1);
+    FROM public.psql_bm25s_index_maintain_due(1);
 END
 $$;
 COPY (
@@ -3754,7 +3754,7 @@ SELECT public.psql_bm25s_index_maintenance_state(
 (1 row)
 
 COPY (
-    SELECT public.psql_bm25s_recommend_maintenance_policy(
+    SELECT public.psql_bm25s_index_maintenance_policy_recommend(
         'bm25_it.docs_ids_auto_threshold_bm25_idx'::regclass,
         'write_tolerant_query_first'
     )
@@ -3904,14 +3904,14 @@ SELECT public.psql_bm25s_index_maintenance_state(
 (1 row)
 
 COPY (
-    SELECT public.psql_bm25s_recommend_maintenance_policy(
+    SELECT public.psql_bm25s_index_maintenance_policy_recommend(
         'bm25_it.docs_ids_auto_threshold_bytes_bm25_idx'::regclass,
         'heavy_mixed_churn'
     )
 ) TO STDOUT;
 psql_bm25s_maintenance_recommendation(profile=heavy_mixed_churn, confidence=low, recommended='WITH (consistency = 'realtime', auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 50000, auto_rebuild_churn_ratio = 0.05)', matches_current=false, refresh_now=false, docs=5, pending_total=0, reason='the broader local policy matrix favored the tuned deferred preset for heavy mixed churn, but repeat runs showed no single deferred policy winning consistently')
 COPY (
-    SELECT public.psql_bm25s_recommend_maintenance_policy(
+    SELECT public.psql_bm25s_index_maintenance_policy_recommend(
         'bm25_it.docs_ids_auto_threshold_bytes_bm25_idx'::regclass,
         'heavy_insert_skew'
     )
@@ -3968,14 +3968,14 @@ SELECT public.psql_bm25s_index_maintenance_state(
 (1 row)
 
 COPY (
-    SELECT public.psql_bm25s_recommend_maintenance_policy(
+    SELECT public.psql_bm25s_index_maintenance_policy_recommend(
         'bm25_it.docs_ids_auto_threshold_ratio_bm25_idx'::regclass,
         'small_mixed_churn'
     )
 ) TO STDOUT;
 psql_bm25s_maintenance_recommendation(profile=small_mixed_churn, confidence=medium, recommended='WITH (consistency = 'realtime', auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 50000, auto_rebuild_churn_ratio = 0.05)', matches_current=true, refresh_now=false, docs=5, pending_total=0, reason='smaller local mixed-churn benchmarks favored a bytes-plus-churn deferred policy among deferred presets')
 COPY (
-    SELECT public.psql_bm25s_recommend_maintenance_policy(
+    SELECT public.psql_bm25s_index_maintenance_policy_recommend(
         'bm25_it.docs_ids_auto_threshold_ratio_bm25_idx'::regclass,
         'longrun_mixed_churn'
     )
@@ -4072,7 +4072,7 @@ COPY (
 ) TO STDOUT;
 t
 COPY (
-    SELECT public.psql_bm25s_refresh_index(
+    SELECT public.psql_bm25s_index_refresh(
         'bm25_it.docs_manual_payload_policy_bm25_idx'::regclass
     ) IS NOT NULL AS manual_refresh_ok
 ) TO STDOUT;
@@ -4147,7 +4147,7 @@ COPY (
     ORDER BY id
 ) TO STDOUT;
 COPY (
-    SELECT public.psql_bm25s_refresh_index(
+    SELECT public.psql_bm25s_index_refresh(
         'bm25_it.docs_text_eventual_budget_bm25_idx'::regclass
     )
 ) TO STDOUT;
@@ -4238,7 +4238,7 @@ FROM public.psql_bm25s_search_query(
 JOIN bm25_it.docs_text_exact_delete_budget d ON d.ctid = h.ctid
 WHERE h.score > 0;
 COPY (
-    SELECT public.psql_bm25s_refresh_index(
+    SELECT public.psql_bm25s_index_refresh(
         'bm25_it.docs_text_exact_delete_budget_bm25_idx'::regclass
     )
 ) TO STDOUT;
@@ -4338,7 +4338,7 @@ SELECT substring(
     ) FROM 'cache_epoch=([0-9]+)'
 )::bigint AS epoch;
 COPY (
-    SELECT public.psql_bm25s_maintain_index(
+    SELECT public.psql_bm25s_index_maintain(
         'bm25_it.docs_text_eventual_unchanged_bm25_idx'::regclass
     )
 ) TO STDOUT;
@@ -4359,7 +4359,7 @@ COPY (
 ) TO STDOUT;
 psql_bm25s_maintenance_state(rebuilds=2, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)
 COPY (
-    SELECT public.psql_bm25s_maintain_index(
+    SELECT public.psql_bm25s_index_maintain(
         'bm25_it.docs_text_eventual_unchanged_bm25_idx'::regclass
     )
 ) TO STDOUT;
@@ -4398,7 +4398,7 @@ SELECT substring(
     ) FROM 'cache_epoch=([0-9]+)'
 )::bigint AS epoch;
 COPY (
-    SELECT public.psql_bm25s_try_maintain_index(
+    SELECT public.psql_bm25s_index_try_maintain(
         'bm25_it.docs_text_eventual_online_bm25_idx'::regclass
     )
 ) TO STDOUT;
@@ -4428,7 +4428,7 @@ SELECT substring(
 )::bigint AS epoch;
 COPY (
     SELECT index_oid::text || '|' || result
-    FROM public.psql_bm25s_maintain_due_indexes(10)
+    FROM public.psql_bm25s_index_maintain_due(10)
     WHERE index_oid = 'bm25_it.docs_text_eventual_online_bm25_idx'::regclass
 ) TO STDOUT;
 docs_text_eventual_online_bm25_idx|psql_bm25s_maintenance_result(maintained=true, reason=rebuilt, mode=online, docs=4, carried_delta_records=0, carried_pending_writes=0, carried_pending_deletes=0)

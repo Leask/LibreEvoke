@@ -42,12 +42,9 @@ they can use bounded verification over ranked candidates.
 
 ## Prepared Query Values
 
-`psql_bm25s_prepare_query(...)` creates an explicit index-bound query
+`psql_bm25s_query(...)` creates an explicit index-bound prepared query
 value for the same raw-query surface used by
 `psql_bm25s_search_query(...)`.
-
-`psql_bm25s_query(...)` is the shorter SQL-facing alias for the same
-prepared query value.
 
 That prepared value can then be executed through:
 
@@ -140,7 +137,7 @@ time. That makes the prepared-query path stable even when PostgreSQL
 does not use a real index scan for the surrounding SQL.
 
 Unlike `@@`, the right-hand side is not plain text. It is a
-`psql_bm25s_prepared_query` value, which keeps the operator family
+`psql_bm25s_result_prepared_query` value, which keeps the operator family
 distinct and preserves index-aware filtering without pretending to be a
 drop-in text predicate.
 
@@ -167,7 +164,7 @@ For scalar `text` and `varchar`, use:
 when you need an explicit SQL-local score with caller-specified text
 options and are not relying on a real index scan.
 
-When the caller already has a `psql_bm25s_prepared_query`, the intended
+When the caller already has a `psql_bm25s_result_prepared_query`, the intended
 SQL-native bridge into ordered retrieval is:
 
 - `ORDER BY tokens <=> psql_bm25s_order_tokens(prepared_query) ASC`
@@ -190,8 +187,8 @@ recommended filter/order shape without changing planner behavior.
 
 If a caller wants to inspect one concrete SQL shape, use:
 
-- `psql_bm25s_plan_fast_path(index_name, explain_plan_json)`
-- `psql_bm25s_explain_fast_path(index_name, sql_text)`
+- `psql_bm25s_fast_path_plan(index_name, explain_plan_json)`
+- `psql_bm25s_fast_path_explain(index_name, sql_text)`
 
 These helpers report whether the plan actually used a `psql_bm25s`
 index node, whether the access path was ordered or bitmap-based, and
@@ -244,7 +241,7 @@ The easiest way to confirm which shape applies to one index is:
 The easiest way to confirm that one concrete query actually used the
 expected index-aware shape is:
 
-- `psql_bm25s_explain_fast_path(index_name, sql_text)`
+- `psql_bm25s_fast_path_explain(index_name, sql_text)`
 
 The main anti-patterns are:
 
@@ -265,7 +262,7 @@ row" together, the preferred SQL surface is:
 - `psql_bm25s_search_query(index_name, query_text, ...)`
 - `psql_bm25s_search_prepared_query(prepared_query, ...)`
 
-These return `psql_bm25s_hit` rows with:
+These return `psql_bm25s_result_hit` rows with:
 
 - `ctid`
 - `doc_id`

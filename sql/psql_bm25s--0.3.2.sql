@@ -35,13 +35,13 @@ CREATE TYPE psql_bm25s_index (
     ALIGNMENT = int4
 );
 
-CREATE TYPE psql_bm25s_hit AS (
+CREATE TYPE psql_bm25s_result_hit AS (
     ctid tid,
     doc_id int4,
     score real
 );
 
-CREATE TYPE psql_bm25s_prepared_query AS (
+CREATE TYPE psql_bm25s_result_prepared_query AS (
     index_name regclass,
     query_text text,
     lowercase boolean,
@@ -50,24 +50,24 @@ CREATE TYPE psql_bm25s_prepared_query AS (
     fold_diacritics boolean
 );
 
-CREATE TYPE psql_bm25s_ranked_query AS (
-    prepared_query psql_bm25s_prepared_query,
+CREATE TYPE psql_bm25s_result_ranked_query AS (
+    prepared_query psql_bm25s_result_prepared_query,
     order_tokens text[],
     k int4,
     weight_mask real[]
 );
 
-CREATE TYPE psql_bm25s_weighted_query AS (
-    prepared_query psql_bm25s_prepared_query,
+CREATE TYPE psql_bm25s_result_weighted_query AS (
+    prepared_query psql_bm25s_result_prepared_query,
     weight real
 );
 
-CREATE TYPE psql_bm25s_field_query AS (
+CREATE TYPE psql_bm25s_result_field_query AS (
     field_name text,
-    weighted_query psql_bm25s_weighted_query
+    weighted_query psql_bm25s_result_weighted_query
 );
 
-CREATE TYPE psql_bm25s_hybrid_candidate AS (
+CREATE TYPE psql_bm25s_result_hybrid_candidate AS (
     source_name text,
     ctid tid,
     raw_value real,
@@ -77,7 +77,7 @@ CREATE TYPE psql_bm25s_hybrid_candidate AS (
     direction text
 );
 
-CREATE TYPE psql_bm25s_hybrid_hit AS (
+CREATE TYPE psql_bm25s_result_hybrid_hit AS (
     ctid tid,
     score real,
     source_count int4,
@@ -128,7 +128,7 @@ RETURNS text
 AS 'MODULE_PATHNAME', 'psql_bm25s_generation_cache_preload'
 LANGUAGE C VOLATILE PARALLEL UNSAFE;
 
-CREATE FUNCTION psql_bm25s_recommend_maintenance_policy(
+CREATE FUNCTION psql_bm25s_index_maintenance_policy_recommend(
     index_name regclass,
     profile text DEFAULT 'balanced'
 )
@@ -334,7 +334,7 @@ AS $$
     FROM idx
 $$;
 
-CREATE FUNCTION psql_bm25s_plan_fast_path(
+CREATE FUNCTION psql_bm25s_fast_path_plan(
     index_name regclass,
     explain_plan jsonb
 )
@@ -483,7 +483,7 @@ AS $$
     FROM annotated, target
 $$;
 
-CREATE FUNCTION psql_bm25s_explain_fast_path(
+CREATE FUNCTION psql_bm25s_fast_path_explain(
     index_name regclass,
     sql_text text
 )
@@ -508,7 +508,7 @@ BEGIN
     EXECUTE 'EXPLAIN (FORMAT JSON) ' || sql_text
         INTO explain_row;
     EXECUTE format(
-        'SELECT %I.psql_bm25s_plan_fast_path($1, $2)',
+        'SELECT %I.psql_bm25s_fast_path_plan($1, $2)',
         extension_schema
     )
     INTO result
@@ -517,22 +517,22 @@ BEGIN
 END;
 $$;
 
-CREATE FUNCTION psql_bm25s_refresh_index(index_name regclass)
+CREATE FUNCTION psql_bm25s_index_refresh(index_name regclass)
 RETURNS text
 AS 'MODULE_PATHNAME', 'psql_bm25s_refresh_index'
 LANGUAGE C VOLATILE PARALLEL UNSAFE;
 
-CREATE FUNCTION psql_bm25s_maintain_index(index_name regclass)
+CREATE FUNCTION psql_bm25s_index_maintain(index_name regclass)
 RETURNS text
 AS 'MODULE_PATHNAME', 'psql_bm25s_maintain_index'
 LANGUAGE C VOLATILE PARALLEL UNSAFE;
 
-CREATE FUNCTION psql_bm25s_try_maintain_index(index_name regclass)
+CREATE FUNCTION psql_bm25s_index_try_maintain(index_name regclass)
 RETURNS text
 AS 'MODULE_PATHNAME', 'psql_bm25s_try_maintain_index'
 LANGUAGE C VOLATILE PARALLEL UNSAFE;
 
-CREATE FUNCTION psql_bm25s_maintain_due_indexes(max_indexes integer DEFAULT 1)
+CREATE FUNCTION psql_bm25s_index_maintain_due(max_indexes integer DEFAULT 1)
 RETURNS TABLE(index_oid regclass, result text)
 LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
 SET search_path FROM CURRENT
@@ -572,7 +572,7 @@ BEGIN
         ORDER BY c.oid
     LOOP
         EXECUTE format(
-            'SELECT %I.psql_bm25s_try_maintain_index($1)',
+            'SELECT %I.psql_bm25s_index_try_maintain($1)',
             extension_schema
         )
         INTO attempt
@@ -592,17 +592,17 @@ BEGIN
 END;
 $$;
 
-CREATE FUNCTION psql_bm25s_score_ids_op(doc_ids int4[], query_ids int4[])
+CREATE FUNCTION psql_bm25s_op_score_ids(doc_ids int4[], query_ids int4[])
 RETURNS float8
 AS 'MODULE_PATHNAME', 'psql_bm25s_score_ids_op'
 LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
 
-CREATE FUNCTION psql_bm25s_score_tokens_op(doc_tokens text[], query_tokens text[])
+CREATE FUNCTION psql_bm25s_op_score_tokens(doc_tokens text[], query_tokens text[])
 RETURNS float8
 AS 'MODULE_PATHNAME', 'psql_bm25s_score_tokens_op'
 LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
 
-CREATE FUNCTION psql_bm25s_score_tokens_op(
+CREATE FUNCTION psql_bm25s_op_score_tokens(
     doc_tokens text[],
     query_tokens varchar[]
 )
@@ -610,7 +610,7 @@ RETURNS float8
 AS 'MODULE_PATHNAME', 'psql_bm25s_score_tokens_op'
 LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
 
-CREATE FUNCTION psql_bm25s_score_tokens_op(
+CREATE FUNCTION psql_bm25s_op_score_tokens(
     doc_tokens varchar[],
     query_tokens text[]
 )
@@ -618,7 +618,7 @@ RETURNS float8
 AS 'MODULE_PATHNAME', 'psql_bm25s_score_tokens_op'
 LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
 
-CREATE FUNCTION psql_bm25s_score_tokens_op(
+CREATE FUNCTION psql_bm25s_op_score_tokens(
     doc_tokens varchar[],
     query_tokens varchar[]
 )
@@ -626,12 +626,12 @@ RETURNS float8
 AS 'MODULE_PATHNAME', 'psql_bm25s_score_tokens_op'
 LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
 
-CREATE FUNCTION psql_bm25s_match_query_tokens_op(doc_tokens text[], query_text text)
+CREATE FUNCTION psql_bm25s_op_match_query_tokens(doc_tokens text[], query_text text)
 RETURNS boolean
 AS 'MODULE_PATHNAME', 'psql_bm25s_match_query_tokens_op'
 LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
 
-CREATE FUNCTION psql_bm25s_match_query_tokens_op(
+CREATE FUNCTION psql_bm25s_op_match_query_tokens(
     doc_tokens varchar[],
     query_text text
 )
@@ -639,7 +639,7 @@ RETURNS boolean
 AS 'MODULE_PATHNAME', 'psql_bm25s_match_query_tokens_op'
 LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
 
-CREATE FUNCTION psql_bm25s_score_scalar_text_op(
+CREATE FUNCTION psql_bm25s_op_score_scalar_text(
     doc_text text,
     query_tokens text[]
 )
@@ -649,14 +649,14 @@ SET search_path FROM CURRENT
 AS $$
     SELECT CASE
         WHEN COALESCE(array_ndims($2), 0) <> 1 THEN 0::float8
-        ELSE -psql_bm25s_score_tokens_op(
+        ELSE -psql_bm25s_op_score_tokens(
             psql_bm25s_tokenize_text($1, true, NULL, false, false),
             $2
         )
     END
 $$;
 
-CREATE FUNCTION psql_bm25s_score_scalar_text_op(
+CREATE FUNCTION psql_bm25s_op_score_scalar_text(
     doc_text text,
     query_tokens varchar[]
 )
@@ -666,14 +666,14 @@ SET search_path FROM CURRENT
 AS $$
     SELECT CASE
         WHEN COALESCE(array_ndims($2), 0) <> 1 THEN 0::float8
-        ELSE -psql_bm25s_score_tokens_op(
+        ELSE -psql_bm25s_op_score_tokens(
             psql_bm25s_tokenize_text($1, true, NULL, false, false),
             $2
         )
     END
 $$;
 
-CREATE FUNCTION psql_bm25s_score_scalar_text_op(
+CREATE FUNCTION psql_bm25s_op_score_scalar_text(
     doc_text varchar,
     query_tokens text[]
 )
@@ -683,14 +683,14 @@ SET search_path FROM CURRENT
 AS $$
     SELECT CASE
         WHEN COALESCE(array_ndims($2), 0) <> 1 THEN 0::float8
-        ELSE -psql_bm25s_score_tokens_op(
+        ELSE -psql_bm25s_op_score_tokens(
             psql_bm25s_tokenize_text($1::text, true, NULL, false, false),
             $2
         )
     END
 $$;
 
-CREATE FUNCTION psql_bm25s_score_scalar_text_op(
+CREATE FUNCTION psql_bm25s_op_score_scalar_text(
     doc_text varchar,
     query_tokens varchar[]
 )
@@ -700,14 +700,14 @@ SET search_path FROM CURRENT
 AS $$
     SELECT CASE
         WHEN COALESCE(array_ndims($2), 0) <> 1 THEN 0::float8
-        ELSE -psql_bm25s_score_tokens_op(
+        ELSE -psql_bm25s_op_score_tokens(
             psql_bm25s_tokenize_text($1::text, true, NULL, false, false),
             $2
         )
     END
 $$;
 
-CREATE FUNCTION psql_bm25s_match_query_scalar_op(
+CREATE FUNCTION psql_bm25s_op_match_query_scalar(
     doc_text text,
     query_text text
 )
@@ -715,13 +715,13 @@ RETURNS boolean
 LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
-    SELECT psql_bm25s_match_query_tokens_op(
+    SELECT psql_bm25s_op_match_query_tokens(
         psql_bm25s_tokenize_text($1, true, NULL, false, false),
         $2
     )
 $$;
 
-CREATE FUNCTION psql_bm25s_match_query_scalar_op(
+CREATE FUNCTION psql_bm25s_op_match_query_scalar(
     doc_text varchar,
     query_text text
 )
@@ -729,7 +729,7 @@ RETURNS boolean
 LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
-    SELECT psql_bm25s_match_query_tokens_op(
+    SELECT psql_bm25s_op_match_query_tokens(
         psql_bm25s_tokenize_text($1::text, true, NULL, false, false),
         $2
     )
@@ -738,79 +738,79 @@ $$;
 CREATE OPERATOR <=> (
     LEFTARG = int4[],
     RIGHTARG = int4[],
-    PROCEDURE = psql_bm25s_score_ids_op
+    PROCEDURE = psql_bm25s_op_score_ids
 );
 
 CREATE OPERATOR <=> (
     LEFTARG = text[],
     RIGHTARG = text[],
-    PROCEDURE = psql_bm25s_score_tokens_op
+    PROCEDURE = psql_bm25s_op_score_tokens
 );
 
 CREATE OPERATOR <=> (
     LEFTARG = text[],
     RIGHTARG = varchar[],
-    PROCEDURE = psql_bm25s_score_tokens_op
+    PROCEDURE = psql_bm25s_op_score_tokens
 );
 
 CREATE OPERATOR <=> (
     LEFTARG = varchar[],
     RIGHTARG = text[],
-    PROCEDURE = psql_bm25s_score_tokens_op
+    PROCEDURE = psql_bm25s_op_score_tokens
 );
 
 CREATE OPERATOR <=> (
     LEFTARG = varchar[],
     RIGHTARG = varchar[],
-    PROCEDURE = psql_bm25s_score_tokens_op
+    PROCEDURE = psql_bm25s_op_score_tokens
 );
 
 CREATE OPERATOR <=> (
     LEFTARG = text,
     RIGHTARG = text[],
-    PROCEDURE = psql_bm25s_score_scalar_text_op
+    PROCEDURE = psql_bm25s_op_score_scalar_text
 );
 
 CREATE OPERATOR <=> (
     LEFTARG = text,
     RIGHTARG = varchar[],
-    PROCEDURE = psql_bm25s_score_scalar_text_op
+    PROCEDURE = psql_bm25s_op_score_scalar_text
 );
 
 CREATE OPERATOR <=> (
     LEFTARG = varchar,
     RIGHTARG = text[],
-    PROCEDURE = psql_bm25s_score_scalar_text_op
+    PROCEDURE = psql_bm25s_op_score_scalar_text
 );
 
 CREATE OPERATOR <=> (
     LEFTARG = varchar,
     RIGHTARG = varchar[],
-    PROCEDURE = psql_bm25s_score_scalar_text_op
+    PROCEDURE = psql_bm25s_op_score_scalar_text
 );
 
 CREATE OPERATOR @@ (
     LEFTARG = text[],
     RIGHTARG = text,
-    PROCEDURE = psql_bm25s_match_query_tokens_op
+    PROCEDURE = psql_bm25s_op_match_query_tokens
 );
 
 CREATE OPERATOR @@ (
     LEFTARG = varchar[],
     RIGHTARG = text,
-    PROCEDURE = psql_bm25s_match_query_tokens_op
+    PROCEDURE = psql_bm25s_op_match_query_tokens
 );
 
 CREATE OPERATOR @@ (
     LEFTARG = text,
     RIGHTARG = text,
-    PROCEDURE = psql_bm25s_match_query_scalar_op
+    PROCEDURE = psql_bm25s_op_match_query_scalar
 );
 
 CREATE OPERATOR @@ (
     LEFTARG = varchar,
     RIGHTARG = text,
-    PROCEDURE = psql_bm25s_match_query_scalar_op
+    PROCEDURE = psql_bm25s_op_match_query_scalar
 );
 
 CREATE OPERATOR CLASS psql_bm25s_text_array_ops
@@ -848,7 +848,7 @@ CREATE FUNCTION psql_bm25s_search_ids(
     k int4 DEFAULT 10,
     weight_mask real[] DEFAULT NULL
 )
-RETURNS SETOF psql_bm25s_hit
+RETURNS SETOF psql_bm25s_result_hit
 AS 'MODULE_PATHNAME', 'psql_bm25s_search_ids'
 LANGUAGE C STABLE PARALLEL SAFE;
 
@@ -858,7 +858,7 @@ CREATE FUNCTION psql_bm25s_search_tokens(
     k int4 DEFAULT 10,
     weight_mask real[] DEFAULT NULL
 )
-RETURNS SETOF psql_bm25s_hit
+RETURNS SETOF psql_bm25s_result_hit
 AS 'MODULE_PATHNAME', 'psql_bm25s_search_tokens'
 LANGUAGE C STABLE PARALLEL SAFE;
 
@@ -869,7 +869,7 @@ CREATE FUNCTION psql_bm25s_search_field_tokens(
     weights real[] DEFAULT NULL,
     k int4 DEFAULT 10
 )
-RETURNS SETOF psql_bm25s_hit
+RETURNS SETOF psql_bm25s_result_hit
 AS 'MODULE_PATHNAME', 'psql_bm25s_search_field_tokens'
 LANGUAGE C STABLE PARALLEL SAFE;
 
@@ -880,7 +880,7 @@ CREATE FUNCTION psql_bm25s_search_fields_physical(
     weights real[] DEFAULT NULL,
     k int4 DEFAULT 10
 )
-RETURNS SETOF psql_bm25s_hit
+RETURNS SETOF psql_bm25s_result_hit
 LANGUAGE SQL STABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
@@ -904,23 +904,11 @@ CREATE FUNCTION psql_bm25s_search_query(
     stem_english boolean DEFAULT NULL,
     fold_diacritics boolean DEFAULT NULL
 )
-RETURNS SETOF psql_bm25s_hit
+RETURNS SETOF psql_bm25s_result_hit
 AS 'MODULE_PATHNAME', 'psql_bm25s_search_query_cfg'
 LANGUAGE C STABLE PARALLEL SAFE;
 
 
-
-CREATE FUNCTION psql_bm25s_prepare_query(
-    index_name regclass,
-    query_text text,
-    lowercase boolean DEFAULT NULL,
-    stopwords text[] DEFAULT NULL,
-    stem_english boolean DEFAULT NULL,
-    fold_diacritics boolean DEFAULT NULL
-)
-RETURNS psql_bm25s_prepared_query
-AS 'MODULE_PATHNAME', 'psql_bm25s_prepare_query_resolved'
-LANGUAGE C STABLE PARALLEL SAFE;
 
 CREATE FUNCTION psql_bm25s_query(
     index_name regclass,
@@ -930,16 +918,16 @@ CREATE FUNCTION psql_bm25s_query(
     stem_english boolean DEFAULT NULL,
     fold_diacritics boolean DEFAULT NULL
 )
-RETURNS psql_bm25s_prepared_query
+RETURNS psql_bm25s_result_prepared_query
 AS 'MODULE_PATHNAME', 'psql_bm25s_prepare_query_resolved'
 LANGUAGE C STABLE PARALLEL SAFE;
 
 CREATE FUNCTION psql_bm25s_ranked_query(
-    prepared_query psql_bm25s_prepared_query,
+    prepared_query psql_bm25s_result_prepared_query,
     k int4 DEFAULT 10,
     weight_mask real[] DEFAULT NULL
 )
-RETURNS psql_bm25s_ranked_query
+RETURNS psql_bm25s_result_ranked_query
 LANGUAGE SQL IMMUTABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
@@ -948,7 +936,7 @@ AS $$
         psql_bm25s_order_tokens($1),
         $2,
         $3
-    )::psql_bm25s_ranked_query
+    )::psql_bm25s_result_ranked_query
 $$;
 
 CREATE FUNCTION psql_bm25s_ranked_query(
@@ -961,7 +949,7 @@ CREATE FUNCTION psql_bm25s_ranked_query(
     stem_english boolean DEFAULT NULL,
     fold_diacritics boolean DEFAULT NULL
 )
-RETURNS psql_bm25s_ranked_query
+RETURNS psql_bm25s_result_ranked_query
 LANGUAGE SQL STABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
@@ -973,14 +961,14 @@ AS $$
 $$;
 
 CREATE FUNCTION psql_bm25s_weighted_query(
-    prepared_query psql_bm25s_prepared_query,
+    prepared_query psql_bm25s_result_prepared_query,
     weight real DEFAULT 1.0
 )
-RETURNS psql_bm25s_weighted_query
+RETURNS psql_bm25s_result_weighted_query
 LANGUAGE SQL IMMUTABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
-    SELECT ROW($1, COALESCE($2, 1.0))::psql_bm25s_weighted_query
+    SELECT ROW($1, COALESCE($2, 1.0))::psql_bm25s_result_weighted_query
 $$;
 
 CREATE FUNCTION psql_bm25s_weighted_query(
@@ -992,7 +980,7 @@ CREATE FUNCTION psql_bm25s_weighted_query(
     stem_english boolean DEFAULT NULL,
     fold_diacritics boolean DEFAULT NULL
 )
-RETURNS psql_bm25s_weighted_query
+RETURNS psql_bm25s_result_weighted_query
 LANGUAGE SQL STABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
@@ -1011,7 +999,7 @@ CREATE FUNCTION psql_bm25s_weighted_queries(
     stem_english boolean DEFAULT NULL,
     fold_diacritics boolean DEFAULT NULL
 )
-RETURNS psql_bm25s_weighted_query[]
+RETURNS psql_bm25s_result_weighted_query[]
 LANGUAGE SQL STABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
@@ -1028,28 +1016,28 @@ AS $$
             )
             ORDER BY i
         ),
-        ARRAY[]::psql_bm25s_weighted_query[]
+        ARRAY[]::psql_bm25s_result_weighted_query[]
     )
     FROM generate_subscripts(COALESCE(index_names, ARRAY[]::regclass[]), 1) AS i
 $$;
 
 CREATE FUNCTION psql_bm25s_field_query(
     field_name text,
-    weighted_query psql_bm25s_weighted_query
+    weighted_query psql_bm25s_result_weighted_query
 )
-RETURNS psql_bm25s_field_query
+RETURNS psql_bm25s_result_field_query
 LANGUAGE SQL IMMUTABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
-    SELECT ROW($1, $2)::psql_bm25s_field_query
+    SELECT ROW($1, $2)::psql_bm25s_result_field_query
 $$;
 
 CREATE FUNCTION psql_bm25s_field_query(
     field_name text,
-    prepared_query psql_bm25s_prepared_query,
+    prepared_query psql_bm25s_result_prepared_query,
     weight real DEFAULT 1.0
 )
-RETURNS psql_bm25s_field_query
+RETURNS psql_bm25s_result_field_query
 LANGUAGE SQL IMMUTABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
@@ -1069,7 +1057,7 @@ CREATE FUNCTION psql_bm25s_field_query(
     stem_english boolean DEFAULT NULL,
     fold_diacritics boolean DEFAULT NULL
 )
-RETURNS psql_bm25s_field_query
+RETURNS psql_bm25s_result_field_query
 LANGUAGE SQL STABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
@@ -1097,7 +1085,7 @@ CREATE FUNCTION psql_bm25s_field_queries(
     stem_english boolean DEFAULT NULL,
     fold_diacritics boolean DEFAULT NULL
 )
-RETURNS psql_bm25s_field_query[]
+RETURNS psql_bm25s_result_field_query[]
 LANGUAGE SQL STABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
@@ -1115,17 +1103,17 @@ AS $$
             )
             ORDER BY i
         ),
-        ARRAY[]::psql_bm25s_field_query[]
+        ARRAY[]::psql_bm25s_result_field_query[]
     )
     FROM generate_subscripts(COALESCE(index_names, ARRAY[]::regclass[]), 1) AS i
 $$;
 
 CREATE FUNCTION psql_bm25s_search_prepared_query(
-    prepared_query psql_bm25s_prepared_query,
+    prepared_query psql_bm25s_result_prepared_query,
     k int4 DEFAULT 10,
     weight_mask real[] DEFAULT NULL
 )
-RETURNS SETOF psql_bm25s_hit
+RETURNS SETOF psql_bm25s_result_hit
 LANGUAGE SQL STABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
@@ -1145,9 +1133,9 @@ $$;
 
 
 CREATE FUNCTION psql_bm25s_filter_query(
-    ranked_query psql_bm25s_ranked_query
+    ranked_query psql_bm25s_result_ranked_query
 )
-RETURNS psql_bm25s_prepared_query
+RETURNS psql_bm25s_result_prepared_query
 LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
@@ -1155,7 +1143,7 @@ AS $$
 $$;
 
 CREATE FUNCTION psql_bm25s_order_tokens(
-    prepared_query psql_bm25s_prepared_query
+    prepared_query psql_bm25s_result_prepared_query
 )
 RETURNS text[]
 LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
@@ -1171,7 +1159,7 @@ AS $$
 $$;
 
 CREATE FUNCTION psql_bm25s_order_tokens(
-    ranked_query psql_bm25s_ranked_query
+    ranked_query psql_bm25s_result_ranked_query
 )
 RETURNS text[]
 LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
@@ -1197,13 +1185,13 @@ AS $$
     )
 $$;
 CREATE FUNCTION psql_bm25s_fuse_hits(
-    left_hits psql_bm25s_hit[],
+    left_hits psql_bm25s_result_hit[],
     left_weight real,
-    right_hits psql_bm25s_hit[],
+    right_hits psql_bm25s_result_hit[],
     right_weight real,
     k int4 DEFAULT NULL
 )
-RETURNS SETOF psql_bm25s_hit
+RETURNS SETOF psql_bm25s_result_hit
 LANGUAGE SQL IMMUTABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
@@ -1212,14 +1200,14 @@ AS $$
             (h).ctid AS ctid,
             (h).doc_id AS doc_id,
             (h).score::float8 * COALESCE($2, 1.0)::float8 AS score
-        FROM unnest(COALESCE($1, ARRAY[]::psql_bm25s_hit[])) AS h
+        FROM unnest(COALESCE($1, ARRAY[]::psql_bm25s_result_hit[])) AS h
     ),
     right_hits AS (
         SELECT
             (h).ctid AS ctid,
             (h).doc_id AS doc_id,
             (h).score::float8 * COALESCE($4, 1.0)::float8 AS score
-        FROM unnest(COALESCE($3, ARRAY[]::psql_bm25s_hit[])) AS h
+        FROM unnest(COALESCE($3, ARRAY[]::psql_bm25s_result_hit[])) AS h
     ),
     fused AS (
         SELECT
@@ -1246,15 +1234,15 @@ AS $$
 $$;
 
 CREATE FUNCTION psql_bm25s_fuse_hits(
-    hits psql_bm25s_hit[],
+    hits psql_bm25s_result_hit[],
     k int4 DEFAULT NULL
 )
-RETURNS SETOF psql_bm25s_hit
+RETURNS SETOF psql_bm25s_result_hit
 LANGUAGE SQL IMMUTABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
     SELECT (h).ctid, (h).doc_id, (h).score
-    FROM unnest(COALESCE($1, ARRAY[]::psql_bm25s_hit[])) AS h
+    FROM unnest(COALESCE($1, ARRAY[]::psql_bm25s_result_hit[])) AS h
     ORDER BY (h).score DESC, (h).ctid::text
     LIMIT COALESCE($2, COALESCE(cardinality($1), 0))
 $$;
@@ -1272,7 +1260,7 @@ CREATE FUNCTION psql_bm25s_search_fields(
     stem_english boolean DEFAULT NULL,
     fold_diacritics boolean DEFAULT NULL
 )
-RETURNS SETOF psql_bm25s_hit
+RETURNS SETOF psql_bm25s_result_hit
 LANGUAGE SQL STABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
@@ -1306,7 +1294,7 @@ CREATE FUNCTION psql_bm25s_search_fields(
     stem_english boolean DEFAULT NULL,
     fold_diacritics boolean DEFAULT NULL
 )
-RETURNS SETOF psql_bm25s_hit
+RETURNS SETOF psql_bm25s_result_hit
 LANGUAGE SQL STABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
@@ -1328,12 +1316,12 @@ AS $$
 $$;
 
 CREATE FUNCTION psql_bm25s_search_field_queries(
-    field_queries psql_bm25s_field_query[],
+    field_queries psql_bm25s_result_field_query[],
     k int4 DEFAULT 10,
     candidate_k int4 DEFAULT NULL,
     weight_mask real[] DEFAULT NULL
 )
-RETURNS SETOF psql_bm25s_hit
+RETURNS SETOF psql_bm25s_result_hit
 LANGUAGE SQL STABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
@@ -1343,10 +1331,10 @@ AS $$
             ARRAY(
                 SELECT (q).weighted_query
                 FROM unnest(
-                    COALESCE($1, ARRAY[]::psql_bm25s_field_query[])
+                    COALESCE($1, ARRAY[]::psql_bm25s_result_field_query[])
                 ) AS q
             ),
-            ARRAY[]::psql_bm25s_weighted_query[]
+            ARRAY[]::psql_bm25s_result_weighted_query[]
         ),
         $2,
         $3,
@@ -1355,12 +1343,12 @@ AS $$
 $$;
 
 CREATE FUNCTION psql_bm25s_search_weighted_queries(
-    weighted_queries psql_bm25s_weighted_query[],
+    weighted_queries psql_bm25s_result_weighted_query[],
     k int4 DEFAULT 10,
     candidate_k int4 DEFAULT NULL,
     weight_mask real[] DEFAULT NULL
 )
-RETURNS SETOF psql_bm25s_hit
+RETURNS SETOF psql_bm25s_result_hit
 LANGUAGE SQL STABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
@@ -1368,7 +1356,7 @@ AS $$
         SELECT
             (q).prepared_query AS prepared_query,
             COALESCE((q).weight, 1.0)::float8 AS weight
-        FROM unnest(COALESCE($1, ARRAY[]::psql_bm25s_weighted_query[])) AS q
+        FROM unnest(COALESCE($1, ARRAY[]::psql_bm25s_result_weighted_query[])) AS q
     ),
     hits AS (
         SELECT
@@ -1397,13 +1385,13 @@ AS $$
 $$;
 
 CREATE FUNCTION psql_bm25s_search_weighted_queries(
-    weighted_queries psql_bm25s_weighted_query[],
+    weighted_queries psql_bm25s_result_weighted_query[],
     query_text text,
     k int4 DEFAULT 10,
     candidate_k int4 DEFAULT NULL,
     weight_mask real[] DEFAULT NULL
 )
-RETURNS SETOF psql_bm25s_hit
+RETURNS SETOF psql_bm25s_result_hit
 LANGUAGE SQL STABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
@@ -1420,7 +1408,7 @@ AS $$
                 ((q).prepared_query).fold_diacritics
             )
             FROM unnest(
-                COALESCE($1, ARRAY[]::psql_bm25s_weighted_query[])
+                COALESCE($1, ARRAY[]::psql_bm25s_result_weighted_query[])
             ) AS q
         ),
         $3,
@@ -1438,7 +1426,7 @@ CREATE FUNCTION psql_bm25s_hybrid_candidate(
     normalizer text DEFAULT 'identity',
     direction text DEFAULT 'higher_is_better'
 )
-RETURNS psql_bm25s_hybrid_candidate
+RETURNS psql_bm25s_result_hybrid_candidate
 LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
@@ -1471,7 +1459,7 @@ BEGIN
         COALESCE($5, 1.0),
         normalized_normalizer,
         normalized_direction
-    )::psql_bm25s_hybrid_candidate;
+    )::psql_bm25s_result_hybrid_candidate;
 END;
 $$;
 
@@ -1483,7 +1471,7 @@ CREATE FUNCTION psql_bm25s_hybrid_bm25_candidate(
     weight real DEFAULT 1.0,
     normalizer text DEFAULT 'identity'
 )
-RETURNS psql_bm25s_hybrid_candidate
+RETURNS psql_bm25s_result_hybrid_candidate
 LANGUAGE SQL IMMUTABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
@@ -1506,7 +1494,7 @@ CREATE FUNCTION psql_bm25s_hybrid_vector_candidate(
     weight real DEFAULT 1.0,
     normalizer text DEFAULT 'negative_distance'
 )
-RETURNS psql_bm25s_hybrid_candidate
+RETURNS psql_bm25s_result_hybrid_candidate
 LANGUAGE SQL IMMUTABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
@@ -1533,7 +1521,7 @@ CREATE FUNCTION psql_bm25s_hybrid_bm25_candidates(
     stem_english boolean DEFAULT NULL,
     fold_diacritics boolean DEFAULT NULL
 )
-RETURNS SETOF psql_bm25s_hybrid_candidate
+RETURNS SETOF psql_bm25s_result_hybrid_candidate
 LANGUAGE SQL STABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
@@ -1554,27 +1542,27 @@ AS $$
 $$;
 
 CREATE FUNCTION psql_bm25s_hybrid_fuse_candidates(
-    candidates psql_bm25s_hybrid_candidate[],
+    candidates psql_bm25s_result_hybrid_candidate[],
     k int4 DEFAULT 10,
     fusion text DEFAULT 'rrf',
     rrf_k real DEFAULT 60.0,
     epsilon real DEFAULT 0.000001
 )
-RETURNS SETOF psql_bm25s_hybrid_hit
+RETURNS SETOF psql_bm25s_result_hybrid_hit
 AS 'MODULE_PATHNAME', 'psql_bm25s_hybrid_fuse_candidates'
 LANGUAGE C STABLE PARALLEL SAFE;
 
-CREATE FUNCTION psql_bm25s_match_prepared_query_op(
+CREATE FUNCTION psql_bm25s_op_match_prepared_query(
     doc_tokens text[],
-    prepared_query psql_bm25s_prepared_query
+    prepared_query psql_bm25s_result_prepared_query
 )
 RETURNS boolean
 AS 'MODULE_PATHNAME', 'psql_bm25s_match_prepared_query_op'
 LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
 
-CREATE FUNCTION psql_bm25s_match_prepared_query_op(
+CREATE FUNCTION psql_bm25s_op_match_prepared_query(
     doc_tokens varchar[],
-    prepared_query psql_bm25s_prepared_query
+    prepared_query psql_bm25s_result_prepared_query
 )
 RETURNS boolean
 AS 'MODULE_PATHNAME', 'psql_bm25s_match_prepared_query_op'
@@ -1582,13 +1570,13 @@ LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
 
 CREATE FUNCTION psql_bm25s_match_prepared_query(
     doc_tokens text[],
-    prepared_query psql_bm25s_prepared_query
+    prepared_query psql_bm25s_result_prepared_query
 )
 RETURNS boolean
 LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
-    SELECT psql_bm25s_match_prepared_query_op(
+    SELECT psql_bm25s_op_match_prepared_query(
         $1,
         $2
     )
@@ -1596,13 +1584,13 @@ $$;
 
 CREATE FUNCTION psql_bm25s_match_prepared_query(
     doc_tokens varchar[],
-    prepared_query psql_bm25s_prepared_query
+    prepared_query psql_bm25s_result_prepared_query
 )
 RETURNS boolean
 LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
-    SELECT psql_bm25s_match_prepared_query_op(
+    SELECT psql_bm25s_op_match_prepared_query(
         $1,
         $2
     )
@@ -1610,7 +1598,7 @@ $$;
 
 CREATE FUNCTION psql_bm25s_match_prepared_query(
     doc_text text,
-    prepared_query psql_bm25s_prepared_query
+    prepared_query psql_bm25s_result_prepared_query
 )
 RETURNS boolean
 LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
@@ -1630,7 +1618,7 @@ $$;
 
 CREATE FUNCTION psql_bm25s_match_prepared_query(
     doc_text varchar,
-    prepared_query psql_bm25s_prepared_query
+    prepared_query psql_bm25s_result_prepared_query
 )
 RETURNS boolean
 LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
@@ -1724,9 +1712,9 @@ AS $$
     )
 $$;
 
-CREATE FUNCTION psql_bm25s_match_prepared_query_scalar_op(
+CREATE FUNCTION psql_bm25s_op_match_prepared_query_scalar(
     doc_text text,
-    prepared_query psql_bm25s_prepared_query
+    prepared_query psql_bm25s_result_prepared_query
 )
 RETURNS boolean
 LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
@@ -1744,9 +1732,9 @@ AS $$
     )
 $$;
 
-CREATE FUNCTION psql_bm25s_match_prepared_query_scalar_op(
+CREATE FUNCTION psql_bm25s_op_match_prepared_query_scalar(
     doc_text varchar,
-    prepared_query psql_bm25s_prepared_query
+    prepared_query psql_bm25s_result_prepared_query
 )
 RETURNS boolean
 LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
@@ -1766,43 +1754,43 @@ $$;
 
 CREATE OPERATOR @@@ (
     LEFTARG = text[],
-    RIGHTARG = psql_bm25s_prepared_query,
-    PROCEDURE = psql_bm25s_match_prepared_query_op
+    RIGHTARG = psql_bm25s_result_prepared_query,
+    PROCEDURE = psql_bm25s_op_match_prepared_query
 );
 
 CREATE OPERATOR @@@ (
     LEFTARG = varchar[],
-    RIGHTARG = psql_bm25s_prepared_query,
-    PROCEDURE = psql_bm25s_match_prepared_query_op
+    RIGHTARG = psql_bm25s_result_prepared_query,
+    PROCEDURE = psql_bm25s_op_match_prepared_query
 );
 
 CREATE OPERATOR @@@ (
     LEFTARG = text,
-    RIGHTARG = psql_bm25s_prepared_query,
-    PROCEDURE = psql_bm25s_match_prepared_query_scalar_op
+    RIGHTARG = psql_bm25s_result_prepared_query,
+    PROCEDURE = psql_bm25s_op_match_prepared_query_scalar
 );
 
 CREATE OPERATOR @@@ (
     LEFTARG = varchar,
-    RIGHTARG = psql_bm25s_prepared_query,
-    PROCEDURE = psql_bm25s_match_prepared_query_scalar_op
+    RIGHTARG = psql_bm25s_result_prepared_query,
+    PROCEDURE = psql_bm25s_op_match_prepared_query_scalar
 );
 
 ALTER OPERATOR FAMILY psql_bm25s_text_array_ops USING psql_bm25s
-    ADD OPERATOR 1 @@@ (text[], psql_bm25s_prepared_query);
+    ADD OPERATOR 1 @@@ (text[], psql_bm25s_result_prepared_query);
 
 ALTER OPERATOR FAMILY psql_bm25s_varchar_array_ops USING psql_bm25s
-    ADD OPERATOR 1 @@@ (varchar[], psql_bm25s_prepared_query);
+    ADD OPERATOR 1 @@@ (varchar[], psql_bm25s_result_prepared_query);
 
 ALTER OPERATOR FAMILY psql_bm25s_text_ops USING psql_bm25s
-    ADD OPERATOR 1 @@@ (text, psql_bm25s_prepared_query);
+    ADD OPERATOR 1 @@@ (text, psql_bm25s_result_prepared_query);
 
 ALTER OPERATOR FAMILY psql_bm25s_varchar_ops USING psql_bm25s
-    ADD OPERATOR 1 @@@ (varchar, psql_bm25s_prepared_query);
+    ADD OPERATOR 1 @@@ (varchar, psql_bm25s_result_prepared_query);
 
 CREATE FUNCTION psql_bm25s_score_prepared_query(
     doc_tokens text[],
-    prepared_query psql_bm25s_prepared_query
+    prepared_query psql_bm25s_result_prepared_query
 )
 RETURNS float8
 LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
@@ -1820,14 +1808,14 @@ AS $$
     SELECT CASE
         WHEN COALESCE(array_ndims($1), 0) <> 1 THEN 0::float8
         WHEN COALESCE(array_ndims(tokens), 0) <> 1 THEN 0::float8
-        ELSE -psql_bm25s_score_tokens_op($1, tokens)
+        ELSE -psql_bm25s_op_score_tokens($1, tokens)
     END
     FROM query_tokens
 $$;
 
 CREATE FUNCTION psql_bm25s_score_prepared_query(
     doc_tokens varchar[],
-    prepared_query psql_bm25s_prepared_query
+    prepared_query psql_bm25s_result_prepared_query
 )
 RETURNS float8
 LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
@@ -1845,14 +1833,14 @@ AS $$
     SELECT CASE
         WHEN COALESCE(array_ndims($1), 0) <> 1 THEN 0::float8
         WHEN COALESCE(array_ndims(tokens), 0) <> 1 THEN 0::float8
-        ELSE -psql_bm25s_score_tokens_op($1, tokens)
+        ELSE -psql_bm25s_op_score_tokens($1, tokens)
     END
     FROM query_tokens
 $$;
 
 CREATE FUNCTION psql_bm25s_score_prepared_query(
     doc_text text,
-    prepared_query psql_bm25s_prepared_query
+    prepared_query psql_bm25s_result_prepared_query
 )
 RETURNS float8
 LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
@@ -1872,7 +1860,7 @@ $$;
 
 CREATE FUNCTION psql_bm25s_score_prepared_query(
     doc_text varchar,
-    prepared_query psql_bm25s_prepared_query
+    prepared_query psql_bm25s_result_prepared_query
 )
 RETURNS float8
 LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE

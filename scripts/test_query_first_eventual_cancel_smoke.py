@@ -124,7 +124,7 @@ def start_maintenance(args: argparse.Namespace) -> tuple[subprocess.Popen[str], 
         stderr = proc.stderr.read() if proc.stderr is not None else ''
         raise RuntimeError(f'could not read maintenance backend pid: {stderr}')
     proc.stdin.write(
-        'SELECT public.psql_bm25s_try_maintain_index('
+        'SELECT public.psql_bm25s_index_try_maintain('
         f"'{SCHEMA}.docs_bm25_idx'::regclass);\n"
     )
     proc.stdin.flush()
@@ -192,7 +192,7 @@ def maintain_until_clean(args: argparse.Namespace) -> str:
         last_result = scalar_sql(
             args,
             (
-                'SELECT public.psql_bm25s_try_maintain_index('
+                'SELECT public.psql_bm25s_index_try_maintain('
                 f"'{SCHEMA}.docs_bm25_idx'::regclass);"
             ),
         )

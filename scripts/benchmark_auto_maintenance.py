@@ -260,7 +260,7 @@ def main() -> None:
             )
 
             cur.execute(
-                "SELECT public.psql_bm25s_refresh_index('docs_manual_bm25_idx'::regclass)"
+                "SELECT public.psql_bm25s_index_refresh('docs_manual_bm25_idx'::regclass)"
             )
             manual_after_insert = measure_query(cur, 'docs_manual_bm25_idx', queries)
             auto_after_insert = measure_query(cur, 'docs_auto_bm25_idx', queries)
@@ -299,7 +299,7 @@ def main() -> None:
             )
 
             cur.execute(
-                "SELECT public.psql_bm25s_refresh_index('docs_manual_bm25_idx'::regclass)"
+                "SELECT public.psql_bm25s_index_refresh('docs_manual_bm25_idx'::regclass)"
             )
             manual_after_update = measure_query(cur, 'docs_manual_bm25_idx', queries)
             auto_after_update = measure_query(cur, 'docs_auto_bm25_idx', queries)
@@ -344,7 +344,7 @@ def main() -> None:
             )
 
             cur.execute(
-                "SELECT public.psql_bm25s_refresh_index('docs_manual_bm25_idx'::regclass)"
+                "SELECT public.psql_bm25s_index_refresh('docs_manual_bm25_idx'::regclass)"
             )
             manual_after_delete_refresh = measure_query(
                 cur,

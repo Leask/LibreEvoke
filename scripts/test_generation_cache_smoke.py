@@ -177,7 +177,7 @@ def assert_generation_key_changes_across_backends(args: argparse.Namespace) -> N
     run_psql(
         args,
         (
-            'SELECT public.psql_bm25s_try_maintain_index('
+            'SELECT public.psql_bm25s_index_try_maintain('
             f"'{SCHEMA}.docs_bm25_idx'::regclass);"
         ),
         raw=True,

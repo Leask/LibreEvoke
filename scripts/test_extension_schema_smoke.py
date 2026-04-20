@@ -188,7 +188,7 @@ def wrapper_smoke_sql(version_sql: str, upgrade_sql: str = '') -> str:
                 'alpha',
                 1.0
             )
-        ]::ext.psql_bm25s_weighted_query[],
+        ]::ext.psql_bm25s_result_weighted_query[],
         2,
         10,
         NULL
@@ -227,7 +227,7 @@ def wrapper_smoke_sql(version_sql: str, upgrade_sql: str = '') -> str:
                 1.0,
                 'minmax'
             )
-        ]::ext.psql_bm25s_hybrid_candidate[],
+        ]::ext.psql_bm25s_result_hybrid_candidate[],
         2,
         'score'
     ) h;
@@ -242,7 +242,7 @@ def wrapper_smoke_sql(version_sql: str, upgrade_sql: str = '') -> str:
     DECLARE
         explain_result jsonb;
     BEGIN
-        explain_result := ext.psql_bm25s_explain_fast_path(
+        explain_result := ext.psql_bm25s_fast_path_explain(
             'public.docs_body_idx'::regclass,
             $q$SELECT *
               FROM docs
@@ -250,7 +250,7 @@ def wrapper_smoke_sql(version_sql: str, upgrade_sql: str = '') -> str:
         );
         IF NOT explain_result ? 'used_psql_bm25s_index' THEN
             RAISE EXCEPTION
-                'psql_bm25s_explain_fast_path returned unexpected JSON: %',
+                'psql_bm25s_fast_path_explain returned unexpected JSON: %',
                 explain_result;
         END IF;
     END;

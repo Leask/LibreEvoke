@@ -21,8 +21,8 @@ de-duplication, fusion, and ordering step.
 The current implementation includes the pieces needed for production-style
 hybrid ranking experiments inside PostgreSQL:
 
-- A generic candidate type, `psql_bm25s_hybrid_candidate`.
-- A generic hit type, `psql_bm25s_hybrid_hit`.
+- A generic candidate type, `psql_bm25s_result_hybrid_candidate`.
+- A generic hit type, `psql_bm25s_result_hybrid_hit`.
 - BM25 candidate constructors and a direct BM25 index adapter.
 - Vector candidate constructors that accept ordinary SQL distances.
 - A public C-backed fusion function,
@@ -48,7 +48,7 @@ The public fusion function accepts an array of candidate rows:
 
 ```sql
 psql_bm25s_hybrid_fuse_candidates(
-    candidates psql_bm25s_hybrid_candidate[],
+    candidates psql_bm25s_result_hybrid_candidate[],
     k integer,
     fusion text DEFAULT 'rrf',
     rrf_k real DEFAULT 60,

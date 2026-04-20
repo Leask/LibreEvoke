@@ -155,8 +155,8 @@ The key includes:
 - document count;
 - pending delta counters.
 
-`REINDEX`, `psql_bm25s_refresh_index(...)`,
-`psql_bm25s_maintain_index(...)`, and staged eventual maintenance all produce
+`REINDEX`, `psql_bm25s_index_refresh(...)`,
+`psql_bm25s_index_maintain(...)`, and staged eventual maintenance all produce
 a new observable generation key.
 
 ## Operational APIs

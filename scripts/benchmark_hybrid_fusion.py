@@ -201,7 +201,7 @@ def sql_variants(
                             %(query)s::text,
                             1.0
                         )
-                    ]::public.psql_bm25s_weighted_query[],
+                    ]::public.psql_bm25s_result_weighted_query[],
                     {k},
                     {candidate_k},
                     NULL::real[]
