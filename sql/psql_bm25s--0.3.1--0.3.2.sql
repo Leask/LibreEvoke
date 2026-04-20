@@ -715,52 +715,6 @@ DROP FUNCTION IF EXISTS psql_bm25s_hybrid_fuse_candidates_sql_reference(
     real
 );
 
-CREATE OR REPLACE FUNCTION psql_bm25s_hybrid_candidate(
-    source_name text,
-    ctid tid,
-    raw_value real,
-    source_rank int4,
-    weight real DEFAULT 1.0,
-    normalizer text DEFAULT 'identity',
-    direction text DEFAULT 'higher_is_better'
-)
-RETURNS psql_bm25s_result_hybrid_candidate
-LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE
-SET search_path FROM CURRENT
-AS $$
-DECLARE
-    normalized_normalizer text := lower(COALESCE($6, 'identity'));
-    normalized_direction text := lower(COALESCE($7, 'higher_is_better'));
-BEGIN
-    IF normalized_normalizer NOT IN (
-        'identity',
-        'negative_distance',
-        'inverse_distance',
-        'minmax',
-        'zscore',
-        'rank'
-    ) THEN
-        RAISE EXCEPTION 'unsupported psql_bm25s hybrid normalizer: %',
-            $6
-            USING HINT = 'Use identity, negative_distance, inverse_distance, minmax, zscore, or rank.';
-    END IF;
-    IF normalized_direction NOT IN ('higher_is_better', 'lower_is_better') THEN
-        RAISE EXCEPTION 'unsupported psql_bm25s hybrid direction: %',
-            $7
-            USING HINT = 'Use higher_is_better or lower_is_better.';
-    END IF;
-    RETURN ROW(
-        COALESCE(NULLIF($1, ''), 'source'),
-        $2,
-        $3,
-        $4,
-        COALESCE($5, 1.0),
-        normalized_normalizer,
-        normalized_direction
-    )::psql_bm25s_result_hybrid_candidate;
-END;
-$$;
-
 DROP FUNCTION IF EXISTS psql_bm25s_hybrid_check_fusion(text);
 DROP FUNCTION IF EXISTS psql_bm25s_hybrid_check_normalizer(text);
 DROP FUNCTION IF EXISTS psql_bm25s_hybrid_check_direction(text);
@@ -1358,18 +1312,6 @@ $$;
 
 DROP FUNCTION IF EXISTS psql_bm25s_prepare_query(regclass, text, boolean, text[], boolean, boolean);
 
-CREATE OR REPLACE FUNCTION psql_bm25s_prepared_query(
-    index_name regclass,
-    query_text text,
-    lowercase boolean DEFAULT NULL,
-    stopwords text[] DEFAULT NULL,
-    stem_english boolean DEFAULT NULL,
-    fold_diacritics boolean DEFAULT NULL
-)
-RETURNS psql_bm25s_result_prepared_query
-AS 'MODULE_PATHNAME', 'psql_bm25s_prepare_query_resolved'
-LANGUAGE C STABLE PARALLEL SAFE;
-
 ALTER FUNCTION psql_bm25s_score_ids_op(int4[], int4[])
     RENAME TO psql_bm25s_op_score_ids;
 
@@ -1513,84 +1455,6 @@ AS $$
         psql_bm25s_tokenize_text($1::text, true, NULL, false, false),
         $2
     )
-$$;
-
-CREATE OR REPLACE FUNCTION psql_bm25s_match_prepared_query(
-    doc_tokens text[],
-    prepared_query psql_bm25s_result_prepared_query
-)
-RETURNS boolean
-LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
-SET search_path FROM CURRENT
-AS $$
-    SELECT psql_bm25s_op_match_prepared_query(
-        $1,
-        $2
-    )
-$$;
-
-CREATE OR REPLACE FUNCTION psql_bm25s_match_prepared_query(
-    doc_tokens varchar[],
-    prepared_query psql_bm25s_result_prepared_query
-)
-RETURNS boolean
-LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
-SET search_path FROM CURRENT
-AS $$
-    SELECT psql_bm25s_op_match_prepared_query(
-        $1,
-        $2
-    )
-$$;
-
-CREATE OR REPLACE FUNCTION psql_bm25s_score_prepared_query(
-    doc_tokens text[],
-    prepared_query psql_bm25s_result_prepared_query
-)
-RETURNS float8
-LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
-SET search_path FROM CURRENT
-AS $$
-    WITH query_tokens AS (
-        SELECT psql_bm25s_tokenize_text(
-            ($2).query_text,
-            ($2).lowercase,
-            ($2).stopwords,
-            ($2).stem_english,
-            ($2).fold_diacritics
-        ) AS tokens
-    )
-    SELECT CASE
-        WHEN COALESCE(array_ndims($1), 0) <> 1 THEN 0::float8
-        WHEN COALESCE(array_ndims(tokens), 0) <> 1 THEN 0::float8
-        ELSE -psql_bm25s_op_score_tokens($1, tokens)
-    END
-    FROM query_tokens
-$$;
-
-CREATE OR REPLACE FUNCTION psql_bm25s_score_prepared_query(
-    doc_tokens varchar[],
-    prepared_query psql_bm25s_result_prepared_query
-)
-RETURNS float8
-LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
-SET search_path FROM CURRENT
-AS $$
-    WITH query_tokens AS (
-        SELECT psql_bm25s_tokenize_text(
-            ($2).query_text,
-            ($2).lowercase,
-            ($2).stopwords,
-            ($2).stem_english,
-            ($2).fold_diacritics
-        ) AS tokens
-    )
-    SELECT CASE
-        WHEN COALESCE(array_ndims($1), 0) <> 1 THEN 0::float8
-        WHEN COALESCE(array_ndims(tokens), 0) <> 1 THEN 0::float8
-        ELSE -psql_bm25s_op_score_tokens($1, tokens)
-    END
-    FROM query_tokens
 $$;
 
 -- Refresh result-type SQL wrappers after type renames.
