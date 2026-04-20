@@ -203,7 +203,7 @@ def run_smoke(args: argparse.Namespace, pgdata: Path, port: int) -> None:
         port,
         '''
         SELECT count(*)
-        FROM public.psql_bm25s_search_query_cfg(
+        FROM public.psql_bm25s_search_query(
             'docs_bm25_idx'::regclass,
             'shared',
             10,
@@ -238,7 +238,7 @@ def run_smoke(args: argparse.Namespace, pgdata: Path, port: int) -> None:
         port,
         '''
         SELECT count(*)
-        FROM public.psql_bm25s_search_query_cfg(
+        FROM public.psql_bm25s_search_query(
             'docs_bm25_idx'::regclass,
             'preload',
             10,

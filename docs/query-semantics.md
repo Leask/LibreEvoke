@@ -35,7 +35,7 @@ Supported behavior:
 - legacy `term`, `+required`, `-excluded`, `prefix*`
 - precedence-aware `AND`, `OR`, `NOT`
 - parenthesized grouping
-- optional query-time normalization in `_cfg(...)`
+- optional query-time normalization through helper arguments
 
 Grouped boolean and phrase queries are exact, but may be slower because
 they can use bounded verification over ranked candidates.
@@ -44,7 +44,7 @@ they can use bounded verification over ranked candidates.
 
 `psql_bm25s_prepare_query(...)` creates an explicit index-bound query
 value for the same raw-query surface used by
-`psql_bm25s_search_query_cfg(...)`.
+`psql_bm25s_search_query(...)`.
 
 `psql_bm25s_query(...)` is the shorter SQL-facing alias for the same
 prepared query value.

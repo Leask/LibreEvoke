@@ -210,6 +210,356 @@ DROP FUNCTION IF EXISTS psql_bm25s_score_query_tokens(
     boolean
 );
 
+DROP FUNCTION IF EXISTS psql_bm25s_search_query(
+    regclass,
+    text,
+    int4,
+    real[]
+);
+
+DROP FUNCTION IF EXISTS psql_bm25s_search_query_cfg(
+    regclass,
+    text,
+    int4,
+    real[],
+    boolean,
+    text[],
+    boolean,
+    boolean
+);
+
+CREATE FUNCTION psql_bm25s_search_query(
+    index_name regclass,
+    query_text text,
+    k int4 DEFAULT 10,
+    weight_mask real[] DEFAULT NULL,
+    lowercase boolean DEFAULT NULL,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
+)
+RETURNS SETOF psql_bm25s_hit
+AS 'MODULE_PATHNAME', 'psql_bm25s_search_query_cfg'
+LANGUAGE C STABLE PARALLEL SAFE;
+
+DROP FUNCTION IF EXISTS psql_bm25s_highlight_tokens(
+    text[],
+    text,
+    text,
+    text
+);
+
+DROP FUNCTION IF EXISTS psql_bm25s_highlight_tokens(
+    varchar[],
+    text,
+    text,
+    text
+);
+
+DROP FUNCTION IF EXISTS psql_bm25s_highlight_tokens(
+    text,
+    text,
+    text,
+    text
+);
+
+DROP FUNCTION IF EXISTS psql_bm25s_highlight_tokens(
+    varchar,
+    text,
+    text,
+    text
+);
+
+DROP FUNCTION IF EXISTS psql_bm25s_highlight_tokens_cfg(
+    text[],
+    text,
+    text,
+    text,
+    boolean,
+    text[],
+    boolean,
+    boolean
+);
+
+DROP FUNCTION IF EXISTS psql_bm25s_highlight_tokens_cfg(
+    varchar[],
+    text,
+    text,
+    text,
+    boolean,
+    text[],
+    boolean,
+    boolean
+);
+
+DROP FUNCTION IF EXISTS psql_bm25s_highlight_tokens_cfg(
+    text,
+    text,
+    text,
+    text,
+    boolean,
+    text[],
+    boolean,
+    boolean
+);
+
+DROP FUNCTION IF EXISTS psql_bm25s_highlight_tokens_cfg(
+    varchar,
+    text,
+    text,
+    text,
+    boolean,
+    text[],
+    boolean,
+    boolean
+);
+
+CREATE FUNCTION psql_bm25s_highlight_tokens(
+    doc_tokens text[],
+    query_text text,
+    start_tag text DEFAULT '<b>',
+    end_tag text DEFAULT '</b>',
+    lowercase boolean DEFAULT false,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT false,
+    fold_diacritics boolean DEFAULT false
+)
+RETURNS text
+AS 'MODULE_PATHNAME', 'psql_bm25s_highlight_tokens_cfg'
+LANGUAGE C IMMUTABLE PARALLEL SAFE;
+
+CREATE FUNCTION psql_bm25s_highlight_tokens(
+    doc_tokens varchar[],
+    query_text text,
+    start_tag text DEFAULT '<b>',
+    end_tag text DEFAULT '</b>',
+    lowercase boolean DEFAULT false,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT false,
+    fold_diacritics boolean DEFAULT false
+)
+RETURNS text
+AS 'MODULE_PATHNAME', 'psql_bm25s_highlight_tokens_cfg'
+LANGUAGE C IMMUTABLE PARALLEL SAFE;
+
+CREATE FUNCTION psql_bm25s_highlight_tokens(
+    doc_text text,
+    query_text text,
+    start_tag text DEFAULT '<b>',
+    end_tag text DEFAULT '</b>',
+    lowercase boolean DEFAULT false,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT false,
+    fold_diacritics boolean DEFAULT false
+)
+RETURNS text
+LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT psql_bm25s_highlight_tokens(
+        psql_bm25s_tokenize_text($1, $5, $6, $7, $8),
+        $2,
+        $3,
+        $4,
+        $5,
+        $6,
+        $7,
+        $8
+    )
+$$;
+
+CREATE FUNCTION psql_bm25s_highlight_tokens(
+    doc_text varchar,
+    query_text text,
+    start_tag text DEFAULT '<b>',
+    end_tag text DEFAULT '</b>',
+    lowercase boolean DEFAULT false,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT false,
+    fold_diacritics boolean DEFAULT false
+)
+RETURNS text
+LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT psql_bm25s_highlight_tokens(
+        psql_bm25s_tokenize_text($1::text, $5, $6, $7, $8),
+        $2,
+        $3,
+        $4,
+        $5,
+        $6,
+        $7,
+        $8
+    )
+$$;
+
+DROP FUNCTION IF EXISTS psql_bm25s_snippet_tokens(
+    text[],
+    text,
+    int4,
+    text,
+    text
+);
+
+DROP FUNCTION IF EXISTS psql_bm25s_snippet_tokens(
+    varchar[],
+    text,
+    int4,
+    text,
+    text
+);
+
+DROP FUNCTION IF EXISTS psql_bm25s_snippet_tokens(
+    text,
+    text,
+    int4,
+    text,
+    text
+);
+
+DROP FUNCTION IF EXISTS psql_bm25s_snippet_tokens(
+    varchar,
+    text,
+    int4,
+    text,
+    text
+);
+
+DROP FUNCTION IF EXISTS psql_bm25s_snippet_tokens_cfg(
+    text[],
+    text,
+    int4,
+    text,
+    text,
+    boolean,
+    text[],
+    boolean,
+    boolean
+);
+
+DROP FUNCTION IF EXISTS psql_bm25s_snippet_tokens_cfg(
+    varchar[],
+    text,
+    int4,
+    text,
+    text,
+    boolean,
+    text[],
+    boolean,
+    boolean
+);
+
+DROP FUNCTION IF EXISTS psql_bm25s_snippet_tokens_cfg(
+    text,
+    text,
+    int4,
+    text,
+    text,
+    boolean,
+    text[],
+    boolean,
+    boolean
+);
+
+DROP FUNCTION IF EXISTS psql_bm25s_snippet_tokens_cfg(
+    varchar,
+    text,
+    int4,
+    text,
+    text,
+    boolean,
+    text[],
+    boolean,
+    boolean
+);
+
+CREATE FUNCTION psql_bm25s_snippet_tokens(
+    doc_tokens text[],
+    query_text text,
+    max_tokens int4 DEFAULT 24,
+    start_tag text DEFAULT '<b>',
+    end_tag text DEFAULT '</b>',
+    lowercase boolean DEFAULT false,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT false,
+    fold_diacritics boolean DEFAULT false
+)
+RETURNS text
+AS 'MODULE_PATHNAME', 'psql_bm25s_snippet_tokens_cfg'
+LANGUAGE C IMMUTABLE PARALLEL SAFE;
+
+CREATE FUNCTION psql_bm25s_snippet_tokens(
+    doc_tokens varchar[],
+    query_text text,
+    max_tokens int4 DEFAULT 24,
+    start_tag text DEFAULT '<b>',
+    end_tag text DEFAULT '</b>',
+    lowercase boolean DEFAULT false,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT false,
+    fold_diacritics boolean DEFAULT false
+)
+RETURNS text
+AS 'MODULE_PATHNAME', 'psql_bm25s_snippet_tokens_cfg'
+LANGUAGE C IMMUTABLE PARALLEL SAFE;
+
+CREATE FUNCTION psql_bm25s_snippet_tokens(
+    doc_text text,
+    query_text text,
+    max_tokens int4 DEFAULT 24,
+    start_tag text DEFAULT '<b>',
+    end_tag text DEFAULT '</b>',
+    lowercase boolean DEFAULT false,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT false,
+    fold_diacritics boolean DEFAULT false
+)
+RETURNS text
+LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT psql_bm25s_snippet_tokens(
+        psql_bm25s_tokenize_text($1, $6, $7, $8, $9),
+        $2,
+        $3,
+        $4,
+        $5,
+        $6,
+        $7,
+        $8,
+        $9
+    )
+$$;
+
+CREATE FUNCTION psql_bm25s_snippet_tokens(
+    doc_text varchar,
+    query_text text,
+    max_tokens int4 DEFAULT 24,
+    start_tag text DEFAULT '<b>',
+    end_tag text DEFAULT '</b>',
+    lowercase boolean DEFAULT false,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT false,
+    fold_diacritics boolean DEFAULT false
+)
+RETURNS text
+LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT psql_bm25s_snippet_tokens(
+        psql_bm25s_tokenize_text($1::text, $6, $7, $8, $9),
+        $2,
+        $3,
+        $4,
+        $5,
+        $6,
+        $7,
+        $8,
+        $9
+    )
+$$;
+
 DROP FUNCTION IF EXISTS psql_bm25s_hybrid_fuse_candidates_sql_reference(
     psql_bm25s_hybrid_candidate[],
     int4,

@@ -19452,10 +19452,14 @@ psql_bm25s_search_query_cfg(PG_FUNCTION_ARGS)
         text *query_text = PG_GETARG_TEXT_PP(1);
         int32 k = PG_GETARG_INT32(2);
         ArrayType *weight_mask = PG_ARGISNULL(3) ? NULL : PG_GETARG_ARRAYTYPE_P(3);
-        bool lowercase = PG_GETARG_BOOL(4);
+        bool lowercase_isnull = PG_ARGISNULL(4);
+        bool lowercase = lowercase_isnull ? false : PG_GETARG_BOOL(4);
+        bool stopwords_isnull = PG_ARGISNULL(5);
         ArrayType *stopwords_array = PG_ARGISNULL(5) ? NULL : PG_GETARG_ARRAYTYPE_P(5);
-        bool stem_english = PG_ARGISNULL(6) ? false : PG_GETARG_BOOL(6);
-        bool fold_diacritics = PG_ARGISNULL(7) ? false : PG_GETARG_BOOL(7);
+        bool stem_english_isnull = PG_ARGISNULL(6);
+        bool stem_english = stem_english_isnull ? false : PG_GETARG_BOOL(6);
+        bool fold_diacritics_isnull = PG_ARGISNULL(7);
+        bool fold_diacritics = fold_diacritics_isnull ? false : PG_GETARG_BOOL(7);
         Relation indexRelation;
         Relation heapRelation;
         psql_bm25s_am_cache_entry *entry;
@@ -19474,22 +19478,85 @@ psql_bm25s_search_query_cfg(PG_FUNCTION_ARGS)
         oldcontext = MemoryContextSwitchTo(funcctx->multi_call_memory_ctx);
         state = palloc0(sizeof(*state));
 
-        psql_bm25s_am_read_text_options(
-            lowercase,
-            stem_english,
-            fold_diacritics,
-            stopwords_array,
-            &options,
-            &stopwords,
-            &stopword_len
-        );
-
         indexRelation = index_open(index_oid, AccessShareLock);
         psql_bm25s_am_require_index_relation(indexRelation);
         source_type = psql_bm25s_am_require_textlike_source_type(
             indexRelation,
             "psql_bm25s raw queries require a text[], varchar[], text, or varchar index"
         );
+
+        if (psql_bm25s_am_source_type_is_scalar_text(source_type) &&
+            (lowercase_isnull ||
+             stopwords_isnull ||
+             stem_english_isnull ||
+             fold_diacritics_isnull))
+        {
+            psql_bm25s_text_options index_options;
+            char **index_stopwords = NULL;
+            size_t index_stopword_len = 0;
+
+            psql_bm25s_am_read_index_text_options(
+                indexRelation,
+                &index_options,
+                &index_stopwords,
+                &index_stopword_len
+            );
+            if (lowercase_isnull)
+            {
+                lowercase = index_options.lowercase;
+            }
+            if (stem_english_isnull)
+            {
+                stem_english = index_options.stem_english;
+            }
+            if (fold_diacritics_isnull)
+            {
+                fold_diacritics = index_options.fold_diacritics;
+            }
+
+            if (stopwords_isnull)
+            {
+                psql_bm25s_am_finalize_text_options(
+                    lowercase,
+                    stem_english,
+                    fold_diacritics,
+                    index_stopwords,
+                    index_stopword_len,
+                    &options,
+                    &stopwords,
+                    &stopword_len
+                );
+            }
+            else
+            {
+                psql_bm25s_am_free_query_tokens(
+                    index_stopwords,
+                    index_stopword_len
+                );
+                psql_bm25s_am_read_text_options(
+                    lowercase,
+                    stem_english,
+                    fold_diacritics,
+                    stopwords_array,
+                    &options,
+                    &stopwords,
+                    &stopword_len
+                );
+            }
+        }
+        else
+        {
+            psql_bm25s_am_read_text_options(
+                lowercase,
+                stem_english,
+                fold_diacritics,
+                stopwords_array,
+                &options,
+                &stopwords,
+                &stopword_len
+            );
+        }
+
         entry = psql_bm25s_am_get_cached_index(indexRelation, source_type);
         heapRelation = table_open(indexRelation->rd_index->indrelid, AccessShareLock);
         psql_bm25s_am_prepare_raw_query_search_state_with_options(

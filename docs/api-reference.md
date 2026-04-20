@@ -30,9 +30,8 @@ Convenience retrieval over text-backed indexes:
 - `varchar`
 
 - `psql_bm25s_search_query(...)`
-- `psql_bm25s_search_query_cfg(...)`
 
-The `_cfg(...)` variants expose optional:
+The optional tail arguments expose explicit query-time normalization:
 
 - `lowercase`
 - `stopwords`
@@ -290,8 +289,6 @@ Important:
 - `psql_bm25s_snippet_tokens(text[], text, ...)`
 - `psql_bm25s_snippet_tokens(text, text, ...)`
 - `psql_bm25s_snippet_tokens(varchar, text, ...)`
-- `psql_bm25s_highlight_tokens_cfg(...)`
-- `psql_bm25s_snippet_tokens_cfg(...)`
 
 Important:
 

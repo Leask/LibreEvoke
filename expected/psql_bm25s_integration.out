@@ -132,7 +132,7 @@ AS $$
     SELECT *
     FROM bm25_it.hit_arrays(ARRAY(
         SELECT h
-        FROM public.psql_bm25s_search_query_cfg(
+        FROM public.psql_bm25s_search_query(
             $1,
             $2,
             $3,
@@ -1061,7 +1061,7 @@ FROM public.psql_bm25s_search_query(
 (2 rows)
 
 SELECT *
-FROM public.psql_bm25s_search_query_cfg(
+FROM public.psql_bm25s_search_query(
     'bm25_it.docs_tokens_bm25_idx'::regclass,
     'CAT and BIRD',
     3,
@@ -1077,7 +1077,7 @@ FROM public.psql_bm25s_search_query_cfg(
 (3 rows)
 
 SELECT id, score
-FROM public.psql_bm25s_search_query_cfg(
+FROM public.psql_bm25s_search_query(
     'bm25_it.docs_tokens_bm25_idx'::regclass,
     'CAT and BIRD',
     3,
@@ -1095,7 +1095,7 @@ ORDER BY score DESC, id;
 (3 rows)
 
 SELECT *
-FROM public.psql_bm25s_search_query_cfg(
+FROM public.psql_bm25s_search_query(
     'bm25_it.docs_tokens_bm25_idx'::regclass,
     '"CAT BIRD"',
     3,
@@ -2800,110 +2800,94 @@ COPY (
     )
 ) TO STDOUT;
 t
-SELECT public.psql_bm25s_highlight_tokens(
-    ARRAY['cat','bird','bird']::text[],
-    'bi* cat',
-    '<mark>',
-    '</mark>'
-);
-             psql_bm25s_highlight_tokens              
-------------------------------------------------------
- <mark>cat</mark> <mark>bird</mark> <mark>bird</mark>
-(1 row)
-
-SELECT public.psql_bm25s_highlight_tokens_cfg(
-    ARRAY['cat','bird','bird']::text[],
-    'CAT and BIRD',
-    '<mark>',
-    '</mark>',
-    true,
-    ARRAY['and']::text[]
-);
-           psql_bm25s_highlight_tokens_cfg            
-------------------------------------------------------
- <mark>cat</mark> <mark>bird</mark> <mark>bird</mark>
-(1 row)
-
-SELECT public.psql_bm25s_highlight_tokens(
-    'cat bird bird',
-    'bi* cat',
-    '<mark>',
-    '</mark>'
-);
-             psql_bm25s_highlight_tokens              
-------------------------------------------------------
- <mark>cat</mark> <mark>bird</mark> <mark>bird</mark>
-(1 row)
-
-SELECT public.psql_bm25s_highlight_tokens_cfg(
-    'Café bird',
-    'CAFE and BIRD',
-    '<mark>',
-    '</mark>',
-    true,
-    ARRAY['and']::text[],
-    false,
-    true
-);
-   psql_bm25s_highlight_tokens_cfg   
--------------------------------------
- <mark>cafe</mark> <mark>bird</mark>
-(1 row)
-
-SELECT public.psql_bm25s_snippet_tokens(
-    ARRAY['zero','one','two','cat','bird','three','four']::text[],
-    '"cat bird"',
-    4,
-    '<mark>',
-    '</mark>'
-);
-             psql_bm25s_snippet_tokens              
-----------------------------------------------------
- ... one two <mark>cat</mark> <mark>bird</mark> ...
-(1 row)
-
-SELECT public.psql_bm25s_snippet_tokens_cfg(
-    ARRAY['zero','one','two','cat','bird','three','four']::text[],
-    '"CAT BIRD"',
-    4,
-    '<mark>',
-    '</mark>',
-    true,
-    NULL::text[]
-);
-           psql_bm25s_snippet_tokens_cfg            
-----------------------------------------------------
- ... one two <mark>cat</mark> <mark>bird</mark> ...
-(1 row)
-
-SELECT public.psql_bm25s_snippet_tokens(
-    'zero one two cat bird three four',
-    '"cat bird"',
-    4,
-    '<mark>',
-    '</mark>'
-);
-             psql_bm25s_snippet_tokens              
-----------------------------------------------------
- ... one two <mark>cat</mark> <mark>bird</mark> ...
-(1 row)
-
-SELECT public.psql_bm25s_snippet_tokens_cfg(
-    'zero one two Café bird three four',
-    '"CAFE BIRD"',
-    4,
-    '<mark>',
-    '</mark>',
-    true,
-    NULL::text[],
-    false,
-    true
-);
-            psql_bm25s_snippet_tokens_cfg            
------------------------------------------------------
- ... one two <mark>cafe</mark> <mark>bird</mark> ...
-(1 row)
-
+COPY (
+    SELECT public.psql_bm25s_highlight_tokens(
+        ARRAY['cat','bird','bird']::text[],
+        'bi* cat',
+        '<mark>',
+        '</mark>'
+    ) AS value
+) TO STDOUT;
+<mark>cat</mark> <mark>bird</mark> <mark>bird</mark>
+COPY (
+    SELECT public.psql_bm25s_highlight_tokens(
+        ARRAY['cat','bird','bird']::text[],
+        'CAT and BIRD',
+        '<mark>',
+        '</mark>',
+        true,
+        ARRAY['and']::text[]
+    ) AS value
+) TO STDOUT;
+<mark>cat</mark> <mark>bird</mark> <mark>bird</mark>
+COPY (
+    SELECT public.psql_bm25s_highlight_tokens(
+        'cat bird bird',
+        'bi* cat',
+        '<mark>',
+        '</mark>'
+    ) AS value
+) TO STDOUT;
+<mark>cat</mark> <mark>bird</mark> <mark>bird</mark>
+COPY (
+    SELECT public.psql_bm25s_highlight_tokens(
+        'Café bird',
+        'CAFE and BIRD',
+        '<mark>',
+        '</mark>',
+        true,
+        ARRAY['and']::text[],
+        false,
+        true
+    ) AS value
+) TO STDOUT;
+<mark>cafe</mark> <mark>bird</mark>
+COPY (
+    SELECT public.psql_bm25s_snippet_tokens(
+        ARRAY['zero','one','two','cat','bird','three','four']::text[],
+        '"cat bird"',
+        4,
+        '<mark>',
+        '</mark>'
+    ) AS value
+) TO STDOUT;
+... one two <mark>cat</mark> <mark>bird</mark> ...
+COPY (
+    SELECT public.psql_bm25s_snippet_tokens(
+        ARRAY['zero','one','two','cat','bird','three','four']::text[],
+        '"CAT BIRD"',
+        4,
+        '<mark>',
+        '</mark>',
+        true,
+        NULL::text[]
+    ) AS value
+) TO STDOUT;
+... one two <mark>cat</mark> <mark>bird</mark> ...
+COPY (
+    SELECT public.psql_bm25s_snippet_tokens(
+        'zero one two cat bird three four',
+        '"cat bird"',
+        4,
+        '<mark>',
+        '</mark>'
+    ) AS value
+) TO STDOUT;
+... one two <mark>cat</mark> <mark>bird</mark> ...
+COPY (
+    SELECT public.psql_bm25s_snippet_tokens(
+        'zero one two Café bird three four',
+        '"CAFE BIRD"',
+        4,
+        '<mark>',
+        '</mark>',
+        true,
+        NULL::text[],
+        false,
+        true
+    ) AS value
+) TO STDOUT;
+... one two <mark>cafe</mark> <mark>bird</mark> ...
 SELECT public.psql_bm25s_tokenize_text(
     'Running, runs! THE',
     true,
@@ -2975,7 +2959,7 @@ CREATE INDEX docs_tokens_stem_bm25_idx
     ON docs_tokens_stem USING psql_bm25s (tokens)
     WITH (method = 'lucene', idf_method = 'lucene', k1 = 1.5, b = 0.75, delta = 0.5);
 SELECT id
-FROM public.psql_bm25s_search_query_cfg(
+FROM public.psql_bm25s_search_query(
     'bm25_it.docs_tokens_stem_bm25_idx'::regclass,
     'running',
     2,
@@ -3049,7 +3033,7 @@ CREATE INDEX docs_tokens_fold_bm25_idx
     ON docs_tokens_fold USING psql_bm25s (tokens)
     WITH (method = 'lucene', idf_method = 'lucene', k1 = 1.5, b = 0.75, delta = 0.5);
 SELECT id
-FROM public.psql_bm25s_search_query_cfg(
+FROM public.psql_bm25s_search_query(
     'bm25_it.docs_tokens_fold_bm25_idx'::regclass,
     'cafe',
     2,
@@ -3084,21 +3068,19 @@ ORDER BY id;
   2
 (1 row)
 
-SELECT public.psql_bm25s_highlight_tokens_cfg(
-    ARRAY['cafe','creme']::text[],
-    'CAFÉ',
-    '<mark>',
-    '</mark>',
-    true,
-    NULL::text[],
-    false,
-    true
-);
- psql_bm25s_highlight_tokens_cfg 
----------------------------------
- <mark>cafe</mark> creme
-(1 row)
-
+COPY (
+    SELECT public.psql_bm25s_highlight_tokens(
+        ARRAY['cafe','creme']::text[],
+        'CAFÉ',
+        '<mark>',
+        '</mark>',
+        true,
+        NULL::text[],
+        false,
+        true
+    ) AS value
+) TO STDOUT;
+<mark>cafe</mark> creme
 SET enable_seqscan = off;
 SET enable_sort = off;
 EXPLAIN (COSTS OFF)
@@ -4131,7 +4113,7 @@ INSERT INTO docs_text_eventual_budget VALUES
     (3, ARRAY['eventual','first']);
 COPY (
     SELECT id
-    FROM public.psql_bm25s_search_query_cfg(
+    FROM public.psql_bm25s_search_query(
         'bm25_it.docs_text_eventual_budget_bm25_idx'::regclass,
         'eventual',
         10,
@@ -4150,7 +4132,7 @@ INSERT INTO docs_text_eventual_budget VALUES
     (4, ARRAY['eventual','second']);
 COPY (
     SELECT id
-    FROM public.psql_bm25s_search_query_cfg(
+    FROM public.psql_bm25s_search_query(
         'bm25_it.docs_text_eventual_budget_bm25_idx'::regclass,
         'eventual',
         10,
@@ -4172,7 +4154,7 @@ COPY (
 psql_bm25s_access_index(type=text[], docs=4, bytes=296, pages=2, stale=false)
 COPY (
     SELECT id
-    FROM public.psql_bm25s_search_query_cfg(
+    FROM public.psql_bm25s_search_query(
         'bm25_it.docs_text_eventual_budget_bm25_idx'::regclass,
         'eventual',
         10,
@@ -4205,7 +4187,7 @@ INSERT INTO docs_text_exact_budget VALUES
     (4, ARRAY['exact','second']);
 COPY (
     SELECT id
-    FROM public.psql_bm25s_search_query_cfg(
+    FROM public.psql_bm25s_search_query(
         'bm25_it.docs_text_exact_budget_bm25_idx'::regclass,
         'exact',
         10,
@@ -4243,7 +4225,7 @@ SELECT public.psql_bm25s_index_maintenance_state(
 )::text AS value;
 CREATE TEMP TABLE docs_text_exact_delete_before AS
 SELECT d.id, h.score
-FROM public.psql_bm25s_search_query_cfg(
+FROM public.psql_bm25s_search_query(
     'bm25_it.docs_text_exact_delete_budget_bm25_idx'::regclass,
     'deleteprobe',
     10,
@@ -4263,7 +4245,7 @@ COPY (
 psql_bm25s_access_index(type=text[], docs=2, bytes=200, pages=2, stale=false)
 CREATE TEMP TABLE docs_text_exact_delete_after AS
 SELECT d.id, h.score
-FROM public.psql_bm25s_search_query_cfg(
+FROM public.psql_bm25s_search_query(
     'bm25_it.docs_text_exact_delete_budget_bm25_idx'::regclass,
     'deleteprobe',
     10,

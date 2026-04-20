@@ -898,25 +898,17 @@ CREATE FUNCTION psql_bm25s_search_query(
     index_name regclass,
     query_text text,
     k int4 DEFAULT 10,
-    weight_mask real[] DEFAULT NULL
-)
-RETURNS SETOF psql_bm25s_hit
-AS 'MODULE_PATHNAME', 'psql_bm25s_search_query'
-LANGUAGE C STABLE PARALLEL SAFE;
-
-CREATE FUNCTION psql_bm25s_search_query_cfg(
-    index_name regclass,
-    query_text text,
-    k int4 DEFAULT 10,
     weight_mask real[] DEFAULT NULL,
-    lowercase boolean DEFAULT false,
+    lowercase boolean DEFAULT NULL,
     stopwords text[] DEFAULT NULL,
-    stem_english boolean DEFAULT false,
-    fold_diacritics boolean DEFAULT false
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
 )
 RETURNS SETOF psql_bm25s_hit
 AS 'MODULE_PATHNAME', 'psql_bm25s_search_query_cfg'
 LANGUAGE C STABLE PARALLEL SAFE;
+
+
 
 CREATE FUNCTION psql_bm25s_prepare_query(
     index_name regclass,
@@ -1138,7 +1130,7 @@ LANGUAGE SQL STABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
     SELECT *
-    FROM psql_bm25s_search_query_cfg(
+    FROM psql_bm25s_search_query(
         ($1).index_name,
         ($1).query_text,
         $2,
@@ -1204,12 +1196,6 @@ AS $$
         psql_bm25s_query($1, $2, $3, $4, $5, $6)
     )
 $$;
-
-
-
-
-
-
 CREATE FUNCTION psql_bm25s_fuse_hits(
     left_hits psql_bm25s_hit[],
     left_weight real,
@@ -2017,62 +2003,6 @@ CREATE FUNCTION psql_bm25s_highlight_tokens(
     doc_tokens text[],
     query_text text,
     start_tag text DEFAULT '<b>',
-    end_tag text DEFAULT '</b>'
-)
-RETURNS text
-AS 'MODULE_PATHNAME', 'psql_bm25s_highlight_tokens'
-LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
-
-CREATE FUNCTION psql_bm25s_highlight_tokens(
-    doc_tokens varchar[],
-    query_text text,
-    start_tag text DEFAULT '<b>',
-    end_tag text DEFAULT '</b>'
-)
-RETURNS text
-AS 'MODULE_PATHNAME', 'psql_bm25s_highlight_tokens'
-LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
-
-CREATE FUNCTION psql_bm25s_highlight_tokens(
-    doc_text text,
-    query_text text,
-    start_tag text DEFAULT '<b>',
-    end_tag text DEFAULT '</b>'
-)
-RETURNS text
-LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
-SET search_path FROM CURRENT
-AS $$
-    SELECT psql_bm25s_highlight_tokens(
-        psql_bm25s_tokenize_text($1, false, NULL, false, false),
-        $2,
-        $3,
-        $4
-    )
-$$;
-
-CREATE FUNCTION psql_bm25s_highlight_tokens(
-    doc_text varchar,
-    query_text text,
-    start_tag text DEFAULT '<b>',
-    end_tag text DEFAULT '</b>'
-)
-RETURNS text
-LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
-SET search_path FROM CURRENT
-AS $$
-    SELECT psql_bm25s_highlight_tokens(
-        psql_bm25s_tokenize_text($1::text, false, NULL, false, false),
-        $2,
-        $3,
-        $4
-    )
-$$;
-
-CREATE FUNCTION psql_bm25s_highlight_tokens_cfg(
-    doc_tokens text[],
-    query_text text,
-    start_tag text DEFAULT '<b>',
     end_tag text DEFAULT '</b>',
     lowercase boolean DEFAULT false,
     stopwords text[] DEFAULT NULL,
@@ -2083,7 +2013,7 @@ RETURNS text
 AS 'MODULE_PATHNAME', 'psql_bm25s_highlight_tokens_cfg'
 LANGUAGE C IMMUTABLE PARALLEL SAFE;
 
-CREATE FUNCTION psql_bm25s_highlight_tokens_cfg(
+CREATE FUNCTION psql_bm25s_highlight_tokens(
     doc_tokens varchar[],
     query_text text,
     start_tag text DEFAULT '<b>',
@@ -2097,7 +2027,7 @@ RETURNS text
 AS 'MODULE_PATHNAME', 'psql_bm25s_highlight_tokens_cfg'
 LANGUAGE C IMMUTABLE PARALLEL SAFE;
 
-CREATE FUNCTION psql_bm25s_highlight_tokens_cfg(
+CREATE FUNCTION psql_bm25s_highlight_tokens(
     doc_text text,
     query_text text,
     start_tag text DEFAULT '<b>',
@@ -2111,7 +2041,7 @@ RETURNS text
 LANGUAGE SQL IMMUTABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
-    SELECT psql_bm25s_highlight_tokens_cfg(
+    SELECT psql_bm25s_highlight_tokens(
         psql_bm25s_tokenize_text($1, $5, $6, $7, $8),
         $2,
         $3,
@@ -2123,7 +2053,7 @@ AS $$
     )
 $$;
 
-CREATE FUNCTION psql_bm25s_highlight_tokens_cfg(
+CREATE FUNCTION psql_bm25s_highlight_tokens(
     doc_text varchar,
     query_text text,
     start_tag text DEFAULT '<b>',
@@ -2137,7 +2067,7 @@ RETURNS text
 LANGUAGE SQL IMMUTABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
-    SELECT psql_bm25s_highlight_tokens_cfg(
+    SELECT psql_bm25s_highlight_tokens(
         psql_bm25s_tokenize_text($1::text, $5, $6, $7, $8),
         $2,
         $3,
@@ -2149,69 +2079,8 @@ AS $$
     )
 $$;
 
-CREATE FUNCTION psql_bm25s_snippet_tokens(
-    doc_tokens text[],
-    query_text text,
-    max_tokens int4 DEFAULT 24,
-    start_tag text DEFAULT '<b>',
-    end_tag text DEFAULT '</b>'
-)
-RETURNS text
-AS 'MODULE_PATHNAME', 'psql_bm25s_snippet_tokens'
-LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
 
 CREATE FUNCTION psql_bm25s_snippet_tokens(
-    doc_tokens varchar[],
-    query_text text,
-    max_tokens int4 DEFAULT 24,
-    start_tag text DEFAULT '<b>',
-    end_tag text DEFAULT '</b>'
-)
-RETURNS text
-AS 'MODULE_PATHNAME', 'psql_bm25s_snippet_tokens'
-LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
-
-CREATE FUNCTION psql_bm25s_snippet_tokens(
-    doc_text text,
-    query_text text,
-    max_tokens int4 DEFAULT 24,
-    start_tag text DEFAULT '<b>',
-    end_tag text DEFAULT '</b>'
-)
-RETURNS text
-LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
-SET search_path FROM CURRENT
-AS $$
-    SELECT psql_bm25s_snippet_tokens(
-        psql_bm25s_tokenize_text($1, false, NULL, false, false),
-        $2,
-        $3,
-        $4,
-        $5
-    )
-$$;
-
-CREATE FUNCTION psql_bm25s_snippet_tokens(
-    doc_text varchar,
-    query_text text,
-    max_tokens int4 DEFAULT 24,
-    start_tag text DEFAULT '<b>',
-    end_tag text DEFAULT '</b>'
-)
-RETURNS text
-LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
-SET search_path FROM CURRENT
-AS $$
-    SELECT psql_bm25s_snippet_tokens(
-        psql_bm25s_tokenize_text($1::text, false, NULL, false, false),
-        $2,
-        $3,
-        $4,
-        $5
-    )
-$$;
-
-CREATE FUNCTION psql_bm25s_snippet_tokens_cfg(
     doc_tokens text[],
     query_text text,
     max_tokens int4 DEFAULT 24,
@@ -2226,7 +2095,22 @@ RETURNS text
 AS 'MODULE_PATHNAME', 'psql_bm25s_snippet_tokens_cfg'
 LANGUAGE C IMMUTABLE PARALLEL SAFE;
 
-CREATE FUNCTION psql_bm25s_snippet_tokens_cfg(
+CREATE FUNCTION psql_bm25s_snippet_tokens(
+    doc_tokens varchar[],
+    query_text text,
+    max_tokens int4 DEFAULT 24,
+    start_tag text DEFAULT '<b>',
+    end_tag text DEFAULT '</b>',
+    lowercase boolean DEFAULT false,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT false,
+    fold_diacritics boolean DEFAULT false
+)
+RETURNS text
+AS 'MODULE_PATHNAME', 'psql_bm25s_snippet_tokens_cfg'
+LANGUAGE C IMMUTABLE PARALLEL SAFE;
+
+CREATE FUNCTION psql_bm25s_snippet_tokens(
     doc_text text,
     query_text text,
     max_tokens int4 DEFAULT 24,
@@ -2241,7 +2125,7 @@ RETURNS text
 LANGUAGE SQL IMMUTABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
-    SELECT psql_bm25s_snippet_tokens_cfg(
+    SELECT psql_bm25s_snippet_tokens(
         psql_bm25s_tokenize_text($1, $6, $7, $8, $9),
         $2,
         $3,
@@ -2254,7 +2138,7 @@ AS $$
     )
 $$;
 
-CREATE FUNCTION psql_bm25s_snippet_tokens_cfg(
+CREATE FUNCTION psql_bm25s_snippet_tokens(
     doc_text varchar,
     query_text text,
     max_tokens int4 DEFAULT 24,
@@ -2269,7 +2153,7 @@ RETURNS text
 LANGUAGE SQL IMMUTABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
-    SELECT psql_bm25s_snippet_tokens_cfg(
+    SELECT psql_bm25s_snippet_tokens(
         psql_bm25s_tokenize_text($1::text, $6, $7, $8, $9),
         $2,
         $3,
@@ -2281,17 +2165,3 @@ AS $$
         $9
     )
 $$;
-CREATE FUNCTION psql_bm25s_snippet_tokens_cfg(
-    doc_tokens varchar[],
-    query_text text,
-    max_tokens int4 DEFAULT 24,
-    start_tag text DEFAULT '<b>',
-    end_tag text DEFAULT '</b>',
-    lowercase boolean DEFAULT false,
-    stopwords text[] DEFAULT NULL,
-    stem_english boolean DEFAULT false,
-    fold_diacritics boolean DEFAULT false
-)
-RETURNS text
-AS 'MODULE_PATHNAME', 'psql_bm25s_snippet_tokens_cfg'
-LANGUAGE C IMMUTABLE PARALLEL SAFE;
