@@ -139,7 +139,7 @@ AS $$
                 'supports_ordering', true,
                 'supports_filtered_ranked', true,
                 'canonical_api',
-                    'psql_bm25s_search(index_name, query_text, ...)',
+                    'psql_bm25s_search_query(index_name, query_text, ...)',
                 'recommended_filter',
                     'tokens @@@ psql_bm25s_query(index_name, query_text, ...)',
                 'recommended_order',
@@ -900,34 +900,7 @@ AS $$
     )
 $$;
 
-CREATE FUNCTION psql_bm25s_search(
-    prepared_query psql_bm25s_prepared_query,
-    k int4 DEFAULT 10,
-    weight_mask real[] DEFAULT NULL
-)
-RETURNS SETOF psql_bm25s_hit
-LANGUAGE SQL STABLE PARALLEL SAFE
-AS $$
-    SELECT *
-    FROM psql_bm25s_search_prepared_query($1, $2, $3)
-$$;
 
-CREATE FUNCTION psql_bm25s_search(
-    index_name regclass,
-    query_text text,
-    k int4 DEFAULT 10,
-    weight_mask real[] DEFAULT NULL,
-    lowercase boolean DEFAULT false,
-    stopwords text[] DEFAULT NULL,
-    stem_english boolean DEFAULT false,
-    fold_diacritics boolean DEFAULT false
-)
-RETURNS SETOF psql_bm25s_hit
-LANGUAGE SQL STABLE PARALLEL SAFE
-AS $$
-    SELECT *
-    FROM psql_bm25s_query_hits($1, $2, $3, $4, $5, $6, $7, $8)
-$$;
 
 CREATE FUNCTION psql_bm25s_filter_query(
     ranked_query psql_bm25s_ranked_query
@@ -978,84 +951,10 @@ AS $$
     )
 $$;
 
-CREATE FUNCTION psql_bm25s_hits(
-    prepared_query psql_bm25s_prepared_query,
-    k int4 DEFAULT 10,
-    weight_mask real[] DEFAULT NULL
-)
-RETURNS SETOF psql_bm25s_hit
-LANGUAGE SQL STABLE PARALLEL SAFE
-AS $$
-    SELECT *
-    FROM psql_bm25s_search_prepared_query($1, $2, $3)
-$$;
 
-CREATE FUNCTION psql_bm25s_hits(
-    ranked_query psql_bm25s_ranked_query
-)
-RETURNS SETOF psql_bm25s_hit
-LANGUAGE SQL STABLE PARALLEL SAFE
-AS $$
-    SELECT *
-    FROM psql_bm25s_search_prepared_query(
-        ($1).prepared_query,
-        ($1).k,
-        ($1).weight_mask
-    )
-$$;
 
-CREATE FUNCTION psql_bm25s_hits(
-    index_name regclass,
-    query_text text,
-    k int4 DEFAULT 10,
-    weight_mask real[] DEFAULT NULL,
-    lowercase boolean DEFAULT false,
-    stopwords text[] DEFAULT NULL,
-    stem_english boolean DEFAULT false,
-    fold_diacritics boolean DEFAULT false
-)
-RETURNS SETOF psql_bm25s_hit
-LANGUAGE SQL STABLE PARALLEL SAFE
-AS $$
-    SELECT *
-    FROM psql_bm25s_query_hits($1, $2, $3, $4, $5, $6, $7, $8)
-$$;
 
-CREATE FUNCTION psql_bm25s_query_hits(
-    index_name regclass,
-    query_text text,
-    k int4 DEFAULT 10,
-    weight_mask real[] DEFAULT NULL,
-    lowercase boolean DEFAULT false,
-    stopwords text[] DEFAULT NULL,
-    stem_english boolean DEFAULT false,
-    fold_diacritics boolean DEFAULT false
-)
-RETURNS SETOF psql_bm25s_hit
-LANGUAGE SQL STABLE PARALLEL SAFE
-AS $$
-    SELECT *
-    FROM psql_bm25s_search_query_cfg(
-        $1,
-        $2,
-        $3,
-        $4,
-        $5,
-        $6,
-        $7,
-        $8
-    )
-$$;
 
-CREATE FUNCTION psql_bm25s_search(
-    ranked_query psql_bm25s_ranked_query
-)
-RETURNS SETOF psql_bm25s_hit
-LANGUAGE SQL STABLE PARALLEL SAFE
-AS $$
-    SELECT *
-    FROM psql_bm25s_hits($1)
-$$;
 
 CREATE FUNCTION psql_bm25s_match_prepared_query(
     doc_tokens text[],

@@ -36,7 +36,7 @@ Current mainline capabilities:
   - `psql_bm25s_search_ids(...)`
 - SQL-facing convenience surfaces:
   - `psql_bm25s_search_query(...)`
-  - `psql_bm25s_search(...)`
+  - `psql_bm25s_search_prepared_query(...)`
   - `tokens @@ 'query text'`
   - `ORDER BY tokens <=> ... ASC LIMIT k`
   - `ORDER BY token_ids <=> ... ASC LIMIT k`
@@ -289,7 +289,7 @@ The extension exposes three layers of query surface:
    - `psql_bm25s_search_tokens(...)`
 2. SQL convenience retrieval
    - `psql_bm25s_search_query(...)`
-   - `psql_bm25s_search(...)`
+   - `psql_bm25s_search_prepared_query(...)`
 3. Planner/operator integration
    - `@@`
    - `<=>`

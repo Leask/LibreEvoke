@@ -141,7 +141,7 @@ def hit_ids(args: argparse.Namespace, term: str) -> list[int]:
         args,
         f'''
         SELECT id
-        FROM public.psql_bm25s_query_hits(
+        FROM public.psql_bm25s_search_query_cfg(
             '{SCHEMA}.docs_bm25_idx'::regclass,
             '{term}',
             10,

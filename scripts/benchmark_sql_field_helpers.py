@@ -207,7 +207,7 @@ def main() -> None:
                 FROM public.psql_bm25s_fuse_hits(
                     ARRAY(
                         SELECT h
-                        FROM public.psql_bm25s_search(
+                        FROM public.psql_bm25s_search_query(
                             'bench.title_tokens_bm25_idx'::regclass,
                             %(query)s::text,
                             {args.candidate_k},
@@ -217,7 +217,7 @@ def main() -> None:
                     2.0,
                     ARRAY(
                         SELECT h
-                        FROM public.psql_bm25s_search(
+                        FROM public.psql_bm25s_search_query(
                             'bench.body_tokens_bm25_idx'::regclass,
                             %(query)s::text,
                             {args.candidate_k},

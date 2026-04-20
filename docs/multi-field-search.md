@@ -77,7 +77,7 @@ WITH fused AS (
     FROM psql_bm25s_fuse_hits(
         ARRAY(
             SELECT h
-            FROM psql_bm25s_search(
+            FROM psql_bm25s_search_query(
                 'docs_title_bm25_idx'::regclass,
                 'cancer therapy',
                 20,
@@ -87,7 +87,7 @@ WITH fused AS (
         3.0,
         ARRAY(
             SELECT h
-            FROM psql_bm25s_search(
+            FROM psql_bm25s_search_query(
                 'docs_abstract_bm25_idx'::regclass,
                 'cancer therapy',
                 20,
@@ -124,32 +124,30 @@ surface is:
 
 ```sql
 SELECT d.id, d.title, h.score
-FROM psql_bm25s_hits(
-    psql_bm25s_search_field_queries(
-        ARRAY[
-            psql_bm25s_field_query(
-                'title',
-                'docs_title_bm25_idx'::regclass,
-                'cancer therapy',
-                3.0
-            ),
-            psql_bm25s_field_query(
-                'abstract',
-                'docs_abstract_bm25_idx'::regclass,
-                'cancer therapy',
-                1.5
-            ),
-            psql_bm25s_field_query(
-                'body',
-                'docs_body_bm25_idx'::regclass,
-                'cancer therapy',
-                1.0
-            )
-        ]::psql_bm25s_field_query[],
-        10,
-        30,
-        NULL
-    )
+FROM psql_bm25s_search_field_queries(
+    ARRAY[
+        psql_bm25s_field_query(
+            'title',
+            'docs_title_bm25_idx'::regclass,
+            'cancer therapy',
+            3.0
+        ),
+        psql_bm25s_field_query(
+            'abstract',
+            'docs_abstract_bm25_idx'::regclass,
+            'cancer therapy',
+            1.5
+        ),
+        psql_bm25s_field_query(
+            'body',
+            'docs_body_bm25_idx'::regclass,
+            'cancer therapy',
+            1.0
+        )
+    ]::psql_bm25s_field_query[],
+    10,
+    30,
+    NULL
 ) AS h
 JOIN docs AS d ON d.ctid = h.ctid
 ORDER BY h.score DESC, d.id;
@@ -178,24 +176,22 @@ Named form:
 
 ```sql
 SELECT d.id, d.title, h.score
-FROM psql_bm25s_hits(
-    psql_bm25s_search_fields(
-        ARRAY['title', 'abstract', 'body']::text[],
-        ARRAY[
-            'docs_title_bm25_idx'::regclass,
-            'docs_abstract_bm25_idx'::regclass,
-            'docs_body_bm25_idx'::regclass
-        ],
-        'cancer therapy',
-        ARRAY[3.0, 1.5, 1.0]::real[],
-        10,
-        30,
-        NULL,
-        true,
-        ARRAY['and', 'or']::text[],
-        true,
-        false
-    )
+FROM psql_bm25s_search_fields(
+    ARRAY['title', 'abstract', 'body']::text[],
+    ARRAY[
+        'docs_title_bm25_idx'::regclass,
+        'docs_abstract_bm25_idx'::regclass,
+        'docs_body_bm25_idx'::regclass
+    ],
+    'cancer therapy',
+    ARRAY[3.0, 1.5, 1.0]::real[],
+    10,
+    30,
+    NULL,
+    true,
+    ARRAY['and', 'or']::text[],
+    true,
+    false
 ) AS h
 JOIN docs AS d ON d.ctid = h.ctid
 ORDER BY h.score DESC, d.id;
@@ -205,19 +201,17 @@ Short form:
 
 ```sql
 SELECT d.id, d.title, h.score
-FROM psql_bm25s_hits(
-    psql_bm25s_search_fields(
-        ARRAY[
-            'docs_title_bm25_idx'::regclass,
-            'docs_abstract_bm25_idx'::regclass,
-            'docs_body_bm25_idx'::regclass
-        ],
-        'cancer therapy',
-        ARRAY[3.0, 1.5, 1.0]::real[],
-        10,
-        30,
-        NULL
-    )
+FROM psql_bm25s_search_fields(
+    ARRAY[
+        'docs_title_bm25_idx'::regclass,
+        'docs_abstract_bm25_idx'::regclass,
+        'docs_body_bm25_idx'::regclass
+    ],
+    'cancer therapy',
+    ARRAY[3.0, 1.5, 1.0]::real[],
+    10,
+    30,
+    NULL
 ) AS h
 JOIN docs AS d ON d.ctid = h.ctid
 ORDER BY h.score DESC, d.id;
@@ -250,13 +244,13 @@ scored well after combining fields.
 
 The intended application pattern is:
 
-1. get a query-scoped result
-2. turn it into hits
-3. join hits back to rows
+1. get query-scoped hit rows
+2. join hits back to rows
 
 That is why the examples use:
 
-- `psql_bm25s_hits(...)`
+- `psql_bm25s_search_field_queries(...)`
+- `psql_bm25s_search_fields(...)`
 - `JOIN ... ON d.ctid = h.ctid`
 
 This keeps score attached to the current query execution. It also avoids

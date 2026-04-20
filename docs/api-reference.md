@@ -52,7 +52,6 @@ Prepared/index-bound query values:
 - `psql_bm25s_plan_fast_path(index_name, explain_plan_json)`
 - `psql_bm25s_explain_fast_path(index_name, sql_text)`
 - `psql_bm25s_search_prepared_query(...)`
-- `psql_bm25s_search(...)`
 - `psql_bm25s_filter_query(ranked_query)`
 - `psql_bm25s_search_weighted_queries(weighted_queries[], k, candidate_k, weight_mask)`
 - `psql_bm25s_search_field_queries(field_queries[], k, candidate_k, weight_mask)`
@@ -60,12 +59,9 @@ Prepared/index-bound query values:
 - `psql_bm25s_search_fields(field_names[], index_names[], query_text, weights, k, candidate_k, weight_mask, ...)`
 - `psql_bm25s_search_field_tokens(index_name, query_tokens, field_names, weights, k)`
 - `psql_bm25s_search_fields_physical(index_name, query_text, field_names, weights, k)`
-- `psql_bm25s_hits(index_name, query_text, ...)`
 - `psql_bm25s_order_tokens(prepared_query)`
 - `psql_bm25s_order_tokens(ranked_query)`
 - `psql_bm25s_order_tokens(index_name, query_text, ...)`
-- `psql_bm25s_hits(...)`
-- `psql_bm25s_query_hits(...)`
 - `psql_bm25s_match_prepared_query(...)`
 - `psql_bm25s_match_query(...)`
 - `psql_bm25s_score_query(...)`
@@ -77,8 +73,8 @@ context without changing the canonical execution path.
 For scalar `text` and `varchar` indexes, omitted query options in
 index-bound raw-query helpers inherit the named index's text reloptions.
 That includes `psql_bm25s_prepare_query(index_name, ...)`,
-`psql_bm25s_query(index_name, ...)`, `psql_bm25s_query_hits(...)`, and
-the short `psql_bm25s_search(...)`/`psql_bm25s_hits(...)` wrappers. This
+`psql_bm25s_query(index_name, ...)`, `psql_bm25s_search_query(...)`, and
+`psql_bm25s_search_prepared_query(...)`. This
 makes prepared-query predicates and helper functions stable even when the
 surrounding SQL does not use a real index scan.
 
@@ -133,18 +129,10 @@ actually used:
 - `@@` / `@@@`-style match predicates
 - `<=>` ordering inside the plan
 
-Short raw-query overloads also exist for:
-
-- `psql_bm25s_hits(index_name, query_text, ...)`
-- `psql_bm25s_search(index_name, query_text, ...)`
-
-These are convenience overloads over the same exact query implementation.
-
 Recommended score-carrying SQL surface:
 
-- `psql_bm25s_hits(...)`
-- `psql_bm25s_query_hits(...)`
-- `psql_bm25s_search(index_name, query_text, ...)`
+- `psql_bm25s_search_query(...)`
+- `psql_bm25s_search_prepared_query(...)`
 - `psql_bm25s_fuse_hits(left_hits, left_weight, right_hits, right_weight, k)`
 
 These return `psql_bm25s_hit`, which carries:

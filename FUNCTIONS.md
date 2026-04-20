@@ -28,26 +28,10 @@ operator redesign:
 | Operator support functions | `support` | `<=>`, `@@`, `@@@`, and opclasses resolve their backing functions through PostgreSQL catalogs. | Keep catalog-visible for now; consider internal naming/schema cleanup only if it does not complicate operator resolution. |
 | `psql_bm25s_index` type | `support` | The serialized payload representation is still used by type I/O and historical upgrade paths. | Keep as an internal catalog type for now; revisit after raw payload SQL functions stay removed for a release cycle. |
 
-## Cleanup Notes
-
-Removed in this pass:
-
-- `psql_bm25s_result`
-- `psql_bm25s_search_ids_result`
-- `psql_bm25s_search_tokens_result`
-- `psql_bm25s_search_query_result`
-- `psql_bm25s_search_query_result_cfg`
-- `psql_bm25s_search_prepared_query_result`
-- `psql_bm25s_search_result`
-- `psql_bm25s_fuse_results`
-- `psql_bm25s_match_query_tokens`
-- `psql_bm25s_score_query_tokens`
-
-Remaining cleanup candidates:
+## Future Cleanup Candidates
 
 | Area | Candidate Count | Current Role | Cleanup Plan |
 |---|---:|---|---|
-| Search aliases | 7 overloads | `psql_bm25s_search`, `psql_bm25s_hits`, and `psql_bm25s_query_hits` overlap with the explicit `psql_bm25s_search_*` rowset APIs. | Keep for now because they are ergonomic user-facing aliases. If the API needs another reduction pass, prefer explicit `psql_bm25s_search_ids`, `psql_bm25s_search_tokens`, `psql_bm25s_search_query`, and `psql_bm25s_search_prepared_query`. |
 | Query builder aliases | 5 overloads | `psql_bm25s_query`, `psql_bm25s_ranked_query`, `psql_bm25s_filter_query`, and `psql_bm25s_order_tokens` support compact SQL and operator composition. | Review after operator semantics settle. Some can move from public docs to support docs, but removing them may make `@@@` / `<=>` workflows less discoverable. |
 | Ops diagnostics | 2 functions | `psql_bm25s_index_maintenance_policy_details` and `psql_bm25s_recommend_maintenance_policy` are convenience diagnostics. | Candidate for consolidation if operational docs stop using them. They do not affect query performance. |
 
@@ -72,13 +56,6 @@ Remaining cleanup candidates:
 | `psql_bm25s_search_query` | `(index_name regclass, query_text text, k int4 = 10, weight_mask real[] = NULL)` | `SETOF psql_bm25s_hit` | Raw text query using index text options. | Text-backed table indexes. |
 | `psql_bm25s_search_query_cfg` | `(index_name regclass, query_text text, k int4 = 10, weight_mask real[] = NULL, lowercase bool = false, stopwords text[] = NULL, stem_english bool = false, fold_diacritics bool = false)` | `SETOF psql_bm25s_hit` | Raw text query with explicit tokenization options. | Text-backed indexes when options are supplied directly. |
 | `psql_bm25s_search_prepared_query` | `(prepared_query psql_bm25s_prepared_query, k int4 = 10, weight_mask real[] = NULL)` | `SETOF psql_bm25s_hit` | Execute a prepared query. | Prepared-query retrieval. |
-| `psql_bm25s_search` | `(prepared_query psql_bm25s_prepared_query, k int4 = 10, weight_mask real[] = NULL)` | `SETOF psql_bm25s_hit` | Short alias for prepared-query search. | Convenience retrieval. |
-| `psql_bm25s_search` | `(index_name regclass, query_text text, k int4 = 10, weight_mask real[] = NULL, lowercase bool = NULL, stopwords text[] = NULL, stem_english bool = NULL, fold_diacritics bool = NULL)` | `SETOF psql_bm25s_hit` | Short raw-text search entry point. | Convenience retrieval. |
-| `psql_bm25s_search` | `(ranked_query psql_bm25s_ranked_query)` | `SETOF psql_bm25s_hit` | Execute a ranked query object. | Filtered/ranked query workflows. |
-| `psql_bm25s_hits` | `(prepared_query psql_bm25s_prepared_query, k int4 = 10, weight_mask real[] = NULL)` | `SETOF psql_bm25s_hit` | Search alias emphasizing scored hits. | SQL composition. |
-| `psql_bm25s_hits` | `(ranked_query psql_bm25s_ranked_query)` | `SETOF psql_bm25s_hit` | Ranked-query hit rows. | SQL composition. |
-| `psql_bm25s_hits` | `(index_name regclass, query_text text, k int4 = 10, weight_mask real[] = NULL, lowercase bool = NULL, stopwords text[] = NULL, stem_english bool = NULL, fold_diacritics bool = NULL)` | `SETOF psql_bm25s_hit` | Raw-text hit rows. | SQL composition. |
-| `psql_bm25s_query_hits` | `(index_name regclass, query_text text, k int4 = 10, weight_mask real[] = NULL, lowercase bool = NULL, stopwords text[] = NULL, stem_english bool = NULL, fold_diacritics bool = NULL)` | `SETOF psql_bm25s_hit` | Explicit raw-query hit rows. | SQL composition. |
 
 ## Field-Aware Physical Multicolumn
 

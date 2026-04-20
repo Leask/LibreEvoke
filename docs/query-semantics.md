@@ -52,7 +52,6 @@ prepared query value.
 That prepared value can then be executed through:
 
 - `psql_bm25s_search_prepared_query(...)`
-- `psql_bm25s_search(...)`
 - `psql_bm25s_match_query(...)`
 - `psql_bm25s_match_prepared_query(...)`
 - `psql_bm25s_score_query(...)`
@@ -62,27 +61,22 @@ This is a structured SQL wrapper, not a new scoring model. It keeps the
 same normalization controls and routes into the same exact retrieval
 implementation as the corresponding `_cfg(...)` search functions.
 
-For callers that do not want to materialize a prepared query value
-explicitly, the same path is also exposed through direct overloads:
-
-- `psql_bm25s_hits(index_name, query_text, ...)`
-- `psql_bm25s_search(index_name, query_text, ...)`
-
 The local match and score helpers are document-local helpers. They are
 useful for SQL composition and diagnostics, but they are not a
 replacement for the canonical top-k retrieval path.
 
-The `index_name, query_text, ...` forms are thin wrappers over the
-prepared-query variants.
+Use `psql_bm25s_search_query(...)` for direct raw-text retrieval, or
+`psql_bm25s_search_prepared_query(...)` when a prepared query value is
+already available.
 
 For scalar `text` and `varchar`, these helper overloads are also the
 clearest non-index-scan way to apply explicit query normalization
 options to a raw document value. When a scalar index is named and those
 options are omitted, index-bound helpers resolve them from the index
 reloptions. `psql_bm25s_query(index_name, ...)` stores the concrete
-values in the prepared-query payload, and score-carrying wrappers such as
-`psql_bm25s_query_hits(...)`, `psql_bm25s_search(...)`, and
-`psql_bm25s_hits(...)` route through that same prepared-query path.
+values in the prepared-query payload, and
+`psql_bm25s_search_prepared_query(...)` routes through that same
+prepared-query path.
 
 In particular, the local score helpers should be read as:
 
@@ -268,8 +262,8 @@ the extension's intended behavior.
 When a caller needs "the rows for this query" and "the score for each
 row" together, the preferred SQL surface is:
 
-- `psql_bm25s_hits(prepared_query, ...)`
-- `psql_bm25s_query_hits(index_name, query_text, ...)`
+- `psql_bm25s_search_query(index_name, query_text, ...)`
+- `psql_bm25s_search_prepared_query(prepared_query, ...)`
 
 These return `psql_bm25s_hit` rows with:
 
