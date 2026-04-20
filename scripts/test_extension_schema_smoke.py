@@ -105,6 +105,9 @@ def wrapper_smoke_sql(version_sql: str, upgrade_sql: str = '') -> str:
             'psql_bm25s_build_tokens',
             'psql_bm25s_describe',
             'psql_bm25s_from_bytea',
+            'psql_bm25s_field_queries',
+            'psql_bm25s_field_query',
+            'psql_bm25s_fuse',
             'psql_bm25s_fuse_results',
             'psql_bm25s_hybrid_check_direction',
             'psql_bm25s_hybrid_check_fusion',
@@ -122,8 +125,10 @@ def wrapper_smoke_sql(version_sql: str, upgrade_sql: str = '') -> str:
             'psql_bm25s_hits',
             'psql_bm25s_query_hits',
             'psql_bm25s_search',
+            'psql_bm25s_search_field_queries',
             'psql_bm25s_search_ids',
             'psql_bm25s_search_ids_result',
+            'psql_bm25s_search_indexes',
             'psql_bm25s_search_prepared_query',
             'psql_bm25s_search_prepared_query_result',
             'psql_bm25s_search_query',
@@ -132,11 +137,14 @@ def wrapper_smoke_sql(version_sql: str, upgrade_sql: str = '') -> str:
             'psql_bm25s_search_result',
             'psql_bm25s_search_tokens',
             'psql_bm25s_search_tokens_result',
+            'psql_bm25s_search_weighted_queries',
             'psql_bm25s_score_query_tokens',
             'psql_bm25s_to_bytea',
             'psql_bm25s_topk_ids',
             'psql_bm25s_topk_tokens',
-            'psql_bm25s_vocab_size'
+            'psql_bm25s_vocab_size',
+            'psql_bm25s_weighted_queries',
+            'psql_bm25s_weighted_query'
           );
 
         IF removed_function_count <> 0 THEN
@@ -151,7 +159,13 @@ def wrapper_smoke_sql(version_sql: str, upgrade_sql: str = '') -> str:
         JOIN pg_namespace n
             ON n.oid = t.typnamespace
         WHERE n.nspname = 'ext'
-          AND t.typname = 'psql_bm25s_result';
+          AND t.typname IN (
+            'psql_bm25s_field_query',
+            'psql_bm25s_result',
+            'psql_bm25s_result_field_query',
+            'psql_bm25s_result_weighted_query',
+            'psql_bm25s_weighted_query'
+          );
 
         IF removed_type_count <> 0 THEN
             RAISE EXCEPTION 'removed result type is still visible';
@@ -200,19 +214,19 @@ def wrapper_smoke_sql(version_sql: str, upgrade_sql: str = '') -> str:
     ) q;
 
     SELECT count(*)
-    FROM ext.psql_bm25s_search_weighted_queries(
+    FROM ext.psql_bm25s_fusion_query_weighted(
         ARRAY[
-            ext.psql_bm25s_weighted_query(
+            ext.psql_bm25s_fusion_weighted_query(
                 'public.docs_body_idx'::regclass,
                 'alpha',
                 2.0
             ),
-            ext.psql_bm25s_weighted_query(
+            ext.psql_bm25s_fusion_weighted_query(
                 'public.docs_title_idx'::regclass,
                 'alpha',
                 1.0
             )
-        ]::ext.psql_bm25s_result_weighted_query[],
+        ]::ext.psql_bm25s_result_fusion_weighted_query[],
         2,
         10,
         NULL

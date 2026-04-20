@@ -189,19 +189,19 @@ def sql_variants(
         'bm25_weighted_queries': f"""
             WITH hits AS (
                 SELECT *
-                FROM public.psql_bm25s_search_weighted_queries(
+                FROM public.psql_bm25s_fusion_query_weighted(
                     ARRAY[
-                        public.psql_bm25s_weighted_query(
+                        public.psql_bm25s_fusion_weighted_query(
                             'bench.title_tokens_bm25_idx'::regclass,
                             %(query)s::text,
                             2.0
                         ),
-                        public.psql_bm25s_weighted_query(
+                        public.psql_bm25s_fusion_weighted_query(
                             'bench.body_tokens_bm25_idx'::regclass,
                             %(query)s::text,
                             1.0
                         )
-                    ]::public.psql_bm25s_result_weighted_query[],
+                    ]::public.psql_bm25s_result_fusion_weighted_query[],
                     {k},
                     {candidate_k},
                     NULL::real[]

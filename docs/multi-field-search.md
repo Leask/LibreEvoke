@@ -74,7 +74,7 @@ reason about.
 ```sql
 WITH fused AS (
     SELECT *
-    FROM psql_bm25s_fuse(
+    FROM psql_bm25s_fusion(
         ARRAY(
             SELECT h
             FROM psql_bm25s_query(
@@ -119,32 +119,32 @@ This is the reference mental model for the higher-level helpers below.
 When the application has several weighted fields, the more structured
 surface is:
 
-- `psql_bm25s_field_query(...)`
-- `psql_bm25s_search_field_queries(...)`
+- `psql_bm25s_fusion_field_query(...)`
+- `psql_bm25s_fusion_query_fields(...)`
 
 ```sql
 SELECT d.id, d.title, h.score
-FROM psql_bm25s_search_field_queries(
+FROM psql_bm25s_fusion_query_fields(
     ARRAY[
-        psql_bm25s_field_query(
+        psql_bm25s_fusion_field_query(
             'title',
             'docs_title_bm25_idx'::regclass,
             'cancer therapy',
             3.0
         ),
-        psql_bm25s_field_query(
+        psql_bm25s_fusion_field_query(
             'abstract',
             'docs_abstract_bm25_idx'::regclass,
             'cancer therapy',
             1.5
         ),
-        psql_bm25s_field_query(
+        psql_bm25s_fusion_field_query(
             'body',
             'docs_body_bm25_idx'::regclass,
             'cancer therapy',
             1.0
         )
-    ]::psql_bm25s_result_field_query[],
+    ]::psql_bm25s_result_fusion_field_query[],
     10,
     30,
     NULL
@@ -170,13 +170,13 @@ What it does not change:
 If several fields share the same raw query text and normalization
 options, the shortest surface is:
 
-- `psql_bm25s_search_indexes(...)`
+- `psql_bm25s_fusion_query(...)`
 
 Named form:
 
 ```sql
 SELECT d.id, d.title, h.score
-FROM psql_bm25s_search_indexes(
+FROM psql_bm25s_fusion_query(
     ARRAY['title', 'abstract', 'body']::text[],
     ARRAY[
         'docs_title_bm25_idx'::regclass,
@@ -201,7 +201,7 @@ Short form:
 
 ```sql
 SELECT d.id, d.title, h.score
-FROM psql_bm25s_search_indexes(
+FROM psql_bm25s_fusion_query(
     ARRAY[
         'docs_title_bm25_idx'::regclass,
         'docs_abstract_bm25_idx'::regclass,
@@ -249,8 +249,8 @@ The intended application pattern is:
 
 That is why the examples use:
 
-- `psql_bm25s_search_field_queries(...)`
-- `psql_bm25s_search_indexes(...)`
+- `psql_bm25s_fusion_query_fields(...)`
+- `psql_bm25s_fusion_query(...)`
 - `JOIN ... ON d.ctid = h.ctid`
 
 This keeps score attached to the current query execution. It also avoids
@@ -261,17 +261,17 @@ by row later.
 
 Use these in increasing order of abstraction:
 
-- `psql_bm25s_fuse(...)`
+- `psql_bm25s_fusion(...)`
   - most explicit
-- `psql_bm25s_weighted_query(...)`
+- `psql_bm25s_fusion_weighted_query(...)`
   - weighted prepared query
-- `psql_bm25s_field_query(...)`
+- `psql_bm25s_fusion_field_query(...)`
   - weighted prepared query with a field name
-- `psql_bm25s_search_weighted_queries(...)`
+- `psql_bm25s_fusion_query_weighted(...)`
   - fusion from weighted prepared queries
-- `psql_bm25s_search_field_queries(...)`
+- `psql_bm25s_fusion_query_fields(...)`
   - fusion from named field queries
-- `psql_bm25s_search_indexes(...)`
+- `psql_bm25s_fusion_query(...)`
   - convenience form for shared query text
 
 ## Design Notes

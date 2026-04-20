@@ -229,9 +229,9 @@ Do not use the default fused-document multicolumn index when:
 For the exact reference model, keep separate single-column indexes and
 use:
 
-- `psql_bm25s_search_weighted_queries(...)`
-- `psql_bm25s_search_field_queries(...)`
-- `psql_bm25s_search_indexes(...)`
+- `psql_bm25s_fusion_query_weighted(...)`
+- `psql_bm25s_fusion_query_fields(...)`
+- `psql_bm25s_fusion_query(...)`
 
 If one index object is more important than BM25F-style field
 normalization, use `field_aware = true` and the field-aware

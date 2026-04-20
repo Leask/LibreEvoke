@@ -8,9 +8,9 @@ ALTER TYPE psql_bm25s_prepared_query
 ALTER TYPE psql_bm25s_ranked_query
     RENAME TO psql_bm25s_result_ranked_query;
 ALTER TYPE psql_bm25s_weighted_query
-    RENAME TO psql_bm25s_result_weighted_query;
+    RENAME TO psql_bm25s_result_fusion_weighted_query;
 ALTER TYPE psql_bm25s_field_query
-    RENAME TO psql_bm25s_result_field_query;
+    RENAME TO psql_bm25s_result_fusion_field_query;
 ALTER TYPE psql_bm25s_hybrid_candidate
     RENAME TO psql_bm25s_result_hybrid_candidate;
 ALTER TYPE psql_bm25s_hybrid_hit
@@ -44,25 +44,136 @@ DROP FUNCTION IF EXISTS psql_bm25s_search_fields(
 );
 
 DROP FUNCTION IF EXISTS psql_bm25s_search_field_queries(
-    psql_bm25s_result_field_query[],
+    psql_bm25s_result_fusion_field_query[],
     int4,
     int4,
     real[]
 );
 
 DROP FUNCTION IF EXISTS psql_bm25s_search_weighted_queries(
-    psql_bm25s_result_weighted_query[],
+    psql_bm25s_result_fusion_weighted_query[],
     int4,
     int4,
     real[]
 );
 
 DROP FUNCTION IF EXISTS psql_bm25s_search_weighted_queries(
-    psql_bm25s_result_weighted_query[],
+    psql_bm25s_result_fusion_weighted_query[],
     text,
     int4,
     int4,
     real[]
+);
+
+DROP FUNCTION IF EXISTS psql_bm25s_weighted_query(
+    psql_bm25s_result_prepared_query,
+    real
+);
+
+DROP FUNCTION IF EXISTS psql_bm25s_weighted_query(
+    regclass,
+    text,
+    real,
+    boolean,
+    text[],
+    boolean,
+    boolean
+);
+
+DROP FUNCTION IF EXISTS psql_bm25s_weighted_queries(
+    regclass[],
+    text,
+    real[],
+    boolean,
+    text[],
+    boolean,
+    boolean
+);
+
+DROP FUNCTION IF EXISTS psql_bm25s_field_query(
+    text,
+    psql_bm25s_result_fusion_weighted_query
+);
+
+DROP FUNCTION IF EXISTS psql_bm25s_field_query(
+    text,
+    psql_bm25s_result_prepared_query,
+    real
+);
+
+DROP FUNCTION IF EXISTS psql_bm25s_field_query(
+    text,
+    regclass,
+    text,
+    real,
+    boolean,
+    text[],
+    boolean,
+    boolean
+);
+
+DROP FUNCTION IF EXISTS psql_bm25s_field_queries(
+    text[],
+    regclass[],
+    text,
+    real[],
+    boolean,
+    text[],
+    boolean,
+    boolean
+);
+
+DROP FUNCTION IF EXISTS psql_bm25s_fuse(
+    psql_bm25s_result_hit[],
+    real,
+    psql_bm25s_result_hit[],
+    real,
+    int4
+);
+
+DROP FUNCTION IF EXISTS psql_bm25s_fuse(
+    psql_bm25s_result_hit[],
+    int4
+);
+
+DROP FUNCTION IF EXISTS psql_bm25s_fusion_hits(
+    psql_bm25s_result_hit[],
+    real,
+    psql_bm25s_result_hit[],
+    real,
+    int4
+);
+
+DROP FUNCTION IF EXISTS psql_bm25s_fusion_hits(
+    psql_bm25s_result_hit[],
+    int4
+);
+
+DROP FUNCTION IF EXISTS psql_bm25s_search_indexes(
+    text[],
+    regclass[],
+    text,
+    real[],
+    int4,
+    int4,
+    real[],
+    boolean,
+    text[],
+    boolean,
+    boolean
+);
+
+DROP FUNCTION IF EXISTS psql_bm25s_search_indexes(
+    regclass[],
+    text,
+    real[],
+    int4,
+    int4,
+    real[],
+    boolean,
+    text[],
+    boolean,
+    boolean
 );
 
 DO $$
@@ -925,7 +1036,7 @@ AS $$
     )
 $$;
 
-CREATE FUNCTION psql_bm25s_fuse(
+CREATE FUNCTION psql_bm25s_fusion(
     left_hits psql_bm25s_result_hit[],
     left_weight real,
     right_hits psql_bm25s_result_hit[],
@@ -974,7 +1085,7 @@ AS $$
     )
 $$;
 
-CREATE FUNCTION psql_bm25s_fuse(
+CREATE FUNCTION psql_bm25s_fusion(
     hits psql_bm25s_result_hit[],
     k int4 DEFAULT NULL
 )
@@ -988,7 +1099,7 @@ AS $$
     LIMIT COALESCE($2, COALESCE(cardinality($1), 0))
 $$;
 
-CREATE FUNCTION psql_bm25s_search_indexes(
+CREATE FUNCTION psql_bm25s_fusion_query(
     field_names text[],
     index_names regclass[],
     query_text text,
@@ -1006,8 +1117,8 @@ LANGUAGE SQL STABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
     SELECT *
-    FROM psql_bm25s_search_field_queries(
-        psql_bm25s_field_queries(
+    FROM psql_bm25s_fusion_query_fields(
+        psql_bm25s_fusion_field_queries(
             $1,
             $2,
             $3,
@@ -1023,7 +1134,7 @@ AS $$
     )
 $$;
 
-CREATE FUNCTION psql_bm25s_search_indexes(
+CREATE FUNCTION psql_bm25s_fusion_query(
     index_names regclass[],
     query_text text,
     weights real[] DEFAULT NULL,
@@ -1040,8 +1151,8 @@ LANGUAGE SQL STABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
     SELECT *
-    FROM psql_bm25s_search_weighted_queries(
-        psql_bm25s_weighted_queries(
+    FROM psql_bm25s_fusion_query_weighted(
+        psql_bm25s_fusion_weighted_queries(
             $1,
             $2,
             $3,
@@ -1056,8 +1167,8 @@ AS $$
     )
 $$;
 
-CREATE FUNCTION psql_bm25s_search_field_queries(
-    field_queries psql_bm25s_result_field_query[],
+CREATE FUNCTION psql_bm25s_fusion_query_fields(
+    field_queries psql_bm25s_result_fusion_field_query[],
     k int4 DEFAULT 10,
     candidate_k int4 DEFAULT NULL,
     weight_mask real[] DEFAULT NULL
@@ -1067,15 +1178,15 @@ LANGUAGE SQL STABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
     SELECT *
-    FROM psql_bm25s_search_weighted_queries(
+    FROM psql_bm25s_fusion_query_weighted(
         COALESCE(
             ARRAY(
                 SELECT (q).weighted_query
                 FROM unnest(
-                    COALESCE($1, ARRAY[]::psql_bm25s_result_field_query[])
+                    COALESCE($1, ARRAY[]::psql_bm25s_result_fusion_field_query[])
                 ) AS q
             ),
-            ARRAY[]::psql_bm25s_result_weighted_query[]
+            ARRAY[]::psql_bm25s_result_fusion_weighted_query[]
         ),
         $2,
         $3,
@@ -1083,8 +1194,8 @@ AS $$
     )
 $$;
 
-CREATE FUNCTION psql_bm25s_search_weighted_queries(
-    weighted_queries psql_bm25s_result_weighted_query[],
+CREATE FUNCTION psql_bm25s_fusion_query_weighted(
+    weighted_queries psql_bm25s_result_fusion_weighted_query[],
     k int4 DEFAULT 10,
     candidate_k int4 DEFAULT NULL,
     weight_mask real[] DEFAULT NULL
@@ -1097,7 +1208,7 @@ AS $$
         SELECT
             (q).prepared_query AS prepared_query,
             COALESCE((q).weight, 1.0)::float8 AS weight
-        FROM unnest(COALESCE($1, ARRAY[]::psql_bm25s_result_weighted_query[])) AS q
+        FROM unnest(COALESCE($1, ARRAY[]::psql_bm25s_result_fusion_weighted_query[])) AS q
     ),
     hits AS (
         SELECT
@@ -1125,8 +1236,8 @@ AS $$
     LIMIT $2
 $$;
 
-CREATE FUNCTION psql_bm25s_search_weighted_queries(
-    weighted_queries psql_bm25s_result_weighted_query[],
+CREATE FUNCTION psql_bm25s_fusion_query_weighted(
+    weighted_queries psql_bm25s_result_fusion_weighted_query[],
     query_text text,
     k int4 DEFAULT 10,
     candidate_k int4 DEFAULT NULL,
@@ -1137,9 +1248,9 @@ LANGUAGE SQL STABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
     SELECT *
-    FROM psql_bm25s_search_weighted_queries(
+    FROM psql_bm25s_fusion_query_weighted(
         ARRAY(
-            SELECT psql_bm25s_weighted_query(
+            SELECT psql_bm25s_fusion_weighted_query(
                 ((q).prepared_query).index_name,
                 $2,
                 (q).weight,
@@ -1149,7 +1260,7 @@ AS $$
                 ((q).prepared_query).fold_diacritics
             )
             FROM unnest(
-                COALESCE($1, ARRAY[]::psql_bm25s_result_weighted_query[])
+                COALESCE($1, ARRAY[]::psql_bm25s_result_fusion_weighted_query[])
             ) AS q
         ),
         $3,
@@ -1767,18 +1878,18 @@ AS $$
     )
 $$;
 
-CREATE OR REPLACE FUNCTION psql_bm25s_weighted_query(
+CREATE OR REPLACE FUNCTION psql_bm25s_fusion_weighted_query(
     prepared_query psql_bm25s_result_prepared_query,
     weight real DEFAULT 1.0
 )
-RETURNS psql_bm25s_result_weighted_query
+RETURNS psql_bm25s_result_fusion_weighted_query
 LANGUAGE SQL IMMUTABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
-    SELECT ROW($1, COALESCE($2, 1.0))::psql_bm25s_result_weighted_query
+    SELECT ROW($1, COALESCE($2, 1.0))::psql_bm25s_result_fusion_weighted_query
 $$;
 
-CREATE OR REPLACE FUNCTION psql_bm25s_weighted_query(
+CREATE OR REPLACE FUNCTION psql_bm25s_fusion_weighted_query(
     index_name regclass,
     query_text text,
     weight real DEFAULT 1.0,
@@ -1787,17 +1898,17 @@ CREATE OR REPLACE FUNCTION psql_bm25s_weighted_query(
     stem_english boolean DEFAULT NULL,
     fold_diacritics boolean DEFAULT NULL
 )
-RETURNS psql_bm25s_result_weighted_query
+RETURNS psql_bm25s_result_fusion_weighted_query
 LANGUAGE SQL STABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
-    SELECT psql_bm25s_weighted_query(
+    SELECT psql_bm25s_fusion_weighted_query(
         psql_bm25s_prepared_query($1, $2, $4, $5, $6, $7),
         $3
     )
 $$;
 
-CREATE OR REPLACE FUNCTION psql_bm25s_weighted_queries(
+CREATE OR REPLACE FUNCTION psql_bm25s_fusion_weighted_queries(
     index_names regclass[],
     query_text text,
     weights real[] DEFAULT NULL,
@@ -1806,13 +1917,13 @@ CREATE OR REPLACE FUNCTION psql_bm25s_weighted_queries(
     stem_english boolean DEFAULT NULL,
     fold_diacritics boolean DEFAULT NULL
 )
-RETURNS psql_bm25s_result_weighted_query[]
+RETURNS psql_bm25s_result_fusion_weighted_query[]
 LANGUAGE SQL STABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
     SELECT COALESCE(
         array_agg(
-            psql_bm25s_weighted_query(
+            psql_bm25s_fusion_weighted_query(
                 index_names[i],
                 query_text,
                 COALESCE(weights[i], 1.0),
@@ -1823,38 +1934,38 @@ AS $$
             )
             ORDER BY i
         ),
-        ARRAY[]::psql_bm25s_result_weighted_query[]
+        ARRAY[]::psql_bm25s_result_fusion_weighted_query[]
     )
     FROM generate_subscripts(COALESCE(index_names, ARRAY[]::regclass[]), 1) AS i
 $$;
 
-CREATE OR REPLACE FUNCTION psql_bm25s_field_query(
+CREATE OR REPLACE FUNCTION psql_bm25s_fusion_field_query(
     field_name text,
-    weighted_query psql_bm25s_result_weighted_query
+    weighted_query psql_bm25s_result_fusion_weighted_query
 )
-RETURNS psql_bm25s_result_field_query
+RETURNS psql_bm25s_result_fusion_field_query
 LANGUAGE SQL IMMUTABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
-    SELECT ROW($1, $2)::psql_bm25s_result_field_query
+    SELECT ROW($1, $2)::psql_bm25s_result_fusion_field_query
 $$;
 
-CREATE OR REPLACE FUNCTION psql_bm25s_field_query(
+CREATE OR REPLACE FUNCTION psql_bm25s_fusion_field_query(
     field_name text,
     prepared_query psql_bm25s_result_prepared_query,
     weight real DEFAULT 1.0
 )
-RETURNS psql_bm25s_result_field_query
+RETURNS psql_bm25s_result_fusion_field_query
 LANGUAGE SQL IMMUTABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
-    SELECT psql_bm25s_field_query(
+    SELECT psql_bm25s_fusion_field_query(
         $1,
-        psql_bm25s_weighted_query($2, $3)
+        psql_bm25s_fusion_weighted_query($2, $3)
     )
 $$;
 
-CREATE OR REPLACE FUNCTION psql_bm25s_field_query(
+CREATE OR REPLACE FUNCTION psql_bm25s_fusion_field_query(
     field_name text,
     index_name regclass,
     query_text text,
@@ -1864,13 +1975,13 @@ CREATE OR REPLACE FUNCTION psql_bm25s_field_query(
     stem_english boolean DEFAULT NULL,
     fold_diacritics boolean DEFAULT NULL
 )
-RETURNS psql_bm25s_result_field_query
+RETURNS psql_bm25s_result_fusion_field_query
 LANGUAGE SQL STABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
-    SELECT psql_bm25s_field_query(
+    SELECT psql_bm25s_fusion_field_query(
         $1,
-        psql_bm25s_weighted_query(
+        psql_bm25s_fusion_weighted_query(
             $2,
             $3,
             $4,
@@ -1882,7 +1993,7 @@ AS $$
     )
 $$;
 
-CREATE OR REPLACE FUNCTION psql_bm25s_field_queries(
+CREATE OR REPLACE FUNCTION psql_bm25s_fusion_field_queries(
     field_names text[],
     index_names regclass[],
     query_text text,
@@ -1892,13 +2003,13 @@ CREATE OR REPLACE FUNCTION psql_bm25s_field_queries(
     stem_english boolean DEFAULT NULL,
     fold_diacritics boolean DEFAULT NULL
 )
-RETURNS psql_bm25s_result_field_query[]
+RETURNS psql_bm25s_result_fusion_field_query[]
 LANGUAGE SQL STABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
     SELECT COALESCE(
         array_agg(
-            psql_bm25s_field_query(
+            psql_bm25s_fusion_field_query(
                 COALESCE(field_names[i], format('field_%s', i)),
                 index_names[i],
                 query_text,
@@ -1910,7 +2021,7 @@ AS $$
             )
             ORDER BY i
         ),
-        ARRAY[]::psql_bm25s_result_field_query[]
+        ARRAY[]::psql_bm25s_result_fusion_field_query[]
     )
     FROM generate_subscripts(COALESCE(index_names, ARRAY[]::regclass[]), 1) AS i
 $$;
@@ -1990,7 +2101,7 @@ AS $$
     )
 $$;
 
-CREATE OR REPLACE FUNCTION psql_bm25s_fuse(
+CREATE OR REPLACE FUNCTION psql_bm25s_fusion(
     left_hits psql_bm25s_result_hit[],
     left_weight real,
     right_hits psql_bm25s_result_hit[],
@@ -2039,7 +2150,7 @@ AS $$
     )
 $$;
 
-CREATE OR REPLACE FUNCTION psql_bm25s_fuse(
+CREATE OR REPLACE FUNCTION psql_bm25s_fusion(
     hits psql_bm25s_result_hit[],
     k int4 DEFAULT NULL
 )
@@ -2053,7 +2164,7 @@ AS $$
     LIMIT COALESCE($2, COALESCE(cardinality($1), 0))
 $$;
 
-CREATE OR REPLACE FUNCTION psql_bm25s_search_indexes(
+CREATE OR REPLACE FUNCTION psql_bm25s_fusion_query(
     field_names text[],
     index_names regclass[],
     query_text text,
@@ -2071,8 +2182,8 @@ LANGUAGE SQL STABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
     SELECT *
-    FROM psql_bm25s_search_field_queries(
-        psql_bm25s_field_queries(
+    FROM psql_bm25s_fusion_query_fields(
+        psql_bm25s_fusion_field_queries(
             $1,
             $2,
             $3,
@@ -2088,7 +2199,7 @@ AS $$
     )
 $$;
 
-CREATE OR REPLACE FUNCTION psql_bm25s_search_indexes(
+CREATE OR REPLACE FUNCTION psql_bm25s_fusion_query(
     index_names regclass[],
     query_text text,
     weights real[] DEFAULT NULL,
@@ -2105,8 +2216,8 @@ LANGUAGE SQL STABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
     SELECT *
-    FROM psql_bm25s_search_weighted_queries(
-        psql_bm25s_weighted_queries(
+    FROM psql_bm25s_fusion_query_weighted(
+        psql_bm25s_fusion_weighted_queries(
             $1,
             $2,
             $3,
@@ -2121,8 +2232,8 @@ AS $$
     )
 $$;
 
-CREATE OR REPLACE FUNCTION psql_bm25s_search_field_queries(
-    field_queries psql_bm25s_result_field_query[],
+CREATE OR REPLACE FUNCTION psql_bm25s_fusion_query_fields(
+    field_queries psql_bm25s_result_fusion_field_query[],
     k int4 DEFAULT 10,
     candidate_k int4 DEFAULT NULL,
     weight_mask real[] DEFAULT NULL
@@ -2132,15 +2243,15 @@ LANGUAGE SQL STABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
     SELECT *
-    FROM psql_bm25s_search_weighted_queries(
+    FROM psql_bm25s_fusion_query_weighted(
         COALESCE(
             ARRAY(
                 SELECT (q).weighted_query
                 FROM unnest(
-                    COALESCE($1, ARRAY[]::psql_bm25s_result_field_query[])
+                    COALESCE($1, ARRAY[]::psql_bm25s_result_fusion_field_query[])
                 ) AS q
             ),
-            ARRAY[]::psql_bm25s_result_weighted_query[]
+            ARRAY[]::psql_bm25s_result_fusion_weighted_query[]
         ),
         $2,
         $3,
@@ -2148,8 +2259,8 @@ AS $$
     )
 $$;
 
-CREATE OR REPLACE FUNCTION psql_bm25s_search_weighted_queries(
-    weighted_queries psql_bm25s_result_weighted_query[],
+CREATE OR REPLACE FUNCTION psql_bm25s_fusion_query_weighted(
+    weighted_queries psql_bm25s_result_fusion_weighted_query[],
     k int4 DEFAULT 10,
     candidate_k int4 DEFAULT NULL,
     weight_mask real[] DEFAULT NULL
@@ -2162,7 +2273,7 @@ AS $$
         SELECT
             (q).prepared_query AS prepared_query,
             COALESCE((q).weight, 1.0)::float8 AS weight
-        FROM unnest(COALESCE($1, ARRAY[]::psql_bm25s_result_weighted_query[])) AS q
+        FROM unnest(COALESCE($1, ARRAY[]::psql_bm25s_result_fusion_weighted_query[])) AS q
     ),
     hits AS (
         SELECT
@@ -2190,8 +2301,8 @@ AS $$
     LIMIT $2
 $$;
 
-CREATE OR REPLACE FUNCTION psql_bm25s_search_weighted_queries(
-    weighted_queries psql_bm25s_result_weighted_query[],
+CREATE OR REPLACE FUNCTION psql_bm25s_fusion_query_weighted(
+    weighted_queries psql_bm25s_result_fusion_weighted_query[],
     query_text text,
     k int4 DEFAULT 10,
     candidate_k int4 DEFAULT NULL,
@@ -2202,9 +2313,9 @@ LANGUAGE SQL STABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
     SELECT *
-    FROM psql_bm25s_search_weighted_queries(
+    FROM psql_bm25s_fusion_query_weighted(
         ARRAY(
-            SELECT psql_bm25s_weighted_query(
+            SELECT psql_bm25s_fusion_weighted_query(
                 ((q).prepared_query).index_name,
                 $2,
                 (q).weight,
@@ -2214,7 +2325,7 @@ AS $$
                 ((q).prepared_query).fold_diacritics
             )
             FROM unnest(
-                COALESCE($1, ARRAY[]::psql_bm25s_result_weighted_query[])
+                COALESCE($1, ARRAY[]::psql_bm25s_result_fusion_weighted_query[])
             ) AS q
         ),
         $3,

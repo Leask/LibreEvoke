@@ -45,16 +45,16 @@ Prepared/index-bound query values:
 
 - `psql_bm25s_prepared_query(...)`
 - `psql_bm25s_ranked_query(...)`
-- `psql_bm25s_weighted_query(...)`
-- `psql_bm25s_field_query(...)`
-- `psql_bm25s_weighted_queries(index_names[], query_text, weights, ...)`
-- `psql_bm25s_field_queries(field_names[], index_names[], query_text, weights, ...)`
+- `psql_bm25s_fusion_weighted_query(...)`
+- `psql_bm25s_fusion_field_query(...)`
+- `psql_bm25s_fusion_weighted_queries(index_names[], query_text, weights, ...)`
+- `psql_bm25s_fusion_field_queries(field_names[], index_names[], query_text, weights, ...)`
 - `psql_bm25s_query_prepared(...)`
 - `psql_bm25s_filter_query(ranked_query)`
-- `psql_bm25s_search_weighted_queries(weighted_queries[], k, candidate_k, weight_mask)`
-- `psql_bm25s_search_field_queries(field_queries[], k, candidate_k, weight_mask)`
-- `psql_bm25s_search_indexes(index_names[], query_text, weights, k, candidate_k, weight_mask, ...)`
-- `psql_bm25s_search_indexes(field_names[], index_names[], query_text, weights, k, candidate_k, weight_mask, ...)`
+- `psql_bm25s_fusion_query_weighted(weighted_queries[], k, candidate_k, weight_mask)`
+- `psql_bm25s_fusion_query_fields(field_queries[], k, candidate_k, weight_mask)`
+- `psql_bm25s_fusion_query(index_names[], query_text, weights, k, candidate_k, weight_mask, ...)`
+- `psql_bm25s_fusion_query(field_names[], index_names[], query_text, weights, k, candidate_k, weight_mask, ...)`
 - `psql_bm25s_field_aware_query_tokens(index_name, query_tokens, field_names, weights, k)`
 - `psql_bm25s_field_aware_query(index_name, query_text, field_names, weights, k)`
 - `psql_bm25s_order_tokens(prepared_query)`
@@ -110,7 +110,7 @@ Recommended score-carrying SQL surface:
 
 - `psql_bm25s_query(...)`
 - `psql_bm25s_query_prepared(...)`
-- `psql_bm25s_fuse(left_hits, left_weight, right_hits, right_weight, k)`
+- `psql_bm25s_fusion(left_hits, left_weight, right_hits, right_weight, k)`
 
 These return `psql_bm25s_result_hit`, which carries:
 
@@ -130,23 +130,23 @@ This is preferred over a hypothetical scalar `score(id)` API because:
 
 For limited multi-field or multi-index score fusion, use:
 
-- `psql_bm25s_fuse(...)`
-- `psql_bm25s_weighted_query(...)`
-- `psql_bm25s_field_query(...)`
-- `psql_bm25s_search_weighted_queries(...)`
-- `psql_bm25s_search_field_queries(...)`
+- `psql_bm25s_fusion(...)`
+- `psql_bm25s_fusion_weighted_query(...)`
+- `psql_bm25s_fusion_field_query(...)`
+- `psql_bm25s_fusion_query_weighted(...)`
+- `psql_bm25s_fusion_query_fields(...)`
 
 These helpers return `SETOF psql_bm25s_result_hit`. Fusion is post-retrieval
 composition of query-scoped hit rows, not a replacement for the
 underlying exact retrieval path.
 
-`psql_bm25s_search_weighted_queries(...)` is the more structured helper
+`psql_bm25s_fusion_query_weighted(...)` is the more structured helper
 for a small set of field- or index-specific prepared queries with
 weights. It runs exact retrieval per query, then fuses the top-k result
 sets by weighted score sum.
 
-`psql_bm25s_field_query(...)` and
-`psql_bm25s_search_field_queries(...)` make the field-aware contract
+`psql_bm25s_fusion_field_query(...)` and
+`psql_bm25s_fusion_query_fields(...)` make the field-labeled fusion contract
 more explicit:
 
 - each field has a stable field name
@@ -154,8 +154,8 @@ more explicit:
 - retrieval stays per field/index
 - fusion still happens only after those top-k results exist
 
-`psql_bm25s_weighted_queries(...)`, `psql_bm25s_field_queries(...)`,
-and `psql_bm25s_search_indexes(...)` are the convenience layer for the
+`psql_bm25s_fusion_weighted_queries(...)`, `psql_bm25s_fusion_field_queries(...)`,
+and `psql_bm25s_fusion_query(...)` are the convenience layer for the
 common case where multiple field indexes share the same query text and
 normalization options.
 

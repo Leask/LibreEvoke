@@ -204,7 +204,7 @@ def main() -> None:
         'baseline_fused': f"""
             WITH hits AS (
                 SELECT *
-                FROM public.psql_bm25s_fuse(
+                FROM public.psql_bm25s_fusion(
                     ARRAY(
                         SELECT h
                         FROM public.psql_bm25s_query(
@@ -242,19 +242,19 @@ def main() -> None:
         'weighted_queries': f"""
             WITH hits AS (
                 SELECT *
-                FROM public.psql_bm25s_search_weighted_queries(
+                FROM public.psql_bm25s_fusion_query_weighted(
                     ARRAY[
-                        public.psql_bm25s_weighted_query(
+                        public.psql_bm25s_fusion_weighted_query(
                             'bench.title_tokens_bm25_idx'::regclass,
                             %(query)s::text,
                             2.0
                         ),
-                        public.psql_bm25s_weighted_query(
+                        public.psql_bm25s_fusion_weighted_query(
                             'bench.body_tokens_bm25_idx'::regclass,
                             %(query)s::text,
                             1.0
                         )
-                    ]::public.psql_bm25s_result_weighted_query[],
+                    ]::public.psql_bm25s_result_fusion_weighted_query[],
                     {args.k},
                     {args.candidate_k},
                     NULL::real[]
@@ -274,21 +274,21 @@ def main() -> None:
         'field_queries': f"""
             WITH hits AS (
                 SELECT *
-                FROM public.psql_bm25s_search_field_queries(
+                FROM public.psql_bm25s_fusion_query_fields(
                     ARRAY[
-                        public.psql_bm25s_field_query(
+                        public.psql_bm25s_fusion_field_query(
                             'title',
                             'bench.title_tokens_bm25_idx'::regclass,
                             %(query)s::text,
                             2.0
                         ),
-                        public.psql_bm25s_field_query(
+                        public.psql_bm25s_fusion_field_query(
                             'body',
                             'bench.body_tokens_bm25_idx'::regclass,
                             %(query)s::text,
                             1.0
                         )
-                    ]::public.psql_bm25s_result_field_query[],
+                    ]::public.psql_bm25s_result_fusion_field_query[],
                     {args.k},
                     {args.candidate_k},
                     NULL::real[]
@@ -308,7 +308,7 @@ def main() -> None:
         'search_indexes_named': f"""
             WITH hits AS (
                 SELECT *
-                FROM public.psql_bm25s_search_indexes(
+                FROM public.psql_bm25s_fusion_query(
                     ARRAY['title', 'body']::text[],
                     ARRAY[
                         'bench.title_tokens_bm25_idx'::regclass,
@@ -335,7 +335,7 @@ def main() -> None:
         'search_indexes_short': f"""
             WITH hits AS (
                 SELECT *
-                FROM public.psql_bm25s_search_indexes(
+                FROM public.psql_bm25s_fusion_query(
                     ARRAY[
                         'bench.title_tokens_bm25_idx'::regclass,
                         'bench.body_tokens_bm25_idx'::regclass

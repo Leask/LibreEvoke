@@ -7,11 +7,11 @@ field-aware SQL helpers added on the `codex/sql-enhancements` branch.
 
 It compares:
 
-- explicit baseline fusion with `psql_bm25s_fuse(...)`
-- `psql_bm25s_search_weighted_queries(...)`
-- `psql_bm25s_search_field_queries(...)`
-- `psql_bm25s_search_indexes(field_names[], ...)`
-- `psql_bm25s_search_indexes(index_names[], ...)`
+- explicit baseline fusion with `psql_bm25s_fusion(...)`
+- `psql_bm25s_fusion_query_weighted(...)`
+- `psql_bm25s_fusion_query_fields(...)`
+- `psql_bm25s_fusion_query(field_names[], ...)`
+- `psql_bm25s_fusion_query(index_names[], ...)`
 
 The benchmark uses:
 

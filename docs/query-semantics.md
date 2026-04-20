@@ -294,7 +294,7 @@ because:
 When an application needs to combine two query-scoped result sets, the
 intended low-risk helper is:
 
-- `psql_bm25s_fuse(left_hits, left_weight, right_hits, right_weight, k)`
+- `psql_bm25s_fusion(left_hits, left_weight, right_hits, right_weight, k)`
 
 This helper performs weighted score fusion after exact retrieval. It
 operates only on already-materialized top-k hit rows, so it does
@@ -303,14 +303,14 @@ not alter the underlying index access path.
 For a small number of field- or index-specific prepared queries, the
 more structured helper is:
 
-- `psql_bm25s_weighted_query(...)`
-- `psql_bm25s_field_query(...)`
-- `psql_bm25s_search_weighted_queries(weighted_queries[], ...)`
-- `psql_bm25s_search_field_queries(field_queries[], ...)`
-- `psql_bm25s_weighted_queries(index_names[], query_text, weights, ...)`
-- `psql_bm25s_field_queries(field_names[], index_names[], query_text, weights, ...)`
-- `psql_bm25s_search_indexes(index_names[], query_text, weights, ...)`
-- `psql_bm25s_search_indexes(field_names[], index_names[], query_text, weights, ...)`
+- `psql_bm25s_fusion_weighted_query(...)`
+- `psql_bm25s_fusion_field_query(...)`
+- `psql_bm25s_fusion_query_weighted(weighted_queries[], ...)`
+- `psql_bm25s_fusion_query_fields(field_queries[], ...)`
+- `psql_bm25s_fusion_weighted_queries(index_names[], query_text, weights, ...)`
+- `psql_bm25s_fusion_field_queries(field_names[], index_names[], query_text, weights, ...)`
+- `psql_bm25s_fusion_query(index_names[], query_text, weights, ...)`
+- `psql_bm25s_fusion_query(field_names[], index_names[], query_text, weights, ...)`
 
 This keeps field weighting explicit at the SQL surface:
 
@@ -319,7 +319,7 @@ This keeps field weighting explicit at the SQL surface:
 - exact retrieval still happens per query
 - fusion happens only after those top-k result sets have been produced
 
-The `psql_bm25s_field_query(...)` family tightens that contract one step
+The `psql_bm25s_fusion_field_query(...)` family tightens that contract one step
 further:
 
 - each field keeps an explicit field name

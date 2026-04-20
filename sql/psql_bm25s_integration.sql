@@ -254,7 +254,7 @@ AS $$
     SELECT *
     FROM bm25_it.hit_arrays(ARRAY(
         SELECT h
-        FROM public.psql_bm25s_search_indexes(
+        FROM public.psql_bm25s_fusion_query(
             $1,
             $2,
             $3,
@@ -288,7 +288,7 @@ AS $$
     SELECT *
     FROM bm25_it.hit_arrays(ARRAY(
         SELECT h
-        FROM public.psql_bm25s_search_indexes(
+        FROM public.psql_bm25s_fusion_query(
             $1,
             $2,
             $3,
@@ -304,7 +304,7 @@ AS $$
 $$;
 
 CREATE FUNCTION bm25_it.search_field_queries(
-    field_queries public.psql_bm25s_result_field_query[],
+    field_queries public.psql_bm25s_result_fusion_field_query[],
     k int4 DEFAULT 10,
     candidate_k int4 DEFAULT NULL,
     weight_mask real[] DEFAULT NULL
@@ -315,12 +315,12 @@ AS $$
     SELECT *
     FROM bm25_it.hit_arrays(ARRAY(
         SELECT h
-        FROM public.psql_bm25s_search_field_queries($1, $2, $3, $4) AS h
+        FROM public.psql_bm25s_fusion_query_fields($1, $2, $3, $4) AS h
     ))
 $$;
 
 CREATE FUNCTION bm25_it.search_weighted_queries(
-    weighted_queries public.psql_bm25s_result_weighted_query[],
+    weighted_queries public.psql_bm25s_result_fusion_weighted_query[],
     k int4 DEFAULT 10,
     candidate_k int4 DEFAULT NULL,
     weight_mask real[] DEFAULT NULL
@@ -331,7 +331,7 @@ AS $$
     SELECT *
     FROM bm25_it.hit_arrays(ARRAY(
         SELECT h
-        FROM public.psql_bm25s_search_weighted_queries($1, $2, $3, $4) AS h
+        FROM public.psql_bm25s_fusion_query_weighted($1, $2, $3, $4) AS h
     ))
 $$;
 
@@ -1234,7 +1234,7 @@ COPY (
 
 COPY (
     WITH qs AS (
-        SELECT public.psql_bm25s_weighted_queries(
+        SELECT public.psql_bm25s_fusion_weighted_queries(
             ARRAY[
                 'bm25_it.docs_tokens_bm25_idx'::regclass,
                 'bm25_it.docs_tokens_bm25_idx'::regclass
@@ -1252,7 +1252,7 @@ COPY (
 
 COPY (
     WITH qs AS (
-        SELECT public.psql_bm25s_field_queries(
+        SELECT public.psql_bm25s_fusion_field_queries(
             ARRAY['title', 'body']::text[],
             ARRAY[
                 'bm25_it.docs_tokens_bm25_idx'::regclass,
@@ -2144,19 +2144,19 @@ COPY (
     FROM (
         SELECT bm25_it.search_field_queries(
             ARRAY[
-                public.psql_bm25s_field_query(
+                public.psql_bm25s_fusion_field_query(
                     'title',
                     'bm25_it.docs_tokens_bm25_idx'::regclass,
                     'bird',
                     2.0
                 ),
-                public.psql_bm25s_field_query(
+                public.psql_bm25s_fusion_field_query(
                     'body',
                     'bm25_it.docs_tokens_bm25_idx'::regclass,
                     'cat',
                     1.0
                 )
-            ]::public.psql_bm25s_result_field_query[],
+            ]::public.psql_bm25s_result_fusion_field_query[],
             3,
             3,
             NULL
@@ -2171,17 +2171,17 @@ COPY (
     FROM (
         SELECT bm25_it.search_weighted_queries(
             ARRAY[
-                public.psql_bm25s_weighted_query(
+                public.psql_bm25s_fusion_weighted_query(
                     'bm25_it.docs_tokens_bm25_idx'::regclass,
                     'bird',
                     2.0
                 ),
-                public.psql_bm25s_weighted_query(
+                public.psql_bm25s_fusion_weighted_query(
                     'bm25_it.docs_tokens_bm25_idx'::regclass,
                     'cat',
                     1.0
                 )
-            ]::public.psql_bm25s_result_weighted_query[],
+            ]::public.psql_bm25s_result_fusion_weighted_query[],
             3,
             3,
             NULL
@@ -2232,7 +2232,7 @@ COPY (
     FROM (
         SELECT bm25_it.hit_arrays(ARRAY(
             SELECT h
-            FROM public.psql_bm25s_fuse(
+            FROM public.psql_bm25s_fusion(
                 ARRAY(
                     SELECT h
                     FROM public.psql_bm25s_query(
