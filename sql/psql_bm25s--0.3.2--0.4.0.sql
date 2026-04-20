@@ -341,7 +341,7 @@ DROP FUNCTION IF EXISTS psql_bm25s_search_query_result_cfg(
     boolean
 );
 
-DROP TYPE IF EXISTS psql_bm25s_result;
+DROP TYPE IF EXISTS psql_bm25s_result CASCADE;
 
 DROP FUNCTION IF EXISTS psql_bm25s_match_query_tokens(
     text[],
