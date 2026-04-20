@@ -654,10 +654,8 @@ for every small mutation.
 
 The extension exposes maintenance state and policy helpers, including:
 
-- `psql_bm25s_index_maintenance_state(regclass)`
-- `psql_bm25s_index_maintenance_policy(regclass)`
-- `psql_bm25s_index_maintenance_policy_details(regclass)`
-- `psql_bm25s_index_maintenance_policy_recommend(regclass, profile text)`
+- `psql_bm25s_index_details(regclass)`
+- `psql_bm25s_index_policy_recommend(regclass, profile text)`
 - `psql_bm25s_index_refresh(regclass)`
 - `psql_bm25s_index_maintain(regclass)`
 - `psql_bm25s_index_try_maintain(regclass)`

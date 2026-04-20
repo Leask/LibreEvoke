@@ -204,7 +204,7 @@ def main() -> None:
         'baseline_fused': f"""
             WITH hits AS (
                 SELECT *
-                FROM public.psql_bm25s_fuse_hits(
+                FROM public.psql_bm25s_fuse(
                     ARRAY(
                         SELECT h
                         FROM public.psql_bm25s_search_query(
@@ -305,10 +305,10 @@ def main() -> None:
                 ) AS scores
             FROM hits
         """,
-        'search_fields_named': f"""
+        'search_indexes_named': f"""
             WITH hits AS (
                 SELECT *
-                FROM public.psql_bm25s_search_fields(
+                FROM public.psql_bm25s_search_indexes(
                     ARRAY['title', 'body']::text[],
                     ARRAY[
                         'bench.title_tokens_bm25_idx'::regclass,
@@ -332,10 +332,10 @@ def main() -> None:
                 ) AS scores
             FROM hits
         """,
-        'search_fields_short': f"""
+        'search_indexes_short': f"""
             WITH hits AS (
                 SELECT *
-                FROM public.psql_bm25s_search_fields(
+                FROM public.psql_bm25s_search_indexes(
                     ARRAY[
                         'bench.title_tokens_bm25_idx'::regclass,
                         'bench.body_tokens_bm25_idx'::regclass

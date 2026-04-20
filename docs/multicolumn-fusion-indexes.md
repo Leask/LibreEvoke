@@ -231,7 +231,7 @@ use:
 
 - `psql_bm25s_search_weighted_queries(...)`
 - `psql_bm25s_search_field_queries(...)`
-- `psql_bm25s_search_fields(...)`
+- `psql_bm25s_search_indexes(...)`
 
 If one physical index is more important than BM25F-style field
 normalization, use `field_aware = true` and the physical field-aware

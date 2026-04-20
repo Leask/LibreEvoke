@@ -53,17 +53,13 @@ Prepared/index-bound query values:
 - `psql_bm25s_filter_query(ranked_query)`
 - `psql_bm25s_search_weighted_queries(weighted_queries[], k, candidate_k, weight_mask)`
 - `psql_bm25s_search_field_queries(field_queries[], k, candidate_k, weight_mask)`
-- `psql_bm25s_search_fields(index_names[], query_text, weights, k, candidate_k, weight_mask, ...)`
-- `psql_bm25s_search_fields(field_names[], index_names[], query_text, weights, k, candidate_k, weight_mask, ...)`
+- `psql_bm25s_search_indexes(index_names[], query_text, weights, k, candidate_k, weight_mask, ...)`
+- `psql_bm25s_search_indexes(field_names[], index_names[], query_text, weights, k, candidate_k, weight_mask, ...)`
 - `psql_bm25s_search_field_tokens(index_name, query_tokens, field_names, weights, k)`
 - `psql_bm25s_search_fields_physical(index_name, query_text, field_names, weights, k)`
 - `psql_bm25s_order_tokens(prepared_query)`
 - `psql_bm25s_order_tokens(ranked_query)`
 - `psql_bm25s_order_tokens(index_name, query_text, ...)`
-- `psql_bm25s_match_prepared_query(...)`
-- `psql_bm25s_match_query(...)`
-- `psql_bm25s_score_query(...)`
-- `psql_bm25s_score_prepared_query(...)`
 
 These let SQL bind a parsed query configuration to an explicit index
 context without changing the canonical execution path.
@@ -131,7 +127,7 @@ Recommended score-carrying SQL surface:
 
 - `psql_bm25s_search_query(...)`
 - `psql_bm25s_search_prepared_query(...)`
-- `psql_bm25s_fuse_hits(left_hits, left_weight, right_hits, right_weight, k)`
+- `psql_bm25s_fuse(left_hits, left_weight, right_hits, right_weight, k)`
 
 These return `psql_bm25s_result_hit`, which carries:
 
@@ -151,7 +147,7 @@ This is preferred over a hypothetical scalar `score(id)` API because:
 
 For limited multi-field or multi-index score fusion, use:
 
-- `psql_bm25s_fuse_hits(...)`
+- `psql_bm25s_fuse(...)`
 - `psql_bm25s_weighted_query(...)`
 - `psql_bm25s_field_query(...)`
 - `psql_bm25s_search_weighted_queries(...)`
@@ -176,7 +172,7 @@ more explicit:
 - fusion still happens only after those top-k results exist
 
 `psql_bm25s_weighted_queries(...)`, `psql_bm25s_field_queries(...)`,
-and `psql_bm25s_search_fields(...)` are the convenience layer for the
+and `psql_bm25s_search_indexes(...)` are the convenience layer for the
 common case where multiple field indexes share the same query text and
 normalization options.
 
@@ -257,9 +253,8 @@ Important:
 - `@@` is useful for filtering, not for ranking
 - for scalar `text` and `varchar`, raw `@@` outside a real index scan
   does not discover hidden index reloptions on its own
-- for scalar `text` and `varchar`, `@@@ psql_bm25s_query(...)`,
-  `psql_bm25s_match_query(...)`, and `psql_bm25s_score_query(...)`
-  inherit omitted query options from the named index reloptions
+- for scalar `text` and `varchar`, `@@@ psql_bm25s_query(...)`
+  inherits omitted query options from the named index reloptions
 - `<=>` is only true BM25 ordering when PostgreSQL chooses a real
   `psql_bm25s` index scan
 - if you need the clearest exact BM25 contract regardless of planner
@@ -268,7 +263,12 @@ Important:
 - use `psql_bm25s_fast_path_advice(index_name)` when you want a compact
   summary of which SQL shapes are eligible for that index
 
-## Text Processing Helpers
+## Local Scalar / Token Helpers
+
+These helpers operate on one provided document value at a time. They are
+useful for SQL composition, diagnostics, UI rendering, and explicit scalar
+text handling outside an index scan. They do not run index top-k retrieval
+and should not be used as the primary search path for large tables.
 
 - `psql_bm25s_tokenize_text(text, ...)`
 - `psql_bm25s_normalize_tokens(text[], ...)`
@@ -282,30 +282,28 @@ Important:
 - `psql_bm25s_score_prepared_query(varchar, psql_bm25s_result_prepared_query)`
 - `psql_bm25s_score_query(text, index_name, query_text, ...)`
 - `psql_bm25s_score_query(varchar, index_name, query_text, ...)`
-- `psql_bm25s_highlight_tokens(text[], text, ...)`
-- `psql_bm25s_highlight_tokens(text, text, ...)`
-- `psql_bm25s_highlight_tokens(varchar, text, ...)`
-- `psql_bm25s_snippet_tokens(text[], text, ...)`
-- `psql_bm25s_snippet_tokens(text, text, ...)`
-- `psql_bm25s_snippet_tokens(varchar, text, ...)`
+- `psql_bm25s_highlight(text[], text, ...)`
+- `psql_bm25s_highlight(text, text, ...)`
+- `psql_bm25s_highlight(varchar, text, ...)`
+- `psql_bm25s_snippet(text[], text, ...)`
+- `psql_bm25s_snippet(text, text, ...)`
+- `psql_bm25s_snippet(varchar, text, ...)`
 
 Important:
 
-- the local score helpers are document-local convenience helpers
-- they use the existing local token-score path
+- the local match and score helpers are document-local convenience helpers
+- they use the existing local token match/score paths
+- they do not access an index payload for top-k retrieval
 - they are not the canonical exact BM25 retrieval contract
 - wrappers that take `index_name, query_text, ...` are thin convenience
   layers over prepared-query helpers, not a separate scoring model
-- when scalar text options matter outside a real index scan, pass them
-  explicitly through the helper overloads
+- when scalar text options are omitted, `index_name` overloads resolve them
+  from the named index reloptions and then apply the local helper path
 
 ## Introspection and Maintenance
 
-- `psql_bm25s_index_describe(regclass)`
-- `psql_bm25s_index_maintenance_state(regclass)`
-- `psql_bm25s_index_maintenance_policy(regclass)`
-- `psql_bm25s_index_maintenance_policy_details(regclass)`
-- `psql_bm25s_index_maintenance_policy_recommend(regclass, profile text)`
+- `psql_bm25s_index_details(regclass)`
+- `psql_bm25s_index_policy_recommend(regclass, profile text)`
 - `psql_bm25s_index_refresh(regclass)`
 - `psql_bm25s_index_maintain(regclass)`
 - `psql_bm25s_index_try_maintain(regclass)`
@@ -328,9 +326,12 @@ changes still return a retryable no-op result.
 the current role, then calls the same try-maintenance primitive. It is suitable
 for pg_cron, systemd timers, or application schedulers.
 
-`psql_bm25s_index_maintenance_policy_details(...)` exposes the extended
-maintenance reloptions while `psql_bm25s_index_maintenance_policy(...)` keeps
-the compact output shape.
+`psql_bm25s_index_details(...)` is the structured inspection surface for index
+metadata, persisted maintenance state, consistency mode, and active reloptions.
+
+`psql_bm25s_index_policy_recommend(...)` returns a structured recommendation
+for a workload profile. Use it as planning guidance; it does not change the
+index.
 
 `psql_bm25s_generation_cache_state(...)` reports the observable immutable
 generation key and shared-cache state for one index, including DSM descriptor

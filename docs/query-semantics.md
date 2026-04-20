@@ -46,17 +46,21 @@ they can use bounded verification over ranked candidates.
 value for the same raw-query surface used by
 `psql_bm25s_search_query(...)`.
 
-That prepared value can then be executed through:
+That prepared value can then be executed as top-k retrieval through:
 
 - `psql_bm25s_search_prepared_query(...)`
+
+It can also be reused by document-local helpers:
+
 - `psql_bm25s_match_query(...)`
 - `psql_bm25s_match_prepared_query(...)`
 - `psql_bm25s_score_query(...)`
 - `psql_bm25s_score_prepared_query(...)`
 
-This is a structured SQL wrapper, not a new scoring model. It keeps the
-same normalization controls and routes into the same exact retrieval
-implementation as the corresponding `_cfg(...)` search functions.
+This is a structured SQL wrapper, not a new scoring model. Top-k
+execution still belongs to the search functions. The local match and
+score helpers reuse the same query parsing and normalization controls,
+but they evaluate one provided document value at a time.
 
 The local match and score helpers are document-local helpers. They are
 useful for SQL composition and diagnostics, but they are not a
@@ -80,6 +84,7 @@ In particular, the local score helpers should be read as:
 - explicit local scoring conveniences
 - based on the current document-local token score path
 - not a promise of exact corpus-level BM25 ranking semantics
+- not a replacement for indexed top-k retrieval on large tables
 
 ## @@ Predicate
 
@@ -282,7 +287,7 @@ because:
 When an application needs to combine two query-scoped result sets, the
 intended low-risk helper is:
 
-- `psql_bm25s_fuse_hits(left_hits, left_weight, right_hits, right_weight, k)`
+- `psql_bm25s_fuse(left_hits, left_weight, right_hits, right_weight, k)`
 
 This helper performs weighted score fusion after exact retrieval. It
 operates only on already-materialized top-k hit rows, so it does
@@ -297,8 +302,8 @@ more structured helper is:
 - `psql_bm25s_search_field_queries(field_queries[], ...)`
 - `psql_bm25s_weighted_queries(index_names[], query_text, weights, ...)`
 - `psql_bm25s_field_queries(field_names[], index_names[], query_text, weights, ...)`
-- `psql_bm25s_search_fields(index_names[], query_text, weights, ...)`
-- `psql_bm25s_search_fields(field_names[], index_names[], query_text, weights, ...)`
+- `psql_bm25s_search_indexes(index_names[], query_text, weights, ...)`
+- `psql_bm25s_search_indexes(field_names[], index_names[], query_text, weights, ...)`
 
 This keeps field weighting explicit at the SQL surface:
 

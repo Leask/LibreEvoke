@@ -45,7 +45,18 @@ def find_free_port() -> int:
 def maintenance_state(cur: psycopg.Cursor, index_name: str) -> str:
     cur.execute(
         f'''
-        SELECT public.psql_bm25s_index_maintenance_state(
+        SELECT format(
+            'psql_bm25s_maintenance_state(rebuilds=%s, '
+            'pending_writes=%s, pending_deletes=%s, delta_records=%s, '
+            'delta_bytes=%s, stale=%s)',
+            rebuilds,
+            pending_writes,
+            pending_deletes,
+            delta_records,
+            delta_bytes,
+            stale
+        )
+        FROM public.psql_bm25s_index_details(
             '{index_name}'::regclass
         )
         '''

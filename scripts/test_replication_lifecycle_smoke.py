@@ -100,15 +100,10 @@ def top_hit(
 
 def index_is_stale(cur: psycopg.Cursor, index_name: str) -> bool:
     cur.execute(
-        'SELECT public.psql_bm25s_index_maintenance_state(%s::regclass)',
+        'SELECT stale FROM public.psql_bm25s_index_details(%s::regclass)',
         (f'public.{index_name}',),
     )
-    state = cur.fetchone()[0]
-    if isinstance(state, bytes):
-        state = state.decode('utf-8')
-    else:
-        state = str(state)
-    return 'stale=true' in state
+    return bool(cur.fetchone()[0])
 
 
 def wait_until(description: str, fn, timeout_s: float = 30.0):

@@ -7,11 +7,11 @@ field-aware SQL helpers added on the `codex/sql-enhancements` branch.
 
 It compares:
 
-- explicit baseline fusion with `psql_bm25s_fuse_hits(...)`
+- explicit baseline fusion with `psql_bm25s_fuse(...)`
 - `psql_bm25s_search_weighted_queries(...)`
 - `psql_bm25s_search_field_queries(...)`
-- `psql_bm25s_search_fields(field_names[], ...)`
-- `psql_bm25s_search_fields(index_names[], ...)`
+- `psql_bm25s_search_indexes(field_names[], ...)`
+- `psql_bm25s_search_indexes(index_names[], ...)`
 
 The benchmark uses:
 
@@ -45,8 +45,8 @@ Equivalence summary:
 - `baseline_fused`: `true`
 - `weighted_queries`: `true`
 - `field_queries`: `true`
-- `search_fields_named`: `true`
-- `search_fields_short`: `true`
+- `search_indexes_named`: `true`
+- `search_indexes_short`: `true`
 
 ## Latency Summary
 
@@ -55,8 +55,8 @@ Median latency (`p50_ms`):
 - `baseline_fused`: `0.369 ms`
 - `weighted_queries`: `0.419 ms`
 - `field_queries`: `0.608 ms`
-- `search_fields_short`: `0.625 ms`
-- `search_fields_named`: `0.693 ms`
+- `search_indexes_short`: `0.625 ms`
+- `search_indexes_named`: `0.693 ms`
 
 Interpretation:
 

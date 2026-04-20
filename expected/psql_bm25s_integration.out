@@ -209,7 +209,7 @@ AS $$
         ) AS h
     ))
 $$;
-CREATE FUNCTION bm25_it.search_fields(
+CREATE FUNCTION bm25_it.search_indexes(
     field_names text[],
     index_names regclass[],
     query_text text,
@@ -228,7 +228,7 @@ AS $$
     SELECT *
     FROM bm25_it.hit_arrays(ARRAY(
         SELECT h
-        FROM public.psql_bm25s_search_fields(
+        FROM public.psql_bm25s_search_indexes(
             $1,
             $2,
             $3,
@@ -243,7 +243,7 @@ AS $$
         ) AS h
     ))
 $$;
-CREATE FUNCTION bm25_it.search_fields(
+CREATE FUNCTION bm25_it.search_indexes(
     index_names regclass[],
     query_text text,
     weights real[] DEFAULT NULL,
@@ -261,7 +261,7 @@ AS $$
     SELECT *
     FROM bm25_it.hit_arrays(ARRAY(
         SELECT h
-        FROM public.psql_bm25s_search_fields(
+        FROM public.psql_bm25s_search_indexes(
             $1,
             $2,
             $3,
@@ -317,20 +317,18 @@ INSERT INTO docs_tokens VALUES
 CREATE INDEX docs_tokens_bm25_idx
     ON docs_tokens USING psql_bm25s (tokens)
     WITH (method = 'lucene', idf_method = 'lucene', k1 = 1.5, b = 0.75, delta = 0.5);
-SELECT public.psql_bm25s_index_describe('bm25_it.docs_tokens_bm25_idx'::regclass);
-                           psql_bm25s_index_describe                           
--------------------------------------------------------------------------------
- psql_bm25s_access_index(type=text[], docs=4, bytes=246, pages=2, stale=false)
-(1 row)
-
-SELECT public.psql_bm25s_index_maintenance_state(
-    'bm25_it.docs_tokens_bm25_idx'::regclass
-);
-                                             psql_bm25s_index_maintenance_state                                             
-----------------------------------------------------------------------------------------------------------------------------
- psql_bm25s_maintenance_state(rebuilds=1, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)
-(1 row)
-
+COPY (
+    SELECT public.psql_bm25s_index_details(
+        'bm25_it.docs_tokens_bm25_idx'::regclass
+    )
+) TO STDOUT;
+(docs_tokens_bm25_idx,text[],4,246,2,f,realtime,1,0,0,0,0,0,0,0,,,,,)
+COPY (
+    SELECT public.psql_bm25s_index_details(
+        'bm25_it.docs_tokens_bm25_idx'::regclass
+    )
+) TO STDOUT;
+(docs_tokens_bm25_idx,text[],4,246,2,f,realtime,1,0,0,0,0,0,0,0,,,,,)
 COPY (
     SELECT public.psql_bm25s_generation_cache_clear() >= 0
 ) TO STDOUT;
@@ -399,14 +397,12 @@ COPY (
 ) TO STDOUT;
 true	true	false	true	true	true
 RESET enable_seqscan;
-SELECT public.psql_bm25s_index_describe(
-    'bm25_it.docs_tokens_bm25_idx'::regclass
-);
-                           psql_bm25s_index_describe                           
--------------------------------------------------------------------------------
- psql_bm25s_access_index(type=text[], docs=4, bytes=246, pages=2, stale=false)
-(1 row)
-
+COPY (
+    SELECT public.psql_bm25s_index_details(
+        'bm25_it.docs_tokens_bm25_idx'::regclass
+    )
+) TO STDOUT;
+(docs_tokens_bm25_idx,text[],4,246,2,f,realtime,1,0,0,0,0,0,0,0,,,,,)
 SELECT id, score
 FROM public.psql_bm25s_search_tokens(
     'bm25_it.docs_tokens_bm25_idx'::regclass,
@@ -480,11 +476,11 @@ CREATE INDEX docs_tokens_varchar_bm25_idx
     ON docs_tokens_varchar USING psql_bm25s (tokens)
     WITH (method = 'lucene', idf_method = 'lucene', k1 = 1.5, b = 0.75, delta = 0.5);
 COPY (
-    SELECT public.psql_bm25s_index_describe(
+    SELECT public.psql_bm25s_index_details(
         'bm25_it.docs_tokens_varchar_bm25_idx'::regclass
     )
 ) TO STDOUT;
-psql_bm25s_access_index(type=character varying[], docs=4, bytes=246, pages=2, stale=false)
+(docs_tokens_varchar_bm25_idx,"character varying[]",4,246,2,f,realtime,1,0,0,0,0,0,0,0,,,,,)
 COPY (
     WITH advice AS (
         SELECT public.psql_bm25s_fast_path_advice(
@@ -563,11 +559,11 @@ CREATE INDEX docs_text_scalar_bm25_idx
         text_fold_diacritics = true
     );
 COPY (
-    SELECT public.psql_bm25s_index_describe(
+    SELECT public.psql_bm25s_index_details(
         'bm25_it.docs_text_scalar_bm25_idx'::regclass
     )
 ) TO STDOUT;
-psql_bm25s_access_index(type=text, docs=4, bytes=290, pages=2, stale=false)
+(docs_text_scalar_bm25_idx,text,4,290,2,f,realtime,1,0,0,0,0,0,0,0,,,,,)
 COPY (
     WITH advice AS (
         SELECT public.psql_bm25s_fast_path_advice(
@@ -807,11 +803,11 @@ CREATE INDEX docs_varchar_scalar_bm25_idx
         text_fold_diacritics = true
     );
 COPY (
-    SELECT public.psql_bm25s_index_describe(
+    SELECT public.psql_bm25s_index_details(
         'bm25_it.docs_varchar_scalar_bm25_idx'::regclass
     )
 ) TO STDOUT;
-psql_bm25s_access_index(type=character varying, docs=4, bytes=290, pages=2, stale=false)
+(docs_varchar_scalar_bm25_idx,"character varying",4,290,2,f,realtime,1,0,0,0,0,0,0,0,,,,,)
 COPY (
     WITH advice AS (
         SELECT public.psql_bm25s_fast_path_advice(
@@ -1354,7 +1350,7 @@ COPY (
         (r).doc_ids::text,
         (r).scores::text
     FROM (
-        SELECT bm25_it.search_fields(
+        SELECT bm25_it.search_indexes(
             ARRAY['title', 'body']::text[],
             ARRAY[
                 'bm25_it.docs_tokens_bm25_idx'::regclass,
@@ -2222,7 +2218,7 @@ COPY (
         (r).doc_ids::text,
         (r).scores::text
     FROM (
-        SELECT bm25_it.search_fields(
+        SELECT bm25_it.search_indexes(
             ARRAY[
                 'bm25_it.docs_tokens_bm25_idx'::regclass,
                 'bm25_it.docs_tokens_bm25_idx'::regclass
@@ -2331,7 +2327,7 @@ COPY (
     FROM (
         SELECT bm25_it.hit_arrays(ARRAY(
             SELECT h
-            FROM public.psql_bm25s_fuse_hits(
+            FROM public.psql_bm25s_fuse(
                 ARRAY(
                     SELECT h
                     FROM public.psql_bm25s_search_query(
@@ -2801,7 +2797,7 @@ COPY (
 ) TO STDOUT;
 t
 COPY (
-    SELECT public.psql_bm25s_highlight_tokens(
+    SELECT public.psql_bm25s_highlight(
         ARRAY['cat','bird','bird']::text[],
         'bi* cat',
         '<mark>',
@@ -2810,7 +2806,7 @@ COPY (
 ) TO STDOUT;
 <mark>cat</mark> <mark>bird</mark> <mark>bird</mark>
 COPY (
-    SELECT public.psql_bm25s_highlight_tokens(
+    SELECT public.psql_bm25s_highlight(
         ARRAY['cat','bird','bird']::text[],
         'CAT and BIRD',
         '<mark>',
@@ -2821,7 +2817,7 @@ COPY (
 ) TO STDOUT;
 <mark>cat</mark> <mark>bird</mark> <mark>bird</mark>
 COPY (
-    SELECT public.psql_bm25s_highlight_tokens(
+    SELECT public.psql_bm25s_highlight(
         'cat bird bird',
         'bi* cat',
         '<mark>',
@@ -2830,7 +2826,7 @@ COPY (
 ) TO STDOUT;
 <mark>cat</mark> <mark>bird</mark> <mark>bird</mark>
 COPY (
-    SELECT public.psql_bm25s_highlight_tokens(
+    SELECT public.psql_bm25s_highlight(
         'Café bird',
         'CAFE and BIRD',
         '<mark>',
@@ -2843,7 +2839,7 @@ COPY (
 ) TO STDOUT;
 <mark>cafe</mark> <mark>bird</mark>
 COPY (
-    SELECT public.psql_bm25s_snippet_tokens(
+    SELECT public.psql_bm25s_snippet(
         ARRAY['zero','one','two','cat','bird','three','four']::text[],
         '"cat bird"',
         4,
@@ -2853,7 +2849,7 @@ COPY (
 ) TO STDOUT;
 ... one two <mark>cat</mark> <mark>bird</mark> ...
 COPY (
-    SELECT public.psql_bm25s_snippet_tokens(
+    SELECT public.psql_bm25s_snippet(
         ARRAY['zero','one','two','cat','bird','three','four']::text[],
         '"CAT BIRD"',
         4,
@@ -2865,7 +2861,7 @@ COPY (
 ) TO STDOUT;
 ... one two <mark>cat</mark> <mark>bird</mark> ...
 COPY (
-    SELECT public.psql_bm25s_snippet_tokens(
+    SELECT public.psql_bm25s_snippet(
         'zero one two cat bird three four',
         '"cat bird"',
         4,
@@ -2875,7 +2871,7 @@ COPY (
 ) TO STDOUT;
 ... one two <mark>cat</mark> <mark>bird</mark> ...
 COPY (
-    SELECT public.psql_bm25s_snippet_tokens(
+    SELECT public.psql_bm25s_snippet(
         'zero one two Café bird three four',
         '"CAFE BIRD"',
         4,
@@ -3069,7 +3065,7 @@ ORDER BY id;
 (1 row)
 
 COPY (
-    SELECT public.psql_bm25s_highlight_tokens(
+    SELECT public.psql_bm25s_highlight(
         ARRAY['cafe','creme']::text[],
         'CAFÉ',
         '<mark>',
@@ -3140,20 +3136,18 @@ CREATE INDEX docs_ids_bm25_idx
         create_empty_token = true,
         consistency = 'manual'
     );
-SELECT public.psql_bm25s_index_describe('bm25_it.docs_ids_bm25_idx'::regclass);
-                            psql_bm25s_index_describe                             
-----------------------------------------------------------------------------------
- psql_bm25s_access_index(type=integer[], docs=4, bytes=236, pages=2, stale=false)
-(1 row)
-
-SELECT public.psql_bm25s_index_maintenance_state(
-    'bm25_it.docs_ids_bm25_idx'::regclass
-);
-                                             psql_bm25s_index_maintenance_state                                             
-----------------------------------------------------------------------------------------------------------------------------
- psql_bm25s_maintenance_state(rebuilds=1, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)
-(1 row)
-
+COPY (
+    SELECT public.psql_bm25s_index_details(
+        'bm25_it.docs_ids_bm25_idx'::regclass
+    )
+) TO STDOUT;
+(docs_ids_bm25_idx,integer[],4,236,2,f,manual,1,0,0,0,0,,,,,,,,)
+COPY (
+    SELECT public.psql_bm25s_index_details(
+        'bm25_it.docs_ids_bm25_idx'::regclass
+    )
+) TO STDOUT;
+(docs_ids_bm25_idx,integer[],4,236,2,f,manual,1,0,0,0,0,,,,,,,,)
 COPY (
     SELECT id::text || '|' || score::text
     FROM public.psql_bm25s_search_ids(
@@ -3206,27 +3200,25 @@ LIMIT 3;
 RESET enable_sort;
 RESET enable_seqscan;
 INSERT INTO docs_ids VALUES (5, ARRAY[0,4]);
-SELECT public.psql_bm25s_index_describe('bm25_it.docs_ids_bm25_idx'::regclass);
-                            psql_bm25s_index_describe                            
----------------------------------------------------------------------------------
- psql_bm25s_access_index(type=integer[], docs=4, bytes=236, pages=2, stale=true)
-(1 row)
-
-SELECT public.psql_bm25s_index_maintenance_state(
-    'bm25_it.docs_ids_bm25_idx'::regclass
-);
-                                            psql_bm25s_index_maintenance_state                                             
----------------------------------------------------------------------------------------------------------------------------
- psql_bm25s_maintenance_state(rebuilds=1, pending_writes=1, pending_deletes=0, delta_records=0, delta_bytes=0, stale=true)
-(1 row)
-
 COPY (
-    SELECT public.psql_bm25s_index_maintenance_policy_recommend(
+    SELECT public.psql_bm25s_index_details(
+        'bm25_it.docs_ids_bm25_idx'::regclass
+    )
+) TO STDOUT;
+(docs_ids_bm25_idx,integer[],4,236,2,t,manual,1,1,0,0,0,,,,,,,,)
+COPY (
+    SELECT public.psql_bm25s_index_details(
+        'bm25_it.docs_ids_bm25_idx'::regclass
+    )
+) TO STDOUT;
+(docs_ids_bm25_idx,integer[],4,236,2,t,manual,1,1,0,0,0,,,,,,,,)
+COPY (
+    SELECT public.psql_bm25s_index_policy_recommend(
         'bm25_it.docs_ids_bm25_idx'::regclass,
         'query_first'
     )
 ) TO STDOUT;
-psql_bm25s_maintenance_recommendation(profile=query_first, confidence=high, recommended='WITH (consistency = 'eventual')', matches_current=false, refresh_now=true, docs=4, pending_total=1, reason='query-first guidance favors bounded stale reads with automatic background convergence')
+(docs_ids_bm25_idx,query_first,high,"WITH (consistency = 'eventual')",eventual,,,,f,t,4,1,"query-first guidance favors bounded stale reads with automatic background convergence")
 COPY (
     SELECT id::text || '|' || score::text
     FROM public.psql_bm25s_search_ids(
@@ -3276,20 +3268,18 @@ COPY (
 ) TO STDOUT;
 t
 DROP TABLE generation_epoch_probe;
-SELECT public.psql_bm25s_index_describe('bm25_it.docs_ids_bm25_idx'::regclass);
-                            psql_bm25s_index_describe                             
-----------------------------------------------------------------------------------
- psql_bm25s_access_index(type=integer[], docs=5, bytes=280, pages=2, stale=false)
-(1 row)
-
-SELECT public.psql_bm25s_index_maintenance_state(
-    'bm25_it.docs_ids_bm25_idx'::regclass
-);
-                                             psql_bm25s_index_maintenance_state                                             
-----------------------------------------------------------------------------------------------------------------------------
- psql_bm25s_maintenance_state(rebuilds=2, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)
-(1 row)
-
+COPY (
+    SELECT public.psql_bm25s_index_details(
+        'bm25_it.docs_ids_bm25_idx'::regclass
+    )
+) TO STDOUT;
+(docs_ids_bm25_idx,integer[],5,280,2,f,manual,2,0,0,0,0,,,,,,,,)
+COPY (
+    SELECT public.psql_bm25s_index_details(
+        'bm25_it.docs_ids_bm25_idx'::regclass
+    )
+) TO STDOUT;
+(docs_ids_bm25_idx,integer[],5,280,2,f,manual,2,0,0,0,0,,,,,,,,)
 SELECT id, score
 FROM public.psql_bm25s_search_ids(
     'bm25_it.docs_ids_bm25_idx'::regclass,
@@ -3353,14 +3343,12 @@ CREATE INDEX docs_ids_auto_bm25_idx
         create_empty_token = true
     );
 INSERT INTO docs_ids_auto VALUES (5, ARRAY[0,4]);
-SELECT public.psql_bm25s_index_describe(
-    'bm25_it.docs_ids_auto_bm25_idx'::regclass
-);
-                            psql_bm25s_index_describe                             
-----------------------------------------------------------------------------------
- psql_bm25s_access_index(type=integer[], docs=5, bytes=280, pages=2, stale=false)
-(1 row)
-
+COPY (
+    SELECT public.psql_bm25s_index_details(
+        'bm25_it.docs_ids_auto_bm25_idx'::regclass
+    )
+) TO STDOUT;
+(docs_ids_auto_bm25_idx,integer[],5,280,2,f,realtime,2,0,0,0,0,0,0,0,,,,,)
 COPY (
     WITH advice AS (
         SELECT public.psql_bm25s_fast_path_advice(
@@ -3404,14 +3392,12 @@ COPY (
 ) TO STDOUT;
 true	true	false	true	false	true
 RESET enable_seqscan;
-SELECT public.psql_bm25s_index_maintenance_state(
-    'bm25_it.docs_ids_auto_bm25_idx'::regclass
-);
-                                             psql_bm25s_index_maintenance_state                                             
-----------------------------------------------------------------------------------------------------------------------------
- psql_bm25s_maintenance_state(rebuilds=2, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)
-(1 row)
-
+COPY (
+    SELECT public.psql_bm25s_index_details(
+        'bm25_it.docs_ids_auto_bm25_idx'::regclass
+    )
+) TO STDOUT;
+(docs_ids_auto_bm25_idx,integer[],5,280,2,f,realtime,2,0,0,0,0,0,0,0,,,,,)
 SELECT id, score
 FROM public.psql_bm25s_search_ids(
     'bm25_it.docs_ids_auto_bm25_idx'::regclass,
@@ -3497,18 +3483,18 @@ UPDATE docs_text_eager_unchanged
 SET abstract = 'updated'
 WHERE id = 1;
 COPY (
-    SELECT public.psql_bm25s_index_maintenance_state(
+    SELECT public.psql_bm25s_index_details(
         'bm25_it.docs_text_eager_unchanged_bm25_idx'::regclass
     )::text
 ) TO STDOUT;
-psql_bm25s_maintenance_state(rebuilds=1, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)
+(docs_text_eager_unchanged_bm25_idx,text[],3,214,2,f,realtime,1,0,0,0,0,0,0,0,,,,,)
 COMMIT;
 COPY (
-    SELECT public.psql_bm25s_index_maintenance_state(
+    SELECT public.psql_bm25s_index_details(
         'bm25_it.docs_text_eager_unchanged_bm25_idx'::regclass
     )::text
 ) TO STDOUT;
-psql_bm25s_maintenance_state(rebuilds=1, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)
+(docs_text_eager_unchanged_bm25_idx,text[],3,214,2,f,realtime,1,0,0,0,0,0,0,0,,,,,)
 COPY (
     SELECT doc_ids::text || '|' || scores::text
     FROM bm25_it.search_query(
@@ -3548,11 +3534,11 @@ SET body = repeat('updated abstract ', 400)
 WHERE id = 1;
 COMMIT;
 COPY (
-    SELECT public.psql_bm25s_index_maintenance_state(
+    SELECT public.psql_bm25s_index_details(
         'bm25_it.docs_expr_eager_commit_bm25_idx'::regclass
     )::text
 ) TO STDOUT;
-psql_bm25s_maintenance_state(rebuilds=1, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)
+(docs_expr_eager_commit_bm25_idx,text[],2,202,2,f,realtime,1,0,0,0,0,0,0,0,,,,,)
 COPY (
     SELECT doc_ids::text || '|' || scores::text
     FROM bm25_it.search_query(
@@ -3612,36 +3598,30 @@ CREATE INDEX docs_ids_auto_txn_bm25_idx
         delta = 0.5,
         create_empty_token = true
     );
-SELECT public.psql_bm25s_index_maintenance_state(
-    'bm25_it.docs_ids_auto_txn_bm25_idx'::regclass
-);
-                                             psql_bm25s_index_maintenance_state                                             
-----------------------------------------------------------------------------------------------------------------------------
- psql_bm25s_maintenance_state(rebuilds=1, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)
-(1 row)
-
+COPY (
+    SELECT public.psql_bm25s_index_details(
+        'bm25_it.docs_ids_auto_txn_bm25_idx'::regclass
+    )
+) TO STDOUT;
+(docs_ids_auto_txn_bm25_idx,integer[],4,236,2,f,realtime,1,0,0,0,0,0,0,0,,,,,)
 BEGIN;
 INSERT INTO docs_ids_auto_txn VALUES (5, ARRAY[0,4]);
 UPDATE docs_ids_auto_txn
 SET token_ids = ARRAY[0,2,2,4]
 WHERE id = 2;
 COMMIT;
-SELECT public.psql_bm25s_index_describe(
-    'bm25_it.docs_ids_auto_txn_bm25_idx'::regclass
-);
-                            psql_bm25s_index_describe                             
-----------------------------------------------------------------------------------
- psql_bm25s_access_index(type=integer[], docs=5, bytes=292, pages=2, stale=false)
-(1 row)
-
-SELECT public.psql_bm25s_index_maintenance_state(
-    'bm25_it.docs_ids_auto_txn_bm25_idx'::regclass
-);
-                                             psql_bm25s_index_maintenance_state                                             
-----------------------------------------------------------------------------------------------------------------------------
- psql_bm25s_maintenance_state(rebuilds=2, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)
-(1 row)
-
+COPY (
+    SELECT public.psql_bm25s_index_details(
+        'bm25_it.docs_ids_auto_txn_bm25_idx'::regclass
+    )
+) TO STDOUT;
+(docs_ids_auto_txn_bm25_idx,integer[],5,292,2,f,realtime,2,0,0,0,0,0,0,0,,,,,)
+COPY (
+    SELECT public.psql_bm25s_index_details(
+        'bm25_it.docs_ids_auto_txn_bm25_idx'::regclass
+    )
+) TO STDOUT;
+(docs_ids_auto_txn_bm25_idx,integer[],5,292,2,f,realtime,2,0,0,0,0,0,0,0,,,,,)
 SELECT id, score
 FROM public.psql_bm25s_search_ids(
     'bm25_it.docs_ids_auto_txn_bm25_idx'::regclass,
@@ -3693,14 +3673,12 @@ CREATE INDEX docs_ids_auto_query_bm25_idx
     );
 BEGIN;
 INSERT INTO docs_ids_auto_query VALUES (5, ARRAY[0,4]);
-SELECT public.psql_bm25s_index_maintenance_state(
-    'bm25_it.docs_ids_auto_query_bm25_idx'::regclass
-);
-                                             psql_bm25s_index_maintenance_state                                             
-----------------------------------------------------------------------------------------------------------------------------
- psql_bm25s_maintenance_state(rebuilds=1, pending_writes=1, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)
-(1 row)
-
+COPY (
+    SELECT public.psql_bm25s_index_details(
+        'bm25_it.docs_ids_auto_query_bm25_idx'::regclass
+    )
+) TO STDOUT;
+(docs_ids_auto_query_bm25_idx,integer[],4,236,2,f,realtime,1,1,0,0,0,0,0,0,,,,,)
 SELECT *
 FROM public.psql_bm25s_search_ids(
     'bm25_it.docs_ids_auto_query_bm25_idx'::regclass,
@@ -3715,14 +3693,12 @@ FROM public.psql_bm25s_search_ids(
  (0,1) |      0 | 1.7824633
 (3 rows)
 
-SELECT public.psql_bm25s_index_maintenance_state(
-    'bm25_it.docs_ids_auto_query_bm25_idx'::regclass
-);
-                                             psql_bm25s_index_maintenance_state                                             
-----------------------------------------------------------------------------------------------------------------------------
- psql_bm25s_maintenance_state(rebuilds=2, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)
-(1 row)
-
+COPY (
+    SELECT public.psql_bm25s_index_details(
+        'bm25_it.docs_ids_auto_query_bm25_idx'::regclass
+    )
+) TO STDOUT;
+(docs_ids_auto_query_bm25_idx,integer[],5,280,2,f,realtime,2,0,0,0,0,0,0,0,,,,,)
 COMMIT;
 CREATE TABLE docs_ids_auto_threshold (
     id int primary key,
@@ -3745,21 +3721,19 @@ CREATE INDEX docs_ids_auto_threshold_bm25_idx
         auto_rebuild_threshold = 10
     );
 INSERT INTO docs_ids_auto_threshold VALUES (5, ARRAY[0,4]);
-SELECT public.psql_bm25s_index_maintenance_state(
-    'bm25_it.docs_ids_auto_threshold_bm25_idx'::regclass
-);
-                                             psql_bm25s_index_maintenance_state                                              
------------------------------------------------------------------------------------------------------------------------------
- psql_bm25s_maintenance_state(rebuilds=1, pending_writes=1, pending_deletes=0, delta_records=1, delta_bytes=32, stale=false)
-(1 row)
-
 COPY (
-    SELECT public.psql_bm25s_index_maintenance_policy_recommend(
+    SELECT public.psql_bm25s_index_details(
+        'bm25_it.docs_ids_auto_threshold_bm25_idx'::regclass
+    )
+) TO STDOUT;
+(docs_ids_auto_threshold_bm25_idx,integer[],4,236,3,f,realtime,1,1,0,1,32,10,0,0,,,,,)
+COPY (
+    SELECT public.psql_bm25s_index_policy_recommend(
         'bm25_it.docs_ids_auto_threshold_bm25_idx'::regclass,
         'write_tolerant_query_first'
     )
 ) TO STDOUT;
-psql_bm25s_maintenance_recommendation(profile=write_tolerant_query_first, confidence=medium, recommended='WITH (consistency = 'eventual')', matches_current=false, refresh_now=false, docs=4, pending_total=1, reason='eventual consistency minimizes foreground write and query maintenance while converging automatically')
+(docs_ids_auto_threshold_bm25_idx,write_tolerant_query_first,medium,"WITH (consistency = 'eventual')",eventual,,,,f,f,4,1,"eventual consistency minimizes foreground write and query maintenance while converging automatically")
 SELECT *
 FROM public.psql_bm25s_search_ids(
     'bm25_it.docs_ids_auto_threshold_bm25_idx'::regclass,
@@ -3774,14 +3748,12 @@ FROM public.psql_bm25s_search_ids(
  (0,1) |      0 | 1.7824633
 (3 rows)
 
-SELECT public.psql_bm25s_index_maintenance_state(
-    'bm25_it.docs_ids_auto_threshold_bm25_idx'::regclass
-);
-                                             psql_bm25s_index_maintenance_state                                              
------------------------------------------------------------------------------------------------------------------------------
- psql_bm25s_maintenance_state(rebuilds=1, pending_writes=1, pending_deletes=0, delta_records=1, delta_bytes=32, stale=false)
-(1 row)
-
+COPY (
+    SELECT public.psql_bm25s_index_details(
+        'bm25_it.docs_ids_auto_threshold_bm25_idx'::regclass
+    )
+) TO STDOUT;
+(docs_ids_auto_threshold_bm25_idx,integer[],4,236,3,f,realtime,1,1,0,1,32,10,0,0,,,,,)
 CREATE TABLE docs_text_auto_threshold (
     id int primary key,
     tokens text[] not null
@@ -3802,11 +3774,11 @@ CREATE INDEX docs_text_auto_threshold_bm25_idx
     );
 INSERT INTO docs_text_auto_threshold VALUES (4, ARRAY['fresh','delta']);
 COPY (
-    SELECT public.psql_bm25s_index_maintenance_state(
+    SELECT public.psql_bm25s_index_details(
         'bm25_it.docs_text_auto_threshold_bm25_idx'::regclass
     )::text
 ) TO STDOUT;
-psql_bm25s_maintenance_state(rebuilds=1, pending_writes=1, pending_deletes=0, delta_records=1, delta_bytes=48, stale=false)
+(docs_text_auto_threshold_bm25_idx,text[],3,276,3,f,realtime,1,1,0,1,48,10,0,0,,,,,)
 COPY (
     SELECT d.id, h.score
     FROM public.psql_bm25s_search_tokens(
@@ -3844,14 +3816,12 @@ CREATE INDEX docs_ids_auto_threshold_update_bm25_idx
 UPDATE docs_ids_auto_threshold_update
 SET token_ids = ARRAY[0,4]
 WHERE id = 1;
-SELECT public.psql_bm25s_index_maintenance_state(
-    'bm25_it.docs_ids_auto_threshold_update_bm25_idx'::regclass
-);
-                                             psql_bm25s_index_maintenance_state                                              
------------------------------------------------------------------------------------------------------------------------------
- psql_bm25s_maintenance_state(rebuilds=1, pending_writes=1, pending_deletes=0, delta_records=1, delta_bytes=32, stale=false)
-(1 row)
-
+COPY (
+    SELECT public.psql_bm25s_index_details(
+        'bm25_it.docs_ids_auto_threshold_update_bm25_idx'::regclass
+    )
+) TO STDOUT;
+(docs_ids_auto_threshold_update_bm25_idx,integer[],4,236,3,f,realtime,1,1,0,1,32,10,0,0,,,,,)
 SELECT *
 FROM public.psql_bm25s_search_ids(
     'bm25_it.docs_ids_auto_threshold_update_bm25_idx'::regclass,
@@ -3865,14 +3835,12 @@ FROM public.psql_bm25s_search_ids(
  (0,3) |      1 | 2.0108569
 (2 rows)
 
-SELECT public.psql_bm25s_index_maintenance_state(
-    'bm25_it.docs_ids_auto_threshold_update_bm25_idx'::regclass
-);
-                                             psql_bm25s_index_maintenance_state                                              
------------------------------------------------------------------------------------------------------------------------------
- psql_bm25s_maintenance_state(rebuilds=1, pending_writes=1, pending_deletes=0, delta_records=1, delta_bytes=32, stale=false)
-(1 row)
-
+COPY (
+    SELECT public.psql_bm25s_index_details(
+        'bm25_it.docs_ids_auto_threshold_update_bm25_idx'::regclass
+    )
+) TO STDOUT;
+(docs_ids_auto_threshold_update_bm25_idx,integer[],4,236,3,f,realtime,1,1,0,1,32,10,0,0,,,,,)
 CREATE TABLE docs_ids_auto_threshold_bytes (
     id int primary key,
     token_ids int4[] not null
@@ -3895,34 +3863,32 @@ CREATE INDEX docs_ids_auto_threshold_bytes_bm25_idx
         auto_rebuild_delta_bytes = 16
     );
 INSERT INTO docs_ids_auto_threshold_bytes VALUES (5, ARRAY[0,4]);
-SELECT public.psql_bm25s_index_maintenance_state(
-    'bm25_it.docs_ids_auto_threshold_bytes_bm25_idx'::regclass
-);
-                                             psql_bm25s_index_maintenance_state                                             
-----------------------------------------------------------------------------------------------------------------------------
- psql_bm25s_maintenance_state(rebuilds=2, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)
-(1 row)
-
 COPY (
-    SELECT public.psql_bm25s_index_maintenance_policy_recommend(
+    SELECT public.psql_bm25s_index_details(
+        'bm25_it.docs_ids_auto_threshold_bytes_bm25_idx'::regclass
+    )
+) TO STDOUT;
+(docs_ids_auto_threshold_bytes_bm25_idx,integer[],5,280,2,f,realtime,2,0,0,0,0,10,16,0,,,,,)
+COPY (
+    SELECT public.psql_bm25s_index_policy_recommend(
         'bm25_it.docs_ids_auto_threshold_bytes_bm25_idx'::regclass,
         'heavy_mixed_churn'
     )
 ) TO STDOUT;
-psql_bm25s_maintenance_recommendation(profile=heavy_mixed_churn, confidence=low, recommended='WITH (consistency = 'realtime', auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 50000, auto_rebuild_churn_ratio = 0.05)', matches_current=false, refresh_now=false, docs=5, pending_total=0, reason='the broader local policy matrix favored the tuned deferred preset for heavy mixed churn, but repeat runs showed no single deferred policy winning consistently')
+(docs_ids_auto_threshold_bytes_bm25_idx,heavy_mixed_churn,low,"WITH (consistency = 'realtime', auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 50000, auto_rebuild_churn_ratio = 0.05)",realtime,1000,50000,0.05,f,f,5,0,"the broader local policy matrix favored the tuned deferred preset for heavy mixed churn, but repeat runs showed no single deferred policy winning consistently")
 COPY (
-    SELECT public.psql_bm25s_index_maintenance_policy_recommend(
+    SELECT public.psql_bm25s_index_policy_recommend(
         'bm25_it.docs_ids_auto_threshold_bytes_bm25_idx'::regclass,
         'heavy_insert_skew'
     )
 ) TO STDOUT;
-psql_bm25s_maintenance_recommendation(profile=heavy_insert_skew, confidence=high, recommended='WITH (consistency = 'realtime', auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 40000)', matches_current=false, refresh_now=false, docs=5, pending_total=0, reason='repeatable heavy insert-skew benchmarks favored the simpler bytes-bounded deferred policy in all deferred repeats')
+(docs_ids_auto_threshold_bytes_bm25_idx,heavy_insert_skew,high,"WITH (consistency = 'realtime', auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 40000)",realtime,1000,40000,,f,f,5,0,"repeatable heavy insert-skew benchmarks favored the simpler bytes-bounded deferred policy in all deferred repeats")
 COPY (
-    SELECT public.psql_bm25s_index_maintenance_policy(
+    SELECT public.psql_bm25s_index_details(
         'bm25_it.docs_ids_auto_threshold_bytes_bm25_idx'::regclass
     )
 ) TO STDOUT;
-psql_bm25s_maintenance_policy(consistency=realtime, auto_rebuild_threshold=10, auto_rebuild_delta_bytes=16, auto_rebuild_churn_ratio=0)
+(docs_ids_auto_threshold_bytes_bm25_idx,integer[],5,280,2,f,realtime,2,0,0,0,0,10,16,0,,,,,)
 SELECT *
 FROM public.psql_bm25s_search_ids(
     'bm25_it.docs_ids_auto_threshold_bytes_bm25_idx'::regclass,
@@ -3959,34 +3925,32 @@ CREATE INDEX docs_ids_auto_threshold_ratio_bm25_idx
         auto_rebuild_churn_ratio = 0.20
     );
 INSERT INTO docs_ids_auto_threshold_ratio VALUES (5, ARRAY[0,4]);
-SELECT public.psql_bm25s_index_maintenance_state(
-    'bm25_it.docs_ids_auto_threshold_ratio_bm25_idx'::regclass
-);
-                                             psql_bm25s_index_maintenance_state                                             
-----------------------------------------------------------------------------------------------------------------------------
- psql_bm25s_maintenance_state(rebuilds=2, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)
-(1 row)
-
 COPY (
-    SELECT public.psql_bm25s_index_maintenance_policy_recommend(
+    SELECT public.psql_bm25s_index_details(
+        'bm25_it.docs_ids_auto_threshold_ratio_bm25_idx'::regclass
+    )
+) TO STDOUT;
+(docs_ids_auto_threshold_ratio_bm25_idx,integer[],5,280,2,f,realtime,2,0,0,0,0,10,1000,0.2,,,,,)
+COPY (
+    SELECT public.psql_bm25s_index_policy_recommend(
         'bm25_it.docs_ids_auto_threshold_ratio_bm25_idx'::regclass,
         'small_mixed_churn'
     )
 ) TO STDOUT;
-psql_bm25s_maintenance_recommendation(profile=small_mixed_churn, confidence=medium, recommended='WITH (consistency = 'realtime', auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 50000, auto_rebuild_churn_ratio = 0.05)', matches_current=true, refresh_now=false, docs=5, pending_total=0, reason='smaller local mixed-churn benchmarks favored a bytes-plus-churn deferred policy among deferred presets')
+(docs_ids_auto_threshold_ratio_bm25_idx,small_mixed_churn,medium,"WITH (consistency = 'realtime', auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 50000, auto_rebuild_churn_ratio = 0.05)",realtime,1000,50000,0.05,t,f,5,0,"smaller local mixed-churn benchmarks favored a bytes-plus-churn deferred policy among deferred presets")
 COPY (
-    SELECT public.psql_bm25s_index_maintenance_policy_recommend(
+    SELECT public.psql_bm25s_index_policy_recommend(
         'bm25_it.docs_ids_auto_threshold_ratio_bm25_idx'::regclass,
         'longrun_mixed_churn'
     )
 ) TO STDOUT;
-psql_bm25s_maintenance_recommendation(profile=longrun_mixed_churn, confidence=medium, recommended='WITH (consistency = 'realtime', auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 50000, auto_rebuild_churn_ratio = 0.09)', matches_current=true, refresh_now=false, docs=5, pending_total=0, reason='the heavier long-run mixed-churn benchmark favored a slightly more relaxed deferred preset in two of three repeats')
+(docs_ids_auto_threshold_ratio_bm25_idx,longrun_mixed_churn,medium,"WITH (consistency = 'realtime', auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 50000, auto_rebuild_churn_ratio = 0.09)",realtime,1000,50000,0.09,t,f,5,0,"the heavier long-run mixed-churn benchmark favored a slightly more relaxed deferred preset in two of three repeats")
 COPY (
-    SELECT public.psql_bm25s_index_maintenance_policy(
+    SELECT public.psql_bm25s_index_details(
         'bm25_it.docs_ids_auto_threshold_ratio_bm25_idx'::regclass
     )
 ) TO STDOUT;
-psql_bm25s_maintenance_policy(consistency=realtime, auto_rebuild_threshold=10, auto_rebuild_delta_bytes=1000, auto_rebuild_churn_ratio=0.2)
+(docs_ids_auto_threshold_ratio_bm25_idx,integer[],5,280,2,f,realtime,2,0,0,0,0,10,1000,0.2,,,,,)
 CREATE TABLE docs_ids_eventual_policy (
     id int primary key,
     token_ids int4[] not null
@@ -4006,11 +3970,11 @@ CREATE INDEX docs_ids_eventual_policy_bm25_idx
         maintenance_worker_max_indexes = 3
     );
 COPY (
-    SELECT public.psql_bm25s_index_maintenance_policy_details(
+    SELECT public.psql_bm25s_index_details(
         'bm25_it.docs_ids_eventual_policy_bm25_idx'::regclass
     )
 ) TO STDOUT;
-psql_bm25s_maintenance_policy(consistency=eventual, auto_rebuild_threshold=1000, query_overlay_max_records=1234, query_overlay_max_bytes=5678, query_overlay_timeout_ms=9, maintenance_worker_cooldown_ms=10, maintenance_worker_max_indexes=3)
+(docs_ids_eventual_policy_bm25_idx,integer[],2,160,2,f,eventual,1,0,0,0,0,1000,,,1234,5678,9,10,3)
 CREATE TABLE docs_default_policy (
     id int primary key,
     tokens text[] not null
@@ -4020,11 +3984,11 @@ INSERT INTO docs_default_policy VALUES
 CREATE INDEX docs_default_policy_bm25_idx
     ON docs_default_policy USING psql_bm25s (tokens);
 COPY (
-    SELECT public.psql_bm25s_index_maintenance_policy(
+    SELECT public.psql_bm25s_index_details(
         'bm25_it.docs_default_policy_bm25_idx'::regclass
     )
 ) TO STDOUT;
-psql_bm25s_maintenance_policy(consistency=realtime, auto_rebuild_threshold=0, auto_rebuild_delta_bytes=0, auto_rebuild_churn_ratio=0)
+(docs_default_policy_bm25_idx,text[],1,129,2,f,realtime,1,0,0,0,0,0,0,0,,,,,)
 CREATE TABLE docs_eventual_default_policy (
     id int primary key,
     tokens text[] not null
@@ -4037,11 +4001,11 @@ CREATE INDEX docs_eventual_default_policy_bm25_idx
         consistency = 'eventual'
     );
 COPY (
-    SELECT public.psql_bm25s_index_maintenance_policy_details(
+    SELECT public.psql_bm25s_index_details(
         'bm25_it.docs_eventual_default_policy_bm25_idx'::regclass
     )
 ) TO STDOUT;
-psql_bm25s_maintenance_policy(consistency=eventual, auto_rebuild_threshold=50000, query_overlay_max_records=50000, query_overlay_max_bytes=16777216, query_overlay_timeout_ms=25, maintenance_worker_cooldown_ms=60000, maintenance_worker_max_indexes=1)
+(docs_eventual_default_policy_bm25_idx,text[],1,131,2,f,eventual,1,0,0,0,0,50000,,,50000,16777216,25,60000,1)
 CREATE TABLE docs_manual_payload_policy (
     id int primary key,
     tokens text[] not null
@@ -4058,16 +4022,17 @@ INSERT INTO docs_manual_payload_policy VALUES
     (3, ARRAY['manual','insert']);
 COPY (
     WITH state AS (
-        SELECT public.psql_bm25s_index_maintenance_state(
+        SELECT *
+        FROM public.psql_bm25s_index_details(
             'bm25_it.docs_manual_payload_policy_bm25_idx'::regclass
-        ) AS value
+        )
     )
     SELECT
-        value LIKE '%pending_writes=1%' AND
-        value LIKE '%pending_deletes=0%' AND
-        value LIKE '%delta_records=0%' AND
-        value LIKE '%delta_bytes=0%' AND
-        value LIKE '%stale=true%' AS manual_insert_is_lightweight
+        pending_writes = 1 AND
+        pending_deletes = 0 AND
+        delta_records = 0 AND
+        delta_bytes = 0 AND
+        stale AS manual_insert_is_lightweight
     FROM state
 ) TO STDOUT;
 t
@@ -4082,16 +4047,17 @@ WHERE id = 2;
 VACUUM (INDEX_CLEANUP ON) docs_manual_payload_policy;
 COPY (
     WITH state AS (
-        SELECT public.psql_bm25s_index_maintenance_state(
+        SELECT *
+        FROM public.psql_bm25s_index_details(
             'bm25_it.docs_manual_payload_policy_bm25_idx'::regclass
-        ) AS value
+        )
     )
     SELECT
-        value LIKE '%pending_writes=0%' AND
-        value LIKE '%pending_deletes=1%' AND
-        value LIKE '%delta_records=0%' AND
-        value LIKE '%delta_bytes=0%' AND
-        value LIKE '%stale=true%' AS manual_delete_is_lightweight
+        pending_writes = 0 AND
+        pending_deletes = 1 AND
+        delta_records = 0 AND
+        delta_bytes = 0 AND
+        stale AS manual_delete_is_lightweight
     FROM state
 ) TO STDOUT;
 t
@@ -4220,9 +4186,10 @@ DELETE FROM docs_text_exact_delete_budget
 WHERE id = 2;
 VACUUM (INDEX_CLEANUP ON) docs_text_exact_delete_budget;
 CREATE TEMP TABLE docs_text_exact_delete_state AS
-SELECT public.psql_bm25s_index_maintenance_state(
+SELECT *
+FROM public.psql_bm25s_index_details(
     'bm25_it.docs_text_exact_delete_budget_bm25_idx'::regclass
-)::text AS value;
+);
 CREATE TEMP TABLE docs_text_exact_delete_before AS
 SELECT d.id, h.score
 FROM public.psql_bm25s_search_query(
@@ -4262,8 +4229,8 @@ COPY (
         count(*) = 1 AS ids_match,
         CASE
             WHEN bool_or(
-                s.value LIKE '%pending_deletes=1%' AND
-                s.value LIKE '%delta_records=1%'
+                s.pending_deletes = 1 AND
+                s.delta_records = 1
             )
             THEN coalesce(bool_and(abs(b.score - a.score) < 0.000001), false)
             ELSE true
@@ -4326,11 +4293,11 @@ UPDATE docs_text_eventual_unchanged
 SET marker = marker + 10
 WHERE id = 1;
 COPY (
-    SELECT public.psql_bm25s_index_maintenance_state(
+    SELECT public.psql_bm25s_index_details(
         'bm25_it.docs_text_eventual_unchanged_bm25_idx'::regclass
     )
 ) TO STDOUT;
-psql_bm25s_maintenance_state(rebuilds=1, pending_writes=1, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)
+(docs_text_eventual_unchanged_bm25_idx,text[],2,175,2,f,eventual,1,1,0,0,0,10,,,50000,16777216,25,60000,1)
 CREATE TEMP TABLE maintain_epoch_probe AS
 SELECT substring(
     public.psql_bm25s_generation_cache_state(
@@ -4353,11 +4320,11 @@ COPY (
 t
 DROP TABLE maintain_epoch_probe;
 COPY (
-    SELECT public.psql_bm25s_index_maintenance_state(
+    SELECT public.psql_bm25s_index_details(
         'bm25_it.docs_text_eventual_unchanged_bm25_idx'::regclass
     )
 ) TO STDOUT;
-psql_bm25s_maintenance_state(rebuilds=2, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)
+(docs_text_eventual_unchanged_bm25_idx,text[],2,175,2,f,eventual,2,0,0,0,0,10,,,50000,16777216,25,60000,1)
 COPY (
     SELECT public.psql_bm25s_index_maintain(
         'bm25_it.docs_text_eventual_unchanged_bm25_idx'::regclass
@@ -4413,11 +4380,11 @@ COPY (
 t
 DROP TABLE online_epoch_probe;
 COPY (
-    SELECT public.psql_bm25s_index_maintenance_state(
+    SELECT public.psql_bm25s_index_details(
         'bm25_it.docs_text_eventual_online_bm25_idx'::regclass
     )
 ) TO STDOUT;
-psql_bm25s_maintenance_state(rebuilds=2, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)
+(docs_text_eventual_online_bm25_idx,text[],3,225,2,f,eventual,2,0,0,0,0,10,,,50000,16777216,25,60000,1)
 INSERT INTO docs_text_eventual_online VALUES
     (4, ARRAY['online','cron']);
 CREATE TEMP TABLE due_epoch_probe AS
@@ -4442,11 +4409,11 @@ COPY (
 t
 DROP TABLE due_epoch_probe;
 COPY (
-    SELECT public.psql_bm25s_index_maintenance_state(
+    SELECT public.psql_bm25s_index_details(
         'bm25_it.docs_text_eventual_online_bm25_idx'::regclass
     )
 ) TO STDOUT;
-psql_bm25s_maintenance_state(rebuilds=3, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)
+(docs_text_eventual_online_bm25_idx,text[],4,273,2,f,eventual,3,0,0,0,0,10,,,50000,16777216,25,60000,1)
 SELECT *
 FROM public.psql_bm25s_search_ids(
     'bm25_it.docs_ids_auto_threshold_ratio_bm25_idx'::regclass,
@@ -4483,14 +4450,12 @@ CREATE INDEX docs_ids_auto_threshold_delete_bm25_idx
 DELETE FROM docs_ids_auto_threshold_delete
 WHERE id = 2;
 VACUUM (INDEX_CLEANUP ON) docs_ids_auto_threshold_delete;
-SELECT public.psql_bm25s_index_maintenance_state(
-    'bm25_it.docs_ids_auto_threshold_delete_bm25_idx'::regclass
-);
-                                             psql_bm25s_index_maintenance_state                                             
-----------------------------------------------------------------------------------------------------------------------------
- psql_bm25s_maintenance_state(rebuilds=1, pending_writes=0, pending_deletes=1, delta_records=1, delta_bytes=4, stale=false)
-(1 row)
-
+COPY (
+    SELECT public.psql_bm25s_index_details(
+        'bm25_it.docs_ids_auto_threshold_delete_bm25_idx'::regclass
+    )
+) TO STDOUT;
+(docs_ids_auto_threshold_delete_bm25_idx,integer[],4,236,3,f,realtime,1,0,1,1,4,10,0,0,,,,,)
 SELECT d.id, h.score
 FROM public.psql_bm25s_search_ids(
     'bm25_it.docs_ids_auto_threshold_delete_bm25_idx'::regclass,
@@ -4507,33 +4472,27 @@ ORDER BY h.score DESC, d.id;
   4 | 1.3862944
 (3 rows)
 
-SELECT public.psql_bm25s_index_maintenance_state(
-    'bm25_it.docs_ids_auto_threshold_delete_bm25_idx'::regclass
-);
-                                             psql_bm25s_index_maintenance_state                                             
-----------------------------------------------------------------------------------------------------------------------------
- psql_bm25s_maintenance_state(rebuilds=1, pending_writes=0, pending_deletes=1, delta_records=1, delta_bytes=4, stale=false)
-(1 row)
-
+COPY (
+    SELECT public.psql_bm25s_index_details(
+        'bm25_it.docs_ids_auto_threshold_delete_bm25_idx'::regclass
+    )
+) TO STDOUT;
+(docs_ids_auto_threshold_delete_bm25_idx,integer[],4,236,3,f,realtime,1,0,1,1,4,10,0,0,,,,,)
 DELETE FROM docs_ids_auto
 WHERE id = 5;
 VACUUM (INDEX_CLEANUP ON) docs_ids_auto;
-SELECT public.psql_bm25s_index_describe(
-    'bm25_it.docs_ids_auto_bm25_idx'::regclass
-);
-                            psql_bm25s_index_describe                             
-----------------------------------------------------------------------------------
- psql_bm25s_access_index(type=integer[], docs=4, bytes=236, pages=2, stale=false)
-(1 row)
-
-SELECT public.psql_bm25s_index_maintenance_state(
-    'bm25_it.docs_ids_auto_bm25_idx'::regclass
-);
-                                             psql_bm25s_index_maintenance_state                                             
-----------------------------------------------------------------------------------------------------------------------------
- psql_bm25s_maintenance_state(rebuilds=3, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)
-(1 row)
-
+COPY (
+    SELECT public.psql_bm25s_index_details(
+        'bm25_it.docs_ids_auto_bm25_idx'::regclass
+    )
+) TO STDOUT;
+(docs_ids_auto_bm25_idx,integer[],4,236,2,f,realtime,3,0,0,0,0,0,0,0,,,,,)
+COPY (
+    SELECT public.psql_bm25s_index_details(
+        'bm25_it.docs_ids_auto_bm25_idx'::regclass
+    )
+) TO STDOUT;
+(docs_ids_auto_bm25_idx,integer[],4,236,2,f,realtime,3,0,0,0,0,0,0,0,,,,,)
 SELECT id, score
 FROM public.psql_bm25s_search_ids(
     'bm25_it.docs_ids_auto_bm25_idx'::regclass,
@@ -4563,22 +4522,18 @@ COPY (
 UPDATE docs_ids_auto
 SET token_ids = ARRAY[0,2,2,4]
 WHERE id = 2;
-SELECT public.psql_bm25s_index_describe(
-    'bm25_it.docs_ids_auto_bm25_idx'::regclass
-);
-                            psql_bm25s_index_describe                             
-----------------------------------------------------------------------------------
- psql_bm25s_access_index(type=integer[], docs=4, bytes=264, pages=2, stale=false)
-(1 row)
-
-SELECT public.psql_bm25s_index_maintenance_state(
-    'bm25_it.docs_ids_auto_bm25_idx'::regclass
-);
-                                             psql_bm25s_index_maintenance_state                                             
-----------------------------------------------------------------------------------------------------------------------------
- psql_bm25s_maintenance_state(rebuilds=4, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)
-(1 row)
-
+COPY (
+    SELECT public.psql_bm25s_index_details(
+        'bm25_it.docs_ids_auto_bm25_idx'::regclass
+    )
+) TO STDOUT;
+(docs_ids_auto_bm25_idx,integer[],4,264,2,f,realtime,4,0,0,0,0,0,0,0,,,,,)
+COPY (
+    SELECT public.psql_bm25s_index_details(
+        'bm25_it.docs_ids_auto_bm25_idx'::regclass
+    )
+) TO STDOUT;
+(docs_ids_auto_bm25_idx,integer[],4,264,2,f,realtime,4,0,0,0,0,0,0,0,,,,,)
 SELECT id, score
 FROM public.psql_bm25s_search_ids(
     'bm25_it.docs_ids_auto_bm25_idx'::regclass,

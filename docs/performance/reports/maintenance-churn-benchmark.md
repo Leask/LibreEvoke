@@ -32,7 +32,7 @@ Compared maintenance modes:
 
 Raw data is stored in the corresponding diagnostics JSON.
 The benchmark now records the effective index maintenance policy through
-`psql_bm25s_index_maintenance_policy(regclass)` for each tested mode.
+`psql_bm25s_index_details(regclass)` for each tested mode.
 
 ## Summary
 

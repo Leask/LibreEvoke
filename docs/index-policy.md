@@ -200,11 +200,12 @@ These parameters can only be explicitly set when
 
 ## Maintenance APIs
 
-- `psql_bm25s_index_maintenance_state(regclass)` reports pending writes,
-  pending deletes, delta records, delta bytes, rebuild count, and stale state.
-- `psql_bm25s_index_maintenance_policy(regclass)` reports the compact policy.
-- `psql_bm25s_index_maintenance_policy_details(regclass)` reports the expanded
-  policy parameters.
+- `psql_bm25s_index_details(regclass)` reports index metadata, consistency
+  mode, pending writes, pending deletes, delta records, delta bytes, rebuild
+  count, stale state, and active maintenance reloptions as structured columns.
+- `psql_bm25s_index_policy_recommend(regclass, profile text DEFAULT
+  'balanced')` returns a structured recommendation for a workload profile. It
+  is advisory only and does not mutate the index.
 - `psql_bm25s_index_maintain(regclass)` rebuilds when pending or stale state
   exists, and otherwise returns a no-op result.
 - `psql_bm25s_index_try_maintain(regclass)` is the non-blocking scheduler
@@ -323,7 +324,7 @@ SQL.
 - Use `manual` for static benchmark paths, one-shot imports, or systems where
   index refresh is controlled by an external job.
 - Monitor maintenance with
-  `psql_bm25s_index_maintenance_state('index_name'::regclass)`.
+  `psql_bm25s_index_details('index_name'::regclass)`.
 - Prefer `psql_bm25s_index_try_maintain(...)` in unattended jobs because it is
   retryable and avoids waiting on busy locks.
 

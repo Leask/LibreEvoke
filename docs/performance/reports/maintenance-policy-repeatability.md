@@ -50,7 +50,7 @@ The recommendation helper should stay conservative.
   - medium confidence
 
 That confidence guidance is now reflected in
-`psql_bm25s_index_maintenance_policy_recommend(...)`.
+`psql_bm25s_index_policy_recommend(...)`.
 
 ## Targeted Follow-Up
 

@@ -329,7 +329,7 @@ DROP FUNCTION IF EXISTS psql_bm25s_highlight_tokens_cfg(
     boolean
 );
 
-CREATE FUNCTION psql_bm25s_highlight_tokens(
+CREATE FUNCTION psql_bm25s_highlight(
     doc_tokens text[],
     query_text text,
     start_tag text DEFAULT '<b>',
@@ -343,7 +343,7 @@ RETURNS text
 AS 'MODULE_PATHNAME', 'psql_bm25s_highlight_tokens_cfg'
 LANGUAGE C IMMUTABLE PARALLEL SAFE;
 
-CREATE FUNCTION psql_bm25s_highlight_tokens(
+CREATE FUNCTION psql_bm25s_highlight(
     doc_tokens varchar[],
     query_text text,
     start_tag text DEFAULT '<b>',
@@ -357,7 +357,7 @@ RETURNS text
 AS 'MODULE_PATHNAME', 'psql_bm25s_highlight_tokens_cfg'
 LANGUAGE C IMMUTABLE PARALLEL SAFE;
 
-CREATE FUNCTION psql_bm25s_highlight_tokens(
+CREATE FUNCTION psql_bm25s_highlight(
     doc_text text,
     query_text text,
     start_tag text DEFAULT '<b>',
@@ -371,7 +371,7 @@ RETURNS text
 LANGUAGE SQL IMMUTABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
-    SELECT psql_bm25s_highlight_tokens(
+    SELECT psql_bm25s_highlight(
         psql_bm25s_tokenize_text($1, $5, $6, $7, $8),
         $2,
         $3,
@@ -383,7 +383,7 @@ AS $$
     )
 $$;
 
-CREATE FUNCTION psql_bm25s_highlight_tokens(
+CREATE FUNCTION psql_bm25s_highlight(
     doc_text varchar,
     query_text text,
     start_tag text DEFAULT '<b>',
@@ -397,7 +397,7 @@ RETURNS text
 LANGUAGE SQL IMMUTABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
-    SELECT psql_bm25s_highlight_tokens(
+    SELECT psql_bm25s_highlight(
         psql_bm25s_tokenize_text($1::text, $5, $6, $7, $8),
         $2,
         $3,
@@ -489,7 +489,7 @@ DROP FUNCTION IF EXISTS psql_bm25s_snippet_tokens_cfg(
     boolean
 );
 
-CREATE FUNCTION psql_bm25s_snippet_tokens(
+CREATE FUNCTION psql_bm25s_snippet(
     doc_tokens text[],
     query_text text,
     max_tokens int4 DEFAULT 24,
@@ -504,7 +504,7 @@ RETURNS text
 AS 'MODULE_PATHNAME', 'psql_bm25s_snippet_tokens_cfg'
 LANGUAGE C IMMUTABLE PARALLEL SAFE;
 
-CREATE FUNCTION psql_bm25s_snippet_tokens(
+CREATE FUNCTION psql_bm25s_snippet(
     doc_tokens varchar[],
     query_text text,
     max_tokens int4 DEFAULT 24,
@@ -519,7 +519,7 @@ RETURNS text
 AS 'MODULE_PATHNAME', 'psql_bm25s_snippet_tokens_cfg'
 LANGUAGE C IMMUTABLE PARALLEL SAFE;
 
-CREATE FUNCTION psql_bm25s_snippet_tokens(
+CREATE FUNCTION psql_bm25s_snippet(
     doc_text text,
     query_text text,
     max_tokens int4 DEFAULT 24,
@@ -534,7 +534,7 @@ RETURNS text
 LANGUAGE SQL IMMUTABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
-    SELECT psql_bm25s_snippet_tokens(
+    SELECT psql_bm25s_snippet(
         psql_bm25s_tokenize_text($1, $6, $7, $8, $9),
         $2,
         $3,
@@ -547,7 +547,7 @@ AS $$
     )
 $$;
 
-CREATE FUNCTION psql_bm25s_snippet_tokens(
+CREATE FUNCTION psql_bm25s_snippet(
     doc_text varchar,
     query_text text,
     max_tokens int4 DEFAULT 24,
@@ -562,7 +562,7 @@ RETURNS text
 LANGUAGE SQL IMMUTABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
-    SELECT psql_bm25s_snippet_tokens(
+    SELECT psql_bm25s_snippet(
         psql_bm25s_tokenize_text($1::text, $6, $7, $8, $9),
         $2,
         $3,
@@ -904,7 +904,7 @@ AS $$
     )
 $$;
 
-CREATE FUNCTION psql_bm25s_fuse_hits(
+CREATE FUNCTION psql_bm25s_fuse(
     left_hits psql_bm25s_result_hit[],
     left_weight real,
     right_hits psql_bm25s_result_hit[],
@@ -953,7 +953,7 @@ AS $$
     )
 $$;
 
-CREATE FUNCTION psql_bm25s_fuse_hits(
+CREATE FUNCTION psql_bm25s_fuse(
     hits psql_bm25s_result_hit[],
     k int4 DEFAULT NULL
 )
@@ -967,7 +967,7 @@ AS $$
     LIMIT COALESCE($2, COALESCE(cardinality($1), 0))
 $$;
 
-CREATE FUNCTION psql_bm25s_search_fields(
+CREATE FUNCTION psql_bm25s_search_indexes(
     field_names text[],
     index_names regclass[],
     query_text text,
@@ -1002,7 +1002,7 @@ AS $$
     )
 $$;
 
-CREATE FUNCTION psql_bm25s_search_fields(
+CREATE FUNCTION psql_bm25s_search_indexes(
     index_names regclass[],
     query_text text,
     weights real[] DEFAULT NULL,
@@ -1324,17 +1324,62 @@ END;
 $$;
 
 DROP FUNCTION IF EXISTS psql_bm25s_recommend_maintenance_policy(regclass, text);
+DROP FUNCTION IF EXISTS psql_bm25s_index_describe(regclass);
+DROP FUNCTION IF EXISTS psql_bm25s_index_maintenance_state(regclass);
+DROP FUNCTION IF EXISTS psql_bm25s_index_maintenance_policy(regclass);
+DROP FUNCTION IF EXISTS psql_bm25s_index_maintenance_policy_details(regclass);
+DROP FUNCTION IF EXISTS psql_bm25s_index_maintenance_policy_recommend(regclass, text);
 DROP FUNCTION IF EXISTS psql_bm25s_refresh_index(regclass);
 DROP FUNCTION IF EXISTS psql_bm25s_maintain_index(regclass);
 DROP FUNCTION IF EXISTS psql_bm25s_try_maintain_index(regclass);
 DROP FUNCTION IF EXISTS psql_bm25s_maintain_due_indexes(integer);
 
-CREATE FUNCTION psql_bm25s_index_maintenance_policy_recommend(
+CREATE FUNCTION psql_bm25s_index_details(index_name regclass)
+RETURNS TABLE(
+    index_name regclass,
+    source_type text,
+    docs int8,
+    index_bytes int8,
+    pages int8,
+    stale bool,
+    consistency text,
+    rebuilds int8,
+    pending_writes int8,
+    pending_deletes int8,
+    delta_records int8,
+    delta_bytes int8,
+    auto_rebuild_threshold int4,
+    auto_rebuild_delta_bytes int4,
+    auto_rebuild_churn_ratio float8,
+    query_overlay_max_records int4,
+    query_overlay_max_bytes int4,
+    query_overlay_timeout_ms int4,
+    maintenance_worker_cooldown_ms int4,
+    maintenance_worker_max_indexes int4
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_index_details'
+LANGUAGE C STABLE PARALLEL SAFE;
+
+CREATE FUNCTION psql_bm25s_index_policy_recommend(
     index_name regclass,
     profile text DEFAULT 'balanced'
 )
-RETURNS text
-AS 'MODULE_PATHNAME', 'psql_bm25s_recommend_maintenance_policy'
+RETURNS TABLE(
+    index_name regclass,
+    profile text,
+    confidence text,
+    recommended_options text,
+    recommended_consistency text,
+    recommended_auto_rebuild_threshold int4,
+    recommended_auto_rebuild_delta_bytes int4,
+    recommended_auto_rebuild_churn_ratio float8,
+    matches_current bool,
+    refresh_now bool,
+    docs int8,
+    pending_total int8,
+    reason text
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_index_policy_recommend'
 LANGUAGE C STABLE PARALLEL SAFE;
 
 CREATE FUNCTION psql_bm25s_index_refresh(index_name regclass)
@@ -1924,7 +1969,7 @@ AS $$
     )
 $$;
 
-CREATE OR REPLACE FUNCTION psql_bm25s_fuse_hits(
+CREATE OR REPLACE FUNCTION psql_bm25s_fuse(
     left_hits psql_bm25s_result_hit[],
     left_weight real,
     right_hits psql_bm25s_result_hit[],
@@ -1973,7 +2018,7 @@ AS $$
     )
 $$;
 
-CREATE OR REPLACE FUNCTION psql_bm25s_fuse_hits(
+CREATE OR REPLACE FUNCTION psql_bm25s_fuse(
     hits psql_bm25s_result_hit[],
     k int4 DEFAULT NULL
 )
@@ -1987,7 +2032,7 @@ AS $$
     LIMIT COALESCE($2, COALESCE(cardinality($1), 0))
 $$;
 
-CREATE OR REPLACE FUNCTION psql_bm25s_search_fields(
+CREATE OR REPLACE FUNCTION psql_bm25s_search_indexes(
     field_names text[],
     index_names regclass[],
     query_text text,
@@ -2022,7 +2067,7 @@ AS $$
     )
 $$;
 
-CREATE OR REPLACE FUNCTION psql_bm25s_search_fields(
+CREATE OR REPLACE FUNCTION psql_bm25s_search_indexes(
     index_names regclass[],
     query_text text,
     weights real[] DEFAULT NULL,

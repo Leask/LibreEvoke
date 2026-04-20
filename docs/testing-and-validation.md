@@ -233,11 +233,11 @@ The structured field-aware helpers have one focused benchmark slice:
 
 It validates:
 
-- result equivalence against explicit `psql_bm25s_fuse_hits(...)`
+- result equivalence against explicit `psql_bm25s_fuse(...)`
 - latency overhead for:
   - `psql_bm25s_search_weighted_queries(...)`
   - `psql_bm25s_search_field_queries(...)`
-  - `psql_bm25s_search_fields(...)`
+  - `psql_bm25s_search_indexes(...)`
 
 Current benchmark summary:
 
