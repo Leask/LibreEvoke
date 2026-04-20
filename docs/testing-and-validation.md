@@ -64,7 +64,7 @@ python3 scripts/test_extension_schema_smoke.py \
     --psql /opt/homebrew/opt/postgresql@18/bin/psql
 ```
 
-This script verifies fresh install and `0.2.0` to `0.3.0` upgrade when the
+This script verifies fresh install and `0.2.0` to current-version upgrade when the
 extension is created in a non-`public` schema. It also verifies that
 `ALTER EXTENSION ... SET SCHEMA` is rejected, because SQL helper functions
 capture the extension schema for safe wrapper resolution.
@@ -79,7 +79,7 @@ synthetic vector-like candidates so the test suite does not require
 - BM25 adapter output from `psql_bm25s_query(...)`
 
 The schema smoke test also calls the hybrid fusion API from a non-`public`
-extension schema, including the `0.2.0` to `0.3.0` upgrade path.
+extension schema, including the `0.2.0` to current-version upgrade path.
 
 Shared generation diagnostics are covered by the main integration regression.
 The regression checks that small indexes stay off the shared-cache descriptor

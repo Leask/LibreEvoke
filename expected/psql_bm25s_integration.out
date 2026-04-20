@@ -48,7 +48,7 @@ COPY (
     WHERE n.nspname = 'public'
       AND p.proname = 'psql_bm25s_query'
       AND pg_get_function_identity_arguments(p.oid)
-          = 'index_name regclass, query_text text, lowercase boolean, stopwords text[], stem_english boolean, fold_diacritics boolean'
+          = 'regclass, text, boolean, text[], boolean, boolean'
 ) TO STDOUT;
 0
 COPY (

@@ -65,10 +65,9 @@ def maintenance_state(cur: psycopg.Cursor, index_name: str) -> str:
             delta_bytes,
             stale
         )
-        FROM public.psql_bm25s_index_details(
-            '{index_name}'::regclass
-        )
-        '''
+        FROM public.psql_bm25s_index_details(%s::regclass)
+        ''',
+        (index_name,),
     )
     value = cur.fetchone()[0]
     if isinstance(value, bytes):
@@ -81,7 +80,7 @@ def top_hit_id(cur: psycopg.Cursor, index_name: str, table_name: str) -> int:
         f'''
         SELECT d.id
         FROM public.psql_bm25s_query_ids(
-            '{index_name}'::regclass,
+            %s::regclass,
             ARRAY[0,4]::int4[],
             1,
             NULL
@@ -89,7 +88,8 @@ def top_hit_id(cur: psycopg.Cursor, index_name: str, table_name: str) -> int:
         JOIN {table_name} d ON d.ctid = h.ctid
         ORDER BY h.score DESC, d.id
         LIMIT 1
-        '''
+        ''',
+        (index_name,),
     )
     return int(cur.fetchone()[0])
 
@@ -104,7 +104,7 @@ def matching_ids(
         f'''
         SELECT d.id
         FROM public.psql_bm25s_query_ids(
-            '{index_name}'::regclass,
+            %s::regclass,
             %s::int4[],
             8,
             NULL
@@ -112,7 +112,7 @@ def matching_ids(
         JOIN {table_name} d ON d.ctid = h.ctid
         ORDER BY h.score DESC, d.id
         ''',
-        (query_ids,),
+        (index_name, query_ids),
     )
     return [int(row[0]) for row in cur.fetchall()]
 

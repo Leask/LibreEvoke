@@ -31,7 +31,6 @@ Relative to `main`, the maintenance branch adds:
   churn-ratio thresholds
 - maintenance introspection:
   - `psql_bm25s_index_details(regclass)`
-  - `psql_bm25s_index_details(regclass)`
 - maintenance recommendation helper:
   - `psql_bm25s_index_policy_recommend(regclass, profile text)`
 - restart / crash / local physical-replication smoke coverage

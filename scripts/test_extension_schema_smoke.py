@@ -21,6 +21,10 @@ def parse_args() -> argparse.Namespace:
         '--relocate-db',
         default='psql_bm25s_schema_relocate_smoke',
     )
+    parser.add_argument(
+        '--upgrade-db',
+        default='psql_bm25s_schema_upgrade_smoke',
+    )
     return parser.parse_args()
 
 
@@ -179,7 +183,7 @@ def wrapper_smoke_sql(version_sql: str, upgrade_sql: str = '') -> str:
         WHERE n.nspname = 'ext'
           AND p.proname = 'psql_bm25s_query'
           AND pg_get_function_identity_arguments(p.oid)
-              = 'index_name regclass, query_text text, lowercase boolean, stopwords text[], stem_english boolean, fold_diacritics boolean';
+              = 'regclass, text, boolean, text[], boolean, boolean';
 
         IF removed_function_count <> 0 THEN
             RAISE EXCEPTION 'old prepared-query builder is still visible';
@@ -346,6 +350,12 @@ def run_relocation_guard(args: argparse.Namespace) -> None:
 def main() -> None:
     args = parse_args()
     run_case(args, args.fresh_db, '')
+    run_case(
+        args,
+        args.upgrade_db,
+        "VERSION '0.2.0'",
+        "ALTER EXTENSION psql_bm25s UPDATE TO '0.3.2';",
+    )
     run_relocation_guard(args)
     print('extension schema smoke passed')
 
