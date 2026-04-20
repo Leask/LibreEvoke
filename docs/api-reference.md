@@ -286,13 +286,11 @@ Important:
 
 - `psql_bm25s_tokenize_text(text, ...)`
 - `psql_bm25s_normalize_tokens(text[], ...)`
-- `psql_bm25s_match_query_tokens(text[], text, ...)`
 - `psql_bm25s_match_prepared_query(text[], psql_bm25s_prepared_query)`
 - `psql_bm25s_match_prepared_query(text, psql_bm25s_prepared_query)`
 - `psql_bm25s_match_prepared_query(varchar, psql_bm25s_prepared_query)`
 - `psql_bm25s_match_query(text, index_name, query_text, ...)`
 - `psql_bm25s_match_query(varchar, index_name, query_text, ...)`
-- `psql_bm25s_score_query_tokens(text[], text, ...)`
 - `psql_bm25s_score_prepared_query(text[], psql_bm25s_prepared_query)`
 - `psql_bm25s_score_prepared_query(text, psql_bm25s_prepared_query)`
 - `psql_bm25s_score_prepared_query(varchar, psql_bm25s_prepared_query)`

@@ -13,8 +13,26 @@ COPY (
         'psql_bm25s_hybrid_check_direction',
         'psql_bm25s_hybrid_check_fusion',
         'psql_bm25s_hybrid_check_normalizer',
-        'psql_bm25s_hybrid_fuse_candidates_sql_reference'
+        'psql_bm25s_hybrid_fuse_candidates_sql_reference',
+        'psql_bm25s_fuse_results',
+        'psql_bm25s_match_query_tokens',
+        'psql_bm25s_search_ids_result',
+        'psql_bm25s_search_prepared_query_result',
+        'psql_bm25s_search_query_result',
+        'psql_bm25s_search_query_result_cfg',
+        'psql_bm25s_search_result',
+        'psql_bm25s_search_tokens_result',
+        'psql_bm25s_score_query_tokens'
       )
+) TO STDOUT;
+
+COPY (
+    SELECT count(*)::text
+    FROM pg_type t
+    JOIN pg_namespace n
+        ON n.oid = t.typnamespace
+    WHERE n.nspname = 'public'
+      AND t.typname = 'psql_bm25s_result'
 ) TO STDOUT;
 
 COPY (
@@ -38,19 +56,18 @@ COPY (
 ) TO STDOUT;
 
 CREATE FUNCTION bm25_it.hit_arrays(hits public.psql_bm25s_hit[])
-RETURNS public.psql_bm25s_result
+RETURNS TABLE(doc_ids int4[], scores real[])
 LANGUAGE SQL IMMUTABLE PARALLEL SAFE
 AS $$
-    SELECT ROW(
+    SELECT
         COALESCE(
             array_agg((h).doc_id ORDER BY (h).score DESC, (h).doc_id),
             ARRAY[]::int4[]
-        ),
+        ) AS doc_ids,
         COALESCE(
             array_agg((h).score ORDER BY (h).score DESC, (h).doc_id),
             ARRAY[]::real[]
-        )
-    )::public.psql_bm25s_result
+        ) AS scores
     FROM unnest(COALESCE($1, ARRAY[]::public.psql_bm25s_hit[])) AS h
 $$;
 
@@ -60,10 +77,11 @@ CREATE FUNCTION bm25_it.search_ids(
     k int4 DEFAULT 10,
     weight_mask real[] DEFAULT NULL
 )
-RETURNS public.psql_bm25s_result
+RETURNS TABLE(doc_ids int4[], scores real[])
 LANGUAGE SQL STABLE PARALLEL SAFE
 AS $$
-    SELECT bm25_it.hit_arrays(ARRAY(
+    SELECT *
+    FROM bm25_it.hit_arrays(ARRAY(
         SELECT h
         FROM public.psql_bm25s_search_ids($1, $2, $3, $4) AS h
     ))
@@ -75,10 +93,11 @@ CREATE FUNCTION bm25_it.search_tokens(
     k int4 DEFAULT 10,
     weight_mask real[] DEFAULT NULL
 )
-RETURNS public.psql_bm25s_result
+RETURNS TABLE(doc_ids int4[], scores real[])
 LANGUAGE SQL STABLE PARALLEL SAFE
 AS $$
-    SELECT bm25_it.hit_arrays(ARRAY(
+    SELECT *
+    FROM bm25_it.hit_arrays(ARRAY(
         SELECT h
         FROM public.psql_bm25s_search_tokens($1, $2, $3, $4) AS h
     ))
@@ -90,10 +109,11 @@ CREATE FUNCTION bm25_it.search_query(
     k int4 DEFAULT 10,
     weight_mask real[] DEFAULT NULL
 )
-RETURNS public.psql_bm25s_result
+RETURNS TABLE(doc_ids int4[], scores real[])
 LANGUAGE SQL STABLE PARALLEL SAFE
 AS $$
-    SELECT bm25_it.hit_arrays(ARRAY(
+    SELECT *
+    FROM bm25_it.hit_arrays(ARRAY(
         SELECT h
         FROM public.psql_bm25s_search_query($1, $2, $3, $4) AS h
     ))
@@ -109,10 +129,11 @@ CREATE FUNCTION bm25_it.search_query_cfg(
     stem_english boolean DEFAULT false,
     fold_diacritics boolean DEFAULT false
 )
-RETURNS public.psql_bm25s_result
+RETURNS TABLE(doc_ids int4[], scores real[])
 LANGUAGE SQL STABLE PARALLEL SAFE
 AS $$
-    SELECT bm25_it.hit_arrays(ARRAY(
+    SELECT *
+    FROM bm25_it.hit_arrays(ARRAY(
         SELECT h
         FROM public.psql_bm25s_search_query_cfg(
             $1,
@@ -132,10 +153,11 @@ CREATE FUNCTION bm25_it.search_prepared_query(
     k int4 DEFAULT 10,
     weight_mask real[] DEFAULT NULL
 )
-RETURNS public.psql_bm25s_result
+RETURNS TABLE(doc_ids int4[], scores real[])
 LANGUAGE SQL STABLE PARALLEL SAFE
 AS $$
-    SELECT bm25_it.hit_arrays(ARRAY(
+    SELECT *
+    FROM bm25_it.hit_arrays(ARRAY(
         SELECT h
         FROM public.psql_bm25s_search_prepared_query($1, $2, $3) AS h
     ))
@@ -146,20 +168,22 @@ CREATE FUNCTION bm25_it.search(
     k int4 DEFAULT 10,
     weight_mask real[] DEFAULT NULL
 )
-RETURNS public.psql_bm25s_result
+RETURNS TABLE(doc_ids int4[], scores real[])
 LANGUAGE SQL STABLE PARALLEL SAFE
 AS $$
-    SELECT bm25_it.hit_arrays(ARRAY(
+    SELECT *
+    FROM bm25_it.hit_arrays(ARRAY(
         SELECT h
         FROM public.psql_bm25s_search($1, $2, $3) AS h
     ))
 $$;
 
 CREATE FUNCTION bm25_it.search(ranked_query public.psql_bm25s_ranked_query)
-RETURNS public.psql_bm25s_result
+RETURNS TABLE(doc_ids int4[], scores real[])
 LANGUAGE SQL STABLE PARALLEL SAFE
 AS $$
-    SELECT bm25_it.hit_arrays(ARRAY(
+    SELECT *
+    FROM bm25_it.hit_arrays(ARRAY(
         SELECT h
         FROM public.psql_bm25s_search($1) AS h
     ))
@@ -175,10 +199,11 @@ CREATE FUNCTION bm25_it.search(
     stem_english boolean DEFAULT NULL,
     fold_diacritics boolean DEFAULT NULL
 )
-RETURNS public.psql_bm25s_result
+RETURNS TABLE(doc_ids int4[], scores real[])
 LANGUAGE SQL STABLE PARALLEL SAFE
 AS $$
-    SELECT bm25_it.hit_arrays(ARRAY(
+    SELECT *
+    FROM bm25_it.hit_arrays(ARRAY(
         SELECT h
         FROM public.psql_bm25s_search($1, $2, $3, $4, $5, $6, $7, $8) AS h
     ))
@@ -197,10 +222,11 @@ CREATE FUNCTION bm25_it.search_fields(
     stem_english boolean DEFAULT NULL,
     fold_diacritics boolean DEFAULT NULL
 )
-RETURNS public.psql_bm25s_result
+RETURNS TABLE(doc_ids int4[], scores real[])
 LANGUAGE SQL STABLE PARALLEL SAFE
 AS $$
-    SELECT bm25_it.hit_arrays(ARRAY(
+    SELECT *
+    FROM bm25_it.hit_arrays(ARRAY(
         SELECT h
         FROM public.psql_bm25s_search_fields(
             $1,
@@ -230,10 +256,11 @@ CREATE FUNCTION bm25_it.search_fields(
     stem_english boolean DEFAULT NULL,
     fold_diacritics boolean DEFAULT NULL
 )
-RETURNS public.psql_bm25s_result
+RETURNS TABLE(doc_ids int4[], scores real[])
 LANGUAGE SQL STABLE PARALLEL SAFE
 AS $$
-    SELECT bm25_it.hit_arrays(ARRAY(
+    SELECT *
+    FROM bm25_it.hit_arrays(ARRAY(
         SELECT h
         FROM public.psql_bm25s_search_fields(
             $1,
@@ -256,10 +283,11 @@ CREATE FUNCTION bm25_it.search_field_queries(
     candidate_k int4 DEFAULT NULL,
     weight_mask real[] DEFAULT NULL
 )
-RETURNS public.psql_bm25s_result
+RETURNS TABLE(doc_ids int4[], scores real[])
 LANGUAGE SQL STABLE PARALLEL SAFE
 AS $$
-    SELECT bm25_it.hit_arrays(ARRAY(
+    SELECT *
+    FROM bm25_it.hit_arrays(ARRAY(
         SELECT h
         FROM public.psql_bm25s_search_field_queries($1, $2, $3, $4) AS h
     ))
@@ -271,10 +299,11 @@ CREATE FUNCTION bm25_it.search_weighted_queries(
     candidate_k int4 DEFAULT NULL,
     weight_mask real[] DEFAULT NULL
 )
-RETURNS public.psql_bm25s_result
+RETURNS TABLE(doc_ids int4[], scores real[])
 LANGUAGE SQL STABLE PARALLEL SAFE
 AS $$
-    SELECT bm25_it.hit_arrays(ARRAY(
+    SELECT *
+    FROM bm25_it.hit_arrays(ARRAY(
         SELECT h
         FROM public.psql_bm25s_search_weighted_queries($1, $2, $3, $4) AS h
     ))
@@ -2285,17 +2314,6 @@ COPY (
 ) TO STDOUT;
 
 COPY (
-    SELECT id, public.psql_bm25s_score_query_tokens(
-        tokens,
-        'CAT and BIRD',
-        true,
-        ARRAY['and']::text[]
-    )
-    FROM bm25_it.docs_tokens
-    ORDER BY id
-) TO STDOUT;
-
-COPY (
     SELECT id, public.psql_bm25s_score_prepared_query(
         tokens,
         public.psql_bm25s_query(
@@ -2532,12 +2550,15 @@ SELECT public.psql_bm25s_normalize_tokens(
     true
 );
 
-SELECT public.psql_bm25s_match_query_tokens(
-    ARRAY['cat','bird','bird']::text[],
-    'CAT and BIRD',
-    true,
-    ARRAY['and']::text[]
-);
+COPY (
+    SELECT public.psql_bm25s_match_query(
+        ARRAY['cat','bird','bird']::text[],
+        'bm25_it.docs_tokens_bm25_idx'::regclass,
+        'CAT and BIRD',
+        true,
+        ARRAY['and']::text[]
+    )
+) TO STDOUT;
 
 SELECT public.psql_bm25s_highlight_tokens(
     ARRAY['cat','bird','bird']::text[],
@@ -2688,8 +2709,9 @@ ORDER BY id;
 
 SELECT id
 FROM bm25_it.docs_tokens_stem
-WHERE public.psql_bm25s_match_query_tokens(
+WHERE public.psql_bm25s_match_query(
     tokens,
+    'bm25_it.docs_tokens_stem_bm25_idx'::regclass,
     'running',
     true,
     NULL::text[],
@@ -2755,8 +2777,9 @@ ORDER BY id;
 
 SELECT id
 FROM bm25_it.docs_tokens_fold
-WHERE public.psql_bm25s_match_query_tokens(
+WHERE public.psql_bm25s_match_query(
     tokens,
+    'bm25_it.docs_tokens_fold_bm25_idx'::regclass,
     'strasse',
     true,
     NULL::text[],

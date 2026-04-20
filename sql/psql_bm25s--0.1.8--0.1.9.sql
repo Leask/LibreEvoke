@@ -92,13 +92,13 @@ AS $$
                 'supports_ordering', false,
                 'supports_filtered_ranked', false,
                 'canonical_api',
-                    'psql_bm25s_search_tokens_result(index_name, query_tokens, ...)',
+                    'psql_bm25s_search_tokens(index_name, query_tokens, ...)',
                 'recommended_filter', NULL,
                 'recommended_order', NULL,
                 'notes', to_jsonb(ARRAY[
                     'Multicolumn fusion indexes use direct regclass retrieval APIs.',
                     '@@, @@@, and <=> are not exposed for multicolumn fusion indexes.',
-                    'Use psql_bm25s_search_tokens_result(...) or psql_bm25s_search_query_result(...) for fused retrieval.'
+                    'Use psql_bm25s_search_tokens(...) or psql_bm25s_search_query(...) for fused retrieval.'
                 ]::text[])
             )
         WHEN indnatts > 1
@@ -112,7 +112,7 @@ AS $$
                 'supports_ordering', false,
                 'supports_filtered_ranked', false,
                 'canonical_api',
-                    'psql_bm25s_search_query_result(index_name, query_text, ...)',
+                    'psql_bm25s_search_query(index_name, query_text, ...)',
                 'recommended_filter', NULL,
                 'recommended_order', NULL,
                 'notes', to_jsonb(ARRAY[
@@ -131,7 +131,7 @@ AS $$
                 'supports_ordering', true,
                 'supports_filtered_ranked', true,
                 'canonical_api',
-                    'psql_bm25s_search_result(index_name, query_text, ...)',
+                    'psql_bm25s_search(index_name, query_text, ...)',
                 'recommended_filter',
                     'tokens @@@ psql_bm25s_query(index_name, query_text, ...)',
                 'recommended_order',
@@ -153,7 +153,7 @@ AS $$
                 'supports_ordering', true,
                 'supports_filtered_ranked', true,
                 'canonical_api',
-                    'psql_bm25s_search_query_result(index_name, query_text, ...)',
+                    'psql_bm25s_search_query(index_name, query_text, ...)',
                 'recommended_filter',
                     'column @@@ psql_bm25s_query(index_name, query_text, ...)',
                 'recommended_order',
@@ -177,7 +177,7 @@ AS $$
                 'supports_ordering', true,
                 'supports_filtered_ranked', false,
                 'canonical_api',
-                    'psql_bm25s_search_ids_result(index_name, query_ids, ...)',
+                    'psql_bm25s_search_ids(index_name, query_ids, ...)',
                 'recommended_filter', NULL,
                 'recommended_order',
                     'ORDER BY token_ids <=> query_ids ASC LIMIT k',
@@ -438,93 +438,6 @@ AS $$
     )
 $$;
 
-CREATE OR REPLACE FUNCTION psql_bm25s_search_result(
-    index_name regclass,
-    query_text text,
-    k int4 DEFAULT 10,
-    weight_mask real[] DEFAULT NULL,
-    lowercase boolean DEFAULT NULL,
-    stopwords text[] DEFAULT NULL,
-    stem_english boolean DEFAULT NULL,
-    fold_diacritics boolean DEFAULT NULL
-)
-RETURNS psql_bm25s_result
-LANGUAGE SQL STABLE PARALLEL SAFE
-SET search_path FROM CURRENT
-AS $$
-    SELECT psql_bm25s_search_prepared_query_result(
-        psql_bm25s_query($1, $2, $5, $6, $7, $8),
-        $3,
-        $4
-    )
-$$;
-
-CREATE OR REPLACE FUNCTION psql_bm25s_search_fields(
-    field_names text[],
-    index_names regclass[],
-    query_text text,
-    weights real[] DEFAULT NULL,
-    k int4 DEFAULT 10,
-    candidate_k int4 DEFAULT NULL,
-    weight_mask real[] DEFAULT NULL,
-    lowercase boolean DEFAULT NULL,
-    stopwords text[] DEFAULT NULL,
-    stem_english boolean DEFAULT NULL,
-    fold_diacritics boolean DEFAULT NULL
-)
-RETURNS psql_bm25s_result
-LANGUAGE SQL STABLE PARALLEL SAFE
-SET search_path FROM CURRENT
-AS $$
-    SELECT psql_bm25s_search_field_queries(
-        psql_bm25s_field_queries(
-            $1,
-            $2,
-            $3,
-            $4,
-            $8,
-            $9,
-            $10,
-            $11
-        ),
-        $5,
-        $6,
-        $7
-    )
-$$;
-
-CREATE OR REPLACE FUNCTION psql_bm25s_search_fields(
-    index_names regclass[],
-    query_text text,
-    weights real[] DEFAULT NULL,
-    k int4 DEFAULT 10,
-    candidate_k int4 DEFAULT NULL,
-    weight_mask real[] DEFAULT NULL,
-    lowercase boolean DEFAULT NULL,
-    stopwords text[] DEFAULT NULL,
-    stem_english boolean DEFAULT NULL,
-    fold_diacritics boolean DEFAULT NULL
-)
-RETURNS psql_bm25s_result
-LANGUAGE SQL STABLE PARALLEL SAFE
-SET search_path FROM CURRENT
-AS $$
-    SELECT psql_bm25s_search_weighted_queries(
-        psql_bm25s_weighted_queries(
-            $1,
-            $2,
-            $3,
-            $7,
-            $8,
-            $9,
-            $10
-        ),
-        $4,
-        $5,
-        $6
-    )
-$$;
-
 CREATE OR REPLACE FUNCTION psql_bm25s_match_query(
     doc_tokens text[],
     index_name regclass,
@@ -687,7 +600,7 @@ RETURNS float8
 LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
-    SELECT psql_bm25s_score_query_tokens(
+    SELECT psql_bm25s_score_prepared_query(
         psql_bm25s_tokenize_text(
             $1,
             ($2).lowercase,
@@ -695,11 +608,7 @@ AS $$
             ($2).stem_english,
             ($2).fold_diacritics
         ),
-        ($2).query_text,
-        ($2).lowercase,
-        ($2).stopwords,
-        ($2).stem_english,
-        ($2).fold_diacritics
+        $2
     )
 $$;
 
@@ -711,7 +620,7 @@ RETURNS float8
 LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
-    SELECT psql_bm25s_score_query_tokens(
+    SELECT psql_bm25s_score_prepared_query(
         psql_bm25s_tokenize_text(
             $1::text,
             ($2).lowercase,
@@ -719,11 +628,7 @@ AS $$
             ($2).stem_english,
             ($2).fold_diacritics
         ),
-        ($2).query_text,
-        ($2).lowercase,
-        ($2).stopwords,
-        ($2).stem_english,
-        ($2).fold_diacritics
+        $2
     )
 $$;
 

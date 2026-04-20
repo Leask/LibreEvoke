@@ -89,6 +89,63 @@ def wrapper_smoke_sql(version_sql: str, upgrade_sql: str = '') -> str:
     CREATE EXTENSION psql_bm25s WITH SCHEMA ext {version_sql};
     {upgrade_sql}
 
+    DO $$
+    DECLARE
+        removed_function_count integer;
+        removed_type_count integer;
+    BEGIN
+        SELECT count(*)
+        INTO removed_function_count
+        FROM pg_proc p
+        JOIN pg_namespace n
+            ON n.oid = p.pronamespace
+        WHERE n.nspname = 'ext'
+          AND p.proname IN (
+            'psql_bm25s_build_ids',
+            'psql_bm25s_build_tokens',
+            'psql_bm25s_describe',
+            'psql_bm25s_from_bytea',
+            'psql_bm25s_fuse_results',
+            'psql_bm25s_hybrid_check_direction',
+            'psql_bm25s_hybrid_check_fusion',
+            'psql_bm25s_hybrid_check_normalizer',
+            'psql_bm25s_hybrid_fuse_candidates_sql_reference',
+            'psql_bm25s_index_value',
+            'psql_bm25s_match_query_tokens',
+            'psql_bm25s_num_docs',
+            'psql_bm25s_search_ids_result',
+            'psql_bm25s_search_prepared_query_result',
+            'psql_bm25s_search_query_result',
+            'psql_bm25s_search_query_result_cfg',
+            'psql_bm25s_search_result',
+            'psql_bm25s_search_tokens_result',
+            'psql_bm25s_score_query_tokens',
+            'psql_bm25s_to_bytea',
+            'psql_bm25s_topk_ids',
+            'psql_bm25s_topk_tokens',
+            'psql_bm25s_vocab_size'
+          );
+
+        IF removed_function_count <> 0 THEN
+            RAISE EXCEPTION
+                'removed API functions are still visible: %',
+                removed_function_count;
+        END IF;
+
+        SELECT count(*)
+        INTO removed_type_count
+        FROM pg_type t
+        JOIN pg_namespace n
+            ON n.oid = t.typnamespace
+        WHERE n.nspname = 'ext'
+          AND t.typname = 'psql_bm25s_result';
+
+        IF removed_type_count <> 0 THEN
+            RAISE EXCEPTION 'removed result type is still visible';
+        END IF;
+    END;
+    $$;
+
     CREATE TABLE public.docs (
         id serial PRIMARY KEY,
         body text,

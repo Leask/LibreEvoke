@@ -27,7 +27,29 @@ operator redesign:
 | `psql_bm25s_in`, `psql_bm25s_out`, `psql_bm25s_recv`, `psql_bm25s_send` | `support` | PostgreSQL custom type I/O functions must be catalog-visible for `psql_bm25s_index`. | Keep until a larger storage/type cleanup removes or replaces the SQL type. |
 | Operator support functions | `support` | `<=>`, `@@`, `@@@`, and opclasses resolve their backing functions through PostgreSQL catalogs. | Keep catalog-visible for now; consider internal naming/schema cleanup only if it does not complicate operator resolution. |
 | `psql_bm25s_index` type | `support` | The serialized payload representation is still used by type I/O and historical upgrade paths. | Keep as an internal catalog type for now; revisit after raw payload SQL functions stay removed for a release cycle. |
-| `psql_bm25s_result` type | `legacy-support` | Old packed-result APIs used it, and integration tests still use local wrappers for compact assertions. | Remove after tests no longer need packed local wrappers and upgrade impact is reviewed. |
+
+## Cleanup Notes
+
+Removed in this pass:
+
+- `psql_bm25s_result`
+- `psql_bm25s_search_ids_result`
+- `psql_bm25s_search_tokens_result`
+- `psql_bm25s_search_query_result`
+- `psql_bm25s_search_query_result_cfg`
+- `psql_bm25s_search_prepared_query_result`
+- `psql_bm25s_search_result`
+- `psql_bm25s_fuse_results`
+- `psql_bm25s_match_query_tokens`
+- `psql_bm25s_score_query_tokens`
+
+Remaining cleanup candidates:
+
+| Area | Candidate Count | Current Role | Cleanup Plan |
+|---|---:|---|---|
+| Search aliases | 7 overloads | `psql_bm25s_search`, `psql_bm25s_hits`, and `psql_bm25s_query_hits` overlap with the explicit `psql_bm25s_search_*` rowset APIs. | Keep for now because they are ergonomic user-facing aliases. If the API needs another reduction pass, prefer explicit `psql_bm25s_search_ids`, `psql_bm25s_search_tokens`, `psql_bm25s_search_query`, and `psql_bm25s_search_prepared_query`. |
+| Query builder aliases | 5 overloads | `psql_bm25s_query`, `psql_bm25s_ranked_query`, `psql_bm25s_filter_query`, and `psql_bm25s_order_tokens` support compact SQL and operator composition. | Review after operator semantics settle. Some can move from public docs to support docs, but removing them may make `@@@` / `<=>` workflows less discoverable. |
+| Ops diagnostics | 2 functions | `psql_bm25s_index_maintenance_policy_details` and `psql_bm25s_recommend_maintenance_policy` are convenience diagnostics. | Candidate for consolidation if operational docs stop using them. They do not affect query performance. |
 
 ## Result Types
 
@@ -158,17 +180,13 @@ operator redesign:
 | `psql_bm25s_score_query` | `(doc_text text, index_name regclass, query_text text, lowercase bool = NULL, stopwords text[] = NULL, stem_english bool = NULL, fold_diacritics bool = NULL)` | `float8` | Score one scalar text document with index-bound query options. | Local helper. |
 | `psql_bm25s_score_query` | `(doc_text varchar, index_name regclass, query_text text, lowercase bool = NULL, stopwords text[] = NULL, stem_english bool = NULL, fold_diacritics bool = NULL)` | `float8` | Score one scalar varchar document with index-bound query options. | Local helper. |
 
-## Tokenization / Normalization / Local Token Scoring
+## Tokenization / Normalization
 
 | Function | Parameters | Returns | Purpose | Scope |
 |---|---|---|---|---|
 | `psql_bm25s_tokenize_text` | `(input_text text, lowercase bool = true, stopwords text[] = NULL, stem_english bool = false, fold_diacritics bool = false)` | `text[]` | Tokenize scalar text. | Tokenization helper. |
 | `psql_bm25s_normalize_tokens` | `(tokens text[], lowercase bool = true, stopwords text[] = NULL, stem_english bool = false, fold_diacritics bool = false)` | `text[]` | Normalize token arrays. | Tokenization helper. |
 | `psql_bm25s_normalize_tokens` | `(tokens varchar[], lowercase bool = true, stopwords text[] = NULL, stem_english bool = false, fold_diacritics bool = false)` | `text[]` | Normalize varchar token arrays. | Tokenization helper. |
-| `psql_bm25s_match_query_tokens` | `(doc_tokens text[], query_text text, lowercase bool = false, stopwords text[] = NULL, stem_english bool = false, fold_diacritics bool = false)` | `boolean` | Match token-array document without index context. | Local helper. |
-| `psql_bm25s_match_query_tokens` | `(doc_tokens varchar[], query_text text, lowercase bool = false, stopwords text[] = NULL, stem_english bool = false, fold_diacritics bool = false)` | `boolean` | Match varchar-token document without index context. | Local helper. |
-| `psql_bm25s_score_query_tokens` | `(doc_tokens text[], query_text text, lowercase bool = false, stopwords text[] = NULL, stem_english bool = false, fold_diacritics bool = false)` | `float8` | Score token-array document without index context. | Local helper. |
-| `psql_bm25s_score_query_tokens` | `(doc_tokens varchar[], query_text text, lowercase bool = false, stopwords text[] = NULL, stem_english bool = false, fold_diacritics bool = false)` | `float8` | Score varchar-token document without index context. | Local helper. |
 
 ## Highlight / Snippet
 

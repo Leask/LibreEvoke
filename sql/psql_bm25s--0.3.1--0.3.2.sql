@@ -50,13 +50,21 @@ DROP FUNCTION IF EXISTS psql_bm25s_search_weighted_queries(
     real[]
 );
 
-DROP FUNCTION IF EXISTS psql_bm25s_fuse_results(
-    psql_bm25s_result,
-    real,
-    psql_bm25s_result,
-    real,
-    int4
-);
+DO $$
+BEGIN
+    IF to_regtype('psql_bm25s_result') IS NOT NULL THEN
+        EXECUTE $drop$
+            DROP FUNCTION IF EXISTS psql_bm25s_fuse_results(
+                psql_bm25s_result,
+                real,
+                psql_bm25s_result,
+                real,
+                int4
+            )
+        $drop$;
+    END IF;
+END;
+$$;
 
 DROP FUNCTION IF EXISTS psql_bm25s_search_result(
     psql_bm25s_prepared_query,
@@ -109,6 +117,44 @@ DROP FUNCTION IF EXISTS psql_bm25s_search_query_result_cfg(
     text,
     int4,
     real[],
+    boolean,
+    text[],
+    boolean,
+    boolean
+);
+
+DROP TYPE IF EXISTS psql_bm25s_result;
+
+DROP FUNCTION IF EXISTS psql_bm25s_match_query_tokens(
+    text[],
+    text,
+    boolean,
+    text[],
+    boolean,
+    boolean
+);
+
+DROP FUNCTION IF EXISTS psql_bm25s_match_query_tokens(
+    varchar[],
+    text,
+    boolean,
+    text[],
+    boolean,
+    boolean
+);
+
+DROP FUNCTION IF EXISTS psql_bm25s_score_query_tokens(
+    text[],
+    text,
+    boolean,
+    text[],
+    boolean,
+    boolean
+);
+
+DROP FUNCTION IF EXISTS psql_bm25s_score_query_tokens(
+    varchar[],
+    text,
     boolean,
     text[],
     boolean,

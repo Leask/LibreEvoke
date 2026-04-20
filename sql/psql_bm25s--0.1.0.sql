@@ -35,11 +35,6 @@ CREATE TYPE psql_bm25s_index (
     ALIGNMENT = int4
 );
 
-CREATE TYPE psql_bm25s_result AS (
-    doc_ids int4[],
-    scores real[]
-);
-
 CREATE TYPE psql_bm25s_hit AS (
     ctid tid,
     doc_id int4,
@@ -133,16 +128,6 @@ RETURNS SETOF psql_bm25s_hit
 AS 'MODULE_PATHNAME', 'psql_bm25s_search_ids'
 LANGUAGE C STABLE PARALLEL SAFE;
 
-CREATE FUNCTION psql_bm25s_search_ids_result(
-    index_name regclass,
-    query_ids int4[],
-    k int4 DEFAULT 10,
-    weight_mask real[] DEFAULT NULL
-)
-RETURNS psql_bm25s_result
-AS 'MODULE_PATHNAME', 'psql_bm25s_search_ids_result'
-LANGUAGE C STABLE PARALLEL SAFE;
-
 CREATE FUNCTION psql_bm25s_search_tokens(
     index_name regclass,
     query_tokens text[],
@@ -153,16 +138,6 @@ RETURNS SETOF psql_bm25s_hit
 AS 'MODULE_PATHNAME', 'psql_bm25s_search_tokens'
 LANGUAGE C STABLE PARALLEL SAFE;
 
-CREATE FUNCTION psql_bm25s_search_tokens_result(
-    index_name regclass,
-    query_tokens text[],
-    k int4 DEFAULT 10,
-    weight_mask real[] DEFAULT NULL
-)
-RETURNS psql_bm25s_result
-AS 'MODULE_PATHNAME', 'psql_bm25s_search_tokens_result'
-LANGUAGE C STABLE PARALLEL SAFE;
-
 CREATE FUNCTION psql_bm25s_search_query(
     index_name regclass,
     query_text text,
@@ -171,16 +146,6 @@ CREATE FUNCTION psql_bm25s_search_query(
 )
 RETURNS SETOF psql_bm25s_hit
 AS 'MODULE_PATHNAME', 'psql_bm25s_search_query'
-LANGUAGE C STABLE PARALLEL SAFE;
-
-CREATE FUNCTION psql_bm25s_search_query_result(
-    index_name regclass,
-    query_text text,
-    k int4 DEFAULT 10,
-    weight_mask real[] DEFAULT NULL
-)
-RETURNS psql_bm25s_result
-AS 'MODULE_PATHNAME', 'psql_bm25s_search_query_result'
 LANGUAGE C STABLE PARALLEL SAFE;
 
 CREATE FUNCTION psql_bm25s_search_query_cfg(
@@ -195,20 +160,6 @@ CREATE FUNCTION psql_bm25s_search_query_cfg(
 )
 RETURNS SETOF psql_bm25s_hit
 AS 'MODULE_PATHNAME', 'psql_bm25s_search_query_cfg'
-LANGUAGE C STABLE PARALLEL SAFE;
-
-CREATE FUNCTION psql_bm25s_search_query_result_cfg(
-    index_name regclass,
-    query_text text,
-    k int4 DEFAULT 10,
-    weight_mask real[] DEFAULT NULL,
-    lowercase boolean DEFAULT false,
-    stopwords text[] DEFAULT NULL,
-    stem_english boolean DEFAULT false,
-    fold_diacritics boolean DEFAULT false
-)
-RETURNS psql_bm25s_result
-AS 'MODULE_PATHNAME', 'psql_bm25s_search_query_result_cfg'
 LANGUAGE C STABLE PARALLEL SAFE;
 
 CREATE FUNCTION psql_bm25s_normalize_tokens(
@@ -231,18 +182,6 @@ CREATE FUNCTION psql_bm25s_tokenize_text(
 )
 RETURNS text[]
 AS 'MODULE_PATHNAME', 'psql_bm25s_tokenize_text_sql'
-LANGUAGE C IMMUTABLE PARALLEL SAFE;
-
-CREATE FUNCTION psql_bm25s_match_query_tokens(
-    doc_tokens text[],
-    query_text text,
-    lowercase boolean DEFAULT false,
-    stopwords text[] DEFAULT NULL,
-    stem_english boolean DEFAULT false,
-    fold_diacritics boolean DEFAULT false
-)
-RETURNS boolean
-AS 'MODULE_PATHNAME', 'psql_bm25s_match_query_tokens'
 LANGUAGE C IMMUTABLE PARALLEL SAFE;
 
 CREATE FUNCTION psql_bm25s_highlight_tokens(

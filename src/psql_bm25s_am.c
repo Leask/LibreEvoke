@@ -17674,55 +17674,6 @@ psql_bm25s_match_query_tokens_op(PG_FUNCTION_ARGS)
     PG_RETURN_BOOL(matched);
 }
 
-PG_FUNCTION_INFO_V1(psql_bm25s_match_query_tokens);
-Datum
-psql_bm25s_match_query_tokens(PG_FUNCTION_ARGS)
-{
-    ArrayType *doc_array;
-    text *query_text;
-    bool lowercase;
-    bool stem_english;
-    bool fold_diacritics;
-    ArrayType *stopwords_array;
-    char **doc_tokens;
-    size_t doc_len = 0;
-    psql_bm25s_query query;
-    bool matched;
-
-    if (PG_ARGISNULL(0) || PG_ARGISNULL(1) || PG_ARGISNULL(2))
-    {
-        PG_RETURN_NULL();
-    }
-
-    doc_array = PG_GETARG_ARRAYTYPE_P(0);
-    query_text = PG_GETARG_TEXT_PP(1);
-    lowercase = PG_GETARG_BOOL(2);
-    stopwords_array = PG_ARGISNULL(3) ? NULL : PG_GETARG_ARRAYTYPE_P(3);
-    stem_english = PG_ARGISNULL(4) ? false : PG_GETARG_BOOL(4);
-    fold_diacritics = PG_ARGISNULL(5) ? false : PG_GETARG_BOOL(5);
-
-    doc_tokens = psql_bm25s_array_read_doc_tokens(doc_array, &doc_len);
-    psql_bm25s_am_parse_raw_query_pg_options(
-        query_text,
-        lowercase,
-        stem_english,
-        fold_diacritics,
-        stopwords_array,
-        &query
-    );
-    matched = psql_bm25s_am_doc_matches_query(
-        doc_tokens,
-        doc_len,
-        &query,
-        NULL
-    );
-
-    psql_bm25s_am_free_query_tokens(doc_tokens, doc_len);
-    psql_bm25s_query_free(&query);
-
-    PG_RETURN_BOOL(matched);
-}
-
 PG_FUNCTION_INFO_V1(psql_bm25s_match_prepared_query_op);
 Datum
 psql_bm25s_match_prepared_query_op(PG_FUNCTION_ARGS)
