@@ -4076,6 +4076,97 @@ COPY (
     FROM state
 ) TO STDOUT;
 t
+CREATE TABLE docs_eventual_large_delta_policy (
+    id int primary key,
+    body text not null
+);
+INSERT INTO docs_eventual_large_delta_policy VALUES
+    (1, 'eventual base');
+CREATE INDEX docs_eventual_large_delta_policy_bm25_idx
+    ON docs_eventual_large_delta_policy USING psql_bm25s (body)
+    WITH (
+        consistency = 'eventual'
+    );
+INSERT INTO docs_eventual_large_delta_policy VALUES
+    (2, repeat('eventual oversized payload ', 1200));
+COPY (
+    WITH state AS (
+        SELECT *
+        FROM public.psql_bm25s_index_details(
+            'bm25_it.docs_eventual_large_delta_policy_bm25_idx'::regclass
+        )
+    )
+    SELECT
+        docs = 1 AND
+        pending_writes = 1 AND
+        pending_deletes = 0 AND
+        delta_records = 0 AND
+        delta_bytes = 0 AND
+        stale AS eventual_large_delta_falls_back
+    FROM state
+) TO STDOUT;
+t
+CREATE TABLE docs_realtime_large_delta_policy (
+    id int primary key,
+    body text not null
+);
+INSERT INTO docs_realtime_large_delta_policy VALUES
+    (1, 'realtime base');
+CREATE INDEX docs_realtime_large_delta_policy_bm25_idx
+    ON docs_realtime_large_delta_policy USING psql_bm25s (body)
+    WITH (
+        consistency = 'realtime',
+        auto_rebuild_threshold = 10
+    );
+INSERT INTO docs_realtime_large_delta_policy VALUES
+    (2, repeat('realtime oversized payload ', 1200));
+COPY (
+    WITH state AS (
+        SELECT *
+        FROM public.psql_bm25s_index_details(
+            'bm25_it.docs_realtime_large_delta_policy_bm25_idx'::regclass
+        )
+    )
+    SELECT
+        docs = 2 AND
+        pending_writes = 0 AND
+        pending_deletes = 0 AND
+        delta_records = 0 AND
+        delta_bytes = 0 AND
+        NOT stale AS realtime_large_delta_refreshes
+    FROM state
+) TO STDOUT;
+t
+CREATE TABLE docs_manual_large_delta_policy (
+    id int primary key,
+    body text not null
+);
+INSERT INTO docs_manual_large_delta_policy VALUES
+    (1, 'manual base');
+CREATE INDEX docs_manual_large_delta_policy_bm25_idx
+    ON docs_manual_large_delta_policy USING psql_bm25s (body)
+    WITH (
+        consistency = 'manual'
+    );
+INSERT INTO docs_manual_large_delta_policy VALUES
+    (2, repeat('manual oversized payload ', 1200));
+COPY (
+    WITH state AS (
+        SELECT *
+        FROM public.psql_bm25s_index_details(
+            'bm25_it.docs_manual_large_delta_policy_bm25_idx'::regclass
+        )
+    )
+    SELECT
+        docs = 1 AND
+        pending_writes = 1 AND
+        pending_deletes = 0 AND
+        delta_records = 0 AND
+        delta_bytes = 0 AND
+        stale AS manual_large_delta_is_lightweight
+    FROM state
+) TO STDOUT;
+t
 CREATE TABLE docs_text_eventual_budget (
     id int primary key,
     tokens text[] not null

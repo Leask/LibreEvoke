@@ -5858,6 +5858,17 @@ psql_bm25s_am_unlock_maintenance(Relation indexRelation)
     UnlockRelation(indexRelation, ShareUpdateExclusiveLock);
 }
 
+static bool
+psql_bm25s_am_delta_record_value_fits(uint32 value_bytes_len)
+{
+    const Size header_size = MAXALIGN(sizeof(psql_bm25s_am_data_page));
+    const Size record_header_size =
+        MAXALIGN(sizeof(psql_bm25s_am_delta_record_header));
+    const Size max_bytes = BLCKSZ - SizeOfPageHeaderData - header_size;
+
+    return record_header_size + MAXALIGN((Size) value_bytes_len) <= max_bytes;
+}
+
 static void
 psql_bm25s_am_note_delta_record(
     Relation indexRelation,
@@ -5904,7 +5915,7 @@ psql_bm25s_am_note_delta_record(
         ereport(ERROR, (errmsg("invalid psql_bm25s index metapage")));
     }
 
-    if (required_bytes > BLCKSZ - SizeOfPageHeaderData - header_size)
+    if (!psql_bm25s_am_delta_record_value_fits(value_bytes_len))
     {
         UnlockReleaseBuffer(meta_buffer);
         ereport(ERROR, (errmsg("delta record too large for psql_bm25s page")));
@@ -7069,6 +7080,11 @@ psql_bm25s_am_should_flush_scheduled_oid(Oid index_oid)
         psql_bm25s_am_rebuild_churn_ratio_threshold(indexRelation);
     psql_bm25s_am_read_meta(indexRelation, &meta);
     index_close(indexRelation, AccessShareLock);
+
+    if ((meta.flags & PSQL_BM25S_AM_FLAG_STALE) != 0)
+    {
+        return true;
+    }
 
     if (threshold <= 0 && delta_bytes_threshold <= 0 &&
         churn_ratio_threshold <= 0.0)
@@ -9238,6 +9254,7 @@ psql_bm25s_aminsert(
         int rebuild_threshold;
         int natts;
         bool has_index_values;
+        bool skipped_delta_payload = false;
 
         rebuild_threshold = psql_bm25s_am_rebuild_threshold(indexRelation);
         natts = psql_bm25s_am_index_natts(indexRelation);
@@ -9320,12 +9337,20 @@ psql_bm25s_aminsert(
                         &text_options
                     );
                 }
-                psql_bm25s_am_note_delta_record(
-                    indexRelation,
-                    heap_tid,
-                    fused_array,
-                    (uint32) VARSIZE_ANY(fused_array)
-                );
+                if (psql_bm25s_am_delta_record_value_fits(
+                        (uint32) VARSIZE_ANY(fused_array)))
+                {
+                    psql_bm25s_am_note_delta_record(
+                        indexRelation,
+                        heap_tid,
+                        fused_array,
+                        (uint32) VARSIZE_ANY(fused_array)
+                    );
+                }
+                else
+                {
+                    skipped_delta_payload = true;
+                }
                 pfree(fused_array);
                 psql_bm25s_am_free_query_tokens(
                     text_stopwords,
@@ -9337,14 +9362,26 @@ psql_bm25s_aminsert(
                 struct varlena *value_copy;
 
                 value_copy = PG_DETOAST_DATUM_COPY(values[0]);
-                psql_bm25s_am_note_delta_record(
-                    indexRelation,
-                    heap_tid,
-                    value_copy,
-                    (uint32) VARSIZE_ANY(value_copy)
-                );
+                if (psql_bm25s_am_delta_record_value_fits(
+                        (uint32) VARSIZE_ANY(value_copy)))
+                {
+                    psql_bm25s_am_note_delta_record(
+                        indexRelation,
+                        heap_tid,
+                        value_copy,
+                        (uint32) VARSIZE_ANY(value_copy)
+                    );
+                }
+                else
+                {
+                    skipped_delta_payload = true;
+                }
                 pfree(value_copy);
             }
+        }
+        if (skipped_delta_payload)
+        {
+            psql_bm25s_am_mark_stale(indexRelation);
         }
         psql_bm25s_am_note_maintenance_activity(indexRelation, 1, 0);
         psql_bm25s_am_schedule_background_maintenance(indexRelation);

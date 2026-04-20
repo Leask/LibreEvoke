@@ -25,7 +25,9 @@ index freshness expectation.
 
 Internally, the index records exact maintenance debt. Pending state is either
 merged through an exact bounded overlay or consolidated by foreground
-maintenance when required.
+maintenance when required. If a single text-like delta payload is too large for
+the compact delta page format, `realtime` marks the index stale and forces
+foreground consolidation instead of failing the write.
 
 Canonical reads preserve exact committed BM25 semantics. A query may wait for
 in-flight maintenance to stabilize, use an exact base-plus-delta overlay, or
@@ -42,7 +44,9 @@ read/write latency matters more than immediate BM25 freshness.
 Internally, the index is query-first. Writes record durable maintenance debt,
 but foreground queries and writers do not perform long rebuilds. Small pending
 deltas can be overlaid; larger or unstable pending state returns the stable
-base index and converges later.
+base index and converges later. If one changed row is too large for the delta
+page format, `eventual` skips that exact payload, marks the index stale, and
+leaves convergence to background or explicit maintenance.
 
 Queries stay responsive by design. They use bounded overlays when cheap and
 otherwise return base-index results with maintenance debt left for convergence.
