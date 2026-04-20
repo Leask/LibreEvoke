@@ -46,9 +46,6 @@ Prepared/index-bound query values:
 - `psql_bm25s_field_query(...)`
 - `psql_bm25s_weighted_queries(index_names[], query_text, weights, ...)`
 - `psql_bm25s_field_queries(field_names[], index_names[], query_text, weights, ...)`
-- `psql_bm25s_fast_path_advice(index_name)`
-- `psql_bm25s_fast_path_plan(index_name, explain_plan_json)`
-- `psql_bm25s_fast_path_explain(index_name, sql_text)`
 - `psql_bm25s_search_prepared_query(...)`
 - `psql_bm25s_filter_query(ranked_query)`
 - `psql_bm25s_search_weighted_queries(weighted_queries[], k, candidate_k, weight_mask)`
@@ -105,23 +102,6 @@ For BM25/vector late fusion that keeps vector extensions optional, see
 
 For type-specific usage guidance, see
 [Supported Input Types](input-types.md).
-
-`psql_bm25s_fast_path_advice(index_name)` returns a JSON summary of:
-
-- the index key type
-- which predicate/order surfaces are supported
-- whether filtered ranked SQL is eligible
-- the canonical API
-- the recommended SQL filter/order shape
-
-`psql_bm25s_fast_path_plan(...)` and
-`psql_bm25s_fast_path_explain(...)` report whether a concrete plan
-actually used:
-
-- a `psql_bm25s` index node
-- bitmap versus ordered index scan
-- `@@` / `@@@`-style match predicates
-- `<=>` ordering inside the plan
 
 Recommended score-carrying SQL surface:
 
@@ -260,8 +240,6 @@ Important:
 - if you need the clearest exact BM25 contract regardless of planner
   shape, prefer `psql_bm25s_search_tokens(...)` or
   `psql_bm25s_search_ids(...)`
-- use `psql_bm25s_fast_path_advice(index_name)` when you want a compact
-  summary of which SQL shapes are eligible for that index
 
 ## Local Scalar / Token Helpers
 
@@ -343,6 +321,33 @@ best-effort volatile shared-generation descriptors, failure markers,
 interrupted temp descriptors, old lock files, and shared-preload registry
 entries. It does not modify durable index contents; later readers can rebuild
 from the index relation.
+
+## Advanced Diagnostics
+
+These functions are for inspecting planner behavior and index eligibility.
+They are not retrieval APIs and should not be presented as part of the
+ordinary query flow:
+
+- `psql_bm25s_fast_path_advice(index_name)`
+- `psql_bm25s_fast_path_plan(index_name, explain_plan_json)`
+- `psql_bm25s_fast_path_explain(index_name, sql_text)`
+
+`psql_bm25s_fast_path_advice(index_name)` returns a JSON summary of:
+
+- the index key type
+- which predicate/order surfaces are supported
+- whether filtered ranked SQL is eligible
+- the canonical API
+- the recommended SQL filter/order shape
+
+`psql_bm25s_fast_path_plan(...)` and
+`psql_bm25s_fast_path_explain(...)` report whether a concrete plan
+actually used:
+
+- a `psql_bm25s` index node
+- bitmap versus ordered index scan
+- `@@` / `@@@`-style match predicates
+- `<=>` ordering inside the plan
 
 `psql_bm25s_generation_cache_preload(...)` opens the index and warms the best
 available generation-cache tier for the current deployment. In a configured

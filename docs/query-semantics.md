@@ -182,15 +182,20 @@ the operator family.
 So `<=>` should be understood as planner/operator integration, not the
 definition of BM25 semantics everywhere.
 
-If a caller wants a compact summary of which filter/rank shape is
-eligible for a given index, use:
+Advanced planner diagnostics are available when a caller wants to inspect
+whether a SQL shape can use, or did use, the intended access path. These
+helpers are not search APIs and should not be part of normal application query
+construction.
+
+For a compact summary of which filter/rank shape is eligible for a given index,
+use:
 
 - `psql_bm25s_fast_path_advice(index_name)`
 
 It reports the key type, the supported SQL surfaces, and the
 recommended filter/order shape without changing planner behavior.
 
-If a caller wants to inspect one concrete SQL shape, use:
+To inspect one concrete SQL shape, use:
 
 - `psql_bm25s_fast_path_plan(index_name, explain_plan_json)`
 - `psql_bm25s_fast_path_explain(index_name, sql_text)`
@@ -239,11 +244,11 @@ For `int4[]` indexes, the recommended surface is ordered retrieval only:
 
 - `ORDER BY ids <=> query_ids ASC`
 
-The easiest way to confirm which shape applies to one index is:
+The diagnostic way to confirm which shape applies to one index is:
 
 - `psql_bm25s_fast_path_advice(index_name)`
 
-The easiest way to confirm that one concrete query actually used the
+The diagnostic way to confirm that one concrete query actually used the
 expected index-aware shape is:
 
 - `psql_bm25s_fast_path_explain(index_name, sql_text)`

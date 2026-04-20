@@ -16,18 +16,6 @@ Exposure levels used below:
   may still be SQL-visible because PostgreSQL resolves it through catalogs, but
   users should not call it directly.
 
-## Retained Catalog Internals
-
-Some objects cannot be hidden completely without a larger storage/type or
-operator redesign:
-
-| Object | Current Status | Why It Remains | Future Plan |
-|---|---|---|---|
-| `psql_bm25s_handler` | `support` | PostgreSQL needs the access-method handler to create and use `USING psql_bm25s` indexes. | Keep catalog-visible; do not document as user API. |
-| `psql_bm25s_in`, `psql_bm25s_out`, `psql_bm25s_recv`, `psql_bm25s_send` | `support` | PostgreSQL custom type I/O functions must be catalog-visible for `psql_bm25s_index`. | Keep until a larger storage/type cleanup removes or replaces the SQL type. |
-| Operator support functions | `support` | `<=>`, `@@`, `@@@`, and opclasses resolve their backing functions through PostgreSQL catalogs. | Keep catalog-visible for now; consider internal naming/schema cleanup only if it does not complicate operator resolution. |
-| `psql_bm25s_index` type | `support` | The serialized payload representation is still used by type I/O and historical upgrade paths. | Keep as an internal catalog type for now; revisit after raw payload SQL functions stay removed for a release cycle. |
-
 ## Future Cleanup Candidates
 
 | Area | Candidate Count | Current Role | Cleanup Plan |
@@ -114,13 +102,17 @@ operator redesign:
 | `psql_bm25s_generation_cache_state` | `(index_name regclass)` | `text` | Inspect generation cache state. | Cache diagnostics. |
 | `psql_bm25s_generation_cache_preload` | `(index_name regclass)` | `text` | Preload index payload into generation cache. | Connection-pool warmup. |
 
-## Planner / Fast-Path Diagnostics
+## Advanced Planner / Fast-Path Diagnostics
+
+These functions are user-visible because they inspect SQL plans and index
+eligibility, but they are diagnostics. They should not be documented as part of
+the ordinary retrieval API flow.
 
 | Function | Parameters | Returns | Purpose | Scope |
 |---|---|---|---|---|
-| `psql_bm25s_fast_path_advice` | `(index_name regclass)` | `jsonb` | Summarize supported API/operator paths. | Planning diagnostics. |
-| `psql_bm25s_fast_path_plan` | `(index_name regclass, explain_plan jsonb)` | `jsonb` | Analyze an EXPLAIN JSON plan. | Planning diagnostics. |
-| `psql_bm25s_fast_path_explain` | `(index_name regclass, sql_text text)` | `jsonb` | Run EXPLAIN and analyze fast-path usage. | Planning diagnostics. |
+| `psql_bm25s_fast_path_advice` | `(index_name regclass)` | `jsonb` | Summarize supported API/operator paths for one index. | Advanced diagnostics. |
+| `psql_bm25s_fast_path_plan` | `(index_name regclass, explain_plan jsonb)` | `jsonb` | Analyze an existing EXPLAIN JSON plan. | Advanced diagnostics. |
+| `psql_bm25s_fast_path_explain` | `(index_name regclass, sql_text text)` | `jsonb` | Run EXPLAIN and analyze fast-path usage. | Advanced diagnostics. |
 
 ## Local Match / Score Helpers
 
@@ -161,7 +153,21 @@ scan, but they do not run index top-k retrieval.
 | `psql_bm25s_op_match_prepared_query` | `(doc_tokens text[], prepared_query)`<br>`(doc_tokens varchar[], prepared_query)` | `boolean` | Match function behind token-array `@@@`.<br>Match function behind varchar-token `@@@`. | Operator support. |
 | `psql_bm25s_op_match_prepared_query_scalar` | `(doc_text text, prepared_query)`<br>`(doc_text varchar, prepared_query)` | `boolean` | Match function behind scalar text `@@@`.<br>Match function behind scalar varchar `@@@`. | Operator support. |
 
-## Extension / Type Internals
+## Extension / Catalog Internals
+
+Some objects cannot be hidden completely without a larger storage/type or
+operator redesign. They remain catalog-visible because PostgreSQL resolves
+access methods, custom types, operators, and opclasses through catalog entries,
+but they are not user-facing APIs.
+
+| Object | Current Status | Why It Remains | Future Plan |
+|---|---|---|---|
+| `psql_bm25s_handler` | `support` | PostgreSQL needs the access-method handler to create and use `USING psql_bm25s` indexes. | Keep catalog-visible; do not document as user API. |
+| `psql_bm25s_in`, `psql_bm25s_out`, `psql_bm25s_recv`, `psql_bm25s_send` | `support` | PostgreSQL custom type I/O functions must be catalog-visible for `psql_bm25s_index`. | Keep until a larger storage/type cleanup removes or replaces the SQL type. |
+| Operator support functions | `support` | `<=>`, `@@`, `@@@`, and opclasses resolve their backing functions through PostgreSQL catalogs. | Keep catalog-visible for now; consider internal naming/schema cleanup only if it does not complicate operator resolution. |
+| `psql_bm25s_index` type | `support` | The serialized payload representation is still used by type I/O and historical upgrade paths. | Keep as an internal catalog type for now; revisit after raw payload SQL functions stay removed for a release cycle. |
+
+Catalog-visible internal functions:
 
 | Function | Parameters | Returns | Purpose | Scope |
 |---|---|---|---|---|
