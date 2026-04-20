@@ -28,7 +28,7 @@ make installcheck
 - raw-query retrieval
 - `@@` predicate behavior
 - `<=>` ordered scans
-- `psql_bm25s_index` round-trip behavior
+- table-index diagnostics through supported SQL helpers
 - automatic maintenance
 - manual stale mode
 - maintenance-state introspection
@@ -64,7 +64,7 @@ python3 scripts/test_extension_schema_smoke.py \
     --psql /opt/homebrew/opt/postgresql@18/bin/psql
 ```
 
-This script verifies fresh install and `0.2.0` to `0.3.0` upgrade when the
+This script verifies fresh install and `0.2.0` to current-version upgrade when the
 extension is created in a non-`public` schema. It also verifies that
 `ALTER EXTENSION ... SET SCHEMA` is rejected, because SQL helper functions
 capture the extension schema for safe wrapper resolution.
@@ -76,10 +76,10 @@ synthetic vector-like candidates so the test suite does not require
 - RRF fusion
 - score fusion with `minmax`, `zscore`, `rank`, and `inverse_distance`
 - mixed BM25-like and vector-distance-like candidates
-- BM25 adapter output from `psql_bm25s_query_hits(...)`
+- BM25 adapter output from `psql_bm25s_query(...)`
 
 The schema smoke test also calls the hybrid fusion API from a non-`public`
-extension schema, including the `0.2.0` to `0.3.0` upgrade path.
+extension schema, including the `0.2.0` to current-version upgrade path.
 
 Shared generation diagnostics are covered by the main integration regression.
 The regression checks that small indexes stay off the shared-cache descriptor
@@ -208,8 +208,8 @@ validation should include all of the following:
   - `@@@` plus `<=>`
   - `psql_bm25s_ranked_query(...)`
 - `EXPLAIN (FORMAT JSON)` inspection through:
-  - `psql_bm25s_plan_fast_path(...)`
-  - or `psql_bm25s_explain_fast_path(...)`
+  - `psql_bm25s_fast_path_plan(...)`
+  - or `psql_bm25s_fast_path_explain(...)`
 
 The goal is not just functional correctness. The goal is to confirm
 that the intended SQL shape still uses a `psql_bm25s` index-aware plan
@@ -218,7 +218,7 @@ instead of silently degrading into a broader executor path.
 If a new helper only wraps an existing exact surface, the benchmark gate
 can stay narrow. At minimum it should cover:
 
-- one canonical `_result(...)` case
+- one canonical `rowset` case
 - one combined filter/rank SQL case
 
 If a new helper changes how filtered/ranked SQL is composed, it should
@@ -233,11 +233,11 @@ The structured field-aware helpers have one focused benchmark slice:
 
 It validates:
 
-- result equivalence against explicit `psql_bm25s_fuse_results(...)`
+- result equivalence against explicit `psql_bm25s_fusion(...)`
 - latency overhead for:
-  - `psql_bm25s_search_weighted_queries(...)`
-  - `psql_bm25s_search_field_queries(...)`
-  - `psql_bm25s_search_fields(...)`
+  - `psql_bm25s_fusion_query_weighted(...)`
+  - `psql_bm25s_fusion_query_fields(...)`
+  - `psql_bm25s_fusion_query(...)`
 
 Current benchmark summary:
 

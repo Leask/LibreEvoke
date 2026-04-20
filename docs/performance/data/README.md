@@ -49,7 +49,7 @@ per-path raw data:
   `psql_bm25s`, and `pg_bm25s` on the completed localhost subset.
 - `native-orderby-focus-topk1000-2026-03-21.json`
   Focused localhost benchmark comparing the native `<=>` ordered-scan
-  path with the existing `_result(...)` APIs at `top_k = 1000`.
+  path with the existing `rowset` APIs at `top_k = 1000`.
 - `native-orderby-focus-topk10-2026-03-21.json`
   Focused localhost benchmark comparing the same paths at `top_k = 10`
   to show how the ordered-scan overhead behaves at smaller limits.

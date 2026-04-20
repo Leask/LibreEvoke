@@ -141,6 +141,25 @@ typedef enum psql_bm25s_am_consistency
     PSQL_BM25S_AM_CONSISTENCY_MANUAL
 } psql_bm25s_am_consistency;
 
+typedef struct psql_bm25s_am_policy_recommendation
+{
+    const char *profile;
+    const char *confidence;
+    const char *recommended_options;
+    const char *recommended_consistency;
+    int recommended_auto_rebuild_threshold;
+    int recommended_auto_rebuild_delta_bytes;
+    double recommended_auto_rebuild_churn_ratio;
+    bool has_recommended_auto_rebuild_threshold;
+    bool has_recommended_auto_rebuild_delta_bytes;
+    bool has_recommended_auto_rebuild_churn_ratio;
+    bool matches_current;
+    bool refresh_now;
+    uint32 docs;
+    uint64 pending_total;
+    const char *reason;
+} psql_bm25s_am_policy_recommendation;
+
 typedef struct psql_bm25s_am_build_state
 {
     Oid source_type;
@@ -529,7 +548,7 @@ static char *psql_bm25s_am_shared_preload_arena_base(void);
 Datum psql_bm25s_generation_cache_clear(PG_FUNCTION_ARGS);
 Datum psql_bm25s_generation_cache_state(PG_FUNCTION_ARGS);
 Datum psql_bm25s_generation_cache_preload(PG_FUNCTION_ARGS);
-Datum psql_bm25s_search_field_tokens(PG_FUNCTION_ARGS);
+Datum psql_bm25s_field_aware_query_tokens(PG_FUNCTION_ARGS);
 static void psql_bm25s_am_scan_init(
     IndexScanDesc scan,
     psql_bm25s_am_scan_opaque *opaque
@@ -7933,7 +7952,7 @@ psql_bm25s_am_load_payload(
             (
                 errmsg("psql_bm25s index is stale"),
                 errhint(
-                    "Run psql_bm25s_maintain_index or REINDEX INDEX "
+                    "Run psql_bm25s_index_maintain or REINDEX INDEX "
                     "to refresh it."
                 )
             )
@@ -8247,7 +8266,7 @@ psql_bm25s_am_get_cached_index(
             (
                 errmsg("psql_bm25s index is stale"),
                 errhint(
-                    "Run psql_bm25s_maintain_index or REINDEX INDEX "
+                    "Run psql_bm25s_index_maintain or REINDEX INDEX "
                     "to refresh it."
                 )
             )
@@ -8719,6 +8738,22 @@ psql_bm25s_am_describe_maintenance_policy_details(Relation indexRelation)
     return cstring_to_text(result);
 }
 
+static const char *
+psql_bm25s_am_consistency_name(int consistency)
+{
+    switch (consistency)
+    {
+        case PSQL_BM25S_AM_CONSISTENCY_REALTIME:
+            return "realtime";
+        case PSQL_BM25S_AM_CONSISTENCY_EVENTUAL:
+            return "eventual";
+        case PSQL_BM25S_AM_CONSISTENCY_MANUAL:
+            return "manual";
+        default:
+            return "unknown";
+    }
+}
+
 static bool
 psql_bm25s_am_double_eq(double left, double right)
 {
@@ -8732,45 +8767,48 @@ psql_bm25s_am_double_eq(double left, double right)
     return diff < 1e-9;
 }
 
-static text *
-psql_bm25s_am_recommend_maintenance_policy(
+static void
+psql_bm25s_am_get_policy_recommendation(
     Relation indexRelation,
-    const char *profile
+    const char *profile,
+    psql_bm25s_am_policy_recommendation *recommendation
 )
 {
     psql_bm25s_am_meta_page meta;
-    const char *canonical_profile;
-    const char *recommended;
-    const char *reason;
-    const char *confidence;
     int threshold;
     int delta_bytes_threshold;
     double churn_ratio_threshold;
-    bool matches_current;
-    bool refresh_now;
-    uint64 pending_total;
-    char *result;
 
+    memset(recommendation, 0, sizeof(*recommendation));
     psql_bm25s_am_read_meta(indexRelation, &meta);
     threshold = psql_bm25s_am_rebuild_threshold(indexRelation);
     delta_bytes_threshold =
         psql_bm25s_am_rebuild_delta_bytes_threshold(indexRelation);
     churn_ratio_threshold =
         psql_bm25s_am_rebuild_churn_ratio_threshold(indexRelation);
-    pending_total = (uint64) meta.pending_write_tuples +
+    recommendation->docs = meta.num_docs;
+    recommendation->pending_total = (uint64) meta.pending_write_tuples +
         (uint64) meta.pending_delete_tuples;
-    refresh_now = (meta.flags & PSQL_BM25S_AM_FLAG_STALE) != 0;
+    recommendation->refresh_now =
+        (meta.flags & PSQL_BM25S_AM_FLAG_STALE) != 0;
 
     if (profile == NULL || *profile == '\0' ||
         pg_strcasecmp(profile, "balanced") == 0)
     {
-        canonical_profile = "balanced";
-        recommended =
+        recommendation->profile = "balanced";
+        recommendation->recommended_options =
             "WITH (consistency = 'realtime', auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 50000, auto_rebuild_churn_ratio = 0.05)";
-        reason =
+        recommendation->recommended_consistency = "realtime";
+        recommendation->recommended_auto_rebuild_threshold = 1000;
+        recommendation->recommended_auto_rebuild_delta_bytes = 50000;
+        recommendation->recommended_auto_rebuild_churn_ratio = 0.05;
+        recommendation->has_recommended_auto_rebuild_threshold = true;
+        recommendation->has_recommended_auto_rebuild_delta_bytes = true;
+        recommendation->has_recommended_auto_rebuild_churn_ratio = true;
+        recommendation->reason =
             "the broader local policy matrix currently favors the tuned deferred preset as the default benchmark-backed choice, but repeat runs show real workload sensitivity";
-        confidence = "medium";
-        matches_current =
+        recommendation->confidence = "medium";
+        recommendation->matches_current =
             psql_bm25s_am_get_consistency(indexRelation) ==
             PSQL_BM25S_AM_CONSISTENCY_REALTIME &&
             threshold > 0 &&
@@ -8779,13 +8817,20 @@ psql_bm25s_am_recommend_maintenance_policy(
     }
     else if (pg_strcasecmp(profile, "small_mixed_churn") == 0)
     {
-        canonical_profile = "small_mixed_churn";
-        recommended =
+        recommendation->profile = "small_mixed_churn";
+        recommendation->recommended_options =
             "WITH (consistency = 'realtime', auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 50000, auto_rebuild_churn_ratio = 0.05)";
-        reason =
+        recommendation->recommended_consistency = "realtime";
+        recommendation->recommended_auto_rebuild_threshold = 1000;
+        recommendation->recommended_auto_rebuild_delta_bytes = 50000;
+        recommendation->recommended_auto_rebuild_churn_ratio = 0.05;
+        recommendation->has_recommended_auto_rebuild_threshold = true;
+        recommendation->has_recommended_auto_rebuild_delta_bytes = true;
+        recommendation->has_recommended_auto_rebuild_churn_ratio = true;
+        recommendation->reason =
             "smaller local mixed-churn benchmarks favored a bytes-plus-churn deferred policy among deferred presets";
-        confidence = "medium";
-        matches_current =
+        recommendation->confidence = "medium";
+        recommendation->matches_current =
             psql_bm25s_am_get_consistency(indexRelation) ==
             PSQL_BM25S_AM_CONSISTENCY_REALTIME &&
             threshold > 0 &&
@@ -8794,13 +8839,20 @@ psql_bm25s_am_recommend_maintenance_policy(
     }
     else if (pg_strcasecmp(profile, "heavy_mixed_churn") == 0)
     {
-        canonical_profile = "heavy_mixed_churn";
-        recommended =
+        recommendation->profile = "heavy_mixed_churn";
+        recommendation->recommended_options =
             "WITH (consistency = 'realtime', auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 50000, auto_rebuild_churn_ratio = 0.05)";
-        reason =
+        recommendation->recommended_consistency = "realtime";
+        recommendation->recommended_auto_rebuild_threshold = 1000;
+        recommendation->recommended_auto_rebuild_delta_bytes = 50000;
+        recommendation->recommended_auto_rebuild_churn_ratio = 0.05;
+        recommendation->has_recommended_auto_rebuild_threshold = true;
+        recommendation->has_recommended_auto_rebuild_delta_bytes = true;
+        recommendation->has_recommended_auto_rebuild_churn_ratio = true;
+        recommendation->reason =
             "the broader local policy matrix favored the tuned deferred preset for heavy mixed churn, but repeat runs showed no single deferred policy winning consistently";
-        confidence = "low";
-        matches_current =
+        recommendation->confidence = "low";
+        recommendation->matches_current =
             psql_bm25s_am_get_consistency(indexRelation) ==
             PSQL_BM25S_AM_CONSISTENCY_REALTIME &&
             threshold > 0 &&
@@ -8809,13 +8861,18 @@ psql_bm25s_am_recommend_maintenance_policy(
     }
     else if (pg_strcasecmp(profile, "heavy_insert_skew") == 0)
     {
-        canonical_profile = "heavy_insert_skew";
-        recommended =
+        recommendation->profile = "heavy_insert_skew";
+        recommendation->recommended_options =
             "WITH (consistency = 'realtime', auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 40000)";
-        reason =
+        recommendation->recommended_consistency = "realtime";
+        recommendation->recommended_auto_rebuild_threshold = 1000;
+        recommendation->recommended_auto_rebuild_delta_bytes = 40000;
+        recommendation->has_recommended_auto_rebuild_threshold = true;
+        recommendation->has_recommended_auto_rebuild_delta_bytes = true;
+        recommendation->reason =
             "repeatable heavy insert-skew benchmarks favored the simpler bytes-bounded deferred policy in all deferred repeats";
-        confidence = "high";
-        matches_current =
+        recommendation->confidence = "high";
+        recommendation->matches_current =
             psql_bm25s_am_get_consistency(indexRelation) ==
             PSQL_BM25S_AM_CONSISTENCY_REALTIME &&
             threshold > 0 &&
@@ -8824,13 +8881,20 @@ psql_bm25s_am_recommend_maintenance_policy(
     }
     else if (pg_strcasecmp(profile, "longrun_mixed_churn") == 0)
     {
-        canonical_profile = "longrun_mixed_churn";
-        recommended =
+        recommendation->profile = "longrun_mixed_churn";
+        recommendation->recommended_options =
             "WITH (consistency = 'realtime', auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 50000, auto_rebuild_churn_ratio = 0.09)";
-        reason =
+        recommendation->recommended_consistency = "realtime";
+        recommendation->recommended_auto_rebuild_threshold = 1000;
+        recommendation->recommended_auto_rebuild_delta_bytes = 50000;
+        recommendation->recommended_auto_rebuild_churn_ratio = 0.09;
+        recommendation->has_recommended_auto_rebuild_threshold = true;
+        recommendation->has_recommended_auto_rebuild_delta_bytes = true;
+        recommendation->has_recommended_auto_rebuild_churn_ratio = true;
+        recommendation->reason =
             "the heavier long-run mixed-churn benchmark favored a slightly more relaxed deferred preset in two of three repeats";
-        confidence = "medium";
-        matches_current =
+        recommendation->confidence = "medium";
+        recommendation->matches_current =
             psql_bm25s_am_get_consistency(indexRelation) ==
             PSQL_BM25S_AM_CONSISTENCY_REALTIME &&
             threshold > 0 &&
@@ -8840,14 +8904,15 @@ psql_bm25s_am_recommend_maintenance_policy(
     }
     else if (pg_strcasecmp(profile, "query_first") == 0)
     {
-        canonical_profile = "query_first";
-        recommended =
+        recommendation->profile = "query_first";
+        recommendation->recommended_options =
             "WITH (consistency = 'eventual')";
-        reason =
+        recommendation->recommended_consistency = "eventual";
+        recommendation->reason =
             "query-first guidance favors bounded stale reads with automatic "
             "background convergence";
-        confidence = "high";
-        matches_current =
+        recommendation->confidence = "high";
+        recommendation->matches_current =
             psql_bm25s_am_get_consistency(indexRelation) ==
             PSQL_BM25S_AM_CONSISTENCY_EVENTUAL &&
             threshold == PSQL_BM25S_AM_DEFAULT_EVENTUAL_REBUILD_THRESHOLD;
@@ -8855,14 +8920,15 @@ psql_bm25s_am_recommend_maintenance_policy(
     else if (pg_strcasecmp(profile, "write_tolerant_query_first") == 0 ||
              pg_strcasecmp(profile, "write_first") == 0)
     {
-        canonical_profile = "write_tolerant_query_first";
-        recommended =
+        recommendation->profile = "write_tolerant_query_first";
+        recommendation->recommended_options =
             "WITH (consistency = 'eventual')";
-        reason =
+        recommendation->recommended_consistency = "eventual";
+        recommendation->reason =
             "eventual consistency minimizes foreground write and query "
             "maintenance while converging automatically";
-        confidence = "medium";
-        matches_current =
+        recommendation->confidence = "medium";
+        recommendation->matches_current =
             psql_bm25s_am_get_consistency(indexRelation) ==
             PSQL_BM25S_AM_CONSISTENCY_EVENTUAL;
     }
@@ -8875,17 +8941,33 @@ psql_bm25s_am_recommend_maintenance_policy(
         );
         pg_unreachable();
     }
+}
+
+static text *
+psql_bm25s_am_recommend_maintenance_policy(
+    Relation indexRelation,
+    const char *profile
+)
+{
+    psql_bm25s_am_policy_recommendation recommendation;
+    char *result;
+
+    psql_bm25s_am_get_policy_recommendation(
+        indexRelation,
+        profile,
+        &recommendation
+    );
 
     result = psprintf(
         "psql_bm25s_maintenance_recommendation(profile=%s, confidence=%s, recommended='%s', matches_current=%s, refresh_now=%s, docs=%u, pending_total=%llu, reason='%s')",
-        canonical_profile,
-        confidence,
-        recommended,
-        matches_current ? "true" : "false",
-        refresh_now ? "true" : "false",
-        meta.num_docs,
-        (unsigned long long) pending_total,
-        reason
+        recommendation.profile,
+        recommendation.confidence,
+        recommendation.recommended_options,
+        recommendation.matches_current ? "true" : "false",
+        recommendation.refresh_now ? "true" : "false",
+        recommendation.docs,
+        (unsigned long long) recommendation.pending_total,
+        recommendation.reason
     );
     return cstring_to_text(result);
 }
@@ -10381,8 +10463,8 @@ psql_bm25s_am_scan_init(IndexScanDesc scan, psql_bm25s_am_scan_opaque *opaque)
                 errmsg("psql_bm25s operator scans do not support multicolumn fusion indexes"),
                 errhint(
                     "Use direct regclass retrieval helpers; for field_aware "
-                    "indexes use psql_bm25s_search_field_tokens() or "
-                    "psql_bm25s_search_fields_physical()."
+                    "indexes use psql_bm25s_field_aware_query_tokens() or "
+                    "psql_bm25s_field_aware_query()."
                 )
             )
         );
@@ -10654,64 +10736,6 @@ psql_bm25s_am_scan_next_hit(
 
         return false;
     }
-}
-
-static ArrayType *
-psql_bm25s_am_int4_array_from_result(const psql_bm25s_topk_result *result)
-{
-    Datum *values;
-    size_t i;
-    ArrayType *array;
-
-    if (result->len == 0)
-    {
-        return construct_empty_array(INT4OID);
-    }
-
-    values = palloc(sizeof(*values) * result->len);
-    for (i = 0; i < result->len; i++)
-    {
-        values[i] = Int32GetDatum((int32) result->doc_ids[i]);
-    }
-    array = construct_array(
-        values,
-        (int) result->len,
-        INT4OID,
-        4,
-        true,
-        TYPALIGN_INT
-    );
-    pfree(values);
-    return array;
-}
-
-static ArrayType *
-psql_bm25s_am_float4_array_from_result(const psql_bm25s_topk_result *result)
-{
-    Datum *values;
-    size_t i;
-    ArrayType *array;
-
-    if (result->len == 0)
-    {
-        return construct_empty_array(FLOAT4OID);
-    }
-
-    values = palloc(sizeof(*values) * result->len);
-    for (i = 0; i < result->len; i++)
-    {
-        values[i] = Float4GetDatum(result->scores[i]);
-    }
-    array = construct_array(
-        values,
-        (int) result->len,
-        FLOAT4OID,
-        4,
-        true,
-        TYPALIGN_INT
-    );
-    pfree(values);
-    return array;
 }
 
 static ArrayType *
@@ -11031,29 +11055,6 @@ psql_bm25s_am_read_text_options(
         stopwords_out,
         num_stopwords_out
     );
-}
-
-static Datum
-psql_bm25s_am_make_topk_record(
-    FunctionCallInfo fcinfo,
-    const psql_bm25s_topk_result *result
-)
-{
-    TupleDesc tupdesc;
-    HeapTuple tuple;
-    Datum values[2];
-    bool nulls[2] = {false, false};
-
-    if (get_call_result_type(fcinfo, NULL, &tupdesc) != TYPEFUNC_COMPOSITE)
-    {
-        ereport(ERROR, (errmsg("could not resolve result record type")));
-    }
-
-    BlessTupleDesc(tupdesc);
-    values[0] = PointerGetDatum(psql_bm25s_am_int4_array_from_result(result));
-    values[1] = PointerGetDatum(psql_bm25s_am_float4_array_from_result(result));
-    tuple = heap_form_tuple(tupdesc, values, nulls);
-    return HeapTupleGetDatum(tuple);
 }
 
 static char *
@@ -14475,7 +14476,7 @@ psql_bm25s_am_prepare_raw_query_search_state_with_options(
                     "field-aware generic raw queries support simple terms only"
                 ),
                 errhint(
-                    "Use psql_bm25s_search_field_tokens() with explicit "
+                    "Use psql_bm25s_field_aware_query_tokens() with explicit "
                     "tokens for field-aware weighted retrieval."
                 )
             )
@@ -17755,55 +17756,6 @@ psql_bm25s_match_query_tokens_op(PG_FUNCTION_ARGS)
     PG_RETURN_BOOL(matched);
 }
 
-PG_FUNCTION_INFO_V1(psql_bm25s_match_query_tokens);
-Datum
-psql_bm25s_match_query_tokens(PG_FUNCTION_ARGS)
-{
-    ArrayType *doc_array;
-    text *query_text;
-    bool lowercase;
-    bool stem_english;
-    bool fold_diacritics;
-    ArrayType *stopwords_array;
-    char **doc_tokens;
-    size_t doc_len = 0;
-    psql_bm25s_query query;
-    bool matched;
-
-    if (PG_ARGISNULL(0) || PG_ARGISNULL(1) || PG_ARGISNULL(2))
-    {
-        PG_RETURN_NULL();
-    }
-
-    doc_array = PG_GETARG_ARRAYTYPE_P(0);
-    query_text = PG_GETARG_TEXT_PP(1);
-    lowercase = PG_GETARG_BOOL(2);
-    stopwords_array = PG_ARGISNULL(3) ? NULL : PG_GETARG_ARRAYTYPE_P(3);
-    stem_english = PG_ARGISNULL(4) ? false : PG_GETARG_BOOL(4);
-    fold_diacritics = PG_ARGISNULL(5) ? false : PG_GETARG_BOOL(5);
-
-    doc_tokens = psql_bm25s_array_read_doc_tokens(doc_array, &doc_len);
-    psql_bm25s_am_parse_raw_query_pg_options(
-        query_text,
-        lowercase,
-        stem_english,
-        fold_diacritics,
-        stopwords_array,
-        &query
-    );
-    matched = psql_bm25s_am_doc_matches_query(
-        doc_tokens,
-        doc_len,
-        &query,
-        NULL
-    );
-
-    psql_bm25s_am_free_query_tokens(doc_tokens, doc_len);
-    psql_bm25s_query_free(&query);
-
-    PG_RETURN_BOOL(matched);
-}
-
 PG_FUNCTION_INFO_V1(psql_bm25s_match_prepared_query_op);
 Datum
 psql_bm25s_match_prepared_query_op(PG_FUNCTION_ARGS)
@@ -18569,40 +18521,6 @@ psql_bm25s_handler(PG_FUNCTION_ARGS)
     PG_RETURN_POINTER(amroutine);
 }
 
-PG_FUNCTION_INFO_V1(psql_bm25s_index_value);
-Datum
-psql_bm25s_index_value(PG_FUNCTION_ARGS)
-{
-    Oid index_oid = PG_GETARG_OID(0);
-    Relation indexRelation;
-    psql_bm25s_am_payload payload;
-    bytea *result;
-
-    psql_bm25s_init_reloptions();
-    memset(&payload, 0, sizeof(payload));
-    indexRelation = index_open(index_oid, AccessShareLock);
-    psql_bm25s_am_require_index_relation(indexRelation);
-    psql_bm25s_am_load_payload(indexRelation, false, &payload);
-    index_close(indexRelation, AccessShareLock);
-
-    if (payload.index_bytes_len > (size_t) (MaxAllocSize - VARHDRSZ))
-    {
-        psql_bm25s_am_payload_free(&payload);
-        ereport(
-            ERROR,
-            (
-                errmsg("psql_bm25s index value is too large to return as bytea")
-            )
-        );
-    }
-
-    result = (bytea *) palloc(VARHDRSZ + payload.index_bytes_len);
-    SET_VARSIZE(result, VARHDRSZ + payload.index_bytes_len);
-    memcpy(VARDATA(result), payload.index_bytes, payload.index_bytes_len);
-    psql_bm25s_am_payload_free(&payload);
-    PG_RETURN_BYTEA_P(result);
-}
-
 PG_FUNCTION_INFO_V1(psql_bm25s_index_describe);
 Datum
 psql_bm25s_index_describe(PG_FUNCTION_ARGS)
@@ -18671,6 +18589,104 @@ psql_bm25s_index_maintenance_policy_details(PG_FUNCTION_ARGS)
     PG_RETURN_TEXT_P(result);
 }
 
+PG_FUNCTION_INFO_V1(psql_bm25s_index_details);
+Datum
+psql_bm25s_index_details(PG_FUNCTION_ARGS)
+{
+    Oid index_oid = PG_GETARG_OID(0);
+    Relation indexRelation;
+    psql_bm25s_am_meta_page meta;
+    TupleDesc tupdesc;
+    HeapTuple tuple;
+    Datum values[20];
+    bool nulls[20] = {false};
+    BlockNumber pages;
+    int consistency;
+
+    psql_bm25s_init_reloptions();
+    if (get_call_result_type(fcinfo, NULL, &tupdesc) != TYPEFUNC_COMPOSITE)
+    {
+        ereport(ERROR, (errmsg("could not resolve result record type")));
+    }
+    BlessTupleDesc(tupdesc);
+
+    indexRelation = index_open(index_oid, AccessShareLock);
+    psql_bm25s_am_require_index_relation(indexRelation);
+    psql_bm25s_am_read_meta(indexRelation, &meta);
+    pages = RelationGetNumberOfBlocks(indexRelation);
+    consistency = psql_bm25s_am_get_consistency(indexRelation);
+
+    values[0] = ObjectIdGetDatum(index_oid);
+    values[1] = PointerGetDatum(cstring_to_text(format_type_be(meta.source_type)));
+    values[2] = Int64GetDatum((int64) meta.num_docs);
+    values[3] = Int64GetDatum((int64) meta.index_bytes_len);
+    values[4] = Int64GetDatum((int64) pages);
+    values[5] = BoolGetDatum((meta.flags & PSQL_BM25S_AM_FLAG_STALE) != 0);
+    values[6] = PointerGetDatum(
+        cstring_to_text(psql_bm25s_am_consistency_name(consistency))
+    );
+    values[7] = Int64GetDatum((int64) meta.rebuild_count);
+    values[8] = Int64GetDatum((int64) meta.pending_write_tuples);
+    values[9] = Int64GetDatum((int64) meta.pending_delete_tuples);
+    values[10] = Int64GetDatum((int64) meta.delta_record_count);
+    values[11] = Int64GetDatum((int64) meta.delta_bytes_len);
+
+    if (consistency == PSQL_BM25S_AM_CONSISTENCY_MANUAL)
+    {
+        nulls[12] = true;
+    }
+    else
+    {
+        values[12] = Int32GetDatum(psql_bm25s_am_rebuild_threshold(indexRelation));
+    }
+
+    if (consistency == PSQL_BM25S_AM_CONSISTENCY_REALTIME)
+    {
+        values[13] = Int32GetDatum(
+            psql_bm25s_am_rebuild_delta_bytes_threshold(indexRelation)
+        );
+        values[14] = Float8GetDatum(
+            psql_bm25s_am_rebuild_churn_ratio_threshold(indexRelation)
+        );
+    }
+    else
+    {
+        nulls[13] = true;
+        nulls[14] = true;
+    }
+
+    if (consistency == PSQL_BM25S_AM_CONSISTENCY_EVENTUAL)
+    {
+        values[15] = Int32GetDatum(
+            psql_bm25s_am_query_overlay_max_records(indexRelation)
+        );
+        values[16] = Int32GetDatum(
+            psql_bm25s_am_query_overlay_max_bytes(indexRelation)
+        );
+        values[17] = Int32GetDatum(
+            psql_bm25s_am_query_overlay_timeout_ms(indexRelation)
+        );
+        values[18] = Int32GetDatum(
+            psql_bm25s_am_maintenance_worker_cooldown_ms(indexRelation)
+        );
+        values[19] = Int32GetDatum(
+            psql_bm25s_am_maintenance_worker_max_indexes(indexRelation)
+        );
+    }
+    else
+    {
+        nulls[15] = true;
+        nulls[16] = true;
+        nulls[17] = true;
+        nulls[18] = true;
+        nulls[19] = true;
+    }
+
+    index_close(indexRelation, AccessShareLock);
+    tuple = heap_form_tuple(tupdesc, values, nulls);
+    PG_RETURN_DATUM(HeapTupleGetDatum(tuple));
+}
+
 PG_FUNCTION_INFO_V1(psql_bm25s_recommend_maintenance_policy);
 Datum
 psql_bm25s_recommend_maintenance_policy(PG_FUNCTION_ARGS)
@@ -18694,6 +18710,88 @@ psql_bm25s_recommend_maintenance_policy(PG_FUNCTION_ARGS)
     index_close(indexRelation, AccessShareLock);
 
     PG_RETURN_TEXT_P(result);
+}
+
+PG_FUNCTION_INFO_V1(psql_bm25s_index_policy_recommend);
+Datum
+psql_bm25s_index_policy_recommend(PG_FUNCTION_ARGS)
+{
+    Oid index_oid = PG_GETARG_OID(0);
+    text *profile_text;
+    char *profile;
+    Relation indexRelation;
+    psql_bm25s_am_policy_recommendation recommendation;
+    TupleDesc tupdesc;
+    HeapTuple tuple;
+    Datum values[13];
+    bool nulls[13] = {false};
+
+    psql_bm25s_init_reloptions();
+    if (get_call_result_type(fcinfo, NULL, &tupdesc) != TYPEFUNC_COMPOSITE)
+    {
+        ereport(ERROR, (errmsg("could not resolve result record type")));
+    }
+    BlessTupleDesc(tupdesc);
+
+    profile_text = PG_ARGISNULL(1) ? cstring_to_text("balanced") :
+        PG_GETARG_TEXT_PP(1);
+    profile = text_to_cstring(profile_text);
+    indexRelation = index_open(index_oid, AccessShareLock);
+    psql_bm25s_am_require_index_relation(indexRelation);
+    psql_bm25s_am_get_policy_recommendation(
+        indexRelation,
+        profile,
+        &recommendation
+    );
+    index_close(indexRelation, AccessShareLock);
+
+    values[0] = ObjectIdGetDatum(index_oid);
+    values[1] = PointerGetDatum(cstring_to_text(recommendation.profile));
+    values[2] = PointerGetDatum(cstring_to_text(recommendation.confidence));
+    values[3] = PointerGetDatum(
+        cstring_to_text(recommendation.recommended_options)
+    );
+    values[4] = PointerGetDatum(
+        cstring_to_text(recommendation.recommended_consistency)
+    );
+    if (recommendation.has_recommended_auto_rebuild_threshold)
+    {
+        values[5] = Int32GetDatum(
+            recommendation.recommended_auto_rebuild_threshold
+        );
+    }
+    else
+    {
+        nulls[5] = true;
+    }
+    if (recommendation.has_recommended_auto_rebuild_delta_bytes)
+    {
+        values[6] = Int32GetDatum(
+            recommendation.recommended_auto_rebuild_delta_bytes
+        );
+    }
+    else
+    {
+        nulls[6] = true;
+    }
+    if (recommendation.has_recommended_auto_rebuild_churn_ratio)
+    {
+        values[7] = Float8GetDatum(
+            recommendation.recommended_auto_rebuild_churn_ratio
+        );
+    }
+    else
+    {
+        nulls[7] = true;
+    }
+    values[8] = BoolGetDatum(recommendation.matches_current);
+    values[9] = BoolGetDatum(recommendation.refresh_now);
+    values[10] = Int64GetDatum((int64) recommendation.docs);
+    values[11] = Int64GetDatum((int64) recommendation.pending_total);
+    values[12] = PointerGetDatum(cstring_to_text(recommendation.reason));
+
+    tuple = heap_form_tuple(tupdesc, values, nulls);
+    PG_RETURN_DATUM(HeapTupleGetDatum(tuple));
 }
 
 PG_FUNCTION_INFO_V1(psql_bm25s_refresh_index);
@@ -19224,9 +19322,9 @@ psql_bm25s_am_read_all_field_specs(
     *num_fields_out = (size_t) natts;
 }
 
-PG_FUNCTION_INFO_V1(psql_bm25s_search_field_tokens);
+PG_FUNCTION_INFO_V1(psql_bm25s_field_aware_query_tokens);
 Datum
-psql_bm25s_search_field_tokens(PG_FUNCTION_ARGS)
+psql_bm25s_field_aware_query_tokens(PG_FUNCTION_ARGS)
 {
     FuncCallContext *funcctx;
     psql_bm25s_search_state *state;
@@ -19427,53 +19525,6 @@ psql_bm25s_search_ids(PG_FUNCTION_ARGS)
     SRF_RETURN_DONE(funcctx);
 }
 
-PG_FUNCTION_INFO_V1(psql_bm25s_search_ids_result);
-Datum
-psql_bm25s_search_ids_result(PG_FUNCTION_ARGS)
-{
-    Oid index_oid = PG_GETARG_OID(0);
-    ArrayType *query_array = PG_GETARG_ARRAYTYPE_P(1);
-    int32 k = PG_GETARG_INT32(2);
-    ArrayType *weight_mask = PG_ARGISNULL(3) ? NULL : PG_GETARG_ARRAYTYPE_P(3);
-    Relation indexRelation;
-    Relation heapRelation;
-    psql_bm25s_am_cache_entry *entry;
-    size_t query_len;
-    uint32_t *query_ids;
-    psql_bm25s_search_state state;
-    Datum record;
-
-    psql_bm25s_init_reloptions();
-    if (k < 0)
-    {
-        ereport(ERROR, (errmsg("k must be non-negative")));
-    }
-
-    memset(&state, 0, sizeof(state));
-    indexRelation = index_open(index_oid, AccessShareLock);
-    psql_bm25s_am_require_index_relation(indexRelation);
-    entry = psql_bm25s_am_get_cached_index(indexRelation, INT4ARRAYOID);
-    heapRelation = table_open(indexRelation->rd_index->indrelid, AccessShareLock);
-    query_ids = psql_bm25s_array_read_query_ids(query_array, &query_len);
-    psql_bm25s_am_prepare_search_state(
-        entry,
-        heapRelation,
-        query_ids,
-        query_len,
-        weight_mask,
-        (size_t) k,
-        &state
-    );
-    pfree(query_ids);
-    table_close(heapRelation, AccessShareLock);
-    index_close(indexRelation, AccessShareLock);
-    psql_bm25s_am_cache_maybe_shrink_workspace(entry);
-
-    record = psql_bm25s_am_make_topk_record(fcinfo, &state.topk);
-    psql_bm25s_am_search_state_reset(&state);
-    PG_RETURN_DATUM(record);
-}
-
 PG_FUNCTION_INFO_V1(psql_bm25s_search_tokens);
 Datum
 psql_bm25s_search_tokens(PG_FUNCTION_ARGS)
@@ -19566,63 +19617,6 @@ psql_bm25s_search_tokens(PG_FUNCTION_ARGS)
     SRF_RETURN_DONE(funcctx);
 }
 
-PG_FUNCTION_INFO_V1(psql_bm25s_search_tokens_result);
-Datum
-psql_bm25s_search_tokens_result(PG_FUNCTION_ARGS)
-{
-    Oid index_oid = PG_GETARG_OID(0);
-    ArrayType *query_array = PG_GETARG_ARRAYTYPE_P(1);
-    int32 k = PG_GETARG_INT32(2);
-    ArrayType *weight_mask = PG_ARGISNULL(3) ? NULL : PG_GETARG_ARRAYTYPE_P(3);
-    Relation indexRelation;
-    Relation heapRelation;
-    psql_bm25s_am_cache_entry *entry;
-    Oid source_type;
-    char **query_tokens;
-    size_t query_len;
-    psql_bm25s_search_state state;
-    Datum record;
-
-    psql_bm25s_init_reloptions();
-    if (k < 0)
-    {
-        ereport(ERROR, (errmsg("k must be non-negative")));
-    }
-
-    memset(&state, 0, sizeof(state));
-    indexRelation = index_open(index_oid, AccessShareLock);
-    psql_bm25s_am_require_index_relation(indexRelation);
-    source_type = psql_bm25s_am_require_textlike_source_type(
-        indexRelation,
-        "psql_bm25s token searches require a text[], varchar[], text, or varchar index"
-    );
-    entry = psql_bm25s_am_get_cached_index(indexRelation, source_type);
-    heapRelation = table_open(indexRelation->rd_index->indrelid, AccessShareLock);
-    query_tokens = psql_bm25s_array_read_query_tokens(
-        query_array,
-        &query_len
-    );
-    psql_bm25s_am_prepare_tokens_search_state(
-        entry,
-        indexRelation,
-        heapRelation,
-        query_tokens,
-        query_len,
-        weight_mask,
-        (size_t) k,
-        &state
-    );
-
-    psql_bm25s_am_free_query_tokens(query_tokens, query_len);
-    table_close(heapRelation, AccessShareLock);
-    index_close(indexRelation, AccessShareLock);
-    psql_bm25s_am_cache_maybe_shrink_workspace(entry);
-
-    record = psql_bm25s_am_make_topk_record(fcinfo, &state.topk);
-    psql_bm25s_am_search_state_reset(&state);
-    PG_RETURN_DATUM(record);
-}
-
 PG_FUNCTION_INFO_V1(psql_bm25s_search_query);
 Datum
 psql_bm25s_search_query(PG_FUNCTION_ARGS)
@@ -19706,54 +19700,6 @@ psql_bm25s_search_query(PG_FUNCTION_ARGS)
     SRF_RETURN_DONE(funcctx);
 }
 
-PG_FUNCTION_INFO_V1(psql_bm25s_search_query_result);
-Datum
-psql_bm25s_search_query_result(PG_FUNCTION_ARGS)
-{
-    Oid index_oid = PG_GETARG_OID(0);
-    text *query_text = PG_GETARG_TEXT_PP(1);
-    int32 k = PG_GETARG_INT32(2);
-    ArrayType *weight_mask = PG_ARGISNULL(3) ? NULL : PG_GETARG_ARRAYTYPE_P(3);
-    Relation indexRelation;
-    Relation heapRelation;
-    psql_bm25s_am_cache_entry *entry;
-    Oid source_type;
-    psql_bm25s_search_state state;
-    Datum record;
-
-    psql_bm25s_init_reloptions();
-    if (k < 0)
-    {
-        ereport(ERROR, (errmsg("k must be non-negative")));
-    }
-
-    memset(&state, 0, sizeof(state));
-    indexRelation = index_open(index_oid, AccessShareLock);
-    psql_bm25s_am_require_index_relation(indexRelation);
-    source_type = psql_bm25s_am_require_textlike_source_type(
-        indexRelation,
-        "psql_bm25s raw queries require a text[], varchar[], text, or varchar index"
-    );
-    entry = psql_bm25s_am_get_cached_index(indexRelation, source_type);
-    heapRelation = table_open(indexRelation->rd_index->indrelid, AccessShareLock);
-    psql_bm25s_am_prepare_raw_query_search_state(
-        entry,
-        indexRelation,
-        heapRelation,
-        query_text,
-        weight_mask,
-        (size_t) k,
-        &state
-    );
-    table_close(heapRelation, AccessShareLock);
-    index_close(indexRelation, AccessShareLock);
-    psql_bm25s_am_cache_maybe_shrink_workspace(entry);
-
-    record = psql_bm25s_am_make_topk_record(fcinfo, &state.topk);
-    psql_bm25s_am_search_state_reset(&state);
-    PG_RETURN_DATUM(record);
-}
-
 PG_FUNCTION_INFO_V1(psql_bm25s_search_query_cfg);
 Datum
 psql_bm25s_search_query_cfg(PG_FUNCTION_ARGS)
@@ -19768,10 +19714,14 @@ psql_bm25s_search_query_cfg(PG_FUNCTION_ARGS)
         text *query_text = PG_GETARG_TEXT_PP(1);
         int32 k = PG_GETARG_INT32(2);
         ArrayType *weight_mask = PG_ARGISNULL(3) ? NULL : PG_GETARG_ARRAYTYPE_P(3);
-        bool lowercase = PG_GETARG_BOOL(4);
+        bool lowercase_isnull = PG_ARGISNULL(4);
+        bool lowercase = lowercase_isnull ? false : PG_GETARG_BOOL(4);
+        bool stopwords_isnull = PG_ARGISNULL(5);
         ArrayType *stopwords_array = PG_ARGISNULL(5) ? NULL : PG_GETARG_ARRAYTYPE_P(5);
-        bool stem_english = PG_ARGISNULL(6) ? false : PG_GETARG_BOOL(6);
-        bool fold_diacritics = PG_ARGISNULL(7) ? false : PG_GETARG_BOOL(7);
+        bool stem_english_isnull = PG_ARGISNULL(6);
+        bool stem_english = stem_english_isnull ? false : PG_GETARG_BOOL(6);
+        bool fold_diacritics_isnull = PG_ARGISNULL(7);
+        bool fold_diacritics = fold_diacritics_isnull ? false : PG_GETARG_BOOL(7);
         Relation indexRelation;
         Relation heapRelation;
         psql_bm25s_am_cache_entry *entry;
@@ -19790,22 +19740,85 @@ psql_bm25s_search_query_cfg(PG_FUNCTION_ARGS)
         oldcontext = MemoryContextSwitchTo(funcctx->multi_call_memory_ctx);
         state = palloc0(sizeof(*state));
 
-        psql_bm25s_am_read_text_options(
-            lowercase,
-            stem_english,
-            fold_diacritics,
-            stopwords_array,
-            &options,
-            &stopwords,
-            &stopword_len
-        );
-
         indexRelation = index_open(index_oid, AccessShareLock);
         psql_bm25s_am_require_index_relation(indexRelation);
         source_type = psql_bm25s_am_require_textlike_source_type(
             indexRelation,
             "psql_bm25s raw queries require a text[], varchar[], text, or varchar index"
         );
+
+        if (psql_bm25s_am_source_type_is_scalar_text(source_type) &&
+            (lowercase_isnull ||
+             stopwords_isnull ||
+             stem_english_isnull ||
+             fold_diacritics_isnull))
+        {
+            psql_bm25s_text_options index_options;
+            char **index_stopwords = NULL;
+            size_t index_stopword_len = 0;
+
+            psql_bm25s_am_read_index_text_options(
+                indexRelation,
+                &index_options,
+                &index_stopwords,
+                &index_stopword_len
+            );
+            if (lowercase_isnull)
+            {
+                lowercase = index_options.lowercase;
+            }
+            if (stem_english_isnull)
+            {
+                stem_english = index_options.stem_english;
+            }
+            if (fold_diacritics_isnull)
+            {
+                fold_diacritics = index_options.fold_diacritics;
+            }
+
+            if (stopwords_isnull)
+            {
+                psql_bm25s_am_finalize_text_options(
+                    lowercase,
+                    stem_english,
+                    fold_diacritics,
+                    index_stopwords,
+                    index_stopword_len,
+                    &options,
+                    &stopwords,
+                    &stopword_len
+                );
+            }
+            else
+            {
+                psql_bm25s_am_free_query_tokens(
+                    index_stopwords,
+                    index_stopword_len
+                );
+                psql_bm25s_am_read_text_options(
+                    lowercase,
+                    stem_english,
+                    fold_diacritics,
+                    stopwords_array,
+                    &options,
+                    &stopwords,
+                    &stopword_len
+                );
+            }
+        }
+        else
+        {
+            psql_bm25s_am_read_text_options(
+                lowercase,
+                stem_english,
+                fold_diacritics,
+                stopwords_array,
+                &options,
+                &stopwords,
+                &stopword_len
+            );
+        }
+
         entry = psql_bm25s_am_get_cached_index(indexRelation, source_type);
         heapRelation = table_open(indexRelation->rd_index->indrelid, AccessShareLock);
         psql_bm25s_am_prepare_raw_query_search_state_with_options(
@@ -19854,73 +19867,6 @@ psql_bm25s_search_query_cfg(PG_FUNCTION_ARGS)
     pfree(state);
     funcctx->user_fctx = NULL;
     SRF_RETURN_DONE(funcctx);
-}
-
-PG_FUNCTION_INFO_V1(psql_bm25s_search_query_result_cfg);
-Datum
-psql_bm25s_search_query_result_cfg(PG_FUNCTION_ARGS)
-{
-    Oid index_oid = PG_GETARG_OID(0);
-    text *query_text = PG_GETARG_TEXT_PP(1);
-    int32 k = PG_GETARG_INT32(2);
-    ArrayType *weight_mask = PG_ARGISNULL(3) ? NULL : PG_GETARG_ARRAYTYPE_P(3);
-    bool lowercase = PG_GETARG_BOOL(4);
-    ArrayType *stopwords_array = PG_ARGISNULL(5) ? NULL : PG_GETARG_ARRAYTYPE_P(5);
-    bool stem_english = PG_ARGISNULL(6) ? false : PG_GETARG_BOOL(6);
-    bool fold_diacritics = PG_ARGISNULL(7) ? false : PG_GETARG_BOOL(7);
-    Relation indexRelation;
-    Relation heapRelation;
-    psql_bm25s_am_cache_entry *entry;
-    Oid source_type;
-    psql_bm25s_search_state state;
-    psql_bm25s_text_options options;
-    char **stopwords = NULL;
-    size_t stopword_len = 0;
-    Datum record;
-
-    psql_bm25s_init_reloptions();
-    if (k < 0)
-    {
-        ereport(ERROR, (errmsg("k must be non-negative")));
-    }
-
-    memset(&state, 0, sizeof(state));
-    psql_bm25s_am_read_text_options(
-        lowercase,
-        stem_english,
-        fold_diacritics,
-        stopwords_array,
-        &options,
-        &stopwords,
-        &stopword_len
-    );
-
-    indexRelation = index_open(index_oid, AccessShareLock);
-    psql_bm25s_am_require_index_relation(indexRelation);
-    source_type = psql_bm25s_am_require_textlike_source_type(
-        indexRelation,
-        "psql_bm25s raw queries require a text[], varchar[], text, or varchar index"
-    );
-    entry = psql_bm25s_am_get_cached_index(indexRelation, source_type);
-    heapRelation = table_open(indexRelation->rd_index->indrelid, AccessShareLock);
-    psql_bm25s_am_prepare_raw_query_search_state_with_options(
-        entry,
-        indexRelation,
-        heapRelation,
-        query_text,
-        &options,
-        weight_mask,
-        (size_t) k,
-        &state
-    );
-    psql_bm25s_am_free_query_tokens(stopwords, stopword_len);
-    table_close(heapRelation, AccessShareLock);
-    index_close(indexRelation, AccessShareLock);
-    psql_bm25s_am_cache_maybe_shrink_workspace(entry);
-
-    record = psql_bm25s_am_make_topk_record(fcinfo, &state.topk);
-    psql_bm25s_am_search_state_reset(&state);
-    PG_RETURN_DATUM(record);
 }
 
 PG_FUNCTION_INFO_V1(psql_bm25s_hybrid_fuse_candidates);

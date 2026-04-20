@@ -30,10 +30,9 @@ Relative to `main`, the maintenance branch adds:
 - bounded deferred maintenance with tuple-count, delta-byte, and
   churn-ratio thresholds
 - maintenance introspection:
-  - `psql_bm25s_index_maintenance_state(regclass)`
-  - `psql_bm25s_index_maintenance_policy(regclass)`
+  - `psql_bm25s_index_details(regclass)`
 - maintenance recommendation helper:
-  - `psql_bm25s_recommend_maintenance_policy(regclass, profile text)`
+  - `psql_bm25s_index_policy_recommend(regclass, profile text)`
 - restart / crash / local physical-replication smoke coverage
 - concurrent heavy-churn stability stress harnesses
 - broader policy, long-run, and production-shaped churn benchmarks

@@ -3,8 +3,8 @@
 This page shows the intended advanced SQL patterns for multi-field
 search on top of the current stable helper surface.
 
-If you want one physical BM25 index over several `text[]` columns
-instead, see [Multi-Column Fusion Indexes](multicolumn-fusion-indexes.md).
+If you want one BM25 index over several `text[]` columns instead, see
+[Multi-Column Fusion Indexes](multicolumn-fusion-indexes.md).
 
 The goal is not drop-in compatibility with another extension. The goal
 is to make the common application shape easy to express while keeping
@@ -38,7 +38,7 @@ That means:
 - there is no hidden cross-field scoring engine
 - field names are metadata, not implicit scoring signals
 - the canonical exact retrieval path is still the foundation
-- one physical fusion index is a different feature with different
+- one single-index fusion mode is a different feature with different
   semantics; see [Multi-Column Fusion Indexes](multicolumn-fusion-indexes.md)
 
 ## Schema Shape
@@ -72,26 +72,34 @@ This is the most explicit advanced shape. It is also the easiest one to
 reason about.
 
 ```sql
-SELECT d.id, d.title, h.score
-FROM psql_bm25s_hits(
-    psql_bm25s_fuse_results(
-        psql_bm25s_search_result(
-            'docs_title_bm25_idx'::regclass,
-            'cancer therapy',
-            20,
-            NULL
+WITH fused AS (
+    SELECT *
+    FROM psql_bm25s_fusion(
+        ARRAY(
+            SELECT h
+            FROM psql_bm25s_query(
+                'docs_title_bm25_idx'::regclass,
+                'cancer therapy',
+                20,
+                NULL
+            ) AS h
         ),
         3.0,
-        psql_bm25s_search_result(
-            'docs_abstract_bm25_idx'::regclass,
-            'cancer therapy',
-            20,
-            NULL
+        ARRAY(
+            SELECT h
+            FROM psql_bm25s_query(
+                'docs_abstract_bm25_idx'::regclass,
+                'cancer therapy',
+                20,
+                NULL
+            ) AS h
         ),
         1.5,
         10
     )
-) AS h
+)
+SELECT d.id, d.title, h.score
+FROM fused AS h
 JOIN docs AS d ON d.ctid = h.ctid
 ORDER BY h.score DESC, d.id;
 ```
@@ -111,37 +119,35 @@ This is the reference mental model for the higher-level helpers below.
 When the application has several weighted fields, the more structured
 surface is:
 
-- `psql_bm25s_field_query(...)`
-- `psql_bm25s_search_field_queries(...)`
+- `psql_bm25s_fusion_field_query(...)`
+- `psql_bm25s_fusion_query_fields(...)`
 
 ```sql
 SELECT d.id, d.title, h.score
-FROM psql_bm25s_hits(
-    psql_bm25s_search_field_queries(
-        ARRAY[
-            psql_bm25s_field_query(
-                'title',
-                'docs_title_bm25_idx'::regclass,
-                'cancer therapy',
-                3.0
-            ),
-            psql_bm25s_field_query(
-                'abstract',
-                'docs_abstract_bm25_idx'::regclass,
-                'cancer therapy',
-                1.5
-            ),
-            psql_bm25s_field_query(
-                'body',
-                'docs_body_bm25_idx'::regclass,
-                'cancer therapy',
-                1.0
-            )
-        ]::psql_bm25s_field_query[],
-        10,
-        30,
-        NULL
-    )
+FROM psql_bm25s_fusion_query_fields(
+    ARRAY[
+        psql_bm25s_fusion_field_query(
+            'title',
+            'docs_title_bm25_idx'::regclass,
+            'cancer therapy',
+            3.0
+        ),
+        psql_bm25s_fusion_field_query(
+            'abstract',
+            'docs_abstract_bm25_idx'::regclass,
+            'cancer therapy',
+            1.5
+        ),
+        psql_bm25s_fusion_field_query(
+            'body',
+            'docs_body_bm25_idx'::regclass,
+            'cancer therapy',
+            1.0
+        )
+    ]::psql_bm25s_result_fusion_field_query[],
+    10,
+    30,
+    NULL
 ) AS h
 JOIN docs AS d ON d.ctid = h.ctid
 ORDER BY h.score DESC, d.id;
@@ -164,30 +170,28 @@ What it does not change:
 If several fields share the same raw query text and normalization
 options, the shortest surface is:
 
-- `psql_bm25s_search_fields(...)`
+- `psql_bm25s_fusion_query(...)`
 
 Named form:
 
 ```sql
 SELECT d.id, d.title, h.score
-FROM psql_bm25s_hits(
-    psql_bm25s_search_fields(
-        ARRAY['title', 'abstract', 'body']::text[],
-        ARRAY[
-            'docs_title_bm25_idx'::regclass,
-            'docs_abstract_bm25_idx'::regclass,
-            'docs_body_bm25_idx'::regclass
-        ],
-        'cancer therapy',
-        ARRAY[3.0, 1.5, 1.0]::real[],
-        10,
-        30,
-        NULL,
-        true,
-        ARRAY['and', 'or']::text[],
-        true,
-        false
-    )
+FROM psql_bm25s_fusion_query(
+    ARRAY['title', 'abstract', 'body']::text[],
+    ARRAY[
+        'docs_title_bm25_idx'::regclass,
+        'docs_abstract_bm25_idx'::regclass,
+        'docs_body_bm25_idx'::regclass
+    ],
+    'cancer therapy',
+    ARRAY[3.0, 1.5, 1.0]::real[],
+    10,
+    30,
+    NULL,
+    true,
+    ARRAY['and', 'or']::text[],
+    true,
+    false
 ) AS h
 JOIN docs AS d ON d.ctid = h.ctid
 ORDER BY h.score DESC, d.id;
@@ -197,19 +201,17 @@ Short form:
 
 ```sql
 SELECT d.id, d.title, h.score
-FROM psql_bm25s_hits(
-    psql_bm25s_search_fields(
-        ARRAY[
-            'docs_title_bm25_idx'::regclass,
-            'docs_abstract_bm25_idx'::regclass,
-            'docs_body_bm25_idx'::regclass
-        ],
-        'cancer therapy',
-        ARRAY[3.0, 1.5, 1.0]::real[],
-        10,
-        30,
-        NULL
-    )
+FROM psql_bm25s_fusion_query(
+    ARRAY[
+        'docs_title_bm25_idx'::regclass,
+        'docs_abstract_bm25_idx'::regclass,
+        'docs_body_bm25_idx'::regclass
+    ],
+    'cancer therapy',
+    ARRAY[3.0, 1.5, 1.0]::real[],
+    10,
+    30,
+    NULL
 ) AS h
 JOIN docs AS d ON d.ctid = h.ctid
 ORDER BY h.score DESC, d.id;
@@ -242,13 +244,13 @@ scored well after combining fields.
 
 The intended application pattern is:
 
-1. get a query-scoped result
-2. turn it into hits
-3. join hits back to rows
+1. get query-scoped hit rows
+2. join hits back to rows
 
 That is why the examples use:
 
-- `psql_bm25s_hits(...)`
+- `psql_bm25s_fusion_query_fields(...)`
+- `psql_bm25s_fusion_query(...)`
 - `JOIN ... ON d.ctid = h.ctid`
 
 This keeps score attached to the current query execution. It also avoids
@@ -259,17 +261,17 @@ by row later.
 
 Use these in increasing order of abstraction:
 
-- `psql_bm25s_fuse_results(...)`
+- `psql_bm25s_fusion(...)`
   - most explicit
-- `psql_bm25s_weighted_query(...)`
+- `psql_bm25s_fusion_weighted_query(...)`
   - weighted prepared query
-- `psql_bm25s_field_query(...)`
+- `psql_bm25s_fusion_field_query(...)`
   - weighted prepared query with a field name
-- `psql_bm25s_search_weighted_queries(...)`
+- `psql_bm25s_fusion_query_weighted(...)`
   - fusion from weighted prepared queries
-- `psql_bm25s_search_field_queries(...)`
+- `psql_bm25s_fusion_query_fields(...)`
   - fusion from named field queries
-- `psql_bm25s_search_fields(...)`
+- `psql_bm25s_fusion_query(...)`
   - convenience form for shared query text
 
 ## Design Notes

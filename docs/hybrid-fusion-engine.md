@@ -21,15 +21,12 @@ de-duplication, fusion, and ordering step.
 The current implementation includes the pieces needed for production-style
 hybrid ranking experiments inside PostgreSQL:
 
-- A generic candidate type, `psql_bm25s_hybrid_candidate`.
-- A generic hit type, `psql_bm25s_hybrid_hit`.
+- A generic candidate type, `psql_bm25s_result_hybrid_candidate`.
+- A generic hit type, `psql_bm25s_result_hybrid_hit`.
 - BM25 candidate constructors and a direct BM25 index adapter.
 - Vector candidate constructors that accept ordinary SQL distances.
 - A public C-backed fusion function,
   `psql_bm25s_hybrid_fuse_candidates(...)`.
-- A SQL reference implementation,
-  `psql_bm25s_hybrid_fuse_candidates_sql_reference(...)`, kept for
-  diagnostics and regression comparison.
 - Reciprocal-rank fusion through `fusion => 'rrf'`.
 - Weighted score fusion through `fusion => 'score'`.
 - Explicit normalizers: `identity`, `negative_distance`,
@@ -37,7 +34,7 @@ hybrid ranking experiments inside PostgreSQL:
 - Per-result debug arrays for source names, raw values, normalized scores,
   weighted scores, and source ranks.
 - Regression coverage that does not require a vector extension.
-- A non-`public` schema smoke test, including the `0.2.0` to `0.3.0`
+- A non-`public` schema smoke test, including the `0.2.0` to current-version
   upgrade path.
 - A local benchmark that compares the C fast path with the SQL reference.
 
@@ -51,7 +48,7 @@ The public fusion function accepts an array of candidate rows:
 
 ```sql
 psql_bm25s_hybrid_fuse_candidates(
-    candidates psql_bm25s_hybrid_candidate[],
+    candidates psql_bm25s_result_hybrid_candidate[],
     k integer,
     fusion text DEFAULT 'rrf',
     rrf_k real DEFAULT 60,
@@ -201,12 +198,6 @@ Use the public C-backed function in application queries:
 psql_bm25s_hybrid_fuse_candidates(...)
 ```
 
-Keep the SQL reference function for diagnostics only:
-
-```sql
-psql_bm25s_hybrid_fuse_candidates_sql_reference(...)
-```
-
 Recommended defaults:
 
 - Use `rrf` first for mixed BM25/vector ranking.
@@ -227,7 +218,7 @@ Current validation covers:
 - BM25 adapter output
 - C fast path versus SQL reference comparison
 - schema-qualified extension usage
-- upgrade from `0.2.0` to `0.3.0`
+- upgrade from `0.2.0` to the current extension version
 - local C-versus-SQL benchmark results
 
 See also:

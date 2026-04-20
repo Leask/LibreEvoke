@@ -2,7 +2,7 @@
 
 This page describes the current multicolumn `psql_bm25s` index feature.
 
-The goal is to support one physical BM25 index over several homogeneous
+The goal is to support one BM25 index over several homogeneous
 text-like columns without turning the feature into a hidden tax on the
 existing single-column hot path.
 
@@ -51,18 +51,18 @@ It does not keep separate:
 - per-field scores
 - per-field length normalization
 - per-field explain output
-- per-field query masks inside one physical index
+- per-field query masks inside one index
 
 If you need per-field weighting or per-field retrieval semantics, use
 the stable multi-index fusion helpers documented in
-[Multi-Field Search](multi-field-search.md), or use the physical
-multi-field engine enabled by `field_aware = true` and documented in
-[Field-Aware Physical Indexes](field-aware-physical-indexes.md).
+[Multi-Field Search](multi-field-search.md), or use the single-index
+field-aware mode enabled by `field_aware = true` and documented in
+[Field-Aware Indexes](field-aware-indexes.md).
 
-## Field-Aware Physical Engine
+## Field-Aware Index
 
 For multicolumn `text[]`, `varchar[]`, `text`, or `varchar` indexes, the
-index can preserve field identity inside one physical BM25 payload:
+index can preserve field identity inside one BM25 payload:
 
 ```sql
 CREATE INDEX docs_field_bm25_idx
@@ -75,7 +75,7 @@ query-time field weights:
 
 ```sql
 SELECT d.id, h.score
-FROM psql_bm25s_search_field_tokens(
+FROM psql_bm25s_field_aware_query_tokens(
     'docs_field_bm25_idx'::regclass,
     ARRAY['bird'],
     ARRAY['title_tokens', 'body_tokens'],
@@ -86,7 +86,7 @@ JOIN docs AS d ON d.ctid = h.ctid
 ORDER BY h.score DESC, d.id;
 ```
 
-For scalar text columns, `psql_bm25s_search_fields_physical(...)`
+For scalar text columns, `psql_bm25s_field_aware_query(...)`
 tokenizes the query text with the index text options before the
 field-aware search.
 
@@ -96,23 +96,23 @@ Use the field-aware APIs above when the query needs a field subset or
 custom per-field weights. Complex raw-query semantics such as phrases
 and boolean filters remain available on non-field-aware fused indexes.
 
-This is one physical BM25 payload with field-scoped terms, not BM25F
-and not multiple internal sub-indexes. Combined document length
+This is one BM25 payload with field-scoped terms, not BM25F and not
+multiple internal sub-indexes. Combined document length
 normalization still applies.
 
 ## Current Query Surface
 
 Recommended APIs for multicolumn fusion indexes:
 
-- `psql_bm25s_search_tokens_result(...)`
-- `psql_bm25s_search_query_result(...)`
+- `psql_bm25s_query_tokens(...)`
+- `psql_bm25s_query(...)`
 - prepared-query helpers built on the same regclass retrieval path
 
 Example token query:
 
 ```sql
 SELECT d.id, h.score
-FROM psql_bm25s_search_tokens_result(
+FROM psql_bm25s_query_tokens(
     'docs_fused_bm25_idx'::regclass,
     ARRAY['cat', 'bird'],
     10,
@@ -126,7 +126,7 @@ Example raw query:
 
 ```sql
 SELECT d.id, h.score
-FROM psql_bm25s_search_query_result(
+FROM psql_bm25s_query(
     'docs_fused_bm25_idx'::regclass,
     'cat AND bird',
     10,
@@ -161,8 +161,8 @@ So the practical rule is:
 - on `field_aware = true` multicolumn indexes, generic direct APIs
   search all fields with equal weight for token and simple raw term
   queries
-- use `psql_bm25s_search_field_tokens(...)` or
-  `psql_bm25s_search_fields_physical(...)` when a `field_aware = true`
+- use `psql_bm25s_field_aware_query_tokens(...)` or
+  `psql_bm25s_field_aware_query(...)` when a `field_aware = true`
   query needs custom field weights or a field subset
 
 ## Build And Refresh Semantics
@@ -229,11 +229,11 @@ Do not use the default fused-document multicolumn index when:
 For the exact reference model, keep separate single-column indexes and
 use:
 
-- `psql_bm25s_search_weighted_queries(...)`
-- `psql_bm25s_search_field_queries(...)`
-- `psql_bm25s_search_fields(...)`
+- `psql_bm25s_fusion_query_weighted(...)`
+- `psql_bm25s_fusion_query_fields(...)`
+- `psql_bm25s_fusion_query(...)`
 
-If one physical index is more important than BM25F-style field
-normalization, use `field_aware = true` and the physical field-aware
+If one index object is more important than BM25F-style field
+normalization, use `field_aware = true` and the field-aware
 helpers instead. See [Multi-Field Search](multi-field-search.md) and
-[Field-Aware Physical Indexes](field-aware-physical-indexes.md).
+[Field-Aware Indexes](field-aware-indexes.md).

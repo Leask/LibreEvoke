@@ -44,7 +44,7 @@ AS $$
                 'supports_ordering', true,
                 'supports_filtered_ranked', true,
                 'canonical_api',
-                    'psql_bm25s_search_result(index_name, query_text, ...)',
+                    'psql_bm25s_search_query(index_name, query_text, ...)',
                 'recommended_filter',
                     'tokens @@@ psql_bm25s_query(index_name, query_text, ...)',
                 'recommended_order',
@@ -66,7 +66,7 @@ AS $$
                 'supports_ordering', true,
                 'supports_filtered_ranked', false,
                 'canonical_api',
-                    'psql_bm25s_search_ids_result(index_name, query_ids, ...)',
+                    'psql_bm25s_search_ids(index_name, query_ids, ...)',
                 'recommended_filter', NULL,
                 'recommended_order',
                     'ORDER BY token_ids <=> query_ids ASC LIMIT k',
@@ -165,13 +165,9 @@ CREATE FUNCTION psql_bm25s_match_prepared_query(
 RETURNS boolean
 LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
 AS $$
-    SELECT psql_bm25s_match_query_tokens(
+    SELECT psql_bm25s_match_prepared_query_op(
         $1,
-        ($2).query_text,
-        ($2).lowercase,
-        ($2).stopwords,
-        ($2).stem_english,
-        ($2).fold_diacritics
+        $2
     )
 $$;
 
@@ -210,28 +206,6 @@ CREATE OPERATOR @@@ (
 ALTER OPERATOR FAMILY psql_bm25s_varchar_array_ops USING psql_bm25s
     ADD OPERATOR 1 @@@ (varchar[], psql_bm25s_prepared_query);
 
-CREATE FUNCTION psql_bm25s_score_query_tokens(
-    doc_tokens varchar[],
-    query_text text,
-    lowercase boolean DEFAULT false,
-    stopwords text[] DEFAULT NULL,
-    stem_english boolean DEFAULT false,
-    fold_diacritics boolean DEFAULT false
-)
-RETURNS float8
-LANGUAGE SQL IMMUTABLE PARALLEL SAFE
-AS $$
-    WITH query_tokens AS (
-        SELECT psql_bm25s_tokenize_text($2, $3, $4, $5, $6) AS tokens
-    )
-    SELECT CASE
-        WHEN COALESCE(array_ndims($1), 0) <> 1 THEN 0::float8
-        WHEN COALESCE(array_ndims(tokens), 0) <> 1 THEN 0::float8
-        ELSE -psql_bm25s_score_tokens_op($1, tokens)
-    END
-    FROM query_tokens
-$$;
-
 CREATE FUNCTION psql_bm25s_score_prepared_query(
     doc_tokens varchar[],
     prepared_query psql_bm25s_prepared_query
@@ -239,14 +213,21 @@ CREATE FUNCTION psql_bm25s_score_prepared_query(
 RETURNS float8
 LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
 AS $$
-    SELECT psql_bm25s_score_query_tokens(
-        $1,
-        ($2).query_text,
-        ($2).lowercase,
-        ($2).stopwords,
-        ($2).stem_english,
-        ($2).fold_diacritics
+    WITH query_tokens AS (
+        SELECT psql_bm25s_tokenize_text(
+            ($2).query_text,
+            ($2).lowercase,
+            ($2).stopwords,
+            ($2).stem_english,
+            ($2).fold_diacritics
+        ) AS tokens
     )
+    SELECT CASE
+        WHEN COALESCE(array_ndims($1), 0) <> 1 THEN 0::float8
+        WHEN COALESCE(array_ndims(tokens), 0) <> 1 THEN 0::float8
+        ELSE -psql_bm25s_score_tokens_op($1, tokens)
+    END
+    FROM query_tokens
 $$;
 
 CREATE FUNCTION psql_bm25s_score_query(
@@ -276,18 +257,6 @@ CREATE FUNCTION psql_bm25s_normalize_tokens(
 )
 RETURNS text[]
 AS 'MODULE_PATHNAME', 'psql_bm25s_normalize_tokens_sql'
-LANGUAGE C IMMUTABLE PARALLEL SAFE;
-
-CREATE FUNCTION psql_bm25s_match_query_tokens(
-    doc_tokens varchar[],
-    query_text text,
-    lowercase boolean DEFAULT false,
-    stopwords text[] DEFAULT NULL,
-    stem_english boolean DEFAULT false,
-    fold_diacritics boolean DEFAULT false
-)
-RETURNS boolean
-AS 'MODULE_PATHNAME', 'psql_bm25s_match_query_tokens'
 LANGUAGE C IMMUTABLE PARALLEL SAFE;
 
 CREATE FUNCTION psql_bm25s_highlight_tokens(

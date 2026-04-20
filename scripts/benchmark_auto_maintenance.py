@@ -56,7 +56,7 @@ def measure_query(
         cur.execute(
             '''
             SELECT *
-            FROM public.psql_bm25s_search_ids_result(
+            FROM public.psql_bm25s_query_ids(
                 %s::regclass,
                 %s::int4[],
                 %s,
@@ -80,7 +80,18 @@ def measure_query(
 def maintenance_state(cur: psycopg.Cursor, index_name: str) -> str:
     cur.execute(
         '''
-        SELECT public.psql_bm25s_index_maintenance_state(%s::regclass)
+        SELECT format(
+            'psql_bm25s_maintenance_state(rebuilds=%s, '
+            'pending_writes=%s, pending_deletes=%s, delta_records=%s, '
+            'delta_bytes=%s, stale=%s)',
+            rebuilds,
+            pending_writes,
+            pending_deletes,
+            delta_records,
+            delta_bytes,
+            stale
+        )
+        FROM public.psql_bm25s_index_details(%s::regclass)
         ''',
         (index_name,),
     )
@@ -241,7 +252,7 @@ def main() -> None:
                 cur.execute(
                     '''
                     SELECT *
-                    FROM public.psql_bm25s_search_ids_result(
+                    FROM public.psql_bm25s_query_ids(
                         'docs_manual_bm25_idx'::regclass,
                         %s::int4[],
                         %s,
@@ -260,7 +271,7 @@ def main() -> None:
             )
 
             cur.execute(
-                "SELECT public.psql_bm25s_refresh_index('docs_manual_bm25_idx'::regclass)"
+                "SELECT public.psql_bm25s_index_refresh('docs_manual_bm25_idx'::regclass)"
             )
             manual_after_insert = measure_query(cur, 'docs_manual_bm25_idx', queries)
             auto_after_insert = measure_query(cur, 'docs_auto_bm25_idx', queries)
@@ -280,7 +291,7 @@ def main() -> None:
                 cur.execute(
                     '''
                     SELECT *
-                    FROM public.psql_bm25s_search_ids_result(
+                    FROM public.psql_bm25s_query_ids(
                         'docs_manual_bm25_idx'::regclass,
                         %s::int4[],
                         %s,
@@ -299,7 +310,7 @@ def main() -> None:
             )
 
             cur.execute(
-                "SELECT public.psql_bm25s_refresh_index('docs_manual_bm25_idx'::regclass)"
+                "SELECT public.psql_bm25s_index_refresh('docs_manual_bm25_idx'::regclass)"
             )
             manual_after_update = measure_query(cur, 'docs_manual_bm25_idx', queries)
             auto_after_update = measure_query(cur, 'docs_auto_bm25_idx', queries)
@@ -325,7 +336,7 @@ def main() -> None:
                 cur.execute(
                     '''
                     SELECT *
-                    FROM public.psql_bm25s_search_ids_result(
+                    FROM public.psql_bm25s_query_ids(
                         'docs_manual_bm25_idx'::regclass,
                         %s::int4[],
                         %s,
@@ -344,7 +355,7 @@ def main() -> None:
             )
 
             cur.execute(
-                "SELECT public.psql_bm25s_refresh_index('docs_manual_bm25_idx'::regclass)"
+                "SELECT public.psql_bm25s_index_refresh('docs_manual_bm25_idx'::regclass)"
             )
             manual_after_delete_refresh = measure_query(
                 cur,
@@ -362,14 +373,10 @@ def main() -> None:
             update_rows(cur, 'docs_auto_txn', update_rows_data)
             conn.commit()
             auto_txn_insert_update_ms = (time.perf_counter() - start) * 1000.0
-            cur.execute(
-                '''
-                SELECT public.psql_bm25s_index_maintenance_state(
-                    'docs_auto_txn_bm25_idx'::regclass
-                )
-                '''
+            auto_txn_maintenance_state = maintenance_state(
+                cur,
+                'docs_auto_txn_bm25_idx',
             )
-            auto_txn_maintenance_state = cur.fetchone()[0]
             auto_after_txn_batch = measure_query(
                 cur,
                 'docs_auto_txn_bm25_idx',
@@ -380,19 +387,15 @@ def main() -> None:
             insert_rows(cur, 'docs_auto_threshold', insert_rows_data)
             conn.commit()
             auto_threshold_insert_ms = (time.perf_counter() - start) * 1000.0
-            cur.execute(
-                '''
-                SELECT public.psql_bm25s_index_maintenance_state(
-                    'docs_auto_threshold_bm25_idx'::regclass
-                )
-                '''
+            auto_threshold_state_before_query = maintenance_state(
+                cur,
+                'docs_auto_threshold_bm25_idx',
             )
-            auto_threshold_state_before_query = cur.fetchone()[0]
             start = time.perf_counter()
             cur.execute(
                 '''
                 SELECT *
-                FROM public.psql_bm25s_search_ids_result(
+                FROM public.psql_bm25s_query_ids(
                     'docs_auto_threshold_bm25_idx'::regclass,
                     %s::int4[],
                     %s,
@@ -405,14 +408,10 @@ def main() -> None:
             auto_threshold_first_query_ms = (
                 time.perf_counter() - start
             ) * 1000.0
-            cur.execute(
-                '''
-                SELECT public.psql_bm25s_index_maintenance_state(
-                    'docs_auto_threshold_bm25_idx'::regclass
-                )
-                '''
+            auto_threshold_state_after_query = maintenance_state(
+                cur,
+                'docs_auto_threshold_bm25_idx',
             )
-            auto_threshold_state_after_query = cur.fetchone()[0]
             auto_threshold_after_insert = measure_query(
                 cur,
                 'docs_auto_threshold_bm25_idx',
@@ -423,19 +422,15 @@ def main() -> None:
             update_rows(cur, 'docs_auto_threshold_update', update_rows_data)
             conn.commit()
             auto_threshold_update_ms = (time.perf_counter() - start) * 1000.0
-            cur.execute(
-                '''
-                SELECT public.psql_bm25s_index_maintenance_state(
-                    'docs_auto_threshold_update_bm25_idx'::regclass
-                )
-                '''
+            auto_threshold_update_state_before_query = maintenance_state(
+                cur,
+                'docs_auto_threshold_update_bm25_idx',
             )
-            auto_threshold_update_state_before_query = cur.fetchone()[0]
             start = time.perf_counter()
             cur.execute(
                 '''
                 SELECT *
-                FROM public.psql_bm25s_search_ids_result(
+                FROM public.psql_bm25s_query_ids(
                     'docs_auto_threshold_update_bm25_idx'::regclass,
                     %s::int4[],
                     %s,
@@ -448,14 +443,10 @@ def main() -> None:
             auto_threshold_update_first_query_ms = (
                 time.perf_counter() - start
             ) * 1000.0
-            cur.execute(
-                '''
-                SELECT public.psql_bm25s_index_maintenance_state(
-                    'docs_auto_threshold_update_bm25_idx'::regclass
-                )
-                '''
+            auto_threshold_update_state_after_query = maintenance_state(
+                cur,
+                'docs_auto_threshold_update_bm25_idx',
             )
-            auto_threshold_update_state_after_query = cur.fetchone()[0]
             auto_threshold_after_update = measure_query(
                 cur,
                 'docs_auto_threshold_update_bm25_idx',
@@ -470,19 +461,15 @@ def main() -> None:
                 DB_NAME,
                 'docs_auto_threshold_delete',
             )
-            cur.execute(
-                '''
-                SELECT public.psql_bm25s_index_maintenance_state(
-                    'docs_auto_threshold_delete_bm25_idx'::regclass
-                )
-                '''
+            auto_threshold_delete_state_before_query = maintenance_state(
+                cur,
+                'docs_auto_threshold_delete_bm25_idx',
             )
-            auto_threshold_delete_state_before_query = cur.fetchone()[0]
             start = time.perf_counter()
             cur.execute(
                 '''
                 SELECT *
-                FROM public.psql_bm25s_search_ids_result(
+                FROM public.psql_bm25s_query_ids(
                     'docs_auto_threshold_delete_bm25_idx'::regclass,
                     %s::int4[],
                     %s,
@@ -495,14 +482,10 @@ def main() -> None:
             auto_threshold_delete_first_query_ms = (
                 time.perf_counter() - start
             ) * 1000.0
-            cur.execute(
-                '''
-                SELECT public.psql_bm25s_index_maintenance_state(
-                    'docs_auto_threshold_delete_bm25_idx'::regclass
-                )
-                '''
+            auto_threshold_delete_state_after_query = maintenance_state(
+                cur,
+                'docs_auto_threshold_delete_bm25_idx',
             )
-            auto_threshold_delete_state_after_query = cur.fetchone()[0]
             auto_threshold_after_delete = measure_query(
                 cur,
                 'docs_auto_threshold_delete_bm25_idx',

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import gc
 import json
+import os
 import time
 from dataclasses import asdict
 from pathlib import Path
@@ -30,7 +31,8 @@ FOCUSED_DATASETS = ['arguana', 'scifact', 'webis-touche2020']
 
 
 def benchmark_db_name(dataset: str) -> str:
-    return f'psql_bm25s_orderby_{dataset.replace("-", "_")}'
+    suffix = os.environ.get('PSQL_BM25S_ORDERBY_DB_SUFFIX', '')
+    return f'psql_bm25s_orderby_{dataset.replace("-", "_")}{suffix}'
 
 
 def decode_ids(vocab_by_id: list[str], token_ids: list[int]) -> list[str]:
@@ -46,7 +48,7 @@ def fetch_plan(
     return [row[0] for row in cur.fetchall()]
 
 
-def benchmark_ids_result(
+def benchmark_ids_search(
     cur: psycopg.Cursor[Any],
     queries: list[list[int]],
     top_k: int,
@@ -54,10 +56,10 @@ def benchmark_ids_result(
     latencies_ms: list[float] = []
     query_sql = """
         SELECT
-            coalesce(array_length(doc_ids, 1), 0),
-            coalesce(doc_ids[1], 0),
-            coalesce(scores[1], 0::real)
-        FROM public.psql_bm25s_search_ids_result(
+            count(*),
+            coalesce(min(doc_id), 0),
+            coalesce(max(score), 0::real)
+        FROM public.psql_bm25s_query_ids(
             'bench.docs_ids_bm25_idx'::regclass,
             %s::int4[],
             %s::int4,
@@ -74,7 +76,7 @@ def benchmark_ids_result(
     return asdict(summarize_latencies(latencies_ms))
 
 
-def benchmark_text_result(
+def benchmark_text_search(
     cur: psycopg.Cursor[Any],
     queries: list[list[str]],
     top_k: int,
@@ -82,10 +84,10 @@ def benchmark_text_result(
     latencies_ms: list[float] = []
     query_sql = """
         SELECT
-            coalesce(array_length(doc_ids, 1), 0),
-            coalesce(doc_ids[1], 0),
-            coalesce(scores[1], 0::real)
-        FROM public.psql_bm25s_search_tokens_result(
+            count(*),
+            coalesce(min(doc_id), 0),
+            coalesce(max(score), 0::real)
+        FROM public.psql_bm25s_query_tokens(
             'bench.docs_tokens_bm25_idx'::regclass,
             %s::text[],
             %s::int4,
@@ -196,6 +198,7 @@ def run_dataset(
     with psycopg.connect(db_dsn, autocommit=True) as conn:
         with conn.cursor() as cur:
             cur.execute('CREATE EXTENSION psql_bm25s')
+            cur.execute('SELECT public.psql_bm25s_generation_cache_clear()')
             cur.execute('CREATE SCHEMA bench')
             cur.execute(
                 'CREATE TABLE bench.docs_ids ('
@@ -286,9 +289,9 @@ def run_dataset(
                 (query_tokens[0], top_k),
             )
 
-            ids_result = benchmark_ids_result(cur, query_ids, top_k)
+            ids_search = benchmark_ids_search(cur, query_ids, top_k)
             ids_orderby = benchmark_ids_orderby(cur, query_ids, top_k)
-            text_result = benchmark_text_result(cur, query_tokens, top_k)
+            text_search = benchmark_text_search(cur, query_tokens, top_k)
             text_orderby = benchmark_text_orderby(cur, query_tokens, top_k)
 
     upstream = benchmark_upstream(
@@ -304,7 +307,7 @@ def run_dataset(
         'psql_bm25s_ids': {
             'build_ms': ids_build_ms,
             'build_bytes': ids_build_bytes,
-            'result_query': ids_result,
+            'search_query': ids_search,
             'orderby_query': ids_orderby['query'],
             'plan_default': ids_default_plan,
             'plan_forced': ids_orderby['plan_forced'],
@@ -312,7 +315,7 @@ def run_dataset(
         'psql_bm25s_text': {
             'build_ms': text_build_ms,
             'build_bytes': text_build_bytes,
-            'result_query': text_result,
+            'search_query': text_search,
             'orderby_query': text_orderby['query'],
             'plan_default': text_default_plan,
             'plan_forced': text_orderby['plan_forced'],

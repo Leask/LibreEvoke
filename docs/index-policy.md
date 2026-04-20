@@ -68,8 +68,8 @@ when the index has pending stale state. Results are usable, but they are not
 fresh until maintenance runs.
 
 No self-triggered background maintenance runs for this policy. Use
-`psql_bm25s_maintain_index(...)`, `psql_bm25s_try_maintain_index(...)`,
-`psql_bm25s_refresh_index(...)`, or `REINDEX INDEX` on an explicit schedule.
+`psql_bm25s_index_maintain(...)`, `psql_bm25s_index_try_maintain(...)`,
+`psql_bm25s_index_refresh(...)`, or `REINDEX INDEX` on an explicit schedule.
 
 ## Defaults and Valid Parameters
 
@@ -200,20 +200,21 @@ These parameters can only be explicitly set when
 
 ## Maintenance APIs
 
-- `psql_bm25s_index_maintenance_state(regclass)` reports pending writes,
-  pending deletes, delta records, delta bytes, rebuild count, and stale state.
-- `psql_bm25s_index_maintenance_policy(regclass)` reports the compact policy.
-- `psql_bm25s_index_maintenance_policy_details(regclass)` reports the expanded
-  policy parameters.
-- `psql_bm25s_maintain_index(regclass)` rebuilds when pending or stale state
+- `psql_bm25s_index_details(regclass)` reports index metadata, consistency
+  mode, pending writes, pending deletes, delta records, delta bytes, rebuild
+  count, stale state, and active maintenance reloptions as structured columns.
+- `psql_bm25s_index_policy_recommend(regclass, profile text DEFAULT
+  'balanced')` returns a structured recommendation for a workload profile. It
+  is advisory only and does not mutate the index.
+- `psql_bm25s_index_maintain(regclass)` rebuilds when pending or stale state
   exists, and otherwise returns a no-op result.
-- `psql_bm25s_try_maintain_index(regclass)` is the non-blocking scheduler
+- `psql_bm25s_index_try_maintain(regclass)` is the non-blocking scheduler
   primitive. It returns retryable no-op results when locks are busy or the
   staged payload is invalidated by non-tail-compatible concurrent changes.
-- `psql_bm25s_maintain_due_indexes(max_indexes integer DEFAULT 1)` scans due
+- `psql_bm25s_index_maintain_due(max_indexes integer DEFAULT 1)` scans due
   `eventual` indexes owned by the current role in the current database and
   calls the same non-blocking maintenance primitive.
-- `psql_bm25s_refresh_index(regclass)` forces a refresh of the named index.
+- `psql_bm25s_index_refresh(regclass)` forces a refresh of the named index.
 - `psql_bm25s_generation_cache_clear()` clears backend-local cache state and
   best-effort volatile shared-generation descriptors.
 - `psql_bm25s_generation_cache_state(regclass)` reports the observable
@@ -222,7 +223,7 @@ These parameters can only be explicitly set when
 - `psql_bm25s_generation_cache_preload(regclass)` warms the best available
   generation-cache tier for one index before application traffic arrives.
 
-For query-first eventual indexes, `psql_bm25s_try_maintain_index(...)` uses
+For query-first eventual indexes, `psql_bm25s_index_try_maintain(...)` uses
 staged online-ish maintenance: it builds the replacement payload from a normal
 MVCC heap snapshot, takes a short non-blocking swap lock, carries compatible
 append-only delta tails forward, and leaves the previous valid base index plus
@@ -259,7 +260,7 @@ attach, publishes into shared memory, or reports a shared-cache error. It does
 not silently load many private backend-local copies for a share-required
 generation.
 
-`REINDEX`, `psql_bm25s_refresh_index(...)`, blocking maintenance, and staged
+`REINDEX`, `psql_bm25s_index_refresh(...)`, blocking maintenance, and staged
 eventual maintenance all publish a new observable generation key. Existing
 readers keep using the generation they already attached to; new readers attach
 the latest valid generation or rebuild a local view from the index relation.
@@ -299,19 +300,19 @@ Minimal setup:
 For `eventual` indexes, schedule the due-index helper:
 
 ```sql
-SELECT psql_bm25s_maintain_due_indexes(2);
+SELECT psql_bm25s_index_maintain_due(2);
 ```
 
 For `manual` indexes, schedule explicit index maintenance:
 
 ```sql
-SELECT psql_bm25s_try_maintain_index('docs_body_bm25_idx'::regclass);
+SELECT psql_bm25s_index_try_maintain('docs_body_bm25_idx'::regclass);
 ```
 
-Use `psql_bm25s_maintain_index(...)` instead of
-`psql_bm25s_try_maintain_index(...)` only when the scheduled job is allowed to
+Use `psql_bm25s_index_maintain(...)` instead of
+`psql_bm25s_index_try_maintain(...)` only when the scheduled job is allowed to
 wait for the required locks. Manual indexes are not discovered by
-`psql_bm25s_maintain_due_indexes(...)`; list them explicitly in the scheduled
+`psql_bm25s_index_maintain_due(...)`; list them explicitly in the scheduled
 SQL.
 
 ## Operational Guidance
@@ -323,8 +324,8 @@ SQL.
 - Use `manual` for static benchmark paths, one-shot imports, or systems where
   index refresh is controlled by an external job.
 - Monitor maintenance with
-  `psql_bm25s_index_maintenance_state('index_name'::regclass)`.
-- Prefer `psql_bm25s_try_maintain_index(...)` in unattended jobs because it is
+  `psql_bm25s_index_details('index_name'::regclass)`.
+- Prefer `psql_bm25s_index_try_maintain(...)` in unattended jobs because it is
   retryable and avoids waiting on busy locks.
 
 Representative benchmark summaries are collected in

@@ -17,7 +17,7 @@ Workload:
   - 50 deletes
   - one `VACUUM`
 - 100 measured BM25 queries after each cycle
-- `int4[]` / `psql_bm25s_search_ids_result(...)`
+- `int4[]` / `psql_bm25s_query_ids(...)`
 
 Compared maintenance modes:
 
@@ -32,7 +32,7 @@ Compared maintenance modes:
 
 Raw data is stored in the corresponding diagnostics JSON.
 The benchmark now records the effective index maintenance policy through
-`psql_bm25s_index_maintenance_policy(regclass)` for each tested mode.
+`psql_bm25s_index_details(regclass)` for each tested mode.
 
 ## Summary
 

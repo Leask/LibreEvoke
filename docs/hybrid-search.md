@@ -25,7 +25,7 @@ simpler and faster.
 
 ## Candidate Model
 
-The fusion layer operates on `psql_bm25s_hybrid_candidate` values:
+The fusion layer operates on `psql_bm25s_result_hybrid_candidate` values:
 
 - `source_name`: stable source label such as `title`, `body`, or `embedding`
 - `ctid`: row identity for same-table fusion within one statement
@@ -35,7 +35,7 @@ The fusion layer operates on `psql_bm25s_hybrid_candidate` values:
 - `normalizer`: score normalization strategy
 - `direction`: whether higher or lower raw values are better
 
-The output is a set of `psql_bm25s_hybrid_hit` rows with:
+The output is a set of `psql_bm25s_result_hybrid_hit` rows with:
 
 - final fused score
 - source count
@@ -49,11 +49,8 @@ The debug fields are part of the API because hybrid ranking is only useful
 when the final order can be inspected and tuned.
 
 `psql_bm25s_hybrid_fuse_candidates(...)` uses a C fast path for the actual
-normalization, de-duplication, grouping, and final ordering. The SQL reference
-implementation remains available as
-`psql_bm25s_hybrid_fuse_candidates_sql_reference(...)` for diagnostics and
-regression comparison, but application queries should use the public C-backed
-function.
+normalization, de-duplication, grouping, and final ordering. Application
+queries should use that public C-backed function directly.
 
 For implementation boundaries, performance expectations, and validation
 coverage, see [Hybrid Fusion Engine](hybrid-fusion-engine.md).

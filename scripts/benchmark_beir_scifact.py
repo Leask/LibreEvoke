@@ -217,7 +217,7 @@ def benchmark_postgres(
                 cur.execute(
                     """
                     SELECT doc_id, score
-                    FROM public.psql_bm25s_search_tokens(
+                    FROM public.psql_bm25s_query_tokens(
                         'bench.docs_tokens_bm25_idx'::regclass,
                         %s,
                         %s,
@@ -236,7 +236,7 @@ def benchmark_postgres(
                 cur.execute(
                     """
                     SELECT doc_id, score
-                    FROM public.psql_bm25s_search_ids(
+                    FROM public.psql_bm25s_query_ids(
                         'bench.docs_ids_bm25_idx'::regclass,
                         %s,
                         %s,

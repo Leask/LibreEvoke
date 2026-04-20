@@ -352,7 +352,7 @@ Files:
 Responsibilities:
 
 - portable little-endian serialization
-- storage for the `psql_bm25s_index` SQL type
+- storage for the internal `psql_bm25s_index` SQL type
 - storage for payloads inside PostgreSQL index relations
 
 The mainline design extends the earlier single-payload model with the
@@ -454,12 +454,12 @@ database index.
 
 The extension defines two canonical exact retrieval surfaces:
 
-- `psql_bm25s_search_ids_result(...)`
-- `psql_bm25s_search_tokens_result(...)`
+- `psql_bm25s_query_ids(...)`
+- `psql_bm25s_query_tokens(...)`
 
 These functions are the clearest definition of the exact BM25 contract
 in this project and are the primary performance path. Other SQL
-surfaces exist for usability, but the `_result(...)` functions are the
+surfaces exist for usability, but the `rowset` functions are the
 right reference point for exactness and benchmarking.
 
 Even when an index is built over scalar `text` or `varchar`, the index
@@ -502,7 +502,7 @@ but adds database-specific fixed costs:
 - tuple materialization for SQL return values
 
 Those costs are intentionally kept outside the ranking core. The
-canonical `_result(...)` APIs therefore still follow the same
+canonical `rowset` APIs therefore still follow the same
 algorithmic structure as the standalone core:
 
 $$
@@ -534,7 +534,7 @@ The main practical patterns are:
 
 These changes matter because PostgreSQL convenience surfaces are not all
 the same shape. A small phrase query, a filtered ordered scan, and a
-full-corpus exact `_result(...)` lookup all preserve the same BM25-family
+full-corpus exact `rowset` lookup all preserve the same BM25-family
 semantics, but they should not necessarily pay the same planning or
 ranking costs.
 
@@ -654,14 +654,12 @@ for every small mutation.
 
 The extension exposes maintenance state and policy helpers, including:
 
-- `psql_bm25s_index_maintenance_state(regclass)`
-- `psql_bm25s_index_maintenance_policy(regclass)`
-- `psql_bm25s_index_maintenance_policy_details(regclass)`
-- `psql_bm25s_recommend_maintenance_policy(regclass, profile text)`
-- `psql_bm25s_refresh_index(regclass)`
-- `psql_bm25s_maintain_index(regclass)`
-- `psql_bm25s_try_maintain_index(regclass)`
-- `psql_bm25s_maintain_due_indexes(max_indexes integer DEFAULT 1)`
+- `psql_bm25s_index_details(regclass)`
+- `psql_bm25s_index_policy_recommend(regclass, profile text)`
+- `psql_bm25s_index_refresh(regclass)`
+- `psql_bm25s_index_maintain(regclass)`
+- `psql_bm25s_index_try_maintain(regclass)`
+- `psql_bm25s_index_maintain_due(max_indexes integer DEFAULT 1)`
 
 This is an explicitly database-oriented addition. The intent is to make
 index maintenance observable and tunable rather than hidden.
@@ -875,7 +873,7 @@ exist in a standalone retrieval library:
 The implementation therefore separates performance concerns into two
 categories:
 
-1. canonical read performance on `_result(...)` retrieval
+1. canonical read performance on `rowset` retrieval
 2. write/maintenance cost under row churn
 
 The project benchmarks both dimensions in the repository documentation.
@@ -1029,7 +1027,7 @@ Total build-time summary:
 
 The present design still has boundaries.
 
-- Canonical exact retrieval is strongest on the explicit `_result(...)`
+- Canonical exact retrieval is strongest on the explicit `rowset`
   APIs. SQL convenience layers are broader but not always equally cheap.
 - `<=>` only matches the exact BM25 ordering when PostgreSQL is
   executing a real `psql_bm25s` index scan.

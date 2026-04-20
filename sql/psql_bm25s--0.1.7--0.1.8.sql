@@ -40,7 +40,7 @@ AS $$
                 'supports_ordering', true,
                 'supports_filtered_ranked', true,
                 'canonical_api',
-                    'psql_bm25s_search_result(index_name, query_text, ...)',
+                    'psql_bm25s_search_query(index_name, query_text, ...)',
                 'recommended_filter',
                     'tokens @@@ psql_bm25s_query(index_name, query_text, ...)',
                 'recommended_order',
@@ -62,7 +62,7 @@ AS $$
                 'supports_ordering', true,
                 'supports_filtered_ranked', true,
                 'canonical_api',
-                    'psql_bm25s_search_query_result(index_name, query_text, ...)',
+                    'psql_bm25s_search_query(index_name, query_text, ...)',
                 'recommended_filter',
                     'column @@@ psql_bm25s_query(index_name, query_text, ...)',
                 'recommended_order',
@@ -85,7 +85,7 @@ AS $$
                 'supports_ordering', true,
                 'supports_filtered_ranked', false,
                 'canonical_api',
-                    'psql_bm25s_search_ids_result(index_name, query_ids, ...)',
+                    'psql_bm25s_search_ids(index_name, query_ids, ...)',
                 'recommended_filter', NULL,
                 'recommended_order',
                     'ORDER BY token_ids <=> query_ids ASC LIMIT k',
@@ -186,13 +186,9 @@ CREATE FUNCTION psql_bm25s_match_query_scalar_op(
 RETURNS boolean
 LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
 AS $$
-    SELECT psql_bm25s_match_query_tokens(
+    SELECT psql_bm25s_match_query_tokens_op(
         psql_bm25s_tokenize_text($1, true, NULL, false, false),
-        $2,
-        true,
-        NULL,
-        false,
-        false
+        $2
     )
 $$;
 
@@ -203,13 +199,9 @@ CREATE FUNCTION psql_bm25s_match_query_scalar_op(
 RETURNS boolean
 LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
 AS $$
-    SELECT psql_bm25s_match_query_tokens(
+    SELECT psql_bm25s_match_query_tokens_op(
         psql_bm25s_tokenize_text($1::text, true, NULL, false, false),
-        $2,
-        true,
-        NULL,
-        false,
-        false
+        $2
     )
 $$;
 

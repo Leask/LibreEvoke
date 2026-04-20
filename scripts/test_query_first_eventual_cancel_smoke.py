@@ -124,7 +124,7 @@ def start_maintenance(args: argparse.Namespace) -> tuple[subprocess.Popen[str], 
         stderr = proc.stderr.read() if proc.stderr is not None else ''
         raise RuntimeError(f'could not read maintenance backend pid: {stderr}')
     proc.stdin.write(
-        'SELECT public.psql_bm25s_try_maintain_index('
+        'SELECT public.psql_bm25s_index_try_maintain('
         f"'{SCHEMA}.docs_bm25_idx'::regclass);\n"
     )
     proc.stdin.flush()
@@ -140,7 +140,11 @@ def maintenance_state(args: argparse.Namespace) -> str:
     return scalar_sql(
         args,
         (
-            'SELECT public.psql_bm25s_index_maintenance_state('
+            "SELECT format('psql_bm25s_maintenance_state(rebuilds=%s, "
+            "pending_writes=%s, pending_deletes=%s, delta_records=%s, "
+            "delta_bytes=%s, stale=%s)', rebuilds, pending_writes, "
+            "pending_deletes, delta_records, delta_bytes, stale) "
+            'FROM public.psql_bm25s_index_details('
             f"'{SCHEMA}.docs_bm25_idx'::regclass);"
         ),
     )
@@ -173,7 +177,7 @@ def readable_hit_count(args: argparse.Namespace) -> int:
         args,
         f'''
         SELECT count(*)
-        FROM public.psql_bm25s_search_tokens(
+        FROM public.psql_bm25s_query_tokens(
             '{SCHEMA}.docs_bm25_idx'::regclass,
             ARRAY['base'],
             10,
@@ -192,7 +196,7 @@ def maintain_until_clean(args: argparse.Namespace) -> str:
         last_result = scalar_sql(
             args,
             (
-                'SELECT public.psql_bm25s_try_maintain_index('
+                'SELECT public.psql_bm25s_index_try_maintain('
                 f"'{SCHEMA}.docs_bm25_idx'::regclass);"
             ),
         )

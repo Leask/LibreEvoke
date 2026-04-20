@@ -27,7 +27,7 @@ Core file:
 Responsibilities:
 
 - stable little-endian serialization
-- stored payload for the `psql_bm25s_index` SQL type
+- stored payload for the internal `psql_bm25s_index` SQL type
 - stored payload for the PostgreSQL index relation
 
 Current storage extends the earlier single-payload design with exact

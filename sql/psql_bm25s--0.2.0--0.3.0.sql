@@ -171,15 +171,10 @@ AS $$
         $4,
         $6
     )
-    FROM psql_bm25s_query_hits(
-        $2,
-        $3,
+    FROM psql_bm25s_search_prepared_query(
+        psql_bm25s_query($2, $3, $7, $8, $9, $10),
         GREATEST(COALESCE($5, 100), 0),
-        NULL,
-        $7,
-        $8,
-        $9,
-        $10
+        NULL
     ) AS h
     ORDER BY h.score DESC, h.ctid::text
 $$;

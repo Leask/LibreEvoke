@@ -17,10 +17,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--psql', default='psql')
     parser.add_argument('--admin-db', default='postgres')
     parser.add_argument('--fresh-db', default='psql_bm25s_schema_fresh_smoke')
-    parser.add_argument('--upgrade-db', default='psql_bm25s_schema_upgrade_smoke')
     parser.add_argument(
         '--relocate-db',
         default='psql_bm25s_schema_relocate_smoke',
+    )
+    parser.add_argument(
+        '--upgrade-db',
+        default='psql_bm25s_schema_upgrade_smoke',
     )
     return parser.parse_args()
 
@@ -90,6 +93,104 @@ def wrapper_smoke_sql(version_sql: str, upgrade_sql: str = '') -> str:
     CREATE EXTENSION psql_bm25s WITH SCHEMA ext {version_sql};
     {upgrade_sql}
 
+    DO $$
+    DECLARE
+        removed_function_count integer;
+        removed_type_count integer;
+    BEGIN
+        SELECT count(*)
+        INTO removed_function_count
+        FROM pg_proc p
+        JOIN pg_namespace n
+            ON n.oid = p.pronamespace
+        WHERE n.nspname = 'ext'
+          AND p.proname IN (
+            'psql_bm25s_build_ids',
+            'psql_bm25s_build_tokens',
+            'psql_bm25s_describe',
+            'psql_bm25s_from_bytea',
+            'psql_bm25s_field_queries',
+            'psql_bm25s_field_query',
+            'psql_bm25s_fuse',
+            'psql_bm25s_fuse_results',
+            'psql_bm25s_hybrid_check_direction',
+            'psql_bm25s_hybrid_check_fusion',
+            'psql_bm25s_hybrid_check_normalizer',
+            'psql_bm25s_hybrid_fuse_candidates_sql_reference',
+            'psql_bm25s_index_describe',
+            'psql_bm25s_index_maintenance_policy',
+            'psql_bm25s_index_maintenance_policy_details',
+            'psql_bm25s_index_maintenance_policy_recommend',
+            'psql_bm25s_index_maintenance_state',
+            'psql_bm25s_index_value',
+            'psql_bm25s_match_query_tokens',
+            'psql_bm25s_num_docs',
+            'psql_bm25s_recommend_maintenance_policy',
+            'psql_bm25s_hits',
+            'psql_bm25s_query_hits',
+            'psql_bm25s_search',
+            'psql_bm25s_search_field_queries',
+            'psql_bm25s_search_ids',
+            'psql_bm25s_search_ids_result',
+            'psql_bm25s_search_indexes',
+            'psql_bm25s_search_prepared_query',
+            'psql_bm25s_search_prepared_query_result',
+            'psql_bm25s_search_query',
+            'psql_bm25s_search_query_result',
+            'psql_bm25s_search_query_result_cfg',
+            'psql_bm25s_search_result',
+            'psql_bm25s_search_tokens',
+            'psql_bm25s_search_tokens_result',
+            'psql_bm25s_search_weighted_queries',
+            'psql_bm25s_score_query_tokens',
+            'psql_bm25s_to_bytea',
+            'psql_bm25s_topk_ids',
+            'psql_bm25s_topk_tokens',
+            'psql_bm25s_vocab_size',
+            'psql_bm25s_weighted_queries',
+            'psql_bm25s_weighted_query'
+          );
+
+        IF removed_function_count <> 0 THEN
+            RAISE EXCEPTION
+                'removed API functions are still visible: %',
+                removed_function_count;
+        END IF;
+
+        SELECT count(*)
+        INTO removed_type_count
+        FROM pg_type t
+        JOIN pg_namespace n
+            ON n.oid = t.typnamespace
+        WHERE n.nspname = 'ext'
+          AND t.typname IN (
+            'psql_bm25s_field_query',
+            'psql_bm25s_result',
+            'psql_bm25s_result_field_query',
+            'psql_bm25s_result_weighted_query',
+            'psql_bm25s_weighted_query'
+          );
+
+        IF removed_type_count <> 0 THEN
+            RAISE EXCEPTION 'removed result type is still visible';
+        END IF;
+
+        SELECT count(*)
+        INTO removed_function_count
+        FROM pg_proc p
+        JOIN pg_namespace n
+            ON n.oid = p.pronamespace
+        WHERE n.nspname = 'ext'
+          AND p.proname = 'psql_bm25s_query'
+          AND pg_get_function_identity_arguments(p.oid)
+              = 'regclass, text, boolean, text[], boolean, boolean';
+
+        IF removed_function_count <> 0 THEN
+            RAISE EXCEPTION 'old prepared-query builder is still visible';
+        END IF;
+    END;
+    $$;
+
     CREATE TABLE public.docs (
         id serial PRIMARY KEY,
         body text,
@@ -117,26 +218,26 @@ def wrapper_smoke_sql(version_sql: str, upgrade_sql: str = '') -> str:
     ) q;
 
     SELECT count(*)
-    FROM ext.psql_bm25s_search_weighted_queries(
+    FROM ext.psql_bm25s_fusion_query_weighted(
         ARRAY[
-            ext.psql_bm25s_weighted_query(
+            ext.psql_bm25s_fusion_weighted_query(
                 'public.docs_body_idx'::regclass,
                 'alpha',
                 2.0
             ),
-            ext.psql_bm25s_weighted_query(
+            ext.psql_bm25s_fusion_weighted_query(
                 'public.docs_title_idx'::regclass,
                 'alpha',
                 1.0
             )
-        ]::ext.psql_bm25s_weighted_query[],
+        ]::ext.psql_bm25s_result_fusion_weighted_query[],
         2,
         10,
         NULL
     ) r;
 
     SELECT count(*)
-    FROM ext.psql_bm25s_search_query_result(
+    FROM ext.psql_bm25s_query(
         'public.docs_body_idx'::regclass,
         'alpha',
         2
@@ -168,7 +269,7 @@ def wrapper_smoke_sql(version_sql: str, upgrade_sql: str = '') -> str:
                 1.0,
                 'minmax'
             )
-        ]::ext.psql_bm25s_hybrid_candidate[],
+        ]::ext.psql_bm25s_result_hybrid_candidate[],
         2,
         'score'
     ) h;
@@ -183,7 +284,7 @@ def wrapper_smoke_sql(version_sql: str, upgrade_sql: str = '') -> str:
     DECLARE
         explain_result jsonb;
     BEGIN
-        explain_result := ext.psql_bm25s_explain_fast_path(
+        explain_result := ext.psql_bm25s_fast_path_explain(
             'public.docs_body_idx'::regclass,
             $q$SELECT *
               FROM docs
@@ -191,7 +292,7 @@ def wrapper_smoke_sql(version_sql: str, upgrade_sql: str = '') -> str:
         );
         IF NOT explain_result ? 'used_psql_bm25s_index' THEN
             RAISE EXCEPTION
-                'psql_bm25s_explain_fast_path returned unexpected JSON: %',
+                'psql_bm25s_fast_path_explain returned unexpected JSON: %',
                 explain_result;
         END IF;
     END;
@@ -253,7 +354,7 @@ def main() -> None:
         args,
         args.upgrade_db,
         "VERSION '0.2.0'",
-        "ALTER EXTENSION psql_bm25s UPDATE TO '0.3.0';",
+        "ALTER EXTENSION psql_bm25s UPDATE TO '0.3.2';",
     )
     run_relocation_guard(args)
     print('extension schema smoke passed')

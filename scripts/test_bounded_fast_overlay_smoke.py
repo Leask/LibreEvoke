@@ -119,7 +119,7 @@ def run_concurrent_query(args: argparse.Namespace) -> float:
         f'''
         SET statement_timeout = '{args.statement_timeout_ms}ms';
         SELECT count(*)
-        FROM public.psql_bm25s_search_tokens(
+        FROM public.psql_bm25s_query_tokens(
             '{SCHEMA}.docs_title_bm25_idx'::regclass,
             ARRAY['cancer'],
             10,

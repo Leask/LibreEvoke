@@ -14,7 +14,6 @@
     5000
   ],
   "repeats": 5,
-  "include_sql_reference": false,
   "variants": {
     "100": {
       "bm25_weighted_queries": {

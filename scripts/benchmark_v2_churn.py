@@ -130,7 +130,7 @@ def measure_query(
         cur.execute(
             '''
             SELECT *
-            FROM public.psql_bm25s_search_ids_result(
+            FROM public.psql_bm25s_query_ids(
                 %s::regclass,
                 %s::int4[],
                 %s,
@@ -154,7 +154,18 @@ def measure_query(
 def maintenance_state(cur: psycopg.Cursor, index_name: str) -> str:
     cur.execute(
         '''
-        SELECT public.psql_bm25s_index_maintenance_state(%s::regclass)
+        SELECT format(
+            'psql_bm25s_maintenance_state(rebuilds=%s, '
+            'pending_writes=%s, pending_deletes=%s, delta_records=%s, '
+            'delta_bytes=%s, stale=%s)',
+            rebuilds,
+            pending_writes,
+            pending_deletes,
+            delta_records,
+            delta_bytes,
+            stale
+        )
+        FROM public.psql_bm25s_index_details(%s::regclass)
         ''',
         (index_name,),
     )
@@ -164,7 +175,16 @@ def maintenance_state(cur: psycopg.Cursor, index_name: str) -> str:
 def maintenance_policy(cur: psycopg.Cursor, index_name: str) -> str:
     cur.execute(
         '''
-        SELECT public.psql_bm25s_index_maintenance_policy(%s::regclass)
+        SELECT format(
+            'psql_bm25s_maintenance_policy(consistency=%s, '
+            'auto_rebuild_threshold=%s, auto_rebuild_delta_bytes=%s, '
+            'auto_rebuild_churn_ratio=%s)',
+            consistency,
+            coalesce(auto_rebuild_threshold::text, 'NULL'),
+            coalesce(auto_rebuild_delta_bytes::text, 'NULL'),
+            coalesce(auto_rebuild_churn_ratio::text, 'NULL')
+        )
+        FROM public.psql_bm25s_index_details(%s::regclass)
         ''',
         (index_name,),
     )
