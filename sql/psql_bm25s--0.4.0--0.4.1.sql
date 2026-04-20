@@ -1,0 +1,2 @@
+-- 0.4.1 updates the extension binary behavior for oversized delta payloads.
+-- There are no SQL-visible object changes in this patch release.
