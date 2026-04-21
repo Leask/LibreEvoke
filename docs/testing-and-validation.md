@@ -1,7 +1,7 @@
 # Testing and Validation
 
 For source-build commands and release workflow notes, see
-[Contribution](Contribution.md).
+[Contribution](contribution.md).
 
 ## Core Test Layers
 

@@ -3,7 +3,7 @@
 This page explains which surface defines the real BM25 contract and
 which surfaces are convenience or planner integration layers.
 
-For a complete SQL function inventory, see [Functions](Functions.md).
+For a complete SQL function inventory, see [Functions](functions.md).
 
 ## Canonical BM25 Surface
 

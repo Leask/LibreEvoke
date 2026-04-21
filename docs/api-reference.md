@@ -4,7 +4,7 @@ This page groups the SQL surface by role instead of listing every
 function in implementation order.
 
 For the full signature inventory, result types, operational helpers, and
-catalog-visible support functions, see [Functions](Functions.md).
+catalog-visible support functions, see [Functions](functions.md).
 
 ## Canonical Exact Retrieval
 

@@ -218,7 +218,7 @@ and the optional `POSTGRES_DB` database on first boot.
 ### 3. Build from source
 
 For source builds, local validation, and release workflow notes, see
-[Contribution](docs/Contribution.md).
+[Contribution](docs/contribution.md).
 
 After installing the extension, open `psql` and run the smallest useful
 example: insert rows, index a `text` column with default options, and
@@ -377,15 +377,16 @@ Logical replication follows normal PostgreSQL behavior:
 Check these links for detailed documentation:
 
 - [Documentation Root](docs/)
-- [Contribution](docs/Contribution.md)
+- [Contribution](docs/contribution.md)
 - [Architecture and Design](docs/architecture-and-design.md)
 - [Engineering blog draft](docs/blog.md)
 - [Technical Report](docs/technical-report.md)
 - [API Reference](docs/api-reference.md)
-- [Functions](docs/Functions.md)
+- [Functions](docs/functions.md)
 - [Index Parameters](docs/index-parameters.md)
 - [Supported Input Types](docs/input-types.md)
 - [Hybrid Vector/BM25 Search](docs/hybrid-search.md)
+- [Hybrid Vector/BM25 Search Use-Case Design](docs/hybrid-vector-bm25-use-case-design.md)
 - [Hybrid Fusion Engine](docs/hybrid-fusion-engine.md)
 - [Query Semantics](docs/query-semantics.md)
 - [Multi-Field Search](docs/multi-field-search.md)
