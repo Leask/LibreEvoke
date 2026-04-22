@@ -220,7 +220,7 @@ stronger calibration layer is introduced.
 
 ## V1 Score Formula
 
-The first design uses:
+The first design used:
 
 ```text
 vector_sim = clamp(1 - (l2^2 / 2), 0, 1)
@@ -238,6 +238,9 @@ This has a deliberate bias:
 The `sqrt(vector_sim)` transform is intentionally mild. It widens separation
 between stronger semantic hits while keeping the score easy to inspect.
 
+This V1 shape was good enough to validate candidate generation and score
+normalization. It was not yet the final serving formula.
+
 ## Why Pool-Local BM25 Normalization
 
 The normalization denominator is the maximum BM25 score in the filtered
@@ -254,6 +257,103 @@ So the more correct V1 semantics are:
 - filter pooled candidates
 - normalize BM25 across the rows that still matter
 - compute the hybrid score once
+
+## V2 Final Score Shape
+
+The current settled design in `commons-dev` keeps the same candidate-pool
+strategy but upgrades the scoring shape in two ways:
+
+1. add vector confidence gating
+2. optionally add a bounded recency prior after semantic normalization
+
+The current vector gate is:
+
+```text
+if l2 <= 0.95: vector_conf = 1
+if l2 >= 1.18: vector_conf = 0
+otherwise:     linear decay from 1 to 0
+```
+
+The current semantic and final score shape is:
+
+```text
+vector_sim = clamp(1 - (l2^2 / 2), 0, 1)
+vector_component = vector_conf * sqrt(vector_sim)
+
+bm25_norm = bm25_score / max_bm25_score_in_pool
+bm25_component = 0.6 * bm25_norm
+
+semantic_score = (vector_component + bm25_component) / 1.6
+final_score = semantic_weight * semantic_score
+            + recency_weight * recency_score
+```
+
+This solves a real weakness in V1.
+
+V1 aligned score scales, but it still let weak semantic matches keep a small
+positive contribution even when the distance had already drifted into the
+measured background-overlap region.
+
+The V2 gate makes the semantic contribution behave more like evidence:
+
+- strong semantic neighbors keep full weight
+- borderline neighbors decay smoothly
+- background-distance rows stop contributing semantic score
+
+The semantic normalization step is also important. Once
+`vector_component + bm25_component` is divided by `1.6`, the optional recency
+prior can be added as a bounded tie-breaker instead of competing with an
+unnormalized hybrid magnitude.
+
+## Recency Prior
+
+The current serving design treats recency as an optional bounded prior, not as
+the main ranking signal.
+
+The generic shape is:
+
+```text
+recency_score = linear_decay(published_on, window_days)
+```
+
+where:
+
+- newly published rows are close to `1`
+- rows outside the time window decay to `0`
+- missing dates contribute `0`
+
+This is only appropriate for corpora where "slightly newer is usually better"
+is a defensible product prior.
+
+The current `commons-dev` choices are:
+
+- arXiv:
+  - `semantic_weight = 0.90`
+  - `recency_weight = 0.10`
+  - `window = 5 years`
+- PubMed:
+  - `semantic_weight = 0.95`
+  - `recency_weight = 0.05`
+  - `window = 5 years`
+
+These are intentionally conservative.
+
+- arXiv gets a stronger recency bias because new preprints often supersede
+  older drafts quickly.
+- PubMed gets a weaker bias because older landmark papers remain important for
+  much longer.
+
+So the design rule is:
+
+- keep recency bounded
+- keep semantic relevance dominant
+- use metadata-aware date normalization before computing any time prior
+
+For example, PubMed date metadata is often only year-level or year-month
+level. In the current serving implementation, that coarse metadata is first
+mapped to a representative date before computing the recency prior, so the
+system does not accidentally over-reward rows just because their date field is
+imprecise.
 
 ## arXiv Validation
 
@@ -328,9 +428,10 @@ It gives us a concrete baseline for:
 
 ## Reference SQL Prototype
 
-The current arXiv prototype is intentionally explicit. It keeps vector
-candidates, BM25 candidates, pooled identities, filter application, and final
-score computation visible in one statement.
+The current arXiv-style prototype below matches the settled V2 design more
+closely than the earlier V1 sketch. It keeps vector candidates, BM25
+candidates, pooled identities, filter application, semantic scoring, and the
+bounded recency prior visible in one statement.
 
 The query expects a client-side `psql` variable named `query_vector`.
 
@@ -342,7 +443,10 @@ WITH params AS (
         ARRAY[2.0, 1.0]::real[] AS field_weights,
         300::int4 AS vector_candidate_k,
         300::int4 AS bm25_candidate_k,
-        20::int4 AS final_k
+        20::int4 AS final_k,
+        0.90::double precision AS semantic_weight,
+        0.10::double precision AS recency_weight,
+        1825::int4 AS recency_window_days
 ),
 vector_candidates AS (
     SELECT
@@ -410,6 +514,7 @@ scored AS (
         d.title,
         d.categories,
         d.organizations,
+        d.publish_date,
         v.distance,
         b.score AS bm25_score,
         GREATEST(
@@ -422,28 +527,82 @@ scored AS (
             WHEN m.max_bm25_score > 0.0::real
                 THEN b.score / m.max_bm25_score
             ELSE 0.0::real
-        END AS bm25_norm
+        END AS bm25_norm,
+        CASE
+            WHEN v.distance IS NULL THEN 0.0::double precision
+            WHEN v.distance <= 0.95::real THEN 1.0::double precision
+            WHEN v.distance >= 1.18::real THEN 0.0::double precision
+            ELSE ((1.18::double precision - v.distance::double precision)
+                / 0.23::double precision)
+        END AS vector_conf
     FROM filtered_docs AS d
     LEFT JOIN vector_candidates AS v
       ON v.id = d.id
     LEFT JOIN bm25_candidates AS b
       ON b.id = d.id
     CROSS JOIN pool_max AS m
+),
+components AS (
+    SELECT
+        s.*,
+        COALESCE(
+            s.vector_conf * SQRT(s.vector_sim),
+            0.0::double precision
+        ) AS vector_component,
+        0.6::double precision
+            * COALESCE(s.bm25_norm::double precision, 0.0::double precision)
+            AS bm25_component,
+        CASE
+            WHEN s.publish_date IS NULL OR s.publish_date <= 0
+                THEN 0.0::double precision
+            ELSE GREATEST(
+                0.0::double precision,
+                1.0::double precision - (
+                    LEAST(
+                        GREATEST(
+                            (
+                                CURRENT_DATE
+                                - TO_DATE(
+                                    LPAD(s.publish_date::text, 8, '0'),
+                                    'YYYYMMDD'
+                                )
+                            )::double precision,
+                            0.0::double precision
+                        ),
+                        (SELECT recency_window_days FROM params)::double precision
+                    ) / (SELECT recency_window_days FROM params)::double precision
+                )
+            )
+        END AS recency_score
 )
 SELECT
-    s.id,
-    s.title,
-    s.distance,
-    s.bm25_score,
-    s.vector_sim,
-    s.bm25_norm,
+    c.id,
+    c.title,
+    c.distance,
+    c.bm25_score,
+    c.vector_sim,
+    c.vector_conf,
+    c.bm25_norm,
+    c.vector_component,
+    c.bm25_component,
     (
-        COALESCE(SQRT(s.vector_sim), 0.0::double precision)
-        + 0.6::double precision
-            * COALESCE(s.bm25_norm::double precision, 0.0::double precision)
-    ) AS hybrid_score
-FROM scored AS s
-ORDER BY hybrid_score DESC, s.id
+        (
+            c.vector_component + c.bm25_component
+        ) / 1.6::double precision
+    ) AS semantic_score,
+    c.recency_score,
+    (
+        (SELECT semantic_weight FROM params)::double precision
+            * (
+                (
+                    c.vector_component + c.bm25_component
+                ) / 1.6::double precision
+            )
+        + (SELECT recency_weight FROM params)::double precision
+            * c.recency_score
+    ) AS fusion_score
+FROM components AS c
+ORDER BY fusion_score DESC, c.id
 LIMIT (
     SELECT final_k
     FROM params
@@ -457,146 +616,6 @@ Suggested `psql` session shape:
 SET LOCAL jit = off;
 SET LOCAL vchordrq.probes = 100;
 ```
-
-The current V1 query can be extended into a provisional V2 by introducing
-`vector_conf` after `vector_sim` is available:
-
-```sql
-WITH scored2 AS (
-    SELECT
-        *,
-        CASE
-            WHEN distance IS NULL THEN 0.0::double precision
-            WHEN distance <= 0.95::real THEN 1.0::double precision
-            WHEN distance >= 1.18::real THEN 0.0::double precision
-            ELSE ((1.18::double precision - distance::double precision)
-                / 0.23::double precision)
-        END AS vector_conf
-    FROM scored
-)
-SELECT
-    id,
-    title,
-    distance,
-    bm25_score,
-    vector_sim,
-    bm25_norm,
-    sqrt(vector_sim) + 0.6 * bm25_norm AS v1_score,
-    vector_conf * sqrt(vector_sim) + 0.6 * bm25_norm AS v2_score
-FROM scored2
-ORDER BY v2_score DESC, id;
-```
-
-## What This V1 Does Not Solve Yet
-
-This is still an initial serving design. It does not yet solve:
-
-- adaptive candidate expansion
-- confidence-gated vector scoring
-- confidence-gated BM25 scoring
-- global BM25 calibration
-- dynamic weighting by query class
-- planner-independent packaged SQL helpers
-- extension-level formal API for this exact retrieval shape
-
-Those are later steps. They should be built on top of a validated use case,
-not invented before we have one.
-
-## Next-Step Plan: Confidence Gating And Calibration
-
-The most important weakness in V1 is that it only aligns score scales. It does
-not yet align confidence.
-
-That matters because both signals eventually lose meaning:
-
-- a vector match that is too far from the query should stop contributing
-- a BM25 match that is too weak inside the surviving candidate pool should
-  stop contributing
-
-Without that gating, the system keeps adding small positive evidence even when
-that evidence is not semantically trustworthy.
-
-### Vector Confidence Problem
-
-The arXiv probe already showed a visible separation between:
-
-- strong semantic neighbors around `l2 ~= 0.75` to `0.84`
-- random-background values around `l2 ~= 1.18+`
-
-That suggests a later score should not treat every positive
-`vector_sim = 1 - l2^2 / 2` value as equally meaningful.
-
-The next design step should introduce a confidence gate:
-
-```text
-vector_conf = gate(l2 or vector_sim)
-vector_component = vector_conf * sqrt(vector_sim)
-```
-
-The gate should be corpus-backed, not arbitrary. A practical first pass is:
-
-- high-confidence region
-- transition region
-- zero-contribution region
-
-For example:
-
-- if distance is clearly inside the semantic neighborhood, keep full weight
-- if distance is in the overlap band, decay smoothly
-- if distance is inside the background region, contribute `0`
-
-### BM25 Confidence Problem
-
-BM25 has a different failure mode.
-
-Its raw score is query-local, so the more useful question is not "what is the
-absolute BM25 score?" but rather "does this row still carry meaningful lexical
-evidence inside the final filtered pool?"
-
-That suggests a second gate:
-
-```text
-bm25_conf = gate(bm25_norm)
-bm25_component = bm25_conf * bm25_norm
-```
-
-The intuition is the same:
-
-- clear lexical winners should count
-- marginal tail hits should gradually lose weight
-- very weak lexical evidence should not keep adding positive score
-
-### V2 Shape
-
-The next candidate formula should therefore look more like:
-
-```text
-vector_sim = clamp(1 - (l2^2 / 2), 0, 1)
-vector_conf = gate(vector_sim or l2)
-
-bm25_norm = bm25_score / max_bm25_score_in_pool
-bm25_conf = gate(bm25_norm)
-
-hybrid_score =
-    vector_weight * vector_conf * sqrt(vector_sim)
-    + bm25_weight * bm25_conf * bm25_norm
-```
-
-This is a more meaningful direction than simply changing the top-level weights,
-because it decides when a signal should count at all.
-
-### Immediate Validation Plan
-
-The next implementation step should be:
-
-1. collect distance distributions for several arXiv and PubMed seed queries
-2. estimate a conservative background boundary for vector distance
-3. inspect BM25 normalized score tails inside filtered pools
-4. define one simple gated V2 formula
-5. compare V1 and V2 on the same query set before changing any API
-
-That keeps the next iteration empirical instead of turning score shaping into
-guesswork.
 
 ## First Calibration Pass
 
@@ -735,21 +754,81 @@ In particular:
 So the current `0.95 / 1.18` provisional gate remains a reasonable first
 cross-corpus starting point.
 
+## Tracking-Friendly Design
+
+One lesson from the implementation work is that hybrid ranking is much easier
+to debug when the query can expose its internal score components directly.
+
+The practical tracking design should therefore treat the following values as
+first-class diagnostics:
+
+- `vector_distance`
+- `bm25_score`
+- `vector_sim`
+- `vector_conf`
+- `bm25_norm`
+- `vector_component`
+- `bm25_component`
+- `semantic_score`
+- `recency_score`
+- `fusion_score`
+
+This does not mean every production query should always return every
+diagnostic. It means the SQL shape should make these components easy to expose
+in a debug mode without changing the ranking logic.
+
+### Recommended Debug Output
+
+The simplest design is:
+
+1. keep the serving query unchanged
+2. add a debug variant that returns the score components above
+3. make the final ordering still depend only on `fusion_score`
+
+That gives three operational benefits:
+
+- score regressions become inspectable row by row
+- candidate-budget changes can be reviewed without guessing
+- corpus-specific recency settings can be evaluated from real query output
+
+### Recommended Sampling / Audit Shape
+
+If query-level tracking is needed beyond interactive debugging, a lightweight
+trace record should capture:
+
+- query text
+- corpus
+- candidate budgets
+- top-k ids
+- top-k score components
+- timing metadata
+
+The key rule is to track enough to explain a ranking change, but not so much
+that the trace path becomes a second serving system.
+
+So the intended tracking design is:
+
+- no change to the core ranking formula
+- a debug/output surface that exposes score components cleanly
+- optional sampled audit rows for regression review
+
 ## Interim Conclusion
 
-The first calibration pass suggests:
+The current document-level hybrid design has converged enough to treat V2 as
+the working baseline:
 
-- vector confidence gating is worth keeping as the next iteration target
-- the first useful gain is on the vector side, not the BM25 side
-- BM25 tail gating needs more evidence because top-300 normalized BM25
-  candidates often remain in a relatively tight band
-- the provisional vector gate appears compatible with both arXiv and PubMed
+- candidate pooling stays the same
+- vector confidence gating is part of the settled formula
+- BM25 remains pool-local and lightly weighted
+- recency is a bounded optional prior, not a replacement for semantic ranking
 
-So the immediate next step should be:
+The remaining open work is no longer "what is V2?".
+The remaining open work is:
 
-1. keep the current V2 gate as a provisional vector-only calibration
-2. expand the comparison set
-3. delay BM25 confidence gating until broader evidence shows it is needed
+- candidate-budget tuning
+- whether BM25 tail gating is worth the added complexity
+- how much recency bias each corpus should actually keep
+- how to expose score internals cleanly for tracking and regression review
 
 ## Related Files
 
