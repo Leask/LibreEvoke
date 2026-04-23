@@ -40,6 +40,7 @@ Raw data used by this page:
 Feature-specific local checks:
 
 - [Hybrid Fusion Benchmark](reports/hybrid-fusion-benchmark.md)
+- [BM25v Oracle Harness](reports/bm25v-oracle-harness.md)
 
 Full raw per-task archives:
 

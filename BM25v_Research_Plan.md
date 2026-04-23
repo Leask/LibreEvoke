@@ -48,7 +48,8 @@ The first pass changed the implementation order:
 The remaining research gate is no longer "read more sources" by default. The
 next gate is empirical:
 
-- implement the benchmark/oracle harness;
+- extend the implemented benchmark/oracle harness with PostgreSQL-backed
+  baselines;
 - reproduce current BM25, vector, and hybrid baselines;
 - measure whether exact internal fusion materially reduces SQL materialization
   and candidate-window cost;
@@ -59,6 +60,13 @@ The benchmark/oracle design has been drafted in
 VectorChord/ANN pattern of recall-versus-throughput evaluation, but extends it
 with exact fused-ranking oracle checks, database filters, maintenance state,
 and branch-versus-`main` regression comparison.
+
+The initial executable harness is now available as
+`scripts/benchmark_bm25v_oracle.py`, with a focused smoke report at
+[docs/performance/reports/bm25v-oracle-harness.md](docs/performance/reports/bm25v-oracle-harness.md).
+It proves the exact fused-oracle contract on deterministic synthetic data and a
+BEIR-backed local slice. The remaining Phase 0 work is to wire PostgreSQL
+baselines and branch-versus-`main` comparison before Phase 1 implementation.
 
 ## Research Questions
 

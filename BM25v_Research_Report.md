@@ -143,7 +143,8 @@ not obviously compatible with certified score upper bounds.
 
 ### Phase 0: Benchmark And Oracle
 
-- Build exact brute-force oracle on small/medium data.
+- Build exact brute-force oracle on small/medium data. Initial pure-Python
+  harness exists in `scripts/benchmark_bm25v_oracle.py`.
 - Establish current BM25, VectorChord, and hybrid baselines.
 - Capture score components.
 
@@ -270,13 +271,16 @@ Proceed, but do not implement `USING bm25v` yet.
 
 The next concrete step should be:
 
-1. Build benchmark/oracle harness.
-2. Prototype exact internal fusion outside the full AM.
-3. Measure whether avoiding SQL candidate materialization is enough to justify
+1. Add PostgreSQL-backed BM25/vector/hybrid baselines to the implemented
+   benchmark/oracle harness.
+2. Add branch-versus-`main` regression comparison.
+3. Prototype exact internal fusion outside the full AM.
+4. Measure whether avoiding SQL candidate materialization is enough to justify
    the next phase.
-4. Only then attempt adaptive frontier and certified bounds.
+5. Only then attempt adaptive frontier and certified bounds.
 
 The benchmark/oracle guide now makes step 1 concrete. It requires exact fused
 top-k oracle output, VectorChord-style recall measurement, repeated local
 branch-versus-`main` runs, and database-specific operational metrics before
-BM25v implementation begins.
+BM25v implementation begins. The first executable harness and smoke report are
+in place; the remaining Phase 0 gap is PostgreSQL-backed comparison.

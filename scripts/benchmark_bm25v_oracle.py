@@ -1,0 +1,991 @@
+#!/usr/bin/env python3
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+import platform
+import random
+import re
+import statistics
+import subprocess
+import time
+import uuid
+from dataclasses import asdict
+from dataclasses import dataclass
+from dataclasses import replace
+from datetime import datetime
+from datetime import timezone
+from pathlib import Path
+from typing import Any
+
+
+DEFAULT_OUTPUT = Path(
+    'docs/performance/data/diagnostics/bm25v-oracle-current.json'
+)
+DEFAULT_CANDIDATE_KS = '3,10,50,100'
+DEFAULT_REPEATS = 10
+DEFAULT_DOCS = 5000
+DEFAULT_TOP_K = 10
+DEFAULT_SEED = 20260423
+DEFAULT_BEIR_DIR = Path(
+    '/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/beir_official'
+)
+DEFAULT_BEIR_DATASET = 'scifact'
+DEFAULT_QUERY_LIMIT = 50
+
+
+@dataclass(frozen=True)
+class Document:
+    doc_id: int
+    title_tokens: tuple[str, ...]
+    body_tokens: tuple[str, ...]
+    vector: tuple[float, ...]
+    year: int
+    category: str
+    deleted: bool = False
+
+
+@dataclass(frozen=True)
+class QuerySpec:
+    name: str
+    query_tokens: tuple[str, ...]
+    query_vector: tuple[float, ...]
+    title_weight: float = 2.0
+    body_weight: float = 1.0
+    bm25_weight: float = 1.0
+    vector_weight: float = 1.0
+    year_start: int | None = None
+    year_end: int | None = None
+    category: str | None = None
+    k: int = DEFAULT_TOP_K
+
+
+@dataclass(frozen=True)
+class FieldStats:
+    avgdl: float
+    dfs: dict[str, int]
+
+
+@dataclass(frozen=True)
+class Bm25Stats:
+    num_docs: int
+    fields: dict[str, FieldStats]
+
+
+@dataclass(frozen=True)
+class Hit:
+    doc_id: int
+    score: float
+    bm25_score: float
+    vector_score: float
+    bm25_norm: float
+    vector_norm: float
+    title_score: float
+    body_score: float
+    year: int
+    category: str
+
+
+@dataclass(frozen=True)
+class QueryResult:
+    query_name: str
+    k: int
+    hits: list[Hit]
+    all_hits: list[Hit]
+    elapsed_ms: float
+
+
+@dataclass(frozen=True)
+class CandidateWindowResult:
+    query_name: str
+    candidate_k: int
+    k: int
+    hits: list[Hit]
+    candidate_ids: list[int]
+    bm25_candidate_ids: list[int]
+    vector_candidate_ids: list[int]
+    elapsed_ms: float
+
+
+def percentile(values: list[float], q: float) -> float:
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    if len(ordered) == 1:
+        return ordered[0]
+    index = (len(ordered) - 1) * q
+    lower = math.floor(index)
+    upper = math.ceil(index)
+    if lower == upper:
+        return ordered[lower]
+    weight = index - lower
+    return ordered[lower] * (1.0 - weight) + ordered[upper] * weight
+
+
+def summarize_latencies(latencies_ms: list[float]) -> dict[str, float | int]:
+    if not latencies_ms:
+        return {
+            'count': 0,
+            'mean_ms': 0.0,
+            'p50_ms': 0.0,
+            'p95_ms': 0.0,
+            'p99_ms': 0.0,
+            'qps': 0.0,
+        }
+    mean_ms = statistics.fmean(latencies_ms)
+    return {
+        'count': len(latencies_ms),
+        'mean_ms': mean_ms,
+        'p50_ms': percentile(latencies_ms, 0.50),
+        'p95_ms': percentile(latencies_ms, 0.95),
+        'p99_ms': percentile(latencies_ms, 0.99),
+        'qps': 1000.0 / mean_ms if mean_ms > 0.0 else 0.0,
+    }
+
+
+def run_git(args: list[str]) -> str | None:
+    try:
+        result = subprocess.run(
+            ['git', *args],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+    except (FileNotFoundError, subprocess.CalledProcessError):
+        return None
+    value = result.stdout.strip()
+    return value or None
+
+
+def parse_candidate_ks(raw_value: str) -> list[int]:
+    values = [int(item.strip()) for item in raw_value.split(',') if item]
+    if not values:
+        raise ValueError('at least one candidate_k is required')
+    if any(value <= 0 for value in values):
+        raise ValueError('candidate_k values must be positive')
+    return values
+
+
+def active_documents(docs: list[Document]) -> list[Document]:
+    return [doc for doc in docs if not doc.deleted]
+
+
+def tokens_for_field(doc: Document, field_name: str) -> tuple[str, ...]:
+    if field_name == 'title':
+        return doc.title_tokens
+    if field_name == 'body':
+        return doc.body_tokens
+    raise ValueError(f'unknown field: {field_name}')
+
+
+def build_bm25_stats(docs: list[Document]) -> Bm25Stats:
+    indexed_docs = active_documents(docs)
+    fields: dict[str, FieldStats] = {}
+    for field_name in ('title', 'body'):
+        lengths: list[int] = []
+        dfs: dict[str, int] = {}
+        for doc in indexed_docs:
+            tokens = tokens_for_field(doc, field_name)
+            lengths.append(len(tokens))
+            for token in set(tokens):
+                dfs[token] = dfs.get(token, 0) + 1
+        avgdl = statistics.fmean(lengths) if lengths else 0.0
+        fields[field_name] = FieldStats(avgdl=avgdl, dfs=dfs)
+    return Bm25Stats(num_docs=len(indexed_docs), fields=fields)
+
+
+def bm25_idf(num_docs: int, doc_freq: int) -> float:
+    if num_docs <= 0 or doc_freq <= 0:
+        return 0.0
+    return math.log(1.0 + (num_docs - doc_freq + 0.5) / (doc_freq + 0.5))
+
+
+def bm25_field_score(
+    tokens: tuple[str, ...],
+    query_tokens: tuple[str, ...],
+    field_stats: FieldStats,
+    num_docs: int,
+    k1: float = 1.5,
+    b: float = 0.75,
+) -> float:
+    if not tokens or not query_tokens or field_stats.avgdl <= 0.0:
+        return 0.0
+    term_freqs: dict[str, int] = {}
+    for token in tokens:
+        term_freqs[token] = term_freqs.get(token, 0) + 1
+
+    score = 0.0
+    doc_len = float(len(tokens))
+    for query_token in query_tokens:
+        tf = term_freqs.get(query_token, 0)
+        if tf <= 0:
+            continue
+        idf = bm25_idf(num_docs, field_stats.dfs.get(query_token, 0))
+        norm = tf + k1 * (1.0 - b + b * doc_len / field_stats.avgdl)
+        score += idf * (tf * (k1 + 1.0)) / norm
+    return score
+
+
+def bm25_components(
+    doc: Document,
+    query: QuerySpec,
+    stats: Bm25Stats,
+) -> tuple[float, float, float]:
+    title_score = bm25_field_score(
+        doc.title_tokens,
+        query.query_tokens,
+        stats.fields['title'],
+        stats.num_docs,
+    )
+    body_score = bm25_field_score(
+        doc.body_tokens,
+        query.query_tokens,
+        stats.fields['body'],
+        stats.num_docs,
+    )
+    weighted = (
+        query.title_weight * title_score +
+        query.body_weight * body_score
+    )
+    return weighted, title_score, body_score
+
+
+def cosine_similarity(
+    left: tuple[float, ...],
+    right: tuple[float, ...],
+) -> float:
+    if len(left) != len(right):
+        raise ValueError('vector dimensions do not match')
+    dot = sum(a * b for a, b in zip(left, right))
+    left_norm = math.sqrt(sum(value * value for value in left))
+    right_norm = math.sqrt(sum(value * value for value in right))
+    if left_norm == 0.0 or right_norm == 0.0:
+        return 0.0
+    return dot / (left_norm * right_norm)
+
+
+def passes_filter(doc: Document, query: QuerySpec) -> bool:
+    if doc.deleted:
+        return False
+    if query.year_start is not None and doc.year < query.year_start:
+        return False
+    if query.year_end is not None and doc.year >= query.year_end:
+        return False
+    if query.category is not None and doc.category != query.category:
+        return False
+    return True
+
+
+def normalize_minmax(values: dict[int, float]) -> dict[int, float]:
+    if not values:
+        return {}
+    min_value = min(values.values())
+    max_value = max(values.values())
+    if math.isclose(min_value, max_value):
+        return {
+            doc_id: 1.0 if value > 0.0 else 0.0
+            for doc_id, value in values.items()
+        }
+    scale = max_value - min_value
+    return {
+        doc_id: (value - min_value) / scale
+        for doc_id, value in values.items()
+    }
+
+
+def rank_hits(hits: list[Hit], k: int | None = None) -> list[Hit]:
+    ranked = sorted(hits, key=lambda hit: (-hit.score, hit.doc_id))
+    return ranked[:k] if k is not None else ranked
+
+
+def exact_oracle(
+    docs: list[Document],
+    query: QuerySpec,
+    stats: Bm25Stats,
+) -> QueryResult:
+    started = time.perf_counter()
+    filtered_docs = [doc for doc in docs if passes_filter(doc, query)]
+
+    bm25_raw: dict[int, float] = {}
+    vector_raw: dict[int, float] = {}
+    title_raw: dict[int, float] = {}
+    body_raw: dict[int, float] = {}
+    by_doc_id: dict[int, Document] = {}
+
+    for doc in filtered_docs:
+        bm25_score, title_score, body_score = bm25_components(
+            doc,
+            query,
+            stats,
+        )
+        vector_score = cosine_similarity(doc.vector, query.query_vector)
+        bm25_raw[doc.doc_id] = bm25_score
+        vector_raw[doc.doc_id] = vector_score
+        title_raw[doc.doc_id] = title_score
+        body_raw[doc.doc_id] = body_score
+        by_doc_id[doc.doc_id] = doc
+
+    bm25_norm = normalize_minmax(bm25_raw)
+    vector_norm = normalize_minmax(vector_raw)
+    all_hits: list[Hit] = []
+
+    for doc_id, doc in by_doc_id.items():
+        final_score = (
+            query.bm25_weight * bm25_norm.get(doc_id, 0.0) +
+            query.vector_weight * vector_norm.get(doc_id, 0.0)
+        )
+        all_hits.append(
+            Hit(
+                doc_id=doc_id,
+                score=final_score,
+                bm25_score=bm25_raw[doc_id],
+                vector_score=vector_raw[doc_id],
+                bm25_norm=bm25_norm.get(doc_id, 0.0),
+                vector_norm=vector_norm.get(doc_id, 0.0),
+                title_score=title_raw[doc_id],
+                body_score=body_raw[doc_id],
+                year=doc.year,
+                category=doc.category,
+            )
+        )
+
+    ranked = rank_hits(all_hits)
+    elapsed_ms = (time.perf_counter() - started) * 1000.0
+    return QueryResult(
+        query_name=query.name,
+        k=query.k,
+        hits=ranked[:query.k],
+        all_hits=ranked,
+        elapsed_ms=elapsed_ms,
+    )
+
+
+def candidate_window(
+    docs: list[Document],
+    query: QuerySpec,
+    stats: Bm25Stats,
+    candidate_k: int,
+    exact: QueryResult,
+) -> CandidateWindowResult:
+    started = time.perf_counter()
+    filtered_docs = [doc for doc in docs if passes_filter(doc, query)]
+
+    bm25_rank: list[tuple[float, int]] = []
+    vector_rank: list[tuple[float, int]] = []
+    for doc in filtered_docs:
+        bm25_score, _, _ = bm25_components(doc, query, stats)
+        vector_score = cosine_similarity(doc.vector, query.query_vector)
+        bm25_rank.append((bm25_score, doc.doc_id))
+        vector_rank.append((vector_score, doc.doc_id))
+
+    bm25_candidate_ids = [
+        doc_id for _, doc_id in sorted(
+            bm25_rank,
+            key=lambda item: (-item[0], item[1]),
+        )[:candidate_k]
+    ]
+    vector_candidate_ids = [
+        doc_id for _, doc_id in sorted(
+            vector_rank,
+            key=lambda item: (-item[0], item[1]),
+        )[:candidate_k]
+    ]
+    candidate_ids = sorted(set(bm25_candidate_ids) | set(vector_candidate_ids))
+    candidate_set = set(candidate_ids)
+    hits = [hit for hit in exact.all_hits if hit.doc_id in candidate_set]
+    elapsed_ms = (time.perf_counter() - started) * 1000.0
+
+    return CandidateWindowResult(
+        query_name=query.name,
+        candidate_k=candidate_k,
+        k=query.k,
+        hits=hits[:query.k],
+        candidate_ids=candidate_ids,
+        bm25_candidate_ids=bm25_candidate_ids,
+        vector_candidate_ids=vector_candidate_ids,
+        elapsed_ms=elapsed_ms,
+    )
+
+
+def dcg(ids: list[int], gains: dict[int, float]) -> float:
+    total = 0.0
+    for index, doc_id in enumerate(ids, start=1):
+        total += gains.get(doc_id, 0.0) / math.log2(index + 1.0)
+    return total
+
+
+def quality_metrics(
+    exact: QueryResult,
+    candidate: CandidateWindowResult,
+) -> dict[str, Any]:
+    oracle_ids = [hit.doc_id for hit in exact.hits]
+    returned_ids = [hit.doc_id for hit in candidate.hits]
+    oracle_set = set(oracle_ids)
+    returned_set = set(returned_ids)
+    overlap = len(oracle_set & returned_set)
+    denominator = max(len(oracle_ids), 1)
+
+    gains = {hit.doc_id: max(hit.score, 0.0) for hit in exact.all_hits}
+    ideal_dcg = dcg(oracle_ids, gains)
+    ndcg = dcg(returned_ids, gains) / ideal_dcg if ideal_dcg > 0.0 else 1.0
+
+    returned_threshold = (
+        candidate.hits[-1].score
+        if len(candidate.hits) >= candidate.k and candidate.hits
+        else -math.inf
+    )
+    boundary_miss_ids = [
+        hit.doc_id
+        for hit in exact.all_hits
+        if hit.score >= returned_threshold and hit.doc_id not in returned_set
+    ]
+    oracle_rank = {doc_id: rank for rank, doc_id in enumerate(oracle_ids, 1)}
+    displacements: list[int] = []
+    for rank, doc_id in enumerate(returned_ids, 1):
+        if doc_id in oracle_rank:
+            displacements.append(abs(rank - oracle_rank[doc_id]))
+        else:
+            displacements.append(candidate.k)
+
+    return {
+        'recall_at_k': overlap / denominator,
+        'topk_overlap': overlap / denominator,
+        'ndcg_at_k': ndcg,
+        'oracle_miss_count': len(oracle_set - returned_set),
+        'boundary_miss_count': len(boundary_miss_ids),
+        'boundary_miss_ids': boundary_miss_ids[:20],
+        'mean_rank_displacement': (
+            statistics.fmean(displacements) if displacements else 0.0
+        ),
+        'candidate_count': len(candidate.candidate_ids),
+        'oracle_ids': oracle_ids,
+        'returned_ids': returned_ids,
+    }
+
+
+def hit_to_dict(hit: Hit) -> dict[str, Any]:
+    payload = asdict(hit)
+    for key, value in list(payload.items()):
+        if isinstance(value, float):
+            payload[key] = round(value, 8)
+    return payload
+
+
+def make_special_documents() -> list[Document]:
+    return [
+        Document(
+            1,
+            ('alpha',) * 12 + ('lexical',),
+            ('alpha',) * 8,
+            (-1.0, 0.0, 0.0),
+            2022,
+            'science',
+        ),
+        Document(
+            2,
+            ('alpha',) * 11 + ('lexical',),
+            ('alpha',) * 7,
+            (-0.9, 0.1, 0.0),
+            2022,
+            'science',
+        ),
+        Document(
+            3,
+            ('alpha',) * 10 + ('lexical',),
+            ('alpha',) * 6,
+            (-0.8, -0.1, 0.0),
+            2023,
+            'science',
+        ),
+        Document(
+            4,
+            ('semantic', 'vector'),
+            ('semantic', 'vector', 'near'),
+            (1.0, 0.0, 0.0),
+            2021,
+            'science',
+        ),
+        Document(
+            5,
+            ('semantic', 'vector'),
+            ('semantic', 'vector', 'near'),
+            (0.999, 0.035, 0.0),
+            2021,
+            'science',
+        ),
+        Document(
+            6,
+            ('semantic', 'vector'),
+            ('semantic', 'vector', 'near'),
+            (0.996, 0.08, 0.0),
+            2021,
+            'science',
+        ),
+        Document(
+            7,
+            ('alpha', 'balanced'),
+            ('alpha', 'balanced', 'semantic'),
+            (0.92, 0.39, 0.0),
+            2023,
+            'science',
+        ),
+    ]
+
+
+def make_generated_document(doc_id: int, rng: random.Random) -> Document:
+    topics = [
+        'alpha',
+        'beta',
+        'gamma',
+        'policy',
+        'medicine',
+        'climate',
+        'retrieval',
+        'vector',
+        'database',
+        'neural',
+    ]
+    category = ['science', 'medical', 'policy', 'engineering'][doc_id % 4]
+    year = 2019 + (doc_id % 7)
+    primary = topics[doc_id % len(topics)]
+    secondary = topics[(doc_id * 3) % len(topics)]
+    title_tokens = (
+        primary,
+        secondary,
+        category,
+        'study' if doc_id % 2 == 0 else 'note',
+    )
+    body_tokens = tuple(
+        topics[(doc_id + offset * 5) % len(topics)]
+        for offset in range(8 + (doc_id % 5))
+    )
+    angle = (doc_id * 0.017 + rng.random() * 0.003) % (2.0 * math.pi)
+    vector = (
+        math.cos(angle),
+        math.sin(angle),
+        ((doc_id % 17) - 8) / 8.0,
+    )
+    deleted = doc_id % 997 == 0
+    return Document(
+        doc_id=doc_id,
+        title_tokens=title_tokens,
+        body_tokens=body_tokens,
+        vector=vector,
+        year=year,
+        category=category,
+        deleted=deleted,
+    )
+
+
+def make_fixture(num_docs: int, seed: int) -> list[Document]:
+    if num_docs < 20:
+        raise ValueError('num_docs must be at least 20')
+    docs = make_special_documents()
+    rng = random.Random(seed)
+    for doc_id in range(len(docs) + 1, num_docs + 1):
+        docs.append(make_generated_document(doc_id, rng))
+    return docs
+
+
+def make_queries(k: int) -> list[QuerySpec]:
+    return [
+        QuerySpec(
+            name='balanced_alpha_candidate_window_miss',
+            query_tokens=('alpha',),
+            query_vector=(1.0, 0.0, 0.0),
+            title_weight=2.0,
+            body_weight=1.0,
+            bm25_weight=1.0,
+            vector_weight=1.0,
+            k=k,
+        ),
+        QuerySpec(
+            name='recent_science_alpha',
+            query_tokens=('alpha', 'retrieval'),
+            query_vector=(0.92, 0.39, 0.0),
+            title_weight=2.0,
+            body_weight=1.0,
+            bm25_weight=1.0,
+            vector_weight=1.0,
+            year_start=2022,
+            year_end=2025,
+            category='science',
+            k=k,
+        ),
+        QuerySpec(
+            name='policy_database',
+            query_tokens=('policy', 'database'),
+            query_vector=(0.1, 0.95, 0.2),
+            title_weight=1.5,
+            body_weight=1.0,
+            bm25_weight=1.2,
+            vector_weight=0.8,
+            category='policy',
+            k=k,
+        ),
+        QuerySpec(
+            name='medical_vector',
+            query_tokens=('medicine', 'neural'),
+            query_vector=(-0.4, 0.8, 0.1),
+            title_weight=1.0,
+            body_weight=1.4,
+            bm25_weight=0.9,
+            vector_weight=1.1,
+            category='medical',
+            k=k,
+        ),
+        QuerySpec(
+            name='engineering_retrieval',
+            query_tokens=('retrieval', 'vector', 'database'),
+            query_vector=(-0.8, -0.2, 0.4),
+            title_weight=1.0,
+            body_weight=1.0,
+            bm25_weight=1.0,
+            vector_weight=1.0,
+            year_start=2020,
+            k=k,
+        ),
+    ]
+
+
+TOKEN_RE = re.compile(r'[a-z0-9]+')
+
+
+def simple_tokenize(text: str) -> tuple[str, ...]:
+    tokens = TOKEN_RE.findall(text.lower())
+    return tuple(tokens) if tokens else ('empty',)
+
+
+def combine_beir_text(row: dict[str, Any]) -> tuple[str, str]:
+    title = str(row.get('title') or '').strip()
+    text = str(row.get('text') or '').strip()
+    return title, text
+
+
+def token_bucket(token: str, dim: int) -> tuple[int, float]:
+    digest = hashlib.blake2b(token.encode('utf-8'), digest_size=8).digest()
+    raw = int.from_bytes(digest, 'little', signed=False)
+    index = raw % dim
+    sign = 1.0 if (raw >> 8) & 1 else -1.0
+    weight = 0.5 + ((raw >> 16) % 1000) / 1000.0
+    return index, sign * weight
+
+
+def pseudo_vector(text: str, dim: int = 16) -> tuple[float, ...]:
+    values = [0.0] * dim
+    for token in simple_tokenize(text):
+        index, value = token_bucket(token, dim)
+        values[index] += value
+    norm = math.sqrt(sum(value * value for value in values))
+    if norm == 0.0:
+        return tuple(values)
+    return tuple(value / norm for value in values)
+
+
+def read_jsonl(path: Path, limit: int | None) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    with path.open('r', encoding='utf-8') as handle:
+        for line in handle:
+            if limit is not None and len(rows) >= limit:
+                break
+            if line.strip():
+                rows.append(json.loads(line))
+    return rows
+
+
+def load_beir_fixture(
+    datasets_dir: Path,
+    dataset: str,
+    docs_limit: int,
+    query_limit: int,
+) -> tuple[list[Document], list[QuerySpec], str]:
+    dataset_dir = datasets_dir / dataset
+    corpus_path = dataset_dir / 'corpus.jsonl'
+    queries_path = dataset_dir / 'queries.jsonl'
+    if not corpus_path.exists() or not queries_path.exists():
+        raise FileNotFoundError(
+            f'missing BEIR corpus or queries under {dataset_dir}'
+        )
+
+    corpus_rows = read_jsonl(corpus_path, docs_limit)
+    query_rows = read_jsonl(queries_path, query_limit)
+    docs: list[Document] = []
+    for index, row in enumerate(corpus_rows, start=1):
+        title, text = combine_beir_text(row)
+        title_tokens = simple_tokenize(title)
+        body_tokens = simple_tokenize(text)
+        combined = f'{title}\n{text}'
+        docs.append(
+            Document(
+                doc_id=index,
+                title_tokens=title_tokens,
+                body_tokens=body_tokens,
+                vector=pseudo_vector(combined),
+                year=2020 + (index % 5),
+                category='beir',
+                deleted=False,
+            )
+        )
+
+    queries: list[QuerySpec] = []
+    for index, row in enumerate(query_rows, start=1):
+        text = str(row.get('text') or '').strip()
+        queries.append(
+            QuerySpec(
+                name=f'beir_{dataset}_{index}',
+                query_tokens=simple_tokenize(text),
+                query_vector=pseudo_vector(text),
+                title_weight=1.5,
+                body_weight=1.0,
+                bm25_weight=1.0,
+                vector_weight=1.0,
+                k=DEFAULT_TOP_K,
+            )
+        )
+    return docs, queries, f'beir_{dataset}_pseudo_vector'
+
+
+def aggregate_quality(metrics: list[dict[str, Any]]) -> dict[str, Any]:
+    numeric_keys = [
+        'recall_at_k',
+        'topk_overlap',
+        'ndcg_at_k',
+        'oracle_miss_count',
+        'boundary_miss_count',
+        'mean_rank_displacement',
+        'candidate_count',
+    ]
+    aggregate: dict[str, Any] = {}
+    for key in numeric_keys:
+        values = [float(metric[key]) for metric in metrics]
+        aggregate[key] = statistics.fmean(values) if values else 0.0
+    aggregate['worst_recall_at_k'] = min(
+        (float(metric['recall_at_k']) for metric in metrics),
+        default=0.0,
+    )
+    aggregate['queries_with_misses'] = sum(
+        1 for metric in metrics if metric['oracle_miss_count'] > 0
+    )
+    return aggregate
+
+
+def run_benchmark(
+    docs: list[Document],
+    queries: list[QuerySpec],
+    candidate_ks: list[int],
+    repeats: int,
+) -> dict[str, Any]:
+    started = time.perf_counter()
+    stats = build_bm25_stats(docs)
+    build_ms = (time.perf_counter() - started) * 1000.0
+
+    exact_results: dict[str, QueryResult] = {}
+    exact_latencies: list[float] = []
+    for query in queries:
+        first = exact_oracle(docs, query, stats)
+        exact_results[query.name] = first
+        exact_latencies.append(first.elapsed_ms)
+        for _ in range(max(repeats - 1, 0)):
+            exact_latencies.append(exact_oracle(docs, query, stats).elapsed_ms)
+
+    candidate_payload: dict[str, Any] = {}
+    for candidate_k in candidate_ks:
+        candidate_latencies: list[float] = []
+        per_query: dict[str, Any] = {}
+        metrics: list[dict[str, Any]] = []
+        for query in queries:
+            exact = exact_results[query.name]
+            first = candidate_window(docs, query, stats, candidate_k, exact)
+            candidate_latencies.append(first.elapsed_ms)
+            metric = quality_metrics(exact, first)
+            metrics.append(metric)
+            per_query[query.name] = {
+                'quality': metric,
+                'hits': [hit_to_dict(hit) for hit in first.hits],
+                'candidate_ids': first.candidate_ids[:50],
+                'bm25_candidate_ids': first.bm25_candidate_ids[:50],
+                'vector_candidate_ids': first.vector_candidate_ids[:50],
+            }
+            for _ in range(max(repeats - 1, 0)):
+                repeat_result = candidate_window(
+                    docs,
+                    query,
+                    stats,
+                    candidate_k,
+                    exact,
+                )
+                candidate_latencies.append(repeat_result.elapsed_ms)
+        candidate_payload[str(candidate_k)] = {
+            'query': summarize_latencies(candidate_latencies),
+            'quality': aggregate_quality(metrics),
+            'queries': per_query,
+        }
+
+    exact_queries = {
+        query_name: {
+            'hits': [hit_to_dict(hit) for hit in result.hits],
+            'all_hit_count': len(result.all_hits),
+        }
+        for query_name, result in exact_results.items()
+    }
+    return {
+        'build': {
+            'oracle_prepare_ms': build_ms,
+            'index_bytes': None,
+        },
+        'oracle': {
+            'query': summarize_latencies(exact_latencies),
+            'queries': exact_queries,
+        },
+        'candidate_windows': candidate_payload,
+    }
+
+
+def dataset_payload(
+    docs: list[Document],
+    queries: list[QuerySpec],
+    dataset_name: str,
+) -> dict[str, Any]:
+    active = active_documents(docs)
+    categories = sorted({doc.category for doc in docs})
+    years = [doc.year for doc in docs]
+    return {
+        'name': dataset_name,
+        'documents': len(docs),
+        'active_documents': len(active),
+        'deleted_documents': len(docs) - len(active),
+        'queries': len(queries),
+        'vector_dim': len(docs[0].vector) if docs else 0,
+        'has_filters': any(
+            query.year_start is not None or
+            query.year_end is not None or
+            query.category is not None
+            for query in queries
+        ),
+        'has_qrels': False,
+        'categories': categories,
+        'year_min': min(years) if years else None,
+        'year_max': max(years) if years else None,
+    }
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description='Run the BM25v exact oracle and candidate-window harness.'
+    )
+    parser.add_argument(
+        '--dataset-mode',
+        default='synthetic',
+        choices=['synthetic', 'beir'],
+        help='Use the deterministic synthetic fixture or a local BEIR jsonl.',
+    )
+    parser.add_argument(
+        '--beir-dir',
+        type=Path,
+        default=DEFAULT_BEIR_DIR,
+        help='Directory containing BEIR dataset subdirectories.',
+    )
+    parser.add_argument(
+        '--beir-dataset',
+        default=DEFAULT_BEIR_DATASET,
+        help='BEIR dataset name used when --dataset-mode=beir.',
+    )
+    parser.add_argument(
+        '--query-limit',
+        type=int,
+        default=DEFAULT_QUERY_LIMIT,
+        help='Maximum BEIR queries to load in BEIR mode.',
+    )
+    parser.add_argument(
+        '--docs',
+        type=int,
+        default=DEFAULT_DOCS,
+        help='Synthetic document count or BEIR document limit.',
+    )
+    parser.add_argument(
+        '--k',
+        type=int,
+        default=DEFAULT_TOP_K,
+        help='Top-k for all generated queries.',
+    )
+    parser.add_argument(
+        '--candidate-ks',
+        default=DEFAULT_CANDIDATE_KS,
+        help='Comma-separated candidate window sizes to test.',
+    )
+    parser.add_argument(
+        '--repeats',
+        type=int,
+        default=DEFAULT_REPEATS,
+        help='Repeated timing runs per query.',
+    )
+    parser.add_argument(
+        '--seed',
+        type=int,
+        default=DEFAULT_SEED,
+        help='Seed for deterministic generated rows.',
+    )
+    parser.add_argument(
+        '--output',
+        type=Path,
+        default=DEFAULT_OUTPUT,
+        help='JSON output path.',
+    )
+    return parser.parse_args()
+
+
+def main() -> None:
+    args = parse_args()
+    candidate_ks = parse_candidate_ks(args.candidate_ks)
+    if args.dataset_mode == 'beir':
+        docs, queries, dataset_name = load_beir_fixture(
+            args.beir_dir,
+            args.beir_dataset,
+            args.docs,
+            args.query_limit,
+        )
+        queries = [
+            replace(query, k=args.k)
+            for query in queries
+        ]
+    else:
+        docs = make_fixture(args.docs, args.seed)
+        queries = make_queries(args.k)
+        dataset_name = 'bm25v_deterministic_fixture'
+    benchmark = run_benchmark(docs, queries, candidate_ks, args.repeats)
+
+    payload = {
+        'run_id': str(uuid.uuid4()),
+        'git_commit': run_git(['rev-parse', 'HEAD']),
+        'branch': run_git(['branch', '--show-current']),
+        'started_at': datetime.now(timezone.utc).isoformat(),
+        'host': platform.node(),
+        'platform': platform.platform(),
+        'python': platform.python_version(),
+        'postgres_version': None,
+        'dataset': dataset_payload(docs, queries, dataset_name),
+        'engine': {
+            'name': 'bm25v_oracle_python',
+            'version': 'phase0',
+            'parameters': {
+                'bm25_method': 'lucene_like',
+                'k1': 1.5,
+                'b': 0.75,
+                'fusion': 'weighted_minmax_score',
+                'candidate_ks': candidate_ks,
+                'repeats': args.repeats,
+                'seed': args.seed,
+            },
+        },
+        **benchmark,
+    }
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(json.dumps(payload, indent=2) + '\n', 'utf-8')
+    print(json.dumps(payload, indent=2))
+
+
+if __name__ == '__main__':
+    main()

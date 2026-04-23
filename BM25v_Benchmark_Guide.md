@@ -4,6 +4,9 @@ Status: working benchmark design
 
 Branch: `bm25v`
 
+Phase 0 smoke report:
+[docs/performance/reports/bm25v-oracle-harness.md](docs/performance/reports/bm25v-oracle-harness.md)
+
 ## Purpose
 
 BM25v should not move into implementation until the benchmark and oracle layer
@@ -458,13 +461,14 @@ The first code step should be a benchmark/oracle harness, not BM25v indexing.
 
 Recommended deliverables:
 
-1. `scripts/benchmark_bm25v_oracle.py`
-2. deterministic Tier 0 fixture;
-3. Tier 1 BEIR-based local benchmark with synthetic vectors;
-4. exact fused oracle implementation;
-5. JSON output compatible with this guide;
-6. comparison runner for current branch versus `main`;
-7. documentation under `docs/performance` once the first real results exist.
+1. `scripts/benchmark_bm25v_oracle.py` (implemented)
+2. deterministic Tier 0 fixture (implemented)
+3. Tier 1 BEIR-based local benchmark with synthetic vectors (implemented)
+4. exact fused oracle implementation (implemented)
+5. JSON output compatible with this guide (implemented)
+6. comparison runner for current branch versus `main` (pending)
+7. documentation under `docs/performance` once the first real results exist
+   (implemented)
 
 The first benchmark should prove:
 
