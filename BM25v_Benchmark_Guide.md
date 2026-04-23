@@ -107,6 +107,9 @@ Current implementation status:
   `executemany` path;
 - the matching GIST1M 100k direct-source check loads in about 150 seconds,
   down from about 242-248 seconds in the earlier JSONL fixture baseline;
+- the Phase 1 exact internal-fusion prototype is now implemented in the oracle
+  harness; the first FiQA run is exact but slower than the materializing oracle
+  because current minmax fusion requires two passes;
 - LAION 5M/100M/400M and DEEP-1B are no longer blocked on ingestion semantics;
   the remaining work is acquiring their public source files, reducing large
   fixture-load overhead, and running scale-budgeted local fixtures.
@@ -603,7 +606,9 @@ Recommended deliverables:
     vector baselines (implemented)
 14. direct HDF5/BigANN vector-source runner mode for vector-only baselines
     (implemented)
-15. documentation under `docs/performance` once the first real results exist
+15. Phase 1 exact internal-fusion prototype in the oracle harness
+    (implemented)
+16. documentation under `docs/performance` once the first real results exist
     (implemented)
 
 The first benchmark should prove:

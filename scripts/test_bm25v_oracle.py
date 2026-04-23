@@ -425,6 +425,39 @@ def test_vector_source_fbin_path() -> None:
         )
 
 
+def test_internal_fusion_matches_exact_oracle() -> None:
+    docs = oracle.make_fixture(300, oracle.DEFAULT_SEED)
+    stats = oracle.build_bm25_stats(docs)
+    for query in oracle.make_queries(10):
+        exact = oracle.exact_oracle(
+            docs,
+            query,
+            stats,
+            oracle.DEFAULT_VECTOR_METRIC,
+        )
+        internal = oracle.internal_fusion_exact(
+            docs,
+            query,
+            stats,
+            oracle.DEFAULT_VECTOR_METRIC,
+        )
+        exact_ids = [hit.doc_id for hit in exact.hits]
+        internal_ids = [hit.doc_id for hit in internal.hits]
+
+        assert_true(
+            internal_ids == exact_ids,
+            f'internal fusion ids differ for {query.name}',
+        )
+        assert_true(
+            internal.scored_documents == len(exact.all_hits),
+            'internal fusion should score every filtered exact row',
+        )
+        assert_true(
+            internal.passes == 2,
+            'internal fusion prototype should use two exact passes',
+        )
+
+
 def main() -> None:
     test_candidate_window_miss()
     test_filtered_query_contract()
@@ -433,6 +466,7 @@ def main() -> None:
     test_fixture_jsonl_lexical_only_path()
     test_fixture_jsonl_l2_vector_metric_path()
     test_vector_source_fbin_path()
+    test_internal_fusion_matches_exact_oracle()
     print('bm25v oracle smoke tests passed')
 
 

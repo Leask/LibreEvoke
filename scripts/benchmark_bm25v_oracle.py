@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import heapq
 import hashlib
 import json
 import math
@@ -120,6 +121,19 @@ class CandidateWindowResult:
     bm25_candidate_ids: list[int]
     vector_candidate_ids: list[int]
     elapsed_ms: float
+    candidate_count: int | None = None
+
+
+@dataclass(frozen=True)
+class InternalFusionResult:
+    query_name: str
+    k: int
+    hits: list[Hit]
+    elapsed_ms: float
+    scanned_documents: int
+    scored_documents: int
+    exact_rerank_count: int
+    passes: int
 
 
 def validate_vector_metric(value: str) -> str:
@@ -481,6 +495,155 @@ def exact_oracle(
     )
 
 
+def update_range(
+    current: tuple[float, float] | None,
+    value: float,
+) -> tuple[float, float]:
+    if current is None:
+        return value, value
+    return min(current[0], value), max(current[1], value)
+
+
+def normalize_range_value(
+    value: float,
+    raw_range: tuple[float, float] | None,
+    *,
+    higher_is_better: bool,
+) -> float:
+    if raw_range is None:
+        return 0.0
+    min_value, max_value = raw_range
+    if math.isclose(min_value, max_value):
+        if higher_is_better:
+            return 1.0 if value > 0.0 else 0.0
+        return 1.0 if math.isfinite(value) else 0.0
+    scale = max_value - min_value
+    if higher_is_better:
+        return (value - min_value) / scale
+    return (max_value - value) / scale
+
+
+def raw_components_for_doc(
+    doc: Document,
+    query: QuerySpec,
+    stats: Bm25Stats,
+    vector_metric: str,
+    *,
+    lexical_enabled: bool,
+    vector_enabled: bool,
+) -> tuple[float, float, float, float]:
+    if lexical_enabled:
+        bm25_score, title_score, body_score = bm25_components(
+            doc,
+            query,
+            stats,
+        )
+    else:
+        bm25_score = 0.0
+        title_score = 0.0
+        body_score = 0.0
+    vector_score = (
+        vector_raw_value(doc.vector, query.query_vector, vector_metric)
+        if vector_enabled
+        else 0.0
+    )
+    return bm25_score, vector_score, title_score, body_score
+
+
+def internal_fusion_exact(
+    docs: list[Document],
+    query: QuerySpec,
+    stats: Bm25Stats,
+    vector_metric: str,
+) -> InternalFusionResult:
+    started = time.perf_counter()
+    lexical_enabled = has_lexical_component(query)
+    vector_enabled = has_vector_component(query)
+    vector_higher = vector_metric_higher_is_better(vector_metric)
+    bm25_range: tuple[float, float] | None = None
+    vector_range: tuple[float, float] | None = None
+    scanned_documents = 0
+    scored_documents = 0
+
+    for doc in docs:
+        scanned_documents += 1
+        if not passes_filter(doc, query):
+            continue
+        scored_documents += 1
+        bm25_score, vector_score, _, _ = raw_components_for_doc(
+            doc,
+            query,
+            stats,
+            vector_metric,
+            lexical_enabled=lexical_enabled,
+            vector_enabled=vector_enabled,
+        )
+        bm25_range = update_range(bm25_range, bm25_score)
+        vector_range = update_range(vector_range, vector_score)
+
+    heap: list[tuple[tuple[float, int], Hit]] = []
+    for doc in docs:
+        if not passes_filter(doc, query):
+            continue
+        bm25_score, vector_score, title_score, body_score = (
+            raw_components_for_doc(
+                doc,
+                query,
+                stats,
+                vector_metric,
+                lexical_enabled=lexical_enabled,
+                vector_enabled=vector_enabled,
+            )
+        )
+        bm25_norm = normalize_range_value(
+            bm25_score,
+            bm25_range,
+            higher_is_better=True,
+        )
+        vector_norm = normalize_range_value(
+            vector_score,
+            vector_range,
+            higher_is_better=vector_higher,
+        )
+        final_score = (
+            query.bm25_weight * bm25_norm +
+            query.vector_weight * vector_norm
+        )
+        hit = Hit(
+            doc_id=doc.doc_id,
+            score=final_score,
+            bm25_score=bm25_score,
+            vector_score=vector_score,
+            bm25_norm=bm25_norm,
+            vector_norm=vector_norm,
+            title_score=title_score,
+            body_score=body_score,
+            year=doc.year,
+            category=doc.category,
+        )
+        heap_key = (final_score, -doc.doc_id)
+        if len(heap) < query.k:
+            heapq.heappush(heap, (heap_key, hit))
+        elif heap_key > heap[0][0]:
+            heapq.heapreplace(heap, (heap_key, hit))
+
+    hits = sorted(
+        (item[1] for item in heap),
+        key=lambda hit: (-hit.score, hit.doc_id),
+    )
+    elapsed_ms = (time.perf_counter() - started) * 1000.0
+    return InternalFusionResult(
+        query_name=query.name,
+        k=query.k,
+        hits=hits,
+        elapsed_ms=elapsed_ms,
+        scanned_documents=scanned_documents,
+        scored_documents=scored_documents,
+        exact_rerank_count=scored_documents,
+        passes=2,
+    )
+
+
 def candidate_window(
     docs: list[Document],
     query: QuerySpec,
@@ -591,7 +754,11 @@ def quality_metrics(
         'mean_rank_displacement': (
             statistics.fmean(displacements) if displacements else 0.0
         ),
-        'candidate_count': len(candidate.candidate_ids),
+        'candidate_count': (
+            candidate.candidate_count
+            if candidate.candidate_count is not None
+            else len(candidate.candidate_ids)
+        ),
         'oracle_ids': oracle_ids,
         'returned_ids': returned_ids,
     }
@@ -1296,12 +1463,52 @@ def aggregate_quality(metrics: list[dict[str, Any]]) -> dict[str, Any]:
     return aggregate
 
 
+def internal_fusion_candidate(
+    result: InternalFusionResult,
+) -> CandidateWindowResult:
+    returned_ids = [hit.doc_id for hit in result.hits]
+    return CandidateWindowResult(
+        query_name=result.query_name,
+        candidate_k=result.scored_documents,
+        k=result.k,
+        hits=result.hits,
+        candidate_ids=returned_ids,
+        bm25_candidate_ids=[],
+        vector_candidate_ids=[],
+        elapsed_ms=result.elapsed_ms,
+        candidate_count=result.scored_documents,
+    )
+
+
+def aggregate_executor(metrics: list[dict[str, int]]) -> dict[str, float | int]:
+    if not metrics:
+        return {
+            'mean_scanned_documents': 0.0,
+            'mean_scored_documents': 0.0,
+            'mean_exact_rerank_count': 0.0,
+            'passes': 0,
+        }
+    return {
+        'mean_scanned_documents': statistics.fmean(
+            metric['scanned_documents'] for metric in metrics
+        ),
+        'mean_scored_documents': statistics.fmean(
+            metric['scored_documents'] for metric in metrics
+        ),
+        'mean_exact_rerank_count': statistics.fmean(
+            metric['exact_rerank_count'] for metric in metrics
+        ),
+        'passes': max(metric['passes'] for metric in metrics),
+    }
+
+
 def run_benchmark(
     docs: list[Document],
     queries: list[QuerySpec],
     candidate_ks: list[int],
     repeats: int,
     vector_metric: str,
+    include_internal_fusion: bool = False,
 ) -> dict[str, Any]:
     started = time.perf_counter()
     stats = build_bm25_stats(docs)
@@ -1359,6 +1566,51 @@ def run_benchmark(
             'queries': per_query,
         }
 
+    internal_payload = None
+    if include_internal_fusion:
+        internal_latencies: list[float] = []
+        internal_metrics: list[dict[str, Any]] = []
+        executor_metrics: list[dict[str, int]] = []
+        internal_queries: dict[str, Any] = {}
+        for query in queries:
+            exact = exact_results[query.name]
+            first = internal_fusion_exact(
+                docs,
+                query,
+                stats,
+                vector_metric,
+            )
+            internal_latencies.append(first.elapsed_ms)
+            candidate = internal_fusion_candidate(first)
+            metric = quality_metrics(exact, candidate)
+            internal_metrics.append(metric)
+            executor = {
+                'scanned_documents': first.scanned_documents,
+                'scored_documents': first.scored_documents,
+                'exact_rerank_count': first.exact_rerank_count,
+                'passes': first.passes,
+            }
+            executor_metrics.append(executor)
+            internal_queries[query.name] = {
+                'quality': metric,
+                'executor': executor,
+                'hits': [hit_to_dict(hit) for hit in first.hits],
+            }
+            for _ in range(max(repeats - 1, 0)):
+                repeat_result = internal_fusion_exact(
+                    docs,
+                    query,
+                    stats,
+                    vector_metric,
+                )
+                internal_latencies.append(repeat_result.elapsed_ms)
+        internal_payload = {
+            'query': summarize_latencies(internal_latencies),
+            'quality': aggregate_quality(internal_metrics),
+            'executor': aggregate_executor(executor_metrics),
+            'queries': internal_queries,
+        }
+
     exact_queries = {
         query_name: {
             'hits': [hit_to_dict(hit) for hit in result.hits],
@@ -1366,7 +1618,7 @@ def run_benchmark(
         }
         for query_name, result in exact_results.items()
     }
-    return {
+    payload = {
         'build': {
             'oracle_prepare_ms': build_ms,
             'index_bytes': None,
@@ -1377,6 +1629,9 @@ def run_benchmark(
         },
         'candidate_windows': candidate_payload,
     }
+    if internal_payload is not None:
+        payload['internal_fusion'] = internal_payload
+    return payload
 
 
 def dataset_payload(
@@ -1421,6 +1676,10 @@ def trim_benchmark_detail(payload: dict[str, Any]) -> dict[str, Any]:
     oracle_section = payload.get('oracle')
     if isinstance(oracle_section, dict):
         oracle_section.pop('queries', None)
+
+    internal = payload.get('internal_fusion')
+    if isinstance(internal, dict):
+        internal.pop('queries', None)
 
     windows = payload.get('candidate_windows')
     if isinstance(windows, dict):
@@ -1573,6 +1832,11 @@ def parse_args() -> argparse.Namespace:
         choices=VALID_OUTPUT_DETAILS,
         help='Use summary to omit per-query hits from the JSON output.',
     )
+    parser.add_argument(
+        '--include-internal-fusion',
+        action='store_true',
+        help='Measure the Phase 1 exact internal-fusion prototype.',
+    )
     return parser.parse_args()
 
 
@@ -1586,6 +1850,7 @@ def main() -> None:
         candidate_ks,
         args.repeats,
         vector_metric,
+        include_internal_fusion=args.include_internal_fusion,
     )
 
     payload = {
@@ -1610,6 +1875,7 @@ def main() -> None:
                 'repeats': args.repeats,
                 'seed': args.seed,
                 'vector_metric': vector_metric,
+                'include_internal_fusion': args.include_internal_fusion,
             },
         },
         **benchmark,

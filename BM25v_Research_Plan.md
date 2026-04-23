@@ -132,6 +132,9 @@ Current practical status:
   without changing query semantics;
 - the matching GIST1M 100k direct-source check loads in about 150 seconds,
   down from about 242-248 seconds in the earlier JSONL fixture baseline;
+- the Phase 1 exact internal-fusion prototype is now implemented in the oracle
+  harness; the first FiQA run is exact but slower than the materializing oracle
+  because current minmax fusion requires two passes;
 - the remaining blocker for LAION and DEEP is acquiring their public source
   files and budgeting larger local runs, not score semantics.
 

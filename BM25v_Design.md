@@ -107,6 +107,14 @@ Only after that should BM25v become a PostgreSQL physical index AM.
 This ordering reduces risk. A full AM without a proven ranking and benchmark
 contract would make the hardest part harder to debug.
 
+The first Phase 1 Python prototype is exact but intentionally conservative:
+with current minmax score fusion it needs one pass to collect global raw-score
+ranges and a second pass to maintain the final top-k heap. This confirms that
+normalization is not just an API detail. Before moving V1 into C, BM25v must
+choose between making the two-pass exact executor cheap enough or introducing
+a score normalization contract that can support single-pass streaming top-k
+without changing ranking semantics unexpectedly.
+
 ## Non-Goals
 
 BM25v should not replace the existing `psql_bm25s` BM25 index.

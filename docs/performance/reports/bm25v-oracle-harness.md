@@ -1,6 +1,6 @@
 # BM25v Oracle Harness
 
-Status: Phase 0 smoke complete
+Status: Phase 1 internal-fusion prototype started
 
 Branch: `bm25v`
 
@@ -23,6 +23,7 @@ The harness currently supports:
 - deterministic pseudo-vector generation for BEIR rows;
 - exact vector scoring by cosine similarity;
 - exact weighted fused-score oracle;
+- exact internal-fusion prototype with streaming top-k;
 - candidate-window simulation;
 - filter checks for synthetic queries;
 - JSON output with latency and quality sections.
@@ -70,6 +71,23 @@ python3 scripts/benchmark_bm25v_oracle.py \
   --output /tmp/bm25v_oracle_beir_scifact.json
 ```
 
+Phase 1 internal-fusion prototype run:
+
+```bash
+python3 scripts/benchmark_bm25v_oracle.py \
+  --dataset-mode fixture-jsonl \
+  --fixture-docs /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard/beir-fiqa-bge-m3/docs.jsonl \
+  --fixture-queries /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard/beir-fiqa-bge-m3/queries.jsonl \
+  --docs 500 \
+  --query-limit 25 \
+  --vector-metric auto \
+  --candidate-ks 20,50 \
+  --repeats 3 \
+  --include-internal-fusion \
+  --output-detail summary \
+  --output /tmp/bm25v_fiqa_internal_fusion.json
+```
+
 ## Smoke Results
 
 ### Synthetic Fixture
@@ -115,24 +133,62 @@ Exact oracle latency:
 
 - mean: `19.6083 ms`
 
+### Phase 1: FiQA Internal-Fusion Prototype
+
+Shape:
+
+- fixture: `beir-fiqa-bge-m3`
+- documents: `500`
+- queries: `25`
+- repeats: `3`
+- candidate windows: `20`, `50`
+- vector metric: `cosine`
+
+Observed results:
+
+| executor | mean latency | p95 latency | mean recall@k | mean NDCG@k | queries with misses |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| exact oracle | `40.8470 ms` | `41.9537 ms` | `1.0000` | `1.0000` | `0/25` |
+| candidate window `20` | `40.5118 ms` | `41.5372 ms` | `0.9920` | `0.9998` | `2/25` |
+| candidate window `50` | `40.4215 ms` | `41.9776 ms` | `1.0000` | `1.0000` | `0/25` |
+| internal fusion exact | `80.3539 ms` | `83.1231 ms` | `1.0000` | `1.0000` | `0/25` |
+
+Internal-fusion executor counters:
+
+- mean scanned documents: `500`
+- mean scored documents: `500`
+- mean exact rerank count: `500`
+- passes: `2`
+
+Interpretation:
+
+- The internal-fusion prototype proves the exact top-k contract without fixed
+  candidate-window misses.
+- The current prototype is intentionally two-pass because exact minmax score
+  fusion needs global raw-score ranges before final score comparison.
+- This is slower than the one-pass materializing exact oracle at this size.
+  The result is useful because it exposes the next design constraint: Phase 1
+  needs either a C implementation that makes the two passes cheap, or a
+  normalization mode that does not require global minmax before streaming
+  top-k can be profitable.
+
 ## Current Limitations
 
 - The BEIR mode uses deterministic pseudo-vectors generated from text hashes.
   It is useful for oracle mechanics, not for external semantic-quality claims.
-- PostgreSQL extension execution is not wired into this harness yet.
-- The branch-versus-`main` comparison runner is still pending.
+- PostgreSQL comparison and branch-versus-`main` runners now exist separately.
 - No certified pruning is implemented yet; candidate-window miss detection is
   deliberately approximate-mode analysis.
+- The first internal-fusion prototype is exact but not yet faster than the
+  materializing oracle because current minmax fusion requires two exact passes.
 
 ## Next Step
 
-The next development step is to add a PostgreSQL-backed comparison mode:
+The next development step is to test Phase 1 executor variants:
 
-- load the same fixture into a temporary database;
-- create current `psql_bm25s` indexes;
-- run current BM25 and hybrid helpers;
-- compare SQL results against this exact fused oracle;
-- emit the same JSON quality schema.
-
-After that, the benchmark can become the gate for the Phase 1 exact internal
-fusion prototype.
+- keep the exact two-pass minmax executor as the correctness reference;
+- add a single-pass fixed-normalization executor to quantify whether the
+  normalization contract is the bottleneck;
+- only move the executor into C after the benchmark shows which normalization
+  contract can actually beat SQL materialization without losing ranking
+  correctness.
