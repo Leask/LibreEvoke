@@ -79,8 +79,9 @@ Branch-versus-`main` regression automation is available as
 The PostgreSQL runner now also supports `--vector-source pgvector-exact` as an
 exact dense-vector control and `--vector-source vectorchord-rq` for hosts with
 the `vchord` extension installed. The local development machine now has
-`vchord 1.1.1` installed and measured. The remaining Phase 0 work is to add
-realistic embedding/query slices before Phase 1 implementation.
+`vchord 1.1.1` installed and measured. The runners now also support
+`--dataset-mode sql-slice`, so the remaining Phase 0 work is to run realistic
+arXiv/PubMed/policy embedding and query slices before Phase 1 implementation.
 
 ## Research Questions
 
@@ -164,7 +165,8 @@ Tasks:
 Deliverables:
 
 - `BM25v_Benchmark_Guide.md` (drafted)
-- initial exact brute-force evaluator for small/medium data
+- initial exact brute-force evaluator for small/medium data (implemented)
+- PostgreSQL comparison runner with SQL-slice input (implemented)
 - baseline result table
 
 ## Track 1: Classical Sparse Top-K Retrieval

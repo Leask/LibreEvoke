@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import json
 import math
+import os
 import platform
 import random
 import re
@@ -35,6 +36,7 @@ DEFAULT_BEIR_DIR = Path(
 )
 DEFAULT_BEIR_DATASET = 'scifact'
 DEFAULT_QUERY_LIMIT = 50
+DEFAULT_SQL_DSN = os.environ.get('BM25V_SOURCE_DSN', 'dbname=postgres')
 
 
 @dataclass(frozen=True)
@@ -696,6 +698,114 @@ def read_jsonl(path: Path, limit: int | None) -> list[dict[str, Any]]:
     return rows
 
 
+def parse_vector_value(value: Any) -> tuple[float, ...]:
+    if isinstance(value, (list, tuple)):
+        return tuple(float(item) for item in value)
+    text = str(value or '').strip()
+    if not text:
+        raise ValueError('empty vector value')
+    if text[0] in '[{' and text[-1:] in ']}':
+        text = text[1:-1]
+    values = [
+        float(item.strip())
+        for item in text.split(',')
+        if item.strip()
+    ]
+    if not values:
+        raise ValueError('vector value did not contain any dimensions')
+    return tuple(values)
+
+
+def sql_query_text(raw_query: str) -> str:
+    query = raw_query.strip()
+    if query.endswith(';'):
+        query = query[:-1]
+    if not query:
+        raise ValueError('--sql-query is required for sql-slice mode')
+    return query
+
+
+def query_specs_from_docs(
+    docs: list[Document],
+    k: int,
+    query_limit: int,
+) -> list[QuerySpec]:
+    active = active_documents(docs)
+    if not active:
+        raise ValueError('cannot build query specs from an empty document set')
+    limit = max(min(query_limit, len(active)), 1)
+    step = max(len(active) // limit, 1)
+    sampled = active[::step][:limit]
+    queries: list[QuerySpec] = []
+    for index, doc in enumerate(sampled, start=1):
+        tokens = doc.title_tokens
+        if tokens == ('empty',):
+            tokens = doc.body_tokens[:8]
+        queries.append(
+            QuerySpec(
+                name=f'sql_slice_doc_{doc.doc_id}_{index}',
+                query_tokens=tokens[:8],
+                query_vector=doc.vector,
+                title_weight=2.0,
+                body_weight=1.0,
+                bm25_weight=1.0,
+                vector_weight=1.0,
+                k=k,
+            )
+        )
+    return queries
+
+
+def load_sql_slice_fixture(
+    dsn: str,
+    source_query: str,
+    docs_limit: int,
+    query_limit: int,
+    k: int,
+) -> tuple[list[Document], list[QuerySpec], str]:
+    try:
+        import psycopg
+        from psycopg.rows import dict_row
+    except ImportError as exc:
+        raise RuntimeError(
+            'sql-slice mode requires psycopg to be installed'
+        ) from exc
+
+    wrapped_query = sql_query_text(source_query)
+    rows: list[dict[str, Any]]
+    with psycopg.connect(dsn, row_factory=dict_row) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                'SELECT * FROM '
+                f'({wrapped_query}) AS bm25v_source LIMIT {int(docs_limit)}'
+            )
+            rows = list(cur.fetchall())
+
+    docs: list[Document] = []
+    for index, row in enumerate(rows, start=1):
+        doc_id = int(row.get('doc_id') or row.get('id') or index)
+        title = str(row.get('title') or '')
+        body = str(row.get('body') or row.get('abstract') or '')
+        vector = parse_vector_value(row.get('vector'))
+        year = int(row.get('year') or 2020)
+        category = str(row.get('category') or 'sql-slice')
+        docs.append(
+            Document(
+                doc_id=doc_id,
+                title_tokens=simple_tokenize(title),
+                body_tokens=simple_tokenize(body),
+                vector=vector,
+                year=year,
+                category=category,
+                deleted=False,
+            )
+        )
+    if not docs:
+        raise ValueError('sql-slice source query returned no rows')
+    queries = query_specs_from_docs(docs, k, query_limit)
+    return docs, queries, 'sql_slice'
+
+
 def load_beir_fixture(
     datasets_dir: Path,
     dataset: str,
@@ -746,6 +856,31 @@ def load_beir_fixture(
             )
         )
     return docs, queries, f'beir_{dataset}_pseudo_vector'
+
+
+def load_dataset_from_args(args: argparse.Namespace) -> tuple[
+    list[Document],
+    list[QuerySpec],
+    str,
+]:
+    if args.dataset_mode == 'beir':
+        docs, queries, dataset_name = load_beir_fixture(
+            args.beir_dir,
+            args.beir_dataset,
+            args.docs,
+            args.query_limit,
+        )
+        return docs, [replace(query, k=args.k) for query in queries], dataset_name
+    if args.dataset_mode == 'sql-slice':
+        return load_sql_slice_fixture(
+            args.sql_dsn,
+            args.sql_query,
+            args.docs,
+            args.query_limit,
+            args.k,
+        )
+    docs = make_fixture(args.docs, args.seed)
+    return docs, make_queries(args.k), 'bm25v_deterministic_fixture'
 
 
 def aggregate_quality(metrics: list[dict[str, Any]]) -> dict[str, Any]:
@@ -879,8 +1014,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         '--dataset-mode',
         default='synthetic',
-        choices=['synthetic', 'beir'],
-        help='Use the deterministic synthetic fixture or a local BEIR jsonl.',
+        choices=['synthetic', 'beir', 'sql-slice'],
+        help='Use synthetic, local BEIR jsonl, or a SQL source slice.',
     )
     parser.add_argument(
         '--beir-dir',
@@ -897,7 +1032,21 @@ def parse_args() -> argparse.Namespace:
         '--query-limit',
         type=int,
         default=DEFAULT_QUERY_LIMIT,
-        help='Maximum BEIR queries to load in BEIR mode.',
+        help='Maximum BEIR queries or SQL-slice sampled queries to load.',
+    )
+    parser.add_argument(
+        '--sql-dsn',
+        default=DEFAULT_SQL_DSN,
+        help='Source PostgreSQL DSN used when --dataset-mode=sql-slice.',
+    )
+    parser.add_argument(
+        '--sql-query',
+        default='',
+        help=(
+            'Source SQL for sql-slice mode. It must return doc_id or id, '
+            'title, body or abstract, and vector columns. year and category '
+            'are optional.'
+        ),
     )
     parser.add_argument(
         '--docs',
@@ -940,21 +1089,7 @@ def parse_args() -> argparse.Namespace:
 def main() -> None:
     args = parse_args()
     candidate_ks = parse_candidate_ks(args.candidate_ks)
-    if args.dataset_mode == 'beir':
-        docs, queries, dataset_name = load_beir_fixture(
-            args.beir_dir,
-            args.beir_dataset,
-            args.docs,
-            args.query_limit,
-        )
-        queries = [
-            replace(query, k=args.k)
-            for query in queries
-        ]
-    else:
-        docs = make_fixture(args.docs, args.seed)
-        queries = make_queries(args.k)
-        dataset_name = 'bm25v_deterministic_fixture'
+    docs, queries, dataset_name = load_dataset_from_args(args)
     benchmark = run_benchmark(docs, queries, candidate_ks, args.repeats)
 
     payload = {

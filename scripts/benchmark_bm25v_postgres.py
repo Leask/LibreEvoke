@@ -9,7 +9,6 @@ import platform
 import statistics
 import time
 import uuid
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -50,8 +49,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         '--dataset-mode',
         default='synthetic',
-        choices=['synthetic', 'beir'],
-        help='Use the deterministic synthetic fixture or a local BEIR jsonl.',
+        choices=['synthetic', 'beir', 'sql-slice'],
+        help='Use synthetic, local BEIR jsonl, or a SQL source slice.',
     )
     parser.add_argument(
         '--beir-dir',
@@ -68,7 +67,21 @@ def parse_args() -> argparse.Namespace:
         '--query-limit',
         type=int,
         default=oracle.DEFAULT_QUERY_LIMIT,
-        help='Maximum BEIR queries to load in BEIR mode.',
+        help='Maximum BEIR queries or SQL-slice sampled queries to load.',
+    )
+    parser.add_argument(
+        '--sql-dsn',
+        default=oracle.DEFAULT_SQL_DSN,
+        help='Source PostgreSQL DSN used when --dataset-mode=sql-slice.',
+    )
+    parser.add_argument(
+        '--sql-query',
+        default='',
+        help=(
+            'Source SQL for sql-slice mode. It must return doc_id or id, '
+            'title, body or abstract, and vector columns. year and category '
+            'are optional.'
+        ),
     )
     parser.add_argument(
         '--docs',
@@ -681,16 +694,7 @@ def load_dataset(args: argparse.Namespace) -> tuple[
     list[oracle.QuerySpec],
     str,
 ]:
-    if args.dataset_mode == 'beir':
-        docs, queries, dataset_name = oracle.load_beir_fixture(
-            args.beir_dir,
-            args.beir_dataset,
-            args.docs,
-            args.query_limit,
-        )
-        return docs, [replace(query, k=args.k) for query in queries], dataset_name
-    docs = oracle.make_fixture(args.docs, args.seed)
-    return docs, oracle.make_queries(args.k), 'bm25v_deterministic_fixture'
+    return oracle.load_dataset_from_args(args)
 
 
 def main() -> None:

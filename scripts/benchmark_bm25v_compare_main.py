@@ -79,7 +79,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         '--dataset-mode',
         default='synthetic',
-        choices=['synthetic', 'beir'],
+        choices=['synthetic', 'beir', 'sql-slice'],
         help='Dataset mode passed to benchmark_bm25v_postgres.py.',
     )
     parser.add_argument(
@@ -97,7 +97,17 @@ def parse_args() -> argparse.Namespace:
         '--query-limit',
         type=int,
         default=oracle.DEFAULT_QUERY_LIMIT,
-        help='Maximum BEIR queries to load in BEIR mode.',
+        help='Maximum BEIR queries or SQL-slice sampled queries to load.',
+    )
+    parser.add_argument(
+        '--sql-dsn',
+        default=oracle.DEFAULT_SQL_DSN,
+        help='Source PostgreSQL DSN for sql-slice mode.',
+    )
+    parser.add_argument(
+        '--sql-query',
+        default='',
+        help='Source SQL passed to benchmark_bm25v_postgres.py.',
     )
     parser.add_argument(
         '--output-dir',
@@ -211,6 +221,10 @@ def run_postgres_side(
         args.beir_dataset,
         '--query-limit',
         str(args.query_limit),
+        '--sql-dsn',
+        args.sql_dsn,
+        '--sql-query',
+        args.sql_query,
         '--output',
         str(output_path),
     ]
@@ -355,6 +369,8 @@ def main() -> None:
             'vector_source': args.vector_source,
             'beir_dataset': args.beir_dataset,
             'query_limit': args.query_limit,
+            'sql_dsn': args.sql_dsn,
+            'sql_query': args.sql_query,
         },
         'outputs': {
             'main': {

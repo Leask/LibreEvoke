@@ -18,7 +18,8 @@ The runner currently:
 
 - creates an isolated benchmark database;
 - installs the currently available `psql_bm25s` extension there;
-- loads the same deterministic or BEIR-backed fixture as the oracle harness;
+- loads deterministic, BEIR-backed, or SQL-slice fixtures through the same
+  oracle harness;
 - builds two existing `psql_bm25s` indexes over `title_tokens` and
   `body_tokens`;
 - runs exact Python fused oracle output;
@@ -80,6 +81,33 @@ python3 scripts/benchmark_bm25v_postgres.py \
   --output /tmp/bm25v_postgres_vchord.json
 ```
 
+SQL-slice source run:
+
+```bash
+python3 scripts/benchmark_bm25v_postgres.py \
+  --dataset-mode sql-slice \
+  --sql-query "$SOURCE_SQL" \
+  --docs 50000 \
+  --query-limit 50 \
+  --candidate-ks 50,100,300 \
+  --repeats 3 \
+  --vector-source vectorchord-rq \
+  --database psql_bm25s_bm25v_sql_slice \
+  --output /tmp/bm25v_sql_slice.json
+```
+
+The source SQL is wrapped as a subquery and should return these columns:
+
+- `doc_id` or `id`
+- `title`
+- `body` or `abstract`
+- `vector`
+
+Optional columns:
+
+- `year`
+- `category`
+
 ## Medium Smoke Results
 
 ### SQL Array Vector Source
@@ -125,6 +153,34 @@ Observed query comparison:
 | `50` | BM25 fusion | `0.3908 ms` | `0.5162 ms` | `0.1200` | `0.6040` | `5/5` |
 | `50` | hybrid score-minmax | `1.3580 ms` | `1.6539 ms` | `0.3000` | `0.7905` | `5/5` |
 
+### SQL Slice + VectorChord RQ Smoke
+
+This is a functional smoke for the new SQL-source adapter, not a production
+quality benchmark. The source query used generated rows from PostgreSQL so the
+loader, VectorChord path, and branch-comparison path could be validated without
+depending on a production table.
+
+Environment:
+
+- dataset mode: `sql-slice`
+- documents requested: `120`
+- query count: `6`
+- vector dimensions: `3`
+- vector source: `vectorchord-rq`
+- VectorChord index size: `344,064 bytes`
+
+Observed query comparison:
+
+| candidate_k | path | mean latency | p95 latency | mean recall@k | mean NDCG@k | queries with misses |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| `10` | BM25 fusion | `0.6229 ms` | `1.9185 ms` | `0.1667` | `0.6852` | `6/6` |
+| `10` | hybrid score-minmax | `0.6924 ms` | `1.2817 ms` | `0.9000` | `0.9729` | `6/6` |
+| `30` | BM25 fusion | `0.4928 ms` | `1.0562 ms` | `0.1500` | `0.6944` | `6/6` |
+| `30` | hybrid score-minmax | `0.9296 ms` | `1.1461 ms` | `1.0000` | `1.0000` | `0/6` |
+
+The same SQL-slice source also passed branch-versus-`main` orchestration with
+`candidate_k=10`, `vectorchord-rq`, and no recall delta.
+
 ## Interpretation
 
 The result is intentionally not a quality claim for BM25v. It validates the
@@ -145,15 +201,16 @@ production semantic embedding distribution.
   `<=>` distance, or a VectorChord `vchordrq` source when `vchord` is installed.
 - The local development machine used for this report has `vchord 1.1.1`
   installed and verified through the `vectorchord-rq` source.
-- Real BEIR semantic vectors or production embeddings are not wired yet.
+- The SQL-slice loader is wired, but production arXiv/PubMed/policy slices have
+  not been measured yet in this report.
 
 ## Next Step
 
 Branch-versus-`main` regression automation and a local VectorChord-backed
-measurement now exist. The remaining Phase 0 work is to move from synthetic
-vectors to realistic embedding baselines:
+measurement now exist. The remaining Phase 0 work is to point the SQL-slice
+loader at realistic embedding baselines:
 
 - keep `sql-array` and `pgvector-exact` as deterministic controls;
 - compare VectorChord ANN recall against exact pgvector on realistic vectors;
-- add production-like arXiv/PubMed/policy query slices when available;
+- run production-like arXiv/PubMed/policy query slices;
 - only then use the harness as the gate for Phase 1 internal fusion.

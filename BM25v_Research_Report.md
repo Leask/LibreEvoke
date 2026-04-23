@@ -273,7 +273,7 @@ Proceed, but do not implement `USING bm25v` yet.
 
 The next concrete step should be:
 
-1. Add realistic embedding/query slices for arXiv, PubMed, and policy data.
+1. Run the SQL-slice loader against realistic arXiv, PubMed, and policy data.
 2. Prototype exact internal fusion outside the full AM.
 3. Measure whether avoiding SQL candidate materialization is enough to justify
    the next phase.
@@ -286,5 +286,5 @@ BM25v implementation begins. The first executable oracle and PostgreSQL
 comparison harnesses are in place, including branch-versus-`main`
 orchestration, an exact pgvector control source, and an optional VectorChord
 RQ source. The local machine now has `vchord 1.1.1` installed and measured on
-the synthetic harness. The remaining Phase 0 gap is realistic embedding/query
-evaluation.
+the synthetic harness. The SQL-slice loader is now implemented and smoke-tested;
+the remaining Phase 0 gap is production-like embedding/query evaluation.

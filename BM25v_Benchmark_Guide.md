@@ -156,7 +156,8 @@ Candidate datasets:
 
 - BEIR `fiqa`, `scidocs`, `arguana`, or `trec-covid`;
 - synthetic vectors attached to BEIR rows for early fused tests;
-- sampled arXiv/PubMed rows when local embeddings are available.
+- SQL slices from arXiv/PubMed/policy tables when local embeddings are
+  available.
 
 Required checks:
 
@@ -478,7 +479,8 @@ Recommended deliverables:
 9. exact pgvector dense-vector control source (implemented)
 10. optional VectorChord-backed dense-vector candidate source (implemented,
     locally measured with `vchord 1.1.1`)
-11. documentation under `docs/performance` once the first real results exist
+11. SQL-slice source loader for database-backed fixtures (implemented)
+12. documentation under `docs/performance` once the first real results exist
     (implemented)
 
 The first benchmark should prove:
