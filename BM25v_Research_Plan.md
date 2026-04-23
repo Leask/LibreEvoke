@@ -85,7 +85,9 @@ Policy CA chunk slice has been measured. Standard fixture preparation is now
 available as `scripts/prepare_bm25v_standard_datasets.py`, and the first local
 standard hybrid baseline, `beir-scifact-bge-m3` with a 500-document / 25-query
 slice, has been measured against both `pgvector-exact` and
-`vectorchord-rq`.
+`vectorchord-rq`. A second baseline, `beir-fiqa-bge-m3`, has now been measured
+at the same slice size and shows the same dense-engine parity but materially
+harsher fixed candidate-window quality.
 
 This changes the remaining Phase 0 order:
 
@@ -107,6 +109,7 @@ The standard benchmark split should follow VectorChord's pattern:
 Current practical status:
 
 - BEIR+BGE-M3 is the active standard-development baseline;
+- both `SciFact` and `FiQA` are now measured locally at 500 docs / 25 queries;
 - our own corpora remain later-stage validation only;
 - vector-only public datasets are now in the benchmark registry, and the
   harness can represent native `cosine`, `l2`, and `ip` metrics;

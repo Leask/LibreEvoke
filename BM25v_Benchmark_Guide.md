@@ -76,6 +76,8 @@ Current implementation status:
   HDF5 inputs;
 - the first runnable standard hybrid baseline is
   `beir-scifact-bge-m3`;
+- a second standard hybrid baseline, `beir-fiqa-bge-m3`, is now measured on
+  the same 500-document / 25-query local slice;
 - explicit `vector_metric` support now exists in the oracle, PostgreSQL
   runner, fixture metadata, and branch-vs-main harness;
 - GIST1M, LAION 5M/100M/400M, and DEEP-1B are no longer blocked on ingestion

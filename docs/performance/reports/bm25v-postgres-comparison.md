@@ -343,6 +343,45 @@ Interpretation:
 - This standard fixture now replaces pseudo-vector BEIR as the primary BM25v
   development baseline.
 
+### Standard Fixture: BEIR FiQA + BGE-M3
+
+The second standard hybrid baseline uses the official BEIR `fiqa` corpus with
+the same `BAAI/bge-m3` embedding path and the same local slice size.
+
+Fixture:
+
+- profile: `beir-fiqa-bge-m3`
+- documents: `500`
+- queries: `25`
+- vector dimensions: `1024`
+- vector metric: cosine
+
+Prepared fixture results with `hybrid_score_minmax`:
+
+| vector source | candidate_k | mean latency | p95 latency | mean recall@k | mean NDCG@k | queries with misses |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `pgvector-exact` | `20` | `4.5779 ms` | `5.0233 ms` | `0.1200` | `0.5673` | `25/25` |
+| `pgvector-exact` | `50` | `4.7013 ms` | `4.9924 ms` | `0.2040` | `0.7345` | `25/25` |
+| `vectorchord-rq` | `20` | `4.5270 ms` | `5.1325 ms` | `0.1200` | `0.5673` | `25/25` |
+| `vectorchord-rq` | `50` | `4.7327 ms` | `5.1964 ms` | `0.2040` | `0.7345` | `25/25` |
+
+Setup notes:
+
+- pgvector-exact BM25 index build time: `8433.46 ms`
+- VectorChord BM25 index build time: `8378.19 ms`
+- VectorChord vector index build time: `38.02 ms`
+
+Interpretation:
+
+- `FiQA` is materially harder for the current fixed candidate-window fusion
+  than `SciFact`, even at the same 500-document / 25-query local slice.
+- The quality again matches exactly between `pgvector-exact` and
+  `vectorchord-rq`, so the dominant error is still the fused candidate window,
+  not ANN recall loss.
+- The latency gap between dense-vector controls is still negligible at this
+  scale; this remains a fusion-quality baseline, not a dense-engine scale
+  benchmark.
+
 ### Local L2 Metric Smoke
 
 The explicit vector-metric path has also been validated on a tiny vector-only
