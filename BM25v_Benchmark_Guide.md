@@ -119,6 +119,26 @@ BM25v should absorb:
 
 ## Benchmark Tiers
 
+### Production Data Handling
+
+Production or staging PostgreSQL hosts, such as `elm`, are source-only inputs
+for BM25v development benchmarks. Do not run BM25v benchmark databases, index
+build experiments, VectorChord/pgvector comparisons, or candidate-window
+sweeps directly on those hosts.
+
+The intended workflow is:
+
+1. Export a bounded slice from the remote database with a read-only
+   `COPY (SELECT ...)` query.
+2. Copy the slice to the local Mac.
+3. Load it into a local source database.
+4. Run all BM25v oracle, PostgreSQL, VectorChord, and pgvector experiments
+   against local isolated benchmark databases.
+
+If the remote source tables are under DDL or large maintenance, wait for that
+work to finish before exporting the slice. The benchmark should not compete
+with production maintenance.
+
 ### Tier 0: Deterministic Regression
 
 Purpose: fast correctness checks in CI.

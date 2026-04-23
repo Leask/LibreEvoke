@@ -187,6 +187,8 @@ This run used a 5,000-row ordered slice from
 `elm:ii_dev.commons.data_policy_ca_chunks`. The slice contains real policy
 chunk text and real 256-dimensional `halfvec` embeddings. It was copied into a
 local source database and then loaded through `--dataset-mode sql-slice`.
+No benchmark database, index build, or hybrid/vector comparison was run on
+`elm`; the remote host was used only for the bounded read-only export.
 
 Environment:
 
