@@ -18,8 +18,8 @@ The runner currently:
 
 - creates an isolated benchmark database;
 - installs the currently available `psql_bm25s` extension there;
-- loads deterministic, BEIR-backed, or SQL-slice fixtures through the same
-  oracle harness;
+- loads deterministic, prepared fixture-jsonl, BEIR-backed, or SQL-slice
+  fixtures through the same oracle harness;
 - builds two existing `psql_bm25s` indexes over `title_tokens` and
   `body_tokens`;
 - runs exact Python fused oracle output;
@@ -79,6 +79,36 @@ python3 scripts/benchmark_bm25v_postgres.py \
   --vector-source vectorchord-rq \
   --database psql_bm25s_bm25v_bench_vchord \
   --output /tmp/bm25v_postgres_vchord.json
+```
+
+Prepared standard fixture run:
+
+```bash
+python3 scripts/prepare_bm25v_standard_datasets.py \
+  --profile beir-scifact-bge-m3 \
+  --docs-limit 500 \
+  --query-limit 25 \
+  --overwrite
+
+python3 scripts/benchmark_bm25v_postgres.py \
+  --dataset-mode fixture-jsonl \
+  --fixture-docs /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard/beir-scifact-bge-m3/docs.jsonl \
+  --fixture-queries /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard/beir-scifact-bge-m3/queries.jsonl \
+  --candidate-ks 20,50 \
+  --repeats 3 \
+  --vector-source pgvector-exact \
+  --database psql_bm25s_bm25v_scifact_pgvector \
+  --output /tmp/bm25v_scifact_pgvector.json
+
+python3 scripts/benchmark_bm25v_postgres.py \
+  --dataset-mode fixture-jsonl \
+  --fixture-docs /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard/beir-scifact-bge-m3/docs.jsonl \
+  --fixture-queries /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard/beir-scifact-bge-m3/queries.jsonl \
+  --candidate-ks 20,50 \
+  --repeats 3 \
+  --vector-source vectorchord-rq \
+  --database psql_bm25s_bm25v_scifact_vchord \
+  --output /tmp/bm25v_scifact_vchord.json
 ```
 
 SQL-slice source run:
@@ -231,6 +261,47 @@ Interpretation:
 - Larger real slices are required before drawing any dense-engine performance
   conclusion.
 
+### Standard Fixture: BEIR SciFact + BGE-M3
+
+This is the first runnable standard hybrid baseline on the local Mac. The
+fixture was prepared with `scripts/prepare_bm25v_standard_datasets.py` using
+the official BEIR `scifact` corpus plus `BAAI/bge-m3` dense embeddings.
+
+Fixture:
+
+- profile: `beir-scifact-bge-m3`
+- documents: `500`
+- queries: `25`
+- vector dimensions: `1024`
+- vector metric: cosine
+
+Prepared fixture results with `hybrid_score_minmax`:
+
+| vector source | candidate_k | mean latency | p95 latency | mean recall@k | mean NDCG@k | queries with misses |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `pgvector-exact` | `20` | `2.8963 ms` | `3.4751 ms` | `0.7000` | `0.9697` | `24/25` |
+| `pgvector-exact` | `50` | `3.2052 ms` | `3.7663 ms` | `0.7880` | `0.9845` | `24/25` |
+| `vectorchord-rq` | `20` | `2.8228 ms` | `3.3145 ms` | `0.7000` | `0.9697` | `24/25` |
+| `vectorchord-rq` | `50` | `3.4444 ms` | `4.0796 ms` | `0.7880` | `0.9845` | `24/25` |
+
+Setup notes:
+
+- pgvector-exact BM25 index build time: `57.29 ms`
+- VectorChord BM25 index build time: `55.25 ms`
+- VectorChord vector index build time: `42.39 ms`
+
+Interpretation:
+
+- The current fixture path is working end-to-end for a real standard dataset,
+  not only synthetic rows or SQL slices.
+- On this 500-document scale, `pgvector-exact` and `vectorchord-rq` return the
+  same quality metrics, so the miss pattern is still dominated by the fixed
+  fused candidate window, not ANN recall loss.
+- At this size, both dense-vector controls are similarly fast. The scale
+  advantage of VectorChord is not expected to show up yet.
+- This standard fixture now replaces pseudo-vector BEIR as the primary BM25v
+  development baseline.
+
 ## Interpretation
 
 The result is intentionally not a quality claim for BM25v. It validates the
@@ -251,20 +322,24 @@ production semantic embedding distribution.
   `<=>` distance, or a VectorChord `vchordrq` source when `vchord` is installed.
 - The local development machine used for this report has `vchord 1.1.1`
   installed and verified through the `vectorchord-rq` source.
+- Standard BEIR+BGE-M3 fixture preparation is now implemented.
 - The SQL-slice loader has been measured on a real Policy CA chunk slice.
+- GIST1M, LAION, and DEEP profiles are now registered for the benchmark, but
+  they are not yet valid benchmark inputs because the harness still needs
+  explicit non-cosine vector-metric support.
 - arXiv and PubMed slices were not measured in this pass because a long-running
   `ALTER TABLE` on `commons.data_arxiv` and `commons.data_pubmed` blocked
   read sampling on `elm`.
 
 ## Next Step
 
-Branch-versus-`main` regression automation and a local VectorChord-backed
-measurement now exist. The remaining Phase 0 work is to point the SQL-slice
-loader at realistic embedding baselines:
+Branch-versus-`main` regression automation, standard BEIR+BGE-M3 fixtures, and
+local VectorChord-backed measurement now exist. The remaining Phase 0 work is:
 
+- extend the standard baseline from SciFact to FiQA, Quora, and SCIDOCS;
+- add explicit vector-metric support before running GIST1M, LAION, and DEEP
+  profiles;
 - keep `sql-array` and `pgvector-exact` as deterministic controls;
-- compare VectorChord ANN recall against exact pgvector on realistic vectors;
-- run arXiv and PubMed SQL slices after the remote DDL finishes;
-- increase real-slice size beyond 5k rows to expose VectorChord's intended
-  scale behavior;
-- only then use the harness as the gate for Phase 1 internal fusion.
+- return to arXiv and PubMed SQL slices only after the standard baselines are
+  stable and the remote DDL window is clear;
+- then use the harness as the gate for Phase 1 internal fusion.

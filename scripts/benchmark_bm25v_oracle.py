@@ -34,6 +34,9 @@ DEFAULT_SEED = 20260423
 DEFAULT_BEIR_DIR = Path(
     '/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/beir_official'
 )
+DEFAULT_FIXTURE_DIR = Path(
+    '/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard'
+)
 DEFAULT_BEIR_DATASET = 'scifact'
 DEFAULT_QUERY_LIMIT = 50
 DEFAULT_SQL_DSN = os.environ.get('BM25V_SOURCE_DSN', 'dbname=postgres')
@@ -281,6 +284,23 @@ def passes_filter(doc: Document, query: QuerySpec) -> bool:
     return True
 
 
+def has_lexical_component(query: QuerySpec) -> bool:
+    if math.isclose(query.bm25_weight, 0.0, abs_tol=1e-12):
+        return False
+    return any(token and token != 'empty' for token in query.query_tokens)
+
+
+def has_vector_component(query: QuerySpec) -> bool:
+    if math.isclose(query.vector_weight, 0.0, abs_tol=1e-12):
+        return False
+    if not query.query_vector:
+        return False
+    return any(
+        not math.isclose(float(value), 0.0, abs_tol=1e-12)
+        for value in query.query_vector
+    )
+
+
 def normalize_minmax(values: dict[int, float]) -> dict[int, float]:
     if not values:
         return {}
@@ -310,6 +330,8 @@ def exact_oracle(
 ) -> QueryResult:
     started = time.perf_counter()
     filtered_docs = [doc for doc in docs if passes_filter(doc, query)]
+    lexical_enabled = has_lexical_component(query)
+    vector_enabled = has_vector_component(query)
 
     bm25_raw: dict[int, float] = {}
     vector_raw: dict[int, float] = {}
@@ -318,12 +340,21 @@ def exact_oracle(
     by_doc_id: dict[int, Document] = {}
 
     for doc in filtered_docs:
-        bm25_score, title_score, body_score = bm25_components(
-            doc,
-            query,
-            stats,
+        if lexical_enabled:
+            bm25_score, title_score, body_score = bm25_components(
+                doc,
+                query,
+                stats,
+            )
+        else:
+            bm25_score = 0.0
+            title_score = 0.0
+            body_score = 0.0
+        vector_score = (
+            cosine_similarity(doc.vector, query.query_vector)
+            if vector_enabled
+            else 0.0
         )
-        vector_score = cosine_similarity(doc.vector, query.query_vector)
         bm25_raw[doc.doc_id] = bm25_score
         vector_raw[doc.doc_id] = vector_score
         title_raw[doc.doc_id] = title_score
@@ -374,14 +405,18 @@ def candidate_window(
 ) -> CandidateWindowResult:
     started = time.perf_counter()
     filtered_docs = [doc for doc in docs if passes_filter(doc, query)]
+    lexical_enabled = has_lexical_component(query)
+    vector_enabled = has_vector_component(query)
 
     bm25_rank: list[tuple[float, int]] = []
     vector_rank: list[tuple[float, int]] = []
     for doc in filtered_docs:
-        bm25_score, _, _ = bm25_components(doc, query, stats)
-        vector_score = cosine_similarity(doc.vector, query.query_vector)
-        bm25_rank.append((bm25_score, doc.doc_id))
-        vector_rank.append((vector_score, doc.doc_id))
+        if lexical_enabled:
+            bm25_score, _, _ = bm25_components(doc, query, stats)
+            bm25_rank.append((bm25_score, doc.doc_id))
+        if vector_enabled:
+            vector_score = cosine_similarity(doc.vector, query.query_vector)
+            vector_rank.append((vector_score, doc.doc_id))
 
     bm25_candidate_ids = [
         doc_id for _, doc_id in sorted(
@@ -657,8 +692,15 @@ TOKEN_RE = re.compile(r'[a-z0-9]+')
 
 
 def simple_tokenize(text: str) -> tuple[str, ...]:
-    tokens = TOKEN_RE.findall(text.lower())
-    return tuple(tokens) if tokens else ('empty',)
+    tokens = tokenize_text(text, allow_empty=False)
+    return tokens if tokens else ('empty',)
+
+
+def tokenize_text(text: str, allow_empty: bool) -> tuple[str, ...]:
+    tokens = tuple(TOKEN_RE.findall(text.lower()))
+    if tokens or allow_empty:
+        return tokens
+    return ('empty',)
 
 
 def combine_beir_text(row: dict[str, Any]) -> tuple[str, str]:
@@ -716,6 +758,29 @@ def parse_vector_value(value: Any) -> tuple[float, ...]:
     return tuple(values)
 
 
+def parse_optional_vector_value(value: Any) -> tuple[float, ...]:
+    if value is None:
+        return ()
+    text = str(value).strip()
+    if not text:
+        return ()
+    return parse_vector_value(value)
+
+
+def parse_token_value(value: Any, fallback_text: str = '') -> tuple[str, ...]:
+    if isinstance(value, (list, tuple)):
+        return tuple(
+            str(item).strip().lower()
+            for item in value
+            if str(item).strip()
+        )
+    if value is not None:
+        text = str(value).strip()
+        if text:
+            return tokenize_text(text, allow_empty=True)
+    return tokenize_text(fallback_text, allow_empty=True)
+
+
 def sql_query_text(raw_query: str) -> str:
     query = raw_query.strip()
     if query.endswith(';'):
@@ -754,6 +819,94 @@ def query_specs_from_docs(
             )
         )
     return queries
+
+
+def load_fixture_jsonl(
+    docs_path: Path,
+    queries_path: Path,
+    docs_limit: int,
+    query_limit: int,
+    default_k: int,
+) -> tuple[list[Document], list[QuerySpec], str]:
+    doc_rows = read_jsonl(docs_path, docs_limit)
+    query_rows = read_jsonl(queries_path, query_limit)
+    docs: list[Document] = []
+    for index, row in enumerate(doc_rows, start=1):
+        title = str(row.get('title') or '')
+        body = str(
+            row.get('body') or
+            row.get('abstract') or
+            row.get('text') or
+            ''
+        )
+        docs.append(
+            Document(
+                doc_id=int(row.get('doc_id') or row.get('id') or index),
+                title_tokens=parse_token_value(
+                    row.get('title_tokens'),
+                    fallback_text=title,
+                ),
+                body_tokens=parse_token_value(
+                    row.get('body_tokens'),
+                    fallback_text=body,
+                ),
+                vector=parse_optional_vector_value(row.get('vector')),
+                year=int(row.get('year') or 2020),
+                category=str(row.get('category') or 'fixture'),
+                deleted=bool(row.get('deleted') or False),
+            )
+        )
+
+    queries: list[QuerySpec] = []
+    for index, row in enumerate(query_rows, start=1):
+        query_text = str(
+            row.get('query_text') or
+            row.get('text') or
+            ''
+        )
+        queries.append(
+            QuerySpec(
+                name=str(
+                    row.get('name') or
+                    row.get('query_id') or
+                    f'fixture_query_{index}'
+                ),
+                query_tokens=parse_token_value(
+                    row.get('query_tokens'),
+                    fallback_text=query_text,
+                ),
+                query_vector=parse_optional_vector_value(
+                    row.get('query_vector')
+                ),
+                title_weight=float(row.get('title_weight') or 2.0),
+                body_weight=float(row.get('body_weight') or 1.0),
+                bm25_weight=float(row.get('bm25_weight') or 1.0),
+                vector_weight=float(row.get('vector_weight') or 1.0),
+                year_start=(
+                    int(row['year_start'])
+                    if row.get('year_start') is not None
+                    else None
+                ),
+                year_end=(
+                    int(row['year_end'])
+                    if row.get('year_end') is not None
+                    else None
+                ),
+                category=(
+                    str(row['category'])
+                    if row.get('category') is not None
+                    else None
+                ),
+                k=int(row.get('k') or default_k),
+            )
+        )
+
+    dataset_name = (
+        docs_path.parent.name
+        if docs_path.stem == 'docs'
+        else docs_path.stem
+    )
+    return docs, queries, dataset_name
 
 
 def load_sql_slice_fixture(
@@ -863,6 +1016,15 @@ def load_dataset_from_args(args: argparse.Namespace) -> tuple[
     list[QuerySpec],
     str,
 ]:
+    if args.dataset_mode == 'fixture-jsonl':
+        docs, queries, dataset_name = load_fixture_jsonl(
+            args.fixture_docs,
+            args.fixture_queries,
+            args.docs,
+            args.query_limit,
+            args.k,
+        )
+        return validate_dataset(docs, queries, dataset_name)
     if args.dataset_mode == 'beir':
         docs, queries, dataset_name = load_beir_fixture(
             args.beir_dir,
@@ -870,17 +1032,50 @@ def load_dataset_from_args(args: argparse.Namespace) -> tuple[
             args.docs,
             args.query_limit,
         )
-        return docs, [replace(query, k=args.k) for query in queries], dataset_name
+        return validate_dataset(
+            docs,
+            [replace(query, k=args.k) for query in queries],
+            dataset_name,
+        )
     if args.dataset_mode == 'sql-slice':
-        return load_sql_slice_fixture(
+        return validate_dataset(*load_sql_slice_fixture(
             args.sql_dsn,
             args.sql_query,
             args.docs,
             args.query_limit,
             args.k,
-        )
+        ))
     docs = make_fixture(args.docs, args.seed)
-    return docs, make_queries(args.k), 'bm25v_deterministic_fixture'
+    return validate_dataset(
+        docs,
+        make_queries(args.k),
+        'bm25v_deterministic_fixture',
+    )
+
+
+def validate_dataset(
+    docs: list[Document],
+    queries: list[QuerySpec],
+    dataset_name: str,
+) -> tuple[list[Document], list[QuerySpec], str]:
+    if not docs:
+        raise ValueError(f'{dataset_name} did not contain any documents')
+    if not queries:
+        raise ValueError(f'{dataset_name} did not contain any queries')
+    doc_dims = {len(doc.vector) for doc in docs}
+    if len(doc_dims) != 1:
+        raise ValueError(
+            f'{dataset_name} has inconsistent document vector dimensions: '
+            f'{sorted(doc_dims)}'
+        )
+    doc_dim = next(iter(doc_dims))
+    for query in queries:
+        if query.query_vector and len(query.query_vector) != doc_dim:
+            raise ValueError(
+                f'query {query.name} has vector dim {len(query.query_vector)} '
+                f'but docs use {doc_dim}'
+            )
+    return docs, queries, dataset_name
 
 
 def aggregate_quality(metrics: list[dict[str, Any]]) -> dict[str, Any]:
@@ -1000,6 +1195,14 @@ def dataset_payload(
             query.category is not None
             for query in queries
         ),
+        'has_lexical_queries': any(
+            has_lexical_component(query)
+            for query in queries
+        ),
+        'has_vector_queries': any(
+            has_vector_component(query)
+            for query in queries
+        ),
         'has_qrels': False,
         'categories': categories,
         'year_min': min(years) if years else None,
@@ -1014,8 +1217,20 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         '--dataset-mode',
         default='synthetic',
-        choices=['synthetic', 'beir', 'sql-slice'],
-        help='Use synthetic, local BEIR jsonl, or a SQL source slice.',
+        choices=['synthetic', 'beir', 'sql-slice', 'fixture-jsonl'],
+        help='Use synthetic, local BEIR jsonl, a SQL source slice, or JSONL fixtures.',
+    )
+    parser.add_argument(
+        '--fixture-docs',
+        type=Path,
+        default=DEFAULT_FIXTURE_DIR / 'docs.jsonl',
+        help='Document fixture JSONL used when --dataset-mode=fixture-jsonl.',
+    )
+    parser.add_argument(
+        '--fixture-queries',
+        type=Path,
+        default=DEFAULT_FIXTURE_DIR / 'queries.jsonl',
+        help='Query fixture JSONL used when --dataset-mode=fixture-jsonl.',
     )
     parser.add_argument(
         '--beir-dir',

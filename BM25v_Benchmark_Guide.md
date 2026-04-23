@@ -65,6 +65,18 @@ The standard family should include:
   - NDCG@10, recall@k, latency, build time, and index size as the minimum
     reported metrics.
 
+Current implementation status:
+
+- prepared JSONL fixture mode is now implemented for the BM25v benchmark
+  scripts;
+- `scripts/prepare_bm25v_standard_datasets.py` can materialize BEIR+BGE-M3
+  fixtures locally;
+- the first runnable standard hybrid baseline is
+  `beir-scifact-bge-m3`;
+- GIST1M, LAION 5M/100M/400M, and DEEP-1B are registered as standard vector
+  profiles, but they should not be benchmarked through the current cosine-only
+  harness until explicit vector-metric support is added.
+
 The product family should include:
 
 - arXiv;
@@ -213,10 +225,10 @@ Shape:
 
 Candidate datasets:
 
-- BEIR `fiqa`, `scidocs`, `arguana`, or `trec-covid`;
-- synthetic vectors attached to BEIR rows for early fused tests;
+- prepared BEIR+BGE-M3 fixtures, starting with `scifact`, then `fiqa`,
+  `scidocs`, and `quora`;
 - SQL slices from arXiv/PubMed/policy tables when local embeddings are
-  available.
+  available, but only after the standard baselines are stable.
 
 Required checks:
 
@@ -530,7 +542,8 @@ Recommended deliverables:
 1. `scripts/benchmark_bm25v_oracle.py` (implemented)
 2. `scripts/benchmark_bm25v_postgres.py` (implemented)
 3. deterministic Tier 0 fixture (implemented)
-4. Tier 1 BEIR-based local benchmark with synthetic vectors (implemented)
+4. Tier 1 BEIR-based local benchmark with prepared BGE-M3 fixtures
+   (implemented)
 5. exact fused oracle implementation (implemented)
 6. JSON output compatible with this guide (implemented)
 7. PostgreSQL comparison runner for current branch behavior (implemented)
@@ -539,7 +552,10 @@ Recommended deliverables:
 10. optional VectorChord-backed dense-vector candidate source (implemented,
     locally measured with `vchord 1.1.1`)
 11. SQL-slice source loader for database-backed fixtures (implemented)
-12. documentation under `docs/performance` once the first real results exist
+12. standard fixture preparation script for BEIR+BGE-M3 (implemented)
+13. profile registry for GIST/LAION/DEEP vector baselines (implemented,
+    awaiting explicit metric support)
+14. documentation under `docs/performance` once the first real results exist
     (implemented)
 
 The first benchmark should prove:

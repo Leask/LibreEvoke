@@ -9,6 +9,7 @@ import platform
 import statistics
 import time
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -49,8 +50,20 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         '--dataset-mode',
         default='synthetic',
-        choices=['synthetic', 'beir', 'sql-slice'],
-        help='Use synthetic, local BEIR jsonl, or a SQL source slice.',
+        choices=['synthetic', 'beir', 'sql-slice', 'fixture-jsonl'],
+        help='Use synthetic, local BEIR jsonl, a SQL source slice, or JSONL fixtures.',
+    )
+    parser.add_argument(
+        '--fixture-docs',
+        type=Path,
+        default=oracle.DEFAULT_FIXTURE_DIR / 'docs.jsonl',
+        help='Document fixture JSONL used when --dataset-mode=fixture-jsonl.',
+    )
+    parser.add_argument(
+        '--fixture-queries',
+        type=Path,
+        default=oracle.DEFAULT_FIXTURE_DIR / 'queries.jsonl',
+        help='Query fixture JSONL used when --dataset-mode=fixture-jsonl.',
     )
     parser.add_argument(
         '--beir-dir',
@@ -177,17 +190,26 @@ def recreate_database(admin_dsn: str, database: str) -> None:
 def load_documents(
     cur: psycopg.Cursor[Any],
     docs: list[oracle.Document],
+    queries: list[oracle.QuerySpec],
     vector_source: str,
 ) -> dict[str, Any]:
     cur.execute('CREATE EXTENSION psql_bm25s')
-    if vector_source == VECTOR_SOURCE_PGVECTOR_EXACT:
+    lexical_enabled = any(
+        oracle.has_lexical_component(query)
+        for query in queries
+    )
+    vector_enabled = any(
+        oracle.has_vector_component(query)
+        for query in queries
+    )
+    if vector_enabled and vector_source == VECTOR_SOURCE_PGVECTOR_EXACT:
         cur.execute('CREATE EXTENSION IF NOT EXISTS vector')
-    if vector_source == VECTOR_SOURCE_VECTORCHORD_RQ:
+    if vector_enabled and vector_source == VECTOR_SOURCE_VECTORCHORD_RQ:
         cur.execute('CREATE EXTENSION IF NOT EXISTS vchord CASCADE')
     cur.execute('CREATE SCHEMA bench')
     active_docs = oracle.active_documents(docs)
     vector_dim = len(active_docs[0].vector) if active_docs else 0
-    has_embedding = vector_source in (
+    has_embedding = vector_enabled and vector_source in (
         VECTOR_SOURCE_PGVECTOR_EXACT,
         VECTOR_SOURCE_VECTORCHORD_RQ,
     )
@@ -275,36 +297,41 @@ def load_documents(
         )
     load_ms = (time.perf_counter() - started) * 1000.0
 
-    started = time.perf_counter()
-    cur.execute(
-        """
-        CREATE INDEX title_tokens_bm25_idx
-        ON bench.docs USING psql_bm25s (title_tokens)
-        WITH (
-            method = 'lucene',
-            idf_method = 'lucene',
-            consistency = 'manual',
-            create_empty_token = true
+    title_bytes = None
+    body_bytes = None
+    if lexical_enabled:
+        started = time.perf_counter()
+        cur.execute(
+            """
+            CREATE INDEX title_tokens_bm25_idx
+            ON bench.docs USING psql_bm25s (title_tokens)
+            WITH (
+                method = 'lucene',
+                idf_method = 'lucene',
+                consistency = 'manual',
+                create_empty_token = true
+            )
+            """
         )
-        """
-    )
-    cur.execute(
-        """
-        CREATE INDEX body_tokens_bm25_idx
-        ON bench.docs USING psql_bm25s (body_tokens)
-        WITH (
-            method = 'lucene',
-            idf_method = 'lucene',
-            consistency = 'manual',
-            create_empty_token = true
+        cur.execute(
+            """
+            CREATE INDEX body_tokens_bm25_idx
+            ON bench.docs USING psql_bm25s (body_tokens)
+            WITH (
+                method = 'lucene',
+                idf_method = 'lucene',
+                consistency = 'manual',
+                create_empty_token = true
+            )
+            """
         )
-        """
-    )
-    index_build_ms = (time.perf_counter() - started) * 1000.0
+        index_build_ms = (time.perf_counter() - started) * 1000.0
+    else:
+        index_build_ms = 0.0
     cur.execute('ANALYZE bench.docs')
     vector_index_build_ms = None
     vector_index_bytes = None
-    if vector_source == VECTOR_SOURCE_VECTORCHORD_RQ:
+    if vector_enabled and vector_source == VECTOR_SOURCE_VECTORCHORD_RQ:
         started = time.perf_counter()
         cur.execute(
             """
@@ -319,14 +346,15 @@ def load_documents(
             """
         )
         vector_index_bytes = cur.fetchone()[0]
-    cur.execute(
-        """
-        SELECT
-            pg_relation_size('bench.title_tokens_bm25_idx'::regclass),
-            pg_relation_size('bench.body_tokens_bm25_idx'::regclass)
-        """
-    )
-    title_bytes, body_bytes = cur.fetchone()
+    if lexical_enabled:
+        cur.execute(
+            """
+            SELECT
+                pg_relation_size('bench.title_tokens_bm25_idx'::regclass),
+                pg_relation_size('bench.body_tokens_bm25_idx'::regclass)
+            """
+        )
+        title_bytes, body_bytes = cur.fetchone()
     return {
         'load_ms': load_ms,
         'index_build_ms': index_build_ms,
@@ -336,6 +364,8 @@ def load_documents(
         'vector_source': vector_source,
         'vector_index_build_ms': vector_index_build_ms,
         'vector_index_bytes': vector_index_bytes,
+        'bm25_indexes_enabled': lexical_enabled,
+        'vector_enabled': vector_enabled,
     }
 
 
@@ -498,6 +528,39 @@ def pgvector_candidates_sql(candidate_k: int) -> sql.Composed:
     )
 
 
+def vector_fusion_sql(candidate_k: int, vector_source: str) -> sql.Composed:
+    vector_candidates = (
+        pgvector_candidates_sql(candidate_k)
+        if vector_source in (
+            VECTOR_SOURCE_PGVECTOR_EXACT,
+            VECTOR_SOURCE_VECTORCHORD_RQ,
+        )
+        else vector_candidates_sql(candidate_k)
+    )
+    return sql.SQL(
+        """
+        WITH vector_candidates AS (
+            {vector_candidates}
+        ),
+        hits AS (
+            SELECT *
+            FROM public.psql_bm25s_hybrid_fuse_candidates(
+                ARRAY(SELECT c FROM vector_candidates),
+                %(k)s::int4,
+                'score'
+            )
+        )
+        SELECT
+            d.id,
+            h.score
+        FROM hits AS h
+        JOIN bench.docs AS d ON d.ctid = h.ctid
+        ORDER BY h.score DESC, d.id
+        LIMIT %(k)s
+        """
+    ).format(vector_candidates=vector_candidates)
+
+
 def hybrid_score_sql(candidate_k: int, vector_source: str) -> sql.Composed:
     vector_candidates = (
         pgvector_candidates_sql(candidate_k)
@@ -567,6 +630,28 @@ def hybrid_score_sql(candidate_k: int, vector_source: str) -> sql.Composed:
     )
 
 
+def weighted_variant_sql(
+    query: oracle.QuerySpec,
+    candidate_k: int,
+    vector_source: str,
+) -> sql.Composed:
+    lexical_enabled = oracle.has_lexical_component(query)
+    vector_enabled = oracle.has_vector_component(query)
+    if lexical_enabled and vector_enabled:
+        return hybrid_score_sql(candidate_k, vector_source)
+    if lexical_enabled:
+        return bm25_fusion_sql(candidate_k)
+    if vector_enabled:
+        return vector_fusion_sql(candidate_k, vector_source)
+    return sql.SQL(
+        """
+        SELECT d.id, 0.0::real AS score
+        FROM bench.docs AS d
+        WHERE false
+        """
+    )
+
+
 def summarize_latencies(values: list[float]) -> dict[str, float | int]:
     return oracle.summarize_latencies(values)
 
@@ -610,7 +695,7 @@ def aggregate_quality(metrics: list[dict[str, Any]]) -> dict[str, Any]:
 
 def run_variant(
     cur: psycopg.Cursor[Any],
-    variant_sql: sql.Composed,
+    variant_sql_factory: Callable[[oracle.QuerySpec], sql.Composed],
     queries: list[oracle.QuerySpec],
     exact_results: dict[str, oracle.QueryResult],
     repeats: int,
@@ -619,6 +704,7 @@ def run_variant(
     per_query: dict[str, Any] = {}
     metrics: list[dict[str, Any]] = []
     for query in queries:
+        variant_sql = variant_sql_factory(query)
         first_ids: list[int] | None = None
         first_scores: list[float] | None = None
         for attempt in range(repeats):
@@ -655,7 +741,7 @@ def run_postgres_benchmark(
     vector_source: str,
 ) -> dict[str, Any]:
     with conn.cursor() as cur:
-        setup = load_documents(cur, docs, vector_source)
+        setup = load_documents(cur, docs, queries, vector_source)
         cur.execute(
             """
             SELECT extversion
@@ -665,23 +751,32 @@ def run_postgres_benchmark(
         )
         extension_version = cur.fetchone()[0]
         variants: dict[str, Any] = {}
+        bm25_variant_enabled = all(
+            oracle.has_lexical_component(query)
+            for query in queries
+        )
         for candidate_k in candidate_ks:
-            variants[str(candidate_k)] = {
-                'bm25_fusion': run_variant(
+            per_window: dict[str, Any] = {}
+            if setup['bm25_indexes_enabled'] and bm25_variant_enabled:
+                per_window['bm25_fusion'] = run_variant(
                     cur,
-                    bm25_fusion_sql(candidate_k),
+                    lambda _query, ck=candidate_k: bm25_fusion_sql(ck),
                     queries,
                     exact_results,
                     repeats,
+                )
+            per_window['hybrid_score_minmax'] = run_variant(
+                cur,
+                lambda query, ck=candidate_k: weighted_variant_sql(
+                    query,
+                    ck,
+                    vector_source,
                 ),
-                'hybrid_score_minmax': run_variant(
-                    cur,
-                    hybrid_score_sql(candidate_k, vector_source),
-                    queries,
-                    exact_results,
-                    repeats,
-                ),
-            }
+                queries,
+                exact_results,
+                repeats,
+            )
+            variants[str(candidate_k)] = per_window
     return {
         'extension_version': extension_version,
         'setup': setup,

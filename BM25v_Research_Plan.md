@@ -80,10 +80,20 @@ The PostgreSQL runner now also supports `--vector-source pgvector-exact` as an
 exact dense-vector control and `--vector-source vectorchord-rq` for hosts with
 the `vchord` extension installed. The local development machine now has
 `vchord 1.1.1` installed and measured. The runners now also support
-`--dataset-mode sql-slice`. A 5k real Policy CA chunk slice has been measured.
-The remaining Phase 0 work is to add standard benchmark baselines, then run
-larger realistic slices, especially arXiv and PubMed after the current remote
-DDL window finishes, before Phase 1 implementation.
+`--dataset-mode sql-slice` and `--dataset-mode fixture-jsonl`. A 5k real
+Policy CA chunk slice has been measured. Standard fixture preparation is now
+available as `scripts/prepare_bm25v_standard_datasets.py`, and the first local
+standard hybrid baseline, `beir-scifact-bge-m3` with a 500-document / 25-query
+slice, has been measured against both `pgvector-exact` and
+`vectorchord-rq`.
+
+This changes the remaining Phase 0 order:
+
+- expand BEIR+BGE-M3 baselines first;
+- add explicit vector-metric support so GIST1M, LAION, and DEEP can be run
+  honestly;
+- only after that return to larger realistic slices such as arXiv and PubMed
+  once the remote DDL window finishes.
 
 The standard benchmark split should follow VectorChord's pattern:
 
@@ -93,6 +103,14 @@ The standard benchmark split should follow VectorChord's pattern:
   SciFact with BGE-M3 dense embeddings and NDCG@10 evaluation;
 - product realism: arXiv, PubMed, and Policy CA slices exported from `elm`
   and benchmarked locally.
+
+Current practical status:
+
+- BEIR+BGE-M3 is the active standard-development baseline;
+- our own corpora remain later-stage validation only;
+- vector-only public datasets are now in the benchmark registry, but they are
+  intentionally blocked until the harness can represent their native distance
+  metric instead of forcing cosine.
 
 ## Research Questions
 

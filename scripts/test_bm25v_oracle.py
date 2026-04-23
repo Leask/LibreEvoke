@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import tempfile
+from pathlib import Path
 
 import benchmark_bm25v_oracle as oracle
 
@@ -63,10 +65,171 @@ def test_benchmark_payload_is_json_safe() -> None:
     json.dumps(payload, allow_nan=False)
 
 
+def write_jsonl(path: Path, rows: list[dict[str, object]]) -> None:
+    path.write_text(
+        ''.join(json.dumps(row) + '\n' for row in rows),
+        encoding='utf-8',
+    )
+
+
+def test_fixture_jsonl_vector_only_path() -> None:
+    with tempfile.TemporaryDirectory() as temp_dir:
+        docs_path = Path(temp_dir) / 'docs.jsonl'
+        queries_path = Path(temp_dir) / 'queries.jsonl'
+        write_jsonl(
+            docs_path,
+            [
+                {
+                    'doc_id': 1,
+                    'title': '',
+                    'body': '',
+                    'vector': [1.0, 0.0, 0.0],
+                    'year': 2023,
+                    'category': 'gist',
+                },
+                {
+                    'doc_id': 2,
+                    'title': '',
+                    'body': '',
+                    'vector': [0.9, 0.1, 0.0],
+                    'year': 2023,
+                    'category': 'gist',
+                },
+                {
+                    'doc_id': 3,
+                    'title': '',
+                    'body': '',
+                    'vector': [-1.0, 0.0, 0.0],
+                    'year': 2023,
+                    'category': 'gist',
+                },
+            ],
+        )
+        write_jsonl(
+            queries_path,
+            [
+                {
+                    'name': 'vector_only',
+                    'query_tokens': [],
+                    'query_vector': [1.0, 0.0, 0.0],
+                    'bm25_weight': 0.0,
+                    'vector_weight': 1.0,
+                    'k': 2,
+                }
+            ],
+        )
+        docs, queries, dataset_name = oracle.load_fixture_jsonl(
+            docs_path,
+            queries_path,
+            docs_limit=10,
+            query_limit=10,
+            default_k=2,
+        )
+        docs, queries, dataset_name = oracle.validate_dataset(
+            docs,
+            queries,
+            dataset_name,
+        )
+        stats = oracle.build_bm25_stats(docs)
+        exact = oracle.exact_oracle(docs, queries[0], stats)
+        candidate = oracle.candidate_window(docs, queries[0], stats, 2, exact)
+
+        assert_true(
+            not oracle.has_lexical_component(queries[0]),
+            'vector-only query should disable the lexical path',
+        )
+        assert_true(
+            oracle.has_vector_component(queries[0]),
+            'vector-only query should keep the vector path enabled',
+        )
+        assert_true(
+            candidate.bm25_candidate_ids == [],
+            'vector-only query should not produce BM25 candidates',
+        )
+        assert_true(
+            [hit.doc_id for hit in exact.hits] == [1, 2],
+            'vector-only exact ranking should follow cosine similarity',
+        )
+
+
+def test_fixture_jsonl_lexical_only_path() -> None:
+    with tempfile.TemporaryDirectory() as temp_dir:
+        docs_path = Path(temp_dir) / 'docs.jsonl'
+        queries_path = Path(temp_dir) / 'queries.jsonl'
+        write_jsonl(
+            docs_path,
+            [
+                {
+                    'doc_id': 1,
+                    'title_tokens': ['policy', 'climate'],
+                    'body_tokens': ['policy', 'policy', 'energy'],
+                    'vector': [1.0, 0.0, 0.0],
+                    'year': 2022,
+                    'category': 'policy',
+                },
+                {
+                    'doc_id': 2,
+                    'title_tokens': ['policy'],
+                    'body_tokens': ['energy'],
+                    'vector': [0.0, 1.0, 0.0],
+                    'year': 2022,
+                    'category': 'policy',
+                },
+            ],
+        )
+        write_jsonl(
+            queries_path,
+            [
+                {
+                    'name': 'lexical_only',
+                    'query_text': 'policy climate',
+                    'query_vector': [0.0, 0.0, 0.0],
+                    'bm25_weight': 1.0,
+                    'vector_weight': 0.0,
+                    'k': 1,
+                }
+            ],
+        )
+        docs, queries, dataset_name = oracle.load_fixture_jsonl(
+            docs_path,
+            queries_path,
+            docs_limit=10,
+            query_limit=10,
+            default_k=1,
+        )
+        docs, queries, dataset_name = oracle.validate_dataset(
+            docs,
+            queries,
+            dataset_name,
+        )
+        stats = oracle.build_bm25_stats(docs)
+        exact = oracle.exact_oracle(docs, queries[0], stats)
+        candidate = oracle.candidate_window(docs, queries[0], stats, 1, exact)
+
+        assert_true(
+            oracle.has_lexical_component(queries[0]),
+            'lexical-only query should keep the BM25 path enabled',
+        )
+        assert_true(
+            not oracle.has_vector_component(queries[0]),
+            'lexical-only query should disable the vector path',
+        )
+        assert_true(
+            candidate.vector_candidate_ids == [],
+            'lexical-only query should not produce vector candidates',
+        )
+        assert_true(
+            [hit.doc_id for hit in exact.hits] == [1],
+            'lexical-only exact ranking should prefer the stronger BM25 match',
+        )
+
+
 def main() -> None:
     test_candidate_window_miss()
     test_filtered_query_contract()
     test_benchmark_payload_is_json_safe()
+    test_fixture_jsonl_vector_only_path()
+    test_fixture_jsonl_lexical_only_path()
     print('bm25v oracle smoke tests passed')
 
 

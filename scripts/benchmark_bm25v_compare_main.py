@@ -79,8 +79,20 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         '--dataset-mode',
         default='synthetic',
-        choices=['synthetic', 'beir', 'sql-slice'],
+        choices=['synthetic', 'beir', 'sql-slice', 'fixture-jsonl'],
         help='Dataset mode passed to benchmark_bm25v_postgres.py.',
+    )
+    parser.add_argument(
+        '--fixture-docs',
+        type=Path,
+        default=oracle.DEFAULT_FIXTURE_DIR / 'docs.jsonl',
+        help='Document fixture JSONL used when --dataset-mode=fixture-jsonl.',
+    )
+    parser.add_argument(
+        '--fixture-queries',
+        type=Path,
+        default=oracle.DEFAULT_FIXTURE_DIR / 'queries.jsonl',
+        help='Query fixture JSONL used when --dataset-mode=fixture-jsonl.',
     )
     parser.add_argument(
         '--vector-source',
@@ -225,6 +237,10 @@ def run_postgres_side(
         args.sql_dsn,
         '--sql-query',
         args.sql_query,
+        '--fixture-docs',
+        str(args.fixture_docs),
+        '--fixture-queries',
+        str(args.fixture_queries),
         '--output',
         str(output_path),
     ]
@@ -258,9 +274,22 @@ def compare_payloads(
     main_windows = main_payload['postgres']['candidate_windows']
     branch_windows = branch_payload['postgres']['candidate_windows']
     comparison: dict[str, Any] = {}
-    for candidate_k in sorted(main_windows.keys(), key=int):
+    for candidate_k in sorted(
+        set(main_windows.keys()) | set(branch_windows.keys()),
+        key=int,
+    ):
         comparison[candidate_k] = {}
-        for variant in sorted(main_windows[candidate_k].keys()):
+        main_variants = main_windows.get(candidate_k, {})
+        branch_variants = branch_windows.get(candidate_k, {})
+        for variant in sorted(
+            set(main_variants.keys()) | set(branch_variants.keys())
+        ):
+            if variant not in main_variants or variant not in branch_variants:
+                comparison[candidate_k][variant] = {
+                    'present_in_main': variant in main_variants,
+                    'present_in_branch': variant in branch_variants,
+                }
+                continue
             main_metric = metric_at(main_payload, candidate_k, variant)
             branch_metric = metric_at(branch_payload, candidate_k, variant)
             main_query = main_metric['query']
@@ -371,6 +400,8 @@ def main() -> None:
             'query_limit': args.query_limit,
             'sql_dsn': args.sql_dsn,
             'sql_query': args.sql_query,
+            'fixture_docs': str(args.fixture_docs),
+            'fixture_queries': str(args.fixture_queries),
         },
         'outputs': {
             'main': {
