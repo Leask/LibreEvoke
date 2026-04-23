@@ -88,7 +88,9 @@ slice, has been measured against both `pgvector-exact` and
 `vectorchord-rq`. A second baseline, `beir-fiqa-bge-m3`, has now been measured
 at the same slice size and shows the same dense-engine parity but materially
 harsher fixed candidate-window quality. A third baseline,
-`beir-quora-bge-m3`, now shows the same pattern.
+`beir-quora-bge-m3`, now shows the same pattern. The fourth baseline,
+`beir-scidocs-bge-m3`, behaves closer to `SciFact`, confirming that the
+fixed-window quality loss is strongly corpus-dependent.
 
 This changes the remaining Phase 0 order:
 
@@ -110,7 +112,7 @@ The standard benchmark split should follow VectorChord's pattern:
 Current practical status:
 
 - BEIR+BGE-M3 is the active standard-development baseline;
-- `SciFact`, `FiQA`, and `Quora` are now measured locally at
+- `SciFact`, `FiQA`, `Quora`, and `SCIDOCS` are now measured locally at
   500 docs / 25 queries;
 - our own corpora remain later-stage validation only;
 - vector-only public datasets are now in the benchmark registry, and the

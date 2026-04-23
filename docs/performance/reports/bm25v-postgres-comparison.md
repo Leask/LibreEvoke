@@ -420,6 +420,46 @@ Interpretation:
 - Across `FiQA` and `Quora`, the current harness is already telling us that
   improving fusion/exploration is more urgent than changing dense backends.
 
+### Standard Fixture: BEIR SCIDOCS + BGE-M3
+
+The fourth standard hybrid baseline uses the official BEIR `scidocs` corpus at
+the same local engineering slice size. The fixture was prepared with a smaller
+embedding batch size (`--batch-size 8`) because the default batch size stalled
+on the first local encode batch for this corpus.
+
+Fixture:
+
+- profile: `beir-scidocs-bge-m3`
+- documents: `500`
+- queries: `25`
+- vector dimensions: `1024`
+- vector metric: cosine
+
+Prepared fixture results with `hybrid_score_minmax`:
+
+| vector source | candidate_k | mean latency | p95 latency | mean recall@k | mean NDCG@k | queries with misses |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `pgvector-exact` | `20` | `4.7595 ms` | `5.8736 ms` | `0.7880` | `0.9789` | `24/25` |
+| `pgvector-exact` | `50` | `4.7791 ms` | `5.2239 ms` | `0.8360` | `0.9883` | `22/25` |
+| `vectorchord-rq` | `20` | `4.6465 ms` | `6.2062 ms` | `0.7880` | `0.9789` | `24/25` |
+| `vectorchord-rq` | `50` | `4.8229 ms` | `5.2634 ms` | `0.8360` | `0.9883` | `22/25` |
+
+Setup notes:
+
+- pgvector-exact BM25 index build time: `477.90 ms`
+- VectorChord BM25 index build time: `428.57 ms`
+- VectorChord vector index build time: `56.98 ms`
+
+Interpretation:
+
+- `SCIDOCS` behaves closer to `SciFact` than to `FiQA` or `Quora` under the
+  current fixed candidate-window method.
+- Dense-engine parity still holds: `pgvector-exact` and `vectorchord-rq`
+  return identical quality metrics on this slice.
+- Across the four BEIR+BGE-M3 baselines, the quality problem is clearly
+  corpus-dependent, which makes adaptive candidate exploration more important
+  than a single static candidate default.
+
 ### Local L2 Metric Smoke
 
 The explicit vector-metric path has also been validated on a tiny vector-only
