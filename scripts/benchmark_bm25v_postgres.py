@@ -162,6 +162,12 @@ def parse_args() -> argparse.Namespace:
         default=DEFAULT_OUTPUT,
         help='JSON output path.',
     )
+    parser.add_argument(
+        '--output-detail',
+        default=oracle.DEFAULT_OUTPUT_DETAIL,
+        choices=oracle.VALID_OUTPUT_DETAILS,
+        help='Use summary to omit per-query hits/ids from the JSON output.',
+    )
     return parser.parse_args()
 
 
@@ -925,6 +931,28 @@ def load_dataset(args: argparse.Namespace) -> tuple[
     return oracle.load_dataset_from_args(args)
 
 
+def trim_postgres_detail(payload: dict[str, Any]) -> dict[str, Any]:
+    oracle_section = payload.get('oracle')
+    if isinstance(oracle_section, dict):
+        oracle.trim_benchmark_detail(oracle_section)
+
+    postgres = payload.get('postgres')
+    if not isinstance(postgres, dict):
+        return payload
+
+    windows = postgres.get('candidate_windows')
+    if not isinstance(windows, dict):
+        return payload
+
+    for window in windows.values():
+        if not isinstance(window, dict):
+            continue
+        for variant in window.values():
+            if isinstance(variant, dict):
+                variant.pop('queries', None)
+    return payload
+
+
 def main() -> None:
     args = parse_args()
     candidate_ks = oracle.parse_candidate_ks(args.candidate_ks)
@@ -987,11 +1015,14 @@ def main() -> None:
                 'database': args.database,
                 'vector_source': args.vector_source,
                 'vector_metric': vector_metric,
+                'output_detail': args.output_detail,
             },
         },
         'oracle': oracle_payload,
         'postgres': postgres_payload,
     }
+    if args.output_detail == 'summary':
+        payload = trim_postgres_detail(payload)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(payload, indent=2) + '\n', 'utf-8')
     print(json.dumps(payload, indent=2))

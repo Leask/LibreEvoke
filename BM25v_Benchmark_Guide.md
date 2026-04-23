@@ -88,6 +88,8 @@ Current implementation status:
   runner, fixture metadata, and branch-vs-main harness;
 - the first real-source vector-only baseline, a GIST1M 5k-row HDF5 slice, is
   now measured locally;
+- a second GIST1M 20k-row HDF5 slice is also measured locally, still showing
+  dense-engine parity at this scale;
 - LAION 5M/100M/400M and DEEP-1B are no longer blocked on ingestion semantics;
   the remaining work is acquiring their public source files and running
   scale-budgeted local fixtures.
@@ -254,6 +256,8 @@ Required checks:
 - exact fused oracle for every query or for a representative query subset;
 - repeated-run average, preferably 10 runs for noisy paths;
 - comparison against `main`.
+- for larger vector-only runs, use `--output-detail summary` so benchmark JSON
+  keeps aggregate latency and quality without retaining per-query hit details.
 
 ### Tier 2: Standard Vector Recall
 

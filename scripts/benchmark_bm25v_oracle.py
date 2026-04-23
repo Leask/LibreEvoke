@@ -43,6 +43,8 @@ DEFAULT_SQL_DSN = os.environ.get('BM25V_SOURCE_DSN', 'dbname=postgres')
 DEFAULT_VECTOR_METRIC = 'cosine'
 AUTO_VECTOR_METRIC = 'auto'
 VALID_VECTOR_METRICS = {'cosine', 'l2', 'ip'}
+DEFAULT_OUTPUT_DETAIL = 'full'
+VALID_OUTPUT_DETAILS = ('full', 'summary')
 
 
 @dataclass(frozen=True)
@@ -1315,6 +1317,19 @@ def dataset_payload(
     }
 
 
+def trim_benchmark_detail(payload: dict[str, Any]) -> dict[str, Any]:
+    oracle_section = payload.get('oracle')
+    if isinstance(oracle_section, dict):
+        oracle_section.pop('queries', None)
+
+    windows = payload.get('candidate_windows')
+    if isinstance(windows, dict):
+        for window in windows.values():
+            if isinstance(window, dict):
+                window.pop('queries', None)
+    return payload
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description='Run the BM25v exact oracle and candidate-window harness.'
@@ -1409,6 +1424,12 @@ def parse_args() -> argparse.Namespace:
         default=DEFAULT_OUTPUT,
         help='JSON output path.',
     )
+    parser.add_argument(
+        '--output-detail',
+        default=DEFAULT_OUTPUT_DETAIL,
+        choices=VALID_OUTPUT_DETAILS,
+        help='Use summary to omit per-query hits from the JSON output.',
+    )
     return parser.parse_args()
 
 
@@ -1450,6 +1471,8 @@ def main() -> None:
         },
         **benchmark,
     }
+    if args.output_detail == 'summary':
+        payload = trim_benchmark_detail(payload)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(payload, indent=2) + '\n', 'utf-8')
     print(json.dumps(payload, indent=2))

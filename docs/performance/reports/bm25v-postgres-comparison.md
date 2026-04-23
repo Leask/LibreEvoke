@@ -148,6 +148,7 @@ python3 scripts/benchmark_bm25v_postgres.py \
   --candidate-ks 20,50 \
   --repeats 3 \
   --vector-source vectorchord-rq \
+  --output-detail summary \
   --database psql_bm25s_bm25v_gist1m_vchord \
   --output /tmp/bm25v_gist1m_vchord.json
 ```
@@ -543,6 +544,45 @@ Interpretation:
   pgvector scanning; this run mainly validates correctness and measurement
   plumbing before moving to larger slices.
 
+### Standard Vector Fixture: GIST1M 20k Slice
+
+The next scale step uses the same GIST1M HDF5 source but expands the local
+fixture to 20k document vectors while keeping the same 100 test queries.
+
+Fixture:
+
+- profile: `gist1m`
+- documents: `20000`
+- queries: `100`
+- vector dimensions: `960`
+- vector metric: `l2`
+- top-k: `10`
+
+Prepared fixture results with vector-only `hybrid_score_minmax`:
+
+| vector source | candidate_k | mean latency | p95 latency | mean recall@k | mean NDCG@k | queries with misses |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `pgvector-exact` | `10` | `137.2446 ms` | `148.5512 ms` | `1.0000` | `1.0000` | `0/100` |
+| `pgvector-exact` | `100` | `137.0560 ms` | `149.5946 ms` | `1.0000` | `1.0000` | `0/100` |
+| `vectorchord-rq` | `10` | `136.8382 ms` | `148.9431 ms` | `1.0000` | `1.0000` | `0/100` |
+| `vectorchord-rq` | `100` | `137.4564 ms` | `153.9117 ms` | `1.0000` | `1.0000` | `0/100` |
+
+Setup notes:
+
+- pgvector-exact load time: `45047.86 ms`
+- VectorChord load time: `45164.24 ms`
+- VectorChord vector index build time: `2137.68 ms`
+- VectorChord vector index size: `88,932,352 bytes`
+
+Interpretation:
+
+- The 20k slice still shows dense-engine parity in both quality and measured
+  query latency.
+- VectorChord index size and build time scale predictably, but this scale is
+  still too small to demonstrate the external-memory/vector-index advantage.
+- Larger GIST runs should use `--output-detail summary` to preserve aggregate
+  metrics while omitting per-query hits/ids from the JSON artifact.
+
 ## Interpretation
 
 The result is intentionally not a quality claim for BM25v. It validates the
@@ -568,8 +608,9 @@ production semantic embedding distribution.
 - Explicit `cosine`, `l2`, and `ip` vector metrics are now implemented in the
   harness and fixture metadata flow.
 - The SQL-slice loader has been measured on a real Policy CA chunk slice.
-- BigANN-style source-format fixture ingestion is now implemented, and a
-  real-source GIST1M HDF5 slice has been measured locally.
+- BigANN-style source-format fixture ingestion is now implemented, and
+  real-source GIST1M HDF5 slices have been measured locally at 5k and 20k
+  documents.
 - arXiv and PubMed slices were not measured in this pass because a long-running
   `ALTER TABLE` on `commons.data_arxiv` and `commons.data_pubmed` blocked
   read sampling on `elm`.
@@ -579,8 +620,8 @@ production semantic embedding distribution.
 Branch-versus-`main` regression automation, standard BEIR+BGE-M3 fixtures, and
 local VectorChord-backed measurement now exist. The remaining Phase 0 work is:
 
-- scale GIST1M beyond the first 5k-row slice and then add LAION / DEEP slices
-  when source files are available;
+- scale GIST1M beyond 20k with `--output-detail summary`, then add LAION /
+  DEEP slices when source files are available;
 - keep `sql-array` and `pgvector-exact` as deterministic controls;
 - return to arXiv and PubMed SQL slices only after the standard baselines are
   stable and the remote DDL window is clear;

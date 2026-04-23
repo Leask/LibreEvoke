@@ -139,6 +139,12 @@ def parse_args() -> argparse.Namespace:
         default=DEFAULT_OUTPUT,
         help='Summary JSON output path.',
     )
+    parser.add_argument(
+        '--output-detail',
+        default=oracle.DEFAULT_OUTPUT_DETAIL,
+        choices=oracle.VALID_OUTPUT_DETAILS,
+        help='Detail level passed to benchmark_bm25v_postgres.py.',
+    )
     return parser.parse_args()
 
 
@@ -249,6 +255,8 @@ def run_postgres_side(
         str(args.fixture_docs),
         '--fixture-queries',
         str(args.fixture_queries),
+        '--output-detail',
+        args.output_detail,
         '--output',
         str(output_path),
     ]
@@ -411,6 +419,7 @@ def main() -> None:
             'vector_metric': args.vector_metric,
             'fixture_docs': str(args.fixture_docs),
             'fixture_queries': str(args.fixture_queries),
+            'output_detail': args.output_detail,
         },
         'outputs': {
             'main': {
