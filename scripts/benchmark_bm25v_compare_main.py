@@ -145,6 +145,11 @@ def parse_args() -> argparse.Namespace:
         choices=oracle.VALID_OUTPUT_DETAILS,
         help='Detail level passed to benchmark_bm25v_postgres.py.',
     )
+    parser.add_argument(
+        '--skip-oracle-candidates',
+        action='store_true',
+        help='Forward --skip-oracle-candidates to benchmark_bm25v_postgres.py.',
+    )
     return parser.parse_args()
 
 
@@ -260,6 +265,8 @@ def run_postgres_side(
         '--output',
         str(output_path),
     ]
+    if args.skip_oracle_candidates:
+        command.append('--skip-oracle-candidates')
     started = time.perf_counter()
     run(command, cwd=REPO_ROOT, stdout_path=stdout_path)
     elapsed_ms = (time.perf_counter() - started) * 1000.0
@@ -420,6 +427,7 @@ def main() -> None:
             'fixture_docs': str(args.fixture_docs),
             'fixture_queries': str(args.fixture_queries),
             'output_detail': args.output_detail,
+            'skip_oracle_candidates': args.skip_oracle_candidates,
         },
         'outputs': {
             'main': {

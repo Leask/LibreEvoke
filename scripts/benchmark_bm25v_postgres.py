@@ -168,6 +168,14 @@ def parse_args() -> argparse.Namespace:
         choices=oracle.VALID_OUTPUT_DETAILS,
         help='Use summary to omit per-query hits/ids from the JSON output.',
     )
+    parser.add_argument(
+        '--skip-oracle-candidates',
+        action='store_true',
+        help=(
+            'Skip Python candidate-window oracle timings and only compute '
+            'the exact oracle needed for PostgreSQL quality checks.'
+        ),
+    )
     return parser.parse_args()
 
 
@@ -953,23 +961,72 @@ def trim_postgres_detail(payload: dict[str, Any]) -> dict[str, Any]:
     return payload
 
 
+def exact_results_payload(
+    exact_results: dict[str, oracle.QueryResult],
+    latencies_ms: list[float],
+    include_queries: bool,
+) -> dict[str, Any]:
+    oracle_section: dict[str, Any] = {
+        'query': oracle.summarize_latencies(latencies_ms),
+    }
+    if include_queries:
+        oracle_section['queries'] = {
+            query_name: {
+                'hits': [oracle.hit_to_dict(hit) for hit in result.hits],
+                'all_hit_count': len(result.all_hits),
+            }
+            for query_name, result in exact_results.items()
+        }
+    return {
+        'build': {
+            'oracle_prepare_ms': 0.0,
+            'index_bytes': None,
+        },
+        'oracle': oracle_section,
+        'candidate_windows': {},
+    }
+
+
+def compute_exact_results(
+    docs: list[oracle.Document],
+    queries: list[oracle.QuerySpec],
+    vector_metric: str,
+) -> tuple[dict[str, oracle.QueryResult], list[float]]:
+    stats = oracle.build_bm25_stats(docs)
+    exact_results: dict[str, oracle.QueryResult] = {}
+    latencies_ms: list[float] = []
+    for query in queries:
+        result = oracle.exact_oracle(docs, query, stats, vector_metric)
+        exact_results[query.name] = result
+        latencies_ms.append(result.elapsed_ms)
+    return exact_results, latencies_ms
+
+
 def main() -> None:
     args = parse_args()
     candidate_ks = oracle.parse_candidate_ks(args.candidate_ks)
     docs, queries, dataset_name, vector_metric = load_dataset(args)
 
-    oracle_payload = oracle.run_benchmark(
-        docs,
-        queries,
-        candidate_ks,
-        repeats=args.repeats,
-        vector_metric=vector_metric,
-    )
-    stats = oracle.build_bm25_stats(docs)
-    exact_results = {
-        query.name: oracle.exact_oracle(docs, query, stats, vector_metric)
-        for query in queries
-    }
+    if args.skip_oracle_candidates:
+        exact_results, exact_latencies = compute_exact_results(
+            docs,
+            queries,
+            vector_metric,
+        )
+        oracle_payload = exact_results_payload(
+            exact_results,
+            exact_latencies,
+            include_queries=args.output_detail == 'full',
+        )
+    else:
+        oracle_payload = oracle.run_benchmark(
+            docs,
+            queries,
+            candidate_ks,
+            repeats=args.repeats,
+            vector_metric=vector_metric,
+        )
+        exact_results, _ = compute_exact_results(docs, queries, vector_metric)
 
     recreate_database(args.admin_dsn, args.database)
     benchmark_dsn = target_dsn(args.admin_dsn, args.database)
@@ -1016,6 +1073,7 @@ def main() -> None:
                 'vector_source': args.vector_source,
                 'vector_metric': vector_metric,
                 'output_detail': args.output_detail,
+                'skip_oracle_candidates': args.skip_oracle_candidates,
             },
         },
         'oracle': oracle_payload,

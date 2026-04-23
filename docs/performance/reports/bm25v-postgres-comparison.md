@@ -149,6 +149,7 @@ python3 scripts/benchmark_bm25v_postgres.py \
   --repeats 3 \
   --vector-source vectorchord-rq \
   --output-detail summary \
+  --skip-oracle-candidates \
   --database psql_bm25s_bm25v_gist1m_vchord \
   --output /tmp/bm25v_gist1m_vchord.json
 ```
@@ -580,8 +581,9 @@ Interpretation:
   query latency.
 - VectorChord index size and build time scale predictably, but this scale is
   still too small to demonstrate the external-memory/vector-index advantage.
-- Larger GIST runs should use `--output-detail summary` to preserve aggregate
-  metrics while omitting per-query hits/ids from the JSON artifact.
+- Larger GIST runs should use `--output-detail summary` and
+  `--skip-oracle-candidates` to preserve exact PostgreSQL quality checks while
+  avoiding Python candidate-window timing and per-query hit artifacts.
 
 ### Standard Vector Fixture: GIST1M 50k Slice
 
@@ -624,9 +626,8 @@ Interpretation:
   from exact pgvector scanning in this harness.
 - `--output-detail summary` works as intended and keeps large-run artifacts
   compact by removing per-query hits/ids.
-- Before moving toward 100k+ rows, the benchmark should reduce fixture-load
-  and repeated exact-control overhead, otherwise measurement time will mostly
-  reflect harness cost rather than search-engine behavior.
+- The next 100k+ run should also use `--skip-oracle-candidates` so measurement
+  time is less dominated by Python candidate-window benchmarking.
 
 ## Interpretation
 
@@ -665,8 +666,9 @@ production semantic embedding distribution.
 Branch-versus-`main` regression automation, standard BEIR+BGE-M3 fixtures, and
 local VectorChord-backed measurement now exist. The remaining Phase 0 work is:
 
-- reduce fixture-load / exact-control overhead before scaling GIST1M beyond
-  50k, then add LAION / DEEP slices when source files are available;
+- scale GIST1M beyond 50k with `--output-detail summary` and
+  `--skip-oracle-candidates`, then add LAION / DEEP slices when source files
+  are available;
 - keep `sql-array` and `pgvector-exact` as deterministic controls;
 - return to arXiv and PubMed SQL slices only after the standard baselines are
   stable and the remote DDL window is clear;

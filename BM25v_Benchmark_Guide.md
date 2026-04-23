@@ -261,6 +261,9 @@ Required checks:
 - comparison against `main`.
 - for larger vector-only runs, use `--output-detail summary` so benchmark JSON
   keeps aggregate latency and quality without retaining per-query hit details.
+- use `--skip-oracle-candidates` when the exact oracle is still needed for
+  PostgreSQL quality checks but Python candidate-window timing is not the
+  target measurement.
 
 ### Tier 2: Standard Vector Recall
 
