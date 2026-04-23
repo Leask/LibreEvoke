@@ -307,6 +307,7 @@ def prepare_beir_fixture(
         'documents': len(docs_rows),
         'queries': len(query_rows_out),
         'vector_dim': len(doc_vectors[0]) if doc_vectors else 0,
+        'vector_metric': profile.vector_metric,
         'docs_path': str(docs_path),
         'queries_path': str(queries_path),
     }

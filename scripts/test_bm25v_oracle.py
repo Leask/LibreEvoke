@@ -18,8 +18,20 @@ def test_candidate_window_miss() -> None:
     docs = oracle.make_fixture(200, oracle.DEFAULT_SEED)
     stats = oracle.build_bm25_stats(docs)
     query = oracle.make_queries(10)[0]
-    exact = oracle.exact_oracle(docs, query, stats)
-    candidate = oracle.candidate_window(docs, query, stats, 3, exact)
+    exact = oracle.exact_oracle(
+        docs,
+        query,
+        stats,
+        oracle.DEFAULT_VECTOR_METRIC,
+    )
+    candidate = oracle.candidate_window(
+        docs,
+        query,
+        stats,
+        3,
+        exact,
+        oracle.DEFAULT_VECTOR_METRIC,
+    )
     metrics = oracle.quality_metrics(exact, candidate)
 
     assert_true(len(exact.hits) == 10, 'exact oracle should return top 10')
@@ -37,7 +49,12 @@ def test_filtered_query_contract() -> None:
     docs = oracle.make_fixture(200, oracle.DEFAULT_SEED)
     stats = oracle.build_bm25_stats(docs)
     query = oracle.make_queries(10)[1]
-    exact = oracle.exact_oracle(docs, query, stats)
+    exact = oracle.exact_oracle(
+        docs,
+        query,
+        stats,
+        oracle.DEFAULT_VECTOR_METRIC,
+    )
 
     for hit in exact.hits:
         assert_true(hit.year >= 2022, 'year_start filter was not applied')
@@ -48,7 +65,13 @@ def test_filtered_query_contract() -> None:
 def test_benchmark_payload_is_json_safe() -> None:
     docs = oracle.make_fixture(200, oracle.DEFAULT_SEED)
     queries = oracle.make_queries(10)
-    result = oracle.run_benchmark(docs, queries, [3, 10], repeats=2)
+    result = oracle.run_benchmark(
+        docs,
+        queries,
+        [3, 10],
+        repeats=2,
+        vector_metric=oracle.DEFAULT_VECTOR_METRIC,
+    )
 
     assert_true('oracle' in result, 'missing oracle result section')
     assert_true('candidate_windows' in result, 'missing candidate windows')
@@ -59,6 +82,7 @@ def test_benchmark_payload_is_json_safe() -> None:
             docs,
             queries,
             'bm25v_deterministic_fixture',
+            oracle.DEFAULT_VECTOR_METRIC,
         ),
         **result,
     }
@@ -125,14 +149,22 @@ def test_fixture_jsonl_vector_only_path() -> None:
             query_limit=10,
             default_k=2,
         )
-        docs, queries, dataset_name = oracle.validate_dataset(
+        docs, queries, dataset_name, vector_metric = oracle.validate_dataset(
             docs,
             queries,
             dataset_name,
+            oracle.DEFAULT_VECTOR_METRIC,
         )
         stats = oracle.build_bm25_stats(docs)
-        exact = oracle.exact_oracle(docs, queries[0], stats)
-        candidate = oracle.candidate_window(docs, queries[0], stats, 2, exact)
+        exact = oracle.exact_oracle(docs, queries[0], stats, vector_metric)
+        candidate = oracle.candidate_window(
+            docs,
+            queries[0],
+            stats,
+            2,
+            exact,
+            vector_metric,
+        )
 
         assert_true(
             not oracle.has_lexical_component(queries[0]),
@@ -197,14 +229,22 @@ def test_fixture_jsonl_lexical_only_path() -> None:
             query_limit=10,
             default_k=1,
         )
-        docs, queries, dataset_name = oracle.validate_dataset(
+        docs, queries, dataset_name, vector_metric = oracle.validate_dataset(
             docs,
             queries,
             dataset_name,
+            oracle.DEFAULT_VECTOR_METRIC,
         )
         stats = oracle.build_bm25_stats(docs)
-        exact = oracle.exact_oracle(docs, queries[0], stats)
-        candidate = oracle.candidate_window(docs, queries[0], stats, 1, exact)
+        exact = oracle.exact_oracle(docs, queries[0], stats, vector_metric)
+        candidate = oracle.candidate_window(
+            docs,
+            queries[0],
+            stats,
+            1,
+            exact,
+            vector_metric,
+        )
 
         assert_true(
             oracle.has_lexical_component(queries[0]),
@@ -224,12 +264,114 @@ def test_fixture_jsonl_lexical_only_path() -> None:
         )
 
 
+def test_fixture_jsonl_l2_vector_metric_path() -> None:
+    with tempfile.TemporaryDirectory() as temp_dir:
+        temp_root = Path(temp_dir)
+        docs_path = temp_root / 'docs.jsonl'
+        queries_path = temp_root / 'queries.jsonl'
+        metadata_path = temp_root / 'metadata.json'
+        write_jsonl(
+            docs_path,
+            [
+                {
+                    'doc_id': 1,
+                    'title': '',
+                    'body': '',
+                    'vector': [0.0, 0.0],
+                    'year': 2024,
+                    'category': 'gist',
+                },
+                {
+                    'doc_id': 2,
+                    'title': '',
+                    'body': '',
+                    'vector': [1.0, 1.0],
+                    'year': 2024,
+                    'category': 'gist',
+                },
+                {
+                    'doc_id': 3,
+                    'title': '',
+                    'body': '',
+                    'vector': [3.0, 3.0],
+                    'year': 2024,
+                    'category': 'gist',
+                },
+            ],
+        )
+        write_jsonl(
+            queries_path,
+            [
+                {
+                    'name': 'vector_l2',
+                    'query_tokens': [],
+                    'query_vector': [1.2, 1.2],
+                    'bm25_weight': 0.0,
+                    'vector_weight': 1.0,
+                    'k': 2,
+                }
+            ],
+        )
+        metadata_path.write_text(
+            json.dumps(
+                {
+                    'vector_metric': 'l2',
+                }
+            ) + '\n',
+            encoding='utf-8',
+        )
+
+        class Args:
+            dataset_mode = 'fixture-jsonl'
+            fixture_docs = docs_path
+            vector_metric = oracle.AUTO_VECTOR_METRIC
+
+        docs, queries, dataset_name = oracle.load_fixture_jsonl(
+            docs_path,
+            queries_path,
+            docs_limit=10,
+            query_limit=10,
+            default_k=2,
+        )
+        resolved_metric = oracle.resolve_vector_metric(Args())
+        docs, queries, dataset_name, vector_metric = oracle.validate_dataset(
+            docs,
+            queries,
+            dataset_name,
+            resolved_metric,
+        )
+        stats = oracle.build_bm25_stats(docs)
+        exact = oracle.exact_oracle(docs, queries[0], stats, vector_metric)
+        candidate = oracle.candidate_window(
+            docs,
+            queries[0],
+            stats,
+            2,
+            exact,
+            vector_metric,
+        )
+
+        assert_true(
+            vector_metric == 'l2',
+            'fixture metadata should auto-resolve the vector metric',
+        )
+        assert_true(
+            [hit.doc_id for hit in exact.hits] == [2, 1],
+            'l2 ranking should prefer the nearest vectors',
+        )
+        assert_true(
+            candidate.vector_candidate_ids == [2, 1],
+            'l2 candidate ordering should be ascending distance',
+        )
+
+
 def main() -> None:
     test_candidate_window_miss()
     test_filtered_query_contract()
     test_benchmark_payload_is_json_safe()
     test_fixture_jsonl_vector_only_path()
     test_fixture_jsonl_lexical_only_path()
+    test_fixture_jsonl_l2_vector_metric_path()
     print('bm25v oracle smoke tests passed')
 
 

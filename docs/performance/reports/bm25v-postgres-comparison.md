@@ -26,10 +26,13 @@ The runner currently:
 - runs current PostgreSQL BM25 multi-index fusion;
 - runs current PostgreSQL hybrid BM25/vector candidate fusion;
 - supports two vector-source control paths:
-  - `sql-array`: pure SQL `real[]` cosine distance;
-  - `pgvector-exact`: exact pgvector `<=>` distance without ANN indexing;
-  - `vectorchord-rq`: VectorChord `vchordrq` cosine index when the `vchord`
-    extension is installed;
+  - `sql-array`: pure SQL `real[]` arithmetic for `cosine`, `l2`, or `ip`;
+  - `pgvector-exact`: exact pgvector operators for `cosine`, `l2`, or `ip`
+    without ANN indexing;
+  - `vectorchord-rq`: VectorChord `vchordrq` with the corresponding pgvector
+    operator class when the `vchord` extension is installed;
+- supports explicit vector metrics through `--vector-metric`, with
+  `fixture-jsonl` able to auto-detect the metric from `metadata.json`;
 - compares returned PostgreSQL ids against the exact fused oracle;
 - drops the isolated benchmark database unless `--keep-database` is used.
 
@@ -67,6 +70,21 @@ python3 scripts/benchmark_bm25v_postgres.py \
   --vector-source pgvector-exact \
   --database psql_bm25s_bm25v_bench_pgvector \
   --output /tmp/bm25v_postgres_pgvector_smoke.json
+```
+
+L2 metric smoke run:
+
+```bash
+python3 scripts/benchmark_bm25v_postgres.py \
+  --dataset-mode fixture-jsonl \
+  --fixture-docs /tmp/l2_fixture/docs.jsonl \
+  --fixture-queries /tmp/l2_fixture/queries.jsonl \
+  --vector-metric l2 \
+  --candidate-ks 2 \
+  --repeats 1 \
+  --vector-source pgvector-exact \
+  --database psql_bm25s_bm25v_l2_smoke \
+  --output /tmp/bm25v_l2_smoke.json
 ```
 
 VectorChord RQ run, when `vchord` is installed:
@@ -302,6 +320,25 @@ Interpretation:
 - This standard fixture now replaces pseudo-vector BEIR as the primary BM25v
   development baseline.
 
+### Local L2 Metric Smoke
+
+The explicit vector-metric path has also been validated on a tiny vector-only
+fixture with `vector_metric = 'l2'`.
+
+Observed result:
+
+- query vector: `[1.2, 1.2]`
+- document order from both `pgvector-exact` and `vectorchord-rq`: `[2, 1]`
+- dataset payload now records `vector_metric = 'l2'`
+- branch-versus-`main` smoke also passed with the same fixture and no quality
+  delta
+
+Interpretation:
+
+- the benchmark harness is no longer implicitly cosine-only;
+- vector-only public datasets such as GIST1M and DEEP-1B are now blocked by
+  data ingestion and scale management, not by metric semantics.
+
 ## Interpretation
 
 The result is intentionally not a quality claim for BM25v. It validates the
@@ -319,14 +356,16 @@ production semantic embedding distribution.
 ## Current Limitations
 
 - Vector scoring can use PostgreSQL `real[]` cosine distance, exact pgvector
-  `<=>` distance, or a VectorChord `vchordrq` source when `vchord` is installed.
+  arithmetic, exact pgvector operators, or a VectorChord `vchordrq` source
+  when `vchord` is installed.
 - The local development machine used for this report has `vchord 1.1.1`
   installed and verified through the `vectorchord-rq` source.
 - Standard BEIR+BGE-M3 fixture preparation is now implemented.
+- Explicit `cosine`, `l2`, and `ip` vector metrics are now implemented in the
+  harness and fixture metadata flow.
 - The SQL-slice loader has been measured on a real Policy CA chunk slice.
 - GIST1M, LAION, and DEEP profiles are now registered for the benchmark, but
-  they are not yet valid benchmark inputs because the harness still needs
-  explicit non-cosine vector-metric support.
+  they still need source-format fixture ingestion and larger local budget.
 - arXiv and PubMed slices were not measured in this pass because a long-running
   `ALTER TABLE` on `commons.data_arxiv` and `commons.data_pubmed` blocked
   read sampling on `elm`.
@@ -337,8 +376,8 @@ Branch-versus-`main` regression automation, standard BEIR+BGE-M3 fixtures, and
 local VectorChord-backed measurement now exist. The remaining Phase 0 work is:
 
 - extend the standard baseline from SciFact to FiQA, Quora, and SCIDOCS;
-- add explicit vector-metric support before running GIST1M, LAION, and DEEP
-  profiles;
+- add source-format fixture ingestion for GIST1M, LAION, and DEEP now that
+  explicit vector-metric support exists;
 - keep `sql-array` and `pgvector-exact` as deterministic controls;
 - return to arXiv and PubMed SQL slices only after the standard baselines are
   stable and the remote DDL window is clear;

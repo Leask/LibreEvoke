@@ -73,9 +73,11 @@ Current implementation status:
   fixtures locally;
 - the first runnable standard hybrid baseline is
   `beir-scifact-bge-m3`;
-- GIST1M, LAION 5M/100M/400M, and DEEP-1B are registered as standard vector
-  profiles, but they should not be benchmarked through the current cosine-only
-  harness until explicit vector-metric support is added.
+- explicit `vector_metric` support now exists in the oracle, PostgreSQL
+  runner, fixture metadata, and branch-vs-main harness;
+- GIST1M, LAION 5M/100M/400M, and DEEP-1B remain pending because they still
+  need source-format ingestion and scale-budgeted local fixtures, not because
+  the harness is cosine-only anymore.
 
 The product family should include:
 
@@ -262,6 +264,7 @@ Required checks:
 - index size;
 - memory and cache behavior;
 - exact-search or provided-ground-truth comparison.
+- explicit metric declaration per dataset, at least `cosine`, `l2`, or `ip`.
 
 ### Tier 3: Real RAG Corpora
 

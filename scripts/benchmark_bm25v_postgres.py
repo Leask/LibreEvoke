@@ -31,6 +31,16 @@ DEFAULT_TOP_K = 10
 VECTOR_SOURCE_SQL_ARRAY = 'sql-array'
 VECTOR_SOURCE_PGVECTOR_EXACT = 'pgvector-exact'
 VECTOR_SOURCE_VECTORCHORD_RQ = 'vectorchord-rq'
+VECTOR_OPCLASSES = {
+    'cosine': 'vector_cosine_ops',
+    'l2': 'vector_l2_ops',
+    'ip': 'vector_ip_ops',
+}
+VECTOR_DIRECTIONS = {
+    'cosine': 'higher_is_better',
+    'l2': 'lower_is_better',
+    'ip': 'higher_is_better',
+}
 
 
 def parse_args() -> argparse.Namespace:
@@ -95,6 +105,12 @@ def parse_args() -> argparse.Namespace:
             'title, body or abstract, and vector columns. year and category '
             'are optional.'
         ),
+    )
+    parser.add_argument(
+        '--vector-metric',
+        default=oracle.AUTO_VECTOR_METRIC,
+        choices=[oracle.AUTO_VECTOR_METRIC, *sorted(oracle.VALID_VECTOR_METRICS)],
+        help='Vector metric for fusion and exact ranking. fixture-jsonl can auto-detect it from metadata.',
     )
     parser.add_argument(
         '--docs',
@@ -187,11 +203,21 @@ def recreate_database(admin_dsn: str, database: str) -> None:
             )
 
 
+def vector_opclass(vector_metric: str) -> sql.SQL:
+    metric = oracle.validate_vector_metric(vector_metric)
+    return sql.SQL(VECTOR_OPCLASSES[metric])
+
+
+def vector_direction(vector_metric: str) -> str:
+    return VECTOR_DIRECTIONS[oracle.validate_vector_metric(vector_metric)]
+
+
 def load_documents(
     cur: psycopg.Cursor[Any],
     docs: list[oracle.Document],
     queries: list[oracle.QuerySpec],
     vector_source: str,
+    vector_metric: str,
 ) -> dict[str, Any]:
     cur.execute('CREATE EXTENSION psql_bm25s')
     lexical_enabled = any(
@@ -334,10 +360,12 @@ def load_documents(
     if vector_enabled and vector_source == VECTOR_SOURCE_VECTORCHORD_RQ:
         started = time.perf_counter()
         cur.execute(
-            """
-            CREATE INDEX embedding_vchordrq_idx
-            ON bench.docs USING vchordrq (embedding vector_cosine_ops)
-            """
+            sql.SQL(
+                """
+                CREATE INDEX embedding_vchordrq_idx
+                ON bench.docs USING vchordrq (embedding {opclass})
+                """
+            ).format(opclass=vector_opclass(vector_metric))
         )
         vector_index_build_ms = (time.perf_counter() - started) * 1000.0
         cur.execute(
@@ -366,6 +394,7 @@ def load_documents(
         'vector_index_bytes': vector_index_bytes,
         'bm25_indexes_enabled': lexical_enabled,
         'vector_enabled': vector_enabled,
+        'vector_metric': vector_metric,
     }
 
 
@@ -437,105 +466,195 @@ def bm25_fusion_sql(candidate_k: int) -> sql.Composed:
     )
 
 
-def vector_candidates_sql(candidate_k: int) -> sql.Composed:
+def sql_array_raw_value_expr(vector_metric: str) -> sql.SQL:
+    metric = oracle.validate_vector_metric(vector_metric)
+    if metric == 'cosine':
+        return sql.SQL(
+            """
+            COALESCE(
+                (
+                    SELECT
+                        SUM(
+                            d.vector[i]::float8 *
+                            q.query_vector[i]::float8
+                        ) /
+                        NULLIF(
+                            SQRT(
+                                SUM(
+                                    d.vector[i]::float8 *
+                                    d.vector[i]::float8
+                                )
+                            ) *
+                            SQRT(
+                                SUM(
+                                    q.query_vector[i]::float8 *
+                                    q.query_vector[i]::float8
+                                )
+                            ),
+                            0.0
+                        )
+                    FROM generate_subscripts(d.vector, 1) AS s(i)
+                ),
+                0.0
+            )::real
+            """
+        )
+    if metric == 'ip':
+        return sql.SQL(
+            """
+            COALESCE(
+                (
+                    SELECT SUM(
+                        d.vector[i]::float8 *
+                        q.query_vector[i]::float8
+                    )
+                    FROM generate_subscripts(d.vector, 1) AS s(i)
+                ),
+                0.0
+            )::real
+            """
+        )
     return sql.SQL(
         """
-        SELECT public.psql_bm25s_hybrid_vector_candidate(
+        SQRT(
+            COALESCE(
+                (
+                    SELECT SUM(
+                        POWER(
+                            d.vector[i]::float8 -
+                            q.query_vector[i]::float8,
+                            2
+                        )
+                    )
+                    FROM generate_subscripts(d.vector, 1) AS s(i)
+                ),
+                0.0
+            )
+        )::real
+        """
+    )
+
+
+def pgvector_raw_value_expr(vector_metric: str) -> sql.SQL:
+    metric = oracle.validate_vector_metric(vector_metric)
+    if metric == 'cosine':
+        return sql.SQL(
+            '((1.0 - (d.embedding <=> %(query_embedding)s::vector))::real)'
+        )
+    if metric == 'ip':
+        return sql.SQL(
+            '(((d.embedding <#> %(query_embedding)s::vector) * -1.0)::real)'
+        )
+    return sql.SQL('((d.embedding <-> %(query_embedding)s::vector)::real)')
+
+
+def pgvector_order_expr(vector_metric: str) -> sql.SQL:
+    metric = oracle.validate_vector_metric(vector_metric)
+    if metric == 'cosine':
+        return sql.SQL('(d.embedding <=> %(query_embedding)s::vector)')
+    if metric == 'ip':
+        return sql.SQL('(d.embedding <#> %(query_embedding)s::vector)')
+    return sql.SQL('(d.embedding <-> %(query_embedding)s::vector)')
+
+
+def vector_window_order(vector_metric: str) -> sql.SQL:
+    if vector_direction(vector_metric) == 'higher_is_better':
+        return sql.SQL('scored.raw_value DESC, scored.id')
+    return sql.SQL('scored.raw_value ASC, scored.id')
+
+
+def vector_candidate_expr(vector_metric: str) -> sql.Composed:
+    return sql.SQL(
+        """
+        public.psql_bm25s_hybrid_candidate(
             'vector',
             scored.ctid,
-            scored.distance,
+            scored.raw_value,
             row_number() OVER (
-                ORDER BY scored.distance ASC, scored.id
+                ORDER BY {window_order}
             )::int4,
             %(vector_weight)s::real,
-            'minmax'
-        ) AS c
+            'minmax',
+            {direction}
+        )
+        """
+    ).format(
+        window_order=vector_window_order(vector_metric),
+        direction=sql.Literal(vector_direction(vector_metric)),
+    )
+
+
+def vector_candidates_sql(
+    candidate_k: int,
+    vector_metric: str,
+) -> sql.Composed:
+    return sql.SQL(
+        """
+        SELECT {candidate_expr} AS c
         FROM (
             SELECT
                 d.ctid,
                 d.id,
-                (
-                    1.0 - COALESCE(
-                        (
-                            SELECT
-                                SUM(
-                                    d.vector[i]::float8 *
-                                    q.query_vector[i]::float8
-                                ) /
-                                NULLIF(
-                                    SQRT(
-                                        SUM(
-                                            d.vector[i]::float8 *
-                                            d.vector[i]::float8
-                                        )
-                                    ) *
-                                    SQRT(
-                                        SUM(
-                                            q.query_vector[i]::float8 *
-                                            q.query_vector[i]::float8
-                                        )
-                                    ),
-                                    0.0
-                                )
-                            FROM generate_subscripts(d.vector, 1) AS s(i)
-                        ),
-                        0.0
-                    )
-                )::real AS distance
+                {raw_value_expr} AS raw_value
             FROM bench.docs AS d
             CROSS JOIN (
                 SELECT %(query_vector)s::real[] AS query_vector
             ) AS q
             WHERE {filter_clause}
         ) AS scored
-        ORDER BY scored.distance ASC, scored.id
+        ORDER BY {window_order}
         LIMIT {candidate_k}
         """
     ).format(
+        candidate_expr=vector_candidate_expr(vector_metric),
+        raw_value_expr=sql_array_raw_value_expr(vector_metric),
         filter_clause=filter_sql('d'),
+        window_order=vector_window_order(vector_metric),
         candidate_k=sql.Literal(candidate_k),
     )
 
 
-def pgvector_candidates_sql(candidate_k: int) -> sql.Composed:
+def pgvector_candidates_sql(
+    candidate_k: int,
+    vector_metric: str,
+) -> sql.Composed:
     return sql.SQL(
         """
-        SELECT public.psql_bm25s_hybrid_vector_candidate(
-            'vector',
-            scored.ctid,
-            scored.distance,
-            row_number() OVER (
-                ORDER BY scored.distance ASC, scored.id
-            )::int4,
-            %(vector_weight)s::real,
-            'minmax'
-        ) AS c
+        SELECT {candidate_expr} AS c
         FROM (
             SELECT
                 d.ctid,
                 d.id,
-                (d.embedding <=> %(query_embedding)s::vector)::real
-                    AS distance
+                {raw_value_expr} AS raw_value,
+                {order_expr} AS order_value
             FROM bench.docs AS d
             WHERE {filter_clause}
         ) AS scored
-        ORDER BY scored.distance ASC, scored.id
+        ORDER BY {index_order}
         LIMIT {candidate_k}
         """
     ).format(
+        candidate_expr=vector_candidate_expr(vector_metric),
+        raw_value_expr=pgvector_raw_value_expr(vector_metric),
+        order_expr=pgvector_order_expr(vector_metric),
         filter_clause=filter_sql('d'),
+        index_order=sql.SQL('scored.order_value ASC, scored.id'),
         candidate_k=sql.Literal(candidate_k),
     )
 
 
-def vector_fusion_sql(candidate_k: int, vector_source: str) -> sql.Composed:
+def vector_fusion_sql(
+    candidate_k: int,
+    vector_source: str,
+    vector_metric: str,
+) -> sql.Composed:
     vector_candidates = (
-        pgvector_candidates_sql(candidate_k)
+        pgvector_candidates_sql(candidate_k, vector_metric)
         if vector_source in (
             VECTOR_SOURCE_PGVECTOR_EXACT,
             VECTOR_SOURCE_VECTORCHORD_RQ,
         )
-        else vector_candidates_sql(candidate_k)
+        else vector_candidates_sql(candidate_k, vector_metric)
     )
     return sql.SQL(
         """
@@ -561,14 +680,18 @@ def vector_fusion_sql(candidate_k: int, vector_source: str) -> sql.Composed:
     ).format(vector_candidates=vector_candidates)
 
 
-def hybrid_score_sql(candidate_k: int, vector_source: str) -> sql.Composed:
+def hybrid_score_sql(
+    candidate_k: int,
+    vector_source: str,
+    vector_metric: str,
+) -> sql.Composed:
     vector_candidates = (
-        pgvector_candidates_sql(candidate_k)
+        pgvector_candidates_sql(candidate_k, vector_metric)
         if vector_source in (
             VECTOR_SOURCE_PGVECTOR_EXACT,
             VECTOR_SOURCE_VECTORCHORD_RQ,
         )
-        else vector_candidates_sql(candidate_k)
+        else vector_candidates_sql(candidate_k, vector_metric)
     )
     return sql.SQL(
         """
@@ -634,15 +757,16 @@ def weighted_variant_sql(
     query: oracle.QuerySpec,
     candidate_k: int,
     vector_source: str,
+    vector_metric: str,
 ) -> sql.Composed:
     lexical_enabled = oracle.has_lexical_component(query)
     vector_enabled = oracle.has_vector_component(query)
     if lexical_enabled and vector_enabled:
-        return hybrid_score_sql(candidate_k, vector_source)
+        return hybrid_score_sql(candidate_k, vector_source, vector_metric)
     if lexical_enabled:
         return bm25_fusion_sql(candidate_k)
     if vector_enabled:
-        return vector_fusion_sql(candidate_k, vector_source)
+        return vector_fusion_sql(candidate_k, vector_source, vector_metric)
     return sql.SQL(
         """
         SELECT d.id, 0.0::real AS score
@@ -739,9 +863,16 @@ def run_postgres_benchmark(
     candidate_ks: list[int],
     repeats: int,
     vector_source: str,
+    vector_metric: str,
 ) -> dict[str, Any]:
     with conn.cursor() as cur:
-        setup = load_documents(cur, docs, queries, vector_source)
+        setup = load_documents(
+            cur,
+            docs,
+            queries,
+            vector_source,
+            vector_metric,
+        )
         cur.execute(
             """
             SELECT extversion
@@ -771,6 +902,7 @@ def run_postgres_benchmark(
                     query,
                     ck,
                     vector_source,
+                    vector_metric,
                 ),
                 queries,
                 exact_results,
@@ -788,6 +920,7 @@ def load_dataset(args: argparse.Namespace) -> tuple[
     list[oracle.Document],
     list[oracle.QuerySpec],
     str,
+    str,
 ]:
     return oracle.load_dataset_from_args(args)
 
@@ -795,17 +928,18 @@ def load_dataset(args: argparse.Namespace) -> tuple[
 def main() -> None:
     args = parse_args()
     candidate_ks = oracle.parse_candidate_ks(args.candidate_ks)
-    docs, queries, dataset_name = load_dataset(args)
+    docs, queries, dataset_name, vector_metric = load_dataset(args)
 
     oracle_payload = oracle.run_benchmark(
         docs,
         queries,
         candidate_ks,
         repeats=args.repeats,
+        vector_metric=vector_metric,
     )
     stats = oracle.build_bm25_stats(docs)
     exact_results = {
-        query.name: oracle.exact_oracle(docs, query, stats)
+        query.name: oracle.exact_oracle(docs, query, stats, vector_metric)
         for query in queries
     }
 
@@ -821,6 +955,7 @@ def main() -> None:
                 candidate_ks,
                 repeats=args.repeats,
                 vector_source=args.vector_source,
+                vector_metric=vector_metric,
             )
     finally:
         if not args.keep_database:
@@ -836,7 +971,12 @@ def main() -> None:
         'host': platform.node(),
         'platform': platform.platform(),
         'python': platform.python_version(),
-        'dataset': oracle.dataset_payload(docs, queries, dataset_name),
+        'dataset': oracle.dataset_payload(
+            docs,
+            queries,
+            dataset_name,
+            vector_metric,
+        ),
         'engine': {
             'name': 'bm25v_postgres_comparison',
             'version': 'phase0',
@@ -846,6 +986,7 @@ def main() -> None:
                 'seed': args.seed,
                 'database': args.database,
                 'vector_source': args.vector_source,
+                'vector_metric': vector_metric,
             },
         },
         'oracle': oracle_payload,

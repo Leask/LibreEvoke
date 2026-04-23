@@ -122,6 +122,12 @@ def parse_args() -> argparse.Namespace:
         help='Source SQL passed to benchmark_bm25v_postgres.py.',
     )
     parser.add_argument(
+        '--vector-metric',
+        default=oracle.AUTO_VECTOR_METRIC,
+        choices=[oracle.AUTO_VECTOR_METRIC, *sorted(oracle.VALID_VECTOR_METRICS)],
+        help='Vector metric passed to benchmark_bm25v_postgres.py.',
+    )
+    parser.add_argument(
         '--output-dir',
         type=Path,
         default=DEFAULT_OUTPUT_DIR,
@@ -237,6 +243,8 @@ def run_postgres_side(
         args.sql_dsn,
         '--sql-query',
         args.sql_query,
+        '--vector-metric',
+        args.vector_metric,
         '--fixture-docs',
         str(args.fixture_docs),
         '--fixture-queries',
@@ -400,6 +408,7 @@ def main() -> None:
             'query_limit': args.query_limit,
             'sql_dsn': args.sql_dsn,
             'sql_query': args.sql_query,
+            'vector_metric': args.vector_metric,
             'fixture_docs': str(args.fixture_docs),
             'fixture_queries': str(args.fixture_queries),
         },

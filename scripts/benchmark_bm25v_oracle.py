@@ -40,6 +40,9 @@ DEFAULT_FIXTURE_DIR = Path(
 DEFAULT_BEIR_DATASET = 'scifact'
 DEFAULT_QUERY_LIMIT = 50
 DEFAULT_SQL_DSN = os.environ.get('BM25V_SOURCE_DSN', 'dbname=postgres')
+DEFAULT_VECTOR_METRIC = 'cosine'
+AUTO_VECTOR_METRIC = 'auto'
+VALID_VECTOR_METRICS = {'cosine', 'l2', 'ip'}
 
 
 @dataclass(frozen=True)
@@ -113,6 +116,16 @@ class CandidateWindowResult:
     bm25_candidate_ids: list[int]
     vector_candidate_ids: list[int]
     elapsed_ms: float
+
+
+def validate_vector_metric(value: str) -> str:
+    normalized = value.strip().lower()
+    if normalized not in VALID_VECTOR_METRICS:
+        raise ValueError(
+            f'unsupported vector metric: {value}; '
+            f'expected one of {sorted(VALID_VECTOR_METRICS)}'
+        )
+    return normalized
 
 
 def percentile(values: list[float], q: float) -> float:
@@ -301,19 +314,33 @@ def has_vector_component(query: QuerySpec) -> bool:
     )
 
 
-def normalize_minmax(values: dict[int, float]) -> dict[int, float]:
+def normalize_minmax(
+    values: dict[int, float],
+    *,
+    higher_is_better: bool,
+) -> dict[int, float]:
     if not values:
         return {}
     min_value = min(values.values())
     max_value = max(values.values())
     if math.isclose(min_value, max_value):
+        if higher_is_better:
+            return {
+                doc_id: 1.0 if value > 0.0 else 0.0
+                for doc_id, value in values.items()
+            }
         return {
-            doc_id: 1.0 if value > 0.0 else 0.0
+            doc_id: 1.0 if math.isfinite(value) else 0.0
             for doc_id, value in values.items()
         }
     scale = max_value - min_value
+    if higher_is_better:
+        return {
+            doc_id: (value - min_value) / scale
+            for doc_id, value in values.items()
+        }
     return {
-        doc_id: (value - min_value) / scale
+        doc_id: (max_value - value) / scale
         for doc_id, value in values.items()
     }
 
@@ -323,10 +350,57 @@ def rank_hits(hits: list[Hit], k: int | None = None) -> list[Hit]:
     return ranked[:k] if k is not None else ranked
 
 
+def vector_metric_higher_is_better(vector_metric: str) -> bool:
+    return validate_vector_metric(vector_metric) in ('cosine', 'ip')
+
+
+def vector_raw_value(
+    left: tuple[float, ...],
+    right: tuple[float, ...],
+    vector_metric: str,
+) -> float:
+    metric = validate_vector_metric(vector_metric)
+    if metric == 'cosine':
+        return cosine_similarity(left, right)
+    if metric == 'ip':
+        if len(left) != len(right):
+            raise ValueError('vector dimensions do not match')
+        return sum(a * b for a, b in zip(left, right))
+    if len(left) != len(right):
+        raise ValueError('vector dimensions do not match')
+    squared_distance = sum((a - b) * (a - b) for a, b in zip(left, right))
+    return math.sqrt(squared_distance)
+
+
+def fixture_metadata_path(docs_path: Path) -> Path:
+    return docs_path.parent / 'metadata.json'
+
+
+def read_fixture_metadata(docs_path: Path) -> dict[str, Any]:
+    metadata_path = fixture_metadata_path(docs_path)
+    if not metadata_path.exists():
+        return {}
+    return json.loads(metadata_path.read_text('utf-8'))
+
+
+def resolve_vector_metric(args: argparse.Namespace) -> str:
+    if args.vector_metric != AUTO_VECTOR_METRIC:
+        return validate_vector_metric(args.vector_metric)
+    if args.dataset_mode == 'fixture-jsonl':
+        metadata = read_fixture_metadata(args.fixture_docs)
+        if 'vector_metric' in metadata:
+            return validate_vector_metric(str(metadata['vector_metric']))
+        profile = metadata.get('profile')
+        if isinstance(profile, dict) and 'vector_metric' in profile:
+            return validate_vector_metric(str(profile['vector_metric']))
+    return DEFAULT_VECTOR_METRIC
+
+
 def exact_oracle(
     docs: list[Document],
     query: QuerySpec,
     stats: Bm25Stats,
+    vector_metric: str,
 ) -> QueryResult:
     started = time.perf_counter()
     filtered_docs = [doc for doc in docs if passes_filter(doc, query)]
@@ -351,7 +425,7 @@ def exact_oracle(
             title_score = 0.0
             body_score = 0.0
         vector_score = (
-            cosine_similarity(doc.vector, query.query_vector)
+            vector_raw_value(doc.vector, query.query_vector, vector_metric)
             if vector_enabled
             else 0.0
         )
@@ -361,8 +435,11 @@ def exact_oracle(
         body_raw[doc.doc_id] = body_score
         by_doc_id[doc.doc_id] = doc
 
-    bm25_norm = normalize_minmax(bm25_raw)
-    vector_norm = normalize_minmax(vector_raw)
+    bm25_norm = normalize_minmax(bm25_raw, higher_is_better=True)
+    vector_norm = normalize_minmax(
+        vector_raw,
+        higher_is_better=vector_metric_higher_is_better(vector_metric),
+    )
     all_hits: list[Hit] = []
 
     for doc_id, doc in by_doc_id.items():
@@ -402,6 +479,7 @@ def candidate_window(
     stats: Bm25Stats,
     candidate_k: int,
     exact: QueryResult,
+    vector_metric: str,
 ) -> CandidateWindowResult:
     started = time.perf_counter()
     filtered_docs = [doc for doc in docs if passes_filter(doc, query)]
@@ -415,7 +493,11 @@ def candidate_window(
             bm25_score, _, _ = bm25_components(doc, query, stats)
             bm25_rank.append((bm25_score, doc.doc_id))
         if vector_enabled:
-            vector_score = cosine_similarity(doc.vector, query.query_vector)
+            vector_score = vector_raw_value(
+                doc.vector,
+                query.query_vector,
+                vector_metric,
+            )
             vector_rank.append((vector_score, doc.doc_id))
 
     bm25_candidate_ids = [
@@ -427,7 +509,11 @@ def candidate_window(
     vector_candidate_ids = [
         doc_id for _, doc_id in sorted(
             vector_rank,
-            key=lambda item: (-item[0], item[1]),
+            key=(
+                (lambda item: (-item[0], item[1]))
+                if vector_metric_higher_is_better(vector_metric)
+                else (lambda item: (item[0], item[1]))
+            ),
         )[:candidate_k]
     ]
     candidate_ids = sorted(set(bm25_candidate_ids) | set(vector_candidate_ids))
@@ -1015,7 +1101,9 @@ def load_dataset_from_args(args: argparse.Namespace) -> tuple[
     list[Document],
     list[QuerySpec],
     str,
+    str,
 ]:
+    vector_metric = resolve_vector_metric(args)
     if args.dataset_mode == 'fixture-jsonl':
         docs, queries, dataset_name = load_fixture_jsonl(
             args.fixture_docs,
@@ -1024,7 +1112,7 @@ def load_dataset_from_args(args: argparse.Namespace) -> tuple[
             args.query_limit,
             args.k,
         )
-        return validate_dataset(docs, queries, dataset_name)
+        return validate_dataset(docs, queries, dataset_name, vector_metric)
     if args.dataset_mode == 'beir':
         docs, queries, dataset_name = load_beir_fixture(
             args.beir_dir,
@@ -1036,20 +1124,23 @@ def load_dataset_from_args(args: argparse.Namespace) -> tuple[
             docs,
             [replace(query, k=args.k) for query in queries],
             dataset_name,
+            vector_metric,
         )
     if args.dataset_mode == 'sql-slice':
-        return validate_dataset(*load_sql_slice_fixture(
+        docs, queries, dataset_name = load_sql_slice_fixture(
             args.sql_dsn,
             args.sql_query,
             args.docs,
             args.query_limit,
             args.k,
-        ))
+        )
+        return validate_dataset(docs, queries, dataset_name, vector_metric)
     docs = make_fixture(args.docs, args.seed)
     return validate_dataset(
         docs,
         make_queries(args.k),
         'bm25v_deterministic_fixture',
+        vector_metric,
     )
 
 
@@ -1057,7 +1148,8 @@ def validate_dataset(
     docs: list[Document],
     queries: list[QuerySpec],
     dataset_name: str,
-) -> tuple[list[Document], list[QuerySpec], str]:
+    vector_metric: str,
+) -> tuple[list[Document], list[QuerySpec], str, str]:
     if not docs:
         raise ValueError(f'{dataset_name} did not contain any documents')
     if not queries:
@@ -1075,7 +1167,7 @@ def validate_dataset(
                 f'query {query.name} has vector dim {len(query.query_vector)} '
                 f'but docs use {doc_dim}'
             )
-    return docs, queries, dataset_name
+    return docs, queries, dataset_name, validate_vector_metric(vector_metric)
 
 
 def aggregate_quality(metrics: list[dict[str, Any]]) -> dict[str, Any]:
@@ -1107,6 +1199,7 @@ def run_benchmark(
     queries: list[QuerySpec],
     candidate_ks: list[int],
     repeats: int,
+    vector_metric: str,
 ) -> dict[str, Any]:
     started = time.perf_counter()
     stats = build_bm25_stats(docs)
@@ -1115,11 +1208,13 @@ def run_benchmark(
     exact_results: dict[str, QueryResult] = {}
     exact_latencies: list[float] = []
     for query in queries:
-        first = exact_oracle(docs, query, stats)
+        first = exact_oracle(docs, query, stats, vector_metric)
         exact_results[query.name] = first
         exact_latencies.append(first.elapsed_ms)
         for _ in range(max(repeats - 1, 0)):
-            exact_latencies.append(exact_oracle(docs, query, stats).elapsed_ms)
+            exact_latencies.append(
+                exact_oracle(docs, query, stats, vector_metric).elapsed_ms
+            )
 
     candidate_payload: dict[str, Any] = {}
     for candidate_k in candidate_ks:
@@ -1128,7 +1223,14 @@ def run_benchmark(
         metrics: list[dict[str, Any]] = []
         for query in queries:
             exact = exact_results[query.name]
-            first = candidate_window(docs, query, stats, candidate_k, exact)
+            first = candidate_window(
+                docs,
+                query,
+                stats,
+                candidate_k,
+                exact,
+                vector_metric,
+            )
             candidate_latencies.append(first.elapsed_ms)
             metric = quality_metrics(exact, first)
             metrics.append(metric)
@@ -1146,6 +1248,7 @@ def run_benchmark(
                     stats,
                     candidate_k,
                     exact,
+                    vector_metric,
                 )
                 candidate_latencies.append(repeat_result.elapsed_ms)
         candidate_payload[str(candidate_k)] = {
@@ -1178,6 +1281,7 @@ def dataset_payload(
     docs: list[Document],
     queries: list[QuerySpec],
     dataset_name: str,
+    vector_metric: str,
 ) -> dict[str, Any]:
     active = active_documents(docs)
     categories = sorted({doc.category for doc in docs})
@@ -1189,6 +1293,7 @@ def dataset_payload(
         'deleted_documents': len(docs) - len(active),
         'queries': len(queries),
         'vector_dim': len(docs[0].vector) if docs else 0,
+        'vector_metric': vector_metric,
         'has_filters': any(
             query.year_start is not None or
             query.year_end is not None or
@@ -1219,6 +1324,12 @@ def parse_args() -> argparse.Namespace:
         default='synthetic',
         choices=['synthetic', 'beir', 'sql-slice', 'fixture-jsonl'],
         help='Use synthetic, local BEIR jsonl, a SQL source slice, or JSONL fixtures.',
+    )
+    parser.add_argument(
+        '--vector-metric',
+        default=AUTO_VECTOR_METRIC,
+        choices=[AUTO_VECTOR_METRIC, *sorted(VALID_VECTOR_METRICS)],
+        help='Vector metric for fusion and exact ranking. fixture-jsonl can auto-detect it from metadata.',
     )
     parser.add_argument(
         '--fixture-docs',
@@ -1304,8 +1415,14 @@ def parse_args() -> argparse.Namespace:
 def main() -> None:
     args = parse_args()
     candidate_ks = parse_candidate_ks(args.candidate_ks)
-    docs, queries, dataset_name = load_dataset_from_args(args)
-    benchmark = run_benchmark(docs, queries, candidate_ks, args.repeats)
+    docs, queries, dataset_name, vector_metric = load_dataset_from_args(args)
+    benchmark = run_benchmark(
+        docs,
+        queries,
+        candidate_ks,
+        args.repeats,
+        vector_metric,
+    )
 
     payload = {
         'run_id': str(uuid.uuid4()),
@@ -1316,7 +1433,7 @@ def main() -> None:
         'platform': platform.platform(),
         'python': platform.python_version(),
         'postgres_version': None,
-        'dataset': dataset_payload(docs, queries, dataset_name),
+        'dataset': dataset_payload(docs, queries, dataset_name, vector_metric),
         'engine': {
             'name': 'bm25v_oracle_python',
             'version': 'phase0',
@@ -1328,6 +1445,7 @@ def main() -> None:
                 'candidate_ks': candidate_ks,
                 'repeats': args.repeats,
                 'seed': args.seed,
+                'vector_metric': vector_metric,
             },
         },
         **benchmark,

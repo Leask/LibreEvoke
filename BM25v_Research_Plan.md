@@ -90,8 +90,8 @@ slice, has been measured against both `pgvector-exact` and
 This changes the remaining Phase 0 order:
 
 - expand BEIR+BGE-M3 baselines first;
-- add explicit vector-metric support so GIST1M, LAION, and DEEP can be run
-  honestly;
+- use the now-implemented explicit vector-metric support to add public
+  vector-only corpora honestly;
 - only after that return to larger realistic slices such as arXiv and PubMed
   once the remote DDL window finishes.
 
@@ -108,9 +108,10 @@ Current practical status:
 
 - BEIR+BGE-M3 is the active standard-development baseline;
 - our own corpora remain later-stage validation only;
-- vector-only public datasets are now in the benchmark registry, but they are
-  intentionally blocked until the harness can represent their native distance
-  metric instead of forcing cosine.
+- vector-only public datasets are now in the benchmark registry, and the
+  harness can represent native `cosine`, `l2`, and `ip` metrics;
+- the remaining blocker for GIST1M, LAION, and DEEP is fixture ingestion from
+  their public source formats plus scale budgeting, not score semantics.
 
 ## Research Questions
 
