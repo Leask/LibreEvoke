@@ -46,6 +46,42 @@ def test_candidate_window_miss() -> None:
     )
 
 
+def test_adaptive_window_reaches_exact_oracle() -> None:
+    docs = oracle.make_fixture(200, oracle.DEFAULT_SEED)
+    stats = oracle.build_bm25_stats(docs)
+    query = oracle.make_queries(10)[0]
+    exact = oracle.exact_oracle(
+        docs,
+        query,
+        stats,
+        oracle.DEFAULT_VECTOR_METRIC,
+    )
+    adaptive = oracle.adaptive_candidate_window(
+        docs,
+        query,
+        stats,
+        initial_candidate_k=3,
+        max_candidate_k=200,
+        growth_factor=2.0,
+        exact=exact,
+        vector_metric=oracle.DEFAULT_VECTOR_METRIC,
+    )
+    metrics = oracle.quality_metrics(exact, adaptive.result)
+
+    assert_true(
+        metrics['oracle_miss_count'] == 0,
+        'adaptive window should expand until exact top-k is recovered',
+    )
+    assert_true(
+        adaptive.final_candidate_k >= adaptive.initial_candidate_k,
+        'adaptive final candidate_k should not shrink',
+    )
+    assert_true(
+        adaptive.expansions > 0,
+        'adaptive window should record at least one expansion',
+    )
+
+
 def test_filtered_query_contract() -> None:
     docs = oracle.make_fixture(200, oracle.DEFAULT_SEED)
     stats = oracle.build_bm25_stats(docs)
@@ -533,6 +569,7 @@ def test_fixed_internal_fusion_vector_only_l2_order() -> None:
 
 def main() -> None:
     test_candidate_window_miss()
+    test_adaptive_window_reaches_exact_oracle()
     test_filtered_query_contract()
     test_benchmark_payload_is_json_safe()
     test_fixture_jsonl_vector_only_path()

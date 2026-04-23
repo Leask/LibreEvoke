@@ -119,6 +119,10 @@ Current implementation status:
 - the oracle runner can also apply an advisory buffered workspace budget and
   report per-query overflow, which is the intended guardrail before a C
   executor grows private memory under large filtered candidate sets;
+- the first Phase 2 oracle-guided adaptive-window prototype is implemented; it
+  expands fixed BM25/vector candidate windows until the exact oracle top-k is
+  recovered or a configured maximum is reached, giving a measurable target for
+  future internal frontier expansion;
 - the first one-pass fixed-normalization variant recovers one-pass latency but
   drops FiQA recall to `0.824` against the minmax exact oracle, so it is an
   approximate experiment rather than the default exact contract;
@@ -582,7 +586,12 @@ Every benchmark result should be JSON and include at least:
     "estimated_workspace_bytes": null,
     "workspace_budget_bytes": null,
     "workspace_budget_exceeded": null,
-    "workspace_budget_exceeded_count": null
+    "workspace_budget_exceeded_count": null,
+    "mean_initial_candidate_k": null,
+    "mean_final_candidate_k": null,
+    "max_final_candidate_k": null,
+    "mean_expansions": null,
+    "max_expansions": null
   },
   "maintenance": {
     "consistency": "...",

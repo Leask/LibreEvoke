@@ -710,6 +710,12 @@ Risk mitigation:
   selected mode.
 - Compare adaptive behavior against fixed-window baselines.
 
+The current harness starts this phase with an oracle-guided adaptive-window
+prototype. It is not a production algorithm because it uses the exact oracle to
+know when expansion has recovered the true top-k. Its purpose is narrower:
+measure how far fixed windows must expand on each workload before BM25v invests
+in real frontier state and certified bounds.
+
 ### Phase 3: Certified Fused Bounds
 
 - Add lexical block-max bounds.

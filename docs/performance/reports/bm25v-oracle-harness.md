@@ -192,6 +192,17 @@ Phase 1 bounded workspace smoke run:
 - buffered exact mean NDCG@k: `1.0000`
 - workspace budget exceeded count: `2`
 
+Phase 2 oracle-guided adaptive-window smoke run:
+
+- command: `python3 scripts/benchmark_bm25v_oracle.py --dataset-mode synthetic --docs 1000 --query-limit 20 --candidate-ks 20,50 --repeats 3 --include-adaptive-window --adaptive-initial-k 10 --adaptive-max-k 200 --adaptive-growth-factor 2.0 --output-detail summary --output /tmp/bm25v_phase2_adaptive_window.json`
+- engine version: `phase2`
+- adaptive mean latency: `5.5373 ms`
+- adaptive mean recall@k: `1.0000`
+- adaptive mean NDCG@k: `1.0000`
+- adaptive mean final candidate_k: `56.0`
+- adaptive max final candidate_k: `80`
+- adaptive mean expansions: `2.4`
+
 Interpretation:
 
 - The internal-fusion prototype proves the exact top-k contract without fixed
@@ -213,6 +224,9 @@ Interpretation:
   every filtered row. The oracle now reports that workspace explicitly so the
   C prototype can set a bounded per-query memory contract before it exposes a
   SQL or index API.
+- The adaptive-window prototype is intentionally oracle-guided. It is not the
+  production Phase 2 algorithm, but it quantifies how far a fixed window must
+  expand before the exact fused top-k is recovered.
 
 ## Current Limitations
 
@@ -228,15 +242,17 @@ Interpretation:
   records raw-buffer, top-k heap, and total estimated workspace bytes.
 - The first fixed-normalization prototype is one-pass but approximate relative
   to the current minmax exact oracle.
+- The adaptive-window prototype depends on the exact oracle for its stop
+  condition; real Phase 2 still needs internal frontier state and safe bounds.
 
 ## Next Step
 
-The next development step is to test Phase 1 executor variants:
+The next development step is to connect the Phase 1 and Phase 2 prototypes:
 
 - keep the exact two-pass minmax executor as the correctness reference;
 - use the buffered exact executor as the preferred V1 C-shape candidate;
+- keep workspace-budget telemetry as the guardrail for any C executor;
 - keep fixed normalization as an approximate/candidate experiment, not the
   default ranking contract;
-- only move the executor into C after the benchmark shows which normalization
-  contract can actually beat SQL materialization without losing ranking
-  correctness.
+- replace oracle-guided adaptive-window stopping with measurable frontier
+  signals that do not depend on knowing the answer.
