@@ -750,6 +750,26 @@ Interpretation:
 - Larger direct-source runs can now use the original HDF5/BigANN files instead
   of first materializing JSONL.
 
+The first larger direct-source check used the same GIST1M HDF5 source with
+50k documents, 25 queries, `candidate_k=10,100`, `repeats=1`, summary output,
+skipped Python candidate-window timing, and COPY loading.
+
+| vector source | candidate_k | load time | vector index build | mean latency | p95 latency | mean recall@k | mean NDCG@k |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `pgvector-exact` | `10` | `75328.66 ms` | n/a | `368.0119 ms` | `388.4889 ms` | `1.0000` | `1.0000` |
+| `pgvector-exact` | `100` | `75328.66 ms` | n/a | `365.7392 ms` | `396.5390 ms` | `1.0000` | `1.0000` |
+| `vectorchord-rq` | `10` | `75528.82 ms` | `3436.70 ms` | `372.4340 ms` | `414.5653 ms` | `1.0000` | `1.0000` |
+| `vectorchord-rq` | `100` | `75528.82 ms` | `3436.70 ms` | `383.2227 ms` | `426.8310 ms` | `1.0000` | `1.0000` |
+
+Interpretation:
+
+- Direct-source plus COPY cuts the 50k load phase from the earlier JSONL +
+  `executemany` baseline of roughly two minutes to about 75 seconds.
+- Query latency remains in the same range as earlier 50k runs, so the change
+  is correctly isolated to benchmark ingestion rather than search semantics.
+- VectorChord still does not separate from exact pgvector at this scale in this
+  harness; larger direct-source runs remain the next empirical gate.
+
 ## Interpretation
 
 The result is intentionally not a quality claim for BM25v. It validates the

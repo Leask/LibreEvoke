@@ -127,6 +127,9 @@ Current practical status:
 - direct HDF5/BigANN vector-source runner mode is now implemented for
   vector-only baselines, so larger GIST/LAION/DEEP slices can avoid mandatory
   JSONL materialization;
+- the first GIST1M 50k direct-source check loads in about 75 seconds with exact
+  quality, confirming that the new path reduces harness ingestion overhead
+  without changing query semantics;
 - the remaining blocker for LAION and DEEP is acquiring their public source
   files and budgeting larger local runs, not score semantics.
 
