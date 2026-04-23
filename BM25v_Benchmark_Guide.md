@@ -93,9 +93,12 @@ Current implementation status:
 - an exploratory GIST1M 50k-row HDF5 slice is measured with summary output,
   still showing dense-engine parity while making fixture-load overhead more
   visible;
+- a GIST1M 100k-row HDF5 slice is measured with summary output and skipped
+  Python candidate-window timing; query quality stays exact, but JSONL fixture
+  loading is now a dominant harness cost;
 - LAION 5M/100M/400M and DEEP-1B are no longer blocked on ingestion semantics;
-  the remaining work is acquiring their public source files and running
-  scale-budgeted local fixtures.
+  the remaining work is acquiring their public source files, reducing large
+  fixture-load overhead, and running scale-budgeted local fixtures.
 
 The product family should include:
 
