@@ -124,6 +124,9 @@ Current practical status:
 - the PostgreSQL runner now defaults to COPY-based fixture loading, but larger
   GIST1M runs should still reduce fixture-load overhead further so measurement
   time reflects search behavior rather than import cost;
+- direct HDF5/BigANN vector-source runner mode is now implemented for
+  vector-only baselines, so larger GIST/LAION/DEEP slices can avoid mandatory
+  JSONL materialization;
 - the remaining blocker for LAION and DEEP is acquiring their public source
   files and budgeting larger local runs, not score semantics.
 

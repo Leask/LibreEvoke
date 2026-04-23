@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import struct
 import tempfile
 from pathlib import Path
 
@@ -94,6 +95,18 @@ def write_jsonl(path: Path, rows: list[dict[str, object]]) -> None:
         ''.join(json.dumps(row) + '\n' for row in rows),
         encoding='utf-8',
     )
+
+
+def write_fbin(path: Path, rows: list[list[float]]) -> None:
+    if not rows:
+        raise ValueError('rows must not be empty')
+    dim = len(rows[0])
+    with path.open('wb') as handle:
+        handle.write(struct.pack('<ii', len(rows), dim))
+        for row in rows:
+            if len(row) != dim:
+                raise ValueError('all rows must have the same dimension')
+            handle.write(struct.pack(f'<{dim}f', *row))
 
 
 def test_fixture_jsonl_vector_only_path() -> None:
@@ -365,6 +378,53 @@ def test_fixture_jsonl_l2_vector_metric_path() -> None:
         )
 
 
+def test_vector_source_fbin_path() -> None:
+    with tempfile.TemporaryDirectory() as temp_dir:
+        temp_root = Path(temp_dir)
+        base_path = temp_root / 'base.fbin'
+        query_path = temp_root / 'query.fbin'
+        write_fbin(
+            base_path,
+            [
+                [0.0, 0.0],
+                [1.0, 1.0],
+                [3.0, 3.0],
+            ],
+        )
+        write_fbin(query_path, [[1.2, 1.2]])
+
+        docs, queries, dataset_name = oracle.load_vector_source_fixture(
+            'tiny_fbin',
+            base_path,
+            query_path,
+            'auto',
+            'auto',
+            'train',
+            'test',
+            docs_limit=10,
+            query_limit=10,
+            default_k=2,
+        )
+        docs, queries, dataset_name, vector_metric = oracle.validate_dataset(
+            docs,
+            queries,
+            dataset_name,
+            'l2',
+        )
+        stats = oracle.build_bm25_stats(docs)
+        exact = oracle.exact_oracle(docs, queries[0], stats, vector_metric)
+
+        assert_true(dataset_name == 'tiny_fbin', 'source name should carry')
+        assert_true(
+            not oracle.has_lexical_component(queries[0]),
+            'direct vector-source queries should disable lexical scoring',
+        )
+        assert_true(
+            [hit.doc_id for hit in exact.hits] == [2, 1],
+            'direct fbin source should preserve l2 ranking',
+        )
+
+
 def main() -> None:
     test_candidate_window_miss()
     test_filtered_query_contract()
@@ -372,6 +432,7 @@ def main() -> None:
     test_fixture_jsonl_vector_only_path()
     test_fixture_jsonl_lexical_only_path()
     test_fixture_jsonl_l2_vector_metric_path()
+    test_vector_source_fbin_path()
     print('bm25v oracle smoke tests passed')
 
 

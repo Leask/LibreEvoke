@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import benchmark_bm25v_oracle as oracle
+import bm25v_vector_sources as vector_sources
 import psycopg
 from psycopg import conninfo
 from psycopg import sql
@@ -63,8 +64,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         '--dataset-mode',
         default='synthetic',
-        choices=['synthetic', 'beir', 'sql-slice', 'fixture-jsonl'],
-        help='Use synthetic, local BEIR jsonl, a SQL source slice, or JSONL fixtures.',
+        choices=[
+            'synthetic',
+            'beir',
+            'sql-slice',
+            'fixture-jsonl',
+            'vector-source',
+        ],
+        help='Use synthetic, BEIR, SQL, JSONL, or direct vector source data.',
     )
     parser.add_argument(
         '--fixture-docs',
@@ -77,6 +84,43 @@ def parse_args() -> argparse.Namespace:
         type=Path,
         default=oracle.DEFAULT_FIXTURE_DIR / 'queries.jsonl',
         help='Query fixture JSONL used when --dataset-mode=fixture-jsonl.',
+    )
+    parser.add_argument(
+        '--source-name',
+        default='',
+        help='Dataset name for --dataset-mode=vector-source.',
+    )
+    parser.add_argument(
+        '--base-file',
+        type=Path,
+        help='Base/document vector source for --dataset-mode=vector-source.',
+    )
+    parser.add_argument(
+        '--query-file',
+        type=Path,
+        help='Query vector source for --dataset-mode=vector-source.',
+    )
+    parser.add_argument(
+        '--base-format',
+        default=vector_sources.AUTO_FILE_FORMAT,
+        choices=vector_sources.VALID_FILE_FORMATS,
+        help='Input format for --base-file.',
+    )
+    parser.add_argument(
+        '--query-format',
+        default=vector_sources.AUTO_FILE_FORMAT,
+        choices=vector_sources.VALID_FILE_FORMATS,
+        help='Input format for --query-file.',
+    )
+    parser.add_argument(
+        '--hdf5-base-key',
+        default=vector_sources.HDF5_BASE_KEY,
+        help='Dataset key inside HDF5 used for document vectors.',
+    )
+    parser.add_argument(
+        '--hdf5-query-key',
+        default=vector_sources.HDF5_QUERY_KEY,
+        help='Dataset key inside HDF5 used for query vectors.',
     )
     parser.add_argument(
         '--beir-dir',

@@ -99,6 +99,9 @@ Current implementation status:
 - the PostgreSQL runner now defaults to COPY-based fixture loading, which
   reduced GIST1M 5k fixture load time by about 38% in the first local A/B
   check;
+- direct HDF5/BigANN vector-source input is now implemented for vector-only
+  baselines, so larger GIST/LAION/DEEP slices no longer need to materialize
+  JSONL first;
 - LAION 5M/100M/400M and DEEP-1B are no longer blocked on ingestion semantics;
   the remaining work is acquiring their public source files, reducing large
   fixture-load overhead, and running scale-budgeted local fixtures.
@@ -273,6 +276,9 @@ Required checks:
 - PostgreSQL fixture loading defaults to `--load-method copy`; use
   `--load-method executemany` only when debugging loader-specific behavior or
   comparing against old measurements.
+- for vector-only public datasets, prefer `--dataset-mode vector-source` when
+  the source HDF5/BigANN file is available; use `fixture-jsonl` when a prepared
+  portable fixture is more important than avoiding the intermediate file.
 
 ### Tier 2: Standard Vector Recall
 
@@ -590,7 +596,9 @@ Recommended deliverables:
 12. standard fixture preparation script for BEIR+BGE-M3 (implemented)
 13. profile registry and source-format preparation path for GIST/LAION/DEEP
     vector baselines (implemented)
-14. documentation under `docs/performance` once the first real results exist
+14. direct HDF5/BigANN vector-source runner mode for vector-only baselines
+    (implemented)
+15. documentation under `docs/performance` once the first real results exist
     (implemented)
 
 The first benchmark should prove:

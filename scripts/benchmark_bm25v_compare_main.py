@@ -79,7 +79,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         '--dataset-mode',
         default='synthetic',
-        choices=['synthetic', 'beir', 'sql-slice', 'fixture-jsonl'],
+        choices=[
+            'synthetic',
+            'beir',
+            'sql-slice',
+            'fixture-jsonl',
+            'vector-source',
+        ],
         help='Dataset mode passed to benchmark_bm25v_postgres.py.',
     )
     parser.add_argument(
@@ -93,6 +99,43 @@ def parse_args() -> argparse.Namespace:
         type=Path,
         default=oracle.DEFAULT_FIXTURE_DIR / 'queries.jsonl',
         help='Query fixture JSONL used when --dataset-mode=fixture-jsonl.',
+    )
+    parser.add_argument(
+        '--source-name',
+        default='',
+        help='Dataset name passed to benchmark_bm25v_postgres.py.',
+    )
+    parser.add_argument(
+        '--base-file',
+        type=Path,
+        help='Base/document vector source passed to benchmark_bm25v_postgres.py.',
+    )
+    parser.add_argument(
+        '--query-file',
+        type=Path,
+        help='Query vector source passed to benchmark_bm25v_postgres.py.',
+    )
+    parser.add_argument(
+        '--base-format',
+        default='auto',
+        choices=['auto', 'hdf5', 'fbin', 'u8bin', 'i8bin'],
+        help='Input format for --base-file.',
+    )
+    parser.add_argument(
+        '--query-format',
+        default='auto',
+        choices=['auto', 'hdf5', 'fbin', 'u8bin', 'i8bin'],
+        help='Input format for --query-file.',
+    )
+    parser.add_argument(
+        '--hdf5-base-key',
+        default='train',
+        help='Dataset key inside HDF5 used for document vectors.',
+    )
+    parser.add_argument(
+        '--hdf5-query-key',
+        default='test',
+        help='Dataset key inside HDF5 used for query vectors.',
     )
     parser.add_argument(
         '--vector-source',
@@ -266,6 +309,16 @@ def run_postgres_side(
         str(args.fixture_docs),
         '--fixture-queries',
         str(args.fixture_queries),
+        '--source-name',
+        args.source_name,
+        '--base-format',
+        args.base_format,
+        '--query-format',
+        args.query_format,
+        '--hdf5-base-key',
+        args.hdf5_base_key,
+        '--hdf5-query-key',
+        args.hdf5_query_key,
         '--output-detail',
         args.output_detail,
         '--load-method',
@@ -275,6 +328,10 @@ def run_postgres_side(
     ]
     if args.skip_oracle_candidates:
         command.append('--skip-oracle-candidates')
+    if args.base_file is not None:
+        command.extend(['--base-file', str(args.base_file)])
+    if args.query_file is not None:
+        command.extend(['--query-file', str(args.query_file)])
     started = time.perf_counter()
     run(command, cwd=REPO_ROOT, stdout_path=stdout_path)
     elapsed_ms = (time.perf_counter() - started) * 1000.0
@@ -434,6 +491,13 @@ def main() -> None:
             'vector_metric': args.vector_metric,
             'fixture_docs': str(args.fixture_docs),
             'fixture_queries': str(args.fixture_queries),
+            'source_name': args.source_name,
+            'base_file': str(args.base_file) if args.base_file else None,
+            'query_file': str(args.query_file) if args.query_file else None,
+            'base_format': args.base_format,
+            'query_format': args.query_format,
+            'hdf5_base_key': args.hdf5_base_key,
+            'hdf5_query_key': args.hdf5_query_key,
             'output_detail': args.output_detail,
             'skip_oracle_candidates': args.skip_oracle_candidates,
             'load_method': args.load_method,

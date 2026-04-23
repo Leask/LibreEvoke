@@ -10,8 +10,16 @@ from pathlib import Path
 from typing import Any
 
 import benchmark_bm25v_oracle as oracle
+from bm25v_vector_sources import AUTO_FILE_FORMAT
+from bm25v_vector_sources import BIGANN_DTYPES
+from bm25v_vector_sources import HDF5_BASE_KEY
+from bm25v_vector_sources import HDF5_QUERY_KEY
+from bm25v_vector_sources import VALID_FILE_FORMATS
+from bm25v_vector_sources import detect_file_format
+from bm25v_vector_sources import ensure_source_file
+from bm25v_vector_sources import load_bigann_binary_matrix
+from bm25v_vector_sources import load_vector_matrix
 from benchmark_beir_official import download_and_unpack_dataset
-import numpy as np
 
 
 DEFAULT_OUTPUT_ROOT = oracle.DEFAULT_FIXTURE_DIR
@@ -20,15 +28,6 @@ DEFAULT_BEIR_DIR = oracle.DEFAULT_BEIR_DIR
 DEFAULT_DOCS_LIMIT = 5000
 DEFAULT_QUERY_LIMIT = 100
 DEFAULT_BATCH_SIZE = 64
-AUTO_FILE_FORMAT = 'auto'
-VALID_FILE_FORMATS = ('auto', 'hdf5', 'fbin', 'u8bin', 'i8bin')
-HDF5_BASE_KEY = 'train'
-HDF5_QUERY_KEY = 'test'
-BIGANN_DTYPES: dict[str, Any] = {
-    'fbin': np.float32,
-    'u8bin': np.uint8,
-    'i8bin': np.int8,
-}
 
 
 @dataclass(frozen=True)
@@ -263,89 +262,6 @@ def read_beir_rows(
     corpus_rows = oracle.read_jsonl(dataset_dir / 'corpus.jsonl', docs_limit)
     query_rows = oracle.read_jsonl(dataset_dir / 'queries.jsonl', query_limit)
     return corpus_rows, query_rows
-
-
-def ensure_source_file(path: Path | None, flag_name: str) -> Path:
-    if path is None:
-        raise ValueError(f'{flag_name} is required for big-ann-vector profiles')
-    if not path.exists():
-        raise FileNotFoundError(f'{flag_name} does not exist: {path}')
-    return path
-
-
-def detect_file_format(path: Path, explicit_format: str) -> str:
-    if explicit_format != AUTO_FILE_FORMAT:
-        return explicit_format
-    suffix = path.suffix.lower()
-    if suffix in {'.hdf5', '.h5'}:
-        return 'hdf5'
-    if suffix == '.fbin':
-        return 'fbin'
-    if suffix == '.u8bin':
-        return 'u8bin'
-    if suffix == '.i8bin':
-        return 'i8bin'
-    raise ValueError(
-        f'cannot infer file format from {path}; '
-        'pass --base-format/--query-format explicitly'
-    )
-
-
-def load_bigann_binary_matrix(
-    path: Path,
-    file_format: str,
-    limit: int,
-) -> np.ndarray:
-    dtype = BIGANN_DTYPES[file_format]
-    with path.open('rb') as handle:
-        header = np.frombuffer(handle.read(8), dtype='<i4', count=2)
-    if len(header) != 2:
-        raise ValueError(f'invalid {file_format} header in {path}')
-    total, dim = int(header[0]), int(header[1])
-    if total <= 0 or dim <= 0:
-        raise ValueError(f'invalid {file_format} shape in {path}: {total}x{dim}')
-    rows = min(limit, total)
-    matrix = np.memmap(
-        path,
-        dtype=dtype,
-        mode='r',
-        offset=8,
-        shape=(total, dim),
-    )
-    return np.asarray(matrix[:rows], dtype=np.float32)
-
-
-def load_hdf5_matrix(
-    path: Path,
-    dataset_key: str,
-    limit: int,
-) -> np.ndarray:
-    try:
-        import h5py
-    except ImportError as exc:
-        raise RuntimeError(
-            'Preparing HDF5 vector fixtures requires h5py.'
-        ) from exc
-    with h5py.File(path, 'r') as handle:
-        if dataset_key not in handle:
-            raise KeyError(f'HDF5 dataset key not found: {dataset_key}')
-        dataset = handle[dataset_key]
-        rows = min(limit, int(dataset.shape[0]))
-        matrix = np.asarray(dataset[:rows], dtype=np.float32)
-    if matrix.ndim != 2:
-        raise ValueError(f'HDF5 dataset must be 2D: {path}:{dataset_key}')
-    return matrix
-
-
-def load_vector_matrix(
-    path: Path,
-    file_format: str,
-    limit: int,
-    hdf5_key: str,
-) -> np.ndarray:
-    if file_format == 'hdf5':
-        return load_hdf5_matrix(path, hdf5_key, limit)
-    return load_bigann_binary_matrix(path, file_format, limit)
 
 
 def prepare_bigann_fixture(

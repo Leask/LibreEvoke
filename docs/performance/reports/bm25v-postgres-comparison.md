@@ -18,8 +18,8 @@ The runner currently:
 
 - creates an isolated benchmark database;
 - installs the currently available `psql_bm25s` extension there;
-- loads deterministic, prepared fixture-jsonl, BEIR-backed, or SQL-slice
-  fixtures through the same oracle harness;
+- loads deterministic, prepared fixture-jsonl, direct vector-source,
+  BEIR-backed, or SQL-slice fixtures through the same oracle harness;
 - builds two existing `psql_bm25s` indexes over `title_tokens` and
   `body_tokens`;
 - runs exact Python fused oracle output;
@@ -32,7 +32,8 @@ The runner currently:
   - `vectorchord-rq`: VectorChord `vchordrq` with the corresponding pgvector
     operator class when the `vchord` extension is installed;
 - supports explicit vector metrics through `--vector-metric`, with
-  `fixture-jsonl` able to auto-detect the metric from `metadata.json`;
+  `fixture-jsonl` able to auto-detect the metric from `metadata.json` and
+  direct vector-source mode requiring an explicit metric;
 - compares returned PostgreSQL ids against the exact fused oracle;
 - drops the isolated benchmark database unless `--keep-database` is used.
 
@@ -153,6 +154,29 @@ python3 scripts/benchmark_bm25v_postgres.py \
   --load-method copy \
   --database psql_bm25s_bm25v_gist1m_vchord \
   --output /tmp/bm25v_gist1m_vchord.json
+```
+
+Direct vector-source HDF5 smoke run:
+
+```bash
+python3 scripts/benchmark_bm25v_postgres.py \
+  --dataset-mode vector-source \
+  --source-name gist1m_direct_hdf5_smoke \
+  --base-file /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/ann_benchmarks/gist-960-euclidean.hdf5 \
+  --base-format hdf5 \
+  --hdf5-base-key train \
+  --hdf5-query-key test \
+  --docs 100 \
+  --query-limit 5 \
+  --vector-metric l2 \
+  --candidate-ks 10 \
+  --repeats 1 \
+  --vector-source pgvector-exact \
+  --output-detail summary \
+  --skip-oracle-candidates \
+  --load-method copy \
+  --database psql_bm25s_bm25v_gist_direct_pgvector_smoke \
+  --output /tmp/bm25v_gist_direct_pgvector_smoke.json
 ```
 
 SQL-slice source run:
@@ -701,6 +725,31 @@ Interpretation:
   load method does not change the SQL query path and the small query sample is
   noisy.
 
+### Direct Vector-Source Follow-Up
+
+The runner now also supports direct HDF5/BigANN vector-source input for
+vector-only baselines. This avoids the mandatory intermediate JSONL fixture for
+GIST/LAION/DEEP-style runs while preserving the same exact-oracle and
+PostgreSQL quality checks.
+
+The first smoke used the GIST1M HDF5 source directly with 100 documents,
+5 queries, L2 distance, `candidate_k=10`, `pgvector-exact`, summary output,
+skipped Python candidate-window timing, and COPY loading.
+
+| vector source | load time | mean query latency | p95 query latency | mean recall@k | mean NDCG@k |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `pgvector-exact` | `218.22 ms` | `1.8126 ms` | `2.4727 ms` | `1.0000` | `1.0000` |
+| `vectorchord-rq` | `153.65 ms` | `2.7213 ms` | `3.4481 ms` | `1.0000` | `1.0000` |
+
+Interpretation:
+
+- Direct vector-source mode is now wired through the oracle runner, PostgreSQL
+  runner, and branch comparison runner.
+- The smoke is intentionally small; it validates the source path, not
+  VectorChord scale behavior.
+- Larger direct-source runs can now use the original HDF5/BigANN files instead
+  of first materializing JSONL.
+
 ## Interpretation
 
 The result is intentionally not a quality claim for BM25v. It validates the
@@ -729,6 +778,8 @@ production semantic embedding distribution.
 - BigANN-style source-format fixture ingestion is now implemented, and
   real-source GIST1M HDF5 slices have been measured locally at 5k, 20k, 50k,
   and 100k documents.
+- Direct HDF5/BigANN vector-source runner mode is now implemented for
+  vector-only baselines.
 - arXiv and PubMed slices were not measured in this pass because a long-running
   `ALTER TABLE` on `commons.data_arxiv` and `commons.data_pubmed` blocked
   read sampling on `elm`.
@@ -738,8 +789,8 @@ production semantic embedding distribution.
 Branch-versus-`main` regression automation, standard BEIR+BGE-M3 fixtures, and
 local VectorChord-backed measurement now exist. The remaining Phase 0 work is:
 
-- reduce fixture-load overhead further for larger GIST1M runs, then add
-  LAION / DEEP slices when source files are available;
+- run larger GIST1M direct-source slices, then add LAION / DEEP slices when
+  source files are available;
 - keep `sql-array` and `pgvector-exact` as deterministic controls;
 - return to arXiv and PubMed SQL slices only after the standard baselines are
   stable and the remote DDL window is clear;

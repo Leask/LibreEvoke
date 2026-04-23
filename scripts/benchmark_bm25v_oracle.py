@@ -22,6 +22,8 @@ from datetime import timezone
 from pathlib import Path
 from typing import Any
 
+import bm25v_vector_sources as vector_sources
+
 
 DEFAULT_OUTPUT = Path(
     'docs/performance/data/diagnostics/bm25v-oracle-current.json'
@@ -388,6 +390,10 @@ def read_fixture_metadata(docs_path: Path) -> dict[str, Any]:
 def resolve_vector_metric(args: argparse.Namespace) -> str:
     if args.vector_metric != AUTO_VECTOR_METRIC:
         return validate_vector_metric(args.vector_metric)
+    if args.dataset_mode == 'vector-source':
+        raise ValueError(
+            '--vector-metric is required for --dataset-mode=vector-source'
+        )
     if args.dataset_mode == 'fixture-jsonl':
         metadata = read_fixture_metadata(args.fixture_docs)
         if 'vector_metric' in metadata:
@@ -997,6 +1003,86 @@ def load_fixture_jsonl(
     return docs, queries, dataset_name
 
 
+def load_vector_source_fixture(
+    source_name: str,
+    base_file: Path | None,
+    query_file: Path | None,
+    base_format: str,
+    query_format: str,
+    hdf5_base_key: str,
+    hdf5_query_key: str,
+    docs_limit: int,
+    query_limit: int,
+    default_k: int,
+) -> tuple[list[Document], list[QuerySpec], str]:
+    base_path = vector_sources.ensure_source_file(base_file, '--base-file')
+    resolved_base_format = vector_sources.detect_file_format(
+        base_path,
+        base_format,
+    )
+    resolved_query_file = query_file
+    if resolved_query_file is None and resolved_base_format == 'hdf5':
+        resolved_query_file = base_path
+    query_path = vector_sources.ensure_source_file(
+        resolved_query_file,
+        '--query-file',
+    )
+    resolved_query_format = vector_sources.detect_file_format(
+        query_path,
+        query_format,
+    )
+    doc_matrix = vector_sources.load_vector_matrix(
+        base_path,
+        resolved_base_format,
+        docs_limit,
+        hdf5_base_key,
+    )
+    query_matrix = vector_sources.load_vector_matrix(
+        query_path,
+        resolved_query_format,
+        query_limit,
+        hdf5_query_key,
+    )
+    if doc_matrix.size == 0 or query_matrix.size == 0:
+        raise ValueError('vector source produced no rows')
+    if doc_matrix.shape[1] != query_matrix.shape[1]:
+        raise ValueError(
+            'document/query vector dimensions do not match: '
+            f'{doc_matrix.shape[1]} vs {query_matrix.shape[1]}'
+        )
+
+    dataset_name = source_name or base_path.stem
+    docs: list[Document] = []
+    for index, vector in enumerate(doc_matrix, start=1):
+        docs.append(
+            Document(
+                doc_id=index,
+                title_tokens=(),
+                body_tokens=(),
+                vector=tuple(float(value) for value in vector),
+                year=2024,
+                category=dataset_name,
+                deleted=False,
+            )
+        )
+
+    queries: list[QuerySpec] = []
+    for index, vector in enumerate(query_matrix, start=1):
+        queries.append(
+            QuerySpec(
+                name=f'{dataset_name}_query_{index}',
+                query_tokens=(),
+                query_vector=tuple(float(value) for value in vector),
+                title_weight=0.0,
+                body_weight=0.0,
+                bm25_weight=0.0,
+                vector_weight=1.0,
+                k=default_k,
+            )
+        )
+    return docs, queries, dataset_name
+
+
 def load_sql_slice_fixture(
     dsn: str,
     source_query: str,
@@ -1132,6 +1218,20 @@ def load_dataset_from_args(args: argparse.Namespace) -> tuple[
         docs, queries, dataset_name = load_sql_slice_fixture(
             args.sql_dsn,
             args.sql_query,
+            args.docs,
+            args.query_limit,
+            args.k,
+        )
+        return validate_dataset(docs, queries, dataset_name, vector_metric)
+    if args.dataset_mode == 'vector-source':
+        docs, queries, dataset_name = load_vector_source_fixture(
+            args.source_name,
+            args.base_file,
+            args.query_file,
+            args.base_format,
+            args.query_format,
+            args.hdf5_base_key,
+            args.hdf5_query_key,
             args.docs,
             args.query_limit,
             args.k,
@@ -1337,8 +1437,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         '--dataset-mode',
         default='synthetic',
-        choices=['synthetic', 'beir', 'sql-slice', 'fixture-jsonl'],
-        help='Use synthetic, local BEIR jsonl, a SQL source slice, or JSONL fixtures.',
+        choices=[
+            'synthetic',
+            'beir',
+            'sql-slice',
+            'fixture-jsonl',
+            'vector-source',
+        ],
+        help='Use synthetic, BEIR, SQL, JSONL, or direct vector source data.',
     )
     parser.add_argument(
         '--vector-metric',
@@ -1357,6 +1463,43 @@ def parse_args() -> argparse.Namespace:
         type=Path,
         default=DEFAULT_FIXTURE_DIR / 'queries.jsonl',
         help='Query fixture JSONL used when --dataset-mode=fixture-jsonl.',
+    )
+    parser.add_argument(
+        '--source-name',
+        default='',
+        help='Dataset name for --dataset-mode=vector-source.',
+    )
+    parser.add_argument(
+        '--base-file',
+        type=Path,
+        help='Base/document vector source for --dataset-mode=vector-source.',
+    )
+    parser.add_argument(
+        '--query-file',
+        type=Path,
+        help='Query vector source for --dataset-mode=vector-source.',
+    )
+    parser.add_argument(
+        '--base-format',
+        default=vector_sources.AUTO_FILE_FORMAT,
+        choices=vector_sources.VALID_FILE_FORMATS,
+        help='Input format for --base-file.',
+    )
+    parser.add_argument(
+        '--query-format',
+        default=vector_sources.AUTO_FILE_FORMAT,
+        choices=vector_sources.VALID_FILE_FORMATS,
+        help='Input format for --query-file.',
+    )
+    parser.add_argument(
+        '--hdf5-base-key',
+        default=vector_sources.HDF5_BASE_KEY,
+        help='Dataset key inside HDF5 used for document vectors.',
+    )
+    parser.add_argument(
+        '--hdf5-query-key',
+        default=vector_sources.HDF5_QUERY_KEY,
+        help='Dataset key inside HDF5 used for query vectors.',
     )
     parser.add_argument(
         '--beir-dir',
