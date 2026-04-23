@@ -284,5 +284,6 @@ top-k oracle output, VectorChord-style recall measurement, repeated local
 branch-versus-`main` runs, and database-specific operational metrics before
 BM25v implementation begins. The first executable oracle and PostgreSQL
 comparison harnesses are in place, including branch-versus-`main`
-orchestration and an exact pgvector control source. The remaining Phase 0 gap
-is a VectorChord-backed vector source baseline.
+orchestration, an exact pgvector control source, and an optional VectorChord
+RQ source. The remaining Phase 0 gap is measuring the VectorChord source on a
+host where `vchord` is installed.

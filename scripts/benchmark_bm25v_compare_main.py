@@ -85,7 +85,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         '--vector-source',
         default='sql-array',
-        choices=['sql-array', 'pgvector-exact'],
+        choices=['sql-array', 'pgvector-exact', 'vectorchord-rq'],
         help='Vector source passed to benchmark_bm25v_postgres.py.',
     )
     parser.add_argument(

@@ -77,8 +77,9 @@ Branch-versus-`main` regression automation is available as
 `scripts/benchmark_bm25v_compare_main.py`, with a focused smoke report at
 [docs/performance/reports/bm25v-main-comparison.md](docs/performance/reports/bm25v-main-comparison.md).
 The PostgreSQL runner now also supports `--vector-source pgvector-exact` as an
-exact dense-vector control. The remaining Phase 0 work is to add a
-VectorChord-backed vector source baseline before Phase 1 implementation.
+exact dense-vector control and `--vector-source vectorchord-rq` for hosts with
+the `vchord` extension installed. The remaining Phase 0 work is to run the
+VectorChord measurement on a suitable host before Phase 1 implementation.
 
 ## Research Questions
 

@@ -30,6 +30,7 @@ DEFAULT_DOCS = 5000
 DEFAULT_TOP_K = 10
 VECTOR_SOURCE_SQL_ARRAY = 'sql-array'
 VECTOR_SOURCE_PGVECTOR_EXACT = 'pgvector-exact'
+VECTOR_SOURCE_VECTORCHORD_RQ = 'vectorchord-rq'
 
 
 def parse_args() -> argparse.Namespace:
@@ -95,7 +96,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         '--vector-source',
         default=VECTOR_SOURCE_SQL_ARRAY,
-        choices=[VECTOR_SOURCE_SQL_ARRAY, VECTOR_SOURCE_PGVECTOR_EXACT],
+        choices=[
+            VECTOR_SOURCE_SQL_ARRAY,
+            VECTOR_SOURCE_PGVECTOR_EXACT,
+            VECTOR_SOURCE_VECTORCHORD_RQ,
+        ],
         help='Vector candidate source used by the hybrid comparison path.',
     )
     parser.add_argument(
@@ -164,10 +169,16 @@ def load_documents(
     cur.execute('CREATE EXTENSION psql_bm25s')
     if vector_source == VECTOR_SOURCE_PGVECTOR_EXACT:
         cur.execute('CREATE EXTENSION IF NOT EXISTS vector')
+    if vector_source == VECTOR_SOURCE_VECTORCHORD_RQ:
+        cur.execute('CREATE EXTENSION IF NOT EXISTS vchord CASCADE')
     cur.execute('CREATE SCHEMA bench')
     active_docs = oracle.active_documents(docs)
     vector_dim = len(active_docs[0].vector) if active_docs else 0
-    if vector_source == VECTOR_SOURCE_PGVECTOR_EXACT:
+    has_embedding = vector_source in (
+        VECTOR_SOURCE_PGVECTOR_EXACT,
+        VECTOR_SOURCE_VECTORCHORD_RQ,
+    )
+    if has_embedding:
         cur.execute(
             sql.SQL(
                 """
@@ -197,7 +208,7 @@ def load_documents(
             """
         )
     started = time.perf_counter()
-    if vector_source == VECTOR_SOURCE_PGVECTOR_EXACT:
+    if has_embedding:
         cur.executemany(
             """
             INSERT INTO bench.docs (
@@ -278,6 +289,23 @@ def load_documents(
     )
     index_build_ms = (time.perf_counter() - started) * 1000.0
     cur.execute('ANALYZE bench.docs')
+    vector_index_build_ms = None
+    vector_index_bytes = None
+    if vector_source == VECTOR_SOURCE_VECTORCHORD_RQ:
+        started = time.perf_counter()
+        cur.execute(
+            """
+            CREATE INDEX embedding_vchordrq_idx
+            ON bench.docs USING vchordrq (embedding vector_cosine_ops)
+            """
+        )
+        vector_index_build_ms = (time.perf_counter() - started) * 1000.0
+        cur.execute(
+            """
+            SELECT pg_relation_size('bench.embedding_vchordrq_idx'::regclass)
+            """
+        )
+        vector_index_bytes = cur.fetchone()[0]
     cur.execute(
         """
         SELECT
@@ -293,6 +321,8 @@ def load_documents(
         'body_index_bytes': body_bytes,
         'indexed_documents': len(active_docs),
         'vector_source': vector_source,
+        'vector_index_build_ms': vector_index_build_ms,
+        'vector_index_bytes': vector_index_bytes,
     }
 
 
@@ -458,7 +488,10 @@ def pgvector_candidates_sql(candidate_k: int) -> sql.Composed:
 def hybrid_score_sql(candidate_k: int, vector_source: str) -> sql.Composed:
     vector_candidates = (
         pgvector_candidates_sql(candidate_k)
-        if vector_source == VECTOR_SOURCE_PGVECTOR_EXACT
+        if vector_source in (
+            VECTOR_SOURCE_PGVECTOR_EXACT,
+            VECTOR_SOURCE_VECTORCHORD_RQ,
+        )
         else vector_candidates_sql(candidate_k)
     )
     return sql.SQL(

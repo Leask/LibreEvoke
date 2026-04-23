@@ -27,6 +27,8 @@ The runner currently:
 - supports two vector-source control paths:
   - `sql-array`: pure SQL `real[]` cosine distance;
   - `pgvector-exact`: exact pgvector `<=>` distance without ANN indexing;
+  - `vectorchord-rq`: VectorChord `vchordrq` cosine index when the `vchord`
+    extension is installed;
 - compares returned PostgreSQL ids against the exact fused oracle;
 - drops the isolated benchmark database unless `--keep-database` is used.
 
@@ -64,6 +66,18 @@ python3 scripts/benchmark_bm25v_postgres.py \
   --vector-source pgvector-exact \
   --database psql_bm25s_bm25v_bench_pgvector \
   --output /tmp/bm25v_postgres_pgvector_smoke.json
+```
+
+VectorChord RQ run, when `vchord` is installed:
+
+```bash
+python3 scripts/benchmark_bm25v_postgres.py \
+  --docs 1000 \
+  --candidate-ks 10,50 \
+  --repeats 3 \
+  --vector-source vectorchord-rq \
+  --database psql_bm25s_bm25v_bench_vchord \
+  --output /tmp/bm25v_postgres_vchord.json
 ```
 
 ## Medium Smoke Results
@@ -104,19 +118,18 @@ production semantic embedding distribution.
 
 ## Current Limitations
 
-- Vector scoring is currently either PostgreSQL `real[]` cosine distance or
-  exact pgvector `<=>` distance. VectorChord ANN is not wired yet.
-- The vector side is exact table scoring inside the candidate source, so this
-  is a correctness/control harness rather than an ANN benchmark.
-- Branch-versus-`main` automation is still pending.
+- Vector scoring can use PostgreSQL `real[]` cosine distance, exact pgvector
+  `<=>` distance, or a VectorChord `vchordrq` source when `vchord` is installed.
+- The local development machine used for this report has `pgvector` but not
+  `vchord`, so `vectorchord-rq` is wired but not locally measured here.
 - Real BEIR semantic vectors or production embeddings are not wired yet.
 
 ## Next Step
 
 Branch-versus-`main` regression automation now exists. The remaining Phase 0
-gate is a VectorChord-backed vector source:
+gate is a real VectorChord-backed measurement on a machine where `vchord` is
+installed:
 
 - keep `sql-array` and `pgvector-exact` as deterministic controls;
-- add a VectorChord candidate source when the extension is available;
 - compare VectorChord ANN recall against the exact pgvector source;
 - only then use the harness as the gate for Phase 1 internal fusion.

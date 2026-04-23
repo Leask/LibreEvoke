@@ -52,6 +52,9 @@ python3 scripts/benchmark_bm25v_compare_main.py \
   --repeats 3
 ```
 
+When `vchord` is installed, use `--vector-source vectorchord-rq` to compare
+the VectorChord source against the branch's exact oracle output.
+
 The install-command mode is the intended mode for real branch-vs-main
 performance gating. The no-install mode only validates orchestration and JSON
 comparison logic.
@@ -83,6 +86,9 @@ proves that the comparison machinery works.
 
 Use install-command mode for real extension-level comparisons when BM25v starts
 changing executable extension code. For the current design branch, the next
-research step is still to add a VectorChord-backed vector source baseline.
+research step is to measure the VectorChord-backed vector source on a host
+where `vchord` is installed.
 The runner already supports `--vector-source pgvector-exact`, which should be
 used as the exact dense-vector control when VectorChord ANN recall is evaluated.
+It also accepts `--vector-source vectorchord-rq` for environments with the
+`vchord` extension installed.
