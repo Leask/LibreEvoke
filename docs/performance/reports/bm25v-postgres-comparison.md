@@ -770,6 +770,24 @@ Interpretation:
 - VectorChord still does not separate from exact pgvector at this scale in this
   harness; larger direct-source runs remain the next empirical gate.
 
+The matching 100k direct-source run keeps the same 25-query shape and gives the
+following result:
+
+| vector source | candidate_k | load time | vector index build | mean latency | p95 latency | mean recall@k | mean NDCG@k |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `pgvector-exact` | `10` | `150908.17 ms` | n/a | `765.6560 ms` | `818.1604 ms` | `1.0000` | `1.0000` |
+| `pgvector-exact` | `100` | `150908.17 ms` | n/a | `754.4457 ms` | `819.4658 ms` | `1.0000` | `1.0000` |
+| `vectorchord-rq` | `10` | `149843.35 ms` | `7145.60 ms` | `763.6318 ms` | `822.4496 ms` | `1.0000` | `1.0000` |
+| `vectorchord-rq` | `100` | `149843.35 ms` | `7145.60 ms` | `779.0937 ms` | `852.8239 ms` | `1.0000` | `1.0000` |
+
+Interpretation:
+
+- Direct-source plus COPY cuts the 100k load phase from the earlier JSONL
+  baseline of about 242-248 seconds to about 150 seconds.
+- Query latency remains comparable to the 100k JSONL fixture run because the
+  indexed table and query SQL are equivalent after loading.
+- Future vector-only scale runs should use direct-source mode by default.
+
 ## Interpretation
 
 The result is intentionally not a quality claim for BM25v. It validates the

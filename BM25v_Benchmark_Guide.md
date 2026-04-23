@@ -105,6 +105,8 @@ Current implementation status:
 - the first GIST1M 50k direct-source check loads in about 75 seconds with
   exact quality, down from roughly two minutes in the earlier JSONL +
   `executemany` path;
+- the matching GIST1M 100k direct-source check loads in about 150 seconds,
+  down from about 242-248 seconds in the earlier JSONL fixture baseline;
 - LAION 5M/100M/400M and DEEP-1B are no longer blocked on ingestion semantics;
   the remaining work is acquiring their public source files, reducing large
   fixture-load overhead, and running scale-budgeted local fixtures.

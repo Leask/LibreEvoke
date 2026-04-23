@@ -130,6 +130,8 @@ Current practical status:
 - the first GIST1M 50k direct-source check loads in about 75 seconds with exact
   quality, confirming that the new path reduces harness ingestion overhead
   without changing query semantics;
+- the matching GIST1M 100k direct-source check loads in about 150 seconds,
+  down from about 242-248 seconds in the earlier JSONL fixture baseline;
 - the remaining blocker for LAION and DEEP is acquiring their public source
   files and budgeting larger local runs, not score semantics.
 
