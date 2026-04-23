@@ -456,6 +456,24 @@ def test_internal_fusion_matches_exact_oracle() -> None:
             internal.passes == 2,
             'internal fusion prototype should use two exact passes',
         )
+        buffered = oracle.internal_fusion_buffered(
+            docs,
+            query,
+            stats,
+            oracle.DEFAULT_VECTOR_METRIC,
+        )
+        assert_true(
+            [hit.doc_id for hit in buffered.hits] == exact_ids,
+            f'buffered internal fusion ids differ for {query.name}',
+        )
+        assert_true(
+            buffered.buffered_records == len(exact.all_hits),
+            'buffered internal fusion should buffer every filtered row',
+        )
+        assert_true(
+            buffered.passes == 1,
+            'buffered internal fusion should score documents once',
+        )
 
 
 def test_fixed_internal_fusion_vector_only_l2_order() -> None:

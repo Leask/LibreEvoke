@@ -135,6 +135,9 @@ Current practical status:
 - the Phase 1 exact internal-fusion prototype is now implemented in the oracle
   harness; the first FiQA run is exact but slower than the materializing oracle
   because current minmax fusion requires two passes;
+- the buffered exact internal-fusion variant keeps minmax exact quality while
+  returning to roughly materializing-oracle latency by storing raw scores before
+  heap selection; this is the preferred V1 C-shape candidate;
 - the first one-pass fixed-normalization variant recovers one-pass latency but
   drops FiQA recall to `0.824` against the minmax exact oracle, so it should
   stay in the approximate/candidate bucket for now;

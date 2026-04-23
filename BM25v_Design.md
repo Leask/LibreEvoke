@@ -122,6 +122,13 @@ the FiQA slice, but recall against the current minmax exact oracle drops to
 experiment, but it should not replace the default exact ranking contract
 without an explicit product-level decision.
 
+A buffered exact experiment gives the better V1 shape: score each filtered row
+once, buffer raw BM25/vector components, compute minmax ranges from that
+buffer, then stream the final heap. On the same FiQA slice this keeps exact
+recall and returns to roughly materializing-oracle latency. The C prototype
+should therefore focus on a compact raw-score buffer and heap, not on fixed
+normalization as the default path.
+
 ## Non-Goals
 
 BM25v should not replace the existing `psql_bm25s` BM25 index.

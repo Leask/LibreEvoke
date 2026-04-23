@@ -135,6 +135,7 @@ class InternalFusionResult:
     scored_documents: int
     exact_rerank_count: int
     passes: int
+    buffered_records: int = 0
 
 
 def validate_vector_metric(value: str) -> str:
@@ -642,6 +643,95 @@ def internal_fusion_exact(
         scored_documents=scored_documents,
         exact_rerank_count=scored_documents,
         passes=2,
+    )
+
+
+def internal_fusion_buffered(
+    docs: list[Document],
+    query: QuerySpec,
+    stats: Bm25Stats,
+    vector_metric: str,
+) -> InternalFusionResult:
+    started = time.perf_counter()
+    lexical_enabled = has_lexical_component(query)
+    vector_enabled = has_vector_component(query)
+    vector_higher = vector_metric_higher_is_better(vector_metric)
+    bm25_range: tuple[float, float] | None = None
+    vector_range: tuple[float, float] | None = None
+    scanned_documents = 0
+    raw_records: list[
+        tuple[Document, float, float, float, float]
+    ] = []
+
+    for doc in docs:
+        scanned_documents += 1
+        if not passes_filter(doc, query):
+            continue
+        bm25_score, vector_score, title_score, body_score = (
+            raw_components_for_doc(
+                doc,
+                query,
+                stats,
+                vector_metric,
+                lexical_enabled=lexical_enabled,
+                vector_enabled=vector_enabled,
+            )
+        )
+        bm25_range = update_range(bm25_range, bm25_score)
+        vector_range = update_range(vector_range, vector_score)
+        raw_records.append(
+            (doc, bm25_score, vector_score, title_score, body_score)
+        )
+
+    heap: list[tuple[tuple[float, int], Hit]] = []
+    for doc, bm25_score, vector_score, title_score, body_score in raw_records:
+        bm25_norm = normalize_range_value(
+            bm25_score,
+            bm25_range,
+            higher_is_better=True,
+        )
+        vector_norm = normalize_range_value(
+            vector_score,
+            vector_range,
+            higher_is_better=vector_higher,
+        )
+        final_score = (
+            query.bm25_weight * bm25_norm +
+            query.vector_weight * vector_norm
+        )
+        hit = Hit(
+            doc_id=doc.doc_id,
+            score=final_score,
+            bm25_score=bm25_score,
+            vector_score=vector_score,
+            bm25_norm=bm25_norm,
+            vector_norm=vector_norm,
+            title_score=title_score,
+            body_score=body_score,
+            year=doc.year,
+            category=doc.category,
+        )
+        heap_key = (final_score, -doc.doc_id)
+        if len(heap) < query.k:
+            heapq.heappush(heap, (heap_key, hit))
+        elif heap_key > heap[0][0]:
+            heapq.heapreplace(heap, (heap_key, hit))
+
+    hits = sorted(
+        (item[1] for item in heap),
+        key=lambda hit: (-hit.score, hit.doc_id),
+    )
+    elapsed_ms = (time.perf_counter() - started) * 1000.0
+    return InternalFusionResult(
+        query_name=query.name,
+        k=query.k,
+        hits=hits,
+        elapsed_ms=elapsed_ms,
+        scanned_documents=scanned_documents,
+        scored_documents=len(raw_records),
+        exact_rerank_count=len(raw_records),
+        passes=1,
+        buffered_records=len(raw_records),
     )
 
 
@@ -1574,6 +1664,7 @@ def aggregate_executor(metrics: list[dict[str, int]]) -> dict[str, float | int]:
             'mean_scanned_documents': 0.0,
             'mean_scored_documents': 0.0,
             'mean_exact_rerank_count': 0.0,
+            'mean_buffered_records': 0.0,
             'passes': 0,
         }
     return {
@@ -1586,7 +1677,20 @@ def aggregate_executor(metrics: list[dict[str, int]]) -> dict[str, float | int]:
         'mean_exact_rerank_count': statistics.fmean(
             metric['exact_rerank_count'] for metric in metrics
         ),
+        'mean_buffered_records': statistics.fmean(
+            metric.get('buffered_records', 0) for metric in metrics
+        ),
         'passes': max(metric['passes'] for metric in metrics),
+    }
+
+
+def internal_executor_payload(result: InternalFusionResult) -> dict[str, int]:
+    return {
+        'scanned_documents': result.scanned_documents,
+        'scored_documents': result.scored_documents,
+        'exact_rerank_count': result.exact_rerank_count,
+        'passes': result.passes,
+        'buffered_records': result.buffered_records,
     }
 
 
@@ -1597,6 +1701,7 @@ def run_benchmark(
     repeats: int,
     vector_metric: str,
     include_internal_fusion: bool = False,
+    include_buffered_internal_fusion: bool = False,
     include_fixed_internal_fusion: bool = False,
 ) -> dict[str, Any]:
     started = time.perf_counter()
@@ -1673,12 +1778,7 @@ def run_benchmark(
             candidate = internal_fusion_candidate(first)
             metric = quality_metrics(exact, candidate)
             internal_metrics.append(metric)
-            executor = {
-                'scanned_documents': first.scanned_documents,
-                'scored_documents': first.scored_documents,
-                'exact_rerank_count': first.exact_rerank_count,
-                'passes': first.passes,
-            }
+            executor = internal_executor_payload(first)
             executor_metrics.append(executor)
             internal_queries[query.name] = {
                 'quality': metric,
@@ -1700,6 +1800,46 @@ def run_benchmark(
             'queries': internal_queries,
         }
 
+    buffered_payload = None
+    if include_buffered_internal_fusion:
+        buffered_latencies: list[float] = []
+        buffered_metrics: list[dict[str, Any]] = []
+        executor_metrics: list[dict[str, int]] = []
+        buffered_queries: dict[str, Any] = {}
+        for query in queries:
+            exact = exact_results[query.name]
+            first = internal_fusion_buffered(
+                docs,
+                query,
+                stats,
+                vector_metric,
+            )
+            buffered_latencies.append(first.elapsed_ms)
+            candidate = internal_fusion_candidate(first)
+            metric = quality_metrics(exact, candidate)
+            buffered_metrics.append(metric)
+            executor = internal_executor_payload(first)
+            executor_metrics.append(executor)
+            buffered_queries[query.name] = {
+                'quality': metric,
+                'executor': executor,
+                'hits': [hit_to_dict(hit) for hit in first.hits],
+            }
+            for _ in range(max(repeats - 1, 0)):
+                repeat_result = internal_fusion_buffered(
+                    docs,
+                    query,
+                    stats,
+                    vector_metric,
+                )
+                buffered_latencies.append(repeat_result.elapsed_ms)
+        buffered_payload = {
+            'query': summarize_latencies(buffered_latencies),
+            'quality': aggregate_quality(buffered_metrics),
+            'executor': aggregate_executor(executor_metrics),
+            'queries': buffered_queries,
+        }
+
     fixed_payload = None
     if include_fixed_internal_fusion:
         fixed_latencies: list[float] = []
@@ -1718,12 +1858,7 @@ def run_benchmark(
             candidate = internal_fusion_candidate(first)
             metric = quality_metrics(exact, candidate)
             fixed_metrics.append(metric)
-            executor = {
-                'scanned_documents': first.scanned_documents,
-                'scored_documents': first.scored_documents,
-                'exact_rerank_count': first.exact_rerank_count,
-                'passes': first.passes,
-            }
+            executor = internal_executor_payload(first)
             executor_metrics.append(executor)
             fixed_queries[query.name] = {
                 'quality': metric,
@@ -1772,6 +1907,8 @@ def run_benchmark(
     }
     if internal_payload is not None:
         payload['internal_fusion'] = internal_payload
+    if buffered_payload is not None:
+        payload['internal_fusion_buffered'] = buffered_payload
     if fixed_payload is not None:
         payload['internal_fusion_fixed'] = fixed_payload
     return payload
@@ -1823,6 +1960,10 @@ def trim_benchmark_detail(payload: dict[str, Any]) -> dict[str, Any]:
     internal = payload.get('internal_fusion')
     if isinstance(internal, dict):
         internal.pop('queries', None)
+
+    buffered = payload.get('internal_fusion_buffered')
+    if isinstance(buffered, dict):
+        buffered.pop('queries', None)
 
     fixed = payload.get('internal_fusion_fixed')
     if isinstance(fixed, dict):
@@ -1985,6 +2126,11 @@ def parse_args() -> argparse.Namespace:
         help='Measure the Phase 1 exact internal-fusion prototype.',
     )
     parser.add_argument(
+        '--include-buffered-internal-fusion',
+        action='store_true',
+        help='Measure exact internal fusion with buffered raw scores.',
+    )
+    parser.add_argument(
         '--include-fixed-internal-fusion',
         action='store_true',
         help='Measure the one-pass fixed-normalization fusion prototype.',
@@ -2003,6 +2149,9 @@ def main() -> None:
         args.repeats,
         vector_metric,
         include_internal_fusion=args.include_internal_fusion,
+        include_buffered_internal_fusion=(
+            args.include_buffered_internal_fusion
+        ),
         include_fixed_internal_fusion=args.include_fixed_internal_fusion,
     )
 
@@ -2029,6 +2178,9 @@ def main() -> None:
                 'seed': args.seed,
                 'vector_metric': vector_metric,
                 'include_internal_fusion': args.include_internal_fusion,
+                'include_buffered_internal_fusion': (
+                    args.include_buffered_internal_fusion
+                ),
                 'include_fixed_internal_fusion': (
                     args.include_fixed_internal_fusion
                 ),

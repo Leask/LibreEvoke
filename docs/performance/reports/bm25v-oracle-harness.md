@@ -151,8 +151,9 @@ Observed results:
 | exact oracle | `40.8470 ms` | `41.9537 ms` | `1.0000` | `1.0000` | `0/25` |
 | candidate window `20` | `40.5118 ms` | `41.5372 ms` | `0.9920` | `0.9998` | `2/25` |
 | candidate window `50` | `40.4215 ms` | `41.9776 ms` | `1.0000` | `1.0000` | `0/25` |
-| internal fusion exact | `80.3539 ms` | `83.1231 ms` | `1.0000` | `1.0000` | `0/25` |
-| internal fusion fixed normalization | `40.4490 ms` | `41.5080 ms` | `0.8240` | `0.9885` | `21/25` |
+| internal fusion exact two-pass | `80.7813 ms` | `84.1856 ms` | `1.0000` | `1.0000` | `0/25` |
+| internal fusion exact buffered | `40.5084 ms` | `41.7539 ms` | `1.0000` | `1.0000` | `0/25` |
+| internal fusion fixed normalization | `40.8673 ms` | `42.1494 ms` | `0.8240` | `0.9885` | `21/25` |
 
 Internal-fusion executor counters:
 
@@ -160,6 +161,14 @@ Internal-fusion executor counters:
 - mean scored documents: `500`
 - mean exact rerank count: `500`
 - passes: `2`
+
+Buffered exact executor counters:
+
+- mean scanned documents: `500`
+- mean scored documents: `500`
+- mean exact rerank count: `500`
+- mean buffered records: `500`
+- passes: `1`
 
 Interpretation:
 
@@ -176,6 +185,10 @@ Interpretation:
   tradeoff: it recovers one-pass latency, but it changes ranking semantics
   enough to miss the minmax exact top-k on most FiQA queries. It is not a
   default exact mode.
+- The buffered exact variant is the best current Phase 1 shape: it keeps the
+  minmax exact contract, avoids rescoring documents, and returns to roughly
+  materializing-oracle latency. The cost is a per-query raw-score buffer over
+  every filtered row.
 
 ## Current Limitations
 
@@ -186,6 +199,8 @@ Interpretation:
   deliberately approximate-mode analysis.
 - The first internal-fusion prototype is exact but not yet faster than the
   materializing oracle because current minmax fusion requires two exact passes.
+- The buffered exact prototype restores one scoring pass by storing raw scores
+  before final minmax normalization and streaming heap selection.
 - The first fixed-normalization prototype is one-pass but approximate relative
   to the current minmax exact oracle.
 
@@ -194,6 +209,7 @@ Interpretation:
 The next development step is to test Phase 1 executor variants:
 
 - keep the exact two-pass minmax executor as the correctness reference;
+- use the buffered exact executor as the preferred V1 C-shape candidate;
 - keep fixed normalization as an approximate/candidate experiment, not the
   default ranking contract;
 - only move the executor into C after the benchmark shows which normalization
