@@ -28,6 +28,9 @@ DEFAULT_CANDIDATE_KS = '10,50,100'
 DEFAULT_REPEATS = 5
 DEFAULT_DOCS = 5000
 DEFAULT_TOP_K = 10
+LOAD_METHOD_COPY = 'copy'
+LOAD_METHOD_EXECUTEMANY = 'executemany'
+VALID_LOAD_METHODS = (LOAD_METHOD_COPY, LOAD_METHOD_EXECUTEMANY)
 VECTOR_SOURCE_SQL_ARRAY = 'sql-array'
 VECTOR_SOURCE_PGVECTOR_EXACT = 'pgvector-exact'
 VECTOR_SOURCE_VECTORCHORD_RQ = 'vectorchord-rq'
@@ -176,6 +179,12 @@ def parse_args() -> argparse.Namespace:
             'the exact oracle needed for PostgreSQL quality checks.'
         ),
     )
+    parser.add_argument(
+        '--load-method',
+        default=LOAD_METHOD_COPY,
+        choices=VALID_LOAD_METHODS,
+        help='Document load method used for the isolated benchmark database.',
+    )
     return parser.parse_args()
 
 
@@ -226,12 +235,116 @@ def vector_direction(vector_metric: str) -> str:
     return VECTOR_DIRECTIONS[oracle.validate_vector_metric(vector_metric)]
 
 
+def document_insert_row(
+    doc: oracle.Document,
+    has_embedding: bool,
+) -> tuple[Any, ...]:
+    base_row: tuple[Any, ...] = (
+        doc.doc_id,
+        list(doc.title_tokens),
+        list(doc.body_tokens),
+        list(doc.vector),
+    )
+    if has_embedding:
+        return (
+            *base_row,
+            vector_literal(doc.vector),
+            doc.year,
+            doc.category,
+        )
+    return (
+        *base_row,
+        doc.year,
+        doc.category,
+    )
+
+
+def copy_documents(
+    cur: psycopg.Cursor[Any],
+    active_docs: list[oracle.Document],
+    has_embedding: bool,
+) -> None:
+    if has_embedding:
+        copy_sql = """
+            COPY bench.docs (
+                id,
+                title_tokens,
+                body_tokens,
+                vector,
+                embedding,
+                year,
+                category
+            )
+            FROM STDIN
+            """
+    else:
+        copy_sql = """
+            COPY bench.docs (
+                id,
+                title_tokens,
+                body_tokens,
+                vector,
+                year,
+                category
+            )
+            FROM STDIN
+            """
+    with cur.copy(copy_sql) as copy:
+        for doc in active_docs:
+            copy.write_row(document_insert_row(doc, has_embedding))
+
+
+def executemany_documents(
+    cur: psycopg.Cursor[Any],
+    active_docs: list[oracle.Document],
+    has_embedding: bool,
+) -> None:
+    if has_embedding:
+        cur.executemany(
+            """
+            INSERT INTO bench.docs (
+                id,
+                title_tokens,
+                body_tokens,
+                vector,
+                embedding,
+                year,
+                category
+            )
+            VALUES (%s, %s, %s, %s, %s::vector, %s, %s)
+            """,
+            [
+                document_insert_row(doc, has_embedding)
+                for doc in active_docs
+            ],
+        )
+    else:
+        cur.executemany(
+            """
+            INSERT INTO bench.docs (
+                id,
+                title_tokens,
+                body_tokens,
+                vector,
+                year,
+                category
+            )
+            VALUES (%s, %s, %s, %s, %s, %s)
+            """,
+            [
+                document_insert_row(doc, has_embedding)
+                for doc in active_docs
+            ],
+        )
+
+
 def load_documents(
     cur: psycopg.Cursor[Any],
     docs: list[oracle.Document],
     queries: list[oracle.QuerySpec],
     vector_source: str,
     vector_metric: str,
+    load_method: str,
 ) -> dict[str, Any]:
     cur.execute('CREATE EXTENSION psql_bm25s')
     lexical_enabled = any(
@@ -283,57 +396,14 @@ def load_documents(
             """
         )
     started = time.perf_counter()
-    if has_embedding:
-        cur.executemany(
-            """
-            INSERT INTO bench.docs (
-                id,
-                title_tokens,
-                body_tokens,
-                vector,
-                embedding,
-                year,
-                category
-            )
-            VALUES (%s, %s, %s, %s, %s::vector, %s, %s)
-            """,
-            [
-                (
-                    doc.doc_id,
-                    list(doc.title_tokens),
-                    list(doc.body_tokens),
-                    list(doc.vector),
-                    vector_literal(doc.vector),
-                    doc.year,
-                    doc.category,
-                )
-                for doc in active_docs
-            ],
-        )
+    if load_method == LOAD_METHOD_COPY:
+        copy_documents(cur, active_docs, has_embedding)
+    elif load_method == LOAD_METHOD_EXECUTEMANY:
+        executemany_documents(cur, active_docs, has_embedding)
     else:
-        cur.executemany(
-            """
-            INSERT INTO bench.docs (
-                id,
-                title_tokens,
-                body_tokens,
-                vector,
-                year,
-                category
-            )
-            VALUES (%s, %s, %s, %s, %s, %s)
-            """,
-            [
-                (
-                    doc.doc_id,
-                    list(doc.title_tokens),
-                    list(doc.body_tokens),
-                    list(doc.vector),
-                    doc.year,
-                    doc.category,
-                )
-                for doc in active_docs
-            ],
+        raise ValueError(
+            f'unsupported load method: {load_method}; '
+            f'expected one of {VALID_LOAD_METHODS}'
         )
     load_ms = (time.perf_counter() - started) * 1000.0
 
@@ -409,6 +479,7 @@ def load_documents(
         'bm25_indexes_enabled': lexical_enabled,
         'vector_enabled': vector_enabled,
         'vector_metric': vector_metric,
+        'load_method': load_method,
     }
 
 
@@ -878,6 +949,7 @@ def run_postgres_benchmark(
     repeats: int,
     vector_source: str,
     vector_metric: str,
+    load_method: str,
 ) -> dict[str, Any]:
     with conn.cursor() as cur:
         setup = load_documents(
@@ -886,6 +958,7 @@ def run_postgres_benchmark(
             queries,
             vector_source,
             vector_metric,
+            load_method,
         )
         cur.execute(
             """
@@ -1041,6 +1114,7 @@ def main() -> None:
                 repeats=args.repeats,
                 vector_source=args.vector_source,
                 vector_metric=vector_metric,
+                load_method=args.load_method,
             )
     finally:
         if not args.keep_database:
@@ -1074,6 +1148,7 @@ def main() -> None:
                 'vector_metric': vector_metric,
                 'output_detail': args.output_detail,
                 'skip_oracle_candidates': args.skip_oracle_candidates,
+                'load_method': args.load_method,
             },
         },
         'oracle': oracle_payload,

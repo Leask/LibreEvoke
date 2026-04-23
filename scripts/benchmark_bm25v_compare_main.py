@@ -150,6 +150,12 @@ def parse_args() -> argparse.Namespace:
         action='store_true',
         help='Forward --skip-oracle-candidates to benchmark_bm25v_postgres.py.',
     )
+    parser.add_argument(
+        '--load-method',
+        default='copy',
+        choices=['copy', 'executemany'],
+        help='Forward --load-method to benchmark_bm25v_postgres.py.',
+    )
     return parser.parse_args()
 
 
@@ -262,6 +268,8 @@ def run_postgres_side(
         str(args.fixture_queries),
         '--output-detail',
         args.output_detail,
+        '--load-method',
+        args.load_method,
         '--output',
         str(output_path),
     ]
@@ -428,6 +436,7 @@ def main() -> None:
             'fixture_queries': str(args.fixture_queries),
             'output_detail': args.output_detail,
             'skip_oracle_candidates': args.skip_oracle_candidates,
+            'load_method': args.load_method,
         },
         'outputs': {
             'main': {

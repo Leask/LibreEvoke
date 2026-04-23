@@ -150,6 +150,7 @@ python3 scripts/benchmark_bm25v_postgres.py \
   --vector-source vectorchord-rq \
   --output-detail summary \
   --skip-oracle-candidates \
+  --load-method copy \
   --database psql_bm25s_bm25v_gist1m_vchord \
   --output /tmp/bm25v_gist1m_vchord.json
 ```
@@ -676,6 +677,30 @@ Interpretation:
   adding direct HDF5 or binary staging into PostgreSQL, before treating larger
   runs as search-engine measurements.
 
+### Fixture Loader Follow-Up: COPY Streaming
+
+After the 100k run exposed fixture loading as a harness bottleneck, the
+PostgreSQL runner was changed to default to `--load-method copy` while keeping
+`--load-method executemany` as a debugging fallback.
+
+The first A/B check used the existing GIST1M 5k fixture, 20 queries,
+`pgvector-exact`, `candidate_k=10`, `repeats=1`, summary output, and skipped
+Python candidate-window timing.
+
+| load method | load time | mean query latency | p95 query latency | mean recall@k | mean NDCG@k |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `copy` | `7465.17 ms` | `36.0866 ms` | `54.0303 ms` | `1.0000` | `1.0000` |
+| `executemany` | `11993.12 ms` | `32.9130 ms` | `33.9643 ms` | `1.0000` | `1.0000` |
+
+Interpretation:
+
+- COPY reduced fixture load time by about 38% on this 5k-row, 960-dimensional
+  vector slice.
+- Query quality is unchanged.
+- Query latency should not be interpreted from this single A/B run because the
+  load method does not change the SQL query path and the small query sample is
+  noisy.
+
 ## Interpretation
 
 The result is intentionally not a quality claim for BM25v. It validates the
@@ -713,8 +738,8 @@ production semantic embedding distribution.
 Branch-versus-`main` regression automation, standard BEIR+BGE-M3 fixtures, and
 local VectorChord-backed measurement now exist. The remaining Phase 0 work is:
 
-- reduce fixture-load overhead for larger GIST1M runs, then add LAION / DEEP
-  slices when source files are available;
+- reduce fixture-load overhead further for larger GIST1M runs, then add
+  LAION / DEEP slices when source files are available;
 - keep `sql-array` and `pgvector-exact` as deterministic controls;
 - return to arXiv and PubMed SQL slices only after the standard baselines are
   stable and the remote DDL window is clear;

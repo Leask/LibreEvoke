@@ -121,8 +121,9 @@ Current practical status:
   corpora, with optional HDF5 support when `h5py` is available;
 - real-source vector-only GIST1M slices at 5k, 20k, 50k, and 100k docs are now
   measured locally with `pgvector-exact` and `vectorchord-rq`;
-- larger GIST1M runs should first reduce fixture-load overhead so measurement
-  time reflects search behavior rather than JSONL import cost;
+- the PostgreSQL runner now defaults to COPY-based fixture loading, but larger
+  GIST1M runs should still reduce fixture-load overhead further so measurement
+  time reflects search behavior rather than import cost;
 - the remaining blocker for LAION and DEEP is acquiring their public source
   files and budgeting larger local runs, not score semantics.
 

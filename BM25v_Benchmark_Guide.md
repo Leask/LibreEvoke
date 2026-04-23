@@ -96,6 +96,9 @@ Current implementation status:
 - a GIST1M 100k-row HDF5 slice is measured with summary output and skipped
   Python candidate-window timing; query quality stays exact, but JSONL fixture
   loading is now a dominant harness cost;
+- the PostgreSQL runner now defaults to COPY-based fixture loading, which
+  reduced GIST1M 5k fixture load time by about 38% in the first local A/B
+  check;
 - LAION 5M/100M/400M and DEEP-1B are no longer blocked on ingestion semantics;
   the remaining work is acquiring their public source files, reducing large
   fixture-load overhead, and running scale-budgeted local fixtures.
@@ -267,6 +270,9 @@ Required checks:
 - use `--skip-oracle-candidates` when the exact oracle is still needed for
   PostgreSQL quality checks but Python candidate-window timing is not the
   target measurement.
+- PostgreSQL fixture loading defaults to `--load-method copy`; use
+  `--load-method executemany` only when debugging loader-specific behavior or
+  comparing against old measurements.
 
 ### Tier 2: Standard Vector Recall
 
