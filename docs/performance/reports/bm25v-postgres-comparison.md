@@ -500,6 +500,49 @@ Interpretation:
 - the remaining work is data acquisition, local storage budget, and honest
   scale selection.
 
+### Standard Vector Fixture: GIST1M 5k Slice
+
+The first real-source vector-only baseline uses the ANN-Benchmarks
+`gist-960-euclidean.hdf5` file. The local fixture uses the HDF5 `train` split
+for documents and the `test` split for queries.
+
+Fixture:
+
+- profile: `gist1m`
+- source file:
+  `/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/ann_benchmarks/gist-960-euclidean.hdf5`
+- documents: `5000`
+- queries: `100`
+- vector dimensions: `960`
+- vector metric: `l2`
+- top-k: `10`
+
+Prepared fixture results with vector-only `hybrid_score_minmax`:
+
+| vector source | candidate_k | mean latency | p95 latency | mean recall@k | mean NDCG@k | queries with misses |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `pgvector-exact` | `10` | `36.1768 ms` | `38.8681 ms` | `1.0000` | `1.0000` | `0/100` |
+| `pgvector-exact` | `100` | `36.2591 ms` | `38.1625 ms` | `1.0000` | `1.0000` | `0/100` |
+| `vectorchord-rq` | `10` | `35.9965 ms` | `38.1888 ms` | `1.0000` | `1.0000` | `0/100` |
+| `vectorchord-rq` | `100` | `36.1058 ms` | `37.5911 ms` | `1.0000` | `1.0000` | `0/100` |
+
+Setup notes:
+
+- pgvector-exact load time: `12399.15 ms`
+- VectorChord load time: `12149.62 ms`
+- VectorChord vector index build time: `773.96 ms`
+- VectorChord vector index size: `22,478,848 bytes`
+
+Interpretation:
+
+- This is a slice-level pipeline baseline, not the official 1M-row GIST recall
+  benchmark. The oracle is exact within the 5k-row slice.
+- The L2 path is now validated from a public HDF5 source through fixture prep,
+  exact oracle, pgvector exact control, and VectorChord.
+- At only 5k rows, VectorChord does not yet show a scale advantage over exact
+  pgvector scanning; this run mainly validates correctness and measurement
+  plumbing before moving to larger slices.
+
 ## Interpretation
 
 The result is intentionally not a quality claim for BM25v. It validates the
@@ -525,9 +568,8 @@ production semantic embedding distribution.
 - Explicit `cosine`, `l2`, and `ip` vector metrics are now implemented in the
   harness and fixture metadata flow.
 - The SQL-slice loader has been measured on a real Policy CA chunk slice.
-- BigANN-style source-format fixture ingestion is now implemented for the
-  GIST1M / LAION / DEEP registry, but larger local baselines still need real
-  source files and scale budget.
+- BigANN-style source-format fixture ingestion is now implemented, and a
+  real-source GIST1M HDF5 slice has been measured locally.
 - arXiv and PubMed slices were not measured in this pass because a long-running
   `ALTER TABLE` on `commons.data_arxiv` and `commons.data_pubmed` blocked
   read sampling on `elm`.
@@ -537,9 +579,8 @@ production semantic embedding distribution.
 Branch-versus-`main` regression automation, standard BEIR+BGE-M3 fixtures, and
 local VectorChord-backed measurement now exist. The remaining Phase 0 work is:
 
-- extend the standard baseline from SciFact to FiQA, Quora, and SCIDOCS;
-- run real-source GIST1M / LAION / DEEP slices now that source-format fixture
-  ingestion exists;
+- scale GIST1M beyond the first 5k-row slice and then add LAION / DEEP slices
+  when source files are available;
 - keep `sql-array` and `pgvector-exact` as deterministic controls;
 - return to arXiv and PubMed SQL slices only after the standard baselines are
   stable and the remote DDL window is clear;

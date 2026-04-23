@@ -86,9 +86,11 @@ Current implementation status:
   corpus-dependent;
 - explicit `vector_metric` support now exists in the oracle, PostgreSQL
   runner, fixture metadata, and branch-vs-main harness;
-- GIST1M, LAION 5M/100M/400M, and DEEP-1B are no longer blocked on ingestion
-  semantics; the remaining work is acquiring the public source files and
-  running scale-budgeted local fixtures.
+- the first real-source vector-only baseline, a GIST1M 5k-row HDF5 slice, is
+  now measured locally;
+- LAION 5M/100M/400M and DEEP-1B are no longer blocked on ingestion semantics;
+  the remaining work is acquiring their public source files and running
+  scale-budgeted local fixtures.
 
 The product family should include:
 
