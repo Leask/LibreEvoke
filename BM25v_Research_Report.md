@@ -286,5 +286,9 @@ BM25v implementation begins. The first executable oracle and PostgreSQL
 comparison harnesses are in place, including branch-versus-`main`
 orchestration, an exact pgvector control source, and an optional VectorChord
 RQ source. The local machine now has `vchord 1.1.1` installed and measured on
-the synthetic harness. The SQL-slice loader is now implemented and smoke-tested;
-the remaining Phase 0 gap is production-like embedding/query evaluation.
+the synthetic harness. The SQL-slice loader is now implemented and smoke-tested.
+It has also been measured on a 5k real Policy CA chunk slice with 256-dimensional
+embeddings. On that small slice, VectorChord RQ and exact pgvector produced the
+same recall/NDCG, so the observed misses are currently candidate-window misses,
+not ANN misses. The remaining Phase 0 gap is larger real-slice evaluation,
+especially arXiv and PubMed after the current remote DDL window finishes.

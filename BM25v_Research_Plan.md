@@ -80,8 +80,10 @@ The PostgreSQL runner now also supports `--vector-source pgvector-exact` as an
 exact dense-vector control and `--vector-source vectorchord-rq` for hosts with
 the `vchord` extension installed. The local development machine now has
 `vchord 1.1.1` installed and measured. The runners now also support
-`--dataset-mode sql-slice`, so the remaining Phase 0 work is to run realistic
-arXiv/PubMed/policy embedding and query slices before Phase 1 implementation.
+`--dataset-mode sql-slice`. A 5k real Policy CA chunk slice has been measured.
+The remaining Phase 0 work is to run larger realistic slices, especially arXiv
+and PubMed after the current remote DDL window finishes, before Phase 1
+implementation.
 
 ## Research Questions
 

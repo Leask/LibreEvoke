@@ -181,6 +181,54 @@ Observed query comparison:
 The same SQL-slice source also passed branch-versus-`main` orchestration with
 `candidate_k=10`, `vectorchord-rq`, and no recall delta.
 
+### Real Policy CA Chunk Slice
+
+This run used a 5,000-row ordered slice from
+`elm:ii_dev.commons.data_policy_ca_chunks`. The slice contains real policy
+chunk text and real 256-dimensional `halfvec` embeddings. It was copied into a
+local source database and then loaded through `--dataset-mode sql-slice`.
+
+Environment:
+
+- documents requested: `5000`
+- query count: `25`
+- vector dimensions: `256`
+- categories: `16`
+- remote source copy time: `1.622 s`
+- local benchmark load time: `2469.07 ms` for VectorChord run,
+  `2477.96 ms` for pgvector-exact run
+- BM25 index build time: `217.61 ms` for VectorChord run,
+  `230.03 ms` for pgvector-exact run
+- VectorChord index build time: `120.66 ms`
+- VectorChord index size: `6,946,816 bytes`
+
+VectorChord RQ hybrid results:
+
+| candidate_k | mean latency | p95 latency | mean recall@k | mean NDCG@k | queries with misses |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| `20` | `40.2206 ms` | `42.0075 ms` | `0.6880` | `0.9783` | `23/25` |
+| `50` | `18.9699 ms` | `87.5874 ms` | `0.7440` | `0.9863` | `24/25` |
+| `100` | `8.8871 ms` | `11.2228 ms` | `0.7880` | `0.9934` | `23/25` |
+
+Exact pgvector hybrid results on the same slice:
+
+| candidate_k | mean latency | p95 latency | mean recall@k | mean NDCG@k | queries with misses |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| `20` | `6.5961 ms` | `7.6765 ms` | `0.6880` | `0.9783` | `23/25` |
+| `50` | `6.9755 ms` | `7.7627 ms` | `0.7440` | `0.9863` | `24/25` |
+| `100` | `7.8803 ms` | `8.8762 ms` | `0.7880` | `0.9934` | `23/25` |
+
+Interpretation:
+
+- VectorChord and exact pgvector produced the same recall/NDCG on this 5k
+  slice, so the remaining misses are from the fused candidate-window strategy,
+  not from ANN recall loss.
+- This slice is too small to show VectorChord's scale advantage. Exact
+  pgvector is faster here because a 5k full vector scan is cheap and
+  VectorChord has fixed query overhead.
+- Larger real slices are required before drawing any dense-engine performance
+  conclusion.
+
 ## Interpretation
 
 The result is intentionally not a quality claim for BM25v. It validates the
@@ -201,8 +249,10 @@ production semantic embedding distribution.
   `<=>` distance, or a VectorChord `vchordrq` source when `vchord` is installed.
 - The local development machine used for this report has `vchord 1.1.1`
   installed and verified through the `vectorchord-rq` source.
-- The SQL-slice loader is wired, but production arXiv/PubMed/policy slices have
-  not been measured yet in this report.
+- The SQL-slice loader has been measured on a real Policy CA chunk slice.
+- arXiv and PubMed slices were not measured in this pass because a long-running
+  `ALTER TABLE` on `commons.data_arxiv` and `commons.data_pubmed` blocked
+  read sampling on `elm`.
 
 ## Next Step
 
@@ -212,5 +262,7 @@ loader at realistic embedding baselines:
 
 - keep `sql-array` and `pgvector-exact` as deterministic controls;
 - compare VectorChord ANN recall against exact pgvector on realistic vectors;
-- run production-like arXiv/PubMed/policy query slices;
+- run arXiv and PubMed SQL slices after the remote DDL finishes;
+- increase real-slice size beyond 5k rows to expose VectorChord's intended
+  scale behavior;
 - only then use the harness as the gate for Phase 1 internal fusion.
