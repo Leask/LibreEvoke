@@ -119,8 +119,10 @@ Current practical status:
   harness can represent native `cosine`, `l2`, and `ip` metrics;
 - BigANN-style binary fixture prep is now implemented for public vector-only
   corpora, with optional HDF5 support when `h5py` is available;
-- real-source vector-only GIST1M slices at 5k and 20k docs / 100 queries are
-  now measured locally with `pgvector-exact` and `vectorchord-rq`;
+- real-source vector-only GIST1M slices at 5k, 20k, and 50k docs are now
+  measured locally with `pgvector-exact` and `vectorchord-rq`;
+- larger GIST1M runs should first reduce fixture-load / exact-control overhead
+  so measurement time reflects search behavior rather than harness cost;
 - the remaining blocker for LAION and DEEP is acquiring their public source
   files and budgeting larger local runs, not score semantics.
 

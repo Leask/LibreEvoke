@@ -90,6 +90,9 @@ Current implementation status:
   now measured locally;
 - a second GIST1M 20k-row HDF5 slice is also measured locally, still showing
   dense-engine parity at this scale;
+- an exploratory GIST1M 50k-row HDF5 slice is measured with summary output,
+  still showing dense-engine parity while making fixture-load overhead more
+  visible;
 - LAION 5M/100M/400M and DEEP-1B are no longer blocked on ingestion semantics;
   the remaining work is acquiring their public source files and running
   scale-budgeted local fixtures.
