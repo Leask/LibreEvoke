@@ -116,6 +116,9 @@ Current implementation status:
 - the buffered executor now reports a C-shaped workspace estimate
   (`raw_buffer_bytes`, `topk_heap_bytes`, and `estimated_workspace_bytes`) so
   Phase 1 can judge exact minmax memory cost before exposing a SQL or index API;
+- the oracle runner can also apply an advisory buffered workspace budget and
+  report per-query overflow, which is the intended guardrail before a C
+  executor grows private memory under large filtered candidate sets;
 - the first one-pass fixed-normalization variant recovers one-pass latency but
   drops FiQA recall to `0.824` against the minmax exact oracle, so it is an
   approximate experiment rather than the default exact contract;
@@ -576,7 +579,10 @@ Every benchmark result should be JSON and include at least:
     "buffered_records": null,
     "raw_buffer_bytes": null,
     "topk_heap_bytes": null,
-    "estimated_workspace_bytes": null
+    "estimated_workspace_bytes": null,
+    "workspace_budget_bytes": null,
+    "workspace_budget_exceeded": null,
+    "workspace_budget_exceeded_count": null
   },
   "maintenance": {
     "consistency": "...",

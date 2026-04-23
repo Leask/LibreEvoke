@@ -487,6 +487,17 @@ def test_internal_fusion_matches_exact_oracle() -> None:
             expected_memory['estimated_workspace_bytes'],
             'buffered workspace estimate should include buffer and heap',
         )
+        bounded = oracle.internal_fusion_buffered(
+            docs,
+            query,
+            stats,
+            oracle.DEFAULT_VECTOR_METRIC,
+            expected_memory['estimated_workspace_bytes'] - 1,
+        )
+        assert_true(
+            bounded.workspace_budget_exceeded,
+            'buffered fusion should report workspace budget overflow',
+        )
         assert_true(
             buffered.passes == 1,
             'buffered internal fusion should score documents once',

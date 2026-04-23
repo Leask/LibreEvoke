@@ -183,6 +183,15 @@ Phase 1 workspace telemetry smoke run:
 - buffered exact mean workspace bytes: `31833.6`
 - buffered exact max workspace bytes: `64256`
 
+Phase 1 bounded workspace smoke run:
+
+- command: `python3 scripts/benchmark_bm25v_oracle.py --dataset-mode synthetic --docs 1000 --query-limit 20 --candidate-ks 20,50 --repeats 3 --include-buffered-internal-fusion --buffered-workspace-budget-bytes 32768 --output-detail summary --output /tmp/bm25v_phase1_workspace_budget.json`
+- workspace budget bytes: `32768`
+- buffered exact mean latency: `2.1597 ms`
+- buffered exact mean recall@k: `1.0000`
+- buffered exact mean NDCG@k: `1.0000`
+- workspace budget exceeded count: `2`
+
 Interpretation:
 
 - The internal-fusion prototype proves the exact top-k contract without fixed

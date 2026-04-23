@@ -130,7 +130,10 @@ should therefore focus on a compact raw-score buffer and heap, not on fixed
 normalization as the default path. The benchmark harness now reports the raw
 buffer, top-k heap, and total estimated workspace bytes for this executor so
 Phase 1 can reject designs that merely move SQL materialization into a larger
-private C allocation.
+private C allocation. The same harness can mark queries that exceed an
+advisory buffered workspace budget; a future C executor should use the same
+signal to choose between exact buffered execution, spilling, or a controlled
+non-exact mode instead of silently allocating unbounded memory.
 
 ## Non-Goals
 

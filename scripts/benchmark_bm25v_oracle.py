@@ -141,6 +141,8 @@ class InternalFusionResult:
     raw_buffer_bytes: int = 0
     topk_heap_bytes: int = 0
     estimated_workspace_bytes: int = 0
+    workspace_budget_bytes: int | None = None
+    workspace_budget_exceeded: bool = False
 
 
 def validate_vector_metric(value: str) -> str:
@@ -671,6 +673,7 @@ def internal_fusion_buffered(
     query: QuerySpec,
     stats: Bm25Stats,
     vector_metric: str,
+    workspace_budget_bytes: int | None = None,
 ) -> InternalFusionResult:
     started = time.perf_counter()
     lexical_enabled = has_lexical_component(query)
@@ -743,6 +746,10 @@ def internal_fusion_buffered(
     )
     elapsed_ms = (time.perf_counter() - started) * 1000.0
     memory = estimate_buffered_executor_memory(len(raw_records), query.k)
+    workspace_budget_exceeded = (
+        workspace_budget_bytes is not None and
+        memory['estimated_workspace_bytes'] > workspace_budget_bytes
+    )
     return InternalFusionResult(
         query_name=query.name,
         k=query.k,
@@ -756,6 +763,8 @@ def internal_fusion_buffered(
         raw_buffer_bytes=memory['raw_buffer_bytes'],
         topk_heap_bytes=memory['topk_heap_bytes'],
         estimated_workspace_bytes=memory['estimated_workspace_bytes'],
+        workspace_budget_bytes=workspace_budget_bytes,
+        workspace_budget_exceeded=workspace_budget_exceeded,
     )
 
 
@@ -1682,7 +1691,7 @@ def internal_fusion_candidate(
     )
 
 
-def aggregate_executor(metrics: list[dict[str, int]]) -> dict[str, float | int]:
+def aggregate_executor(metrics: list[dict[str, Any]]) -> dict[str, Any]:
     if not metrics:
         return {
             'mean_scanned_documents': 0.0,
@@ -1693,8 +1702,15 @@ def aggregate_executor(metrics: list[dict[str, int]]) -> dict[str, float | int]:
             'mean_topk_heap_bytes': 0.0,
             'mean_estimated_workspace_bytes': 0.0,
             'max_estimated_workspace_bytes': 0,
+            'workspace_budget_bytes': None,
+            'workspace_budget_exceeded_count': 0,
             'passes': 0,
         }
+    workspace_budgets = [
+        metric.get('workspace_budget_bytes')
+        for metric in metrics
+        if metric.get('workspace_budget_bytes') is not None
+    ]
     return {
         'mean_scanned_documents': statistics.fmean(
             metric['scanned_documents'] for metric in metrics
@@ -1720,11 +1736,18 @@ def aggregate_executor(metrics: list[dict[str, int]]) -> dict[str, float | int]:
         'max_estimated_workspace_bytes': max(
             metric.get('estimated_workspace_bytes', 0) for metric in metrics
         ),
+        'workspace_budget_bytes': (
+            workspace_budgets[0] if workspace_budgets else None
+        ),
+        'workspace_budget_exceeded_count': sum(
+            1 for metric in metrics
+            if metric.get('workspace_budget_exceeded', False)
+        ),
         'passes': max(metric['passes'] for metric in metrics),
     }
 
 
-def internal_executor_payload(result: InternalFusionResult) -> dict[str, int]:
+def internal_executor_payload(result: InternalFusionResult) -> dict[str, Any]:
     return {
         'scanned_documents': result.scanned_documents,
         'scored_documents': result.scored_documents,
@@ -1734,6 +1757,8 @@ def internal_executor_payload(result: InternalFusionResult) -> dict[str, int]:
         'raw_buffer_bytes': result.raw_buffer_bytes,
         'topk_heap_bytes': result.topk_heap_bytes,
         'estimated_workspace_bytes': result.estimated_workspace_bytes,
+        'workspace_budget_bytes': result.workspace_budget_bytes,
+        'workspace_budget_exceeded': result.workspace_budget_exceeded,
     }
 
 
@@ -1746,6 +1771,7 @@ def run_benchmark(
     include_internal_fusion: bool = False,
     include_buffered_internal_fusion: bool = False,
     include_fixed_internal_fusion: bool = False,
+    buffered_workspace_budget_bytes: int | None = None,
 ) -> dict[str, Any]:
     started = time.perf_counter()
     stats = build_bm25_stats(docs)
@@ -1807,7 +1833,7 @@ def run_benchmark(
     if include_internal_fusion:
         internal_latencies: list[float] = []
         internal_metrics: list[dict[str, Any]] = []
-        executor_metrics: list[dict[str, int]] = []
+        executor_metrics: list[dict[str, Any]] = []
         internal_queries: dict[str, Any] = {}
         for query in queries:
             exact = exact_results[query.name]
@@ -1847,7 +1873,7 @@ def run_benchmark(
     if include_buffered_internal_fusion:
         buffered_latencies: list[float] = []
         buffered_metrics: list[dict[str, Any]] = []
-        executor_metrics: list[dict[str, int]] = []
+        executor_metrics: list[dict[str, Any]] = []
         buffered_queries: dict[str, Any] = {}
         for query in queries:
             exact = exact_results[query.name]
@@ -1856,6 +1882,7 @@ def run_benchmark(
                 query,
                 stats,
                 vector_metric,
+                buffered_workspace_budget_bytes,
             )
             buffered_latencies.append(first.elapsed_ms)
             candidate = internal_fusion_candidate(first)
@@ -1874,6 +1901,7 @@ def run_benchmark(
                     query,
                     stats,
                     vector_metric,
+                    buffered_workspace_budget_bytes,
                 )
                 buffered_latencies.append(repeat_result.elapsed_ms)
         buffered_payload = {
@@ -1887,7 +1915,7 @@ def run_benchmark(
     if include_fixed_internal_fusion:
         fixed_latencies: list[float] = []
         fixed_metrics: list[dict[str, Any]] = []
-        executor_metrics: list[dict[str, int]] = []
+        executor_metrics: list[dict[str, Any]] = []
         fixed_queries: dict[str, Any] = {}
         for query in queries:
             exact = exact_results[query.name]
@@ -2174,6 +2202,12 @@ def parse_args() -> argparse.Namespace:
         help='Measure exact internal fusion with buffered raw scores.',
     )
     parser.add_argument(
+        '--buffered-workspace-budget-bytes',
+        type=int,
+        default=None,
+        help='Optional advisory workspace budget for buffered internal fusion.',
+    )
+    parser.add_argument(
         '--include-fixed-internal-fusion',
         action='store_true',
         help='Measure the one-pass fixed-normalization fusion prototype.',
@@ -2184,6 +2218,9 @@ def parse_args() -> argparse.Namespace:
 def main() -> None:
     args = parse_args()
     candidate_ks = parse_candidate_ks(args.candidate_ks)
+    workspace_budget = args.buffered_workspace_budget_bytes
+    if workspace_budget is not None and workspace_budget < 0:
+        workspace_budget = None
     docs, queries, dataset_name, vector_metric = load_dataset_from_args(args)
     benchmark = run_benchmark(
         docs,
@@ -2196,6 +2233,7 @@ def main() -> None:
             args.include_buffered_internal_fusion
         ),
         include_fixed_internal_fusion=args.include_fixed_internal_fusion,
+        buffered_workspace_budget_bytes=workspace_budget,
     )
     engine_version = (
         'phase1'
@@ -2231,6 +2269,7 @@ def main() -> None:
                 'vector_metric': vector_metric,
                 'buffered_record_bytes': BM25V_BUFFERED_RECORD_BYTES,
                 'topk_heap_entry_bytes': BM25V_TOPK_HEAP_ENTRY_BYTES,
+                'buffered_workspace_budget_bytes': workspace_budget,
                 'include_internal_fusion': args.include_internal_fusion,
                 'include_buffered_internal_fusion': (
                     args.include_buffered_internal_fusion
