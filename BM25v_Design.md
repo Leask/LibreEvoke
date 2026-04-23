@@ -8,6 +8,8 @@ Research plan: [BM25v_Research_Plan.md](BM25v_Research_Plan.md)
 
 Research report: [BM25v_Research_Report.md](BM25v_Research_Report.md)
 
+Benchmark/oracle guide: [BM25v_Benchmark_Guide.md](BM25v_Benchmark_Guide.md)
+
 ## Purpose
 
 BM25v is an exploratory next-generation PostgreSQL index design for RAG
@@ -552,6 +554,10 @@ FROM bm25v_explain(
 ## Benchmark Harness
 
 BM25v should not proceed without a benchmark harness from day one.
+
+The detailed benchmark and oracle contract is defined in
+[BM25v_Benchmark_Guide.md](BM25v_Benchmark_Guide.md). The key point is that
+BM25v needs a correctness oracle before it needs a new physical index.
 
 Required baselines:
 

@@ -1,0 +1,488 @@
+# BM25v Benchmark And Oracle Guide
+
+Status: working benchmark design
+
+Branch: `bm25v`
+
+## Purpose
+
+BM25v should not move into implementation until the benchmark and oracle layer
+can answer three questions:
+
+1. Is the result correct for the declared mode?
+2. Is it faster than the current PostgreSQL hybrid path?
+3. Is it operationally better under realistic database constraints?
+
+The benchmark must therefore measure both vector-database style recall and
+database-extension constraints:
+
+- exact top-k correctness;
+- ANN recall;
+- BM25 ranking quality;
+- hybrid fused-ranking quality;
+- QPS and latency distribution;
+- build time;
+- insert/update cost;
+- index size;
+- memory and cache behavior;
+- filter interaction;
+- maintenance convergence.
+
+## Lessons From VectorChord And ANN Benchmarks
+
+### VectorChord Measurement Pattern
+
+VectorChord's public benchmark material focuses on:
+
+- QPS at fixed recall targets;
+- Recall@10 and Recall@100;
+- index build time;
+- insertion time;
+- memory and disk behavior;
+- cost per hosted vector;
+- prewarm and recall-measurement tooling.
+
+The most important operational feature is built-in recall evaluation:
+
+```sql
+SELECT vchordrq_evaluate_query_recall(query => $$
+  SELECT ctid
+  FROM items
+  ORDER BY embedding <-> '[3,1,2]'
+  LIMIT 10
+$$);
+```
+
+The function compares approximate query output with a more accurate reference
+using `ctid`. It can also use an exact table scan when requested. VectorChord
+also has query sampling so production-like queries can be recorded and replayed
+for recall measurement.
+
+BM25v should absorb this pattern:
+
+- search APIs must be evaluable through stable row identifiers;
+- representative queries should be sampled or stored as fixtures;
+- recall measurement should be a first-class tool, not an ad-hoc notebook;
+- exact table-scan or brute-force oracle must be available for smaller slices;
+- accurate-but-expensive reference mode is acceptable for benchmark runs.
+
+### ANN-Benchmarks Pattern
+
+ANN-Benchmarks uses pre-split datasets with test queries and ground-truth
+top-100 neighbors. It reports recall/performance tradeoffs and encourages
+sweeping parameters, then comparing the precision-performance frontier.
+
+BM25v should absorb:
+
+- standard vector datasets where possible;
+- explicit train/base/query/ground-truth separation;
+- recall versus QPS curves, not single-point claims;
+- parameter sweeps where only the intended knob changes;
+- reproducible dataset preparation.
+
+### Big ANN Pattern
+
+Big ANN Benchmarks separates indexing and evaluation machines, uses held-out
+queries, and reports recall versus throughput, power, and cost. It also handles
+distance ties in ground truth.
+
+BM25v should absorb:
+
+- separate build/load/query phases;
+- query sets that are not generated from the indexed rows at query time;
+- tie-aware recall accounting for vector-only tests;
+- hardware profile in every result file.
+
+### Filtered ANN Pattern
+
+Filtered vector benchmarks, such as the Qdrant benchmark datasets, include
+vectors, payloads, test queries, filtering conditions, closest ids, and closest
+scores. This matters for BM25v because real RAG queries usually combine vector
+and lexical ranking with SQL filters.
+
+BM25v should absorb:
+
+- metadata filters as first-class benchmark dimensions;
+- range filters for dates;
+- categorical filters;
+- selective and non-selective filters;
+- correctness measured after filtering, not before filtering.
+
+## Benchmark Tiers
+
+### Tier 0: Deterministic Regression
+
+Purpose: fast correctness checks in CI.
+
+Shape:
+
+- 100 to 10,000 rows;
+- deterministic text tokens;
+- deterministic vectors;
+- deterministic filters;
+- exact expected top-k results checked into regression files.
+
+Required checks:
+
+- exact BM25 top-k;
+- exact vector top-k;
+- exact fused top-k;
+- tie handling;
+- deleted rows;
+- updated rows;
+- stale generation behavior;
+- score-component output.
+
+### Tier 1: Local Medium Engineering Harness
+
+Purpose: daily development benchmark.
+
+Shape:
+
+- 50,000 to 500,000 rows;
+- enough queries to reduce noise;
+- can run on the local Mac without tying up the machine for hours.
+
+Candidate datasets:
+
+- BEIR `fiqa`, `scidocs`, `arguana`, or `trec-covid`;
+- synthetic vectors attached to BEIR rows for early fused tests;
+- sampled arXiv/PubMed rows when local embeddings are available.
+
+Required checks:
+
+- p50/p95/p99 latency;
+- QPS;
+- build time;
+- index size;
+- exact fused oracle for every query or for a representative query subset;
+- repeated-run average, preferably 10 runs for noisy paths;
+- comparison against `main`.
+
+### Tier 2: Standard Vector Recall
+
+Purpose: compare vector behavior against external vector-search norms.
+
+Candidate datasets:
+
+- SIFT1M;
+- GIST1M;
+- GloVe angular datasets;
+- LAION 5M if available locally;
+- Qdrant filtered ANN datasets for filter-aware tests.
+
+Required checks:
+
+- Recall@10;
+- Recall@100;
+- QPS at recall targets;
+- build time;
+- insertion throughput;
+- index size;
+- memory and cache behavior;
+- exact-search or provided-ground-truth comparison.
+
+### Tier 3: Real RAG Corpora
+
+Purpose: validate the actual product direction.
+
+Candidate datasets:
+
+- local arXiv;
+- local PubMed;
+- policy/legal corpus;
+- any corpus with title/body/abstract/introduction fields and embeddings.
+
+Required checks:
+
+- filtered queries, especially date ranges;
+- field-aware BM25;
+- vector-only;
+- BM25-only;
+- hybrid fused ranking;
+- sampled production queries;
+- query sampling/replay;
+- maintenance debt and convergence under writes.
+
+### Tier 4: Large Offline Scale
+
+Purpose: validate claims only after the algorithm is stable.
+
+Candidate datasets:
+
+- LAION 5M;
+- LAION 100M;
+- Big ANN slices;
+- PubMed/arXiv full production tables with embeddings.
+
+Required checks:
+
+- cold and warm query latency;
+- prewarm cost;
+- shared cache behavior;
+- multi-connection memory;
+- sustained write pressure;
+- maintenance convergence;
+- recall/QPS frontier.
+
+## Oracle Design
+
+### Row Identity
+
+All oracle results must use a stable row identity.
+
+For PostgreSQL integration tests:
+
+- prefer primary key when available;
+- include `ctid` only for index-scan comparison and VectorChord-style recall;
+- never use `ctid` as the long-term benchmark identity across reloads.
+
+For vector-only imported benchmark datasets:
+
+- use dataset integer id;
+- preserve source order;
+- store ground-truth ids and distances when provided.
+
+### Exact BM25 Oracle
+
+The exact BM25 oracle should compute:
+
+- tokenizer output;
+- document frequency;
+- document length;
+- average document length;
+- per-field BM25 score;
+- final weighted BM25 score.
+
+For current `psql_bm25s`, the oracle should match:
+
+- `method = 'lucene'`;
+- `idf_method = 'lucene'`;
+- `k1 = 1.5`;
+- `b = 0.75`;
+- `delta = 0.5`;
+- tokenizer configuration.
+
+The oracle may initially reuse Python `bm25s` for external comparison, but the
+BM25v oracle needs its own exact fused-score path so it can validate
+PostgreSQL row ids, filters, and score components.
+
+### Exact Vector Oracle
+
+The exact vector oracle should compute a full scan over the benchmark slice:
+
+- L2 distance;
+- cosine distance or similarity;
+- inner product when supported;
+- deterministic tie ordering by distance then row id.
+
+For large datasets, exact scan can be limited to sampled query sets or smaller
+slices, but every approximate claim must identify the exact or high-accuracy
+reference used.
+
+### Exact Fused Oracle
+
+The fused oracle is the main BM25v correctness target.
+
+For each query, compute:
+
+```text
+candidate_rows =
+    rows matching SQL filters and selected generation visibility
+
+for each row:
+    exact_bm25_component
+    exact_vector_component
+    normalized_bm25_component
+    normalized_vector_component
+    final_fused_score
+
+return top-k by final_fused_score, row_id
+```
+
+This oracle is intentionally expensive. It is the reference for small and
+medium benchmark tiers.
+
+### Approximate And Certified Modes
+
+Benchmark output must separate these contracts:
+
+- exact: result equals the oracle top-k;
+- certified: result equals the oracle top-k because safe bounds prove no
+  unsearched row can enter top-k;
+- approximate: result is compared by recall/NDCG/overlap but is allowed to
+  miss oracle rows;
+- stale: freshness is behind newest writes, but ranking is exact or certified
+  within the selected generation.
+
+Approximation and staleness must never be collapsed into one metric.
+
+## Quality Metrics
+
+### Vector Metrics
+
+- Recall@K:
+
+```text
+|returned_ids ∩ exact_top_k_ids| / K
+```
+
+- Recall@10 and Recall@100 are mandatory for vector-compatible tests.
+- Tie-aware success should be supported when ground truth includes distances.
+- QPS should be reported at recall targets, not only at a chosen parameter
+  setting.
+
+### BM25 Metrics
+
+- top-k overlap with exact BM25 oracle;
+- NDCG@10 when qrels are available;
+- query throughput at fixed `top_k`;
+- score equality or bounded score error for exact paths.
+
+### Hybrid Metrics
+
+- exact top-k overlap with fused oracle;
+- NDCG@10 using exact fused scores as gain when qrels are unavailable;
+- NDCG@10 using qrels when available;
+- rank displacement;
+- boundary miss count:
+
+```text
+oracle rows with score >= returned kth score but absent from result
+```
+
+- false prune count for certified mode, which must be zero.
+
+### Operational Metrics
+
+- build time;
+- index size;
+- insertion throughput;
+- update throughput;
+- maintenance debt;
+- maintenance convergence time;
+- p50/p95/p99 query latency;
+- cold backend latency;
+- warm backend latency;
+- shared cache memory;
+- backend-private memory;
+- prewarm time;
+- query sampling overhead.
+
+## Baselines
+
+BM25v must compare against these baselines before any implementation claim:
+
+- current `psql_bm25s` BM25 query path;
+- current field-aware BM25 path;
+- current C-backed hybrid fusion helper;
+- SQL-side candidate-window hybrid path;
+- VectorChord or `pgvector` vector-only path when available;
+- VectorChord-style hybrid SQL when available;
+- exact brute-force fused oracle.
+
+The benchmark must keep the existing `psql_bm25s` performance matrix intact.
+BM25v work cannot regress the main BM25 path.
+
+## Output Schema
+
+Every benchmark result should be JSON and include at least:
+
+```json
+{
+  "run_id": "...",
+  "git_commit": "...",
+  "branch": "bm25v",
+  "started_at": "...",
+  "host": "...",
+  "postgres_version": "...",
+  "dataset": {
+    "name": "...",
+    "documents": 0,
+    "queries": 0,
+    "vector_dim": 0,
+    "has_filters": false,
+    "has_qrels": false
+  },
+  "engine": {
+    "name": "...",
+    "version": "...",
+    "parameters": {}
+  },
+  "build": {
+    "build_ms": 0,
+    "index_bytes": 0
+  },
+  "query": {
+    "count": 0,
+    "mean_ms": 0,
+    "p50_ms": 0,
+    "p95_ms": 0,
+    "p99_ms": 0,
+    "qps": 0
+  },
+  "quality": {
+    "recall_at_10": null,
+    "recall_at_100": null,
+    "topk_overlap": null,
+    "ndcg_at_10": null,
+    "false_prune_count": null,
+    "certification_rate": null
+  },
+  "executor": {
+    "candidate_count": null,
+    "frontier_expansions": null,
+    "exact_rerank_count": null,
+    "blocks_skipped": null
+  },
+  "maintenance": {
+    "consistency": "...",
+    "pending_writes": null,
+    "pending_deletes": null,
+    "convergence_ms": null
+  },
+  "memory": {
+    "shared_bytes": null,
+    "private_bytes": null,
+    "prewarm_ms": null
+  }
+}
+```
+
+This extends the existing `docs/performance` result style instead of replacing
+it.
+
+## First Implementation Step
+
+The first code step should be a benchmark/oracle harness, not BM25v indexing.
+
+Recommended deliverables:
+
+1. `scripts/benchmark_bm25v_oracle.py`
+2. deterministic Tier 0 fixture;
+3. Tier 1 BEIR-based local benchmark with synthetic vectors;
+4. exact fused oracle implementation;
+5. JSON output compatible with this guide;
+6. comparison runner for current branch versus `main`;
+7. documentation under `docs/performance` once the first real results exist.
+
+The first benchmark should prove:
+
+- exact fused oracle can run on a medium dataset;
+- current SQL/C hybrid candidate-window path has measurable overhead;
+- fixed candidate windows can miss exact fused top-k under constructed cases;
+- repeated runs are stable enough to guide engineering decisions.
+
+## Go / No-Go Gate For BM25v Implementation
+
+Proceed to BM25v internal fusion only if the benchmark/oracle harness can:
+
+- compute exact fused top-k on Tier 0 and Tier 1;
+- reproduce current BM25 performance baselines;
+- measure vector recall against exact or provided ground truth;
+- compare candidate-window hybrid against exact fused oracle;
+- detect false pruning;
+- emit stable JSON artifacts;
+- run a 10-repeat local comparison against `main`.
+
+If this gate is not met, implementation work would be premature.

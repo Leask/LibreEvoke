@@ -4,6 +4,8 @@ Status: first-pass synthesis
 
 Detailed notes live under `research/bm25v/`.
 
+Benchmark/oracle design: [BM25v_Benchmark_Guide.md](BM25v_Benchmark_Guide.md)
+
 ## Source Map
 
 The first pass reviewed these source groups:
@@ -273,3 +275,8 @@ The next concrete step should be:
 3. Measure whether avoiding SQL candidate materialization is enough to justify
    the next phase.
 4. Only then attempt adaptive frontier and certified bounds.
+
+The benchmark/oracle guide now makes step 1 concrete. It requires exact fused
+top-k oracle output, VectorChord-style recall measurement, repeated local
+branch-versus-`main` runs, and database-specific operational metrics before
+BM25v implementation begins.

@@ -6,6 +6,8 @@ Branch: `bm25v`
 
 First-pass report: [BM25v_Research_Report.md](BM25v_Research_Report.md)
 
+Benchmark/oracle guide: [BM25v_Benchmark_Guide.md](BM25v_Benchmark_Guide.md)
+
 ## Purpose
 
 BM25v should not start from intuition alone. The design space touches mature IR
@@ -51,6 +53,12 @@ next gate is empirical:
 - measure whether exact internal fusion materially reduces SQL materialization
   and candidate-window cost;
 - only then continue to adaptive frontier execution.
+
+The benchmark/oracle design has been drafted in
+[BM25v_Benchmark_Guide.md](BM25v_Benchmark_Guide.md). It adopts the
+VectorChord/ANN pattern of recall-versus-throughput evaluation, but extends it
+with exact fused-ranking oracle checks, database filters, maintenance state,
+and branch-versus-`main` regression comparison.
 
 ## Research Questions
 
@@ -133,7 +141,7 @@ Tasks:
 
 Deliverables:
 
-- `BM25v_Benchmark_Guide.md`
+- `BM25v_Benchmark_Guide.md` (drafted)
 - initial exact brute-force evaluator for small/medium data
 - baseline result table
 
