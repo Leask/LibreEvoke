@@ -81,9 +81,18 @@ exact dense-vector control and `--vector-source vectorchord-rq` for hosts with
 the `vchord` extension installed. The local development machine now has
 `vchord 1.1.1` installed and measured. The runners now also support
 `--dataset-mode sql-slice`. A 5k real Policy CA chunk slice has been measured.
-The remaining Phase 0 work is to run larger realistic slices, especially arXiv
-and PubMed after the current remote DDL window finishes, before Phase 1
-implementation.
+The remaining Phase 0 work is to add standard benchmark baselines, then run
+larger realistic slices, especially arXiv and PubMed after the current remote
+DDL window finishes, before Phase 1 implementation.
+
+The standard benchmark split should follow VectorChord's pattern:
+
+- vector-only scale baselines: GIST1M, LAION 5M/100M/400M, and eventually
+  DEEP-1B;
+- hybrid RAG baselines: BEIR datasets such as FiQA, Quora, SCIDOCS, and
+  SciFact with BGE-M3 dense embeddings and NDCG@10 evaluation;
+- product realism: arXiv, PubMed, and Policy CA slices exported from `elm`
+  and benchmarked locally.
 
 ## Research Questions
 

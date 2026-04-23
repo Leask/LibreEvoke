@@ -39,6 +39,45 @@ database-extension constraints:
 
 ## Lessons From VectorChord And ANN Benchmarks
 
+### Dataset Strategy
+
+BM25v should not rely only on our own arXiv, PubMed, and policy corpora during
+development. Those corpora are essential for product fit, but they are not
+enough for external comparability or for separating vector-index behavior from
+hybrid-ranking behavior.
+
+Use two benchmark families:
+
+1. Standard datasets for reproducible engineering comparison.
+2. Product datasets for operational realism.
+
+The standard family should include:
+
+- vector-only ANN datasets for dense-index behavior:
+  - GIST1M for local medium-scale 960-dimensional vector testing;
+  - LAION 5M / 100M / 400M for CLIP-style, production-scale vector testing;
+  - DEEP-1B from BIGANN for billion-scale vector-index validation when the
+    algorithm is mature enough;
+- hybrid IR datasets for BM25/vector/rerank behavior:
+  - BEIR FiQA, Quora, SCIDOCS, and SciFact as the first local hybrid set;
+  - BGE-M3 dense embeddings for BEIR, matching the VectorChord hybrid-search
+    tutorial pattern;
+  - NDCG@10, recall@k, latency, build time, and index size as the minimum
+    reported metrics.
+
+The product family should include:
+
+- arXiv;
+- PubMed;
+- Policy CA;
+- write-heavy maintenance and freshness scenarios.
+
+The practical rule is:
+
+- use standard datasets to decide whether the algorithm is objectively better;
+- use product datasets to decide whether it is useful for our actual RAG
+  workloads.
+
 ### VectorChord Measurement Pattern
 
 VectorChord's public benchmark material focuses on:

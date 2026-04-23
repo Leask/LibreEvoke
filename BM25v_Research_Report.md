@@ -273,11 +273,13 @@ Proceed, but do not implement `USING bm25v` yet.
 
 The next concrete step should be:
 
-1. Run the SQL-slice loader against realistic arXiv, PubMed, and policy data.
-2. Prototype exact internal fusion outside the full AM.
-3. Measure whether avoiding SQL candidate materialization is enough to justify
+1. Add standard vector and hybrid baselines so results are externally
+   comparable.
+2. Run the SQL-slice loader against realistic arXiv, PubMed, and policy data.
+3. Prototype exact internal fusion outside the full AM.
+4. Measure whether avoiding SQL candidate materialization is enough to justify
    the next phase.
-4. Only then attempt adaptive frontier and certified bounds.
+5. Only then attempt adaptive frontier and certified bounds.
 
 The benchmark/oracle guide now makes step 1 concrete. It requires exact fused
 top-k oracle output, VectorChord-style recall measurement, repeated local
