@@ -141,6 +141,9 @@ class AdaptiveWindowResult:
     result: CandidateWindowResult
     stop_reason: str
     stable_rounds: int = 0
+    frontier_upper_bound: float | None = None
+    topk_threshold: float | None = None
+    certified: bool = False
 
 
 @dataclass(frozen=True)
@@ -931,6 +934,72 @@ def candidate_window(
     )
 
 
+def frontier_upper_bound(
+    docs: list[Document],
+    query: QuerySpec,
+    stats: Bm25Stats,
+    candidate_k: int,
+    vector_metric: str,
+) -> float:
+    filtered_docs = [doc for doc in docs if passes_filter(doc, query)]
+    lexical_enabled = has_lexical_component(query)
+    vector_enabled = has_vector_component(query)
+    vector_higher = vector_metric_higher_is_better(vector_metric)
+    bm25_range: tuple[float, float] | None = None
+    vector_range: tuple[float, float] | None = None
+    bm25_scores: list[float] = []
+    vector_scores: list[float] = []
+
+    if not filtered_docs:
+        return -math.inf
+
+    for doc in filtered_docs:
+        if lexical_enabled:
+            bm25_score, _, _ = bm25_components(doc, query, stats)
+            bm25_scores.append(bm25_score)
+            bm25_range = update_range(bm25_range, bm25_score)
+        if vector_enabled:
+            vector_score = vector_raw_value(
+                doc.vector,
+                query.query_vector,
+                vector_metric,
+            )
+            vector_scores.append(vector_score)
+            vector_range = update_range(vector_range, vector_score)
+
+    if lexical_enabled and candidate_k >= len(bm25_scores):
+        return -math.inf
+    if vector_enabled and candidate_k >= len(vector_scores):
+        return -math.inf
+
+    bm25_upper = 0.0
+    if lexical_enabled:
+        next_bm25 = sorted(bm25_scores, reverse=True)[candidate_k]
+        bm25_upper = normalize_range_value(
+            next_bm25,
+            bm25_range,
+            higher_is_better=True,
+        )
+
+    vector_upper = 0.0
+    if vector_enabled:
+        vector_ordered = sorted(vector_scores, reverse=vector_higher)
+        next_vector = vector_ordered[candidate_k]
+        vector_upper = normalize_range_value(
+            next_vector,
+            vector_range,
+            higher_is_better=vector_higher,
+        )
+
+    return query.bm25_weight * bm25_upper + query.vector_weight * vector_upper
+
+
+def candidate_topk_threshold(result: CandidateWindowResult) -> float:
+    if len(result.hits) < result.k:
+        return -math.inf
+    return result.hits[-1].score
+
+
 def adaptive_candidate_window(
     docs: list[Document],
     query: QuerySpec,
@@ -1032,6 +1101,66 @@ def stable_adaptive_candidate_window(
                 result=replace(result, elapsed_ms=elapsed_ms),
                 stop_reason=stop_reason,
                 stable_rounds=stable_rounds,
+            )
+
+        next_k = int(math.ceil(candidate_k * growth_factor))
+        candidate_k = min(max_candidate_k, max(next_k, candidate_k + 1))
+        expansions += 1
+
+
+def bound_adaptive_candidate_window(
+    docs: list[Document],
+    query: QuerySpec,
+    stats: Bm25Stats,
+    initial_candidate_k: int,
+    max_candidate_k: int,
+    growth_factor: float,
+    exact: QueryResult,
+    vector_metric: str,
+) -> AdaptiveWindowResult:
+    candidate_k = max(initial_candidate_k, 1)
+    max_candidate_k = max(max_candidate_k, candidate_k)
+    growth_factor = max(growth_factor, 1.01)
+    expansions = 0
+    started = time.perf_counter()
+
+    while True:
+        result = candidate_window(
+            docs,
+            query,
+            stats,
+            candidate_k,
+            exact,
+            vector_metric,
+        )
+        upper_bound = frontier_upper_bound(
+            docs,
+            query,
+            stats,
+            candidate_k,
+            vector_metric,
+        )
+        threshold = candidate_topk_threshold(result)
+        certified = len(result.hits) >= query.k and upper_bound < threshold
+        stop_reason = None
+        if certified:
+            stop_reason = 'frontier_bound_certified'
+        elif candidate_k >= max_candidate_k:
+            stop_reason = 'max_candidate_k'
+
+        if stop_reason is not None:
+            elapsed_ms = (time.perf_counter() - started) * 1000.0
+            return AdaptiveWindowResult(
+                query_name=query.name,
+                initial_candidate_k=initial_candidate_k,
+                final_candidate_k=candidate_k,
+                max_candidate_k=max_candidate_k,
+                expansions=expansions,
+                result=replace(result, elapsed_ms=elapsed_ms),
+                stop_reason=stop_reason,
+                frontier_upper_bound=upper_bound,
+                topk_threshold=threshold,
+                certified=certified,
             )
 
         next_k = int(math.ceil(candidate_k * growth_factor))
@@ -1810,7 +1939,9 @@ def aggregate_adaptive_executor(
             'max_expansions': 0,
             'oracle_recovered_count': 0,
             'stable_topk_count': 0,
+            'frontier_bound_certified_count': 0,
             'max_candidate_k_count': 0,
+            'certified_count': 0,
         }
     return {
         'mean_initial_candidate_k': statistics.fmean(
@@ -1833,10 +1964,15 @@ def aggregate_adaptive_executor(
         'stable_topk_count': sum(
             1 for result in results if result.stop_reason == 'stable_topk'
         ),
+        'frontier_bound_certified_count': sum(
+            1 for result in results
+            if result.stop_reason == 'frontier_bound_certified'
+        ),
         'max_candidate_k_count': sum(
             1 for result in results
             if result.stop_reason == 'max_candidate_k'
         ),
+        'certified_count': sum(1 for result in results if result.certified),
     }
 
 
@@ -1940,6 +2076,7 @@ def run_benchmark(
     buffered_workspace_budget_bytes: int | None = None,
     include_adaptive_window: bool = False,
     include_stable_adaptive_window: bool = False,
+    include_bound_adaptive_window: bool = False,
     adaptive_initial_k: int = DEFAULT_ADAPTIVE_INITIAL_K,
     adaptive_max_k: int = DEFAULT_ADAPTIVE_MAX_K,
     adaptive_growth_factor: float = DEFAULT_ADAPTIVE_GROWTH,
@@ -2108,6 +2245,61 @@ def run_benchmark(
             'queries': stable_queries,
         }
 
+    bound_adaptive_payload = None
+    if include_bound_adaptive_window:
+        bound_latencies: list[float] = []
+        bound_metrics: list[dict[str, Any]] = []
+        bound_results: list[AdaptiveWindowResult] = []
+        bound_queries: dict[str, Any] = {}
+        for query in queries:
+            exact = exact_results[query.name]
+            first = bound_adaptive_candidate_window(
+                docs,
+                query,
+                stats,
+                adaptive_initial_k,
+                adaptive_max_k,
+                adaptive_growth_factor,
+                exact,
+                vector_metric,
+            )
+            bound_latencies.append(first.result.elapsed_ms)
+            metric = quality_metrics(exact, first.result)
+            bound_metrics.append(metric)
+            bound_results.append(first)
+            bound_queries[query.name] = {
+                'quality': metric,
+                'initial_candidate_k': first.initial_candidate_k,
+                'final_candidate_k': first.final_candidate_k,
+                'max_candidate_k': first.max_candidate_k,
+                'expansions': first.expansions,
+                'frontier_upper_bound': first.frontier_upper_bound,
+                'topk_threshold': first.topk_threshold,
+                'certified': first.certified,
+                'stop_reason': first.stop_reason,
+                'candidate_ids': first.result.candidate_ids[:50],
+                'bm25_candidate_ids': first.result.bm25_candidate_ids[:50],
+                'vector_candidate_ids': first.result.vector_candidate_ids[:50],
+            }
+            for _ in range(max(repeats - 1, 0)):
+                repeat_result = bound_adaptive_candidate_window(
+                    docs,
+                    query,
+                    stats,
+                    adaptive_initial_k,
+                    adaptive_max_k,
+                    adaptive_growth_factor,
+                    exact,
+                    vector_metric,
+                )
+                bound_latencies.append(repeat_result.result.elapsed_ms)
+        bound_adaptive_payload = {
+            'query': summarize_latencies(bound_latencies),
+            'quality': aggregate_quality(bound_metrics),
+            'executor': aggregate_adaptive_executor(bound_results),
+            'queries': bound_queries,
+        }
+
     internal_payload = None
     if include_internal_fusion:
         internal_latencies: list[float] = []
@@ -2259,6 +2451,8 @@ def run_benchmark(
         payload['adaptive_window'] = adaptive_payload
     if stable_adaptive_payload is not None:
         payload['stable_adaptive_window'] = stable_adaptive_payload
+    if bound_adaptive_payload is not None:
+        payload['bound_adaptive_window'] = bound_adaptive_payload
     if internal_payload is not None:
         payload['internal_fusion'] = internal_payload
     if buffered_payload is not None:
@@ -2326,6 +2520,10 @@ def trim_benchmark_detail(payload: dict[str, Any]) -> dict[str, Any]:
     stable_adaptive = payload.get('stable_adaptive_window')
     if isinstance(stable_adaptive, dict):
         stable_adaptive.pop('queries', None)
+
+    bound_adaptive = payload.get('bound_adaptive_window')
+    if isinstance(bound_adaptive, dict):
+        bound_adaptive.pop('queries', None)
 
     fixed = payload.get('internal_fusion_fixed')
     if isinstance(fixed, dict):
@@ -2509,6 +2707,11 @@ def parse_args() -> argparse.Namespace:
         help='Measure a stable-top-k adaptive candidate-window prototype.',
     )
     parser.add_argument(
+        '--include-bound-adaptive-window',
+        action='store_true',
+        help='Measure a source-frontier-bound adaptive window prototype.',
+    )
+    parser.add_argument(
         '--adaptive-initial-k',
         type=int,
         default=DEFAULT_ADAPTIVE_INITIAL_K,
@@ -2561,6 +2764,7 @@ def main() -> None:
         buffered_workspace_budget_bytes=workspace_budget,
         include_adaptive_window=args.include_adaptive_window,
         include_stable_adaptive_window=args.include_stable_adaptive_window,
+        include_bound_adaptive_window=args.include_bound_adaptive_window,
         adaptive_initial_k=args.adaptive_initial_k,
         adaptive_max_k=args.adaptive_max_k,
         adaptive_growth_factor=args.adaptive_growth_factor,
@@ -2568,7 +2772,11 @@ def main() -> None:
     )
     engine_version = (
         'phase2'
-        if args.include_adaptive_window or args.include_stable_adaptive_window
+        if (
+            args.include_adaptive_window or
+            args.include_stable_adaptive_window or
+            args.include_bound_adaptive_window
+        )
         else 'phase1'
         if (
             args.include_internal_fusion or
@@ -2606,6 +2814,9 @@ def main() -> None:
                 'include_adaptive_window': args.include_adaptive_window,
                 'include_stable_adaptive_window': (
                     args.include_stable_adaptive_window
+                ),
+                'include_bound_adaptive_window': (
+                    args.include_bound_adaptive_window
                 ),
                 'adaptive_initial_k': args.adaptive_initial_k,
                 'adaptive_max_k': args.adaptive_max_k,

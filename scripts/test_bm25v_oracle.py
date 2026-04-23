@@ -114,6 +114,42 @@ def test_stable_adaptive_window_reports_stop_reason() -> None:
     )
 
 
+def test_bound_adaptive_window_certifies_exact_oracle() -> None:
+    docs = oracle.make_fixture(200, oracle.DEFAULT_SEED)
+    stats = oracle.build_bm25_stats(docs)
+    query = oracle.make_queries(10)[0]
+    exact = oracle.exact_oracle(
+        docs,
+        query,
+        stats,
+        oracle.DEFAULT_VECTOR_METRIC,
+    )
+    adaptive = oracle.bound_adaptive_candidate_window(
+        docs,
+        query,
+        stats,
+        initial_candidate_k=3,
+        max_candidate_k=200,
+        growth_factor=2.0,
+        exact=exact,
+        vector_metric=oracle.DEFAULT_VECTOR_METRIC,
+    )
+    metrics = oracle.quality_metrics(exact, adaptive.result)
+
+    assert_true(
+        adaptive.certified,
+        'bound adaptive window should report certified stop',
+    )
+    assert_true(
+        adaptive.stop_reason == 'frontier_bound_certified',
+        'bound adaptive window should stop on frontier certification',
+    )
+    assert_true(
+        metrics['oracle_miss_count'] == 0,
+        'certified bound adaptive window should recover exact top-k',
+    )
+
+
 def test_filtered_query_contract() -> None:
     docs = oracle.make_fixture(200, oracle.DEFAULT_SEED)
     stats = oracle.build_bm25_stats(docs)
@@ -603,6 +639,7 @@ def main() -> None:
     test_candidate_window_miss()
     test_adaptive_window_reaches_exact_oracle()
     test_stable_adaptive_window_reports_stop_reason()
+    test_bound_adaptive_window_certifies_exact_oracle()
     test_filtered_query_contract()
     test_benchmark_payload_is_json_safe()
     test_fixture_jsonl_vector_only_path()

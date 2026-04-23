@@ -215,6 +215,18 @@ Phase 2 stable-top-k adaptive-window smoke run:
 - stable adaptive mean expansions: `3.4`
 - stable-top-k stop count: `5`
 
+Phase 2 source-frontier-bound adaptive-window smoke run:
+
+- command: `python3 scripts/benchmark_bm25v_oracle.py --dataset-mode synthetic --docs 1000 --query-limit 20 --candidate-ks 20,50 --repeats 3 --include-adaptive-window --include-stable-adaptive-window --include-bound-adaptive-window --adaptive-initial-k 10 --adaptive-max-k 200 --adaptive-growth-factor 2.0 --adaptive-stable-rounds 1 --output-detail summary --output /tmp/bm25v_phase2_bound_adaptive_window.json`
+- engine version: `phase2`
+- bound adaptive mean latency: `13.8446 ms`
+- bound adaptive mean recall@k: `1.0000`
+- bound adaptive mean NDCG@k: `1.0000`
+- bound adaptive mean final candidate_k: `104.0`
+- bound adaptive max final candidate_k: `160`
+- bound adaptive mean expansions: `3.2`
+- frontier-bound certified count: `5`
+
 Interpretation:
 
 - The internal-fusion prototype proves the exact top-k contract without fixed
@@ -243,6 +255,12 @@ Interpretation:
   synthetic fixture it also recovers exact top-k, but it uses a larger final
   candidate window. That overhead is useful: it is the first measurable price
   of removing oracle knowledge before certified bounds exist.
+- The source-frontier-bound adaptive prototype is the first certified stopping
+  shape in the harness. It also avoids oracle knowledge and stops only when the
+  next unseen source scores cannot beat the current top-k threshold. In Python
+  it is slower because each expansion recomputes rankings and bounds; the
+  useful signal is the certified stop behavior and required window size, not
+  this prototype's raw latency.
 
 ## Current Limitations
 
@@ -262,6 +280,9 @@ Interpretation:
   condition; real Phase 2 still needs internal frontier state and safe bounds.
 - The stable-top-k prototype is a heuristic, not a proof. It can be evaluated
   against the oracle, but it must not be described as certified pruning.
+- The source-frontier-bound prototype uses global score ranges from the harness.
+  A production executor needs segment/block-maintained ranges or another safe
+  normalization contract before it can claim the same certificate cheaply.
 
 ## Next Step
 
@@ -276,3 +297,5 @@ The next development step is to connect the Phase 1 and Phase 2 prototypes:
   signals that do not depend on knowing the answer;
 - evolve stable-top-k into real frontier upper-bound checks before any
   production BM25v executor uses early stopping.
+- move frontier-bound computation out of repeated Python full-sort loops and
+  into reusable per-query frontier state.

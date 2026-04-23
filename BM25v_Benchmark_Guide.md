@@ -126,6 +126,10 @@ Current implementation status:
 - a stable-top-k adaptive-window prototype is also implemented; it stops when
   repeated window expansion leaves the returned top-k unchanged, so the harness
   can measure a production-like non-certified signal against the exact oracle;
+- a source-frontier-bound adaptive-window prototype is implemented; it stops
+  only when the next unseen BM25/vector source scores produce a fused upper
+  bound below the current top-k threshold, giving the first certified stopping
+  shape in the harness;
 - the first one-pass fixed-normalization variant recovers one-pass latency but
   drops FiQA recall to `0.824` against the minmax exact oracle, so it is an
   approximate experiment rather than the default exact contract;
@@ -597,7 +601,9 @@ Every benchmark result should be JSON and include at least:
     "max_expansions": null,
     "oracle_recovered_count": null,
     "stable_topk_count": null,
-    "max_candidate_k_count": null
+    "frontier_bound_certified_count": null,
+    "max_candidate_k_count": null,
+    "certified_count": null
   },
   "maintenance": {
     "consistency": "...",

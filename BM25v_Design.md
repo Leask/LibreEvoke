@@ -721,6 +721,13 @@ oracle. It is still not certified, but it is production-shaped: expand the
 lexical/vector windows until the top-k remains unchanged across configured
 rounds, then measure the remaining miss rate against the oracle.
 
+The first certified harness layer uses source-frontier bounds. For a current
+candidate window, it looks at the next unseen BM25 raw score and next unseen
+vector raw score, maps them through the same normalization ranges, and combines
+them into a fused upper bound. The executor can stop only when that bound is
+strictly below the current top-k threshold. The strict comparison preserves
+deterministic tie ordering; equal-score ties still require expansion.
+
 ### Phase 3: Certified Fused Bounds
 
 - Add lexical block-max bounds.
