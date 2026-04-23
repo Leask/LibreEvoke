@@ -110,6 +110,9 @@ Current implementation status:
 - the Phase 1 exact internal-fusion prototype is now implemented in the oracle
   harness; the first FiQA run is exact but slower than the materializing oracle
   because current minmax fusion requires two passes;
+- the first one-pass fixed-normalization variant recovers one-pass latency but
+  drops FiQA recall to `0.824` against the minmax exact oracle, so it is an
+  approximate experiment rather than the default exact contract;
 - LAION 5M/100M/400M and DEEP-1B are no longer blocked on ingestion semantics;
   the remaining work is acquiring their public source files, reducing large
   fixture-load overhead, and running scale-budgeted local fixtures.

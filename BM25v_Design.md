@@ -115,6 +115,13 @@ choose between making the two-pass exact executor cheap enough or introducing
 a score normalization contract that can support single-pass streaming top-k
 without changing ranking semantics unexpectedly.
 
+A first fixed-normalization experiment confirms that this is a real semantic
+risk: one-pass execution returns to roughly the materializing oracle latency on
+the FiQA slice, but recall against the current minmax exact oracle drops to
+`0.824`. Fixed normalization can remain an approximate or candidate-generation
+experiment, but it should not replace the default exact ranking contract
+without an explicit product-level decision.
+
 ## Non-Goals
 
 BM25v should not replace the existing `psql_bm25s` BM25 index.

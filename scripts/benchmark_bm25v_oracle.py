@@ -48,6 +48,7 @@ AUTO_VECTOR_METRIC = 'auto'
 VALID_VECTOR_METRICS = {'cosine', 'l2', 'ip'}
 DEFAULT_OUTPUT_DETAIL = 'full'
 VALID_OUTPUT_DETAILS = ('full', 'summary')
+DEFAULT_BM25_FIXED_PIVOT = 8.0
 
 
 @dataclass(frozen=True)
@@ -641,6 +642,93 @@ def internal_fusion_exact(
         scored_documents=scored_documents,
         exact_rerank_count=scored_documents,
         passes=2,
+    )
+
+
+def fixed_bm25_norm(value: float, pivot: float) -> float:
+    if value <= 0.0:
+        return 0.0
+    return value / (value + pivot)
+
+
+def fixed_vector_norm(value: float, vector_metric: str) -> float:
+    metric = validate_vector_metric(vector_metric)
+    if metric == 'cosine':
+        return max(min((value + 1.0) * 0.5, 1.0), 0.0)
+    if metric == 'ip':
+        return 1.0 / (1.0 + math.exp(-value))
+    if not math.isfinite(value):
+        return 0.0
+    return 1.0 / (1.0 + max(value, 0.0))
+
+
+def internal_fusion_fixed(
+    docs: list[Document],
+    query: QuerySpec,
+    stats: Bm25Stats,
+    vector_metric: str,
+    bm25_pivot: float = DEFAULT_BM25_FIXED_PIVOT,
+) -> InternalFusionResult:
+    started = time.perf_counter()
+    lexical_enabled = has_lexical_component(query)
+    vector_enabled = has_vector_component(query)
+    scanned_documents = 0
+    scored_documents = 0
+    heap: list[tuple[tuple[float, int], Hit]] = []
+
+    for doc in docs:
+        scanned_documents += 1
+        if not passes_filter(doc, query):
+            continue
+        scored_documents += 1
+        bm25_score, vector_score, title_score, body_score = (
+            raw_components_for_doc(
+                doc,
+                query,
+                stats,
+                vector_metric,
+                lexical_enabled=lexical_enabled,
+                vector_enabled=vector_enabled,
+            )
+        )
+        bm25_norm = fixed_bm25_norm(bm25_score, bm25_pivot)
+        vector_norm = fixed_vector_norm(vector_score, vector_metric)
+        final_score = (
+            query.bm25_weight * bm25_norm +
+            query.vector_weight * vector_norm
+        )
+        hit = Hit(
+            doc_id=doc.doc_id,
+            score=final_score,
+            bm25_score=bm25_score,
+            vector_score=vector_score,
+            bm25_norm=bm25_norm,
+            vector_norm=vector_norm,
+            title_score=title_score,
+            body_score=body_score,
+            year=doc.year,
+            category=doc.category,
+        )
+        heap_key = (final_score, -doc.doc_id)
+        if len(heap) < query.k:
+            heapq.heappush(heap, (heap_key, hit))
+        elif heap_key > heap[0][0]:
+            heapq.heapreplace(heap, (heap_key, hit))
+
+    hits = sorted(
+        (item[1] for item in heap),
+        key=lambda hit: (-hit.score, hit.doc_id),
+    )
+    elapsed_ms = (time.perf_counter() - started) * 1000.0
+    return InternalFusionResult(
+        query_name=query.name,
+        k=query.k,
+        hits=hits,
+        elapsed_ms=elapsed_ms,
+        scanned_documents=scanned_documents,
+        scored_documents=scored_documents,
+        exact_rerank_count=scored_documents,
+        passes=1,
     )
 
 
@@ -1509,6 +1597,7 @@ def run_benchmark(
     repeats: int,
     vector_metric: str,
     include_internal_fusion: bool = False,
+    include_fixed_internal_fusion: bool = False,
 ) -> dict[str, Any]:
     started = time.perf_counter()
     stats = build_bm25_stats(docs)
@@ -1611,6 +1700,58 @@ def run_benchmark(
             'queries': internal_queries,
         }
 
+    fixed_payload = None
+    if include_fixed_internal_fusion:
+        fixed_latencies: list[float] = []
+        fixed_metrics: list[dict[str, Any]] = []
+        executor_metrics: list[dict[str, int]] = []
+        fixed_queries: dict[str, Any] = {}
+        for query in queries:
+            exact = exact_results[query.name]
+            first = internal_fusion_fixed(
+                docs,
+                query,
+                stats,
+                vector_metric,
+            )
+            fixed_latencies.append(first.elapsed_ms)
+            candidate = internal_fusion_candidate(first)
+            metric = quality_metrics(exact, candidate)
+            fixed_metrics.append(metric)
+            executor = {
+                'scanned_documents': first.scanned_documents,
+                'scored_documents': first.scored_documents,
+                'exact_rerank_count': first.exact_rerank_count,
+                'passes': first.passes,
+            }
+            executor_metrics.append(executor)
+            fixed_queries[query.name] = {
+                'quality': metric,
+                'executor': executor,
+                'hits': [hit_to_dict(hit) for hit in first.hits],
+            }
+            for _ in range(max(repeats - 1, 0)):
+                repeat_result = internal_fusion_fixed(
+                    docs,
+                    query,
+                    stats,
+                    vector_metric,
+                )
+                fixed_latencies.append(repeat_result.elapsed_ms)
+        fixed_payload = {
+            'query': summarize_latencies(fixed_latencies),
+            'quality': aggregate_quality(fixed_metrics),
+            'executor': aggregate_executor(executor_metrics),
+            'queries': fixed_queries,
+            'normalization': {
+                'bm25': 'score/(score+pivot)',
+                'bm25_pivot': DEFAULT_BM25_FIXED_PIVOT,
+                'vector_cosine': '(cosine+1)/2',
+                'vector_l2': '1/(1+distance)',
+                'vector_ip': 'logistic(inner_product)',
+            },
+        }
+
     exact_queries = {
         query_name: {
             'hits': [hit_to_dict(hit) for hit in result.hits],
@@ -1631,6 +1772,8 @@ def run_benchmark(
     }
     if internal_payload is not None:
         payload['internal_fusion'] = internal_payload
+    if fixed_payload is not None:
+        payload['internal_fusion_fixed'] = fixed_payload
     return payload
 
 
@@ -1680,6 +1823,10 @@ def trim_benchmark_detail(payload: dict[str, Any]) -> dict[str, Any]:
     internal = payload.get('internal_fusion')
     if isinstance(internal, dict):
         internal.pop('queries', None)
+
+    fixed = payload.get('internal_fusion_fixed')
+    if isinstance(fixed, dict):
+        fixed.pop('queries', None)
 
     windows = payload.get('candidate_windows')
     if isinstance(windows, dict):
@@ -1837,6 +1984,11 @@ def parse_args() -> argparse.Namespace:
         action='store_true',
         help='Measure the Phase 1 exact internal-fusion prototype.',
     )
+    parser.add_argument(
+        '--include-fixed-internal-fusion',
+        action='store_true',
+        help='Measure the one-pass fixed-normalization fusion prototype.',
+    )
     return parser.parse_args()
 
 
@@ -1851,6 +2003,7 @@ def main() -> None:
         args.repeats,
         vector_metric,
         include_internal_fusion=args.include_internal_fusion,
+        include_fixed_internal_fusion=args.include_fixed_internal_fusion,
     )
 
     payload = {
@@ -1876,6 +2029,9 @@ def main() -> None:
                 'seed': args.seed,
                 'vector_metric': vector_metric,
                 'include_internal_fusion': args.include_internal_fusion,
+                'include_fixed_internal_fusion': (
+                    args.include_fixed_internal_fusion
+                ),
             },
         },
         **benchmark,

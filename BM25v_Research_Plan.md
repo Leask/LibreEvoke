@@ -135,6 +135,9 @@ Current practical status:
 - the Phase 1 exact internal-fusion prototype is now implemented in the oracle
   harness; the first FiQA run is exact but slower than the materializing oracle
   because current minmax fusion requires two passes;
+- the first one-pass fixed-normalization variant recovers one-pass latency but
+  drops FiQA recall to `0.824` against the minmax exact oracle, so it should
+  stay in the approximate/candidate bucket for now;
 - the remaining blocker for LAION and DEEP is acquiring their public source
   files and budgeting larger local runs, not score semantics.
 

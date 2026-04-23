@@ -152,6 +152,7 @@ Observed results:
 | candidate window `20` | `40.5118 ms` | `41.5372 ms` | `0.9920` | `0.9998` | `2/25` |
 | candidate window `50` | `40.4215 ms` | `41.9776 ms` | `1.0000` | `1.0000` | `0/25` |
 | internal fusion exact | `80.3539 ms` | `83.1231 ms` | `1.0000` | `1.0000` | `0/25` |
+| internal fusion fixed normalization | `40.4490 ms` | `41.5080 ms` | `0.8240` | `0.9885` | `21/25` |
 
 Internal-fusion executor counters:
 
@@ -171,6 +172,10 @@ Interpretation:
   needs either a C implementation that makes the two passes cheap, or a
   normalization mode that does not require global minmax before streaming
   top-k can be profitable.
+- The one-pass fixed-normalization variant confirms the other side of the
+  tradeoff: it recovers one-pass latency, but it changes ranking semantics
+  enough to miss the minmax exact top-k on most FiQA queries. It is not a
+  default exact mode.
 
 ## Current Limitations
 
@@ -181,14 +186,16 @@ Interpretation:
   deliberately approximate-mode analysis.
 - The first internal-fusion prototype is exact but not yet faster than the
   materializing oracle because current minmax fusion requires two exact passes.
+- The first fixed-normalization prototype is one-pass but approximate relative
+  to the current minmax exact oracle.
 
 ## Next Step
 
 The next development step is to test Phase 1 executor variants:
 
 - keep the exact two-pass minmax executor as the correctness reference;
-- add a single-pass fixed-normalization executor to quantify whether the
-  normalization contract is the bottleneck;
+- keep fixed normalization as an approximate/candidate experiment, not the
+  default ranking contract;
 - only move the executor into C after the benchmark shows which normalization
   contract can actually beat SQL materialization without losing ranking
   correctness.

@@ -458,6 +458,33 @@ def test_internal_fusion_matches_exact_oracle() -> None:
         )
 
 
+def test_fixed_internal_fusion_vector_only_l2_order() -> None:
+    docs = [
+        oracle.Document(1, (), (), (0.0, 0.0), 2024, 'vector'),
+        oracle.Document(2, (), (), (1.0, 1.0), 2024, 'vector'),
+        oracle.Document(3, (), (), (3.0, 3.0), 2024, 'vector'),
+    ]
+    query = oracle.QuerySpec(
+        name='fixed_l2',
+        query_tokens=(),
+        query_vector=(1.2, 1.2),
+        bm25_weight=0.0,
+        vector_weight=1.0,
+        k=2,
+    )
+    stats = oracle.build_bm25_stats(docs)
+    fixed = oracle.internal_fusion_fixed(docs, query, stats, 'l2')
+
+    assert_true(
+        [hit.doc_id for hit in fixed.hits] == [2, 1],
+        'fixed l2 normalization should preserve nearest-neighbor order',
+    )
+    assert_true(
+        fixed.passes == 1,
+        'fixed normalization should support one-pass streaming',
+    )
+
+
 def main() -> None:
     test_candidate_window_miss()
     test_filtered_query_contract()
@@ -467,6 +494,7 @@ def main() -> None:
     test_fixture_jsonl_l2_vector_metric_path()
     test_vector_source_fbin_path()
     test_internal_fusion_matches_exact_oracle()
+    test_fixed_internal_fusion_vector_only_l2_order()
     print('bm25v oracle smoke tests passed')
 
 
