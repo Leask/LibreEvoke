@@ -42,6 +42,7 @@ Feature-specific local checks:
 - [Hybrid Fusion Benchmark](reports/hybrid-fusion-benchmark.md)
 - [BM25v Oracle Harness](reports/bm25v-oracle-harness.md)
 - [BM25v PostgreSQL Comparison Harness](reports/bm25v-postgres-comparison.md)
+- [BM25v Branch-Versus-Main Harness](reports/bm25v-main-comparison.md)
 
 Full raw per-task archives:
 

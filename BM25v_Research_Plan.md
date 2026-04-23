@@ -71,8 +71,13 @@ The first PostgreSQL-backed comparison runner is also available as
 `scripts/benchmark_bm25v_postgres.py`, with a focused smoke report at
 [docs/performance/reports/bm25v-postgres-comparison.md](docs/performance/reports/bm25v-postgres-comparison.md).
 It measures the current PostgreSQL BM25 fusion and hybrid candidate-fusion
-paths against the exact oracle. The remaining Phase 0 work is
-branch-versus-`main` regression automation before Phase 1 implementation.
+paths against the exact oracle.
+
+Branch-versus-`main` regression automation is available as
+`scripts/benchmark_bm25v_compare_main.py`, with a focused smoke report at
+[docs/performance/reports/bm25v-main-comparison.md](docs/performance/reports/bm25v-main-comparison.md).
+The remaining Phase 0 work is to add a VectorChord-backed vector source
+baseline before Phase 1 implementation.
 
 ## Research Questions
 

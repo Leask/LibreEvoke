@@ -273,16 +273,16 @@ Proceed, but do not implement `USING bm25v` yet.
 
 The next concrete step should be:
 
-1. Add branch-versus-`main` regression comparison.
-2. Add VectorChord-backed vector baselines after the current SQL control path.
-3. Prototype exact internal fusion outside the full AM.
-4. Measure whether avoiding SQL candidate materialization is enough to justify
+1. Add VectorChord-backed vector baselines after the current SQL control path.
+2. Prototype exact internal fusion outside the full AM.
+3. Measure whether avoiding SQL candidate materialization is enough to justify
    the next phase.
-5. Only then attempt adaptive frontier and certified bounds.
+4. Only then attempt adaptive frontier and certified bounds.
 
 The benchmark/oracle guide now makes step 1 concrete. It requires exact fused
 top-k oracle output, VectorChord-style recall measurement, repeated local
 branch-versus-`main` runs, and database-specific operational metrics before
 BM25v implementation begins. The first executable oracle and PostgreSQL
-comparison harnesses are in place; the remaining Phase 0 gap is automated
-branch-versus-`main` regression comparison.
+comparison harnesses are in place, including branch-versus-`main`
+orchestration. The remaining Phase 0 gap is a VectorChord-backed vector source
+baseline.

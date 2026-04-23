@@ -10,6 +10,9 @@ Phase 0 smoke report:
 Phase 0 PostgreSQL comparison report:
 [docs/performance/reports/bm25v-postgres-comparison.md](docs/performance/reports/bm25v-postgres-comparison.md)
 
+Phase 0 branch-versus-main report:
+[docs/performance/reports/bm25v-main-comparison.md](docs/performance/reports/bm25v-main-comparison.md)
+
 ## Purpose
 
 BM25v should not move into implementation until the benchmark and oracle layer
@@ -471,7 +474,7 @@ Recommended deliverables:
 5. exact fused oracle implementation (implemented)
 6. JSON output compatible with this guide (implemented)
 7. PostgreSQL comparison runner for current branch behavior (implemented)
-8. comparison runner for current branch versus `main` (pending)
+8. comparison runner for current branch versus `main` (implemented)
 9. documentation under `docs/performance` once the first real results exist
    (implemented)
 
@@ -492,6 +495,6 @@ Proceed to BM25v internal fusion only if the benchmark/oracle harness can:
 - compare candidate-window hybrid against exact fused oracle;
 - detect false pruning;
 - emit stable JSON artifacts;
-- run a 10-repeat local comparison against `main`.
+- run a repeated local comparison against `main`.
 
 If this gate is not met, implementation work would be premature.
