@@ -382,6 +382,44 @@ Interpretation:
   scale; this remains a fusion-quality baseline, not a dense-engine scale
   benchmark.
 
+### Standard Fixture: BEIR Quora + BGE-M3
+
+The third standard hybrid baseline uses the official BEIR `quora` corpus at
+the same local engineering slice size.
+
+Fixture:
+
+- profile: `beir-quora-bge-m3`
+- documents: `500`
+- queries: `25`
+- vector dimensions: `1024`
+- vector metric: cosine
+
+Prepared fixture results with `hybrid_score_minmax`:
+
+| vector source | candidate_k | mean latency | p95 latency | mean recall@k | mean NDCG@k | queries with misses |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `pgvector-exact` | `20` | `4.2903 ms` | `4.8311 ms` | `0.1240` | `0.5817` | `25/25` |
+| `pgvector-exact` | `50` | `4.6020 ms` | `5.0716 ms` | `0.2240` | `0.7350` | `25/25` |
+| `vectorchord-rq` | `20` | `4.2651 ms` | `4.8192 ms` | `0.1240` | `0.5817` | `25/25` |
+| `vectorchord-rq` | `50` | `4.6526 ms` | `5.3421 ms` | `0.2240` | `0.7350` | `25/25` |
+
+Setup notes:
+
+- pgvector-exact BM25 index build time: `60.80 ms`
+- VectorChord BM25 index build time: `56.30 ms`
+- VectorChord vector index build time: `54.28 ms`
+
+Interpretation:
+
+- `Quora` behaves much closer to `FiQA` than `SciFact` at this slice size:
+  the fixed candidate window remains the dominant quality bottleneck.
+- `pgvector-exact` and `vectorchord-rq` still land on the same quality
+  metrics, so there is still no sign that ANN recall is the limiting factor
+  on the current local standard baseline.
+- Across `FiQA` and `Quora`, the current harness is already telling us that
+  improving fusion/exploration is more urgent than changing dense backends.
+
 ### Local L2 Metric Smoke
 
 The explicit vector-metric path has also been validated on a tiny vector-only

@@ -78,6 +78,9 @@ Current implementation status:
   `beir-scifact-bge-m3`;
 - a second standard hybrid baseline, `beir-fiqa-bge-m3`, is now measured on
   the same 500-document / 25-query local slice;
+- a third standard hybrid baseline, `beir-quora-bge-m3`, is now measured on
+  the same slice and shows the same dense-engine parity with harder
+  fixed-window quality than `SciFact`;
 - explicit `vector_metric` support now exists in the oracle, PostgreSQL
   runner, fixture metadata, and branch-vs-main harness;
 - GIST1M, LAION 5M/100M/400M, and DEEP-1B are no longer blocked on ingestion
