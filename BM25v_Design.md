@@ -1,0 +1,720 @@
+# BM25v Design
+
+Status: working design document
+
+Branch: `bm25v`
+
+Research plan: [BM25v_Research_Plan.md](BM25v_Research_Plan.md)
+
+Research report: [BM25v_Research_Report.md](BM25v_Research_Report.md)
+
+## Purpose
+
+BM25v is an exploratory next-generation PostgreSQL index design for RAG
+workloads that need lexical BM25 ranking and dense vector ranking in the same
+query path.
+
+The goal is not to add another SQL-level hybrid helper. The goal is to explore
+a new physical index engine that can share document metadata, maintenance
+state, cache state, candidate generation, score calibration, and top-k ranking
+across sparse lexical evidence and dense vector evidence.
+
+The expected user-facing result is a single index scan that can answer queries
+like:
+
+```sql
+SELECT *
+FROM documents
+WHERE published_at >= DATE '2022-01-01'
+  AND published_at < DATE '2024-01-01'
+ORDER BY documents <=> bm25v_query(
+    vector => '[...]',
+    fields => ARRAY[
+        bm25v_field('title', 'how to use a computer', 2.0),
+        bm25v_field('body', 'how to use a computer hahaha', 1.8)
+    ],
+    vector_weight => 1.0
+)
+LIMIT 20;
+```
+
+## Background
+
+`psql_bm25s` has already proven that PostgreSQL can host fast BM25-family
+retrieval with field-aware indexes, mutable-index policies, shared cache work,
+and C-backed hybrid fusion helpers.
+
+VectorChord has shown that high-performance vector retrieval can also live
+inside PostgreSQL with strong memory and storage efficiency.
+
+The current hybrid model is still late fusion:
+
+1. Generate vector candidates from a vector index.
+2. Generate BM25 candidates from one or more BM25 indexes.
+3. Merge candidates.
+4. Normalize scores.
+5. Sort the candidate pool by fused score.
+
+That model is useful and deployable, but it duplicates work:
+
+- separate document-id mappings;
+- separate visibility handling;
+- separate delta and maintenance state;
+- separate cache warmup;
+- separate candidate windows;
+- SQL-level materialization and sorting;
+- manual candidate-budget tuning.
+
+BM25v explores whether a single physical index can remove most of that waste.
+
+## Prior Art And Differentiation
+
+The first research pass found that most strong production hybrid systems are
+still candidate-window systems. Vespa, Weaviate, Chroma, TopK-style hybrid
+interfaces, and VectorChord hybrid SQL examples all offer practical ways to
+combine sparse and dense evidence, but they still require some combination of
+`targetHits`, probe count, rerank count, candidate budget, or SQL-side pool
+size.
+
+BM25v should not compete by adding another candidate-window API. It should
+compete by making candidate expansion adaptive and internal.
+
+The most relevant prior art falls into these groups:
+
+- Block-Max WAND and MaxScore show how exact sparse top-k can skip work only
+  when safe upper bounds prove the skipped block cannot enter the result set.
+- VBase shows that database systems can avoid guessing vector `k` by exposing
+  adaptive traversal instead of a fixed top-k black box.
+- VectorChord shows the current bar for PostgreSQL vector engineering:
+  compressed storage, recall measurement, prewarm, prefilter tradeoffs, and
+  high-fidelity rerank.
+- SPLADE, HI2, learned sparse retrieval, ColBERT, PLAID, and WARP show that
+  semantic evidence can be represented as sparse, centroid, or multi-vector
+  evidence, but they also show why lossy accelerators must not silently become
+  the final ranking truth.
+
+The design implication is concrete:
+
+```text
+BM25v V1 should be an exact internal-fusion executor, not a full AM.
+BM25v V2 should add adaptive frontier expansion.
+BM25v V3 should add certified fused bounds.
+Only after that should BM25v become a PostgreSQL physical index AM.
+```
+
+This ordering reduces risk. A full AM without a proven ranking and benchmark
+contract would make the hardest part harder to debug.
+
+## Non-Goals
+
+BM25v should not replace the existing `psql_bm25s` BM25 index.
+
+BM25v should not make `psql_bm25s` depend on VectorChord or `pgvector` in the
+core path.
+
+BM25v should not begin as a fully general vector database. The first target is
+RAG-style top-k retrieval where lexical and semantic evidence are both useful.
+
+BM25v should not promise exact real-time BM25 semantics under heavy write load.
+The natural consistency model is an immutable base plus mutable deltas and
+background convergence.
+
+## Design Thesis
+
+The important shift is from "two independent indexes plus fusion" to one
+segment-oriented sparse+dense index with certified top-k semantics:
+
+- one document layer;
+- one visibility and delete layer;
+- one segment generation model;
+- one maintenance pipeline;
+- one shared cache model;
+- one query planner surface;
+- one fused top-k executor.
+
+The central rule is:
+
+```text
+freshness may be eventual; final ranking for the searched generation must be
+exact, certifiable, or explicitly bounded.
+```
+
+BM25v should not sacrifice final ranking quality by replacing dense vector
+distance with a coarse semantic approximation. Semantic codebooks, quantized
+routing, HNSW, IVF, PQ, or other approximate structures are acceleration
+layers. They help discover promising regions and estimate upper bounds. They
+are not the final ranking truth.
+
+The final ranking truth is:
+
+- exact or high-fidelity BM25 from the indexed generation;
+- exact or high-fidelity vector distance from stored vector payloads;
+- an explicit, inspectable fusion formula;
+- adaptive candidate expansion until the top-k frontier is safe.
+
+This makes BM25v different from ordinary late hybrid search. The query does not
+use fixed candidate windows as a correctness boundary. It uses adaptive
+frontiers and fused upper bounds to decide when enough of the index has been
+searched.
+
+Later versions can add deeper joint pruning, where lexical, semantic, vector,
+and metadata upper bounds are combined before scanning expensive blocks.
+
+## Correctness Contract
+
+BM25v should separate freshness from ranking correctness.
+
+Freshness is allowed to be eventual:
+
+- the latest writes may live in bounded deltas;
+- newly written rows may temporarily be absent from the optimized base
+  generation, depending on consistency policy;
+- background maintenance eventually publishes a new generation.
+
+Ranking correctness is not allowed to silently degrade for the generation that
+is actually searched:
+
+- all returned final scores must be computed from exact scoring inputs or from
+  documented high-fidelity representations;
+- approximate accelerators may only affect how the executor searches, not how
+  final score is computed;
+- if the executor cannot prove that the current top-k is safe, it must expand
+  the search frontier, report an approximate mode, or fail according to policy.
+
+The default target should be:
+
+```text
+eventual freshness + certified final top-k within the selected generation
+```
+
+Approximate top-k can be offered later as an explicit latency mode, but it
+should not be the default semantic contract.
+
+## Physical Layout
+
+BM25v should be segment-based.
+
+Each segment is immutable after publication. New writes go to a small mutable
+delta segment. Background maintenance compacts delta segments into new immutable
+base segments and publishes a new generation.
+
+### Shared Document Layer
+
+The document layer owns:
+
+- internal dense document id;
+- PostgreSQL TID mapping;
+- delete bitmap;
+- visibility metadata needed for index scan recheck;
+- optional external id;
+- field metadata;
+- chunk metadata when a row contains multiple searchable chunks.
+
+This layer is shared by lexical and vector evidence.
+
+### Lexical Layer
+
+The lexical layer owns:
+
+- term dictionary;
+- field-aware postings;
+- document length statistics;
+- per-field average length;
+- document frequency;
+- impact-ordered postings or block-max postings;
+- optional stopword/stemming/tokenizer metadata.
+
+The target executor should support WAND or MaxScore-style pruning for BM25
+queries.
+
+### Vector Layer
+
+The vector layer owns:
+
+- exact vector payload or a documented high-fidelity representation used for
+  final reranking;
+- HNSW, IVF, PQ, RaBitQ-style, or another ANN structure;
+- segment-local vector centroids or graph metadata;
+- distance metric metadata;
+- optional quantized residuals.
+
+The core `psql_bm25s` extension should not hard-depend on a specific external
+vector extension for BM25v. If VectorChord integration is used, it should be an
+optional backend or compatibility target, not a mandatory dependency.
+
+### Semantic Codebook Layer
+
+The semantic codebook layer is an accelerator, not the source of final ranking
+truth.
+
+It discretizes dense vector space into semantic codes that can be stored in
+postings-like structures:
+
+```text
+embedding(doc)
+=> sem:coarse:C18492
+=> sem:pq:0:12
+=> sem:pq:1:203
+=> sem:pq:2:87
+```
+
+At query time:
+
+```text
+embedding(query)
+=> weighted semantic codes
+=> semantic postings frontier
+=> cheap candidate and upper-bound signals
+```
+
+The semantic codebook can reduce search cost by giving the executor cheap
+semantic evidence that behaves like sparse postings:
+
+- it can share document ids with lexical postings;
+- it can support impact-style scoring;
+- it can maintain code-level document frequency;
+- it can expose block-level semantic upper bounds;
+- it can feed adaptive candidate expansion.
+
+However, semantic codebook scores must not replace exact vector distance in the
+final ranking. They are allowed to:
+
+- route the query to promising vector regions;
+- add cheap semantic candidates;
+- estimate fused upper bounds;
+- decide which segment or block to explore next.
+
+They are not allowed to:
+
+- be the only vector signal in final ranking;
+- silently drop candidates when the top-k boundary is not certified;
+- hide quantization loss from diagnostics.
+
+The initial codebook should be frozen per index generation:
+
+- one embedding model id;
+- one vector dimension;
+- one metric;
+- one coarse centroid table;
+- one optional PQ table;
+- one calibration profile.
+
+Changing the embedding model or codebook should require a rebuild or a new
+generation family.
+
+### Calibration Layer
+
+The calibration layer owns per-segment and global score statistics:
+
+- BM25 score histograms;
+- vector distance histograms;
+- percentile tables;
+- confidence thresholds;
+- optional query-family calibration profiles.
+
+This layer is required because raw BM25 scores and vector distances are not on
+the same scale. A useful fused index must make normalization explicit and
+stable.
+
+## Query Execution
+
+BM25v should execute queries in stages.
+
+### V1: Internal Fusion With Exact Rerank
+
+V1 can keep lexical and vector candidate generation separate inside the index:
+
+1. Parse query into lexical clauses, vector clauses, filters, and weights.
+2. Generate lexical candidates and lexical upper bounds from BM25 postings.
+3. Generate dense candidates and dense upper bounds from the vector layer.
+4. Generate cheap semantic candidates and semantic upper bounds from codebook
+   postings if present.
+5. Merge candidates by internal docid.
+6. Compute exact BM25 and exact vector scores for the current rerank frontier.
+7. Normalize exact scores with explicit calibration.
+8. Apply fused score.
+9. Expand frontiers until top-k is certified or policy allows approximation.
+10. Return top-k TIDs.
+
+This is still internally related to late fusion, but it removes SQL-level
+materialization and fixed candidate windows from the correctness boundary.
+
+### Certified Top-K Loop
+
+The executor should maintain:
+
+- a current exact top-k heap;
+- lexical frontier state;
+- vector frontier state;
+- semantic-code frontier state;
+- per-segment or per-block fused upper bounds.
+
+The loop is:
+
+```text
+while not certified:
+    choose the most promising frontier to expand
+    add new candidates
+    exact-rerank newly admitted candidates
+    update top-k threshold
+    update unsearched fused upper bounds
+    stop when every unsearched bound is below the top-k threshold
+```
+
+The certification condition is:
+
+```text
+max_unsearched_fused_upper_bound <= current_top_k_min_score
+```
+
+This is the main design target. It lets BM25v maximize query efficiency without
+accepting silent ranking loss.
+
+### V2: Segment-Level Certified Pruning
+
+V2 should add safe fused upper bounds:
+
+```text
+upper_bound(segment_or_block) =
+    text_weight * bm25_upper_bound +
+    vector_weight * vector_upper_bound +
+    semantic_weight * semantic_code_upper_bound +
+    metadata_weight * metadata_upper_bound
+```
+
+If the upper bound is below the current top-k heap threshold, the executor can
+skip that segment or block.
+
+This is the first version that becomes a genuinely new sparse+dense index,
+rather than a better integrated fusion engine. The upper bound must be safe for
+the configured score model. If it is not safe, it can guide scheduling but
+cannot certify pruning.
+
+### V3: Block-Level Joint Pruning
+
+V3 should push the same idea below segments:
+
+- lexical block max;
+- vector cell or graph neighborhood bound;
+- filter selectivity hints;
+- field-aware upper bounds;
+- learned or observed confidence bounds.
+
+The goal is to avoid scanning vector neighborhoods or postings blocks that
+cannot enter final top-k after fusion.
+
+Learned bounds are only valid when they are conservative. Non-conservative
+learned estimates can be useful for scheduling, but they cannot be used to
+prove that a block is safe to skip.
+
+## Score Model
+
+The score model must be explicit and inspectable.
+
+Example:
+
+```text
+final_score =
+    vector_weight * vector_confidence * vector_normalized_similarity +
+    bm25_weight * bm25_confidence * bm25_normalized_score +
+    recency_weight * recency_score +
+    custom_weight * custom_score
+```
+
+The default normalization should not require users to hand-tune raw scales.
+
+Required normalization options:
+
+- RRF-style rank fusion for safest default behavior;
+- percentile normalization for comparable bounded scores;
+- sigmoid or logistic normalization for vector distances;
+- min/max normalization for diagnostics and small controlled datasets.
+
+Required debug output:
+
+- raw vector distance or similarity;
+- vector normalized score;
+- vector confidence;
+- semantic codebook candidates and quantization error summary when used;
+- raw BM25 score;
+- BM25 normalized score;
+- BM25 confidence;
+- final fused score;
+- per-field BM25 contribution.
+
+Score computation for final hits must use exact scoring inputs. Approximate
+scores can appear in diagnostics as routing or bound estimates, but they should
+not be labeled as final score.
+
+## Consistency And Maintenance
+
+BM25v should be designed around immutable generations.
+
+### Realtime
+
+Realtime mode should be supported only where the update cost is bounded.
+
+For large mutable RAG workloads, realtime is not the default target. Exact
+realtime fusion across BM25 statistics and vector graph updates is expensive
+and can create write amplification.
+
+### Eventual
+
+Eventual consistency should be the primary mode:
+
+- writes append to a mutable delta;
+- queries use a stable base generation plus bounded delta according to policy;
+- background maintenance compacts deltas;
+- generation publish is atomic;
+- failed compaction is safely discarded;
+- stale results are allowed only within documented policy bounds.
+
+This matches large knowledge-base workloads where immediate perfect BM25/vector
+freshness is less important than stable query latency and safe convergence.
+
+Eventual consistency should not mean approximate final ranking. It means the
+searchable generation may lag behind the newest writes. Within the selected
+generation, final ranking should still follow the certified top-k contract.
+
+### Manual
+
+Manual mode should exist for benchmarks, bulk load, and controlled operations:
+
+- writes record lightweight debt;
+- no automatic background maintenance;
+- queries can report stale state;
+- explicit refresh or rebuild produces a clean generation.
+
+## PostgreSQL Integration
+
+BM25v should be implemented as a PostgreSQL index access method only after the
+query model is stable.
+
+Likely integration points:
+
+- custom reloptions for consistency, normalization, and vector backend;
+- `amgettuple` or `amgetbitmap` depending on ordering support;
+- custom operator class for `ORDER BY <=> bm25v_query(...)`;
+- optional support functions for structured query construction;
+- catalog-visible diagnostics for generation, debt, and cache state.
+
+Planner support must be conservative. BM25v should not pretend it can satisfy
+ordinary scalar predicates unless the index can really use them for pruning.
+
+## SQL Surface Sketch
+
+Possible index definition:
+
+```sql
+CREATE INDEX docs_bm25v_idx
+ON documents
+USING bm25v (
+    title,
+    body,
+    embedding
+)
+WITH (
+    consistency = 'eventual',
+    tokenizer = 'lucene',
+    vector_metric = 'cosine',
+    normalization = 'percentile'
+);
+```
+
+Possible query:
+
+```sql
+SELECT id, title
+FROM documents
+WHERE published_at >= DATE '2022-01-01'
+  AND published_at < DATE '2024-01-01'
+ORDER BY documents <=> bm25v_query(
+    vector => $1,
+    vector_weight => 1.0,
+    fields => ARRAY[
+        bm25v_field('title', 'computer architecture', 2.0),
+        bm25v_field('body', 'computer architecture', 1.0)
+    ]
+)
+LIMIT 20;
+```
+
+Possible diagnostics:
+
+```sql
+SELECT *
+FROM bm25v_explain(
+    'docs_bm25v_idx'::regclass,
+    bm25v_query(...)
+);
+```
+
+## Benchmark Harness
+
+BM25v should not proceed without a benchmark harness from day one.
+
+Required baselines:
+
+- current `psql_bm25s` BM25 top-k;
+- current vector top-k through VectorChord or `pgvector`;
+- current SQL-level hybrid fusion;
+- C-backed hybrid fusion helper;
+- BM25v V1 internal fusion;
+- BM25v V2 joint pruning.
+
+Required datasets:
+
+- medium local dataset for fast iteration;
+- arXiv-scale dataset;
+- PubMed-scale dataset;
+- at least one write-heavy knowledge-base workload.
+
+Required metrics:
+
+- p50/p95/p99 latency;
+- memory per PostgreSQL backend;
+- shared memory usage;
+- warm backend versus cold backend latency;
+- candidate recall against large-window hybrid baseline;
+- certification rate;
+- frontier expansion count;
+- exact rerank count;
+- false-prune count, which must be zero for certified mode;
+- final top-k overlap;
+- update throughput;
+- maintenance convergence time;
+- index size;
+- build time.
+
+## Risks
+
+### Complexity Risk
+
+This is a new physical engine, not a small extension of the current API.
+
+Risk mitigation:
+
+- keep BM25v separate from stable `psql_bm25s`;
+- ship V1 as internal fusion before attempting joint pruning;
+- keep the benchmark harness mandatory.
+
+### Correctness Risk
+
+Vector ANN is approximate and BM25 can be exact or stale depending on policy.
+The fused result needs a clear contract.
+
+Risk mitigation:
+
+- expose consistency mode;
+- expose debug score components;
+- keep approximate accelerators out of final score;
+- compare against exact or very large-window baselines;
+- track certification failures;
+- document recall-oriented behavior only for explicit approximate modes.
+
+### Codebook Risk
+
+Semantic codebooks are lossy. If they are treated as the ranking truth, BM25v
+will be less accurate than a high-quality vector index.
+
+Risk mitigation:
+
+- treat codebooks as acceleration only;
+- use exact vector rerank for final hits;
+- expose quantization diagnostics;
+- freeze codebooks per generation;
+- rebuild when the embedding model changes.
+
+### Maintenance Risk
+
+BM25 statistics and vector graph updates have different maintenance needs.
+
+Risk mitigation:
+
+- immutable segments;
+- background compaction;
+- bounded deltas;
+- generationed publish.
+
+### Dependency Risk
+
+Hard-depending on a specific vector extension can make deployment fragile.
+
+Risk mitigation:
+
+- define a vector backend interface;
+- support an internal minimal backend for tests;
+- optionally integrate VectorChord when present.
+
+## Phased Plan
+
+### Phase 0: Benchmark And Oracle
+
+- Finalize this document.
+- Add exact brute-force oracle for small and medium data.
+- Establish current BM25, VectorChord or `pgvector`, SQL hybrid, and C-fusion
+  baselines.
+- Define correctness, recall, certification, latency, memory, and maintenance
+  metrics.
+- Capture raw score components for later calibration work.
+
+### Phase 1: Internal Fusion Prototype
+
+- Build a prototype that owns shared docid mapping.
+- Reuse existing BM25 scoring code.
+- Add a minimal vector candidate source with exact rerank.
+- Fuse inside C.
+- Compare against current SQL hybrid.
+- Record exact rerank counts and top-k overlap.
+- Do not expose `USING bm25v` yet.
+
+### Phase 2: Adaptive Frontier Expansion
+
+- Replace fixed lexical/vector candidate budgets with internal frontiers.
+- Track lexical, dense, semantic-code, and exact-rerank frontier state.
+- Expand the most promising frontier until the result is stable enough for the
+  selected mode.
+- Compare adaptive behavior against fixed-window baselines.
+
+### Phase 3: Certified Fused Bounds
+
+- Add lexical block-max bounds.
+- Add vector bounds where the backend can provide conservative bounds.
+- Add semantic-code bounds only when they are conservative.
+- Add metadata/filter bounds when they are safe.
+- Stop only when every unsearched fused upper bound is below the current
+  top-k threshold.
+- Verify zero false pruning in certified mode.
+- Add explain output showing expanded, reranked, and skipped regions.
+
+### Phase 4: Generationed Maintenance
+
+- Define immutable segment metadata.
+- Add delta segments.
+- Add background compaction.
+- Add generationed publish.
+- Add calibration and codebook metadata per generation.
+- Add crash-safety tests.
+
+### Phase 5: PostgreSQL Index AM
+
+- Expose `USING bm25v`.
+- Add operator class and query constructors.
+- Add maintenance and diagnostics functions.
+- Validate planner behavior.
+
+## Open Questions
+
+- Should BM25v live in this repository or a sibling extension?
+- Should the first vector backend be internal, VectorChord-backed, or
+  `pgvector`-compatible?
+- What is the minimum useful vector feature set for V1?
+- Should default fusion be RRF, percentile score fusion, or confidence-gated
+  score fusion?
+- What upper bounds are safe for each supported vector backend?
+- Which semantic codebook design gives useful scheduling value without
+  inflating postings too much?
+- How much exactness should realtime mode promise?
+- Can PostgreSQL filters be pushed into segment pruning early enough to matter?
+- How should BM25v expose per-field score explanations without slowing the hot
+  path?
