@@ -83,6 +83,12 @@ def parse_args() -> argparse.Namespace:
         help='Dataset mode passed to benchmark_bm25v_postgres.py.',
     )
     parser.add_argument(
+        '--vector-source',
+        default='sql-array',
+        choices=['sql-array', 'pgvector-exact'],
+        help='Vector source passed to benchmark_bm25v_postgres.py.',
+    )
+    parser.add_argument(
         '--beir-dataset',
         default=oracle.DEFAULT_BEIR_DATASET,
         help='BEIR dataset name used when --dataset-mode=beir.',
@@ -199,6 +205,8 @@ def run_postgres_side(
         str(args.repeats),
         '--dataset-mode',
         args.dataset_mode,
+        '--vector-source',
+        args.vector_source,
         '--beir-dataset',
         args.beir_dataset,
         '--query-limit',
@@ -344,6 +352,7 @@ def main() -> None:
             'candidate_ks': oracle.parse_candidate_ks(args.candidate_ks),
             'repeats': args.repeats,
             'dataset_mode': args.dataset_mode,
+            'vector_source': args.vector_source,
             'beir_dataset': args.beir_dataset,
             'query_limit': args.query_limit,
         },

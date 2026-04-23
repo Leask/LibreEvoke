@@ -475,7 +475,9 @@ Recommended deliverables:
 6. JSON output compatible with this guide (implemented)
 7. PostgreSQL comparison runner for current branch behavior (implemented)
 8. comparison runner for current branch versus `main` (implemented)
-9. documentation under `docs/performance` once the first real results exist
+9. exact pgvector dense-vector control source (implemented)
+10. VectorChord-backed dense-vector candidate source (pending)
+11. documentation under `docs/performance` once the first real results exist
    (implemented)
 
 The first benchmark should prove:

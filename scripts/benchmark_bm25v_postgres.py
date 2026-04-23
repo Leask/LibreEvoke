@@ -28,6 +28,8 @@ DEFAULT_CANDIDATE_KS = '10,50,100'
 DEFAULT_REPEATS = 5
 DEFAULT_DOCS = 5000
 DEFAULT_TOP_K = 10
+VECTOR_SOURCE_SQL_ARRAY = 'sql-array'
+VECTOR_SOURCE_PGVECTOR_EXACT = 'pgvector-exact'
 
 
 def parse_args() -> argparse.Namespace:
@@ -91,6 +93,12 @@ def parse_args() -> argparse.Namespace:
         help='Repeated timing runs per query and candidate count.',
     )
     parser.add_argument(
+        '--vector-source',
+        default=VECTOR_SOURCE_SQL_ARRAY,
+        choices=[VECTOR_SOURCE_SQL_ARRAY, VECTOR_SOURCE_PGVECTOR_EXACT],
+        help='Vector candidate source used by the hybrid comparison path.',
+    )
+    parser.add_argument(
         '--seed',
         type=int,
         default=oracle.DEFAULT_SEED,
@@ -151,47 +159,96 @@ def recreate_database(admin_dsn: str, database: str) -> None:
 def load_documents(
     cur: psycopg.Cursor[Any],
     docs: list[oracle.Document],
+    vector_source: str,
 ) -> dict[str, Any]:
     cur.execute('CREATE EXTENSION psql_bm25s')
+    if vector_source == VECTOR_SOURCE_PGVECTOR_EXACT:
+        cur.execute('CREATE EXTENSION IF NOT EXISTS vector')
     cur.execute('CREATE SCHEMA bench')
-    cur.execute(
-        """
-        CREATE TABLE bench.docs (
-            id integer PRIMARY KEY,
-            title_tokens text[] NOT NULL,
-            body_tokens text[] NOT NULL,
-            vector real[] NOT NULL,
-            year integer NOT NULL,
-            category text NOT NULL
-        )
-        """
-    )
     active_docs = oracle.active_documents(docs)
-    started = time.perf_counter()
-    cur.executemany(
-        """
-        INSERT INTO bench.docs (
-            id,
-            title_tokens,
-            body_tokens,
-            vector,
-            year,
-            category
+    vector_dim = len(active_docs[0].vector) if active_docs else 0
+    if vector_source == VECTOR_SOURCE_PGVECTOR_EXACT:
+        cur.execute(
+            sql.SQL(
+                """
+                CREATE TABLE bench.docs (
+                    id integer PRIMARY KEY,
+                    title_tokens text[] NOT NULL,
+                    body_tokens text[] NOT NULL,
+                    vector real[] NOT NULL,
+                    embedding vector({vector_dim}) NOT NULL,
+                    year integer NOT NULL,
+                    category text NOT NULL
+                )
+                """
+            ).format(vector_dim=sql.Literal(vector_dim))
         )
-        VALUES (%s, %s, %s, %s, %s, %s)
-        """,
-        [
-            (
-                doc.doc_id,
-                list(doc.title_tokens),
-                list(doc.body_tokens),
-                list(doc.vector),
-                doc.year,
-                doc.category,
+    else:
+        cur.execute(
+            """
+            CREATE TABLE bench.docs (
+                id integer PRIMARY KEY,
+                title_tokens text[] NOT NULL,
+                body_tokens text[] NOT NULL,
+                vector real[] NOT NULL,
+                year integer NOT NULL,
+                category text NOT NULL
             )
-            for doc in active_docs
-        ],
-    )
+            """
+        )
+    started = time.perf_counter()
+    if vector_source == VECTOR_SOURCE_PGVECTOR_EXACT:
+        cur.executemany(
+            """
+            INSERT INTO bench.docs (
+                id,
+                title_tokens,
+                body_tokens,
+                vector,
+                embedding,
+                year,
+                category
+            )
+            VALUES (%s, %s, %s, %s, %s::vector, %s, %s)
+            """,
+            [
+                (
+                    doc.doc_id,
+                    list(doc.title_tokens),
+                    list(doc.body_tokens),
+                    list(doc.vector),
+                    vector_literal(doc.vector),
+                    doc.year,
+                    doc.category,
+                )
+                for doc in active_docs
+            ],
+        )
+    else:
+        cur.executemany(
+            """
+            INSERT INTO bench.docs (
+                id,
+                title_tokens,
+                body_tokens,
+                vector,
+                year,
+                category
+            )
+            VALUES (%s, %s, %s, %s, %s, %s)
+            """,
+            [
+                (
+                    doc.doc_id,
+                    list(doc.title_tokens),
+                    list(doc.body_tokens),
+                    list(doc.vector),
+                    doc.year,
+                    doc.category,
+                )
+                for doc in active_docs
+            ],
+        )
     load_ms = (time.perf_counter() - started) * 1000.0
 
     started = time.perf_counter()
@@ -235,7 +292,12 @@ def load_documents(
         'title_index_bytes': title_bytes,
         'body_index_bytes': body_bytes,
         'indexed_documents': len(active_docs),
+        'vector_source': vector_source,
     }
+
+
+def vector_literal(values: tuple[float, ...]) -> str:
+    return '[' + ','.join(f'{value:.9g}' for value in values) + ']'
 
 
 def query_text(query: oracle.QuerySpec) -> str:
@@ -246,6 +308,7 @@ def query_params(query: oracle.QuerySpec) -> dict[str, Any]:
     return {
         'query_text': query_text(query),
         'query_vector': list(query.query_vector),
+        'query_embedding': vector_literal(query.query_vector),
         'title_weight': query.title_weight,
         'body_weight': query.body_weight,
         'bm25_weight': query.bm25_weight,
@@ -361,7 +424,43 @@ def vector_candidates_sql(candidate_k: int) -> sql.Composed:
     )
 
 
-def hybrid_score_sql(candidate_k: int) -> sql.Composed:
+def pgvector_candidates_sql(candidate_k: int) -> sql.Composed:
+    return sql.SQL(
+        """
+        SELECT public.psql_bm25s_hybrid_vector_candidate(
+            'vector',
+            scored.ctid,
+            scored.distance,
+            row_number() OVER (
+                ORDER BY scored.distance ASC, scored.id
+            )::int4,
+            %(vector_weight)s::real,
+            'minmax'
+        ) AS c
+        FROM (
+            SELECT
+                d.ctid,
+                d.id,
+                (d.embedding <=> %(query_embedding)s::vector)::real
+                    AS distance
+            FROM bench.docs AS d
+            WHERE {filter_clause}
+        ) AS scored
+        ORDER BY scored.distance ASC, scored.id
+        LIMIT {candidate_k}
+        """
+    ).format(
+        filter_clause=filter_sql('d'),
+        candidate_k=sql.Literal(candidate_k),
+    )
+
+
+def hybrid_score_sql(candidate_k: int, vector_source: str) -> sql.Composed:
+    vector_candidates = (
+        pgvector_candidates_sql(candidate_k)
+        if vector_source == VECTOR_SOURCE_PGVECTOR_EXACT
+        else vector_candidates_sql(candidate_k)
+    )
     return sql.SQL(
         """
         WITH title_candidates AS (
@@ -418,7 +517,7 @@ def hybrid_score_sql(candidate_k: int) -> sql.Composed:
     ).format(
         candidate_k=sql.Literal(candidate_k),
         filter_clause=filter_sql('d'),
-        vector_candidates=vector_candidates_sql(candidate_k),
+        vector_candidates=vector_candidates,
     )
 
 
@@ -507,9 +606,10 @@ def run_postgres_benchmark(
     exact_results: dict[str, oracle.QueryResult],
     candidate_ks: list[int],
     repeats: int,
+    vector_source: str,
 ) -> dict[str, Any]:
     with conn.cursor() as cur:
-        setup = load_documents(cur, docs)
+        setup = load_documents(cur, docs, vector_source)
         cur.execute(
             """
             SELECT extversion
@@ -530,7 +630,7 @@ def run_postgres_benchmark(
                 ),
                 'hybrid_score_minmax': run_variant(
                     cur,
-                    hybrid_score_sql(candidate_k),
+                    hybrid_score_sql(candidate_k, vector_source),
                     queries,
                     exact_results,
                     repeats,
@@ -588,6 +688,7 @@ def main() -> None:
                 exact_results,
                 candidate_ks,
                 repeats=args.repeats,
+                vector_source=args.vector_source,
             )
     finally:
         if not args.keep_database:
@@ -612,6 +713,7 @@ def main() -> None:
                 'repeats': args.repeats,
                 'seed': args.seed,
                 'database': args.database,
+                'vector_source': args.vector_source,
             },
         },
         'oracle': oracle_payload,

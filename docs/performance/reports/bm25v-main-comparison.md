@@ -47,6 +47,7 @@ python3 scripts/benchmark_bm25v_compare_main.py \
   --branch-ref HEAD \
   --install-command 'make clean && make install' \
   --docs 1000 \
+  --vector-source pgvector-exact \
   --candidate-ks 10,50 \
   --repeats 3
 ```
@@ -64,6 +65,7 @@ No-install smoke result:
 - documents: `100`
 - candidate windows: `10`
 - repeats: `1`
+- vector source: `sql-array`
 - install command: none
 
 Observed comparison:
@@ -81,5 +83,6 @@ proves that the comparison machinery works.
 
 Use install-command mode for real extension-level comparisons when BM25v starts
 changing executable extension code. For the current design branch, the next
-research step is still to add a VectorChord-backed vector source baseline and
-then prototype exact internal fusion outside a new index access method.
+research step is still to add a VectorChord-backed vector source baseline.
+The runner already supports `--vector-source pgvector-exact`, which should be
+used as the exact dense-vector control when VectorChord ANN recall is evaluated.
