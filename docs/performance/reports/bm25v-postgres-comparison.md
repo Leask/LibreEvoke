@@ -82,6 +82,8 @@ python3 scripts/benchmark_bm25v_postgres.py \
 
 ## Medium Smoke Results
 
+### SQL Array Vector Source
+
 Environment:
 
 - host: `Flora`
@@ -102,6 +104,27 @@ Observed query comparison:
 | `50` | BM25 fusion | `0.3744 ms` | `0.5478 ms` | `0.1200` | `0.6117` | `5/5` |
 | `50` | hybrid score-minmax | `2.2613 ms` | `2.9252 ms` | `0.3000` | `0.7905` | `5/5` |
 
+### VectorChord RQ Vector Source
+
+Local setup:
+
+- installed VectorChord: `vchord 1.1.1`
+- installed pgvector: `vector 0.8.2`
+- PostgreSQL preload: `shared_preload_libraries = 'vchord'`
+- documents requested: `1000`
+- indexed active documents: `999`
+- VectorChord index size: `475,136 bytes`
+- VectorChord index build time: `9.160 ms`
+
+Observed query comparison:
+
+| candidate_k | path | mean latency | p95 latency | mean recall@k | mean NDCG@k | queries with misses |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| `10` | BM25 fusion | `0.4300 ms` | `0.8654 ms` | `0.0600` | `0.4994` | `5/5` |
+| `10` | hybrid score-minmax | `0.9668 ms` | `1.4016 ms` | `0.2000` | `0.6681` | `5/5` |
+| `50` | BM25 fusion | `0.3908 ms` | `0.5162 ms` | `0.1200` | `0.6040` | `5/5` |
+| `50` | hybrid score-minmax | `1.3580 ms` | `1.6539 ms` | `0.3000` | `0.7905` | `5/5` |
+
 ## Interpretation
 
 The result is intentionally not a quality claim for BM25v. It validates the
@@ -120,16 +143,17 @@ production semantic embedding distribution.
 
 - Vector scoring can use PostgreSQL `real[]` cosine distance, exact pgvector
   `<=>` distance, or a VectorChord `vchordrq` source when `vchord` is installed.
-- The local development machine used for this report has `pgvector` but not
-  `vchord`, so `vectorchord-rq` is wired but not locally measured here.
+- The local development machine used for this report has `vchord 1.1.1`
+  installed and verified through the `vectorchord-rq` source.
 - Real BEIR semantic vectors or production embeddings are not wired yet.
 
 ## Next Step
 
-Branch-versus-`main` regression automation now exists. The remaining Phase 0
-gate is a real VectorChord-backed measurement on a machine where `vchord` is
-installed:
+Branch-versus-`main` regression automation and a local VectorChord-backed
+measurement now exist. The remaining Phase 0 work is to move from synthetic
+vectors to realistic embedding baselines:
 
 - keep `sql-array` and `pgvector-exact` as deterministic controls;
-- compare VectorChord ANN recall against the exact pgvector source;
+- compare VectorChord ANN recall against exact pgvector on realistic vectors;
+- add production-like arXiv/PubMed/policy query slices when available;
 - only then use the harness as the gate for Phase 1 internal fusion.

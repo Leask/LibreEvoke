@@ -477,7 +477,7 @@ Recommended deliverables:
 8. comparison runner for current branch versus `main` (implemented)
 9. exact pgvector dense-vector control source (implemented)
 10. optional VectorChord-backed dense-vector candidate source (implemented,
-    pending measurement on a host with `vchord` installed)
+    locally measured with `vchord 1.1.1`)
 11. documentation under `docs/performance` once the first real results exist
     (implemented)
 
