@@ -82,6 +82,38 @@ def test_adaptive_window_reaches_exact_oracle() -> None:
     )
 
 
+def test_stable_adaptive_window_reports_stop_reason() -> None:
+    docs = oracle.make_fixture(200, oracle.DEFAULT_SEED)
+    stats = oracle.build_bm25_stats(docs)
+    query = oracle.make_queries(10)[0]
+    exact = oracle.exact_oracle(
+        docs,
+        query,
+        stats,
+        oracle.DEFAULT_VECTOR_METRIC,
+    )
+    adaptive = oracle.stable_adaptive_candidate_window(
+        docs,
+        query,
+        stats,
+        initial_candidate_k=3,
+        max_candidate_k=200,
+        growth_factor=2.0,
+        stable_rounds_required=1,
+        exact=exact,
+        vector_metric=oracle.DEFAULT_VECTOR_METRIC,
+    )
+
+    assert_true(
+        adaptive.stop_reason in {'stable_topk', 'max_candidate_k'},
+        'stable adaptive window should report a production-like stop reason',
+    )
+    assert_true(
+        adaptive.final_candidate_k >= adaptive.initial_candidate_k,
+        'stable adaptive final candidate_k should not shrink',
+    )
+
+
 def test_filtered_query_contract() -> None:
     docs = oracle.make_fixture(200, oracle.DEFAULT_SEED)
     stats = oracle.build_bm25_stats(docs)
@@ -570,6 +602,7 @@ def test_fixed_internal_fusion_vector_only_l2_order() -> None:
 def main() -> None:
     test_candidate_window_miss()
     test_adaptive_window_reaches_exact_oracle()
+    test_stable_adaptive_window_reports_stop_reason()
     test_filtered_query_contract()
     test_benchmark_payload_is_json_safe()
     test_fixture_jsonl_vector_only_path()

@@ -716,6 +716,11 @@ know when expansion has recovered the true top-k. Its purpose is narrower:
 measure how far fixed windows must expand on each workload before BM25v invests
 in real frontier state and certified bounds.
 
+The next harness layer adds a stable-top-k stop rule that does not inspect the
+oracle. It is still not certified, but it is production-shaped: expand the
+lexical/vector windows until the top-k remains unchanged across configured
+rounds, then measure the remaining miss rate against the oracle.
+
 ### Phase 3: Certified Fused Bounds
 
 - Add lexical block-max bounds.

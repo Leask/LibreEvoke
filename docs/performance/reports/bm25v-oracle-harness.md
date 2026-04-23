@@ -203,6 +203,18 @@ Phase 2 oracle-guided adaptive-window smoke run:
 - adaptive max final candidate_k: `80`
 - adaptive mean expansions: `2.4`
 
+Phase 2 stable-top-k adaptive-window smoke run:
+
+- command: `python3 scripts/benchmark_bm25v_oracle.py --dataset-mode synthetic --docs 1000 --query-limit 20 --candidate-ks 20,50 --repeats 3 --include-adaptive-window --include-stable-adaptive-window --adaptive-initial-k 10 --adaptive-max-k 200 --adaptive-growth-factor 2.0 --adaptive-stable-rounds 1 --output-detail summary --output /tmp/bm25v_phase2_stable_adaptive_window.json`
+- engine version: `phase2`
+- stable adaptive mean latency: `6.9496 ms`
+- stable adaptive mean recall@k: `1.0000`
+- stable adaptive mean NDCG@k: `1.0000`
+- stable adaptive mean final candidate_k: `112.0`
+- stable adaptive max final candidate_k: `160`
+- stable adaptive mean expansions: `3.4`
+- stable-top-k stop count: `5`
+
 Interpretation:
 
 - The internal-fusion prototype proves the exact top-k contract without fixed
@@ -227,6 +239,10 @@ Interpretation:
 - The adaptive-window prototype is intentionally oracle-guided. It is not the
   production Phase 2 algorithm, but it quantifies how far a fixed window must
   expand before the exact fused top-k is recovered.
+- The stable-top-k adaptive prototype does not inspect the oracle. On this
+  synthetic fixture it also recovers exact top-k, but it uses a larger final
+  candidate window. That overhead is useful: it is the first measurable price
+  of removing oracle knowledge before certified bounds exist.
 
 ## Current Limitations
 
@@ -244,6 +260,8 @@ Interpretation:
   to the current minmax exact oracle.
 - The adaptive-window prototype depends on the exact oracle for its stop
   condition; real Phase 2 still needs internal frontier state and safe bounds.
+- The stable-top-k prototype is a heuristic, not a proof. It can be evaluated
+  against the oracle, but it must not be described as certified pruning.
 
 ## Next Step
 
@@ -255,4 +273,6 @@ The next development step is to connect the Phase 1 and Phase 2 prototypes:
 - keep fixed normalization as an approximate/candidate experiment, not the
   default ranking contract;
 - replace oracle-guided adaptive-window stopping with measurable frontier
-  signals that do not depend on knowing the answer.
+  signals that do not depend on knowing the answer;
+- evolve stable-top-k into real frontier upper-bound checks before any
+  production BM25v executor uses early stopping.

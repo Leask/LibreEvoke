@@ -123,6 +123,9 @@ Current implementation status:
   expands fixed BM25/vector candidate windows until the exact oracle top-k is
   recovered or a configured maximum is reached, giving a measurable target for
   future internal frontier expansion;
+- a stable-top-k adaptive-window prototype is also implemented; it stops when
+  repeated window expansion leaves the returned top-k unchanged, so the harness
+  can measure a production-like non-certified signal against the exact oracle;
 - the first one-pass fixed-normalization variant recovers one-pass latency but
   drops FiQA recall to `0.824` against the minmax exact oracle, so it is an
   approximate experiment rather than the default exact contract;
@@ -591,7 +594,10 @@ Every benchmark result should be JSON and include at least:
     "mean_final_candidate_k": null,
     "max_final_candidate_k": null,
     "mean_expansions": null,
-    "max_expansions": null
+    "max_expansions": null,
+    "oracle_recovered_count": null,
+    "stable_topk_count": null,
+    "max_candidate_k_count": null
   },
   "maintenance": {
     "consistency": "...",
