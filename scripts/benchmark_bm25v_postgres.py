@@ -1,0 +1,626 @@
+#!/usr/bin/env python3
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import platform
+import statistics
+import time
+import uuid
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+import benchmark_bm25v_oracle as oracle
+import psycopg
+from psycopg import conninfo
+from psycopg import sql
+
+
+DEFAULT_OUTPUT = Path(
+    'docs/performance/data/diagnostics/bm25v-postgres-current.json'
+)
+DEFAULT_ADMIN_DSN = os.environ.get('PSQL_BM25S_BENCH_DSN', 'dbname=postgres')
+DEFAULT_DATABASE = 'psql_bm25s_bm25v_bench'
+DEFAULT_CANDIDATE_KS = '10,50,100'
+DEFAULT_REPEATS = 5
+DEFAULT_DOCS = 5000
+DEFAULT_TOP_K = 10
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description='Compare current PostgreSQL hybrid paths with BM25v oracle.'
+    )
+    parser.add_argument(
+        '--admin-dsn',
+        default=DEFAULT_ADMIN_DSN,
+        help='PostgreSQL DSN used to create the isolated benchmark database.',
+    )
+    parser.add_argument(
+        '--database',
+        default=DEFAULT_DATABASE,
+        help='Isolated benchmark database name. It is dropped and recreated.',
+    )
+    parser.add_argument(
+        '--dataset-mode',
+        default='synthetic',
+        choices=['synthetic', 'beir'],
+        help='Use the deterministic synthetic fixture or a local BEIR jsonl.',
+    )
+    parser.add_argument(
+        '--beir-dir',
+        type=Path,
+        default=oracle.DEFAULT_BEIR_DIR,
+        help='Directory containing BEIR dataset subdirectories.',
+    )
+    parser.add_argument(
+        '--beir-dataset',
+        default=oracle.DEFAULT_BEIR_DATASET,
+        help='BEIR dataset name used when --dataset-mode=beir.',
+    )
+    parser.add_argument(
+        '--query-limit',
+        type=int,
+        default=oracle.DEFAULT_QUERY_LIMIT,
+        help='Maximum BEIR queries to load in BEIR mode.',
+    )
+    parser.add_argument(
+        '--docs',
+        type=int,
+        default=DEFAULT_DOCS,
+        help='Synthetic document count or BEIR document limit.',
+    )
+    parser.add_argument(
+        '--k',
+        type=int,
+        default=DEFAULT_TOP_K,
+        help='Top-k for all generated queries.',
+    )
+    parser.add_argument(
+        '--candidate-ks',
+        default=DEFAULT_CANDIDATE_KS,
+        help='Comma-separated candidate window sizes to test.',
+    )
+    parser.add_argument(
+        '--repeats',
+        type=int,
+        default=DEFAULT_REPEATS,
+        help='Repeated timing runs per query and candidate count.',
+    )
+    parser.add_argument(
+        '--seed',
+        type=int,
+        default=oracle.DEFAULT_SEED,
+        help='Seed for deterministic generated rows.',
+    )
+    parser.add_argument(
+        '--keep-database',
+        action='store_true',
+        help='Leave the isolated benchmark database in place after the run.',
+    )
+    parser.add_argument(
+        '--output',
+        type=Path,
+        default=DEFAULT_OUTPUT,
+        help='JSON output path.',
+    )
+    return parser.parse_args()
+
+
+def target_dsn(admin_dsn: str, database: str) -> str:
+    params = conninfo.conninfo_to_dict(admin_dsn)
+    params['dbname'] = database
+    return conninfo.make_conninfo('', **params)
+
+
+def quote_database_name(database: str) -> sql.Composed:
+    return sql.SQL('{}').format(sql.Identifier(database))
+
+
+def drop_database(cur: psycopg.Cursor[Any], database: str) -> None:
+    cur.execute(
+        """
+        SELECT pg_terminate_backend(pid)
+        FROM pg_stat_activity
+        WHERE datname = %s
+          AND pid <> pg_backend_pid()
+        """,
+        (database,),
+    )
+    cur.execute(
+        sql.SQL('DROP DATABASE IF EXISTS {}').format(
+            quote_database_name(database),
+        )
+    )
+
+
+def recreate_database(admin_dsn: str, database: str) -> None:
+    with psycopg.connect(admin_dsn, autocommit=True) as conn:
+        with conn.cursor() as cur:
+            drop_database(cur, database)
+            cur.execute(
+                sql.SQL('CREATE DATABASE {}').format(
+                    quote_database_name(database),
+                )
+            )
+
+
+def load_documents(
+    cur: psycopg.Cursor[Any],
+    docs: list[oracle.Document],
+) -> dict[str, Any]:
+    cur.execute('CREATE EXTENSION psql_bm25s')
+    cur.execute('CREATE SCHEMA bench')
+    cur.execute(
+        """
+        CREATE TABLE bench.docs (
+            id integer PRIMARY KEY,
+            title_tokens text[] NOT NULL,
+            body_tokens text[] NOT NULL,
+            vector real[] NOT NULL,
+            year integer NOT NULL,
+            category text NOT NULL
+        )
+        """
+    )
+    active_docs = oracle.active_documents(docs)
+    started = time.perf_counter()
+    cur.executemany(
+        """
+        INSERT INTO bench.docs (
+            id,
+            title_tokens,
+            body_tokens,
+            vector,
+            year,
+            category
+        )
+        VALUES (%s, %s, %s, %s, %s, %s)
+        """,
+        [
+            (
+                doc.doc_id,
+                list(doc.title_tokens),
+                list(doc.body_tokens),
+                list(doc.vector),
+                doc.year,
+                doc.category,
+            )
+            for doc in active_docs
+        ],
+    )
+    load_ms = (time.perf_counter() - started) * 1000.0
+
+    started = time.perf_counter()
+    cur.execute(
+        """
+        CREATE INDEX title_tokens_bm25_idx
+        ON bench.docs USING psql_bm25s (title_tokens)
+        WITH (
+            method = 'lucene',
+            idf_method = 'lucene',
+            consistency = 'manual',
+            create_empty_token = true
+        )
+        """
+    )
+    cur.execute(
+        """
+        CREATE INDEX body_tokens_bm25_idx
+        ON bench.docs USING psql_bm25s (body_tokens)
+        WITH (
+            method = 'lucene',
+            idf_method = 'lucene',
+            consistency = 'manual',
+            create_empty_token = true
+        )
+        """
+    )
+    index_build_ms = (time.perf_counter() - started) * 1000.0
+    cur.execute('ANALYZE bench.docs')
+    cur.execute(
+        """
+        SELECT
+            pg_relation_size('bench.title_tokens_bm25_idx'::regclass),
+            pg_relation_size('bench.body_tokens_bm25_idx'::regclass)
+        """
+    )
+    title_bytes, body_bytes = cur.fetchone()
+    return {
+        'load_ms': load_ms,
+        'index_build_ms': index_build_ms,
+        'title_index_bytes': title_bytes,
+        'body_index_bytes': body_bytes,
+        'indexed_documents': len(active_docs),
+    }
+
+
+def query_text(query: oracle.QuerySpec) -> str:
+    return ' '.join(query.query_tokens)
+
+
+def query_params(query: oracle.QuerySpec) -> dict[str, Any]:
+    return {
+        'query_text': query_text(query),
+        'query_vector': list(query.query_vector),
+        'title_weight': query.title_weight,
+        'body_weight': query.body_weight,
+        'bm25_weight': query.bm25_weight,
+        'vector_weight': query.vector_weight,
+        'year_start': query.year_start,
+        'year_end': query.year_end,
+        'category': query.category,
+    }
+
+
+def filter_sql(alias: str = 'd') -> sql.SQL:
+    return sql.SQL(
+        """
+        (%(year_start)s::integer IS NULL OR {alias}.year >= %(year_start)s)
+        AND (%(year_end)s::integer IS NULL OR {alias}.year < %(year_end)s)
+        AND (%(category)s::text IS NULL OR {alias}.category = %(category)s)
+        """
+    ).format(alias=sql.Identifier(alias))
+
+
+def bm25_fusion_sql(candidate_k: int) -> sql.Composed:
+    return sql.SQL(
+        """
+        WITH hits AS (
+            SELECT *
+            FROM public.psql_bm25s_fusion_query(
+                ARRAY[
+                    'bench.title_tokens_bm25_idx'::regclass,
+                    'bench.body_tokens_bm25_idx'::regclass
+                ],
+                %(query_text)s,
+                ARRAY[
+                    (%(title_weight)s::real * %(bm25_weight)s::real),
+                    (%(body_weight)s::real * %(bm25_weight)s::real)
+                ]::real[],
+                %(k)s::int4,
+                {candidate_k}::int4,
+                NULL::real[]
+            )
+        )
+        SELECT
+            d.id,
+            h.score
+        FROM hits AS h
+        JOIN bench.docs AS d ON d.ctid = h.ctid
+        WHERE {filter_clause}
+        ORDER BY h.score DESC, d.id
+        LIMIT %(k)s
+        """
+    ).format(
+        candidate_k=sql.Literal(candidate_k),
+        filter_clause=filter_sql('d'),
+    )
+
+
+def vector_candidates_sql(candidate_k: int) -> sql.Composed:
+    return sql.SQL(
+        """
+        SELECT public.psql_bm25s_hybrid_vector_candidate(
+            'vector',
+            scored.ctid,
+            scored.distance,
+            row_number() OVER (
+                ORDER BY scored.distance ASC, scored.id
+            )::int4,
+            %(vector_weight)s::real,
+            'minmax'
+        ) AS c
+        FROM (
+            SELECT
+                d.ctid,
+                d.id,
+                (
+                    1.0 - COALESCE(
+                        (
+                            SELECT
+                                SUM(
+                                    d.vector[i]::float8 *
+                                    q.query_vector[i]::float8
+                                ) /
+                                NULLIF(
+                                    SQRT(
+                                        SUM(
+                                            d.vector[i]::float8 *
+                                            d.vector[i]::float8
+                                        )
+                                    ) *
+                                    SQRT(
+                                        SUM(
+                                            q.query_vector[i]::float8 *
+                                            q.query_vector[i]::float8
+                                        )
+                                    ),
+                                    0.0
+                                )
+                            FROM generate_subscripts(d.vector, 1) AS s(i)
+                        ),
+                        0.0
+                    )
+                )::real AS distance
+            FROM bench.docs AS d
+            CROSS JOIN (
+                SELECT %(query_vector)s::real[] AS query_vector
+            ) AS q
+            WHERE {filter_clause}
+        ) AS scored
+        ORDER BY scored.distance ASC, scored.id
+        LIMIT {candidate_k}
+        """
+    ).format(
+        filter_clause=filter_sql('d'),
+        candidate_k=sql.Literal(candidate_k),
+    )
+
+
+def hybrid_score_sql(candidate_k: int) -> sql.Composed:
+    return sql.SQL(
+        """
+        WITH title_candidates AS (
+            SELECT c
+            FROM public.psql_bm25s_hybrid_bm25_candidates(
+                'title',
+                'bench.title_tokens_bm25_idx'::regclass,
+                %(query_text)s,
+                (%(title_weight)s::real * %(bm25_weight)s::real),
+                {candidate_k}::int4,
+                'minmax'
+            ) AS c
+            JOIN bench.docs AS d ON d.ctid = (c).ctid
+            WHERE {filter_clause}
+        ),
+        body_candidates AS (
+            SELECT c
+            FROM public.psql_bm25s_hybrid_bm25_candidates(
+                'body',
+                'bench.body_tokens_bm25_idx'::regclass,
+                %(query_text)s,
+                (%(body_weight)s::real * %(bm25_weight)s::real),
+                {candidate_k}::int4,
+                'minmax'
+            ) AS c
+            JOIN bench.docs AS d ON d.ctid = (c).ctid
+            WHERE {filter_clause}
+        ),
+        vector_candidates AS (
+            {vector_candidates}
+        ),
+        hits AS (
+            SELECT *
+            FROM public.psql_bm25s_hybrid_fuse_candidates(
+                ARRAY(
+                    SELECT c FROM title_candidates
+                    UNION ALL
+                    SELECT c FROM body_candidates
+                    UNION ALL
+                    SELECT c FROM vector_candidates
+                ),
+                %(k)s::int4,
+                'score'
+            )
+        )
+        SELECT
+            d.id,
+            h.score
+        FROM hits AS h
+        JOIN bench.docs AS d ON d.ctid = h.ctid
+        ORDER BY h.score DESC, d.id
+        LIMIT %(k)s
+        """
+    ).format(
+        candidate_k=sql.Literal(candidate_k),
+        filter_clause=filter_sql('d'),
+        vector_candidates=vector_candidates_sql(candidate_k),
+    )
+
+
+def summarize_latencies(values: list[float]) -> dict[str, float | int]:
+    return oracle.summarize_latencies(values)
+
+
+def fetch_ids(
+    cur: psycopg.Cursor[Any],
+    query_sql: sql.Composed,
+    query: oracle.QuerySpec,
+) -> tuple[list[int], list[float]]:
+    params = {
+        **query_params(query),
+        'k': query.k,
+    }
+    cur.execute(query_sql, params)
+    rows = cur.fetchall()
+    return [int(row[0]) for row in rows], [float(row[1]) for row in rows]
+
+
+def quality_for_ids(
+    exact: oracle.QueryResult,
+    ids: list[int],
+) -> dict[str, Any]:
+    by_id = {hit.doc_id: hit for hit in exact.all_hits}
+    hits = [by_id[doc_id] for doc_id in ids if doc_id in by_id]
+    candidate = oracle.CandidateWindowResult(
+        query_name=exact.query_name,
+        candidate_k=len(ids),
+        k=exact.k,
+        hits=hits,
+        candidate_ids=ids,
+        bm25_candidate_ids=[],
+        vector_candidate_ids=[],
+        elapsed_ms=0.0,
+    )
+    return oracle.quality_metrics(exact, candidate)
+
+
+def aggregate_quality(metrics: list[dict[str, Any]]) -> dict[str, Any]:
+    return oracle.aggregate_quality(metrics)
+
+
+def run_variant(
+    cur: psycopg.Cursor[Any],
+    variant_sql: sql.Composed,
+    queries: list[oracle.QuerySpec],
+    exact_results: dict[str, oracle.QueryResult],
+    repeats: int,
+) -> dict[str, Any]:
+    latencies: list[float] = []
+    per_query: dict[str, Any] = {}
+    metrics: list[dict[str, Any]] = []
+    for query in queries:
+        first_ids: list[int] | None = None
+        first_scores: list[float] | None = None
+        for attempt in range(repeats):
+            started = time.perf_counter()
+            ids, scores = fetch_ids(cur, variant_sql, query)
+            elapsed_ms = (time.perf_counter() - started) * 1000.0
+            latencies.append(elapsed_ms)
+            if attempt == 0:
+                first_ids = ids
+                first_scores = scores
+        assert first_ids is not None
+        assert first_scores is not None
+        quality = quality_for_ids(exact_results[query.name], first_ids)
+        metrics.append(quality)
+        per_query[query.name] = {
+            'quality': quality,
+            'ids': first_ids,
+            'scores': [round(value, 8) for value in first_scores],
+        }
+    return {
+        'query': summarize_latencies(latencies),
+        'quality': aggregate_quality(metrics),
+        'queries': per_query,
+    }
+
+
+def run_postgres_benchmark(
+    conn: psycopg.Connection[Any],
+    docs: list[oracle.Document],
+    queries: list[oracle.QuerySpec],
+    exact_results: dict[str, oracle.QueryResult],
+    candidate_ks: list[int],
+    repeats: int,
+) -> dict[str, Any]:
+    with conn.cursor() as cur:
+        setup = load_documents(cur, docs)
+        cur.execute(
+            """
+            SELECT extversion
+            FROM pg_extension
+            WHERE extname = 'psql_bm25s'
+            """
+        )
+        extension_version = cur.fetchone()[0]
+        variants: dict[str, Any] = {}
+        for candidate_k in candidate_ks:
+            variants[str(candidate_k)] = {
+                'bm25_fusion': run_variant(
+                    cur,
+                    bm25_fusion_sql(candidate_k),
+                    queries,
+                    exact_results,
+                    repeats,
+                ),
+                'hybrid_score_minmax': run_variant(
+                    cur,
+                    hybrid_score_sql(candidate_k),
+                    queries,
+                    exact_results,
+                    repeats,
+                ),
+            }
+    return {
+        'extension_version': extension_version,
+        'setup': setup,
+        'candidate_windows': variants,
+    }
+
+
+def load_dataset(args: argparse.Namespace) -> tuple[
+    list[oracle.Document],
+    list[oracle.QuerySpec],
+    str,
+]:
+    if args.dataset_mode == 'beir':
+        docs, queries, dataset_name = oracle.load_beir_fixture(
+            args.beir_dir,
+            args.beir_dataset,
+            args.docs,
+            args.query_limit,
+        )
+        return docs, [replace(query, k=args.k) for query in queries], dataset_name
+    docs = oracle.make_fixture(args.docs, args.seed)
+    return docs, oracle.make_queries(args.k), 'bm25v_deterministic_fixture'
+
+
+def main() -> None:
+    args = parse_args()
+    candidate_ks = oracle.parse_candidate_ks(args.candidate_ks)
+    docs, queries, dataset_name = load_dataset(args)
+
+    oracle_payload = oracle.run_benchmark(
+        docs,
+        queries,
+        candidate_ks,
+        repeats=args.repeats,
+    )
+    stats = oracle.build_bm25_stats(docs)
+    exact_results = {
+        query.name: oracle.exact_oracle(docs, query, stats)
+        for query in queries
+    }
+
+    recreate_database(args.admin_dsn, args.database)
+    benchmark_dsn = target_dsn(args.admin_dsn, args.database)
+    try:
+        with psycopg.connect(benchmark_dsn, autocommit=True) as conn:
+            postgres_payload = run_postgres_benchmark(
+                conn,
+                docs,
+                queries,
+                exact_results,
+                candidate_ks,
+                repeats=args.repeats,
+            )
+    finally:
+        if not args.keep_database:
+            with psycopg.connect(args.admin_dsn, autocommit=True) as conn:
+                with conn.cursor() as cur:
+                    drop_database(cur, args.database)
+
+    payload = {
+        'run_id': str(uuid.uuid4()),
+        'git_commit': oracle.run_git(['rev-parse', 'HEAD']),
+        'branch': oracle.run_git(['branch', '--show-current']),
+        'started_at': oracle.datetime.now(oracle.timezone.utc).isoformat(),
+        'host': platform.node(),
+        'platform': platform.platform(),
+        'python': platform.python_version(),
+        'dataset': oracle.dataset_payload(docs, queries, dataset_name),
+        'engine': {
+            'name': 'bm25v_postgres_comparison',
+            'version': 'phase0',
+            'parameters': {
+                'candidate_ks': candidate_ks,
+                'repeats': args.repeats,
+                'seed': args.seed,
+                'database': args.database,
+            },
+        },
+        'oracle': oracle_payload,
+        'postgres': postgres_payload,
+    }
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(json.dumps(payload, indent=2) + '\n', 'utf-8')
+    print(json.dumps(payload, indent=2))
+
+
+if __name__ == '__main__':
+    main()

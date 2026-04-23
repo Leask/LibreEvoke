@@ -7,6 +7,9 @@ Branch: `bm25v`
 Phase 0 smoke report:
 [docs/performance/reports/bm25v-oracle-harness.md](docs/performance/reports/bm25v-oracle-harness.md)
 
+Phase 0 PostgreSQL comparison report:
+[docs/performance/reports/bm25v-postgres-comparison.md](docs/performance/reports/bm25v-postgres-comparison.md)
+
 ## Purpose
 
 BM25v should not move into implementation until the benchmark and oracle layer
@@ -462,12 +465,14 @@ The first code step should be a benchmark/oracle harness, not BM25v indexing.
 Recommended deliverables:
 
 1. `scripts/benchmark_bm25v_oracle.py` (implemented)
-2. deterministic Tier 0 fixture (implemented)
-3. Tier 1 BEIR-based local benchmark with synthetic vectors (implemented)
-4. exact fused oracle implementation (implemented)
-5. JSON output compatible with this guide (implemented)
-6. comparison runner for current branch versus `main` (pending)
-7. documentation under `docs/performance` once the first real results exist
+2. `scripts/benchmark_bm25v_postgres.py` (implemented)
+3. deterministic Tier 0 fixture (implemented)
+4. Tier 1 BEIR-based local benchmark with synthetic vectors (implemented)
+5. exact fused oracle implementation (implemented)
+6. JSON output compatible with this guide (implemented)
+7. PostgreSQL comparison runner for current branch behavior (implemented)
+8. comparison runner for current branch versus `main` (pending)
+9. documentation under `docs/performance` once the first real results exist
    (implemented)
 
 The first benchmark should prove:

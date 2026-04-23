@@ -65,8 +65,14 @@ The initial executable harness is now available as
 `scripts/benchmark_bm25v_oracle.py`, with a focused smoke report at
 [docs/performance/reports/bm25v-oracle-harness.md](docs/performance/reports/bm25v-oracle-harness.md).
 It proves the exact fused-oracle contract on deterministic synthetic data and a
-BEIR-backed local slice. The remaining Phase 0 work is to wire PostgreSQL
-baselines and branch-versus-`main` comparison before Phase 1 implementation.
+BEIR-backed local slice.
+
+The first PostgreSQL-backed comparison runner is also available as
+`scripts/benchmark_bm25v_postgres.py`, with a focused smoke report at
+[docs/performance/reports/bm25v-postgres-comparison.md](docs/performance/reports/bm25v-postgres-comparison.md).
+It measures the current PostgreSQL BM25 fusion and hybrid candidate-fusion
+paths against the exact oracle. The remaining Phase 0 work is
+branch-versus-`main` regression automation before Phase 1 implementation.
 
 ## Research Questions
 
