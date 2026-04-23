@@ -168,7 +168,20 @@ Buffered exact executor counters:
 - mean scored documents: `500`
 - mean exact rerank count: `500`
 - mean buffered records: `500`
+- mean raw buffer bytes: `32000`
+- mean top-k heap bytes: `320`
+- mean estimated workspace bytes: `32320`
 - passes: `1`
+
+Phase 1 workspace telemetry smoke run:
+
+- command: `python3 scripts/benchmark_bm25v_oracle.py --dataset-mode synthetic --docs 1000 --query-limit 20 --candidate-ks 20,50 --repeats 3 --include-internal-fusion --include-buffered-internal-fusion --output-detail summary --output /tmp/bm25v_phase1_workspace.json`
+- engine version: `phase1`
+- buffered exact mean latency: `2.0567 ms`
+- buffered exact mean recall@k: `1.0000`
+- buffered exact mean NDCG@k: `1.0000`
+- buffered exact mean workspace bytes: `31833.6`
+- buffered exact max workspace bytes: `64256`
 
 Interpretation:
 
@@ -188,7 +201,9 @@ Interpretation:
 - The buffered exact variant is the best current Phase 1 shape: it keeps the
   minmax exact contract, avoids rescoring documents, and returns to roughly
   materializing-oracle latency. The cost is a per-query raw-score buffer over
-  every filtered row.
+  every filtered row. The oracle now reports that workspace explicitly so the
+  C prototype can set a bounded per-query memory contract before it exposes a
+  SQL or index API.
 
 ## Current Limitations
 
@@ -200,7 +215,8 @@ Interpretation:
 - The first internal-fusion prototype is exact but not yet faster than the
   materializing oracle because current minmax fusion requires two exact passes.
 - The buffered exact prototype restores one scoring pass by storing raw scores
-  before final minmax normalization and streaming heap selection.
+  before final minmax normalization and streaming heap selection. It now also
+  records raw-buffer, top-k heap, and total estimated workspace bytes.
 - The first fixed-normalization prototype is one-pass but approximate relative
   to the current minmax exact oracle.
 

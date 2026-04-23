@@ -127,7 +127,10 @@ once, buffer raw BM25/vector components, compute minmax ranges from that
 buffer, then stream the final heap. On the same FiQA slice this keeps exact
 recall and returns to roughly materializing-oracle latency. The C prototype
 should therefore focus on a compact raw-score buffer and heap, not on fixed
-normalization as the default path.
+normalization as the default path. The benchmark harness now reports the raw
+buffer, top-k heap, and total estimated workspace bytes for this executor so
+Phase 1 can reject designs that merely move SQL materialization into a larger
+private C allocation.
 
 ## Non-Goals
 

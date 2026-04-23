@@ -470,6 +470,23 @@ def test_internal_fusion_matches_exact_oracle() -> None:
             buffered.buffered_records == len(exact.all_hits),
             'buffered internal fusion should buffer every filtered row',
         )
+        expected_memory = oracle.estimate_buffered_executor_memory(
+            len(exact.all_hits),
+            query.k,
+        )
+        assert_true(
+            buffered.raw_buffer_bytes == expected_memory['raw_buffer_bytes'],
+            'buffered raw buffer estimate should match filtered rows',
+        )
+        assert_true(
+            buffered.topk_heap_bytes == expected_memory['topk_heap_bytes'],
+            'buffered top-k heap estimate should match query k',
+        )
+        assert_true(
+            buffered.estimated_workspace_bytes ==
+            expected_memory['estimated_workspace_bytes'],
+            'buffered workspace estimate should include buffer and heap',
+        )
         assert_true(
             buffered.passes == 1,
             'buffered internal fusion should score documents once',

@@ -49,6 +49,8 @@ VALID_VECTOR_METRICS = {'cosine', 'l2', 'ip'}
 DEFAULT_OUTPUT_DETAIL = 'full'
 VALID_OUTPUT_DETAILS = ('full', 'summary')
 DEFAULT_BM25_FIXED_PIVOT = 8.0
+BM25V_BUFFERED_RECORD_BYTES = 64
+BM25V_TOPK_HEAP_ENTRY_BYTES = 32
 
 
 @dataclass(frozen=True)
@@ -136,6 +138,9 @@ class InternalFusionResult:
     exact_rerank_count: int
     passes: int
     buffered_records: int = 0
+    raw_buffer_bytes: int = 0
+    topk_heap_bytes: int = 0
+    estimated_workspace_bytes: int = 0
 
 
 def validate_vector_metric(value: str) -> str:
@@ -525,6 +530,21 @@ def normalize_range_value(
     return (max_value - value) / scale
 
 
+def estimate_buffered_executor_memory(
+    buffered_records: int,
+    k: int,
+) -> dict[str, int]:
+    raw_buffer_bytes = max(buffered_records, 0) * BM25V_BUFFERED_RECORD_BYTES
+    topk_heap_bytes = max(k, 0) * BM25V_TOPK_HEAP_ENTRY_BYTES
+    return {
+        'buffered_record_bytes': BM25V_BUFFERED_RECORD_BYTES,
+        'topk_heap_entry_bytes': BM25V_TOPK_HEAP_ENTRY_BYTES,
+        'raw_buffer_bytes': raw_buffer_bytes,
+        'topk_heap_bytes': topk_heap_bytes,
+        'estimated_workspace_bytes': raw_buffer_bytes + topk_heap_bytes,
+    }
+
+
 def raw_components_for_doc(
     doc: Document,
     query: QuerySpec,
@@ -722,6 +742,7 @@ def internal_fusion_buffered(
         key=lambda hit: (-hit.score, hit.doc_id),
     )
     elapsed_ms = (time.perf_counter() - started) * 1000.0
+    memory = estimate_buffered_executor_memory(len(raw_records), query.k)
     return InternalFusionResult(
         query_name=query.name,
         k=query.k,
@@ -732,6 +753,9 @@ def internal_fusion_buffered(
         exact_rerank_count=len(raw_records),
         passes=1,
         buffered_records=len(raw_records),
+        raw_buffer_bytes=memory['raw_buffer_bytes'],
+        topk_heap_bytes=memory['topk_heap_bytes'],
+        estimated_workspace_bytes=memory['estimated_workspace_bytes'],
     )
 
 
@@ -1665,6 +1689,10 @@ def aggregate_executor(metrics: list[dict[str, int]]) -> dict[str, float | int]:
             'mean_scored_documents': 0.0,
             'mean_exact_rerank_count': 0.0,
             'mean_buffered_records': 0.0,
+            'mean_raw_buffer_bytes': 0.0,
+            'mean_topk_heap_bytes': 0.0,
+            'mean_estimated_workspace_bytes': 0.0,
+            'max_estimated_workspace_bytes': 0,
             'passes': 0,
         }
     return {
@@ -1680,6 +1708,18 @@ def aggregate_executor(metrics: list[dict[str, int]]) -> dict[str, float | int]:
         'mean_buffered_records': statistics.fmean(
             metric.get('buffered_records', 0) for metric in metrics
         ),
+        'mean_raw_buffer_bytes': statistics.fmean(
+            metric.get('raw_buffer_bytes', 0) for metric in metrics
+        ),
+        'mean_topk_heap_bytes': statistics.fmean(
+            metric.get('topk_heap_bytes', 0) for metric in metrics
+        ),
+        'mean_estimated_workspace_bytes': statistics.fmean(
+            metric.get('estimated_workspace_bytes', 0) for metric in metrics
+        ),
+        'max_estimated_workspace_bytes': max(
+            metric.get('estimated_workspace_bytes', 0) for metric in metrics
+        ),
         'passes': max(metric['passes'] for metric in metrics),
     }
 
@@ -1691,6 +1731,9 @@ def internal_executor_payload(result: InternalFusionResult) -> dict[str, int]:
         'exact_rerank_count': result.exact_rerank_count,
         'passes': result.passes,
         'buffered_records': result.buffered_records,
+        'raw_buffer_bytes': result.raw_buffer_bytes,
+        'topk_heap_bytes': result.topk_heap_bytes,
+        'estimated_workspace_bytes': result.estimated_workspace_bytes,
     }
 
 
@@ -2154,6 +2197,15 @@ def main() -> None:
         ),
         include_fixed_internal_fusion=args.include_fixed_internal_fusion,
     )
+    engine_version = (
+        'phase1'
+        if (
+            args.include_internal_fusion or
+            args.include_buffered_internal_fusion or
+            args.include_fixed_internal_fusion
+        )
+        else 'phase0'
+    )
 
     payload = {
         'run_id': str(uuid.uuid4()),
@@ -2167,7 +2219,7 @@ def main() -> None:
         'dataset': dataset_payload(docs, queries, dataset_name, vector_metric),
         'engine': {
             'name': 'bm25v_oracle_python',
-            'version': 'phase0',
+            'version': engine_version,
             'parameters': {
                 'bm25_method': 'lucene_like',
                 'k1': 1.5,
@@ -2177,6 +2229,8 @@ def main() -> None:
                 'repeats': args.repeats,
                 'seed': args.seed,
                 'vector_metric': vector_metric,
+                'buffered_record_bytes': BM25V_BUFFERED_RECORD_BYTES,
+                'topk_heap_entry_bytes': BM25V_TOPK_HEAP_ENTRY_BYTES,
                 'include_internal_fusion': args.include_internal_fusion,
                 'include_buffered_internal_fusion': (
                     args.include_buffered_internal_fusion

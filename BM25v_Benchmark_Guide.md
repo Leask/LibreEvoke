@@ -113,6 +113,9 @@ Current implementation status:
 - the buffered exact internal-fusion variant keeps minmax exact quality while
   returning to roughly materializing-oracle latency by storing raw scores before
   heap selection; this is the preferred V1 C-shape candidate;
+- the buffered executor now reports a C-shaped workspace estimate
+  (`raw_buffer_bytes`, `topk_heap_bytes`, and `estimated_workspace_bytes`) so
+  Phase 1 can judge exact minmax memory cost before exposing a SQL or index API;
 - the first one-pass fixed-normalization variant recovers one-pass latency but
   drops FiQA recall to `0.824` against the minmax exact oracle, so it is an
   approximate experiment rather than the default exact contract;
@@ -569,7 +572,11 @@ Every benchmark result should be JSON and include at least:
     "candidate_count": null,
     "frontier_expansions": null,
     "exact_rerank_count": null,
-    "blocks_skipped": null
+    "blocks_skipped": null,
+    "buffered_records": null,
+    "raw_buffer_bytes": null,
+    "topk_heap_bytes": null,
+    "estimated_workspace_bytes": null
   },
   "maintenance": {
     "consistency": "...",
