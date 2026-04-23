@@ -71,13 +71,16 @@ Current implementation status:
   scripts;
 - `scripts/prepare_bm25v_standard_datasets.py` can materialize BEIR+BGE-M3
   fixtures locally;
+- the same preparation script can now materialize vector-only fixtures from
+  BigANN-style binary sources (`.fbin`, `.u8bin`, `.i8bin`) and optional
+  HDF5 inputs;
 - the first runnable standard hybrid baseline is
   `beir-scifact-bge-m3`;
 - explicit `vector_metric` support now exists in the oracle, PostgreSQL
   runner, fixture metadata, and branch-vs-main harness;
-- GIST1M, LAION 5M/100M/400M, and DEEP-1B remain pending because they still
-  need source-format ingestion and scale-budgeted local fixtures, not because
-  the harness is cosine-only anymore.
+- GIST1M, LAION 5M/100M/400M, and DEEP-1B are no longer blocked on ingestion
+  semantics; the remaining work is acquiring the public source files and
+  running scale-budgeted local fixtures.
 
 The product family should include:
 
@@ -556,8 +559,8 @@ Recommended deliverables:
     locally measured with `vchord 1.1.1`)
 11. SQL-slice source loader for database-backed fixtures (implemented)
 12. standard fixture preparation script for BEIR+BGE-M3 (implemented)
-13. profile registry for GIST/LAION/DEEP vector baselines (implemented,
-    awaiting explicit metric support)
+13. profile registry and source-format preparation path for GIST/LAION/DEEP
+    vector baselines (implemented)
 14. documentation under `docs/performance` once the first real results exist
     (implemented)
 

@@ -129,6 +129,29 @@ python3 scripts/benchmark_bm25v_postgres.py \
   --output /tmp/bm25v_scifact_vchord.json
 ```
 
+Vector-only BigANN-style fixture run:
+
+```bash
+python3 scripts/prepare_bm25v_standard_datasets.py \
+  --profile gist1m \
+  --base-file /path/to/gist/base.fbin \
+  --query-file /path/to/gist/query.fbin \
+  --docs-limit 5000 \
+  --query-limit 100 \
+  --overwrite
+
+python3 scripts/benchmark_bm25v_postgres.py \
+  --dataset-mode fixture-jsonl \
+  --fixture-docs /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard/gist1m/docs.jsonl \
+  --fixture-queries /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard/gist1m/queries.jsonl \
+  --vector-metric auto \
+  --candidate-ks 20,50 \
+  --repeats 3 \
+  --vector-source vectorchord-rq \
+  --database psql_bm25s_bm25v_gist1m_vchord \
+  --output /tmp/bm25v_gist1m_vchord.json
+```
+
 SQL-slice source run:
 
 ```bash
@@ -336,8 +359,29 @@ Observed result:
 Interpretation:
 
 - the benchmark harness is no longer implicitly cosine-only;
-- vector-only public datasets such as GIST1M and DEEP-1B are now blocked by
-  data ingestion and scale management, not by metric semantics.
+- vector-only public datasets such as GIST1M and DEEP-1B are no longer blocked
+  by metric semantics.
+
+### BigANN Fixture Smoke
+
+The standard fixture-preparation path now also supports vector-only public
+datasets backed by BigANN-style binary files. A local synthetic `gist1m`
+smoke was used to validate the end-to-end path:
+
+- source format: `.fbin`
+- resolved vector metric from fixture metadata: `l2`
+- prepared fixture rows: `3` docs / `2` queries / `2` dimensions
+- oracle `candidate_k=2`: `recall@k = 1.0`, `NDCG@k = 1.0`
+- PostgreSQL `pgvector-exact`: `recall@k = 1.0`, `NDCG@k = 1.0`
+- PostgreSQL `vectorchord-rq`: `recall@k = 1.0`, `NDCG@k = 1.0`
+
+Interpretation:
+
+- the benchmark chain can now start from public-style vector source files
+  instead of hand-authored JSON fixtures;
+- GIST1M / LAION / DEEP no longer need new harness work before measurement;
+- the remaining work is data acquisition, local storage budget, and honest
+  scale selection.
 
 ## Interpretation
 
@@ -364,8 +408,9 @@ production semantic embedding distribution.
 - Explicit `cosine`, `l2`, and `ip` vector metrics are now implemented in the
   harness and fixture metadata flow.
 - The SQL-slice loader has been measured on a real Policy CA chunk slice.
-- GIST1M, LAION, and DEEP profiles are now registered for the benchmark, but
-  they still need source-format fixture ingestion and larger local budget.
+- BigANN-style source-format fixture ingestion is now implemented for the
+  GIST1M / LAION / DEEP registry, but larger local baselines still need real
+  source files and scale budget.
 - arXiv and PubMed slices were not measured in this pass because a long-running
   `ALTER TABLE` on `commons.data_arxiv` and `commons.data_pubmed` blocked
   read sampling on `elm`.
@@ -376,8 +421,8 @@ Branch-versus-`main` regression automation, standard BEIR+BGE-M3 fixtures, and
 local VectorChord-backed measurement now exist. The remaining Phase 0 work is:
 
 - extend the standard baseline from SciFact to FiQA, Quora, and SCIDOCS;
-- add source-format fixture ingestion for GIST1M, LAION, and DEEP now that
-  explicit vector-metric support exists;
+- run real-source GIST1M / LAION / DEEP slices now that source-format fixture
+  ingestion exists;
 - keep `sql-array` and `pgvector-exact` as deterministic controls;
 - return to arXiv and PubMed SQL slices only after the standard baselines are
   stable and the remote DDL window is clear;

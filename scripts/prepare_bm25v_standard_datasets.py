@@ -11,6 +11,7 @@ from typing import Any
 
 import benchmark_bm25v_oracle as oracle
 from benchmark_beir_official import download_and_unpack_dataset
+import numpy as np
 
 
 DEFAULT_OUTPUT_ROOT = oracle.DEFAULT_FIXTURE_DIR
@@ -19,6 +20,15 @@ DEFAULT_BEIR_DIR = oracle.DEFAULT_BEIR_DIR
 DEFAULT_DOCS_LIMIT = 5000
 DEFAULT_QUERY_LIMIT = 100
 DEFAULT_BATCH_SIZE = 64
+AUTO_FILE_FORMAT = 'auto'
+VALID_FILE_FORMATS = ('auto', 'hdf5', 'fbin', 'u8bin', 'i8bin')
+HDF5_BASE_KEY = 'train'
+HDF5_QUERY_KEY = 'test'
+BIGANN_DTYPES: dict[str, Any] = {
+    'fbin': np.float32,
+    'u8bin': np.uint8,
+    'i8bin': np.int8,
+}
 
 
 @dataclass(frozen=True)
@@ -74,40 +84,40 @@ PROFILES: dict[str, DatasetProfile] = {
         family='big-ann-vector',
         source='ANN Benchmarks / Big ANN style binaries',
         vector_metric='l2',
-        status='planned',
-        note='Blocked on explicit L2 vector metric support in BM25v harness.',
+        status='ready_with_source',
+        note='Prep supported from HDF5 or BigANN binary sources.',
     ),
     'laion-5m': DatasetProfile(
         name='laion-5m',
         family='big-ann-vector',
         source='VectorChord benchmark family',
-        vector_metric='cosine_or_ip',
-        status='planned',
-        note='Needs metric-specific fixture prep and validation against source vectors.',
+        vector_metric='cosine',
+        status='ready_with_source',
+        note='Prep supported from normalized vector binaries.',
     ),
     'laion-100m': DatasetProfile(
         name='laion-100m',
         family='big-ann-vector',
         source='VectorChord benchmark family',
-        vector_metric='cosine_or_ip',
-        status='planned',
-        note='Large-scale vector baseline after metric support is explicit.',
+        vector_metric='cosine',
+        status='ready_with_source',
+        note='Prep supported from normalized vector binaries.',
     ),
     'laion-400m': DatasetProfile(
         name='laion-400m',
         family='big-ann-vector',
         source='VectorChord benchmark family',
-        vector_metric='cosine_or_ip',
-        status='planned',
-        note='Production-scale vector baseline after smaller profiles are stable.',
+        vector_metric='cosine',
+        status='ready_with_source',
+        note='Prep supported from normalized vector binaries.',
     ),
     'deep-1b': DatasetProfile(
         name='deep-1b',
         family='big-ann-vector',
         source='BIGANN',
         vector_metric='l2',
-        status='planned',
-        note='Blocked on explicit L2 vector metric support and large-host budgeting.',
+        status='ready_with_source',
+        note='Prep supported from HDF5 or BigANN binary sources.',
     ),
 }
 
@@ -174,6 +184,38 @@ def parse_args() -> argparse.Namespace:
         action='store_true',
         help='Overwrite existing fixture files if they already exist.',
     )
+    parser.add_argument(
+        '--base-file',
+        type=Path,
+        help='Base/document vector source for big-ann-vector profiles.',
+    )
+    parser.add_argument(
+        '--query-file',
+        type=Path,
+        help='Query vector source for big-ann-vector profiles.',
+    )
+    parser.add_argument(
+        '--base-format',
+        default=AUTO_FILE_FORMAT,
+        choices=VALID_FILE_FORMATS,
+        help='Input format for --base-file.',
+    )
+    parser.add_argument(
+        '--query-format',
+        default=AUTO_FILE_FORMAT,
+        choices=VALID_FILE_FORMATS,
+        help='Input format for --query-file.',
+    )
+    parser.add_argument(
+        '--hdf5-base-key',
+        default=HDF5_BASE_KEY,
+        help='Dataset key inside HDF5 used for document vectors.',
+    )
+    parser.add_argument(
+        '--hdf5-query-key',
+        default=HDF5_QUERY_KEY,
+        help='Dataset key inside HDF5 used for query vectors.',
+    )
     return parser.parse_args()
 
 
@@ -221,6 +263,190 @@ def read_beir_rows(
     corpus_rows = oracle.read_jsonl(dataset_dir / 'corpus.jsonl', docs_limit)
     query_rows = oracle.read_jsonl(dataset_dir / 'queries.jsonl', query_limit)
     return corpus_rows, query_rows
+
+
+def ensure_source_file(path: Path | None, flag_name: str) -> Path:
+    if path is None:
+        raise ValueError(f'{flag_name} is required for big-ann-vector profiles')
+    if not path.exists():
+        raise FileNotFoundError(f'{flag_name} does not exist: {path}')
+    return path
+
+
+def detect_file_format(path: Path, explicit_format: str) -> str:
+    if explicit_format != AUTO_FILE_FORMAT:
+        return explicit_format
+    suffix = path.suffix.lower()
+    if suffix in {'.hdf5', '.h5'}:
+        return 'hdf5'
+    if suffix == '.fbin':
+        return 'fbin'
+    if suffix == '.u8bin':
+        return 'u8bin'
+    if suffix == '.i8bin':
+        return 'i8bin'
+    raise ValueError(
+        f'cannot infer file format from {path}; '
+        'pass --base-format/--query-format explicitly'
+    )
+
+
+def load_bigann_binary_matrix(
+    path: Path,
+    file_format: str,
+    limit: int,
+) -> np.ndarray:
+    dtype = BIGANN_DTYPES[file_format]
+    with path.open('rb') as handle:
+        header = np.frombuffer(handle.read(8), dtype='<i4', count=2)
+    if len(header) != 2:
+        raise ValueError(f'invalid {file_format} header in {path}')
+    total, dim = int(header[0]), int(header[1])
+    if total <= 0 or dim <= 0:
+        raise ValueError(f'invalid {file_format} shape in {path}: {total}x{dim}')
+    rows = min(limit, total)
+    matrix = np.memmap(
+        path,
+        dtype=dtype,
+        mode='r',
+        offset=8,
+        shape=(total, dim),
+    )
+    return np.asarray(matrix[:rows], dtype=np.float32)
+
+
+def load_hdf5_matrix(
+    path: Path,
+    dataset_key: str,
+    limit: int,
+) -> np.ndarray:
+    try:
+        import h5py
+    except ImportError as exc:
+        raise RuntimeError(
+            'Preparing HDF5 vector fixtures requires h5py.'
+        ) from exc
+    with h5py.File(path, 'r') as handle:
+        if dataset_key not in handle:
+            raise KeyError(f'HDF5 dataset key not found: {dataset_key}')
+        dataset = handle[dataset_key]
+        rows = min(limit, int(dataset.shape[0]))
+        matrix = np.asarray(dataset[:rows], dtype=np.float32)
+    if matrix.ndim != 2:
+        raise ValueError(f'HDF5 dataset must be 2D: {path}:{dataset_key}')
+    return matrix
+
+
+def load_vector_matrix(
+    path: Path,
+    file_format: str,
+    limit: int,
+    hdf5_key: str,
+) -> np.ndarray:
+    if file_format == 'hdf5':
+        return load_hdf5_matrix(path, hdf5_key, limit)
+    return load_bigann_binary_matrix(path, file_format, limit)
+
+
+def prepare_bigann_fixture(
+    profile: DatasetProfile,
+    args: argparse.Namespace,
+) -> dict[str, Any]:
+    base_path = ensure_source_file(args.base_file, '--base-file')
+    base_format = detect_file_format(base_path, args.base_format)
+
+    query_path = args.query_file
+    if query_path is None and base_format == 'hdf5':
+        query_path = base_path
+    query_path = ensure_source_file(query_path, '--query-file')
+    query_format = detect_file_format(query_path, args.query_format)
+
+    doc_matrix = load_vector_matrix(
+        base_path,
+        base_format,
+        args.docs_limit,
+        args.hdf5_base_key,
+    )
+    query_matrix = load_vector_matrix(
+        query_path,
+        query_format,
+        args.query_limit,
+        args.hdf5_query_key,
+    )
+    if doc_matrix.size == 0 or query_matrix.size == 0:
+        raise ValueError('vector source produced no rows')
+    if doc_matrix.shape[1] != query_matrix.shape[1]:
+        raise ValueError(
+            'document/query vector dimensions do not match: '
+            f'{doc_matrix.shape[1]} vs {query_matrix.shape[1]}'
+        )
+
+    output_dir = profile_output_dir(args.output_root, profile)
+    docs_path = output_dir / 'docs.jsonl'
+    queries_path = output_dir / 'queries.jsonl'
+    metadata_path = output_dir / 'metadata.json'
+    if not args.overwrite and (
+        docs_path.exists() or queries_path.exists() or metadata_path.exists()
+    ):
+        raise FileExistsError(
+            f'{output_dir} already contains fixture files; pass --overwrite '
+            'to replace them'
+        )
+
+    docs_rows: list[dict[str, Any]] = []
+    for index, vector in enumerate(doc_matrix.tolist(), start=1):
+        docs_rows.append(
+            {
+                'doc_id': index,
+                'title': '',
+                'body': '',
+                'vector': vector,
+                'year': 2024,
+                'category': profile.name,
+                'deleted': False,
+            }
+        )
+
+    query_rows_out: list[dict[str, Any]] = []
+    for index, vector in enumerate(query_matrix.tolist(), start=1):
+        query_rows_out.append(
+            {
+                'name': f'{profile.name}_query_{index}',
+                'query_tokens': [],
+                'query_vector': vector,
+                'title_weight': 0.0,
+                'body_weight': 0.0,
+                'bm25_weight': 0.0,
+                'vector_weight': 1.0,
+                'k': args.top_k,
+            }
+        )
+
+    write_jsonl(docs_path, docs_rows)
+    write_jsonl(queries_path, query_rows_out)
+    metadata = {
+        'profile': asdict(profile),
+        'prepared_at_source': {
+            'base_file': str(base_path),
+            'query_file': str(query_path),
+            'base_format': base_format,
+            'query_format': query_format,
+            'hdf5_base_key': (
+                args.hdf5_base_key if base_format == 'hdf5' else None
+            ),
+            'hdf5_query_key': (
+                args.hdf5_query_key if query_format == 'hdf5' else None
+            ),
+        },
+        'documents': len(docs_rows),
+        'queries': len(query_rows_out),
+        'vector_dim': int(doc_matrix.shape[1]),
+        'vector_metric': profile.vector_metric,
+        'docs_path': str(docs_path),
+        'queries_path': str(queries_path),
+    }
+    metadata_path.write_text(json.dumps(metadata, indent=2) + '\n', 'utf-8')
+    return metadata
 
 
 def prepare_beir_fixture(
@@ -331,13 +557,15 @@ def main() -> None:
         print(json.dumps(profile_payload(profile), indent=2))
         return
 
-    if profile.family != 'beir-hybrid':
+    if profile.family == 'beir-hybrid':
+        metadata = prepare_beir_fixture(profile, args)
+    elif profile.family == 'big-ann-vector':
+        metadata = prepare_bigann_fixture(profile, args)
+    else:
         raise SystemExit(
             f'{profile.name} is registered but not yet implemented: '
             f'{profile.note}'
         )
-
-    metadata = prepare_beir_fixture(profile, args)
     print(json.dumps(metadata, indent=2))
 
 
