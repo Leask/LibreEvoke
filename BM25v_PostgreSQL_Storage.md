@@ -254,11 +254,13 @@ The first safe design should be conservative:
   window or after a maintenance pass confirms no active backend can reference
   them.
 
-The implemented V1 query functions materialize the selected generation while
-holding an `AccessShareLock` on the index. Explicit compaction takes
-`AccessExclusiveLock`, so it waits for active readers and cannot remove the
-selected generation during a scan. This is deliberately conservative; it avoids
-shared-memory reader counters in V1.
+The implemented V1 query functions hold an `AccessShareLock` on the index and
+stream the selected generation through bounded page-range chunks. Header and
+small quantization metadata are loaded once; record payloads are copied in
+fixed-size chunks for the two-pass upper/lower-bound scan. Explicit compaction
+takes `AccessExclusiveLock`, so it waits for active readers and cannot remove
+the selected generation during a scan. This is deliberately conservative; it
+avoids shared-memory reader counters in V1.
 
 For the production index-page design, a better model may use shared-memory
 reader counters by index OID and generation id. That should remain optional

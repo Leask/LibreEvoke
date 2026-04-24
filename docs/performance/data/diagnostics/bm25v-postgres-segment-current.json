@@ -1,5 +1,5 @@
 {
-  "created_at_unix": 1777044802.798723,
+  "created_at_unix": 1777046072.163442,
   "dataset": {
     "documents": 4096,
     "mode": "synthetic",
@@ -9,7 +9,7 @@
     "vector_dim": 64
   },
   "git_branch": "bm25v",
-  "git_commit": "5427a42829d9e24c8cb9219bd66cbd1b43ef6f19",
+  "git_commit": "f5912ec101c8a3e9d4e140b72a79533ccc7e8a81",
   "native": {
     "base_records": 4096,
     "bench": "bm25v_segment_scan_c",
@@ -18,28 +18,28 @@
     "generation_id": 1,
     "k": 10,
     "levels": 256,
-    "repeats": 3,
+    "repeats": 5,
     "scalar": {
-      "checksum": 103.05512347,
+      "checksum": 180.34646607,
       "full_vector_bytes_per_query": 6400,
       "mean_candidates": 25.0,
-      "mean_ms": 0.257333,
+      "mean_ms": 0.2554,
       "scan_bytes_per_query": 524288,
-      "scan_gib_s": 1.897466
+      "scan_gib_s": 1.911829
     },
     "simd": {
       "available": true,
       "name": "neon",
       "result": {
-        "checksum": 103.05512538,
+        "checksum": 180.34646941,
         "full_vector_bytes_per_query": 6400,
         "mean_candidates": 25.0,
-        "mean_ms": 0.116667,
+        "mean_ms": 0.1112,
         "scan_bytes_per_query": 524288,
-        "scan_gib_s": 4.185268
+        "scan_gib_s": 4.391018
       }
     },
-    "warmup": 1
+    "warmup": 2
   },
   "parameters": {
     "dataset_mode": "synthetic",
@@ -50,9 +50,9 @@
     "levels": 256,
     "query_index": 0,
     "query_limit": 5,
-    "repeats": 3,
+    "repeats": 5,
     "seed": 20260424,
-    "warmup": 1
+    "warmup": 2
   },
   "platform": {
     "machine": "arm64",
@@ -65,7 +65,7 @@
     "candidate_count": 25,
     "gate": 1.0060895772794298
   },
-  "run_id": "e3ec67bd-2207-4a8b-9866-304e3a76ba8d",
+  "run_id": "af12663f-d90e-4e97-9b15-b6725671060e",
   "sql": {
     "bytea": {
       "candidate_count": 25,
@@ -126,11 +126,13 @@
         49792,
         0
       ],
-      "mean_ms": 0.7074726551460723,
+      "mean_ms": 0.6669584196060896,
       "timings_ms": [
-        0.7854169816710055,
-        0.6920419982634485,
-        0.644958985503763
+        0.684124999679625,
+        0.5978750414215028,
+        0.586042006034404,
+        0.8237080182880163,
+        0.6430420326068997
       ]
     },
     "file": {
@@ -192,11 +194,13 @@
         49792,
         0
       ],
-      "mean_ms": 0.713541676911215,
+      "mean_ms": 0.6258083740249276,
       "timings_ms": [
-        0.9712500032037497,
-        0.613916025031358,
-        0.5554590024985373
+        0.9227909613400698,
+        0.614916963968426,
+        0.5597499548457563,
+        0.49062498146668077,
+        0.5409590085037053
       ]
     },
     "index_relation": {
@@ -237,7 +241,7 @@
         1.0060896,
         "index-relation",
         "upper-lower-bound",
-        "full-generation-scan",
+        "page-range-streaming-scan",
         39
       ],
       "inspect": [
@@ -255,17 +259,19 @@
         256,
         311936,
         39,
-        109564,
+        109612,
         41
       ],
-      "mean_ms": 0.6707916618324816,
+      "mean_ms": 0.5610085907392204,
       "timings_ms": [
-        0.7063329685479403,
-        0.6596670136786997,
-        0.6463750032708049
+        0.6150419940240681,
+        0.5937079549767077,
+        0.4567090072669089,
+        0.5445419810712337,
+        0.5950420163571835
       ]
     },
-    "repeats": 3
+    "repeats": 5
   },
   "success": true
 }

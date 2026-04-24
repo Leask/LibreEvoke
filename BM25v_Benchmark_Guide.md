@@ -235,9 +235,9 @@ Current implementation status:
   `bytea`, and index-relation segment paths as repeatable JSON artifacts. The
   current synthetic 4096-row, 64-dim V1 run reports `success=true`: Python,
   native C, SQL file, SQL `bytea`, and SQL index-relation paths all return
-  `25` candidates; SQL file averages about `0.71ms`, SQL `bytea` about
-  `0.71ms`, SQL index-relation about `0.67ms`, native scalar about `0.26ms`,
-  and native NEON about `0.12ms`. The current GIST1M fixture-backed
+  `25` candidates; SQL file averages about `0.63ms`, SQL `bytea` about
+  `0.67ms`, SQL index-relation about `0.56ms`, native scalar about `0.26ms`,
+  and native NEON about `0.11ms`. The current GIST1M fixture-backed
   5000-row, 960-dim run also reports `success=true`: all paths return `13`
   candidates; SQL file averages about `11.25ms`, SQL `bytea` about `11.08ms`,
   native scalar about `8.25ms`, and native NEON about `1.42ms`;

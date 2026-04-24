@@ -52,6 +52,7 @@ PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_l2_explain);
 #define PSQL_BM25S_BM25V_INDEX_PAGE_META UINT16_C(1)
 #define PSQL_BM25S_BM25V_INDEX_PAGE_DIRECTORY UINT16_C(2)
 #define PSQL_BM25S_BM25V_INDEX_PAGE_PAYLOAD UINT16_C(3)
+#define PSQL_BM25S_BM25V_STREAM_CHUNK_BYTES (8 * 1024 * 1024)
 
 typedef struct psql_bm25s_bm25v_segment_view
 {
@@ -227,6 +228,21 @@ psql_bm25s_bm25v_i64(uint64_t value, const char *field_name)
         );
     }
     return (int64) value;
+}
+
+static Size
+psql_bm25s_bm25v_alloc_size(uint64_t value, const char *field_name)
+{
+    if (value > (uint64_t) MaxAllocSize)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("BM25v segment %s is too large to allocate", field_name)
+            )
+        );
+    }
+    return (Size) value;
 }
 
 static bool
@@ -408,19 +424,19 @@ psql_bm25s_bm25v_validate_canonical_layout(
 }
 
 static psql_bm25s_bm25v_segment_view
-psql_bm25s_bm25v_parse_segment(uint8_t *data, size_t file_size)
+psql_bm25s_bm25v_parse_segment_header(
+    const uint8_t *header,
+    size_t file_size
+)
 {
     psql_bm25s_bm25v_segment_view segment;
-    const uint8_t *header;
 
     memset(&segment, 0, sizeof(segment));
     if (file_size < PSQL_BM25S_BM25V_SEGMENT_HEADER_BYTES)
     {
         ereport(ERROR, (errmsg("BM25v segment is too small")));
     }
-    segment.data = data;
     segment.file_size = file_size;
-    header = segment.data;
 
     if (memcmp(header, PSQL_BM25S_BM25V_SEGMENT_MAGIC, 8) != 0)
     {
@@ -480,6 +496,16 @@ psql_bm25s_bm25v_parse_segment(uint8_t *data, size_t file_size)
 }
 
 static psql_bm25s_bm25v_segment_view
+psql_bm25s_bm25v_parse_segment(uint8_t *data, size_t file_size)
+{
+    psql_bm25s_bm25v_segment_view segment;
+
+    segment = psql_bm25s_bm25v_parse_segment_header(data, file_size);
+    segment.data = data;
+    return segment;
+}
+
+static psql_bm25s_bm25v_segment_view
 psql_bm25s_bm25v_read_segment(text *path_text)
 {
     size_t file_size = 0;
@@ -509,6 +535,25 @@ psql_bm25s_bm25v_payload_capacity(void)
 {
     return BLCKSZ - SizeOfPageHeaderData -
         MAXALIGN(sizeof(psql_bm25s_bm25v_index_payload_page));
+}
+
+static void
+psql_bm25s_bm25v_validate_directory_segment(
+    const psql_bm25s_bm25v_index_directory_page *directory,
+    const psql_bm25s_bm25v_segment_view *segment
+)
+{
+    if (directory->generation_id != segment->generation_id ||
+        directory->base_records != segment->base_records ||
+        directory->dimensions != segment->dimensions ||
+        directory->levels != segment->levels ||
+        directory->code_bytes_per_record != segment->code_bytes_per_record ||
+        directory->full_vector_bytes_per_record !=
+            segment->full_vector_bytes_per_record ||
+        directory->segment_total_bytes != segment->total_bytes)
+    {
+        ereport(ERROR, (errmsg("BM25v generation directory mismatches segment")));
+    }
 }
 
 static BlockNumber
@@ -829,16 +874,130 @@ psql_bm25s_bm25v_read_index_segment(
     return data;
 }
 
+static void
+psql_bm25s_bm25v_read_index_range(
+    Relation indexRelation,
+    const psql_bm25s_bm25v_index_directory_page *directory,
+    uint64_t offset,
+    uint64_t length,
+    void *dest
+)
+{
+    Size payload_capacity = psql_bm25s_bm25v_payload_capacity();
+    uint64_t copied = 0;
+
+    if (!psql_bm25s_bm25v_range_valid(
+            directory->segment_total_bytes,
+            offset,
+            length))
+    {
+        ereport(ERROR, (errmsg("BM25v index range is outside segment")));
+    }
+    if (length == 0)
+    {
+        return;
+    }
+    if (directory->payload_page_count == 0 ||
+        !BlockNumberIsValid(directory->first_payload_block))
+    {
+        ereport(ERROR, (errmsg("BM25v generation has no payload pages")));
+    }
+
+    while (copied < length)
+    {
+        uint64_t absolute = offset + copied;
+        uint64_t page_index_u64 = absolute / payload_capacity;
+        uint64_t page_offset = absolute % payload_capacity;
+        uint64_t remaining = length - copied;
+        uint64_t take = payload_capacity - page_offset;
+        uint32 page_index;
+        Buffer buffer;
+        Page page;
+        psql_bm25s_bm25v_index_payload_page payload_header;
+        const char *payload_data;
+
+        if (take > remaining)
+        {
+            take = remaining;
+        }
+        if (page_index_u64 >= directory->payload_page_count ||
+            page_index_u64 > PG_UINT32_MAX)
+        {
+            ereport(ERROR, (errmsg("BM25v index range references no page")));
+        }
+        page_index = (uint32) page_index_u64;
+
+        buffer = ReadBufferExtended(
+            indexRelation,
+            MAIN_FORKNUM,
+            directory->first_payload_block + page_index,
+            RBM_NORMAL,
+            NULL
+        );
+        LockBuffer(buffer, BUFFER_LOCK_SHARE);
+        page = BufferGetPage(buffer);
+        memcpy(&payload_header, PageGetContents(page), sizeof(payload_header));
+        if (payload_header.magic != PSQL_BM25S_BM25V_INDEX_MAGIC ||
+            payload_header.version != PSQL_BM25S_BM25V_INDEX_VERSION ||
+            payload_header.page_kind != PSQL_BM25S_BM25V_INDEX_PAGE_PAYLOAD ||
+            payload_header.generation_id != directory->generation_id ||
+            payload_header.page_index != page_index ||
+            payload_header.segment_total_bytes != directory->segment_total_bytes)
+        {
+            UnlockReleaseBuffer(buffer);
+            ereport(ERROR, (errmsg("invalid BM25v segment payload page")));
+        }
+        if (payload_header.used_bytes > payload_capacity)
+        {
+            UnlockReleaseBuffer(buffer);
+            ereport(ERROR, (errmsg("BM25v payload page overflows")));
+        }
+        if (page_offset + take > payload_header.used_bytes)
+        {
+            UnlockReleaseBuffer(buffer);
+            ereport(ERROR, (errmsg("BM25v payload range exceeds page")));
+        }
+        payload_data = (const char *) PageGetContents(page) +
+            MAXALIGN(sizeof(payload_header));
+        memcpy((char *) dest + copied, payload_data + page_offset, take);
+        UnlockReleaseBuffer(buffer);
+
+        copied += take;
+    }
+}
+
+static void *
+psql_bm25s_bm25v_read_index_range_alloc(
+    Relation indexRelation,
+    const psql_bm25s_bm25v_index_directory_page *directory,
+    uint64_t offset,
+    uint64_t length,
+    const char *field_name
+)
+{
+    void *dest;
+
+    dest = palloc(psql_bm25s_bm25v_alloc_size(length, field_name));
+    psql_bm25s_bm25v_read_index_range(
+        indexRelation,
+        directory,
+        offset,
+        length,
+        dest
+    );
+    return dest;
+}
+
 static psql_bm25s_bm25v_segment_view
-psql_bm25s_bm25v_read_index_visible_segment(
+psql_bm25s_bm25v_read_index_visible_segment_header(
     Relation indexRelation,
     psql_bm25s_bm25v_index_directory_page *directory_out
 )
 {
     psql_bm25s_bm25v_index_meta_page meta;
     psql_bm25s_bm25v_index_directory_page directory;
-    uint8_t *data;
-    size_t size;
+    psql_bm25s_bm25v_segment_view segment;
+    uint8_t header[PSQL_BM25S_BM25V_SEGMENT_HEADER_BYTES];
 
     psql_bm25s_bm25v_read_meta(indexRelation, &meta);
     if (!psql_bm25s_bm25v_visible_directory(
@@ -849,16 +1008,27 @@ psql_bm25s_bm25v_read_index_visible_segment(
     {
         ereport(ERROR, (errmsg("BM25v index has no visible generation")));
     }
-    data = psql_bm25s_bm25v_read_index_segment(
+    if (directory.segment_total_bytes > (uint64_t) SIZE_MAX)
+    {
+        ereport(ERROR, (errmsg("invalid BM25v segment size in index")));
+    }
+    psql_bm25s_bm25v_read_index_range(
         indexRelation,
         &directory,
-        &size
+        0,
+        PSQL_BM25S_BM25V_SEGMENT_HEADER_BYTES,
+        header
     );
+    segment = psql_bm25s_bm25v_parse_segment_header(
+        header,
+        (size_t) directory.segment_total_bytes
+    );
+    psql_bm25s_bm25v_validate_directory_segment(&directory, &segment);
     if (directory_out != NULL)
     {
         *directory_out = directory;
     }
-    return psql_bm25s_bm25v_parse_segment(data, size);
+    return segment;
 }
 
 static BlockNumber
@@ -1097,6 +1267,10 @@ psql_bm25s_bm25v_compact_index(Relation indexRelation)
         &size
     );
     segment = psql_bm25s_bm25v_parse_segment(data, size);
+    psql_bm25s_bm25v_validate_directory_segment(
+        &visible_directory,
+        &segment
+    );
 
     RelationSetNewRelfilenumber(
         indexRelation,
@@ -1424,6 +1598,310 @@ psql_bm25s_bm25v_scan_l2(
             psql_bm25s_bm25v_candidate_cmp
         );
     }
+    pfree(topk);
+    return result;
+}
+
+static uint64_t
+psql_bm25s_bm25v_record_offset(
+    uint64_t base_offset,
+    uint64_t record_index,
+    uint64_t record_width,
+    const char *field_name
+)
+{
+    uint64_t relative;
+    uint64_t offset;
+
+    if (!psql_bm25s_bm25v_mul_u64(record_index, record_width, &relative) ||
+        !psql_bm25s_bm25v_add_u64(base_offset, relative, &offset))
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("BM25v segment %s record offset overflows", field_name)
+            )
+        );
+    }
+    return offset;
+}
+
+static size_t
+psql_bm25s_bm25v_stream_chunk_records(size_t stride)
+{
+    size_t record_bytes = stride + sizeof(float) + sizeof(uint64_t);
+    size_t records;
+
+    if (record_bytes < stride)
+    {
+        ereport(ERROR, (errmsg("BM25v stream record width overflows")));
+    }
+    records = PSQL_BM25S_BM25V_STREAM_CHUNK_BYTES / record_bytes;
+    return records == 0 ? 1 : records;
+}
+
+static Size
+psql_bm25s_bm25v_stream_buffer_size(
+    size_t records,
+    size_t record_width,
+    const char *field_name
+)
+{
+    uint64_t bytes;
+
+    if (!psql_bm25s_bm25v_mul_u64(records, record_width, &bytes))
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("BM25v stream %s buffer size overflows", field_name)
+            )
+        );
+    }
+    return psql_bm25s_bm25v_alloc_size(bytes, field_name);
+}
+
+static psql_bm25s_bm25v_query_result *
+psql_bm25s_bm25v_scan_l2_index_stream(
+    Relation indexRelation,
+    const psql_bm25s_bm25v_index_directory_page *directory,
+    psql_bm25s_bm25v_segment_view *segment,
+    const float *query,
+    int32 k_arg
+)
+{
+    psql_bm25s_bm25v_query_result *result;
+    size_t records = (size_t) segment->base_records;
+    size_t dimensions = (size_t) segment->dimensions;
+    size_t stride = (size_t) segment->code_bytes_per_record;
+    size_t k;
+    size_t chunk_records;
+    size_t topk_count = 0;
+    size_t candidate_capacity = 0;
+    float *mins;
+    float *steps;
+    float *topk;
+    float *errors;
+    uint64_t *doc_ids;
+    uint8_t *codes;
+    uint64_t dim_bytes;
+    size_t base;
+
+    if (k_arg <= 0)
+    {
+        ereport(ERROR, (errmsg("k must be positive")));
+    }
+    if (stride > (size_t) MaxAllocSize)
+    {
+        ereport(ERROR, (errmsg("BM25v stream code width is too large")));
+    }
+
+    k = (size_t) k_arg;
+    if (k > records)
+    {
+        k = records;
+    }
+
+    if (!psql_bm25s_bm25v_mul_u64(
+            segment->dimensions,
+            sizeof(float),
+            &dim_bytes))
+    {
+        ereport(ERROR, (errmsg("BM25v dimension byte count overflows")));
+    }
+
+    mins = psql_bm25s_bm25v_read_index_range_alloc(
+        indexRelation,
+        directory,
+        segment->mins_offset,
+        dim_bytes,
+        "mins"
+    );
+    steps = psql_bm25s_bm25v_read_index_range_alloc(
+        indexRelation,
+        directory,
+        segment->steps_offset,
+        dim_bytes,
+        "steps"
+    );
+
+    chunk_records = psql_bm25s_bm25v_stream_chunk_records(stride);
+    if (chunk_records > records)
+    {
+        chunk_records = records;
+    }
+
+    errors = palloc(
+        psql_bm25s_bm25v_stream_buffer_size(
+            chunk_records,
+            sizeof(float),
+            "errors"
+        )
+    );
+    doc_ids = palloc(
+        psql_bm25s_bm25v_stream_buffer_size(
+            chunk_records,
+            sizeof(uint64_t),
+            "doc ids"
+        )
+    );
+    codes = palloc(
+        psql_bm25s_bm25v_stream_buffer_size(
+            chunk_records,
+            stride,
+            "codes"
+        )
+    );
+
+    result = palloc0(sizeof(*result));
+    result->generation_id = segment->generation_id;
+    result->scanned_records = segment->base_records;
+    result->compressed_bytes_scanned = (
+        segment->base_records * segment->code_bytes_per_record * 2ULL
+    );
+
+    topk = palloc(sizeof(*topk) * k);
+    for (base = 0; base < records; base += chunk_records)
+    {
+        size_t count = Min(chunk_records, records - base);
+        uint64_t errors_offset = psql_bm25s_bm25v_record_offset(
+            segment->errors_offset,
+            base,
+            sizeof(float),
+            "errors"
+        );
+        uint64_t codes_offset = psql_bm25s_bm25v_record_offset(
+            segment->codes_offset,
+            base,
+            stride,
+            "codes"
+        );
+        size_t i;
+
+        psql_bm25s_bm25v_read_index_range(
+            indexRelation,
+            directory,
+            errors_offset,
+            (uint64_t) count * sizeof(float),
+            errors
+        );
+        psql_bm25s_bm25v_read_index_range(
+            indexRelation,
+            directory,
+            codes_offset,
+            (uint64_t) count * stride,
+            codes
+        );
+
+        for (i = 0; i < count; i++)
+        {
+            const uint8_t *code = codes + (i * stride);
+            float approx = psql_bm25s_bm25v_l2_code(
+                code,
+                mins,
+                steps,
+                query,
+                dimensions
+            );
+            float upper = approx + errors[i];
+
+            psql_bm25s_bm25v_topk_upper_push(topk, &topk_count, k, upper);
+        }
+    }
+    result->gate = psql_bm25s_bm25v_topk_upper_gate(topk, topk_count);
+
+    for (base = 0; base < records; base += chunk_records)
+    {
+        size_t count = Min(chunk_records, records - base);
+        uint64_t errors_offset = psql_bm25s_bm25v_record_offset(
+            segment->errors_offset,
+            base,
+            sizeof(float),
+            "errors"
+        );
+        uint64_t doc_ids_offset = psql_bm25s_bm25v_record_offset(
+            segment->doc_ids_offset,
+            base,
+            sizeof(uint64_t),
+            "doc_ids"
+        );
+        uint64_t codes_offset = psql_bm25s_bm25v_record_offset(
+            segment->codes_offset,
+            base,
+            stride,
+            "codes"
+        );
+        size_t i;
+
+        psql_bm25s_bm25v_read_index_range(
+            indexRelation,
+            directory,
+            errors_offset,
+            (uint64_t) count * sizeof(float),
+            errors
+        );
+        psql_bm25s_bm25v_read_index_range(
+            indexRelation,
+            directory,
+            doc_ids_offset,
+            (uint64_t) count * sizeof(uint64_t),
+            doc_ids
+        );
+        psql_bm25s_bm25v_read_index_range(
+            indexRelation,
+            directory,
+            codes_offset,
+            (uint64_t) count * stride,
+            codes
+        );
+
+        for (i = 0; i < count; i++)
+        {
+            const uint8_t *code = codes + (i * stride);
+            float approx = psql_bm25s_bm25v_l2_code(
+                code,
+                mins,
+                steps,
+                query,
+                dimensions
+            );
+            float lower = approx - errors[i];
+
+            if (lower < 0.0f)
+            {
+                lower = 0.0f;
+            }
+            if (lower <= result->gate)
+            {
+                psql_bm25s_bm25v_candidate_append(
+                    result,
+                    &candidate_capacity,
+                    psql_bm25s_bm25v_read_u64_le((const uint8_t *) &doc_ids[i]),
+                    lower
+                );
+            }
+        }
+    }
+
+    result->full_vector_bytes_rerank = (
+        (uint64_t) result->len * segment->full_vector_bytes_per_record
+    );
+
+    if (result->len > 1)
+    {
+        qsort(
+            result->candidates,
+            result->len,
+            sizeof(*result->candidates),
+            psql_bm25s_bm25v_candidate_cmp
+        );
+    }
+
+    pfree(mins);
+    pfree(steps);
+    pfree(errors);
+    pfree(doc_ids);
+    pfree(codes);
     pfree(topk);
     return result;
 }
@@ -2350,6 +2828,7 @@ psql_bm25s_bm25v_index_query_l2(PG_FUNCTION_ARGS)
         ArrayType *query_array = PG_GETARG_ARRAYTYPE_P(1);
         int32 k = PG_GETARG_INT32(2);
         Relation indexRelation;
+        psql_bm25s_bm25v_index_directory_page directory;
         psql_bm25s_bm25v_segment_view segment;
         float *query;
 
@@ -2357,18 +2836,23 @@ psql_bm25s_bm25v_index_query_l2(PG_FUNCTION_ARGS)
         oldcontext = MemoryContextSwitchTo(funcctx->multi_call_memory_ctx);
         indexRelation = index_open(index_oid, AccessShareLock);
         psql_bm25s_bm25v_require_index_relation(indexRelation);
-        segment = psql_bm25s_bm25v_read_index_visible_segment(
+        segment = psql_bm25s_bm25v_read_index_visible_segment_header(
             indexRelation,
-            NULL
+            &directory
         );
         query = psql_bm25s_bm25v_read_query_vector(
             query_array,
             segment.dimensions
         );
-        result = psql_bm25s_bm25v_scan_l2(&segment, query, k);
+        result = psql_bm25s_bm25v_scan_l2_index_stream(
+            indexRelation,
+            &directory,
+            &segment,
+            query,
+            k
+        );
         index_close(indexRelation, AccessShareLock);
         pfree(query);
-        pfree(segment.data);
         funcctx->user_fctx = result;
 
         if (get_call_result_type(fcinfo, NULL, &funcctx->tuple_desc) !=
@@ -2439,7 +2923,7 @@ psql_bm25s_bm25v_index_query_l2_explain(PG_FUNCTION_ARGS)
         oldcontext = MemoryContextSwitchTo(funcctx->multi_call_memory_ctx);
         indexRelation = index_open(index_oid, AccessShareLock);
         psql_bm25s_bm25v_require_index_relation(indexRelation);
-        segment = psql_bm25s_bm25v_read_index_visible_segment(
+        segment = psql_bm25s_bm25v_read_index_visible_segment_header(
             indexRelation,
             &directory
         );
@@ -2447,13 +2931,18 @@ psql_bm25s_bm25v_index_query_l2_explain(PG_FUNCTION_ARGS)
             query_array,
             segment.dimensions
         );
-        result = psql_bm25s_bm25v_scan_l2(&segment, query, k);
+        result = psql_bm25s_bm25v_scan_l2_index_stream(
+            indexRelation,
+            &directory,
+            &segment,
+            query,
+            k
+        );
         state = palloc0(sizeof(*state));
         state->result = *result;
         state->payload_page_count = directory.payload_page_count;
         index_close(indexRelation, AccessShareLock);
         pfree(query);
-        pfree(segment.data);
         pfree(result);
         funcctx->user_fctx = state;
 
@@ -2498,7 +2987,7 @@ psql_bm25s_bm25v_index_query_l2_explain(PG_FUNCTION_ARGS)
         values[5] = Float4GetDatum(result->gate);
         values[6] = CStringGetTextDatum("index-relation");
         values[7] = CStringGetTextDatum("upper-lower-bound");
-        values[8] = CStringGetTextDatum("full-generation-scan");
+        values[8] = CStringGetTextDatum("page-range-streaming-scan");
         values[9] = Int32GetDatum((int32) state->payload_page_count);
 
         state->returned = true;

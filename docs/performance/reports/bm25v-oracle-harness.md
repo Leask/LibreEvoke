@@ -577,9 +577,9 @@ Interpretation:
   `docs/performance/data/diagnostics/bm25v-postgres-segment-current.json`.
   The current 4096-row, 64-dim V1 run reports `success=true`: Python, native
   C, SQL file, SQL `bytea`, and SQL index-relation paths all return `25`
-  candidates; SQL file averages about `0.71ms`, SQL `bytea` about `0.71ms`,
-  SQL index-relation about `0.67ms`, native scalar about `0.26ms`, and native
-  NEON about `0.12ms`.
+  candidates; SQL file averages about `0.63ms`, SQL `bytea` about `0.67ms`,
+  SQL index-relation about `0.56ms`, native scalar about `0.26ms`, and native
+  NEON about `0.11ms`.
 - The fixture-backed PostgreSQL parity benchmark is recorded in
   `docs/performance/data/diagnostics/bm25v-postgres-segment-gist1m-current.json`.
   The current GIST1M 5000-row, 960-dim run reports `success=true`: Python,

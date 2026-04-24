@@ -102,10 +102,12 @@ same parser/scanner contract and only replace the byte source:
 external file / bytea segment -> index relation payload pages
 ```
 
-The first AM implementation can materialize the payload into scan memory before
-calling the existing scanner. That is not the final performance shape, but it
-keeps correctness comparable to the existing artifact. Later work can stream
-payload pages or cache immutable generations without changing the on-disk
+The first AM implementation originally materialized the payload before calling
+the existing scanner. V1 now keeps the same parser/scanner contract but reads
+the selected generation through bounded page-range chunks: header and small
+quantization metadata are loaded once, while record payloads are streamed in
+fixed-size chunks from immutable payload pages. This avoids a full
+`palloc(segment_total_bytes)` per index query without changing the on-disk
 contract.
 
 ## Publish Sequence
@@ -206,7 +208,6 @@ retry-safe without introducing in-page free-space reuse yet.
 ## Explicit Non-Goals For V1
 
 - No product quantization or bit-packed scalar codes.
-- No streaming page scanner unless materialization becomes a blocker.
 - No page-level free list or aggressive asynchronous cleanup.
 - No shared-memory reader counters.
 - No cross-generation delta-tail merge.
