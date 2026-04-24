@@ -1,5 +1,5 @@
 {
-  "created_at_unix": 1777043318.9737668,
+  "created_at_unix": 1777044802.798723,
   "dataset": {
     "documents": 4096,
     "mode": "synthetic",
@@ -9,7 +9,7 @@
     "vector_dim": 64
   },
   "git_branch": "bm25v",
-  "git_commit": "0eb398e0b5d3f937354dfa69fd00fbd90f1df5a1",
+  "git_commit": "5427a42829d9e24c8cb9219bd66cbd1b43ef6f19",
   "native": {
     "base_records": 4096,
     "bench": "bm25v_segment_scan_c",
@@ -23,9 +23,9 @@
       "checksum": 103.05512347,
       "full_vector_bytes_per_query": 6400,
       "mean_candidates": 25.0,
-      "mean_ms": 0.259333,
+      "mean_ms": 0.257333,
       "scan_bytes_per_query": 524288,
-      "scan_gib_s": 1.882833
+      "scan_gib_s": 1.897466
     },
     "simd": {
       "available": true,
@@ -34,9 +34,9 @@
         "checksum": 103.05512538,
         "full_vector_bytes_per_query": 6400,
         "mean_candidates": 25.0,
-        "mean_ms": 0.121333,
+        "mean_ms": 0.116667,
         "scan_bytes_per_query": 524288,
-        "scan_gib_s": 4.024296
+        "scan_gib_s": 4.185268
       }
     },
     "warmup": 1
@@ -65,7 +65,7 @@
     "candidate_count": 25,
     "gate": 1.0060895772794298
   },
-  "run_id": "ca70d213-7b5c-4af6-838d-36cc2723bb13",
+  "run_id": "e3ec67bd-2207-4a8b-9866-304e3a76ba8d",
   "sql": {
     "bytea": {
       "candidate_count": 25,
@@ -126,11 +126,11 @@
         49792,
         0
       ],
-      "mean_ms": 0.623138970695436,
+      "mean_ms": 0.7074726551460723,
       "timings_ms": [
-        0.7205839501693845,
-        0.5733749712817371,
-        0.5754579906351864
+        0.7854169816710055,
+        0.6920419982634485,
+        0.644958985503763
       ]
     },
     "file": {
@@ -192,11 +192,11 @@
         49792,
         0
       ],
-      "mean_ms": 0.6766386795789003,
+      "mean_ms": 0.713541676911215,
       "timings_ms": [
-        0.9078750154003501,
-        0.5304160295054317,
-        0.5916249938309193
+        0.9712500032037497,
+        0.613916025031358,
+        0.5554590024985373
       ]
     },
     "index_relation": {
@@ -255,14 +255,14 @@
         256,
         311936,
         39,
-        109452,
+        109564,
         41
       ],
-      "mean_ms": 0.469361354286472,
+      "mean_ms": 0.6707916618324816,
       "timings_ms": [
-        0.5118330009281635,
-        0.4437090246938169,
-        0.4525420372374356
+        0.7063329685479403,
+        0.6596670136786997,
+        0.6463750032708049
       ]
     },
     "repeats": 3
