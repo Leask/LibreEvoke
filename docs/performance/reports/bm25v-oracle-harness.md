@@ -384,8 +384,15 @@ Interpretation:
 
 ## Next Step
 
-Phase 3 is now useful as an oracle/harness layer. The next development step is
-to move block certificates closer to a real index representation:
+Phase 3 now has two useful oracle/harness tracks:
+
+- minmax block-bound execution, which preserves the current exact ranking
+  contract but still depends on query-global ranges;
+- fixed-normalization block metadata execution, which removes the global range
+  dependency but has a distinct ranking contract.
+
+The next development step is not to jump directly into a PostgreSQL index AM.
+The immediate gate is a tighter vector-bound source:
 
 - keep the exact two-pass minmax executor as the correctness reference;
 - use the buffered exact executor as the preferred V1 C-shape candidate;
@@ -399,4 +406,6 @@ to move block certificates closer to a real index representation:
 - broaden standard fixture scale beyond 500-row BEIR slices and then choose the
   first C-level physical representation;
 - design a tighter vector-bound source before treating fixed block metadata as
-  the first physical implementation target.
+  the first physical implementation target. Candidate directions are IVF/cell
+  bounds, graph frontier bounds, or semantic-codebook/quantization error
+  bounds.

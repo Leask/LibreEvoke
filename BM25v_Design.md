@@ -802,6 +802,13 @@ or quantization/codebook error bounds.
 
 ### Phase 4: Generationed Maintenance
 
+Do not start the PostgreSQL storage implementation until the Phase 3 vector
+bound gate has a credible answer. The current fixed-normalization metadata path
+is useful because it removes query-global min/max ranges, but the naive L2
+centroid/radius bound is too loose. Phase 4 should start only after the harness
+has a tighter vector-bound candidate with zero certification failures on the
+standard fixtures.
+
 - Define immutable segment metadata.
 - Add delta segments.
 - Add background compaction.
