@@ -647,9 +647,9 @@ The narrow storage prototype stage is now complete at the harness level:
 - preserved `.bm25vseg` output for inspection;
 - standalone segment inspector;
 - crash-atomic manifest publish/recovery model;
-- scalar-level storage tradeoff sweep.
+- scalar-level storage tradeoff sweep;
 - PostgreSQL external-file and `bytea` diagnostic SQL parity;
-- PostgreSQL persistent-table MVCC publish smoke.
+- PostgreSQL persistent-table MVCC publish smoke;
 - GIST1M fixture-backed PostgreSQL segment parity benchmark.
 
 The next development step is still not to jump directly into a full PostgreSQL
