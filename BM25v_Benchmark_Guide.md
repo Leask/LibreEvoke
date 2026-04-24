@@ -148,9 +148,15 @@ Current implementation status:
 - a fixed-normalization block metadata executor is implemented; it validates a
   no-global-minmax certificate path and reports both fixed-contract quality and
   minmax-oracle quality so ranking drift is explicit;
-- L2 vector metadata bound modes now include single centroid/radius and
-  per-block cells; both are safe in smoke runs, but neither is tight enough on
-  GIST to replace the exact-scan oracle bound;
+- L2 vector metadata bound modes now include centroid/radius, AABB, pivot
+  ranges, subvector balls, and per-block cells; all are safe in smoke runs, but
+  coarse block metadata is too loose on GIST to replace the exact-scan oracle
+  bound;
+- a scalar-quantized L2 vector-bound executor is implemented; it scans
+  compressed vectors with reconstruction-error lower bounds, then exact-reranks
+  only the rows needed for a certificate. The recorded GIST1M runs preserve
+  exact vector top-k with zero certification failures while reducing
+  full-vector reranks to about `13 / 5000` and `15.8 / 20000`;
 - the first one-pass fixed-normalization variant recovers one-pass latency but
   drops FiQA recall to `0.824` against the minmax exact oracle, so it is an
   approximate experiment rather than the default exact contract;
@@ -685,7 +691,8 @@ Recommended deliverables:
 17. Phase 3 block-bound certified executor prototype (implemented)
 18. Phase 3 fixed-normalization block metadata executor prototype
     (implemented)
-19. documentation under `docs/performance` once the first real results exist
+19. Phase 3 scalar-quantized vector-bound executor prototype (implemented)
+20. documentation under `docs/performance` once the first real results exist
     (implemented)
 
 The first benchmark should prove:
@@ -704,6 +711,8 @@ Proceed to BM25v internal fusion only if the benchmark/oracle harness can:
 - measure vector recall against exact or provided ground truth;
 - compare candidate-window hybrid against exact fused oracle;
 - detect false pruning;
+- verify that any compressed vector-bound executor reports zero certification
+  failures before it is promoted into a physical design;
 - emit stable JSON artifacts;
 - run a repeated local comparison against `main`.
 

@@ -403,6 +403,82 @@ def test_fixed_block_bound_vector_only_l2_order() -> None:
         [hit.doc_id for hit in cell_result.hits] == [2, 1],
         'cell l2 bound should preserve nearest-neighbor order',
     )
+    clustered_metadata = oracle.build_block_metadata_index(
+        docs,
+        stats,
+        block_size=2,
+        include_vector_centroid=True,
+        partition_mode='l2-clustered',
+    )
+    clustered_result = oracle.fixed_block_bound_executor(
+        clustered_metadata,
+        query,
+        stats,
+        'l2',
+        vector_bound_mode='l2-centroid-radius',
+    )
+    assert_true(
+        [hit.doc_id for hit in clustered_result.hits] == [2, 1],
+        'clustered l2 block bound should preserve nearest-neighbor order',
+    )
+    assert_true(
+        clustered_metadata.partition_mode == 'l2-clustered',
+        'clustered metadata should record its partition mode',
+    )
+    aabb_metadata = oracle.build_block_metadata_index(
+        docs,
+        stats,
+        block_size=2,
+        include_vector_aabb=True,
+        partition_mode='l2-clustered',
+    )
+    aabb_result = oracle.fixed_block_bound_executor(
+        aabb_metadata,
+        query,
+        stats,
+        'l2',
+        vector_bound_mode='l2-aabb',
+    )
+    assert_true(
+        [hit.doc_id for hit in aabb_result.hits] == [2, 1],
+        'aabb l2 block bound should preserve nearest-neighbor order',
+    )
+    pivot_metadata = oracle.build_block_metadata_index(
+        docs,
+        stats,
+        block_size=2,
+        partition_mode='l2-clustered',
+        vector_pivot_count=2,
+    )
+    pivot_result = oracle.fixed_block_bound_executor(
+        pivot_metadata,
+        query,
+        stats,
+        'l2',
+        vector_bound_mode='l2-pivot-ranges',
+    )
+    assert_true(
+        [hit.doc_id for hit in pivot_result.hits] == [2, 1],
+        'pivot-range l2 bound should preserve nearest-neighbor order',
+    )
+    subvector_metadata = oracle.build_block_metadata_index(
+        docs,
+        stats,
+        block_size=2,
+        partition_mode='l2-clustered',
+        vector_subvector_count=2,
+    )
+    subvector_result = oracle.fixed_block_bound_executor(
+        subvector_metadata,
+        query,
+        stats,
+        'l2',
+        vector_bound_mode='l2-subvector-balls',
+    )
+    assert_true(
+        [hit.doc_id for hit in subvector_result.hits] == [2, 1],
+        'subvector-ball l2 bound should preserve nearest-neighbor order',
+    )
 
 
 def test_filtered_query_contract() -> None:
@@ -422,6 +498,40 @@ def test_filtered_query_contract() -> None:
         assert_true(hit.category == 'science', 'category filter was not applied')
 
 
+def test_quantized_vector_bound_matches_fixed_oracle() -> None:
+    docs = [
+        oracle.Document(1, (), (), (0.0, 0.0), 2024, 'vector'),
+        oracle.Document(2, (), (), (1.0, 1.0), 2024, 'vector'),
+        oracle.Document(3, (), (), (3.0, 3.0), 2024, 'vector'),
+        oracle.Document(4, (), (), (8.0, 8.0), 2024, 'vector'),
+    ]
+    query = oracle.QuerySpec(
+        name='quantized_l2',
+        query_tokens=(),
+        query_vector=(1.2, 1.2),
+        bm25_weight=0.0,
+        vector_weight=1.0,
+        k=2,
+    )
+    stats = oracle.build_bm25_stats(docs)
+    fixed_exact = oracle.fixed_oracle(docs, query, stats, 'l2')
+    index = oracle.build_scalar_quantized_vector_index(docs, levels=16)
+    result = oracle.quantized_vector_bound_executor(
+        index,
+        query,
+        stats,
+        'l2',
+    )
+    candidate = oracle.quantized_vector_bound_candidate(result)
+    metrics = oracle.quality_metrics(fixed_exact, candidate)
+
+    assert_true(
+        metrics['oracle_miss_count'] == 0,
+        'quantized vector bound should match fixed vector oracle',
+    )
+    assert_true(result.certified, 'quantized vector result should certify')
+
+
 def test_benchmark_payload_is_json_safe() -> None:
     docs = oracle.make_fixture(200, oracle.DEFAULT_SEED)
     queries = oracle.make_queries(10)
@@ -433,6 +543,7 @@ def test_benchmark_payload_is_json_safe() -> None:
         vector_metric=oracle.DEFAULT_VECTOR_METRIC,
         include_block_bound_executor=True,
         include_fixed_block_bound_executor=True,
+        include_quantized_vector_bound_executor=True,
         block_size=32,
     )
 
@@ -446,6 +557,10 @@ def test_benchmark_payload_is_json_safe() -> None:
     assert_true(
         'fixed_block_bound_executor' in result,
         'missing fixed block-bound executor section',
+    )
+    assert_true(
+        'quantized_vector_bound_executor' in result,
+        'missing quantized vector-bound executor section',
     )
 
     payload = {

@@ -54,12 +54,23 @@ VALID_VECTOR_METRICS = {'cosine', 'l2', 'ip'}
 DEFAULT_OUTPUT_DETAIL = 'full'
 VALID_OUTPUT_DETAILS = ('full', 'summary')
 DEFAULT_BM25_FIXED_PIVOT = 8.0
+DEFAULT_QUANTIZED_VECTOR_LEVELS = 256
 DEFAULT_BLOCK_VECTOR_BOUND_MODE = 'exact-scan'
 DEFAULT_BLOCK_VECTOR_CELL_COUNT = 4
+DEFAULT_BLOCK_VECTOR_PIVOT_COUNT = 8
+DEFAULT_BLOCK_VECTOR_SUBVECTOR_COUNT = 16
+DEFAULT_BLOCK_PARTITION_MODE = 'sequential'
 VALID_BLOCK_VECTOR_BOUND_MODES = (
     'exact-scan',
     'l2-centroid-radius',
     'l2-cells',
+    'l2-aabb',
+    'l2-pivot-ranges',
+    'l2-subvector-balls',
+)
+VALID_BLOCK_PARTITION_MODES = (
+    'sequential',
+    'l2-clustered',
 )
 BM25V_BUFFERED_RECORD_BYTES = 64
 BM25V_TOPK_HEAP_ENTRY_BYTES = 32
@@ -215,10 +226,55 @@ class BlockBoundResult:
 
 
 @dataclass(frozen=True)
+class QuantizedVectorRecord:
+    doc: Document
+    reconstructed_vector: tuple[float, ...]
+    error: float
+
+
+@dataclass(frozen=True)
+class QuantizedVectorIndex:
+    scanned_documents: int
+    records: tuple[QuantizedVectorRecord, ...]
+    build_ms: float
+    levels: int
+    dimensions: int
+
+
+@dataclass(frozen=True)
+class QuantizedVectorBoundResult:
+    query_name: str
+    k: int
+    hits: list[Hit]
+    elapsed_ms: float
+    scanned_documents: int
+    bounded_documents: int
+    exact_rerank_count: int
+    certified: bool
+    stop_reason: str
+    lower_bound_frontier: float | None
+    topk_distance_threshold: float | None
+
+
+@dataclass(frozen=True)
 class VectorCellMetadata:
     centroid: tuple[float, ...]
     radius: float
     doc_count: int
+
+
+@dataclass(frozen=True)
+class VectorPivotRange:
+    min_distance: float
+    max_distance: float
+
+
+@dataclass(frozen=True)
+class VectorSubspaceBall:
+    start: int
+    end: int
+    centroid: tuple[float, ...]
+    radius: float
 
 
 @dataclass(frozen=True)
@@ -230,6 +286,10 @@ class BlockMetadata:
     vector_centroid: tuple[float, ...]
     vector_radius: float
     vector_cells: tuple[VectorCellMetadata, ...]
+    vector_min: tuple[float, ...]
+    vector_max: tuple[float, ...]
+    vector_pivot_ranges: tuple[VectorPivotRange, ...]
+    vector_subspace_balls: tuple[VectorSubspaceBall, ...]
 
 
 @dataclass(frozen=True)
@@ -239,6 +299,10 @@ class BlockMetadataIndex:
     blocks: tuple[BlockMetadata, ...]
     build_ms: float
     vector_cell_count: int
+    partition_mode: str
+    vector_pivot_count: int
+    vector_pivots: tuple[tuple[float, ...], ...]
+    vector_subvector_count: int
 
 
 @dataclass(frozen=True)
@@ -1067,6 +1131,166 @@ def fixed_oracle(
     )
 
 
+def build_scalar_quantized_vector_index(
+    docs: list[Document],
+    levels: int = DEFAULT_QUANTIZED_VECTOR_LEVELS,
+) -> QuantizedVectorIndex:
+    started = time.perf_counter()
+    active = active_documents(docs)
+    levels = max(levels, 2)
+    if not active:
+        return QuantizedVectorIndex(
+            scanned_documents=len(docs),
+            records=(),
+            build_ms=(time.perf_counter() - started) * 1000.0,
+            levels=levels,
+            dimensions=0,
+        )
+    dim = len(active[0].vector)
+    mins = [math.inf] * dim
+    maxes = [-math.inf] * dim
+    for doc in active:
+        for index, value in enumerate(doc.vector):
+            mins[index] = min(mins[index], value)
+            maxes[index] = max(maxes[index], value)
+
+    records: list[QuantizedVectorRecord] = []
+    for doc in active:
+        reconstructed: list[float] = []
+        squared_error = 0.0
+        for index, value in enumerate(doc.vector):
+            lower = mins[index]
+            upper = maxes[index]
+            if upper <= lower:
+                rebuilt = lower
+            else:
+                bucket = round(
+                    (value - lower) / (upper - lower) * (levels - 1)
+                )
+                rebuilt = lower + bucket * (upper - lower) / (levels - 1)
+            reconstructed.append(rebuilt)
+            delta = value - rebuilt
+            squared_error += delta * delta
+        records.append(
+            QuantizedVectorRecord(
+                doc=doc,
+                reconstructed_vector=tuple(reconstructed),
+                error=math.sqrt(squared_error),
+            )
+        )
+
+    return QuantizedVectorIndex(
+        scanned_documents=len(docs),
+        records=tuple(records),
+        build_ms=(time.perf_counter() - started) * 1000.0,
+        levels=levels,
+        dimensions=dim,
+    )
+
+
+def quantized_vector_bound_executor(
+    index: QuantizedVectorIndex,
+    query: QuerySpec,
+    stats: Bm25Stats,
+    vector_metric: str,
+    bm25_pivot: float = DEFAULT_BM25_FIXED_PIVOT,
+) -> QuantizedVectorBoundResult:
+    started = time.perf_counter()
+    lexical_enabled = has_lexical_component(query)
+    metric = validate_vector_metric(vector_metric)
+    if metric != 'l2' or lexical_enabled:
+        exact = internal_fusion_fixed(
+            [record.doc for record in index.records],
+            query,
+            stats,
+            vector_metric,
+            bm25_pivot,
+        )
+        return QuantizedVectorBoundResult(
+            query_name=query.name,
+            k=query.k,
+            hits=exact.hits,
+            elapsed_ms=exact.elapsed_ms,
+            scanned_documents=index.scanned_documents,
+            bounded_documents=len(index.records),
+            exact_rerank_count=exact.exact_rerank_count,
+            certified=True,
+            stop_reason='unsupported_fallback_exact',
+            lower_bound_frontier=None,
+            topk_distance_threshold=None,
+        )
+
+    lower_bounds: list[tuple[float, int, QuantizedVectorRecord]] = []
+    for record in index.records:
+        if not passes_filter(record.doc, query):
+            continue
+        approximate = vector_raw_value(
+            record.reconstructed_vector,
+            query.query_vector,
+            vector_metric,
+        )
+        lower_bound = max(0.0, approximate - record.error)
+        lower_bounds.append((lower_bound, record.doc.doc_id, record))
+
+    heap: list[tuple[tuple[float, int], Hit]] = []
+    exact_rerank_count = 0
+    lower_bound_frontier: float | None = None
+    topk_distance_threshold: float | None = None
+    stop_reason = 'all_bounds_exhausted'
+
+    for lower_bound, _, record in sorted(lower_bounds):
+        if len(heap) >= query.k:
+            topk_distance_threshold = heap[0][1].vector_score
+            if lower_bound > topk_distance_threshold:
+                lower_bound_frontier = lower_bound
+                stop_reason = 'quantized_bound_certified'
+                break
+
+        doc = record.doc
+        exact_rerank_count += 1
+        vector_score = vector_raw_value(
+            doc.vector,
+            query.query_vector,
+            vector_metric,
+        )
+        hit = make_fixed_hit_from_raw_components(
+            doc,
+            query,
+            0.0,
+            vector_score,
+            0.0,
+            0.0,
+            vector_metric,
+            bm25_pivot,
+        )
+        heap_key = (hit.score, -doc.doc_id)
+        if len(heap) < query.k:
+            heapq.heappush(heap, (heap_key, hit))
+        elif heap_key > heap[0][0]:
+            heapq.heapreplace(heap, (heap_key, hit))
+    else:
+        if len(heap) >= query.k:
+            topk_distance_threshold = heap[0][1].vector_score
+
+    hits = sorted(
+        (item[1] for item in heap),
+        key=lambda hit: (-hit.score, hit.doc_id),
+    )
+    return QuantizedVectorBoundResult(
+        query_name=query.name,
+        k=query.k,
+        hits=hits,
+        elapsed_ms=(time.perf_counter() - started) * 1000.0,
+        scanned_documents=index.scanned_documents,
+        bounded_documents=len(lower_bounds),
+        exact_rerank_count=exact_rerank_count,
+        certified=True,
+        stop_reason=stop_reason,
+        lower_bound_frontier=lower_bound_frontier,
+        topk_distance_threshold=topk_distance_threshold,
+    )
+
+
 def candidate_window(
     docs: list[Document],
     query: QuerySpec,
@@ -1739,6 +1963,155 @@ def vector_radius(
     )
 
 
+def vector_bounds(
+    docs: tuple[Document, ...],
+) -> tuple[tuple[float, ...], tuple[float, ...]]:
+    if not docs:
+        return (), ()
+    dim = len(docs[0].vector)
+    mins = [math.inf] * dim
+    maxes = [-math.inf] * dim
+    for doc in docs:
+        for index, value in enumerate(doc.vector):
+            mins[index] = min(mins[index], value)
+            maxes[index] = max(maxes[index], value)
+    return tuple(mins), tuple(maxes)
+
+
+def l2_aabb_lower_bound(
+    vector_min: tuple[float, ...],
+    vector_max: tuple[float, ...],
+    query_vector: tuple[float, ...],
+) -> float:
+    if not vector_min or not vector_max:
+        return 0.0
+    if len(vector_min) != len(query_vector):
+        raise ValueError('vector dimensions do not match')
+    squared = 0.0
+    for lower, upper, value in zip(vector_min, vector_max, query_vector):
+        if value < lower:
+            delta = lower - value
+        elif value > upper:
+            delta = value - upper
+        else:
+            delta = 0.0
+        squared += delta * delta
+    return math.sqrt(squared)
+
+
+def build_l2_pivot_ranges(
+    docs: tuple[Document, ...],
+    pivots: tuple[tuple[float, ...], ...],
+) -> tuple[VectorPivotRange, ...]:
+    ranges: list[VectorPivotRange] = []
+    if not docs:
+        return ()
+    for pivot in pivots:
+        distances = [
+            vector_raw_value(doc.vector, pivot, 'l2')
+            for doc in docs
+        ]
+        ranges.append(
+            VectorPivotRange(
+                min_distance=min(distances),
+                max_distance=max(distances),
+            )
+        )
+    return tuple(ranges)
+
+
+def l2_pivot_range_lower_bound(
+    pivot_ranges: tuple[VectorPivotRange, ...],
+    pivots: tuple[tuple[float, ...], ...],
+    query_vector: tuple[float, ...],
+) -> float:
+    lower_bound = 0.0
+    for pivot, pivot_range in zip(pivots, pivot_ranges, strict=True):
+        query_distance = vector_raw_value(query_vector, pivot, 'l2')
+        if query_distance < pivot_range.min_distance:
+            candidate = pivot_range.min_distance - query_distance
+        elif query_distance > pivot_range.max_distance:
+            candidate = query_distance - pivot_range.max_distance
+        else:
+            candidate = 0.0
+        lower_bound = max(lower_bound, candidate)
+    return lower_bound
+
+
+def subvector_ranges(dim: int, subvector_count: int) -> list[tuple[int, int]]:
+    if dim <= 0:
+        return []
+    count = min(max(subvector_count, 1), dim)
+    ranges: list[tuple[int, int]] = []
+    for index in range(count):
+        start = index * dim // count
+        end = (index + 1) * dim // count
+        if start < end:
+            ranges.append((start, end))
+    return ranges
+
+
+def l2_slice_distance(
+    left: tuple[float, ...],
+    right: tuple[float, ...],
+    start: int,
+    end: int,
+) -> float:
+    squared = 0.0
+    for index in range(start, end):
+        delta = left[index] - right[index - start]
+        squared += delta * delta
+    return math.sqrt(squared)
+
+
+def build_l2_subvector_balls(
+    docs: tuple[Document, ...],
+    subvector_count: int,
+) -> tuple[VectorSubspaceBall, ...]:
+    if not docs:
+        return ()
+    dim = len(docs[0].vector)
+    balls: list[VectorSubspaceBall] = []
+    for start, end in subvector_ranges(dim, subvector_count):
+        width = end - start
+        sums = [0.0] * width
+        for doc in docs:
+            for offset, index in enumerate(range(start, end)):
+                sums[offset] += doc.vector[index]
+        scale = 1.0 / len(docs)
+        centroid = tuple(value * scale for value in sums)
+        radius = max(
+            l2_slice_distance(doc.vector, centroid, start, end)
+            for doc in docs
+        )
+        balls.append(
+            VectorSubspaceBall(
+                start=start,
+                end=end,
+                centroid=centroid,
+                radius=radius,
+            )
+        )
+    return tuple(balls)
+
+
+def l2_subvector_balls_lower_bound(
+    balls: tuple[VectorSubspaceBall, ...],
+    query_vector: tuple[float, ...],
+) -> float:
+    squared = 0.0
+    for ball in balls:
+        distance = l2_slice_distance(
+            query_vector,
+            ball.centroid,
+            ball.start,
+            ball.end,
+        )
+        lower = max(0.0, distance - ball.radius)
+        squared += lower * lower
+    return math.sqrt(squared)
+
+
 def squared_l2(
     left: tuple[float, ...],
     right: tuple[float, ...],
@@ -1775,6 +2148,102 @@ def choose_l2_cell_seeds(
         )
         seeds.append(best_doc.vector)
     return seeds
+
+
+def choose_l2_block_seeds(
+    docs: list[Document],
+    block_count: int,
+) -> list[tuple[float, ...]]:
+    if not docs:
+        return []
+    target = min(max(block_count, 1), len(docs))
+    seeds = [docs[0].vector]
+    min_distances = [
+        squared_l2(doc.vector, seeds[0])
+        for doc in docs
+    ]
+    while len(seeds) < target:
+        next_index = max(
+            range(len(docs)),
+            key=lambda index: (min_distances[index], -docs[index].doc_id),
+        )
+        next_seed = docs[next_index].vector
+        seeds.append(next_seed)
+        for index, doc in enumerate(docs):
+            min_distances[index] = min(
+                min_distances[index],
+                squared_l2(doc.vector, next_seed),
+            )
+    return seeds
+
+
+def sorted_seed_distances(
+    doc: Document,
+    seeds: list[tuple[float, ...]],
+) -> list[tuple[float, int]]:
+    distances = [
+        (squared_l2(doc.vector, seed), index)
+        for index, seed in enumerate(seeds)
+    ]
+    return sorted(distances)
+
+
+def l2_clustered_blocks(
+    docs: list[Document],
+    block_size: int,
+) -> list[tuple[Document, ...]]:
+    if not docs:
+        return []
+    block_size = max(block_size, 1)
+    block_count = max(math.ceil(len(docs) / block_size), 1)
+    seeds = choose_l2_block_seeds(docs, block_count)
+    ordered_preferences: list[tuple[float, int, Document, list[int]]] = []
+    for doc in docs:
+        distances = sorted_seed_distances(doc, seeds)
+        first = distances[0][0]
+        second = distances[1][0] if len(distances) > 1 else math.inf
+        margin = second - first
+        ordered_preferences.append(
+            (
+                -margin,
+                doc.doc_id,
+                doc,
+                [index for _, index in distances],
+            )
+        )
+
+    blocks: list[list[Document]] = [[] for _ in seeds]
+    for _, _, doc, preference in sorted(ordered_preferences):
+        for seed_index in preference:
+            if len(blocks[seed_index]) < block_size:
+                blocks[seed_index].append(doc)
+                break
+        else:
+            nearest = preference[0]
+            blocks[nearest].append(doc)
+
+    return [
+        tuple(sorted(block, key=lambda doc: doc.doc_id))
+        for block in blocks
+        if block
+    ]
+
+
+def partition_block_documents(
+    docs: list[Document],
+    block_size: int,
+    partition_mode: str,
+) -> list[tuple[Document, ...]]:
+    active = active_documents(docs)
+    block_size = max(block_size, 1)
+    if partition_mode == 'sequential':
+        return [
+            tuple(active[start:start + block_size])
+            for start in range(0, len(active), block_size)
+        ]
+    if partition_mode == 'l2-clustered':
+        return l2_clustered_blocks(active, block_size)
+    raise ValueError(f'unsupported block partition mode: {partition_mode}')
 
 
 def build_l2_vector_cells(
@@ -1823,13 +2292,26 @@ def build_block_metadata_index(
     block_size: int,
     vector_cell_count: int = DEFAULT_BLOCK_VECTOR_CELL_COUNT,
     include_vector_centroid: bool = False,
+    partition_mode: str = DEFAULT_BLOCK_PARTITION_MODE,
+    include_vector_aabb: bool = False,
+    vector_pivot_count: int = 0,
+    vector_subvector_count: int = 0,
 ) -> BlockMetadataIndex:
     started = time.perf_counter()
     block_size = max(block_size, 1)
     active = active_documents(docs)
+    vector_pivots = tuple(
+        choose_l2_block_seeds(active, vector_pivot_count)
+        if vector_pivot_count > 0
+        else ()
+    )
     blocks: list[BlockMetadata] = []
-    for block_id, start in enumerate(range(0, len(active), block_size)):
-        block_docs = tuple(active[start:start + block_size])
+    block_doc_groups = partition_block_documents(
+        docs,
+        block_size,
+        partition_mode,
+    )
+    for block_id, block_docs in enumerate(block_doc_groups):
         title_term_upper: dict[str, float] = {}
         body_term_upper: dict[str, float] = {}
         for doc in block_docs:
@@ -1847,6 +2329,21 @@ def build_block_metadata_index(
             )
         centroid = vector_centroid(block_docs) if include_vector_centroid else ()
         radius = vector_radius(block_docs, centroid) if centroid else 0.0
+        vector_min, vector_max = (
+            vector_bounds(block_docs)
+            if include_vector_aabb
+            else ((), ())
+        )
+        pivot_ranges = (
+            build_l2_pivot_ranges(block_docs, vector_pivots)
+            if vector_pivots
+            else ()
+        )
+        subvector_balls = (
+            build_l2_subvector_balls(block_docs, vector_subvector_count)
+            if vector_subvector_count > 0
+            else ()
+        )
         vector_cells = (
             build_l2_vector_cells(block_docs, vector_cell_count)
             if vector_cell_count > 0
@@ -1861,6 +2358,10 @@ def build_block_metadata_index(
                 vector_centroid=centroid,
                 vector_radius=radius,
                 vector_cells=vector_cells,
+                vector_min=vector_min,
+                vector_max=vector_max,
+                vector_pivot_ranges=pivot_ranges,
+                vector_subspace_balls=subvector_balls,
             )
         )
     build_ms = (time.perf_counter() - started) * 1000.0
@@ -1870,6 +2371,12 @@ def build_block_metadata_index(
         blocks=tuple(blocks),
         build_ms=build_ms,
         vector_cell_count=vector_cell_count,
+        partition_mode=partition_mode,
+        vector_pivot_count=len(vector_pivots),
+        vector_pivots=vector_pivots,
+        vector_subvector_count=(
+            len(blocks[0].vector_subspace_balls) if blocks else 0
+        ),
     )
 
 
@@ -1895,6 +2402,7 @@ def vector_block_raw_bound(
     vector_metric: str,
     vector_higher: bool,
     vector_bound_mode: str,
+    vector_pivots: tuple[tuple[float, ...], ...] = (),
 ) -> float:
     if (
         vector_bound_mode == 'l2-centroid-radius' and
@@ -1921,6 +2429,35 @@ def vector_block_raw_bound(
                 ) - cell.radius,
             )
             for cell in block.vector_cells
+        )
+    if (
+        vector_bound_mode == 'l2-aabb' and
+        validate_vector_metric(vector_metric) == 'l2' and
+        block.vector_min and block.vector_max
+    ):
+        return l2_aabb_lower_bound(
+            block.vector_min,
+            block.vector_max,
+            query.query_vector,
+        )
+    if (
+        vector_bound_mode == 'l2-pivot-ranges' and
+        validate_vector_metric(vector_metric) == 'l2' and
+        vector_pivots and block.vector_pivot_ranges
+    ):
+        return l2_pivot_range_lower_bound(
+            block.vector_pivot_ranges,
+            vector_pivots,
+            query.query_vector,
+        )
+    if (
+        vector_bound_mode == 'l2-subvector-balls' and
+        validate_vector_metric(vector_metric) == 'l2' and
+        block.vector_subspace_balls
+    ):
+        return l2_subvector_balls_lower_bound(
+            block.vector_subspace_balls,
+            query.query_vector,
         )
 
     raw_values = [
@@ -1973,6 +2510,7 @@ def fixed_block_bound_executor(
                         vector_metric,
                         vector_higher,
                         vector_bound_mode,
+                        metadata.vector_pivots,
                     ),
                     vector_metric,
                 )
@@ -2949,6 +3487,23 @@ def block_bound_candidate(result: BlockBoundResult) -> CandidateWindowResult:
     )
 
 
+def quantized_vector_bound_candidate(
+    result: QuantizedVectorBoundResult,
+) -> CandidateWindowResult:
+    returned_ids = [hit.doc_id for hit in result.hits]
+    return CandidateWindowResult(
+        query_name=result.query_name,
+        candidate_k=result.exact_rerank_count,
+        k=result.k,
+        hits=result.hits,
+        candidate_ids=returned_ids,
+        bm25_candidate_ids=[],
+        vector_candidate_ids=[],
+        elapsed_ms=result.elapsed_ms,
+        candidate_count=result.exact_rerank_count,
+    )
+
+
 def block_bound_executor_payload(result: BlockBoundResult) -> dict[str, Any]:
     return {
         'block_size': result.block_size,
@@ -2967,6 +3522,20 @@ def block_bound_executor_payload(result: BlockBoundResult) -> dict[str, Any]:
         'topk_threshold': result.topk_threshold,
         'certified': result.certified,
         'stop_reason': result.stop_reason,
+    }
+
+
+def quantized_vector_bound_payload(
+    result: QuantizedVectorBoundResult,
+) -> dict[str, Any]:
+    return {
+        'scanned_documents': result.scanned_documents,
+        'bounded_documents': result.bounded_documents,
+        'exact_rerank_count': result.exact_rerank_count,
+        'certified': result.certified,
+        'stop_reason': result.stop_reason,
+        'lower_bound_frontier': result.lower_bound_frontier,
+        'topk_distance_threshold': result.topk_distance_threshold,
     }
 
 
@@ -3020,6 +3589,63 @@ def aggregate_block_bound_executor(
             1 for result in results
             if result.stop_reason == 'all_blocks_scored'
         ),
+    }
+
+
+def aggregate_quantized_vector_bound_executor(
+    results: list[QuantizedVectorBoundResult],
+) -> dict[str, float | int]:
+    if not results:
+        return {
+            'mean_scanned_documents': 0.0,
+            'mean_bounded_documents': 0.0,
+            'mean_exact_rerank_count': 0.0,
+            'certified_count': 0,
+            'quantized_bound_certified_count': 0,
+            'fallback_exact_count': 0,
+        }
+    return {
+        'mean_scanned_documents': statistics.fmean(
+            result.scanned_documents for result in results
+        ),
+        'mean_bounded_documents': statistics.fmean(
+            result.bounded_documents for result in results
+        ),
+        'mean_exact_rerank_count': statistics.fmean(
+            result.exact_rerank_count for result in results
+        ),
+        'certified_count': sum(1 for result in results if result.certified),
+        'quantized_bound_certified_count': sum(
+            1 for result in results
+            if result.stop_reason == 'quantized_bound_certified'
+        ),
+        'fallback_exact_count': sum(
+            1 for result in results
+            if result.stop_reason == 'unsupported_fallback_exact'
+        ),
+    }
+
+
+def aggregate_quantized_vector_bound_certification(
+    results: list[QuantizedVectorBoundResult],
+    metrics: list[dict[str, Any]],
+) -> dict[str, float | int]:
+    if not results:
+        return {
+            'certified_count': 0,
+            'certification_failure_count': 0,
+            'certification_rate': 0.0,
+        }
+    certified_count = sum(1 for result in results if result.certified)
+    failures = sum(
+        1
+        for result, metric in zip(results, metrics, strict=True)
+        if result.certified and metric['oracle_miss_count'] > 0
+    )
+    return {
+        'certified_count': certified_count,
+        'certification_failure_count': failures,
+        'certification_rate': certified_count / max(len(results), 1),
     }
 
 
@@ -3132,6 +3758,7 @@ def run_benchmark(
     include_bound_adaptive_window: bool = False,
     include_block_bound_executor: bool = False,
     include_fixed_block_bound_executor: bool = False,
+    include_quantized_vector_bound_executor: bool = False,
     adaptive_initial_k: int = DEFAULT_ADAPTIVE_INITIAL_K,
     adaptive_max_k: int = DEFAULT_ADAPTIVE_MAX_K,
     adaptive_growth_factor: float = DEFAULT_ADAPTIVE_GROWTH,
@@ -3139,6 +3766,12 @@ def run_benchmark(
     block_size: int = DEFAULT_BLOCK_SIZE,
     block_vector_bound_mode: str = DEFAULT_BLOCK_VECTOR_BOUND_MODE,
     block_vector_cell_count: int = DEFAULT_BLOCK_VECTOR_CELL_COUNT,
+    block_vector_pivot_count: int = DEFAULT_BLOCK_VECTOR_PIVOT_COUNT,
+    block_vector_subvector_count: int = (
+        DEFAULT_BLOCK_VECTOR_SUBVECTOR_COUNT
+    ),
+    block_partition_mode: str = DEFAULT_BLOCK_PARTITION_MODE,
+    quantized_vector_levels: int = DEFAULT_QUANTIZED_VECTOR_LEVELS,
 ) -> dict[str, Any]:
     started = time.perf_counter()
     stats = build_bm25_stats(docs)
@@ -3430,6 +4063,18 @@ def run_benchmark(
             include_vector_centroid=(
                 block_vector_bound_mode == 'l2-centroid-radius'
             ),
+            partition_mode=block_partition_mode,
+            include_vector_aabb=block_vector_bound_mode == 'l2-aabb',
+            vector_pivot_count=(
+                block_vector_pivot_count
+                if block_vector_bound_mode == 'l2-pivot-ranges'
+                else 0
+            ),
+            vector_subvector_count=(
+                block_vector_subvector_count
+                if block_vector_bound_mode == 'l2-subvector-balls'
+                else 0
+            ),
         )
         fixed_block_latencies: list[float] = []
         fixed_block_metrics: list[dict[str, Any]] = []
@@ -3492,8 +4137,73 @@ def run_benchmark(
                 'lexical_bound_source': 'block_term_max_metadata',
                 'vector_bound_source': block_vector_bound_mode,
                 'vector_cell_count': metadata.vector_cell_count,
+                'vector_pivot_count': metadata.vector_pivot_count,
+                'vector_subvector_count': metadata.vector_subvector_count,
+                'partition_mode': metadata.partition_mode,
             },
             'queries': fixed_block_queries,
+        }
+
+    quantized_vector_payload = None
+    if include_quantized_vector_bound_executor:
+        quantized_index = build_scalar_quantized_vector_index(
+            docs,
+            quantized_vector_levels,
+        )
+        quantized_latencies: list[float] = []
+        quantized_metrics: list[dict[str, Any]] = []
+        quantized_results: list[QuantizedVectorBoundResult] = []
+        quantized_queries: dict[str, Any] = {}
+        for query in queries:
+            fixed_exact = fixed_oracle(
+                docs,
+                query,
+                stats,
+                vector_metric,
+            )
+            first = quantized_vector_bound_executor(
+                quantized_index,
+                query,
+                stats,
+                vector_metric,
+            )
+            quantized_latencies.append(first.elapsed_ms)
+            candidate = quantized_vector_bound_candidate(first)
+            metric = quality_metrics(fixed_exact, candidate)
+            quantized_metrics.append(metric)
+            quantized_results.append(first)
+            quantized_queries[query.name] = {
+                'quality': metric,
+                'executor': quantized_vector_bound_payload(first),
+                'hits': [hit_to_dict(hit) for hit in first.hits],
+            }
+            for _ in range(max(repeats - 1, 0)):
+                repeat_result = quantized_vector_bound_executor(
+                    quantized_index,
+                    query,
+                    stats,
+                    vector_metric,
+                )
+                quantized_latencies.append(repeat_result.elapsed_ms)
+        quantized_vector_payload = {
+            'query': summarize_latencies(quantized_latencies),
+            'quality': aggregate_quality(quantized_metrics),
+            'executor': aggregate_quantized_vector_bound_executor(
+                quantized_results,
+            ),
+            'certification': aggregate_quantized_vector_bound_certification(
+                quantized_results,
+                quantized_metrics,
+            ),
+            'metadata': {
+                'levels': quantized_index.levels,
+                'dimensions': quantized_index.dimensions,
+                'records': len(quantized_index.records),
+                'build_ms': quantized_index.build_ms,
+                'bound_source': 'scalar_quantization_error_bounds',
+                'normalization': 'fixed_monotonic',
+            },
+            'queries': quantized_queries,
         }
 
     internal_payload = None
@@ -3653,6 +4363,8 @@ def run_benchmark(
         payload['block_bound_executor'] = block_bound_payload
     if fixed_block_payload is not None:
         payload['fixed_block_bound_executor'] = fixed_block_payload
+    if quantized_vector_payload is not None:
+        payload['quantized_vector_bound_executor'] = quantized_vector_payload
     if internal_payload is not None:
         payload['internal_fusion'] = internal_payload
     if buffered_payload is not None:
@@ -3732,6 +4444,10 @@ def trim_benchmark_detail(payload: dict[str, Any]) -> dict[str, Any]:
     fixed_block = payload.get('fixed_block_bound_executor')
     if isinstance(fixed_block, dict):
         fixed_block.pop('queries', None)
+
+    quantized_vector = payload.get('quantized_vector_bound_executor')
+    if isinstance(quantized_vector, dict):
+        quantized_vector.pop('queries', None)
 
     fixed = payload.get('internal_fusion_fixed')
     if isinstance(fixed, dict):
@@ -3930,6 +4646,11 @@ def parse_args() -> argparse.Namespace:
         help='Measure a fixed-normalization block metadata executor.',
     )
     parser.add_argument(
+        '--include-quantized-vector-bound-executor',
+        action='store_true',
+        help='Measure scalar-quantized L2 vector error-bound pruning.',
+    )
+    parser.add_argument(
         '--adaptive-initial-k',
         type=int,
         default=DEFAULT_ADAPTIVE_INITIAL_K,
@@ -3972,6 +4693,36 @@ def parse_args() -> argparse.Namespace:
         help='L2 cells per block when --block-vector-bound-mode=l2-cells.',
     )
     parser.add_argument(
+        '--block-vector-pivot-count',
+        type=int,
+        default=DEFAULT_BLOCK_VECTOR_PIVOT_COUNT,
+        help=(
+            'Global L2 pivots when '
+            '--block-vector-bound-mode=l2-pivot-ranges.'
+        ),
+    )
+    parser.add_argument(
+        '--block-vector-subvector-count',
+        type=int,
+        default=DEFAULT_BLOCK_VECTOR_SUBVECTOR_COUNT,
+        help=(
+            'Subspace balls per block when '
+            '--block-vector-bound-mode=l2-subvector-balls.'
+        ),
+    )
+    parser.add_argument(
+        '--block-partition-mode',
+        default=DEFAULT_BLOCK_PARTITION_MODE,
+        choices=VALID_BLOCK_PARTITION_MODES,
+        help='Document partitioning strategy for fixed block metadata.',
+    )
+    parser.add_argument(
+        '--quantized-vector-levels',
+        type=int,
+        default=DEFAULT_QUANTIZED_VECTOR_LEVELS,
+        help='Scalar quantization levels for vector error-bound pruning.',
+    )
+    parser.add_argument(
         '--include-fixed-internal-fusion',
         action='store_true',
         help='Measure the one-pass fixed-normalization fusion prototype.',
@@ -4005,6 +4756,9 @@ def main() -> None:
         include_fixed_block_bound_executor=(
             args.include_fixed_block_bound_executor
         ),
+        include_quantized_vector_bound_executor=(
+            args.include_quantized_vector_bound_executor
+        ),
         adaptive_initial_k=args.adaptive_initial_k,
         adaptive_max_k=args.adaptive_max_k,
         adaptive_growth_factor=args.adaptive_growth_factor,
@@ -4012,12 +4766,17 @@ def main() -> None:
         block_size=args.block_size,
         block_vector_bound_mode=args.block_vector_bound_mode,
         block_vector_cell_count=args.block_vector_cell_count,
+        block_vector_pivot_count=args.block_vector_pivot_count,
+        block_vector_subvector_count=args.block_vector_subvector_count,
+        block_partition_mode=args.block_partition_mode,
+        quantized_vector_levels=args.quantized_vector_levels,
     )
     engine_version = (
         'phase3'
         if (
             args.include_block_bound_executor or
-            args.include_fixed_block_bound_executor
+            args.include_fixed_block_bound_executor or
+            args.include_quantized_vector_bound_executor
         )
         else 'phase2'
         if (
@@ -4072,6 +4831,9 @@ def main() -> None:
                 'include_fixed_block_bound_executor': (
                     args.include_fixed_block_bound_executor
                 ),
+                'include_quantized_vector_bound_executor': (
+                    args.include_quantized_vector_bound_executor
+                ),
                 'adaptive_initial_k': args.adaptive_initial_k,
                 'adaptive_max_k': args.adaptive_max_k,
                 'adaptive_growth_factor': args.adaptive_growth_factor,
@@ -4079,6 +4841,12 @@ def main() -> None:
                 'block_size': args.block_size,
                 'block_vector_bound_mode': args.block_vector_bound_mode,
                 'block_vector_cell_count': args.block_vector_cell_count,
+                'block_vector_pivot_count': args.block_vector_pivot_count,
+                'block_vector_subvector_count': (
+                    args.block_vector_subvector_count
+                ),
+                'block_partition_mode': args.block_partition_mode,
+                'quantized_vector_levels': args.quantized_vector_levels,
                 'include_internal_fusion': args.include_internal_fusion,
                 'include_buffered_internal_fusion': (
                     args.include_buffered_internal_fusion

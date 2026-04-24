@@ -346,10 +346,19 @@ Interpretation:
   it is not equivalent to the minmax oracle on all hybrid workloads. This keeps
   fixed normalization in the experimental/alternate-contract lane rather than
   making it the default ranking contract.
-- The L2 centroid/radius and naive per-block cell vector bounds are safe but
-  too loose on the GIST slice: they certify only after scoring every row. A
-  production vector layer needs tighter segment metadata, likely global IVF
-  cell bounds, graph frontier bounds, or codebook/quantization error bounds.
+- The coarse L2 vector metadata variants are safe but too loose on GIST:
+  centroid/radius, AABB, pivot ranges, subvector balls, and naive per-block
+  cells all certify only after scoring every row at useful block sizes. A
+  production vector layer should not rely on coarse block geometry as the
+  primary certificate source.
+- Scalar quantization plus per-vector reconstruction-error bounds is the first
+  useful Phase 3 vector-bound candidate. On GIST1M 5k with 256 levels it
+  preserved exact fixed-vector top-k with zero certification failures while
+  reducing exact full-vector reranks to `13 / 5000` on average. On the GIST1M
+  20k slice it kept zero certification failures and reduced exact reranks to
+  `15.8 / 20000` on average. Python latency is still dominated by scanning
+  compressed bounds; the production implication is lower memory bandwidth and
+  a very small full-vector rerank set, not a direct Python speed claim.
 
 ## Current Limitations
 
@@ -386,15 +395,19 @@ Interpretation:
 
 ## Next Step
 
-Phase 3 now has two useful oracle/harness tracks:
+Phase 3 now has three useful oracle/harness tracks:
 
 - minmax block-bound execution, which preserves the current exact ranking
   contract but still depends on query-global ranges;
 - fixed-normalization block metadata execution, which removes the global range
-  dependency but has a distinct ranking contract.
+  dependency but has a distinct ranking contract;
+- quantized vector-bound execution, which uses compressed L2 vectors plus
+  reconstruction-error bounds to certify exact vector top-k with very few
+  full-vector reranks.
 
 The next development step is not to jump directly into a PostgreSQL index AM.
-The immediate gate is a tighter vector-bound source:
+The immediate gate is to turn the quantized-vector result into a physical
+layout plan:
 
 - keep the exact two-pass minmax executor as the correctness reference;
 - use the buffered exact executor as the preferred V1 C-shape candidate;
@@ -402,12 +415,12 @@ The immediate gate is a tighter vector-bound source:
 - keep fixed normalization as an approximate/candidate experiment, not the
   default ranking contract;
 - preserve certification-failure checks as a hard correctness gate;
-- replace query-time global ranges with segment/block-maintained safe bounds;
+- replace query-time global ranges with generation-maintained safe bounds;
+- design scalar-quantized or product-quantized vector storage with explicit
+  reconstruction-error metadata;
 - add explain output for frontier expansions, certificates, and skipped
   regions;
 - broaden standard fixture scale beyond 500-row BEIR slices and then choose the
   first C-level physical representation;
-- design a tighter vector-bound source before treating fixed block metadata as
-  the first physical implementation target. Candidate directions are IVF/cell
-  bounds, graph frontier bounds, or semantic-codebook/quantization error
-  bounds. The current per-block L2 cells are not enough.
+- treat coarse block geometry as a scheduling and maintenance hint, not as the
+  first physical certificate source.

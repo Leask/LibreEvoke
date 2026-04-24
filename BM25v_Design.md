@@ -795,28 +795,42 @@ certifies exact results relative to the fixed-normalization oracle and can
 avoid the minmax range pass. On the 2k synthetic fixture, its top-k is also very
 close to the minmax oracle (`0.98` mean recall). On SciFact+BGE-M3, fixed
 normalization diverges more from minmax (`0.792` mean recall), so this cannot
-be silently promoted to the default ranking contract. On GIST1M, the
-centroid/radius L2 bound is safe but too loose to prune; a production vector
-bound needs stronger metadata, such as IVF cell bounds, graph frontier bounds,
-or quantization/codebook error bounds. A first `l2-cells` prototype using
-small per-block cells was also safe but still too loose on the GIST slice, so
-the next vector-bound design needs better partition quality than naive
-within-block k-means cells.
+be silently promoted to the default ranking contract. On GIST1M, coarse L2
+metadata is safe but too loose to prune: centroid/radius, AABB, pivot ranges,
+subvector balls, and naive per-block cells all certify only after scoring every
+row at useful block sizes. The only block-cell case that pruned strongly was
+effectively doc-level, which is not a useful segment summary.
+
+The first credible vector-bound candidate is scalar quantization with a stored
+per-vector reconstruction error. For L2, each compressed vector gives a safe
+per-document lower bound:
+
+```text
+lower_distance = max(0, distance(query, reconstructed_vector) - error)
+```
+
+The executor scans cheap compressed bounds, exact-reranks candidates until the
+next lower bound is worse than the current top-k distance, and then stops with
+a certificate. On the local GIST1M fixtures this reduced exact full-vector
+rerank work from all rows to about `13 / 5000` on the 5k slice and about
+`15.8 / 20000` on the 20k slice, with zero certification failures. This is the
+first Phase 3 result strong enough to become the next physical-design input.
 
 ### Phase 4: Generationed Maintenance
 
-Do not start the PostgreSQL storage implementation until the Phase 3 vector
-bound gate has a credible answer. The current fixed-normalization metadata path
-is useful because it removes query-global min/max ranges, but the naive L2
-centroid/radius bound is too loose. Phase 4 should start only after the harness
-has a tighter vector-bound candidate with zero certification failures on the
-standard fixtures.
+The Phase 3 vector-bound gate now has a credible first answer for L2:
+quantized vectors plus reconstruction-error bounds. Phase 4 should design this
+as generation metadata rather than query-time Python state, and should keep
+coarse block geometry as a secondary scheduling hint rather than the primary
+certificate source.
 
 - Define immutable segment metadata.
 - Add delta segments.
 - Add background compaction.
 - Add generationed publish.
 - Add calibration and codebook metadata per generation.
+- Add scalar-quantized or product-quantized vector codes with reconstruction
+  error bounds.
 - Add crash-safety tests.
 
 ### Phase 5: PostgreSQL Index AM
