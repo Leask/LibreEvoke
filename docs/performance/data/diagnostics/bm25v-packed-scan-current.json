@@ -1,0 +1,40 @@
+{
+  "bench": "bm25v_packed_scan_c",
+  "created_at_unix": 1777028714.708808,
+  "dim": 960,
+  "docs": 20000,
+  "git_branch": "bm25v",
+  "git_commit": "7e3f14c5a8ebfd98c6829d4e70fcee5f539d3781",
+  "k": 10,
+  "levels": 256,
+  "platform": {
+    "machine": "arm64",
+    "processor": "arm",
+    "python": "3.14.4",
+    "release": "25.5.0",
+    "system": "Darwin"
+  },
+  "repeats": 10,
+  "run_id": "865ec444-2d75-4d03-a7b7-4c24e1eef2ab",
+  "scalar": {
+    "checksum": 9584.10358009,
+    "full_vector_bytes_per_query": 111360,
+    "mean_candidates": 29.0,
+    "mean_ms": 32.9133,
+    "scan_bytes_per_query": 38400000,
+    "scan_gib_s": 1.086576
+  },
+  "simd": {
+    "available": true,
+    "name": "neon",
+    "result": {
+      "checksum": 9584.10348091,
+      "full_vector_bytes_per_query": 111360,
+      "mean_candidates": 29.0,
+      "mean_ms": 5.8381,
+      "scan_bytes_per_query": 38400000,
+      "scan_gib_s": 6.125758
+    }
+  },
+  "warmup": 3
+}

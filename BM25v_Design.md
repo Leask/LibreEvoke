@@ -835,6 +835,13 @@ There are two executor shapes:
   reranks about `107KB` of full vectors. Python latency is worse because byte
   iteration is interpreted; the physical design target is packed
   quantized-code memory bandwidth and SIMD/codegen, not Python speed.
+- the native packed-code scan microbenchmark validates that target on the
+  local Apple Silicon development host. At the 20k x 960 shape it scans the
+  same two-pass `38.4MB` compressed-code budget in about `32.9ms` with scalar C
+  and about `5.84ms` with NEON, while preserving the bounded rerank set shape
+  at about `29` candidates and `111KB` of full-vector payload per query. This
+  is a synthetic microbenchmark, not PostgreSQL AM latency, but it confirms
+  that the Phase 3 layout is worth carrying into a storage design.
 
 The current storage tradeoff points toward 256-level scalar quantization as
 the first default to evaluate: on 960-dimensional GIST vectors it uses about
@@ -862,9 +869,9 @@ certificate source.
   bounded full-vector candidate set, and exposes certificate diagnostics.
 - Model per-query compressed-code scan bytes and full-vector rerank bytes as
   first-class telemetry.
-- Add a C/SIMD microbenchmark before building PostgreSQL storage, because the
-  Python harness now proves correctness and candidate counts but not scan
-  throughput.
+- Keep the C/SIMD packed-code scan microbenchmark as the pre-AM throughput
+  guardrail, because the Python harness proves correctness and candidate counts
+  while the native path validates physical scan shape.
 - Integrate BM25 bounds only after the vector-only certificate path is
   stable; otherwise BM25v risks hiding vector-index problems behind lexical
   candidates.

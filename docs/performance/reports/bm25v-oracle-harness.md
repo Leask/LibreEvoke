@@ -88,6 +88,17 @@ python3 scripts/benchmark_bm25v_oracle.py \
   --output /tmp/bm25v_fiqa_internal_fusion.json
 ```
 
+Native packed-code scan microbenchmark:
+
+```bash
+python3 scripts/benchmark_bm25v_packed_scan.py \
+  --docs 20000 \
+  --dim 960 \
+  --warmup 3 \
+  --repeats 10 \
+  --output docs/performance/data/diagnostics/bm25v-packed-scan-current.json
+```
+
 ## Smoke Results
 
 ### Synthetic Fixture
@@ -374,6 +385,13 @@ Interpretation:
   compressed codes and reranked about `107KB`. The Python version is slower
   because it iterates bytes and dimensions in Python, but the telemetry is the
   right physical target for a C/SIMD scan.
+- The native packed-code scan microbenchmark now validates the physical target
+  separately from the Python oracle. On the local Apple Silicon development
+  host, the 20k x 960 two-pass scan reports about `32.9ms` scalar C and
+  `5.84ms` NEON for `38.4MB` of compressed-code scan bytes. The synthetic
+  fixture returns about `29` exact-rerank candidates, or about `111KB` of
+  full-vector payload per query. This validates scan throughput shape only; it
+  is not PostgreSQL AM latency.
 - The current 5k upper-gate level sweep shows the storage/precision tradeoff:
   32 levels use about `600B` per 960-dimensional row and rerank about `571.2`
   rows; 64 levels use about `720B` and rerank about `135.4`; 256 levels use
@@ -415,7 +433,7 @@ Interpretation:
 
 ## Next Step
 
-Phase 3 now has three useful oracle/harness tracks:
+Phase 3 now has five useful oracle/harness tracks:
 
 - minmax block-bound execution, which preserves the current exact ranking
   contract but still depends on query-global ranges;
@@ -444,8 +462,8 @@ layout plan:
   reconstruction-error metadata;
 - start with the upper-bound gate executor shape rather than the sorted
   lower-bound oracle;
-- add a C/SIMD packed-code scan microbenchmark before moving this into a
-  PostgreSQL index AM;
+- use the native packed-code scan microbenchmark as the throughput guardrail
+  before moving this into a PostgreSQL index AM;
 - add explain output for frontier expansions, certificates, and skipped
   regions;
 - broaden standard fixture scale beyond 500-row BEIR slices and then choose the

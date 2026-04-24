@@ -165,7 +165,11 @@ Current implementation status:
 - a packed-code quantized upper-gate executor is implemented; it scans byte
   codes plus scale metadata instead of reconstructed float tuples. It preserves
   the same candidate counts and certificates while reporting compressed-code
-  scan bytes and full-vector rerank bytes for the next C/SIMD benchmark;
+  scan bytes and full-vector rerank bytes for the native scan benchmark;
+- a native packed-code scan microbenchmark is implemented; on the local Apple
+  Silicon development host, the 20k x 960 two-pass scan reports about
+  `32.9ms` scalar C and `5.84ms` NEON for `38.4MB` of compressed-code scan
+  bytes, with about `29` exact-rerank candidates per query;
 - the first one-pass fixed-normalization variant recovers one-pass latency but
   drops FiQA recall to `0.824` against the minmax exact oracle, so it is an
   approximate experiment rather than the default exact contract;
@@ -703,7 +707,8 @@ Recommended deliverables:
 19. Phase 3 scalar-quantized vector-bound executor prototype (implemented)
 20. Phase 3 quantized upper-gate executor prototype (implemented)
 21. Phase 3 packed quantized upper-gate executor prototype (implemented)
-22. documentation under `docs/performance` once the first real results exist
+22. Phase 3 native packed-code scan microbenchmark (implemented)
+23. documentation under `docs/performance` once the first real results exist
     (implemented)
 
 The first benchmark should prove:
