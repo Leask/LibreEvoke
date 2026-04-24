@@ -228,6 +228,19 @@ Phase 2 source-frontier-bound adaptive-window smoke run:
 - frontier-bound certified count: `5`
 - certification failure count: `0`
 
+Phase 2 completion check:
+
+- command: `python3 scripts/benchmark_bm25v_oracle.py --dataset-mode synthetic --docs 2000 --query-limit 20 --candidate-ks 20,50,100 --repeats 5 --include-buffered-internal-fusion --include-bound-adaptive-window --adaptive-initial-k 10 --adaptive-max-k 400 --adaptive-growth-factor 2.0 --output-detail summary --output /tmp/bm25v_phase2_completion_2k.json`
+- buffered exact mean latency: `4.1807 ms`
+- buffered exact mean rerank rows: `984.8`
+- buffered exact max workspace bytes: `128192`
+- bound adaptive mean latency: `3.3020 ms`
+- bound adaptive mean candidate count: `207.4`
+- bound adaptive mean final candidate_k: `112.0`
+- bound adaptive max final candidate_k: `160`
+- bound adaptive certified count: `5`
+- bound adaptive certification failure count: `0`
+
 Interpretation:
 
 - The internal-fusion prototype proves the exact top-k contract without fixed
@@ -264,6 +277,9 @@ Interpretation:
 - Certified stopping is now tracked separately from recall. A certified result
   with any oracle miss is reported as a certification failure and treated as a
   correctness bug.
+- The 2k-doc completion check shows the intended Phase 2 shape: a certified
+  frontier-bound executor can recover exact top-k while scoring materially
+  fewer candidates than the buffered exact full-frontier path on this fixture.
 
 ## Current Limitations
 
@@ -292,16 +308,16 @@ Interpretation:
 
 ## Next Step
 
-The next development step is to connect the Phase 1 and Phase 2 prototypes:
+Phase 2 is now useful as an oracle/harness layer. The next development step is
+to move from source-frontier certificates to real segment or block certificates:
 
 - keep the exact two-pass minmax executor as the correctness reference;
 - use the buffered exact executor as the preferred V1 C-shape candidate;
 - keep workspace-budget telemetry as the guardrail for any C executor;
 - keep fixed normalization as an approximate/candidate experiment, not the
   default ranking contract;
-- replace oracle-guided adaptive-window stopping with measurable frontier
-  signals that do not depend on knowing the answer;
-- evolve stable-top-k into real frontier upper-bound checks before any
-  production BM25v executor uses early stopping.
-- move frontier-bound computation out of repeated Python full-sort loops and
-  into reusable per-query frontier state.
+- preserve certification-failure checks as a hard correctness gate;
+- replace global source-frontier ranges with segment/block-maintained safe
+  bounds;
+- add explain output for frontier expansions, certificates, and skipped
+  regions.

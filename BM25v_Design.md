@@ -739,6 +739,14 @@ tests exercise the source-frontier-bound certificate across multiple
 deterministic seeds. A non-zero certification failure is a correctness bug, not
 an acceptable recall tradeoff.
 
+At the current Phase 2 checkpoint, the harness has three useful comparisons:
+fixed candidate windows show recall loss, buffered exact fusion shows the full
+frontier correctness baseline and workspace cost, and source-frontier-bound
+adaptive windows show a certified path that can score fewer candidates while
+still matching the oracle. The remaining work belongs to Phase 3: replacing
+global source-frontier bounds with segment or block bounds that a real index can
+maintain cheaply.
+
 ### Phase 3: Certified Fused Bounds
 
 - Add lexical block-max bounds.

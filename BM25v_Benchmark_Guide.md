@@ -135,6 +135,9 @@ Current implementation status:
   `certification_failure_count`, and the smoke tests verify that certified
   source-frontier-bound results do not miss the exact oracle across multiple
   deterministic seeds;
+- a 2k-doc Phase 2 completion check compares buffered exact fusion with the
+  certified source-frontier-bound executor; the certified path preserves exact
+  quality while scoring materially fewer candidates on the synthetic fixture;
 - the first one-pass fixed-normalization variant recovers one-pass latency but
   drops FiQA recall to `0.824` against the minmax exact oracle, so it is an
   approximate experiment rather than the default exact contract;
