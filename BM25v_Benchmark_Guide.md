@@ -164,7 +164,8 @@ Current implementation status:
 - `scripts/benchmark_bm25v_block_bound_matrix.py` now compares those block
   certificate modes on the same fixture. The current GIST1M 5k matrix confirms
   that exact per-block vector scanning can skip blocks, while all compact
-  metadata summaries still scan every block on high-dimensional GIST vectors;
+  metadata summaries still scan every block on high-dimensional GIST vectors,
+  even after explicit `l2-clustered` physical grouping probes;
 - a scalar-quantized L2 vector-bound executor is implemented; it scans
   compressed vectors with reconstruction-error lower bounds, then exact-reranks
   only the rows needed for a certificate. The recorded GIST1M runs preserve
@@ -286,6 +287,10 @@ Current implementation status:
   (`centroid/radius`, cells, AABB, pivot ranges, and subvector balls) skip
   `0%`. This confirms the useful work is in tighter codebook/partition
   certificates, not more coarse block summaries;
+- the explicit `l2-clustered` matrix in
+  `docs/performance/data/diagnostics/bm25v-block-bound-matrix-gist1m-clustered-current.json`
+  reaches the same conclusion for block sizes `128` and `256`: every compact
+  metadata bound remains exact and safe, but still skips `0%` of blocks;
 - a scalar-level sweep runner is implemented; on GIST1M 20k all tested levels
   kept zero certification failures, but 32/64/128 levels increased exact
   rerank work to about `2544.0`, `363.2`, and `69.4` rows compared with

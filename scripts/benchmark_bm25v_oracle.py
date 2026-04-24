@@ -2921,6 +2921,7 @@ def build_block_metadata_index(
     include_vector_aabb: bool = False,
     vector_pivot_count: int = 0,
     vector_subvector_count: int = 0,
+    block_doc_groups: list[tuple[Document, ...]] | None = None,
 ) -> BlockMetadataIndex:
     started = time.perf_counter()
     block_size = max(block_size, 1)
@@ -2931,11 +2932,12 @@ def build_block_metadata_index(
         else ()
     )
     blocks: list[BlockMetadata] = []
-    block_doc_groups = partition_block_documents(
-        docs,
-        block_size,
-        partition_mode,
-    )
+    if block_doc_groups is None:
+        block_doc_groups = partition_block_documents(
+            docs,
+            block_size,
+            partition_mode,
+        )
     for block_id, block_docs in enumerate(block_doc_groups):
         title_term_upper: dict[str, float] = {}
         body_term_upper: dict[str, float] = {}

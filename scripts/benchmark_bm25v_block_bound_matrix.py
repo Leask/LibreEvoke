@@ -195,6 +195,7 @@ def build_metadata_for_mode(
     block_size: int,
     partition_mode: str,
     bound_mode: str,
+    block_doc_groups: list[tuple[oracle.Document, ...]],
 ) -> oracle.BlockMetadataIndex:
     return oracle.build_block_metadata_index(
         docs,
@@ -214,6 +215,7 @@ def build_metadata_for_mode(
             if bound_mode == 'l2-subvector-balls'
             else 0
         ),
+        block_doc_groups=block_doc_groups,
     )
 
 
@@ -285,6 +287,7 @@ def run_config(
     block_size: int,
     partition_mode: str,
     bound_mode: str,
+    block_doc_groups: list[tuple[oracle.Document, ...]],
 ) -> dict[str, Any]:
     metadata = build_metadata_for_mode(
         docs,
@@ -293,6 +296,7 @@ def run_config(
         block_size,
         partition_mode,
         bound_mode,
+        block_doc_groups,
     )
     results: list[oracle.BlockBoundResult] = []
     metrics: list[dict[str, Any]] = []
@@ -395,8 +399,24 @@ def run_matrix(args: argparse.Namespace) -> dict[str, Any]:
 
     started = time.perf_counter()
     configs: list[dict[str, Any]] = []
+    partition_cache: dict[
+        tuple[int, str],
+        list[tuple[oracle.Document, ...]],
+    ] = {}
     for block_size in args.block_sizes:
         for partition_mode in args.partition_modes:
+            cache_key = (block_size, partition_mode)
+            print(
+                'building block partition '
+                f'block_size={block_size} '
+                f'partition={partition_mode}',
+                flush=True,
+            )
+            partition_cache[cache_key] = oracle.partition_block_documents(
+                docs,
+                block_size,
+                partition_mode,
+            )
             for bound_mode in args.bound_modes:
                 print(
                     'running block-bound config '
@@ -415,6 +435,7 @@ def run_matrix(args: argparse.Namespace) -> dict[str, Any]:
                         block_size,
                         partition_mode,
                         bound_mode,
+                        partition_cache[cache_key],
                     )
                 )
 

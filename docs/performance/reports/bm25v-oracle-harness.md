@@ -198,6 +198,14 @@ python3 scripts/benchmark_bm25v_block_bound_matrix.py \
   --docs 5000 \
   --query-limit 5 \
   --output docs/performance/data/diagnostics/bm25v-block-bound-matrix-gist1m-current.json
+
+python3 scripts/benchmark_bm25v_block_bound_matrix.py \
+  --docs 5000 \
+  --query-limit 5 \
+  --partition-modes l2-clustered \
+  --block-sizes 128,256 \
+  --bound-modes l2-centroid-radius,l2-cells,l2-aabb,l2-pivot-ranges,l2-subvector-balls \
+  --output docs/performance/data/diagnostics/bm25v-block-bound-matrix-gist1m-clustered-current.json
 ```
 
 `l2-clustered` partitioning remains available through
@@ -434,6 +442,8 @@ Phase 3 block-bound certificate matrix run:
   - block size `256`: skipped `62.0%` of blocks, scored `38.4%` of documents
 - compact metadata bounds: skipped `0%` of blocks for centroid/radius, cells,
   AABB, pivot ranges, and subvector balls on this high-dimensional GIST slice
+- l2-clustered compact metadata bounds: still skipped `0%` of blocks for block
+  sizes `128` and `256`, with recall `1.0000` and zero certification failures
 
 Interpretation:
 
@@ -502,7 +512,8 @@ Interpretation:
   The oracle-only exact-scan result shows there is real locality to exploit if
   the certificate is tight enough; the next physical direction should be a
   stronger codebook/partition certificate instead of more coarse AABB-style
-  summaries.
+  summaries. Explicit `l2-clustered` grouping does not change that conclusion
+  for the current compact metadata bounds.
 - Scalar quantization plus per-vector reconstruction-error bounds is the first
   useful Phase 3 vector-bound candidate. On GIST1M 5k with 256 levels it
   preserved exact fixed-vector top-k with zero certification failures while

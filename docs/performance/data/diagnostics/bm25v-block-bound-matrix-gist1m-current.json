@@ -11,8 +11,8 @@
       "partition_mode": "sequential"
     },
     "by_latency": {
-      "block_size": 256,
-      "bound_mode": "l2-subvector-balls",
+      "block_size": 64,
+      "bound_mode": "l2-centroid-radius",
       "partition_mode": "sequential"
     }
   },
@@ -47,7 +47,7 @@
       "metadata": {
         "block_count": 79,
         "block_size": 64,
-        "build_ms": 0.7297499687410891,
+        "build_ms": 0.6728330045007169,
         "partition_mode": "sequential",
         "vector_cell_count": 0,
         "vector_pivot_count": 0,
@@ -66,7 +66,7 @@
       },
       "queries": {
         "gist1m_query_1": {
-          "elapsed_ms": 211.54687501257285,
+          "elapsed_ms": 213.79137499025092,
           "executor": {
             "block_size": 64,
             "blocks_scored": 8,
@@ -254,7 +254,7 @@
           }
         },
         "gist1m_query_2": {
-          "elapsed_ms": 211.58733300399035,
+          "elapsed_ms": 206.47166698472574,
           "executor": {
             "block_size": 64,
             "blocks_scored": 8,
@@ -442,7 +442,7 @@
           }
         },
         "gist1m_query_3": {
-          "elapsed_ms": 216.4642499992624,
+          "elapsed_ms": 211.76645800005645,
           "executor": {
             "block_size": 64,
             "blocks_scored": 10,
@@ -630,7 +630,7 @@
           }
         },
         "gist1m_query_4": {
-          "elapsed_ms": 215.30429198173806,
+          "elapsed_ms": 209.801500022877,
           "executor": {
             "block_size": 64,
             "blocks_scored": 9,
@@ -818,7 +818,7 @@
           }
         },
         "gist1m_query_5": {
-          "elapsed_ms": 212.0548330130987,
+          "elapsed_ms": 221.92570799961686,
           "executor": {
             "block_size": 64,
             "blocks_scored": 9,
@@ -1007,9 +1007,9 @@
         }
       },
       "query_ms": {
-        "max": 216.4642499992624,
-        "mean": 213.39151660213247,
-        "min": 211.54687501257285
+        "max": 221.92570799961686,
+        "mean": 212.7513415995054,
+        "min": 206.47166698472574
       }
     },
     {
@@ -1042,7 +1042,7 @@
       "metadata": {
         "block_count": 79,
         "block_size": 64,
-        "build_ms": 329.0052079828456,
+        "build_ms": 321.0138750146143,
         "partition_mode": "sequential",
         "vector_cell_count": 0,
         "vector_pivot_count": 0,
@@ -1061,7 +1061,7 @@
       },
       "queries": {
         "gist1m_query_1": {
-          "elapsed_ms": 209.0589579893276,
+          "elapsed_ms": 197.60491600027308,
           "executor": {
             "block_size": 64,
             "blocks_scored": 79,
@@ -1247,7 +1247,7 @@
           }
         },
         "gist1m_query_2": {
-          "elapsed_ms": 202.90358300553635,
+          "elapsed_ms": 197.5606660125777,
           "executor": {
             "block_size": 64,
             "blocks_scored": 79,
@@ -1433,7 +1433,7 @@
           }
         },
         "gist1m_query_3": {
-          "elapsed_ms": 202.50862499233335,
+          "elapsed_ms": 197.3742910195142,
           "executor": {
             "block_size": 64,
             "blocks_scored": 79,
@@ -1619,7 +1619,7 @@
           }
         },
         "gist1m_query_4": {
-          "elapsed_ms": 203.17583298310637,
+          "elapsed_ms": 197.33120797900483,
           "executor": {
             "block_size": 64,
             "blocks_scored": 79,
@@ -1805,7 +1805,7 @@
           }
         },
         "gist1m_query_5": {
-          "elapsed_ms": 201.39924995601177,
+          "elapsed_ms": 197.00537499738857,
           "executor": {
             "block_size": 64,
             "blocks_scored": 79,
@@ -1992,9 +1992,9 @@
         }
       },
       "query_ms": {
-        "max": 209.0589579893276,
-        "mean": 203.8092497852631,
-        "min": 201.39924995601177
+        "max": 197.60491600027308,
+        "mean": 197.37529120175168,
+        "min": 197.00537499738857
       }
     },
     {
@@ -2027,7 +2027,7 @@
       "metadata": {
         "block_count": 79,
         "block_size": 64,
-        "build_ms": 4097.409875015728,
+        "build_ms": 4034.225334005896,
         "partition_mode": "sequential",
         "vector_cell_count": 4,
         "vector_pivot_count": 0,
@@ -2046,7 +2046,7 @@
       },
       "queries": {
         "gist1m_query_1": {
-          "elapsed_ms": 214.19899997999892,
+          "elapsed_ms": 214.65983398957178,
           "executor": {
             "block_size": 64,
             "blocks_scored": 79,
@@ -2232,7 +2232,7 @@
           }
         },
         "gist1m_query_2": {
-          "elapsed_ms": 214.30833399062976,
+          "elapsed_ms": 210.70925000822172,
           "executor": {
             "block_size": 64,
             "blocks_scored": 79,
@@ -2418,7 +2418,7 @@
           }
         },
         "gist1m_query_3": {
-          "elapsed_ms": 216.28720802254975,
+          "elapsed_ms": 219.49533297447488,
           "executor": {
             "block_size": 64,
             "blocks_scored": 79,
@@ -2604,7 +2604,7 @@
           }
         },
         "gist1m_query_4": {
-          "elapsed_ms": 212.84158300841227,
+          "elapsed_ms": 208.67554197320715,
           "executor": {
             "block_size": 64,
             "blocks_scored": 79,
@@ -2790,7 +2790,7 @@
           }
         },
         "gist1m_query_5": {
-          "elapsed_ms": 218.61954196356237,
+          "elapsed_ms": 210.94808302586898,
           "executor": {
             "block_size": 64,
             "blocks_scored": 79,
@@ -2977,9 +2977,9 @@
         }
       },
       "query_ms": {
-        "max": 218.61954196356237,
-        "mean": 215.2511333930306,
-        "min": 212.84158300841227
+        "max": 219.49533297447488,
+        "mean": 212.8976083942689,
+        "min": 208.67554197320715
       }
     },
     {
@@ -3012,7 +3012,7 @@
       "metadata": {
         "block_count": 79,
         "block_size": 64,
-        "build_ms": 324.8232920304872,
+        "build_ms": 320.3235419932753,
         "partition_mode": "sequential",
         "vector_cell_count": 0,
         "vector_pivot_count": 0,
@@ -3031,7 +3031,7 @@
       },
       "queries": {
         "gist1m_query_1": {
-          "elapsed_ms": 227.34408301766962,
+          "elapsed_ms": 208.0154160503298,
           "executor": {
             "block_size": 64,
             "blocks_scored": 79,
@@ -3217,7 +3217,7 @@
           }
         },
         "gist1m_query_2": {
-          "elapsed_ms": 209.00675002485514,
+          "elapsed_ms": 205.12425003107637,
           "executor": {
             "block_size": 64,
             "blocks_scored": 79,
@@ -3403,7 +3403,7 @@
           }
         },
         "gist1m_query_3": {
-          "elapsed_ms": 209.26083298400044,
+          "elapsed_ms": 204.87866696203128,
           "executor": {
             "block_size": 64,
             "blocks_scored": 79,
@@ -3589,7 +3589,7 @@
           }
         },
         "gist1m_query_4": {
-          "elapsed_ms": 208.5912089678459,
+          "elapsed_ms": 222.25837502628565,
           "executor": {
             "block_size": 64,
             "blocks_scored": 79,
@@ -3775,7 +3775,7 @@
           }
         },
         "gist1m_query_5": {
-          "elapsed_ms": 206.85691601829603,
+          "elapsed_ms": 206.75216597737744,
           "executor": {
             "block_size": 64,
             "blocks_scored": 79,
@@ -3962,9 +3962,9 @@
         }
       },
       "query_ms": {
-        "max": 227.34408301766962,
-        "mean": 212.21195820253342,
-        "min": 206.85691601829603
+        "max": 222.25837502628565,
+        "mean": 209.4057748094201,
+        "min": 204.87866696203128
       }
     },
     {
@@ -3997,7 +3997,7 @@
       "metadata": {
         "block_count": 79,
         "block_size": 64,
-        "build_ms": 3141.8212500284426,
+        "build_ms": 3091.0257499781437,
         "partition_mode": "sequential",
         "vector_cell_count": 0,
         "vector_pivot_count": 8,
@@ -4016,7 +4016,7 @@
       },
       "queries": {
         "gist1m_query_1": {
-          "elapsed_ms": 227.36995900049806,
+          "elapsed_ms": 227.6429160265252,
           "executor": {
             "block_size": 64,
             "blocks_scored": 79,
@@ -4202,7 +4202,7 @@
           }
         },
         "gist1m_query_2": {
-          "elapsed_ms": 227.9222080251202,
+          "elapsed_ms": 222.38287498475984,
           "executor": {
             "block_size": 64,
             "blocks_scored": 79,
@@ -4388,7 +4388,7 @@
           }
         },
         "gist1m_query_3": {
-          "elapsed_ms": 233.83229202590883,
+          "elapsed_ms": 223.1079160119407,
           "executor": {
             "block_size": 64,
             "blocks_scored": 79,
@@ -4574,7 +4574,7 @@
           }
         },
         "gist1m_query_4": {
-          "elapsed_ms": 228.21458301041275,
+          "elapsed_ms": 262.1010830043815,
           "executor": {
             "block_size": 64,
             "blocks_scored": 79,
@@ -4760,7 +4760,7 @@
           }
         },
         "gist1m_query_5": {
-          "elapsed_ms": 227.6502080494538,
+          "elapsed_ms": 224.10387499257922,
           "executor": {
             "block_size": 64,
             "blocks_scored": 79,
@@ -4947,9 +4947,9 @@
         }
       },
       "query_ms": {
-        "max": 233.83229202590883,
-        "mean": 228.99785002227873,
-        "min": 227.36995900049806
+        "max": 262.1010830043815,
+        "mean": 231.8677330040373,
+        "min": 222.38287498475984
       }
     },
     {
@@ -4982,7 +4982,7 @@
       "metadata": {
         "block_count": 79,
         "block_size": 64,
-        "build_ms": 387.59504200425,
+        "build_ms": 375.1143330009654,
         "partition_mode": "sequential",
         "vector_cell_count": 0,
         "vector_pivot_count": 0,
@@ -5001,7 +5001,7 @@
       },
       "queries": {
         "gist1m_query_1": {
-          "elapsed_ms": 211.36900002602488,
+          "elapsed_ms": 202.15991599252447,
           "executor": {
             "block_size": 64,
             "blocks_scored": 79,
@@ -5187,7 +5187,7 @@
           }
         },
         "gist1m_query_2": {
-          "elapsed_ms": 206.30833302857354,
+          "elapsed_ms": 211.55304100830108,
           "executor": {
             "block_size": 64,
             "blocks_scored": 79,
@@ -5373,7 +5373,7 @@
           }
         },
         "gist1m_query_3": {
-          "elapsed_ms": 206.74637501360849,
+          "elapsed_ms": 208.0782080302015,
           "executor": {
             "block_size": 64,
             "blocks_scored": 79,
@@ -5559,7 +5559,7 @@
           }
         },
         "gist1m_query_4": {
-          "elapsed_ms": 205.71904198732227,
+          "elapsed_ms": 201.7868749680929,
           "executor": {
             "block_size": 64,
             "blocks_scored": 79,
@@ -5745,7 +5745,7 @@
           }
         },
         "gist1m_query_5": {
-          "elapsed_ms": 205.51770797464997,
+          "elapsed_ms": 206.34462498128414,
           "executor": {
             "block_size": 64,
             "blocks_scored": 79,
@@ -5932,9 +5932,9 @@
         }
       },
       "query_ms": {
-        "max": 211.36900002602488,
-        "mean": 207.13209160603583,
-        "min": 205.51770797464997
+        "max": 211.55304100830108,
+        "mean": 205.98453299608082,
+        "min": 201.7868749680929
       }
     },
     {
@@ -5967,7 +5967,7 @@
       "metadata": {
         "block_count": 40,
         "block_size": 128,
-        "build_ms": 0.7107499986886978,
+        "build_ms": 0.5852089961990714,
         "partition_mode": "sequential",
         "vector_cell_count": 0,
         "vector_pivot_count": 0,
@@ -5986,7 +5986,7 @@
       },
       "queries": {
         "gist1m_query_1": {
-          "elapsed_ms": 233.07641601422802,
+          "elapsed_ms": 230.0810000160709,
           "executor": {
             "block_size": 128,
             "blocks_scored": 8,
@@ -6096,7 +6096,7 @@
           }
         },
         "gist1m_query_2": {
-          "elapsed_ms": 234.36020797817037,
+          "elapsed_ms": 234.48116600047797,
           "executor": {
             "block_size": 128,
             "blocks_scored": 8,
@@ -6206,7 +6206,7 @@
           }
         },
         "gist1m_query_3": {
-          "elapsed_ms": 239.03295898344368,
+          "elapsed_ms": 239.87045901594684,
           "executor": {
             "block_size": 128,
             "blocks_scored": 9,
@@ -6316,7 +6316,7 @@
           }
         },
         "gist1m_query_4": {
-          "elapsed_ms": 237.55241703474894,
+          "elapsed_ms": 229.7737499466166,
           "executor": {
             "block_size": 128,
             "blocks_scored": 8,
@@ -6426,7 +6426,7 @@
           }
         },
         "gist1m_query_5": {
-          "elapsed_ms": 269.820291956421,
+          "elapsed_ms": 235.85412499960512,
           "executor": {
             "block_size": 128,
             "blocks_scored": 9,
@@ -6537,9 +6537,9 @@
         }
       },
       "query_ms": {
-        "max": 269.820291956421,
-        "mean": 242.7684583934024,
-        "min": 233.07641601422802
+        "max": 239.87045901594684,
+        "mean": 234.01209999574348,
+        "min": 229.7737499466166
       }
     },
     {
@@ -6572,7 +6572,7 @@
       "metadata": {
         "block_count": 40,
         "block_size": 128,
-        "build_ms": 328.1624590163119,
+        "build_ms": 322.79054197715595,
         "partition_mode": "sequential",
         "vector_cell_count": 0,
         "vector_pivot_count": 0,
@@ -6591,7 +6591,7 @@
       },
       "queries": {
         "gist1m_query_1": {
-          "elapsed_ms": 203.92841700231656,
+          "elapsed_ms": 197.75200000731274,
           "executor": {
             "block_size": 128,
             "blocks_scored": 40,
@@ -6699,7 +6699,7 @@
           }
         },
         "gist1m_query_2": {
-          "elapsed_ms": 203.43079196754843,
+          "elapsed_ms": 199.50491603231058,
           "executor": {
             "block_size": 128,
             "blocks_scored": 40,
@@ -6807,7 +6807,7 @@
           }
         },
         "gist1m_query_3": {
-          "elapsed_ms": 205.43937501497567,
+          "elapsed_ms": 199.50649997917935,
           "executor": {
             "block_size": 128,
             "blocks_scored": 40,
@@ -6915,7 +6915,7 @@
           }
         },
         "gist1m_query_4": {
-          "elapsed_ms": 207.2691249777563,
+          "elapsed_ms": 203.67520803119987,
           "executor": {
             "block_size": 128,
             "blocks_scored": 40,
@@ -7023,7 +7023,7 @@
           }
         },
         "gist1m_query_5": {
-          "elapsed_ms": 203.85912497295067,
+          "elapsed_ms": 199.66391602065414,
           "executor": {
             "block_size": 128,
             "blocks_scored": 40,
@@ -7132,9 +7132,9 @@
         }
       },
       "query_ms": {
-        "max": 207.2691249777563,
-        "mean": 204.78536678710952,
-        "min": 203.43079196754843
+        "max": 203.67520803119987,
+        "mean": 200.02050801413134,
+        "min": 197.75200000731274
       }
     },
     {
@@ -7167,7 +7167,7 @@
       "metadata": {
         "block_count": 40,
         "block_size": 128,
-        "build_ms": 4108.760374947451,
+        "build_ms": 4065.7158329850063,
         "partition_mode": "sequential",
         "vector_cell_count": 4,
         "vector_pivot_count": 0,
@@ -7186,7 +7186,7 @@
       },
       "queries": {
         "gist1m_query_1": {
-          "elapsed_ms": 212.99570897826925,
+          "elapsed_ms": 205.73716703802347,
           "executor": {
             "block_size": 128,
             "blocks_scored": 40,
@@ -7294,7 +7294,7 @@
           }
         },
         "gist1m_query_2": {
-          "elapsed_ms": 213.01604097243398,
+          "elapsed_ms": 203.4662920050323,
           "executor": {
             "block_size": 128,
             "blocks_scored": 40,
@@ -7402,7 +7402,7 @@
           }
         },
         "gist1m_query_3": {
-          "elapsed_ms": 205.3927500382997,
+          "elapsed_ms": 204.36162501573563,
           "executor": {
             "block_size": 128,
             "blocks_scored": 40,
@@ -7510,7 +7510,7 @@
           }
         },
         "gist1m_query_4": {
-          "elapsed_ms": 206.56520902412012,
+          "elapsed_ms": 204.8290420207195,
           "executor": {
             "block_size": 128,
             "blocks_scored": 40,
@@ -7618,7 +7618,7 @@
           }
         },
         "gist1m_query_5": {
-          "elapsed_ms": 206.29958296194673,
+          "elapsed_ms": 203.2903339713812,
           "executor": {
             "block_size": 128,
             "blocks_scored": 40,
@@ -7727,9 +7727,9 @@
         }
       },
       "query_ms": {
-        "max": 213.01604097243398,
-        "mean": 208.85385839501396,
-        "min": 205.3927500382997
+        "max": 205.73716703802347,
+        "mean": 204.33689201017842,
+        "min": 203.2903339713812
       }
     },
     {
@@ -7762,7 +7762,7 @@
       "metadata": {
         "block_count": 40,
         "block_size": 128,
-        "build_ms": 313.29579098382965,
+        "build_ms": 308.2415409735404,
         "partition_mode": "sequential",
         "vector_cell_count": 0,
         "vector_pivot_count": 0,
@@ -7781,7 +7781,7 @@
       },
       "queries": {
         "gist1m_query_1": {
-          "elapsed_ms": 207.20483298646286,
+          "elapsed_ms": 202.40220898995176,
           "executor": {
             "block_size": 128,
             "blocks_scored": 40,
@@ -7889,7 +7889,7 @@
           }
         },
         "gist1m_query_2": {
-          "elapsed_ms": 204.23920801840723,
+          "elapsed_ms": 209.0907910023816,
           "executor": {
             "block_size": 128,
             "blocks_scored": 40,
@@ -7997,7 +7997,7 @@
           }
         },
         "gist1m_query_3": {
-          "elapsed_ms": 206.63562504341826,
+          "elapsed_ms": 201.71125000342727,
           "executor": {
             "block_size": 128,
             "blocks_scored": 40,
@@ -8105,7 +8105,7 @@
           }
         },
         "gist1m_query_4": {
-          "elapsed_ms": 204.26262501860037,
+          "elapsed_ms": 200.63045900315046,
           "executor": {
             "block_size": 128,
             "blocks_scored": 40,
@@ -8213,7 +8213,7 @@
           }
         },
         "gist1m_query_5": {
-          "elapsed_ms": 204.80320800561458,
+          "elapsed_ms": 198.7155830138363,
           "executor": {
             "block_size": 128,
             "blocks_scored": 40,
@@ -8322,9 +8322,9 @@
         }
       },
       "query_ms": {
-        "max": 207.20483298646286,
-        "mean": 205.42909981450066,
-        "min": 204.23920801840723
+        "max": 209.0907910023816,
+        "mean": 202.51005840254948,
+        "min": 198.7155830138363
       }
     },
     {
@@ -8357,7 +8357,7 @@
       "metadata": {
         "block_count": 40,
         "block_size": 128,
-        "build_ms": 3119.886166998185,
+        "build_ms": 3048.5762919997796,
         "partition_mode": "sequential",
         "vector_cell_count": 0,
         "vector_pivot_count": 8,
@@ -8376,7 +8376,7 @@
       },
       "queries": {
         "gist1m_query_1": {
-          "elapsed_ms": 213.47908303141594,
+          "elapsed_ms": 205.65604098374024,
           "executor": {
             "block_size": 128,
             "blocks_scored": 40,
@@ -8484,7 +8484,7 @@
           }
         },
         "gist1m_query_2": {
-          "elapsed_ms": 211.805708007887,
+          "elapsed_ms": 207.4003749876283,
           "executor": {
             "block_size": 128,
             "blocks_scored": 40,
@@ -8592,7 +8592,7 @@
           }
         },
         "gist1m_query_3": {
-          "elapsed_ms": 212.64895802596584,
+          "elapsed_ms": 216.8163750320673,
           "executor": {
             "block_size": 128,
             "blocks_scored": 40,
@@ -8700,7 +8700,7 @@
           }
         },
         "gist1m_query_4": {
-          "elapsed_ms": 221.99625003850088,
+          "elapsed_ms": 206.70075004454702,
           "executor": {
             "block_size": 128,
             "blocks_scored": 40,
@@ -8808,7 +8808,7 @@
           }
         },
         "gist1m_query_5": {
-          "elapsed_ms": 215.45883297221735,
+          "elapsed_ms": 205.85279201623052,
           "executor": {
             "block_size": 128,
             "blocks_scored": 40,
@@ -8917,9 +8917,9 @@
         }
       },
       "query_ms": {
-        "max": 221.99625003850088,
-        "mean": 215.0777664151974,
-        "min": 211.805708007887
+        "max": 216.8163750320673,
+        "mean": 208.48526661284268,
+        "min": 205.65604098374024
       }
     },
     {
@@ -8952,7 +8952,7 @@
       "metadata": {
         "block_count": 40,
         "block_size": 128,
-        "build_ms": 380.4451250471175,
+        "build_ms": 369.7185419732705,
         "partition_mode": "sequential",
         "vector_cell_count": 0,
         "vector_pivot_count": 0,
@@ -8971,7 +8971,7 @@
       },
       "queries": {
         "gist1m_query_1": {
-          "elapsed_ms": 205.3089999826625,
+          "elapsed_ms": 196.13999995635822,
           "executor": {
             "block_size": 128,
             "blocks_scored": 40,
@@ -9079,7 +9079,7 @@
           }
         },
         "gist1m_query_2": {
-          "elapsed_ms": 206.4024579594843,
+          "elapsed_ms": 196.34354102890939,
           "executor": {
             "block_size": 128,
             "blocks_scored": 40,
@@ -9187,7 +9187,7 @@
           }
         },
         "gist1m_query_3": {
-          "elapsed_ms": 205.3474999847822,
+          "elapsed_ms": 195.60216699028388,
           "executor": {
             "block_size": 128,
             "blocks_scored": 40,
@@ -9295,7 +9295,7 @@
           }
         },
         "gist1m_query_4": {
-          "elapsed_ms": 203.41441599885002,
+          "elapsed_ms": 196.72624999657273,
           "executor": {
             "block_size": 128,
             "blocks_scored": 40,
@@ -9403,7 +9403,7 @@
           }
         },
         "gist1m_query_5": {
-          "elapsed_ms": 201.66370802326128,
+          "elapsed_ms": 203.6357909673825,
           "executor": {
             "block_size": 128,
             "blocks_scored": 40,
@@ -9512,9 +9512,9 @@
         }
       },
       "query_ms": {
-        "max": 206.4024579594843,
-        "mean": 204.42741638980806,
-        "min": 201.66370802326128
+        "max": 203.6357909673825,
+        "mean": 197.68954978790134,
+        "min": 195.60216699028388
       }
     },
     {
@@ -9547,7 +9547,7 @@
       "metadata": {
         "block_count": 20,
         "block_size": 256,
-        "build_ms": 0.6602499634027481,
+        "build_ms": 0.5655830027535558,
         "partition_mode": "sequential",
         "vector_cell_count": 0,
         "vector_pivot_count": 0,
@@ -9566,7 +9566,7 @@
       },
       "queries": {
         "gist1m_query_1": {
-          "elapsed_ms": 261.84666698100045,
+          "elapsed_ms": 261.64391601923853,
           "executor": {
             "block_size": 256,
             "blocks_scored": 7,
@@ -9636,7 +9636,7 @@
           }
         },
         "gist1m_query_2": {
-          "elapsed_ms": 272.04958302900195,
+          "elapsed_ms": 270.35387500654906,
           "executor": {
             "block_size": 256,
             "blocks_scored": 8,
@@ -9706,7 +9706,7 @@
           }
         },
         "gist1m_query_3": {
-          "elapsed_ms": 275.55066702188924,
+          "elapsed_ms": 274.29500001017004,
           "executor": {
             "block_size": 256,
             "blocks_scored": 8,
@@ -9776,7 +9776,7 @@
           }
         },
         "gist1m_query_4": {
-          "elapsed_ms": 255.02250000135973,
+          "elapsed_ms": 253.41079098870978,
           "executor": {
             "block_size": 256,
             "blocks_scored": 6,
@@ -9846,7 +9846,7 @@
           }
         },
         "gist1m_query_5": {
-          "elapsed_ms": 279.3617080315016,
+          "elapsed_ms": 283.2661250140518,
           "executor": {
             "block_size": 256,
             "blocks_scored": 9,
@@ -9917,9 +9917,9 @@
         }
       },
       "query_ms": {
-        "max": 279.3617080315016,
-        "mean": 268.7662250129506,
-        "min": 255.02250000135973
+        "max": 283.2661250140518,
+        "mean": 268.59394140774384,
+        "min": 253.41079098870978
       }
     },
     {
@@ -9952,7 +9952,7 @@
       "metadata": {
         "block_count": 20,
         "block_size": 256,
-        "build_ms": 328.4633749863133,
+        "build_ms": 324.99233295675367,
         "partition_mode": "sequential",
         "vector_cell_count": 0,
         "vector_pivot_count": 0,
@@ -9971,7 +9971,7 @@
       },
       "queries": {
         "gist1m_query_1": {
-          "elapsed_ms": 202.7992910007015,
+          "elapsed_ms": 200.40370797505602,
           "executor": {
             "block_size": 256,
             "blocks_scored": 20,
@@ -10039,7 +10039,7 @@
           }
         },
         "gist1m_query_2": {
-          "elapsed_ms": 202.85779098048806,
+          "elapsed_ms": 201.52391702868044,
           "executor": {
             "block_size": 256,
             "blocks_scored": 20,
@@ -10107,7 +10107,7 @@
           }
         },
         "gist1m_query_3": {
-          "elapsed_ms": 203.38558300863951,
+          "elapsed_ms": 203.41279200511053,
           "executor": {
             "block_size": 256,
             "blocks_scored": 20,
@@ -10175,7 +10175,7 @@
           }
         },
         "gist1m_query_4": {
-          "elapsed_ms": 204.30037495680153,
+          "elapsed_ms": 201.5927080065012,
           "executor": {
             "block_size": 256,
             "blocks_scored": 20,
@@ -10243,7 +10243,7 @@
           }
         },
         "gist1m_query_5": {
-          "elapsed_ms": 204.94945795508102,
+          "elapsed_ms": 202.17229099944234,
           "executor": {
             "block_size": 256,
             "blocks_scored": 20,
@@ -10312,9 +10312,9 @@
         }
       },
       "query_ms": {
-        "max": 204.94945795508102,
-        "mean": 203.65849958034232,
-        "min": 202.7992910007015
+        "max": 203.41279200511053,
+        "mean": 201.8210832029581,
+        "min": 200.40370797505602
       }
     },
     {
@@ -10347,7 +10347,7 @@
       "metadata": {
         "block_count": 20,
         "block_size": 256,
-        "build_ms": 4028.811957978178,
+        "build_ms": 4030.109666986391,
         "partition_mode": "sequential",
         "vector_cell_count": 4,
         "vector_pivot_count": 0,
@@ -10366,7 +10366,7 @@
       },
       "queries": {
         "gist1m_query_1": {
-          "elapsed_ms": 204.15599999250844,
+          "elapsed_ms": 200.8132500341162,
           "executor": {
             "block_size": 256,
             "blocks_scored": 20,
@@ -10434,7 +10434,7 @@
           }
         },
         "gist1m_query_2": {
-          "elapsed_ms": 201.0514999856241,
+          "elapsed_ms": 206.71075000427663,
           "executor": {
             "block_size": 256,
             "blocks_scored": 20,
@@ -10502,7 +10502,7 @@
           }
         },
         "gist1m_query_3": {
-          "elapsed_ms": 202.11654203012586,
+          "elapsed_ms": 205.23604203481227,
           "executor": {
             "block_size": 256,
             "blocks_scored": 20,
@@ -10570,7 +10570,7 @@
           }
         },
         "gist1m_query_4": {
-          "elapsed_ms": 202.16162502765656,
+          "elapsed_ms": 204.438749991823,
           "executor": {
             "block_size": 256,
             "blocks_scored": 20,
@@ -10638,7 +10638,7 @@
           }
         },
         "gist1m_query_5": {
-          "elapsed_ms": 203.1873330124654,
+          "elapsed_ms": 203.13145802356303,
           "executor": {
             "block_size": 256,
             "blocks_scored": 20,
@@ -10707,9 +10707,9 @@
         }
       },
       "query_ms": {
-        "max": 204.15599999250844,
-        "mean": 202.53460000967607,
-        "min": 201.0514999856241
+        "max": 206.71075000427663,
+        "mean": 204.06605001771823,
+        "min": 200.8132500341162
       }
     },
     {
@@ -10742,7 +10742,7 @@
       "metadata": {
         "block_count": 20,
         "block_size": 256,
-        "build_ms": 330.70370799396187,
+        "build_ms": 314.33729198761284,
         "partition_mode": "sequential",
         "vector_cell_count": 0,
         "vector_pivot_count": 0,
@@ -10761,7 +10761,7 @@
       },
       "queries": {
         "gist1m_query_1": {
-          "elapsed_ms": 202.4677079753019,
+          "elapsed_ms": 203.17724999040365,
           "executor": {
             "block_size": 256,
             "blocks_scored": 20,
@@ -10829,7 +10829,7 @@
           }
         },
         "gist1m_query_2": {
-          "elapsed_ms": 203.75283301109448,
+          "elapsed_ms": 202.92970800073817,
           "executor": {
             "block_size": 256,
             "blocks_scored": 20,
@@ -10897,7 +10897,7 @@
           }
         },
         "gist1m_query_3": {
-          "elapsed_ms": 204.46704200003296,
+          "elapsed_ms": 200.54108399199322,
           "executor": {
             "block_size": 256,
             "blocks_scored": 20,
@@ -10965,7 +10965,7 @@
           }
         },
         "gist1m_query_4": {
-          "elapsed_ms": 201.95654197596014,
+          "elapsed_ms": 215.07208404364064,
           "executor": {
             "block_size": 256,
             "blocks_scored": 20,
@@ -11033,7 +11033,7 @@
           }
         },
         "gist1m_query_5": {
-          "elapsed_ms": 211.53087500715628,
+          "elapsed_ms": 202.51266699051484,
           "executor": {
             "block_size": 256,
             "blocks_scored": 20,
@@ -11102,9 +11102,9 @@
         }
       },
       "query_ms": {
-        "max": 211.53087500715628,
-        "mean": 204.83499999390915,
-        "min": 201.95654197596014
+        "max": 215.07208404364064,
+        "mean": 204.8465586034581,
+        "min": 200.54108399199322
       }
     },
     {
@@ -11137,7 +11137,7 @@
       "metadata": {
         "block_count": 20,
         "block_size": 256,
-        "build_ms": 3061.8171250098385,
+        "build_ms": 3069.8286659899168,
         "partition_mode": "sequential",
         "vector_cell_count": 0,
         "vector_pivot_count": 8,
@@ -11156,7 +11156,7 @@
       },
       "queries": {
         "gist1m_query_1": {
-          "elapsed_ms": 206.06604201020673,
+          "elapsed_ms": 207.39895902806893,
           "executor": {
             "block_size": 256,
             "blocks_scored": 20,
@@ -11224,7 +11224,7 @@
           }
         },
         "gist1m_query_2": {
-          "elapsed_ms": 205.15504200011492,
+          "elapsed_ms": 204.27145797293633,
           "executor": {
             "block_size": 256,
             "blocks_scored": 20,
@@ -11292,7 +11292,7 @@
           }
         },
         "gist1m_query_3": {
-          "elapsed_ms": 205.29104198794812,
+          "elapsed_ms": 205.29504196019843,
           "executor": {
             "block_size": 256,
             "blocks_scored": 20,
@@ -11360,7 +11360,7 @@
           }
         },
         "gist1m_query_4": {
-          "elapsed_ms": 205.10595804080367,
+          "elapsed_ms": 205.26395802153274,
           "executor": {
             "block_size": 256,
             "blocks_scored": 20,
@@ -11428,7 +11428,7 @@
           }
         },
         "gist1m_query_5": {
-          "elapsed_ms": 204.41095804562792,
+          "elapsed_ms": 208.27383297728375,
           "executor": {
             "block_size": 256,
             "blocks_scored": 20,
@@ -11497,9 +11497,9 @@
         }
       },
       "query_ms": {
-        "max": 206.06604201020673,
-        "mean": 205.20580841694027,
-        "min": 204.41095804562792
+        "max": 208.27383297728375,
+        "mean": 206.10064999200404,
+        "min": 204.27145797293633
       }
     },
     {
@@ -11532,7 +11532,7 @@
       "metadata": {
         "block_count": 20,
         "block_size": 256,
-        "build_ms": 393.65616597933695,
+        "build_ms": 380.1635419949889,
         "partition_mode": "sequential",
         "vector_cell_count": 0,
         "vector_pivot_count": 0,
@@ -11551,7 +11551,7 @@
       },
       "queries": {
         "gist1m_query_1": {
-          "elapsed_ms": 198.26400000602007,
+          "elapsed_ms": 199.94962500641122,
           "executor": {
             "block_size": 256,
             "blocks_scored": 20,
@@ -11619,7 +11619,7 @@
           }
         },
         "gist1m_query_2": {
-          "elapsed_ms": 198.99841700680554,
+          "elapsed_ms": 199.05574998119846,
           "executor": {
             "block_size": 256,
             "blocks_scored": 20,
@@ -11687,7 +11687,7 @@
           }
         },
         "gist1m_query_3": {
-          "elapsed_ms": 199.56291699782014,
+          "elapsed_ms": 197.31458299793303,
           "executor": {
             "block_size": 256,
             "blocks_scored": 20,
@@ -11755,7 +11755,7 @@
           }
         },
         "gist1m_query_4": {
-          "elapsed_ms": 200.3467080066912,
+          "elapsed_ms": 211.52983303181827,
           "executor": {
             "block_size": 256,
             "blocks_scored": 20,
@@ -11823,7 +11823,7 @@
           }
         },
         "gist1m_query_5": {
-          "elapsed_ms": 198.01529200049117,
+          "elapsed_ms": 199.75887500913814,
           "executor": {
             "block_size": 256,
             "blocks_scored": 20,
@@ -11892,9 +11892,9 @@
         }
       },
       "query_ms": {
-        "max": 200.3467080066912,
-        "mean": 199.03746680356562,
-        "min": 198.01529200049117
+        "max": 211.52983303181827,
+        "mean": 201.52173320529982,
+        "min": 197.31458299793303
       }
     }
   ],
@@ -11918,9 +11918,9 @@
   },
   "oracle": {
     "query_ms": {
-      "max": 224.43295799894258,
-      "mean": 207.0084083941765,
-      "min": 201.2528749764897
+      "max": 204.3743749964051,
+      "mean": 197.7107083890587,
+      "min": 195.11783396592364
     }
   },
   "parameters": {
@@ -11946,11 +11946,11 @@
     "subvector_count": 16
   },
   "run": {
-    "elapsed_ms": 44049.16554200463,
-    "git_commit": "f9ba3e1",
-    "id": "26d4b518-7945-489b-b086-cc4a5efb255c",
+    "elapsed_ms": 43528.068499988876,
+    "git_commit": "41e3ae8",
+    "id": "e3cf70e7-4d99-44a2-b2f6-c7832ee2f62c",
     "platform": "macOS-26.5-arm64-arm-64bit-Mach-O",
     "python": "3.14.4",
-    "timestamp": "2026-04-24T17:24:50.141034+00:00"
+    "timestamp": "2026-04-24T17:28:28.475304+00:00"
   }
 }
