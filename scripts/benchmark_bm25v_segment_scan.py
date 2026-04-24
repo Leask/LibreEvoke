@@ -57,6 +57,11 @@ def parse_args() -> argparse.Namespace:
         help='Zero-based query index loaded from --fixture-queries.',
     )
     parser.add_argument(
+        '--all-queries',
+        action='store_true',
+        help='Scan every loaded query against one serialized segment.',
+    )
+    parser.add_argument(
         '--query-limit',
         type=int,
         default=5,
@@ -177,7 +182,10 @@ def load_fixture(
         raise ValueError('fixture did not load any documents')
     if not queries:
         raise ValueError('fixture did not load any queries')
-    if args.query_index < 0 or args.query_index >= len(queries):
+    if (
+        not args.all_queries and
+        (args.query_index < 0 or args.query_index >= len(queries))
+    ):
         raise ValueError('--query-index is outside the loaded query range')
     return docs, queries, dataset_name
 
@@ -289,6 +297,56 @@ def run_native_scan(
     return json.loads(completed.stdout)
 
 
+def mean(values: list[float]) -> float:
+    if not values:
+        return 0.0
+    return sum(values) / len(values)
+
+
+def summarize_native_results(results: list[dict[str, Any]]) -> dict[str, Any]:
+    scalar = [result['scalar'] for result in results]
+    payload: dict[str, Any] = {
+        'count': len(results),
+        'scalar': {
+            'mean_ms': mean([float(item['mean_ms']) for item in scalar]),
+            'mean_candidates': mean([
+                float(item['mean_candidates']) for item in scalar
+            ]),
+            'scan_gib_s': mean([float(item['scan_gib_s']) for item in scalar]),
+            'scan_bytes_per_query': scalar[0]['scan_bytes_per_query'],
+        },
+    }
+    simd_results = [
+        result['simd']['result']
+        for result in results
+        if result.get('simd', {}).get('available') and
+        'result' in result.get('simd', {})
+    ]
+    if simd_results:
+        payload['simd'] = {
+            'available': True,
+            'name': results[0]['simd'].get('name', 'simd'),
+            'mean_ms': mean([
+                float(item['mean_ms']) for item in simd_results
+            ]),
+            'mean_candidates': mean([
+                float(item['mean_candidates']) for item in simd_results
+            ]),
+            'scan_gib_s': mean([
+                float(item['scan_gib_s']) for item in simd_results
+            ]),
+            'scan_bytes_per_query': (
+                simd_results[0]['scan_bytes_per_query']
+            ),
+        }
+    else:
+        payload['simd'] = {
+            'available': False,
+            'name': results[0].get('simd', {}).get('name', 'none'),
+        }
+    return payload
+
+
 def quality_payload(
     generation: oracle.QuantizedVectorGeneration,
     query: oracle.QuerySpec,
@@ -329,11 +387,17 @@ def main() -> int:
         raise SystemExit(f'missing C compiler: {args.cc}')
 
     docs, queries, dataset_name = load_fixture(args)
-    query = queries[args.query_index]
-    if not query.query_vector:
-        raise ValueError('selected query does not contain a vector')
-    if len(query.query_vector) != len(docs[0].vector):
-        raise ValueError('query and document vector dimensions do not match')
+    if args.all_queries:
+        selected_queries = queries
+    else:
+        selected_queries = [queries[args.query_index]]
+    for query in selected_queries:
+        if not query.query_vector:
+            raise ValueError('selected query does not contain a vector')
+        if len(query.query_vector) != len(docs[0].vector):
+            raise ValueError(
+                'query and document vector dimensions do not match'
+            )
 
     with tempfile.TemporaryDirectory(
         prefix='bm25v-segment-scan-',
@@ -344,13 +408,26 @@ def main() -> int:
         segment_path = build_dir / 'generation.bm25vseg'
         query_path = build_dir / 'query.f32'
         offsets = write_segment(generation, segment_path)
-        write_query_vector(query, query_path)
         binary = compile_benchmark(args, build_dir)
-        native = run_native_scan(binary, segment_path, query_path, args)
-        quality = quality_payload(generation, query)
+        query_results = []
+        for query_index, query in enumerate(selected_queries):
+            write_query_vector(query, query_path)
+            native = run_native_scan(binary, segment_path, query_path, args)
+            quality = quality_payload(generation, query)
+            scalar_candidates = native['scalar']['mean_candidates']
+            python_candidates = quality['executor']['exact_rerank_count']
+            query_results.append({
+                'query_name': query.name,
+                'query_index': (
+                    query_index if args.all_queries else args.query_index
+                ),
+                'native': native,
+                'python_reference': quality,
+                'candidate_count_delta': (
+                    scalar_candidates - python_candidates
+                ),
+            })
 
-    scalar_candidates = native['scalar']['mean_candidates']
-    python_candidates = quality['executor']['exact_rerank_count']
     payload: dict[str, Any] = {
         'run_id': str(uuid.uuid4()),
         'created_at_unix': time.time(),
@@ -359,9 +436,11 @@ def main() -> int:
         'dataset': {
             'name': dataset_name,
             'documents': len(docs),
-            'query_name': query.name,
+            'query_name': selected_queries[0].name,
             'query_index': args.query_index,
-            'vector_dim': len(query.query_vector),
+            'query_count': len(selected_queries),
+            'all_queries': args.all_queries,
+            'vector_dim': len(docs[0].vector),
             'vector_metric': 'l2',
         },
         'segment': {
@@ -380,9 +459,6 @@ def main() -> int:
             ),
             **offsets,
         },
-        'native': native,
-        'python_reference': quality,
-        'candidate_count_delta': scalar_candidates - python_candidates,
         'platform': {
             'machine': platform.machine(),
             'processor': platform.processor(),
@@ -391,6 +467,23 @@ def main() -> int:
             'python': platform.python_version(),
         },
     }
+    if args.all_queries:
+        payload['queries'] = query_results
+        payload['native_aggregate'] = summarize_native_results([
+            item['native'] for item in query_results
+        ])
+        payload['candidate_count_delta_max_abs'] = max(
+            abs(item['candidate_count_delta'])
+            for item in query_results
+        )
+    else:
+        payload.update({
+            'native': query_results[0]['native'],
+            'python_reference': query_results[0]['python_reference'],
+            'candidate_count_delta': (
+                query_results[0]['candidate_count_delta']
+            ),
+        })
     write_json(args.output, payload)
     print(json.dumps(payload, indent=2, sort_keys=True))
     return 0

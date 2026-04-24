@@ -837,11 +837,13 @@ There are two executor shapes:
   quantized-code memory bandwidth and SIMD/codegen, not Python speed.
 - the native packed-code scan microbenchmark validates that target on the
   local Apple Silicon development host. At the 20k x 960 shape it scans the
-  same two-pass `38.4MB` compressed-code budget in about `32.9ms` with scalar C
-  and about `5.84ms` with NEON, while preserving the bounded rerank set shape
-  at about `29` candidates and `111KB` of full-vector payload per query. This
-  is a synthetic microbenchmark, not PostgreSQL AM latency, but it confirms
-  that the Phase 3 layout is worth carrying into a storage design.
+  same two-pass `38.4MB` compressed-code budget across all five loaded GIST1M
+  queries from one serialized segment in about `33.27ms` with scalar C and
+  about `5.95ms` with NEON, while preserving the bounded rerank set shape at
+  about `27.8` candidates and `106.8KB` of full-vector payload per query. The
+  native/Python candidate-count delta is `0` for every query. This is a
+  synthetic microbenchmark, not PostgreSQL AM latency, but it confirms that
+  the Phase 3 layout is worth carrying into a storage design.
 
 The current storage tradeoff points toward 256-level scalar quantization as
 the first default: on 960-dimensional GIST vectors it uses about `960B` per row

@@ -168,8 +168,9 @@ Current implementation status:
   scan bytes and full-vector rerank bytes for the native scan benchmark;
 - a native packed-code scan microbenchmark is implemented; on the local Apple
   Silicon development host, the 20k x 960 two-pass scan reports about
-  `32.9ms` scalar C and `5.84ms` NEON for `38.4MB` of compressed-code scan
-  bytes, with about `29` exact-rerank candidates per query;
+  `33.27ms` scalar C and `5.95ms` NEON for `38.4MB` of compressed-code scan
+  bytes, with about `27.8` exact-rerank candidates per query across all five
+  loaded GIST1M queries from one serialized segment;
 - the first Phase 4 generation executor is implemented; it models an immutable
   packed-code base generation plus an exact delta tail. On GIST1M 20k with
   128 delta records, it preserves exact vector top-k with zero certification
@@ -180,8 +181,8 @@ Current implementation status:
 - the first C-level storage contract is implemented; the harness serializes a
   compacted generation into a fixed-header binary segment and a native scanner
   reads it back. On GIST1M 20k, the segment is about `19.45MB`, Python and C
-  candidate counts match exactly, and NEON scans `38.4MB/query` in about
-  `5.85ms`;
+  candidate counts match exactly across all five loaded queries, and NEON
+  scans `38.4MB/query` in about `5.95ms`;
 - a scalar-level sweep runner is implemented; on GIST1M 20k all tested levels
   kept zero certification failures, but 32/64/128 levels increased exact
   rerank work to about `2544.0`, `363.2`, and `69.4` rows compared with

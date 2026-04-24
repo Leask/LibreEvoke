@@ -126,7 +126,7 @@ python3 scripts/benchmark_bm25v_segment_scan.py \
   --fixture-queries /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard_gist20k/gist1m/queries.jsonl \
   --docs 20000 \
   --query-limit 5 \
-  --query-index 0 \
+  --all-queries \
   --generation-delta-docs 128 \
   --warmup 3 \
   --repeats 10 \
@@ -434,11 +434,13 @@ Interpretation:
   right physical target for a C/SIMD scan.
 - The native packed-code scan microbenchmark now validates the physical target
   separately from the Python oracle. On the local Apple Silicon development
-  host, the 20k x 960 two-pass scan reports about `32.9ms` scalar C and
-  `5.84ms` NEON for `38.4MB` of compressed-code scan bytes. The synthetic
-  fixture returns about `29` exact-rerank candidates, or about `111KB` of
-  full-vector payload per query. This validates scan throughput shape only; it
-  is not PostgreSQL AM latency.
+  host, the 20k x 960 two-pass scan now runs across all five loaded GIST1M
+  queries from one serialized segment. It reports about `33.27ms` scalar C and
+  `5.95ms` NEON per query for `38.4MB` of compressed-code scan bytes. The
+  fixture returns about `27.8` exact-rerank candidates, or about `106.8KB` of
+  full-vector payload per query, and the native/Python candidate-count delta is
+  `0` for every query. This validates scan throughput shape only; it is not
+  PostgreSQL AM latency.
 - The first Phase 4 generation executor models a selected immutable base
   generation plus an exact delta tail. The base path uses the packed
   quantized upper-gate certificate; delta records are exact-reranked and merged
@@ -459,8 +461,9 @@ Interpretation:
   segment format uses a fixed 128-byte little-endian header, followed by
   `mins`, `steps`, `errors`, `doc_ids`, and packed byte `codes` arrays. On
   GIST1M 20k, the serialized compacted segment is about `19.45MB`; the C
-  scanner matches the Python exact-rerank candidate count with delta `0`, and
-  the NEON path scans `38.4MB/query` in about `5.85ms`. This is the first
+  scanner matches the Python exact-rerank candidate count with max absolute
+  delta `0` across five loaded queries, and the NEON path scans
+  `38.4MB/query` in about `5.95ms`. This is the first
   storage-contract result that reads real serialized segment bytes rather than
   synthetic in-memory arrays.
 - The current scalar-level sweep shows the storage/precision tradeoff. On the
