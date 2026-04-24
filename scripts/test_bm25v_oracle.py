@@ -226,6 +226,88 @@ def test_frontier_state_matches_candidate_window() -> None:
     )
 
 
+def test_block_bound_executor_matches_exact_oracle() -> None:
+    docs = oracle.make_fixture(320, oracle.DEFAULT_SEED)
+    stats = oracle.build_bm25_stats(docs)
+    for query in oracle.make_queries(10):
+        exact = oracle.exact_oracle(
+            docs,
+            query,
+            stats,
+            oracle.DEFAULT_VECTOR_METRIC,
+        )
+        block_result = oracle.block_bound_executor(
+            docs,
+            query,
+            stats,
+            oracle.DEFAULT_VECTOR_METRIC,
+            block_size=32,
+        )
+        candidate = oracle.block_bound_candidate(block_result)
+        metrics = oracle.quality_metrics(exact, candidate)
+
+        assert_true(
+            metrics['oracle_miss_count'] == 0,
+            f'block-bound executor should match exact oracle for {query.name}',
+        )
+        assert_true(
+            block_result.certified,
+            'block-bound executor should report a certified result',
+        )
+        assert_true(
+            block_result.stop_reason in {
+                'block_bound_certified',
+                'all_blocks_scored',
+            },
+            'block-bound executor should report a certified stop reason',
+        )
+        assert_true(
+            block_result.scored_documents <= len(exact.all_hits),
+            'block-bound executor must not score more rows than exact oracle',
+        )
+        assert_true(
+            len(block_result.scored_block_ids) ==
+            block_result.blocks_scored,
+            'block-bound explain data should track scored blocks',
+        )
+        assert_true(
+            len(block_result.skipped_block_ids) ==
+            block_result.blocks_skipped,
+            'block-bound explain data should track skipped blocks',
+        )
+
+
+def test_block_bound_certification_across_seeds() -> None:
+    for seed in range(oracle.DEFAULT_SEED, oracle.DEFAULT_SEED + 5):
+        docs = oracle.make_fixture(256, seed)
+        stats = oracle.build_bm25_stats(docs)
+        for query in oracle.make_queries(10):
+            exact = oracle.exact_oracle(
+                docs,
+                query,
+                stats,
+                oracle.DEFAULT_VECTOR_METRIC,
+            )
+            block_result = oracle.block_bound_executor(
+                docs,
+                query,
+                stats,
+                oracle.DEFAULT_VECTOR_METRIC,
+                block_size=32,
+            )
+            candidate = oracle.block_bound_candidate(block_result)
+            metrics = oracle.quality_metrics(exact, candidate)
+
+            assert_true(
+                block_result.certified,
+                'block-bound executor should always produce a certificate',
+            )
+            assert_true(
+                metrics['oracle_miss_count'] == 0,
+                'certified block-bound result should not miss oracle rows',
+            )
+
+
 def test_filtered_query_contract() -> None:
     docs = oracle.make_fixture(200, oracle.DEFAULT_SEED)
     stats = oracle.build_bm25_stats(docs)
@@ -252,11 +334,17 @@ def test_benchmark_payload_is_json_safe() -> None:
         [3, 10],
         repeats=2,
         vector_metric=oracle.DEFAULT_VECTOR_METRIC,
+        include_block_bound_executor=True,
+        block_size=32,
     )
 
     assert_true('oracle' in result, 'missing oracle result section')
     assert_true('candidate_windows' in result, 'missing candidate windows')
     assert_true('3' in result['candidate_windows'], 'missing candidate_k=3')
+    assert_true(
+        'block_bound_executor' in result,
+        'missing block-bound executor section',
+    )
 
     payload = {
         'dataset': oracle.dataset_payload(
@@ -718,6 +806,8 @@ def main() -> None:
     test_bound_adaptive_window_certifies_exact_oracle()
     test_bound_adaptive_certification_across_seeds()
     test_frontier_state_matches_candidate_window()
+    test_block_bound_executor_matches_exact_oracle()
+    test_block_bound_certification_across_seeds()
     test_filtered_query_contract()
     test_benchmark_payload_is_json_safe()
     test_fixture_jsonl_vector_only_path()

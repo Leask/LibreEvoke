@@ -743,9 +743,8 @@ At the current Phase 2 checkpoint, the harness has three useful comparisons:
 fixed candidate windows show recall loss, buffered exact fusion shows the full
 frontier correctness baseline and workspace cost, and source-frontier-bound
 adaptive windows show a certified path that can score fewer candidates while
-still matching the oracle. The remaining work belongs to Phase 3: replacing
-global source-frontier bounds with segment or block bounds that a real index can
-maintain cheaply.
+still matching the oracle. Phase 3 extends this into block-shaped certificates
+that are closer to metadata a real index can maintain cheaply.
 
 ### Phase 3: Certified Fused Bounds
 
@@ -757,6 +756,25 @@ maintain cheaply.
   top-k threshold.
 - Verify zero false pruning in certified mode.
 - Add explain output showing expanded, reranked, and skipped regions.
+
+The current harness now includes a Phase 3 block-bound executor prototype. It
+partitions filtered rows into fixed-size blocks, computes a conservative fused
+upper bound for each block from block-local BM25 and vector raw-score bounds,
+and exact-reranks blocks in descending upper-bound order. The executor stops
+only when the next unsearched block bound is strictly below the current top-k
+threshold. Equal-score boundaries are not pruned.
+
+This remains an oracle harness because it computes query-global normalization
+ranges before block scoring. That is acceptable for this phase: the objective is
+to verify the block-certificate contract, not to claim final index-AM cost. The
+next production design step is to replace those harness ranges with generation,
+segment, or block-maintained safe metadata.
+
+At the current Phase 3 checkpoint, the block-bound executor reports exact
+quality and zero certification failures on the deterministic 2k synthetic
+fixture. It scores fewer documents than the buffered full-frontier executor, but
+the Python prototype is still slower because it builds block metadata at query
+time. The result is a correctness milestone, not a performance claim.
 
 ### Phase 4: Generationed Maintenance
 

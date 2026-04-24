@@ -138,6 +138,10 @@ Current implementation status:
 - a 2k-doc Phase 2 completion check compares buffered exact fusion with the
   certified source-frontier-bound executor; the certified path preserves exact
   quality while scoring materially fewer candidates on the synthetic fixture;
+- the first Phase 3 block-bound executor prototype is implemented; it uses
+  fixed-size filtered-row blocks with conservative fused upper bounds, stops
+  only on strict below-threshold certificates, and reports skipped/scored block
+  counts plus certification failures;
 - the first one-pass fixed-normalization variant recovers one-pass latency but
   drops FiQA recall to `0.824` against the minmax exact oracle, so it is an
   approximate experiment rather than the default exact contract;
@@ -594,7 +598,14 @@ Every benchmark result should be JSON and include at least:
     "candidate_count": null,
     "frontier_expansions": null,
     "exact_rerank_count": null,
+    "block_size": null,
+    "blocks_total": null,
+    "blocks_scored": null,
     "blocks_skipped": null,
+    "mean_blocks_total": null,
+    "mean_blocks_scored": null,
+    "mean_blocks_skipped": null,
+    "mean_filtered_documents": null,
     "buffered_records": null,
     "raw_buffer_bytes": null,
     "topk_heap_bytes": null,
@@ -610,6 +621,7 @@ Every benchmark result should be JSON and include at least:
     "oracle_recovered_count": null,
     "stable_topk_count": null,
     "frontier_bound_certified_count": null,
+    "block_bound_certified_count": null,
     "max_candidate_k_count": null,
     "certified_count": null,
     "certification_failure_count": null,
@@ -658,7 +670,10 @@ Recommended deliverables:
     (implemented)
 15. Phase 1 exact internal-fusion prototype in the oracle harness
     (implemented)
-16. documentation under `docs/performance` once the first real results exist
+16. Phase 2 adaptive, stable-adaptive, and source-frontier-bound prototypes
+    (implemented)
+17. Phase 3 block-bound certified executor prototype (implemented)
+18. documentation under `docs/performance` once the first real results exist
     (implemented)
 
 The first benchmark should prove:

@@ -241,6 +241,20 @@ Phase 2 completion check:
 - bound adaptive certified count: `5`
 - bound adaptive certification failure count: `0`
 
+Phase 3 block-bound executor smoke run:
+
+- command: `python3 scripts/benchmark_bm25v_oracle.py --dataset-mode synthetic --docs 2000 --query-limit 20 --candidate-ks 20,50,100 --repeats 5 --include-buffered-internal-fusion --include-bound-adaptive-window --include-block-bound-executor --block-size 128 --adaptive-initial-k 10 --adaptive-max-k 400 --adaptive-growth-factor 2.0 --output-detail summary --output /tmp/bm25v_phase3_block_bound_2k.json`
+- engine version: `phase3`
+- block-bound mean latency: `5.0243 ms`
+- block-bound mean recall@k: `1.0000`
+- block-bound mean NDCG@k: `1.0000`
+- block-bound mean block count: `8.0`
+- block-bound mean blocks scored: `4.2`
+- block-bound mean blocks skipped: `3.8`
+- block-bound mean scored documents: `524.0`
+- block-bound certified count: `5`
+- block-bound certification failure count: `0`
+
 Interpretation:
 
 - The internal-fusion prototype proves the exact top-k contract without fixed
@@ -280,14 +294,23 @@ Interpretation:
 - The 2k-doc completion check shows the intended Phase 2 shape: a certified
   frontier-bound executor can recover exact top-k while scoring materially
   fewer candidates than the buffered exact full-frontier path on this fixture.
+- The Phase 3 block-bound executor is the first segment-shaped certificate in
+  the harness. It preserves exact quality and zero certification failures while
+  scoring about half of the filtered rows on the 2k synthetic fixture. The
+  Python prototype is slower than buffered exact fusion because it builds block
+  metadata at query time; this result should be treated as a correctness and
+  executor-shape milestone, not a production speed claim. Full-detail output
+  includes scored/skipped block ids and block upper bounds so the certificate
+  decision can be inspected per query.
 
 ## Current Limitations
 
 - The BEIR mode uses deterministic pseudo-vectors generated from text hashes.
   It is useful for oracle mechanics, not for external semantic-quality claims.
 - PostgreSQL comparison and branch-versus-`main` runners now exist separately.
-- No certified pruning is implemented yet; candidate-window miss detection is
-  deliberately approximate-mode analysis.
+- Certified pruning exists in the source-frontier and block-bound oracle
+  prototypes. Candidate-window miss detection remains approximate-mode
+  analysis for fixed-window baselines.
 - The first internal-fusion prototype is exact but not yet faster than the
   materializing oracle because current minmax fusion requires two exact passes.
 - The buffered exact prototype restores one scoring pass by storing raw scores
@@ -302,14 +325,18 @@ Interpretation:
 - The source-frontier-bound prototype uses global score ranges from the harness.
   A production executor needs segment/block-maintained ranges or another safe
   normalization contract before it can claim the same certificate cheaply.
+- The block-bound executor also uses query-global normalization ranges from the
+  harness. A production index needs generation, segment, or block-maintained
+  safe ranges before this can become cheap enough for the index AM hot path.
 - Current smoke coverage checks source-frontier-bound certification across
-  multiple deterministic seeds, but larger standard datasets are still needed
-  before treating Phase 2 behavior as broadly characterized.
+  multiple deterministic seeds, and block-bound certification now has the same
+  smoke coverage. Larger standard datasets are still needed before treating
+  Phase 2 or Phase 3 behavior as broadly characterized.
 
 ## Next Step
 
-Phase 2 is now useful as an oracle/harness layer. The next development step is
-to move from source-frontier certificates to real segment or block certificates:
+Phase 3 is now useful as an oracle/harness layer. The next development step is
+to move block certificates closer to a real index representation:
 
 - keep the exact two-pass minmax executor as the correctness reference;
 - use the buffered exact executor as the preferred V1 C-shape candidate;
@@ -317,7 +344,8 @@ to move from source-frontier certificates to real segment or block certificates:
 - keep fixed normalization as an approximate/candidate experiment, not the
   default ranking contract;
 - preserve certification-failure checks as a hard correctness gate;
-- replace global source-frontier ranges with segment/block-maintained safe
-  bounds;
+- replace query-time global ranges with segment/block-maintained safe bounds;
 - add explain output for frontier expansions, certificates, and skipped
-  regions.
+  regions;
+- run block-bound certification on BEIR+BGE-M3 and vector-source fixtures before
+  choosing the first C-level physical representation.
