@@ -297,6 +297,11 @@ Current implementation status:
   balanced assignment keeps cell sizes controlled but makes cell radii too
   loose, so it mostly destroys pruning. This validates the codebook direction
   but also shows that a single centroid/radius layer is not enough;
+- `scripts/benchmark_bm25v_hivf_gate.py` adds a hierarchical IVF/codebook
+  gate. The best current 32x3x8 GIST1M 5k run remains exact with zero
+  certification failures and reduces exact-scored documents to about `77.5%`.
+  This is better than a single codebook layer, but still not enough to replace
+  compressed quantized scanning without residual/PQ-style bounds;
 - a scalar-level sweep runner is implemented; on GIST1M 20k all tested levels
   kept zero certification failures, but 32/64/128 levels increased exact
   rerank work to about `2544.0`, `363.2`, and `69.4` rows compared with

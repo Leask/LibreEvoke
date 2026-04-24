@@ -822,6 +822,14 @@ cell sizes small and destroys lower-bound tightness. The next codebook design
 therefore needs residual/PQ-style within-cell bounds or a multi-level codebook,
 not just page-shaped block metadata.
 
+The first hierarchical IVF probe confirms the multi-level part of that
+direction but also shows its limit. A 32-way, 3-level tree on GIST1M 5k keeps
+exact L2 top-k and zero certification failures while reducing exact-scored
+documents to about `77.5%`. That is a real improvement over flat codebook
+cells, but not enough by itself for million-scale retrieval. The next credible
+design is hierarchical scheduling plus residual or product-quantized bounds
+inside visited subtrees.
+
 The first credible vector-bound candidate is scalar quantization with a stored
 per-vector reconstruction error. For L2, each compressed vector gives a safe
 per-document lower bound:

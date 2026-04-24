@@ -224,6 +224,17 @@ python3 scripts/benchmark_bm25v_ivf_gate.py \
   --output docs/performance/data/diagnostics/bm25v-ivf-gate-gist1m-current.json
 ```
 
+Hierarchical IVF/codebook exact subtree gate:
+
+```bash
+python3 scripts/benchmark_bm25v_hivf_gate.py \
+  --docs 5000 \
+  --query-limit 5 \
+  --configs 8x3x16,16x3x16,32x2x8,32x3x8 \
+  --iterations 1 \
+  --output docs/performance/data/diagnostics/bm25v-hivf-gate-gist1m-current.json
+```
+
 Scalar-level storage tradeoff sweep:
 
 ```bash
@@ -470,6 +481,17 @@ Phase 3 IVF/codebook exact cell gate run:
   - max cell size stays close to the target capacity
   - pruning mostly disappears because forced balancing makes cell radii loose
 
+Phase 3 hierarchical IVF/codebook exact subtree gate run:
+
+- command: `python3 scripts/benchmark_bm25v_hivf_gate.py --docs 5000 --query-limit 5 --configs 8x3x16,16x3x16,32x2x8,32x3x8 --iterations 1 --output docs/performance/data/diagnostics/bm25v-hivf-gate-gist1m-current.json`
+- dataset: GIST1M 5k, `960` dimensions, `l2`, `5` queries
+- all tested modes: recall `1.0000`, worst recall `1.0000`, certification
+  failure count `0`
+- 8x3x16: `145` nodes, `127` leaves, scored `97.5%` of documents
+- 16x3x16: `481` nodes, `451` leaves, scored `92.3%` of documents
+- 32x2x8: `449` nodes, `435` leaves, scored `91.4%` of documents
+- 32x3x8: `1409` nodes, `1365` leaves, scored `77.5%` of documents
+
 Interpretation:
 
 - The internal-fusion prototype proves the exact top-k contract without fixed
@@ -546,6 +568,13 @@ Interpretation:
   next credible variant should keep nearest-cell geometric tightness while
   adding residual/PQ-style within-cell bounds, or use a multi-level codebook
   where large cells can be refined without forcing global capacity balance.
+- The hierarchical IVF run confirms that multi-level codebooks help, but also
+  quantifies their limit: a 32-way, 3-level tree still exact-reranks about
+  `77.5%` of GIST1M 5k rows. This is meaningful progress over flat cells, but
+  not enough for a million-scale production path by itself. The next design
+  checkpoint should combine hierarchical scheduling with compressed residual
+  bounds so skipped subtrees reduce code scanning and scanned subtrees still
+  avoid full-vector rerank.
 - Scalar quantization plus per-vector reconstruction-error bounds is the first
   useful Phase 3 vector-bound candidate. On GIST1M 5k with 256 levels it
   preserved exact fixed-vector top-k with zero certification failures while
