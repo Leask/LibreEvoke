@@ -798,7 +798,10 @@ normalization diverges more from minmax (`0.792` mean recall), so this cannot
 be silently promoted to the default ranking contract. On GIST1M, the
 centroid/radius L2 bound is safe but too loose to prune; a production vector
 bound needs stronger metadata, such as IVF cell bounds, graph frontier bounds,
-or quantization/codebook error bounds.
+or quantization/codebook error bounds. A first `l2-cells` prototype using
+small per-block cells was also safe but still too loose on the GIST slice, so
+the next vector-bound design needs better partition quality than naive
+within-block k-means cells.
 
 ### Phase 4: Generationed Maintenance
 

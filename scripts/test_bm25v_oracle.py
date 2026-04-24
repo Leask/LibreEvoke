@@ -369,8 +369,14 @@ def test_fixed_block_bound_vector_only_l2_order() -> None:
         [hit.doc_id for hit in block_result.hits] == [2, 1],
         'fixed block-bound l2 path should preserve nearest-neighbor order',
     )
+    centroid_metadata = oracle.build_block_metadata_index(
+        docs,
+        stats,
+        block_size=2,
+        include_vector_centroid=True,
+    )
     centroid_result = oracle.fixed_block_bound_executor(
-        metadata,
+        centroid_metadata,
         query,
         stats,
         'l2',
@@ -379,6 +385,23 @@ def test_fixed_block_bound_vector_only_l2_order() -> None:
     assert_true(
         [hit.doc_id for hit in centroid_result.hits] == [2, 1],
         'centroid/radius l2 bound should preserve nearest-neighbor order',
+    )
+    cell_metadata = oracle.build_block_metadata_index(
+        docs,
+        stats,
+        block_size=2,
+        vector_cell_count=2,
+    )
+    cell_result = oracle.fixed_block_bound_executor(
+        cell_metadata,
+        query,
+        stats,
+        'l2',
+        vector_bound_mode='l2-cells',
+    )
+    assert_true(
+        [hit.doc_id for hit in cell_result.hits] == [2, 1],
+        'cell l2 bound should preserve nearest-neighbor order',
     )
 
 

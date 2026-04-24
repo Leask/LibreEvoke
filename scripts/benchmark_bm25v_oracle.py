@@ -55,7 +55,12 @@ DEFAULT_OUTPUT_DETAIL = 'full'
 VALID_OUTPUT_DETAILS = ('full', 'summary')
 DEFAULT_BM25_FIXED_PIVOT = 8.0
 DEFAULT_BLOCK_VECTOR_BOUND_MODE = 'exact-scan'
-VALID_BLOCK_VECTOR_BOUND_MODES = ('exact-scan', 'l2-centroid-radius')
+DEFAULT_BLOCK_VECTOR_CELL_COUNT = 4
+VALID_BLOCK_VECTOR_BOUND_MODES = (
+    'exact-scan',
+    'l2-centroid-radius',
+    'l2-cells',
+)
 BM25V_BUFFERED_RECORD_BYTES = 64
 BM25V_TOPK_HEAP_ENTRY_BYTES = 32
 
@@ -210,6 +215,13 @@ class BlockBoundResult:
 
 
 @dataclass(frozen=True)
+class VectorCellMetadata:
+    centroid: tuple[float, ...]
+    radius: float
+    doc_count: int
+
+
+@dataclass(frozen=True)
 class BlockMetadata:
     block_id: int
     docs: tuple[Document, ...]
@@ -217,6 +229,7 @@ class BlockMetadata:
     body_term_upper: dict[str, float]
     vector_centroid: tuple[float, ...]
     vector_radius: float
+    vector_cells: tuple[VectorCellMetadata, ...]
 
 
 @dataclass(frozen=True)
@@ -225,6 +238,7 @@ class BlockMetadataIndex:
     scanned_documents: int
     blocks: tuple[BlockMetadata, ...]
     build_ms: float
+    vector_cell_count: int
 
 
 @dataclass(frozen=True)
@@ -1725,10 +1739,90 @@ def vector_radius(
     )
 
 
+def squared_l2(
+    left: tuple[float, ...],
+    right: tuple[float, ...],
+) -> float:
+    if len(left) != len(right):
+        raise ValueError('vector dimensions do not match')
+    return sum((a - b) * (a - b) for a, b in zip(left, right))
+
+
+def mean_vector(docs: list[Document]) -> tuple[float, ...]:
+    if not docs:
+        return ()
+    dim = len(docs[0].vector)
+    sums = [0.0] * dim
+    for doc in docs:
+        for index, value in enumerate(doc.vector):
+            sums[index] += value
+    scale = 1.0 / len(docs)
+    return tuple(value * scale for value in sums)
+
+
+def choose_l2_cell_seeds(
+    docs: tuple[Document, ...],
+    cell_count: int,
+) -> list[tuple[float, ...]]:
+    if not docs:
+        return []
+    seeds = [docs[0].vector]
+    target = min(max(cell_count, 1), len(docs))
+    while len(seeds) < target:
+        best_doc = max(
+            docs,
+            key=lambda doc: min(squared_l2(doc.vector, seed) for seed in seeds),
+        )
+        seeds.append(best_doc.vector)
+    return seeds
+
+
+def build_l2_vector_cells(
+    docs: tuple[Document, ...],
+    cell_count: int,
+    iterations: int = 3,
+) -> tuple[VectorCellMetadata, ...]:
+    if not docs:
+        return ()
+    centroids = choose_l2_cell_seeds(docs, cell_count)
+    assignments: list[list[Document]] = [[] for _ in centroids]
+    for _ in range(max(iterations, 1)):
+        assignments = [[] for _ in centroids]
+        for doc in docs:
+            nearest = min(
+                range(len(centroids)),
+                key=lambda index: squared_l2(doc.vector, centroids[index]),
+            )
+            assignments[nearest].append(doc)
+        centroids = [
+            mean_vector(group) if group else centroids[index]
+            for index, group in enumerate(assignments)
+        ]
+
+    cells: list[VectorCellMetadata] = []
+    for centroid, group in zip(centroids, assignments, strict=True):
+        if not group:
+            continue
+        radius = max(
+            vector_raw_value(doc.vector, centroid, 'l2')
+            for doc in group
+        )
+        cells.append(
+            VectorCellMetadata(
+                centroid=centroid,
+                radius=radius,
+                doc_count=len(group),
+            )
+        )
+    return tuple(cells)
+
+
 def build_block_metadata_index(
     docs: list[Document],
     stats: Bm25Stats,
     block_size: int,
+    vector_cell_count: int = DEFAULT_BLOCK_VECTOR_CELL_COUNT,
+    include_vector_centroid: bool = False,
 ) -> BlockMetadataIndex:
     started = time.perf_counter()
     block_size = max(block_size, 1)
@@ -1751,8 +1845,13 @@ def build_block_metadata_index(
                 stats.fields['body'],
                 stats.num_docs,
             )
-        centroid = vector_centroid(block_docs)
-        radius = vector_radius(block_docs, centroid)
+        centroid = vector_centroid(block_docs) if include_vector_centroid else ()
+        radius = vector_radius(block_docs, centroid) if centroid else 0.0
+        vector_cells = (
+            build_l2_vector_cells(block_docs, vector_cell_count)
+            if vector_cell_count > 0
+            else ()
+        )
         blocks.append(
             BlockMetadata(
                 block_id=block_id,
@@ -1761,6 +1860,7 @@ def build_block_metadata_index(
                 body_term_upper=body_term_upper,
                 vector_centroid=centroid,
                 vector_radius=radius,
+                vector_cells=vector_cells,
             )
         )
     build_ms = (time.perf_counter() - started) * 1000.0
@@ -1769,6 +1869,7 @@ def build_block_metadata_index(
         scanned_documents=len(docs),
         blocks=tuple(blocks),
         build_ms=build_ms,
+        vector_cell_count=vector_cell_count,
     )
 
 
@@ -1805,6 +1906,22 @@ def vector_block_raw_bound(
             vector_metric,
         )
         return max(0.0, centroid_distance - block.vector_radius)
+    if (
+        vector_bound_mode == 'l2-cells' and
+        validate_vector_metric(vector_metric) == 'l2' and
+        block.vector_cells
+    ):
+        return min(
+            max(
+                0.0,
+                vector_raw_value(
+                    cell.centroid,
+                    query.query_vector,
+                    vector_metric,
+                ) - cell.radius,
+            )
+            for cell in block.vector_cells
+        )
 
     raw_values = [
         vector_raw_value(doc.vector, query.query_vector, vector_metric)
@@ -3021,6 +3138,7 @@ def run_benchmark(
     adaptive_stable_rounds: int = DEFAULT_ADAPTIVE_STABLE_ROUNDS,
     block_size: int = DEFAULT_BLOCK_SIZE,
     block_vector_bound_mode: str = DEFAULT_BLOCK_VECTOR_BOUND_MODE,
+    block_vector_cell_count: int = DEFAULT_BLOCK_VECTOR_CELL_COUNT,
 ) -> dict[str, Any]:
     started = time.perf_counter()
     stats = build_bm25_stats(docs)
@@ -3300,7 +3418,19 @@ def run_benchmark(
 
     fixed_block_payload = None
     if include_fixed_block_bound_executor:
-        metadata = build_block_metadata_index(docs, stats, block_size)
+        metadata = build_block_metadata_index(
+            docs,
+            stats,
+            block_size,
+            (
+                block_vector_cell_count
+                if block_vector_bound_mode == 'l2-cells'
+                else 0
+            ),
+            include_vector_centroid=(
+                block_vector_bound_mode == 'l2-centroid-radius'
+            ),
+        )
         fixed_block_latencies: list[float] = []
         fixed_block_metrics: list[dict[str, Any]] = []
         fixed_block_minmax_metrics: list[dict[str, Any]] = []
@@ -3361,6 +3491,7 @@ def run_benchmark(
                 'bm25_pivot': DEFAULT_BM25_FIXED_PIVOT,
                 'lexical_bound_source': 'block_term_max_metadata',
                 'vector_bound_source': block_vector_bound_mode,
+                'vector_cell_count': metadata.vector_cell_count,
             },
             'queries': fixed_block_queries,
         }
@@ -3835,6 +3966,12 @@ def parse_args() -> argparse.Namespace:
         help='Vector bound source used by fixed block-bound executor.',
     )
     parser.add_argument(
+        '--block-vector-cell-count',
+        type=int,
+        default=DEFAULT_BLOCK_VECTOR_CELL_COUNT,
+        help='L2 cells per block when --block-vector-bound-mode=l2-cells.',
+    )
+    parser.add_argument(
         '--include-fixed-internal-fusion',
         action='store_true',
         help='Measure the one-pass fixed-normalization fusion prototype.',
@@ -3874,6 +4011,7 @@ def main() -> None:
         adaptive_stable_rounds=args.adaptive_stable_rounds,
         block_size=args.block_size,
         block_vector_bound_mode=args.block_vector_bound_mode,
+        block_vector_cell_count=args.block_vector_cell_count,
     )
     engine_version = (
         'phase3'
@@ -3940,6 +4078,7 @@ def main() -> None:
                 'adaptive_stable_rounds': args.adaptive_stable_rounds,
                 'block_size': args.block_size,
                 'block_vector_bound_mode': args.block_vector_bound_mode,
+                'block_vector_cell_count': args.block_vector_cell_count,
                 'include_internal_fusion': args.include_internal_fusion,
                 'include_buffered_internal_fusion': (
                     args.include_buffered_internal_fusion

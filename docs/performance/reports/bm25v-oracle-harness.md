@@ -286,6 +286,8 @@ Phase 3 fixed-normalization block metadata run:
   `1947.2 / 5000.0`, certification failure count `0`
 - GIST1M 5k L2 centroid/radius vector bound: recall `1.0000`, scored
   `5000.0 / 5000.0`, certification failure count `0`
+- GIST1M 5k L2 cell vector bound with 8 cells per block: recall `1.0000`,
+  scored `5000.0 / 5000.0`, certification failure count `0`
 
 Interpretation:
 
@@ -344,10 +346,10 @@ Interpretation:
   it is not equivalent to the minmax oracle on all hybrid workloads. This keeps
   fixed normalization in the experimental/alternate-contract lane rather than
   making it the default ranking contract.
-- The L2 centroid/radius vector bound is safe but too loose on the GIST slice:
-  it certifies only after scoring every row. A production vector layer needs
-  tighter segment metadata, likely IVF/cell bounds, graph frontier bounds, or
-  codebook/quantization error bounds.
+- The L2 centroid/radius and naive per-block cell vector bounds are safe but
+  too loose on the GIST slice: they certify only after scoring every row. A
+  production vector layer needs tighter segment metadata, likely global IVF
+  cell bounds, graph frontier bounds, or codebook/quantization error bounds.
 
 ## Current Limitations
 
@@ -408,4 +410,4 @@ The immediate gate is a tighter vector-bound source:
 - design a tighter vector-bound source before treating fixed block metadata as
   the first physical implementation target. Candidate directions are IVF/cell
   bounds, graph frontier bounds, or semantic-codebook/quantization error
-  bounds.
+  bounds. The current per-block L2 cells are not enough.

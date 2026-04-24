@@ -148,6 +148,9 @@ Current implementation status:
 - a fixed-normalization block metadata executor is implemented; it validates a
   no-global-minmax certificate path and reports both fixed-contract quality and
   minmax-oracle quality so ranking drift is explicit;
+- L2 vector metadata bound modes now include single centroid/radius and
+  per-block cells; both are safe in smoke runs, but neither is tight enough on
+  GIST to replace the exact-scan oracle bound;
 - the first one-pass fixed-normalization variant recovers one-pass latency but
   drops FiQA recall to `0.824` against the minmax exact oracle, so it is an
   approximate experiment rather than the default exact contract;
