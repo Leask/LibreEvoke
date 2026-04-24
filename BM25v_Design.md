@@ -777,10 +777,10 @@ the Python prototype is still slower because it builds block metadata at query
 time. The result is a correctness milestone, not a performance claim.
 
 The same certificate path has also been checked on local standard fixtures:
-BEIR SciFact with BGE-M3 embeddings and a GIST1M 5k vector-only slice. Both
-reported zero certification failures. The vector-only GIST slice shows stronger
-block pruning, but the query-time Python metadata build still dominates
-latency.
+BEIR SciFact, FiQA, SCIDOCS, and Quora with BGE-M3 embeddings plus a GIST1M 5k
+vector-only slice. The recorded runs report zero certification failures. The
+vector-only GIST slice shows stronger block pruning, but the query-time Python
+metadata build still dominates latency.
 
 ### Phase 4: Generationed Maintenance
 

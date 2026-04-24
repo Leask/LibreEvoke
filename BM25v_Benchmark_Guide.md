@@ -143,8 +143,8 @@ Current implementation status:
   only on strict below-threshold certificates, and reports skipped/scored block
   counts plus certification failures;
 - block-bound certification has been validated on the synthetic 2k fixture,
-  BEIR SciFact with BGE-M3 embeddings, and a GIST1M 5k vector-only slice with
-  zero certification failures in the recorded runs;
+  BEIR SciFact, FiQA, SCIDOCS, and Quora with BGE-M3 embeddings, and a GIST1M
+  5k vector-only slice with zero certification failures in the recorded runs;
 - the first one-pass fixed-normalization variant recovers one-pass latency but
   drops FiQA recall to `0.824` against the minmax exact oracle, so it is an
   approximate experiment rather than the default exact contract;

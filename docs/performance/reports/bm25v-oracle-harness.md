@@ -267,6 +267,9 @@ Phase 3 standard-fixture validation:
 - GIST1M 5k block-bound mean scored documents: `1978.8 / 5000.0`
 - GIST1M 5k block-bound certified count: `20`
 - GIST1M 5k block-bound certification failure count: `0`
+- Additional BEIR+BGE-M3 q10 smoke runs: FiQA scored `468.0 / 500.0`,
+  SCIDOCS scored `450.0 / 500.0`, and Quora scored `438.4 / 500.0`;
+  each run reported recall `1.0000` and certification failure count `0`.
 
 Interpretation:
 
@@ -315,11 +318,11 @@ Interpretation:
   executor-shape milestone, not a production speed claim. Full-detail output
   includes scored/skipped block ids and block upper bounds so the certificate
   decision can be inspected per query.
-- The standard fixtures preserve the zero-false-prune result. SciFact+BGE-M3
-  prunes only lightly at this small size. GIST1M vector-only prunes more
-  aggressively, reducing exact rerank rows to about 40% of the filtered set.
-  Both runs are still Python-bound and should not be used as final latency
-  estimates for a physical index.
+- The standard fixtures preserve the zero-false-prune result. The 500-document
+  BEIR+BGE-M3 slices prune only lightly at this small size. GIST1M vector-only
+  prunes more aggressively, reducing exact rerank rows to about 40% of the
+  filtered set. These runs are still Python-bound and should not be used as
+  final latency estimates for a physical index.
 
 ## Current Limitations
 
@@ -365,5 +368,5 @@ to move block certificates closer to a real index representation:
 - replace query-time global ranges with segment/block-maintained safe bounds;
 - add explain output for frontier expansions, certificates, and skipped
   regions;
-- broaden standard fixture coverage beyond SciFact/GIST and then choose the
+- broaden standard fixture scale beyond 500-row BEIR slices and then choose the
   first C-level physical representation.
