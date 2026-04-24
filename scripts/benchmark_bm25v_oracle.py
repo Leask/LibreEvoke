@@ -132,6 +132,19 @@ class CandidateWindowResult:
 
 
 @dataclass(frozen=True)
+class FrontierState:
+    query_name: str
+    filtered_count: int
+    lexical_enabled: bool
+    vector_enabled: bool
+    vector_higher: bool
+    bm25_rank: tuple[tuple[float, int], ...]
+    vector_rank: tuple[tuple[float, int], ...]
+    bm25_range: tuple[float, float] | None
+    vector_range: tuple[float, float] | None
+
+
+@dataclass(frozen=True)
 class AdaptiveWindowResult:
     query_name: str
     initial_candidate_k: int
@@ -934,29 +947,25 @@ def candidate_window(
     )
 
 
-def frontier_upper_bound(
+def build_frontier_state(
     docs: list[Document],
     query: QuerySpec,
     stats: Bm25Stats,
-    candidate_k: int,
     vector_metric: str,
-) -> float:
+) -> FrontierState:
     filtered_docs = [doc for doc in docs if passes_filter(doc, query)]
     lexical_enabled = has_lexical_component(query)
     vector_enabled = has_vector_component(query)
     vector_higher = vector_metric_higher_is_better(vector_metric)
     bm25_range: tuple[float, float] | None = None
     vector_range: tuple[float, float] | None = None
-    bm25_scores: list[float] = []
-    vector_scores: list[float] = []
-
-    if not filtered_docs:
-        return -math.inf
+    bm25_rank: list[tuple[float, int]] = []
+    vector_rank: list[tuple[float, int]] = []
 
     for doc in filtered_docs:
         if lexical_enabled:
             bm25_score, _, _ = bm25_components(doc, query, stats)
-            bm25_scores.append(bm25_score)
+            bm25_rank.append((bm25_score, doc.doc_id))
             bm25_range = update_range(bm25_range, bm25_score)
         if vector_enabled:
             vector_score = vector_raw_value(
@@ -964,34 +973,108 @@ def frontier_upper_bound(
                 query.query_vector,
                 vector_metric,
             )
-            vector_scores.append(vector_score)
+            vector_rank.append((vector_score, doc.doc_id))
             vector_range = update_range(vector_range, vector_score)
 
-    if lexical_enabled and candidate_k >= len(bm25_scores):
+    bm25_ranked = tuple(
+        sorted(bm25_rank, key=lambda item: (-item[0], item[1]))
+    )
+    vector_ranked = tuple(
+        sorted(
+            vector_rank,
+            key=(
+                (lambda item: (-item[0], item[1]))
+                if vector_higher
+                else (lambda item: (item[0], item[1]))
+            ),
+        )
+    )
+    return FrontierState(
+        query_name=query.name,
+        filtered_count=len(filtered_docs),
+        lexical_enabled=lexical_enabled,
+        vector_enabled=vector_enabled,
+        vector_higher=vector_higher,
+        bm25_rank=bm25_ranked,
+        vector_rank=vector_ranked,
+        bm25_range=bm25_range,
+        vector_range=vector_range,
+    )
+
+
+def candidate_window_from_frontier(
+    frontier: FrontierState,
+    query: QuerySpec,
+    candidate_k: int,
+    exact: QueryResult,
+) -> CandidateWindowResult:
+    started = time.perf_counter()
+    bm25_candidate_ids = [
+        doc_id for _, doc_id in frontier.bm25_rank[:candidate_k]
+    ]
+    vector_candidate_ids = [
+        doc_id for _, doc_id in frontier.vector_rank[:candidate_k]
+    ]
+    candidate_ids = sorted(set(bm25_candidate_ids) | set(vector_candidate_ids))
+    candidate_set = set(candidate_ids)
+    hits = [hit for hit in exact.all_hits if hit.doc_id in candidate_set]
+    elapsed_ms = (time.perf_counter() - started) * 1000.0
+
+    return CandidateWindowResult(
+        query_name=query.name,
+        candidate_k=candidate_k,
+        k=query.k,
+        hits=hits[:query.k],
+        candidate_ids=candidate_ids,
+        bm25_candidate_ids=bm25_candidate_ids,
+        vector_candidate_ids=vector_candidate_ids,
+        elapsed_ms=elapsed_ms,
+    )
+
+
+def frontier_upper_bound_from_state(
+    frontier: FrontierState,
+    query: QuerySpec,
+    candidate_k: int,
+) -> float:
+    if frontier.filtered_count == 0:
         return -math.inf
-    if vector_enabled and candidate_k >= len(vector_scores):
+
+    if frontier.lexical_enabled and candidate_k >= len(frontier.bm25_rank):
+        return -math.inf
+    if frontier.vector_enabled and candidate_k >= len(frontier.vector_rank):
         return -math.inf
 
     bm25_upper = 0.0
-    if lexical_enabled:
-        next_bm25 = sorted(bm25_scores, reverse=True)[candidate_k]
+    if frontier.lexical_enabled:
+        next_bm25 = frontier.bm25_rank[candidate_k][0]
         bm25_upper = normalize_range_value(
             next_bm25,
-            bm25_range,
+            frontier.bm25_range,
             higher_is_better=True,
         )
 
     vector_upper = 0.0
-    if vector_enabled:
-        vector_ordered = sorted(vector_scores, reverse=vector_higher)
-        next_vector = vector_ordered[candidate_k]
+    if frontier.vector_enabled:
+        next_vector = frontier.vector_rank[candidate_k][0]
         vector_upper = normalize_range_value(
             next_vector,
-            vector_range,
-            higher_is_better=vector_higher,
+            frontier.vector_range,
+            higher_is_better=frontier.vector_higher,
         )
 
     return query.bm25_weight * bm25_upper + query.vector_weight * vector_upper
+
+
+def frontier_upper_bound(
+    docs: list[Document],
+    query: QuerySpec,
+    stats: Bm25Stats,
+    candidate_k: int,
+    vector_metric: str,
+) -> float:
+    frontier = build_frontier_state(docs, query, stats, vector_metric)
+    return frontier_upper_bound_from_state(frontier, query, candidate_k)
 
 
 def candidate_topk_threshold(result: CandidateWindowResult) -> float:
@@ -1123,22 +1206,19 @@ def bound_adaptive_candidate_window(
     growth_factor = max(growth_factor, 1.01)
     expansions = 0
     started = time.perf_counter()
+    frontier = build_frontier_state(docs, query, stats, vector_metric)
 
     while True:
-        result = candidate_window(
-            docs,
+        result = candidate_window_from_frontier(
+            frontier,
             query,
-            stats,
             candidate_k,
             exact,
-            vector_metric,
         )
-        upper_bound = frontier_upper_bound(
-            docs,
+        upper_bound = frontier_upper_bound_from_state(
+            frontier,
             query,
-            stats,
             candidate_k,
-            vector_metric,
         )
         threshold = candidate_topk_threshold(result)
         certified = len(result.hits) >= query.k and upper_bound < threshold

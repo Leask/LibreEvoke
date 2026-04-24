@@ -150,6 +150,52 @@ def test_bound_adaptive_window_certifies_exact_oracle() -> None:
     )
 
 
+def test_frontier_state_matches_candidate_window() -> None:
+    docs = oracle.make_fixture(200, oracle.DEFAULT_SEED)
+    stats = oracle.build_bm25_stats(docs)
+    query = oracle.make_queries(10)[0]
+    exact = oracle.exact_oracle(
+        docs,
+        query,
+        stats,
+        oracle.DEFAULT_VECTOR_METRIC,
+    )
+    frontier = oracle.build_frontier_state(
+        docs,
+        query,
+        stats,
+        oracle.DEFAULT_VECTOR_METRIC,
+    )
+    baseline = oracle.candidate_window(
+        docs,
+        query,
+        stats,
+        20,
+        exact,
+        oracle.DEFAULT_VECTOR_METRIC,
+    )
+    from_frontier = oracle.candidate_window_from_frontier(
+        frontier,
+        query,
+        20,
+        exact,
+    )
+
+    assert_true(
+        baseline.bm25_candidate_ids == from_frontier.bm25_candidate_ids,
+        'frontier BM25 candidates should match baseline window',
+    )
+    assert_true(
+        baseline.vector_candidate_ids == from_frontier.vector_candidate_ids,
+        'frontier vector candidates should match baseline window',
+    )
+    assert_true(
+        [hit.doc_id for hit in baseline.hits] ==
+        [hit.doc_id for hit in from_frontier.hits],
+        'frontier candidate window should preserve top-k ordering',
+    )
+
+
 def test_filtered_query_contract() -> None:
     docs = oracle.make_fixture(200, oracle.DEFAULT_SEED)
     stats = oracle.build_bm25_stats(docs)
@@ -640,6 +686,7 @@ def main() -> None:
     test_adaptive_window_reaches_exact_oracle()
     test_stable_adaptive_window_reports_stop_reason()
     test_bound_adaptive_window_certifies_exact_oracle()
+    test_frontier_state_matches_candidate_window()
     test_filtered_query_contract()
     test_benchmark_payload_is_json_safe()
     test_fixture_jsonl_vector_only_path()

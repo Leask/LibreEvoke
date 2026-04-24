@@ -217,9 +217,9 @@ Phase 2 stable-top-k adaptive-window smoke run:
 
 Phase 2 source-frontier-bound adaptive-window smoke run:
 
-- command: `python3 scripts/benchmark_bm25v_oracle.py --dataset-mode synthetic --docs 1000 --query-limit 20 --candidate-ks 20,50 --repeats 3 --include-adaptive-window --include-stable-adaptive-window --include-bound-adaptive-window --adaptive-initial-k 10 --adaptive-max-k 200 --adaptive-growth-factor 2.0 --adaptive-stable-rounds 1 --output-detail summary --output /tmp/bm25v_phase2_bound_adaptive_window.json`
+- command: `python3 scripts/benchmark_bm25v_oracle.py --dataset-mode synthetic --docs 1000 --query-limit 20 --candidate-ks 20,50 --repeats 3 --include-bound-adaptive-window --adaptive-initial-k 10 --adaptive-max-k 200 --adaptive-growth-factor 2.0 --output-detail summary --output /tmp/bm25v_phase2_bound_adaptive_state.json`
 - engine version: `phase2`
-- bound adaptive mean latency: `13.8446 ms`
+- bound adaptive mean latency: `1.6585 ms`
 - bound adaptive mean recall@k: `1.0000`
 - bound adaptive mean NDCG@k: `1.0000`
 - bound adaptive mean final candidate_k: `104.0`
@@ -257,10 +257,9 @@ Interpretation:
   of removing oracle knowledge before certified bounds exist.
 - The source-frontier-bound adaptive prototype is the first certified stopping
   shape in the harness. It also avoids oracle knowledge and stops only when the
-  next unseen source scores cannot beat the current top-k threshold. In Python
-  it is slower because each expansion recomputes rankings and bounds; the
-  useful signal is the certified stop behavior and required window size, not
-  this prototype's raw latency.
+  next unseen source scores cannot beat the current top-k threshold. The
+  prototype now builds per-query frontier state once, so expansion reads
+  reusable BM25/vector rankings and ranges instead of repeatedly sorting them.
 
 ## Current Limitations
 

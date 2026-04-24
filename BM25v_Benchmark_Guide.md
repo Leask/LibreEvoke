@@ -129,7 +129,8 @@ Current implementation status:
 - a source-frontier-bound adaptive-window prototype is implemented; it stops
   only when the next unseen BM25/vector source scores produce a fused upper
   bound below the current top-k threshold, giving the first certified stopping
-  shape in the harness;
+  shape in the harness; the prototype now uses reusable per-query frontier
+  state instead of rebuilding source rankings on every expansion;
 - the first one-pass fixed-normalization variant recovers one-pass latency but
   drops FiQA recall to `0.824` against the minmax exact oracle, so it is an
   approximate experiment rather than the default exact contract;

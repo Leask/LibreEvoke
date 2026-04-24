@@ -728,6 +728,11 @@ them into a fused upper bound. The executor can stop only when that bound is
 strictly below the current top-k threshold. The strict comparison preserves
 deterministic tie ordering; equal-score ties still require expansion.
 
+The prototype now builds per-query frontier state once: filtered count, source
+rankings, source directions, and normalization ranges. This is still an oracle
+harness rather than an index AM, but it matches the intended executor shape
+better than repeatedly rebuilding source rankings for every expansion.
+
 ### Phase 3: Certified Fused Bounds
 
 - Add lexical block-max bounds.
