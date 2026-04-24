@@ -2056,6 +2056,29 @@ def aggregate_adaptive_executor(
     }
 
 
+def aggregate_certification(
+    results: list[AdaptiveWindowResult],
+    metrics: list[dict[str, Any]],
+) -> dict[str, float | int]:
+    if not results:
+        return {
+            'certified_count': 0,
+            'certification_failure_count': 0,
+            'certification_rate': 0.0,
+        }
+    certified_count = sum(1 for result in results if result.certified)
+    failures = sum(
+        1
+        for result, metric in zip(results, metrics, strict=True)
+        if result.certified and metric['oracle_miss_count'] > 0
+    )
+    return {
+        'certified_count': certified_count,
+        'certification_failure_count': failures,
+        'certification_rate': certified_count / max(len(results), 1),
+    }
+
+
 def internal_fusion_candidate(
     result: InternalFusionResult,
 ) -> CandidateWindowResult:
@@ -2267,6 +2290,10 @@ def run_benchmark(
             'query': summarize_latencies(adaptive_latencies),
             'quality': aggregate_quality(adaptive_metrics),
             'executor': aggregate_adaptive_executor(adaptive_results),
+            'certification': aggregate_certification(
+                adaptive_results,
+                adaptive_metrics,
+            ),
             'queries': adaptive_queries,
         }
 
@@ -2322,6 +2349,10 @@ def run_benchmark(
             'query': summarize_latencies(stable_latencies),
             'quality': aggregate_quality(stable_metrics),
             'executor': aggregate_adaptive_executor(stable_results),
+            'certification': aggregate_certification(
+                stable_results,
+                stable_metrics,
+            ),
             'queries': stable_queries,
         }
 
@@ -2377,6 +2408,10 @@ def run_benchmark(
             'query': summarize_latencies(bound_latencies),
             'quality': aggregate_quality(bound_metrics),
             'executor': aggregate_adaptive_executor(bound_results),
+            'certification': aggregate_certification(
+                bound_results,
+                bound_metrics,
+            ),
             'queries': bound_queries,
         }
 

@@ -226,6 +226,7 @@ Phase 2 source-frontier-bound adaptive-window smoke run:
 - bound adaptive max final candidate_k: `160`
 - bound adaptive mean expansions: `3.2`
 - frontier-bound certified count: `5`
+- certification failure count: `0`
 
 Interpretation:
 
@@ -260,6 +261,9 @@ Interpretation:
   next unseen source scores cannot beat the current top-k threshold. The
   prototype now builds per-query frontier state once, so expansion reads
   reusable BM25/vector rankings and ranges instead of repeatedly sorting them.
+- Certified stopping is now tracked separately from recall. A certified result
+  with any oracle miss is reported as a certification failure and treated as a
+  correctness bug.
 
 ## Current Limitations
 
@@ -282,6 +286,9 @@ Interpretation:
 - The source-frontier-bound prototype uses global score ranges from the harness.
   A production executor needs segment/block-maintained ranges or another safe
   normalization contract before it can claim the same certificate cheaply.
+- Current smoke coverage checks source-frontier-bound certification across
+  multiple deterministic seeds, but larger standard datasets are still needed
+  before treating Phase 2 behavior as broadly characterized.
 
 ## Next Step
 

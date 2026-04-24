@@ -733,6 +733,12 @@ rankings, source directions, and normalization ranges. This is still an oracle
 harness rather than an index AM, but it matches the intended executor shape
 better than repeatedly rebuilding source rankings for every expansion.
 
+Every certified stop must be checked against the exact oracle during benchmark
+development. The harness reports `certification_failure_count`, and the smoke
+tests exercise the source-frontier-bound certificate across multiple
+deterministic seeds. A non-zero certification failure is a correctness bug, not
+an acceptable recall tradeoff.
+
 ### Phase 3: Certified Fused Bounds
 
 - Add lexical block-max bounds.

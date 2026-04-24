@@ -150,6 +150,36 @@ def test_bound_adaptive_window_certifies_exact_oracle() -> None:
     )
 
 
+def test_bound_adaptive_certification_across_seeds() -> None:
+    for seed in range(oracle.DEFAULT_SEED, oracle.DEFAULT_SEED + 5):
+        docs = oracle.make_fixture(160, seed)
+        stats = oracle.build_bm25_stats(docs)
+        for query in oracle.make_queries(10):
+            exact = oracle.exact_oracle(
+                docs,
+                query,
+                stats,
+                oracle.DEFAULT_VECTOR_METRIC,
+            )
+            adaptive = oracle.bound_adaptive_candidate_window(
+                docs,
+                query,
+                stats,
+                initial_candidate_k=3,
+                max_candidate_k=160,
+                growth_factor=2.0,
+                exact=exact,
+                vector_metric=oracle.DEFAULT_VECTOR_METRIC,
+            )
+            metrics = oracle.quality_metrics(exact, adaptive.result)
+
+            if adaptive.certified:
+                assert_true(
+                    metrics['oracle_miss_count'] == 0,
+                    'certified bound adaptive result should not miss oracle',
+                )
+
+
 def test_frontier_state_matches_candidate_window() -> None:
     docs = oracle.make_fixture(200, oracle.DEFAULT_SEED)
     stats = oracle.build_bm25_stats(docs)
@@ -686,6 +716,7 @@ def main() -> None:
     test_adaptive_window_reaches_exact_oracle()
     test_stable_adaptive_window_reports_stop_reason()
     test_bound_adaptive_window_certifies_exact_oracle()
+    test_bound_adaptive_certification_across_seeds()
     test_frontier_state_matches_candidate_window()
     test_filtered_query_contract()
     test_benchmark_payload_is_json_safe()

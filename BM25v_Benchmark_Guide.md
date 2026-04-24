@@ -131,6 +131,10 @@ Current implementation status:
   bound below the current top-k threshold, giving the first certified stopping
   shape in the harness; the prototype now uses reusable per-query frontier
   state instead of rebuilding source rankings on every expansion;
+- adaptive executor payloads now include certification counters, including
+  `certification_failure_count`, and the smoke tests verify that certified
+  source-frontier-bound results do not miss the exact oracle across multiple
+  deterministic seeds;
 - the first one-pass fixed-normalization variant recovers one-pass latency but
   drops FiQA recall to `0.824` against the minmax exact oracle, so it is an
   approximate experiment rather than the default exact contract;
@@ -604,7 +608,9 @@ Every benchmark result should be JSON and include at least:
     "stable_topk_count": null,
     "frontier_bound_certified_count": null,
     "max_candidate_k_count": null,
-    "certified_count": null
+    "certified_count": null,
+    "certification_failure_count": null,
+    "certification_rate": null
   },
   "maintenance": {
     "consistency": "...",
