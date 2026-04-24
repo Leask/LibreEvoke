@@ -810,6 +810,18 @@ subvector balls, and naive per-block cells all certify only after scoring every
 row at useful block sizes. The only block-cell case that pruned strongly was
 effectively doc-level, which is not a useful segment summary.
 
+The follow-up block-bound matrix makes this negative result stronger. On the
+GIST1M 5k slice, exact per-block vector scanning can skip blocks, but compact
+metadata summaries skip none of them across sequential, smaller-block, and
+`l2-clustered` probes. A first IVF/codebook cell-gate prototype is a better
+direction: it keeps exact L2 top-k by scanning cells in lower-bound order and
+skipping cells whose lower bound is worse than the current top-k distance.
+However, a single centroid/radius codebook layer is still too loose: nearest
+assignment skips cells but leaves large cells, while balanced assignment keeps
+cell sizes small and destroys lower-bound tightness. The next codebook design
+therefore needs residual/PQ-style within-cell bounds or a multi-level codebook,
+not just page-shaped block metadata.
+
 The first credible vector-bound candidate is scalar quantization with a stored
 per-vector reconstruction error. For L2, each compressed vector gives a safe
 per-document lower bound:

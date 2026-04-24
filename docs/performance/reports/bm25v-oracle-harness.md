@@ -213,6 +213,17 @@ python3 scripts/benchmark_bm25v_block_bound_matrix.py \
 default matrix because seed-distance ordering is expensive on 960-dimensional
 GIST vectors.
 
+IVF/codebook exact cell gate:
+
+```bash
+python3 scripts/benchmark_bm25v_ivf_gate.py \
+  --docs 5000 \
+  --query-limit 5 \
+  --cell-counts 16,32,64,128,256,512 \
+  --iterations 2 \
+  --output docs/performance/data/diagnostics/bm25v-ivf-gate-gist1m-current.json
+```
+
 Scalar-level storage tradeoff sweep:
 
 ```bash
@@ -445,6 +456,20 @@ Phase 3 block-bound certificate matrix run:
 - l2-clustered compact metadata bounds: still skipped `0%` of blocks for block
   sizes `128` and `256`, with recall `1.0000` and zero certification failures
 
+Phase 3 IVF/codebook exact cell gate run:
+
+- command: `python3 scripts/benchmark_bm25v_ivf_gate.py --docs 5000 --query-limit 5 --cell-counts 16,32,64,128,256,512 --iterations 2 --output docs/performance/data/diagnostics/bm25v-ivf-gate-gist1m-current.json`
+- dataset: GIST1M 5k, `960` dimensions, `l2`, `5` queries
+- all tested modes: recall `1.0000`, worst recall `1.0000`, certification
+  failure count `0`
+- nearest assignment:
+  - 128 cells: skipped `56.4%` of cells, scored `97.7%` of documents
+  - 256 cells: skipped `54.1%` of cells, scored `95.9%` of documents
+  - 512 cells: skipped `61.9%` of cells, scored `90.9%` of documents
+- balanced assignment:
+  - max cell size stays close to the target capacity
+  - pruning mostly disappears because forced balancing makes cell radii loose
+
 Interpretation:
 
 - The internal-fusion prototype proves the exact top-k contract without fixed
@@ -514,6 +539,13 @@ Interpretation:
   stronger codebook/partition certificate instead of more coarse AABB-style
   summaries. Explicit `l2-clustered` grouping does not change that conclusion
   for the current compact metadata bounds.
+- The IVF/codebook cell gate is a better design direction than page-shaped
+  block summaries, but the first single-layer centroid/radius version is still
+  too loose. Nearest assignment gives some cell pruning but leaves giant cells;
+  balanced assignment fixes size skew at the cost of much larger radii. The
+  next credible variant should keep nearest-cell geometric tightness while
+  adding residual/PQ-style within-cell bounds, or use a multi-level codebook
+  where large cells can be refined without forcing global capacity balance.
 - Scalar quantization plus per-vector reconstruction-error bounds is the first
   useful Phase 3 vector-bound candidate. On GIST1M 5k with 256 levels it
   preserved exact fixed-vector top-k with zero certification failures while

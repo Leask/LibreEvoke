@@ -291,6 +291,12 @@ Current implementation status:
   `docs/performance/data/diagnostics/bm25v-block-bound-matrix-gist1m-clustered-current.json`
   reaches the same conclusion for block sizes `128` and `256`: every compact
   metadata bound remains exact and safe, but still skips `0%` of blocks;
+- `scripts/benchmark_bm25v_ivf_gate.py` adds the first exact IVF/codebook cell
+  gate prototype. On GIST1M 5k, nearest-cell assignment with 512 cells skips
+  about `61.9%` of cells but still exact-scores about `90.9%` of documents;
+  balanced assignment keeps cell sizes controlled but makes cell radii too
+  loose, so it mostly destroys pruning. This validates the codebook direction
+  but also shows that a single centroid/radius layer is not enough;
 - a scalar-level sweep runner is implemented; on GIST1M 20k all tested levels
   kept zero certification failures, but 32/64/128 levels increased exact
   rerank work to about `2544.0`, `363.2`, and `69.4` rows compared with
