@@ -559,28 +559,34 @@ pre-storage gate: 256-level scalar byte codes are good enough for the first
 PostgreSQL storage prototype. Lower scalar levels, bit-packing, and product
 quantization remain capacity optimizations, not blockers.
 
-The next development step is still not to jump directly into a full PostgreSQL
-index AM. The next stage should build a narrow storage prototype around the
-current segment contract:
+The narrow storage prototype stage is now complete at the harness level:
 
-- keep the exact two-pass minmax executor as the correctness reference;
-- use the buffered exact executor as the preferred V1 C-shape candidate;
-- keep workspace-budget telemetry as the guardrail for any C executor;
+- one canonical 256-level scalar byte segment format;
+- reusable Python header/layout writer and strict validator;
+- file-backed native scanner;
+- all-query native/Python candidate-count checks;
+- preserved `.bm25vseg` output for inspection;
+- standalone segment inspector;
+- scalar-level storage tradeoff sweep.
+
+The next development step is still not to jump directly into a full PostgreSQL
+index AM. The next stage should turn the harness storage contract into a
+PostgreSQL-facing design and prove the failure modes before writing catalog
+code:
+
+- design crash-atomic generation publish for segment files, including old/new
+  generation lifetime and interrupted publish recovery;
+- decide whether the first PostgreSQL prototype is a diagnostic SQL function
+  over an external segment file or an internal relation-backed storage
+  experiment;
+- keep the exact two-pass minmax executor as the correctness reference and the
+  native packed-code scan as the throughput guardrail;
+- preserve certification-failure checks as a hard correctness gate;
 - keep fixed normalization as an approximate/candidate experiment, not the
   default ranking contract;
-- preserve certification-failure checks as a hard correctness gate;
-- keep generation-maintained safe bounds and codebooks explicit in the payload;
-- carry the current 256-level scalar byte segment into the first PostgreSQL
-  storage prototype before adding product quantization;
-- start with the upper-bound gate executor shape rather than the sorted
-  lower-bound oracle;
-- use the native packed-code scan microbenchmark as the throughput guardrail
-  before moving this into a PostgreSQL index AM;
-- replace the V1 compaction simulation with a crash-atomic publish design once
-  the PostgreSQL storage layer exists;
 - add explain output for frontier expansions, certificates, and skipped
-  regions;
-- broaden standard fixture scale beyond 500-row BEIR slices and then choose the
-  first C-level physical representation;
+  regions once the PostgreSQL-facing prototype exists;
+- broaden standard fixture scale beyond small BEIR slices before treating the
+  vector-only storage result as representative for hybrid RAG workloads;
 - treat coarse block geometry as a scheduling and maintenance hint, not as the
   first physical certificate source.
