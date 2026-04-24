@@ -1,5 +1,5 @@
 {
-  "created_at_unix": 1777040315.815192,
+  "created_at_unix": 1777049302.9679842,
   "dataset": {
     "documents": 5000,
     "mode": "fixture-jsonl",
@@ -10,7 +10,7 @@
     "vector_dim": 960
   },
   "git_branch": "bm25v",
-  "git_commit": "03ffd278c40f803b3deddc4c648346e7e0f7d0ae",
+  "git_commit": "cc70a9a82b444ac2e77da9bfaf661c751ab54402",
   "native": {
     "base_records": 5000,
     "bench": "bm25v_segment_scan_c",
@@ -19,28 +19,28 @@
     "generation_id": 2,
     "k": 10,
     "levels": 256,
-    "repeats": 5,
+    "repeats": 3,
     "scalar": {
-      "checksum": 95.14485413,
+      "checksum": 54.36848807,
       "full_vector_bytes_per_query": 49920,
       "mean_candidates": 13.0,
-      "mean_ms": 8.2456,
+      "mean_ms": 8.402333,
       "scan_bytes_per_query": 9600000,
-      "scan_gib_s": 1.084299
+      "scan_gib_s": 1.064073
     },
     "simd": {
       "available": true,
       "name": "neon",
       "result": {
-        "checksum": 95.14486497,
+        "checksum": 54.36849427,
         "full_vector_bytes_per_query": 49920,
         "mean_candidates": 13.0,
-        "mean_ms": 1.4228,
+        "mean_ms": 1.473667,
         "scan_bytes_per_query": 9600000,
-        "scan_gib_s": 6.283875
+        "scan_gib_s": 6.066974
       }
     },
-    "warmup": 2
+    "warmup": 1
   },
   "parameters": {
     "dataset_mode": "fixture-jsonl",
@@ -51,9 +51,9 @@
     "levels": 256,
     "query_index": 0,
     "query_limit": 5,
-    "repeats": 5,
+    "repeats": 3,
     "seed": 20260424,
-    "warmup": 2
+    "warmup": 1
   },
   "platform": {
     "machine": "arm64",
@@ -66,9 +66,16 @@
     "candidate_count": 13,
     "gate": 1.0229336070167807
   },
-  "run_id": "f3b0186a-adc4-4ac6-981c-91f71b15e063",
+  "run_id": "c0a63158-d883-47ab-9051-9ff33536b87f",
   "sql": {
     "bytea": {
+      "block_pruning": {
+        "block_size": 0,
+        "blocks_scanned": 0,
+        "blocks_skipped": 0,
+        "blocks_total": 0,
+        "skip_ratio": 0.0
+      },
       "candidate_count": 13,
       "doc_ids": [
         3730,
@@ -94,7 +101,11 @@
         1.0229336,
         "scalar",
         "upper-lower-bound",
-        "full-segment-scan"
+        "full-segment-scan",
+        0,
+        0,
+        0,
+        0
       ],
       "inspect": [
         "bm25v_segment_v1",
@@ -104,27 +115,36 @@
         256,
         960,
         3840,
-        4867808,
+        4906368,
         4800000,
         19200000,
-        0.25353166666666666,
+        0.25554,
         128,
         3968,
         7808,
         27808,
         67808,
-        0
+        256,
+        20,
+        4867808,
+        38560,
+        1
       ],
-      "mean_ms": 11.077208397909999,
+      "mean_ms": 10.7693473304001,
       "timings_ms": [
-        10.864792042411864,
-        11.374499998055398,
-        11.253749951720238,
-        11.255707999225706,
-        10.637291998136789
+        10.658458981197327,
+        10.839750000741333,
+        10.809833009261638
       ]
     },
     "file": {
+      "block_pruning": {
+        "block_size": 0,
+        "blocks_scanned": 0,
+        "blocks_skipped": 0,
+        "blocks_total": 0,
+        "skip_ratio": 0.0
+      },
       "candidate_count": 13,
       "doc_ids": [
         3730,
@@ -150,7 +170,11 @@
         1.0229336,
         "scalar",
         "upper-lower-bound",
-        "full-segment-scan"
+        "full-segment-scan",
+        0,
+        0,
+        0,
+        0
       ],
       "inspect": [
         "bm25v_segment_v1",
@@ -160,27 +184,94 @@
         256,
         960,
         3840,
-        4867808,
+        4906368,
         4800000,
         19200000,
-        0.25353166666666666,
+        0.25554,
         128,
         3968,
         7808,
         27808,
         67808,
-        0
+        256,
+        20,
+        4867808,
+        38560,
+        1
       ],
-      "mean_ms": 11.250525212381035,
+      "mean_ms": 11.726361350156367,
       "timings_ms": [
-        13.57095903949812,
-        10.922082990873605,
-        10.392417025286704,
-        10.751834022812545,
-        10.6153329834342
+        12.167833978310227,
+        11.710917053278536,
+        11.300333018880337
       ]
     },
-    "repeats": 5
+    "index_relation": {
+      "block_pruning": {
+        "block_size": 256,
+        "blocks_scanned": 20,
+        "blocks_skipped": 0,
+        "blocks_total": 20,
+        "skip_ratio": 0.0
+      },
+      "candidate_count": 13,
+      "doc_ids": [
+        3730,
+        4550,
+        2785,
+        4427,
+        4428,
+        1827,
+        1805,
+        1270,
+        919,
+        468,
+        4565,
+        4858,
+        2661
+      ],
+      "explain": [
+        2,
+        5000,
+        13,
+        9600000,
+        49920,
+        1.0229336,
+        "index-relation",
+        "upper-lower-bound",
+        "page-range-block-metadata-scan",
+        20,
+        20,
+        0,
+        256,
+        604
+      ],
+      "inspect": [
+        "bm25v_index_storage_idx",
+        true,
+        2,
+        605,
+        0,
+        null,
+        2,
+        2,
+        605,
+        5000,
+        960,
+        256,
+        4906368,
+        604,
+        109982,
+        606
+      ],
+      "mean_ms": 10.63866630041351,
+      "timings_ms": [
+        11.364290956407785,
+        10.511041968129575,
+        10.040665976703167
+      ]
+    },
+    "repeats": 3
   },
   "success": true
 }

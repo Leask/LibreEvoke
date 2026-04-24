@@ -249,8 +249,11 @@ Current implementation status:
   blocks, which is expected; it is a regression guardrail, not a pruning-win
   claim. The current GIST1M fixture-backed
   5000-row, 960-dim run also reports `success=true`: all paths return `13`
-  candidates; SQL file averages about `11.25ms`, SQL `bytea` about `11.08ms`,
-  native scalar about `8.25ms`, and native NEON about `1.42ms`;
+  candidates; SQL file averages about `11.73ms`, SQL `bytea` about `10.77ms`,
+  SQL index-relation about `10.64ms`, native scalar about `8.40ms`, and native
+  NEON about `1.47ms`. The index-relation scan reports 20/20 blocks scanned
+  and zero blocks skipped on the sequential GIST slice, which is the expected
+  negative control for the current unclustered physical layout;
 - `scripts/benchmark_bm25v_postgres_segment.py --dataset-mode clustered-synthetic`
   records a pruning-focused artifact in
   `docs/performance/data/diagnostics/bm25v-postgres-block-pruning-current.json`.

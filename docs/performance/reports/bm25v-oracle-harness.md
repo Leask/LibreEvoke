@@ -600,11 +600,13 @@ Interpretation:
 - The fixture-backed PostgreSQL parity benchmark is recorded in
   `docs/performance/data/diagnostics/bm25v-postgres-segment-gist1m-current.json`.
   The current GIST1M 5000-row, 960-dim run reports `success=true`: Python,
-  native C, SQL file, and SQL `bytea` all return `13` candidates; SQL file
-  averages about `11.25ms`, SQL `bytea` about `11.08ms`, native scalar about
-  `8.25ms`, and native NEON about `1.42ms`. This confirms the SQL diagnostic
-  layer is functionally aligned with both serialized segment contracts, while
-  preserving native scan as the throughput guardrail.
+  native C, SQL file, SQL `bytea`, and SQL index-relation paths all return
+  `13` candidates; SQL file averages about `11.73ms`, SQL `bytea` about
+  `10.77ms`, SQL index-relation about `10.64ms`, native scalar about `8.40ms`,
+  and native NEON about `1.47ms`. The index-relation path reports 20/20 blocks
+  scanned and zero blocks skipped on this sequential GIST slice, so current
+  block metadata is correct but not sufficient for real pruning without a
+  better block ordering or partitioning strategy.
 - The current scalar-level sweep shows the storage/precision tradeoff. On the
   GIST1M 20k slice, all tested levels preserved exact vector top-k with zero
   certification failures, but lower levels widened the exact-rerank frontier:
@@ -704,6 +706,9 @@ changing the existing BM25 access method:
 - keep file and `bytea` scans as full-scan oracle diagnostics;
 - broaden block-metadata pruning validation beyond the deterministic two-block
   fixture and synthetic 4096-row parity run;
+- investigate physical block ordering or partitioning, because the first
+  sequential GIST1M slice scans every block even though the clustered
+  positive-control benchmark prunes aggressively;
 - use [`BM25v_PostgreSQL_Storage.md`](../../../BM25v_PostgreSQL_Storage.md)
   and
   [`BM25v_Index_Relation_Storage.md`](../../../BM25v_Index_Relation_Storage.md)
