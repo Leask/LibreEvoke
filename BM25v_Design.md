@@ -874,13 +874,20 @@ certificate source.
   replacement: the old generation remains unchanged, the new generation id
   advances, delta records drop to zero, and tombstones are cleared into the
   rebuilt base.
-- Add calibration and codebook metadata per generation.
+- Add calibration and codebook metadata per generation. V1 keeps scalar
+  quantization levels, dimensions, min/step codebook metadata, and
+  reconstruction-error bounds inside the generation's base index; learned
+  calibration and PQ tables remain later design work.
 - Add scalar-quantized or product-quantized vector codes with reconstruction
-  error bounds.
+  error bounds. V1 implements scalar quantized byte codes; product
+  quantization remains a follow-up if the scalar memory/recall tradeoff is not
+  good enough at larger scale.
 - Add an upper-bound gate executor that scans packed codes, exact-reranks a
-  bounded full-vector candidate set, and exposes certificate diagnostics.
+  bounded full-vector candidate set, and exposes certificate diagnostics. V1
+  now exposes generation id, base/delta/tombstone counts, compressed scan bytes,
+  full-vector rerank bytes, and certification counts.
 - Model per-query compressed-code scan bytes and full-vector rerank bytes as
-  first-class telemetry.
+  first-class telemetry. V1 records both in the benchmark JSON and docs.
 - Keep the C/SIMD packed-code scan microbenchmark as the pre-AM throughput
   guardrail, because the Python harness proves correctness and candidate counts
   while the native path validates physical scan shape.

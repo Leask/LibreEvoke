@@ -486,9 +486,11 @@ The oracle harness now has these useful tracks:
   4 freshness model: immutable base generation, exact delta tail, and certified
   generation-local top-k.
 
-The next development step is still not to jump directly into a PostgreSQL index
-AM. The immediate gate is to finish the generation lifecycle model around the
-quantized-vector result:
+Phase 4 V1 is now complete at the oracle/harness level: immutable packed-code
+base generation, exact delta tail, tombstones, compaction into a new clean
+generation, and explicit lifecycle telemetry. The next development step is
+still not to jump directly into a PostgreSQL index AM. The immediate gate is to
+choose the first C-level storage contract around the quantized-vector result:
 
 - keep the exact two-pass minmax executor as the correctness reference;
 - use the buffered exact executor as the preferred V1 C-shape candidate;
@@ -497,8 +499,8 @@ quantized-vector result:
   default ranking contract;
 - preserve certification-failure checks as a hard correctness gate;
 - keep generation-maintained safe bounds and codebooks explicit in the payload;
-- design scalar-quantized or product-quantized vector storage with explicit
-  reconstruction-error metadata;
+- decide whether 256-level scalar quantization is enough, or whether product
+  quantization is needed before the first storage prototype;
 - start with the upper-bound gate executor shape rather than the sorted
   lower-bound oracle;
 - use the native packed-code scan microbenchmark as the throughput guardrail
