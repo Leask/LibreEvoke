@@ -292,5 +292,10 @@ the synthetic harness. The SQL-slice loader is now implemented and smoke-tested.
 It has also been measured on a 5k real Policy CA chunk slice with 256-dimensional
 embeddings. On that small slice, VectorChord RQ and exact pgvector produced the
 same recall/NDCG, so the observed misses are currently candidate-window misses,
-not ANN misses. The remaining Phase 0 gap is larger real-slice evaluation,
+not ANN misses. Phase 3 now has a packed scalar-quantized gate plus native
+scan microbenchmark, and Phase 4 has the first executable generation model:
+immutable packed-code base generation plus exact delta tail. On the GIST1M 20k
+slice with 128 delta records, that model preserved exact vector top-k with zero
+certification failures while keeping the base compressed scan and delta rerank
+costs explicit. The remaining Phase 0 gap is larger real-slice evaluation,
 especially arXiv and PubMed after the current remote DDL window finishes.

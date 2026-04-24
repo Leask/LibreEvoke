@@ -99,6 +99,25 @@ python3 scripts/benchmark_bm25v_packed_scan.py \
   --output docs/performance/data/diagnostics/bm25v-packed-scan-current.json
 ```
 
+Phase 4 generation packed-code gate run:
+
+```bash
+python3 scripts/benchmark_bm25v_oracle.py \
+  --dataset-mode fixture-jsonl \
+  --fixture-docs /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard_gist20k/gist1m/docs.jsonl \
+  --fixture-queries /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard_gist20k/gist1m/queries.jsonl \
+  --docs 20000 \
+  --query-limit 5 \
+  --candidate-ks 20 \
+  --repeats 1 \
+  --include-generation-packed-quantized-vector-gate-executor \
+  --vector-metric l2 \
+  --quantized-vector-levels 256 \
+  --generation-delta-docs 128 \
+  --output-detail summary \
+  --output /tmp/bm25v_phase4_generation_gate_gist20k_q5.json
+```
+
 ## Smoke Results
 
 ### Synthetic Fixture
@@ -392,6 +411,16 @@ Interpretation:
   fixture returns about `29` exact-rerank candidates, or about `111KB` of
   full-vector payload per query. This validates scan throughput shape only; it
   is not PostgreSQL AM latency.
+- The first Phase 4 generation executor models a selected immutable base
+  generation plus an exact delta tail. The base path uses the packed
+  quantized upper-gate certificate; delta records are exact-reranked and merged
+  with the certified base top-k. On GIST1M 5k with 32 delta records it preserved
+  exact vector top-k with zero certification failures while reranking `51`
+  full vectors on average. On GIST1M 20k with 128 delta records it preserved
+  exact vector top-k with zero certification failures while scanning about
+  `38.15MB` of compressed base codes and reranking `155.8` full vectors on
+  average. This is the first executable shape for eventual freshness without
+  weakening ranking correctness inside the selected generation.
 - The current 5k upper-gate level sweep shows the storage/precision tradeoff:
   32 levels use about `600B` per 960-dimensional row and rerank about `571.2`
   rows; 64 levels use about `720B` and rerank about `135.4`; 256 levels use
@@ -427,13 +456,14 @@ Interpretation:
   dependency, but its ranking contract can differ from minmax. Coarse block
   geometry remains too loose for production vector pruning; quantized
   reconstruction-error bounds are the first credible alternative.
-- Current smoke coverage checks source-frontier-bound, block-bound, and
-  quantized vector-bound certification. Larger standard datasets are still
-  needed before treating Phase 2 or Phase 3 behavior as broadly characterized.
+- Current smoke coverage checks source-frontier-bound, block-bound, quantized
+  vector-bound, and generation packed-gate certification. Larger standard
+  datasets are still needed before treating Phase 2 through Phase 4 behavior as
+  broadly characterized.
 
 ## Next Step
 
-Phase 3 now has five useful oracle/harness tracks:
+The oracle harness now has these useful tracks:
 
 - minmax block-bound execution, which preserves the current exact ranking
   contract but still depends on query-global ranges;
@@ -446,10 +476,13 @@ Phase 3 now has five useful oracle/harness tracks:
   vector-only executor candidate because it avoids sorting all lower bounds.
 - packed quantized upper-gate execution, which is the current storage-layout
   candidate because it validates the same certificate using byte-coded vectors.
+- generation packed quantized upper-gate execution, which is the current Phase
+  4 freshness model: immutable base generation, exact delta tail, and certified
+  generation-local top-k.
 
-The next development step is not to jump directly into a PostgreSQL index AM.
-The immediate gate is to turn the quantized-vector result into a physical
-layout plan:
+The next development step is still not to jump directly into a PostgreSQL index
+AM. The immediate gate is to finish the generation lifecycle model around the
+quantized-vector result:
 
 - keep the exact two-pass minmax executor as the correctness reference;
 - use the buffered exact executor as the preferred V1 C-shape candidate;
@@ -457,13 +490,15 @@ layout plan:
 - keep fixed normalization as an approximate/candidate experiment, not the
   default ranking contract;
 - preserve certification-failure checks as a hard correctness gate;
-- replace query-time global ranges with generation-maintained safe bounds;
+- keep generation-maintained safe bounds and codebooks explicit in the payload;
 - design scalar-quantized or product-quantized vector storage with explicit
   reconstruction-error metadata;
 - start with the upper-bound gate executor shape rather than the sorted
   lower-bound oracle;
 - use the native packed-code scan microbenchmark as the throughput guardrail
   before moving this into a PostgreSQL index AM;
+- add background compaction and generationed publish simulation so delta tails
+  can be folded into a new immutable generation;
 - add explain output for frontier expansions, certificates, and skipped
   regions;
 - broaden standard fixture scale beyond 500-row BEIR slices and then choose the

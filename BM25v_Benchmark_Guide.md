@@ -170,6 +170,11 @@ Current implementation status:
   Silicon development host, the 20k x 960 two-pass scan reports about
   `32.9ms` scalar C and `5.84ms` NEON for `38.4MB` of compressed-code scan
   bytes, with about `29` exact-rerank candidates per query;
+- the first Phase 4 generation executor is implemented; it models an immutable
+  packed-code base generation plus an exact delta tail. On GIST1M 20k with
+  128 delta records, it preserves exact vector top-k with zero certification
+  failures while scanning about `38.15MB` of compressed base codes and
+  reranking about `155.8` full vectors per query;
 - the first one-pass fixed-normalization variant recovers one-pass latency but
   drops FiQA recall to `0.824` against the minmax exact oracle, so it is an
   approximate experiment rather than the default exact contract;
@@ -708,7 +713,9 @@ Recommended deliverables:
 20. Phase 3 quantized upper-gate executor prototype (implemented)
 21. Phase 3 packed quantized upper-gate executor prototype (implemented)
 22. Phase 3 native packed-code scan microbenchmark (implemented)
-23. documentation under `docs/performance` once the first real results exist
+23. Phase 4 immutable base generation plus exact delta tail prototype
+    (implemented)
+24. documentation under `docs/performance` once the first real results exist
     (implemented)
 
 The first benchmark should prove:

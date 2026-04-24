@@ -858,8 +858,14 @@ as generation metadata rather than query-time Python state, and should keep
 coarse block geometry as a secondary scheduling hint rather than the primary
 certificate source.
 
-- Define immutable segment metadata.
-- Add delta segments.
+- Define immutable segment metadata. V1 is now represented in the oracle by a
+  `QuantizedVectorGeneration` that wraps the packed scalar-quantized base
+  index, generation id, delta docs, and tombstone set.
+- Add delta segments. V1 keeps the base generation immutable and exact-reranks
+  the delta tail before merging it with the certified base top-k. On GIST1M
+  20k with 128 delta records, this preserved exact vector top-k with zero
+  certification failures while scanning about `38.15MB` of compressed base
+  codes and reranking about `155.8` full vectors per query.
 - Add background compaction.
 - Add generationed publish.
 - Add calibration and codebook metadata per generation.

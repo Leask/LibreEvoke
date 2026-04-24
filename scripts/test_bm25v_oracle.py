@@ -572,6 +572,57 @@ def test_quantized_vector_bound_matches_fixed_oracle() -> None:
         'packed upper-gate quantized vector result should certify',
     )
 
+    generation = oracle.build_quantized_vector_generation(
+        docs[:3],
+        [docs[3], oracle.Document(5, (), (), (1.1, 1.1), 2024, 'vector')],
+        deleted_doc_ids={2},
+        levels=16,
+        generation_id=7,
+    )
+    generation_exact = oracle.fixed_oracle(
+        oracle.generation_searchable_docs(generation),
+        query,
+        stats,
+        'l2',
+    )
+    generation_result = (
+        oracle.generation_packed_quantized_vector_upper_gate_executor(
+            generation,
+            query,
+            stats,
+            'l2',
+        )
+    )
+    generation_candidate = oracle.quantized_vector_bound_candidate(
+        generation_result,
+    )
+    generation_metrics = oracle.quality_metrics(
+        generation_exact,
+        generation_candidate,
+    )
+
+    assert_true(
+        generation_metrics['oracle_miss_count'] == 0,
+        'generation packed upper-gate should match selected generation',
+    )
+    assert_true(
+        generation_result.stop_reason ==
+        'generation_packed_quantized_upper_gate_certified',
+        'generation packed upper-gate should certify',
+    )
+    assert_true(
+        generation_result.generation_id == 7,
+        'generation result should report the selected generation id',
+    )
+    assert_true(
+        generation_result.delta_records > 0,
+        'generation result should exact-rerank the delta tail',
+    )
+    assert_true(
+        2 not in {hit.doc_id for hit in generation_result.hits},
+        'generation result should honor base tombstones',
+    )
+
 
 def test_benchmark_payload_is_json_safe() -> None:
     docs = oracle.make_fixture(200, oracle.DEFAULT_SEED)
@@ -587,6 +638,7 @@ def test_benchmark_payload_is_json_safe() -> None:
         include_quantized_vector_bound_executor=True,
         include_quantized_vector_gate_executor=True,
         include_packed_quantized_vector_gate_executor=True,
+        include_generation_packed_quantized_vector_gate_executor=True,
         block_size=32,
     )
 
@@ -612,6 +664,10 @@ def test_benchmark_payload_is_json_safe() -> None:
     assert_true(
         'packed_quantized_vector_gate_executor' in result,
         'missing packed quantized vector gate executor section',
+    )
+    assert_true(
+        'generation_packed_quantized_vector_gate_executor' in result,
+        'missing generation packed quantized vector gate executor section',
     )
 
     payload = {

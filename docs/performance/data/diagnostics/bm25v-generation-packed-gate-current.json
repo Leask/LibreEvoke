@@ -1,0 +1,165 @@
+{
+  "run_id": "13099ec2-8e6f-4cb5-b3be-d3c2bd866446",
+  "git_commit": "658009772a65089bbe7b4fc4e40fcd79e8c83fae",
+  "branch": "bm25v",
+  "started_at": "2026-04-24T11:26:11.037165+00:00",
+  "host": "Flora",
+  "platform": "macOS-26.5-arm64-arm-64bit-Mach-O",
+  "python": "3.14.4",
+  "postgres_version": null,
+  "dataset": {
+    "name": "gist1m",
+    "documents": 20000,
+    "active_documents": 20000,
+    "deleted_documents": 0,
+    "queries": 5,
+    "vector_dim": 960,
+    "vector_metric": "l2",
+    "has_filters": false,
+    "has_lexical_queries": false,
+    "has_vector_queries": true,
+    "has_qrels": false,
+    "categories": [
+      "gist1m"
+    ],
+    "year_min": 2024,
+    "year_max": 2024
+  },
+  "engine": {
+    "name": "bm25v_oracle_python",
+    "version": "phase4",
+    "parameters": {
+      "bm25_method": "lucene_like",
+      "k1": 1.5,
+      "b": 0.75,
+      "fusion": "weighted_minmax_score",
+      "candidate_ks": [
+        20
+      ],
+      "repeats": 1,
+      "seed": 20260423,
+      "vector_metric": "l2",
+      "buffered_record_bytes": 64,
+      "topk_heap_entry_bytes": 32,
+      "buffered_workspace_budget_bytes": null,
+      "include_adaptive_window": false,
+      "include_stable_adaptive_window": false,
+      "include_bound_adaptive_window": false,
+      "include_block_bound_executor": false,
+      "include_fixed_block_bound_executor": false,
+      "include_quantized_vector_bound_executor": false,
+      "include_quantized_vector_gate_executor": false,
+      "include_packed_quantized_vector_gate_executor": false,
+      "include_generation_packed_quantized_vector_gate_executor": true,
+      "adaptive_initial_k": 10,
+      "adaptive_max_k": 1000,
+      "adaptive_growth_factor": 2.0,
+      "adaptive_stable_rounds": 1,
+      "block_size": 128,
+      "block_vector_bound_mode": "exact-scan",
+      "block_vector_cell_count": 4,
+      "block_vector_pivot_count": 8,
+      "block_vector_subvector_count": 16,
+      "block_partition_mode": "sequential",
+      "quantized_vector_levels": 256,
+      "generation_delta_docs": 128,
+      "include_internal_fusion": false,
+      "include_buffered_internal_fusion": false,
+      "include_fixed_internal_fusion": false
+    }
+  },
+  "build": {
+    "oracle_prepare_ms": 5.152958037797362,
+    "index_bytes": null
+  },
+  "oracle": {
+    "query": {
+      "count": 5,
+      "mean_ms": 816.8814334087074,
+      "p50_ms": 814.8138749529608,
+      "p95_ms": 834.2066084267572,
+      "p99_ms": 836.2030217098072,
+      "qps": 1.2241678646400005
+    }
+  },
+  "candidate_windows": {
+    "20": {
+      "query": {
+        "count": 5,
+        "mean_ms": 787.2585332137533,
+        "p50_ms": 787.9092080402188,
+        "p95_ms": 795.4670995823108,
+        "p99_ms": 796.0269526927732,
+        "qps": 1.2702307536989048
+      },
+      "quality": {
+        "recall_at_k": 1.0,
+        "topk_overlap": 1.0,
+        "ndcg_at_k": 1.0,
+        "oracle_miss_count": 0.0,
+        "boundary_miss_count": 0.0,
+        "mean_rank_displacement": 0.0,
+        "candidate_count": 20.0,
+        "worst_recall_at_k": 1.0,
+        "queries_with_misses": 0
+      }
+    }
+  },
+  "generation_packed_quantized_vector_gate_executor": {
+    "query": {
+      "count": 5,
+      "mean_ms": 2451.491933199577,
+      "p50_ms": 2459.8848749883473,
+      "p95_ms": 2474.1609249962494,
+      "p99_ms": 2474.164884998463,
+      "qps": 0.4079148646003681
+    },
+    "quality": {
+      "recall_at_k": 1.0,
+      "topk_overlap": 1.0,
+      "ndcg_at_k": 1.0,
+      "oracle_miss_count": 0.0,
+      "boundary_miss_count": 0.0,
+      "mean_rank_displacement": 0.0,
+      "candidate_count": 155.8,
+      "worst_recall_at_k": 1.0,
+      "queries_with_misses": 0
+    },
+    "executor": {
+      "mean_scanned_documents": 20000.0,
+      "mean_bounded_documents": 20000.0,
+      "mean_exact_rerank_count": 155.8,
+      "certified_count": 5,
+      "quantized_bound_certified_count": 0,
+      "quantized_upper_gate_certified_count": 0,
+      "packed_quantized_upper_gate_certified_count": 0,
+      "generation_packed_quantized_upper_gate_certified_count": 5,
+      "fallback_exact_count": 0,
+      "mean_compressed_passes": 2.0,
+      "mean_compressed_bytes_scanned": 38154240.0,
+      "mean_full_vector_bytes_reranked": 598272.0
+    },
+    "certification": {
+      "certified_count": 5,
+      "certification_failure_count": 0,
+      "certification_rate": 1.0
+    },
+    "metadata": {
+      "generation_id": 1,
+      "levels": 256,
+      "dimensions": 960,
+      "base_records": 19872,
+      "delta_records": 128,
+      "deleted_base_records": 0,
+      "build_ms": 6741.383957967628,
+      "base_build_ms": 6741.199042007793,
+      "bound_source": "generation_packed_scalar_quantization_upper_gate",
+      "normalization": "fixed_monotonic",
+      "code_bytes_per_record": 960,
+      "harness_code_bytes_per_record": 960,
+      "full_vector_bytes_per_record": 3840,
+      "estimated_code_bytes": 19077120,
+      "estimated_delta_full_vector_bytes": 491520
+    }
+  }
+}
