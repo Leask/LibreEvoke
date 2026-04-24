@@ -191,6 +191,20 @@ python3 scripts/benchmark_bm25v_postgres_segment.py \
   --output docs/performance/data/diagnostics/bm25v-postgres-segment-gist1m-current.json
 ```
 
+Block-bound certificate matrix:
+
+```bash
+python3 scripts/benchmark_bm25v_block_bound_matrix.py \
+  --docs 5000 \
+  --query-limit 5 \
+  --output docs/performance/data/diagnostics/bm25v-block-bound-matrix-gist1m-current.json
+```
+
+`l2-clustered` partitioning remains available through
+`--partition-modes l2-clustered`, but it is intentionally not part of the
+default matrix because seed-distance ordering is expensive on 960-dimensional
+GIST vectors.
+
 Scalar-level storage tradeoff sweep:
 
 ```bash
@@ -405,6 +419,22 @@ Phase 3 fixed-normalization block metadata run:
 - GIST1M 5k L2 cell vector bound with 8 cells per block: recall `1.0000`,
   scored `5000.0 / 5000.0`, certification failure count `0`
 
+Phase 3 block-bound certificate matrix run:
+
+- command: `python3 scripts/benchmark_bm25v_block_bound_matrix.py --docs 5000 --query-limit 5 --output docs/performance/data/diagnostics/bm25v-block-bound-matrix-gist1m-current.json`
+- dataset: GIST1M 5k, `960` dimensions, `l2`, `5` queries
+- tested block sizes: `64`, `128`, `256`
+- tested bound modes: `exact-scan`, `l2-centroid-radius`, `l2-cells`,
+  `l2-aabb`, `l2-pivot-ranges`, `l2-subvector-balls`
+- all tested modes: recall `1.0000`, worst recall `1.0000`, certification
+  failure count `0`
+- oracle-only exact-scan bound:
+  - block size `64`: skipped `88.9%` of blocks, scored `11.3%` of documents
+  - block size `128`: skipped `79.0%` of blocks, scored `21.5%` of documents
+  - block size `256`: skipped `62.0%` of blocks, scored `38.4%` of documents
+- compact metadata bounds: skipped `0%` of blocks for centroid/radius, cells,
+  AABB, pivot ranges, and subvector balls on this high-dimensional GIST slice
+
 Interpretation:
 
 - The internal-fusion prototype proves the exact top-k contract without fixed
@@ -467,6 +497,12 @@ Interpretation:
   cells all certify only after scoring every row at useful block sizes. A
   production vector layer should not rely on coarse block geometry as the
   primary certificate source.
+- The block-bound matrix makes that conclusion explicit across block sizes:
+  compact block metadata preserves correctness but produces no GIST pruning.
+  The oracle-only exact-scan result shows there is real locality to exploit if
+  the certificate is tight enough; the next physical direction should be a
+  stronger codebook/partition certificate instead of more coarse AABB-style
+  summaries.
 - Scalar quantization plus per-vector reconstruction-error bounds is the first
   useful Phase 3 vector-bound candidate. On GIST1M 5k with 256 levels it
   preserved exact fixed-vector top-k with zero certification failures while
