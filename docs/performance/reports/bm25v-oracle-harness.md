@@ -118,6 +118,21 @@ python3 scripts/benchmark_bm25v_oracle.py \
   --output /tmp/bm25v_phase4_generation_gate_gist20k_q5.json
 ```
 
+V1 binary segment scan run:
+
+```bash
+python3 scripts/benchmark_bm25v_segment_scan.py \
+  --fixture-docs /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard_gist20k/gist1m/docs.jsonl \
+  --fixture-queries /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard_gist20k/gist1m/queries.jsonl \
+  --docs 20000 \
+  --query-limit 5 \
+  --query-index 0 \
+  --generation-delta-docs 128 \
+  --warmup 3 \
+  --repeats 10 \
+  --output docs/performance/data/diagnostics/bm25v-segment-scan-current.json
+```
+
 ## Smoke Results
 
 ### Synthetic Fixture
@@ -427,6 +442,14 @@ Interpretation:
   advanced the generation id from `1` to `2`, and left the new generation with
   zero delta records. This is a lifecycle simulation, not a crash-atomic
   PostgreSQL publish implementation.
+- The V1 binary storage contract now has an executable file-backed check. The
+  segment format uses a fixed 128-byte little-endian header, followed by
+  `mins`, `steps`, `errors`, `doc_ids`, and packed byte `codes` arrays. On
+  GIST1M 20k, the serialized compacted segment is about `19.45MB`; the C
+  scanner matches the Python exact-rerank candidate count with delta `0`, and
+  the NEON path scans `38.4MB/query` in about `5.85ms`. This is the first
+  storage-contract result that reads real serialized segment bytes rather than
+  synthetic in-memory arrays.
 - The current 5k upper-gate level sweep shows the storage/precision tradeoff:
   32 levels use about `600B` per 960-dimensional row and rerank about `571.2`
   rows; 64 levels use about `720B` and rerank about `135.4`; 256 levels use
@@ -486,11 +509,12 @@ The oracle harness now has these useful tracks:
   4 freshness model: immutable base generation, exact delta tail, and certified
   generation-local top-k.
 
-Phase 4 V1 is now complete at the oracle/harness level: immutable packed-code
-base generation, exact delta tail, tombstones, compaction into a new clean
-generation, and explicit lifecycle telemetry. The next development step is
-still not to jump directly into a PostgreSQL index AM. The immediate gate is to
-choose the first C-level storage contract around the quantized-vector result:
+Phase 4 V1 is now complete at the oracle/harness level and has a first C-level
+storage contract: immutable packed-code base generation, exact delta tail,
+tombstones, compaction into a new clean generation, binary segment layout, and
+file-backed native scan telemetry. The next development step is still not to
+jump directly into a PostgreSQL index AM. The immediate gate is to decide
+whether this scalar-quantized segment is enough for a first storage prototype:
 
 - keep the exact two-pass minmax executor as the correctness reference;
 - use the buffered exact executor as the preferred V1 C-shape candidate;
@@ -499,8 +523,8 @@ choose the first C-level storage contract around the quantized-vector result:
   default ranking contract;
 - preserve certification-failure checks as a hard correctness gate;
 - keep generation-maintained safe bounds and codebooks explicit in the payload;
-- decide whether 256-level scalar quantization is enough, or whether product
-  quantization is needed before the first storage prototype;
+- decide whether product quantization is required before the first PostgreSQL
+  storage prototype, or whether the current scalar segment should move forward;
 - start with the upper-bound gate executor shape rather than the sorted
   lower-bound oracle;
 - use the native packed-code scan microbenchmark as the throughput guardrail

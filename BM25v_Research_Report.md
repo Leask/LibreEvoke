@@ -299,6 +299,8 @@ slice with 128 delta records, that model preserved exact vector top-k with zero
 certification failures while keeping the base compressed scan and delta rerank
 costs explicit. The same harness now folds that selected generation into a new
 clean immutable base generation, which gives the first concrete lifecycle model
-for background compaction and publish. The remaining Phase 0 gap is larger
-real-slice evaluation, especially arXiv and PubMed after the current remote DDL
-window finishes.
+for background compaction and publish. The first C-level storage contract is
+also in place: a compacted generation can be serialized into a fixed-header
+binary segment and scanned by a native file-backed reader with matching Python
+candidate counts. The remaining Phase 0 gap is larger real-slice evaluation,
+especially arXiv and PubMed after the current remote DDL window finishes.

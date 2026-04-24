@@ -177,6 +177,11 @@ Current implementation status:
   reranking about `155.8` full vectors per query. The same run validates V1
   compaction/publish by rebuilding a clean 20k-row base generation in about
   `6.72s` in the Python oracle;
+- the first C-level storage contract is implemented; the harness serializes a
+  compacted generation into a fixed-header binary segment and a native scanner
+  reads it back. On GIST1M 20k, the segment is about `19.45MB`, Python and C
+  candidate counts match exactly, and NEON scans `38.4MB/query` in about
+  `5.85ms`;
 - the first one-pass fixed-normalization variant recovers one-pass latency but
   drops FiQA recall to `0.824` against the minmax exact oracle, so it is an
   approximate experiment rather than the default exact contract;
@@ -717,7 +722,9 @@ Recommended deliverables:
 22. Phase 3 native packed-code scan microbenchmark (implemented)
 23. Phase 4 immutable base generation plus exact delta tail prototype
     (implemented)
-24. documentation under `docs/performance` once the first real results exist
+24. V1 binary generation segment writer and native file-backed scanner
+    (implemented)
+25. documentation under `docs/performance` once the first real results exist
     (implemented)
 
 The first benchmark should prove:

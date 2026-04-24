@@ -891,6 +891,10 @@ certificate source.
 - Keep the C/SIMD packed-code scan microbenchmark as the pre-AM throughput
   guardrail, because the Python harness proves correctness and candidate counts
   while the native path validates physical scan shape.
+- Add the first C-level storage contract. V1 now serializes a compacted
+  generation into a fixed 128-byte little-endian header plus `mins`, `steps`,
+  `errors`, `doc_ids`, and packed byte `codes` arrays. The native scanner reads
+  this segment directly and matches Python candidate counts on GIST1M 20k.
 - Integrate BM25 bounds only after the vector-only certificate path is
   stable; otherwise BM25v risks hiding vector-index problems behind lexical
   candidates.

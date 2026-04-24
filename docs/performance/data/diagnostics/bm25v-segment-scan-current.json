@@ -1,0 +1,123 @@
+{
+  "candidate_count_delta": 0.0,
+  "created_at_unix": 1777032355.127867,
+  "dataset": {
+    "documents": 20000,
+    "name": "gist1m",
+    "query_index": 0,
+    "query_name": "gist1m_query_1",
+    "vector_dim": 960,
+    "vector_metric": "l2"
+  },
+  "git_branch": "bm25v",
+  "git_commit": "229eace7da09b5e015804e649291059c4c49eab7",
+  "native": {
+    "base_records": 20000,
+    "bench": "bm25v_segment_scan_c",
+    "code_bytes_per_record": 960,
+    "dim": 960,
+    "generation_id": 2,
+    "k": 10,
+    "levels": 256,
+    "repeats": 10,
+    "scalar": {
+      "checksum": 224.84501154,
+      "full_vector_bytes_per_query": 69120,
+      "mean_candidates": 18.0,
+      "mean_ms": 32.8851,
+      "scan_bytes_per_query": 38400000,
+      "scan_gib_s": 1.087507
+    },
+    "simd": {
+      "available": true,
+      "name": "neon",
+      "result": {
+        "checksum": 224.84500844,
+        "full_vector_bytes_per_query": 69120,
+        "mean_candidates": 18.0,
+        "mean_ms": 5.8512,
+        "scan_bytes_per_query": 38400000,
+        "scan_gib_s": 6.112043
+      }
+    },
+    "warmup": 3
+  },
+  "platform": {
+    "machine": "arm64",
+    "processor": "arm",
+    "python": "3.14.4",
+    "release": "25.5.0",
+    "system": "Darwin"
+  },
+  "python_reference": {
+    "executor": {
+      "base_records": 20000,
+      "bounded_documents": 20000,
+      "certified": true,
+      "compressed_bytes_scanned": 38400000,
+      "compressed_passes": 2,
+      "deleted_base_records": 0,
+      "delta_records": 0,
+      "exact_rerank_count": 18,
+      "full_vector_bytes_reranked": 69120,
+      "generation_id": 2,
+      "lower_bound_frontier": 0.949386288221022,
+      "scanned_documents": 20000,
+      "stop_reason": "generation_packed_quantized_upper_gate_certified",
+      "topk_distance_threshold": 0.9279211362596722,
+      "upper_bound_gate": 0.9472330043360242
+    },
+    "quality": {
+      "boundary_miss_count": 0,
+      "boundary_miss_ids": [],
+      "candidate_count": 18,
+      "mean_rank_displacement": 0.0,
+      "ndcg_at_k": 1.0,
+      "oracle_ids": [
+        10532,
+        8260,
+        5618,
+        19071,
+        5607,
+        3730,
+        4550,
+        12932,
+        6857,
+        13283
+      ],
+      "oracle_miss_count": 0,
+      "recall_at_k": 1.0,
+      "returned_ids": [
+        10532,
+        8260,
+        5618,
+        19071,
+        5607,
+        3730,
+        4550,
+        12932,
+        6857,
+        13283
+      ],
+      "topk_overlap": 1.0
+    }
+  },
+  "run_id": "e0bb22c5-22c1-48ea-9ada-7f0e6644a657",
+  "segment": {
+    "base_records": 20000,
+    "code_bytes_per_record": 960,
+    "codes_offset": 247808,
+    "delta_records": 0,
+    "dimensions": 960,
+    "doc_ids_offset": 87808,
+    "errors_offset": 7808,
+    "format": "bm25v_segment_v1",
+    "full_vector_bytes_per_record": 3840,
+    "generation_id": 2,
+    "header_bytes": 128,
+    "levels": 256,
+    "mins_offset": 128,
+    "steps_offset": 3968,
+    "total_bytes": 19447808
+  }
+}
