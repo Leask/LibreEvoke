@@ -204,6 +204,11 @@ Current implementation status:
   PostgreSQL-facing diagnostic SQL surface over an external `.bm25vseg` file;
   it creates an isolated local database, installs the extension, and checks
   inspect/query/explain output against a Python reader over the same segment;
+- `scripts/benchmark_bm25v_postgres_segment.py` records the same external
+  segment path as a repeatable JSON artifact. The current 4096-row, 64-dim run
+  reports `success=true`: Python, native C, and SQL all return `25`
+  candidates; SQL averages about `0.71ms`, native scalar about `0.26ms`, and
+  native NEON about `0.12ms`;
 - a scalar-level sweep runner is implemented; on GIST1M 20k all tested levels
   kept zero certification failures, but 32/64/128 levels increased exact
   rerank work to about `2544.0`, `363.2`, and `69.4` rows compared with

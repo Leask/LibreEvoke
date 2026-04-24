@@ -197,11 +197,13 @@ This stage is complete at the first smoke-test level:
 - `scripts/test_bm25v_postgres_diagnostic.py` creates an isolated local
   PostgreSQL database, installs the extension, generates a temporary segment,
   and checks SQL output against a Python reader over the same segment file.
+- `scripts/benchmark_bm25v_postgres_segment.py` records repeatable
+  SQL/native/Python parity and timing for the same external segment contract.
 - Invalid or non-canonical segments are rejected by both the Python validator
   and the SQL diagnostic reader.
 - The implementation is optional and does not affect existing BM25 paths.
 
 Only after this gate should BM25v move toward relation-backed storage or a
-physical index AM. The next PostgreSQL-facing step is to broaden the SQL
-diagnostic benchmark from a smoke test to a repeatable JSON artifact that
-records SQL/native/Python parity and timing on a medium fixture.
+physical index AM. The next PostgreSQL-facing step is to run the diagnostic
+benchmark on larger fixture-backed segments and then design relation-backed
+storage semantics.

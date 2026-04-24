@@ -165,6 +165,17 @@ make install PG_CONFIG=/opt/homebrew/opt/postgresql@18/bin/pg_config
 python3 scripts/test_bm25v_postgres_diagnostic.py
 ```
 
+PostgreSQL diagnostic SQL/native/Python parity benchmark:
+
+```bash
+python3 scripts/benchmark_bm25v_postgres_segment.py \
+  --docs 4096 \
+  --dimensions 64 \
+  --repeats 5 \
+  --warmup 2 \
+  --output docs/performance/data/diagnostics/bm25v-postgres-segment-current.json
+```
+
 Scalar-level storage tradeoff sweep:
 
 ```bash
@@ -518,6 +529,13 @@ Interpretation:
   isolated local PostgreSQL database, installs the extension, generates a
   temporary segment, and verifies SQL output against a Python reader over the
   same segment.
+- The repeatable SQL/native/Python parity benchmark is now recorded in
+  `docs/performance/data/diagnostics/bm25v-postgres-segment-current.json`.
+  The current 4096-row, 64-dim run reports `success=true`: Python, native C,
+  and SQL all return `25` candidates; SQL averages about `0.71ms`, native
+  scalar about `0.26ms`, and native NEON about `0.12ms`. This confirms the SQL
+  diagnostic layer is functionally aligned with the serialized segment
+  contract, while preserving native scan as the throughput guardrail.
 - The current scalar-level sweep shows the storage/precision tradeoff. On the
   GIST1M 20k slice, all tested levels preserved exact vector top-k with zero
   certification failures, but lower levels widened the exact-rerank frontier:
@@ -604,11 +622,11 @@ The narrow storage prototype stage is now complete at the harness level:
 
 The next development step is still not to jump directly into a full PostgreSQL
 index AM. The external-segment diagnostic SQL prototype now proves the first
-extension ABI shape, but relation-backed storage still needs its own design
-gate before catalog code:
+extension ABI shape and has a repeatable parity/timing artifact, but
+relation-backed storage still needs its own design gate before catalog code:
 
-- broaden the diagnostic SQL smoke into a repeatable JSON artifact that records
-  SQL/native/Python parity and timing on a medium fixture;
+- run the diagnostic SQL parity benchmark on a larger fixture-backed segment
+  once the local machine is quiet enough for stable timing;
 - translate the manifest publish model into PostgreSQL storage semantics,
   including WAL/fsync expectations, old generation lifetime, and concurrent
   reader pinning;
