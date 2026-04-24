@@ -157,6 +157,14 @@ python3 scripts/benchmark_bm25v_generation_store.py \
   --output docs/performance/data/diagnostics/bm25v-generation-store-current.json
 ```
 
+PostgreSQL diagnostic SQL smoke:
+
+```bash
+make PG_CONFIG=/opt/homebrew/opt/postgresql@18/bin/pg_config
+make install PG_CONFIG=/opt/homebrew/opt/postgresql@18/bin/pg_config
+python3 scripts/test_bm25v_postgres_diagnostic.py
+```
+
 Scalar-level storage tradeoff sweep:
 
 ```bash
@@ -501,6 +509,15 @@ Interpretation:
   validation path. The benchmark can also keep the generated segment with
   `--segment-output`, and `scripts/inspect_bm25v_segment.py` can inspect that
   file without rerunning the benchmark.
+- The first PostgreSQL-facing diagnostic SQL prototype is implemented without
+  touching the existing BM25 index AM hot path. The extension exposes
+  superuser-only `psql_bm25s_bm25v_segment_inspect(...)`,
+  `psql_bm25s_bm25v_segment_query_l2(...)`, and
+  `psql_bm25s_bm25v_segment_query_l2_explain(...)` over an external
+  `.bm25vseg` file. `scripts/test_bm25v_postgres_diagnostic.py` creates an
+  isolated local PostgreSQL database, installs the extension, generates a
+  temporary segment, and verifies SQL output against a Python reader over the
+  same segment.
 - The current scalar-level sweep shows the storage/precision tradeoff. On the
   GIST1M 20k slice, all tested levels preserved exact vector top-k with zero
   certification failures, but lower levels widened the exact-rerank frontier:
@@ -586,13 +603,12 @@ The narrow storage prototype stage is now complete at the harness level:
 - scalar-level storage tradeoff sweep.
 
 The next development step is still not to jump directly into a full PostgreSQL
-index AM. The next stage should turn the harness storage contract into a
-PostgreSQL-facing design and prove the failure modes before writing catalog
-code:
+index AM. The external-segment diagnostic SQL prototype now proves the first
+extension ABI shape, but relation-backed storage still needs its own design
+gate before catalog code:
 
-- implement the chosen first PostgreSQL-facing prototype: a diagnostic SQL
-  function over an external segment file, as specified in
-  [`BM25v_PostgreSQL_Prototype.md`](../../../BM25v_PostgreSQL_Prototype.md);
+- broaden the diagnostic SQL smoke into a repeatable JSON artifact that records
+  SQL/native/Python parity and timing on a medium fixture;
 - translate the manifest publish model into PostgreSQL storage semantics,
   including WAL/fsync expectations, old generation lifetime, and concurrent
   reader pinning;

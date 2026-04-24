@@ -1,6 +1,6 @@
 # BM25v PostgreSQL-Facing Prototype Plan
 
-Status: working design decision
+Status: first diagnostic SQL prototype implemented
 
 Branch: `bm25v`
 
@@ -76,11 +76,9 @@ chain before BM25v grows a physical index AM.
 
 ## Proposed Prototype Surface
 
-These names are design placeholders, not final public API.
-
 ```sql
 SELECT *
-FROM bm25v_segment_inspect('/tmp/generation.bm25vseg');
+FROM psql_bm25s_bm25v_segment_inspect('/tmp/generation.bm25vseg');
 ```
 
 Expected shape:
@@ -95,7 +93,7 @@ Expected shape:
 
 ```sql
 SELECT *
-FROM bm25v_segment_query_l2(
+FROM psql_bm25s_bm25v_segment_query_l2(
     '/tmp/generation.bm25vseg',
     ARRAY[... ]::real[],
     10
@@ -115,7 +113,7 @@ or optional explain function:
 
 ```sql
 SELECT *
-FROM bm25v_segment_query_l2_explain(
+FROM psql_bm25s_bm25v_segment_query_l2_explain(
     '/tmp/generation.bm25vseg',
     ARRAY[... ]::real[],
     10
@@ -143,8 +141,12 @@ The diagnostic prototype should start with one of these constraints:
 - extension-owned temporary directory;
 - local development-only SQL not installed by default.
 
-For the first prototype, superuser-only is acceptable. The point is to validate
+The implemented first prototype is superuser-only. The point is to validate
 the storage and scanner contract, not to ship a general file API.
+
+The functions are installed with the extension but are intentionally named with
+the `psql_bm25s_bm25v_*` prefix to keep them separate from the stable BM25 API.
+They should be treated as an engineering harness surface.
 
 ## Crash-Atomic Publish Model
 
@@ -183,14 +185,23 @@ Until these are answered, relation-backed storage is premature.
 
 ## Completion Gate For This Stage
 
-This stage is complete when:
+This stage is complete at the first smoke-test level:
 
-- the external diagnostic SQL function can inspect a segment;
-- the external diagnostic SQL function can query a segment;
-- SQL query output matches the Python/native candidate-count contract;
-- invalid or non-canonical segments are rejected;
-- the benchmark harness records SQL/native/Python parity;
-- the implementation remains optional and does not affect existing BM25 paths.
+- `psql_bm25s_bm25v_segment_inspect(...)` validates and reports the canonical
+  V1 segment header/layout.
+- `psql_bm25s_bm25v_segment_query_l2(...)` runs the same upper-gate candidate
+  scan over the external segment file and returns stable rowsets.
+- `psql_bm25s_bm25v_segment_query_l2_explain(...)` reports candidate count,
+  compressed bytes scanned, rerank bytes, gate, path, certificate state, and
+  stop reason.
+- `scripts/test_bm25v_postgres_diagnostic.py` creates an isolated local
+  PostgreSQL database, installs the extension, generates a temporary segment,
+  and checks SQL output against a Python reader over the same segment file.
+- Invalid or non-canonical segments are rejected by both the Python validator
+  and the SQL diagnostic reader.
+- The implementation is optional and does not affect existing BM25 paths.
 
 Only after this gate should BM25v move toward relation-backed storage or a
-physical index AM.
+physical index AM. The next PostgreSQL-facing step is to broaden the SQL
+diagnostic benchmark from a smoke test to a repeatable JSON artifact that
+records SQL/native/Python parity and timing on a medium fixture.

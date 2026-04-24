@@ -71,6 +71,7 @@ endif
 
 OBJS = \
     src/psql_bm25s_am.o \
+    src/psql_bm25s_bm25v.o \
     src/psql_bm25s_pg.o \
     src/psql_bm25s_pg_common.o \
     src/psql_bm25s_core.o \

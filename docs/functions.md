@@ -6,6 +6,7 @@ It is ordered by what application users normally need first:
 - SQL composition and operator helpers
 - field-aware single-index multicolumn search
 - multi-index, multi-field, and hybrid fusion
+- experimental BM25v segment diagnostics
 - index maintenance and operational diagnostics
 - local scalar/token helpers
 - result types and PostgreSQL catalog support functions
@@ -90,6 +91,18 @@ Hybrid fusion accepts generic candidate rows and therefore does not require
 | `psql_bm25s_hybrid_vector_candidate` | `(source_name text, ctid tid, distance real, source_rank int4, weight real = 1.0, normalizer text = 'negative_distance')` | `psql_bm25s_result_hybrid_candidate` | Build a vector distance candidate. | Hybrid fusion. |
 | `psql_bm25s_hybrid_bm25_candidates` | `(source_name text, index_name regclass, query_text text, weight real = 1.0, candidate_k int4 = 100, normalizer text = 'identity', lowercase bool = NULL, stopwords text[] = NULL, stem_english bool = NULL, fold_diacritics bool = NULL)` | `SETOF psql_bm25s_result_hybrid_candidate` | Generate hybrid candidates from BM25 retrieval. | Hybrid fusion. |
 | `psql_bm25s_hybrid_fuse_candidates` | `(candidates psql_bm25s_result_hybrid_candidate[], k int4 = 10, fusion text = 'rrf', rrf_k real = 60.0, epsilon real = 0.000001)` | `SETOF psql_bm25s_result_hybrid_hit` | Fuse BM25/vector/rank candidates. | Hybrid fusion. |
+
+## Experimental BM25v Segment Diagnostics
+
+These functions are part of the BM25v engineering harness, not the stable BM25
+retrieval API. They are superuser-only because they read external segment
+files from the server filesystem.
+
+| Function | Parameters | Returns | Purpose | Scope |
+|---|---|---|---|---|
+| `psql_bm25s_bm25v_segment_inspect` | `(segment_path text)` | `TABLE(format text, generation_id int8, base_records int8, dimensions int4, levels int4, code_bytes_per_record int4, full_vector_bytes_per_record int4, total_bytes int8, code_payload_bytes int8, full_vector_bytes int8, segment_to_full_vector_ratio float8, mins_offset int8, steps_offset int8, errors_offset int8, doc_ids_offset int8, codes_offset int8, flags int4)` | Validate and report a canonical V1 `.bm25vseg` file. | BM25v diagnostics. |
+| `psql_bm25s_bm25v_segment_query_l2` | `(segment_path text, query_vector real[], k int4 = 10)` | `TABLE(doc_id int8, rank int4, lower_bound real, gate real, generation_id int8)` | Run the V1 upper-gate L2 candidate scan over an external segment. | BM25v diagnostics. |
+| `psql_bm25s_bm25v_segment_query_l2_explain` | `(segment_path text, query_vector real[], k int4 = 10)` | `TABLE(generation_id int8, scanned_records int8, candidate_records int8, compressed_bytes_scanned int8, full_vector_bytes_rerank int8, gate real, path text, certificate_state text, stop_reason text)` | Explain candidate-count, byte-count, gate, and certificate state for the diagnostic scan. | BM25v diagnostics. |
 
 ## Index Maintenance / Operational Diagnostics
 

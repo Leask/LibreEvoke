@@ -200,6 +200,10 @@ Current implementation status:
 - `scripts/benchmark_bm25v_generation_store.py` records the same publish and
   crash-recovery scenarios as a diagnostics artifact; the current run reports
   `success=true` for normal replacement and all three simulated crash points;
+- `scripts/test_bm25v_postgres_diagnostic.py` validates the first
+  PostgreSQL-facing diagnostic SQL surface over an external `.bm25vseg` file;
+  it creates an isolated local database, installs the extension, and checks
+  inspect/query/explain output against a Python reader over the same segment;
 - a scalar-level sweep runner is implemented; on GIST1M 20k all tested levels
   kept zero certification failures, but 32/64/128 levels increased exact
   rerank work to about `2544.0`, `363.2`, and `69.4` rows compared with

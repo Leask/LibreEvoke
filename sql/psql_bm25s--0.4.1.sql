@@ -134,6 +134,63 @@ RETURNS text
 AS 'MODULE_PATHNAME', 'psql_bm25s_generation_cache_preload'
 LANGUAGE C VOLATILE PARALLEL UNSAFE;
 
+CREATE FUNCTION psql_bm25s_bm25v_segment_inspect(segment_path text)
+RETURNS TABLE(
+    format text,
+    generation_id int8,
+    base_records int8,
+    dimensions int4,
+    levels int4,
+    code_bytes_per_record int4,
+    full_vector_bytes_per_record int4,
+    total_bytes int8,
+    code_payload_bytes int8,
+    full_vector_bytes int8,
+    segment_to_full_vector_ratio float8,
+    mins_offset int8,
+    steps_offset int8,
+    errors_offset int8,
+    doc_ids_offset int8,
+    codes_offset int8,
+    flags int4
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_bm25v_segment_inspect'
+LANGUAGE C VOLATILE STRICT PARALLEL UNSAFE;
+
+CREATE FUNCTION psql_bm25s_bm25v_segment_query_l2(
+    segment_path text,
+    query_vector real[],
+    k int4 DEFAULT 10
+)
+RETURNS TABLE(
+    doc_id int8,
+    rank int4,
+    lower_bound real,
+    gate real,
+    generation_id int8
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_bm25v_segment_query_l2'
+LANGUAGE C VOLATILE STRICT PARALLEL UNSAFE;
+
+CREATE FUNCTION psql_bm25s_bm25v_segment_query_l2_explain(
+    segment_path text,
+    query_vector real[],
+    k int4 DEFAULT 10
+)
+RETURNS TABLE(
+    generation_id int8,
+    scanned_records int8,
+    candidate_records int8,
+    compressed_bytes_scanned int8,
+    full_vector_bytes_rerank int8,
+    gate real,
+    path text,
+    certificate_state text,
+    stop_reason text
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_bm25v_segment_query_l2_explain'
+LANGUAGE C VOLATILE STRICT PARALLEL UNSAFE;
+
 CREATE FUNCTION psql_bm25s_index_policy_recommend(
     index_name regclass,
     profile text DEFAULT 'balanced'

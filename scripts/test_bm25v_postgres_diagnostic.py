@@ -1,0 +1,270 @@
+#!/usr/bin/env python3
+
+from __future__ import annotations
+
+import argparse
+import math
+import os
+import struct
+import tempfile
+from pathlib import Path
+from typing import Any
+
+import benchmark_bm25v_oracle as oracle
+import bm25v_segment_format as segment_format
+import psycopg
+from psycopg import conninfo
+from psycopg import sql
+
+
+DEFAULT_ADMIN_DSN = os.environ.get('PSQL_BM25S_BENCH_DSN', 'dbname=postgres')
+DEFAULT_DATABASE = 'psql_bm25s_bm25v_diag'
+DEFAULT_DOCS = 64
+DEFAULT_K = 10
+DEFAULT_SEED = 20260424
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description='Smoke-test BM25v external segment SQL diagnostics.',
+    )
+    parser.add_argument(
+        '--admin-dsn',
+        default=DEFAULT_ADMIN_DSN,
+        help='PostgreSQL DSN used to create the isolated test database.',
+    )
+    parser.add_argument(
+        '--database',
+        default=DEFAULT_DATABASE,
+        help='Temporary database name. It is dropped and recreated.',
+    )
+    parser.add_argument(
+        '--docs',
+        type=int,
+        default=DEFAULT_DOCS,
+        help='Synthetic document count.',
+    )
+    parser.add_argument(
+        '--k',
+        type=int,
+        default=DEFAULT_K,
+        help='Top-k gate target.',
+    )
+    parser.add_argument(
+        '--seed',
+        type=int,
+        default=DEFAULT_SEED,
+        help='Synthetic fixture seed.',
+    )
+    parser.add_argument(
+        '--keep-database',
+        action='store_true',
+        help='Leave the isolated database in place after the run.',
+    )
+    return parser.parse_args()
+
+
+def quote_database_name(database: str) -> sql.Composed:
+    return sql.SQL('{}').format(sql.Identifier(database))
+
+
+def target_dsn(admin_dsn: str, database: str) -> str:
+    params = conninfo.conninfo_to_dict(admin_dsn)
+    params['dbname'] = database
+    return conninfo.make_conninfo('', **params)
+
+
+def drop_database(cur: psycopg.Cursor[Any], database: str) -> None:
+    cur.execute(
+        """
+        SELECT pg_terminate_backend(pid)
+        FROM pg_stat_activity
+        WHERE datname = %s
+          AND pid <> pg_backend_pid()
+        """,
+        (database,),
+    )
+    cur.execute(
+        sql.SQL('DROP DATABASE IF EXISTS {}').format(
+            quote_database_name(database),
+        )
+    )
+
+
+def create_database(admin_dsn: str, database: str) -> None:
+    with psycopg.connect(admin_dsn, autocommit=True) as conn:
+        with conn.cursor() as cur:
+            drop_database(cur, database)
+            cur.execute(
+                sql.SQL('CREATE DATABASE {}').format(
+                    quote_database_name(database),
+                )
+            )
+
+
+def cleanup_database(admin_dsn: str, database: str) -> None:
+    with psycopg.connect(admin_dsn, autocommit=True) as conn:
+        with conn.cursor() as cur:
+            drop_database(cur, database)
+
+
+def unpack_float32s(data: bytes, offset: int, count: int) -> tuple[float, ...]:
+    return struct.unpack_from(f'<{count}f', data, offset)
+
+
+def unpack_doc_ids(data: bytes, offset: int, count: int) -> tuple[int, ...]:
+    return struct.unpack_from(f'<{count}Q', data, offset)
+
+
+def l2_code(
+    code: bytes,
+    mins: tuple[float, ...],
+    steps: tuple[float, ...],
+    query: tuple[float, ...],
+) -> float:
+    squared = 0.0
+    for token, lower, step, query_value in zip(
+        code,
+        mins,
+        steps,
+        query,
+        strict=True,
+    ):
+        rebuilt = lower + token * step
+        delta = rebuilt - query_value
+        squared += delta * delta
+    return math.sqrt(squared)
+
+
+def expected_candidates(
+    segment_path: Path,
+    query: tuple[float, ...],
+    k: int,
+) -> tuple[list[tuple[int, float]], float]:
+    header = segment_format.read_segment_header(segment_path)
+    data = segment_path.read_bytes()
+    records = header.base_records
+    stride = header.code_bytes_per_record
+    mins = unpack_float32s(data, header.mins_offset, header.dimensions)
+    steps = unpack_float32s(data, header.steps_offset, header.dimensions)
+    errors = unpack_float32s(data, header.errors_offset, records)
+    doc_ids = unpack_doc_ids(data, header.doc_ids_offset, records)
+    uppers: list[float] = []
+    lowers: list[tuple[int, float]] = []
+
+    for pos in range(records):
+        code_offset = header.codes_offset + (pos * stride)
+        code = data[code_offset:code_offset + stride]
+        approx = l2_code(code, mins, steps, query)
+        error = errors[pos]
+        uppers.append(approx + error)
+        lowers.append((doc_ids[pos], max(0.0, approx - error)))
+
+    gate = max(sorted(uppers)[:min(k, len(uppers))])
+    candidates = [
+        (doc_id, lower)
+        for doc_id, lower in lowers
+        if lower <= gate
+    ]
+    candidates.sort(key=lambda item: (item[1], item[0]))
+    return candidates, gate
+
+
+def build_segment(
+    root: Path,
+    docs: int,
+    seed: int,
+    k: int,
+) -> tuple[Path, tuple[float, ...]]:
+    documents = oracle.make_fixture(docs, seed)
+    query = oracle.make_queries(k)[0]
+    generation = oracle.build_quantized_vector_generation(
+        documents,
+        [],
+        levels=oracle.DEFAULT_QUANTIZED_VECTOR_LEVELS,
+        generation_id=1,
+    )
+    segment_path = root / 'generation.bm25vseg'
+    segment_format.write_generation_segment(generation, segment_path)
+    return segment_path, query.query_vector
+
+
+def run_sql_check(
+    target: str,
+    segment_path: Path,
+    query: tuple[float, ...],
+    docs: int,
+    k: int,
+) -> None:
+    expected, expected_gate = expected_candidates(segment_path, query, k)
+
+    with psycopg.connect(target) as conn:
+        with conn.cursor() as cur:
+            cur.execute('CREATE EXTENSION psql_bm25s')
+            cur.execute(
+                """
+                SELECT generation_id, base_records, dimensions, levels
+                FROM psql_bm25s_bm25v_segment_inspect(%s)
+                """,
+                (str(segment_path),),
+            )
+            inspect = cur.fetchone()
+            if inspect != (1, docs, 3, 256):
+                raise AssertionError(f'unexpected inspect row: {inspect!r}')
+
+            cur.execute(
+                """
+                SELECT doc_id, rank, lower_bound, gate, generation_id
+                FROM psql_bm25s_bm25v_segment_query_l2(%s, %s::real[], %s)
+                """,
+                (str(segment_path), list(query), k),
+            )
+            rows = cur.fetchall()
+            observed_doc_ids = [row[0] for row in rows]
+            expected_doc_ids = [doc_id for doc_id, _ in expected]
+            if observed_doc_ids != expected_doc_ids:
+                raise AssertionError(
+                    'SQL BM25v candidate doc_ids differ from Python oracle'
+                )
+            if rows and abs(float(rows[0][3]) - expected_gate) > 1e-5:
+                raise AssertionError('SQL BM25v gate differs from oracle')
+
+            cur.execute(
+                """
+                SELECT scanned_records, candidate_records, stop_reason
+                FROM psql_bm25s_bm25v_segment_query_l2_explain(
+                    %s,
+                    %s::real[],
+                    %s
+                )
+                """,
+                (str(segment_path), list(query), k),
+            )
+            explain = cur.fetchone()
+            if explain != (docs, len(expected), 'full-segment-scan'):
+                raise AssertionError(f'unexpected explain row: {explain!r}')
+
+
+def main() -> int:
+    args = parse_args()
+    target = target_dsn(args.admin_dsn, args.database)
+    create_database(args.admin_dsn, args.database)
+    try:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            segment_path, query = build_segment(
+                Path(temp_dir),
+                args.docs,
+                args.seed,
+                args.k,
+            )
+            run_sql_check(target, segment_path, query, args.docs, args.k)
+    finally:
+        if not args.keep_database:
+            cleanup_database(args.admin_dsn, args.database)
+
+    print('BM25v PostgreSQL diagnostic smoke passed')
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
