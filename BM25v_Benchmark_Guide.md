@@ -162,6 +162,10 @@ Current implementation status:
   physical scan over packed quantized codes. The recorded GIST1M runs preserve
   exact vector top-k with zero certification failures while reranking about
   `19 / 5000` and `27.8 / 20000`;
+- a packed-code quantized upper-gate executor is implemented; it scans byte
+  codes plus scale metadata instead of reconstructed float tuples. It preserves
+  the same candidate counts and certificates while reporting compressed-code
+  scan bytes and full-vector rerank bytes for the next C/SIMD benchmark;
 - the first one-pass fixed-normalization variant recovers one-pass latency but
   drops FiQA recall to `0.824` against the minmax exact oracle, so it is an
   approximate experiment rather than the default exact contract;
@@ -698,7 +702,8 @@ Recommended deliverables:
     (implemented)
 19. Phase 3 scalar-quantized vector-bound executor prototype (implemented)
 20. Phase 3 quantized upper-gate executor prototype (implemented)
-21. documentation under `docs/performance` once the first real results exist
+21. Phase 3 packed quantized upper-gate executor prototype (implemented)
+22. documentation under `docs/performance` once the first real results exist
     (implemented)
 
 The first benchmark should prove:

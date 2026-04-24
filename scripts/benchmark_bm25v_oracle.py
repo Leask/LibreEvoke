@@ -230,6 +230,7 @@ class QuantizedVectorRecord:
     doc: Document
     reconstructed_vector: tuple[float, ...]
     error: float
+    code: bytes
 
 
 @dataclass(frozen=True)
@@ -239,7 +240,10 @@ class QuantizedVectorIndex:
     build_ms: float
     levels: int
     dimensions: int
+    mins: tuple[float, ...]
+    steps: tuple[float, ...]
     code_bytes_per_record: int
+    harness_code_bytes_per_record: int
     full_vector_bytes_per_record: int
 
 
@@ -258,6 +262,8 @@ class QuantizedVectorBoundResult:
     topk_distance_threshold: float | None
     upper_bound_gate: float | None
     compressed_passes: int
+    compressed_bytes_scanned: int
+    full_vector_bytes_reranked: int
 
 
 @dataclass(frozen=True)
@@ -1142,6 +1148,18 @@ def quantized_code_bytes_per_record(levels: int, dimensions: int) -> int:
     return math.ceil(bits_per_dimension * dimensions / 8)
 
 
+def quantize_scalar_bucket(
+    value: float,
+    lower: float,
+    upper: float,
+    levels: int,
+) -> int:
+    if upper <= lower:
+        return 0
+    bucket = round((value - lower) / (upper - lower) * (levels - 1))
+    return min(max(bucket, 0), levels - 1)
+
+
 def build_scalar_quantized_vector_index(
     docs: list[Document],
     levels: int = DEFAULT_QUANTIZED_VECTOR_LEVELS,
@@ -1156,9 +1174,14 @@ def build_scalar_quantized_vector_index(
             build_ms=(time.perf_counter() - started) * 1000.0,
             levels=levels,
             dimensions=0,
+            mins=(),
+            steps=(),
             code_bytes_per_record=0,
+            harness_code_bytes_per_record=0,
             full_vector_bytes_per_record=0,
         )
+    if levels > 256:
+        raise ValueError('packed scalar quantization supports up to 256 levels')
     dim = len(active[0].vector)
     mins = [math.inf] * dim
     maxes = [-math.inf] * dim
@@ -1170,17 +1193,17 @@ def build_scalar_quantized_vector_index(
     records: list[QuantizedVectorRecord] = []
     for doc in active:
         reconstructed: list[float] = []
+        code: list[int] = []
         squared_error = 0.0
         for index, value in enumerate(doc.vector):
             lower = mins[index]
             upper = maxes[index]
-            if upper <= lower:
-                rebuilt = lower
-            else:
-                bucket = round(
-                    (value - lower) / (upper - lower) * (levels - 1)
-                )
+            bucket = quantize_scalar_bucket(value, lower, upper, levels)
+            if upper > lower:
                 rebuilt = lower + bucket * (upper - lower) / (levels - 1)
+            else:
+                rebuilt = lower
+            code.append(bucket)
             reconstructed.append(rebuilt)
             delta = value - rebuilt
             squared_error += delta * delta
@@ -1189,16 +1212,28 @@ def build_scalar_quantized_vector_index(
                 doc=doc,
                 reconstructed_vector=tuple(reconstructed),
                 error=math.sqrt(squared_error),
+                code=bytes(code),
             )
         )
 
+    steps = tuple(
+        (
+            (maxes[index] - mins[index]) / (levels - 1)
+            if maxes[index] > mins[index]
+            else 0.0
+        )
+        for index in range(dim)
+    )
     return QuantizedVectorIndex(
         scanned_documents=len(docs),
         records=tuple(records),
         build_ms=(time.perf_counter() - started) * 1000.0,
         levels=levels,
         dimensions=dim,
+        mins=tuple(mins),
+        steps=steps,
         code_bytes_per_record=quantized_code_bytes_per_record(levels, dim),
+        harness_code_bytes_per_record=dim,
         full_vector_bytes_per_record=dim * 4,
     )
 
@@ -1216,6 +1251,46 @@ def quantized_l2_bounds(
         max(0.0, approximate - record.error),
         approximate + record.error,
     )
+
+
+def packed_quantized_l2_bounds(
+    index: QuantizedVectorIndex,
+    record: QuantizedVectorRecord,
+    query_vector: tuple[float, ...],
+) -> tuple[float, float]:
+    if len(query_vector) != index.dimensions:
+        raise ValueError('vector dimensions do not match')
+    squared = 0.0
+    for code, lower, step, query_value in zip(
+        record.code,
+        index.mins,
+        index.steps,
+        query_vector,
+        strict=True,
+    ):
+        rebuilt = lower + code * step
+        delta = rebuilt - query_value
+        squared += delta * delta
+    approximate = math.sqrt(squared)
+    return (
+        max(0.0, approximate - record.error),
+        approximate + record.error,
+    )
+
+
+def quantized_compressed_scan_bytes(
+    index: QuantizedVectorIndex,
+    bounded_documents: int,
+    compressed_passes: int,
+) -> int:
+    return bounded_documents * index.code_bytes_per_record * compressed_passes
+
+
+def quantized_full_vector_rerank_bytes(
+    index: QuantizedVectorIndex,
+    exact_rerank_count: int,
+) -> int:
+    return exact_rerank_count * index.full_vector_bytes_per_record
 
 
 def quantized_vector_bound_executor(
@@ -1250,6 +1325,11 @@ def quantized_vector_bound_executor(
             topk_distance_threshold=None,
             upper_bound_gate=None,
             compressed_passes=0,
+            compressed_bytes_scanned=0,
+            full_vector_bytes_reranked=quantized_full_vector_rerank_bytes(
+                index,
+                exact.exact_rerank_count,
+            ),
         )
 
     lower_bounds: list[tuple[float, int, QuantizedVectorRecord]] = []
@@ -1317,6 +1397,15 @@ def quantized_vector_bound_executor(
         topk_distance_threshold=topk_distance_threshold,
         upper_bound_gate=None,
         compressed_passes=1,
+        compressed_bytes_scanned=quantized_compressed_scan_bytes(
+            index,
+            len(lower_bounds),
+            1,
+        ),
+        full_vector_bytes_reranked=quantized_full_vector_rerank_bytes(
+            index,
+            exact_rerank_count,
+        ),
     )
 
 
@@ -1352,6 +1441,11 @@ def quantized_vector_upper_gate_executor(
             topk_distance_threshold=None,
             upper_bound_gate=None,
             compressed_passes=0,
+            compressed_bytes_scanned=0,
+            full_vector_bytes_reranked=quantized_full_vector_rerank_bytes(
+                index,
+                exact.exact_rerank_count,
+            ),
         )
 
     upper_heap: list[tuple[float, int]] = []
@@ -1428,6 +1522,148 @@ def quantized_vector_upper_gate_executor(
         topk_distance_threshold=topk_distance_threshold,
         upper_bound_gate=upper_bound_gate,
         compressed_passes=2,
+        compressed_bytes_scanned=quantized_compressed_scan_bytes(
+            index,
+            bounded_documents,
+            2,
+        ),
+        full_vector_bytes_reranked=quantized_full_vector_rerank_bytes(
+            index,
+            exact_rerank_count,
+        ),
+    )
+
+
+def packed_quantized_vector_upper_gate_executor(
+    index: QuantizedVectorIndex,
+    query: QuerySpec,
+    stats: Bm25Stats,
+    vector_metric: str,
+    bm25_pivot: float = DEFAULT_BM25_FIXED_PIVOT,
+) -> QuantizedVectorBoundResult:
+    started = time.perf_counter()
+    lexical_enabled = has_lexical_component(query)
+    metric = validate_vector_metric(vector_metric)
+    if metric != 'l2' or lexical_enabled:
+        exact = internal_fusion_fixed(
+            [record.doc for record in index.records],
+            query,
+            stats,
+            vector_metric,
+            bm25_pivot,
+        )
+        return QuantizedVectorBoundResult(
+            query_name=query.name,
+            k=query.k,
+            hits=exact.hits,
+            elapsed_ms=exact.elapsed_ms,
+            scanned_documents=index.scanned_documents,
+            bounded_documents=len(index.records),
+            exact_rerank_count=exact.exact_rerank_count,
+            certified=True,
+            stop_reason='unsupported_fallback_exact',
+            lower_bound_frontier=None,
+            topk_distance_threshold=None,
+            upper_bound_gate=None,
+            compressed_passes=0,
+            compressed_bytes_scanned=0,
+            full_vector_bytes_reranked=quantized_full_vector_rerank_bytes(
+                index,
+                exact.exact_rerank_count,
+            ),
+        )
+
+    upper_heap: list[tuple[float, int]] = []
+    bounded_documents = 0
+    for record in index.records:
+        if not passes_filter(record.doc, query):
+            continue
+        bounded_documents += 1
+        _, upper_bound = packed_quantized_l2_bounds(
+            index,
+            record,
+            query.query_vector,
+        )
+        heap_key = (-upper_bound, -record.doc.doc_id)
+        if len(upper_heap) < query.k:
+            heapq.heappush(upper_heap, heap_key)
+        elif heap_key > upper_heap[0]:
+            heapq.heapreplace(upper_heap, heap_key)
+
+    upper_bound_gate = -upper_heap[0][0] if len(upper_heap) >= query.k else None
+    heap: list[tuple[tuple[float, int], Hit]] = []
+    exact_rerank_count = 0
+    lower_bound_frontier: float | None = None
+    topk_distance_threshold: float | None = None
+
+    for record in index.records:
+        if not passes_filter(record.doc, query):
+            continue
+        lower_bound, _ = packed_quantized_l2_bounds(
+            index,
+            record,
+            query.query_vector,
+        )
+        if upper_bound_gate is not None and lower_bound > upper_bound_gate:
+            lower_bound_frontier = (
+                lower_bound if lower_bound_frontier is None
+                else min(lower_bound_frontier, lower_bound)
+            )
+            continue
+
+        doc = record.doc
+        exact_rerank_count += 1
+        vector_score = vector_raw_value(
+            doc.vector,
+            query.query_vector,
+            vector_metric,
+        )
+        hit = make_fixed_hit_from_raw_components(
+            doc,
+            query,
+            0.0,
+            vector_score,
+            0.0,
+            0.0,
+            vector_metric,
+            bm25_pivot,
+        )
+        heap_key = (hit.score, -doc.doc_id)
+        if len(heap) < query.k:
+            heapq.heappush(heap, (heap_key, hit))
+        elif heap_key > heap[0][0]:
+            heapq.heapreplace(heap, (heap_key, hit))
+
+    if len(heap) >= query.k:
+        topk_distance_threshold = heap[0][1].vector_score
+
+    hits = sorted(
+        (item[1] for item in heap),
+        key=lambda hit: (-hit.score, hit.doc_id),
+    )
+    return QuantizedVectorBoundResult(
+        query_name=query.name,
+        k=query.k,
+        hits=hits,
+        elapsed_ms=(time.perf_counter() - started) * 1000.0,
+        scanned_documents=index.scanned_documents,
+        bounded_documents=bounded_documents,
+        exact_rerank_count=exact_rerank_count,
+        certified=True,
+        stop_reason='packed_quantized_upper_gate_certified',
+        lower_bound_frontier=lower_bound_frontier,
+        topk_distance_threshold=topk_distance_threshold,
+        upper_bound_gate=upper_bound_gate,
+        compressed_passes=2,
+        compressed_bytes_scanned=quantized_compressed_scan_bytes(
+            index,
+            bounded_documents,
+            2,
+        ),
+        full_vector_bytes_reranked=quantized_full_vector_rerank_bytes(
+            index,
+            exact_rerank_count,
+        ),
     )
 
 
@@ -3678,6 +3914,8 @@ def quantized_vector_bound_payload(
         'topk_distance_threshold': result.topk_distance_threshold,
         'upper_bound_gate': result.upper_bound_gate,
         'compressed_passes': result.compressed_passes,
+        'compressed_bytes_scanned': result.compressed_bytes_scanned,
+        'full_vector_bytes_reranked': result.full_vector_bytes_reranked,
     }
 
 
@@ -3745,8 +3983,11 @@ def aggregate_quantized_vector_bound_executor(
             'certified_count': 0,
             'quantized_bound_certified_count': 0,
             'quantized_upper_gate_certified_count': 0,
+            'packed_quantized_upper_gate_certified_count': 0,
             'fallback_exact_count': 0,
             'mean_compressed_passes': 0.0,
+            'mean_compressed_bytes_scanned': 0.0,
+            'mean_full_vector_bytes_reranked': 0.0,
         }
     return {
         'mean_scanned_documents': statistics.fmean(
@@ -3767,12 +4008,22 @@ def aggregate_quantized_vector_bound_executor(
             1 for result in results
             if result.stop_reason == 'quantized_upper_gate_certified'
         ),
+        'packed_quantized_upper_gate_certified_count': sum(
+            1 for result in results
+            if result.stop_reason == 'packed_quantized_upper_gate_certified'
+        ),
         'fallback_exact_count': sum(
             1 for result in results
             if result.stop_reason == 'unsupported_fallback_exact'
         ),
         'mean_compressed_passes': statistics.fmean(
             result.compressed_passes for result in results
+        ),
+        'mean_compressed_bytes_scanned': statistics.fmean(
+            result.compressed_bytes_scanned for result in results
+        ),
+        'mean_full_vector_bytes_reranked': statistics.fmean(
+            result.full_vector_bytes_reranked for result in results
         ),
     }
 
@@ -3911,6 +4162,7 @@ def run_benchmark(
     include_fixed_block_bound_executor: bool = False,
     include_quantized_vector_bound_executor: bool = False,
     include_quantized_vector_gate_executor: bool = False,
+    include_packed_quantized_vector_gate_executor: bool = False,
     adaptive_initial_k: int = DEFAULT_ADAPTIVE_INITIAL_K,
     adaptive_max_k: int = DEFAULT_ADAPTIVE_MAX_K,
     adaptive_growth_factor: float = DEFAULT_ADAPTIVE_GROWTH,
@@ -4357,11 +4609,18 @@ def run_benchmark(
                 'code_bytes_per_record': (
                     quantized_index.code_bytes_per_record
                 ),
+                'harness_code_bytes_per_record': (
+                    quantized_index.harness_code_bytes_per_record
+                ),
                 'full_vector_bytes_per_record': (
                     quantized_index.full_vector_bytes_per_record
                 ),
                 'estimated_code_bytes': (
                     quantized_index.code_bytes_per_record *
+                    len(quantized_index.records)
+                ),
+                'estimated_harness_code_bytes': (
+                    quantized_index.harness_code_bytes_per_record *
                     len(quantized_index.records)
                 ),
                 'estimated_full_vector_bytes': (
@@ -4433,11 +4692,18 @@ def run_benchmark(
                 'code_bytes_per_record': (
                     quantized_index.code_bytes_per_record
                 ),
+                'harness_code_bytes_per_record': (
+                    quantized_index.harness_code_bytes_per_record
+                ),
                 'full_vector_bytes_per_record': (
                     quantized_index.full_vector_bytes_per_record
                 ),
                 'estimated_code_bytes': (
                     quantized_index.code_bytes_per_record *
+                    len(quantized_index.records)
+                ),
+                'estimated_harness_code_bytes': (
+                    quantized_index.harness_code_bytes_per_record *
                     len(quantized_index.records)
                 ),
                 'estimated_full_vector_bytes': (
@@ -4446,6 +4712,89 @@ def run_benchmark(
                 ),
             },
             'queries': quantized_gate_queries,
+        }
+
+    packed_quantized_gate_payload = None
+    if include_packed_quantized_vector_gate_executor:
+        quantized_index = build_scalar_quantized_vector_index(
+            docs,
+            quantized_vector_levels,
+        )
+        packed_gate_latencies: list[float] = []
+        packed_gate_metrics: list[dict[str, Any]] = []
+        packed_gate_results: list[QuantizedVectorBoundResult] = []
+        packed_gate_queries: dict[str, Any] = {}
+        for query in queries:
+            fixed_exact = fixed_oracle(
+                docs,
+                query,
+                stats,
+                vector_metric,
+            )
+            first = packed_quantized_vector_upper_gate_executor(
+                quantized_index,
+                query,
+                stats,
+                vector_metric,
+            )
+            packed_gate_latencies.append(first.elapsed_ms)
+            candidate = quantized_vector_bound_candidate(first)
+            metric = quality_metrics(fixed_exact, candidate)
+            packed_gate_metrics.append(metric)
+            packed_gate_results.append(first)
+            packed_gate_queries[query.name] = {
+                'quality': metric,
+                'executor': quantized_vector_bound_payload(first),
+                'hits': [hit_to_dict(hit) for hit in first.hits],
+            }
+            for _ in range(max(repeats - 1, 0)):
+                repeat_result = packed_quantized_vector_upper_gate_executor(
+                    quantized_index,
+                    query,
+                    stats,
+                    vector_metric,
+                )
+                packed_gate_latencies.append(repeat_result.elapsed_ms)
+        packed_quantized_gate_payload = {
+            'query': summarize_latencies(packed_gate_latencies),
+            'quality': aggregate_quality(packed_gate_metrics),
+            'executor': aggregate_quantized_vector_bound_executor(
+                packed_gate_results,
+            ),
+            'certification': aggregate_quantized_vector_bound_certification(
+                packed_gate_results,
+                packed_gate_metrics,
+            ),
+            'metadata': {
+                'levels': quantized_index.levels,
+                'dimensions': quantized_index.dimensions,
+                'records': len(quantized_index.records),
+                'build_ms': quantized_index.build_ms,
+                'bound_source': 'packed_scalar_quantization_upper_gate',
+                'normalization': 'fixed_monotonic',
+                'code_bytes_per_record': (
+                    quantized_index.code_bytes_per_record
+                ),
+                'harness_code_bytes_per_record': (
+                    quantized_index.harness_code_bytes_per_record
+                ),
+                'full_vector_bytes_per_record': (
+                    quantized_index.full_vector_bytes_per_record
+                ),
+                'estimated_code_bytes': (
+                    quantized_index.code_bytes_per_record *
+                    len(quantized_index.records)
+                ),
+                'estimated_harness_code_bytes': (
+                    quantized_index.harness_code_bytes_per_record *
+                    len(quantized_index.records)
+                ),
+                'estimated_full_vector_bytes': (
+                    quantized_index.full_vector_bytes_per_record *
+                    len(quantized_index.records)
+                ),
+            },
+            'queries': packed_gate_queries,
         }
 
     internal_payload = None
@@ -4609,6 +4958,10 @@ def run_benchmark(
         payload['quantized_vector_bound_executor'] = quantized_vector_payload
     if quantized_gate_payload is not None:
         payload['quantized_vector_gate_executor'] = quantized_gate_payload
+    if packed_quantized_gate_payload is not None:
+        payload['packed_quantized_vector_gate_executor'] = (
+            packed_quantized_gate_payload
+        )
     if internal_payload is not None:
         payload['internal_fusion'] = internal_payload
     if buffered_payload is not None:
@@ -4696,6 +5049,12 @@ def trim_benchmark_detail(payload: dict[str, Any]) -> dict[str, Any]:
     quantized_gate = payload.get('quantized_vector_gate_executor')
     if isinstance(quantized_gate, dict):
         quantized_gate.pop('queries', None)
+
+    packed_quantized_gate = payload.get(
+        'packed_quantized_vector_gate_executor'
+    )
+    if isinstance(packed_quantized_gate, dict):
+        packed_quantized_gate.pop('queries', None)
 
     fixed = payload.get('internal_fusion_fixed')
     if isinstance(fixed, dict):
@@ -4904,6 +5263,11 @@ def parse_args() -> argparse.Namespace:
         help='Measure no-sort scalar-quantized L2 upper-gate pruning.',
     )
     parser.add_argument(
+        '--include-packed-quantized-vector-gate-executor',
+        action='store_true',
+        help='Measure packed-code scalar-quantized L2 upper-gate pruning.',
+    )
+    parser.add_argument(
         '--adaptive-initial-k',
         type=int,
         default=DEFAULT_ADAPTIVE_INITIAL_K,
@@ -5015,6 +5379,9 @@ def main() -> None:
         include_quantized_vector_gate_executor=(
             args.include_quantized_vector_gate_executor
         ),
+        include_packed_quantized_vector_gate_executor=(
+            args.include_packed_quantized_vector_gate_executor
+        ),
         adaptive_initial_k=args.adaptive_initial_k,
         adaptive_max_k=args.adaptive_max_k,
         adaptive_growth_factor=args.adaptive_growth_factor,
@@ -5033,7 +5400,8 @@ def main() -> None:
             args.include_block_bound_executor or
             args.include_fixed_block_bound_executor or
             args.include_quantized_vector_bound_executor or
-            args.include_quantized_vector_gate_executor
+            args.include_quantized_vector_gate_executor or
+            args.include_packed_quantized_vector_gate_executor
         )
         else 'phase2'
         if (
@@ -5093,6 +5461,9 @@ def main() -> None:
                 ),
                 'include_quantized_vector_gate_executor': (
                     args.include_quantized_vector_gate_executor
+                ),
+                'include_packed_quantized_vector_gate_executor': (
+                    args.include_packed_quantized_vector_gate_executor
                 ),
                 'adaptive_initial_k': args.adaptive_initial_k,
                 'adaptive_max_k': args.adaptive_max_k,

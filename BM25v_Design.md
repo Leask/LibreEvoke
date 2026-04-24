@@ -825,10 +825,16 @@ There are two executor shapes:
   compressed-code pass to find the k-th smallest safe upper bound, then a
   second compressed-code pass to exact-rerank rows whose lower bound can still
   beat that gate. On GIST1M it exact-reranked about `19 / 5000` rows and
-  `27.8 / 20000` rows with zero certification failures. Python latency is
-  worse because the harness stores reconstructed float tuples; the physical
-  design target is packed quantized-code memory bandwidth, not Python tuple
-  speed.
+  `27.8 / 20000` rows with zero certification failures.
+- packed-code upper-bound gate execution is the current physical-layout
+  prototype. It stores one byte per dimension in the Python harness, scans the
+  code plus per-dimension scale metadata, and produces the same candidate set
+  and certificate as the reconstructed upper-gate path. On GIST1M 5k it scans
+  about `9.6MB` of compressed codes per query and reranks about `73KB` of
+  full vectors; on GIST1M 20k it scans about `38.4MB` of compressed codes and
+  reranks about `107KB` of full vectors. Python latency is worse because byte
+  iteration is interpreted; the physical design target is packed
+  quantized-code memory bandwidth and SIMD/codegen, not Python speed.
 
 The current storage tradeoff points toward 256-level scalar quantization as
 the first default to evaluate: on 960-dimensional GIST vectors it uses about
@@ -854,6 +860,11 @@ certificate source.
   error bounds.
 - Add an upper-bound gate executor that scans packed codes, exact-reranks a
   bounded full-vector candidate set, and exposes certificate diagnostics.
+- Model per-query compressed-code scan bytes and full-vector rerank bytes as
+  first-class telemetry.
+- Add a C/SIMD microbenchmark before building PostgreSQL storage, because the
+  Python harness now proves correctness and candidate counts but not scan
+  throughput.
 - Integrate BM25 bounds only after the vector-only certificate path is
   stable; otherwise BM25v risks hiding vector-index problems behind lexical
   candidates.

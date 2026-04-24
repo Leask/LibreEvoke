@@ -548,6 +548,29 @@ def test_quantized_vector_bound_matches_fixed_oracle() -> None:
         gate_result.stop_reason == 'quantized_upper_gate_certified',
         'upper-gate quantized vector result should certify',
     )
+    packed_gate_result = oracle.packed_quantized_vector_upper_gate_executor(
+        index,
+        query,
+        stats,
+        'l2',
+    )
+    packed_gate_candidate = oracle.quantized_vector_bound_candidate(
+        packed_gate_result,
+    )
+    packed_gate_metrics = oracle.quality_metrics(
+        fixed_exact,
+        packed_gate_candidate,
+    )
+
+    assert_true(
+        packed_gate_metrics['oracle_miss_count'] == 0,
+        'packed upper-gate quantized vector bound should match fixed oracle',
+    )
+    assert_true(
+        packed_gate_result.stop_reason ==
+        'packed_quantized_upper_gate_certified',
+        'packed upper-gate quantized vector result should certify',
+    )
 
 
 def test_benchmark_payload_is_json_safe() -> None:
@@ -563,6 +586,7 @@ def test_benchmark_payload_is_json_safe() -> None:
         include_fixed_block_bound_executor=True,
         include_quantized_vector_bound_executor=True,
         include_quantized_vector_gate_executor=True,
+        include_packed_quantized_vector_gate_executor=True,
         block_size=32,
     )
 
@@ -584,6 +608,10 @@ def test_benchmark_payload_is_json_safe() -> None:
     assert_true(
         'quantized_vector_gate_executor' in result,
         'missing quantized vector gate executor section',
+    )
+    assert_true(
+        'packed_quantized_vector_gate_executor' in result,
+        'missing packed quantized vector gate executor section',
     )
 
     payload = {

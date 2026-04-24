@@ -366,6 +366,14 @@ Interpretation:
   that bounded set. On GIST1M 5k it exact-reranked `19 / 5000` rows on average;
   on GIST1M 20k it exact-reranked `27.8 / 20000` rows on average. Both runs had
   zero certification failures.
+- The packed-code upper-gate executor uses actual byte codes in the harness
+  instead of reconstructed float tuples. It preserves the same candidate counts
+  and zero-failure certificate as the reconstructed upper-gate path. On GIST1M
+  5k it scanned about `9.6MB` of compressed codes per query and reranked about
+  `73KB` of full-vector payload; on GIST1M 20k it scanned about `38.4MB` of
+  compressed codes and reranked about `107KB`. The Python version is slower
+  because it iterates bytes and dimensions in Python, but the telemetry is the
+  right physical target for a C/SIMD scan.
 - The current 5k upper-gate level sweep shows the storage/precision tradeoff:
   32 levels use about `600B` per 960-dimensional row and rerank about `571.2`
   rows; 64 levels use about `720B` and rerank about `135.4`; 256 levels use
@@ -418,6 +426,8 @@ Phase 3 now has three useful oracle/harness tracks:
   full-vector reranks;
 - quantized upper-gate execution, which is the current production-shaped
   vector-only executor candidate because it avoids sorting all lower bounds.
+- packed quantized upper-gate execution, which is the current storage-layout
+  candidate because it validates the same certificate using byte-coded vectors.
 
 The next development step is not to jump directly into a PostgreSQL index AM.
 The immediate gate is to turn the quantized-vector result into a physical
@@ -434,6 +444,8 @@ layout plan:
   reconstruction-error metadata;
 - start with the upper-bound gate executor shape rather than the sorted
   lower-bound oracle;
+- add a C/SIMD packed-code scan microbenchmark before moving this into a
+  PostgreSQL index AM;
 - add explain output for frontier expansions, certificates, and skipped
   regions;
 - broaden standard fixture scale beyond 500-row BEIR slices and then choose the
