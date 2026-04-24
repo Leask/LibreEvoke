@@ -302,9 +302,11 @@ clean immutable base generation, which gives the first concrete lifecycle model
 for background compaction and publish. The first C-level storage contract is
 also in place: a compacted generation can be serialized into a fixed-header
 binary segment and scanned by a native file-backed reader with matching Python
-candidate counts. The scalar-level sweep now closes the first storage-layout
-gate: 256-level scalar byte codes are the right V1 baseline because lower
-levels do not shrink the current byte-coded segment and substantially widen
-the exact-rerank frontier. The remaining Phase 0 gap is larger real-slice
-evaluation, especially arXiv and PubMed after the current remote DDL window
-finishes.
+candidate counts. The harness now also has a crash-atomic generation-store
+model: manifest replacement is the publish boundary, and interrupted writes
+recover to the old active generation. The scalar-level sweep now closes the
+first storage-layout gate: 256-level scalar byte codes are the right V1
+baseline because lower levels do not shrink the current byte-coded segment and
+substantially widen the exact-rerank frontier. The remaining Phase 0 gap is
+larger real-slice evaluation, especially arXiv and PubMed after the current
+remote DDL window finishes.

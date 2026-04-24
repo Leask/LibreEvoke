@@ -879,7 +879,10 @@ certificate source.
 - Add generationed publish. V1 models publish as immutable generation
   replacement: the old generation remains unchanged, the new generation id
   advances, delta records drop to zero, and tombstones are cleared into the
-  rebuilt base.
+  rebuilt base. The harness now also models crash-atomic file publish: segment
+  bytes are written and validated before manifest replacement, and recovery
+  keeps the old generation if a crash happens before the manifest becomes
+  active.
 - Add calibration and codebook metadata per generation. V1 keeps scalar
   quantization levels, dimensions, min/step codebook metadata, and
   reconstruction-error bounds inside the generation's base index; learned
@@ -913,7 +916,9 @@ certificate source.
 - Integrate BM25 bounds only after the vector-only certificate path is
   stable; otherwise BM25v risks hiding vector-index problems behind lexical
   candidates.
-- Add crash-safety tests.
+- Add crash-safety tests. V1 now covers crash after segment temp write, crash
+  after segment file publish but before manifest publish, and crash after
+  manifest temp write. All three recover to the old active generation.
 
 ### Phase 5: PostgreSQL Index AM
 

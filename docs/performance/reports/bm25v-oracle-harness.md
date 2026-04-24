@@ -47,6 +47,7 @@ Smoke tests:
 ```bash
 python3 scripts/test_bm25v_oracle.py
 python3 scripts/test_bm25v_segment_format.py
+python3 scripts/test_bm25v_generation_store.py
 ```
 
 Synthetic Tier 0/Tier 1 style run:
@@ -469,8 +470,10 @@ Interpretation:
   and exact delta tail into a new immutable packed-code base. The 20k GIST1M
   run rebuilt a clean 20k-row generation in about `6.72s` in the Python oracle,
   advanced the generation id from `1` to `2`, and left the new generation with
-  zero delta records. This is a lifecycle simulation, not a crash-atomic
-  PostgreSQL publish implementation.
+  zero delta records. The separate generation-store harness now models the
+  crash-atomic publish boundary: a segment file is written and validated first,
+  then the manifest is atomically replaced. Crashes before manifest replacement
+  recover to the old active generation and remove uncommitted files.
 - The V1 binary storage contract now has an executable file-backed check. The
   segment format uses a fixed 128-byte little-endian header, followed by
   `mins`, `steps`, `errors`, `doc_ids`, and packed byte `codes` arrays. On
@@ -567,6 +570,7 @@ The narrow storage prototype stage is now complete at the harness level:
 - all-query native/Python candidate-count checks;
 - preserved `.bm25vseg` output for inspection;
 - standalone segment inspector;
+- crash-atomic manifest publish/recovery model;
 - scalar-level storage tradeoff sweep.
 
 The next development step is still not to jump directly into a full PostgreSQL
@@ -574,11 +578,12 @@ index AM. The next stage should turn the harness storage contract into a
 PostgreSQL-facing design and prove the failure modes before writing catalog
 code:
 
-- design crash-atomic generation publish for segment files, including old/new
-  generation lifetime and interrupted publish recovery;
 - decide whether the first PostgreSQL prototype is a diagnostic SQL function
   over an external segment file or an internal relation-backed storage
   experiment;
+- translate the manifest publish model into PostgreSQL storage semantics,
+  including WAL/fsync expectations, old generation lifetime, and concurrent
+  reader pinning;
 - keep the exact two-pass minmax executor as the correctness reference and the
   native packed-code scan as the throughput guardrail;
 - preserve certification-failure checks as a hard correctness gate;
