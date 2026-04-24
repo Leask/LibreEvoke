@@ -13,6 +13,9 @@ Phase 0 PostgreSQL comparison report:
 Phase 0 branch-versus-main report:
 [docs/performance/reports/bm25v-main-comparison.md](docs/performance/reports/bm25v-main-comparison.md)
 
+PostgreSQL-facing prototype plan:
+[BM25v_PostgreSQL_Prototype.md](BM25v_PostgreSQL_Prototype.md)
+
 ## Purpose
 
 BM25v should not move into implementation until the benchmark and oracle layer

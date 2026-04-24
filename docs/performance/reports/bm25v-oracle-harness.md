@@ -590,9 +590,9 @@ index AM. The next stage should turn the harness storage contract into a
 PostgreSQL-facing design and prove the failure modes before writing catalog
 code:
 
-- decide whether the first PostgreSQL prototype is a diagnostic SQL function
-  over an external segment file or an internal relation-backed storage
-  experiment;
+- implement the chosen first PostgreSQL-facing prototype: a diagnostic SQL
+  function over an external segment file, as specified in
+  [`BM25v_PostgreSQL_Prototype.md`](../../../BM25v_PostgreSQL_Prototype.md);
 - translate the manifest publish model into PostgreSQL storage semantics,
   including WAL/fsync expectations, old generation lifetime, and concurrent
   reader pinning;
