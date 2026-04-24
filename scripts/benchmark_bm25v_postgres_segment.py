@@ -226,11 +226,34 @@ def run_sql(
     args: argparse.Namespace,
 ) -> dict[str, Any]:
     timings: list[float] = []
+    bytea_timings: list[float] = []
     last_rows: list[tuple[Any, ...]] = []
+    last_bytea_rows: list[tuple[Any, ...]] = []
+    segment_bytes = segment_path.read_bytes()
 
     with psycopg.connect(target) as conn:
         with conn.cursor() as cur:
             cur.execute('CREATE EXTENSION psql_bm25s')
+            cur.execute(
+                """
+                CREATE TABLE bm25v_generations (
+                    generation_id bigint PRIMARY KEY,
+                    active boolean NOT NULL,
+                    segment bytea NOT NULL,
+                    created_at timestamptz NOT NULL DEFAULT now()
+                )
+                """
+            )
+            cur.execute(
+                """
+                INSERT INTO bm25v_generations
+                    (generation_id, active, segment)
+                VALUES (%s, true, %s)
+                """,
+                (1, segment_bytes),
+            )
+            conn.commit()
+
             cur.execute(
                 """
                 SELECT *
@@ -239,6 +262,16 @@ def run_sql(
                 (str(segment_path),),
             )
             inspect = cur.fetchone()
+            cur.execute(
+                """
+                SELECT s.*
+                FROM bm25v_generations AS g
+                CROSS JOIN LATERAL
+                    psql_bm25s_bm25v_segment_inspect_bytes(g.segment) AS s
+                WHERE g.active
+                """,
+            )
+            bytea_inspect = cur.fetchone()
 
             for _ in range(args.repeats):
                 started = time.perf_counter()
@@ -256,6 +289,32 @@ def run_sql(
                 last_rows = cur.fetchall()
                 timings.append((time.perf_counter() - started) * 1000.0)
 
+            for _ in range(args.repeats):
+                started = time.perf_counter()
+                cur.execute(
+                    """
+                    SELECT
+                        q.doc_id,
+                        q.rank,
+                        q.lower_bound,
+                        q.gate,
+                        q.generation_id
+                    FROM bm25v_generations AS g
+                    CROSS JOIN LATERAL
+                        psql_bm25s_bm25v_segment_query_l2_bytes(
+                            g.segment,
+                            %s::real[],
+                            %s
+                        ) AS q
+                    WHERE g.active
+                    """,
+                    (list(query), args.k),
+                )
+                last_bytea_rows = cur.fetchall()
+                bytea_timings.append(
+                    (time.perf_counter() - started) * 1000.0
+                )
+
             cur.execute(
                 """
                 SELECT *
@@ -268,15 +327,43 @@ def run_sql(
                 (str(segment_path), list(query), args.k),
             )
             explain = cur.fetchone()
+            cur.execute(
+                """
+                SELECT e.*
+                FROM bm25v_generations AS g
+                CROSS JOIN LATERAL
+                    psql_bm25s_bm25v_segment_query_l2_explain_bytes(
+                        g.segment,
+                        %s::real[],
+                        %s
+                    ) AS e
+                WHERE g.active
+                """,
+                (list(query), args.k),
+            )
+            bytea_explain = cur.fetchone()
 
     return {
-        'candidate_count': len(last_rows),
-        'doc_ids': [row[0] for row in last_rows],
-        'explain': list(explain) if explain else None,
-        'inspect': list(inspect) if inspect else None,
-        'mean_ms': sum(timings) / len(timings) if timings else 0.0,
+        'bytea': {
+            'candidate_count': len(last_bytea_rows),
+            'doc_ids': [row[0] for row in last_bytea_rows],
+            'explain': list(bytea_explain) if bytea_explain else None,
+            'inspect': list(bytea_inspect) if bytea_inspect else None,
+            'mean_ms': (
+                sum(bytea_timings) / len(bytea_timings)
+                if bytea_timings else 0.0
+            ),
+            'timings_ms': bytea_timings,
+        },
+        'file': {
+            'candidate_count': len(last_rows),
+            'doc_ids': [row[0] for row in last_rows],
+            'explain': list(explain) if explain else None,
+            'inspect': list(inspect) if inspect else None,
+            'mean_ms': sum(timings) / len(timings) if timings else 0.0,
+            'timings_ms': timings,
+        },
         'repeats': args.repeats,
-        'timings_ms': timings,
     }
 
 
@@ -316,10 +403,12 @@ def main() -> int:
             pgdiag.cleanup_database(args.admin_dsn, args.database)
 
     expected_doc_ids = [doc_id for doc_id, _ in expected]
-    sql_doc_ids = sql_result['doc_ids']
+    sql_file_doc_ids = sql_result['file']['doc_ids']
+    sql_bytea_doc_ids = sql_result['bytea']['doc_ids']
     native_candidates = native['scalar']['mean_candidates']
     success = (
-        sql_doc_ids == expected_doc_ids and
+        sql_file_doc_ids == expected_doc_ids and
+        sql_bytea_doc_ids == expected_doc_ids and
         abs(native_candidates - float(len(expected))) < 0.0001
     )
     payload = {

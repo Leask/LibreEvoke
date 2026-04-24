@@ -1,6 +1,6 @@
 # BM25v PostgreSQL Storage Plan
 
-Status: storage design gate
+Status: storage design gate with first database-owned prototype slice
 
 Branch: `bm25v`
 
@@ -146,6 +146,8 @@ It does not own storage.
 
 Use a PostgreSQL-owned relation before implementing custom index pages.
 
+Current status: first slice implemented.
+
 Recommended shape:
 
 - internal extension table or index-local catalog table;
@@ -154,13 +156,32 @@ Recommended shape:
 - MVCC-visible publish;
 - SQL function that reads from the stored generation instead of a file path.
 
+The implemented diagnostic slice adds `bytea` reader/query/explain functions
+that reuse the same strict segment parser and scanner as the external file
+prototype:
+
+- `psql_bm25s_bm25v_segment_inspect_bytes(...)`
+- `psql_bm25s_bm25v_segment_query_l2_bytes(...)`
+- `psql_bm25s_bm25v_segment_query_l2_explain_bytes(...)`
+
+The smoke test creates a temporary PostgreSQL-owned generation table, inserts
+an active generation row, verifies file and `bytea` scans match the Python
+reader, then inserts a second generation and rolls it back to prove ordinary
+MVCC keeps the uncommitted generation invisible.
+
 Completion gate:
 
-- a transaction rollback leaves no active generation;
+- a transaction rollback leaves no active generation for the rolled-back
+  generation;
 - crash during generation insert recovers to the previous active generation;
 - concurrent readers see either old or new generation, never partial bytes;
 - SQL/native/Python candidate parity remains true;
 - existing BM25 benchmark paths do not change.
+
+The current code satisfies the rollback and parity parts of this gate. Crash
+recovery and concurrent-reader checks still belong to the next storage step
+because they need a persistent extension-owned relation and publication
+protocol, not only ad hoc diagnostic SQL.
 
 ### Phase 3: Index-Relation Segment Pages
 
@@ -225,11 +246,11 @@ index AM.
 
 The next coding step should be one of:
 
-- a catalog-table `bytea` generation prototype if we want to prove PostgreSQL
-  transactional ownership first;
-- a more complete index-page design document if we decide to skip the
-  catalog-table prototype and go directly to production layout.
+- a persistent catalog-table `bytea` generation prototype if we want to prove
+  crash recovery and concurrent-reader ownership before index pages;
+- a more complete index-page design document if we decide to move directly
+  toward the production layout.
 
 The high-performance target remains index-relation segment pages, not TOASTed
-`bytea`. The `bytea` step is only justified if it reduces correctness risk
-before touching the index AM storage layer.
+`bytea`. The current `bytea` diagnostic path is justified because it reduces
+transactional-ownership risk before touching the index AM storage layer.

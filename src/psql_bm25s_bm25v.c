@@ -15,8 +15,11 @@
 #include "utils/builtins.h"
 
 PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_segment_inspect);
+PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_segment_inspect_bytes);
 PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_segment_query_l2);
+PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_segment_query_l2_bytes);
 PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_segment_query_l2_explain);
+PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_segment_query_l2_explain_bytes);
 
 #define PSQL_BM25S_BM25V_SEGMENT_MAGIC "BM25VSG1"
 #define PSQL_BM25S_BM25V_SEGMENT_HEADER_BYTES UINT32_C(128)
@@ -307,14 +310,17 @@ psql_bm25s_bm25v_validate_canonical_layout(
 }
 
 static psql_bm25s_bm25v_segment_view
-psql_bm25s_bm25v_read_segment(text *path_text)
+psql_bm25s_bm25v_parse_segment(uint8_t *data, size_t file_size)
 {
     psql_bm25s_bm25v_segment_view segment;
-    size_t file_size = 0;
     const uint8_t *header;
 
     memset(&segment, 0, sizeof(segment));
-    segment.data = psql_bm25s_bm25v_read_file(path_text, &file_size);
+    if (file_size < PSQL_BM25S_BM25V_SEGMENT_HEADER_BYTES)
+    {
+        ereport(ERROR, (errmsg("BM25v segment is too small")));
+    }
+    segment.data = data;
     segment.file_size = file_size;
     header = segment.data;
 
@@ -373,6 +379,31 @@ psql_bm25s_bm25v_read_segment(text *path_text)
 
     psql_bm25s_bm25v_validate_canonical_layout(&segment);
     return segment;
+}
+
+static psql_bm25s_bm25v_segment_view
+psql_bm25s_bm25v_read_segment(text *path_text)
+{
+    size_t file_size = 0;
+    uint8_t *data = psql_bm25s_bm25v_read_file(path_text, &file_size);
+
+    return psql_bm25s_bm25v_parse_segment(data, file_size);
+}
+
+static psql_bm25s_bm25v_segment_view
+psql_bm25s_bm25v_read_segment_bytes(bytea *segment_bytes)
+{
+    Size size;
+    uint8_t *data;
+
+    size = VARSIZE_ANY_EXHDR(segment_bytes);
+    if (size < PSQL_BM25S_BM25V_SEGMENT_HEADER_BYTES)
+    {
+        ereport(ERROR, (errmsg("BM25v segment bytea is too small")));
+    }
+    data = palloc(size);
+    memcpy(data, VARDATA_ANY(segment_bytes), size);
+    return psql_bm25s_bm25v_parse_segment(data, size);
 }
 
 static float *
@@ -773,6 +804,108 @@ psql_bm25s_bm25v_segment_inspect(PG_FUNCTION_ARGS)
 }
 
 Datum
+psql_bm25s_bm25v_segment_inspect_bytes(PG_FUNCTION_ARGS)
+{
+    FuncCallContext *funcctx;
+    psql_bm25s_bm25v_inspect_state *state;
+
+    if (SRF_IS_FIRSTCALL())
+    {
+        MemoryContext oldcontext;
+        bytea *segment_bytes = PG_GETARG_BYTEA_PP(0);
+
+        funcctx = SRF_FIRSTCALL_INIT();
+        oldcontext = MemoryContextSwitchTo(funcctx->multi_call_memory_ctx);
+        state = palloc0(sizeof(*state));
+        state->segment = psql_bm25s_bm25v_read_segment_bytes(segment_bytes);
+        pfree(state->segment.data);
+        state->segment.data = NULL;
+        funcctx->user_fctx = state;
+
+        if (get_call_result_type(fcinfo, NULL, &funcctx->tuple_desc) !=
+            TYPEFUNC_COMPOSITE)
+        {
+            ereport(ERROR, (errmsg("could not resolve result record type")));
+        }
+        BlessTupleDesc(funcctx->tuple_desc);
+        MemoryContextSwitchTo(oldcontext);
+    }
+
+    funcctx = SRF_PERCALL_SETUP();
+    state = funcctx->user_fctx;
+    if (!state->returned)
+    {
+        Datum values[17];
+        bool nulls[17] = {false};
+        HeapTuple tuple;
+        psql_bm25s_bm25v_segment_view *segment = &state->segment;
+        uint64_t code_payload_bytes = (
+            segment->base_records * segment->code_bytes_per_record
+        );
+        uint64_t full_vector_bytes = (
+            segment->base_records * segment->full_vector_bytes_per_record
+        );
+
+        values[0] = CStringGetTextDatum("bm25v_segment_v1");
+        values[1] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            segment->generation_id,
+            "generation_id"
+        ));
+        values[2] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            segment->base_records,
+            "base_records"
+        ));
+        values[3] = Int32GetDatum((int32) segment->dimensions);
+        values[4] = Int32GetDatum((int32) segment->levels);
+        values[5] = Int32GetDatum((int32) segment->code_bytes_per_record);
+        values[6] = Int32GetDatum((int32) segment->full_vector_bytes_per_record);
+        values[7] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            segment->total_bytes,
+            "total_bytes"
+        ));
+        values[8] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            code_payload_bytes,
+            "code_payload_bytes"
+        ));
+        values[9] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            full_vector_bytes,
+            "full_vector_bytes"
+        ));
+        values[10] = Float8GetDatum(full_vector_bytes == 0 ? 0.0 :
+            (double) segment->total_bytes / (double) full_vector_bytes);
+        values[11] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            segment->mins_offset,
+            "mins_offset"
+        ));
+        values[12] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            segment->steps_offset,
+            "steps_offset"
+        ));
+        values[13] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            segment->errors_offset,
+            "errors_offset"
+        ));
+        values[14] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            segment->doc_ids_offset,
+            "doc_ids_offset"
+        ));
+        values[15] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            segment->codes_offset,
+            "codes_offset"
+        ));
+        values[16] = Int32GetDatum((int32) segment->flags);
+
+        state->returned = true;
+        tuple = heap_form_tuple(funcctx->tuple_desc, values, nulls);
+        SRF_RETURN_NEXT(funcctx, HeapTupleGetDatum(tuple));
+    }
+
+    pfree(state);
+    funcctx->user_fctx = NULL;
+    SRF_RETURN_DONE(funcctx);
+}
+
+Datum
 psql_bm25s_bm25v_segment_query_l2(PG_FUNCTION_ARGS)
 {
     FuncCallContext *funcctx;
@@ -790,6 +923,79 @@ psql_bm25s_bm25v_segment_query_l2(PG_FUNCTION_ARGS)
         funcctx = SRF_FIRSTCALL_INIT();
         oldcontext = MemoryContextSwitchTo(funcctx->multi_call_memory_ctx);
         segment = psql_bm25s_bm25v_read_segment(path_text);
+        query = psql_bm25s_bm25v_read_query_vector(
+            query_array,
+            segment.dimensions
+        );
+        result = psql_bm25s_bm25v_scan_l2(&segment, query, k);
+        pfree(query);
+        pfree(segment.data);
+        funcctx->user_fctx = result;
+
+        if (get_call_result_type(fcinfo, NULL, &funcctx->tuple_desc) !=
+            TYPEFUNC_COMPOSITE)
+        {
+            ereport(ERROR, (errmsg("could not resolve result record type")));
+        }
+        BlessTupleDesc(funcctx->tuple_desc);
+        MemoryContextSwitchTo(oldcontext);
+    }
+
+    funcctx = SRF_PERCALL_SETUP();
+    result = funcctx->user_fctx;
+    if (result->pos < result->len)
+    {
+        Datum values[5];
+        bool nulls[5] = {false};
+        HeapTuple tuple;
+        size_t pos = result->pos++;
+
+        if (pos > (size_t) PG_INT32_MAX)
+        {
+            ereport(ERROR, (errmsg("BM25v result rank exceeds int4 range")));
+        }
+        values[0] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->candidates[pos].doc_id,
+            "doc_id"
+        ));
+        values[1] = Int32GetDatum((int32) pos + 1);
+        values[2] = Float4GetDatum(result->candidates[pos].lower_bound);
+        values[3] = Float4GetDatum(result->gate);
+        values[4] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->generation_id,
+            "generation_id"
+        ));
+        tuple = heap_form_tuple(funcctx->tuple_desc, values, nulls);
+        SRF_RETURN_NEXT(funcctx, HeapTupleGetDatum(tuple));
+    }
+
+    if (result->candidates != NULL)
+    {
+        pfree(result->candidates);
+    }
+    pfree(result);
+    funcctx->user_fctx = NULL;
+    SRF_RETURN_DONE(funcctx);
+}
+
+Datum
+psql_bm25s_bm25v_segment_query_l2_bytes(PG_FUNCTION_ARGS)
+{
+    FuncCallContext *funcctx;
+    psql_bm25s_bm25v_query_result *result;
+
+    if (SRF_IS_FIRSTCALL())
+    {
+        MemoryContext oldcontext;
+        bytea *segment_bytes = PG_GETARG_BYTEA_PP(0);
+        ArrayType *query_array = PG_GETARG_ARRAYTYPE_P(1);
+        int32 k = PG_GETARG_INT32(2);
+        psql_bm25s_bm25v_segment_view segment;
+        float *query;
+
+        funcctx = SRF_FIRSTCALL_INIT();
+        oldcontext = MemoryContextSwitchTo(funcctx->multi_call_memory_ctx);
+        segment = psql_bm25s_bm25v_read_segment_bytes(segment_bytes);
         query = psql_bm25s_bm25v_read_query_vector(
             query_array,
             segment.dimensions
@@ -864,6 +1070,94 @@ psql_bm25s_bm25v_segment_query_l2_explain(PG_FUNCTION_ARGS)
         funcctx = SRF_FIRSTCALL_INIT();
         oldcontext = MemoryContextSwitchTo(funcctx->multi_call_memory_ctx);
         segment = psql_bm25s_bm25v_read_segment(path_text);
+        query = psql_bm25s_bm25v_read_query_vector(
+            query_array,
+            segment.dimensions
+        );
+        result = psql_bm25s_bm25v_scan_l2(&segment, query, k);
+        state = palloc0(sizeof(*state));
+        state->result = *result;
+        pfree(query);
+        pfree(segment.data);
+        pfree(result);
+        funcctx->user_fctx = state;
+
+        if (get_call_result_type(fcinfo, NULL, &funcctx->tuple_desc) !=
+            TYPEFUNC_COMPOSITE)
+        {
+            ereport(ERROR, (errmsg("could not resolve result record type")));
+        }
+        BlessTupleDesc(funcctx->tuple_desc);
+        MemoryContextSwitchTo(oldcontext);
+    }
+
+    funcctx = SRF_PERCALL_SETUP();
+    state = funcctx->user_fctx;
+    if (!state->returned)
+    {
+        Datum values[9];
+        bool nulls[9] = {false};
+        HeapTuple tuple;
+        psql_bm25s_bm25v_query_result *result = &state->result;
+
+        values[0] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->generation_id,
+            "generation_id"
+        ));
+        values[1] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->scanned_records,
+            "scanned_records"
+        ));
+        values[2] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->len,
+            "candidate_records"
+        ));
+        values[3] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->compressed_bytes_scanned,
+            "compressed_bytes_scanned"
+        ));
+        values[4] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->full_vector_bytes_rerank,
+            "full_vector_bytes_rerank"
+        ));
+        values[5] = Float4GetDatum(result->gate);
+        values[6] = CStringGetTextDatum("scalar");
+        values[7] = CStringGetTextDatum("upper-lower-bound");
+        values[8] = CStringGetTextDatum("full-segment-scan");
+
+        state->returned = true;
+        tuple = heap_form_tuple(funcctx->tuple_desc, values, nulls);
+        SRF_RETURN_NEXT(funcctx, HeapTupleGetDatum(tuple));
+    }
+
+    if (state->result.candidates != NULL)
+    {
+        pfree(state->result.candidates);
+    }
+    pfree(state);
+    funcctx->user_fctx = NULL;
+    SRF_RETURN_DONE(funcctx);
+}
+
+Datum
+psql_bm25s_bm25v_segment_query_l2_explain_bytes(PG_FUNCTION_ARGS)
+{
+    FuncCallContext *funcctx;
+    psql_bm25s_bm25v_explain_state *state;
+
+    if (SRF_IS_FIRSTCALL())
+    {
+        MemoryContext oldcontext;
+        bytea *segment_bytes = PG_GETARG_BYTEA_PP(0);
+        ArrayType *query_array = PG_GETARG_ARRAYTYPE_P(1);
+        int32 k = PG_GETARG_INT32(2);
+        psql_bm25s_bm25v_segment_view segment;
+        float *query;
+        psql_bm25s_bm25v_query_result *result;
+
+        funcctx = SRF_FIRSTCALL_INIT();
+        oldcontext = MemoryContextSwitchTo(funcctx->multi_call_memory_ctx);
+        segment = psql_bm25s_bm25v_read_segment_bytes(segment_bytes);
         query = psql_bm25s_bm25v_read_query_vector(
             query_array,
             segment.dimensions

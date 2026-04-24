@@ -525,17 +525,23 @@ Interpretation:
   superuser-only `psql_bm25s_bm25v_segment_inspect(...)`,
   `psql_bm25s_bm25v_segment_query_l2(...)`, and
   `psql_bm25s_bm25v_segment_query_l2_explain(...)` over an external
-  `.bm25vseg` file. `scripts/test_bm25v_postgres_diagnostic.py` creates an
-  isolated local PostgreSQL database, installs the extension, generates a
-  temporary segment, and verifies SQL output against a Python reader over the
-  same segment.
+  `.bm25vseg` file. The same parser/scanner is now exposed through
+  `psql_bm25s_bm25v_segment_inspect_bytes(...)`,
+  `psql_bm25s_bm25v_segment_query_l2_bytes(...)`, and
+  `psql_bm25s_bm25v_segment_query_l2_explain_bytes(...)` for
+  PostgreSQL-owned `bytea` segment payloads.
+  `scripts/test_bm25v_postgres_diagnostic.py` creates an isolated local
+  PostgreSQL database, installs the extension, generates a temporary segment,
+  verifies SQL output against a Python reader over the same segment, and checks
+  that a rolled-back generation row stays invisible.
 - The repeatable SQL/native/Python parity benchmark is now recorded in
   `docs/performance/data/diagnostics/bm25v-postgres-segment-current.json`.
   The current 4096-row, 64-dim run reports `success=true`: Python, native C,
-  and SQL all return `25` candidates; SQL averages about `0.71ms`, native
-  scalar about `0.26ms`, and native NEON about `0.12ms`. This confirms the SQL
-  diagnostic layer is functionally aligned with the serialized segment
-  contract, while preserving native scan as the throughput guardrail.
+  SQL file, and SQL `bytea` all return `25` candidates; SQL file averages
+  about `0.74ms`, SQL `bytea` about `0.65ms`, native scalar about `0.27ms`,
+  and native NEON about `0.12ms`. This confirms the SQL diagnostic layer is
+  functionally aligned with both serialized segment contracts, while
+  preserving native scan as the throughput guardrail.
 - The current scalar-level sweep shows the storage/precision tradeoff. On the
   GIST1M 20k slice, all tested levels preserved exact vector top-k with zero
   certification failures, but lower levels widened the exact-rerank frontier:
@@ -621,14 +627,15 @@ The narrow storage prototype stage is now complete at the harness level:
 - scalar-level storage tradeoff sweep.
 
 The next development step is still not to jump directly into a full PostgreSQL
-index AM. The external-segment diagnostic SQL prototype now proves the first
-extension ABI shape and has a repeatable parity/timing artifact, but
-relation-backed storage still needs its own design gate before catalog code:
+index AM. The external-segment and `bytea` diagnostic SQL prototypes now prove
+the first extension ABI shape and have a repeatable parity/timing artifact,
+but relation-backed storage still needs a persistent ownership gate before
+index-relation pages:
 
 - run the diagnostic SQL parity benchmark on a larger fixture-backed segment
   once the local machine is quiet enough for stable timing;
-- translate the manifest publish model into PostgreSQL storage semantics,
-  as scoped in
+- test persistent PostgreSQL-owned generation rows for crash recovery and
+  concurrent reader visibility, as scoped in
   [`BM25v_PostgreSQL_Storage.md`](../../../BM25v_PostgreSQL_Storage.md);
 - keep the exact two-pass minmax executor as the correctness reference and the
   native packed-code scan as the throughput guardrail;

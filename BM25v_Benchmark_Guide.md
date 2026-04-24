@@ -204,13 +204,15 @@ Current implementation status:
   crash-recovery scenarios as a diagnostics artifact; the current run reports
   `success=true` for normal replacement and all three simulated crash points;
 - `scripts/test_bm25v_postgres_diagnostic.py` validates the first
-  PostgreSQL-facing diagnostic SQL surface over an external `.bm25vseg` file;
-  it creates an isolated local database, installs the extension, and checks
+  PostgreSQL-facing diagnostic SQL surface over both an external `.bm25vseg`
+  file and a `bytea` segment stored in a temporary generation table; it creates
+  an isolated local database, installs the extension, and checks
   inspect/query/explain output against a Python reader over the same segment;
 - `scripts/benchmark_bm25v_postgres_segment.py` records the same external
-  segment path as a repeatable JSON artifact. The current 4096-row, 64-dim run
-  reports `success=true`: Python, native C, and SQL all return `25`
-  candidates; SQL averages about `0.71ms`, native scalar about `0.26ms`, and
+  and `bytea` segment paths as a repeatable JSON artifact. The current
+  4096-row, 64-dim run reports `success=true`: Python, native C, SQL file,
+  and SQL `bytea` all return `25` candidates; SQL file averages about
+  `0.74ms`, SQL `bytea` about `0.65ms`, native scalar about `0.27ms`, and
   native NEON about `0.12ms`;
 - a scalar-level sweep runner is implemented; on GIST1M 20k all tested levels
   kept zero certification failures, but 32/64/128 levels increased exact

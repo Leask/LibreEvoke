@@ -1,6 +1,6 @@
 # BM25v PostgreSQL-Facing Prototype Plan
 
-Status: first diagnostic SQL prototype implemented
+Status: external and `bytea` diagnostic SQL prototypes implemented
 
 Branch: `bm25v`
 
@@ -37,6 +37,11 @@ It should not yet answer:
 
 Those are the next layer, after the diagnostic SQL prototype proves the native
 scan and SQL ABI shape.
+
+The first external-file prototype is now complemented by a narrow `bytea`
+prototype. The `bytea` functions do not define the final storage layout; they
+prove that PostgreSQL-owned bytes can flow through the same parser, scanner,
+and SQL rowset contract without relying on server filesystem reads.
 
 ## Why External Segment First
 
@@ -132,6 +137,21 @@ Expected diagnostics:
 - certificate state;
 - stop reason.
 
+The same row shapes are available for database-owned bytes:
+
+```sql
+SELECT *
+FROM psql_bm25s_bm25v_segment_query_l2_bytes(
+    segment_bytes,
+    ARRAY[... ]::real[],
+    10
+);
+```
+
+The `_bytes` inspect/query/explain functions accept a canonical V1 segment
+payload stored in `bytea`. They are used by the storage prototype harness to
+model an active generation table under normal PostgreSQL MVCC.
+
 ## Security And Deployment Constraints
 
 External segment access must not become an unrestricted file-read primitive.
@@ -198,14 +218,17 @@ This stage is complete at the first smoke-test level:
   stop reason.
 - `scripts/test_bm25v_postgres_diagnostic.py` creates an isolated local
   PostgreSQL database, installs the extension, generates a temporary segment,
-  and checks SQL output against a Python reader over the same segment file.
+  checks SQL output against a Python reader over the same segment file, then
+  checks the `bytea` path through a temporary generation table.
 - `scripts/benchmark_bm25v_postgres_segment.py` records repeatable
-  SQL/native/Python parity and timing for the same external segment contract.
+  SQL/native/Python parity and timing for both external-file and `bytea`
+  segment contracts.
 - Invalid or non-canonical segments are rejected by both the Python validator
   and the SQL diagnostic reader.
 - The implementation is optional and does not affect existing BM25 paths.
 
 Only after this gate should BM25v move toward relation-backed storage or a
-physical index AM. The next PostgreSQL-facing step is to run the diagnostic
-benchmark on larger fixture-backed segments and then design relation-backed
-storage semantics.
+physical index AM. The next PostgreSQL-facing step is to either make the
+`bytea` generation table persistent enough to test crash recovery and
+concurrent readers, or move the same immutable generation contract into an
+index-relation page design.

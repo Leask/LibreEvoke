@@ -197,10 +197,51 @@ def run_sql_check(
     k: int,
 ) -> None:
     expected, expected_gate = expected_candidates(segment_path, query, k)
+    segment_bytes = segment_path.read_bytes()
 
     with psycopg.connect(target) as conn:
         with conn.cursor() as cur:
             cur.execute('CREATE EXTENSION psql_bm25s')
+            cur.execute(
+                """
+                CREATE TABLE bm25v_generations (
+                    generation_id bigint PRIMARY KEY,
+                    active boolean NOT NULL,
+                    segment bytea NOT NULL,
+                    created_at timestamptz NOT NULL DEFAULT now()
+                )
+                """
+            )
+            cur.execute(
+                """
+                INSERT INTO bm25v_generations
+                    (generation_id, active, segment)
+                VALUES (%s, true, %s)
+                """,
+                (1, segment_bytes),
+            )
+            conn.commit()
+
+            cur.execute(
+                """
+                INSERT INTO bm25v_generations
+                    (generation_id, active, segment)
+                VALUES (%s, true, %s)
+                """,
+                (2, segment_bytes),
+            )
+            conn.rollback()
+
+            cur.execute(
+                """
+                SELECT count(*)
+                FROM bm25v_generations
+                WHERE generation_id = 2
+                """
+            )
+            if cur.fetchone() != (0,):
+                raise AssertionError('rolled-back generation became visible')
+
             cur.execute(
                 """
                 SELECT generation_id, base_records, dimensions, levels
@@ -211,6 +252,21 @@ def run_sql_check(
             inspect = cur.fetchone()
             if inspect != (1, docs, 3, 256):
                 raise AssertionError(f'unexpected inspect row: {inspect!r}')
+
+            cur.execute(
+                """
+                SELECT s.generation_id, s.base_records, s.dimensions, s.levels
+                FROM bm25v_generations AS g
+                CROSS JOIN LATERAL
+                    psql_bm25s_bm25v_segment_inspect_bytes(g.segment) AS s
+                WHERE g.active
+                """,
+            )
+            inspect_bytes = cur.fetchone()
+            if inspect_bytes != inspect:
+                raise AssertionError(
+                    f'unexpected bytea inspect row: {inspect_bytes!r}'
+                )
 
             cur.execute(
                 """
@@ -231,6 +287,23 @@ def run_sql_check(
 
             cur.execute(
                 """
+                SELECT q.doc_id, q.rank, q.lower_bound, q.gate, q.generation_id
+                FROM bm25v_generations AS g
+                CROSS JOIN LATERAL psql_bm25s_bm25v_segment_query_l2_bytes(
+                    g.segment,
+                    %s::real[],
+                    %s
+                ) AS q
+                WHERE g.active
+                """,
+                (list(query), k),
+            )
+            byte_rows = cur.fetchall()
+            if byte_rows != rows:
+                raise AssertionError('bytea BM25v query differs from file path')
+
+            cur.execute(
+                """
                 SELECT scanned_records, candidate_records, stop_reason
                 FROM psql_bm25s_bm25v_segment_query_l2_explain(
                     %s,
@@ -243,6 +316,26 @@ def run_sql_check(
             explain = cur.fetchone()
             if explain != (docs, len(expected), 'full-segment-scan'):
                 raise AssertionError(f'unexpected explain row: {explain!r}')
+
+            cur.execute(
+                """
+                SELECT scanned_records, candidate_records, stop_reason
+                FROM bm25v_generations AS g
+                CROSS JOIN LATERAL
+                    psql_bm25s_bm25v_segment_query_l2_explain_bytes(
+                        g.segment,
+                        %s::real[],
+                        %s
+                    )
+                WHERE g.active
+                """,
+                (list(query), k),
+            )
+            byte_explain = cur.fetchone()
+            if byte_explain != explain:
+                raise AssertionError(
+                    f'unexpected bytea explain row: {byte_explain!r}'
+                )
 
 
 def main() -> int:

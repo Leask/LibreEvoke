@@ -95,14 +95,19 @@ Hybrid fusion accepts generic candidate rows and therefore does not require
 ## Experimental BM25v Segment Diagnostics
 
 These functions are part of the BM25v engineering harness, not the stable BM25
-retrieval API. They are superuser-only because they read external segment
-files from the server filesystem.
+retrieval API. The file-path variants are superuser-only because they read
+external segment files from the server filesystem. The `_bytes` variants read
+caller-supplied `bytea` payloads and support the database-owned storage
+prototype.
 
 | Function | Parameters | Returns | Purpose | Scope |
 |---|---|---|---|---|
 | `psql_bm25s_bm25v_segment_inspect` | `(segment_path text)` | `TABLE(format text, generation_id int8, base_records int8, dimensions int4, levels int4, code_bytes_per_record int4, full_vector_bytes_per_record int4, total_bytes int8, code_payload_bytes int8, full_vector_bytes int8, segment_to_full_vector_ratio float8, mins_offset int8, steps_offset int8, errors_offset int8, doc_ids_offset int8, codes_offset int8, flags int4)` | Validate and report a canonical V1 `.bm25vseg` file. | BM25v diagnostics. |
+| `psql_bm25s_bm25v_segment_inspect_bytes` | `(segment_bytes bytea)` | `TABLE(format text, generation_id int8, base_records int8, dimensions int4, levels int4, code_bytes_per_record int4, full_vector_bytes_per_record int4, total_bytes int8, code_payload_bytes int8, full_vector_bytes int8, segment_to_full_vector_ratio float8, mins_offset int8, steps_offset int8, errors_offset int8, doc_ids_offset int8, codes_offset int8, flags int4)` | Validate and report a canonical V1 segment stored as `bytea`. | BM25v DB-owned prototype. |
 | `psql_bm25s_bm25v_segment_query_l2` | `(segment_path text, query_vector real[], k int4 = 10)` | `TABLE(doc_id int8, rank int4, lower_bound real, gate real, generation_id int8)` | Run the V1 upper-gate L2 candidate scan over an external segment. | BM25v diagnostics. |
+| `psql_bm25s_bm25v_segment_query_l2_bytes` | `(segment_bytes bytea, query_vector real[], k int4 = 10)` | `TABLE(doc_id int8, rank int4, lower_bound real, gate real, generation_id int8)` | Run the V1 upper-gate L2 candidate scan over a `bytea` segment. | BM25v DB-owned prototype. |
 | `psql_bm25s_bm25v_segment_query_l2_explain` | `(segment_path text, query_vector real[], k int4 = 10)` | `TABLE(generation_id int8, scanned_records int8, candidate_records int8, compressed_bytes_scanned int8, full_vector_bytes_rerank int8, gate real, path text, certificate_state text, stop_reason text)` | Explain candidate-count, byte-count, gate, and certificate state for the diagnostic scan. | BM25v diagnostics. |
+| `psql_bm25s_bm25v_segment_query_l2_explain_bytes` | `(segment_bytes bytea, query_vector real[], k int4 = 10)` | `TABLE(generation_id int8, scanned_records int8, candidate_records int8, compressed_bytes_scanned int8, full_vector_bytes_rerank int8, gate real, path text, certificate_state text, stop_reason text)` | Explain candidate-count, byte-count, gate, and certificate state for a `bytea` segment scan. | BM25v DB-owned prototype. |
 
 ## Index Maintenance / Operational Diagnostics
 
