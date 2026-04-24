@@ -16,6 +16,9 @@ Phase 0 branch-versus-main report:
 PostgreSQL-facing prototype plan:
 [BM25v_PostgreSQL_Prototype.md](BM25v_PostgreSQL_Prototype.md)
 
+PostgreSQL storage plan:
+[BM25v_PostgreSQL_Storage.md](BM25v_PostgreSQL_Storage.md)
+
 ## Purpose
 
 BM25v should not move into implementation until the benchmark and oracle layer

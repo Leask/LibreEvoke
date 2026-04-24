@@ -628,8 +628,8 @@ relation-backed storage still needs its own design gate before catalog code:
 - run the diagnostic SQL parity benchmark on a larger fixture-backed segment
   once the local machine is quiet enough for stable timing;
 - translate the manifest publish model into PostgreSQL storage semantics,
-  including WAL/fsync expectations, old generation lifetime, and concurrent
-  reader pinning;
+  as scoped in
+  [`BM25v_PostgreSQL_Storage.md`](../../../BM25v_PostgreSQL_Storage.md);
 - keep the exact two-pass minmax executor as the correctness reference and the
   native packed-code scan as the throughput guardrail;
 - preserve certification-failure checks as a hard correctness gate;

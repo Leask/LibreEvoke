@@ -13,6 +13,9 @@ Benchmark/oracle guide: [BM25v_Benchmark_Guide.md](BM25v_Benchmark_Guide.md)
 PostgreSQL-facing prototype plan:
 [BM25v_PostgreSQL_Prototype.md](BM25v_PostgreSQL_Prototype.md)
 
+PostgreSQL storage plan:
+[BM25v_PostgreSQL_Storage.md](BM25v_PostgreSQL_Storage.md)
+
 ## Purpose
 
 BM25v is an exploratory next-generation PostgreSQL index design for RAG

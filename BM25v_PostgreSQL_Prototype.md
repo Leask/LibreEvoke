@@ -6,6 +6,8 @@ Branch: `bm25v`
 
 Related design: [BM25v Design](BM25v_Design.md)
 
+Storage follow-up: [BM25v PostgreSQL Storage](BM25v_PostgreSQL_Storage.md)
+
 ## Decision
 
 The first PostgreSQL-facing BM25v prototype should be a diagnostic SQL surface
