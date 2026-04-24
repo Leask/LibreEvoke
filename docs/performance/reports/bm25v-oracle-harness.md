@@ -271,6 +271,22 @@ Phase 3 standard-fixture validation:
   SCIDOCS scored `450.0 / 500.0`, and Quora scored `438.4 / 500.0`;
   each run reported recall `1.0000` and certification failure count `0`.
 
+Phase 3 fixed-normalization block metadata run:
+
+- synthetic command: `python3 scripts/benchmark_bm25v_oracle.py --dataset-mode synthetic --docs 2000 --query-limit 20 --candidate-ks 20,50,100 --repeats 5 --include-buffered-internal-fusion --include-block-bound-executor --include-fixed-block-bound-executor --include-fixed-internal-fusion --block-size 128 --output-detail summary --output /tmp/bm25v_phase3_fixed_block_bound_2k.json`
+- synthetic fixed-contract recall: `1.0000`
+- synthetic minmax-oracle recall: `0.9800`
+- synthetic fixed block-bound mean latency: `3.4046 ms`
+- synthetic fixed block-bound mean scored documents: `528.2 / 984.8`
+- synthetic fixed block-bound certification failure count: `0`
+- SciFact+BGE-M3 fixed-contract recall: `1.0000`
+- SciFact+BGE-M3 minmax-oracle recall: `0.7920`
+- SciFact+BGE-M3 mean scored documents: `497.44 / 500.0`
+- GIST1M 5k exact-scan vector bound: recall `1.0000`, scored
+  `1947.2 / 5000.0`, certification failure count `0`
+- GIST1M 5k L2 centroid/radius vector bound: recall `1.0000`, scored
+  `5000.0 / 5000.0`, certification failure count `0`
+
 Interpretation:
 
 - The internal-fusion prototype proves the exact top-k contract without fixed
@@ -323,6 +339,15 @@ Interpretation:
   prunes more aggressively, reducing exact rerank rows to about 40% of the
   filtered set. These runs are still Python-bound and should not be used as
   final latency estimates for a physical index.
+- The fixed-normalization block metadata executor proves a no-global-minmax
+  certificate path. It is exact relative to the fixed-normalization oracle, but
+  it is not equivalent to the minmax oracle on all hybrid workloads. This keeps
+  fixed normalization in the experimental/alternate-contract lane rather than
+  making it the default ranking contract.
+- The L2 centroid/radius vector bound is safe but too loose on the GIST slice:
+  it certifies only after scoring every row. A production vector layer needs
+  tighter segment metadata, likely IVF/cell bounds, graph frontier bounds, or
+  codebook/quantization error bounds.
 
 ## Current Limitations
 
@@ -349,6 +374,9 @@ Interpretation:
 - The block-bound executor also uses query-global normalization ranges from the
   harness. A production index needs generation, segment, or block-maintained
   safe ranges before this can become cheap enough for the index AM hot path.
+- The fixed-normalization metadata executor removes the global minmax range
+  dependency, but its ranking contract can differ from minmax and its current
+  vector metadata bound is not tight enough for production pruning.
 - Current smoke coverage checks source-frontier-bound certification across
   multiple deterministic seeds, and block-bound certification now has the same
   smoke coverage. Larger standard datasets are still needed before treating
@@ -369,4 +397,6 @@ to move block certificates closer to a real index representation:
 - add explain output for frontier expansions, certificates, and skipped
   regions;
 - broaden standard fixture scale beyond 500-row BEIR slices and then choose the
-  first C-level physical representation.
+  first C-level physical representation;
+- design a tighter vector-bound source before treating fixed block metadata as
+  the first physical implementation target.

@@ -308,6 +308,80 @@ def test_block_bound_certification_across_seeds() -> None:
             )
 
 
+def test_fixed_block_bound_executor_matches_fixed_oracle() -> None:
+    docs = oracle.make_fixture(320, oracle.DEFAULT_SEED)
+    stats = oracle.build_bm25_stats(docs)
+    metadata = oracle.build_block_metadata_index(docs, stats, block_size=32)
+    for query in oracle.make_queries(10):
+        fixed_exact = oracle.fixed_oracle(
+            docs,
+            query,
+            stats,
+            oracle.DEFAULT_VECTOR_METRIC,
+        )
+        block_result = oracle.fixed_block_bound_executor(
+            metadata,
+            query,
+            stats,
+            oracle.DEFAULT_VECTOR_METRIC,
+        )
+        candidate = oracle.block_bound_candidate(block_result)
+        metrics = oracle.quality_metrics(fixed_exact, candidate)
+
+        assert_true(
+            metrics['oracle_miss_count'] == 0,
+            'fixed block-bound executor should match fixed oracle',
+        )
+        assert_true(
+            block_result.certified,
+            'fixed block-bound executor should report a certificate',
+        )
+        assert_true(
+            metadata.build_ms >= 0.0,
+            'block metadata build time should be recorded',
+        )
+
+
+def test_fixed_block_bound_vector_only_l2_order() -> None:
+    docs = [
+        oracle.Document(1, (), (), (0.0, 0.0), 2024, 'vector'),
+        oracle.Document(2, (), (), (1.0, 1.0), 2024, 'vector'),
+        oracle.Document(3, (), (), (3.0, 3.0), 2024, 'vector'),
+    ]
+    query = oracle.QuerySpec(
+        name='fixed_block_l2',
+        query_tokens=(),
+        query_vector=(1.2, 1.2),
+        bm25_weight=0.0,
+        vector_weight=1.0,
+        k=2,
+    )
+    stats = oracle.build_bm25_stats(docs)
+    metadata = oracle.build_block_metadata_index(docs, stats, block_size=2)
+    block_result = oracle.fixed_block_bound_executor(
+        metadata,
+        query,
+        stats,
+        'l2',
+    )
+
+    assert_true(
+        [hit.doc_id for hit in block_result.hits] == [2, 1],
+        'fixed block-bound l2 path should preserve nearest-neighbor order',
+    )
+    centroid_result = oracle.fixed_block_bound_executor(
+        metadata,
+        query,
+        stats,
+        'l2',
+        vector_bound_mode='l2-centroid-radius',
+    )
+    assert_true(
+        [hit.doc_id for hit in centroid_result.hits] == [2, 1],
+        'centroid/radius l2 bound should preserve nearest-neighbor order',
+    )
+
+
 def test_filtered_query_contract() -> None:
     docs = oracle.make_fixture(200, oracle.DEFAULT_SEED)
     stats = oracle.build_bm25_stats(docs)
@@ -335,6 +409,7 @@ def test_benchmark_payload_is_json_safe() -> None:
         repeats=2,
         vector_metric=oracle.DEFAULT_VECTOR_METRIC,
         include_block_bound_executor=True,
+        include_fixed_block_bound_executor=True,
         block_size=32,
     )
 
@@ -344,6 +419,10 @@ def test_benchmark_payload_is_json_safe() -> None:
     assert_true(
         'block_bound_executor' in result,
         'missing block-bound executor section',
+    )
+    assert_true(
+        'fixed_block_bound_executor' in result,
+        'missing fixed block-bound executor section',
     )
 
     payload = {
@@ -808,6 +887,8 @@ def main() -> None:
     test_frontier_state_matches_candidate_window()
     test_block_bound_executor_matches_exact_oracle()
     test_block_bound_certification_across_seeds()
+    test_fixed_block_bound_executor_matches_fixed_oracle()
+    test_fixed_block_bound_vector_only_l2_order()
     test_filtered_query_contract()
     test_benchmark_payload_is_json_safe()
     test_fixture_jsonl_vector_only_path()

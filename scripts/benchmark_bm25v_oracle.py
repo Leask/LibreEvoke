@@ -54,6 +54,8 @@ VALID_VECTOR_METRICS = {'cosine', 'l2', 'ip'}
 DEFAULT_OUTPUT_DETAIL = 'full'
 VALID_OUTPUT_DETAILS = ('full', 'summary')
 DEFAULT_BM25_FIXED_PIVOT = 8.0
+DEFAULT_BLOCK_VECTOR_BOUND_MODE = 'exact-scan'
+VALID_BLOCK_VECTOR_BOUND_MODES = ('exact-scan', 'l2-centroid-radius')
 BM25V_BUFFERED_RECORD_BYTES = 64
 BM25V_TOPK_HEAP_ENTRY_BYTES = 32
 
@@ -208,6 +210,24 @@ class BlockBoundResult:
 
 
 @dataclass(frozen=True)
+class BlockMetadata:
+    block_id: int
+    docs: tuple[Document, ...]
+    title_term_upper: dict[str, float]
+    body_term_upper: dict[str, float]
+    vector_centroid: tuple[float, ...]
+    vector_radius: float
+
+
+@dataclass(frozen=True)
+class BlockMetadataIndex:
+    block_size: int
+    scanned_documents: int
+    blocks: tuple[BlockMetadata, ...]
+    build_ms: float
+
+
+@dataclass(frozen=True)
 class InternalFusionResult:
     query_name: str
     k: int
@@ -352,6 +372,25 @@ def bm25_field_score(
         norm = tf + k1 * (1.0 - b + b * doc_len / field_stats.avgdl)
         score += idf * (tf * (k1 + 1.0)) / norm
     return score
+
+
+def bm25_term_contribution(
+    term_freq: int,
+    doc_len: int,
+    token: str,
+    field_stats: FieldStats,
+    num_docs: int,
+    k1: float = 1.5,
+    b: float = 0.75,
+) -> float:
+    if term_freq <= 0 or doc_len <= 0 or field_stats.avgdl <= 0.0:
+        return 0.0
+    idf = bm25_idf(num_docs, field_stats.dfs.get(token, 0))
+    norm = (
+        term_freq +
+        k1 * (1.0 - b + b * float(doc_len) / field_stats.avgdl)
+    )
+    return idf * (term_freq * (k1 + 1.0)) / norm
 
 
 def bm25_components(
@@ -932,6 +971,85 @@ def internal_fusion_fixed(
         scored_documents=scored_documents,
         exact_rerank_count=scored_documents,
         passes=1,
+    )
+
+
+def make_fixed_hit_from_raw_components(
+    doc: Document,
+    query: QuerySpec,
+    bm25_score: float,
+    vector_score: float,
+    title_score: float,
+    body_score: float,
+    vector_metric: str,
+    bm25_pivot: float,
+) -> Hit:
+    bm25_norm = fixed_bm25_norm(bm25_score, bm25_pivot)
+    vector_norm = fixed_vector_norm(vector_score, vector_metric)
+    final_score = (
+        query.bm25_weight * bm25_norm +
+        query.vector_weight * vector_norm
+    )
+    return Hit(
+        doc_id=doc.doc_id,
+        score=final_score,
+        bm25_score=bm25_score,
+        vector_score=vector_score,
+        bm25_norm=bm25_norm,
+        vector_norm=vector_norm,
+        title_score=title_score,
+        body_score=body_score,
+        year=doc.year,
+        category=doc.category,
+    )
+
+
+def fixed_oracle(
+    docs: list[Document],
+    query: QuerySpec,
+    stats: Bm25Stats,
+    vector_metric: str,
+    bm25_pivot: float = DEFAULT_BM25_FIXED_PIVOT,
+) -> QueryResult:
+    started = time.perf_counter()
+    lexical_enabled = has_lexical_component(query)
+    vector_enabled = has_vector_component(query)
+    all_hits: list[Hit] = []
+
+    for doc in docs:
+        if not passes_filter(doc, query):
+            continue
+        bm25_score, vector_score, title_score, body_score = (
+            raw_components_for_doc(
+                doc,
+                query,
+                stats,
+                vector_metric,
+                lexical_enabled=lexical_enabled,
+                vector_enabled=vector_enabled,
+            )
+        )
+        all_hits.append(
+            make_fixed_hit_from_raw_components(
+                doc,
+                query,
+                bm25_score,
+                vector_score,
+                title_score,
+                body_score,
+                vector_metric,
+                bm25_pivot,
+            )
+        )
+
+    ranked = rank_hits(all_hits)
+    elapsed_ms = (time.perf_counter() - started) * 1000.0
+    return QueryResult(
+        query_name=query.name,
+        k=query.k,
+        hits=ranked[:query.k],
+        all_hits=ranked,
+        elapsed_ms=elapsed_ms,
     )
 
 
@@ -1549,6 +1667,299 @@ def block_bound_executor(
         skipped_block_upper_bounds=skipped_block_upper_bounds,
         scanned_documents=state.scanned_documents,
         filtered_documents=state.filtered_count,
+        scored_documents=docs_scored,
+        exact_rerank_count=docs_scored,
+        frontier_upper_bound=frontier_upper_bound,
+        topk_threshold=topk_threshold,
+        certified=True,
+        stop_reason=stop_reason,
+    )
+
+
+def update_term_upper(
+    term_upper: dict[str, float],
+    tokens: tuple[str, ...],
+    field_stats: FieldStats,
+    num_docs: int,
+) -> None:
+    if not tokens:
+        return
+    term_freqs: dict[str, int] = {}
+    for token in tokens:
+        term_freqs[token] = term_freqs.get(token, 0) + 1
+    doc_len = len(tokens)
+    for token, term_freq in term_freqs.items():
+        contribution = bm25_term_contribution(
+            term_freq,
+            doc_len,
+            token,
+            field_stats,
+            num_docs,
+        )
+        term_upper[token] = max(term_upper.get(token, 0.0), contribution)
+
+
+def vector_centroid(docs: tuple[Document, ...]) -> tuple[float, ...]:
+    if not docs:
+        return ()
+    dim = len(docs[0].vector)
+    if dim == 0:
+        return ()
+    sums = [0.0] * dim
+    for doc in docs:
+        for index, value in enumerate(doc.vector):
+            sums[index] += value
+    scale = 1.0 / len(docs)
+    return tuple(value * scale for value in sums)
+
+
+def vector_radius(
+    docs: tuple[Document, ...],
+    centroid: tuple[float, ...],
+) -> float:
+    if not docs or not centroid:
+        return 0.0
+    return max(
+        vector_raw_value(doc.vector, centroid, 'l2')
+        for doc in docs
+    )
+
+
+def build_block_metadata_index(
+    docs: list[Document],
+    stats: Bm25Stats,
+    block_size: int,
+) -> BlockMetadataIndex:
+    started = time.perf_counter()
+    block_size = max(block_size, 1)
+    active = active_documents(docs)
+    blocks: list[BlockMetadata] = []
+    for block_id, start in enumerate(range(0, len(active), block_size)):
+        block_docs = tuple(active[start:start + block_size])
+        title_term_upper: dict[str, float] = {}
+        body_term_upper: dict[str, float] = {}
+        for doc in block_docs:
+            update_term_upper(
+                title_term_upper,
+                doc.title_tokens,
+                stats.fields['title'],
+                stats.num_docs,
+            )
+            update_term_upper(
+                body_term_upper,
+                doc.body_tokens,
+                stats.fields['body'],
+                stats.num_docs,
+            )
+        centroid = vector_centroid(block_docs)
+        radius = vector_radius(block_docs, centroid)
+        blocks.append(
+            BlockMetadata(
+                block_id=block_id,
+                docs=block_docs,
+                title_term_upper=title_term_upper,
+                body_term_upper=body_term_upper,
+                vector_centroid=centroid,
+                vector_radius=radius,
+            )
+        )
+    build_ms = (time.perf_counter() - started) * 1000.0
+    return BlockMetadataIndex(
+        block_size=block_size,
+        scanned_documents=len(docs),
+        blocks=tuple(blocks),
+        build_ms=build_ms,
+    )
+
+
+def metadata_bm25_block_upper(
+    block: BlockMetadata,
+    query: QuerySpec,
+) -> float:
+    title_upper = sum(
+        block.title_term_upper.get(token, 0.0)
+        for token in query.query_tokens
+    )
+    body_upper = sum(
+        block.body_term_upper.get(token, 0.0)
+        for token in query.query_tokens
+    )
+    return query.title_weight * title_upper + query.body_weight * body_upper
+
+
+def vector_block_raw_bound(
+    block: BlockMetadata,
+    docs: tuple[Document, ...],
+    query: QuerySpec,
+    vector_metric: str,
+    vector_higher: bool,
+    vector_bound_mode: str,
+) -> float:
+    if (
+        vector_bound_mode == 'l2-centroid-radius' and
+        validate_vector_metric(vector_metric) == 'l2'
+    ):
+        centroid_distance = vector_raw_value(
+            block.vector_centroid,
+            query.query_vector,
+            vector_metric,
+        )
+        return max(0.0, centroid_distance - block.vector_radius)
+
+    raw_values = [
+        vector_raw_value(doc.vector, query.query_vector, vector_metric)
+        for doc in docs
+    ]
+    if not raw_values:
+        return 0.0
+    return max(raw_values) if vector_higher else min(raw_values)
+
+
+def fixed_block_bound_executor(
+    metadata: BlockMetadataIndex,
+    query: QuerySpec,
+    stats: Bm25Stats,
+    vector_metric: str,
+    bm25_pivot: float = DEFAULT_BM25_FIXED_PIVOT,
+    vector_bound_mode: str = DEFAULT_BLOCK_VECTOR_BOUND_MODE,
+) -> BlockBoundResult:
+    started = time.perf_counter()
+    lexical_enabled = has_lexical_component(query)
+    vector_enabled = has_vector_component(query)
+    vector_higher = vector_metric_higher_is_better(vector_metric)
+    block_bounds: list[BlockBound] = []
+    filtered_count = 0
+
+    for block in metadata.blocks:
+        filtered_docs = tuple(
+            doc for doc in block.docs if passes_filter(doc, query)
+        )
+        filtered_count += len(filtered_docs)
+        if not filtered_docs:
+            bm25_upper = 0.0
+            vector_upper = 0.0
+        else:
+            bm25_upper = (
+                fixed_bm25_norm(
+                    metadata_bm25_block_upper(block, query),
+                    bm25_pivot,
+                )
+                if lexical_enabled
+                else 0.0
+            )
+            vector_upper = (
+                fixed_vector_norm(
+                    vector_block_raw_bound(
+                        block,
+                        filtered_docs,
+                        query,
+                        vector_metric,
+                        vector_higher,
+                        vector_bound_mode,
+                    ),
+                    vector_metric,
+                )
+                if vector_enabled
+                else 0.0
+            )
+        block_bounds.append(
+            BlockBound(
+                block_id=block.block_id,
+                docs=filtered_docs,
+                bm25_upper=bm25_upper,
+                vector_upper=vector_upper,
+                fused_upper_bound=(
+                    query.bm25_weight * bm25_upper +
+                    query.vector_weight * vector_upper
+                ),
+            )
+        )
+
+    ordered_blocks = sorted(
+        block_bounds,
+        key=lambda block: (-block.fused_upper_bound, block.block_id),
+    )
+    heap: list[tuple[tuple[float, int], Hit]] = []
+    blocks_scored = 0
+    docs_scored = 0
+    scored_block_ids: list[int] = []
+    skipped_block_ids: list[int] = []
+    scored_block_upper_bounds: list[float] = []
+    skipped_block_upper_bounds: list[float] = []
+    frontier_upper_bound: float | None = None
+    topk_threshold: float | None = None
+    stop_reason = 'all_blocks_scored'
+
+    for block_index, block in enumerate(ordered_blocks):
+        threshold = heap_topk_threshold(heap, query.k)
+        if len(heap) >= query.k and block.fused_upper_bound < threshold:
+            frontier_upper_bound = block.fused_upper_bound
+            topk_threshold = threshold
+            stop_reason = 'block_bound_certified'
+            skipped_blocks = ordered_blocks[block_index:]
+            skipped_block_ids = [item.block_id for item in skipped_blocks]
+            skipped_block_upper_bounds = [
+                item.fused_upper_bound for item in skipped_blocks
+            ]
+            break
+
+        blocks_scored += 1
+        scored_block_ids.append(block.block_id)
+        scored_block_upper_bounds.append(block.fused_upper_bound)
+        for doc in block.docs:
+            bm25_score, vector_score, title_score, body_score = (
+                raw_components_for_doc(
+                    doc,
+                    query,
+                    stats,
+                    vector_metric,
+                    lexical_enabled=lexical_enabled,
+                    vector_enabled=vector_enabled,
+                )
+            )
+            docs_scored += 1
+            hit = make_fixed_hit_from_raw_components(
+                doc,
+                query,
+                bm25_score,
+                vector_score,
+                title_score,
+                body_score,
+                vector_metric,
+                bm25_pivot,
+            )
+            heap_key = (hit.score, -doc.doc_id)
+            if len(heap) < query.k:
+                heapq.heappush(heap, (heap_key, hit))
+            elif heap_key > heap[0][0]:
+                heapq.heapreplace(heap, (heap_key, hit))
+    else:
+        topk_threshold = heap_topk_threshold(heap, query.k)
+        frontier_upper_bound = None
+        if not math.isfinite(topk_threshold):
+            topk_threshold = None
+
+    blocks_skipped = len(skipped_block_ids)
+    hits = sorted(
+        (item[1] for item in heap),
+        key=lambda hit: (-hit.score, hit.doc_id),
+    )
+    elapsed_ms = (time.perf_counter() - started) * 1000.0
+    return BlockBoundResult(
+        query_name=query.name,
+        k=query.k,
+        hits=hits,
+        elapsed_ms=elapsed_ms,
+        block_size=metadata.block_size,
+        blocks_total=len(metadata.blocks),
+        blocks_scored=blocks_scored,
+        blocks_skipped=blocks_skipped,
+        scored_block_ids=scored_block_ids,
+        skipped_block_ids=skipped_block_ids,
+        scored_block_upper_bounds=scored_block_upper_bounds,
+        skipped_block_upper_bounds=skipped_block_upper_bounds,
+        scanned_documents=metadata.scanned_documents,
+        filtered_documents=filtered_count,
         scored_documents=docs_scored,
         exact_rerank_count=docs_scored,
         frontier_upper_bound=frontier_upper_bound,
@@ -2603,11 +3014,13 @@ def run_benchmark(
     include_stable_adaptive_window: bool = False,
     include_bound_adaptive_window: bool = False,
     include_block_bound_executor: bool = False,
+    include_fixed_block_bound_executor: bool = False,
     adaptive_initial_k: int = DEFAULT_ADAPTIVE_INITIAL_K,
     adaptive_max_k: int = DEFAULT_ADAPTIVE_MAX_K,
     adaptive_growth_factor: float = DEFAULT_ADAPTIVE_GROWTH,
     adaptive_stable_rounds: int = DEFAULT_ADAPTIVE_STABLE_ROUNDS,
     block_size: int = DEFAULT_BLOCK_SIZE,
+    block_vector_bound_mode: str = DEFAULT_BLOCK_VECTOR_BOUND_MODE,
 ) -> dict[str, Any]:
     started = time.perf_counter()
     stats = build_bm25_stats(docs)
@@ -2885,6 +3298,73 @@ def run_benchmark(
             'queries': block_queries,
         }
 
+    fixed_block_payload = None
+    if include_fixed_block_bound_executor:
+        metadata = build_block_metadata_index(docs, stats, block_size)
+        fixed_block_latencies: list[float] = []
+        fixed_block_metrics: list[dict[str, Any]] = []
+        fixed_block_minmax_metrics: list[dict[str, Any]] = []
+        fixed_block_results: list[BlockBoundResult] = []
+        fixed_block_queries: dict[str, Any] = {}
+        for query in queries:
+            minmax_exact = exact_results[query.name]
+            fixed_exact = fixed_oracle(
+                docs,
+                query,
+                stats,
+                vector_metric,
+            )
+            first = fixed_block_bound_executor(
+                metadata,
+                query,
+                stats,
+                vector_metric,
+                vector_bound_mode=block_vector_bound_mode,
+            )
+            fixed_block_latencies.append(first.elapsed_ms)
+            candidate = block_bound_candidate(first)
+            metric = quality_metrics(fixed_exact, candidate)
+            minmax_metric = quality_metrics(minmax_exact, candidate)
+            fixed_block_metrics.append(metric)
+            fixed_block_minmax_metrics.append(minmax_metric)
+            fixed_block_results.append(first)
+            executor = block_bound_executor_payload(first)
+            fixed_block_queries[query.name] = {
+                'quality': metric,
+                'minmax_quality': minmax_metric,
+                'executor': executor,
+                'hits': [hit_to_dict(hit) for hit in first.hits],
+            }
+            for _ in range(max(repeats - 1, 0)):
+                repeat_result = fixed_block_bound_executor(
+                    metadata,
+                    query,
+                    stats,
+                    vector_metric,
+                    vector_bound_mode=block_vector_bound_mode,
+                )
+                fixed_block_latencies.append(repeat_result.elapsed_ms)
+        fixed_block_payload = {
+            'query': summarize_latencies(fixed_block_latencies),
+            'quality': aggregate_quality(fixed_block_metrics),
+            'minmax_quality': aggregate_quality(fixed_block_minmax_metrics),
+            'executor': aggregate_block_bound_executor(fixed_block_results),
+            'certification': aggregate_block_bound_certification(
+                fixed_block_results,
+                fixed_block_metrics,
+            ),
+            'metadata': {
+                'block_size': metadata.block_size,
+                'blocks_total': len(metadata.blocks),
+                'build_ms': metadata.build_ms,
+                'normalization': 'fixed_monotonic',
+                'bm25_pivot': DEFAULT_BM25_FIXED_PIVOT,
+                'lexical_bound_source': 'block_term_max_metadata',
+                'vector_bound_source': block_vector_bound_mode,
+            },
+            'queries': fixed_block_queries,
+        }
+
     internal_payload = None
     if include_internal_fusion:
         internal_latencies: list[float] = []
@@ -3040,6 +3520,8 @@ def run_benchmark(
         payload['bound_adaptive_window'] = bound_adaptive_payload
     if block_bound_payload is not None:
         payload['block_bound_executor'] = block_bound_payload
+    if fixed_block_payload is not None:
+        payload['fixed_block_bound_executor'] = fixed_block_payload
     if internal_payload is not None:
         payload['internal_fusion'] = internal_payload
     if buffered_payload is not None:
@@ -3115,6 +3597,10 @@ def trim_benchmark_detail(payload: dict[str, Any]) -> dict[str, Any]:
     block_bound = payload.get('block_bound_executor')
     if isinstance(block_bound, dict):
         block_bound.pop('queries', None)
+
+    fixed_block = payload.get('fixed_block_bound_executor')
+    if isinstance(fixed_block, dict):
+        fixed_block.pop('queries', None)
 
     fixed = payload.get('internal_fusion_fixed')
     if isinstance(fixed, dict):
@@ -3308,6 +3794,11 @@ def parse_args() -> argparse.Namespace:
         help='Measure a block-bound certified executor prototype.',
     )
     parser.add_argument(
+        '--include-fixed-block-bound-executor',
+        action='store_true',
+        help='Measure a fixed-normalization block metadata executor.',
+    )
+    parser.add_argument(
         '--adaptive-initial-k',
         type=int,
         default=DEFAULT_ADAPTIVE_INITIAL_K,
@@ -3336,6 +3827,12 @@ def parse_args() -> argparse.Namespace:
         type=int,
         default=DEFAULT_BLOCK_SIZE,
         help='Filtered-row block size for block-bound executor runs.',
+    )
+    parser.add_argument(
+        '--block-vector-bound-mode',
+        default=DEFAULT_BLOCK_VECTOR_BOUND_MODE,
+        choices=VALID_BLOCK_VECTOR_BOUND_MODES,
+        help='Vector bound source used by fixed block-bound executor.',
     )
     parser.add_argument(
         '--include-fixed-internal-fusion',
@@ -3368,15 +3865,22 @@ def main() -> None:
         include_stable_adaptive_window=args.include_stable_adaptive_window,
         include_bound_adaptive_window=args.include_bound_adaptive_window,
         include_block_bound_executor=args.include_block_bound_executor,
+        include_fixed_block_bound_executor=(
+            args.include_fixed_block_bound_executor
+        ),
         adaptive_initial_k=args.adaptive_initial_k,
         adaptive_max_k=args.adaptive_max_k,
         adaptive_growth_factor=args.adaptive_growth_factor,
         adaptive_stable_rounds=args.adaptive_stable_rounds,
         block_size=args.block_size,
+        block_vector_bound_mode=args.block_vector_bound_mode,
     )
     engine_version = (
         'phase3'
-        if args.include_block_bound_executor
+        if (
+            args.include_block_bound_executor or
+            args.include_fixed_block_bound_executor
+        )
         else 'phase2'
         if (
             args.include_adaptive_window or
@@ -3427,11 +3931,15 @@ def main() -> None:
                 'include_block_bound_executor': (
                     args.include_block_bound_executor
                 ),
+                'include_fixed_block_bound_executor': (
+                    args.include_fixed_block_bound_executor
+                ),
                 'adaptive_initial_k': args.adaptive_initial_k,
                 'adaptive_max_k': args.adaptive_max_k,
                 'adaptive_growth_factor': args.adaptive_growth_factor,
                 'adaptive_stable_rounds': args.adaptive_stable_rounds,
                 'block_size': args.block_size,
+                'block_vector_bound_mode': args.block_vector_bound_mode,
                 'include_internal_fusion': args.include_internal_fusion,
                 'include_buffered_internal_fusion': (
                     args.include_buffered_internal_fusion

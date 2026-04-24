@@ -145,6 +145,9 @@ Current implementation status:
 - block-bound certification has been validated on the synthetic 2k fixture,
   BEIR SciFact, FiQA, SCIDOCS, and Quora with BGE-M3 embeddings, and a GIST1M
   5k vector-only slice with zero certification failures in the recorded runs;
+- a fixed-normalization block metadata executor is implemented; it validates a
+  no-global-minmax certificate path and reports both fixed-contract quality and
+  minmax-oracle quality so ranking drift is explicit;
 - the first one-pass fixed-normalization variant recovers one-pass latency but
   drops FiQA recall to `0.824` against the minmax exact oracle, so it is an
   approximate experiment rather than the default exact contract;
@@ -602,6 +605,7 @@ Every benchmark result should be JSON and include at least:
     "frontier_expansions": null,
     "exact_rerank_count": null,
     "block_size": null,
+    "block_vector_bound_mode": null,
     "blocks_total": null,
     "blocks_scored": null,
     "blocks_skipped": null,
@@ -676,7 +680,9 @@ Recommended deliverables:
 16. Phase 2 adaptive, stable-adaptive, and source-frontier-bound prototypes
     (implemented)
 17. Phase 3 block-bound certified executor prototype (implemented)
-18. documentation under `docs/performance` once the first real results exist
+18. Phase 3 fixed-normalization block metadata executor prototype
+    (implemented)
+19. documentation under `docs/performance` once the first real results exist
     (implemented)
 
 The first benchmark should prove:

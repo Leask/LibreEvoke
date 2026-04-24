@@ -782,6 +782,24 @@ vector-only slice. The recorded runs report zero certification failures. The
 vector-only GIST slice shows stronger block pruning, but the query-time Python
 metadata build still dominates latency.
 
+The harness now also has a fixed-normalization block metadata executor. This is
+separate from the minmax exact contract. It uses monotonic score transforms
+(`score/(score+pivot)` for BM25 and metric-specific vector transforms), so
+block upper bounds no longer need query-global min/max ranges. Lexical bounds
+come from block-maintained term-max metadata. Vector bounds are pluggable:
+`exact-scan` is the tight oracle fallback, while `l2-centroid-radius` is a
+safe metadata-only L2 bound.
+
+The first result is useful but not final. The fixed-normalization executor
+certifies exact results relative to the fixed-normalization oracle and can
+avoid the minmax range pass. On the 2k synthetic fixture, its top-k is also very
+close to the minmax oracle (`0.98` mean recall). On SciFact+BGE-M3, fixed
+normalization diverges more from minmax (`0.792` mean recall), so this cannot
+be silently promoted to the default ranking contract. On GIST1M, the
+centroid/radius L2 bound is safe but too loose to prune; a production vector
+bound needs stronger metadata, such as IVF cell bounds, graph frontier bounds,
+or quantization/codebook error bounds.
+
 ### Phase 4: Generationed Maintenance
 
 - Define immutable segment metadata.
