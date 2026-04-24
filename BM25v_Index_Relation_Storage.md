@@ -1,0 +1,201 @@
+# BM25v Index-Relation Storage Design
+
+Status: pre-implementation design gate
+
+Branch: `bm25v`
+
+Related:
+
+- [BM25v Design](BM25v_Design.md)
+- [BM25v PostgreSQL Storage](BM25v_PostgreSQL_Storage.md)
+- [BM25v PostgreSQL-Facing Prototype](BM25v_PostgreSQL_Prototype.md)
+
+## Decision
+
+The production BM25v storage path should move the immutable generation segment
+from external files and diagnostic `bytea` values into ordinary PostgreSQL
+index-relation pages.
+
+The `bytea` generation table has already proven the important transactional
+property: readers see a complete committed generation, and interrupted publish
+attempts roll back to the previous active generation. It should not become the
+high-performance path because large TOASTed `bytea` values add extra copy and
+decode work. The production target should store segment bytes in page ranges
+owned by the index relation.
+
+## Invariants
+
+- Generation payload pages are immutable after publication.
+- The metapage active generation pointer is the only publish boundary.
+- A scan reads one generation id at scan start and never switches generation
+  mid-scan.
+- A crash before metapage publish recovers to the previous generation.
+- A crash after metapage publish recovers to a complete new generation.
+- Old generation cleanup is conservative and never removes a generation that a
+  running scan can still reference.
+- Existing BM25 index paths stay untouched until BM25v gets its own access
+  method surface.
+
+## Page Types
+
+All page headers should start with a fixed magic, version, page type, checksum
+or sanity fields, and generation id.
+
+| Page type | Purpose | Mutability |
+|---|---|---|
+| Metapage | Stores format version, active generation id, active generation directory block, previous generation id, and cleanup watermarks. | Updated only to publish a generation or advance cleanup metadata. |
+| Generation directory page | Maps a generation to segment payload block ranges and summary metadata such as record count, dimensions, levels, metric, and total bytes. | Immutable after publish. |
+| Segment payload page | Stores contiguous bytes from the canonical V1 segment payload. | Immutable after write. |
+| Optional delta-tail page | Stores short-lived exact pending records before compaction. | Mutable only within future eventual-maintenance semantics. |
+| Optional free-list page | Tracks reclaimed pages from old generations. | Maintained by cleanup. |
+
+V1 should start with metapage, generation directory, and segment payload pages
+only. Delta-tail and free-list pages should wait until the immutable generation
+path is stable.
+
+## Metapage Layout
+
+The metapage should contain at least:
+
+- storage magic and version;
+- active generation id;
+- active generation directory block number;
+- previous generation id and directory block number;
+- newest fully written generation id;
+- cleanup safe generation id;
+- flags for future optional features;
+- index build parameters that must match query-time expectations:
+  dimensions, levels, vector metric, and segment format version.
+
+The active generation directory block and active generation id must be updated
+together as the last publish step.
+
+## Generation Directory Layout
+
+A generation directory should contain:
+
+- generation id;
+- base record count;
+- dimensions;
+- levels;
+- code bytes per record;
+- full vector bytes per record;
+- canonical segment total bytes;
+- first segment payload block;
+- payload page count;
+- optional block metadata root for future certified pruning;
+- optional previous generation link for cleanup.
+
+The directory should be small enough to fit on one page in V1. If future block
+metadata makes it larger, the directory can point to a directory-chain or
+metadata root, but V1 should keep that out of the publish path.
+
+## Segment Payload Layout
+
+Payload pages store the same canonical V1 segment bytes currently validated by
+the Python, native C, file-SQL, and `bytea` SQL harnesses.
+
+This is deliberate. The first index-relation implementation should reuse the
+same parser/scanner contract and only replace the byte source:
+
+```text
+external file / bytea segment -> index relation payload pages
+```
+
+The first AM implementation can materialize the payload into scan memory before
+calling the existing scanner. That is not the final performance shape, but it
+keeps correctness comparable to the existing artifact. Later work can stream
+payload pages or cache immutable generations without changing the on-disk
+contract.
+
+## Publish Sequence
+
+The safe publish sequence is:
+
+1. Build the new generation outside the active generation pointer.
+2. Write all segment payload pages.
+3. Write the generation directory page.
+4. Validate byte counts, record counts, dimensions, and segment checksum or
+   equivalent sanity fields.
+5. Mark the generation as fully written if a separate field is needed.
+6. Update the metapage active generation id and active directory block last.
+
+If the postmaster crashes before step 6, recovery sees the old metapage. The
+unpublished pages become unreachable build garbage and cleanup can reclaim
+them later. If it crashes after step 6, the metapage points to a fully written
+directory and payload.
+
+## WAL And Crash Recovery Expectations
+
+The first implementation should use normal PostgreSQL relation buffers and WAL
+for every page write. It should not use extension-owned files or sidecar
+manifests.
+
+Crash recovery correctness depends on this ordering:
+
+- payload and directory pages are written before the metapage update;
+- the metapage update is WAL-logged as the publish record;
+- cleanup never reclaims pages from the active generation or the newest
+  previous generation during the same maintenance transaction that publishes a
+  new generation.
+
+The first crash smoke for the AM should mirror the current temporary-cluster
+`bytea` smoke:
+
+- committed generation survives immediate stop/restart;
+- in-flight generation publish rolls back to the previous generation;
+- query parity still matches the external segment diagnostic scanner.
+
+## Reader Lifetime
+
+V1 should use a conservative lifetime rule:
+
+- a scan opens the index and reads the active generation id once;
+- scan-local state stores the generation id and directory block;
+- cleanup keeps at least the active generation and the newest previous
+  generation;
+- deeper cleanup only runs in maintenance and only for generations older than a
+  retention threshold.
+
+This avoids shared-memory reader counters in the first AM version. If storage
+pressure becomes real, a later version can add shared reader counters keyed by
+index OID and generation id.
+
+## Cleanup
+
+Cleanup should be monotonic and retry-safe:
+
+- identify unreachable unpublished build pages;
+- identify old generations older than the retention rule;
+- reclaim only pages not reachable from active or protected previous
+  generation directories;
+- update cleanup watermarks after reclamation.
+
+Cleanup failure must not affect query correctness. The worst acceptable result
+is temporary bloat.
+
+## First Implementation Scope
+
+The first code step should not implement hybrid fusion, field-aware lexical
+layout, delta-tail compaction, or block pruning. It should implement only:
+
+- `USING bm25v` storage skeleton or an internal storage prototype that owns an
+  index relation;
+- metapage initialization;
+- immutable generation page write;
+- metapage publish;
+- scan-time generation read;
+- query parity against `psql_bm25s_bm25v_segment_query_l2(...)`;
+- immediate-stop crash smoke in a temporary cluster.
+
+## Explicit Non-Goals For V1
+
+- No product quantization or bit-packed scalar codes.
+- No streaming page scanner unless materialization becomes a blocker.
+- No old-generation aggressive cleanup.
+- No shared-memory reader counters.
+- No cross-generation delta-tail merge.
+- No SQL user-facing BM25v API stability promise.
+
+The V1 goal is to prove PostgreSQL-owned, crash-safe, immutable generation
+storage without regressing the existing BM25 benchmark path.

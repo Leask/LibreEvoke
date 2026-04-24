@@ -656,7 +656,8 @@ The narrow storage prototype stage is now complete at the harness level:
 - PostgreSQL external-file and `bytea` diagnostic SQL parity;
 - PostgreSQL persistent-table MVCC publish smoke;
 - PostgreSQL temporary-cluster crash/restart publish smoke;
-- GIST1M fixture-backed PostgreSQL segment parity benchmark.
+- GIST1M fixture-backed PostgreSQL segment parity benchmark;
+- index-relation storage design before physical AM code.
 
 The next development step is still not to jump directly into a full PostgreSQL
 index AM. The external-segment and `bytea` diagnostic SQL prototypes now prove
@@ -667,6 +668,10 @@ index-relation pages:
 - decide whether to build an extension-owned generation catalog prototype or
   move directly to index-relation pages, as scoped in
   [`BM25v_PostgreSQL_Storage.md`](../../../BM25v_PostgreSQL_Storage.md);
+- if moving directly to index-relation pages, start from
+  [`BM25v_Index_Relation_Storage.md`](../../../BM25v_Index_Relation_Storage.md)
+  and keep the first AM slice limited to immutable generation publish and
+  query parity;
 - keep the exact two-pass minmax executor as the correctness reference and the
   native packed-code scan as the throughput guardrail;
 - preserve certification-failure checks as a hard correctness gate;

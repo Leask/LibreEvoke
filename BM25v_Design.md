@@ -16,6 +16,9 @@ PostgreSQL-facing prototype plan:
 PostgreSQL storage plan:
 [BM25v_PostgreSQL_Storage.md](BM25v_PostgreSQL_Storage.md)
 
+Index-relation storage design:
+[BM25v_Index_Relation_Storage.md](BM25v_Index_Relation_Storage.md)
+
 ## Purpose
 
 BM25v is an exploratory next-generation PostgreSQL index design for RAG

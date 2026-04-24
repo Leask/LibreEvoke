@@ -8,6 +8,7 @@ Related:
 
 - [BM25v Design](BM25v_Design.md)
 - [BM25v PostgreSQL-Facing Prototype](BM25v_PostgreSQL_Prototype.md)
+- [BM25v Index-Relation Storage](BM25v_Index_Relation_Storage.md)
 
 ## Purpose
 
@@ -202,7 +203,9 @@ pages.
 
 Move the same immutable generation concept into index pages.
 
-Required design before code:
+Detailed design: [BM25v Index-Relation Storage](BM25v_Index_Relation_Storage.md)
+
+Required before code:
 
 - exact page types and headers;
 - metapage publish record;
@@ -263,8 +266,9 @@ The next coding step should be one of:
 
 - a persistent extension-owned `bytea` generation prototype if we want to
   prove catalog ownership and cleanup before index pages;
-- a more complete index-page design document if we decide to move directly
-  toward the production layout.
+- the first index-relation skeleton described in
+  [BM25v Index-Relation Storage](BM25v_Index_Relation_Storage.md) if we decide
+  to move directly toward the production layout.
 
 The high-performance target remains index-relation segment pages, not TOASTed
 `bytea`. The current `bytea` diagnostic path is justified because it reduces

@@ -19,6 +19,9 @@ PostgreSQL-facing prototype plan:
 PostgreSQL storage plan:
 [BM25v_PostgreSQL_Storage.md](BM25v_PostgreSQL_Storage.md)
 
+Index-relation storage design:
+[BM25v_Index_Relation_Storage.md](BM25v_Index_Relation_Storage.md)
+
 ## Purpose
 
 BM25v should not move into implementation until the benchmark and oracle layer
@@ -787,7 +790,8 @@ Recommended deliverables:
     synthetic and GIST1M fixture-backed benchmarks (implemented)
 30. PostgreSQL persistent-table generation MVCC publish smoke (implemented)
 31. PostgreSQL temporary-cluster generation crash/restart smoke (implemented)
-32. documentation under `docs/performance` once the first real results exist
+32. index-relation storage design before physical AM code (implemented)
+33. documentation under `docs/performance` once the first real results exist
     (implemented)
 
 The first benchmark should prove:
