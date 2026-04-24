@@ -235,6 +235,17 @@ python3 scripts/benchmark_bm25v_hivf_gate.py \
   --output docs/performance/data/diagnostics/bm25v-hivf-gate-gist1m-current.json
 ```
 
+Hierarchical IVF plus quantized document gate:
+
+```bash
+python3 scripts/benchmark_bm25v_hivf_quantized_gate.py \
+  --docs 5000 \
+  --query-limit 5 \
+  --configs 8x3x16,16x3x16,32x2x8,32x3x8 \
+  --iterations 1 \
+  --output docs/performance/data/diagnostics/bm25v-hivf-quantized-gate-gist1m-current.json
+```
+
 Scalar-level storage tradeoff sweep:
 
 ```bash
@@ -492,6 +503,17 @@ Phase 3 hierarchical IVF/codebook exact subtree gate run:
 - 32x2x8: `449` nodes, `435` leaves, scored `91.4%` of documents
 - 32x3x8: `1409` nodes, `1365` leaves, scored `77.5%` of documents
 
+Phase 3 hierarchical IVF plus quantized document gate run:
+
+- command: `python3 scripts/benchmark_bm25v_hivf_quantized_gate.py --docs 5000 --query-limit 5 --configs 8x3x16,16x3x16,32x2x8,32x3x8 --iterations 1 --output docs/performance/data/diagnostics/bm25v-hivf-quantized-gate-gist1m-current.json`
+- dataset: GIST1M 5k, `960` dimensions, `l2`, `5` queries
+- all tested modes: recall `1.0000`, worst recall `1.0000`, certification
+  failure count `0`
+- 8x3x16: bounded `4874.0 / 5000` documents with quantized codes, exact-reranked `13.0 / 5000`
+- 16x3x16: bounded `4613.2 / 5000` documents with quantized codes, exact-reranked `13.0 / 5000`
+- 32x2x8: bounded `4568.2 / 5000` documents with quantized codes, exact-reranked `13.0 / 5000`
+- 32x3x8: bounded `3873.8 / 5000` documents with quantized codes, exact-reranked `13.0 / 5000`
+
 Interpretation:
 
 - The internal-fusion prototype proves the exact top-k contract without fixed
@@ -575,6 +597,13 @@ Interpretation:
   checkpoint should combine hierarchical scheduling with compressed residual
   bounds so skipped subtrees reduce code scanning and scanned subtrees still
   avoid full-vector rerank.
+- The hierarchical IVF plus quantized document gate is the strongest current
+  shape. The tree reduces compressed-code bound work from `5000` rows to about
+  `3874` rows on the best 32x3x8 run, while the scalar-quantized lower bound
+  keeps full-vector exact rerank at about `13` rows. The Python latency is not
+  a production estimate because doc bounds are still interpreted in Python; the
+  production implication is the separation of costs: subtree pruning reduces
+  compressed scan bytes, and quantized doc gates reduce full-vector reads.
 - Scalar quantization plus per-vector reconstruction-error bounds is the first
   useful Phase 3 vector-bound candidate. On GIST1M 5k with 256 levels it
   preserved exact fixed-vector top-k with zero certification failures while

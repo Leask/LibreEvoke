@@ -830,6 +830,16 @@ cells, but not enough by itself for million-scale retrieval. The next credible
 design is hierarchical scheduling plus residual or product-quantized bounds
 inside visited subtrees.
 
+The next combined probe validates that split. Hierarchical IVF plus the
+existing scalar-quantized document gate keeps exact L2 top-k and zero
+certification failures while bounding about `3874 / 5000` documents with
+compressed codes and exact-reranking about `13 / 5000` full vectors on the
+best GIST1M 5k run. That makes the V1 physical target clearer:
+
+- codebook/tree metadata decides which compressed-code regions to open;
+- scalar/PQ-style document bounds decide which rows need full-vector rerank;
+- exact vector distance remains the final ranking source.
+
 The first credible vector-bound candidate is scalar quantization with a stored
 per-vector reconstruction error. For L2, each compressed vector gives a safe
 per-document lower bound:

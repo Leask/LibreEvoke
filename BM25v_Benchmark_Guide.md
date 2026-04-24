@@ -302,6 +302,13 @@ Current implementation status:
   certification failures and reduces exact-scored documents to about `77.5%`.
   This is better than a single codebook layer, but still not enough to replace
   compressed quantized scanning without residual/PQ-style bounds;
+- `scripts/benchmark_bm25v_hivf_quantized_gate.py` combines hierarchical IVF
+  scheduling with the scalar-quantized per-document gate. On the same GIST1M
+  5k slice, the 32x3x8 run bounds about `77.5%` of documents with compressed
+  codes and exact-reranks about `13 / 5000` full vectors with zero
+  certification failures. This is the strongest current V1 physical direction:
+  hIVF reduces compressed scan scope, and quantized bounds keep full-vector
+  rerank tiny;
 - a scalar-level sweep runner is implemented; on GIST1M 20k all tested levels
   kept zero certification failures, but 32/64/128 levels increased exact
   rerank work to about `2544.0`, `363.2`, and `69.4` rows compared with
