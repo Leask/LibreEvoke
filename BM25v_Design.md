@@ -816,6 +816,27 @@ rerank work from all rows to about `13 / 5000` on the 5k slice and about
 `15.8 / 20000` on the 20k slice, with zero certification failures. This is the
 first Phase 3 result strong enough to become the next physical-design input.
 
+There are two executor shapes:
+
+- lower-bound sorted execution is the tight oracle prototype. It exact-reranks
+  the fewest rows, but it sorts all lower bounds and should not be treated as
+  the production hot path.
+- upper-bound gate execution is the production-shaped prototype. It makes one
+  compressed-code pass to find the k-th smallest safe upper bound, then a
+  second compressed-code pass to exact-rerank rows whose lower bound can still
+  beat that gate. On GIST1M it exact-reranked about `19 / 5000` rows and
+  `27.8 / 20000` rows with zero certification failures. Python latency is
+  worse because the harness stores reconstructed float tuples; the physical
+  design target is packed quantized-code memory bandwidth, not Python tuple
+  speed.
+
+The current storage tradeoff points toward 256-level scalar quantization as
+the first default to evaluate: on 960-dimensional GIST vectors it uses about
+`960B` per row versus `3840B` for float32 vectors, while the 5k upper-gate
+sweep reranked about `571.2` rows at 32 levels, `135.4` at 64 levels, and
+`19.0` at 256 levels. Lower-bit modes remain useful options, but 256 levels is
+the first clean engineering baseline.
+
 ### Phase 4: Generationed Maintenance
 
 The Phase 3 vector-bound gate now has a credible first answer for L2:
@@ -831,6 +852,11 @@ certificate source.
 - Add calibration and codebook metadata per generation.
 - Add scalar-quantized or product-quantized vector codes with reconstruction
   error bounds.
+- Add an upper-bound gate executor that scans packed codes, exact-reranks a
+  bounded full-vector candidate set, and exposes certificate diagnostics.
+- Integrate BM25 bounds only after the vector-only certificate path is
+  stable; otherwise BM25v risks hiding vector-index problems behind lexical
+  candidates.
 - Add crash-safety tests.
 
 ### Phase 5: PostgreSQL Index AM

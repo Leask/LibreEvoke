@@ -359,6 +359,18 @@ Interpretation:
   `15.8 / 20000` on average. Python latency is still dominated by scanning
   compressed bounds; the production implication is lower memory bandwidth and
   a very small full-vector rerank set, not a direct Python speed claim.
+- The lower-bound sorted quantized executor is the tight oracle prototype, not
+  the preferred production shape. The upper-bound gate executor avoids sorting
+  all lower bounds: it scans compressed codes once for the k-th safe upper
+  bound, scans them again for lower-bound candidates, and exact-reranks only
+  that bounded set. On GIST1M 5k it exact-reranked `19 / 5000` rows on average;
+  on GIST1M 20k it exact-reranked `27.8 / 20000` rows on average. Both runs had
+  zero certification failures.
+- The current 5k upper-gate level sweep shows the storage/precision tradeoff:
+  32 levels use about `600B` per 960-dimensional row and rerank about `571.2`
+  rows; 64 levels use about `720B` and rerank about `135.4`; 256 levels use
+  about `960B` and rerank about `19.0`. This makes 256-level scalar
+  quantization the first reasonable physical-layout baseline.
 
 ## Current Limitations
 
@@ -386,12 +398,12 @@ Interpretation:
   harness. A production index needs generation, segment, or block-maintained
   safe ranges before this can become cheap enough for the index AM hot path.
 - The fixed-normalization metadata executor removes the global minmax range
-  dependency, but its ranking contract can differ from minmax and its current
-  vector metadata bound is not tight enough for production pruning.
-- Current smoke coverage checks source-frontier-bound certification across
-  multiple deterministic seeds, and block-bound certification now has the same
-  smoke coverage. Larger standard datasets are still needed before treating
-  Phase 2 or Phase 3 behavior as broadly characterized.
+  dependency, but its ranking contract can differ from minmax. Coarse block
+  geometry remains too loose for production vector pruning; quantized
+  reconstruction-error bounds are the first credible alternative.
+- Current smoke coverage checks source-frontier-bound, block-bound, and
+  quantized vector-bound certification. Larger standard datasets are still
+  needed before treating Phase 2 or Phase 3 behavior as broadly characterized.
 
 ## Next Step
 
@@ -403,7 +415,9 @@ Phase 3 now has three useful oracle/harness tracks:
   dependency but has a distinct ranking contract;
 - quantized vector-bound execution, which uses compressed L2 vectors plus
   reconstruction-error bounds to certify exact vector top-k with very few
-  full-vector reranks.
+  full-vector reranks;
+- quantized upper-gate execution, which is the current production-shaped
+  vector-only executor candidate because it avoids sorting all lower bounds.
 
 The next development step is not to jump directly into a PostgreSQL index AM.
 The immediate gate is to turn the quantized-vector result into a physical
@@ -418,6 +432,8 @@ layout plan:
 - replace query-time global ranges with generation-maintained safe bounds;
 - design scalar-quantized or product-quantized vector storage with explicit
   reconstruction-error metadata;
+- start with the upper-bound gate executor shape rather than the sorted
+  lower-bound oracle;
 - add explain output for frontier expansions, certificates, and skipped
   regions;
 - broaden standard fixture scale beyond 500-row BEIR slices and then choose the

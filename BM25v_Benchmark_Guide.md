@@ -157,6 +157,11 @@ Current implementation status:
   only the rows needed for a certificate. The recorded GIST1M runs preserve
   exact vector top-k with zero certification failures while reducing
   full-vector reranks to about `13 / 5000` and `15.8 / 20000`;
+- a no-sort quantized upper-gate executor is implemented; it exact-reranks
+  slightly more rows than the sorted lower-bound prototype but maps better to a
+  physical scan over packed quantized codes. The recorded GIST1M runs preserve
+  exact vector top-k with zero certification failures while reranking about
+  `19 / 5000` and `27.8 / 20000`;
 - the first one-pass fixed-normalization variant recovers one-pass latency but
   drops FiQA recall to `0.824` against the minmax exact oracle, so it is an
   approximate experiment rather than the default exact contract;
@@ -692,7 +697,8 @@ Recommended deliverables:
 18. Phase 3 fixed-normalization block metadata executor prototype
     (implemented)
 19. Phase 3 scalar-quantized vector-bound executor prototype (implemented)
-20. documentation under `docs/performance` once the first real results exist
+20. Phase 3 quantized upper-gate executor prototype (implemented)
+21. documentation under `docs/performance` once the first real results exist
     (implemented)
 
 The first benchmark should prove:
