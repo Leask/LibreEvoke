@@ -149,6 +149,33 @@ def read_segment_header(path: Path) -> SegmentHeader:
     return header
 
 
+def segment_summary(header: SegmentHeader) -> dict[str, Any]:
+    code_payload_bytes = header.base_records * header.code_bytes_per_record
+    full_vector_bytes = (
+        header.base_records * header.full_vector_bytes_per_record
+    )
+    return {
+        'format': 'bm25v_segment_v1',
+        'magic': header.magic.decode('ascii'),
+        'version': header.version,
+        'header_bytes': header.header_bytes,
+        'generation_id': header.generation_id,
+        'base_records': header.base_records,
+        'levels': header.levels,
+        'dimensions': header.dimensions,
+        'code_bytes_per_record': header.code_bytes_per_record,
+        'full_vector_bytes_per_record': header.full_vector_bytes_per_record,
+        'total_bytes': header.total_bytes,
+        'code_payload_bytes': code_payload_bytes,
+        'full_vector_bytes': full_vector_bytes,
+        'segment_to_full_vector_ratio': (
+            header.total_bytes / full_vector_bytes
+            if full_vector_bytes else 0.0
+        ),
+        'payload_offsets': header.to_dict(),
+    }
+
+
 def segment_payload_offsets(
     dimensions: int,
     records: int,

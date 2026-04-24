@@ -120,6 +120,11 @@ def parse_args() -> argparse.Namespace:
         help='Directory for the compiled benchmark binary and segment files.',
     )
     parser.add_argument(
+        '--segment-output',
+        type=Path,
+        help='Optional path to keep a copy of the serialized segment.',
+    )
+    parser.add_argument(
         '--output',
         type=Path,
         default=DEFAULT_OUTPUT,
@@ -306,6 +311,12 @@ def write_json(path: Path, payload: dict[str, Any]) -> None:
     )
 
 
+def output_path(path: Path) -> Path:
+    if path.is_absolute():
+        return path
+    return REPO_ROOT / path
+
+
 def main() -> int:
     args = parse_args()
     if segment_format.SEGMENT_HEADER_BYTES != 128:
@@ -340,6 +351,11 @@ def main() -> int:
             generation,
             segment_path,
         )
+        kept_segment_path: Path | None = None
+        if args.segment_output is not None:
+            kept_segment_path = output_path(args.segment_output)
+            kept_segment_path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(segment_path, kept_segment_path)
         binary = compile_benchmark(args, build_dir)
         query_results = []
         for query_index, query in enumerate(selected_queries):
@@ -415,6 +431,8 @@ def main() -> int:
                 query_results[0]['candidate_count_delta']
             ),
         })
+    if args.segment_output is not None and kept_segment_path is not None:
+        payload['segment_output'] = str(kept_segment_path)
     write_json(args.output, payload)
     print(json.dumps(payload, indent=2, sort_keys=True))
     return 0

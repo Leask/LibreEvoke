@@ -187,6 +187,9 @@ Current implementation status:
   `scripts/bm25v_segment_format.py`, with focused roundtrip and
   non-canonical-layout rejection tests, so the storage contract is no longer
   coupled to the benchmark runner;
+- the segment benchmark can now preserve the generated `.bm25vseg` file, and
+  `scripts/inspect_bm25v_segment.py` can inspect the same strict header/layout
+  contract without rerunning the benchmark;
 - a scalar-level sweep runner is implemented; on GIST1M 20k all tested levels
   kept zero certification failures, but 32/64/128 levels increased exact
   rerank work to about `2544.0`, `363.2`, and `69.4` rows compared with
@@ -737,9 +740,11 @@ Recommended deliverables:
     (implemented)
 25. reusable V1 segment header/layout module and validation test
     (implemented)
-26. scalar-level storage tradeoff sweep for the V1 segment contract
+26. V1 segment file preservation and inspector CLI
     (implemented)
-27. documentation under `docs/performance` once the first real results exist
+27. scalar-level storage tradeoff sweep for the V1 segment contract
+    (implemented)
+28. documentation under `docs/performance` once the first real results exist
     (implemented)
 
 The first benchmark should prove:

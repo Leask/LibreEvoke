@@ -906,6 +906,10 @@ certificate source.
   rejects non-canonical offsets for this version, so the next storage prototype
   can reuse the same binary contract instead of copying benchmark-only
   serialization code.
+- Keep segment inspection separate from benchmark execution. The benchmark can
+  preserve a generated `.bm25vseg` file, and the inspector can read the same
+  contract to report generation id, dimensions, byte stride, payload offsets,
+  and storage ratio.
 - Integrate BM25 bounds only after the vector-only certificate path is
   stable; otherwise BM25v risks hiding vector-index problems behind lexical
   candidates.

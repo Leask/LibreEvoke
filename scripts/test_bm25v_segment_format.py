@@ -47,6 +47,24 @@ def test_segment_header_roundtrip() -> None:
         assert_true(path.stat().st_size == read.total_bytes, 'file size')
 
 
+def test_segment_summary_reports_storage_ratio() -> None:
+    generation = small_generation()
+    with tempfile.TemporaryDirectory() as temp_dir:
+        path = Path(temp_dir) / 'generation.bm25vseg'
+        segment_format.write_generation_segment(generation, path)
+        header = segment_format.read_segment_header(path)
+        summary = segment_format.segment_summary(header)
+
+        assert_true(summary['format'] == 'bm25v_segment_v1', 'format')
+        assert_true(summary['base_records'] == 3, 'summary record count')
+        assert_true(summary['code_payload_bytes'] == 9, 'code payload bytes')
+        assert_true(summary['full_vector_bytes'] == 36, 'full vector bytes')
+        assert_true(
+            0.0 < summary['segment_to_full_vector_ratio'],
+            'summary should include a positive storage ratio',
+        )
+
+
 def test_segment_header_validation_rejects_bad_magic() -> None:
     generation = small_generation()
     with tempfile.TemporaryDirectory() as temp_dir:
@@ -87,6 +105,7 @@ def test_segment_header_validation_rejects_noncanonical_layout() -> None:
 
 def main() -> None:
     test_segment_header_roundtrip()
+    test_segment_summary_reports_storage_ratio()
     test_segment_header_validation_rejects_bad_magic()
     test_segment_header_validation_rejects_noncanonical_layout()
     print('bm25v segment format tests passed')

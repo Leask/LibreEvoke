@@ -134,6 +134,19 @@ python3 scripts/benchmark_bm25v_segment_scan.py \
   --output docs/performance/data/diagnostics/bm25v-segment-scan-current.json
 ```
 
+Optional segment inspection:
+
+```bash
+python3 scripts/benchmark_bm25v_segment_scan.py \
+  --docs 2000 \
+  --query-limit 2 \
+  --all-queries \
+  --segment-output /tmp/generation.bm25vseg \
+  --output /tmp/bm25v_segment_scan_with_file.json
+
+python3 scripts/inspect_bm25v_segment.py /tmp/generation.bm25vseg
+```
+
 Scalar-level storage tradeoff sweep:
 
 ```bash
@@ -470,7 +483,9 @@ Interpretation:
   lives in `scripts/bm25v_segment_format.py` instead of being embedded inside
   the benchmark runner. Its validator rejects non-canonical V1 offsets, so
   later PostgreSQL storage work can reuse the same strict header/layout
-  validation path.
+  validation path. The benchmark can also keep the generated segment with
+  `--segment-output`, and `scripts/inspect_bm25v_segment.py` can inspect that
+  file without rerunning the benchmark.
 - The current scalar-level sweep shows the storage/precision tradeoff. On the
   GIST1M 20k slice, all tested levels preserved exact vector top-k with zero
   certification failures, but lower levels widened the exact-rerank frontier:
