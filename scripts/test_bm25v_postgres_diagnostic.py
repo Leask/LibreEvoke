@@ -189,6 +189,12 @@ def build_segment(
     return segment_path, query.query_vector
 
 
+def corrupt_block_count(segment_bytes: bytes) -> bytes:
+    payload = bytearray(segment_bytes)
+    struct.pack_into('<Q', payload, 112, 2)
+    return bytes(payload)
+
+
 def run_sql_check(
     target: str,
     segment_path: Path,
@@ -352,6 +358,23 @@ def run_sql_check(
                 raise AssertionError(
                     f'unexpected bytea explain row: {byte_explain!r}'
                 )
+
+            try:
+                cur.execute(
+                    """
+                    SELECT *
+                    FROM psql_bm25s_bm25v_segment_inspect_bytes(%s)
+                    """,
+                    (corrupt_block_count(segment_bytes),),
+                )
+            except psycopg.Error as exc:
+                if 'block metadata' not in str(exc):
+                    raise AssertionError(
+                        f'unexpected corrupt metadata error: {exc}'
+                    ) from exc
+                conn.rollback()
+            else:
+                raise AssertionError('corrupt block metadata was accepted')
 
 
 def main() -> int:

@@ -243,14 +243,23 @@ Current implementation status:
   `bytea`, and index-relation segment paths as repeatable JSON artifacts. The
   current synthetic 4096-row, 64-dim V1 run reports `success=true`: Python,
   native C, SQL file, SQL `bytea`, and SQL index-relation paths all return
-  `25` candidates; SQL file averages about `0.89ms`, SQL `bytea` about
-  `0.86ms`, SQL index-relation about `0.77ms`, native scalar about `0.31ms`,
+  `25` candidates; SQL file averages about `0.70ms`, SQL `bytea` about
+  `0.65ms`, SQL index-relation about `0.56ms`, native scalar about `0.26ms`,
   and native NEON about `0.13ms`. The synthetic distribution does not skip
   blocks, which is expected; it is a regression guardrail, not a pruning-win
   claim. The current GIST1M fixture-backed
   5000-row, 960-dim run also reports `success=true`: all paths return `13`
   candidates; SQL file averages about `11.25ms`, SQL `bytea` about `11.08ms`,
   native scalar about `8.25ms`, and native NEON about `1.42ms`;
+- `scripts/benchmark_bm25v_postgres_segment.py --dataset-mode clustered-synthetic`
+  records a pruning-focused artifact in
+  `docs/performance/data/diagnostics/bm25v-postgres-block-pruning-current.json`.
+  The current 4096-row, 64-dim run reports `success=true`: file and `bytea`
+  remain full-segment scans over `524288` compressed bytes, while the
+  index-relation path scans one block, skips fifteen blocks, scans `32768`
+  compressed bytes, and averages about `0.25ms`. This is a deliberately
+  clustered positive-control benchmark; it proves the pruning machinery and
+  telemetry, not real-world corpus skip rates;
 - a scalar-level sweep runner is implemented; on GIST1M 20k all tested levels
   kept zero certification failures, but 32/64/128 levels increased exact
   rerank work to about `2544.0`, `363.2`, and `69.4` rows compared with
@@ -818,6 +827,8 @@ Recommended deliverables:
     path (implemented)
 35. V1 segment block metadata plus index-relation certified block-pruning
     smoke (implemented)
+36. Clustered synthetic pruning benchmark and block-pruning JSON telemetry
+    (implemented)
 
 The first benchmark should prove:
 

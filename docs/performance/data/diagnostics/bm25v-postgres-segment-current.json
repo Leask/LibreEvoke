@@ -1,5 +1,5 @@
 {
-  "created_at_unix": 1777047995.655776,
+  "created_at_unix": 1777049168.210481,
   "dataset": {
     "documents": 4096,
     "mode": "synthetic",
@@ -9,7 +9,7 @@
     "vector_dim": 64
   },
   "git_branch": "bm25v",
-  "git_commit": "5833343d01b67722c0af91bb31169aaae4fd7c1b",
+  "git_commit": "4826603ce77295bdabf8e68c6edcf4bb1ad8da55",
   "native": {
     "base_records": 4096,
     "bench": "bm25v_segment_scan_c",
@@ -23,9 +23,9 @@
       "checksum": 180.34646607,
       "full_vector_bytes_per_query": 6400,
       "mean_candidates": 25.0,
-      "mean_ms": 0.3106,
+      "mean_ms": 0.2644,
       "scan_bytes_per_query": 524288,
-      "scan_gib_s": 1.572058
+      "scan_gib_s": 1.846752
     },
     "simd": {
       "available": true,
@@ -34,9 +34,9 @@
         "checksum": 180.34646941,
         "full_vector_bytes_per_query": 6400,
         "mean_candidates": 25.0,
-        "mean_ms": 0.1326,
+        "mean_ms": 0.1182,
         "scan_bytes_per_query": 524288,
-        "scan_gib_s": 3.682362
+        "scan_gib_s": 4.130975
       }
     },
     "warmup": 2
@@ -65,9 +65,16 @@
     "candidate_count": 25,
     "gate": 1.0060895772794298
   },
-  "run_id": "f4a93501-bf85-4b9c-9cac-0080ab6701ff",
+  "run_id": "4025bc42-eae2-4f6e-a584-95f6c221887f",
   "sql": {
     "bytea": {
+      "block_pruning": {
+        "block_size": 0,
+        "blocks_scanned": 0,
+        "blocks_skipped": 0,
+        "blocks_total": 0,
+        "skip_ratio": 0.0
+      },
       "candidate_count": 25,
       "doc_ids": [
         681,
@@ -134,16 +141,23 @@
         2176,
         1
       ],
-      "mean_ms": 0.8572500082664192,
+      "mean_ms": 0.6508000078611076,
       "timings_ms": [
-        0.9614999871701002,
-        0.86041702888906,
-        0.8144170278683305,
-        0.8353330194950104,
-        0.8145829779095948
+        0.810458033811301,
+        0.6817500106990337,
+        0.6126249791122973,
+        0.5689590470865369,
+        0.580207968596369
       ]
     },
     "file": {
+      "block_pruning": {
+        "block_size": 0,
+        "blocks_scanned": 0,
+        "blocks_skipped": 0,
+        "blocks_total": 0,
+        "skip_ratio": 0.0
+      },
       "candidate_count": 25,
       "doc_ids": [
         681,
@@ -210,16 +224,23 @@
         2176,
         1
       ],
-      "mean_ms": 0.886666786391288,
+      "mean_ms": 0.6998499971814454,
       "timings_ms": [
-        1.3727080076932907,
-        0.7739170105196536,
-        0.7947919657453895,
-        0.7597919902764261,
-        0.7321249577216804
+        1.1376250186003745,
+        0.6527919904328883,
+        0.6358749815262854,
+        0.5445000133477151,
+        0.5284579819999635
       ]
     },
     "index_relation": {
+      "block_pruning": {
+        "block_size": 256,
+        "blocks_scanned": 16,
+        "blocks_skipped": 0,
+        "blocks_total": 16,
+        "skip_ratio": 0.0
+      },
       "candidate_count": 25,
       "doc_ids": [
         681,
@@ -279,16 +300,16 @@
         256,
         314112,
         39,
-        109703,
+        109943,
         41
       ],
-      "mean_ms": 0.7696915999986231,
+      "mean_ms": 0.5626085912808776,
       "timings_ms": [
-        0.8631660020910203,
-        0.7686669705435634,
-        0.6895409896969795,
-        0.6769170286133885,
-        0.8501670090481639
+        0.6164999795146286,
+        0.5027499864809215,
+        0.5042919656261802,
+        0.5652090185321867,
+        0.6242920062504709
       ]
     },
     "repeats": 5

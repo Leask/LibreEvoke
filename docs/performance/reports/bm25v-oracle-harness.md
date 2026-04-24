@@ -585,10 +585,18 @@ Interpretation:
   `docs/performance/data/diagnostics/bm25v-postgres-segment-current.json`.
   The current 4096-row, 64-dim V1 run reports `success=true`: Python, native
   C, SQL file, SQL `bytea`, and SQL index-relation paths all return `25`
-  candidates; SQL file averages about `0.89ms`, SQL `bytea` about `0.86ms`,
-  SQL index-relation about `0.77ms`, native scalar about `0.31ms`, and native
+  candidates; SQL file averages about `0.70ms`, SQL `bytea` about `0.65ms`,
+  SQL index-relation about `0.56ms`, native scalar about `0.26ms`, and native
   NEON about `0.13ms`. The synthetic distribution scans all 16 blocks, so this
   artifact is a no-regression parity check rather than a pruning-speed claim.
+- A pruning-focused positive-control benchmark is recorded in
+  `docs/performance/data/diagnostics/bm25v-postgres-block-pruning-current.json`.
+  The current 4096-row, 64-dim clustered synthetic run reports `success=true`:
+  file and `bytea` remain full-segment scans over `524288` compressed bytes,
+  while the index-relation path scans one block, skips fifteen blocks, scans
+  `32768` compressed bytes, and averages about `0.25ms`. This proves the
+  block-pruning path and telemetry under a deliberately clustered layout; it
+  should not be treated as a real-corpus skip-rate claim.
 - The fixture-backed PostgreSQL parity benchmark is recorded in
   `docs/performance/data/diagnostics/bm25v-postgres-segment-gist1m-current.json`.
   The current GIST1M 5000-row, 960-dim run reports `success=true`: Python,
@@ -687,7 +695,8 @@ The narrow storage prototype stage is now complete at the harness level:
 - PostgreSQL temporary-cluster crash/restart publish smoke;
 - GIST1M fixture-backed PostgreSQL segment parity benchmark;
 - index-relation storage design, physical AM prototype, crash-safe publish,
-  explicit compaction, and first block-metadata pruning smoke.
+  explicit compaction, first block-metadata pruning smoke, and clustered
+  synthetic pruning benchmark telemetry.
 
 The next development step is to keep hardening the index-relation path without
 changing the existing BM25 access method:

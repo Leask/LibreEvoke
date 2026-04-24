@@ -42,9 +42,12 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         '--dataset-mode',
-        choices=('synthetic', 'fixture-jsonl'),
+        choices=('synthetic', 'clustered-synthetic', 'fixture-jsonl'),
         default='synthetic',
-        help='Use deterministic synthetic vectors or prepared fixture JSONL.',
+        help=(
+            'Use deterministic synthetic vectors, clustered synthetic vectors, '
+            'or prepared fixture JSONL.'
+        ),
     )
     parser.add_argument(
         '--fixture-docs',
@@ -214,6 +217,34 @@ def make_documents(
     return documents
 
 
+def make_clustered_documents(
+    docs: int,
+    dimensions: int,
+) -> list[oracle.Document]:
+    if docs <= 0:
+        raise ValueError('--docs must be positive')
+    if dimensions <= 0:
+        raise ValueError('--dimensions must be positive')
+
+    documents: list[oracle.Document] = []
+    block_size = segment_format.DEFAULT_BLOCK_SIZE
+    for doc_id in range(1, docs + 1):
+        block_id = (doc_id - 1) // block_size
+        within = (doc_id - 1) % block_size
+        if block_id == 0:
+            base = float(within % 7) / 100.0
+        else:
+            base = 1000.0 + float(block_id * 17) + float(within % 7)
+        vector = tuple(
+            base + (float(dim % 3) / 1000.0)
+            for dim in range(dimensions)
+        )
+        documents.append(
+            oracle.Document(doc_id, (), (), vector, 2024, 'clustered')
+        )
+    return documents
+
+
 def make_query(dimensions: int, seed: int) -> tuple[float, ...]:
     return tuple(
         ((dim * 29 + seed * 7 + 11) % 997) / 997.0
@@ -270,6 +301,34 @@ def write_synthetic_segment_and_query(
     }
 
 
+def write_clustered_synthetic_segment_and_query(
+    root: Path,
+    args: argparse.Namespace,
+) -> tuple[Path, Path, tuple[float, ...], dict[str, Any]]:
+    documents = make_clustered_documents(args.docs, args.dimensions)
+    generation = oracle.build_quantized_vector_generation(
+        documents,
+        [],
+        levels=args.levels,
+        generation_id=1,
+    )
+    query = tuple(0.0 for _ in range(args.dimensions))
+    segment_path = root / 'generation.bm25vseg'
+    query_path = root / 'query.f32'
+
+    segment_format.write_generation_segment(generation, segment_path)
+    segment_format.write_query_vector(QueryVector(query), query_path)
+    return segment_path, query_path, query, {
+        'mode': 'clustered-synthetic',
+        'documents': args.docs,
+        'query_count': 1,
+        'query_index': 0,
+        'query_name': 'near-origin-cluster',
+        'vector_dim': args.dimensions,
+        'cluster_block_size': segment_format.DEFAULT_BLOCK_SIZE,
+    }
+
+
 def write_fixture_segment_and_query(
     root: Path,
     args: argparse.Namespace,
@@ -315,7 +374,29 @@ def write_segment_and_query(
 ) -> tuple[Path, Path, tuple[float, ...], dict[str, Any]]:
     if args.dataset_mode == 'fixture-jsonl':
         return write_fixture_segment_and_query(root, args)
+    if args.dataset_mode == 'clustered-synthetic':
+        return write_clustered_synthetic_segment_and_query(root, args)
     return write_synthetic_segment_and_query(root, args)
+
+
+def block_pruning_summary(explain: tuple[Any, ...] | None) -> dict[str, Any] | None:
+    if explain is None or len(explain) < 13:
+        return None
+
+    blocks_total = int(explain[9])
+    blocks_scanned = int(explain[10])
+    blocks_skipped = int(explain[11])
+    block_size = int(explain[12])
+    return {
+        'blocks_total': blocks_total,
+        'blocks_scanned': blocks_scanned,
+        'blocks_skipped': blocks_skipped,
+        'block_size': block_size,
+        'skip_ratio': (
+            blocks_skipped / blocks_total
+            if blocks_total else 0.0
+        ),
+    }
 
 
 def run_native(
@@ -530,6 +611,7 @@ def run_sql(
             'doc_ids': [row[0] for row in last_bytea_rows],
             'explain': list(bytea_explain) if bytea_explain else None,
             'inspect': list(bytea_inspect) if bytea_inspect else None,
+            'block_pruning': block_pruning_summary(bytea_explain),
             'mean_ms': (
                 sum(bytea_timings) / len(bytea_timings)
                 if bytea_timings else 0.0
@@ -541,6 +623,7 @@ def run_sql(
             'doc_ids': [row[0] for row in last_rows],
             'explain': list(explain) if explain else None,
             'inspect': list(inspect) if inspect else None,
+            'block_pruning': block_pruning_summary(explain),
             'mean_ms': sum(timings) / len(timings) if timings else 0.0,
             'timings_ms': timings,
         },
@@ -549,6 +632,7 @@ def run_sql(
             'doc_ids': [row[0] for row in last_index_rows],
             'explain': list(index_explain) if index_explain else None,
             'inspect': list(index_inspect) if index_inspect else None,
+            'block_pruning': block_pruning_summary(index_explain),
             'mean_ms': (
                 sum(index_timings) / len(index_timings)
                 if index_timings else 0.0
