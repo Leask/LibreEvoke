@@ -176,6 +176,11 @@ The smoke tests now cover two levels:
   generation replacement, uncommitted writer invisibility, repeatable-read
   readers continuing to see the old generation after commit, rollback publish,
   and connection-drop rollback.
+- `scripts/test_bm25v_postgres_generation_crash.py` starts a temporary
+  isolated PostgreSQL cluster, publishes generations into the same table
+  shape, stops the postmaster with `pg_ctl -m immediate`, restarts it, and
+  verifies committed generations survive while an in-flight replacement rolls
+  back to the previous active generation.
 
 Completion gate:
 
@@ -186,11 +191,12 @@ Completion gate:
 - SQL/native/Python candidate parity remains true;
 - existing BM25 benchmark paths do not change.
 
-The current code satisfies the rollback, client-drop rollback, concurrent
-reader visibility, and SQL/native/Python parity parts of this gate. A true
-postmaster crash/restart test still belongs to the next storage step because
-it needs a persistent extension-owned relation and publication protocol, not
-only ad hoc diagnostic SQL.
+The current code satisfies the rollback, client-drop rollback, postmaster
+crash/restart rollback, concurrent reader visibility, and SQL/native/Python
+parity parts of this gate. The remaining storage-design gap is no longer MVCC
+ownership itself; it is deciding whether the production path should first use
+an extension-owned catalog table or move directly into index-relation segment
+pages.
 
 ### Phase 3: Index-Relation Segment Pages
 
@@ -256,7 +262,7 @@ index AM.
 The next coding step should be one of:
 
 - a persistent extension-owned `bytea` generation prototype if we want to
-  prove postmaster crash/restart recovery before index pages;
+  prove catalog ownership and cleanup before index pages;
 - a more complete index-page design document if we decide to move directly
   toward the production layout.
 

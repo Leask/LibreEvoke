@@ -214,6 +214,10 @@ Current implementation status:
   old active generation, committed readers see the new generation, and
   rollback or connection-drop publish attempts preserve the previous active
   generation;
+- `scripts/test_bm25v_postgres_generation_crash.py` validates the same
+  generation publish model in a temporary PostgreSQL cluster across immediate
+  postmaster stop/restart: committed generations survive, and an in-flight
+  replacement rolls back to the previous active generation;
 - `scripts/benchmark_bm25v_postgres_segment.py` records the same external
   and `bytea` segment paths as repeatable JSON artifacts. The current
   synthetic 4096-row, 64-dim run reports `success=true`: Python, native C,
@@ -782,7 +786,8 @@ Recommended deliverables:
 29. PostgreSQL external-file and `bytea` diagnostic SQL parity smoke plus
     synthetic and GIST1M fixture-backed benchmarks (implemented)
 30. PostgreSQL persistent-table generation MVCC publish smoke (implemented)
-31. documentation under `docs/performance` once the first real results exist
+31. PostgreSQL temporary-cluster generation crash/restart smoke (implemented)
+32. documentation under `docs/performance` once the first real results exist
     (implemented)
 
 The first benchmark should prove:

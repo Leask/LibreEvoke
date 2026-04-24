@@ -225,6 +225,10 @@ This stage is complete at the first smoke-test level:
   readers keep their old generation, committed readers see the new generation,
   and rollback or connection-drop publish attempts leave the previous active
   generation intact.
+- `scripts/test_bm25v_postgres_generation_crash.py` runs the same generation
+  table shape inside a temporary PostgreSQL cluster and uses immediate
+  postmaster stop/restart to prove committed generations survive while an
+  in-flight replacement rolls back.
 - `scripts/benchmark_bm25v_postgres_segment.py` records repeatable
   SQL/native/Python parity and timing for both external-file and `bytea`
   segment contracts.
@@ -233,7 +237,7 @@ This stage is complete at the first smoke-test level:
 - The implementation is optional and does not affect existing BM25 paths.
 
 Only after this gate should BM25v move toward relation-backed storage or a
-physical index AM. The next PostgreSQL-facing step is to either make the
-`bytea` generation table extension-owned enough to test postmaster
-crash/restart recovery, or move the same immutable generation contract into an
-index-relation page design.
+physical index AM. The next PostgreSQL-facing step is to decide whether the
+`bytea` generation table should become an extension-owned catalog prototype
+for cleanup/lifecycle testing, or whether the same immutable generation
+contract should move directly into an index-relation page design.

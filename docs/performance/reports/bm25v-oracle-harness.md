@@ -164,6 +164,7 @@ make PG_CONFIG=/opt/homebrew/opt/postgresql@18/bin/pg_config
 make install PG_CONFIG=/opt/homebrew/opt/postgresql@18/bin/pg_config
 python3 scripts/test_bm25v_postgres_diagnostic.py
 python3 scripts/test_bm25v_postgres_generation_mvcc.py
+python3 scripts/test_bm25v_postgres_generation_crash.py
 ```
 
 PostgreSQL diagnostic SQL/native/Python parity benchmark:
@@ -551,6 +552,10 @@ Interpretation:
   old repeatable-read readers keep the old generation, committed readers see
   the new generation, and rollback or connection-drop publish attempts preserve
   the previous active generation.
+  `scripts/test_bm25v_postgres_generation_crash.py` runs the same table shape
+  in a temporary PostgreSQL cluster and verifies immediate stop/restart
+  behavior: committed generations survive, while an in-flight replacement is
+  rolled back to the previous active generation.
 - The repeatable SQL/native/Python parity benchmark is now recorded in
   `docs/performance/data/diagnostics/bm25v-postgres-segment-current.json`.
   The current 4096-row, 64-dim run reports `success=true`: Python, native C,
@@ -650,6 +655,7 @@ The narrow storage prototype stage is now complete at the harness level:
 - scalar-level storage tradeoff sweep;
 - PostgreSQL external-file and `bytea` diagnostic SQL parity;
 - PostgreSQL persistent-table MVCC publish smoke;
+- PostgreSQL temporary-cluster crash/restart publish smoke;
 - GIST1M fixture-backed PostgreSQL segment parity benchmark.
 
 The next development step is still not to jump directly into a full PostgreSQL
@@ -658,8 +664,8 @@ the first extension ABI shape and have a repeatable parity/timing artifact,
 but relation-backed storage still needs a persistent ownership gate before
 index-relation pages:
 
-- test extension-owned generation rows for postmaster crash/restart recovery,
-  as scoped in
+- decide whether to build an extension-owned generation catalog prototype or
+  move directly to index-relation pages, as scoped in
   [`BM25v_PostgreSQL_Storage.md`](../../../BM25v_PostgreSQL_Storage.md);
 - keep the exact two-pass minmax executor as the correctness reference and the
   native packed-code scan as the throughput guardrail;
