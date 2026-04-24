@@ -147,7 +147,7 @@ It does not own storage.
 
 Use a PostgreSQL-owned relation before implementing custom index pages.
 
-Current status: first slice implemented.
+Current status: implemented as a table-backed correctness prototype.
 
 Recommended shape:
 
@@ -194,10 +194,7 @@ Completion gate:
 
 The current code satisfies the rollback, client-drop rollback, postmaster
 crash/restart rollback, concurrent reader visibility, and SQL/native/Python
-parity parts of this gate. The remaining storage-design gap is no longer MVCC
-ownership itself; it is deciding whether the production path should first use
-an extension-owned catalog table or move directly into index-relation segment
-pages.
+parity parts of this gate.
 
 ### Phase 3: Index-Relation Segment Pages
 
@@ -205,15 +202,30 @@ Move the same immutable generation concept into index pages.
 
 Detailed design: [BM25v Index-Relation Storage](BM25v_Index_Relation_Storage.md)
 
-Required before code:
+Current status: V1 implemented as an experimental `bm25v` access method and
+index-relation storage shell.
 
-- exact page types and headers;
-- metapage publish record;
-- generation directory format;
+Implemented shape:
+
+- `CREATE INDEX ... USING bm25v(segment)` creates a PostgreSQL-owned index
+  relation with a BM25v metapage;
+- `psql_bm25s_bm25v_index_publish(...)` writes immutable generation payload
+  pages, a generation directory page, and finally publishes the metapage
+  pointer;
+- each generation directory records `publish_xid`, so readers can reject
+  in-flight or aborted active generations and fall back to the previous visible
+  generation;
+- `psql_bm25s_bm25v_index_query_l2(...)` and explain variants read the visible
+  generation from index pages and reuse the same strict scanner as the bytea
+  prototype;
+- smoke tests validate rollback, connection-drop rollback, committed publish,
+  bytea/index query parity, and immediate-stop crash recovery.
+
+Still required before this becomes a product path:
+
 - old generation retention and cleanup;
 - reader lifetime model;
 - VACUUM interaction;
-- WAL expectations;
 - replication/base-backup behavior;
 - online rebuild and cancellation semantics.
 

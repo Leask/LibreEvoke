@@ -4,15 +4,30 @@
 #include <math.h>
 #include <stdint.h>
 
+#include "access/amapi.h"
+#include "access/genam.h"
 #include "access/htup_details.h"
+#include "access/relscan.h"
+#include "access/transam.h"
+#include "access/xact.h"
+#include "access/xloginsert.h"
+#include "catalog/pg_class.h"
+#include "catalog/index.h"
 #include "catalog/pg_type_d.h"
+#include "commands/defrem.h"
+#include "commands/vacuum.h"
 #include "fmgr.h"
 #include "funcapi.h"
 #include "miscadmin.h"
+#include "nodes/pathnodes.h"
+#include "storage/bufmgr.h"
+#include "storage/bufpage.h"
 #include "storage/fd.h"
 #include "utils/acl.h"
 #include "utils/array.h"
 #include "utils/builtins.h"
+#include "utils/rel.h"
+#include "utils/selfuncs.h"
 
 PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_segment_inspect);
 PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_segment_inspect_bytes);
@@ -20,10 +35,21 @@ PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_segment_query_l2);
 PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_segment_query_l2_bytes);
 PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_segment_query_l2_explain);
 PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_segment_query_l2_explain_bytes);
+PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_handler);
+PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_publish);
+PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_inspect);
+PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_l2);
+PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_l2_explain);
 
 #define PSQL_BM25S_BM25V_SEGMENT_MAGIC "BM25VSG1"
 #define PSQL_BM25S_BM25V_SEGMENT_HEADER_BYTES UINT32_C(128)
 #define PSQL_BM25S_BM25V_SEGMENT_VERSION UINT32_C(1)
+
+#define PSQL_BM25S_BM25V_INDEX_MAGIC UINT32_C(0x56353242)
+#define PSQL_BM25S_BM25V_INDEX_VERSION UINT16_C(1)
+#define PSQL_BM25S_BM25V_INDEX_PAGE_META UINT16_C(1)
+#define PSQL_BM25S_BM25V_INDEX_PAGE_DIRECTORY UINT16_C(2)
+#define PSQL_BM25S_BM25V_INDEX_PAGE_PAYLOAD UINT16_C(3)
 
 typedef struct psql_bm25s_bm25v_segment_view
 {
@@ -75,6 +101,76 @@ typedef struct psql_bm25s_bm25v_explain_state
     bool returned;
     psql_bm25s_bm25v_query_result result;
 } psql_bm25s_bm25v_explain_state;
+
+typedef struct psql_bm25s_bm25v_index_meta_page
+{
+    uint32 magic;
+    uint16 version;
+    uint16 page_kind;
+    uint16 flags;
+    uint16 reserved;
+    uint64 active_generation_id;
+    BlockNumber active_directory_block;
+    uint64 previous_generation_id;
+    BlockNumber previous_directory_block;
+    uint64 newest_generation_id;
+    uint64 cleanup_safe_generation_id;
+    uint32 dimensions;
+    uint32 levels;
+    uint32 segment_version;
+    uint32 reserved2;
+} psql_bm25s_bm25v_index_meta_page;
+
+typedef struct psql_bm25s_bm25v_index_directory_page
+{
+    uint32 magic;
+    uint16 version;
+    uint16 page_kind;
+    uint16 flags;
+    uint16 reserved;
+    TransactionId publish_xid;
+    uint64 generation_id;
+    uint64 base_records;
+    uint32 dimensions;
+    uint32 levels;
+    uint32 code_bytes_per_record;
+    uint32 full_vector_bytes_per_record;
+    uint64 segment_total_bytes;
+    BlockNumber first_payload_block;
+    uint32 payload_page_count;
+    BlockNumber previous_directory_block;
+    uint64 previous_generation_id;
+} psql_bm25s_bm25v_index_directory_page;
+
+typedef struct psql_bm25s_bm25v_index_payload_page
+{
+    uint32 magic;
+    uint16 version;
+    uint16 page_kind;
+    uint16 flags;
+    uint16 reserved;
+    uint64 generation_id;
+    uint32 page_index;
+    uint32 used_bytes;
+    uint64 segment_total_bytes;
+} psql_bm25s_bm25v_index_payload_page;
+
+typedef struct psql_bm25s_bm25v_index_inspect_state
+{
+    bool returned;
+    psql_bm25s_bm25v_index_meta_page meta;
+    psql_bm25s_bm25v_index_directory_page directory;
+    BlockNumber visible_directory_block;
+    BlockNumber pages;
+    bool has_visible_generation;
+} psql_bm25s_bm25v_index_inspect_state;
+
+typedef struct psql_bm25s_bm25v_index_explain_state
+{
+    bool returned;
+    psql_bm25s_bm25v_query_result result;
+    uint32 payload_page_count;
+} psql_bm25s_bm25v_index_explain_state;
 
 static uint32_t
 psql_bm25s_bm25v_read_u32_le(const uint8_t *ptr)
@@ -404,6 +500,550 @@ psql_bm25s_bm25v_read_segment_bytes(bytea *segment_bytes)
     data = palloc(size);
     memcpy(data, VARDATA_ANY(segment_bytes), size);
     return psql_bm25s_bm25v_parse_segment(data, size);
+}
+
+static Size
+psql_bm25s_bm25v_payload_capacity(void)
+{
+    return BLCKSZ - SizeOfPageHeaderData -
+        MAXALIGN(sizeof(psql_bm25s_bm25v_index_payload_page));
+}
+
+static BlockNumber
+psql_bm25s_bm25v_write_new_page(
+    Relation indexRelation,
+    const void *contents,
+    Size len
+)
+{
+    Buffer buffer;
+    Page page;
+    BlockNumber blkno;
+
+    if (len > BLCKSZ - SizeOfPageHeaderData)
+    {
+        ereport(ERROR, (errmsg("BM25v index page payload is too large")));
+    }
+
+    buffer = ReadBufferExtended(
+        indexRelation,
+        MAIN_FORKNUM,
+        P_NEW,
+        RBM_NORMAL,
+        NULL
+    );
+    LockBuffer(buffer, BUFFER_LOCK_EXCLUSIVE);
+    blkno = BufferGetBlockNumber(buffer);
+    page = BufferGetPage(buffer);
+    PageInit(page, BLCKSZ, 0);
+    memcpy(PageGetContents(page), contents, len);
+    MarkBufferDirty(buffer);
+    if (RelationNeedsWAL(indexRelation))
+    {
+        log_newpage_buffer(buffer, false);
+    }
+    UnlockReleaseBuffer(buffer);
+    return blkno;
+}
+
+static void
+psql_bm25s_bm25v_init_meta_page(
+    psql_bm25s_bm25v_index_meta_page *meta
+)
+{
+    memset(meta, 0, sizeof(*meta));
+    meta->magic = PSQL_BM25S_BM25V_INDEX_MAGIC;
+    meta->version = PSQL_BM25S_BM25V_INDEX_VERSION;
+    meta->page_kind = PSQL_BM25S_BM25V_INDEX_PAGE_META;
+    meta->active_directory_block = InvalidBlockNumber;
+    meta->previous_directory_block = InvalidBlockNumber;
+    meta->segment_version = PSQL_BM25S_BM25V_SEGMENT_VERSION;
+}
+
+static void
+psql_bm25s_bm25v_write_meta(
+    Relation indexRelation,
+    const psql_bm25s_bm25v_index_meta_page *meta
+)
+{
+    char page_contents[BLCKSZ - SizeOfPageHeaderData];
+
+    memset(page_contents, 0, sizeof(page_contents));
+    memcpy(page_contents, meta, sizeof(*meta));
+
+    if (RelationGetNumberOfBlocks(indexRelation) == 0)
+    {
+        psql_bm25s_bm25v_write_new_page(
+            indexRelation,
+            page_contents,
+            sizeof(*meta)
+        );
+    }
+    else
+    {
+        Buffer buffer;
+        Page page;
+
+        buffer = ReadBufferExtended(
+            indexRelation,
+            MAIN_FORKNUM,
+            0,
+            RBM_NORMAL,
+            NULL
+        );
+        LockBuffer(buffer, BUFFER_LOCK_EXCLUSIVE);
+        page = BufferGetPage(buffer);
+        PageInit(page, BLCKSZ, 0);
+        memcpy(PageGetContents(page), page_contents, sizeof(*meta));
+        MarkBufferDirty(buffer);
+        if (RelationNeedsWAL(indexRelation))
+        {
+            log_newpage_buffer(buffer, false);
+        }
+        UnlockReleaseBuffer(buffer);
+    }
+}
+
+static void
+psql_bm25s_bm25v_init_empty_index(Relation indexRelation)
+{
+    psql_bm25s_bm25v_index_meta_page meta;
+
+    psql_bm25s_bm25v_init_meta_page(&meta);
+    psql_bm25s_bm25v_write_meta(indexRelation, &meta);
+}
+
+static void
+psql_bm25s_bm25v_read_meta(
+    Relation indexRelation,
+    psql_bm25s_bm25v_index_meta_page *meta
+)
+{
+    Buffer buffer;
+    Page page;
+
+    if (RelationGetNumberOfBlocks(indexRelation) == 0)
+    {
+        ereport(ERROR, (errmsg("BM25v index relation is empty")));
+    }
+
+    buffer = ReadBufferExtended(
+        indexRelation,
+        MAIN_FORKNUM,
+        0,
+        RBM_NORMAL,
+        NULL
+    );
+    LockBuffer(buffer, BUFFER_LOCK_SHARE);
+    page = BufferGetPage(buffer);
+    memcpy(meta, PageGetContents(page), sizeof(*meta));
+    UnlockReleaseBuffer(buffer);
+
+    if (meta->magic != PSQL_BM25S_BM25V_INDEX_MAGIC ||
+        meta->version != PSQL_BM25S_BM25V_INDEX_VERSION ||
+        meta->page_kind != PSQL_BM25S_BM25V_INDEX_PAGE_META)
+    {
+        ereport(ERROR, (errmsg("invalid BM25v index metapage")));
+    }
+}
+
+static psql_bm25s_bm25v_index_directory_page
+psql_bm25s_bm25v_read_directory(
+    Relation indexRelation,
+    BlockNumber directory_block
+)
+{
+    Buffer buffer;
+    Page page;
+    psql_bm25s_bm25v_index_directory_page directory;
+
+    if (!BlockNumberIsValid(directory_block) ||
+        directory_block >= RelationGetNumberOfBlocks(indexRelation))
+    {
+        ereport(ERROR, (errmsg("invalid BM25v generation directory block")));
+    }
+
+    buffer = ReadBufferExtended(
+        indexRelation,
+        MAIN_FORKNUM,
+        directory_block,
+        RBM_NORMAL,
+        NULL
+    );
+    LockBuffer(buffer, BUFFER_LOCK_SHARE);
+    page = BufferGetPage(buffer);
+    memcpy(&directory, PageGetContents(page), sizeof(directory));
+    UnlockReleaseBuffer(buffer);
+
+    if (directory.magic != PSQL_BM25S_BM25V_INDEX_MAGIC ||
+        directory.version != PSQL_BM25S_BM25V_INDEX_VERSION ||
+        directory.page_kind != PSQL_BM25S_BM25V_INDEX_PAGE_DIRECTORY)
+    {
+        ereport(ERROR, (errmsg("invalid BM25v generation directory page")));
+    }
+
+    return directory;
+}
+
+static bool
+psql_bm25s_bm25v_generation_visible(
+    const psql_bm25s_bm25v_index_directory_page *directory
+)
+{
+    if (!TransactionIdIsValid(directory->publish_xid))
+    {
+        return false;
+    }
+    if (TransactionIdIsCurrentTransactionId(directory->publish_xid))
+    {
+        return true;
+    }
+    return TransactionIdDidCommit(directory->publish_xid);
+}
+
+static bool
+psql_bm25s_bm25v_visible_directory(
+    Relation indexRelation,
+    const psql_bm25s_bm25v_index_meta_page *meta,
+    psql_bm25s_bm25v_index_directory_page *directory_out,
+    BlockNumber *directory_block_out
+)
+{
+    psql_bm25s_bm25v_index_directory_page directory;
+
+    if (BlockNumberIsValid(meta->active_directory_block))
+    {
+        directory = psql_bm25s_bm25v_read_directory(
+            indexRelation,
+            meta->active_directory_block
+        );
+        if (psql_bm25s_bm25v_generation_visible(&directory))
+        {
+            *directory_out = directory;
+            if (directory_block_out != NULL)
+            {
+                *directory_block_out = meta->active_directory_block;
+            }
+            return true;
+        }
+    }
+    if (BlockNumberIsValid(meta->previous_directory_block))
+    {
+        directory = psql_bm25s_bm25v_read_directory(
+            indexRelation,
+            meta->previous_directory_block
+        );
+        if (psql_bm25s_bm25v_generation_visible(&directory))
+        {
+            *directory_out = directory;
+            if (directory_block_out != NULL)
+            {
+                *directory_block_out = meta->previous_directory_block;
+            }
+            return true;
+        }
+    }
+
+    return false;
+}
+
+static uint8_t *
+psql_bm25s_bm25v_read_index_segment(
+    Relation indexRelation,
+    const psql_bm25s_bm25v_index_directory_page *directory,
+    size_t *size_out
+)
+{
+    Size payload_capacity = psql_bm25s_bm25v_payload_capacity();
+    uint64_t total_bytes = directory->segment_total_bytes;
+    uint8_t *data;
+    uint64_t copied = 0;
+    uint32 page_index;
+
+    if (total_bytes == 0 || total_bytes > (uint64_t) SIZE_MAX)
+    {
+        ereport(ERROR, (errmsg("invalid BM25v segment size in index")));
+    }
+    if (directory->payload_page_count == 0 ||
+        !BlockNumberIsValid(directory->first_payload_block))
+    {
+        ereport(ERROR, (errmsg("BM25v generation has no payload pages")));
+    }
+
+    data = palloc((Size) total_bytes);
+    for (page_index = 0;
+         page_index < directory->payload_page_count;
+         page_index++)
+    {
+        Buffer buffer;
+        Page page;
+        psql_bm25s_bm25v_index_payload_page payload_header;
+        const char *payload_data;
+        uint64_t remaining;
+
+        buffer = ReadBufferExtended(
+            indexRelation,
+            MAIN_FORKNUM,
+            directory->first_payload_block + page_index,
+            RBM_NORMAL,
+            NULL
+        );
+        LockBuffer(buffer, BUFFER_LOCK_SHARE);
+        page = BufferGetPage(buffer);
+        memcpy(&payload_header, PageGetContents(page), sizeof(payload_header));
+        if (payload_header.magic != PSQL_BM25S_BM25V_INDEX_MAGIC ||
+            payload_header.version != PSQL_BM25S_BM25V_INDEX_VERSION ||
+            payload_header.page_kind != PSQL_BM25S_BM25V_INDEX_PAGE_PAYLOAD ||
+            payload_header.generation_id != directory->generation_id ||
+            payload_header.page_index != page_index ||
+            payload_header.segment_total_bytes != total_bytes)
+        {
+            UnlockReleaseBuffer(buffer);
+            ereport(ERROR, (errmsg("invalid BM25v segment payload page")));
+        }
+        if (payload_header.used_bytes > payload_capacity)
+        {
+            UnlockReleaseBuffer(buffer);
+            ereport(ERROR, (errmsg("BM25v payload page overflows")));
+        }
+        remaining = total_bytes - copied;
+        if ((uint64_t) payload_header.used_bytes > remaining)
+        {
+            UnlockReleaseBuffer(buffer);
+            ereport(ERROR, (errmsg("BM25v payload page exceeds segment size")));
+        }
+        payload_data = (const char *) PageGetContents(page) +
+            MAXALIGN(sizeof(payload_header));
+        memcpy(data + copied, payload_data, payload_header.used_bytes);
+        copied += payload_header.used_bytes;
+        UnlockReleaseBuffer(buffer);
+    }
+
+    if (copied != total_bytes)
+    {
+        ereport(ERROR, (errmsg("BM25v index segment is incomplete")));
+    }
+    *size_out = (size_t) total_bytes;
+    return data;
+}
+
+static psql_bm25s_bm25v_segment_view
+psql_bm25s_bm25v_read_index_visible_segment(
+    Relation indexRelation,
+    psql_bm25s_bm25v_index_directory_page *directory_out
+)
+{
+    psql_bm25s_bm25v_index_meta_page meta;
+    psql_bm25s_bm25v_index_directory_page directory;
+    uint8_t *data;
+    size_t size;
+
+    psql_bm25s_bm25v_read_meta(indexRelation, &meta);
+    if (!psql_bm25s_bm25v_visible_directory(
+            indexRelation,
+            &meta,
+            &directory,
+            NULL))
+    {
+        ereport(ERROR, (errmsg("BM25v index has no visible generation")));
+    }
+    data = psql_bm25s_bm25v_read_index_segment(
+        indexRelation,
+        &directory,
+        &size
+    );
+    if (directory_out != NULL)
+    {
+        *directory_out = directory;
+    }
+    return psql_bm25s_bm25v_parse_segment(data, size);
+}
+
+static BlockNumber
+psql_bm25s_bm25v_write_payload_pages(
+    Relation indexRelation,
+    const psql_bm25s_bm25v_segment_view *segment,
+    uint32 *payload_page_count_out
+)
+{
+    Size payload_capacity = psql_bm25s_bm25v_payload_capacity();
+    uint64_t total_bytes = segment->total_bytes;
+    uint64_t cursor = 0;
+    uint32 page_index = 0;
+    BlockNumber first_payload_block = InvalidBlockNumber;
+
+    while (cursor < total_bytes)
+    {
+        char page_contents[BLCKSZ - SizeOfPageHeaderData];
+        psql_bm25s_bm25v_index_payload_page payload_header;
+        Size used = (Size) Min(
+            (uint64_t) payload_capacity,
+            total_bytes - cursor
+        );
+        BlockNumber block;
+
+        memset(page_contents, 0, sizeof(page_contents));
+        memset(&payload_header, 0, sizeof(payload_header));
+        payload_header.magic = PSQL_BM25S_BM25V_INDEX_MAGIC;
+        payload_header.version = PSQL_BM25S_BM25V_INDEX_VERSION;
+        payload_header.page_kind = PSQL_BM25S_BM25V_INDEX_PAGE_PAYLOAD;
+        payload_header.generation_id = segment->generation_id;
+        payload_header.page_index = page_index;
+        payload_header.used_bytes = (uint32) used;
+        payload_header.segment_total_bytes = segment->total_bytes;
+        memcpy(page_contents, &payload_header, sizeof(payload_header));
+        memcpy(
+            page_contents + MAXALIGN(sizeof(payload_header)),
+            segment->data + cursor,
+            used
+        );
+        block = psql_bm25s_bm25v_write_new_page(
+            indexRelation,
+            page_contents,
+            MAXALIGN(sizeof(payload_header)) + used
+        );
+        if (page_index == 0)
+        {
+            first_payload_block = block;
+        }
+        cursor += used;
+        page_index++;
+    }
+
+    *payload_page_count_out = page_index;
+    return first_payload_block;
+}
+
+static BlockNumber
+psql_bm25s_bm25v_write_directory(
+    Relation indexRelation,
+    const psql_bm25s_bm25v_segment_view *segment,
+    TransactionId publish_xid,
+    BlockNumber first_payload_block,
+    uint32 payload_page_count,
+    BlockNumber previous_directory_block,
+    const psql_bm25s_bm25v_index_directory_page *previous
+)
+{
+    char page_contents[BLCKSZ - SizeOfPageHeaderData];
+    psql_bm25s_bm25v_index_directory_page directory;
+
+    memset(page_contents, 0, sizeof(page_contents));
+    memset(&directory, 0, sizeof(directory));
+    directory.magic = PSQL_BM25S_BM25V_INDEX_MAGIC;
+    directory.version = PSQL_BM25S_BM25V_INDEX_VERSION;
+    directory.page_kind = PSQL_BM25S_BM25V_INDEX_PAGE_DIRECTORY;
+    directory.publish_xid = publish_xid;
+    directory.generation_id = segment->generation_id;
+    directory.base_records = segment->base_records;
+    directory.dimensions = segment->dimensions;
+    directory.levels = segment->levels;
+    directory.code_bytes_per_record = segment->code_bytes_per_record;
+    directory.full_vector_bytes_per_record =
+        segment->full_vector_bytes_per_record;
+    directory.segment_total_bytes = segment->total_bytes;
+    directory.first_payload_block = first_payload_block;
+    directory.payload_page_count = payload_page_count;
+    directory.previous_directory_block = previous_directory_block;
+    if (previous != NULL)
+    {
+        directory.previous_generation_id = previous->generation_id;
+    }
+    memcpy(page_contents, &directory, sizeof(directory));
+    return psql_bm25s_bm25v_write_new_page(
+        indexRelation,
+        page_contents,
+        sizeof(directory)
+    );
+}
+
+static void
+psql_bm25s_bm25v_require_index_relation(Relation indexRelation)
+{
+    Oid am_oid = get_am_oid("bm25v", false);
+
+    if (indexRelation->rd_rel->relkind != RELKIND_INDEX ||
+        indexRelation->rd_rel->relam != am_oid)
+    {
+        ereport(ERROR, (errmsg("relation is not a bm25v index")));
+    }
+}
+
+static void
+psql_bm25s_bm25v_require_index_owner(Relation indexRelation)
+{
+    if (!object_ownercheck(
+            RelationRelationId,
+            RelationGetRelid(indexRelation),
+            GetUserId()
+        ))
+    {
+        aclcheck_error(
+            ACLCHECK_NOT_OWNER,
+            OBJECT_INDEX,
+            RelationGetRelationName(indexRelation)
+        );
+    }
+}
+
+static BlockNumber
+psql_bm25s_bm25v_publish_segment(
+    Relation indexRelation,
+    bytea *segment_bytes
+)
+{
+    psql_bm25s_bm25v_segment_view segment;
+    psql_bm25s_bm25v_index_meta_page meta;
+    psql_bm25s_bm25v_index_directory_page previous;
+    BlockNumber previous_directory_block = InvalidBlockNumber;
+    BlockNumber first_payload_block;
+    BlockNumber directory_block;
+    uint32 payload_page_count = 0;
+    bool has_previous;
+
+    psql_bm25s_bm25v_require_index_relation(indexRelation);
+    psql_bm25s_bm25v_require_index_owner(indexRelation);
+    segment = psql_bm25s_bm25v_read_segment_bytes(segment_bytes);
+
+    if (RelationGetNumberOfBlocks(indexRelation) == 0)
+    {
+        psql_bm25s_bm25v_init_empty_index(indexRelation);
+    }
+    psql_bm25s_bm25v_read_meta(indexRelation, &meta);
+    has_previous = psql_bm25s_bm25v_visible_directory(
+        indexRelation,
+        &meta,
+        &previous,
+        &previous_directory_block
+    );
+
+    first_payload_block = psql_bm25s_bm25v_write_payload_pages(
+        indexRelation,
+        &segment,
+        &payload_page_count
+    );
+    directory_block = psql_bm25s_bm25v_write_directory(
+        indexRelation,
+        &segment,
+        GetCurrentTransactionId(),
+        first_payload_block,
+        payload_page_count,
+        previous_directory_block,
+        has_previous ? &previous : NULL
+    );
+
+    meta.active_generation_id = segment.generation_id;
+    meta.active_directory_block = directory_block;
+    meta.previous_directory_block = previous_directory_block;
+    meta.previous_generation_id = has_previous ? previous.generation_id : 0;
+    meta.newest_generation_id = segment.generation_id;
+    meta.dimensions = segment.dimensions;
+    meta.levels = segment.levels;
+    meta.segment_version = segment.version;
+    psql_bm25s_bm25v_write_meta(indexRelation, &meta);
+
+    pfree(segment.data);
+    return directory_block;
 }
 
 static float *
@@ -1212,6 +1852,553 @@ psql_bm25s_bm25v_segment_query_l2_explain_bytes(PG_FUNCTION_ARGS)
         values[6] = CStringGetTextDatum("scalar");
         values[7] = CStringGetTextDatum("upper-lower-bound");
         values[8] = CStringGetTextDatum("full-segment-scan");
+
+        state->returned = true;
+        tuple = heap_form_tuple(funcctx->tuple_desc, values, nulls);
+        SRF_RETURN_NEXT(funcctx, HeapTupleGetDatum(tuple));
+    }
+
+    if (state->result.candidates != NULL)
+    {
+        pfree(state->result.candidates);
+    }
+    pfree(state);
+    funcctx->user_fctx = NULL;
+    SRF_RETURN_DONE(funcctx);
+}
+
+static IndexBuildResult *
+psql_bm25s_bm25v_ambuild(
+    Relation heapRelation,
+    Relation indexRelation,
+    IndexInfo *indexInfo
+)
+{
+    IndexBuildResult *result;
+
+    (void) heapRelation;
+    (void) indexInfo;
+
+    psql_bm25s_bm25v_init_empty_index(indexRelation);
+    result = palloc0(sizeof(*result));
+    result->heap_tuples = 0.0;
+    result->index_tuples = 0.0;
+    return result;
+}
+
+static void
+psql_bm25s_bm25v_ambuildempty(Relation indexRelation)
+{
+    psql_bm25s_bm25v_init_empty_index(indexRelation);
+}
+
+static bool
+psql_bm25s_bm25v_aminsert(
+    Relation indexRelation,
+    Datum *values,
+    bool *isnull,
+    ItemPointer heap_tid,
+    Relation heapRelation,
+    IndexUniqueCheck checkUnique,
+    bool indexUnchanged,
+    IndexInfo *indexInfo
+)
+{
+    (void) indexRelation;
+    (void) values;
+    (void) isnull;
+    (void) heap_tid;
+    (void) heapRelation;
+    (void) checkUnique;
+    (void) indexUnchanged;
+    (void) indexInfo;
+    return false;
+}
+
+static IndexBulkDeleteResult *
+psql_bm25s_bm25v_ambulkdelete(
+    IndexVacuumInfo *info,
+    IndexBulkDeleteResult *stats,
+    IndexBulkDeleteCallback callback,
+    void *callback_state
+)
+{
+    (void) callback;
+    (void) callback_state;
+
+    if (stats == NULL)
+    {
+        stats = palloc0(sizeof(*stats));
+    }
+    stats->num_pages = RelationGetNumberOfBlocks(info->index);
+    stats->estimated_count = info->estimated_count;
+    return stats;
+}
+
+static IndexBulkDeleteResult *
+psql_bm25s_bm25v_amvacuumcleanup(
+    IndexVacuumInfo *info,
+    IndexBulkDeleteResult *stats
+)
+{
+    if (stats == NULL)
+    {
+        stats = palloc0(sizeof(*stats));
+    }
+    stats->num_pages = RelationGetNumberOfBlocks(info->index);
+    stats->estimated_count = info->estimated_count;
+    return stats;
+}
+
+static bool
+psql_bm25s_bm25v_amcanreturn(Relation indexRelation, int attno)
+{
+    (void) indexRelation;
+    (void) attno;
+    return false;
+}
+
+static void
+psql_bm25s_bm25v_amcostestimate(
+    PlannerInfo *root,
+    IndexPath *path,
+    double loop_count,
+    Cost *indexStartupCost,
+    Cost *indexTotalCost,
+    Selectivity *indexSelectivity,
+    double *indexCorrelation,
+    double *indexPages
+)
+{
+    GenericCosts costs = {0};
+
+    genericcostestimate(root, path, loop_count, &costs);
+    *indexStartupCost = costs.indexStartupCost;
+    *indexTotalCost = costs.indexTotalCost;
+    *indexSelectivity = costs.indexSelectivity;
+    *indexCorrelation = costs.indexCorrelation;
+    *indexPages = costs.numIndexPages;
+}
+
+static bool
+psql_bm25s_bm25v_amvalidate(Oid opclassoid)
+{
+    (void) opclassoid;
+    return true;
+}
+
+static IndexScanDesc
+psql_bm25s_bm25v_ambeginscan(
+    Relation indexRelation,
+    int nkeys,
+    int norderbys
+)
+{
+    return RelationGetIndexScan(indexRelation, nkeys, norderbys);
+}
+
+static void
+psql_bm25s_bm25v_amrescan(
+    IndexScanDesc scan,
+    ScanKey keys,
+    int nkeys,
+    ScanKey orderbys,
+    int norderbys
+)
+{
+    (void) scan;
+    (void) keys;
+    (void) nkeys;
+    (void) orderbys;
+    (void) norderbys;
+}
+
+static bool
+psql_bm25s_bm25v_amgettuple(IndexScanDesc scan, ScanDirection direction)
+{
+    (void) scan;
+    (void) direction;
+    return false;
+}
+
+static int64
+psql_bm25s_bm25v_amgetbitmap(IndexScanDesc scan, TIDBitmap *tbm)
+{
+    (void) scan;
+    (void) tbm;
+    return 0;
+}
+
+static void
+psql_bm25s_bm25v_amendscan(IndexScanDesc scan)
+{
+    (void) scan;
+}
+
+Datum
+psql_bm25s_bm25v_handler(PG_FUNCTION_ARGS)
+{
+    IndexAmRoutine *amroutine = makeNode(IndexAmRoutine);
+
+    amroutine->amstrategies = 0;
+    amroutine->amsupport = 0;
+    amroutine->amoptsprocnum = 0;
+    amroutine->amcanorder = false;
+    amroutine->amcanorderbyop = false;
+    amroutine->amcanbackward = false;
+    amroutine->amcanunique = false;
+    amroutine->amcanmulticol = false;
+    amroutine->amoptionalkey = true;
+    amroutine->amsearcharray = false;
+    amroutine->amsearchnulls = false;
+    amroutine->amstorage = true;
+    amroutine->amclusterable = false;
+    amroutine->ampredlocks = false;
+    amroutine->amcanparallel = false;
+    amroutine->amcanbuildparallel = false;
+    amroutine->amcaninclude = false;
+    amroutine->amusemaintenanceworkmem = false;
+    amroutine->amsummarizing = false;
+    amroutine->amparallelvacuumoptions = 0;
+    amroutine->amkeytype = InvalidOid;
+
+    amroutine->ambuild = psql_bm25s_bm25v_ambuild;
+    amroutine->ambuildempty = psql_bm25s_bm25v_ambuildempty;
+    amroutine->aminsert = psql_bm25s_bm25v_aminsert;
+    amroutine->aminsertcleanup = NULL;
+    amroutine->ambulkdelete = psql_bm25s_bm25v_ambulkdelete;
+    amroutine->amvacuumcleanup = psql_bm25s_bm25v_amvacuumcleanup;
+    amroutine->amcanreturn = psql_bm25s_bm25v_amcanreturn;
+    amroutine->amcostestimate = psql_bm25s_bm25v_amcostestimate;
+    amroutine->amoptions = NULL;
+    amroutine->amproperty = NULL;
+    amroutine->ambuildphasename = NULL;
+    amroutine->amvalidate = psql_bm25s_bm25v_amvalidate;
+    amroutine->amadjustmembers = NULL;
+    amroutine->ambeginscan = psql_bm25s_bm25v_ambeginscan;
+    amroutine->amrescan = psql_bm25s_bm25v_amrescan;
+    amroutine->amgettuple = psql_bm25s_bm25v_amgettuple;
+    amroutine->amgetbitmap = psql_bm25s_bm25v_amgetbitmap;
+    amroutine->amendscan = psql_bm25s_bm25v_amendscan;
+    amroutine->ammarkpos = NULL;
+    amroutine->amrestrpos = NULL;
+    amroutine->amestimateparallelscan = NULL;
+    amroutine->aminitparallelscan = NULL;
+    amroutine->amparallelrescan = NULL;
+
+    PG_RETURN_POINTER(amroutine);
+}
+
+Datum
+psql_bm25s_bm25v_index_publish(PG_FUNCTION_ARGS)
+{
+    Oid index_oid = PG_GETARG_OID(0);
+    bytea *segment_bytes = PG_GETARG_BYTEA_PP(1);
+    Relation indexRelation;
+    BlockNumber directory_block;
+    char *message;
+
+    indexRelation = index_open(index_oid, ShareUpdateExclusiveLock);
+    directory_block = psql_bm25s_bm25v_publish_segment(
+        indexRelation,
+        segment_bytes
+    );
+    index_close(indexRelation, ShareUpdateExclusiveLock);
+
+    message = psprintf(
+        "published BM25v generation directory block %u",
+        directory_block
+    );
+    PG_RETURN_TEXT_P(cstring_to_text(message));
+}
+
+Datum
+psql_bm25s_bm25v_index_inspect(PG_FUNCTION_ARGS)
+{
+    FuncCallContext *funcctx;
+    psql_bm25s_bm25v_index_inspect_state *state;
+
+    if (SRF_IS_FIRSTCALL())
+    {
+        MemoryContext oldcontext;
+        Oid index_oid = PG_GETARG_OID(0);
+        Relation indexRelation;
+
+        funcctx = SRF_FIRSTCALL_INIT();
+        oldcontext = MemoryContextSwitchTo(funcctx->multi_call_memory_ctx);
+        state = palloc0(sizeof(*state));
+        state->visible_directory_block = InvalidBlockNumber;
+        indexRelation = index_open(index_oid, AccessShareLock);
+        psql_bm25s_bm25v_require_index_relation(indexRelation);
+        psql_bm25s_bm25v_read_meta(indexRelation, &state->meta);
+        state->has_visible_generation = psql_bm25s_bm25v_visible_directory(
+            indexRelation,
+            &state->meta,
+            &state->directory,
+            &state->visible_directory_block
+        );
+        state->pages = RelationGetNumberOfBlocks(indexRelation);
+        index_close(indexRelation, AccessShareLock);
+        funcctx->user_fctx = state;
+
+        if (get_call_result_type(fcinfo, NULL, &funcctx->tuple_desc) !=
+            TYPEFUNC_COMPOSITE)
+        {
+            ereport(ERROR, (errmsg("could not resolve result record type")));
+        }
+        BlessTupleDesc(funcctx->tuple_desc);
+        MemoryContextSwitchTo(oldcontext);
+    }
+
+    funcctx = SRF_PERCALL_SETUP();
+    state = funcctx->user_fctx;
+    if (!state->returned)
+    {
+        Datum values[16];
+        bool nulls[16] = {false};
+        HeapTuple tuple;
+
+        values[0] = ObjectIdGetDatum(PG_GETARG_OID(0));
+        values[1] = BoolGetDatum(state->has_visible_generation);
+        values[2] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            state->meta.active_generation_id,
+            "active_generation_id"
+        ));
+        if (BlockNumberIsValid(state->meta.active_directory_block))
+        {
+            values[3] = Int64GetDatum((int64) state->meta.active_directory_block);
+        }
+        else
+        {
+            nulls[3] = true;
+        }
+        values[4] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            state->meta.previous_generation_id,
+            "previous_generation_id"
+        ));
+        if (BlockNumberIsValid(state->meta.previous_directory_block))
+        {
+            values[5] = Int64GetDatum(
+                (int64) state->meta.previous_directory_block
+            );
+        }
+        else
+        {
+            nulls[5] = true;
+        }
+        values[6] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            state->meta.newest_generation_id,
+            "newest_generation_id"
+        ));
+
+        if (state->has_visible_generation)
+        {
+            values[7] = Int64GetDatum(psql_bm25s_bm25v_i64(
+                state->directory.generation_id,
+                "visible_generation_id"
+            ));
+            values[8] = Int64GetDatum((int64) state->visible_directory_block);
+            values[9] = Int64GetDatum(psql_bm25s_bm25v_i64(
+                state->directory.base_records,
+                "base_records"
+            ));
+            values[10] = Int32GetDatum((int32) state->directory.dimensions);
+            values[11] = Int32GetDatum((int32) state->directory.levels);
+            values[12] = Int64GetDatum(psql_bm25s_bm25v_i64(
+                state->directory.segment_total_bytes,
+                "segment_total_bytes"
+            ));
+            values[13] = Int32GetDatum(
+                (int32) state->directory.payload_page_count
+            );
+            values[14] = Int64GetDatum((int64) state->directory.publish_xid);
+        }
+        else
+        {
+            nulls[7] = true;
+            nulls[8] = true;
+            nulls[9] = true;
+            nulls[10] = true;
+            nulls[11] = true;
+            nulls[12] = true;
+            nulls[13] = true;
+            nulls[14] = true;
+        }
+        values[15] = Int64GetDatum((int64) state->pages);
+
+        state->returned = true;
+        tuple = heap_form_tuple(funcctx->tuple_desc, values, nulls);
+        SRF_RETURN_NEXT(funcctx, HeapTupleGetDatum(tuple));
+    }
+
+    pfree(state);
+    funcctx->user_fctx = NULL;
+    SRF_RETURN_DONE(funcctx);
+}
+
+Datum
+psql_bm25s_bm25v_index_query_l2(PG_FUNCTION_ARGS)
+{
+    FuncCallContext *funcctx;
+    psql_bm25s_bm25v_query_result *result;
+
+    if (SRF_IS_FIRSTCALL())
+    {
+        MemoryContext oldcontext;
+        Oid index_oid = PG_GETARG_OID(0);
+        ArrayType *query_array = PG_GETARG_ARRAYTYPE_P(1);
+        int32 k = PG_GETARG_INT32(2);
+        Relation indexRelation;
+        psql_bm25s_bm25v_segment_view segment;
+        float *query;
+
+        funcctx = SRF_FIRSTCALL_INIT();
+        oldcontext = MemoryContextSwitchTo(funcctx->multi_call_memory_ctx);
+        indexRelation = index_open(index_oid, AccessShareLock);
+        psql_bm25s_bm25v_require_index_relation(indexRelation);
+        segment = psql_bm25s_bm25v_read_index_visible_segment(
+            indexRelation,
+            NULL
+        );
+        query = psql_bm25s_bm25v_read_query_vector(
+            query_array,
+            segment.dimensions
+        );
+        result = psql_bm25s_bm25v_scan_l2(&segment, query, k);
+        index_close(indexRelation, AccessShareLock);
+        pfree(query);
+        pfree(segment.data);
+        funcctx->user_fctx = result;
+
+        if (get_call_result_type(fcinfo, NULL, &funcctx->tuple_desc) !=
+            TYPEFUNC_COMPOSITE)
+        {
+            ereport(ERROR, (errmsg("could not resolve result record type")));
+        }
+        BlessTupleDesc(funcctx->tuple_desc);
+        MemoryContextSwitchTo(oldcontext);
+    }
+
+    funcctx = SRF_PERCALL_SETUP();
+    result = funcctx->user_fctx;
+    if (result->pos < result->len)
+    {
+        Datum values[5];
+        bool nulls[5] = {false};
+        HeapTuple tuple;
+        size_t pos = result->pos++;
+
+        if (pos > (size_t) PG_INT32_MAX)
+        {
+            ereport(ERROR, (errmsg("BM25v result rank exceeds int4 range")));
+        }
+        values[0] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->candidates[pos].doc_id,
+            "doc_id"
+        ));
+        values[1] = Int32GetDatum((int32) pos + 1);
+        values[2] = Float4GetDatum(result->candidates[pos].lower_bound);
+        values[3] = Float4GetDatum(result->gate);
+        values[4] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->generation_id,
+            "generation_id"
+        ));
+        tuple = heap_form_tuple(funcctx->tuple_desc, values, nulls);
+        SRF_RETURN_NEXT(funcctx, HeapTupleGetDatum(tuple));
+    }
+
+    if (result->candidates != NULL)
+    {
+        pfree(result->candidates);
+    }
+    pfree(result);
+    funcctx->user_fctx = NULL;
+    SRF_RETURN_DONE(funcctx);
+}
+
+Datum
+psql_bm25s_bm25v_index_query_l2_explain(PG_FUNCTION_ARGS)
+{
+    FuncCallContext *funcctx;
+    psql_bm25s_bm25v_index_explain_state *state;
+
+    if (SRF_IS_FIRSTCALL())
+    {
+        MemoryContext oldcontext;
+        Oid index_oid = PG_GETARG_OID(0);
+        ArrayType *query_array = PG_GETARG_ARRAYTYPE_P(1);
+        int32 k = PG_GETARG_INT32(2);
+        Relation indexRelation;
+        psql_bm25s_bm25v_index_directory_page directory;
+        psql_bm25s_bm25v_segment_view segment;
+        psql_bm25s_bm25v_query_result *result;
+        float *query;
+
+        funcctx = SRF_FIRSTCALL_INIT();
+        oldcontext = MemoryContextSwitchTo(funcctx->multi_call_memory_ctx);
+        indexRelation = index_open(index_oid, AccessShareLock);
+        psql_bm25s_bm25v_require_index_relation(indexRelation);
+        segment = psql_bm25s_bm25v_read_index_visible_segment(
+            indexRelation,
+            &directory
+        );
+        query = psql_bm25s_bm25v_read_query_vector(
+            query_array,
+            segment.dimensions
+        );
+        result = psql_bm25s_bm25v_scan_l2(&segment, query, k);
+        state = palloc0(sizeof(*state));
+        state->result = *result;
+        state->payload_page_count = directory.payload_page_count;
+        index_close(indexRelation, AccessShareLock);
+        pfree(query);
+        pfree(segment.data);
+        pfree(result);
+        funcctx->user_fctx = state;
+
+        if (get_call_result_type(fcinfo, NULL, &funcctx->tuple_desc) !=
+            TYPEFUNC_COMPOSITE)
+        {
+            ereport(ERROR, (errmsg("could not resolve result record type")));
+        }
+        BlessTupleDesc(funcctx->tuple_desc);
+        MemoryContextSwitchTo(oldcontext);
+    }
+
+    funcctx = SRF_PERCALL_SETUP();
+    state = funcctx->user_fctx;
+    if (!state->returned)
+    {
+        Datum values[10];
+        bool nulls[10] = {false};
+        HeapTuple tuple;
+        psql_bm25s_bm25v_query_result *result = &state->result;
+
+        values[0] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->generation_id,
+            "generation_id"
+        ));
+        values[1] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->scanned_records,
+            "scanned_records"
+        ));
+        values[2] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->len,
+            "candidate_records"
+        ));
+        values[3] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->compressed_bytes_scanned,
+            "compressed_bytes_scanned"
+        ));
+        values[4] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->full_vector_bytes_rerank,
+            "full_vector_bytes_rerank"
+        ));
+        values[5] = Float4GetDatum(result->gate);
+        values[6] = CStringGetTextDatum("index-relation");
+        values[7] = CStringGetTextDatum("upper-lower-bound");
+        values[8] = CStringGetTextDatum("full-generation-scan");
+        values[9] = Int32GetDatum((int32) state->payload_page_count);
 
         state->returned = true;
         tuple = heap_form_tuple(funcctx->tuple_desc, values, nulls);

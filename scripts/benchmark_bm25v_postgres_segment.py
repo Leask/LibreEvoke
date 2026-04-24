@@ -345,8 +345,10 @@ def run_sql(
 ) -> dict[str, Any]:
     timings: list[float] = []
     bytea_timings: list[float] = []
+    index_timings: list[float] = []
     last_rows: list[tuple[Any, ...]] = []
     last_bytea_rows: list[tuple[Any, ...]] = []
+    last_index_rows: list[tuple[Any, ...]] = []
     segment_bytes = segment_path.read_bytes()
 
     with psycopg.connect(target) as conn:
@@ -370,6 +372,28 @@ def run_sql(
                 """,
                 (1, segment_bytes),
             )
+            cur.execute(
+                """
+                CREATE TABLE bm25v_index_storage (
+                    segment bytea
+                )
+                """
+            )
+            cur.execute(
+                """
+                CREATE INDEX bm25v_index_storage_idx
+                ON bm25v_index_storage USING bm25v(segment)
+                """
+            )
+            cur.execute(
+                """
+                SELECT psql_bm25s_bm25v_index_publish(
+                    'bm25v_index_storage_idx'::regclass,
+                    %s
+                )
+                """,
+                (segment_bytes,),
+            )
             conn.commit()
 
             cur.execute(
@@ -390,6 +414,15 @@ def run_sql(
                 """,
             )
             bytea_inspect = cur.fetchone()
+            cur.execute(
+                """
+                SELECT *
+                FROM psql_bm25s_bm25v_index_inspect(
+                    'bm25v_index_storage_idx'::regclass
+                )
+                """
+            )
+            index_inspect = cur.fetchone()
 
             for _ in range(args.repeats):
                 started = time.perf_counter()
@@ -433,6 +466,24 @@ def run_sql(
                     (time.perf_counter() - started) * 1000.0
                 )
 
+            for _ in range(args.repeats):
+                started = time.perf_counter()
+                cur.execute(
+                    """
+                    SELECT doc_id, rank, lower_bound, gate, generation_id
+                    FROM psql_bm25s_bm25v_index_query_l2(
+                        'bm25v_index_storage_idx'::regclass,
+                        %s::real[],
+                        %s
+                    )
+                    """,
+                    (list(query), args.k),
+                )
+                last_index_rows = cur.fetchall()
+                index_timings.append(
+                    (time.perf_counter() - started) * 1000.0
+                )
+
             cur.execute(
                 """
                 SELECT *
@@ -460,6 +511,18 @@ def run_sql(
                 (list(query), args.k),
             )
             bytea_explain = cur.fetchone()
+            cur.execute(
+                """
+                SELECT *
+                FROM psql_bm25s_bm25v_index_query_l2_explain(
+                    'bm25v_index_storage_idx'::regclass,
+                    %s::real[],
+                    %s
+                )
+                """,
+                (list(query), args.k),
+            )
+            index_explain = cur.fetchone()
 
     return {
         'bytea': {
@@ -480,6 +543,17 @@ def run_sql(
             'inspect': list(inspect) if inspect else None,
             'mean_ms': sum(timings) / len(timings) if timings else 0.0,
             'timings_ms': timings,
+        },
+        'index_relation': {
+            'candidate_count': len(last_index_rows),
+            'doc_ids': [row[0] for row in last_index_rows],
+            'explain': list(index_explain) if index_explain else None,
+            'inspect': list(index_inspect) if index_inspect else None,
+            'mean_ms': (
+                sum(index_timings) / len(index_timings)
+                if index_timings else 0.0
+            ),
+            'timings_ms': index_timings,
         },
         'repeats': args.repeats,
     }
@@ -521,10 +595,12 @@ def main() -> int:
     expected_doc_ids = [doc_id for doc_id, _ in expected]
     sql_file_doc_ids = sql_result['file']['doc_ids']
     sql_bytea_doc_ids = sql_result['bytea']['doc_ids']
+    sql_index_doc_ids = sql_result['index_relation']['doc_ids']
     native_candidates = native['scalar']['mean_candidates']
     success = (
         sql_file_doc_ids == expected_doc_ids and
         sql_bytea_doc_ids == expected_doc_ids and
+        sql_index_doc_ids == expected_doc_ids and
         abs(native_candidates - float(len(expected))) < 0.0001
     )
     payload = {

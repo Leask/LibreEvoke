@@ -1,5 +1,5 @@
 {
-  "created_at_unix": 1777040294.921676,
+  "created_at_unix": 1777043318.9737668,
   "dataset": {
     "documents": 4096,
     "mode": "synthetic",
@@ -9,7 +9,7 @@
     "vector_dim": 64
   },
   "git_branch": "bm25v",
-  "git_commit": "03ffd278c40f803b3deddc4c648346e7e0f7d0ae",
+  "git_commit": "0eb398e0b5d3f937354dfa69fd00fbd90f1df5a1",
   "native": {
     "base_records": 4096,
     "bench": "bm25v_segment_scan_c",
@@ -18,28 +18,28 @@
     "generation_id": 1,
     "k": 10,
     "levels": 256,
-    "repeats": 5,
+    "repeats": 3,
     "scalar": {
-      "checksum": 180.34646607,
+      "checksum": 103.05512347,
       "full_vector_bytes_per_query": 6400,
       "mean_candidates": 25.0,
-      "mean_ms": 0.26,
+      "mean_ms": 0.259333,
       "scan_bytes_per_query": 524288,
-      "scan_gib_s": 1.878005
+      "scan_gib_s": 1.882833
     },
     "simd": {
       "available": true,
       "name": "neon",
       "result": {
-        "checksum": 180.34646941,
+        "checksum": 103.05512538,
         "full_vector_bytes_per_query": 6400,
         "mean_candidates": 25.0,
-        "mean_ms": 0.1166,
+        "mean_ms": 0.121333,
         "scan_bytes_per_query": 524288,
-        "scan_gib_s": 4.187661
+        "scan_gib_s": 4.024296
       }
     },
-    "warmup": 2
+    "warmup": 1
   },
   "parameters": {
     "dataset_mode": "synthetic",
@@ -50,9 +50,9 @@
     "levels": 256,
     "query_index": 0,
     "query_limit": 5,
-    "repeats": 5,
+    "repeats": 3,
     "seed": 20260424,
-    "warmup": 2
+    "warmup": 1
   },
   "platform": {
     "machine": "arm64",
@@ -65,7 +65,7 @@
     "candidate_count": 25,
     "gate": 1.0060895772794298
   },
-  "run_id": "f89d93e2-5138-4e2d-b466-e249595a53f2",
+  "run_id": "ca70d213-7b5c-4af6-838d-36cc2723bb13",
   "sql": {
     "bytea": {
       "candidate_count": 25,
@@ -126,13 +126,11 @@
         49792,
         0
       ],
-      "mean_ms": 0.7325833896175027,
+      "mean_ms": 0.623138970695436,
       "timings_ms": [
-        0.6970840040594339,
-        0.8377079502679408,
-        0.749250000808388,
-        0.6607499672099948,
-        0.718125025741756
+        0.7205839501693845,
+        0.5733749712817371,
+        0.5754579906351864
       ]
     },
     "file": {
@@ -194,16 +192,80 @@
         49792,
         0
       ],
-      "mean_ms": 0.6346747977659106,
+      "mean_ms": 0.6766386795789003,
       "timings_ms": [
-        0.8551250211894512,
-        0.6230829749256372,
-        0.5075829685665667,
-        0.6945410277694464,
-        0.4930419963784516
+        0.9078750154003501,
+        0.5304160295054317,
+        0.5916249938309193
       ]
     },
-    "repeats": 5
+    "index_relation": {
+      "candidate_count": 25,
+      "doc_ids": [
+        681,
+        1678,
+        2675,
+        3672,
+        388,
+        1385,
+        2382,
+        3379,
+        212,
+        1209,
+        2206,
+        3203,
+        857,
+        1854,
+        2851,
+        3848,
+        36,
+        1033,
+        2030,
+        3027,
+        4024,
+        155,
+        1152,
+        2149,
+        3146
+      ],
+      "explain": [
+        1,
+        4096,
+        25,
+        524288,
+        6400,
+        1.0060896,
+        "index-relation",
+        "upper-lower-bound",
+        "full-generation-scan",
+        39
+      ],
+      "inspect": [
+        "bm25v_index_storage_idx",
+        true,
+        1,
+        40,
+        0,
+        null,
+        1,
+        1,
+        40,
+        4096,
+        64,
+        256,
+        311936,
+        39,
+        109452,
+        41
+      ],
+      "mean_ms": 0.469361354286472,
+      "timings_ms": [
+        0.5118330009281635,
+        0.4437090246938169,
+        0.4525420372374356
+      ]
+    },
+    "repeats": 3
   },
   "success": true
 }

@@ -176,17 +176,24 @@ is temporary bloat.
 
 ## First Implementation Scope
 
-The first code step should not implement hybrid fusion, field-aware lexical
-layout, delta-tail compaction, or block pruning. It should implement only:
+The first code step is implemented. It intentionally does not implement hybrid
+fusion, field-aware lexical layout, delta-tail compaction, or block pruning.
+It implements only:
 
-- `USING bm25v` storage skeleton or an internal storage prototype that owns an
-  index relation;
+- `USING bm25v` storage skeleton over an owned index relation;
 - metapage initialization;
 - immutable generation page write;
 - metapage publish;
 - scan-time generation read;
-- query parity against `psql_bm25s_bm25v_segment_query_l2(...)`;
+- query parity against `psql_bm25s_bm25v_segment_query_l2_bytes(...)`;
 - immediate-stop crash smoke in a temporary cluster.
+
+The V1 publish path stores generation payload pages and a directory page first,
+then updates the metapage pointer last. The directory records the publishing
+transaction id. Readers accept the active directory only when that transaction
+is current or committed; otherwise they fall back to the previous visible
+generation. This gives rollback and crash safety even though the storage lives
+inside raw index-relation pages rather than heap MVCC rows.
 
 ## Explicit Non-Goals For V1
 
@@ -198,4 +205,5 @@ layout, delta-tail compaction, or block pruning. It should implement only:
 - No SQL user-facing BM25v API stability promise.
 
 The V1 goal is to prove PostgreSQL-owned, crash-safe, immutable generation
-storage without regressing the existing BM25 benchmark path.
+storage without regressing the existing BM25 benchmark path. It is now a
+working storage prototype, not yet a stable product API.

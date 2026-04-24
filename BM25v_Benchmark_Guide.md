@@ -221,11 +221,20 @@ Current implementation status:
   generation publish model in a temporary PostgreSQL cluster across immediate
   postmaster stop/restart: committed generations survive, and an in-flight
   replacement rolls back to the previous active generation;
+- `scripts/test_bm25v_postgres_index_relation.py` validates the first
+  PostgreSQL index-relation storage shell: `CREATE INDEX ... USING bm25v`,
+  generation publish into index pages, query parity with the `bytea` scanner,
+  rollback, commit, and connection-drop rollback;
+- `scripts/test_bm25v_postgres_index_relation_crash.py` validates the same
+  index-relation generation storage across immediate postmaster stop/restart:
+  committed generation directories survive and in-flight active directories
+  fall back to the previous committed generation after recovery;
 - `scripts/benchmark_bm25v_postgres_segment.py` records the same external
-  and `bytea` segment paths as repeatable JSON artifacts. The current
-  synthetic 4096-row, 64-dim run reports `success=true`: Python, native C,
-  SQL file, and SQL `bytea` all return `25` candidates; SQL file averages
-  about `0.63ms`, SQL `bytea` about `0.73ms`, native scalar about `0.26ms`,
+  `bytea`, and index-relation segment paths as repeatable JSON artifacts. The
+  current synthetic 4096-row, 64-dim V1 run reports `success=true`: Python,
+  native C, SQL file, SQL `bytea`, and SQL index-relation paths all return
+  `25` candidates; SQL file averages about `0.68ms`, SQL `bytea` about
+  `0.62ms`, SQL index-relation about `0.47ms`, native scalar about `0.26ms`,
   and native NEON about `0.12ms`. The current GIST1M fixture-backed
   5000-row, 960-dim run also reports `success=true`: all paths return `13`
   candidates; SQL file averages about `11.25ms`, SQL `bytea` about `11.08ms`,

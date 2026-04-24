@@ -165,6 +165,8 @@ make install PG_CONFIG=/opt/homebrew/opt/postgresql@18/bin/pg_config
 python3 scripts/test_bm25v_postgres_diagnostic.py
 python3 scripts/test_bm25v_postgres_generation_mvcc.py
 python3 scripts/test_bm25v_postgres_generation_crash.py
+python3 scripts/test_bm25v_postgres_index_relation.py
+python3 scripts/test_bm25v_postgres_index_relation_crash.py
 ```
 
 PostgreSQL diagnostic SQL/native/Python parity benchmark:
@@ -556,12 +558,25 @@ Interpretation:
   in a temporary PostgreSQL cluster and verifies immediate stop/restart
   behavior: committed generations survive, while an in-flight replacement is
   rolled back to the previous active generation.
+- The first index-relation storage prototype is implemented as the
+  experimental `bm25v` access method. `CREATE INDEX ... USING bm25v(segment)`
+  creates a PostgreSQL-owned index relation with a BM25v metapage, and
+  `psql_bm25s_bm25v_index_publish(...)` writes immutable payload pages plus a
+  transaction-id-gated generation directory. Readers use
+  `psql_bm25s_bm25v_index_query_l2(...)` to scan the latest committed
+  generation, or fall back to the previous committed generation when the
+  active directory belongs to an in-flight or aborted publish. The
+  `scripts/test_bm25v_postgres_index_relation.py` and
+  `scripts/test_bm25v_postgres_index_relation_crash.py` smoke tests validate
+  query parity, rollback, connection-drop rollback, committed publish, and
+  immediate crash recovery.
 - The repeatable SQL/native/Python parity benchmark is now recorded in
   `docs/performance/data/diagnostics/bm25v-postgres-segment-current.json`.
-  The current 4096-row, 64-dim run reports `success=true`: Python, native C,
-  SQL file, and SQL `bytea` all return `25` candidates; SQL file averages
-  about `0.63ms`, SQL `bytea` about `0.73ms`, native scalar about `0.26ms`,
-  and native NEON about `0.12ms`.
+  The current 4096-row, 64-dim V1 run reports `success=true`: Python, native
+  C, SQL file, SQL `bytea`, and SQL index-relation paths all return `25`
+  candidates; SQL file averages about `0.68ms`, SQL `bytea` about `0.62ms`,
+  SQL index-relation about `0.47ms`, native scalar about `0.26ms`, and native
+  NEON about `0.12ms`.
 - The fixture-backed PostgreSQL parity benchmark is recorded in
   `docs/performance/data/diagnostics/bm25v-postgres-segment-gist1m-current.json`.
   The current GIST1M 5000-row, 960-dim run reports `success=true`: Python,
