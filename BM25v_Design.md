@@ -844,11 +844,15 @@ There are two executor shapes:
   that the Phase 3 layout is worth carrying into a storage design.
 
 The current storage tradeoff points toward 256-level scalar quantization as
-the first default to evaluate: on 960-dimensional GIST vectors it uses about
-`960B` per row versus `3840B` for float32 vectors, while the 5k upper-gate
-sweep reranked about `571.2` rows at 32 levels, `135.4` at 64 levels, and
-`19.0` at 256 levels. Lower-bit modes remain useful options, but 256 levels is
-the first clean engineering baseline.
+the first default: on 960-dimensional GIST vectors it uses about `960B` per row
+versus `3840B` for float32 vectors. The 20k scalar-level sweep kept zero
+certification failures at 32, 64, 128, and 256 levels, but lower levels widened
+the exact-rerank frontier sharply: about `2544.0` reranks at 32 levels,
+`363.2` at 64 levels, `69.4` at 128 levels, and `27.8` at 256 levels. Because
+the current V1 segment stores one byte per dimension, lower levels do not
+reduce the actual byte-coded segment size yet. Lower-bit packing and PQ remain
+future capacity work; 256-level byte-coded scalar quantization is the first
+storage-prototype baseline.
 
 ### Phase 4: Generationed Maintenance
 
@@ -879,9 +883,9 @@ certificate source.
   reconstruction-error bounds inside the generation's base index; learned
   calibration and PQ tables remain later design work.
 - Add scalar-quantized or product-quantized vector codes with reconstruction
-  error bounds. V1 implements scalar quantized byte codes; product
-  quantization remains a follow-up if the scalar memory/recall tradeoff is not
-  good enough at larger scale.
+  error bounds. V1 implements 256-level scalar byte codes. Product
+  quantization and lower-bit packing remain follow-ups for larger-scale
+  capacity pressure rather than blockers for the first storage prototype.
 - Add an upper-bound gate executor that scans packed codes, exact-reranks a
   bounded full-vector candidate set, and exposes certificate diagnostics. V1
   now exposes generation id, base/delta/tombstone counts, compressed scan bytes,

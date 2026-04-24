@@ -1,0 +1,265 @@
+{
+  "created_at_unix": 1777035169.066506,
+  "dataset": {
+    "documents": 20000,
+    "name": "gist1m",
+    "queries": 5,
+    "vector_dim": 960,
+    "vector_metric": "l2"
+  },
+  "git_branch": "bm25v",
+  "git_commit": "533db52043a863577742800d5ea251a950287145",
+  "parameters": {
+    "generation_delta_docs": 128,
+    "k": 10,
+    "levels": [
+      32,
+      64,
+      128,
+      256
+    ],
+    "segment_header_bytes": 128
+  },
+  "platform": {
+    "machine": "arm64",
+    "processor": "arm",
+    "python": "3.14.4",
+    "release": "25.5.0",
+    "system": "Darwin"
+  },
+  "results": [
+    {
+      "certification": {
+        "certification_failure_count": 0,
+        "certification_rate": 1.0,
+        "certified_count": 5
+      },
+      "executor": {
+        "certified_count": 5,
+        "fallback_exact_count": 0,
+        "generation_packed_quantized_upper_gate_certified_count": 5,
+        "mean_bounded_documents": 20000.0,
+        "mean_compressed_bytes_scanned": 24000000.0,
+        "mean_compressed_passes": 2.0,
+        "mean_exact_rerank_count": 2544.0,
+        "mean_full_vector_bytes_reranked": 9768960.0,
+        "mean_scanned_documents": 20000.0,
+        "packed_quantized_upper_gate_certified_count": 0,
+        "quantized_bound_certified_count": 0,
+        "quantized_upper_gate_certified_count": 0
+      },
+      "levels": 32,
+      "metadata": {
+        "build_ms": 6743.94316598773,
+        "code_bytes_per_record_bitpacked": 600,
+        "code_bytes_per_record_byte_segment": 960,
+        "dimensions": 960,
+        "estimated_bitpacked_segment_bytes": 12247808,
+        "estimated_byte_segment_bytes": 19447808,
+        "estimated_full_vector_bytes": 76800000,
+        "full_vector_bytes_per_record": 3840,
+        "generation_id": 2,
+        "records": 20000
+      },
+      "quality": {
+        "boundary_miss_count": 0.0,
+        "candidate_count": 2544.0,
+        "mean_rank_displacement": 0.0,
+        "ndcg_at_k": 1.0,
+        "oracle_miss_count": 0.0,
+        "queries_with_misses": 0,
+        "recall_at_k": 1.0,
+        "topk_overlap": 1.0,
+        "worst_recall_at_k": 1.0
+      },
+      "query": {
+        "count": 5,
+        "mean_ms": 2584.6187835908495,
+        "p50_ms": 2567.408124974463,
+        "p95_ms": 2628.1770255882293,
+        "p99_ms": 2628.4617722965777,
+        "qps": 0.38690425309479687
+      },
+      "relative_to_256": {
+        "bitpacked_segment_size_ratio": 0.6297783277169334,
+        "byte_segment_size_ratio": 1.0,
+        "exact_rerank_ratio": 91.51079136690647
+      }
+    },
+    {
+      "certification": {
+        "certification_failure_count": 0,
+        "certification_rate": 1.0,
+        "certified_count": 5
+      },
+      "executor": {
+        "certified_count": 5,
+        "fallback_exact_count": 0,
+        "generation_packed_quantized_upper_gate_certified_count": 5,
+        "mean_bounded_documents": 20000.0,
+        "mean_compressed_bytes_scanned": 28800000.0,
+        "mean_compressed_passes": 2.0,
+        "mean_exact_rerank_count": 363.2,
+        "mean_full_vector_bytes_reranked": 1394688.0,
+        "mean_scanned_documents": 20000.0,
+        "packed_quantized_upper_gate_certified_count": 0,
+        "quantized_bound_certified_count": 0,
+        "quantized_upper_gate_certified_count": 0
+      },
+      "levels": 64,
+      "metadata": {
+        "build_ms": 6772.5314169656485,
+        "code_bytes_per_record_bitpacked": 720,
+        "code_bytes_per_record_byte_segment": 960,
+        "dimensions": 960,
+        "estimated_bitpacked_segment_bytes": 14647808,
+        "estimated_byte_segment_bytes": 19447808,
+        "estimated_full_vector_bytes": 76800000,
+        "full_vector_bytes_per_record": 3840,
+        "generation_id": 2,
+        "records": 20000
+      },
+      "quality": {
+        "boundary_miss_count": 0.0,
+        "candidate_count": 363.2,
+        "mean_rank_displacement": 0.0,
+        "ndcg_at_k": 1.0,
+        "oracle_miss_count": 0.0,
+        "queries_with_misses": 0,
+        "recall_at_k": 1.0,
+        "topk_overlap": 1.0,
+        "worst_recall_at_k": 1.0
+      },
+      "query": {
+        "count": 5,
+        "mean_ms": 2505.9061000007205,
+        "p50_ms": 2506.12558395369,
+        "p95_ms": 2516.567916003987,
+        "p99_ms": 2518.5622160043567,
+        "qps": 0.3990572511873899
+      },
+      "relative_to_256": {
+        "bitpacked_segment_size_ratio": 0.753185551811289,
+        "byte_segment_size_ratio": 1.0,
+        "exact_rerank_ratio": 13.064748201438848
+      }
+    },
+    {
+      "certification": {
+        "certification_failure_count": 0,
+        "certification_rate": 1.0,
+        "certified_count": 5
+      },
+      "executor": {
+        "certified_count": 5,
+        "fallback_exact_count": 0,
+        "generation_packed_quantized_upper_gate_certified_count": 5,
+        "mean_bounded_documents": 20000.0,
+        "mean_compressed_bytes_scanned": 33600000.0,
+        "mean_compressed_passes": 2.0,
+        "mean_exact_rerank_count": 69.4,
+        "mean_full_vector_bytes_reranked": 266496.0,
+        "mean_scanned_documents": 20000.0,
+        "packed_quantized_upper_gate_certified_count": 0,
+        "quantized_bound_certified_count": 0,
+        "quantized_upper_gate_certified_count": 0
+      },
+      "levels": 128,
+      "metadata": {
+        "build_ms": 6782.450667000376,
+        "code_bytes_per_record_bitpacked": 840,
+        "code_bytes_per_record_byte_segment": 960,
+        "dimensions": 960,
+        "estimated_bitpacked_segment_bytes": 17047808,
+        "estimated_byte_segment_bytes": 19447808,
+        "estimated_full_vector_bytes": 76800000,
+        "full_vector_bytes_per_record": 3840,
+        "generation_id": 2,
+        "records": 20000
+      },
+      "quality": {
+        "boundary_miss_count": 0.0,
+        "candidate_count": 69.4,
+        "mean_rank_displacement": 0.0,
+        "ndcg_at_k": 1.0,
+        "oracle_miss_count": 0.0,
+        "queries_with_misses": 0,
+        "recall_at_k": 1.0,
+        "topk_overlap": 1.0,
+        "worst_recall_at_k": 1.0
+      },
+      "query": {
+        "count": 5,
+        "mean_ms": 2469.074408407323,
+        "p50_ms": 2464.6387910470366,
+        "p95_ms": 2510.393191978801,
+        "p99_ms": 2516.45397197688,
+        "qps": 0.40501007041138554
+      },
+      "relative_to_256": {
+        "bitpacked_segment_size_ratio": 0.8765927759056444,
+        "byte_segment_size_ratio": 1.0,
+        "exact_rerank_ratio": 2.4964028776978417
+      }
+    },
+    {
+      "certification": {
+        "certification_failure_count": 0,
+        "certification_rate": 1.0,
+        "certified_count": 5
+      },
+      "executor": {
+        "certified_count": 5,
+        "fallback_exact_count": 0,
+        "generation_packed_quantized_upper_gate_certified_count": 5,
+        "mean_bounded_documents": 20000.0,
+        "mean_compressed_bytes_scanned": 38400000.0,
+        "mean_compressed_passes": 2.0,
+        "mean_exact_rerank_count": 27.8,
+        "mean_full_vector_bytes_reranked": 106752.0,
+        "mean_scanned_documents": 20000.0,
+        "packed_quantized_upper_gate_certified_count": 0,
+        "quantized_bound_certified_count": 0,
+        "quantized_upper_gate_certified_count": 0
+      },
+      "levels": 256,
+      "metadata": {
+        "build_ms": 7032.7990829828195,
+        "code_bytes_per_record_bitpacked": 960,
+        "code_bytes_per_record_byte_segment": 960,
+        "dimensions": 960,
+        "estimated_bitpacked_segment_bytes": 19447808,
+        "estimated_byte_segment_bytes": 19447808,
+        "estimated_full_vector_bytes": 76800000,
+        "full_vector_bytes_per_record": 3840,
+        "generation_id": 2,
+        "records": 20000
+      },
+      "quality": {
+        "boundary_miss_count": 0.0,
+        "candidate_count": 27.8,
+        "mean_rank_displacement": 0.0,
+        "ndcg_at_k": 1.0,
+        "oracle_miss_count": 0.0,
+        "queries_with_misses": 0,
+        "recall_at_k": 1.0,
+        "topk_overlap": 1.0,
+        "worst_recall_at_k": 1.0
+      },
+      "query": {
+        "count": 5,
+        "mean_ms": 2466.884349985048,
+        "p50_ms": 2475.3702909802087,
+        "p95_ms": 2492.079316417221,
+        "p99_ms": 2494.632929705549,
+        "qps": 0.40536963153787936
+      },
+      "relative_to_256": {
+        "bitpacked_segment_size_ratio": 1.0,
+        "byte_segment_size_ratio": 1.0,
+        "exact_rerank_ratio": 1.0
+      }
+    }
+  ],
+  "run_id": "55ecef40-e04a-46b9-b298-29f7736fa76c"
+}

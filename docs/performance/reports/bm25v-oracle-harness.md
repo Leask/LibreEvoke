@@ -133,6 +133,19 @@ python3 scripts/benchmark_bm25v_segment_scan.py \
   --output docs/performance/data/diagnostics/bm25v-segment-scan-current.json
 ```
 
+Scalar-level storage tradeoff sweep:
+
+```bash
+python3 scripts/benchmark_bm25v_scalar_levels.py \
+  --fixture-docs /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard_gist20k/gist1m/docs.jsonl \
+  --fixture-queries /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard_gist20k/gist1m/queries.jsonl \
+  --docs 20000 \
+  --query-limit 5 \
+  --levels 32,64,128,256 \
+  --generation-delta-docs 128 \
+  --output docs/performance/data/diagnostics/bm25v-scalar-level-sweep-current.json
+```
+
 ## Smoke Results
 
 ### Synthetic Fixture
@@ -450,11 +463,17 @@ Interpretation:
   the NEON path scans `38.4MB/query` in about `5.85ms`. This is the first
   storage-contract result that reads real serialized segment bytes rather than
   synthetic in-memory arrays.
-- The current 5k upper-gate level sweep shows the storage/precision tradeoff:
-  32 levels use about `600B` per 960-dimensional row and rerank about `571.2`
-  rows; 64 levels use about `720B` and rerank about `135.4`; 256 levels use
-  about `960B` and rerank about `19.0`. This makes 256-level scalar
-  quantization the first reasonable physical-layout baseline.
+- The current scalar-level sweep shows the storage/precision tradeoff. On the
+  GIST1M 20k slice, all tested levels preserved exact vector top-k with zero
+  certification failures, but lower levels widened the exact-rerank frontier:
+  32 levels use about `600B` per 960-dimensional row in a theoretical
+  bit-packed segment and rerank about `2544.0` rows; 64 levels use about
+  `720B` and rerank about `363.2`; 128 levels use about `840B` and rerank
+  about `69.4`; 256 levels use about `960B` and rerank about `27.8`.
+  Because the current V1 segment is byte-coded, all four levels still occupy
+  about `19.45MB` for the same 20k x 960 segment. Lower levels therefore are
+  future bit-packing/PQ capacity experiments, while 256-level scalar
+  quantization remains the first PostgreSQL storage-prototype baseline.
 
 ## Current Limitations
 
@@ -512,9 +531,14 @@ The oracle harness now has these useful tracks:
 Phase 4 V1 is now complete at the oracle/harness level and has a first C-level
 storage contract: immutable packed-code base generation, exact delta tail,
 tombstones, compaction into a new clean generation, binary segment layout, and
-file-backed native scan telemetry. The next development step is still not to
-jump directly into a PostgreSQL index AM. The immediate gate is to decide
-whether this scalar-quantized segment is enough for a first storage prototype:
+file-backed native scan telemetry. The scalar-level sweep closes the immediate
+pre-storage gate: 256-level scalar byte codes are good enough for the first
+PostgreSQL storage prototype. Lower scalar levels, bit-packing, and product
+quantization remain capacity optimizations, not blockers.
+
+The next development step is still not to jump directly into a full PostgreSQL
+index AM. The next stage should build a narrow storage prototype around the
+current segment contract:
 
 - keep the exact two-pass minmax executor as the correctness reference;
 - use the buffered exact executor as the preferred V1 C-shape candidate;
@@ -523,8 +547,8 @@ whether this scalar-quantized segment is enough for a first storage prototype:
   default ranking contract;
 - preserve certification-failure checks as a hard correctness gate;
 - keep generation-maintained safe bounds and codebooks explicit in the payload;
-- decide whether product quantization is required before the first PostgreSQL
-  storage prototype, or whether the current scalar segment should move forward;
+- carry the current 256-level scalar byte segment into the first PostgreSQL
+  storage prototype before adding product quantization;
 - start with the upper-bound gate executor shape rather than the sorted
   lower-bound oracle;
 - use the native packed-code scan microbenchmark as the throughput guardrail

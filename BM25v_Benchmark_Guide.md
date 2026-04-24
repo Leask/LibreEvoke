@@ -182,6 +182,12 @@ Current implementation status:
   reads it back. On GIST1M 20k, the segment is about `19.45MB`, Python and C
   candidate counts match exactly, and NEON scans `38.4MB/query` in about
   `5.85ms`;
+- a scalar-level sweep runner is implemented; on GIST1M 20k all tested levels
+  kept zero certification failures, but 32/64/128 levels increased exact
+  rerank work to about `2544.0`, `363.2`, and `69.4` rows compared with
+  `27.8` for 256 levels. Because the V1 segment is byte-coded, lower levels do
+  not reduce the current segment size, so 256-level scalar codes remain the
+  first storage-prototype baseline;
 - the first one-pass fixed-normalization variant recovers one-pass latency but
   drops FiQA recall to `0.824` against the minmax exact oracle, so it is an
   approximate experiment rather than the default exact contract;
@@ -724,7 +730,9 @@ Recommended deliverables:
     (implemented)
 24. V1 binary generation segment writer and native file-backed scanner
     (implemented)
-25. documentation under `docs/performance` once the first real results exist
+25. scalar-level storage tradeoff sweep for the V1 segment contract
+    (implemented)
+26. documentation under `docs/performance` once the first real results exist
     (implemented)
 
 The first benchmark should prove:
