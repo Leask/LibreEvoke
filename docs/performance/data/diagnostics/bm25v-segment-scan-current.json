@@ -1,6 +1,6 @@
 {
   "candidate_count_delta": 0.0,
-  "created_at_unix": 1777032355.127867,
+  "created_at_unix": 1777032540.6675148,
   "dataset": {
     "documents": 20000,
     "name": "gist1m",
@@ -10,7 +10,7 @@
     "vector_metric": "l2"
   },
   "git_branch": "bm25v",
-  "git_commit": "229eace7da09b5e015804e649291059c4c49eab7",
+  "git_commit": "7bd20ab3a4d1face6b8093f2e0227d0b07cef9bf",
   "native": {
     "base_records": 20000,
     "bench": "bm25v_segment_scan_c",
@@ -24,9 +24,9 @@
       "checksum": 224.84501154,
       "full_vector_bytes_per_query": 69120,
       "mean_candidates": 18.0,
-      "mean_ms": 32.8851,
+      "mean_ms": 33.9706,
       "scan_bytes_per_query": 38400000,
-      "scan_gib_s": 1.087507
+      "scan_gib_s": 1.052757
     },
     "simd": {
       "available": true,
@@ -35,9 +35,9 @@
         "checksum": 224.84500844,
         "full_vector_bytes_per_query": 69120,
         "mean_candidates": 18.0,
-        "mean_ms": 5.8512,
+        "mean_ms": 5.9669,
         "scan_bytes_per_query": 38400000,
-        "scan_gib_s": 6.112043
+        "scan_gib_s": 5.993529
       }
     },
     "warmup": 3
@@ -102,7 +102,7 @@
       "topk_overlap": 1.0
     }
   },
-  "run_id": "e0bb22c5-22c1-48ea-9ada-7f0e6644a657",
+  "run_id": "6d229c5e-938e-40e3-a6e3-5f7293b280ea",
   "segment": {
     "base_records": 20000,
     "code_bytes_per_record": 960,

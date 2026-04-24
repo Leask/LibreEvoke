@@ -212,6 +212,10 @@ def write_segment(
 ) -> dict[str, int]:
     index = generation.base_index
     records = index.records
+    code_bytes_per_record = index.harness_code_bytes_per_record
+    for record in records:
+        if len(record.code) != code_bytes_per_record:
+            raise ValueError('record code length does not match segment stride')
     mins_offset = SEGMENT_HEADER_BYTES
     steps_offset = mins_offset + len(index.mins) * 4
     errors_offset = steps_offset + len(index.steps) * 4
@@ -227,7 +231,7 @@ def write_segment(
         0,
         index.levels,
         index.dimensions,
-        index.code_bytes_per_record,
+        code_bytes_per_record,
         index.full_vector_bytes_per_record,
         0,
         generation.generation_id,
@@ -369,7 +373,7 @@ def main() -> int:
             'levels': generation.base_index.levels,
             'dimensions': generation.base_index.dimensions,
             'code_bytes_per_record': (
-                generation.base_index.code_bytes_per_record
+                generation.base_index.harness_code_bytes_per_record
             ),
             'full_vector_bytes_per_record': (
                 generation.base_index.full_vector_bytes_per_record
