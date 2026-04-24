@@ -607,6 +607,15 @@ Interpretation:
   scanned and zero blocks skipped on this sequential GIST slice, so current
   block metadata is correct but not sufficient for real pruning without a
   better block ordering or partitioning strategy.
+- Two first physical-ordering probes are recorded in
+  `docs/performance/data/diagnostics/bm25v-postgres-segment-gist1m-clustered-current.json`
+  and
+  `docs/performance/data/diagnostics/bm25v-postgres-segment-gist1m-clustered-block64-current.json`.
+  Both use the existing oracle `l2-clustered` partition prototype before
+  segment serialization. Both preserve exact parity, but both still skip zero
+  blocks. The 64-record block run scans 79/79 blocks and increases segment
+  size to about `5.02MB`, so smaller AABB blocks add overhead without useful
+  pruning on this high-dimensional GIST slice.
 - The current scalar-level sweep shows the storage/precision tradeoff. On the
   GIST1M 20k slice, all tested levels preserved exact vector top-k with zero
   certification failures, but lower levels widened the exact-rerank frontier:
@@ -709,6 +718,11 @@ changing the existing BM25 access method:
 - investigate physical block ordering or partitioning, because the first
   sequential GIST1M slice scans every block even though the clustered
   positive-control benchmark prunes aggressively;
+- treat simple L2-clustered ordering and smaller scalar-code AABB blocks as
+  insufficient for GIST-style vector pruning; the next credible path needs
+  stronger per-block certificates such as centroid/radius with tighter
+  residual bounds, pivot bounds, product/subvector bounds, or a learned/codebook
+  partition that produces certifiable compact regions;
 - use [`BM25v_PostgreSQL_Storage.md`](../../../BM25v_PostgreSQL_Storage.md)
   and
   [`BM25v_Index_Relation_Storage.md`](../../../BM25v_Index_Relation_Storage.md)

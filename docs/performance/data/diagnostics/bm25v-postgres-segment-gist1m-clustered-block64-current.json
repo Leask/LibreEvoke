@@ -1,0 +1,280 @@
+{
+  "created_at_unix": 1777049505.515289,
+  "dataset": {
+    "documents": 5000,
+    "mode": "fixture-jsonl",
+    "name": "gist1m",
+    "query_count": 5,
+    "query_index": 0,
+    "query_name": "gist1m_query_1",
+    "segment_partition_mode": "l2-clustered",
+    "vector_dim": 960
+  },
+  "git_branch": "bm25v",
+  "git_commit": "f6dc2a0a2793bd8d2d9ee97010c8ad40b539666f",
+  "native": {
+    "base_records": 5000,
+    "bench": "bm25v_segment_scan_c",
+    "code_bytes_per_record": 960,
+    "dim": 960,
+    "generation_id": 2,
+    "k": 10,
+    "levels": 256,
+    "repeats": 3,
+    "scalar": {
+      "checksum": 54.36848807,
+      "full_vector_bytes_per_query": 49920,
+      "mean_candidates": 13.0,
+      "mean_ms": 8.291,
+      "scan_bytes_per_query": 9600000,
+      "scan_gib_s": 1.078362
+    },
+    "simd": {
+      "available": true,
+      "name": "neon",
+      "result": {
+        "checksum": 54.36849427,
+        "full_vector_bytes_per_query": 49920,
+        "mean_candidates": 13.0,
+        "mean_ms": 1.520667,
+        "scan_bytes_per_query": 9600000,
+        "scan_gib_s": 5.879459
+      }
+    },
+    "warmup": 1
+  },
+  "parameters": {
+    "dataset_mode": "fixture-jsonl",
+    "dimensions": 64,
+    "docs": 5000,
+    "generation_delta_docs": 0,
+    "k": 10,
+    "levels": 256,
+    "query_index": 0,
+    "query_limit": 5,
+    "repeats": 3,
+    "seed": 20260424,
+    "segment_block_size": 64,
+    "segment_partition_mode": "l2-clustered",
+    "warmup": 1
+  },
+  "platform": {
+    "machine": "arm64",
+    "processor": "arm",
+    "python": "3.14.4",
+    "release": "25.5.0",
+    "system": "Darwin"
+  },
+  "python_oracle": {
+    "candidate_count": 13,
+    "gate": 1.0229336070167807
+  },
+  "run_id": "df05f0ac-a309-4a48-9d06-de15fef5b548",
+  "sql": {
+    "bytea": {
+      "block_pruning": {
+        "block_size": 0,
+        "blocks_scanned": 0,
+        "blocks_skipped": 0,
+        "blocks_total": 0,
+        "skip_ratio": 0.0
+      },
+      "candidate_count": 13,
+      "doc_ids": [
+        3730,
+        4550,
+        2785,
+        4427,
+        4428,
+        1827,
+        1805,
+        1270,
+        919,
+        468,
+        4565,
+        4858,
+        2661
+      ],
+      "explain": [
+        2,
+        5000,
+        13,
+        9600000,
+        49920,
+        1.0229336,
+        "scalar",
+        "upper-lower-bound",
+        "full-segment-scan",
+        0,
+        0,
+        0,
+        0
+      ],
+      "inspect": [
+        "bm25v_segment_v1",
+        2,
+        5000,
+        960,
+        256,
+        960,
+        3840,
+        5020120,
+        4800000,
+        19200000,
+        0.26146458333333333,
+        128,
+        3968,
+        7808,
+        27808,
+        67808,
+        64,
+        79,
+        4867808,
+        152312,
+        1
+      ],
+      "mean_ms": 13.707360990035037,
+      "timings_ms": [
+        12.764333980157971,
+        13.353458023630083,
+        15.004290966317058
+      ]
+    },
+    "file": {
+      "block_pruning": {
+        "block_size": 0,
+        "blocks_scanned": 0,
+        "blocks_skipped": 0,
+        "blocks_total": 0,
+        "skip_ratio": 0.0
+      },
+      "candidate_count": 13,
+      "doc_ids": [
+        3730,
+        4550,
+        2785,
+        4427,
+        4428,
+        1827,
+        1805,
+        1270,
+        919,
+        468,
+        4565,
+        4858,
+        2661
+      ],
+      "explain": [
+        2,
+        5000,
+        13,
+        9600000,
+        49920,
+        1.0229336,
+        "scalar",
+        "upper-lower-bound",
+        "full-segment-scan",
+        0,
+        0,
+        0,
+        0
+      ],
+      "inspect": [
+        "bm25v_segment_v1",
+        2,
+        5000,
+        960,
+        256,
+        960,
+        3840,
+        5020120,
+        4800000,
+        19200000,
+        0.26146458333333333,
+        128,
+        3968,
+        7808,
+        27808,
+        67808,
+        64,
+        79,
+        4867808,
+        152312,
+        1
+      ],
+      "mean_ms": 15.142013997926066,
+      "timings_ms": [
+        17.228125012479722,
+        16.075207968242466,
+        12.12270901305601
+      ]
+    },
+    "index_relation": {
+      "block_pruning": {
+        "block_size": 64,
+        "blocks_scanned": 79,
+        "blocks_skipped": 0,
+        "blocks_total": 79,
+        "skip_ratio": 0.0
+      },
+      "candidate_count": 13,
+      "doc_ids": [
+        3730,
+        4550,
+        2785,
+        4427,
+        4428,
+        1827,
+        1805,
+        1270,
+        919,
+        468,
+        4565,
+        4858,
+        2661
+      ],
+      "explain": [
+        2,
+        5000,
+        13,
+        9600000,
+        49920,
+        1.0229336,
+        "index-relation",
+        "upper-lower-bound",
+        "page-range-block-metadata-scan",
+        79,
+        79,
+        0,
+        64,
+        618
+      ],
+      "inspect": [
+        "bm25v_index_storage_idx",
+        true,
+        2,
+        619,
+        0,
+        null,
+        2,
+        2,
+        619,
+        5000,
+        960,
+        256,
+        5020120,
+        618,
+        109988,
+        620
+      ],
+      "mean_ms": 13.366305346911153,
+      "timings_ms": [
+        14.23920801607892,
+        12.863958021625876,
+        12.995750003028661
+      ]
+    },
+    "repeats": 3
+  },
+  "success": true
+}

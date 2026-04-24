@@ -263,6 +263,16 @@ Current implementation status:
   compressed bytes, and averages about `0.25ms`. This is a deliberately
   clustered positive-control benchmark; it proves the pruning machinery and
   telemetry, not real-world corpus skip rates;
+- the first physical ordering probes for GIST1M are recorded in
+  `docs/performance/data/diagnostics/bm25v-postgres-segment-gist1m-clustered-current.json`
+  and
+  `docs/performance/data/diagnostics/bm25v-postgres-segment-gist1m-clustered-block64-current.json`.
+  Both keep exact parity, but both still skip zero blocks. The 64-record block
+  run scans 79/79 blocks and grows segment metadata from about `4.91MB` to
+  about `5.02MB`. This means simple L2-clustered ordering and smaller AABB
+  blocks are not enough for high-dimensional GIST pruning; the next physical
+  design needs stronger per-block certificates or a different partitioning
+  primitive;
 - a scalar-level sweep runner is implemented; on GIST1M 20k all tested levels
   kept zero certification failures, but 32/64/128 levels increased exact
   rerank work to about `2544.0`, `363.2`, and `69.4` rows compared with
@@ -831,6 +841,8 @@ Recommended deliverables:
 35. V1 segment block metadata plus index-relation certified block-pruning
     smoke (implemented)
 36. Clustered synthetic pruning benchmark and block-pruning JSON telemetry
+    (implemented)
+37. GIST1M sequential and L2-clustered physical-ordering probes
     (implemented)
 
 The first benchmark should prove:

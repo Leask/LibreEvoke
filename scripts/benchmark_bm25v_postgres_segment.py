@@ -108,6 +108,18 @@ def parse_args() -> argparse.Namespace:
         help='Tail docs first modeled as delta records before compaction.',
     )
     parser.add_argument(
+        '--segment-partition-mode',
+        choices=('sequential', 'l2-clustered'),
+        default='sequential',
+        help='Physical document ordering used before segment serialization.',
+    )
+    parser.add_argument(
+        '--segment-block-size',
+        type=int,
+        default=segment_format.DEFAULT_BLOCK_SIZE,
+        help='Block size used for segment block metadata.',
+    )
+    parser.add_argument(
         '--k',
         type=int,
         default=10,
@@ -220,6 +232,7 @@ def make_documents(
 def make_clustered_documents(
     docs: int,
     dimensions: int,
+    block_size: int,
 ) -> list[oracle.Document]:
     if docs <= 0:
         raise ValueError('--docs must be positive')
@@ -227,7 +240,6 @@ def make_clustered_documents(
         raise ValueError('--dimensions must be positive')
 
     documents: list[oracle.Document] = []
-    block_size = segment_format.DEFAULT_BLOCK_SIZE
     for doc_id in range(1, docs + 1):
         block_id = (doc_id - 1) // block_size
         within = (doc_id - 1) % block_size
@@ -250,6 +262,21 @@ def make_query(dimensions: int, seed: int) -> tuple[float, ...]:
         ((dim * 29 + seed * 7 + 11) % 997) / 997.0
         for dim in range(dimensions)
     )
+
+
+def partition_documents(
+    documents: list[oracle.Document],
+    args: argparse.Namespace,
+) -> list[oracle.Document]:
+    if args.segment_partition_mode == 'sequential':
+        return documents
+
+    groups = oracle.partition_block_documents(
+        documents,
+        args.segment_block_size,
+        args.segment_partition_mode,
+    )
+    return [doc for group in groups for doc in group]
 
 
 def build_compacted_generation(
@@ -279,8 +306,12 @@ def write_synthetic_segment_and_query(
     root: Path,
     args: argparse.Namespace,
 ) -> tuple[Path, Path, tuple[float, ...], dict[str, Any]]:
-    generation = oracle.build_quantized_vector_generation(
+    documents = partition_documents(
         make_documents(args.docs, args.dimensions, args.seed),
+        args,
+    )
+    generation = oracle.build_quantized_vector_generation(
+        documents,
         [],
         levels=args.levels,
         generation_id=1,
@@ -289,7 +320,11 @@ def write_synthetic_segment_and_query(
     segment_path = root / 'generation.bm25vseg'
     query_path = root / 'query.f32'
 
-    segment_format.write_generation_segment(generation, segment_path)
+    segment_format.write_generation_segment(
+        generation,
+        segment_path,
+        block_size=args.segment_block_size,
+    )
     segment_format.write_query_vector(QueryVector(query), query_path)
     return segment_path, query_path, query, {
         'mode': 'synthetic',
@@ -298,6 +333,7 @@ def write_synthetic_segment_and_query(
         'query_index': 0,
         'query_name': 'synthetic',
         'vector_dim': args.dimensions,
+        'segment_partition_mode': args.segment_partition_mode,
     }
 
 
@@ -305,7 +341,14 @@ def write_clustered_synthetic_segment_and_query(
     root: Path,
     args: argparse.Namespace,
 ) -> tuple[Path, Path, tuple[float, ...], dict[str, Any]]:
-    documents = make_clustered_documents(args.docs, args.dimensions)
+    documents = partition_documents(
+        make_clustered_documents(
+            args.docs,
+            args.dimensions,
+            args.segment_block_size,
+        ),
+        args,
+    )
     generation = oracle.build_quantized_vector_generation(
         documents,
         [],
@@ -316,7 +359,11 @@ def write_clustered_synthetic_segment_and_query(
     segment_path = root / 'generation.bm25vseg'
     query_path = root / 'query.f32'
 
-    segment_format.write_generation_segment(generation, segment_path)
+    segment_format.write_generation_segment(
+        generation,
+        segment_path,
+        block_size=args.segment_block_size,
+    )
     segment_format.write_query_vector(QueryVector(query), query_path)
     return segment_path, query_path, query, {
         'mode': 'clustered-synthetic',
@@ -325,7 +372,8 @@ def write_clustered_synthetic_segment_and_query(
         'query_index': 0,
         'query_name': 'near-origin-cluster',
         'vector_dim': args.dimensions,
-        'cluster_block_size': segment_format.DEFAULT_BLOCK_SIZE,
+        'cluster_block_size': args.segment_block_size,
+        'segment_partition_mode': args.segment_partition_mode,
     }
 
 
@@ -352,10 +400,17 @@ def write_fixture_segment_and_query(
     if len(query_spec.query_vector) != len(documents[0].vector):
         raise ValueError('query and document vector dimensions do not match')
 
-    generation = build_compacted_generation(documents, args)
+    generation = build_compacted_generation(
+        partition_documents(documents, args),
+        args,
+    )
     segment_path = root / 'generation.bm25vseg'
     query_path = root / 'query.f32'
-    segment_format.write_generation_segment(generation, segment_path)
+    segment_format.write_generation_segment(
+        generation,
+        segment_path,
+        block_size=args.segment_block_size,
+    )
     segment_format.write_query_vector(query_spec, query_path)
     return segment_path, query_path, query_spec.query_vector, {
         'mode': 'fixture-jsonl',
@@ -365,6 +420,7 @@ def write_fixture_segment_and_query(
         'query_index': args.query_index,
         'query_name': query_spec.name,
         'vector_dim': len(documents[0].vector),
+        'segment_partition_mode': args.segment_partition_mode,
     }
 
 
@@ -655,6 +711,8 @@ def write_json(path: Path, payload: dict[str, Any]) -> None:
 
 def main() -> int:
     args = parse_args()
+    if args.segment_block_size <= 0:
+        raise ValueError('--segment-block-size must be positive')
     target = pgdiag.target_dsn(args.admin_dsn, args.database)
     binary = compile_native(args, args.build_dir)
     pgdiag.create_database(args.admin_dsn, args.database)
@@ -703,6 +761,8 @@ def main() -> int:
             'query_limit': args.query_limit,
             'repeats': args.repeats,
             'seed': args.seed,
+            'segment_block_size': args.segment_block_size,
+            'segment_partition_mode': args.segment_partition_mode,
             'warmup': args.warmup,
         },
         'dataset': dataset,
