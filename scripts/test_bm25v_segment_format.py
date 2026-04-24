@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+
+from __future__ import annotations
+
+import tempfile
+from dataclasses import replace
+from pathlib import Path
+
+import benchmark_bm25v_oracle as oracle
+import bm25v_segment_format as segment_format
+
+
+def assert_true(condition: bool, message: str) -> None:
+    if not condition:
+        raise AssertionError(message)
+
+
+def small_generation() -> oracle.QuantizedVectorGeneration:
+    docs = [
+        oracle.Document(1, (), (), (0.0, 1.0, 2.0), 2024, 'test'),
+        oracle.Document(2, (), (), (1.0, 2.0, 3.0), 2024, 'test'),
+        oracle.Document(3, (), (), (2.0, 3.0, 4.0), 2024, 'test'),
+    ]
+    return oracle.build_quantized_vector_generation(
+        docs,
+        [],
+        levels=256,
+        generation_id=7,
+    )
+
+
+def test_segment_header_roundtrip() -> None:
+    generation = small_generation()
+    with tempfile.TemporaryDirectory() as temp_dir:
+        path = Path(temp_dir) / 'generation.bm25vseg'
+        written = segment_format.write_generation_segment(generation, path)
+        read = segment_format.read_segment_header(path)
+
+        assert_true(written == read, 'read header should match written header')
+        assert_true(read.magic == segment_format.SEGMENT_MAGIC, 'magic')
+        assert_true(read.version == segment_format.SEGMENT_VERSION, 'version')
+        assert_true(read.header_bytes == 128, 'header bytes')
+        assert_true(read.generation_id == 7, 'generation id')
+        assert_true(read.base_records == 3, 'base record count')
+        assert_true(read.dimensions == 3, 'dimension count')
+        assert_true(read.code_bytes_per_record == 3, 'byte stride')
+        assert_true(path.stat().st_size == read.total_bytes, 'file size')
+
+
+def test_segment_header_validation_rejects_bad_magic() -> None:
+    generation = small_generation()
+    with tempfile.TemporaryDirectory() as temp_dir:
+        path = Path(temp_dir) / 'generation.bm25vseg'
+        segment_format.write_generation_segment(generation, path)
+        payload = bytearray(path.read_bytes())
+        payload[0:4] = b'BAD!'
+        path.write_bytes(payload)
+
+        try:
+            segment_format.read_segment_header(path)
+        except ValueError as exc:
+            assert_true('magic' in str(exc), 'bad magic should be rejected')
+        else:
+            raise AssertionError('bad magic should raise ValueError')
+
+
+def test_segment_header_validation_rejects_noncanonical_layout() -> None:
+    generation = small_generation()
+    with tempfile.TemporaryDirectory() as temp_dir:
+        path = Path(temp_dir) / 'generation.bm25vseg'
+        header = segment_format.write_generation_segment(generation, path)
+        bad_header = replace(header, steps_offset=header.steps_offset + 4)
+        payload = bytearray(path.read_bytes())
+        payload[:segment_format.SEGMENT_HEADER_BYTES] = bad_header.pack()
+        path.write_bytes(payload)
+
+        try:
+            segment_format.read_segment_header(path)
+        except ValueError as exc:
+            assert_true(
+                'canonical layout' in str(exc),
+                'noncanonical layout should be rejected',
+            )
+        else:
+            raise AssertionError('noncanonical layout should raise ValueError')
+
+
+def main() -> None:
+    test_segment_header_roundtrip()
+    test_segment_header_validation_rejects_bad_magic()
+    test_segment_header_validation_rejects_noncanonical_layout()
+    print('bm25v segment format tests passed')
+
+
+if __name__ == '__main__':
+    main()

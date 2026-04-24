@@ -838,8 +838,8 @@ There are two executor shapes:
 - the native packed-code scan microbenchmark validates that target on the
   local Apple Silicon development host. At the 20k x 960 shape it scans the
   same two-pass `38.4MB` compressed-code budget across all five loaded GIST1M
-  queries from one serialized segment in about `33.27ms` with scalar C and
-  about `5.95ms` with NEON, while preserving the bounded rerank set shape at
+  queries from one serialized segment in about `32.89ms` with scalar C and
+  about `6.01ms` with NEON, while preserving the bounded rerank set shape at
   about `27.8` candidates and `106.8KB` of full-vector payload per query. The
   native/Python candidate-count delta is `0` for every query. This is a
   synthetic microbenchmark, not PostgreSQL AM latency, but it confirms that
@@ -901,6 +901,11 @@ certificate source.
   generation into a fixed 128-byte little-endian header plus `mins`, `steps`,
   `errors`, `doc_ids`, and packed byte `codes` arrays. The native scanner reads
   this segment directly and matches Python candidate counts on GIST1M 20k.
+- Keep the segment contract reusable outside benchmark orchestration. V1 now
+  has a dedicated Python header/layout writer and validator. The validator
+  rejects non-canonical offsets for this version, so the next storage prototype
+  can reuse the same binary contract instead of copying benchmark-only
+  serialization code.
 - Integrate BM25 bounds only after the vector-only certificate path is
   stable; otherwise BM25v risks hiding vector-index problems behind lexical
   candidates.

@@ -46,6 +46,7 @@ Smoke tests:
 
 ```bash
 python3 scripts/test_bm25v_oracle.py
+python3 scripts/test_bm25v_segment_format.py
 ```
 
 Synthetic Tier 0/Tier 1 style run:
@@ -435,8 +436,8 @@ Interpretation:
 - The native packed-code scan microbenchmark now validates the physical target
   separately from the Python oracle. On the local Apple Silicon development
   host, the 20k x 960 two-pass scan now runs across all five loaded GIST1M
-  queries from one serialized segment. It reports about `33.27ms` scalar C and
-  `5.95ms` NEON per query for `38.4MB` of compressed-code scan bytes. The
+  queries from one serialized segment. It reports about `32.89ms` scalar C and
+  `6.01ms` NEON per query for `38.4MB` of compressed-code scan bytes. The
   fixture returns about `27.8` exact-rerank candidates, or about `106.8KB` of
   full-vector payload per query, and the native/Python candidate-count delta is
   `0` for every query. This validates scan throughput shape only; it is not
@@ -463,9 +464,13 @@ Interpretation:
   GIST1M 20k, the serialized compacted segment is about `19.45MB`; the C
   scanner matches the Python exact-rerank candidate count with max absolute
   delta `0` across five loaded queries, and the NEON path scans
-  `38.4MB/query` in about `5.95ms`. This is the first
+  `38.4MB/query` in about `6.01ms`. This is the first
   storage-contract result that reads real serialized segment bytes rather than
-  synthetic in-memory arrays.
+  synthetic in-memory arrays. The Python side of the segment contract now
+  lives in `scripts/bm25v_segment_format.py` instead of being embedded inside
+  the benchmark runner. Its validator rejects non-canonical V1 offsets, so
+  later PostgreSQL storage work can reuse the same strict header/layout
+  validation path.
 - The current scalar-level sweep shows the storage/precision tradeoff. On the
   GIST1M 20k slice, all tested levels preserved exact vector top-k with zero
   certification failures, but lower levels widened the exact-rerank frontier:

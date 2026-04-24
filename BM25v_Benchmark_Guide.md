@@ -168,7 +168,7 @@ Current implementation status:
   scan bytes and full-vector rerank bytes for the native scan benchmark;
 - a native packed-code scan microbenchmark is implemented; on the local Apple
   Silicon development host, the 20k x 960 two-pass scan reports about
-  `33.27ms` scalar C and `5.95ms` NEON for `38.4MB` of compressed-code scan
+  `32.89ms` scalar C and `6.01ms` NEON for `38.4MB` of compressed-code scan
   bytes, with about `27.8` exact-rerank candidates per query across all five
   loaded GIST1M queries from one serialized segment;
 - the first Phase 4 generation executor is implemented; it models an immutable
@@ -182,7 +182,11 @@ Current implementation status:
   compacted generation into a fixed-header binary segment and a native scanner
   reads it back. On GIST1M 20k, the segment is about `19.45MB`, Python and C
   candidate counts match exactly across all five loaded queries, and NEON
-  scans `38.4MB/query` in about `5.95ms`;
+  scans `38.4MB/query` in about `6.01ms`;
+- the segment header/layout writer and validator are now extracted into
+  `scripts/bm25v_segment_format.py`, with focused roundtrip and
+  non-canonical-layout rejection tests, so the storage contract is no longer
+  coupled to the benchmark runner;
 - a scalar-level sweep runner is implemented; on GIST1M 20k all tested levels
   kept zero certification failures, but 32/64/128 levels increased exact
   rerank work to about `2544.0`, `363.2`, and `69.4` rows compared with
@@ -731,9 +735,11 @@ Recommended deliverables:
     (implemented)
 24. V1 binary generation segment writer and native file-backed scanner
     (implemented)
-25. scalar-level storage tradeoff sweep for the V1 segment contract
+25. reusable V1 segment header/layout module and validation test
     (implemented)
-26. documentation under `docs/performance` once the first real results exist
+26. scalar-level storage tradeoff sweep for the V1 segment contract
+    (implemented)
+27. documentation under `docs/performance` once the first real results exist
     (implemented)
 
 The first benchmark should prove:

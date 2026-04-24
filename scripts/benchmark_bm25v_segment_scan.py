@@ -6,7 +6,6 @@ import argparse
 import json
 import platform
 import shutil
-import struct
 import subprocess
 import tempfile
 import time
@@ -15,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import benchmark_bm25v_oracle as oracle
+import bm25v_segment_format as segment_format
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -23,9 +23,6 @@ DEFAULT_OUTPUT = Path(
     'docs/performance/data/diagnostics/bm25v-segment-scan-current.json'
 )
 DEFAULT_BUILD_DIR = Path('/tmp/psql_bm25s_bm25v_segment_scan')
-SEGMENT_MAGIC = b'BM25VSG1'
-SEGMENT_HEADER_FORMAT = '<8sIIIIIIIIQQQQQQQQ24s'
-SEGMENT_HEADER_BYTES = struct.calcsize(SEGMENT_HEADER_FORMAT)
 
 
 def parse_args() -> argparse.Namespace:
@@ -210,74 +207,6 @@ def build_compacted_generation(
     return oracle.compact_quantized_vector_generation(generation)
 
 
-def pack_float32(values: tuple[float, ...] | list[float]) -> bytes:
-    return struct.pack(f'<{len(values)}f', *values)
-
-
-def write_segment(
-    generation: oracle.QuantizedVectorGeneration,
-    path: Path,
-) -> dict[str, int]:
-    index = generation.base_index
-    records = index.records
-    code_bytes_per_record = index.harness_code_bytes_per_record
-    for record in records:
-        if len(record.code) != code_bytes_per_record:
-            raise ValueError('record code length does not match segment stride')
-    mins_offset = SEGMENT_HEADER_BYTES
-    steps_offset = mins_offset + len(index.mins) * 4
-    errors_offset = steps_offset + len(index.steps) * 4
-    doc_ids_offset = errors_offset + len(records) * 4
-    codes_offset = doc_ids_offset + len(records) * 8
-    code_payload = b''.join(record.code for record in records)
-    total_bytes = codes_offset + len(code_payload)
-    header = struct.pack(
-        SEGMENT_HEADER_FORMAT,
-        SEGMENT_MAGIC,
-        1,
-        SEGMENT_HEADER_BYTES,
-        0,
-        index.levels,
-        index.dimensions,
-        code_bytes_per_record,
-        index.full_vector_bytes_per_record,
-        0,
-        generation.generation_id,
-        len(records),
-        mins_offset,
-        steps_offset,
-        errors_offset,
-        doc_ids_offset,
-        codes_offset,
-        total_bytes,
-        b'\0' * 24,
-    )
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open('wb') as handle:
-        handle.write(header)
-        handle.write(pack_float32(index.mins))
-        handle.write(pack_float32(index.steps))
-        handle.write(pack_float32([record.error for record in records]))
-        handle.write(struct.pack(f'<{len(records)}Q', *[
-            record.doc.doc_id for record in records
-        ]))
-        handle.write(code_payload)
-    return {
-        'header_bytes': SEGMENT_HEADER_BYTES,
-        'mins_offset': mins_offset,
-        'steps_offset': steps_offset,
-        'errors_offset': errors_offset,
-        'doc_ids_offset': doc_ids_offset,
-        'codes_offset': codes_offset,
-        'total_bytes': total_bytes,
-    }
-
-
-def write_query_vector(query: oracle.QuerySpec, path: Path) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(pack_float32(query.query_vector))
-
-
 def run_native_scan(
     binary: Path,
     segment_path: Path,
@@ -379,7 +308,7 @@ def write_json(path: Path, payload: dict[str, Any]) -> None:
 
 def main() -> int:
     args = parse_args()
-    if SEGMENT_HEADER_BYTES != 128:
+    if segment_format.SEGMENT_HEADER_BYTES != 128:
         raise AssertionError('BM25v segment header must stay 128 bytes')
     if not SOURCE.exists():
         raise SystemExit(f'missing benchmark source: {SOURCE}')
@@ -407,11 +336,14 @@ def main() -> int:
         generation = build_compacted_generation(docs, args)
         segment_path = build_dir / 'generation.bm25vseg'
         query_path = build_dir / 'query.f32'
-        offsets = write_segment(generation, segment_path)
+        segment_header = segment_format.write_generation_segment(
+            generation,
+            segment_path,
+        )
         binary = compile_benchmark(args, build_dir)
         query_results = []
         for query_index, query in enumerate(selected_queries):
-            write_query_vector(query, query_path)
+            segment_format.write_query_vector(query, query_path)
             native = run_native_scan(binary, segment_path, query_path, args)
             quality = quality_payload(generation, query)
             scalar_candidates = native['scalar']['mean_candidates']
@@ -445,7 +377,6 @@ def main() -> int:
         },
         'segment': {
             'format': 'bm25v_segment_v1',
-            'header_bytes': SEGMENT_HEADER_BYTES,
             'generation_id': generation.generation_id,
             'base_records': len(generation.base_index.records),
             'delta_records': len(generation.delta_docs),
@@ -457,7 +388,7 @@ def main() -> int:
             'full_vector_bytes_per_record': (
                 generation.base_index.full_vector_bytes_per_record
             ),
-            **offsets,
+            **segment_header.to_dict(),
         },
         'platform': {
             'machine': platform.machine(),

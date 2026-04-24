@@ -1,6 +1,6 @@
 {
   "candidate_count_delta_max_abs": 0.0,
-  "created_at_unix": 1777035496.189995,
+  "created_at_unix": 1777036238.566752,
   "dataset": {
     "all_queries": true,
     "documents": 20000,
@@ -12,22 +12,22 @@
     "vector_metric": "l2"
   },
   "git_branch": "bm25v",
-  "git_commit": "96ffeb9c8a38c92b4e69666c62a6453b67152cde",
+  "git_commit": "99ef6418d13de0c22e709ac56a4e496bfc45856e",
   "native_aggregate": {
     "count": 5,
     "scalar": {
       "mean_candidates": 27.8,
-      "mean_ms": 33.27498,
+      "mean_ms": 32.886720000000004,
       "scan_bytes_per_query": 38400000,
-      "scan_gib_s": 1.0748618
+      "scan_gib_s": 1.087466
     },
     "simd": {
       "available": true,
       "mean_candidates": 27.8,
-      "mean_ms": 5.95374,
+      "mean_ms": 6.00974,
       "name": "neon",
       "scan_bytes_per_query": 38400000,
-      "scan_gib_s": 6.010741
+      "scan_gib_s": 5.9529832
     }
   },
   "platform": {
@@ -53,9 +53,9 @@
           "checksum": 224.84501154,
           "full_vector_bytes_per_query": 69120,
           "mean_candidates": 18.0,
-          "mean_ms": 33.1839,
+          "mean_ms": 33.0285,
           "scan_bytes_per_query": 38400000,
-          "scan_gib_s": 1.077715
+          "scan_gib_s": 1.082786
         },
         "simd": {
           "available": true,
@@ -64,9 +64,9 @@
             "checksum": 224.84500844,
             "full_vector_bytes_per_query": 69120,
             "mean_candidates": 18.0,
-            "mean_ms": 6.1644,
+            "mean_ms": 5.945,
             "scan_bytes_per_query": 38400000,
-            "scan_gib_s": 5.801503
+            "scan_gib_s": 6.015608
           }
         },
         "warmup": 3
@@ -142,9 +142,9 @@
           "checksum": 373.47614622,
           "full_vector_bytes_per_query": 111360,
           "mean_candidates": 29.0,
-          "mean_ms": 32.9867,
+          "mean_ms": 32.9969,
           "scan_bytes_per_query": 38400000,
-          "scan_gib_s": 1.084158
+          "scan_gib_s": 1.083823
         },
         "simd": {
           "available": true,
@@ -153,9 +153,9 @@
             "checksum": 373.47615319,
             "full_vector_bytes_per_query": 111360,
             "mean_candidates": 29.0,
-            "mean_ms": 5.7494,
+            "mean_ms": 6.0011,
             "scan_bytes_per_query": 38400000,
-            "scan_gib_s": 6.220264
+            "scan_gib_s": 5.959372
           }
         },
         "warmup": 3
@@ -231,9 +231,9 @@
           "checksum": 288.30481201,
           "full_vector_bytes_per_query": 99840,
           "mean_candidates": 26.0,
-          "mean_ms": 33.6679,
+          "mean_ms": 32.8232,
           "scan_bytes_per_query": 38400000,
-          "scan_gib_s": 1.062222
+          "scan_gib_s": 1.089558
         },
         "simd": {
           "available": true,
@@ -242,9 +242,9 @@
             "checksum": 288.30484378,
             "full_vector_bytes_per_query": 99840,
             "mean_candidates": 26.0,
-            "mean_ms": 6.0591,
+            "mean_ms": 5.9796,
             "scan_bytes_per_query": 38400000,
-            "scan_gib_s": 5.902327
+            "scan_gib_s": 5.980799
           }
         },
         "warmup": 3
@@ -320,9 +320,9 @@
           "checksum": 613.29249593,
           "full_vector_bytes_per_query": 157440,
           "mean_candidates": 41.0,
-          "mean_ms": 32.9124,
+          "mean_ms": 32.8501,
           "scan_bytes_per_query": 38400000,
-          "scan_gib_s": 1.086605
+          "scan_gib_s": 1.088666
         },
         "simd": {
           "available": true,
@@ -331,9 +331,9 @@
             "checksum": 613.29248353,
             "full_vector_bytes_per_query": 157440,
             "mean_candidates": 41.0,
-            "mean_ms": 5.8164,
+            "mean_ms": 5.8927,
             "scan_bytes_per_query": 38400000,
-            "scan_gib_s": 6.148612
+            "scan_gib_s": 6.068998
           }
         },
         "warmup": 3
@@ -409,9 +409,9 @@
           "checksum": 452.82108052,
           "full_vector_bytes_per_query": 96000,
           "mean_candidates": 25.0,
-          "mean_ms": 33.624,
+          "mean_ms": 32.7349,
           "scan_bytes_per_query": 38400000,
-          "scan_gib_s": 1.063609
+          "scan_gib_s": 1.092497
         },
         "simd": {
           "available": true,
@@ -420,9 +420,9 @@
             "checksum": 452.82110221,
             "full_vector_bytes_per_query": 96000,
             "mean_candidates": 25.0,
-            "mean_ms": 5.9794,
+            "mean_ms": 6.2303,
             "scan_bytes_per_query": 38400000,
-            "scan_gib_s": 5.980999
+            "scan_gib_s": 5.740139
           }
         },
         "warmup": 3
@@ -484,7 +484,7 @@
       "query_name": "gist1m_query_5"
     }
   ],
-  "run_id": "537f705d-8997-49b2-b3a0-bf981a5555e5",
+  "run_id": "d851f0b9-648b-46b7-a9cf-fe5ac31a17d6",
   "segment": {
     "base_records": 20000,
     "code_bytes_per_record": 960,
