@@ -255,6 +255,19 @@ Phase 3 block-bound executor smoke run:
 - block-bound certified count: `5`
 - block-bound certification failure count: `0`
 
+Phase 3 standard-fixture validation:
+
+- SciFact+BGE-M3 command: `python3 scripts/benchmark_bm25v_oracle.py --dataset-mode fixture-jsonl --fixture-docs /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard/beir-scifact-bge-m3/docs.jsonl --fixture-queries /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard/beir-scifact-bge-m3/queries.jsonl --docs 500 --query-limit 25 --candidate-ks 20,50,100 --repeats 5 --include-buffered-internal-fusion --include-bound-adaptive-window --include-block-bound-executor --block-size 64 --adaptive-initial-k 10 --adaptive-max-k 400 --adaptive-growth-factor 2.0 --output-detail summary --output /tmp/bm25v_phase3_block_bound_scifact_bge_m3.json`
+- SciFact+BGE-M3 block-bound mean latency: `84.0512 ms`
+- SciFact+BGE-M3 block-bound mean scored documents: `458.4 / 500.0`
+- SciFact+BGE-M3 block-bound certified count: `25`
+- SciFact+BGE-M3 block-bound certification failure count: `0`
+- GIST1M 5k command: `python3 scripts/benchmark_bm25v_oracle.py --dataset-mode fixture-jsonl --fixture-docs /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard/gist1m/docs.jsonl --fixture-queries /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard/gist1m/queries.jsonl --docs 5000 --query-limit 20 --candidate-ks 20,50,100 --repeats 3 --include-buffered-internal-fusion --include-bound-adaptive-window --include-block-bound-executor --block-size 256 --adaptive-initial-k 10 --adaptive-max-k 400 --adaptive-growth-factor 2.0 --output-detail summary --output /tmp/bm25v_phase3_block_bound_gist1m_5k.json`
+- GIST1M 5k block-bound mean latency: `279.3815 ms`
+- GIST1M 5k block-bound mean scored documents: `1978.8 / 5000.0`
+- GIST1M 5k block-bound certified count: `20`
+- GIST1M 5k block-bound certification failure count: `0`
+
 Interpretation:
 
 - The internal-fusion prototype proves the exact top-k contract without fixed
@@ -302,6 +315,11 @@ Interpretation:
   executor-shape milestone, not a production speed claim. Full-detail output
   includes scored/skipped block ids and block upper bounds so the certificate
   decision can be inspected per query.
+- The standard fixtures preserve the zero-false-prune result. SciFact+BGE-M3
+  prunes only lightly at this small size. GIST1M vector-only prunes more
+  aggressively, reducing exact rerank rows to about 40% of the filtered set.
+  Both runs are still Python-bound and should not be used as final latency
+  estimates for a physical index.
 
 ## Current Limitations
 
@@ -347,5 +365,5 @@ to move block certificates closer to a real index representation:
 - replace query-time global ranges with segment/block-maintained safe bounds;
 - add explain output for frontier expansions, certificates, and skipped
   regions;
-- run block-bound certification on BEIR+BGE-M3 and vector-source fixtures before
-  choosing the first C-level physical representation.
+- broaden standard fixture coverage beyond SciFact/GIST and then choose the
+  first C-level physical representation.
