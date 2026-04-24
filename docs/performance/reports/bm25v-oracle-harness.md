@@ -148,6 +148,15 @@ python3 scripts/benchmark_bm25v_segment_scan.py \
 python3 scripts/inspect_bm25v_segment.py /tmp/generation.bm25vseg
 ```
 
+Generation publish/recovery diagnostics:
+
+```bash
+python3 scripts/benchmark_bm25v_generation_store.py \
+  --docs 128 \
+  --dimensions 16 \
+  --output docs/performance/data/diagnostics/bm25v-generation-store-current.json
+```
+
 Scalar-level storage tradeoff sweep:
 
 ```bash
@@ -473,7 +482,10 @@ Interpretation:
   zero delta records. The separate generation-store harness now models the
   crash-atomic publish boundary: a segment file is written and validated first,
   then the manifest is atomically replaced. Crashes before manifest replacement
-  recover to the old active generation and remove uncommitted files.
+  recover to the old active generation and remove uncommitted files. The
+  recorded diagnostic artifact covers normal replacement plus crashes after
+  segment temp write, after segment publish, and after manifest temp write;
+  all scenarios report `ok=true`.
 - The V1 binary storage contract now has an executable file-backed check. The
   segment format uses a fixed 128-byte little-endian header, followed by
   `mins`, `steps`, `errors`, `doc_ids`, and packed byte `codes` arrays. On

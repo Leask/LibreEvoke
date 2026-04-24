@@ -1,0 +1,67 @@
+{
+  "created_at_unix": 1777037128.91073,
+  "git_branch": "bm25v",
+  "git_commit": "5352cf7724b60a1efcf64bca18632ba785aa0c9d",
+  "parameters": {
+    "dimensions": 16,
+    "docs": 128
+  },
+  "platform": {
+    "machine": "arm64",
+    "processor": "arm",
+    "python": "3.14.4",
+    "release": "25.5.0",
+    "system": "Darwin"
+  },
+  "run_id": "84c55c11-ca29-4e33-b647-8bcca26f69e0",
+  "scenarios": [
+    {
+      "active_generation_id": 2,
+      "expected_generation_id": 2,
+      "initial_generation_id": 1,
+      "ok": true,
+      "scenario": "replace",
+      "segment_files": [
+        "generation-00000000000000000002.bm25vseg"
+      ],
+      "temp_files": []
+    },
+    {
+      "active_generation_id": 1,
+      "crash_at": "after_manifest_tmp",
+      "error": "simulated crash after manifest tmp",
+      "expected_generation_id": 1,
+      "ok": true,
+      "scenario": "crash",
+      "segment_files": [
+        "generation-00000000000000000001.bm25vseg"
+      ],
+      "temp_files": []
+    },
+    {
+      "active_generation_id": 1,
+      "crash_at": "after_segment_publish",
+      "error": "simulated crash after segment publish",
+      "expected_generation_id": 1,
+      "ok": true,
+      "scenario": "crash",
+      "segment_files": [
+        "generation-00000000000000000001.bm25vseg"
+      ],
+      "temp_files": []
+    },
+    {
+      "active_generation_id": 1,
+      "crash_at": "after_segment_tmp",
+      "error": "simulated crash after segment tmp",
+      "expected_generation_id": 1,
+      "ok": true,
+      "scenario": "crash",
+      "segment_files": [
+        "generation-00000000000000000001.bm25vseg"
+      ],
+      "temp_files": []
+    }
+  ],
+  "success": true
+}

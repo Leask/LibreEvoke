@@ -194,6 +194,9 @@ Current implementation status:
   `scripts/bm25v_generation_store.py`; focused tests prove that crashes before
   manifest replacement recover to the old active generation and remove
   uncommitted segment files;
+- `scripts/benchmark_bm25v_generation_store.py` records the same publish and
+  crash-recovery scenarios as a diagnostics artifact; the current run reports
+  `success=true` for normal replacement and all three simulated crash points;
 - a scalar-level sweep runner is implemented; on GIST1M 20k all tested levels
   kept zero certification failures, but 32/64/128 levels increased exact
   rerank work to about `2544.0`, `363.2`, and `69.4` rows compared with
