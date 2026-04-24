@@ -41,6 +41,24 @@ def parse_args() -> argparse.Namespace:
         description='Benchmark BM25v SQL diagnostics against native scan.',
     )
     parser.add_argument(
+        '--dataset-mode',
+        choices=('synthetic', 'fixture-jsonl'),
+        default='synthetic',
+        help='Use deterministic synthetic vectors or prepared fixture JSONL.',
+    )
+    parser.add_argument(
+        '--fixture-docs',
+        type=Path,
+        default=oracle.DEFAULT_FIXTURE_DIR / 'gist1m' / 'docs.jsonl',
+        help='Document fixture JSONL used with --dataset-mode=fixture-jsonl.',
+    )
+    parser.add_argument(
+        '--fixture-queries',
+        type=Path,
+        default=oracle.DEFAULT_FIXTURE_DIR / 'gist1m' / 'queries.jsonl',
+        help='Query fixture JSONL used with --dataset-mode=fixture-jsonl.',
+    )
+    parser.add_argument(
         '--admin-dsn',
         default=DEFAULT_ADMIN_DSN,
         help='PostgreSQL DSN used to create the isolated benchmark database.',
@@ -54,13 +72,37 @@ def parse_args() -> argparse.Namespace:
         '--docs',
         type=int,
         default=4096,
-        help='Synthetic base vector count.',
+        help='Synthetic vector count, or fixture document limit.',
     )
     parser.add_argument(
         '--dimensions',
         type=int,
         default=64,
-        help='Synthetic vector dimensions.',
+        help='Synthetic vector dimensions. Ignored for fixture JSONL.',
+    )
+    parser.add_argument(
+        '--query-index',
+        type=int,
+        default=0,
+        help='Zero-based fixture query index.',
+    )
+    parser.add_argument(
+        '--query-limit',
+        type=int,
+        default=5,
+        help='Maximum fixture queries loaded before --query-index selection.',
+    )
+    parser.add_argument(
+        '--levels',
+        type=int,
+        default=oracle.DEFAULT_QUANTIZED_VECTOR_LEVELS,
+        help='Scalar quantization levels for the segment.',
+    )
+    parser.add_argument(
+        '--generation-delta-docs',
+        type=int,
+        default=0,
+        help='Tail docs first modeled as delta records before compaction.',
     )
     parser.add_argument(
         '--k',
@@ -179,25 +221,101 @@ def make_query(dimensions: int, seed: int) -> tuple[float, ...]:
     )
 
 
-def write_segment_and_query(
-    root: Path,
-    docs: int,
-    dimensions: int,
-    seed: int,
-) -> tuple[Path, Path, tuple[float, ...]]:
+def build_compacted_generation(
+    documents: list[oracle.Document],
+    args: argparse.Namespace,
+) -> oracle.QuantizedVectorGeneration:
+    delta_count = min(
+        max(args.generation_delta_docs, 0),
+        max(len(documents) - 1, 0),
+    )
+    if delta_count > 0:
+        base_docs = documents[:-delta_count]
+        delta_docs = documents[-delta_count:]
+    else:
+        base_docs = documents
+        delta_docs = []
     generation = oracle.build_quantized_vector_generation(
-        make_documents(docs, dimensions, seed),
-        [],
-        levels=oracle.DEFAULT_QUANTIZED_VECTOR_LEVELS,
+        base_docs,
+        delta_docs,
+        levels=args.levels,
         generation_id=1,
     )
-    query = make_query(dimensions, seed)
+    return oracle.compact_quantized_vector_generation(generation)
+
+
+def write_synthetic_segment_and_query(
+    root: Path,
+    args: argparse.Namespace,
+) -> tuple[Path, Path, tuple[float, ...], dict[str, Any]]:
+    generation = oracle.build_quantized_vector_generation(
+        make_documents(args.docs, args.dimensions, args.seed),
+        [],
+        levels=args.levels,
+        generation_id=1,
+    )
+    query = make_query(args.dimensions, args.seed)
     segment_path = root / 'generation.bm25vseg'
     query_path = root / 'query.f32'
 
     segment_format.write_generation_segment(generation, segment_path)
     segment_format.write_query_vector(QueryVector(query), query_path)
-    return segment_path, query_path, query
+    return segment_path, query_path, query, {
+        'mode': 'synthetic',
+        'documents': args.docs,
+        'query_count': 1,
+        'query_index': 0,
+        'query_name': 'synthetic',
+        'vector_dim': args.dimensions,
+    }
+
+
+def write_fixture_segment_and_query(
+    root: Path,
+    args: argparse.Namespace,
+) -> tuple[Path, Path, tuple[float, ...], dict[str, Any]]:
+    documents, queries, dataset_name = oracle.load_fixture_jsonl(
+        args.fixture_docs,
+        args.fixture_queries,
+        args.docs,
+        args.query_limit,
+        args.k,
+    )
+    if not documents:
+        raise ValueError('fixture did not load any documents')
+    if not queries:
+        raise ValueError('fixture did not load any queries')
+    if args.query_index < 0 or args.query_index >= len(queries):
+        raise ValueError('--query-index is outside the loaded query range')
+    query_spec = queries[args.query_index]
+    if not query_spec.query_vector:
+        raise ValueError('selected query does not contain a vector')
+    if len(query_spec.query_vector) != len(documents[0].vector):
+        raise ValueError('query and document vector dimensions do not match')
+
+    generation = build_compacted_generation(documents, args)
+    segment_path = root / 'generation.bm25vseg'
+    query_path = root / 'query.f32'
+    segment_format.write_generation_segment(generation, segment_path)
+    segment_format.write_query_vector(query_spec, query_path)
+    return segment_path, query_path, query_spec.query_vector, {
+        'mode': 'fixture-jsonl',
+        'name': dataset_name,
+        'documents': len(documents),
+        'query_count': len(queries),
+        'query_index': args.query_index,
+        'query_name': query_spec.name,
+        'vector_dim': len(documents[0].vector),
+    }
+
+
+def write_segment_and_query(
+    root: Path,
+    args: argparse.Namespace,
+) -> tuple[Path, Path, tuple[float, ...], dict[str, Any]]:
+    if args.dataset_mode == 'fixture-jsonl':
+        return write_fixture_segment_and_query(root, args)
+    return write_synthetic_segment_and_query(root, args)
 
 
 def run_native(
@@ -385,11 +503,9 @@ def main() -> int:
 
     try:
         with tempfile.TemporaryDirectory() as temp_dir:
-            segment_path, query_path, query = write_segment_and_query(
+            segment_path, query_path, query, dataset = write_segment_and_query(
                 Path(temp_dir),
-                args.docs,
-                args.dimensions,
-                args.seed,
+                args,
             )
             expected, gate = pgdiag.expected_candidates(
                 segment_path,
@@ -417,13 +533,19 @@ def main() -> int:
         'git_branch': git_text(['branch', '--show-current']),
         'git_commit': git_text(['rev-parse', 'HEAD']),
         'parameters': {
+            'dataset_mode': args.dataset_mode,
             'dimensions': args.dimensions,
             'docs': args.docs,
+            'generation_delta_docs': args.generation_delta_docs,
             'k': args.k,
+            'levels': args.levels,
+            'query_index': args.query_index,
+            'query_limit': args.query_limit,
             'repeats': args.repeats,
             'seed': args.seed,
             'warmup': args.warmup,
         },
+        'dataset': dataset,
         'platform': {
             'machine': platform.machine(),
             'processor': platform.processor(),

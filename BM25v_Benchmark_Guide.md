@@ -215,11 +215,14 @@ Current implementation status:
   rollback or connection-drop publish attempts preserve the previous active
   generation;
 - `scripts/benchmark_bm25v_postgres_segment.py` records the same external
-  and `bytea` segment paths as a repeatable JSON artifact. The current
-  4096-row, 64-dim run reports `success=true`: Python, native C, SQL file,
-  and SQL `bytea` all return `25` candidates; SQL file averages about
-  `0.78ms`, SQL `bytea` about `0.68ms`, native scalar about `0.26ms`, and
-  native NEON about `0.11ms`;
+  and `bytea` segment paths as repeatable JSON artifacts. The current
+  synthetic 4096-row, 64-dim run reports `success=true`: Python, native C,
+  SQL file, and SQL `bytea` all return `25` candidates; SQL file averages
+  about `0.63ms`, SQL `bytea` about `0.73ms`, native scalar about `0.26ms`,
+  and native NEON about `0.12ms`. The current GIST1M fixture-backed
+  5000-row, 960-dim run also reports `success=true`: all paths return `13`
+  candidates; SQL file averages about `11.25ms`, SQL `bytea` about `11.08ms`,
+  native scalar about `8.25ms`, and native NEON about `1.42ms`;
 - a scalar-level sweep runner is implemented; on GIST1M 20k all tested levels
   kept zero certification failures, but 32/64/128 levels increased exact
   rerank work to about `2544.0`, `363.2`, and `69.4` rows compared with
@@ -776,8 +779,8 @@ Recommended deliverables:
     (implemented)
 28. scalar-level storage tradeoff sweep for the V1 segment contract
     (implemented)
-29. PostgreSQL external-file and `bytea` diagnostic SQL parity smoke and
-    benchmark (implemented)
+29. PostgreSQL external-file and `bytea` diagnostic SQL parity smoke plus
+    synthetic and GIST1M fixture-backed benchmarks (implemented)
 30. PostgreSQL persistent-table generation MVCC publish smoke (implemented)
 31. documentation under `docs/performance` once the first real results exist
     (implemented)

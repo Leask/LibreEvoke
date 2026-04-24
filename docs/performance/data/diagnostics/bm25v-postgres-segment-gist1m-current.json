@@ -1,0 +1,186 @@
+{
+  "created_at_unix": 1777040315.815192,
+  "dataset": {
+    "documents": 5000,
+    "mode": "fixture-jsonl",
+    "name": "gist1m",
+    "query_count": 5,
+    "query_index": 0,
+    "query_name": "gist1m_query_1",
+    "vector_dim": 960
+  },
+  "git_branch": "bm25v",
+  "git_commit": "03ffd278c40f803b3deddc4c648346e7e0f7d0ae",
+  "native": {
+    "base_records": 5000,
+    "bench": "bm25v_segment_scan_c",
+    "code_bytes_per_record": 960,
+    "dim": 960,
+    "generation_id": 2,
+    "k": 10,
+    "levels": 256,
+    "repeats": 5,
+    "scalar": {
+      "checksum": 95.14485413,
+      "full_vector_bytes_per_query": 49920,
+      "mean_candidates": 13.0,
+      "mean_ms": 8.2456,
+      "scan_bytes_per_query": 9600000,
+      "scan_gib_s": 1.084299
+    },
+    "simd": {
+      "available": true,
+      "name": "neon",
+      "result": {
+        "checksum": 95.14486497,
+        "full_vector_bytes_per_query": 49920,
+        "mean_candidates": 13.0,
+        "mean_ms": 1.4228,
+        "scan_bytes_per_query": 9600000,
+        "scan_gib_s": 6.283875
+      }
+    },
+    "warmup": 2
+  },
+  "parameters": {
+    "dataset_mode": "fixture-jsonl",
+    "dimensions": 64,
+    "docs": 5000,
+    "generation_delta_docs": 0,
+    "k": 10,
+    "levels": 256,
+    "query_index": 0,
+    "query_limit": 5,
+    "repeats": 5,
+    "seed": 20260424,
+    "warmup": 2
+  },
+  "platform": {
+    "machine": "arm64",
+    "processor": "arm",
+    "python": "3.14.4",
+    "release": "25.5.0",
+    "system": "Darwin"
+  },
+  "python_oracle": {
+    "candidate_count": 13,
+    "gate": 1.0229336070167807
+  },
+  "run_id": "f3b0186a-adc4-4ac6-981c-91f71b15e063",
+  "sql": {
+    "bytea": {
+      "candidate_count": 13,
+      "doc_ids": [
+        3730,
+        4550,
+        2785,
+        4427,
+        4428,
+        1827,
+        1805,
+        1270,
+        919,
+        468,
+        4565,
+        4858,
+        2661
+      ],
+      "explain": [
+        2,
+        5000,
+        13,
+        9600000,
+        49920,
+        1.0229336,
+        "scalar",
+        "upper-lower-bound",
+        "full-segment-scan"
+      ],
+      "inspect": [
+        "bm25v_segment_v1",
+        2,
+        5000,
+        960,
+        256,
+        960,
+        3840,
+        4867808,
+        4800000,
+        19200000,
+        0.25353166666666666,
+        128,
+        3968,
+        7808,
+        27808,
+        67808,
+        0
+      ],
+      "mean_ms": 11.077208397909999,
+      "timings_ms": [
+        10.864792042411864,
+        11.374499998055398,
+        11.253749951720238,
+        11.255707999225706,
+        10.637291998136789
+      ]
+    },
+    "file": {
+      "candidate_count": 13,
+      "doc_ids": [
+        3730,
+        4550,
+        2785,
+        4427,
+        4428,
+        1827,
+        1805,
+        1270,
+        919,
+        468,
+        4565,
+        4858,
+        2661
+      ],
+      "explain": [
+        2,
+        5000,
+        13,
+        9600000,
+        49920,
+        1.0229336,
+        "scalar",
+        "upper-lower-bound",
+        "full-segment-scan"
+      ],
+      "inspect": [
+        "bm25v_segment_v1",
+        2,
+        5000,
+        960,
+        256,
+        960,
+        3840,
+        4867808,
+        4800000,
+        19200000,
+        0.25353166666666666,
+        128,
+        3968,
+        7808,
+        27808,
+        67808,
+        0
+      ],
+      "mean_ms": 11.250525212381035,
+      "timings_ms": [
+        13.57095903949812,
+        10.922082990873605,
+        10.392417025286704,
+        10.751834022812545,
+        10.6153329834342
+      ]
+    },
+    "repeats": 5
+  },
+  "success": true
+}

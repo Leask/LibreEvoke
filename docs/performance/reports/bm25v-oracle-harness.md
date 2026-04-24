@@ -175,6 +175,17 @@ python3 scripts/benchmark_bm25v_postgres_segment.py \
   --repeats 5 \
   --warmup 2 \
   --output docs/performance/data/diagnostics/bm25v-postgres-segment-current.json
+
+python3 scripts/benchmark_bm25v_postgres_segment.py \
+  --dataset-mode fixture-jsonl \
+  --fixture-docs /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard/gist1m/docs.jsonl \
+  --fixture-queries /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard/gist1m/queries.jsonl \
+  --docs 5000 \
+  --query-limit 5 \
+  --query-index 0 \
+  --repeats 5 \
+  --warmup 2 \
+  --output docs/performance/data/diagnostics/bm25v-postgres-segment-gist1m-current.json
 ```
 
 Scalar-level storage tradeoff sweep:
@@ -544,9 +555,15 @@ Interpretation:
   `docs/performance/data/diagnostics/bm25v-postgres-segment-current.json`.
   The current 4096-row, 64-dim run reports `success=true`: Python, native C,
   SQL file, and SQL `bytea` all return `25` candidates; SQL file averages
-  about `0.78ms`, SQL `bytea` about `0.68ms`, native scalar about `0.26ms`,
-  and native NEON about `0.11ms`. This confirms the SQL diagnostic layer is
-  functionally aligned with both serialized segment contracts, while
+  about `0.63ms`, SQL `bytea` about `0.73ms`, native scalar about `0.26ms`,
+  and native NEON about `0.12ms`.
+- The fixture-backed PostgreSQL parity benchmark is recorded in
+  `docs/performance/data/diagnostics/bm25v-postgres-segment-gist1m-current.json`.
+  The current GIST1M 5000-row, 960-dim run reports `success=true`: Python,
+  native C, SQL file, and SQL `bytea` all return `13` candidates; SQL file
+  averages about `11.25ms`, SQL `bytea` about `11.08ms`, native scalar about
+  `8.25ms`, and native NEON about `1.42ms`. This confirms the SQL diagnostic
+  layer is functionally aligned with both serialized segment contracts, while
   preserving native scan as the throughput guardrail.
 - The current scalar-level sweep shows the storage/precision tradeoff. On the
   GIST1M 20k slice, all tested levels preserved exact vector top-k with zero
@@ -633,6 +650,7 @@ The narrow storage prototype stage is now complete at the harness level:
 - scalar-level storage tradeoff sweep.
 - PostgreSQL external-file and `bytea` diagnostic SQL parity;
 - PostgreSQL persistent-table MVCC publish smoke.
+- GIST1M fixture-backed PostgreSQL segment parity benchmark.
 
 The next development step is still not to jump directly into a full PostgreSQL
 index AM. The external-segment and `bytea` diagnostic SQL prototypes now prove
@@ -640,8 +658,6 @@ the first extension ABI shape and have a repeatable parity/timing artifact,
 but relation-backed storage still needs a persistent ownership gate before
 index-relation pages:
 
-- run the diagnostic SQL parity benchmark on a larger fixture-backed segment
-  once the local machine is quiet enough for stable timing;
 - test extension-owned generation rows for postmaster crash/restart recovery,
   as scoped in
   [`BM25v_PostgreSQL_Storage.md`](../../../BM25v_PostgreSQL_Storage.md);
