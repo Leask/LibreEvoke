@@ -220,6 +220,11 @@ This stage is complete at the first smoke-test level:
   PostgreSQL database, installs the extension, generates a temporary segment,
   checks SQL output against a Python reader over the same segment file, then
   checks the `bytea` path through a temporary generation table.
+- `scripts/test_bm25v_postgres_generation_mvcc.py` checks the persistent-table
+  MVCC publish model: uncommitted writers stay invisible, old repeatable-read
+  readers keep their old generation, committed readers see the new generation,
+  and rollback or connection-drop publish attempts leave the previous active
+  generation intact.
 - `scripts/benchmark_bm25v_postgres_segment.py` records repeatable
   SQL/native/Python parity and timing for both external-file and `bytea`
   segment contracts.
@@ -229,6 +234,6 @@ This stage is complete at the first smoke-test level:
 
 Only after this gate should BM25v move toward relation-backed storage or a
 physical index AM. The next PostgreSQL-facing step is to either make the
-`bytea` generation table persistent enough to test crash recovery and
-concurrent readers, or move the same immutable generation contract into an
+`bytea` generation table extension-owned enough to test postmaster
+crash/restart recovery, or move the same immutable generation contract into an
 index-relation page design.

@@ -208,12 +208,18 @@ Current implementation status:
   file and a `bytea` segment stored in a temporary generation table; it creates
   an isolated local database, installs the extension, and checks
   inspect/query/explain output against a Python reader over the same segment;
+- `scripts/test_bm25v_postgres_generation_mvcc.py` validates the
+  persistent-table generation publish model in an isolated local database:
+  uncommitted replacement stays invisible, repeatable-read readers keep the
+  old active generation, committed readers see the new generation, and
+  rollback or connection-drop publish attempts preserve the previous active
+  generation;
 - `scripts/benchmark_bm25v_postgres_segment.py` records the same external
   and `bytea` segment paths as a repeatable JSON artifact. The current
   4096-row, 64-dim run reports `success=true`: Python, native C, SQL file,
   and SQL `bytea` all return `25` candidates; SQL file averages about
-  `0.74ms`, SQL `bytea` about `0.65ms`, native scalar about `0.27ms`, and
-  native NEON about `0.12ms`;
+  `0.78ms`, SQL `bytea` about `0.68ms`, native scalar about `0.26ms`, and
+  native NEON about `0.11ms`;
 - a scalar-level sweep runner is implemented; on GIST1M 20k all tested levels
   kept zero certification failures, but 32/64/128 levels increased exact
   rerank work to about `2544.0`, `363.2`, and `69.4` rows compared with
@@ -770,7 +776,10 @@ Recommended deliverables:
     (implemented)
 28. scalar-level storage tradeoff sweep for the V1 segment contract
     (implemented)
-29. documentation under `docs/performance` once the first real results exist
+29. PostgreSQL external-file and `bytea` diagnostic SQL parity smoke and
+    benchmark (implemented)
+30. PostgreSQL persistent-table generation MVCC publish smoke (implemented)
+31. documentation under `docs/performance` once the first real results exist
     (implemented)
 
 The first benchmark should prove:

@@ -163,6 +163,7 @@ PostgreSQL diagnostic SQL smoke:
 make PG_CONFIG=/opt/homebrew/opt/postgresql@18/bin/pg_config
 make install PG_CONFIG=/opt/homebrew/opt/postgresql@18/bin/pg_config
 python3 scripts/test_bm25v_postgres_diagnostic.py
+python3 scripts/test_bm25v_postgres_generation_mvcc.py
 ```
 
 PostgreSQL diagnostic SQL/native/Python parity benchmark:
@@ -534,12 +535,17 @@ Interpretation:
   PostgreSQL database, installs the extension, generates a temporary segment,
   verifies SQL output against a Python reader over the same segment, and checks
   that a rolled-back generation row stays invisible.
+  `scripts/test_bm25v_postgres_generation_mvcc.py` validates the
+  persistent-table publish shape: uncommitted replacement stays invisible,
+  old repeatable-read readers keep the old generation, committed readers see
+  the new generation, and rollback or connection-drop publish attempts preserve
+  the previous active generation.
 - The repeatable SQL/native/Python parity benchmark is now recorded in
   `docs/performance/data/diagnostics/bm25v-postgres-segment-current.json`.
   The current 4096-row, 64-dim run reports `success=true`: Python, native C,
   SQL file, and SQL `bytea` all return `25` candidates; SQL file averages
-  about `0.74ms`, SQL `bytea` about `0.65ms`, native scalar about `0.27ms`,
-  and native NEON about `0.12ms`. This confirms the SQL diagnostic layer is
+  about `0.78ms`, SQL `bytea` about `0.68ms`, native scalar about `0.26ms`,
+  and native NEON about `0.11ms`. This confirms the SQL diagnostic layer is
   functionally aligned with both serialized segment contracts, while
   preserving native scan as the throughput guardrail.
 - The current scalar-level sweep shows the storage/precision tradeoff. On the
@@ -625,6 +631,8 @@ The narrow storage prototype stage is now complete at the harness level:
 - standalone segment inspector;
 - crash-atomic manifest publish/recovery model;
 - scalar-level storage tradeoff sweep.
+- PostgreSQL external-file and `bytea` diagnostic SQL parity;
+- PostgreSQL persistent-table MVCC publish smoke.
 
 The next development step is still not to jump directly into a full PostgreSQL
 index AM. The external-segment and `bytea` diagnostic SQL prototypes now prove
@@ -634,8 +642,8 @@ index-relation pages:
 
 - run the diagnostic SQL parity benchmark on a larger fixture-backed segment
   once the local machine is quiet enough for stable timing;
-- test persistent PostgreSQL-owned generation rows for crash recovery and
-  concurrent reader visibility, as scoped in
+- test extension-owned generation rows for postmaster crash/restart recovery,
+  as scoped in
   [`BM25v_PostgreSQL_Storage.md`](../../../BM25v_PostgreSQL_Storage.md);
 - keep the exact two-pass minmax executor as the correctness reference and the
   native packed-code scan as the throughput guardrail;

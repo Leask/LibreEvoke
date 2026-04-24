@@ -164,10 +164,18 @@ prototype:
 - `psql_bm25s_bm25v_segment_query_l2_bytes(...)`
 - `psql_bm25s_bm25v_segment_query_l2_explain_bytes(...)`
 
-The smoke test creates a temporary PostgreSQL-owned generation table, inserts
-an active generation row, verifies file and `bytea` scans match the Python
-reader, then inserts a second generation and rolls it back to prove ordinary
-MVCC keeps the uncommitted generation invisible.
+The smoke tests now cover two levels:
+
+- `scripts/test_bm25v_postgres_diagnostic.py` creates a temporary
+  PostgreSQL-owned generation table, inserts an active generation row, verifies
+  file and `bytea` scans match the Python reader, then inserts a second
+  generation and rolls it back to prove ordinary MVCC keeps the uncommitted
+  generation invisible.
+- `scripts/test_bm25v_postgres_generation_mvcc.py` uses a persistent
+  generation table inside an isolated local database. It tests active
+  generation replacement, uncommitted writer invisibility, repeatable-read
+  readers continuing to see the old generation after commit, rollback publish,
+  and connection-drop rollback.
 
 Completion gate:
 
@@ -178,10 +186,11 @@ Completion gate:
 - SQL/native/Python candidate parity remains true;
 - existing BM25 benchmark paths do not change.
 
-The current code satisfies the rollback and parity parts of this gate. Crash
-recovery and concurrent-reader checks still belong to the next storage step
-because they need a persistent extension-owned relation and publication
-protocol, not only ad hoc diagnostic SQL.
+The current code satisfies the rollback, client-drop rollback, concurrent
+reader visibility, and SQL/native/Python parity parts of this gate. A true
+postmaster crash/restart test still belongs to the next storage step because
+it needs a persistent extension-owned relation and publication protocol, not
+only ad hoc diagnostic SQL.
 
 ### Phase 3: Index-Relation Segment Pages
 
@@ -246,8 +255,8 @@ index AM.
 
 The next coding step should be one of:
 
-- a persistent catalog-table `bytea` generation prototype if we want to prove
-  crash recovery and concurrent-reader ownership before index pages;
+- a persistent extension-owned `bytea` generation prototype if we want to
+  prove postmaster crash/restart recovery before index pages;
 - a more complete index-page design document if we decide to move directly
   toward the production layout.
 
