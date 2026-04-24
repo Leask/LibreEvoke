@@ -623,6 +623,44 @@ def test_quantized_vector_bound_matches_fixed_oracle() -> None:
         'generation result should honor base tombstones',
     )
 
+    compacted = oracle.compact_quantized_vector_generation(generation)
+    compacted_result = (
+        oracle.generation_packed_quantized_vector_upper_gate_executor(
+            compacted,
+            query,
+            stats,
+            'l2',
+        )
+    )
+    compacted_candidate = oracle.quantized_vector_bound_candidate(
+        compacted_result,
+    )
+    compacted_metrics = oracle.quality_metrics(
+        generation_exact,
+        compacted_candidate,
+    )
+
+    assert_true(
+        compacted.generation_id == 8,
+        'compaction should publish the next generation id',
+    )
+    assert_true(
+        len(compacted.delta_docs) == 0,
+        'compaction should fold delta records into the base generation',
+    )
+    assert_true(
+        len(compacted.deleted_doc_ids) == 0,
+        'compaction should clear base tombstones in the new generation',
+    )
+    assert_true(
+        len(generation.delta_docs) > 0,
+        'compaction should not mutate the old generation',
+    )
+    assert_true(
+        compacted_metrics['oracle_miss_count'] == 0,
+        'compacted generation should preserve selected-generation top-k',
+    )
+
 
 def test_benchmark_payload_is_json_safe() -> None:
     docs = oracle.make_fixture(200, oracle.DEFAULT_SEED)

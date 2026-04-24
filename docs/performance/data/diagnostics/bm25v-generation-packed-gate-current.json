@@ -1,8 +1,8 @@
 {
-  "run_id": "13099ec2-8e6f-4cb5-b3be-d3c2bd866446",
-  "git_commit": "658009772a65089bbe7b4fc4e40fcd79e8c83fae",
+  "run_id": "4fc0bcc3-5b52-499d-85f3-dfcc5cf14f96",
+  "git_commit": "62ef107e41f54dd61dfb62ed3f03392bf944c0aa",
   "branch": "bm25v",
-  "started_at": "2026-04-24T11:26:11.037165+00:00",
+  "started_at": "2026-04-24T11:31:47.820527+00:00",
   "host": "Flora",
   "platform": "macOS-26.5-arm64-arm-64bit-Mach-O",
   "python": "3.14.4",
@@ -69,28 +69,28 @@
     }
   },
   "build": {
-    "oracle_prepare_ms": 5.152958037797362,
+    "oracle_prepare_ms": 5.59579097898677,
     "index_bytes": null
   },
   "oracle": {
     "query": {
       "count": 5,
-      "mean_ms": 816.8814334087074,
-      "p50_ms": 814.8138749529608,
-      "p95_ms": 834.2066084267572,
-      "p99_ms": 836.2030217098072,
-      "qps": 1.2241678646400005
+      "mean_ms": 839.4560579909012,
+      "p50_ms": 847.7469579665922,
+      "p95_ms": 856.4149829908274,
+      "p99_ms": 857.7751629869454,
+      "qps": 1.1912475828613758
     }
   },
   "candidate_windows": {
     "20": {
       "query": {
         "count": 5,
-        "mean_ms": 787.2585332137533,
-        "p50_ms": 787.9092080402188,
-        "p95_ms": 795.4670995823108,
-        "p99_ms": 796.0269526927732,
-        "qps": 1.2702307536989048
+        "mean_ms": 783.3939083851874,
+        "p50_ms": 784.5631249947473,
+        "p95_ms": 793.5428749537095,
+        "p99_ms": 794.9739749496803,
+        "qps": 1.276497033352357
       },
       "quality": {
         "recall_at_k": 1.0,
@@ -108,11 +108,11 @@
   "generation_packed_quantized_vector_gate_executor": {
     "query": {
       "count": 5,
-      "mean_ms": 2451.491933199577,
-      "p50_ms": 2459.8848749883473,
-      "p95_ms": 2474.1609249962494,
-      "p99_ms": 2474.164884998463,
-      "qps": 0.4079148646003681
+      "mean_ms": 2451.9487333949655,
+      "p50_ms": 2452.5499169831164,
+      "p95_ms": 2487.270183605142,
+      "p99_ms": 2489.2659703223035,
+      "qps": 0.40783886970401745
     },
     "quality": {
       "recall_at_k": 1.0,
@@ -151,8 +151,13 @@
       "base_records": 19872,
       "delta_records": 128,
       "deleted_base_records": 0,
-      "build_ms": 6741.383957967628,
-      "base_build_ms": 6741.199042007793,
+      "build_ms": 6590.5847499961965,
+      "base_build_ms": 6590.41604201775,
+      "compaction_build_ms": 6721.2925420026295,
+      "compacted_generation_id": 2,
+      "compacted_base_records": 20000,
+      "compacted_delta_records": 0,
+      "compacted_deleted_base_records": 0,
       "bound_source": "generation_packed_scalar_quantization_upper_gate",
       "normalization": "fixed_monotonic",
       "code_bytes_per_record": 960,

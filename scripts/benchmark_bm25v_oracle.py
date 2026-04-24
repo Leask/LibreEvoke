@@ -1345,6 +1345,25 @@ def generation_searchable_docs(
     return docs
 
 
+def compact_quantized_vector_generation(
+    generation: QuantizedVectorGeneration,
+    generation_id: int | None = None,
+    levels: int | None = None,
+) -> QuantizedVectorGeneration:
+    next_generation_id = (
+        generation.generation_id + 1
+        if generation_id is None
+        else generation_id
+    )
+    return build_quantized_vector_generation(
+        generation_searchable_docs(generation),
+        delta_docs=[],
+        deleted_doc_ids=set(),
+        levels=levels or generation.base_index.levels,
+        generation_id=next_generation_id,
+    )
+
+
 def push_hit(
     heap: list[tuple[tuple[float, int], Hit]],
     hit: Hit,
@@ -5098,6 +5117,8 @@ def run_benchmark(
                 )
                 generation_latencies.append(repeat_result.elapsed_ms)
         base_index = generation.base_index
+        compacted_generation = compact_quantized_vector_generation(generation)
+        compacted_index = compacted_generation.base_index
         generation_packed_gate_payload = {
             'query': summarize_latencies(generation_latencies),
             'quality': aggregate_quality(generation_metrics),
@@ -5117,6 +5138,17 @@ def run_benchmark(
                 'deleted_base_records': len(generation.deleted_doc_ids),
                 'build_ms': generation.build_ms,
                 'base_build_ms': base_index.build_ms,
+                'compaction_build_ms': compacted_generation.build_ms,
+                'compacted_generation_id': (
+                    compacted_generation.generation_id
+                ),
+                'compacted_base_records': len(compacted_index.records),
+                'compacted_delta_records': len(
+                    compacted_generation.delta_docs
+                ),
+                'compacted_deleted_base_records': len(
+                    compacted_generation.deleted_doc_ids
+                ),
                 'bound_source': (
                     'generation_packed_scalar_quantization_upper_gate'
                 ),

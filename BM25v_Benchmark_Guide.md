@@ -174,7 +174,9 @@ Current implementation status:
   packed-code base generation plus an exact delta tail. On GIST1M 20k with
   128 delta records, it preserves exact vector top-k with zero certification
   failures while scanning about `38.15MB` of compressed base codes and
-  reranking about `155.8` full vectors per query;
+  reranking about `155.8` full vectors per query. The same run validates V1
+  compaction/publish by rebuilding a clean 20k-row base generation in about
+  `6.72s` in the Python oracle;
 - the first one-pass fixed-normalization variant recovers one-pass latency but
   drops FiQA recall to `0.824` against the minmax exact oracle, so it is an
   approximate experiment rather than the default exact contract;

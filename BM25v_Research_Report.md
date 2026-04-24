@@ -297,5 +297,8 @@ scan microbenchmark, and Phase 4 has the first executable generation model:
 immutable packed-code base generation plus exact delta tail. On the GIST1M 20k
 slice with 128 delta records, that model preserved exact vector top-k with zero
 certification failures while keeping the base compressed scan and delta rerank
-costs explicit. The remaining Phase 0 gap is larger real-slice evaluation,
-especially arXiv and PubMed after the current remote DDL window finishes.
+costs explicit. The same harness now folds that selected generation into a new
+clean immutable base generation, which gives the first concrete lifecycle model
+for background compaction and publish. The remaining Phase 0 gap is larger
+real-slice evaluation, especially arXiv and PubMed after the current remote DDL
+window finishes.

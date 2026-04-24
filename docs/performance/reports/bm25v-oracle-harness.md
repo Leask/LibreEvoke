@@ -421,6 +421,12 @@ Interpretation:
   `38.15MB` of compressed base codes and reranking `155.8` full vectors on
   average. This is the first executable shape for eventual freshness without
   weakening ranking correctness inside the selected generation.
+- Phase 4 V1 compaction folds the selected generation's searchable base rows
+  and exact delta tail into a new immutable packed-code base. The 20k GIST1M
+  run rebuilt a clean 20k-row generation in about `6.72s` in the Python oracle,
+  advanced the generation id from `1` to `2`, and left the new generation with
+  zero delta records. This is a lifecycle simulation, not a crash-atomic
+  PostgreSQL publish implementation.
 - The current 5k upper-gate level sweep shows the storage/precision tradeoff:
   32 levels use about `600B` per 960-dimensional row and rerank about `571.2`
   rows; 64 levels use about `720B` and rerank about `135.4`; 256 levels use
@@ -497,8 +503,8 @@ quantized-vector result:
   lower-bound oracle;
 - use the native packed-code scan microbenchmark as the throughput guardrail
   before moving this into a PostgreSQL index AM;
-- add background compaction and generationed publish simulation so delta tails
-  can be folded into a new immutable generation;
+- replace the V1 compaction simulation with a crash-atomic publish design once
+  the PostgreSQL storage layer exists;
 - add explain output for frontier expansions, certificates, and skipped
   regions;
 - broaden standard fixture scale beyond 500-row BEIR slices and then choose the

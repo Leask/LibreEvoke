@@ -866,8 +866,14 @@ certificate source.
   20k with 128 delta records, this preserved exact vector top-k with zero
   certification failures while scanning about `38.15MB` of compressed base
   codes and reranking about `155.8` full vectors per query.
-- Add background compaction.
-- Add generationed publish.
+- Add background compaction. V1 can fold the selected generation's searchable
+  base rows and delta tail into a new packed-code base generation. On the 20k
+  GIST1M slice, this compaction rebuild took about `6.72s` in the Python
+  oracle and produced a clean 20k-row base.
+- Add generationed publish. V1 models publish as immutable generation
+  replacement: the old generation remains unchanged, the new generation id
+  advances, delta records drop to zero, and tombstones are cleared into the
+  rebuilt base.
 - Add calibration and codebook metadata per generation.
 - Add scalar-quantized or product-quantized vector codes with reconstruction
   error bounds.
