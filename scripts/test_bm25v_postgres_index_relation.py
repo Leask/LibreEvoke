@@ -8,6 +8,8 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+import benchmark_bm25v_oracle as oracle
+import bm25v_segment_format as segment_format
 import psycopg
 
 import test_bm25v_postgres_diagnostic as pgdiag
@@ -76,6 +78,47 @@ def create_index_storage(cur: psycopg.Cursor[Any]) -> None:
         ON bm25v_index_storage USING bm25v(segment)
         """
     )
+
+
+def build_prunable_segment_bytes(root: Path) -> tuple[bytes, tuple[float, ...]]:
+    documents: list[oracle.Document] = []
+    dimensions = 4
+    block_size = segment_format.DEFAULT_BLOCK_SIZE
+
+    for index in range(block_size):
+        value = float(index % 7) / 100.0
+        documents.append(oracle.Document(
+            index + 1,
+            (),
+            (),
+            (value, value, value, value),
+            2024,
+            'near',
+        ))
+    for index in range(block_size):
+        value = 1000.0 + float(index % 7)
+        documents.append(oracle.Document(
+            block_size + index + 1,
+            (),
+            (),
+            (value, value, value, value),
+            2024,
+            'far',
+        ))
+
+    generation = oracle.build_quantized_vector_generation(
+        documents,
+        [],
+        levels=oracle.DEFAULT_QUANTIZED_VECTOR_LEVELS,
+        generation_id=99,
+    )
+    segment_path = root / 'prunable-generation.bm25vseg'
+    segment_format.write_generation_segment(
+        generation,
+        segment_path,
+        block_size=block_size,
+    )
+    return segment_path.read_bytes(), tuple(0.0 for _ in range(dimensions))
 
 
 def publish_generation(
@@ -188,6 +231,32 @@ def assert_index_matches_segment_bytes(
         raise AssertionError('index-relation query differs from bytea query')
 
 
+def assert_index_uses_block_pruning(
+    cur: psycopg.Cursor[Any],
+    query: tuple[float, ...],
+    k: int,
+) -> None:
+    cur.execute(
+        """
+        SELECT stop_reason, blocks_total, blocks_scanned, blocks_skipped
+        FROM psql_bm25s_bm25v_index_query_l2_explain(
+            'bm25v_index_storage_idx'::regclass,
+            %s::real[],
+            %s
+        )
+        """,
+        (list(query), k),
+    )
+    row = cur.fetchone()
+    if row is None:
+        raise AssertionError('index explain returned no row')
+    stop_reason, blocks_total, blocks_scanned, blocks_skipped = row
+    if stop_reason != 'page-range-block-metadata-scan':
+        raise AssertionError(f'unexpected block stop reason: {row!r}')
+    if blocks_total != 2 or blocks_scanned != 1 or blocks_skipped != 1:
+        raise AssertionError(f'expected one pruned block, got {row!r}')
+
+
 def inspect_pages(cur: psycopg.Cursor[Any]) -> int:
     cur.execute(
         """
@@ -203,6 +272,8 @@ def inspect_pages(cur: psycopg.Cursor[Any]) -> int:
 def run_index_relation_check(
     target: str,
     generation_segments: dict[int, bytes],
+    prunable_segment: bytes,
+    prunable_query: tuple[float, ...],
     query: tuple[float, ...],
     k: int,
 ) -> None:
@@ -329,6 +400,16 @@ def run_index_relation_check(
         with conn.cursor() as cur:
             assert_index_generation(cur, query, k, 2)
 
+            publish_generation(cur, 99, prunable_segment)
+            assert_index_matches_segment_bytes(
+                cur,
+                prunable_segment,
+                prunable_query,
+                k,
+            )
+            assert_index_uses_block_pruning(cur, prunable_query, k)
+        conn.commit()
+
 
 def main() -> int:
     args = parse_args()
@@ -346,9 +427,12 @@ def main() -> int:
                 )
                 for generation_id in (1, 2, 3)
             }
+            prunable_segment, prunable_query = build_prunable_segment_bytes(root)
             run_index_relation_check(
                 target,
                 generation_segments,
+                prunable_segment,
+                prunable_query,
                 mvcc.make_query(args.k),
                 args.k,
             )

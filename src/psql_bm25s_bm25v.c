@@ -46,6 +46,7 @@ PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_l2_explain);
 #define PSQL_BM25S_BM25V_SEGMENT_MAGIC "BM25VSG1"
 #define PSQL_BM25S_BM25V_SEGMENT_HEADER_BYTES UINT32_C(128)
 #define PSQL_BM25S_BM25V_SEGMENT_VERSION UINT32_C(1)
+#define PSQL_BM25S_BM25V_SEGMENT_FLAG_BLOCK_METADATA UINT32_C(1)
 
 #define PSQL_BM25S_BM25V_INDEX_MAGIC UINT32_C(0x56353242)
 #define PSQL_BM25S_BM25V_INDEX_VERSION UINT16_C(1)
@@ -72,6 +73,10 @@ typedef struct psql_bm25s_bm25v_segment_view
     uint64_t errors_offset;
     uint64_t doc_ids_offset;
     uint64_t codes_offset;
+    uint32_t block_size;
+    uint64_t block_metadata_offset;
+    uint64_t block_count;
+    uint64_t block_metadata_bytes;
     uint64_t total_bytes;
 } psql_bm25s_bm25v_segment_view;
 
@@ -91,6 +96,10 @@ typedef struct psql_bm25s_bm25v_query_result
     uint64_t scanned_records;
     uint64_t compressed_bytes_scanned;
     uint64_t full_vector_bytes_rerank;
+    uint64_t blocks_total;
+    uint64_t blocks_scanned;
+    uint64_t blocks_skipped;
+    uint32_t block_size;
 } psql_bm25s_bm25v_query_result;
 
 typedef struct psql_bm25s_bm25v_inspect_state
@@ -259,6 +268,42 @@ psql_bm25s_bm25v_range_valid(
     return length <= file_size - offset;
 }
 
+static uint64_t
+psql_bm25s_bm25v_div_ceil_u64(uint64_t value, uint64_t divisor)
+{
+    if (divisor == 0)
+    {
+        ereport(ERROR, (errmsg("BM25v division by zero")));
+    }
+    return (value / divisor) + (value % divisor == 0 ? 0 : 1);
+}
+
+static bool
+psql_bm25s_bm25v_has_block_metadata(
+    const psql_bm25s_bm25v_segment_view *segment
+)
+{
+    return segment->block_size > 0 ||
+        segment->block_count > 0 ||
+        segment->block_metadata_offset > 0 ||
+        segment->block_metadata_bytes > 0;
+}
+
+static uint64_t
+psql_bm25s_bm25v_block_metadata_stride(
+    const psql_bm25s_bm25v_segment_view *segment
+)
+{
+    uint64_t codes;
+
+    if (!psql_bm25s_bm25v_mul_u64(segment->dimensions, 2, &codes) ||
+        !psql_bm25s_bm25v_add_u64(codes, sizeof(float) * 2ULL, &codes))
+    {
+        ereport(ERROR, (errmsg("BM25v block metadata stride overflows")));
+    }
+    return codes;
+}
+
 static uint8_t *
 psql_bm25s_bm25v_read_file(text *path_text, size_t *size_out)
 {
@@ -361,6 +406,7 @@ psql_bm25s_bm25v_validate_canonical_layout(
     uint64_t errors_offset;
     uint64_t doc_ids_offset;
     uint64_t codes_offset;
+    uint64_t codes_end;
     uint64_t total_bytes;
     uint64_t dim_floats;
     uint64_t record_errors;
@@ -387,9 +433,76 @@ psql_bm25s_bm25v_validate_canonical_layout(
             record_doc_ids,
             &codes_offset
         ) ||
-        !psql_bm25s_bm25v_add_u64(codes_offset, code_bytes, &total_bytes))
+        !psql_bm25s_bm25v_add_u64(codes_offset, code_bytes, &codes_end))
     {
         ereport(ERROR, (errmsg("BM25v segment canonical layout overflows")));
+    }
+
+    total_bytes = codes_end;
+    if (psql_bm25s_bm25v_has_block_metadata(segment))
+    {
+        uint64_t block_count;
+        uint64_t block_metadata_bytes;
+        uint64_t block_stride;
+        uint64_t stream_record_bytes;
+        uint64_t max_block_records;
+
+        if ((segment->flags & ~PSQL_BM25S_BM25V_SEGMENT_FLAG_BLOCK_METADATA) != 0 ||
+            (segment->flags & PSQL_BM25S_BM25V_SEGMENT_FLAG_BLOCK_METADATA) == 0)
+        {
+            ereport(ERROR, (errmsg("BM25v segment has invalid block flags")));
+        }
+        if (segment->block_size == 0)
+        {
+            ereport(ERROR, (errmsg("BM25v block metadata has zero block size")));
+        }
+        stream_record_bytes = (
+            (uint64_t) segment->code_bytes_per_record +
+            sizeof(float) +
+            sizeof(uint64_t)
+        );
+        max_block_records = PSQL_BM25S_BM25V_STREAM_CHUNK_BYTES /
+            stream_record_bytes;
+        if (max_block_records == 0)
+        {
+            max_block_records = 1;
+        }
+        if ((uint64_t) segment->block_size > max_block_records)
+        {
+            ereport(
+                ERROR,
+                (errmsg("BM25v block size exceeds stream buffer budget"))
+            );
+        }
+        block_count = psql_bm25s_bm25v_div_ceil_u64(
+            records,
+            segment->block_size
+        );
+        block_stride = psql_bm25s_bm25v_block_metadata_stride(segment);
+        if (!psql_bm25s_bm25v_mul_u64(
+                block_count,
+                block_stride,
+                &block_metadata_bytes) ||
+            !psql_bm25s_bm25v_add_u64(
+                codes_end,
+                block_metadata_bytes,
+                &total_bytes))
+        {
+            ereport(ERROR, (errmsg("BM25v block metadata layout overflows")));
+        }
+        if (segment->block_count != block_count ||
+            segment->block_metadata_offset != codes_end ||
+            segment->block_metadata_bytes != block_metadata_bytes)
+        {
+            ereport(
+                ERROR,
+                (errmsg("BM25v block metadata does not match canonical layout"))
+            );
+        }
+    }
+    else if (segment->flags != 0)
+    {
+        ereport(ERROR, (errmsg("BM25v segment has unsupported flags")));
     }
 
     if (segment->mins_offset != mins_offset ||
@@ -417,7 +530,19 @@ psql_bm25s_bm25v_validate_canonical_layout(
             doc_ids_offset,
             record_doc_ids
         ) ||
-        !psql_bm25s_bm25v_range_valid(segment->file_size, codes_offset, code_bytes))
+        !psql_bm25s_bm25v_range_valid(
+            segment->file_size,
+            codes_offset,
+            code_bytes
+        ) ||
+        (
+            psql_bm25s_bm25v_has_block_metadata(segment) &&
+            !psql_bm25s_bm25v_range_valid(
+                segment->file_size,
+                segment->block_metadata_offset,
+                segment->block_metadata_bytes
+            )
+        ))
     {
         ereport(ERROR, (errmsg("BM25v segment contains invalid ranges")));
     }
@@ -452,6 +577,7 @@ psql_bm25s_bm25v_parse_segment_header(
         psql_bm25s_bm25v_read_u32_le(header + 28);
     segment.full_vector_bytes_per_record =
         psql_bm25s_bm25v_read_u32_le(header + 32);
+    segment.block_size = psql_bm25s_bm25v_read_u32_le(header + 36);
     segment.generation_id = psql_bm25s_bm25v_read_u64_le(header + 40);
     segment.base_records = psql_bm25s_bm25v_read_u64_le(header + 48);
     segment.mins_offset = psql_bm25s_bm25v_read_u64_le(header + 56);
@@ -460,6 +586,11 @@ psql_bm25s_bm25v_parse_segment_header(
     segment.doc_ids_offset = psql_bm25s_bm25v_read_u64_le(header + 80);
     segment.codes_offset = psql_bm25s_bm25v_read_u64_le(header + 88);
     segment.total_bytes = psql_bm25s_bm25v_read_u64_le(header + 96);
+    segment.block_metadata_offset =
+        psql_bm25s_bm25v_read_u64_le(header + 104);
+    segment.block_count = psql_bm25s_bm25v_read_u64_le(header + 112);
+    segment.block_metadata_bytes =
+        psql_bm25s_bm25v_read_u64_le(header + 120);
 
     if (segment.version != PSQL_BM25S_BM25V_SEGMENT_VERSION ||
         segment.header_bytes != PSQL_BM25S_BM25V_SEGMENT_HEADER_BYTES)
@@ -1390,6 +1521,119 @@ psql_bm25s_bm25v_l2_code(
 }
 
 static void
+psql_bm25s_bm25v_block_error_bounds(
+    const uint8_t *metadata,
+    size_t dimensions,
+    float *min_error_out,
+    float *max_error_out
+)
+{
+    const uint8_t *errors = metadata + (dimensions * 2);
+
+    memcpy(min_error_out, errors, sizeof(float));
+    memcpy(max_error_out, errors + sizeof(float), sizeof(float));
+}
+
+static float
+psql_bm25s_bm25v_l2_code_aabb_min(
+    const uint8_t *block_min_codes,
+    const uint8_t *block_max_codes,
+    const float *mins,
+    const float *steps,
+    const float *query,
+    size_t dimensions
+)
+{
+    size_t i;
+    float sum = 0.0f;
+
+    for (i = 0; i < dimensions; i++)
+    {
+        float lo = mins[i] + ((float) block_min_codes[i] * steps[i]);
+        float hi = mins[i] + ((float) block_max_codes[i] * steps[i]);
+        float diff = 0.0f;
+
+        if (query[i] < lo)
+        {
+            diff = lo - query[i];
+        }
+        else if (query[i] > hi)
+        {
+            diff = query[i] - hi;
+        }
+        sum += diff * diff;
+    }
+
+    return sqrtf(sum);
+}
+
+static float
+psql_bm25s_bm25v_block_min_true_lower(
+    const uint8_t *metadata,
+    const float *mins,
+    const float *steps,
+    const float *query,
+    size_t dimensions
+)
+{
+    const uint8_t *block_min_codes = metadata;
+    const uint8_t *block_max_codes = metadata + dimensions;
+    float min_error;
+    float max_error;
+    float min_approx;
+    float lower;
+
+    psql_bm25s_bm25v_block_error_bounds(
+        metadata,
+        dimensions,
+        &min_error,
+        &max_error
+    );
+    (void) min_error;
+    min_approx = psql_bm25s_bm25v_l2_code_aabb_min(
+        block_min_codes,
+        block_max_codes,
+        mins,
+        steps,
+        query,
+        dimensions
+    );
+    lower = min_approx - max_error;
+    return lower > 0.0f ? lower : 0.0f;
+}
+
+static float
+psql_bm25s_bm25v_block_min_upper_lower(
+    const uint8_t *metadata,
+    const float *mins,
+    const float *steps,
+    const float *query,
+    size_t dimensions
+)
+{
+    const uint8_t *block_min_codes = metadata;
+    const uint8_t *block_max_codes = metadata + dimensions;
+    float min_error;
+    float max_error;
+
+    psql_bm25s_bm25v_block_error_bounds(
+        metadata,
+        dimensions,
+        &min_error,
+        &max_error
+    );
+    (void) max_error;
+    return psql_bm25s_bm25v_l2_code_aabb_min(
+        block_min_codes,
+        block_max_codes,
+        mins,
+        steps,
+        query,
+        dimensions
+    ) + min_error;
+}
+
+static void
 psql_bm25s_bm25v_topk_upper_push(
     float *values,
     size_t *count,
@@ -1676,6 +1920,8 @@ psql_bm25s_bm25v_scan_l2_index_stream(
     size_t stride = (size_t) segment->code_bytes_per_record;
     size_t k;
     size_t chunk_records;
+    uint8_t *block_metadata = NULL;
+    uint64_t block_metadata_stride = 0;
     size_t topk_count = 0;
     size_t candidate_capacity = 0;
     float *mins;
@@ -1725,7 +1971,9 @@ psql_bm25s_bm25v_scan_l2_index_stream(
         "steps"
     );
 
-    chunk_records = psql_bm25s_bm25v_stream_chunk_records(stride);
+    chunk_records = psql_bm25s_bm25v_has_block_metadata(segment) ?
+        (size_t) segment->block_size :
+        psql_bm25s_bm25v_stream_chunk_records(stride);
     if (chunk_records > records)
     {
         chunk_records = records;
@@ -1756,14 +2004,28 @@ psql_bm25s_bm25v_scan_l2_index_stream(
     result = palloc0(sizeof(*result));
     result->generation_id = segment->generation_id;
     result->scanned_records = segment->base_records;
-    result->compressed_bytes_scanned = (
-        segment->base_records * segment->code_bytes_per_record * 2ULL
-    );
+    if (psql_bm25s_bm25v_has_block_metadata(segment))
+    {
+        block_metadata_stride =
+            psql_bm25s_bm25v_block_metadata_stride(segment);
+        block_metadata = psql_bm25s_bm25v_read_index_range_alloc(
+            indexRelation,
+            directory,
+            segment->block_metadata_offset,
+            segment->block_metadata_bytes,
+            "block metadata"
+        );
+        result->blocks_total = segment->block_count;
+        result->block_size = segment->block_size;
+    }
 
     topk = palloc(sizeof(*topk) * k);
     for (base = 0; base < records; base += chunk_records)
     {
+        size_t block_index = base / chunk_records;
         size_t count = Min(chunk_records, records - base);
+        const uint8_t *metadata = block_metadata == NULL ? NULL :
+            block_metadata + (block_index * block_metadata_stride);
         uint64_t errors_offset = psql_bm25s_bm25v_record_offset(
             segment->errors_offset,
             base,
@@ -1777,6 +2039,23 @@ psql_bm25s_bm25v_scan_l2_index_stream(
             "codes"
         );
         size_t i;
+
+        if (metadata != NULL && topk_count == k)
+        {
+            float gate = psql_bm25s_bm25v_topk_upper_gate(topk, topk_count);
+            float block_min_upper = psql_bm25s_bm25v_block_min_upper_lower(
+                metadata,
+                mins,
+                steps,
+                query,
+                dimensions
+            );
+
+            if (block_min_upper > gate)
+            {
+                continue;
+            }
+        }
 
         psql_bm25s_bm25v_read_index_range(
             indexRelation,
@@ -1792,6 +2071,7 @@ psql_bm25s_bm25v_scan_l2_index_stream(
             (uint64_t) count * stride,
             codes
         );
+        result->compressed_bytes_scanned += (uint64_t) count * stride;
 
         for (i = 0; i < count; i++)
         {
@@ -1812,7 +2092,10 @@ psql_bm25s_bm25v_scan_l2_index_stream(
 
     for (base = 0; base < records; base += chunk_records)
     {
+        size_t block_index = base / chunk_records;
         size_t count = Min(chunk_records, records - base);
+        const uint8_t *metadata = block_metadata == NULL ? NULL :
+            block_metadata + (block_index * block_metadata_stride);
         uint64_t errors_offset = psql_bm25s_bm25v_record_offset(
             segment->errors_offset,
             base,
@@ -1833,6 +2116,24 @@ psql_bm25s_bm25v_scan_l2_index_stream(
         );
         size_t i;
 
+        if (metadata != NULL)
+        {
+            float block_lower = psql_bm25s_bm25v_block_min_true_lower(
+                metadata,
+                mins,
+                steps,
+                query,
+                dimensions
+            );
+
+            if (block_lower > result->gate)
+            {
+                result->blocks_skipped++;
+                continue;
+            }
+        }
+
+        result->blocks_scanned++;
         psql_bm25s_bm25v_read_index_range(
             indexRelation,
             directory,
@@ -1854,6 +2155,7 @@ psql_bm25s_bm25v_scan_l2_index_stream(
             (uint64_t) count * stride,
             codes
         );
+        result->compressed_bytes_scanned += (uint64_t) count * stride;
 
         for (i = 0; i < count; i++)
         {
@@ -1899,6 +2201,10 @@ psql_bm25s_bm25v_scan_l2_index_stream(
 
     pfree(mins);
     pfree(steps);
+    if (block_metadata != NULL)
+    {
+        pfree(block_metadata);
+    }
     pfree(errors);
     pfree(doc_ids);
     pfree(codes);
@@ -1938,8 +2244,8 @@ psql_bm25s_bm25v_segment_inspect(PG_FUNCTION_ARGS)
     state = funcctx->user_fctx;
     if (!state->returned)
     {
-        Datum values[17];
-        bool nulls[17] = {false};
+        Datum values[21];
+        bool nulls[21] = {false};
         HeapTuple tuple;
         psql_bm25s_bm25v_segment_view *segment = &state->segment;
         uint64_t code_payload_bytes = (
@@ -1996,7 +2302,20 @@ psql_bm25s_bm25v_segment_inspect(PG_FUNCTION_ARGS)
             segment->codes_offset,
             "codes_offset"
         ));
-        values[16] = Int32GetDatum((int32) segment->flags);
+        values[16] = Int32GetDatum((int32) segment->block_size);
+        values[17] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            segment->block_count,
+            "block_count"
+        ));
+        values[18] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            segment->block_metadata_offset,
+            "block_metadata_offset"
+        ));
+        values[19] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            segment->block_metadata_bytes,
+            "block_metadata_bytes"
+        ));
+        values[20] = Int32GetDatum((int32) segment->flags);
 
         state->returned = true;
         tuple = heap_form_tuple(funcctx->tuple_desc, values, nulls);
@@ -2040,8 +2359,8 @@ psql_bm25s_bm25v_segment_inspect_bytes(PG_FUNCTION_ARGS)
     state = funcctx->user_fctx;
     if (!state->returned)
     {
-        Datum values[17];
-        bool nulls[17] = {false};
+        Datum values[21];
+        bool nulls[21] = {false};
         HeapTuple tuple;
         psql_bm25s_bm25v_segment_view *segment = &state->segment;
         uint64_t code_payload_bytes = (
@@ -2098,7 +2417,20 @@ psql_bm25s_bm25v_segment_inspect_bytes(PG_FUNCTION_ARGS)
             segment->codes_offset,
             "codes_offset"
         ));
-        values[16] = Int32GetDatum((int32) segment->flags);
+        values[16] = Int32GetDatum((int32) segment->block_size);
+        values[17] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            segment->block_count,
+            "block_count"
+        ));
+        values[18] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            segment->block_metadata_offset,
+            "block_metadata_offset"
+        ));
+        values[19] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            segment->block_metadata_bytes,
+            "block_metadata_bytes"
+        ));
+        values[20] = Int32GetDatum((int32) segment->flags);
 
         state->returned = true;
         tuple = heap_form_tuple(funcctx->tuple_desc, values, nulls);
@@ -2300,8 +2632,8 @@ psql_bm25s_bm25v_segment_query_l2_explain(PG_FUNCTION_ARGS)
     state = funcctx->user_fctx;
     if (!state->returned)
     {
-        Datum values[9];
-        bool nulls[9] = {false};
+        Datum values[13];
+        bool nulls[13] = {false};
         HeapTuple tuple;
         psql_bm25s_bm25v_query_result *result = &state->result;
 
@@ -2329,6 +2661,19 @@ psql_bm25s_bm25v_segment_query_l2_explain(PG_FUNCTION_ARGS)
         values[6] = CStringGetTextDatum("scalar");
         values[7] = CStringGetTextDatum("upper-lower-bound");
         values[8] = CStringGetTextDatum("full-segment-scan");
+        values[9] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->blocks_total,
+            "blocks_total"
+        ));
+        values[10] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->blocks_scanned,
+            "blocks_scanned"
+        ));
+        values[11] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->blocks_skipped,
+            "blocks_skipped"
+        ));
+        values[12] = Int32GetDatum((int32) result->block_size);
 
         state->returned = true;
         tuple = heap_form_tuple(funcctx->tuple_desc, values, nulls);
@@ -2388,8 +2733,8 @@ psql_bm25s_bm25v_segment_query_l2_explain_bytes(PG_FUNCTION_ARGS)
     state = funcctx->user_fctx;
     if (!state->returned)
     {
-        Datum values[9];
-        bool nulls[9] = {false};
+        Datum values[13];
+        bool nulls[13] = {false};
         HeapTuple tuple;
         psql_bm25s_bm25v_query_result *result = &state->result;
 
@@ -2417,6 +2762,19 @@ psql_bm25s_bm25v_segment_query_l2_explain_bytes(PG_FUNCTION_ARGS)
         values[6] = CStringGetTextDatum("scalar");
         values[7] = CStringGetTextDatum("upper-lower-bound");
         values[8] = CStringGetTextDatum("full-segment-scan");
+        values[9] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->blocks_total,
+            "blocks_total"
+        ));
+        values[10] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->blocks_scanned,
+            "blocks_scanned"
+        ));
+        values[11] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->blocks_skipped,
+            "blocks_skipped"
+        ));
+        values[12] = Int32GetDatum((int32) result->block_size);
 
         state->returned = true;
         tuple = heap_form_tuple(funcctx->tuple_desc, values, nulls);
@@ -2959,8 +3317,8 @@ psql_bm25s_bm25v_index_query_l2_explain(PG_FUNCTION_ARGS)
     state = funcctx->user_fctx;
     if (!state->returned)
     {
-        Datum values[10];
-        bool nulls[10] = {false};
+        Datum values[14];
+        bool nulls[14] = {false};
         HeapTuple tuple;
         psql_bm25s_bm25v_query_result *result = &state->result;
 
@@ -2987,8 +3345,22 @@ psql_bm25s_bm25v_index_query_l2_explain(PG_FUNCTION_ARGS)
         values[5] = Float4GetDatum(result->gate);
         values[6] = CStringGetTextDatum("index-relation");
         values[7] = CStringGetTextDatum("upper-lower-bound");
-        values[8] = CStringGetTextDatum("page-range-streaming-scan");
-        values[9] = Int32GetDatum((int32) state->payload_page_count);
+        values[8] = CStringGetTextDatum(result->blocks_total > 0 ?
+            "page-range-block-metadata-scan" : "page-range-streaming-scan");
+        values[9] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->blocks_total,
+            "blocks_total"
+        ));
+        values[10] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->blocks_scanned,
+            "blocks_scanned"
+        ));
+        values[11] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->blocks_skipped,
+            "blocks_skipped"
+        ));
+        values[12] = Int32GetDatum((int32) result->block_size);
+        values[13] = Int32GetDatum((int32) state->payload_page_count);
 
         state->returned = true;
         tuple = heap_form_tuple(funcctx->tuple_desc, values, nulls);

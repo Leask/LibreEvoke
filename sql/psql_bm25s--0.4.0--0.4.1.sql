@@ -80,6 +80,10 @@ RETURNS TABLE(
     path text,
     certificate_state text,
     stop_reason text,
+    blocks_total int8,
+    blocks_scanned int8,
+    blocks_skipped int8,
+    block_size int4,
     payload_pages int4
 )
 AS 'MODULE_PATHNAME', 'psql_bm25s_bm25v_index_query_l2_explain'

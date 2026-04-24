@@ -304,7 +304,12 @@ def run_sql_check(
 
             cur.execute(
                 """
-                SELECT scanned_records, candidate_records, stop_reason
+                SELECT
+                    scanned_records,
+                    candidate_records,
+                    stop_reason,
+                    blocks_total,
+                    block_size
                 FROM psql_bm25s_bm25v_segment_query_l2_explain(
                     %s,
                     %s::real[],
@@ -314,12 +319,23 @@ def run_sql_check(
                 (str(segment_path), list(query), k),
             )
             explain = cur.fetchone()
-            if explain != (docs, len(expected), 'full-segment-scan'):
+            if explain != (
+                docs,
+                len(expected),
+                'full-segment-scan',
+                0,
+                0,
+            ):
                 raise AssertionError(f'unexpected explain row: {explain!r}')
 
             cur.execute(
                 """
-                SELECT scanned_records, candidate_records, stop_reason
+                SELECT
+                    scanned_records,
+                    candidate_records,
+                    stop_reason,
+                    blocks_total,
+                    block_size
                 FROM bm25v_generations AS g
                 CROSS JOIN LATERAL
                     psql_bm25s_bm25v_segment_query_l2_explain_bytes(

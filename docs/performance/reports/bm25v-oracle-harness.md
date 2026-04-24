@@ -573,13 +573,22 @@ Interpretation:
   query parity, rollback, connection-drop rollback, committed publish,
   committed and rolled-back compaction, VACUUM safety, and immediate crash
   recovery.
+- V1 segment block metadata is implemented in the canonical 128-byte header
+  using previously reserved fields, with compact block summaries appended after
+  packed codes. The index-relation scanner uses the metadata for conservative
+  block skipping and exposes `blocks_total`, `blocks_scanned`,
+  `blocks_skipped`, and `block_size` in explain output. External file and
+  `bytea` scans remain full-segment diagnostic oracles. The index-relation
+  smoke includes a deterministic two-block fixture that must match the `bytea`
+  full scan while scanning one block and skipping one block.
 - The repeatable SQL/native/Python parity benchmark is now recorded in
   `docs/performance/data/diagnostics/bm25v-postgres-segment-current.json`.
   The current 4096-row, 64-dim V1 run reports `success=true`: Python, native
   C, SQL file, SQL `bytea`, and SQL index-relation paths all return `25`
-  candidates; SQL file averages about `0.63ms`, SQL `bytea` about `0.67ms`,
-  SQL index-relation about `0.56ms`, native scalar about `0.26ms`, and native
-  NEON about `0.11ms`.
+  candidates; SQL file averages about `0.89ms`, SQL `bytea` about `0.86ms`,
+  SQL index-relation about `0.77ms`, native scalar about `0.31ms`, and native
+  NEON about `0.13ms`. The synthetic distribution scans all 16 blocks, so this
+  artifact is a no-regression parity check rather than a pruning-speed claim.
 - The fixture-backed PostgreSQL parity benchmark is recorded in
   `docs/performance/data/diagnostics/bm25v-postgres-segment-gist1m-current.json`.
   The current GIST1M 5000-row, 960-dim run reports `success=true`: Python,
@@ -623,8 +632,10 @@ Interpretation:
   A production executor needs segment/block-maintained ranges or another safe
   normalization contract before it can claim the same certificate cheaply.
 - The block-bound executor also uses query-global normalization ranges from the
-  harness. A production index needs generation, segment, or block-maintained
-  safe ranges before this can become cheap enough for the index AM hot path.
+  harness. The first production-shaped index-relation path now has
+  segment-local block summaries for vector L2 pruning, but hybrid BM25/vector
+  block certificates still need generation, segment, or block-maintained safe
+  score ranges before they can replace the oracle-only block-bound executor.
 - The fixed-normalization metadata executor removes the global minmax range
   dependency, but its ranking contract can differ from minmax. Coarse block
   geometry remains too loose for production vector pruning; quantized
@@ -675,21 +686,19 @@ The narrow storage prototype stage is now complete at the harness level:
 - PostgreSQL persistent-table MVCC publish smoke;
 - PostgreSQL temporary-cluster crash/restart publish smoke;
 - GIST1M fixture-backed PostgreSQL segment parity benchmark;
-- index-relation storage design before physical AM code.
+- index-relation storage design, physical AM prototype, crash-safe publish,
+  explicit compaction, and first block-metadata pruning smoke.
 
-The next development step is still not to jump directly into a full PostgreSQL
-index AM. The external-segment and `bytea` diagnostic SQL prototypes now prove
-the first extension ABI shape and have a repeatable parity/timing artifact,
-but relation-backed storage still needs a persistent ownership gate before
-index-relation pages:
+The next development step is to keep hardening the index-relation path without
+changing the existing BM25 access method:
 
-- decide whether to build an extension-owned generation catalog prototype or
-  move directly to index-relation pages, as scoped in
-  [`BM25v_PostgreSQL_Storage.md`](../../../BM25v_PostgreSQL_Storage.md);
-- if moving directly to index-relation pages, start from
+- keep file and `bytea` scans as full-scan oracle diagnostics;
+- broaden block-metadata pruning validation beyond the deterministic two-block
+  fixture and synthetic 4096-row parity run;
+- use [`BM25v_PostgreSQL_Storage.md`](../../../BM25v_PostgreSQL_Storage.md)
+  and
   [`BM25v_Index_Relation_Storage.md`](../../../BM25v_Index_Relation_Storage.md)
-  and keep the first AM slice limited to immutable generation publish and
-  query parity;
+  as the active storage design references;
 - keep the exact two-pass minmax executor as the correctness reference and the
   native packed-code scan as the throughput guardrail;
 - preserve certification-failure checks as a hard correctness gate;

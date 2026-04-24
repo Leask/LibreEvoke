@@ -231,13 +231,23 @@ Current implementation status:
   committed generation directories survive and in-flight active directories
   fall back to the previous committed generation after recovery; the same test
   also verifies a committed compaction survives immediate restart;
+- canonical V1 segments now carry optional block metadata after the packed
+  codes. The index-relation scanner uses this metadata for conservative block
+  skipping and explain output reports `blocks_total`, `blocks_scanned`,
+  `blocks_skipped`, and `block_size`. File and `bytea` scans intentionally
+  stay full-segment diagnostic oracles;
+- `scripts/test_bm25v_postgres_index_relation.py` now includes a deterministic
+  two-block pruning fixture: the index-relation query must match the `bytea`
+  full scan, scan one block, and skip one block;
 - `scripts/benchmark_bm25v_postgres_segment.py` records the same external
   `bytea`, and index-relation segment paths as repeatable JSON artifacts. The
   current synthetic 4096-row, 64-dim V1 run reports `success=true`: Python,
   native C, SQL file, SQL `bytea`, and SQL index-relation paths all return
-  `25` candidates; SQL file averages about `0.63ms`, SQL `bytea` about
-  `0.67ms`, SQL index-relation about `0.56ms`, native scalar about `0.26ms`,
-  and native NEON about `0.11ms`. The current GIST1M fixture-backed
+  `25` candidates; SQL file averages about `0.89ms`, SQL `bytea` about
+  `0.86ms`, SQL index-relation about `0.77ms`, native scalar about `0.31ms`,
+  and native NEON about `0.13ms`. The synthetic distribution does not skip
+  blocks, which is expected; it is a regression guardrail, not a pruning-win
+  claim. The current GIST1M fixture-backed
   5000-row, 960-dim run also reports `success=true`: all paths return `13`
   candidates; SQL file averages about `11.25ms`, SQL `bytea` about `11.08ms`,
   native scalar about `8.25ms`, and native NEON about `1.42ms`;
@@ -801,11 +811,13 @@ Recommended deliverables:
     synthetic and GIST1M fixture-backed benchmarks (implemented)
 30. PostgreSQL persistent-table generation MVCC publish smoke (implemented)
 31. PostgreSQL temporary-cluster generation crash/restart smoke (implemented)
-32. index-relation storage design before physical AM code (implemented)
+32. index-relation storage design and first physical AM slice (implemented)
 33. documentation under `docs/performance` once the first real results exist
     (implemented)
 34. PostgreSQL index-relation publish/query/compact/crash smoke and benchmark
     path (implemented)
+35. V1 segment block metadata plus index-relation certified block-pruning
+    smoke (implemented)
 
 The first benchmark should prove:
 

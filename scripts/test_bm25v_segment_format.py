@@ -44,6 +44,12 @@ def test_segment_header_roundtrip() -> None:
         assert_true(read.base_records == 3, 'base record count')
         assert_true(read.dimensions == 3, 'dimension count')
         assert_true(read.code_bytes_per_record == 3, 'byte stride')
+        assert_true(
+            read.block_size == segment_format.DEFAULT_BLOCK_SIZE,
+            'block size',
+        )
+        assert_true(read.block_count == 1, 'block count')
+        assert_true(read.block_metadata_bytes > 0, 'block metadata bytes')
         assert_true(path.stat().st_size == read.total_bytes, 'file size')
 
 
@@ -59,6 +65,7 @@ def test_segment_summary_reports_storage_ratio() -> None:
         assert_true(summary['base_records'] == 3, 'summary record count')
         assert_true(summary['code_payload_bytes'] == 9, 'code payload bytes')
         assert_true(summary['full_vector_bytes'] == 36, 'full vector bytes')
+        assert_true(summary['block_count'] == 1, 'summary block count')
         assert_true(
             0.0 < summary['segment_to_full_vector_ratio'],
             'summary should include a positive storage ratio',
@@ -103,11 +110,31 @@ def test_segment_header_validation_rejects_noncanonical_layout() -> None:
             raise AssertionError('noncanonical layout should raise ValueError')
 
 
+def test_segment_header_validation_rejects_oversized_block() -> None:
+    generation = small_generation()
+    with tempfile.TemporaryDirectory() as temp_dir:
+        path = Path(temp_dir) / 'generation.bm25vseg'
+        try:
+            segment_format.write_generation_segment(
+                generation,
+                path,
+                block_size=segment_format.STREAM_CHUNK_BYTES,
+            )
+        except ValueError as exc:
+            assert_true(
+                'block size exceeds stream buffer budget' in str(exc),
+                'oversized block should be rejected',
+            )
+        else:
+            raise AssertionError('oversized block should raise ValueError')
+
+
 def main() -> None:
     test_segment_header_roundtrip()
     test_segment_summary_reports_storage_ratio()
     test_segment_header_validation_rejects_bad_magic()
     test_segment_header_validation_rejects_noncanonical_layout()
+    test_segment_header_validation_rejects_oversized_block()
     print('bm25v segment format tests passed')
 
 

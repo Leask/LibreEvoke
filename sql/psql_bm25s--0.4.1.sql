@@ -166,6 +166,10 @@ RETURNS TABLE(
     errors_offset int8,
     doc_ids_offset int8,
     codes_offset int8,
+    block_size int4,
+    block_count int8,
+    block_metadata_offset int8,
+    block_metadata_bytes int8,
     flags int4
 )
 AS 'MODULE_PATHNAME', 'psql_bm25s_bm25v_segment_inspect'
@@ -189,6 +193,10 @@ RETURNS TABLE(
     errors_offset int8,
     doc_ids_offset int8,
     codes_offset int8,
+    block_size int4,
+    block_count int8,
+    block_metadata_offset int8,
+    block_metadata_bytes int8,
     flags int4
 )
 AS 'MODULE_PATHNAME', 'psql_bm25s_bm25v_segment_inspect_bytes'
@@ -238,7 +246,11 @@ RETURNS TABLE(
     gate real,
     path text,
     certificate_state text,
-    stop_reason text
+    stop_reason text,
+    blocks_total int8,
+    blocks_scanned int8,
+    blocks_skipped int8,
+    block_size int4
 )
 AS 'MODULE_PATHNAME', 'psql_bm25s_bm25v_segment_query_l2_explain'
 LANGUAGE C VOLATILE STRICT PARALLEL UNSAFE;
@@ -257,7 +269,11 @@ RETURNS TABLE(
     gate real,
     path text,
     certificate_state text,
-    stop_reason text
+    stop_reason text,
+    blocks_total int8,
+    blocks_scanned int8,
+    blocks_skipped int8,
+    block_size int4
 )
 AS 'MODULE_PATHNAME', 'psql_bm25s_bm25v_segment_query_l2_explain_bytes'
 LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
@@ -327,6 +343,10 @@ RETURNS TABLE(
     path text,
     certificate_state text,
     stop_reason text,
+    blocks_total int8,
+    blocks_scanned int8,
+    blocks_skipped int8,
+    block_size int4,
     payload_pages int4
 )
 AS 'MODULE_PATHNAME', 'psql_bm25s_bm25v_index_query_l2_explain'

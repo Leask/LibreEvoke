@@ -1,6 +1,6 @@
 # BM25v Index-Relation Storage Design
 
-Status: pre-implementation design gate
+Status: implemented V1 storage prototype with block-metadata pruning
 
 Branch: `bm25v`
 
@@ -83,7 +83,8 @@ A generation directory should contain:
 - canonical segment total bytes;
 - first segment payload block;
 - payload page count;
-- optional block metadata root for future certified pruning;
+- segment-local block metadata offset, count, and byte size when the canonical
+  segment carries block summaries;
 - optional previous generation link for cleanup.
 
 The directory should be small enough to fit on one page in V1. If future block
@@ -105,10 +106,16 @@ external file / bytea segment -> index relation payload pages
 The first AM implementation originally materialized the payload before calling
 the existing scanner. V1 now keeps the same parser/scanner contract but reads
 the selected generation through bounded page-range chunks: header and small
-quantization metadata are loaded once, while record payloads are streamed in
-fixed-size chunks from immutable payload pages. This avoids a full
-`palloc(segment_total_bytes)` per index query without changing the on-disk
-contract.
+quantization metadata are loaded once, while record payloads are streamed from
+immutable payload pages.
+
+Canonical V1 segments may also carry block metadata after the packed code
+payload. The metadata records per-block min/max scalar codes plus
+reconstruction-error bounds. The index-relation scanner can load this compact
+sidecar once and then skip record ranges whose safe lower bound is already
+worse than the current top-k gate. File and `bytea` diagnostic scans remain
+full-segment oracle paths; block pruning is only enabled on the production-
+shaped index-relation scan path.
 
 ## Publish Sequence
 
@@ -179,8 +186,8 @@ is temporary bloat.
 ## First Implementation Scope
 
 The first code step is implemented. It intentionally does not implement hybrid
-fusion, field-aware lexical layout, delta-tail compaction, or block pruning.
-It implements only:
+fusion, field-aware lexical layout, delta-tail compaction, page-level free
+lists, or asynchronous cleanup. It implements:
 
 - `USING bm25v` storage skeleton over an owned index relation;
 - metapage initialization;
@@ -188,6 +195,8 @@ It implements only:
 - metapage publish;
 - scan-time generation read;
 - query parity against `psql_bm25s_bm25v_segment_query_l2_bytes(...)`;
+- optional segment-local block metadata and safe block skipping for the
+  index-relation query path;
 - immediate-stop crash smoke in a temporary cluster.
 
 The V1 publish path stores generation payload pages and a directory page first,
@@ -204,6 +213,12 @@ generation. If the transaction rolls back, PostgreSQL restores the old
 relfilenode. If it commits, unreachable aborted-publish pages and older
 generation pages are dropped as a unit. This keeps the V1 cleanup primitive
 retry-safe without introducing in-page free-space reuse yet.
+
+The current block-pruning implementation is deliberately conservative. The
+scanner uses metadata only when the segment advertises block metadata and the
+layout validator proves that the metadata range follows the packed code
+payload. Synthetic parity tests include a prunable two-block fixture that must
+scan one block, skip one block, and still match the `bytea` full-scan result.
 
 ## Explicit Non-Goals For V1
 

@@ -1,6 +1,6 @@
 # BM25v PostgreSQL Storage Plan
 
-Status: storage design gate with first database-owned prototype slice
+Status: storage design gate with implemented database-owned prototype slices
 
 Branch: `bm25v`
 
@@ -218,12 +218,19 @@ Implemented shape:
 - `psql_bm25s_bm25v_index_query_l2(...)` and explain variants read the visible
   generation from index pages and reuse the same strict scanner as the bytea
   prototype;
+- canonical segment block metadata is now parsed and validated from the V1
+  header; index-relation explain output reports block totals, scanned blocks,
+  skipped blocks, and block size;
+- the index-relation scanner can skip whole record blocks using conservative
+  code-range and reconstruction-error lower bounds, while the external file
+  and `bytea` diagnostic paths remain full-segment oracle scans;
 - `psql_bm25s_bm25v_index_compact(...)` rewrites the visible generation into a
   new relfilenode, so unreachable aborted-publish pages and older generation
   pages can be reclaimed without page-level free-list logic;
 - smoke tests validate rollback, connection-drop rollback, committed publish,
   committed and rolled-back compaction, VACUUM safety, bytea/index query
-  parity, and immediate-stop crash recovery.
+  parity, a deterministic block-pruning fixture, and immediate-stop crash
+  recovery.
 
 Still required before this becomes a product path:
 
@@ -282,17 +289,16 @@ complete new generation.
 
 ## Current Recommendation
 
-Do not jump from external `.bm25vseg` diagnostics directly to a production
-index AM.
+The external `.bm25vseg`, `bytea`, persistent-table generation, and
+index-relation storage gates are now all implemented as engineering
+prototypes. The high-performance target remains index-relation segment pages,
+not TOASTed `bytea`.
 
-The next coding step should be one of:
+The next coding step should keep the file and `bytea` paths as oracle
+diagnostics while moving production-shaped work into the index-relation path:
 
-- a persistent extension-owned `bytea` generation prototype if we want to
-  prove catalog ownership and cleanup before index pages;
-- the first index-relation skeleton described in
-  [BM25v Index-Relation Storage](BM25v_Index_Relation_Storage.md) if we decide
-  to move directly toward the production layout.
-
-The high-performance target remains index-relation segment pages, not TOASTed
-`bytea`. The current `bytea` diagnostic path is justified because it reduces
-transactional-ownership risk before touching the index AM storage layer.
+- broaden block-pruning tests beyond the deterministic two-block fixture;
+- validate index-relation block metadata on larger vector fixtures;
+- keep generation publish, compaction, and crash recovery as hard smoke gates;
+- avoid changing the existing BM25 access method until BM25v has a stable
+  product API and stronger scale evidence.
