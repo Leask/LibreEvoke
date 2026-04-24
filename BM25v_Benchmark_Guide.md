@@ -224,17 +224,19 @@ Current implementation status:
 - `scripts/test_bm25v_postgres_index_relation.py` validates the first
   PostgreSQL index-relation storage shell: `CREATE INDEX ... USING bm25v`,
   generation publish into index pages, query parity with the `bytea` scanner,
-  rollback, commit, and connection-drop rollback;
+  rollback, commit, connection-drop rollback, explicit compaction rollback,
+  committed compaction page reclamation, and VACUUM safety;
 - `scripts/test_bm25v_postgres_index_relation_crash.py` validates the same
   index-relation generation storage across immediate postmaster stop/restart:
   committed generation directories survive and in-flight active directories
-  fall back to the previous committed generation after recovery;
+  fall back to the previous committed generation after recovery; the same test
+  also verifies a committed compaction survives immediate restart;
 - `scripts/benchmark_bm25v_postgres_segment.py` records the same external
   `bytea`, and index-relation segment paths as repeatable JSON artifacts. The
   current synthetic 4096-row, 64-dim V1 run reports `success=true`: Python,
   native C, SQL file, SQL `bytea`, and SQL index-relation paths all return
-  `25` candidates; SQL file averages about `0.68ms`, SQL `bytea` about
-  `0.62ms`, SQL index-relation about `0.47ms`, native scalar about `0.26ms`,
+  `25` candidates; SQL file averages about `1.76ms`, SQL `bytea` about
+  `1.56ms`, SQL index-relation about `1.33ms`, native scalar about `0.26ms`,
   and native NEON about `0.12ms`. The current GIST1M fixture-backed
   5000-row, 960-dim run also reports `success=true`: all paths return `13`
   candidates; SQL file averages about `11.25ms`, SQL `bytea` about `11.08ms`,
@@ -802,6 +804,8 @@ Recommended deliverables:
 32. index-relation storage design before physical AM code (implemented)
 33. documentation under `docs/performance` once the first real results exist
     (implemented)
+34. PostgreSQL index-relation publish/query/compact/crash smoke and benchmark
+    path (implemented)
 
 The first benchmark should prove:
 

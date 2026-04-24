@@ -188,6 +188,18 @@ def assert_index_matches_segment_bytes(
         raise AssertionError('index-relation query differs from bytea query')
 
 
+def inspect_pages(cur: psycopg.Cursor[Any]) -> int:
+    cur.execute(
+        """
+        SELECT pages
+        FROM psql_bm25s_bm25v_index_inspect(
+            'bm25v_index_storage_idx'::regclass
+        )
+        """
+    )
+    return int(cur.fetchone()[0])
+
+
 def run_index_relation_check(
     target: str,
     generation_segments: dict[int, bytes],
@@ -251,6 +263,7 @@ def run_index_relation_check(
                 query,
                 k,
             )
+            pages_before_compact = inspect_pages(cur)
 
         dropped = psycopg.connect(target)
         with dropped.cursor() as cur:
@@ -259,9 +272,62 @@ def run_index_relation_check(
 
         with observer.cursor() as cur:
             assert_index_generation(cur, query, k, 2)
+            pages_after_aborted_publish = inspect_pages(cur)
+            if pages_after_aborted_publish < pages_before_compact:
+                raise AssertionError(
+                    'rolled-back publish unexpectedly reduced pages'
+                )
+
+        with writer.cursor() as cur:
+            cur.execute(
+                """
+                SELECT psql_bm25s_bm25v_index_compact(
+                    'bm25v_index_storage_idx'::regclass
+                )
+                """
+            )
+            reclaimed_in_tx = int(cur.fetchone()[0])
+            if reclaimed_in_tx <= 0:
+                raise AssertionError('compaction did not reclaim pages')
+            assert_index_generation(cur, query, k, 2)
+        writer.rollback()
+
+        with observer.cursor() as cur:
+            assert_index_generation(cur, query, k, 2)
+            if inspect_pages(cur) != pages_after_aborted_publish:
+                raise AssertionError('rolled-back compaction changed pages')
+
+        with writer.cursor() as cur:
+            cur.execute(
+                """
+                SELECT psql_bm25s_bm25v_index_compact(
+                    'bm25v_index_storage_idx'::regclass
+                )
+                """
+            )
+            reclaimed = int(cur.fetchone()[0])
+            if reclaimed <= 0:
+                raise AssertionError('committed compaction reclaimed nothing')
+        writer.commit()
+
+        with observer.cursor() as cur:
+            assert_index_generation(cur, query, k, 2)
+            pages_after_compact = inspect_pages(cur)
+            if pages_after_compact >= pages_after_aborted_publish:
+                raise AssertionError(
+                    'committed compaction did not reduce page count'
+                )
     finally:
         writer.close()
         observer.close()
+
+    with psycopg.connect(target, autocommit=True) as conn:
+        with conn.cursor() as cur:
+            cur.execute('VACUUM bm25v_index_storage')
+
+    with psycopg.connect(target) as conn:
+        with conn.cursor() as cur:
+            assert_index_generation(cur, query, k, 2)
 
 
 def main() -> int:

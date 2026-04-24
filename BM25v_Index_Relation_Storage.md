@@ -195,11 +195,19 @@ is current or committed; otherwise they fall back to the previous visible
 generation. This gives rollback and crash safety even though the storage lives
 inside raw index-relation pages rather than heap MVCC rows.
 
+V1 cleanup is implemented as explicit full compaction rather than a page-level
+free list. `psql_bm25s_bm25v_index_compact(...)` reads the current visible
+generation, switches the index to a new relfilenode, and writes back only that
+generation. If the transaction rolls back, PostgreSQL restores the old
+relfilenode. If it commits, unreachable aborted-publish pages and older
+generation pages are dropped as a unit. This keeps the V1 cleanup primitive
+retry-safe without introducing in-page free-space reuse yet.
+
 ## Explicit Non-Goals For V1
 
 - No product quantization or bit-packed scalar codes.
 - No streaming page scanner unless materialization becomes a blocker.
-- No old-generation aggressive cleanup.
+- No page-level free list or aggressive asynchronous cleanup.
 - No shared-memory reader counters.
 - No cross-generation delta-tail merge.
 - No SQL user-facing BM25v API stability promise.

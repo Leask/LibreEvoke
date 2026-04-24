@@ -27,6 +27,7 @@
 #include "utils/array.h"
 #include "utils/builtins.h"
 #include "utils/rel.h"
+#include "utils/relcache.h"
 #include "utils/selfuncs.h"
 
 PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_segment_inspect);
@@ -37,6 +38,7 @@ PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_segment_query_l2_explain);
 PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_segment_query_l2_explain_bytes);
 PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_handler);
 PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_publish);
+PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_compact);
 PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_inspect);
 PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_l2);
 PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_l2_explain);
@@ -1044,6 +1046,91 @@ psql_bm25s_bm25v_publish_segment(
 
     pfree(segment.data);
     return directory_block;
+}
+
+static int64
+psql_bm25s_bm25v_compact_index(Relation indexRelation)
+{
+    psql_bm25s_bm25v_index_meta_page old_meta;
+    psql_bm25s_bm25v_index_meta_page new_meta;
+    psql_bm25s_bm25v_index_directory_page visible_directory;
+    BlockNumber visible_directory_block = InvalidBlockNumber;
+    BlockNumber first_payload_block;
+    BlockNumber directory_block;
+    BlockNumber before_pages;
+    BlockNumber after_pages;
+    uint32 payload_page_count = 0;
+    uint8_t *data;
+    size_t size;
+    psql_bm25s_bm25v_segment_view segment;
+
+    psql_bm25s_bm25v_require_index_relation(indexRelation);
+    psql_bm25s_bm25v_require_index_owner(indexRelation);
+
+    before_pages = RelationGetNumberOfBlocks(indexRelation);
+    if (before_pages == 0)
+    {
+        psql_bm25s_bm25v_init_empty_index(indexRelation);
+        return 0;
+    }
+
+    psql_bm25s_bm25v_read_meta(indexRelation, &old_meta);
+    if (!psql_bm25s_bm25v_visible_directory(
+            indexRelation,
+            &old_meta,
+            &visible_directory,
+            &visible_directory_block))
+    {
+        RelationSetNewRelfilenumber(
+            indexRelation,
+            indexRelation->rd_rel->relpersistence
+        );
+        psql_bm25s_bm25v_init_empty_index(indexRelation);
+        after_pages = RelationGetNumberOfBlocks(indexRelation);
+        return before_pages > after_pages ? before_pages - after_pages : 0;
+    }
+
+    (void) visible_directory_block;
+    data = psql_bm25s_bm25v_read_index_segment(
+        indexRelation,
+        &visible_directory,
+        &size
+    );
+    segment = psql_bm25s_bm25v_parse_segment(data, size);
+
+    RelationSetNewRelfilenumber(
+        indexRelation,
+        indexRelation->rd_rel->relpersistence
+    );
+    psql_bm25s_bm25v_init_empty_index(indexRelation);
+    first_payload_block = psql_bm25s_bm25v_write_payload_pages(
+        indexRelation,
+        &segment,
+        &payload_page_count
+    );
+    directory_block = psql_bm25s_bm25v_write_directory(
+        indexRelation,
+        &segment,
+        GetCurrentTransactionId(),
+        first_payload_block,
+        payload_page_count,
+        InvalidBlockNumber,
+        NULL
+    );
+
+    psql_bm25s_bm25v_init_meta_page(&new_meta);
+    new_meta.active_generation_id = segment.generation_id;
+    new_meta.active_directory_block = directory_block;
+    new_meta.newest_generation_id = segment.generation_id;
+    new_meta.cleanup_safe_generation_id = segment.generation_id;
+    new_meta.dimensions = segment.dimensions;
+    new_meta.levels = segment.levels;
+    new_meta.segment_version = segment.version;
+    psql_bm25s_bm25v_write_meta(indexRelation, &new_meta);
+
+    after_pages = RelationGetNumberOfBlocks(indexRelation);
+    pfree(segment.data);
+    return before_pages > after_pages ? before_pages - after_pages : 0;
 }
 
 static float *
@@ -2110,6 +2197,20 @@ psql_bm25s_bm25v_index_publish(PG_FUNCTION_ARGS)
         directory_block
     );
     PG_RETURN_TEXT_P(cstring_to_text(message));
+}
+
+Datum
+psql_bm25s_bm25v_index_compact(PG_FUNCTION_ARGS)
+{
+    Oid index_oid = PG_GETARG_OID(0);
+    Relation indexRelation;
+    int64 reclaimed_pages;
+
+    indexRelation = index_open(index_oid, AccessExclusiveLock);
+    reclaimed_pages = psql_bm25s_bm25v_compact_index(indexRelation);
+    index_close(indexRelation, AccessExclusiveLock);
+
+    PG_RETURN_INT64(reclaimed_pages);
 }
 
 Datum

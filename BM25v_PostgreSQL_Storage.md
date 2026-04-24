@@ -218,21 +218,24 @@ Implemented shape:
 - `psql_bm25s_bm25v_index_query_l2(...)` and explain variants read the visible
   generation from index pages and reuse the same strict scanner as the bytea
   prototype;
+- `psql_bm25s_bm25v_index_compact(...)` rewrites the visible generation into a
+  new relfilenode, so unreachable aborted-publish pages and older generation
+  pages can be reclaimed without page-level free-list logic;
 - smoke tests validate rollback, connection-drop rollback, committed publish,
-  bytea/index query parity, and immediate-stop crash recovery.
+  committed and rolled-back compaction, VACUUM safety, bytea/index query
+  parity, and immediate-stop crash recovery.
 
 Still required before this becomes a product path:
 
-- old generation retention and cleanup;
-- reader lifetime model;
-- VACUUM interaction;
+- page-level free-list cleanup or background asynchronous cleanup;
 - replication/base-backup behavior;
 - online rebuild and cancellation semantics.
 
 Completion gate:
 
 - metapage points only to committed generations;
-- interrupted builds leave unreachable pages that cleanup can reclaim;
+- interrupted builds leave unreachable pages that explicit compaction can
+  reclaim;
 - readers pin or otherwise safely reference a generation until scan end;
 - old generation cleanup is conservative and repeatable;
 - benchmark parity holds against the external diagnostic scanner.
@@ -250,6 +253,12 @@ The first safe design should be conservative:
 - cleanup only removes old generations older than a configured retention
   window or after a maintenance pass confirms no active backend can reference
   them.
+
+The implemented V1 query functions materialize the selected generation while
+holding an `AccessShareLock` on the index. Explicit compaction takes
+`AccessExclusiveLock`, so it waits for active readers and cannot remove the
+selected generation during a scan. This is deliberately conservative; it avoids
+shared-memory reader counters in V1.
 
 For the production index-page design, a better model may use shared-memory
 reader counters by index OID and generation id. That should remain optional

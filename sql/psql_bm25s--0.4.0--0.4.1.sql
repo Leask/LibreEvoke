@@ -23,6 +23,11 @@ RETURNS text
 AS 'MODULE_PATHNAME', 'psql_bm25s_bm25v_index_publish'
 LANGUAGE C VOLATILE STRICT PARALLEL UNSAFE;
 
+CREATE FUNCTION psql_bm25s_bm25v_index_compact(index_name regclass)
+RETURNS int8
+AS 'MODULE_PATHNAME', 'psql_bm25s_bm25v_index_compact'
+LANGUAGE C VOLATILE STRICT PARALLEL UNSAFE;
+
 CREATE FUNCTION psql_bm25s_bm25v_index_inspect(index_name regclass)
 RETURNS TABLE(
     index_name regclass,

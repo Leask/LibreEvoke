@@ -104,6 +104,20 @@ def run_crash_check(
         conn.commit()
 
     assert_visible_generation(cluster, query, k, 2)
+    with crash.connect(cluster) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT psql_bm25s_bm25v_index_compact(
+                    'bm25v_index_storage_idx'::regclass
+                )
+                """
+            )
+            if int(cur.fetchone()[0]) <= 0:
+                raise AssertionError('compaction did not reclaim pages')
+        conn.commit()
+
+    assert_visible_generation(cluster, query, k, 2)
     cluster.crash()
     cluster.start()
     assert_visible_generation(cluster, query, k, 2)
