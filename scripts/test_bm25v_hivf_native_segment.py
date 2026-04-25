@@ -19,7 +19,7 @@ def assert_true(value: bool, message: str) -> None:
         raise AssertionError(message)
 
 
-def run_benchmark(output: Path) -> dict[str, Any]:
+def run_benchmark(output: Path, bound_mode: str) -> dict[str, Any]:
     subprocess.run(
         [
             sys.executable,
@@ -32,7 +32,7 @@ def run_benchmark(output: Path) -> dict[str, Any]:
             '8x2x16',
             '--leaf-contiguous',
             '--hivf-bound-mode',
-            'quantized_box',
+            bound_mode,
             '--warmup',
             '1',
             '--repeats',
@@ -46,10 +46,7 @@ def run_benchmark(output: Path) -> dict[str, Any]:
     return json.loads(output.read_text(encoding='utf-8'))
 
 
-def main() -> None:
-    with tempfile.TemporaryDirectory() as temp_dir:
-        payload = run_benchmark(Path(temp_dir) / 'native-smoke.json')
-
+def check_payload(payload: dict[str, Any], bound_mode: str) -> None:
     assert_true(len(payload['configs']) == 1, 'single hIVF config expected')
     config = payload['configs'][0]
     assert_true(
@@ -77,9 +74,36 @@ def main() -> None:
         query['native']['hivf_leaf_contiguous'] is True,
         'C executor must report leaf-contiguous hIVF metadata',
     )
+    if bound_mode == 'pivot_range':
+        assert_true(
+            query['native']['hivf_pivot_ranges'] is True,
+            'C executor must report pivot-range hIVF metadata',
+        )
+        assert_true(
+            query['native']['hivf_pivot_count'] > 0,
+            'C executor must report pivot-range pivot count',
+        )
+        assert_true(
+            query['native']['hivf_quantized_boxes'] is False,
+            'pivot-range smoke should not report quantized boxes',
+        )
+    else:
+        assert_true(
+            query['native']['hivf_quantized_boxes'] is True,
+            'C executor must report quantized-box hIVF metadata',
+        )
+        assert_true(
+            query['native']['hivf_pivot_ranges'] is False,
+            'quantized-box smoke should not report pivot ranges',
+        )
     assert_true(
-        query['native']['hivf_quantized_boxes'] is True,
-        'C executor must report quantized-box hIVF metadata',
+        config['metadata']['quantized_boxes'] ==
+        (bound_mode == 'quantized_box'),
+        'Python metadata should report quantized-box mode',
+    )
+    assert_true(
+        config['metadata']['pivot_ranges'] == (bound_mode == 'pivot_range'),
+        'Python metadata should report pivot-range mode',
     )
     assert_true(
         query['native']['scalar']['mean_upper_ms'] == 0.0,
@@ -89,6 +113,17 @@ def main() -> None:
         config['native_aggregate']['scalar']['mean_lower_ms'] > 0.0,
         'candidate compare pass should be timed',
     )
+
+
+def main() -> None:
+    with tempfile.TemporaryDirectory() as temp_dir:
+        temp_path = Path(temp_dir)
+        for bound_mode in ('quantized_box', 'pivot_range'):
+            payload = run_benchmark(
+                temp_path / f'native-smoke-{bound_mode}.json',
+                bound_mode,
+            )
+            check_payload(payload, bound_mode)
     print('bm25v hIVF native segment tests passed')
 
 

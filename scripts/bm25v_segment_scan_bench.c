@@ -24,6 +24,7 @@
 #define BM25V_HIVF_NODE_BYTES 32U
 #define BM25V_HIVF_METADATA_FLAG_LEAF_CONTIGUOUS 1U
 #define BM25V_HIVF_METADATA_FLAG_QUANTIZED_BOXES 2U
+#define BM25V_HIVF_METADATA_FLAG_PIVOT_RANGES 4U
 #define BM25V_HIVF_NODE_FLAG_LEAF 1U
 #define BM25V_HIVF_NODE_FLAG_LEAF_RANGE 2U
 #define BM25V_CANDIDATE_SAMPLE_MAX 16U
@@ -127,7 +128,9 @@ typedef struct segment_view
     bool has_hivf;
     bool hivf_leaf_contiguous;
     bool hivf_has_quantized_boxes;
+    bool hivf_has_pivot_ranges;
     uint32_t hivf_flags;
+    uint32_t hivf_pivot_count;
     bm25v_hivf_header hivf_header;
     const bm25v_hivf_node *hivf_nodes;
     const uint32_t *hivf_child_ids;
@@ -136,6 +139,9 @@ typedef struct segment_view
     const uint8_t *hivf_qbox_min_codes;
     const uint8_t *hivf_qbox_max_codes;
     const float *hivf_qbox_max_errors;
+    const float *hivf_pivots;
+    const float *hivf_pivot_min_distances;
+    const float *hivf_pivot_max_distances;
 } segment_view;
 
 typedef struct row_range
@@ -172,11 +178,13 @@ typedef struct scan_workspace
     uint32_t *rows;
     row_range *ranges;
     float *lowers;
+    float *pivot_distances;
     float *topk;
     size_t frontier_capacity;
     size_t row_capacity;
     size_t range_capacity;
     size_t lower_capacity;
+    size_t pivot_capacity;
     size_t topk_capacity;
 } scan_workspace;
 
@@ -457,10 +465,17 @@ parse_hivf_metadata(
     uint64_t expected_qbox_max_offset = 0;
     uint64_t expected_qbox_errors_offset = 0;
     uint64_t expected_qbox_bytes = 0;
+    uint64_t expected_pivots_offset = 0;
+    uint64_t expected_pivot_mins_offset = 0;
+    uint64_t expected_pivot_maxes_offset = 0;
+    uint64_t expected_pivot_bytes = 0;
+    uint64_t expected_pivot_range_bytes = 0;
     uint64_t expected_total = 0;
     uint32_t hivf_flags = 0;
+    uint32_t pivot_count = 0;
     bool leaf_contiguous = false;
     bool has_quantized_boxes = false;
+    bool has_pivot_ranges = false;
     uint32_t i;
 
     if (!segment_hivf_range(&view->header, &offset, &bytes))
@@ -491,15 +506,25 @@ parse_hivf_metadata(
         exit(2);
     }
     memcpy(&hivf_flags, header->reserved, sizeof(hivf_flags));
+    memcpy(&pivot_count, header->reserved + 4, sizeof(pivot_count));
     leaf_contiguous = (
         (hivf_flags & BM25V_HIVF_METADATA_FLAG_LEAF_CONTIGUOUS) != 0
     );
     has_quantized_boxes = (
         (hivf_flags & BM25V_HIVF_METADATA_FLAG_QUANTIZED_BOXES) != 0
     );
+    has_pivot_ranges = (
+        (hivf_flags & BM25V_HIVF_METADATA_FLAG_PIVOT_RANGES) != 0
+    );
     if (leaf_contiguous && header->leaf_row_count != 0)
     {
         fprintf(stderr, "leaf-contiguous hIVF must not store leaf rows\n");
+        exit(2);
+    }
+    if ((has_pivot_ranges && pivot_count == 0) ||
+        (!has_pivot_ranges && pivot_count != 0))
+    {
+        fprintf(stderr, "hIVF pivot-range metadata shape is invalid\n");
         exit(2);
     }
 
@@ -530,8 +555,21 @@ parse_hivf_metadata(
     expected_qbox_errors_offset = (
         expected_qbox_max_offset + header->node_count * header->dimensions
     );
+    expected_pivots_offset = expected_qbox_min_offset + expected_qbox_bytes;
+    expected_pivot_bytes = pivot_count * header->dimensions * sizeof(float);
+    expected_pivot_mins_offset = expected_pivots_offset + expected_pivot_bytes;
+    if (has_pivot_ranges)
+    {
+        expected_pivot_range_bytes = (
+            header->node_count * pivot_count * 2ULL * sizeof(float)
+        );
+    }
+    expected_pivot_maxes_offset = (
+        expected_pivot_mins_offset +
+        header->node_count * pivot_count * sizeof(float)
+    );
     expected_total = (
-        expected_qbox_min_offset + expected_qbox_bytes
+        expected_pivot_mins_offset + expected_pivot_range_bytes
     );
     if (header->nodes_offset != expected_nodes_offset ||
         header->child_ids_offset != expected_child_ids_offset ||
@@ -550,7 +588,10 @@ parse_hivf_metadata(
             header->leaf_row_count * sizeof(uint32_t)) ||
         !range_is_valid(bytes, header->centroids_offset,
             header->node_count * header->dimensions * sizeof(float)) ||
-        !range_is_valid(bytes, expected_qbox_min_offset, expected_qbox_bytes))
+        !range_is_valid(bytes, expected_qbox_min_offset, expected_qbox_bytes) ||
+        !range_is_valid(bytes, expected_pivots_offset, expected_pivot_bytes) ||
+        !range_is_valid(bytes, expected_pivot_mins_offset,
+            expected_pivot_range_bytes))
     {
         fprintf(stderr, "hIVF metadata contains invalid offsets\n");
         exit(2);
@@ -560,6 +601,8 @@ parse_hivf_metadata(
     view->hivf_flags = hivf_flags;
     view->hivf_leaf_contiguous = leaf_contiguous;
     view->hivf_has_quantized_boxes = has_quantized_boxes;
+    view->hivf_has_pivot_ranges = has_pivot_ranges;
+    view->hivf_pivot_count = pivot_count;
     view->hivf_header = *header;
     view->hivf_nodes = (const bm25v_hivf_node *) (
         data + offset + header->nodes_offset
@@ -579,6 +622,18 @@ parse_hivf_metadata(
         view->hivf_qbox_max_codes = data + offset + expected_qbox_max_offset;
         view->hivf_qbox_max_errors = (const float *) (
             data + offset + expected_qbox_errors_offset
+        );
+    }
+    if (has_pivot_ranges)
+    {
+        view->hivf_pivots = (const float *) (
+            data + offset + expected_pivots_offset
+        );
+        view->hivf_pivot_min_distances = (const float *) (
+            data + offset + expected_pivot_mins_offset
+        );
+        view->hivf_pivot_max_distances = (const float *) (
+            data + offset + expected_pivot_maxes_offset
         );
     }
 
@@ -867,6 +922,9 @@ scan_workspace_init(
         segment->has_hivf ? segment->hivf_header.node_count : 1
     );
     workspace->lower_capacity = (size_t) segment->header.base_records;
+    workspace->pivot_capacity = (
+        segment->has_hivf ? segment->hivf_pivot_count : 0
+    );
     workspace->topk_capacity = k;
     workspace->frontier = checked_malloc(
         workspace->frontier_capacity * sizeof(*workspace->frontier)
@@ -880,6 +938,9 @@ scan_workspace_init(
     workspace->lowers = checked_malloc(
         workspace->lower_capacity * sizeof(*workspace->lowers)
     );
+    workspace->pivot_distances = checked_malloc(
+        workspace->pivot_capacity * sizeof(*workspace->pivot_distances)
+    );
     workspace->topk = checked_malloc(
         workspace->topk_capacity * sizeof(*workspace->topk)
     );
@@ -892,6 +953,7 @@ scan_workspace_free(scan_workspace *workspace)
     free(workspace->rows);
     free(workspace->ranges);
     free(workspace->lowers);
+    free(workspace->pivot_distances);
     free(workspace->topk);
     memset(workspace, 0, sizeof(*workspace));
 }
@@ -900,7 +962,8 @@ static float
 hivf_node_lower_bound(
     const segment_view *segment,
     const bm25v_hivf_node *node,
-    const float *query
+    const float *query,
+    const float *pivot_distances
 )
 {
     const float *centroid = (
@@ -959,7 +1022,70 @@ hivf_node_lower_bound(
             lower_bound = box_distance;
         }
     }
+    if (segment->hivf_has_pivot_ranges && pivot_distances != NULL)
+    {
+        const float *min_distances = (
+            segment->hivf_pivot_min_distances +
+            ((size_t) node->node_id * segment->hivf_pivot_count)
+        );
+        const float *max_distances = (
+            segment->hivf_pivot_max_distances +
+            ((size_t) node->node_id * segment->hivf_pivot_count)
+        );
+        uint32_t pivot;
+
+        for (pivot = 0; pivot < segment->hivf_pivot_count; pivot++)
+        {
+            float query_distance = pivot_distances[pivot];
+            float candidate = 0.0f;
+
+            if (query_distance < min_distances[pivot])
+            {
+                candidate = min_distances[pivot] - query_distance;
+            }
+            else if (query_distance > max_distances[pivot])
+            {
+                candidate = query_distance - max_distances[pivot];
+            }
+            if (candidate > lower_bound)
+            {
+                lower_bound = candidate;
+            }
+        }
+    }
     return lower_bound > 0.0f ? lower_bound : 0.0f;
+}
+
+static void
+compute_hivf_pivot_distances(
+    const segment_view *segment,
+    const float *query,
+    float *pivot_distances
+)
+{
+    uint32_t pivot;
+
+    if (!segment->hivf_has_pivot_ranges || pivot_distances == NULL)
+    {
+        return;
+    }
+    for (pivot = 0; pivot < segment->hivf_pivot_count; pivot++)
+    {
+        const float *pivot_values = (
+            segment->hivf_pivots +
+            ((size_t) pivot * segment->header.dimensions)
+        );
+        float sum = 0.0f;
+        size_t dim;
+
+        for (dim = 0; dim < segment->header.dimensions; dim++)
+        {
+            float diff = pivot_values[dim] - query[dim];
+
+            sum += diff * diff;
+        }
+        pivot_distances[pivot] = sqrtf(sum);
+    }
 }
 
 static void
@@ -1054,12 +1180,15 @@ build_hivf_candidate_source(
     row_range *ranges = workspace->ranges;
     float *lowers = workspace->lowers;
     float *topk = workspace->topk;
+    float *pivot_distances = workspace->pivot_distances;
     size_t frontier_count = 0;
     size_t row_count = 0;
     size_t range_count = 0;
     size_t topk_count = 0;
     size_t dim = segment->header.dimensions;
     size_t stride = segment->header.code_bytes_per_record;
+
+    compute_hivf_pivot_distances(segment, query, pivot_distances);
 
     frontier_push(
         frontier,
@@ -1069,7 +1198,8 @@ build_hivf_candidate_source(
             .lower = hivf_node_lower_bound(
                 segment,
                 segment->hivf_nodes + segment->hivf_header.root_node_id,
-                query
+                query,
+                pivot_distances
             ),
             .node_id = segment->hivf_header.root_node_id,
         }
@@ -1104,7 +1234,8 @@ build_hivf_candidate_source(
                         .lower = hivf_node_lower_bound(
                             segment,
                             child,
-                            query
+                            query,
+                            pivot_distances
                         ),
                         .node_id = child_id,
                     }
@@ -1721,7 +1852,7 @@ main(int argc, char **argv)
         "\"scan_records\":%llu,\"mean_scan_records\":%.3f,"
         "\"scan_mode\":\"%s\",\"subset\":%s,\"hivf\":%s,"
         "\"hivf_leaf_contiguous\":%s,\"hivf_quantized_boxes\":%s,"
-        "\"k\":%llu,"
+        "\"hivf_pivot_ranges\":%s,\"hivf_pivot_count\":%u,\"k\":%llu,"
         "\"warmup\":%llu,\"repeats\":%llu,",
         (unsigned long long) segment.header.generation_id,
         (unsigned long long) segment.header.base_records,
@@ -1735,6 +1866,8 @@ main(int argc, char **argv)
         segment.has_hivf ? "true" : "false",
         segment.hivf_leaf_contiguous ? "true" : "false",
         segment.hivf_has_quantized_boxes ? "true" : "false",
+        segment.hivf_has_pivot_ranges ? "true" : "false",
+        segment.hivf_pivot_count,
         (unsigned long long) k,
         (unsigned long long) warmup,
         (unsigned long long) repeats

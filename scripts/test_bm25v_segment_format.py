@@ -232,6 +232,52 @@ def test_segment_header_roundtrip_with_quantized_box_hivf() -> None:
         )
 
 
+def test_segment_header_roundtrip_with_pivot_range_hivf() -> None:
+    generation = small_generation()
+    config = hivf.HivfConfig(branch_factor=2, max_depth=2, leaf_size=1)
+    index = hivf.build_hivf_index(
+        [record.doc for record in generation.base_index.records],
+        config,
+        iterations=1,
+    )
+    pivots = [
+        [float(value) for value in record.doc.vector]
+        for record in generation.base_index.records[:2]
+    ]
+    with tempfile.TemporaryDirectory() as temp_dir:
+        path = Path(temp_dir) / 'generation.bm25vseg'
+        segment_format.write_generation_segment(
+            generation,
+            path,
+            hivf_index=index,
+            leaf_contiguous=True,
+            hivf_pivot_vectors=pivots,
+        )
+        summary = segment_format.segment_file_summary(path)
+
+        assert_true(
+            summary['hivf_metadata']['has_pivot_ranges'] is True,
+            'pivot-range hIVF metadata flag',
+        )
+        assert_true(
+            summary['hivf_metadata']['pivot_count'] == 2,
+            'pivot-range hIVF pivot count',
+        )
+        assert_true(
+            summary['hivf_metadata']['pivots_bytes'] > 0,
+            'pivot-range hIVF pivot bytes',
+        )
+        assert_true(
+            summary['hivf_metadata']['pivot_ranges_bytes'] > 0,
+            'pivot-range hIVF distance range bytes',
+        )
+        assert_true(
+            summary['hivf_metadata']['total_bytes'] ==
+            summary['payload_offsets']['hivf_metadata_bytes'],
+            'pivot-range hIVF metadata total bytes',
+        )
+
+
 def main() -> None:
     test_segment_header_roundtrip()
     test_segment_summary_reports_storage_ratio()
@@ -241,6 +287,7 @@ def main() -> None:
     test_segment_header_roundtrip_with_hivf_metadata()
     test_segment_header_roundtrip_with_leaf_contiguous_hivf()
     test_segment_header_roundtrip_with_quantized_box_hivf()
+    test_segment_header_roundtrip_with_pivot_range_hivf()
     print('bm25v segment format tests passed')
 
 

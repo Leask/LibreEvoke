@@ -931,6 +931,20 @@ There are two executor shapes:
   as an optional research/diagnostic bound while the next real selectivity
   step should be residual/PQ-style bounds or a graph/codebook scheduler that
   avoids per-node 960-dimensional box work.
+- the next selectivity probe adds an optional `pivot_range` hIVF node bound:
+  the segment stores a small global farthest-first pivot table plus each
+  node's min/max L2 distance to those pivots. Query traversal computes
+  query-to-pivot distances once, then combines the resulting triangle-inequality
+  lower bound with the centroid/radius bound. This keeps the node check
+  proportional to pivot count instead of vector dimension. On GIST1M 20k,
+  `32x3x8` with 8 pivots opens about `17146.2 / 20000` rows and runs the NEON
+  path in about `4.71ms`, preserving zero candidate/opened-row/doc-id delta.
+  This is better than the high-dimensional `quantized_box` path and slightly
+  better than the matching centroid/radius 20k latency, but the deeper
+  configurations still show traversal overhead. The current conclusion is to
+  keep `pivot_range` as the leading exact-safe selectivity candidate while
+  continuing to test it against larger fixtures and hybrid workloads before
+  promoting it to the default.
 
 The current storage tradeoff points toward 256-level scalar quantization as
 the first default: on 960-dimensional GIST vectors it uses about `960B` per row
@@ -1011,6 +1025,12 @@ certificate source.
   and use that exact-safe lower bound in the native scheduler. Benchmarks show
   it improves selectivity but not latency on high-dimensional GIST vectors, so
   it remains non-default.
+- Add optional hIVF pivot-range bounds. V1 can serialize global pivot vectors
+  and per-node pivot min/max distance ranges into the hIVF metadata. The native
+  scheduler computes query-to-pivot distances once and uses the resulting
+  exact-safe bound during traversal. Current GIST1M 20k benchmarks show this
+  is a more promising selectivity/latency tradeoff than quantized boxes, but
+  it is still treated as a candidate rather than the default.
 - Keep the segment contract reusable outside benchmark orchestration. V1 now
   has a dedicated Python header/layout writer and validator. The validator
   rejects non-canonical offsets for this version, so the next storage prototype

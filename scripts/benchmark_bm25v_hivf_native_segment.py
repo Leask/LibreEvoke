@@ -28,6 +28,7 @@ DEFAULT_OUTPUT = Path(
 )
 DEFAULT_BUILD_DIR = Path('/tmp/psql_bm25s_bm25v_hivf_native_segment')
 QuantizedBoxBounds = dict[int, tuple[hivf.np.ndarray, hivf.np.ndarray, float]]
+PivotRangeBounds = dict[int, tuple[hivf.np.ndarray, hivf.np.ndarray]]
 
 
 def parse_args() -> argparse.Namespace:
@@ -75,9 +76,15 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         '--hivf-bound-mode',
-        choices=('centroid_radius', 'quantized_box'),
+        choices=('centroid_radius', 'quantized_box', 'pivot_range'),
         default='centroid_radius',
         help='Exact-safe hIVF node lower-bound metadata.',
+    )
+    parser.add_argument(
+        '--hivf-pivot-count',
+        type=int,
+        default=8,
+        help='Global farthest-first pivots for pivot_range hIVF bounds.',
     )
     parser.add_argument('--cc', default='cc')
     parser.add_argument(
@@ -220,28 +227,96 @@ def build_quantized_box_bounds(
     return bounds
 
 
+def squared_l2_to_seed(
+    vectors: hivf.np.ndarray,
+    seed: hivf.np.ndarray,
+) -> hivf.np.ndarray:
+    deltas = vectors - seed
+    return hivf.np.einsum('ij,ij->i', deltas, deltas)
+
+
+def choose_pivot_vectors(
+    vectors: hivf.np.ndarray,
+    pivot_count: int,
+) -> hivf.np.ndarray:
+    if pivot_count <= 0:
+        return hivf.np.empty((0, vectors.shape[1]), dtype=hivf.np.float32)
+    target = min(pivot_count, vectors.shape[0])
+    seed_indices = [0]
+    min_distances = squared_l2_to_seed(vectors, vectors[0])
+    while len(seed_indices) < target:
+        next_index = int(hivf.np.argmax(min_distances))
+        seed_indices.append(next_index)
+        min_distances = hivf.np.minimum(
+            min_distances,
+            squared_l2_to_seed(vectors, vectors[next_index]),
+        )
+    return vectors[seed_indices].copy()
+
+
+def build_pivot_range_bounds(
+    index: hivf.HivfIndex,
+    pivot_vectors: hivf.np.ndarray,
+) -> PivotRangeBounds:
+    bounds: PivotRangeBounds = {}
+    if pivot_vectors.shape[0] == 0:
+        return bounds
+    for node in flatten_hivf_nodes(index.root):
+        node_vectors = index.vectors[node.doc_indices]
+        deltas = node_vectors[:, None, :] - pivot_vectors[None, :, :]
+        distances = hivf.np.sqrt(hivf.np.einsum('ijk,ijk->ij', deltas, deltas))
+        bounds[int(node.node_id)] = (
+            distances.min(axis=0),
+            distances.max(axis=0),
+        )
+    return bounds
+
+
 def node_lower_bound(
     node: Any,
     query_vector: hivf.np.ndarray,
     generation: oracle.QuantizedVectorGeneration,
     quantized_box_bounds: QuantizedBoxBounds | None,
+    pivot_vectors: hivf.np.ndarray | None = None,
+    pivot_range_bounds: PivotRangeBounds | None = None,
+    pivot_query_distances: hivf.np.ndarray | None = None,
 ) -> float:
     lower_bound = hivf.node_lower_bound(node, query_vector)
-    if quantized_box_bounds is None:
-        return lower_bound
-
-    min_codes, max_codes, max_error = quantized_box_bounds[int(node.node_id)]
-    mins = hivf.np.asarray(generation.base_index.mins, dtype=hivf.np.float32)
-    steps = hivf.np.asarray(generation.base_index.steps, dtype=hivf.np.float32)
-    box_min = mins + min_codes * steps
-    box_max = mins + max_codes * steps
-    deltas = hivf.np.where(
-        query_vector < box_min,
-        box_min - query_vector,
-        hivf.np.where(query_vector > box_max, query_vector - box_max, 0.0),
-    )
-    box_lower = max(0.0, float(hivf.np.linalg.norm(deltas)) - max_error)
-    return max(lower_bound, box_lower)
+    if quantized_box_bounds is not None:
+        min_codes, max_codes, max_error = quantized_box_bounds[int(node.node_id)]
+        mins = hivf.np.asarray(
+            generation.base_index.mins,
+            dtype=hivf.np.float32,
+        )
+        steps = hivf.np.asarray(
+            generation.base_index.steps,
+            dtype=hivf.np.float32,
+        )
+        box_min = mins + min_codes * steps
+        box_max = mins + max_codes * steps
+        deltas = hivf.np.where(
+            query_vector < box_min,
+            box_min - query_vector,
+            hivf.np.where(query_vector > box_max, query_vector - box_max, 0.0),
+        )
+        box_lower = max(0.0, float(hivf.np.linalg.norm(deltas)) - max_error)
+        lower_bound = max(lower_bound, box_lower)
+    if (
+        pivot_vectors is not None and
+        pivot_range_bounds is not None and
+        pivot_query_distances is not None and
+        pivot_vectors.shape[0] > 0
+    ):
+        min_distances, max_distances = pivot_range_bounds[int(node.node_id)]
+        candidates = hivf.np.maximum(
+            hivf.np.maximum(
+                min_distances - pivot_query_distances,
+                pivot_query_distances - max_distances,
+            ),
+            0.0,
+        )
+        lower_bound = max(lower_bound, float(candidates.max()))
+    return lower_bound
 
 
 def python_hivf_upper_gate_reference(
@@ -249,8 +324,16 @@ def python_hivf_upper_gate_reference(
     generation: oracle.QuantizedVectorGeneration,
     query: oracle.QuerySpec,
     quantized_box_bounds: QuantizedBoxBounds | None = None,
+    pivot_vectors: hivf.np.ndarray | None = None,
+    pivot_range_bounds: PivotRangeBounds | None = None,
 ) -> dict[str, Any]:
     query_vector = hivf.np.asarray(query.query_vector, dtype=hivf.np.float32)
+    pivot_query_distances = None
+    if pivot_vectors is not None and pivot_vectors.shape[0] > 0:
+        pivot_deltas = pivot_vectors - query_vector
+        pivot_query_distances = hivf.np.sqrt(
+            hivf.np.einsum('ij,ij->i', pivot_deltas, pivot_deltas),
+        )
     frontier: list[tuple[float, int, Any]] = []
     next_id = 0
     heapq.heappush(
@@ -261,6 +344,9 @@ def python_hivf_upper_gate_reference(
                 query_vector,
                 generation,
                 quantized_box_bounds,
+                pivot_vectors,
+                pivot_range_bounds,
+                pivot_query_distances,
             ),
             next_id,
             index.root,
@@ -288,6 +374,9 @@ def python_hivf_upper_gate_reference(
                             query_vector,
                             generation,
                             quantized_box_bounds,
+                            pivot_vectors,
+                            pivot_range_bounds,
+                            pivot_query_distances,
                         ),
                         next_id,
                         child,
@@ -438,6 +527,21 @@ def run_config(
         flush=True,
     )
     index = hivf.build_hivf_index(docs, config, args.iterations)
+    pivot_vectors = (
+        choose_pivot_vectors(index.vectors, args.hivf_pivot_count)
+        if args.hivf_bound_mode == 'pivot_range' else None
+    )
+    pivot_range_bounds = (
+        build_pivot_range_bounds(index, pivot_vectors)
+        if pivot_vectors is not None else None
+    )
+    pivot_payload = (
+        [
+            [float(value) for value in pivot]
+            for pivot in pivot_vectors
+        ]
+        if pivot_vectors is not None else None
+    )
     segment_path = build_dir / f'generation-{hivf.config_label(config)}.bm25vseg'
     query_path = build_dir / 'query.f32'
     header = segment_format.write_generation_segment(
@@ -446,6 +550,7 @@ def run_config(
         hivf_index=index,
         leaf_contiguous=args.leaf_contiguous,
         hivf_quantized_boxes=args.hivf_bound_mode == 'quantized_box',
+        hivf_pivot_vectors=pivot_payload,
     )
     quantized_box_bounds = (
         build_quantized_box_bounds(index, generation)
@@ -465,6 +570,8 @@ def run_config(
             generation,
             query,
             quantized_box_bounds,
+            pivot_vectors,
+            pivot_range_bounds,
         )
         native = run_native_segment(binary, segment_path, query_path, args)
         native_results.append(native)
@@ -516,6 +623,11 @@ def run_config(
             'leaves_total': index.root.leaf_count,
             'leaf_contiguous': args.leaf_contiguous,
             'quantized_boxes': args.hivf_bound_mode == 'quantized_box',
+            'pivot_ranges': args.hivf_bound_mode == 'pivot_range',
+            'pivot_count': (
+                int(pivot_vectors.shape[0])
+                if pivot_vectors is not None else 0
+            ),
             'segment': header.to_dict(),
         },
         'native_aggregate': aggregate_native(native_results),

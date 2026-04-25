@@ -607,15 +607,27 @@ Phase 3 hIVF selectivity sweep:
 
 - 5k centroid/radius command: `python3 scripts/benchmark_bm25v_hivf_native_segment.py --docs 5000 --query-limit 5 --configs 16x3x8,32x3x8,64x3x8,32x4x4,64x4x4 --iterations 2 --leaf-contiguous --warmup 2 --repeats 5 --output docs/performance/data/diagnostics/bm25v-hivf-selectivity-sweep-gist1m-5k-centroid-current.json`
 - 5k quantized-box command: `python3 scripts/benchmark_bm25v_hivf_native_segment.py --docs 5000 --query-limit 5 --configs 16x3x8,32x3x8,64x3x8,32x4x4,64x4x4 --iterations 2 --leaf-contiguous --hivf-bound-mode quantized_box --warmup 2 --repeats 5 --output docs/performance/data/diagnostics/bm25v-hivf-selectivity-sweep-gist1m-5k-current.json`
+- 5k pivot-range command: `python3 scripts/benchmark_bm25v_hivf_native_segment.py --docs 5000 --query-limit 5 --configs 16x3x8,32x3x8,64x3x8,32x4x4,64x4x4 --iterations 2 --leaf-contiguous --hivf-bound-mode pivot_range --hivf-pivot-count 16 --warmup 2 --repeats 5 --output docs/performance/data/diagnostics/bm25v-hivf-selectivity-sweep-gist1m-5k-pivot-current.json`
 - 20k centroid/radius command: `python3 scripts/benchmark_bm25v_hivf_native_segment.py --fixture-docs /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard_gist20k/gist1m/docs.jsonl --fixture-queries /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard_gist20k/gist1m/queries.jsonl --docs 20000 --query-limit 5 --configs 32x3x8,64x3x8,128x3x4,256x3x4 --iterations 2 --leaf-contiguous --warmup 2 --repeats 5 --output docs/performance/data/diagnostics/bm25v-hivf-selectivity-sweep-gist1m-20k-current.json`
 - 20k quantized-box command: `python3 scripts/benchmark_bm25v_hivf_native_segment.py --fixture-docs /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard_gist20k/gist1m/docs.jsonl --fixture-queries /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard_gist20k/gist1m/queries.jsonl --docs 20000 --query-limit 5 --configs 32x3x8,32x4x4 --iterations 2 --leaf-contiguous --hivf-bound-mode quantized_box --warmup 2 --repeats 5 --output docs/performance/data/diagnostics/bm25v-hivf-selectivity-sweep-gist1m-20k-qbox-current.json`
+- 20k pivot-range command: `python3 scripts/benchmark_bm25v_hivf_native_segment.py --fixture-docs /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard_gist20k/gist1m/docs.jsonl --fixture-queries /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard_gist20k/gist1m/queries.jsonl --docs 20000 --query-limit 5 --configs 32x3x8,64x3x8,32x4x4 --iterations 2 --leaf-contiguous --hivf-bound-mode pivot_range --hivf-pivot-count 16 --warmup 2 --repeats 5 --output docs/performance/data/diagnostics/bm25v-hivf-selectivity-sweep-gist1m-20k-pivot-current.json`
+- 20k pivot-count ablation command shape: `python3 scripts/benchmark_bm25v_hivf_native_segment.py --fixture-docs /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard_gist20k/gist1m/docs.jsonl --fixture-queries /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard_gist20k/gist1m/queries.jsonl --docs 20000 --query-limit 5 --configs 32x3x8 --iterations 2 --leaf-contiguous --hivf-bound-mode pivot_range --hivf-pivot-count <4|8|16|32> --warmup 2 --repeats 5 --output docs/performance/data/diagnostics/bm25v-hivf-pivot-count-gist1m-20k-p<count>-current.json`
 - 5k centroid/radius best latency among this sweep: `16x3x8`, `1.32ms`, `4534.0 / 5000` opened rows.
 - 5k quantized-box best selectivity among this sweep: `32x4x4`, `4.07ms`, `3100.0 / 5000` opened rows.
+- 5k pivot-range best latency among this sweep: `16x3x8`, `1.28ms`, `4452.8 / 5000` opened rows.
 - 20k centroid/radius best latency among this sweep: `32x3x8`, `5.03ms`, `17866.6 / 20000` opened rows.
 - 20k centroid/radius best selectivity among this sweep: `64x3x8`, `7.52ms`, `15258.6 / 20000` opened rows.
 - 20k quantized-box best selectivity among this sweep: `32x4x4`, `13.36ms`, `13211.8 / 20000` opened rows.
+- 20k pivot-range best latency among this sweep: `32x3x8`, `4.72ms`, `17117.6 / 20000` opened rows.
+- 20k pivot-count ablation on `32x3x8`: 4 pivots `4.77ms` / `17180.4` rows, 8 pivots `4.71ms` / `17146.2` rows, 16 pivots `4.83ms` / `17117.6` rows, 32 pivots `4.83ms` / `17063.0` rows.
 - all sweep rows preserved zero candidate-count, opened-row, and doc-id checksum deltas against the Python reference.
 - conclusion: `quantized_box` is exact-safe and useful as a diagnostic bound, but not yet a production default because high-dimensional box evaluation costs more than the saved compressed-code rows on GIST1M.
+- conclusion: `pivot_range` is exact-safe and currently the strongest
+  selectivity candidate from this pass. It improves 20k `32x3x8` latency
+  slightly versus centroid/radius and is much cheaper than quantized boxes, but
+  the deeper tree shapes still show traversal overhead. The current best
+  engineering default candidate is 8 pivots for `32x3x8`, pending larger
+  fixture and hybrid-workload validation.
 
 Phase 3 hIVF large-fixture guard:
 
