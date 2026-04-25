@@ -471,10 +471,25 @@ def flatten_hivf_nodes(root: Any) -> list[Any]:
     return [nodes_by_id[index] for index in range(len(nodes_by_id))]
 
 
+def hivf_leaf_row_order(hivf_index: Any, base_records: int) -> list[int]:
+    rows: list[int] = []
+
+    for node in flatten_hivf_nodes(hivf_index.root):
+        if tuple(node.children):
+            continue
+        rows.extend(int(index) for index in node.doc_indices)
+    if len(rows) != base_records:
+        raise ValueError('hIVF leaf rows must cover all base records')
+    if sorted(rows) != list(range(base_records)):
+        raise ValueError('hIVF leaf rows must be a permutation of records')
+    return rows
+
+
 def pack_hivf_metadata(
     hivf_index: Any,
     dimensions: int,
     base_records: int,
+    row_map: dict[int, int] | None = None,
 ) -> bytes:
     nodes = flatten_hivf_nodes(hivf_index.root)
     child_ids: list[int] = []
@@ -492,7 +507,11 @@ def pack_hivf_metadata(
             leaf_row_count = 0
             flags = 0
         else:
-            rows = [int(index) for index in node.doc_indices]
+            rows = [
+                row_map.get(int(index), int(index)) if row_map is not None
+                else int(index)
+                for index in node.doc_indices
+            ]
             for row in rows:
                 if row < 0 or row >= base_records:
                     raise ValueError('hIVF leaf row is outside base records')
@@ -735,11 +754,29 @@ def write_generation_segment(
     path: Path,
     block_size: int = DEFAULT_BLOCK_SIZE,
     hivf_index: Any | None = None,
+    leaf_contiguous: bool = False,
 ) -> SegmentHeader:
     index = generation.base_index
-    records = index.records
+    source_records = list(index.records)
+    records = source_records
+    row_map: dict[int, int] | None = None
+
+    if leaf_contiguous:
+        if hivf_index is None:
+            raise ValueError('leaf-contiguous layout requires hIVF metadata')
+        row_order = hivf_leaf_row_order(hivf_index, len(source_records))
+        row_map = {
+            old_row: new_row
+            for new_row, old_row in enumerate(row_order)
+        }
+        records = [source_records[old_row] for old_row in row_order]
     hivf_metadata = (
-        pack_hivf_metadata(hivf_index, index.dimensions, len(records))
+        pack_hivf_metadata(
+            hivf_index,
+            index.dimensions,
+            len(records),
+            row_map,
+        )
         if hivf_index is not None else b''
     )
     header = build_generation_header(

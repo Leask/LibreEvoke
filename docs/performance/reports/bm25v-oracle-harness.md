@@ -265,9 +265,24 @@ python3 scripts/benchmark_bm25v_hivf_native_segment.py \
   --docs 5000 \
   --query-limit 5 \
   --configs 32x3x8 \
+  --leaf-contiguous \
   --warmup 3 \
   --repeats 10 \
   --output docs/performance/data/diagnostics/bm25v-hivf-native-segment-gist1m-current.json
+```
+
+Native hIVF traversal scaling smoke with tiled GIST1M rows:
+
+```bash
+python3 scripts/benchmark_bm25v_hivf_native_segment.py \
+  --docs 20000 \
+  --tile-docs \
+  --query-limit 5 \
+  --configs 32x3x8 \
+  --leaf-contiguous \
+  --warmup 3 \
+  --repeats 10 \
+  --output docs/performance/data/diagnostics/bm25v-hivf-native-segment-gist1m-tiled-20k-current.json
 ```
 
 Product-quantized exact document gate:
@@ -563,12 +578,24 @@ Phase 3 native scalar-quantized scan over hIVF-opened subsets:
 
 Phase 3 native hIVF traversal from segment metadata:
 
-- command: `python3 scripts/benchmark_bm25v_hivf_native_segment.py --docs 5000 --query-limit 5 --configs 32x3x8 --warmup 3 --repeats 10 --output docs/performance/data/diagnostics/bm25v-hivf-native-segment-gist1m-current.json`
+- command: `python3 scripts/benchmark_bm25v_hivf_native_segment.py --docs 5000 --query-limit 5 --configs 32x3x8 --leaf-contiguous --warmup 3 --repeats 10 --output docs/performance/data/diagnostics/bm25v-hivf-native-segment-gist1m-current.json`
 - dataset: GIST1M 5k, `960` dimensions, `l2`, `5` queries
 - hIVF-opened rows per query: `3873`, `4029`, `3346`, `4076`, `4147`
 - native segment candidate rows per query: `13`, `17`, `17`, `20`, `28`
-- C scalar path including traversal: `11.63ms`, `7.48MB/query`, `19` mean candidates
-- C NEON path including traversal: `3.47ms`, `7.48MB/query`, `19` mean candidates
+- C scalar path including traversal: `7.77ms`, `7.48MB/query`, `19` mean candidates
+- C NEON path including traversal: `2.54ms`, `7.48MB/query`, `19` mean candidates
+- C NEON time split: hIVF traversal/row materialization `1.93ms`, lower-gate scan `0.61ms`, duplicate upper pass `0.00ms`
+- candidate count delta against the Python hIVF upper-gate reference: `0`
+- opened-row count delta against the Python hIVF upper-gate reference: `0`
+
+Phase 3 native hIVF traversal scaling smoke with tiled GIST1M rows:
+
+- command: `python3 scripts/benchmark_bm25v_hivf_native_segment.py --docs 20000 --tile-docs --query-limit 5 --configs 32x3x8 --leaf-contiguous --warmup 3 --repeats 10 --output docs/performance/data/diagnostics/bm25v-hivf-native-segment-gist1m-tiled-20k-current.json`
+- dataset: tiled GIST1M 20k, `960` dimensions, `l2`, `5` queries
+- hIVF-opened rows mean: `13108.0 / 20000`
+- C scalar path including traversal: `23.19ms`, `25.17MB/query`, `35.2` mean candidates
+- C NEON path including traversal: `5.79ms`, `25.17MB/query`, `35.2` mean candidates
+- C NEON time split: hIVF traversal/row materialization `3.82ms`, lower-gate scan `1.97ms`, duplicate upper pass `0.00ms`
 - candidate count delta against the Python hIVF upper-gate reference: `0`
 - opened-row count delta against the Python hIVF upper-gate reference: `0`
 
@@ -680,10 +707,12 @@ Interpretation:
   exact/certified reference.
 - The native segment benchmark closes that immediate layout gap: hIVF metadata
   is serialized into the same binary segment, and the C scanner performs node
-  traversal and row materialization itself. The current V1 implementation still
-  runs a simple two-stage traversal plus scalar-gate pass rather than a fully
-  fused executor, but it proves that hIVF scheduling no longer depends on a
-  Python-generated subset file.
+  traversal and row materialization itself. The current V1 implementation now
+  reuses executor workspace, avoids the duplicate upper pass after hIVF
+  traversal, records hIVF/upper/lower timing telemetry, and can write records
+  in hIVF leaf order. It is still a two-stage traversal plus scalar-gate pass
+  rather than a fully fused executor, but it proves that hIVF scheduling no
+  longer depends on a Python-generated subset file.
 - Product quantization is attractive for storage, but the first exact-gate
   result is not strong enough. Per-subvector centroid code plus one residual
   norm is safe, but the lower bound is too loose: it keeps recall exact only by

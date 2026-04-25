@@ -908,11 +908,16 @@ There are two executor shapes:
   metadata: a compact node table, child-id table, leaf-row table, and centroid
   array. The C scanner can read the metadata, traverse node bounds directly,
   materialize opened rows internally, and then run the existing
-  scalar-quantized upper gate over those rows. On GIST1M 5k with the current
-  32x3x8 hIVF shape, this path opens about `3894.2` rows/query, reads about
-  `7.48MB/query`, returns `19` candidates on average, and matches the Python
-  hIVF upper-gate reference exactly. This is still a pre-AM benchmark, but it
-  removes the Python-generated subset file from the core execution shape.
+  scalar-quantized gate over those rows. The current C executor reuses a
+  per-query workspace, avoids redoing the upper pass after hIVF traversal, and
+  can consume a leaf-contiguous physical segment layout. On GIST1M 5k with the
+  current 32x3x8 hIVF shape, this path opens about `3894.2` rows/query, reads
+  about `7.48MB/query`, returns `19` candidates on average, matches the Python
+  hIVF upper-gate reference exactly, and runs the NEON path in about `2.54ms`.
+  A tiled 20k scaling smoke opens about `13108` rows/query and runs in about
+  `5.79ms` with zero candidate/opened-row delta. This is still a pre-AM
+  benchmark, but it removes the Python-generated subset file from the core
+  execution shape.
 
 The current storage tradeoff points toward 256-level scalar quantization as
 the first default: on 960-dimensional GIST vectors it uses about `960B` per row

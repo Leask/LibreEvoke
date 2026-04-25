@@ -10,7 +10,8 @@
         "max_depth": 3
       },
       "metadata": {
-        "hivf_build_ms": 327.98358402214944,
+        "hivf_build_ms": 330.6386250187643,
+        "leaf_contiguous": true,
         "leaves_total": 1365,
         "nodes_total": 1409,
         "segment": {
@@ -32,16 +33,22 @@
       "native_aggregate": {
         "scalar": {
           "mean_candidates": 19.0,
-          "mean_ms": 11.63242,
+          "mean_hivf_ms": 4.55194,
+          "mean_lower_ms": 3.22066,
+          "mean_ms": 7.772919999999999,
           "mean_scan_bytes_per_query": 7476864.0,
-          "mean_scan_records": 3894.2
+          "mean_scan_records": 3894.2,
+          "mean_upper_ms": 0.0
         },
         "simd": {
           "available": true,
           "mean_candidates": 19.0,
-          "mean_ms": 3.474,
+          "mean_hivf_ms": 1.92698,
+          "mean_lower_ms": 0.6089,
+          "mean_ms": 2.53594,
           "mean_scan_bytes_per_query": 7476864.0,
           "mean_scan_records": 3894.2,
+          "mean_upper_ms": 0.0,
           "name": "neon"
         }
       },
@@ -64,13 +71,16 @@
               "checksum": 176.69758623,
               "full_vector_bytes_per_query": 49920,
               "mean_candidates": 13.0,
-              "mean_ms": 11.649,
+              "mean_hivf_ms": 4.4961,
+              "mean_lower_ms": 3.2481,
+              "mean_ms": 7.7442,
               "mean_scan_records": 3873.0,
+              "mean_upper_ms": 0.0,
               "scan_bytes_per_query": 7436160,
-              "scan_gib_s": 0.594511
+              "scan_gib_s": 0.894277
             },
             "scan_mode": "hivf",
-            "scan_records": 3873,
+            "scan_records": 5000,
             "simd": {
               "available": true,
               "name": "neon",
@@ -78,10 +88,13 @@
                 "checksum": 176.69760638,
                 "full_vector_bytes_per_query": 49920,
                 "mean_candidates": 13.0,
-                "mean_ms": 3.1256,
+                "mean_hivf_ms": 1.876,
+                "mean_lower_ms": 0.5772,
+                "mean_ms": 2.4532,
                 "mean_scan_records": 3873.0,
+                "mean_upper_ms": 0.0,
                 "scan_bytes_per_query": 7436160,
-                "scan_gib_s": 2.215723
+                "scan_gib_s": 2.823033
               }
             },
             "subset": false,
@@ -115,13 +128,16 @@
               "checksum": 232.43145788,
               "full_vector_bytes_per_query": 65280,
               "mean_candidates": 17.0,
-              "mean_ms": 11.8876,
+              "mean_hivf_ms": 4.732,
+              "mean_lower_ms": 3.2816,
+              "mean_ms": 8.0137,
               "mean_scan_records": 4029.0,
+              "mean_upper_ms": 0.0,
               "scan_bytes_per_query": 7735680,
-              "scan_gib_s": 0.606044
+              "scan_gib_s": 0.899012
             },
             "scan_mode": "hivf",
-            "scan_records": 4029,
+            "scan_records": 5000,
             "simd": {
               "available": true,
               "name": "neon",
@@ -129,10 +145,13 @@
                 "checksum": 232.43145633,
                 "full_vector_bytes_per_query": 65280,
                 "mean_candidates": 17.0,
-                "mean_ms": 3.5071,
+                "mean_hivf_ms": 1.9916,
+                "mean_lower_ms": 0.6334,
+                "mean_ms": 2.6251,
                 "mean_scan_records": 4029.0,
+                "mean_upper_ms": 0.0,
                 "scan_bytes_per_query": 7735680,
-                "scan_gib_s": 2.054237
+                "scan_gib_s": 2.744434
               }
             },
             "subset": false,
@@ -166,13 +185,16 @@
               "checksum": 201.92164194,
               "full_vector_bytes_per_query": 65280,
               "mean_candidates": 17.0,
-              "mean_ms": 10.144,
+              "mean_hivf_ms": 4.0195,
+              "mean_lower_ms": 2.7773,
+              "mean_ms": 6.7975,
               "mean_scan_records": 3346.0,
+              "mean_upper_ms": 0.0,
               "scan_bytes_per_query": 6424320,
-              "scan_gib_s": 0.589818
+              "scan_gib_s": 0.880193
             },
             "scan_mode": "hivf",
-            "scan_records": 3346,
+            "scan_records": 5000,
             "simd": {
               "available": true,
               "name": "neon",
@@ -180,10 +202,13 @@
                 "checksum": 201.92164039,
                 "full_vector_bytes_per_query": 65280,
                 "mean_candidates": 17.0,
-                "mean_ms": 3.2747,
+                "mean_hivf_ms": 1.7976,
+                "mean_lower_ms": 0.4983,
+                "mean_ms": 2.2959,
                 "mean_scan_records": 3346.0,
+                "mean_upper_ms": 0.0,
                 "scan_bytes_per_query": 6424320,
-                "scan_gib_s": 1.827072
+                "scan_gib_s": 2.605999
               }
             },
             "subset": false,
@@ -217,13 +242,16 @@
               "checksum": 310.49905593,
               "full_vector_bytes_per_query": 76800,
               "mean_candidates": 20.0,
-              "mean_ms": 12.2982,
+              "mean_hivf_ms": 4.7427,
+              "mean_lower_ms": 3.3944,
+              "mean_ms": 8.1374,
               "mean_scan_records": 4076.0,
+              "mean_upper_ms": 0.0,
               "scan_bytes_per_query": 7825920,
-              "scan_gib_s": 0.592644
+              "scan_gib_s": 0.895674
             },
             "scan_mode": "hivf",
-            "scan_records": 4076,
+            "scan_records": 5000,
             "simd": {
               "available": true,
               "name": "neon",
@@ -231,10 +259,13 @@
                 "checksum": 310.49907143,
                 "full_vector_bytes_per_query": 76800,
                 "mean_candidates": 20.0,
-                "mean_ms": 3.8523,
+                "mean_hivf_ms": 1.967,
+                "mean_lower_ms": 0.6419,
+                "mean_ms": 2.6091,
                 "mean_scan_records": 4076.0,
+                "mean_upper_ms": 0.0,
                 "scan_bytes_per_query": 7825920,
-                "scan_gib_s": 1.891975
+                "scan_gib_s": 2.793475
               }
             },
             "subset": false,
@@ -268,13 +299,16 @@
               "checksum": 529.46454927,
               "full_vector_bytes_per_query": 107520,
               "mean_candidates": 28.0,
-              "mean_ms": 12.1833,
+              "mean_hivf_ms": 4.7694,
+              "mean_lower_ms": 3.4019,
+              "mean_ms": 8.1718,
               "mean_scan_records": 4147.0,
+              "mean_upper_ms": 0.0,
               "scan_bytes_per_query": 7962240,
-              "scan_gib_s": 0.608654
+              "scan_gib_s": 0.907439
             },
             "scan_mode": "hivf",
-            "scan_records": 4147,
+            "scan_records": 5000,
             "simd": {
               "available": true,
               "name": "neon",
@@ -282,10 +316,13 @@
                 "checksum": 529.46456322,
                 "full_vector_bytes_per_query": 107520,
                 "mean_candidates": 28.0,
-                "mean_ms": 3.6103,
+                "mean_hivf_ms": 2.0027,
+                "mean_lower_ms": 0.6937,
+                "mean_ms": 2.6964,
                 "mean_scan_records": 4147.0,
+                "mean_upper_ms": 0.0,
                 "scan_bytes_per_query": 7962240,
-                "scan_gib_s": 2.053961
+                "scan_gib_s": 2.750116
               }
             },
             "subset": false,
@@ -305,7 +342,7 @@
       ]
     }
   ],
-  "created_at_unix": 1777080959.8324769,
+  "created_at_unix": 1777084149.483192,
   "dataset": {
     "documents": 5000,
     "name": "gist1m",
@@ -313,9 +350,9 @@
     "vector_dim": 960,
     "vector_metric": "l2"
   },
-  "elapsed_ms": 3524.586209037807,
+  "elapsed_ms": 3209.2550829984248,
   "git_branch": "bm25v",
-  "git_commit": "207df260f028d3791267d5ac98b3ac03a733eed4",
+  "git_commit": "b0c8de432ff7ef3148b7dab2f5a8de4f22f639c9",
   "platform": {
     "machine": "arm64",
     "processor": "arm",
@@ -323,5 +360,5 @@
     "release": "25.5.0",
     "system": "Darwin"
   },
-  "run_id": "1d31ba70-d60b-412e-81e3-d496bc517afb"
+  "run_id": "3f0a2a86-6c83-4ccb-800f-d1015d314226"
 }

@@ -91,10 +91,19 @@ typedef struct bench_result
     double scan_gib_s;
     double mean_candidates;
     double mean_scan_records;
+    double mean_hivf_ms;
+    double mean_upper_ms;
+    double mean_lower_ms;
     double checksum;
     uint64_t scan_bytes_per_query;
     uint64_t full_vector_bytes_per_query;
 } bench_result;
+
+typedef struct node_frontier_item
+{
+    float lower;
+    uint32_t node_id;
+} node_frontier_item;
 
 typedef struct segment_view
 {
@@ -111,6 +120,16 @@ typedef struct segment_view
     const uint32_t *hivf_leaf_rows;
     const float *hivf_centroids;
 } segment_view;
+
+typedef struct scan_workspace
+{
+    node_frontier_item *frontier;
+    uint32_t *rows;
+    float *topk;
+    size_t frontier_capacity;
+    size_t row_capacity;
+    size_t topk_capacity;
+} scan_workspace;
 
 _Static_assert(
     sizeof(bm25v_segment_header) == BM25V_SEGMENT_HEADER_BYTES,
@@ -173,8 +192,13 @@ mono_now_ns(uint64_t *ns_out)
 static void *
 checked_malloc(size_t bytes)
 {
-    void *ptr = malloc(bytes);
+    void *ptr = NULL;
 
+    if (bytes == 0)
+    {
+        bytes = 1;
+    }
+    ptr = malloc(bytes);
     if (ptr == NULL)
     {
         fprintf(stderr, "allocation failed for %zu bytes\n", bytes);
@@ -661,11 +685,38 @@ topk_upper_gate(const float *values, size_t count)
     return worst;
 }
 
-typedef struct node_frontier_item
+static void
+scan_workspace_init(
+    scan_workspace *workspace,
+    const segment_view *segment,
+    size_t k
+)
 {
-    float lower;
-    uint32_t node_id;
-} node_frontier_item;
+    memset(workspace, 0, sizeof(*workspace));
+    workspace->frontier_capacity = (
+        segment->has_hivf ? segment->hivf_header.node_count : 1
+    );
+    workspace->row_capacity = (size_t) segment->header.base_records;
+    workspace->topk_capacity = k;
+    workspace->frontier = checked_malloc(
+        workspace->frontier_capacity * sizeof(*workspace->frontier)
+    );
+    workspace->rows = checked_malloc(
+        workspace->row_capacity * sizeof(*workspace->rows)
+    );
+    workspace->topk = checked_malloc(
+        workspace->topk_capacity * sizeof(*workspace->topk)
+    );
+}
+
+static void
+scan_workspace_free(scan_workspace *workspace)
+{
+    free(workspace->frontier);
+    free(workspace->rows);
+    free(workspace->topk);
+    memset(workspace, 0, sizeof(*workspace));
+}
 
 static float
 hivf_node_lower_bound(
@@ -768,22 +819,20 @@ frontier_pop(node_frontier_item *items, size_t *count)
     return result;
 }
 
-static uint32_t *
+static const uint32_t *
 build_hivf_subset(
     const segment_view *segment,
     const float *query,
     size_t k,
     distance_fn distance,
-    size_t *count_out
+    scan_workspace *workspace,
+    size_t *count_out,
+    float *gate_out
 )
 {
-    size_t node_capacity = segment->hivf_header.node_count;
-    size_t row_capacity = (size_t) segment->header.base_records;
-    node_frontier_item *frontier = checked_malloc(
-        node_capacity * sizeof(*frontier)
-    );
-    uint32_t *rows = checked_malloc(row_capacity * sizeof(*rows));
-    float *topk = checked_malloc(k * sizeof(*topk));
+    node_frontier_item *frontier = workspace->frontier;
+    uint32_t *rows = workspace->rows;
+    float *topk = workspace->topk;
     size_t frontier_count = 0;
     size_t row_count = 0;
     size_t topk_count = 0;
@@ -793,7 +842,7 @@ build_hivf_subset(
     frontier_push(
         frontier,
         &frontier_count,
-        node_capacity,
+        workspace->frontier_capacity,
         (node_frontier_item) {
             .lower = hivf_node_lower_bound(
                 segment,
@@ -828,7 +877,7 @@ build_hivf_subset(
                 frontier_push(
                     frontier,
                     &frontier_count,
-                    node_capacity,
+                    workspace->frontier_capacity,
                     (node_frontier_item) {
                         .lower = hivf_node_lower_bound(
                             segment,
@@ -855,7 +904,7 @@ build_hivf_subset(
             );
             float upper = approx + segment->errors[row];
 
-            if (row_count >= row_capacity)
+            if (row_count >= workspace->row_capacity)
             {
                 fprintf(stderr, "hIVF row subset overflow\n");
                 exit(2);
@@ -866,14 +915,13 @@ build_hivf_subset(
         }
     }
 
-    free(frontier);
-    free(topk);
     if (row_count == 0)
     {
         fprintf(stderr, "hIVF traversal produced no rows\n");
         exit(2);
     }
     *count_out = row_count;
+    *gate_out = topk_upper_gate(topk, topk_count);
     return rows;
 }
 
@@ -885,11 +933,16 @@ scan_upper_gate_once(
     size_t scan_records,
     size_t k,
     distance_fn distance,
+    scan_workspace *workspace,
+    bool has_preset_gate,
+    float preset_gate,
     float *gate_out,
-    double *checksum_out
+    double *checksum_out,
+    uint64_t *upper_ns_out,
+    uint64_t *lower_ns_out
 )
 {
-    float *topk = checked_malloc(k * sizeof(*topk));
+    float *topk = workspace->topk;
     size_t topk_count = 0;
     size_t doc;
     size_t candidates = 0;
@@ -897,24 +950,48 @@ scan_upper_gate_once(
     size_t stride = segment->header.code_bytes_per_record;
     float gate;
     double checksum = 0.0;
+    uint64_t started_ns = 0;
+    uint64_t finished_ns = 0;
 
-    for (doc = 0; doc < scan_records; doc++)
+    *upper_ns_out = 0;
+    *lower_ns_out = 0;
+    if (has_preset_gate)
     {
-        size_t row = subset == NULL ? doc : (size_t) subset[doc];
-        const uint8_t *code = segment->codes + (row * stride);
-        float approx = distance(
-            code,
-            segment->mins,
-            segment->steps,
-            query,
-            dim
-        );
-        float upper = approx + segment->errors[row];
-
-        topk_upper_push(topk, &topk_count, k, upper);
+        gate = preset_gate;
     }
-    gate = topk_upper_gate(topk, topk_count);
+    else
+    {
+        if (!mono_now_ns(&started_ns))
+        {
+            return 0;
+        }
+        for (doc = 0; doc < scan_records; doc++)
+        {
+            size_t row = subset == NULL ? doc : (size_t) subset[doc];
+            const uint8_t *code = segment->codes + (row * stride);
+            float approx = distance(
+                code,
+                segment->mins,
+                segment->steps,
+                query,
+                dim
+            );
+            float upper = approx + segment->errors[row];
 
+            topk_upper_push(topk, &topk_count, k, upper);
+        }
+        if (!mono_now_ns(&finished_ns) || finished_ns < started_ns)
+        {
+            return 0;
+        }
+        *upper_ns_out = finished_ns - started_ns;
+        gate = topk_upper_gate(topk, topk_count);
+    }
+
+    if (!mono_now_ns(&started_ns))
+    {
+        return 0;
+    }
     for (doc = 0; doc < scan_records; doc++)
     {
         size_t row = subset == NULL ? doc : (size_t) subset[doc];
@@ -941,8 +1018,12 @@ scan_upper_gate_once(
             );
         }
     }
+    if (!mono_now_ns(&finished_ns) || finished_ns < started_ns)
+    {
+        return 0;
+    }
+    *lower_ns_out = finished_ns - started_ns;
 
-    free(topk);
     *gate_out = gate;
     *checksum_out = checksum;
     return candidates;
@@ -966,10 +1047,16 @@ run_scan_benchmark(
     uint64_t started_ns = 0;
     uint64_t finished_ns = 0;
     uint64_t total_scan_bytes = 0;
+    uint64_t total_hivf_ns = 0;
+    uint64_t total_upper_ns = 0;
+    uint64_t total_lower_ns = 0;
     double total_candidates = 0.0;
     double total_scan_records = 0.0;
     double checksum = 0.0;
     size_t last_candidates = 0;
+    scan_workspace workspace;
+
+    scan_workspace_init(&workspace, segment, k);
 
     for (iter = 0; iter < warmup + repeats; iter++)
     {
@@ -978,22 +1065,43 @@ run_scan_benchmark(
         size_t candidates;
         size_t iter_scan_records = scan_records;
         const uint32_t *iter_subset = subset;
-        uint32_t *hivf_subset = NULL;
+        bool has_preset_gate = false;
+        float preset_gate = 0.0f;
+        uint64_t hivf_started_ns = 0;
+        uint64_t hivf_finished_ns = 0;
+        uint64_t iter_hivf_ns = 0;
+        uint64_t iter_upper_ns = 0;
+        uint64_t iter_lower_ns = 0;
 
         if (!mono_now_ns(&started_ns))
         {
+            scan_workspace_free(&workspace);
             return false;
         }
         if (iter_subset == NULL && segment->has_hivf)
         {
-            hivf_subset = build_hivf_subset(
+            if (!mono_now_ns(&hivf_started_ns))
+            {
+                scan_workspace_free(&workspace);
+                return false;
+            }
+            iter_subset = build_hivf_subset(
                 segment,
                 query,
                 k,
                 distance,
-                &iter_scan_records
+                &workspace,
+                &iter_scan_records,
+                &preset_gate
             );
-            iter_subset = hivf_subset;
+            if (!mono_now_ns(&hivf_finished_ns) ||
+                hivf_finished_ns < hivf_started_ns)
+            {
+                scan_workspace_free(&workspace);
+                return false;
+            }
+            iter_hivf_ns = hivf_finished_ns - hivf_started_ns;
+            has_preset_gate = true;
         }
         candidates = scan_upper_gate_once(
             segment,
@@ -1002,12 +1110,23 @@ run_scan_benchmark(
             iter_scan_records,
             k,
             distance,
+            &workspace,
+            has_preset_gate,
+            preset_gate,
             &gate,
-            &iter_checksum
+            &iter_checksum,
+            &iter_upper_ns,
+            &iter_lower_ns
         );
-        free(hivf_subset);
+        if (candidates == 0)
+        {
+            /* An empty candidate set is impossible for valid k and rows. */
+            scan_workspace_free(&workspace);
+            return false;
+        }
         if (!mono_now_ns(&finished_ns) || finished_ns < started_ns)
         {
+            scan_workspace_free(&workspace);
             return false;
         }
 
@@ -1017,6 +1136,9 @@ run_scan_benchmark(
             total_ns += finished_ns - started_ns;
             total_candidates += (double) candidates;
             total_scan_records += (double) iter_scan_records;
+            total_hivf_ns += iter_hivf_ns;
+            total_upper_ns += iter_upper_ns;
+            total_lower_ns += iter_lower_ns;
             total_scan_bytes += (
                 iter_scan_records *
                 segment->header.code_bytes_per_record *
@@ -1025,9 +1147,19 @@ run_scan_benchmark(
             last_candidates = candidates;
         }
     }
+    scan_workspace_free(&workspace);
 
     result_out->mean_ms = (
         ((double) total_ns / (double) repeats) / 1000000.0
+    );
+    result_out->mean_hivf_ms = (
+        ((double) total_hivf_ns / (double) repeats) / 1000000.0
+    );
+    result_out->mean_upper_ms = (
+        ((double) total_upper_ns / (double) repeats) / 1000000.0
+    );
+    result_out->mean_lower_ms = (
+        ((double) total_lower_ns / (double) repeats) / 1000000.0
     );
     result_out->scan_bytes_per_query = total_scan_bytes / repeats;
     result_out->mean_scan_records = total_scan_records / (double) repeats;
@@ -1058,13 +1190,17 @@ print_result_json(const char *name, const bench_result *result)
     printf(
         "\"%s\":{\"mean_ms\":%.6f,\"scan_gib_s\":%.6f,"
         "\"mean_candidates\":%.3f,\"mean_scan_records\":%.3f,"
-        "\"scan_bytes_per_query\":%llu,"
+        "\"mean_hivf_ms\":%.6f,\"mean_upper_ms\":%.6f,"
+        "\"mean_lower_ms\":%.6f,\"scan_bytes_per_query\":%llu,"
         "\"full_vector_bytes_per_query\":%llu,\"checksum\":%.8f}",
         name,
         result->mean_ms,
         result->scan_gib_s,
         result->mean_candidates,
         result->mean_scan_records,
+        result->mean_hivf_ms,
+        result->mean_upper_ms,
+        result->mean_lower_ms,
         (unsigned long long) result->scan_bytes_per_query,
         (unsigned long long) result->full_vector_bytes_per_query,
         result->checksum
@@ -1189,7 +1325,7 @@ main(int argc, char **argv)
         segment.header.dimensions,
         segment.header.levels,
         segment.header.code_bytes_per_record,
-        (unsigned long long) scalar_result.mean_scan_records,
+        (unsigned long long) scan_records,
         scalar_result.mean_scan_records,
         scan_mode,
         subset == NULL ? "false" : "true",

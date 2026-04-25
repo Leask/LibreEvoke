@@ -166,6 +166,34 @@ def test_segment_header_roundtrip_with_hivf_metadata() -> None:
         )
 
 
+def test_segment_header_roundtrip_with_leaf_contiguous_hivf() -> None:
+    generation = small_generation()
+    config = hivf.HivfConfig(branch_factor=2, max_depth=2, leaf_size=1)
+    index = hivf.build_hivf_index(
+        [record.doc for record in generation.base_index.records],
+        config,
+        iterations=1,
+    )
+    with tempfile.TemporaryDirectory() as temp_dir:
+        path = Path(temp_dir) / 'generation.bm25vseg'
+        segment_format.write_generation_segment(
+            generation,
+            path,
+            hivf_index=index,
+            leaf_contiguous=True,
+        )
+        summary = segment_format.segment_file_summary(path)
+
+        assert_true(
+            summary['hivf_metadata']['leaf_row_count'] == 3,
+            'leaf-contiguous hIVF leaf row count',
+        )
+        assert_true(
+            summary['payload_offsets']['hivf_metadata_bytes'] > 0,
+            'leaf-contiguous hIVF metadata bytes',
+        )
+
+
 def main() -> None:
     test_segment_header_roundtrip()
     test_segment_summary_reports_storage_ratio()
@@ -173,6 +201,7 @@ def main() -> None:
     test_segment_header_validation_rejects_noncanonical_layout()
     test_segment_header_validation_rejects_oversized_block()
     test_segment_header_roundtrip_with_hivf_metadata()
+    test_segment_header_roundtrip_with_leaf_contiguous_hivf()
     print('bm25v segment format tests passed')
 
 

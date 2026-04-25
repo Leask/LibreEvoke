@@ -46,6 +46,11 @@ def parse_args() -> argparse.Namespace:
         help='Query fixture JSONL.',
     )
     parser.add_argument('--docs', type=int, default=5000)
+    parser.add_argument(
+        '--tile-docs',
+        action='store_true',
+        help='Repeat fixture documents to reach --docs for scaling smoke.',
+    )
     parser.add_argument('--query-limit', type=int, default=5)
     parser.add_argument('--k', type=int, default=10)
     parser.add_argument(
@@ -62,6 +67,11 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument('--warmup', type=int, default=3)
     parser.add_argument('--repeats', type=int, default=10)
+    parser.add_argument(
+        '--leaf-contiguous',
+        action='store_true',
+        help='Write segment records in hIVF leaf order.',
+    )
     parser.add_argument('--cc', default='cc')
     parser.add_argument(
         '--cflags',
@@ -121,6 +131,21 @@ def load_vector_only_fixture(
         args.query_limit,
         args.k,
     )
+    if args.tile_docs and docs and len(docs) < args.docs:
+        source_docs = tuple(docs)
+        tiled: list[oracle.Document] = []
+        while len(tiled) < args.docs:
+            cycle = len(tiled) // len(source_docs)
+            for doc in source_docs:
+                if len(tiled) >= args.docs:
+                    break
+                tiled.append(replace(
+                    doc,
+                    doc_id=doc.doc_id + (cycle * 10_000_000),
+                ))
+        docs = tiled
+        dataset_name = f'{dataset_name}-tiled'
+
     queries = [
         replace(
             query,
@@ -244,6 +269,15 @@ def aggregate_native(results: list[dict[str, Any]]) -> dict[str, Any]:
     payload: dict[str, Any] = {
         'scalar': {
             'mean_ms': mean([float(item['mean_ms']) for item in scalar]),
+            'mean_hivf_ms': mean([
+                float(item.get('mean_hivf_ms', 0.0)) for item in scalar
+            ]),
+            'mean_upper_ms': mean([
+                float(item.get('mean_upper_ms', 0.0)) for item in scalar
+            ]),
+            'mean_lower_ms': mean([
+                float(item.get('mean_lower_ms', 0.0)) for item in scalar
+            ]),
             'mean_candidates': mean([
                 float(item['mean_candidates']) for item in scalar
             ]),
@@ -267,6 +301,18 @@ def aggregate_native(results: list[dict[str, Any]]) -> dict[str, Any]:
             'name': results[0]['simd'].get('name', 'simd'),
             'mean_ms': mean([
                 float(item['mean_ms']) for item in simd_results
+            ]),
+            'mean_hivf_ms': mean([
+                float(item.get('mean_hivf_ms', 0.0))
+                for item in simd_results
+            ]),
+            'mean_upper_ms': mean([
+                float(item.get('mean_upper_ms', 0.0))
+                for item in simd_results
+            ]),
+            'mean_lower_ms': mean([
+                float(item.get('mean_lower_ms', 0.0))
+                for item in simd_results
             ]),
             'mean_candidates': mean([
                 float(item['mean_candidates']) for item in simd_results
@@ -307,6 +353,7 @@ def run_config(
         generation,
         segment_path,
         hivf_index=index,
+        leaf_contiguous=args.leaf_contiguous,
     )
     query_payloads: list[dict[str, Any]] = []
     native_results: list[dict[str, Any]] = []
@@ -350,6 +397,7 @@ def run_config(
             'hivf_build_ms': index.build_ms,
             'nodes_total': index.root.subtree_node_count,
             'leaves_total': index.root.leaf_count,
+            'leaf_contiguous': args.leaf_contiguous,
             'segment': header.to_dict(),
         },
         'native_aggregate': aggregate_native(native_results),
@@ -412,6 +460,7 @@ def main() -> int:
             'queries': len(queries),
             'vector_dim': len(docs[0].vector),
             'vector_metric': vector_metric,
+            'tiled_docs': bool(args.tile_docs),
         },
         'platform': {
             'machine': platform.machine(),
