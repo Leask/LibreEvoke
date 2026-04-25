@@ -23,6 +23,7 @@ def run_benchmark(
     output: Path,
     bound_mode: str,
     layout_mode: str,
+    scheduler_mode: str,
 ) -> dict[str, Any]:
     subprocess.run(
         [
@@ -42,6 +43,8 @@ def run_benchmark(
             '4',
             '--layout-mode',
             layout_mode,
+            '--source-scheduler-mode',
+            scheduler_mode,
             '--term-shards',
             '8',
             '--repeats',
@@ -59,6 +62,7 @@ def check_payload(
     payload: dict[str, Any],
     bound_mode: str,
     layout_mode: str,
+    scheduler_mode: str,
 ) -> None:
     assert_true(len(payload['configs']) == 1, 'one config expected')
     config = payload['configs'][0]
@@ -69,6 +73,10 @@ def check_payload(
     assert_true(
         config['config']['layout_mode'] == layout_mode,
         'layout mode should roundtrip',
+    )
+    assert_true(
+        config['config']['source_scheduler_mode'] == scheduler_mode,
+        'source scheduler mode should roundtrip',
     )
     assert_true(
         config['quality']['oracle_miss_count'] == 0.0,
@@ -88,18 +96,23 @@ def main() -> None:
     with tempfile.TemporaryDirectory() as temp_dir:
         temp_path = Path(temp_dir)
         cases = (
-            ('centroid_radius', 'vector_hivf'),
-            ('pivot_range', 'vector_hivf'),
-            ('centroid_radius', 'term_shard_hivf'),
-            ('pivot_range', 'term_shard_hivf'),
+            ('centroid_radius', 'vector_hivf', 'fused_upper'),
+            ('pivot_range', 'vector_hivf', 'fused_upper'),
+            ('centroid_radius', 'term_shard_hivf', 'lexical_first'),
+            ('pivot_range', 'term_shard_hivf', 'vector_first'),
+            ('centroid_radius', 'query_field_term_hivf', 'lexical_first'),
         )
-        for bound_mode, layout_mode in cases:
+        for bound_mode, layout_mode, scheduler_mode in cases:
             payload = run_benchmark(
-                temp_path / f'hivf-hybrid-{bound_mode}-{layout_mode}.json',
+                temp_path / (
+                    f'hivf-hybrid-{bound_mode}-{layout_mode}-'
+                    f'{scheduler_mode}.json'
+                ),
                 bound_mode,
                 layout_mode,
+                scheduler_mode,
             )
-            check_payload(payload, bound_mode, layout_mode)
+            check_payload(payload, bound_mode, layout_mode, scheduler_mode)
     print('bm25v hIVF hybrid tests passed')
 
 

@@ -669,6 +669,17 @@ Phase 3 hybrid term-sharded hIVF probe:
 - term-shard `512`, centroid/radius, `16x3x8`: `19.16ms`, scored `281.9 / 500` docs, recall `1.0`, zero certification failures. This produced the same effective `223` trees as the `256` cap on the current 500-doc fixture.
 - conclusion: the direction is right only when the residual shard is small enough. Coarse term sharding regresses because the residual shard still carries broad lexical upper bounds; fine term sharding makes lexical layout participate in the fused frontier and beats the prior vector-only `32x3x8` run (`316.8 / 500` docs at `20.43ms`). `pivot_range` still does not change traversal on this hybrid workload, so the next useful work is a better field/term-aware physical layout and source scheduler rather than more hIVF vector-bound tuning.
 
+Phase 3 hybrid source-scheduler and field/query-term layout matrix:
+
+- matrix command shape: `python3 scripts/benchmark_bm25v_hivf_hybrid.py --fixture-docs /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard/beir-<dataset>-bge-m3/docs.jsonl --fixture-queries /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard/beir-<dataset>-bge-m3/queries.jsonl --docs 500 --query-limit 25 --configs 32x3x8 --iterations 2 --layout-mode <vector_hivf|term_shard_hivf|query_field_term_hivf> --term-shards 256 --hivf-bound-mode centroid_radius --source-scheduler-mode fused_upper --repeats 3 --output docs/performance/data/diagnostics/bm25v-hivf-hybrid-cross-beir-<dataset>-<layout>-current.json`
+- scheduler semantics: `fused_upper`, `lexical_first`, and `vector_first` only change expansion priority. Certification still compares the current top-k threshold to the maximum true fused upper bound across the whole frontier.
+- SciFact scheduler result: on `query_field_term_hivf`, `fused_upper` is best at `12.05ms` / `171.4` scored docs for `32x3x8`; `lexical_first` regresses to `17.07ms` / `249.1` scored docs, and `vector_first` regresses to `25.84ms` / `388.8` scored docs. The source scheduler should therefore remain fused-bound ordered until a more explicit two-source expansion algorithm exists.
+- cross-BEIR result, FiQA: vector baseline `15.10ms` / `250.0` docs; term-shard `11.05ms` / `175.3` docs; query-field-term `12.58ms` / `201.4` docs. Recall remained `1.0`, zero certification failures.
+- cross-BEIR result, Quora: vector baseline `16.18ms` / `330.0` docs; term-shard `9.34ms` / `164.6` docs; query-field-term `12.11ms` / `238.9` docs. Recall remained `1.0`, zero certification failures.
+- cross-BEIR result, SciDocs: vector baseline `22.58ms` / `373.6` docs; term-shard `12.35ms` / `175.2` docs; query-field-term `9.72ms` / `150.8` docs. Recall remained `1.0`, zero certification failures.
+- cross-BEIR result, SciFact: vector baseline `20.67ms` / `316.8` docs; term-shard `18.12ms` / `264.6` docs; query-field-term `11.54ms` / `171.4` docs. Recall remained `1.0`, zero certification failures.
+- caveat: all four current BEIR+BGE-M3 standard fixtures contain only `500` docs and `25` queries. Query-field-term layout also rebuilds a per-query forest in the harness; its layout build cost is measured separately at roughly `90-100ms` on these slices and is excluded from `query_ms`. Treat it as an oracle target for static field/term shard-directory design, not a product implementation.
+
 Phase 3 hIVF large-fixture guard:
 
 - command: `python3 scripts/test_bm25v_hivf_large_guard.py`
@@ -1041,15 +1052,18 @@ The narrow storage prototype stage is now complete at the harness level:
   explicit compaction, first block-metadata pruning smoke, and clustered
   synthetic pruning benchmark telemetry.
 
-The next development step is to keep hardening the index-relation path without
-changing the existing BM25 access method:
+The next development step is to translate the field/query-term layout oracle
+into a static generation layout while continuing to harden the index-relation
+path without changing the existing BM25 access method:
 
 - keep file and `bytea` scans as full-scan oracle diagnostics;
 - broaden block-metadata pruning validation beyond the deterministic two-block
   fixture and synthetic 4096-row parity run;
-- investigate physical block ordering or partitioning, because the first
-  sequential GIST1M slice scans every block even though the clustered
-  positive-control benchmark prunes aggressively;
+- investigate field/term-aware shard directories as first-class generation
+  metadata, because the hybrid oracle shows vector-only hIVF layout is not
+  sufficient for RAG-style fused top-k;
+- preserve the current static term-shard and query-field-term oracle
+  benchmarks as acceptance tests for the next physical layout;
 - treat simple L2-clustered ordering and smaller scalar-code AABB blocks as
   insufficient for GIST-style vector pruning; the next credible path needs
   stronger per-block certificates such as centroid/radius with tighter

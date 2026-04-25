@@ -982,6 +982,28 @@ There are two executor shapes:
   non-helpful on this hybrid fixture, so the next default candidate should be
   field/term-aware layout plus source scheduling, not stronger vector geometry
   alone.
+- the next iteration separates two questions that were previously coupled:
+  physical layout and frontier scheduling. The hybrid benchmark now supports
+  exact-safe source scheduling priorities (`fused_upper`, `lexical_first`, and
+  `vector_first`). Non-fused priorities can change expansion order, but the
+  stop rule still checks the maximum true fused upper bound in the frontier.
+  On the current BEIR+BGE-M3 slices, `fused_upper` remains the best scheduler:
+  lexical-first and vector-first both expand more nodes because they raise the
+  top-k threshold later. The stronger signal is layout, not priority tweaking.
+- a query-field-term layout oracle gives the clearest target shape. It assigns
+  each document to the strongest matching query field/term shard, leaving
+  non-matching documents in a vector-only residual. This is not a final
+  storage layout because the benchmark rebuilds the forest per query, and that
+  setup costs roughly `90-100ms` on 500-document slices. It is still useful as
+  an upper-bound design probe: with `32x3x8`, `fused_upper`, and centroid/radius
+  bounds, it reduces scored documents on SciFact from `316.8 / 500` to
+  `171.4 / 500` and query time from about `20.7ms` to `11.5ms`, with recall
+  `1.0` and zero certification failures. Across the available 500-document
+  BEIR+BGE-M3 slices, the best field/term-aware layout reduces scored rows by
+  about `30%` on FiQA, `50%` on Quora, `60%` on SciDocs, and `46%` on SciFact
+  relative to the vector-only hIVF baseline. The production translation should
+  therefore be a static field/term shard directory and source scheduler that
+  approximates this query oracle without query-time rebuild.
 
 The current storage tradeoff points toward 256-level scalar quantization as
 the first default: on 960-dimensional GIST vectors it uses about `960B` per row

@@ -220,6 +220,34 @@ layout validator proves that the metadata range follows the packed code
 payload. Synthetic parity tests include a prunable two-block fixture that must
 scan one block, skip one block, and still match the `bytea` full-scan result.
 
+## Field/Term-Aware Layout Implication
+
+The hybrid oracle now shows that vector-only hIVF layout is not enough for
+hybrid RAG. A query-field-term layout oracle can prune much more aggressively,
+but it rebuilds a per-query forest and is therefore not a product storage
+design.
+
+The production translation should be a static field/term-aware shard directory
+inside the immutable generation:
+
+- assign each shard a stable field id, term id or term-family id, and document
+  range;
+- store one compact hIVF root and BM25 upper metadata per shard;
+- keep a vector-only residual shard for documents without query lexical
+  evidence;
+- let the scan scheduler push query-relevant field/term shard roots plus the
+  residual vector root into one exact fused frontier;
+- preserve disjoint document ownership where possible so the hot path avoids
+  deduplication; if overlapping shards become necessary, require explicit
+  doc-id dedup before scoring;
+- keep the stop rule certified against the maximum true fused upper bound
+  across all active shard frontiers.
+
+This should not be bolted onto the current block-pruning sidecar as a small
+flag. It changes the physical region hierarchy. The next storage prototype
+should treat field/term shard directories as first-class generation metadata,
+then reuse the existing immutable publish and crash-recovery rules.
+
 ## Explicit Non-Goals For V1
 
 - No product quantization or bit-packed scalar codes.
