@@ -657,6 +657,18 @@ Phase 3 hybrid hIVF probe:
 - hIVF hybrid pivot-range `32x3x8`: `20.83ms`, scored the same `316.8 / 500` docs, recall `1.0`, zero certification failures.
 - conclusion: node-level hybrid bounds are useful, but this workload does not show a pivot-specific win. BM25 term-upper looseness dominates enough that the stronger vector bound does not change traversal decisions. Hybrid RAG needs better lexical/field-aware node layout or a fused source scheduler, not only stronger vector geometry.
 
+Phase 3 hybrid term-sharded hIVF probe:
+
+- command shape: `python3 scripts/benchmark_bm25v_hivf_hybrid.py --fixture-docs /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard/beir-scifact-bge-m3/docs.jsonl --fixture-queries /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard/beir-scifact-bge-m3/queries.jsonl --docs 500 --query-limit 25 --configs <16x3x8|32x3x8> --iterations 2 --layout-mode term_shard_hivf --term-shards <64|128|256|512> --hivf-bound-mode <centroid_radius|pivot_range> --hivf-pivot-count 8 --repeats 3 --output docs/performance/data/diagnostics/bm25v-hivf-hybrid-scifact-bge-m3-term-shard<...>-current.json`
+- implementation shape: each document gets one primary lexical term selected by maximum field IDF, the benchmark builds one hIVF tree per retained primary-term shard, and traversal pushes all shard roots into one fused upper-bound frontier. This is a scheduler/layout probe, not a final storage format.
+- term-shard `64`, centroid/radius, `16x3x8`: `24.08ms`, scored `378.0 / 500` docs, recall `1.0`, zero certification failures.
+- term-shard `128`, centroid/radius, `16x3x8`: `23.65ms`, scored `361.5 / 500` docs, recall `1.0`, zero certification failures.
+- term-shard `256`, centroid/radius, `16x3x8`: `19.22ms`, scored `281.9 / 500` docs, recall `1.0`, zero certification failures.
+- term-shard `256`, centroid/radius, `32x3x8`: `19.24ms`, scored `264.6 / 500` docs, recall `1.0`, zero certification failures.
+- term-shard `256`, pivot-range, `32x3x8`: `20.40ms`, scored the same `264.6 / 500` docs, recall `1.0`, zero certification failures.
+- term-shard `512`, centroid/radius, `16x3x8`: `19.16ms`, scored `281.9 / 500` docs, recall `1.0`, zero certification failures. This produced the same effective `223` trees as the `256` cap on the current 500-doc fixture.
+- conclusion: the direction is right only when the residual shard is small enough. Coarse term sharding regresses because the residual shard still carries broad lexical upper bounds; fine term sharding makes lexical layout participate in the fused frontier and beats the prior vector-only `32x3x8` run (`316.8 / 500` docs at `20.43ms`). `pivot_range` still does not change traversal on this hybrid workload, so the next useful work is a better field/term-aware physical layout and source scheduler rather than more hIVF vector-bound tuning.
+
 Phase 3 hIVF large-fixture guard:
 
 - command: `python3 scripts/test_bm25v_hivf_large_guard.py`

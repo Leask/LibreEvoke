@@ -34,6 +34,14 @@ class NodeMetadata:
 
 
 @dataclass(frozen=True)
+class HybridTree:
+    label: str
+    index: hivf.HivfIndex
+    metadata: dict[int, NodeMetadata]
+    pivot_vectors: hivf.np.ndarray | None = None
+
+
+@dataclass(frozen=True)
 class HybridHivfResult:
     query_name: str
     k: int
@@ -89,6 +97,22 @@ def parse_args() -> argparse.Namespace:
         default='centroid_radius',
     )
     parser.add_argument('--hivf-pivot-count', type=int, default=8)
+    parser.add_argument(
+        '--layout-mode',
+        choices=('vector_hivf', 'term_shard_hivf'),
+        default='vector_hivf',
+        help=(
+            'Physical layout to test. vector_hivf builds one vector tree; '
+            'term_shard_hivf builds a small forest partitioned by a primary '
+            'lexical term before building vector hIVF inside each shard.'
+        ),
+    )
+    parser.add_argument(
+        '--term-shards',
+        type=int,
+        default=256,
+        help='Maximum primary-term shards for term_shard_hivf.',
+    )
     parser.add_argument(
         '--vector-metric',
         choices=('l2',),
@@ -205,6 +229,100 @@ def build_node_metadata(
     return metadata
 
 
+def primary_term_for_doc(
+    doc: oracle.Document,
+    stats: oracle.Bm25Stats,
+) -> str:
+    best_term = '__empty__'
+    best_idf = -1.0
+    for token in set((*doc.title_tokens, *doc.body_tokens)):
+        title_df = stats.fields['title'].dfs.get(token, 0)
+        body_df = stats.fields['body'].dfs.get(token, 0)
+        idf = max(
+            oracle.bm25_idf(stats.num_docs, title_df),
+            oracle.bm25_idf(stats.num_docs, body_df),
+        )
+        if idf > best_idf or (idf == best_idf and token < best_term):
+            best_term = token
+            best_idf = idf
+    return best_term
+
+
+def partition_term_shards(
+    docs: list[oracle.Document],
+    stats: oracle.Bm25Stats,
+    shard_count: int,
+) -> list[tuple[str, list[oracle.Document]]]:
+    active = oracle.active_documents(docs)
+    if shard_count <= 1 or len(active) <= 1:
+        return [('all', active)]
+
+    doc_terms = [(doc, primary_term_for_doc(doc, stats)) for doc in active]
+    term_counts: dict[str, int] = {}
+    for _, term in doc_terms:
+        term_counts[term] = term_counts.get(term, 0) + 1
+
+    kept_terms = {
+        term
+        for term, _ in sorted(
+            term_counts.items(),
+            key=lambda item: (-item[1], item[0]),
+        )[:max(shard_count - 1, 1)]
+    }
+    shards: dict[str, list[oracle.Document]] = {
+        term: [] for term in sorted(kept_terms)
+    }
+    shards['__other__'] = []
+    for doc, term in doc_terms:
+        label = term if term in kept_terms else '__other__'
+        shards[label].append(doc)
+
+    return [
+        (label, shard_docs)
+        for label, shard_docs in sorted(shards.items())
+        if shard_docs
+    ]
+
+
+def build_hybrid_tree(
+    label: str,
+    docs: list[oracle.Document],
+    stats: oracle.Bm25Stats,
+    config: hivf.HivfConfig,
+    args: argparse.Namespace,
+) -> HybridTree:
+    index = hivf.build_hivf_index(docs, config, args.iterations)
+    pivot_vectors = (
+        choose_pivot_vectors(index.vectors, args.hivf_pivot_count)
+        if args.hivf_bound_mode == 'pivot_range' else None
+    )
+    metadata = build_node_metadata(index, stats, pivot_vectors)
+    return HybridTree(
+        label=label,
+        index=index,
+        metadata=metadata,
+        pivot_vectors=pivot_vectors,
+    )
+
+
+def build_hybrid_trees(
+    docs: list[oracle.Document],
+    stats: oracle.Bm25Stats,
+    config: hivf.HivfConfig,
+    args: argparse.Namespace,
+) -> tuple[list[HybridTree], float]:
+    started = time.perf_counter()
+    if args.layout_mode == 'term_shard_hivf':
+        partitions = partition_term_shards(docs, stats, args.term_shards)
+    else:
+        partitions = [('all', oracle.active_documents(docs))]
+    trees = [
+        build_hybrid_tree(label, shard_docs, stats, config, args)
+        for label, shard_docs in partitions
+    ]
+    return trees, (time.perf_counter() - started) * 1000.0
+
+
 def metadata_bm25_upper(
     metadata: NodeMetadata,
     query: oracle.QuerySpec,
@@ -281,30 +399,36 @@ def node_fused_upper_bound(
 
 
 def query_hivf_hybrid(
-    index: hivf.HivfIndex,
-    metadata: dict[int, NodeMetadata],
+    trees: list[HybridTree],
     query: oracle.QuerySpec,
     stats: oracle.Bm25Stats,
-    pivot_vectors: hivf.np.ndarray | None = None,
 ) -> HybridHivfResult:
     started = time.perf_counter()
     query_vector = hivf.np.asarray(query.query_vector, dtype=hivf.np.float32)
-    pivot_query_distances = None
-    if pivot_vectors is not None and pivot_vectors.shape[0] > 0:
-        pivot_deltas = pivot_vectors - query_vector
-        pivot_query_distances = hivf.np.sqrt(
-            hivf.np.einsum('ij,ij->i', pivot_deltas, pivot_deltas),
+    pivot_distances_by_tree: list[hivf.np.ndarray | None] = []
+    for tree in trees:
+        pivot_query_distances = None
+        if tree.pivot_vectors is not None and tree.pivot_vectors.shape[0] > 0:
+            pivot_deltas = tree.pivot_vectors - query_vector
+            pivot_query_distances = hivf.np.sqrt(
+                hivf.np.einsum('ij,ij->i', pivot_deltas, pivot_deltas),
+            )
+        pivot_distances_by_tree.append(pivot_query_distances)
+
+    frontier: list[tuple[float, int, int, Any]] = []
+    for tree_index, tree in enumerate(trees):
+        root = tree.index.root
+        root_upper = node_fused_upper_bound(
+            root,
+            tree.metadata[int(root.node_id)],
+            query,
+            query_vector,
+            pivot_distances_by_tree[tree_index],
         )
-    frontier: list[tuple[float, int, Any]] = []
-    root = index.root
-    root_upper = node_fused_upper_bound(
-        root,
-        metadata[int(root.node_id)],
-        query,
-        query_vector,
-        pivot_query_distances,
-    )
-    heapq.heappush(frontier, (-root_upper, int(root.node_id), root))
+        heapq.heappush(
+            frontier,
+            (-root_upper, tree_index, int(root.node_id), root),
+        )
     heap: list[tuple[tuple[float, int], oracle.Hit]] = []
     nodes_popped = 0
     leaves_opened = 0
@@ -317,7 +441,8 @@ def query_hivf_hybrid(
     vector_enabled = oracle.has_vector_component(query)
 
     while frontier:
-        negative_upper, _, node = heapq.heappop(frontier)
+        negative_upper, tree_index, _, node = heapq.heappop(frontier)
+        tree = trees[tree_index]
         upper = -negative_upper
         threshold = oracle.heap_topk_threshold(heap, query.k)
         if len(heap) >= query.k and upper < threshold:
@@ -331,20 +456,20 @@ def query_hivf_hybrid(
             for child in node.children:
                 child_upper = node_fused_upper_bound(
                     child,
-                    metadata[int(child.node_id)],
+                    tree.metadata[int(child.node_id)],
                     query,
                     query_vector,
-                    pivot_query_distances,
+                    pivot_distances_by_tree[tree_index],
                 )
                 heapq.heappush(
                     frontier,
-                    (-child_upper, int(child.node_id), child),
+                    (-child_upper, tree_index, int(child.node_id), child),
                 )
             continue
 
         leaves_opened += 1
         for local_index in node.doc_indices:
-            doc = index.docs[int(local_index)]
+            doc = tree.index.docs[int(local_index)]
             if not oracle.passes_filter(doc, query):
                 continue
             filtered_documents += 1
@@ -388,9 +513,9 @@ def query_hivf_hybrid(
         k=query.k,
         hits=hits,
         elapsed_ms=(time.perf_counter() - started) * 1000.0,
-        nodes_total=index.root.subtree_node_count,
+        nodes_total=sum(tree.index.root.subtree_node_count for tree in trees),
         nodes_popped=nodes_popped,
-        leaves_total=index.root.leaf_count,
+        leaves_total=sum(tree.index.root.leaf_count for tree in trees),
         leaves_opened=leaves_opened,
         scored_documents=scored_documents,
         filtered_documents=filtered_documents,
@@ -468,28 +593,24 @@ def run_config(
 ) -> dict[str, Any]:
     print(
         f'building hybrid hIVF config={hivf.config_label(config)} '
-        f'mode={args.hivf_bound_mode}',
+        f'mode={args.hivf_bound_mode} layout={args.layout_mode}',
         flush=True,
     )
-    index = hivf.build_hivf_index(docs, config, args.iterations)
-    pivot_vectors = (
-        choose_pivot_vectors(index.vectors, args.hivf_pivot_count)
-        if args.hivf_bound_mode == 'pivot_range' else None
+    trees, build_and_metadata_ms = build_hybrid_trees(
+        docs,
+        stats,
+        config,
+        args,
     )
-    metadata_started = time.perf_counter()
-    metadata = build_node_metadata(index, stats, pivot_vectors)
-    metadata_ms = (time.perf_counter() - metadata_started) * 1000.0
     results: list[HybridHivfResult] = []
     metrics: list[dict[str, Any]] = []
     latencies: list[float] = []
     query_payload: dict[str, Any] = {}
     for query in queries:
         result = query_hivf_hybrid(
-            index,
-            metadata,
+            trees,
             query,
             stats,
-            pivot_vectors,
         )
         candidate = result_candidate(result)
         metric = oracle.quality_metrics(exact_results[query.name], candidate)
@@ -499,11 +620,9 @@ def run_config(
         for _ in range(max(args.repeats - 1, 0)):
             latencies.append(
                 query_hivf_hybrid(
-                    index,
-                    metadata,
+                    trees,
                     query,
                     stats,
-                    pivot_vectors,
                 ).elapsed_ms
             )
         query_payload[query.name] = {
@@ -523,16 +642,34 @@ def run_config(
             'leaf_size': config.leaf_size,
             'iterations': args.iterations,
             'hivf_bound_mode': args.hivf_bound_mode,
+            'layout_mode': args.layout_mode,
+            'term_shards': args.term_shards,
             'pivot_count': (
-                int(pivot_vectors.shape[0])
-                if pivot_vectors is not None else 0
+                max(
+                    (
+                        int(tree.pivot_vectors.shape[0])
+                        for tree in trees
+                        if tree.pivot_vectors is not None
+                    ),
+                    default=0,
+                )
             ),
         },
         'metadata': {
-            'hivf_build_ms': index.build_ms,
-            'node_metadata_build_ms': metadata_ms,
-            'nodes_total': index.root.subtree_node_count,
-            'leaves_total': index.root.leaf_count,
+            'build_and_metadata_ms': build_and_metadata_ms,
+            'hivf_build_ms': sum(tree.index.build_ms for tree in trees),
+            'tree_count': len(trees),
+            'tree_doc_counts': [
+                {
+                    'label': tree.label,
+                    'docs': len(tree.index.docs),
+                }
+                for tree in trees[:16]
+            ],
+            'nodes_total': sum(
+                tree.index.root.subtree_node_count for tree in trees
+            ),
+            'leaves_total': sum(tree.index.root.leaf_count for tree in trees),
             'normalization': 'fixed_monotonic',
             'bm25_bound_source': 'node_term_max_metadata',
             'vector_bound_source': args.hivf_bound_mode,
@@ -595,6 +732,7 @@ def main() -> int:
             {
                 'label': item['config']['label'],
                 'mode': item['config']['hivf_bound_mode'],
+                'layout': item['config']['layout_mode'],
                 'query_ms': item['query_ms'],
                 'executor': item['executor'],
                 'quality': item['quality'],

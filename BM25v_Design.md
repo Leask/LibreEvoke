@@ -966,6 +966,22 @@ There are two executor shapes:
   lexical upper bounds, or a source scheduler that can balance lexical and
   vector evidence without letting one loose component dominate the fused upper
   bound.
+- the next hybrid scheduler probe implements that pivot. Instead of continuing
+  to tighten only the hIVF vector bound, the benchmark can now build a
+  term-sharded hIVF forest: documents are assigned to a primary lexical term
+  shard, and each shard owns its own vector hIVF tree and BM25 term-upper
+  metadata. This keeps the fused bound exact while letting lexical layout
+  tighten the scheduler before vector traversal dominates. The first
+  SciFact+BGE-M3 result is directionally useful but exposes an important
+  engineering constraint: coarse `64` or `128` term shards leave a large
+  residual shard and regress to `378.0` or `361.5` scored docs. A finer
+  `256`-shard cap produces `223` actual trees, preserves recall `1.0` with
+  zero certification failures, and improves the best `32x3x8` centroid/radius
+  run to `264.6 / 500` scored docs at `19.24ms`, versus the previous
+  vector-only layout's `316.8 / 500` docs at `20.43ms`. `pivot_range` remains
+  non-helpful on this hybrid fixture, so the next default candidate should be
+  field/term-aware layout plus source scheduling, not stronger vector geometry
+  alone.
 
 The current storage tradeoff points toward 256-level scalar quantization as
 the first default: on 960-dimensional GIST vectors it uses about `960B` per row
@@ -1056,6 +1072,11 @@ certificate source.
   hIVF node scheduling with node-level BM25 term upper metadata plus vector
   bounds, then compare against the fixed hybrid oracle. The first SciFact+BGE-M3
   result shows safe pruning, but not a pivot-specific hybrid win.
+- Add a term-aware hybrid hIVF layout probe. V1 can now compare the original
+  single vector hIVF tree against a term-sharded forest that keeps independent
+  BM25 upper metadata per lexical shard. The current result confirms the design
+  direction and also shows that residual shard size is a first-order scheduler
+  variable.
 - Keep the segment contract reusable outside benchmark orchestration. V1 now
   has a dedicated Python header/layout writer and validator. The validator
   rejects non-canonical offsets for this version, so the next storage prototype

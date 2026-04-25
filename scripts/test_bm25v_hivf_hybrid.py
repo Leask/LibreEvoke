@@ -19,7 +19,11 @@ def assert_true(value: bool, message: str) -> None:
         raise AssertionError(message)
 
 
-def run_benchmark(output: Path, bound_mode: str) -> dict[str, Any]:
+def run_benchmark(
+    output: Path,
+    bound_mode: str,
+    layout_mode: str,
+) -> dict[str, Any]:
     subprocess.run(
         [
             sys.executable,
@@ -36,6 +40,10 @@ def run_benchmark(output: Path, bound_mode: str) -> dict[str, Any]:
             bound_mode,
             '--hivf-pivot-count',
             '4',
+            '--layout-mode',
+            layout_mode,
+            '--term-shards',
+            '8',
             '--repeats',
             '1',
             '--output',
@@ -47,12 +55,20 @@ def run_benchmark(output: Path, bound_mode: str) -> dict[str, Any]:
     return json.loads(output.read_text(encoding='utf-8'))
 
 
-def check_payload(payload: dict[str, Any], bound_mode: str) -> None:
+def check_payload(
+    payload: dict[str, Any],
+    bound_mode: str,
+    layout_mode: str,
+) -> None:
     assert_true(len(payload['configs']) == 1, 'one config expected')
     config = payload['configs'][0]
     assert_true(
         config['config']['hivf_bound_mode'] == bound_mode,
         'bound mode should roundtrip',
+    )
+    assert_true(
+        config['config']['layout_mode'] == layout_mode,
+        'layout mode should roundtrip',
     )
     assert_true(
         config['quality']['oracle_miss_count'] == 0.0,
@@ -71,12 +87,19 @@ def check_payload(payload: dict[str, Any], bound_mode: str) -> None:
 def main() -> None:
     with tempfile.TemporaryDirectory() as temp_dir:
         temp_path = Path(temp_dir)
-        for bound_mode in ('centroid_radius', 'pivot_range'):
+        cases = (
+            ('centroid_radius', 'vector_hivf'),
+            ('pivot_range', 'vector_hivf'),
+            ('centroid_radius', 'term_shard_hivf'),
+            ('pivot_range', 'term_shard_hivf'),
+        )
+        for bound_mode, layout_mode in cases:
             payload = run_benchmark(
-                temp_path / f'hivf-hybrid-{bound_mode}.json',
+                temp_path / f'hivf-hybrid-{bound_mode}-{layout_mode}.json',
                 bound_mode,
+                layout_mode,
             )
-            check_payload(payload, bound_mode)
+            check_payload(payload, bound_mode, layout_mode)
     print('bm25v hIVF hybrid tests passed')
 
 
