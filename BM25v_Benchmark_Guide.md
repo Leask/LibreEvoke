@@ -309,6 +309,12 @@ Current implementation status:
   certification failures. This is the strongest current V1 physical direction:
   hIVF reduces compressed scan scope, and quantized bounds keep full-vector
   rerank tiny;
+- `scripts/bm25v_segment_scan_bench.c` now supports an optional subset row-id
+  file, and `scripts/benchmark_bm25v_hivf_native_subset.py` uses it to run the
+  scalar-quantized native scanner only over the rows opened by hIVF. On GIST1M
+  5k with 32x3x8 hIVF, the native subset scanner reads about `7.44MB/query`,
+  returns `19` candidates, matches the Python subset-gate reference exactly,
+  and runs the NEON path in about `1.45ms`;
 - `scripts/benchmark_bm25v_pq_gate.py` tests product-quantized exact bounds.
   The first GIST1M 5k run shows a useful negative result: PQ compresses the
   bound scan to `0.76MB`-`3.05MB` per query, but a safe per-subvector residual

@@ -1,0 +1,466 @@
+{
+  "configs": [
+    {
+      "candidate_count_delta_max_abs": 0.0,
+      "config": {
+        "branch_factor": 32,
+        "iterations": 1,
+        "label": "32x3x8",
+        "leaf_size": 8,
+        "max_depth": 3
+      },
+      "metadata": {
+        "hivf_build_ms": 314.6783339907415,
+        "leaves_total": 1365,
+        "nodes_total": 1409
+      },
+      "native_aggregate": {
+        "scalar": {
+          "mean_candidates": 19.0,
+          "mean_ms": 6.636799999999999,
+          "mean_scan_bytes_per_query": 7437696.0,
+          "scan_gib_s": 1.0447334
+        },
+        "simd": {
+          "available": true,
+          "mean_candidates": 19.0,
+          "mean_ms": 1.45226,
+          "mean_scan_bytes_per_query": 7437696.0,
+          "name": "neon",
+          "scan_gib_s": 4.918779
+        }
+      },
+      "queries": [
+        {
+          "candidate_count_delta": 0.0,
+          "native": {
+            "base_records": 5000,
+            "bench": "bm25v_segment_scan_c",
+            "code_bytes_per_record": 960,
+            "dim": 960,
+            "generation_id": 1,
+            "k": 10,
+            "levels": 256,
+            "repeats": 10,
+            "scalar": {
+              "checksum": 176.69758623,
+              "full_vector_bytes_per_query": 49920,
+              "mean_candidates": 13.0,
+              "mean_ms": 6.7148,
+              "scan_bytes_per_query": 7407360,
+              "scan_gib_s": 1.027379
+            },
+            "scan_records": 3858,
+            "simd": {
+              "available": true,
+              "name": "neon",
+              "result": {
+                "checksum": 176.69760638,
+                "full_vector_bytes_per_query": 49920,
+                "mean_candidates": 13.0,
+                "mean_ms": 1.8162,
+                "scan_bytes_per_query": 7407360,
+                "scan_gib_s": 3.798393
+              }
+            },
+            "subset": true,
+            "warmup": 3
+          },
+          "python_reference": {
+            "exact_docs_scored": 11,
+            "quality": {
+              "boundary_miss_count": 0,
+              "boundary_miss_ids": [],
+              "candidate_count": 11,
+              "mean_rank_displacement": 0.0,
+              "ndcg_at_k": 1.0,
+              "oracle_ids": [
+                3730,
+                4550,
+                2785,
+                4428,
+                4427,
+                1827,
+                1805,
+                1270,
+                919,
+                468
+              ],
+              "oracle_miss_count": 0,
+              "recall_at_k": 1.0,
+              "returned_ids": [
+                3730,
+                4550,
+                2785,
+                4428,
+                4427,
+                1827,
+                1805,
+                1270,
+                919,
+                468
+              ],
+              "topk_overlap": 1.0
+            },
+            "quantized_docs_bounded": 3858,
+            "subset_gate_candidates": 13
+          },
+          "query_index": 0,
+          "query_name": "gist1m_query_1",
+          "subset_records": 3858
+        },
+        {
+          "candidate_count_delta": 0.0,
+          "native": {
+            "base_records": 5000,
+            "bench": "bm25v_segment_scan_c",
+            "code_bytes_per_record": 960,
+            "dim": 960,
+            "generation_id": 1,
+            "k": 10,
+            "levels": 256,
+            "repeats": 10,
+            "scalar": {
+              "checksum": 232.43145788,
+              "full_vector_bytes_per_query": 65280,
+              "mean_candidates": 17.0,
+              "mean_ms": 7.0269,
+              "scan_bytes_per_query": 7699200,
+              "scan_gib_s": 1.020427
+            },
+            "scan_records": 4010,
+            "simd": {
+              "available": true,
+              "name": "neon",
+              "result": {
+                "checksum": 232.43145633,
+                "full_vector_bytes_per_query": 65280,
+                "mean_candidates": 17.0,
+                "mean_ms": 1.436,
+                "scan_bytes_per_query": 7699200,
+                "scan_gib_s": 4.993342
+              }
+            },
+            "subset": true,
+            "warmup": 3
+          },
+          "python_reference": {
+            "exact_docs_scored": 15,
+            "quality": {
+              "boundary_miss_count": 0,
+              "boundary_miss_ids": [],
+              "candidate_count": 15,
+              "mean_rank_displacement": 0.0,
+              "ndcg_at_k": 1.0,
+              "oracle_ids": [
+                153,
+                890,
+                2352,
+                4710,
+                2225,
+                3845,
+                3848,
+                2351,
+                3240,
+                1607
+              ],
+              "oracle_miss_count": 0,
+              "recall_at_k": 1.0,
+              "returned_ids": [
+                153,
+                890,
+                2352,
+                4710,
+                2225,
+                3845,
+                3848,
+                2351,
+                3240,
+                1607
+              ],
+              "topk_overlap": 1.0
+            },
+            "quantized_docs_bounded": 4010,
+            "subset_gate_candidates": 17
+          },
+          "query_index": 1,
+          "query_name": "gist1m_query_2",
+          "subset_records": 4010
+        },
+        {
+          "candidate_count_delta": 0.0,
+          "native": {
+            "base_records": 5000,
+            "bench": "bm25v_segment_scan_c",
+            "code_bytes_per_record": 960,
+            "dim": 960,
+            "generation_id": 1,
+            "k": 10,
+            "levels": 256,
+            "repeats": 10,
+            "scalar": {
+              "checksum": 201.92164194,
+              "full_vector_bytes_per_query": 65280,
+              "mean_candidates": 17.0,
+              "mean_ms": 5.5259,
+              "scan_bytes_per_query": 6312960,
+              "scan_gib_s": 1.063972
+            },
+            "scan_records": 3288,
+            "simd": {
+              "available": true,
+              "name": "neon",
+              "result": {
+                "checksum": 201.92164039,
+                "full_vector_bytes_per_query": 65280,
+                "mean_candidates": 17.0,
+                "mean_ms": 1.0198,
+                "scan_bytes_per_query": 6312960,
+                "scan_gib_s": 5.76525
+              }
+            },
+            "subset": true,
+            "warmup": 3
+          },
+          "python_reference": {
+            "exact_docs_scored": 11,
+            "quality": {
+              "boundary_miss_count": 0,
+              "boundary_miss_ids": [],
+              "candidate_count": 11,
+              "mean_rank_displacement": 0.0,
+              "ndcg_at_k": 1.0,
+              "oracle_ids": [
+                2458,
+                1270,
+                4544,
+                2785,
+                1827,
+                1093,
+                3494,
+                1086,
+                3028,
+                83
+              ],
+              "oracle_miss_count": 0,
+              "recall_at_k": 1.0,
+              "returned_ids": [
+                2458,
+                1270,
+                4544,
+                2785,
+                1827,
+                1093,
+                3494,
+                1086,
+                3028,
+                83
+              ],
+              "topk_overlap": 1.0
+            },
+            "quantized_docs_bounded": 3288,
+            "subset_gate_candidates": 17
+          },
+          "query_index": 2,
+          "query_name": "gist1m_query_3",
+          "subset_records": 3288
+        },
+        {
+          "candidate_count_delta": 0.0,
+          "native": {
+            "base_records": 5000,
+            "bench": "bm25v_segment_scan_c",
+            "code_bytes_per_record": 960,
+            "dim": 960,
+            "generation_id": 1,
+            "k": 10,
+            "levels": 256,
+            "repeats": 10,
+            "scalar": {
+              "checksum": 310.49905593,
+              "full_vector_bytes_per_query": 76800,
+              "mean_candidates": 20.0,
+              "mean_ms": 6.7547,
+              "scan_bytes_per_query": 7818240,
+              "scan_gib_s": 1.077961
+            },
+            "scan_records": 4072,
+            "simd": {
+              "available": true,
+              "name": "neon",
+              "result": {
+                "checksum": 310.49907143,
+                "full_vector_bytes_per_query": 76800,
+                "mean_candidates": 20.0,
+                "mean_ms": 1.2716,
+                "scan_bytes_per_query": 7818240,
+                "scan_gib_s": 5.726096
+              }
+            },
+            "subset": true,
+            "warmup": 3
+          },
+          "python_reference": {
+            "exact_docs_scored": 15,
+            "quality": {
+              "boundary_miss_count": 0,
+              "boundary_miss_ids": [],
+              "candidate_count": 15,
+              "mean_rank_displacement": 0.0,
+              "ndcg_at_k": 1.0,
+              "oracle_ids": [
+                209,
+                1319,
+                195,
+                3905,
+                3903,
+                1004,
+                3041,
+                1486,
+                3761,
+                2846
+              ],
+              "oracle_miss_count": 0,
+              "recall_at_k": 1.0,
+              "returned_ids": [
+                209,
+                1319,
+                195,
+                3905,
+                3903,
+                1004,
+                3041,
+                1486,
+                3761,
+                2846
+              ],
+              "topk_overlap": 1.0
+            },
+            "quantized_docs_bounded": 4072,
+            "subset_gate_candidates": 20
+          },
+          "query_index": 3,
+          "query_name": "gist1m_query_4",
+          "subset_records": 4072
+        },
+        {
+          "candidate_count_delta": 0.0,
+          "native": {
+            "base_records": 5000,
+            "bench": "bm25v_segment_scan_c",
+            "code_bytes_per_record": 960,
+            "dim": 960,
+            "generation_id": 1,
+            "k": 10,
+            "levels": 256,
+            "repeats": 10,
+            "scalar": {
+              "checksum": 529.46454927,
+              "full_vector_bytes_per_query": 107520,
+              "mean_candidates": 28.0,
+              "mean_ms": 7.1617,
+              "scan_bytes_per_query": 7950720,
+              "scan_gib_s": 1.033928
+            },
+            "scan_records": 4141,
+            "simd": {
+              "available": true,
+              "name": "neon",
+              "result": {
+                "checksum": 529.46456322,
+                "full_vector_bytes_per_query": 107520,
+                "mean_candidates": 28.0,
+                "mean_ms": 1.7177,
+                "scan_bytes_per_query": 7950720,
+                "scan_gib_s": 4.310814
+              }
+            },
+            "subset": true,
+            "warmup": 3
+          },
+          "python_reference": {
+            "exact_docs_scored": 13,
+            "quality": {
+              "boundary_miss_count": 0,
+              "boundary_miss_ids": [],
+              "candidate_count": 13,
+              "mean_rank_displacement": 0.0,
+              "ndcg_at_k": 1.0,
+              "oracle_ids": [
+                1662,
+                1445,
+                2756,
+                1020,
+                1194,
+                515,
+                3467,
+                2092,
+                2810,
+                4874
+              ],
+              "oracle_miss_count": 0,
+              "recall_at_k": 1.0,
+              "returned_ids": [
+                1662,
+                1445,
+                2756,
+                1020,
+                1194,
+                515,
+                3467,
+                2092,
+                2810,
+                4874
+              ],
+              "topk_overlap": 1.0
+            },
+            "quantized_docs_bounded": 4141,
+            "subset_gate_candidates": 28
+          },
+          "query_index": 4,
+          "query_name": "gist1m_query_5",
+          "subset_records": 4141
+        }
+      ]
+    }
+  ],
+  "created_at_unix": 1777079999.7895749,
+  "dataset": {
+    "documents": 5000,
+    "name": "gist1m",
+    "queries": 5,
+    "vector_dim": 960,
+    "vector_metric": "l2"
+  },
+  "elapsed_ms": 3810.146417003125,
+  "git_branch": "bm25v",
+  "git_commit": "44a8b60f00211a0b91f100d231546f9273399a5d",
+  "platform": {
+    "machine": "arm64",
+    "processor": "arm",
+    "python": "3.14.4",
+    "release": "25.5.0",
+    "system": "Darwin"
+  },
+  "run_id": "32d633a3-64ef-435f-b799-8fc4f870a58f",
+  "segment": {
+    "base_records": 5000,
+    "block_count": 20,
+    "block_metadata_bytes": 38560,
+    "block_metadata_offset": 4867808,
+    "block_size": 256,
+    "code_bytes_per_record": 960,
+    "codes_offset": 67808,
+    "dimensions": 960,
+    "doc_ids_offset": 27808,
+    "errors_offset": 7808,
+    "format": "bm25v_segment_v1",
+    "full_vector_bytes_per_record": 3840,
+    "generation_id": 1,
+    "header_bytes": 128,
+    "levels": 256,
+    "mins_offset": 128,
+    "steps_offset": 3968,
+    "total_bytes": 4906368
+  }
+}

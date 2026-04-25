@@ -246,6 +246,18 @@ python3 scripts/benchmark_bm25v_hivf_quantized_gate.py \
   --output docs/performance/data/diagnostics/bm25v-hivf-quantized-gate-gist1m-current.json
 ```
 
+Native scalar-quantized scan over hIVF-opened subsets:
+
+```bash
+python3 scripts/benchmark_bm25v_hivf_native_subset.py \
+  --docs 5000 \
+  --query-limit 5 \
+  --configs 32x3x8 \
+  --warmup 3 \
+  --repeats 10 \
+  --output docs/performance/data/diagnostics/bm25v-hivf-native-subset-gist1m-current.json
+```
+
 Product-quantized exact document gate:
 
 ```bash
@@ -526,6 +538,17 @@ Phase 3 hierarchical IVF plus quantized document gate run:
 - 32x2x8: bounded `4568.2 / 5000` documents with quantized codes, exact-reranked `13.0 / 5000`
 - 32x3x8: bounded `3873.8 / 5000` documents with quantized codes, exact-reranked `13.0 / 5000`
 
+Phase 3 native scalar-quantized scan over hIVF-opened subsets:
+
+- command: `python3 scripts/benchmark_bm25v_hivf_native_subset.py --docs 5000 --query-limit 5 --configs 32x3x8 --warmup 3 --repeats 10 --output docs/performance/data/diagnostics/bm25v-hivf-native-subset-gist1m-current.json`
+- dataset: GIST1M 5k, `960` dimensions, `l2`, `5` queries
+- hIVF-opened subset rows per query: `3858`, `4010`, `3288`, `4072`, `4141`
+- Python hIVF+quantized exact rerank rows per query: `11`, `15`, `11`, `15`, `13`
+- native subset upper-gate candidate rows per query: `13`, `17`, `17`, `20`, `28`
+- C scalar path: `6.64ms`, `7.44MB/query`, `19` mean candidates
+- C NEON path: `1.45ms`, `7.44MB/query`, `19` mean candidates
+- candidate count delta against the Python subset-gate reference: `0`
+
 Phase 3 product-quantized exact document gate run:
 
 - command: `python3 scripts/benchmark_bm25v_pq_gate.py --docs 5000 --query-limit 5 --subvector-counts 16,32,64 --centroids 256 --iterations 3 --output docs/performance/data/diagnostics/bm25v-pq-gate-gist1m-current.json`
@@ -626,6 +649,13 @@ Interpretation:
   a production estimate because doc bounds are still interpreted in Python; the
   production implication is the separation of costs: subtree pruning reduces
   compressed scan bytes, and quantized doc gates reduce full-vector reads.
+- The native subset benchmark validates the same split in a production-shaped
+  microbenchmark. Python still performs hIVF traversal, but the expensive
+  scalar-quantized gate over opened rows is executed by the existing C segment
+  scanner with an optional subset file. This proves the hot compressed-code
+  pass can run at native speed over only hIVF-opened rows while preserving the
+  exact/certified reference. The remaining gap is moving hIVF traversal and
+  subset materialization into a native segment layout.
 - Product quantization is attractive for storage, but the first exact-gate
   result is not strong enough. Per-subvector centroid code plus one residual
   norm is safe, but the lower bound is too loose: it keeps recall exact only by

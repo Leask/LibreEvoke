@@ -181,6 +181,40 @@ read_entire_file(const char *path, size_t *size_out)
     return data;
 }
 
+static const uint32_t *
+parse_subset(
+    const uint8_t *data,
+    size_t byte_size,
+    uint64_t base_records,
+    size_t *count_out
+)
+{
+    const uint32_t *subset = (const uint32_t *) data;
+    size_t count;
+    size_t i;
+
+    if (data == NULL || count_out == NULL)
+    {
+        return NULL;
+    }
+    if (byte_size == 0 || (byte_size % sizeof(uint32_t)) != 0)
+    {
+        fprintf(stderr, "subset file must contain uint32 row indexes\n");
+        exit(2);
+    }
+    count = byte_size / sizeof(uint32_t);
+    for (i = 0; i < count; i++)
+    {
+        if ((uint64_t) subset[i] >= base_records)
+        {
+            fprintf(stderr, "subset row index is outside segment records\n");
+            exit(2);
+        }
+    }
+    *count_out = count;
+    return subset;
+}
+
 static segment_view
 parse_segment(const uint8_t *data, size_t file_size)
 {
@@ -397,6 +431,8 @@ static size_t
 scan_upper_gate_once(
     const segment_view *segment,
     const float *query,
+    const uint32_t *subset,
+    size_t scan_records,
     size_t k,
     distance_fn distance,
     float *gate_out,
@@ -412,9 +448,10 @@ scan_upper_gate_once(
     float gate;
     double checksum = 0.0;
 
-    for (doc = 0; doc < segment->header.base_records; doc++)
+    for (doc = 0; doc < scan_records; doc++)
     {
-        const uint8_t *code = segment->codes + (doc * stride);
+        size_t row = subset == NULL ? doc : (size_t) subset[doc];
+        const uint8_t *code = segment->codes + (row * stride);
         float approx = distance(
             code,
             segment->mins,
@@ -422,15 +459,16 @@ scan_upper_gate_once(
             query,
             dim
         );
-        float upper = approx + segment->errors[doc];
+        float upper = approx + segment->errors[row];
 
         topk_upper_push(topk, &topk_count, k, upper);
     }
     gate = topk_upper_gate(topk, topk_count);
 
-    for (doc = 0; doc < segment->header.base_records; doc++)
+    for (doc = 0; doc < scan_records; doc++)
     {
-        const uint8_t *code = segment->codes + (doc * stride);
+        size_t row = subset == NULL ? doc : (size_t) subset[doc];
+        const uint8_t *code = segment->codes + (row * stride);
         float approx = distance(
             code,
             segment->mins,
@@ -438,7 +476,7 @@ scan_upper_gate_once(
             query,
             dim
         );
-        float lower = approx - segment->errors[doc];
+        float lower = approx - segment->errors[row];
 
         if (lower < 0.0f)
         {
@@ -449,7 +487,7 @@ scan_upper_gate_once(
             candidates += 1;
             checksum += (
                 (double) lower +
-                ((double) segment->doc_ids[doc] * 0.0000001)
+                ((double) segment->doc_ids[row] * 0.0000001)
             );
         }
     }
@@ -464,6 +502,8 @@ static bool
 run_scan_benchmark(
     const segment_view *segment,
     const float *query,
+    const uint32_t *subset,
+    size_t scan_records,
     size_t k,
     size_t warmup,
     size_t repeats,
@@ -476,7 +516,7 @@ run_scan_benchmark(
     uint64_t started_ns = 0;
     uint64_t finished_ns = 0;
     uint64_t scan_bytes = (
-        segment->header.base_records *
+        scan_records *
         segment->header.code_bytes_per_record *
         2ULL
     );
@@ -497,6 +537,8 @@ run_scan_benchmark(
         candidates = scan_upper_gate_once(
             segment,
             query,
+            subset,
+            scan_records,
             k,
             distance,
             &gate,
@@ -562,8 +604,12 @@ main(int argc, char **argv)
 {
     uint8_t *segment_data = NULL;
     uint8_t *query_data = NULL;
+    uint8_t *subset_data = NULL;
+    const uint32_t *subset = NULL;
     size_t segment_size = 0;
     size_t query_size = 0;
+    size_t subset_size = 0;
+    size_t scan_records = 0;
     size_t k = 10;
     size_t warmup = 3;
     size_t repeats = 10;
@@ -576,7 +622,8 @@ main(int argc, char **argv)
     {
         fprintf(
             stderr,
-            "usage: %s SEGMENT.bin QUERY.f32 [k] [warmup] [repeats]\n",
+            "usage: %s SEGMENT.bin QUERY.f32 [k] [warmup] [repeats] "
+            "[subset.u32]\n",
             argv[0]
         );
         return 2;
@@ -604,6 +651,17 @@ main(int argc, char **argv)
 
     segment_data = read_entire_file(argv[1], &segment_size);
     segment = parse_segment(segment_data, segment_size);
+    scan_records = (size_t) segment.header.base_records;
+    if (argc > 6)
+    {
+        subset_data = read_entire_file(argv[6], &subset_size);
+        subset = parse_subset(
+            subset_data,
+            subset_size,
+            segment.header.base_records,
+            &scan_records
+        );
+    }
     query_data = read_entire_file(argv[2], &query_size);
     if (query_size != (size_t) segment.header.dimensions * sizeof(float))
     {
@@ -614,6 +672,8 @@ main(int argc, char **argv)
     if (!run_scan_benchmark(
             &segment,
             (const float *) query_data,
+            subset,
+            scan_records,
             k,
             warmup,
             repeats,
@@ -629,6 +689,8 @@ main(int argc, char **argv)
     simd_ok = run_scan_benchmark(
         &segment,
         (const float *) query_data,
+        subset,
+        scan_records,
         k,
         warmup,
         repeats,
@@ -640,13 +702,16 @@ main(int argc, char **argv)
     printf("{\"bench\":\"bm25v_segment_scan_c\",");
     printf(
         "\"generation_id\":%llu,\"base_records\":%llu,\"dim\":%u,"
-        "\"levels\":%u,\"code_bytes_per_record\":%u,\"k\":%llu,"
+        "\"levels\":%u,\"code_bytes_per_record\":%u,"
+        "\"scan_records\":%llu,\"subset\":%s,\"k\":%llu,"
         "\"warmup\":%llu,\"repeats\":%llu,",
         (unsigned long long) segment.header.generation_id,
         (unsigned long long) segment.header.base_records,
         segment.header.dimensions,
         segment.header.levels,
         segment.header.code_bytes_per_record,
+        (unsigned long long) scan_records,
+        subset == NULL ? "false" : "true",
         (unsigned long long) k,
         (unsigned long long) warmup,
         (unsigned long long) repeats
@@ -667,5 +732,6 @@ main(int argc, char **argv)
 
     free(segment_data);
     free(query_data);
+    free(subset_data);
     return simd_ok || !BM25V_HAS_NEON ? 0 : 1;
 }

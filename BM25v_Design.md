@@ -891,6 +891,18 @@ There are two executor shapes:
   native/Python candidate-count delta is `0` for every query. This is a
   synthetic microbenchmark, not PostgreSQL AM latency, but it confirms that
   the Phase 3 layout is worth carrying into a storage design.
+- the native hIVF subset scan closes the next production-shaped gap. The
+  Python hIVF scheduler opens compressed-code row regions, writes those row
+  ids as a subset, and the C/NEON scalar-quantized gate scans only that subset
+  from the same binary segment contract. On GIST1M 5k with the current
+  32x3x8 hIVF shape, the native subset scanner reads about `7.44MB/query`,
+  returns `19` candidates on average, and matches the Python subset-gate
+  reference exactly. This validates the intended cost split: hIVF should own
+  region scheduling, scalar quantized bounds should own exact gating, and full
+  vectors should remain limited to the final certified rerank set. The
+  remaining implementation gap is to move hIVF traversal and subset
+  materialization into the native segment/index layout instead of relying on a
+  Python-generated subset file.
 
 The current storage tradeoff points toward 256-level scalar quantization as
 the first default: on 960-dimensional GIST vectors it uses about `960B` per row
@@ -951,6 +963,11 @@ certificate source.
   generation into a fixed 128-byte little-endian header plus `mins`, `steps`,
   `errors`, `doc_ids`, and packed byte `codes` arrays. The native scanner reads
   this segment directly and matches Python candidate counts on GIST1M 20k.
+- Add native subset scanning as the bridge from vector-only segment scans to a
+  production hIVF executor. V1 can now pass an explicit row-id subset into the
+  C scanner and verify that the native scalar gate matches the Python subset
+  reference. This keeps the hot loop in native code while the current oracle
+  still prototypes tree traversal in Python.
 - Keep the segment contract reusable outside benchmark orchestration. V1 now
   has a dedicated Python header/layout writer and validator. The validator
   rejects non-canonical offsets for this version, so the next storage prototype

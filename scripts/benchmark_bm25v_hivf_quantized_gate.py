@@ -38,6 +38,7 @@ class HivfQuantizedResult:
     nodes_popped: int
     leaves_total: int
     leaves_opened: int
+    bounded_doc_indexes: tuple[int, ...]
     quantized_docs_bounded: int
     exact_docs_scored: int
     docs_total: int
@@ -186,6 +187,7 @@ def query_hivf_quantized(
     heap: list[tuple[tuple[float, int], oracle.Hit]] = []
     nodes_popped = 0
     leaves_opened = 0
+    bounded_doc_indexes: list[int] = []
     quantized_docs_bounded = 0
     exact_docs_scored = 0
     frontier_lower_bound: float | None = None
@@ -238,6 +240,7 @@ def query_hivf_quantized(
                         ),
                     )
                     next_id += 1
+                    bounded_doc_indexes.append(int(local_index))
                     quantized_docs_bounded += 1
             continue
 
@@ -269,6 +272,7 @@ def query_hivf_quantized(
         nodes_popped=nodes_popped,
         leaves_total=index.root.leaf_count,
         leaves_opened=leaves_opened,
+        bounded_doc_indexes=tuple(bounded_doc_indexes),
         quantized_docs_bounded=quantized_docs_bounded,
         exact_docs_scored=exact_docs_scored,
         docs_total=len(index.docs),
