@@ -1,0 +1,446 @@
+#!/usr/bin/env python3
+
+from __future__ import annotations
+
+import argparse
+import heapq
+import json
+import platform
+import shutil
+import subprocess
+import tempfile
+import time
+import uuid
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+import benchmark_bm25v_hivf_gate as hivf
+import benchmark_bm25v_oracle as oracle
+import bm25v_segment_format as segment_format
+
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+SOURCE = REPO_ROOT / 'scripts' / 'bm25v_segment_scan_bench.c'
+DEFAULT_OUTPUT = Path(
+    'docs/performance/data/diagnostics/'
+    'bm25v-hivf-native-segment-gist1m-current.json'
+)
+DEFAULT_BUILD_DIR = Path('/tmp/psql_bm25s_bm25v_hivf_native_segment')
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description='Benchmark native hIVF traversal inside a BM25v segment.',
+    )
+    parser.add_argument(
+        '--fixture-docs',
+        type=Path,
+        default=oracle.DEFAULT_FIXTURE_DIR / 'gist1m' / 'docs.jsonl',
+        help='Document fixture JSONL.',
+    )
+    parser.add_argument(
+        '--fixture-queries',
+        type=Path,
+        default=oracle.DEFAULT_FIXTURE_DIR / 'gist1m' / 'queries.jsonl',
+        help='Query fixture JSONL.',
+    )
+    parser.add_argument('--docs', type=int, default=5000)
+    parser.add_argument('--query-limit', type=int, default=5)
+    parser.add_argument('--k', type=int, default=10)
+    parser.add_argument(
+        '--configs',
+        type=hivf.parse_configs,
+        default=tuple(hivf.parse_config(item) for item in ('32x3x8',)),
+        help='Comma-separated branchxdepthxleaf_size configs.',
+    )
+    parser.add_argument('--iterations', type=int, default=1)
+    parser.add_argument(
+        '--levels',
+        type=int,
+        default=oracle.DEFAULT_QUANTIZED_VECTOR_LEVELS,
+    )
+    parser.add_argument('--warmup', type=int, default=3)
+    parser.add_argument('--repeats', type=int, default=10)
+    parser.add_argument('--cc', default='cc')
+    parser.add_argument(
+        '--cflags',
+        default='-O3 -std=c11 -Wall -Wextra -pedantic',
+    )
+    parser.add_argument(
+        '--build-dir',
+        type=Path,
+        default=DEFAULT_BUILD_DIR,
+    )
+    parser.add_argument('--output', type=Path, default=DEFAULT_OUTPUT)
+    return parser.parse_args()
+
+
+def run(
+    args: list[str],
+    cwd: Path = REPO_ROOT,
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        args,
+        cwd=cwd,
+        check=True,
+        text=True,
+        capture_output=True,
+    )
+
+
+def git_text(args: list[str]) -> str:
+    try:
+        completed = run(['git', *args])
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return ''
+    return completed.stdout.strip()
+
+
+def compile_benchmark(args: argparse.Namespace, build_dir: Path) -> Path:
+    binary = build_dir / 'bm25v_segment_scan_bench'
+    build_dir.mkdir(parents=True, exist_ok=True)
+    run([
+        args.cc,
+        *args.cflags.split(),
+        str(SOURCE),
+        '-o',
+        str(binary),
+        '-lm',
+    ])
+    return binary
+
+
+def load_vector_only_fixture(
+    args: argparse.Namespace,
+) -> tuple[list[oracle.Document], list[oracle.QuerySpec], str, str]:
+    docs, queries, dataset_name = oracle.load_fixture_jsonl(
+        args.fixture_docs,
+        args.fixture_queries,
+        args.docs,
+        args.query_limit,
+        args.k,
+    )
+    queries = [
+        replace(
+            query,
+            k=args.k,
+            query_tokens=(),
+            bm25_weight=0.0,
+            vector_weight=1.0,
+        )
+        for query in queries
+    ]
+    return oracle.validate_dataset(docs, queries, dataset_name, 'l2')
+
+
+def build_generation(
+    docs: list[oracle.Document],
+    levels: int,
+) -> oracle.QuantizedVectorGeneration:
+    return oracle.build_quantized_vector_generation(
+        docs,
+        delta_docs=[],
+        deleted_doc_ids=set(),
+        levels=levels,
+        generation_id=1,
+    )
+
+
+def topk_upper_push(values: list[float], k: int, value: float) -> None:
+    values.append(value)
+    values.sort()
+    if len(values) > k:
+        values.pop()
+
+
+def python_hivf_upper_gate_reference(
+    index: hivf.HivfIndex,
+    generation: oracle.QuantizedVectorGeneration,
+    query: oracle.QuerySpec,
+) -> dict[str, Any]:
+    query_vector = hivf.np.asarray(query.query_vector, dtype=hivf.np.float32)
+    frontier: list[tuple[float, int, Any]] = []
+    next_id = 0
+    heapq.heappush(
+        frontier,
+        (
+            hivf.node_lower_bound(index.root, query_vector),
+            next_id,
+            index.root,
+        ),
+    )
+    next_id += 1
+    topk_uppers: list[float] = []
+    opened_rows: list[int] = []
+    nodes_popped = 0
+    leaves_opened = 0
+
+    while frontier:
+        lower_bound, _, node = heapq.heappop(frontier)
+        gate = topk_uppers[-1] if len(topk_uppers) >= query.k else float('inf')
+        if len(topk_uppers) >= query.k and lower_bound > gate:
+            break
+        nodes_popped += 1
+        if node.children:
+            for child in node.children:
+                heapq.heappush(
+                    frontier,
+                    (
+                        hivf.node_lower_bound(child, query_vector),
+                        next_id,
+                        child,
+                    ),
+                )
+                next_id += 1
+            continue
+        leaves_opened += 1
+        for local_index in node.doc_indices:
+            row = int(local_index)
+            record = generation.base_index.records[row]
+            _, upper = oracle.quantized_l2_bounds(record, query.query_vector)
+            opened_rows.append(row)
+            topk_upper_push(topk_uppers, query.k, upper)
+
+    final_gate = topk_uppers[-1]
+    candidates = 0
+    for row in opened_rows:
+        record = generation.base_index.records[row]
+        lower, _ = oracle.quantized_l2_bounds(record, query.query_vector)
+        if lower <= final_gate:
+            candidates += 1
+    return {
+        'opened_rows': len(opened_rows),
+        'candidate_count': candidates,
+        'nodes_popped': nodes_popped,
+        'leaves_opened': leaves_opened,
+        'gate': final_gate,
+    }
+
+
+def run_native_segment(
+    binary: Path,
+    segment_path: Path,
+    query_path: Path,
+    args: argparse.Namespace,
+) -> dict[str, Any]:
+    completed = run([
+        str(binary),
+        str(segment_path),
+        str(query_path),
+        str(args.k),
+        str(args.warmup),
+        str(args.repeats),
+    ])
+    return json.loads(completed.stdout)
+
+
+def mean(values: list[float]) -> float:
+    return sum(values) / len(values) if values else 0.0
+
+
+def aggregate_native(results: list[dict[str, Any]]) -> dict[str, Any]:
+    scalar = [result['scalar'] for result in results]
+    payload: dict[str, Any] = {
+        'scalar': {
+            'mean_ms': mean([float(item['mean_ms']) for item in scalar]),
+            'mean_candidates': mean([
+                float(item['mean_candidates']) for item in scalar
+            ]),
+            'mean_scan_records': mean([
+                float(item['mean_scan_records']) for item in scalar
+            ]),
+            'mean_scan_bytes_per_query': mean([
+                float(item['scan_bytes_per_query']) for item in scalar
+            ]),
+        },
+    }
+    simd_results = [
+        result['simd']['result']
+        for result in results
+        if result.get('simd', {}).get('available') and
+        'result' in result.get('simd', {})
+    ]
+    if simd_results:
+        payload['simd'] = {
+            'available': True,
+            'name': results[0]['simd'].get('name', 'simd'),
+            'mean_ms': mean([
+                float(item['mean_ms']) for item in simd_results
+            ]),
+            'mean_candidates': mean([
+                float(item['mean_candidates']) for item in simd_results
+            ]),
+            'mean_scan_records': mean([
+                float(item['mean_scan_records']) for item in simd_results
+            ]),
+            'mean_scan_bytes_per_query': mean([
+                float(item['scan_bytes_per_query'])
+                for item in simd_results
+            ]),
+        }
+    else:
+        payload['simd'] = {
+            'available': False,
+            'name': results[0].get('simd', {}).get('name', 'none'),
+        }
+    return payload
+
+
+def run_config(
+    config: hivf.HivfConfig,
+    docs: list[oracle.Document],
+    queries: list[oracle.QuerySpec],
+    generation: oracle.QuantizedVectorGeneration,
+    binary: Path,
+    build_dir: Path,
+    args: argparse.Namespace,
+) -> dict[str, Any]:
+    print(
+        f'building native hIVF segment config={hivf.config_label(config)}',
+        flush=True,
+    )
+    index = hivf.build_hivf_index(docs, config, args.iterations)
+    segment_path = build_dir / f'generation-{hivf.config_label(config)}.bm25vseg'
+    query_path = build_dir / 'query.f32'
+    header = segment_format.write_generation_segment(
+        generation,
+        segment_path,
+        hivf_index=index,
+    )
+    query_payloads: list[dict[str, Any]] = []
+    native_results: list[dict[str, Any]] = []
+    candidate_deltas: list[float] = []
+    opened_row_deltas: list[float] = []
+
+    for query_index, query in enumerate(queries):
+        segment_format.write_query_vector(query, query_path)
+        reference = python_hivf_upper_gate_reference(index, generation, query)
+        native = run_native_segment(binary, segment_path, query_path, args)
+        native_results.append(native)
+        scalar = native['scalar']
+        candidate_delta = (
+            float(scalar['mean_candidates']) -
+            float(reference['candidate_count'])
+        )
+        opened_delta = (
+            float(scalar['mean_scan_records']) -
+            float(reference['opened_rows'])
+        )
+        candidate_deltas.append(candidate_delta)
+        opened_row_deltas.append(opened_delta)
+        query_payloads.append({
+            'query_index': query_index,
+            'query_name': query.name,
+            'python_reference': reference,
+            'native': native,
+            'candidate_count_delta': candidate_delta,
+            'opened_row_count_delta': opened_delta,
+        })
+
+    return {
+        'config': {
+            'label': hivf.config_label(config),
+            'branch_factor': config.branch_factor,
+            'max_depth': config.max_depth,
+            'leaf_size': config.leaf_size,
+            'iterations': args.iterations,
+        },
+        'metadata': {
+            'hivf_build_ms': index.build_ms,
+            'nodes_total': index.root.subtree_node_count,
+            'leaves_total': index.root.leaf_count,
+            'segment': header.to_dict(),
+        },
+        'native_aggregate': aggregate_native(native_results),
+        'candidate_count_delta_max_abs': max(
+            abs(delta) for delta in candidate_deltas
+        ),
+        'opened_row_count_delta_max_abs': max(
+            abs(delta) for delta in opened_row_deltas
+        ),
+        'queries': query_payloads,
+    }
+
+
+def write_json(path: Path, payload: dict[str, Any]) -> None:
+    if not path.is_absolute():
+        path = REPO_ROOT / path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(payload, indent=2, sort_keys=True) + '\n',
+        encoding='utf-8',
+    )
+
+
+def main() -> int:
+    args = parse_args()
+    if shutil.which(args.cc) is None:
+        raise SystemExit(f'missing C compiler: {args.cc}')
+
+    docs, queries, dataset_name, vector_metric = load_vector_only_fixture(args)
+    with tempfile.TemporaryDirectory(
+        prefix='bm25v-hivf-native-segment-',
+        dir=str(args.build_dir.parent),
+    ) as temp_dir:
+        build_dir = Path(temp_dir)
+        binary = compile_benchmark(args, build_dir)
+        generation = build_generation(docs, args.levels)
+        started = time.perf_counter()
+        configs = [
+            run_config(
+                config,
+                docs,
+                queries,
+                generation,
+                binary,
+                build_dir,
+                args,
+            )
+            for config in args.configs
+        ]
+
+    payload: dict[str, Any] = {
+        'run_id': str(uuid.uuid4()),
+        'created_at_unix': time.time(),
+        'elapsed_ms': (time.perf_counter() - started) * 1000.0,
+        'git_commit': git_text(['rev-parse', 'HEAD']),
+        'git_branch': git_text(['branch', '--show-current']),
+        'dataset': {
+            'name': dataset_name,
+            'documents': len(docs),
+            'queries': len(queries),
+            'vector_dim': len(docs[0].vector),
+            'vector_metric': vector_metric,
+        },
+        'platform': {
+            'machine': platform.machine(),
+            'processor': platform.processor(),
+            'system': platform.system(),
+            'release': platform.release(),
+            'python': platform.python_version(),
+        },
+        'configs': configs,
+    }
+    write_json(args.output, payload)
+    print(json.dumps({
+        'output': str(args.output),
+        'configs': [
+            {
+                'label': item['config']['label'],
+                'native_aggregate': item['native_aggregate'],
+                'candidate_count_delta_max_abs': (
+                    item['candidate_count_delta_max_abs']
+                ),
+                'opened_row_count_delta_max_abs': (
+                    item['opened_row_count_delta_max_abs']
+                ),
+            }
+            for item in configs
+        ],
+    }, indent=2, sort_keys=True))
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

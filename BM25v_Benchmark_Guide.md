@@ -315,6 +315,12 @@ Current implementation status:
   5k with 32x3x8 hIVF, the native subset scanner reads about `7.44MB/query`,
   returns `19` candidates, matches the Python subset-gate reference exactly,
   and runs the NEON path in about `1.45ms`;
+- `scripts/benchmark_bm25v_hivf_native_segment.py` writes hIVF metadata into
+  the binary segment and lets the C scanner perform hIVF traversal directly.
+  On GIST1M 5k with 32x3x8 hIVF, the native segment path opens about
+  `3894.2` rows/query, reads about `7.48MB/query`, returns `19` candidates,
+  matches the Python hIVF upper-gate reference exactly, and runs the NEON path
+  in about `3.47ms`;
 - `scripts/benchmark_bm25v_pq_gate.py` tests product-quantized exact bounds.
   The first GIST1M 5k run shows a useful negative result: PQ compresses the
   bound scan to `0.76MB`-`3.05MB` per query, but a safe per-subvector residual
@@ -890,6 +896,8 @@ Recommended deliverables:
 36. Clustered synthetic pruning benchmark and block-pruning JSON telemetry
     (implemented)
 37. GIST1M sequential and L2-clustered physical-ordering probes
+    (implemented)
+38. hIVF metadata in the V1 binary segment plus native hIVF traversal scanner
     (implemented)
 
 The first benchmark should prove:

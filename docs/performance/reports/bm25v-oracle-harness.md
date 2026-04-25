@@ -258,6 +258,18 @@ python3 scripts/benchmark_bm25v_hivf_native_subset.py \
   --output docs/performance/data/diagnostics/bm25v-hivf-native-subset-gist1m-current.json
 ```
 
+Native hIVF traversal from segment metadata:
+
+```bash
+python3 scripts/benchmark_bm25v_hivf_native_segment.py \
+  --docs 5000 \
+  --query-limit 5 \
+  --configs 32x3x8 \
+  --warmup 3 \
+  --repeats 10 \
+  --output docs/performance/data/diagnostics/bm25v-hivf-native-segment-gist1m-current.json
+```
+
 Product-quantized exact document gate:
 
 ```bash
@@ -549,6 +561,17 @@ Phase 3 native scalar-quantized scan over hIVF-opened subsets:
 - C NEON path: `1.45ms`, `7.44MB/query`, `19` mean candidates
 - candidate count delta against the Python subset-gate reference: `0`
 
+Phase 3 native hIVF traversal from segment metadata:
+
+- command: `python3 scripts/benchmark_bm25v_hivf_native_segment.py --docs 5000 --query-limit 5 --configs 32x3x8 --warmup 3 --repeats 10 --output docs/performance/data/diagnostics/bm25v-hivf-native-segment-gist1m-current.json`
+- dataset: GIST1M 5k, `960` dimensions, `l2`, `5` queries
+- hIVF-opened rows per query: `3873`, `4029`, `3346`, `4076`, `4147`
+- native segment candidate rows per query: `13`, `17`, `17`, `20`, `28`
+- C scalar path including traversal: `11.63ms`, `7.48MB/query`, `19` mean candidates
+- C NEON path including traversal: `3.47ms`, `7.48MB/query`, `19` mean candidates
+- candidate count delta against the Python hIVF upper-gate reference: `0`
+- opened-row count delta against the Python hIVF upper-gate reference: `0`
+
 Phase 3 product-quantized exact document gate run:
 
 - command: `python3 scripts/benchmark_bm25v_pq_gate.py --docs 5000 --query-limit 5 --subvector-counts 16,32,64 --centroids 256 --iterations 3 --output docs/performance/data/diagnostics/bm25v-pq-gate-gist1m-current.json`
@@ -654,8 +677,13 @@ Interpretation:
   scalar-quantized gate over opened rows is executed by the existing C segment
   scanner with an optional subset file. This proves the hot compressed-code
   pass can run at native speed over only hIVF-opened rows while preserving the
-  exact/certified reference. The remaining gap is moving hIVF traversal and
-  subset materialization into a native segment layout.
+  exact/certified reference.
+- The native segment benchmark closes that immediate layout gap: hIVF metadata
+  is serialized into the same binary segment, and the C scanner performs node
+  traversal and row materialization itself. The current V1 implementation still
+  runs a simple two-stage traversal plus scalar-gate pass rather than a fully
+  fused executor, but it proves that hIVF scheduling no longer depends on a
+  Python-generated subset file.
 - Product quantization is attractive for storage, but the first exact-gate
   result is not strong enough. Per-subvector centroid code plus one residual
   norm is safe, but the lower bound is too loose: it keeps recall exact only by

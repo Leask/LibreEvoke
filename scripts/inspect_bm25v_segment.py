@@ -36,8 +36,7 @@ def write_json(path: Path, payload: dict[str, object]) -> None:
 
 def main() -> int:
     args = parse_args()
-    header = segment_format.read_segment_header(args.segment)
-    payload = segment_format.segment_summary(header)
+    payload = segment_format.segment_file_summary(args.segment)
     payload['path'] = str(args.segment)
 
     if args.output:

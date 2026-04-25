@@ -14,9 +14,99 @@ SEGMENT_HEADER_FORMAT = '<8sIIIIIIIIQQQQQQQQ24s'
 SEGMENT_HEADER_BYTES = struct.calcsize(SEGMENT_HEADER_FORMAT)
 SEGMENT_RESERVED_BYTES = b'\0' * 24
 SEGMENT_FLAG_BLOCK_METADATA = 1
+SEGMENT_FLAG_HIVF_METADATA = 2
 SEGMENT_BLOCK_METADATA_FORMAT = '<QQQ'
 STREAM_CHUNK_BYTES = 8 * 1024 * 1024
 DEFAULT_BLOCK_SIZE = 256
+HIVF_MAGIC = b'BM25VH1\0'
+HIVF_VERSION = 1
+HIVF_HEADER_FORMAT = '<8sIIIIIIIIQQQQQ24s'
+HIVF_NODE_FORMAT = '<IIIIIIfI'
+HIVF_HEADER_BYTES = struct.calcsize(HIVF_HEADER_FORMAT)
+HIVF_NODE_BYTES = struct.calcsize(HIVF_NODE_FORMAT)
+HIVF_NODE_FLAG_LEAF = 1
+
+
+@dataclass(frozen=True)
+class HivfMetadataHeader:
+    magic: bytes
+    version: int
+    header_bytes: int
+    node_bytes: int
+    node_count: int
+    child_count: int
+    leaf_row_count: int
+    dimensions: int
+    root_node_id: int
+    nodes_offset: int
+    child_ids_offset: int
+    leaf_rows_offset: int
+    centroids_offset: int
+    total_bytes: int
+    reserved: bytes = b'\0' * 24
+
+    def pack(self) -> bytes:
+        return struct.pack(
+            HIVF_HEADER_FORMAT,
+            self.magic,
+            self.version,
+            self.header_bytes,
+            self.node_bytes,
+            self.node_count,
+            self.child_count,
+            self.leaf_row_count,
+            self.dimensions,
+            self.root_node_id,
+            self.nodes_offset,
+            self.child_ids_offset,
+            self.leaf_rows_offset,
+            self.centroids_offset,
+            self.total_bytes,
+            self.reserved,
+        )
+
+    def to_dict(self) -> dict[str, int | str]:
+        return {
+            'format': 'bm25v_hivf_metadata_v1',
+            'version': self.version,
+            'header_bytes': self.header_bytes,
+            'node_bytes': self.node_bytes,
+            'node_count': self.node_count,
+            'child_count': self.child_count,
+            'leaf_row_count': self.leaf_row_count,
+            'dimensions': self.dimensions,
+            'root_node_id': self.root_node_id,
+            'nodes_offset': self.nodes_offset,
+            'child_ids_offset': self.child_ids_offset,
+            'leaf_rows_offset': self.leaf_rows_offset,
+            'centroids_offset': self.centroids_offset,
+            'total_bytes': self.total_bytes,
+        }
+
+
+@dataclass(frozen=True)
+class HivfMetadataNode:
+    node_id: int
+    depth: int
+    child_offset: int
+    child_count: int
+    leaf_row_offset: int
+    leaf_row_count: int
+    radius: float
+    flags: int
+
+    def pack(self) -> bytes:
+        return struct.pack(
+            HIVF_NODE_FORMAT,
+            self.node_id,
+            self.depth,
+            self.child_offset,
+            self.child_count,
+            self.leaf_row_offset,
+            self.leaf_row_count,
+            self.radius,
+            self.flags,
+        )
 
 
 @dataclass(frozen=True)
@@ -65,6 +155,31 @@ class SegmentHeader:
             self.block_metadata_bytes > 0
         )
 
+    @property
+    def has_hivf_metadata(self) -> bool:
+        return (self.flags & SEGMENT_FLAG_HIVF_METADATA) != 0
+
+    @property
+    def codes_end_offset(self) -> int:
+        return (
+            self.codes_offset +
+            self.base_records * self.code_bytes_per_record
+        )
+
+    @property
+    def hivf_metadata_offset(self) -> int:
+        if not self.has_hivf_metadata:
+            return 0
+        if self.block_metadata_bytes > 0:
+            return self.block_metadata_offset + self.block_metadata_bytes
+        return self.codes_end_offset
+
+    @property
+    def hivf_metadata_bytes(self) -> int:
+        if not self.has_hivf_metadata:
+            return 0
+        return self.total_bytes - self.hivf_metadata_offset
+
     def pack(self) -> bytes:
         return struct.pack(
             SEGMENT_HEADER_FORMAT,
@@ -100,6 +215,8 @@ class SegmentHeader:
             'block_metadata_offset': self.block_metadata_offset,
             'block_count': self.block_count,
             'block_metadata_bytes': self.block_metadata_bytes,
+            'hivf_metadata_offset': self.hivf_metadata_offset,
+            'hivf_metadata_bytes': self.hivf_metadata_bytes,
             'total_bytes': self.total_bytes,
         }
 
@@ -125,7 +242,11 @@ def range_is_valid(file_size: int, offset: int, length: int) -> bool:
     return length <= file_size - offset
 
 
-def validate_header(header: SegmentHeader, file_size: int) -> None:
+def validate_header(
+    header: SegmentHeader,
+    file_size: int,
+    data: bytes | None = None,
+) -> None:
     if header.magic != SEGMENT_MAGIC:
         raise ValueError('invalid BM25v segment magic')
     if (
@@ -151,6 +272,7 @@ def validate_header(header: SegmentHeader, file_size: int) -> None:
         records,
         header.code_bytes_per_record,
         header.block_size,
+        header.hivf_metadata_bytes,
     )
     observed = {
         'mins_offset': header.mins_offset,
@@ -162,6 +284,8 @@ def validate_header(header: SegmentHeader, file_size: int) -> None:
         'block_metadata_offset': header.block_metadata_offset,
         'block_count': header.block_count,
         'block_metadata_bytes': header.block_metadata_bytes,
+        'hivf_metadata_offset': header.hivf_metadata_offset,
+        'hivf_metadata_bytes': header.hivf_metadata_bytes,
         'total_bytes': header.total_bytes,
     }
     if observed != expected:
@@ -171,6 +295,17 @@ def validate_header(header: SegmentHeader, file_size: int) -> None:
         max_block_records = max(1, STREAM_CHUNK_BYTES // record_bytes)
         if header.block_size > max_block_records:
             raise ValueError('block size exceeds stream buffer budget')
+    if header.has_hivf_metadata:
+        if header.hivf_metadata_bytes <= 0:
+            raise ValueError('hIVF metadata flag requires metadata bytes')
+        if data is not None:
+            validate_hivf_metadata_blob(
+                data,
+                header.hivf_metadata_offset,
+                header.hivf_metadata_bytes,
+                header.dimensions,
+                header.base_records,
+            )
 
     code_bytes = records * header.code_bytes_per_record
     ranges = [
@@ -193,16 +328,23 @@ def read_segment_header(path: Path) -> SegmentHeader:
     file_size = path.stat().st_size
     with path.open('rb') as handle:
         header = unpack_header(handle.read(SEGMENT_HEADER_BYTES))
-    validate_header(header, file_size)
+        data = None
+        if header.has_hivf_metadata:
+            handle.seek(0)
+            data = handle.read()
+    validate_header(header, file_size, data)
     return header
 
 
-def segment_summary(header: SegmentHeader) -> dict[str, Any]:
+def segment_summary(
+    header: SegmentHeader,
+    hivf_summary: dict[str, int | str] | None = None,
+) -> dict[str, Any]:
     code_payload_bytes = header.base_records * header.code_bytes_per_record
     full_vector_bytes = (
         header.base_records * header.full_vector_bytes_per_record
     )
-    return {
+    payload = {
         'format': 'bm25v_segment_v1',
         'magic': header.magic.decode('ascii'),
         'version': header.version,
@@ -219,12 +361,19 @@ def segment_summary(header: SegmentHeader) -> dict[str, Any]:
         'block_size': header.block_size,
         'block_count': header.block_count,
         'block_metadata_bytes': header.block_metadata_bytes,
+        'hivf_metadata_bytes': header.hivf_metadata_bytes,
         'segment_to_full_vector_ratio': (
             header.total_bytes / full_vector_bytes
             if full_vector_bytes else 0.0
         ),
         'payload_offsets': header.to_dict(),
     }
+    if header.has_hivf_metadata:
+        payload['hivf_metadata'] = (
+            hivf_summary if hivf_summary is not None
+            else read_hivf_metadata_summary(header)
+        )
+    return payload
 
 
 def segment_payload_offsets(
@@ -232,6 +381,7 @@ def segment_payload_offsets(
     records: int,
     code_bytes_per_record: int,
     block_size: int = DEFAULT_BLOCK_SIZE,
+    hivf_metadata_bytes: int = 0,
 ) -> dict[str, int]:
     mins_offset = SEGMENT_HEADER_BYTES
     steps_offset = mins_offset + dimensions * 4
@@ -246,7 +396,10 @@ def segment_payload_offsets(
         block_count = (records + block_size - 1) // block_size
         block_metadata_offset = codes_end
         block_metadata_bytes = block_count * block_metadata_stride(dimensions)
-    total_bytes = codes_end + block_metadata_bytes
+    hivf_metadata_offset = 0
+    if hivf_metadata_bytes > 0:
+        hivf_metadata_offset = codes_end + block_metadata_bytes
+    total_bytes = codes_end + block_metadata_bytes + hivf_metadata_bytes
     return {
         'mins_offset': mins_offset,
         'steps_offset': steps_offset,
@@ -257,6 +410,8 @@ def segment_payload_offsets(
         'block_metadata_offset': block_metadata_offset,
         'block_count': block_count,
         'block_metadata_bytes': block_metadata_bytes,
+        'hivf_metadata_offset': hivf_metadata_offset,
+        'hivf_metadata_bytes': hivf_metadata_bytes,
         'total_bytes': total_bytes,
     }
 
@@ -299,9 +454,240 @@ def pack_block_metadata(
     return b''.join(chunks)
 
 
+def flatten_hivf_nodes(root: Any) -> list[Any]:
+    nodes_by_id: dict[int, Any] = {}
+
+    def visit(node: Any) -> None:
+        node_id = int(node.node_id)
+        if node_id in nodes_by_id:
+            raise ValueError('duplicate hIVF node id')
+        nodes_by_id[node_id] = node
+        for child in node.children:
+            visit(child)
+
+    visit(root)
+    if sorted(nodes_by_id) != list(range(len(nodes_by_id))):
+        raise ValueError('hIVF node ids must be dense and zero-based')
+    return [nodes_by_id[index] for index in range(len(nodes_by_id))]
+
+
+def pack_hivf_metadata(
+    hivf_index: Any,
+    dimensions: int,
+    base_records: int,
+) -> bytes:
+    nodes = flatten_hivf_nodes(hivf_index.root)
+    child_ids: list[int] = []
+    leaf_rows: list[int] = []
+    metadata_nodes: list[HivfMetadataNode] = []
+    centroids: list[float] = []
+
+    for node in nodes:
+        node_id = int(node.node_id)
+        children = tuple(node.children)
+        child_offset = len(child_ids)
+        child_ids.extend(int(child.node_id) for child in children)
+        leaf_row_offset = len(leaf_rows)
+        if children:
+            leaf_row_count = 0
+            flags = 0
+        else:
+            rows = [int(index) for index in node.doc_indices]
+            for row in rows:
+                if row < 0 or row >= base_records:
+                    raise ValueError('hIVF leaf row is outside base records')
+            leaf_rows.extend(rows)
+            leaf_row_count = len(rows)
+            flags = HIVF_NODE_FLAG_LEAF
+        centroid = [float(value) for value in node.centroid]
+        if len(centroid) != dimensions:
+            raise ValueError('hIVF centroid dimension mismatch')
+        centroids.extend(centroid)
+        metadata_nodes.append(HivfMetadataNode(
+            node_id=node_id,
+            depth=int(node.depth),
+            child_offset=child_offset,
+            child_count=len(children),
+            leaf_row_offset=leaf_row_offset,
+            leaf_row_count=leaf_row_count,
+            radius=float(node.radius),
+            flags=flags,
+        ))
+
+    nodes_offset = HIVF_HEADER_BYTES
+    child_ids_offset = nodes_offset + len(metadata_nodes) * HIVF_NODE_BYTES
+    leaf_rows_offset = child_ids_offset + len(child_ids) * 4
+    centroids_offset = leaf_rows_offset + len(leaf_rows) * 4
+    total_bytes = centroids_offset + len(centroids) * 4
+    header = HivfMetadataHeader(
+        magic=HIVF_MAGIC,
+        version=HIVF_VERSION,
+        header_bytes=HIVF_HEADER_BYTES,
+        node_bytes=HIVF_NODE_BYTES,
+        node_count=len(metadata_nodes),
+        child_count=len(child_ids),
+        leaf_row_count=len(leaf_rows),
+        dimensions=dimensions,
+        root_node_id=int(hivf_index.root.node_id),
+        nodes_offset=nodes_offset,
+        child_ids_offset=child_ids_offset,
+        leaf_rows_offset=leaf_rows_offset,
+        centroids_offset=centroids_offset,
+        total_bytes=total_bytes,
+    )
+    return b''.join((
+        header.pack(),
+        b''.join(node.pack() for node in metadata_nodes),
+        struct.pack(f'<{len(child_ids)}I', *child_ids) if child_ids else b'',
+        struct.pack(f'<{len(leaf_rows)}I', *leaf_rows) if leaf_rows else b'',
+        pack_float32(centroids),
+    ))
+
+
+def unpack_hivf_header(data: bytes, offset: int) -> HivfMetadataHeader:
+    if not range_is_valid(len(data), offset, HIVF_HEADER_BYTES):
+        raise ValueError('hIVF metadata header is outside segment')
+    return HivfMetadataHeader(*struct.unpack(
+        HIVF_HEADER_FORMAT,
+        data[offset:offset + HIVF_HEADER_BYTES],
+    ))
+
+
+def validate_hivf_metadata_blob(
+    data: bytes,
+    offset: int,
+    byte_size: int,
+    dimensions: int,
+    base_records: int,
+) -> HivfMetadataHeader:
+    header = unpack_hivf_header(data, offset)
+    if header.magic != HIVF_MAGIC:
+        raise ValueError('invalid hIVF metadata magic')
+    if (
+        header.version != HIVF_VERSION or
+        header.header_bytes != HIVF_HEADER_BYTES or
+        header.node_bytes != HIVF_NODE_BYTES
+    ):
+        raise ValueError('unsupported hIVF metadata version/header')
+    if header.dimensions != dimensions:
+        raise ValueError('hIVF metadata dimension mismatch')
+    if header.node_count <= 0:
+        raise ValueError('hIVF metadata must contain nodes')
+    if header.root_node_id >= header.node_count:
+        raise ValueError('hIVF root node id is outside node table')
+    if header.total_bytes != byte_size:
+        raise ValueError('hIVF metadata size mismatch')
+
+    expected_nodes_offset = HIVF_HEADER_BYTES
+    expected_child_ids_offset = (
+        expected_nodes_offset + header.node_count * HIVF_NODE_BYTES
+    )
+    expected_leaf_rows_offset = (
+        expected_child_ids_offset + header.child_count * 4
+    )
+    expected_centroids_offset = (
+        expected_leaf_rows_offset + header.leaf_row_count * 4
+    )
+    expected_total = (
+        expected_centroids_offset + header.node_count * dimensions * 4
+    )
+    if (
+        header.nodes_offset != expected_nodes_offset or
+        header.child_ids_offset != expected_child_ids_offset or
+        header.leaf_rows_offset != expected_leaf_rows_offset or
+        header.centroids_offset != expected_centroids_offset or
+        header.total_bytes != expected_total
+    ):
+        raise ValueError('hIVF metadata offsets do not match canonical layout')
+
+    ranges = [
+        (header.nodes_offset, header.node_count * HIVF_NODE_BYTES),
+        (header.child_ids_offset, header.child_count * 4),
+        (header.leaf_rows_offset, header.leaf_row_count * 4),
+        (header.centroids_offset, header.node_count * dimensions * 4),
+    ]
+    for local_offset, length in ranges:
+        if not range_is_valid(byte_size, local_offset, length):
+            raise ValueError('hIVF metadata contains invalid offsets')
+
+    node_start = offset + header.nodes_offset
+    child_start = offset + header.child_ids_offset
+    leaf_start = offset + header.leaf_rows_offset
+    child_payload = data[child_start:child_start + header.child_count * 4]
+    leaf_payload = data[leaf_start:leaf_start + header.leaf_row_count * 4]
+    child_ids = (
+        struct.unpack(f'<{header.child_count}I', child_payload)
+        if header.child_count else ()
+    )
+    leaf_rows = (
+        struct.unpack(f'<{header.leaf_row_count}I', leaf_payload)
+        if header.leaf_row_count else ()
+    )
+    for index in range(header.node_count):
+        node_offset = node_start + index * HIVF_NODE_BYTES
+        node = HivfMetadataNode(*struct.unpack(
+            HIVF_NODE_FORMAT,
+            data[node_offset:node_offset + HIVF_NODE_BYTES],
+        ))
+        if node.node_id != index:
+            raise ValueError('hIVF node table must be ordered by node id')
+        if node.child_offset + node.child_count > header.child_count:
+            raise ValueError('hIVF node child range is invalid')
+        if node.leaf_row_offset + node.leaf_row_count > header.leaf_row_count:
+            raise ValueError('hIVF node leaf row range is invalid')
+        for child_id in child_ids[
+            node.child_offset:node.child_offset + node.child_count
+        ]:
+            if child_id >= header.node_count:
+                raise ValueError('hIVF child id is outside node table')
+        for row in leaf_rows[
+            node.leaf_row_offset:node.leaf_row_offset + node.leaf_row_count
+        ]:
+            if row >= base_records:
+                raise ValueError('hIVF leaf row is outside base records')
+    return header
+
+
+def read_hivf_metadata_summary(header: SegmentHeader) -> dict[str, int | str]:
+    return {
+        'format': 'bm25v_hivf_metadata_v1',
+        'offset': header.hivf_metadata_offset,
+        'bytes': header.hivf_metadata_bytes,
+    }
+
+
+def read_hivf_metadata_summary_from_path(
+    path: Path,
+    header: SegmentHeader,
+) -> dict[str, int | str]:
+    if not header.has_hivf_metadata:
+        return read_hivf_metadata_summary(header)
+    data = path.read_bytes()
+    metadata_header = validate_hivf_metadata_blob(
+        data,
+        header.hivf_metadata_offset,
+        header.hivf_metadata_bytes,
+        header.dimensions,
+        header.base_records,
+    )
+    payload = read_hivf_metadata_summary(header)
+    payload.update(metadata_header.to_dict())
+    return payload
+
+
+def segment_file_summary(path: Path) -> dict[str, Any]:
+    header = read_segment_header(path)
+    hivf_summary = (
+        read_hivf_metadata_summary_from_path(path, header)
+        if header.has_hivf_metadata else None
+    )
+    return segment_summary(header, hivf_summary)
+
+
 def build_generation_header(
     generation: Any,
     block_size: int = DEFAULT_BLOCK_SIZE,
+    hivf_metadata_bytes: int = 0,
 ) -> SegmentHeader:
     index = generation.base_index
     records = index.records
@@ -311,6 +697,7 @@ def build_generation_header(
         len(records),
         code_bytes_per_record,
         block_size,
+        hivf_metadata_bytes,
     )
     block_reserved = struct.pack(
         SEGMENT_BLOCK_METADATA_FORMAT,
@@ -322,7 +709,10 @@ def build_generation_header(
         magic=SEGMENT_MAGIC,
         version=SEGMENT_VERSION,
         header_bytes=SEGMENT_HEADER_BYTES,
-        flags=SEGMENT_FLAG_BLOCK_METADATA if block_size > 0 else 0,
+        flags=(
+            (SEGMENT_FLAG_BLOCK_METADATA if block_size > 0 else 0) |
+            (SEGMENT_FLAG_HIVF_METADATA if hivf_metadata_bytes > 0 else 0)
+        ),
         levels=index.levels,
         dimensions=index.dimensions,
         code_bytes_per_record=code_bytes_per_record,
@@ -344,10 +734,19 @@ def write_generation_segment(
     generation: Any,
     path: Path,
     block_size: int = DEFAULT_BLOCK_SIZE,
+    hivf_index: Any | None = None,
 ) -> SegmentHeader:
-    header = build_generation_header(generation, block_size)
     index = generation.base_index
     records = index.records
+    hivf_metadata = (
+        pack_hivf_metadata(hivf_index, index.dimensions, len(records))
+        if hivf_index is not None else b''
+    )
+    header = build_generation_header(
+        generation,
+        block_size,
+        len(hivf_metadata),
+    )
 
     for record in records:
         if len(record.code) != header.code_bytes_per_record:
@@ -369,8 +768,13 @@ def write_generation_segment(
             header.dimensions,
             header.block_size,
         ))
+        handle.write(hivf_metadata)
 
-    validate_header(header, path.stat().st_size)
+    validate_header(
+        header,
+        path.stat().st_size,
+        path.read_bytes() if header.has_hivf_metadata else None,
+    )
     return header
 
 

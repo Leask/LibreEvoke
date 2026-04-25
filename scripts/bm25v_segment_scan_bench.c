@@ -18,6 +18,11 @@
 
 #define BM25V_SEGMENT_MAGIC "BM25VSG1"
 #define BM25V_SEGMENT_HEADER_BYTES 128U
+#define BM25V_SEGMENT_FLAG_HIVF_METADATA 2U
+#define BM25V_HIVF_MAGIC "BM25VH1"
+#define BM25V_HIVF_HEADER_BYTES 104U
+#define BM25V_HIVF_NODE_BYTES 32U
+#define BM25V_HIVF_NODE_FLAG_LEAF 1U
 
 typedef struct bm25v_segment_header
 {
@@ -41,6 +46,37 @@ typedef struct bm25v_segment_header
     unsigned char reserved[24];
 } bm25v_segment_header;
 
+typedef struct bm25v_hivf_header
+{
+    char magic[8];
+    uint32_t version;
+    uint32_t header_bytes;
+    uint32_t node_bytes;
+    uint32_t node_count;
+    uint32_t child_count;
+    uint32_t leaf_row_count;
+    uint32_t dimensions;
+    uint32_t root_node_id;
+    uint64_t nodes_offset;
+    uint64_t child_ids_offset;
+    uint64_t leaf_rows_offset;
+    uint64_t centroids_offset;
+    uint64_t total_bytes;
+    unsigned char reserved[24];
+} bm25v_hivf_header;
+
+typedef struct bm25v_hivf_node
+{
+    uint32_t node_id;
+    uint32_t depth;
+    uint32_t child_offset;
+    uint32_t child_count;
+    uint32_t leaf_row_offset;
+    uint32_t leaf_row_count;
+    float radius;
+    uint32_t flags;
+} bm25v_hivf_node;
+
 typedef float (*distance_fn)(
     const uint8_t *code,
     const float *mins,
@@ -54,6 +90,7 @@ typedef struct bench_result
     double mean_ms;
     double scan_gib_s;
     double mean_candidates;
+    double mean_scan_records;
     double checksum;
     uint64_t scan_bytes_per_query;
     uint64_t full_vector_bytes_per_query;
@@ -67,11 +104,27 @@ typedef struct segment_view
     const float *errors;
     const uint64_t *doc_ids;
     const uint8_t *codes;
+    bool has_hivf;
+    bm25v_hivf_header hivf_header;
+    const bm25v_hivf_node *hivf_nodes;
+    const uint32_t *hivf_child_ids;
+    const uint32_t *hivf_leaf_rows;
+    const float *hivf_centroids;
 } segment_view;
 
 _Static_assert(
     sizeof(bm25v_segment_header) == BM25V_SEGMENT_HEADER_BYTES,
     "BM25v segment header must stay 128 bytes"
+);
+
+_Static_assert(
+    sizeof(bm25v_hivf_header) == BM25V_HIVF_HEADER_BYTES,
+    "BM25v hIVF metadata header must stay 104 bytes"
+);
+
+_Static_assert(
+    sizeof(bm25v_hivf_node) == BM25V_HIVF_NODE_BYTES,
+    "BM25v hIVF node must stay 32 bytes"
 );
 
 static bool
@@ -181,6 +234,15 @@ read_entire_file(const char *path, size_t *size_out)
     return data;
 }
 
+static uint64_t
+read_reserved_u64(const unsigned char *reserved, size_t index)
+{
+    uint64_t value = 0;
+
+    memcpy(&value, reserved + (index * sizeof(uint64_t)), sizeof(value));
+    return value;
+}
+
 static const uint32_t *
 parse_subset(
     const uint8_t *data,
@@ -213,6 +275,177 @@ parse_subset(
     }
     *count_out = count;
     return subset;
+}
+
+static uint64_t
+segment_codes_end(const bm25v_segment_header *header)
+{
+    return (
+        header->codes_offset +
+        (header->base_records * header->code_bytes_per_record)
+    );
+}
+
+static bool
+segment_hivf_range(
+    const bm25v_segment_header *header,
+    uint64_t *offset_out,
+    uint64_t *bytes_out
+)
+{
+    uint64_t block_offset = read_reserved_u64(header->reserved, 0);
+    uint64_t block_bytes = read_reserved_u64(header->reserved, 2);
+    uint64_t offset = 0;
+
+    if ((header->flags & BM25V_SEGMENT_FLAG_HIVF_METADATA) == 0)
+    {
+        *offset_out = 0;
+        *bytes_out = 0;
+        return false;
+    }
+    offset = block_bytes > 0 ? block_offset + block_bytes : segment_codes_end(
+        header
+    );
+    if (header->total_bytes < offset)
+    {
+        fprintf(stderr, "hIVF metadata offset is outside segment\n");
+        exit(2);
+    }
+    *offset_out = offset;
+    *bytes_out = header->total_bytes - offset;
+    return true;
+}
+
+static void
+parse_hivf_metadata(
+    segment_view *view,
+    const uint8_t *data,
+    size_t file_size
+)
+{
+    uint64_t offset = 0;
+    uint64_t bytes = 0;
+    const bm25v_hivf_header *header = NULL;
+    uint64_t expected_nodes_offset = 0;
+    uint64_t expected_child_ids_offset = 0;
+    uint64_t expected_leaf_rows_offset = 0;
+    uint64_t expected_centroids_offset = 0;
+    uint64_t expected_total = 0;
+    uint32_t i;
+
+    if (!segment_hivf_range(&view->header, &offset, &bytes))
+    {
+        return;
+    }
+    if (!range_is_valid(file_size, offset, bytes) ||
+        bytes < BM25V_HIVF_HEADER_BYTES)
+    {
+        fprintf(stderr, "hIVF metadata range is invalid\n");
+        exit(2);
+    }
+    header = (const bm25v_hivf_header *) (data + offset);
+    if (memcmp(header->magic, BM25V_HIVF_MAGIC, 7) != 0 ||
+        header->version != 1 ||
+        header->header_bytes != BM25V_HIVF_HEADER_BYTES ||
+        header->node_bytes != BM25V_HIVF_NODE_BYTES)
+    {
+        fprintf(stderr, "unsupported hIVF metadata header\n");
+        exit(2);
+    }
+    if (header->dimensions != view->header.dimensions ||
+        header->node_count == 0 ||
+        header->root_node_id >= header->node_count ||
+        header->total_bytes != bytes)
+    {
+        fprintf(stderr, "hIVF metadata shape is invalid\n");
+        exit(2);
+    }
+
+    expected_nodes_offset = BM25V_HIVF_HEADER_BYTES;
+    expected_child_ids_offset = (
+        expected_nodes_offset + header->node_count * BM25V_HIVF_NODE_BYTES
+    );
+    expected_leaf_rows_offset = (
+        expected_child_ids_offset + header->child_count * sizeof(uint32_t)
+    );
+    expected_centroids_offset = (
+        expected_leaf_rows_offset + header->leaf_row_count * sizeof(uint32_t)
+    );
+    expected_total = (
+        expected_centroids_offset +
+        header->node_count * header->dimensions * sizeof(float)
+    );
+    if (header->nodes_offset != expected_nodes_offset ||
+        header->child_ids_offset != expected_child_ids_offset ||
+        header->leaf_rows_offset != expected_leaf_rows_offset ||
+        header->centroids_offset != expected_centroids_offset ||
+        header->total_bytes != expected_total)
+    {
+        fprintf(stderr, "hIVF metadata layout is not canonical\n");
+        exit(2);
+    }
+    if (!range_is_valid(bytes, header->nodes_offset,
+            header->node_count * BM25V_HIVF_NODE_BYTES) ||
+        !range_is_valid(bytes, header->child_ids_offset,
+            header->child_count * sizeof(uint32_t)) ||
+        !range_is_valid(bytes, header->leaf_rows_offset,
+            header->leaf_row_count * sizeof(uint32_t)) ||
+        !range_is_valid(bytes, header->centroids_offset,
+            header->node_count * header->dimensions * sizeof(float)))
+    {
+        fprintf(stderr, "hIVF metadata contains invalid offsets\n");
+        exit(2);
+    }
+
+    view->has_hivf = true;
+    view->hivf_header = *header;
+    view->hivf_nodes = (const bm25v_hivf_node *) (
+        data + offset + header->nodes_offset
+    );
+    view->hivf_child_ids = (const uint32_t *) (
+        data + offset + header->child_ids_offset
+    );
+    view->hivf_leaf_rows = (const uint32_t *) (
+        data + offset + header->leaf_rows_offset
+    );
+    view->hivf_centroids = (const float *) (
+        data + offset + header->centroids_offset
+    );
+
+    for (i = 0; i < header->node_count; i++)
+    {
+        const bm25v_hivf_node *node = view->hivf_nodes + i;
+        uint32_t j;
+
+        if (node->node_id != i ||
+            node->child_offset + node->child_count > header->child_count ||
+            node->leaf_row_offset + node->leaf_row_count >
+                header->leaf_row_count)
+        {
+            fprintf(stderr, "hIVF node table is invalid\n");
+            exit(2);
+        }
+        for (j = 0; j < node->child_count; j++)
+        {
+            uint32_t child_id = view->hivf_child_ids[node->child_offset + j];
+
+            if (child_id >= header->node_count)
+            {
+                fprintf(stderr, "hIVF child id is invalid\n");
+                exit(2);
+            }
+        }
+        for (j = 0; j < node->leaf_row_count; j++)
+        {
+            uint32_t row = view->hivf_leaf_rows[node->leaf_row_offset + j];
+
+            if ((uint64_t) row >= view->header.base_records)
+            {
+                fprintf(stderr, "hIVF leaf row is invalid\n");
+                exit(2);
+            }
+        }
+    }
 }
 
 static segment_view
@@ -291,6 +524,7 @@ parse_segment(const uint8_t *data, size_t file_size)
     view.errors = (const float *) (data + header->errors_offset);
     view.doc_ids = (const uint64_t *) (data + header->doc_ids_offset);
     view.codes = data + header->codes_offset;
+    parse_hivf_metadata(&view, data, file_size);
     return view;
 }
 
@@ -427,6 +661,222 @@ topk_upper_gate(const float *values, size_t count)
     return worst;
 }
 
+typedef struct node_frontier_item
+{
+    float lower;
+    uint32_t node_id;
+} node_frontier_item;
+
+static float
+hivf_node_lower_bound(
+    const segment_view *segment,
+    const bm25v_hivf_node *node,
+    const float *query
+)
+{
+    const float *centroid = (
+        segment->hivf_centroids +
+        ((size_t) node->node_id * segment->header.dimensions)
+    );
+    size_t i;
+    float sum = 0.0f;
+    float distance;
+
+    for (i = 0; i < segment->header.dimensions; i++)
+    {
+        float diff = centroid[i] - query[i];
+
+        sum += diff * diff;
+    }
+    distance = sqrtf(sum) - node->radius;
+    return distance > 0.0f ? distance : 0.0f;
+}
+
+static void
+frontier_swap(node_frontier_item *left, node_frontier_item *right)
+{
+    node_frontier_item temp = *left;
+
+    *left = *right;
+    *right = temp;
+}
+
+static void
+frontier_push(
+    node_frontier_item *items,
+    size_t *count,
+    size_t capacity,
+    node_frontier_item item
+)
+{
+    size_t index;
+
+    if (*count >= capacity)
+    {
+        fprintf(stderr, "hIVF frontier overflow\n");
+        exit(2);
+    }
+    index = *count;
+    items[index] = item;
+    *count += 1;
+    while (index > 0)
+    {
+        size_t parent = (index - 1) / 2;
+
+        if (items[parent].lower <= items[index].lower)
+        {
+            break;
+        }
+        frontier_swap(items + parent, items + index);
+        index = parent;
+    }
+}
+
+static node_frontier_item
+frontier_pop(node_frontier_item *items, size_t *count)
+{
+    node_frontier_item result = items[0];
+    size_t index = 0;
+
+    *count -= 1;
+    if (*count == 0)
+    {
+        return result;
+    }
+    items[0] = items[*count];
+    for (;;)
+    {
+        size_t left = (index * 2) + 1;
+        size_t right = left + 1;
+        size_t smallest = index;
+
+        if (left < *count && items[left].lower < items[smallest].lower)
+        {
+            smallest = left;
+        }
+        if (right < *count && items[right].lower < items[smallest].lower)
+        {
+            smallest = right;
+        }
+        if (smallest == index)
+        {
+            break;
+        }
+        frontier_swap(items + index, items + smallest);
+        index = smallest;
+    }
+    return result;
+}
+
+static uint32_t *
+build_hivf_subset(
+    const segment_view *segment,
+    const float *query,
+    size_t k,
+    distance_fn distance,
+    size_t *count_out
+)
+{
+    size_t node_capacity = segment->hivf_header.node_count;
+    size_t row_capacity = (size_t) segment->header.base_records;
+    node_frontier_item *frontier = checked_malloc(
+        node_capacity * sizeof(*frontier)
+    );
+    uint32_t *rows = checked_malloc(row_capacity * sizeof(*rows));
+    float *topk = checked_malloc(k * sizeof(*topk));
+    size_t frontier_count = 0;
+    size_t row_count = 0;
+    size_t topk_count = 0;
+    size_t dim = segment->header.dimensions;
+    size_t stride = segment->header.code_bytes_per_record;
+
+    frontier_push(
+        frontier,
+        &frontier_count,
+        node_capacity,
+        (node_frontier_item) {
+            .lower = hivf_node_lower_bound(
+                segment,
+                segment->hivf_nodes + segment->hivf_header.root_node_id,
+                query
+            ),
+            .node_id = segment->hivf_header.root_node_id,
+        }
+    );
+
+    while (frontier_count > 0)
+    {
+        node_frontier_item item = frontier_pop(frontier, &frontier_count);
+        const bm25v_hivf_node *node = segment->hivf_nodes + item.node_id;
+        uint32_t i;
+
+        if (topk_count >= k && item.lower > topk_upper_gate(topk, topk_count))
+        {
+            break;
+        }
+        if (node->child_count > 0)
+        {
+            for (i = 0; i < node->child_count; i++)
+            {
+                uint32_t child_id = (
+                    segment->hivf_child_ids[node->child_offset + i]
+                );
+                const bm25v_hivf_node *child = (
+                    segment->hivf_nodes + child_id
+                );
+
+                frontier_push(
+                    frontier,
+                    &frontier_count,
+                    node_capacity,
+                    (node_frontier_item) {
+                        .lower = hivf_node_lower_bound(
+                            segment,
+                            child,
+                            query
+                        ),
+                        .node_id = child_id,
+                    }
+                );
+            }
+            continue;
+        }
+
+        for (i = 0; i < node->leaf_row_count; i++)
+        {
+            uint32_t row = segment->hivf_leaf_rows[node->leaf_row_offset + i];
+            const uint8_t *code = segment->codes + ((size_t) row * stride);
+            float approx = distance(
+                code,
+                segment->mins,
+                segment->steps,
+                query,
+                dim
+            );
+            float upper = approx + segment->errors[row];
+
+            if (row_count >= row_capacity)
+            {
+                fprintf(stderr, "hIVF row subset overflow\n");
+                exit(2);
+            }
+            rows[row_count] = row;
+            row_count += 1;
+            topk_upper_push(topk, &topk_count, k, upper);
+        }
+    }
+
+    free(frontier);
+    free(topk);
+    if (row_count == 0)
+    {
+        fprintf(stderr, "hIVF traversal produced no rows\n");
+        exit(2);
+    }
+    *count_out = row_count;
+    return rows;
+}
+
 static size_t
 scan_upper_gate_once(
     const segment_view *segment,
@@ -515,12 +965,9 @@ run_scan_benchmark(
     uint64_t total_ns = 0;
     uint64_t started_ns = 0;
     uint64_t finished_ns = 0;
-    uint64_t scan_bytes = (
-        scan_records *
-        segment->header.code_bytes_per_record *
-        2ULL
-    );
+    uint64_t total_scan_bytes = 0;
     double total_candidates = 0.0;
+    double total_scan_records = 0.0;
     double checksum = 0.0;
     size_t last_candidates = 0;
 
@@ -529,21 +976,36 @@ run_scan_benchmark(
         float gate = 0.0f;
         double iter_checksum = 0.0;
         size_t candidates;
+        size_t iter_scan_records = scan_records;
+        const uint32_t *iter_subset = subset;
+        uint32_t *hivf_subset = NULL;
 
         if (!mono_now_ns(&started_ns))
         {
             return false;
         }
+        if (iter_subset == NULL && segment->has_hivf)
+        {
+            hivf_subset = build_hivf_subset(
+                segment,
+                query,
+                k,
+                distance,
+                &iter_scan_records
+            );
+            iter_subset = hivf_subset;
+        }
         candidates = scan_upper_gate_once(
             segment,
             query,
-            subset,
-            scan_records,
+            iter_subset,
+            iter_scan_records,
             k,
             distance,
             &gate,
             &iter_checksum
         );
+        free(hivf_subset);
         if (!mono_now_ns(&finished_ns) || finished_ns < started_ns)
         {
             return false;
@@ -554,6 +1016,12 @@ run_scan_benchmark(
         {
             total_ns += finished_ns - started_ns;
             total_candidates += (double) candidates;
+            total_scan_records += (double) iter_scan_records;
+            total_scan_bytes += (
+                iter_scan_records *
+                segment->header.code_bytes_per_record *
+                2ULL
+            );
             last_candidates = candidates;
         }
     }
@@ -561,7 +1029,8 @@ run_scan_benchmark(
     result_out->mean_ms = (
         ((double) total_ns / (double) repeats) / 1000000.0
     );
-    result_out->scan_bytes_per_query = scan_bytes;
+    result_out->scan_bytes_per_query = total_scan_bytes / repeats;
+    result_out->mean_scan_records = total_scan_records / (double) repeats;
     result_out->mean_candidates = total_candidates / (double) repeats;
     result_out->full_vector_bytes_per_query = (
         (uint64_t) last_candidates *
@@ -571,7 +1040,8 @@ run_scan_benchmark(
     {
         double seconds = result_out->mean_ms / 1000.0;
         result_out->scan_gib_s = (
-            (double) scan_bytes / (1024.0 * 1024.0 * 1024.0) / seconds
+            (double) result_out->scan_bytes_per_query /
+            (1024.0 * 1024.0 * 1024.0) / seconds
         );
     }
     else
@@ -587,12 +1057,14 @@ print_result_json(const char *name, const bench_result *result)
 {
     printf(
         "\"%s\":{\"mean_ms\":%.6f,\"scan_gib_s\":%.6f,"
-        "\"mean_candidates\":%.3f,\"scan_bytes_per_query\":%llu,"
+        "\"mean_candidates\":%.3f,\"mean_scan_records\":%.3f,"
+        "\"scan_bytes_per_query\":%llu,"
         "\"full_vector_bytes_per_query\":%llu,\"checksum\":%.8f}",
         name,
         result->mean_ms,
         result->scan_gib_s,
         result->mean_candidates,
+        result->mean_scan_records,
         (unsigned long long) result->scan_bytes_per_query,
         (unsigned long long) result->full_vector_bytes_per_query,
         result->checksum
@@ -617,6 +1089,7 @@ main(int argc, char **argv)
     bench_result scalar_result;
     bench_result simd_result;
     bool simd_ok = false;
+    const char *scan_mode = "full";
 
     if (argc < 3)
     {
@@ -661,6 +1134,11 @@ main(int argc, char **argv)
             segment.header.base_records,
             &scan_records
         );
+        scan_mode = "subset";
+    }
+    else if (segment.has_hivf)
+    {
+        scan_mode = "hivf";
     }
     query_data = read_entire_file(argv[2], &query_size);
     if (query_size != (size_t) segment.header.dimensions * sizeof(float))
@@ -703,15 +1181,19 @@ main(int argc, char **argv)
     printf(
         "\"generation_id\":%llu,\"base_records\":%llu,\"dim\":%u,"
         "\"levels\":%u,\"code_bytes_per_record\":%u,"
-        "\"scan_records\":%llu,\"subset\":%s,\"k\":%llu,"
+        "\"scan_records\":%llu,\"mean_scan_records\":%.3f,"
+        "\"scan_mode\":\"%s\",\"subset\":%s,\"hivf\":%s,\"k\":%llu,"
         "\"warmup\":%llu,\"repeats\":%llu,",
         (unsigned long long) segment.header.generation_id,
         (unsigned long long) segment.header.base_records,
         segment.header.dimensions,
         segment.header.levels,
         segment.header.code_bytes_per_record,
-        (unsigned long long) scan_records,
+        (unsigned long long) scalar_result.mean_scan_records,
+        scalar_result.mean_scan_records,
+        scan_mode,
         subset == NULL ? "false" : "true",
+        segment.has_hivf ? "true" : "false",
         (unsigned long long) k,
         (unsigned long long) warmup,
         (unsigned long long) repeats

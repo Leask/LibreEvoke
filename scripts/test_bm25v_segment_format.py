@@ -7,6 +7,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import benchmark_bm25v_oracle as oracle
+import benchmark_bm25v_hivf_gate as hivf
 import bm25v_segment_format as segment_format
 
 
@@ -129,12 +130,49 @@ def test_segment_header_validation_rejects_oversized_block() -> None:
             raise AssertionError('oversized block should raise ValueError')
 
 
+def test_segment_header_roundtrip_with_hivf_metadata() -> None:
+    generation = small_generation()
+    config = hivf.HivfConfig(branch_factor=2, max_depth=2, leaf_size=1)
+    index = hivf.build_hivf_index(
+        [record.doc for record in generation.base_index.records],
+        config,
+        iterations=1,
+    )
+    with tempfile.TemporaryDirectory() as temp_dir:
+        path = Path(temp_dir) / 'generation.bm25vseg'
+        written = segment_format.write_generation_segment(
+            generation,
+            path,
+            hivf_index=index,
+        )
+        read = segment_format.read_segment_header(path)
+        summary = segment_format.segment_file_summary(path)
+
+        assert_true(written == read, 'hIVF header should roundtrip')
+        assert_true(read.has_hivf_metadata, 'hIVF flag')
+        assert_true(read.hivf_metadata_bytes > 0, 'hIVF metadata bytes')
+        assert_true(
+            summary['hivf_metadata']['bytes'] == read.hivf_metadata_bytes,
+            'hIVF summary bytes',
+        )
+        assert_true(
+            summary['hivf_metadata']['node_count'] ==
+            index.root.subtree_node_count,
+            'hIVF summary node count',
+        )
+        assert_true(
+            summary['hivf_metadata']['leaf_row_count'] == 3,
+            'hIVF summary leaf row count',
+        )
+
+
 def main() -> None:
     test_segment_header_roundtrip()
     test_segment_summary_reports_storage_ratio()
     test_segment_header_validation_rejects_bad_magic()
     test_segment_header_validation_rejects_noncanonical_layout()
     test_segment_header_validation_rejects_oversized_block()
+    test_segment_header_roundtrip_with_hivf_metadata()
     print('bm25v segment format tests passed')
 
 
