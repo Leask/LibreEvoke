@@ -1,0 +1,610 @@
+#!/usr/bin/env python3
+
+from __future__ import annotations
+
+import argparse
+import heapq
+import json
+import platform
+import statistics
+import subprocess
+import time
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import benchmark_bm25v_hivf_gate as hivf
+import benchmark_bm25v_oracle as oracle
+
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_OUTPUT = Path(
+    'docs/performance/data/diagnostics/'
+    'bm25v-hivf-hybrid-scifact-bge-m3-current.json'
+)
+
+
+@dataclass(frozen=True)
+class NodeMetadata:
+    title_term_upper: dict[str, float]
+    body_term_upper: dict[str, float]
+    pivot_min_distances: hivf.np.ndarray | None = None
+    pivot_max_distances: hivf.np.ndarray | None = None
+
+
+@dataclass(frozen=True)
+class HybridHivfResult:
+    query_name: str
+    k: int
+    hits: list[oracle.Hit]
+    elapsed_ms: float
+    nodes_total: int
+    nodes_popped: int
+    leaves_total: int
+    leaves_opened: int
+    scored_documents: int
+    filtered_documents: int
+    frontier_upper_bound: float | None
+    topk_threshold: float | None
+    certified: bool
+    stop_reason: str
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description='Benchmark fixed-normalization hybrid hIVF pruning.',
+    )
+    parser.add_argument(
+        '--fixture-docs',
+        type=Path,
+        default=(
+            oracle.DEFAULT_FIXTURE_DIR /
+            'beir-scifact-bge-m3' /
+            'docs.jsonl'
+        ),
+    )
+    parser.add_argument(
+        '--fixture-queries',
+        type=Path,
+        default=(
+            oracle.DEFAULT_FIXTURE_DIR /
+            'beir-scifact-bge-m3' /
+            'queries.jsonl'
+        ),
+    )
+    parser.add_argument('--docs', type=int, default=500)
+    parser.add_argument('--query-limit', type=int, default=25)
+    parser.add_argument('--k', type=int, default=10)
+    parser.add_argument(
+        '--configs',
+        type=hivf.parse_configs,
+        default=tuple(hivf.parse_config(item) for item in ('16x3x8',)),
+        help='Comma-separated branchxdepthxleaf_size configs.',
+    )
+    parser.add_argument('--iterations', type=int, default=2)
+    parser.add_argument(
+        '--hivf-bound-mode',
+        choices=('centroid_radius', 'pivot_range'),
+        default='centroid_radius',
+    )
+    parser.add_argument('--hivf-pivot-count', type=int, default=8)
+    parser.add_argument(
+        '--vector-metric',
+        choices=('l2',),
+        default='l2',
+        help='Hybrid hIVF bound prototype currently certifies L2 only.',
+    )
+    parser.add_argument('--repeats', type=int, default=3)
+    parser.add_argument('--output', type=Path, default=DEFAULT_OUTPUT)
+    return parser.parse_args()
+
+
+def git_text(args: list[str]) -> str:
+    try:
+        completed = subprocess.run(
+            ['git', *args],
+            cwd=REPO_ROOT,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return ''
+    return completed.stdout.strip()
+
+
+def write_json(path: Path, payload: dict[str, Any]) -> None:
+    if not path.is_absolute():
+        path = REPO_ROOT / path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(payload, indent=2, sort_keys=True) + '\n',
+        encoding='utf-8',
+    )
+
+
+def flatten_hivf_nodes(root: Any) -> list[Any]:
+    nodes: list[Any] = []
+
+    def visit(node: Any) -> None:
+        nodes.append(node)
+        for child in node.children:
+            visit(child)
+
+    visit(root)
+    return nodes
+
+
+def squared_l2_to_seed(
+    vectors: hivf.np.ndarray,
+    seed: hivf.np.ndarray,
+) -> hivf.np.ndarray:
+    deltas = vectors - seed
+    return hivf.np.einsum('ij,ij->i', deltas, deltas)
+
+
+def choose_pivot_vectors(
+    vectors: hivf.np.ndarray,
+    pivot_count: int,
+) -> hivf.np.ndarray:
+    if pivot_count <= 0:
+        return hivf.np.empty((0, vectors.shape[1]), dtype=hivf.np.float32)
+    target = min(pivot_count, vectors.shape[0])
+    seed_indices = [0]
+    min_distances = squared_l2_to_seed(vectors, vectors[0])
+    while len(seed_indices) < target:
+        next_index = int(hivf.np.argmax(min_distances))
+        seed_indices.append(next_index)
+        min_distances = hivf.np.minimum(
+            min_distances,
+            squared_l2_to_seed(vectors, vectors[next_index]),
+        )
+    return vectors[seed_indices].copy()
+
+
+def build_node_metadata(
+    index: hivf.HivfIndex,
+    stats: oracle.Bm25Stats,
+    pivot_vectors: hivf.np.ndarray | None,
+) -> dict[int, NodeMetadata]:
+    metadata: dict[int, NodeMetadata] = {}
+    for node in flatten_hivf_nodes(index.root):
+        title_upper: dict[str, float] = {}
+        body_upper: dict[str, float] = {}
+        docs = [index.docs[int(row)] for row in node.doc_indices]
+        for doc in docs:
+            oracle.update_term_upper(
+                title_upper,
+                doc.title_tokens,
+                stats.fields['title'],
+                stats.num_docs,
+            )
+            oracle.update_term_upper(
+                body_upper,
+                doc.body_tokens,
+                stats.fields['body'],
+                stats.num_docs,
+            )
+        pivot_mins = None
+        pivot_maxes = None
+        if pivot_vectors is not None and pivot_vectors.shape[0] > 0:
+            node_vectors = index.vectors[node.doc_indices]
+            deltas = node_vectors[:, None, :] - pivot_vectors[None, :, :]
+            distances = hivf.np.sqrt(
+                hivf.np.einsum('ijk,ijk->ij', deltas, deltas),
+            )
+            pivot_mins = distances.min(axis=0)
+            pivot_maxes = distances.max(axis=0)
+        metadata[int(node.node_id)] = NodeMetadata(
+            title_term_upper=title_upper,
+            body_term_upper=body_upper,
+            pivot_min_distances=pivot_mins,
+            pivot_max_distances=pivot_maxes,
+        )
+    return metadata
+
+
+def metadata_bm25_upper(
+    metadata: NodeMetadata,
+    query: oracle.QuerySpec,
+) -> float:
+    title_upper = sum(
+        metadata.title_term_upper.get(token, 0.0)
+        for token in query.query_tokens
+    )
+    body_upper = sum(
+        metadata.body_term_upper.get(token, 0.0)
+        for token in query.query_tokens
+    )
+    return query.title_weight * title_upper + query.body_weight * body_upper
+
+
+def pivot_lower_bound(
+    metadata: NodeMetadata,
+    pivot_query_distances: hivf.np.ndarray | None,
+) -> float:
+    if (
+        pivot_query_distances is None or
+        metadata.pivot_min_distances is None or
+        metadata.pivot_max_distances is None
+    ):
+        return 0.0
+    candidates = hivf.np.maximum(
+        hivf.np.maximum(
+            metadata.pivot_min_distances - pivot_query_distances,
+            pivot_query_distances - metadata.pivot_max_distances,
+        ),
+        0.0,
+    )
+    return float(candidates.max())
+
+
+def node_vector_lower_bound(
+    node: Any,
+    query_vector: hivf.np.ndarray,
+    metadata: NodeMetadata,
+    pivot_query_distances: hivf.np.ndarray | None,
+) -> float:
+    lower_bound = hivf.node_lower_bound(node, query_vector)
+    return max(lower_bound, pivot_lower_bound(metadata, pivot_query_distances))
+
+
+def node_fused_upper_bound(
+    node: Any,
+    metadata: NodeMetadata,
+    query: oracle.QuerySpec,
+    query_vector: hivf.np.ndarray,
+    pivot_query_distances: hivf.np.ndarray | None,
+) -> float:
+    bm25_upper = 0.0
+    if oracle.has_lexical_component(query):
+        bm25_upper = oracle.fixed_bm25_norm(
+            metadata_bm25_upper(metadata, query),
+            oracle.DEFAULT_BM25_FIXED_PIVOT,
+        )
+    vector_upper = 0.0
+    if oracle.has_vector_component(query):
+        vector_upper = oracle.fixed_vector_norm(
+            node_vector_lower_bound(
+                node,
+                query_vector,
+                metadata,
+                pivot_query_distances,
+            ),
+            'l2',
+        )
+    return (
+        query.bm25_weight * bm25_upper +
+        query.vector_weight * vector_upper
+    )
+
+
+def query_hivf_hybrid(
+    index: hivf.HivfIndex,
+    metadata: dict[int, NodeMetadata],
+    query: oracle.QuerySpec,
+    stats: oracle.Bm25Stats,
+    pivot_vectors: hivf.np.ndarray | None = None,
+) -> HybridHivfResult:
+    started = time.perf_counter()
+    query_vector = hivf.np.asarray(query.query_vector, dtype=hivf.np.float32)
+    pivot_query_distances = None
+    if pivot_vectors is not None and pivot_vectors.shape[0] > 0:
+        pivot_deltas = pivot_vectors - query_vector
+        pivot_query_distances = hivf.np.sqrt(
+            hivf.np.einsum('ij,ij->i', pivot_deltas, pivot_deltas),
+        )
+    frontier: list[tuple[float, int, Any]] = []
+    root = index.root
+    root_upper = node_fused_upper_bound(
+        root,
+        metadata[int(root.node_id)],
+        query,
+        query_vector,
+        pivot_query_distances,
+    )
+    heapq.heappush(frontier, (-root_upper, int(root.node_id), root))
+    heap: list[tuple[tuple[float, int], oracle.Hit]] = []
+    nodes_popped = 0
+    leaves_opened = 0
+    scored_documents = 0
+    filtered_documents = 0
+    frontier_upper_bound: float | None = None
+    topk_threshold: float | None = None
+    stop_reason = 'all_nodes_scored'
+    lexical_enabled = oracle.has_lexical_component(query)
+    vector_enabled = oracle.has_vector_component(query)
+
+    while frontier:
+        negative_upper, _, node = heapq.heappop(frontier)
+        upper = -negative_upper
+        threshold = oracle.heap_topk_threshold(heap, query.k)
+        if len(heap) >= query.k and upper < threshold:
+            frontier_upper_bound = upper
+            topk_threshold = threshold
+            stop_reason = 'hivf_hybrid_bound_certified'
+            break
+
+        nodes_popped += 1
+        if node.children:
+            for child in node.children:
+                child_upper = node_fused_upper_bound(
+                    child,
+                    metadata[int(child.node_id)],
+                    query,
+                    query_vector,
+                    pivot_query_distances,
+                )
+                heapq.heappush(
+                    frontier,
+                    (-child_upper, int(child.node_id), child),
+                )
+            continue
+
+        leaves_opened += 1
+        for local_index in node.doc_indices:
+            doc = index.docs[int(local_index)]
+            if not oracle.passes_filter(doc, query):
+                continue
+            filtered_documents += 1
+            scored_documents += 1
+            bm25_score, vector_score, title_score, body_score = (
+                oracle.raw_components_for_doc(
+                    doc,
+                    query,
+                    stats,
+                    'l2',
+                    lexical_enabled=lexical_enabled,
+                    vector_enabled=vector_enabled,
+                )
+            )
+            hit = oracle.make_fixed_hit_from_raw_components(
+                doc,
+                query,
+                bm25_score,
+                vector_score,
+                title_score,
+                body_score,
+                'l2',
+                oracle.DEFAULT_BM25_FIXED_PIVOT,
+            )
+            heap_key = (hit.score, -doc.doc_id)
+            if len(heap) < query.k:
+                heapq.heappush(heap, (heap_key, hit))
+            elif heap_key > heap[0][0]:
+                heapq.heapreplace(heap, (heap_key, hit))
+
+    else:
+        threshold = oracle.heap_topk_threshold(heap, query.k)
+        topk_threshold = threshold if threshold > -float('inf') else None
+
+    hits = sorted(
+        (item[1] for item in heap),
+        key=lambda hit: (-hit.score, hit.doc_id),
+    )
+    return HybridHivfResult(
+        query_name=query.name,
+        k=query.k,
+        hits=hits,
+        elapsed_ms=(time.perf_counter() - started) * 1000.0,
+        nodes_total=index.root.subtree_node_count,
+        nodes_popped=nodes_popped,
+        leaves_total=index.root.leaf_count,
+        leaves_opened=leaves_opened,
+        scored_documents=scored_documents,
+        filtered_documents=filtered_documents,
+        frontier_upper_bound=frontier_upper_bound,
+        topk_threshold=topk_threshold,
+        certified=True,
+        stop_reason=stop_reason,
+    )
+
+
+def result_candidate(
+    result: HybridHivfResult,
+) -> oracle.CandidateWindowResult:
+    returned_ids = [hit.doc_id for hit in result.hits]
+    return oracle.CandidateWindowResult(
+        query_name=result.query_name,
+        candidate_k=result.scored_documents,
+        k=result.k,
+        hits=result.hits,
+        candidate_ids=returned_ids,
+        bm25_candidate_ids=[],
+        vector_candidate_ids=[],
+        elapsed_ms=result.elapsed_ms,
+        candidate_count=result.scored_documents,
+    )
+
+
+def aggregate_results(
+    results: list[HybridHivfResult],
+    metrics: list[dict[str, Any]],
+    latencies: list[float],
+    docs_total: int,
+) -> dict[str, Any]:
+    failures = sum(
+        1 for metric in metrics if metric['oracle_miss_count'] > 0
+    )
+    scored = statistics.fmean(r.scored_documents for r in results)
+    return {
+        'query_ms': oracle.summarize_latencies(latencies),
+        'executor': {
+            'mean_nodes_total': statistics.fmean(r.nodes_total for r in results),
+            'mean_nodes_popped': statistics.fmean(r.nodes_popped for r in results),
+            'mean_leaves_total': statistics.fmean(r.leaves_total for r in results),
+            'mean_leaves_opened': statistics.fmean(r.leaves_opened for r in results),
+            'mean_scored_documents': scored,
+            'mean_scored_doc_ratio': scored / max(docs_total, 1),
+            'bound_certified_count': sum(
+                1 for r in results
+                if r.stop_reason == 'hivf_hybrid_bound_certified'
+            ),
+            'all_nodes_scored_count': sum(
+                1 for r in results
+                if r.stop_reason == 'all_nodes_scored'
+            ),
+        },
+        'quality': oracle.aggregate_quality(metrics),
+        'certification': {
+            'certified_count': sum(1 for r in results if r.certified),
+            'certification_failure_count': failures,
+            'certification_rate': (
+                sum(1 for r in results if r.certified) /
+                max(len(results), 1)
+            ),
+        },
+    }
+
+
+def run_config(
+    docs: list[oracle.Document],
+    queries: list[oracle.QuerySpec],
+    stats: oracle.Bm25Stats,
+    exact_results: dict[str, oracle.QueryResult],
+    config: hivf.HivfConfig,
+    args: argparse.Namespace,
+) -> dict[str, Any]:
+    print(
+        f'building hybrid hIVF config={hivf.config_label(config)} '
+        f'mode={args.hivf_bound_mode}',
+        flush=True,
+    )
+    index = hivf.build_hivf_index(docs, config, args.iterations)
+    pivot_vectors = (
+        choose_pivot_vectors(index.vectors, args.hivf_pivot_count)
+        if args.hivf_bound_mode == 'pivot_range' else None
+    )
+    metadata_started = time.perf_counter()
+    metadata = build_node_metadata(index, stats, pivot_vectors)
+    metadata_ms = (time.perf_counter() - metadata_started) * 1000.0
+    results: list[HybridHivfResult] = []
+    metrics: list[dict[str, Any]] = []
+    latencies: list[float] = []
+    query_payload: dict[str, Any] = {}
+    for query in queries:
+        result = query_hivf_hybrid(
+            index,
+            metadata,
+            query,
+            stats,
+            pivot_vectors,
+        )
+        candidate = result_candidate(result)
+        metric = oracle.quality_metrics(exact_results[query.name], candidate)
+        results.append(result)
+        metrics.append(metric)
+        latencies.append(result.elapsed_ms)
+        for _ in range(max(args.repeats - 1, 0)):
+            latencies.append(
+                query_hivf_hybrid(
+                    index,
+                    metadata,
+                    query,
+                    stats,
+                    pivot_vectors,
+                ).elapsed_ms
+            )
+        query_payload[query.name] = {
+            'elapsed_ms': result.elapsed_ms,
+            'nodes_popped': result.nodes_popped,
+            'leaves_opened': result.leaves_opened,
+            'scored_documents': result.scored_documents,
+            'stop_reason': result.stop_reason,
+            'quality': metric,
+        }
+    summary = aggregate_results(results, metrics, latencies, len(docs))
+    summary.update({
+        'config': {
+            'label': hivf.config_label(config),
+            'branch_factor': config.branch_factor,
+            'max_depth': config.max_depth,
+            'leaf_size': config.leaf_size,
+            'iterations': args.iterations,
+            'hivf_bound_mode': args.hivf_bound_mode,
+            'pivot_count': (
+                int(pivot_vectors.shape[0])
+                if pivot_vectors is not None else 0
+            ),
+        },
+        'metadata': {
+            'hivf_build_ms': index.build_ms,
+            'node_metadata_build_ms': metadata_ms,
+            'nodes_total': index.root.subtree_node_count,
+            'leaves_total': index.root.leaf_count,
+            'normalization': 'fixed_monotonic',
+            'bm25_bound_source': 'node_term_max_metadata',
+            'vector_bound_source': args.hivf_bound_mode,
+        },
+        'queries': query_payload,
+    })
+    return summary
+
+
+def main() -> int:
+    args = parse_args()
+    docs, queries, dataset_name = oracle.load_fixture_jsonl(
+        args.fixture_docs,
+        args.fixture_queries,
+        args.docs,
+        args.query_limit,
+        args.k,
+    )
+    docs, queries, dataset_name, vector_metric = oracle.validate_dataset(
+        docs,
+        queries,
+        dataset_name,
+        args.vector_metric,
+    )
+    stats = oracle.build_bm25_stats(docs)
+    exact_results = {
+        query.name: oracle.fixed_oracle(docs, query, stats, vector_metric)
+        for query in queries
+    }
+    started = time.perf_counter()
+    configs = [
+        run_config(docs, queries, stats, exact_results, config, args)
+        for config in args.configs
+    ]
+    payload: dict[str, Any] = {
+        'run_id': str(uuid.uuid4()),
+        'created_at_unix': time.time(),
+        'elapsed_ms': (time.perf_counter() - started) * 1000.0,
+        'git_commit': git_text(['rev-parse', 'HEAD']),
+        'git_branch': git_text(['branch', '--show-current']),
+        'dataset': oracle.dataset_payload(
+            docs,
+            queries,
+            dataset_name,
+            vector_metric,
+        ),
+        'platform': {
+            'machine': platform.machine(),
+            'processor': platform.processor(),
+            'system': platform.system(),
+            'release': platform.release(),
+            'python': platform.python_version(),
+        },
+        'configs': configs,
+    }
+    write_json(args.output, payload)
+    print(json.dumps({
+        'output': str(args.output),
+        'configs': [
+            {
+                'label': item['config']['label'],
+                'mode': item['config']['hivf_bound_mode'],
+                'query_ms': item['query_ms'],
+                'executor': item['executor'],
+                'quality': item['quality'],
+                'certification': item['certification'],
+            }
+            for item in configs
+        ],
+    }, indent=2, sort_keys=True))
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

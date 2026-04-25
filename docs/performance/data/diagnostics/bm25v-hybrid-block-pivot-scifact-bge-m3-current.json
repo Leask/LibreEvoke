@@ -1,0 +1,215 @@
+{
+  "run_id": "7a94b0a3-614f-4a1a-b330-1ca7e5ebe84a",
+  "git_commit": "e0f127ac2b789e509e189cace132538d629bd756",
+  "branch": "bm25v",
+  "started_at": "2026-04-25T21:20:06.747496+00:00",
+  "host": "Flora",
+  "platform": "macOS-26.5-arm64-arm-64bit-Mach-O",
+  "python": "3.14.4",
+  "postgres_version": null,
+  "dataset": {
+    "name": "beir-scifact-bge-m3",
+    "documents": 500,
+    "active_documents": 500,
+    "deleted_documents": 0,
+    "queries": 25,
+    "vector_dim": 1024,
+    "vector_metric": "l2",
+    "has_filters": false,
+    "has_lexical_queries": true,
+    "has_vector_queries": true,
+    "has_qrels": false,
+    "categories": [
+      "beir:scifact"
+    ],
+    "year_min": 2020,
+    "year_max": 2024
+  },
+  "engine": {
+    "name": "bm25v_oracle_python",
+    "version": "phase3",
+    "parameters": {
+      "bm25_method": "lucene_like",
+      "k1": 1.5,
+      "b": 0.75,
+      "fusion": "weighted_minmax_score",
+      "candidate_ks": [
+        20,
+        50,
+        100
+      ],
+      "repeats": 3,
+      "seed": 20260423,
+      "vector_metric": "l2",
+      "buffered_record_bytes": 64,
+      "topk_heap_entry_bytes": 32,
+      "buffered_workspace_budget_bytes": null,
+      "include_adaptive_window": false,
+      "include_stable_adaptive_window": false,
+      "include_bound_adaptive_window": false,
+      "include_block_bound_executor": false,
+      "include_fixed_block_bound_executor": true,
+      "include_quantized_vector_bound_executor": false,
+      "include_quantized_vector_gate_executor": false,
+      "include_packed_quantized_vector_gate_executor": false,
+      "include_generation_packed_quantized_vector_gate_executor": false,
+      "adaptive_initial_k": 10,
+      "adaptive_max_k": 1000,
+      "adaptive_growth_factor": 2.0,
+      "adaptive_stable_rounds": 1,
+      "block_size": 64,
+      "block_vector_bound_mode": "l2-pivot-ranges",
+      "block_vector_cell_count": 4,
+      "block_vector_pivot_count": 8,
+      "block_vector_subvector_count": 16,
+      "block_partition_mode": "sequential",
+      "quantized_vector_levels": 256,
+      "generation_delta_docs": 32,
+      "include_internal_fusion": false,
+      "include_buffered_internal_fusion": false,
+      "include_fixed_internal_fusion": false
+    }
+  },
+  "build": {
+    "oracle_prepare_ms": 10.758375050500035,
+    "index_bytes": null
+  },
+  "oracle": {
+    "query": {
+      "count": 75,
+      "mean_ms": 30.110903944199283,
+      "p50_ms": 30.223499983549118,
+      "p95_ms": 31.27047514426522,
+      "p99_ms": 31.699060949031267,
+      "qps": 33.21056059469929
+    }
+  },
+  "candidate_windows": {
+    "20": {
+      "query": {
+        "count": 75,
+        "mean_ms": 29.912293332939345,
+        "p50_ms": 29.38050002558157,
+        "p95_ms": 30.836716934572905,
+        "p99_ms": 45.05225159111439,
+        "qps": 33.431070926908916
+      },
+      "quality": {
+        "recall_at_k": 1.0,
+        "topk_overlap": 1.0,
+        "ndcg_at_k": 1.0,
+        "oracle_miss_count": 0.0,
+        "boundary_miss_count": 0.0,
+        "mean_rank_displacement": 0.0,
+        "candidate_count": 33.68,
+        "worst_recall_at_k": 1.0,
+        "queries_with_misses": 0
+      }
+    },
+    "50": {
+      "query": {
+        "count": 75,
+        "mean_ms": 29.51573890944322,
+        "p50_ms": 29.480000026524067,
+        "p95_ms": 30.44099631952122,
+        "p99_ms": 31.863855343544866,
+        "qps": 33.88022922509528
+      },
+      "quality": {
+        "recall_at_k": 1.0,
+        "topk_overlap": 1.0,
+        "ndcg_at_k": 1.0,
+        "oracle_miss_count": 0.0,
+        "boundary_miss_count": 0.0,
+        "mean_rank_displacement": 0.0,
+        "candidate_count": 81.76,
+        "worst_recall_at_k": 1.0,
+        "queries_with_misses": 0
+      }
+    },
+    "100": {
+      "query": {
+        "count": 75,
+        "mean_ms": 29.809371628022443,
+        "p50_ms": 29.55691597890109,
+        "p95_ms": 30.665195680921897,
+        "p99_ms": 41.95448292884978,
+        "qps": 33.54649713783115
+      },
+      "quality": {
+        "recall_at_k": 1.0,
+        "topk_overlap": 1.0,
+        "ndcg_at_k": 1.0,
+        "oracle_miss_count": 0.0,
+        "boundary_miss_count": 0.0,
+        "mean_rank_displacement": 0.0,
+        "candidate_count": 159.48,
+        "worst_recall_at_k": 1.0,
+        "queries_with_misses": 0
+      }
+    }
+  },
+  "fixed_block_bound_executor": {
+    "query": {
+      "count": 75,
+      "mean_ms": 32.53842232438425,
+      "p50_ms": 32.471375016029924,
+      "p95_ms": 33.979583921609446,
+      "p99_ms": 34.33048641891219,
+      "qps": 30.73289755817698
+    },
+    "quality": {
+      "recall_at_k": 1.0,
+      "topk_overlap": 1.0,
+      "ndcg_at_k": 1.0,
+      "oracle_miss_count": 0.0,
+      "boundary_miss_count": 0.0,
+      "mean_rank_displacement": 0.0,
+      "candidate_count": 500.0,
+      "worst_recall_at_k": 1.0,
+      "queries_with_misses": 0
+    },
+    "minmax_quality": {
+      "recall_at_k": 0.752,
+      "topk_overlap": 0.752,
+      "ndcg_at_k": 0.9762694737220536,
+      "oracle_miss_count": 2.48,
+      "boundary_miss_count": 6.44,
+      "mean_rank_displacement": 3.424,
+      "candidate_count": 500.0,
+      "worst_recall_at_k": 0.4,
+      "queries_with_misses": 23
+    },
+    "executor": {
+      "block_size": 64,
+      "mean_blocks_total": 8.0,
+      "mean_blocks_scored": 8.0,
+      "mean_blocks_skipped": 0.0,
+      "mean_scanned_documents": 500.0,
+      "mean_filtered_documents": 500.0,
+      "mean_scored_documents": 500.0,
+      "mean_exact_rerank_count": 500.0,
+      "certified_count": 25,
+      "block_bound_certified_count": 0,
+      "all_blocks_scored_count": 25
+    },
+    "certification": {
+      "certified_count": 25,
+      "certification_failure_count": 0,
+      "certification_rate": 1.0
+    },
+    "metadata": {
+      "block_size": 64,
+      "blocks_total": 8,
+      "build_ms": 370.29295798856765,
+      "normalization": "fixed_monotonic",
+      "bm25_pivot": 8.0,
+      "lexical_bound_source": "block_term_max_metadata",
+      "vector_bound_source": "l2-pivot-ranges",
+      "vector_cell_count": 0,
+      "vector_pivot_count": 8,
+      "vector_subvector_count": 0,
+      "partition_mode": "sequential"
+    }
+  }
+}

@@ -945,6 +945,27 @@ There are two executor shapes:
   keep `pivot_range` as the leading exact-safe selectivity candidate while
   continuing to test it against larger fixtures and hybrid workloads before
   promoting it to the default.
+- the larger 50k/100k vector-only scaling pass keeps that conclusion modest.
+  On GIST1M 50k with `32x3x8`, pivot-range opens `44091.8 / 50000` rows and
+  runs in `10.59ms`, versus centroid/radius `45717.0` rows and `11.00ms`. On
+  100k, pivot-range opens `90570.0 / 100000` rows and runs in `18.12ms`, versus
+  centroid/radius `94286.0` rows and `19.13ms`. The result is consistently
+  positive but still small because the hIVF tree opens most rows. A 50k shape
+  sweep confirms the tradeoff: wider/deeper trees and pivot ranges reduce rows
+  further, but traversal overhead dominates and `32x3x8` remains the fastest
+  shape. The next performance breakthrough should target scheduler/traversal
+  cost or a stronger region layout, not simply more hIVF depth.
+- the first fixed-normalization hybrid hIVF probe is more sobering. On the
+  SciFact+BGE-M3 500-document hybrid fixture, node-level BM25 term upper bounds
+  plus hIVF vector bounds certify exact fixed-oracle results and prune to about
+  `58%` scored documents with the best `16x3x8` shape. However, `pivot_range`
+  opens exactly the same nodes/leaves/documents as centroid/radius and only
+  adds overhead. A block-level `l2-pivot-ranges` hybrid bound scored all 500
+  documents. For hybrid RAG, the useful direction is therefore not just a
+  tighter vector node bound; it needs field/term-aware node layout, better
+  lexical upper bounds, or a source scheduler that can balance lexical and
+  vector evidence without letting one loose component dominate the fused upper
+  bound.
 
 The current storage tradeoff points toward 256-level scalar quantization as
 the first default: on 960-dimensional GIST vectors it uses about `960B` per row
@@ -1031,6 +1052,10 @@ certificate source.
   exact-safe bound during traversal. Current GIST1M 20k benchmarks show this
   is a more promising selectivity/latency tradeoff than quantized boxes, but
   it is still treated as a candidate rather than the default.
+- Add a fixed-normalization hybrid hIVF oracle harness. V1 can now evaluate
+  hIVF node scheduling with node-level BM25 term upper metadata plus vector
+  bounds, then compare against the fixed hybrid oracle. The first SciFact+BGE-M3
+  result shows safe pruning, but not a pivot-specific hybrid win.
 - Keep the segment contract reusable outside benchmark orchestration. V1 now
   has a dedicated Python header/layout writer and validator. The validator
   rejects non-canonical offsets for this version, so the next storage prototype

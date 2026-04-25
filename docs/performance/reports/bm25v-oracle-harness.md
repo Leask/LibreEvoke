@@ -629,6 +629,34 @@ Phase 3 hIVF selectivity sweep:
   engineering default candidate is 8 pivots for `32x3x8`, pending larger
   fixture and hybrid-workload validation.
 
+Phase 3 larger hIVF vector-only scaling:
+
+- 50k scale centroid command: `python3 scripts/benchmark_bm25v_hivf_native_segment.py --fixture-docs /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard_gist50k/gist1m/docs.jsonl --fixture-queries /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard_gist50k/gist1m/queries.jsonl --docs 50000 --query-limit 5 --configs 32x3x8 --iterations 2 --leaf-contiguous --hivf-bound-mode centroid_radius --warmup 2 --repeats 5 --output docs/performance/data/diagnostics/bm25v-hivf-scale-gist1m-50k-centroid-current.json`
+- 50k scale pivot command: `python3 scripts/benchmark_bm25v_hivf_native_segment.py --fixture-docs /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard_gist50k/gist1m/docs.jsonl --fixture-queries /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard_gist50k/gist1m/queries.jsonl --docs 50000 --query-limit 5 --configs 32x3x8 --iterations 2 --leaf-contiguous --hivf-bound-mode pivot_range --hivf-pivot-count 8 --warmup 2 --repeats 5 --output docs/performance/data/diagnostics/bm25v-hivf-scale-gist1m-50k-pivot8-current.json`
+- 100k scale centroid command: `python3 scripts/benchmark_bm25v_hivf_native_segment.py --fixture-docs /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard_gist100k/gist1m/docs.jsonl --fixture-queries /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard_gist100k/gist1m/queries.jsonl --docs 100000 --query-limit 5 --configs 32x3x8 --iterations 2 --leaf-contiguous --hivf-bound-mode centroid_radius --warmup 2 --repeats 5 --output docs/performance/data/diagnostics/bm25v-hivf-scale-gist1m-100k-centroid-current.json`
+- 100k scale pivot command: `python3 scripts/benchmark_bm25v_hivf_native_segment.py --fixture-docs /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard_gist100k/gist1m/docs.jsonl --fixture-queries /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard_gist100k/gist1m/queries.jsonl --docs 100000 --query-limit 5 --configs 32x3x8 --iterations 2 --leaf-contiguous --hivf-bound-mode pivot_range --hivf-pivot-count 8 --warmup 2 --repeats 5 --output docs/performance/data/diagnostics/bm25v-hivf-scale-gist1m-100k-pivot8-current.json`
+- 50k result: centroid `11.00ms` / `45717.0` opened rows; pivot8 `10.59ms` / `44091.8` opened rows.
+- 100k result: centroid `19.13ms` / `94286.0` opened rows; pivot8 `18.12ms` / `90570.0` opened rows.
+- all larger scale rows preserved zero candidate-count, opened-row, and doc-id checksum deltas against the Python reference.
+
+Phase 3 50k hIVF shape sweep:
+
+- command shape: `python3 scripts/benchmark_bm25v_hivf_native_segment.py --fixture-docs /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard_gist50k/gist1m/docs.jsonl --fixture-queries /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard_gist50k/gist1m/queries.jsonl --docs 50000 --query-limit 5 --configs 32x3x8,64x3x8,128x3x8,64x4x4 --iterations 2 --leaf-contiguous --hivf-bound-mode <centroid_radius|pivot_range> --hivf-pivot-count 8 --warmup 2 --repeats 5 --output docs/performance/data/diagnostics/bm25v-hivf-shape-sweep-gist1m-50k-<mode>-current.json`
+- centroid/radius: `32x3x8` is fastest at `11.06ms` / `45717.0` rows; `64x4x4` is most selective at `18.82ms` / `36967.0` rows.
+- pivot-range: `32x3x8` is fastest at `10.49ms` / `44091.8` rows; `128x3x8` is most selective at `18.97ms` / `35256.8` rows.
+- conclusion: stronger shapes reduce opened rows but lose on latency. The current native scheduler is traversal-overhead sensitive; `pivot_range` helps within the same shape, but deeper/wider hIVF is not the next default.
+
+Phase 3 hybrid hIVF probe:
+
+- block pivot command: `python3 scripts/benchmark_bm25v_oracle.py --dataset-mode fixture-jsonl --fixture-docs /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard/beir-scifact-bge-m3/docs.jsonl --fixture-queries /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard/beir-scifact-bge-m3/queries.jsonl --docs 500 --query-limit 25 --candidate-ks 20,50,100 --repeats 3 --include-fixed-block-bound-executor --block-size 64 --block-vector-bound-mode l2-pivot-ranges --block-vector-pivot-count 8 --vector-metric l2 --output-detail summary --output docs/performance/data/diagnostics/bm25v-hybrid-block-pivot-scifact-bge-m3-current.json`
+- hIVF hybrid command shape: `python3 scripts/benchmark_bm25v_hivf_hybrid.py --fixture-docs /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard/beir-scifact-bge-m3/docs.jsonl --fixture-queries /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard/beir-scifact-bge-m3/queries.jsonl --docs 500 --query-limit 25 --configs 16x3x8,32x3x8 --iterations 2 --hivf-bound-mode <centroid_radius|pivot_range> --hivf-pivot-count 8 --repeats 3 --output docs/performance/data/diagnostics/bm25v-hivf-hybrid-scifact-bge-m3-<mode>-current.json`
+- block-level `l2-pivot-ranges` scored all `500 / 500` docs and did not prune, although it remained exact against the fixed oracle.
+- hIVF hybrid centroid/radius `16x3x8`: `19.49ms`, scored `290.6 / 500` docs, recall `1.0`, zero certification failures.
+- hIVF hybrid pivot-range `16x3x8`: `19.96ms`, scored the same `290.6 / 500` docs, recall `1.0`, zero certification failures.
+- hIVF hybrid centroid/radius `32x3x8`: `20.43ms`, scored `316.8 / 500` docs, recall `1.0`, zero certification failures.
+- hIVF hybrid pivot-range `32x3x8`: `20.83ms`, scored the same `316.8 / 500` docs, recall `1.0`, zero certification failures.
+- conclusion: node-level hybrid bounds are useful, but this workload does not show a pivot-specific win. BM25 term-upper looseness dominates enough that the stronger vector bound does not change traversal decisions. Hybrid RAG needs better lexical/field-aware node layout or a fused source scheduler, not only stronger vector geometry.
+
 Phase 3 hIVF large-fixture guard:
 
 - command: `python3 scripts/test_bm25v_hivf_large_guard.py`

@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from typing import Any
+
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+BENCHMARK = REPO_ROOT / 'scripts' / 'benchmark_bm25v_hivf_hybrid.py'
+
+
+def assert_true(value: bool, message: str) -> None:
+    if not value:
+        raise AssertionError(message)
+
+
+def run_benchmark(output: Path, bound_mode: str) -> dict[str, Any]:
+    subprocess.run(
+        [
+            sys.executable,
+            str(BENCHMARK),
+            '--docs',
+            '100',
+            '--query-limit',
+            '3',
+            '--configs',
+            '8x2x8',
+            '--iterations',
+            '1',
+            '--hivf-bound-mode',
+            bound_mode,
+            '--hivf-pivot-count',
+            '4',
+            '--repeats',
+            '1',
+            '--output',
+            str(output),
+        ],
+        cwd=REPO_ROOT,
+        check=True,
+    )
+    return json.loads(output.read_text(encoding='utf-8'))
+
+
+def check_payload(payload: dict[str, Any], bound_mode: str) -> None:
+    assert_true(len(payload['configs']) == 1, 'one config expected')
+    config = payload['configs'][0]
+    assert_true(
+        config['config']['hivf_bound_mode'] == bound_mode,
+        'bound mode should roundtrip',
+    )
+    assert_true(
+        config['quality']['oracle_miss_count'] == 0.0,
+        'hybrid hIVF should match the fixed oracle',
+    )
+    assert_true(
+        config['certification']['certification_failure_count'] == 0,
+        'hybrid hIVF certification should be valid',
+    )
+    assert_true(
+        config['executor']['mean_scored_documents'] < 100.0,
+        'smoke fixture should prune some documents',
+    )
+
+
+def main() -> None:
+    with tempfile.TemporaryDirectory() as temp_dir:
+        temp_path = Path(temp_dir)
+        for bound_mode in ('centroid_radius', 'pivot_range'):
+            payload = run_benchmark(
+                temp_path / f'hivf-hybrid-{bound_mode}.json',
+                bound_mode,
+            )
+            check_payload(payload, bound_mode)
+    print('bm25v hIVF hybrid tests passed')
+
+
+if __name__ == '__main__':
+    main()
