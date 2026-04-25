@@ -840,6 +840,14 @@ best GIST1M 5k run. That makes the V1 physical target clearer:
 - scalar/PQ-style document bounds decide which rows need full-vector rerank;
 - exact vector distance remains the final ranking source.
 
+The first product-quantized exact-gate probe changes the wording above: PQ is
+not automatically a good exact bound. A subvector centroid code plus one
+subvector residual norm is safe, but too loose on GIST1M. It cuts compressed
+scan bytes aggressively, yet still exact-reranks most full vectors. For the
+exact V1 path, scalar per-dimension quantization remains the stronger bound.
+PQ should be treated as either an approximate ANN candidate source or a future
+residual-bound design that stores tighter per-subspace error certificates.
+
 The first credible vector-bound candidate is scalar quantization with a stored
 per-vector reconstruction error. For L2, each compressed vector gives a safe
 per-document lower bound:

@@ -246,6 +246,18 @@ python3 scripts/benchmark_bm25v_hivf_quantized_gate.py \
   --output docs/performance/data/diagnostics/bm25v-hivf-quantized-gate-gist1m-current.json
 ```
 
+Product-quantized exact document gate:
+
+```bash
+python3 scripts/benchmark_bm25v_pq_gate.py \
+  --docs 5000 \
+  --query-limit 5 \
+  --subvector-counts 16,32,64 \
+  --centroids 256 \
+  --iterations 3 \
+  --output docs/performance/data/diagnostics/bm25v-pq-gate-gist1m-current.json
+```
+
 Scalar-level storage tradeoff sweep:
 
 ```bash
@@ -514,6 +526,16 @@ Phase 3 hierarchical IVF plus quantized document gate run:
 - 32x2x8: bounded `4568.2 / 5000` documents with quantized codes, exact-reranked `13.0 / 5000`
 - 32x3x8: bounded `3873.8 / 5000` documents with quantized codes, exact-reranked `13.0 / 5000`
 
+Phase 3 product-quantized exact document gate run:
+
+- command: `python3 scripts/benchmark_bm25v_pq_gate.py --docs 5000 --query-limit 5 --subvector-counts 16,32,64 --centroids 256 --iterations 3 --output docs/performance/data/diagnostics/bm25v-pq-gate-gist1m-current.json`
+- dataset: GIST1M 5k, `960` dimensions, `l2`, `5` queries
+- all tested modes: recall `1.0000`, worst recall `1.0000`, certification
+  failure count `0`
+- 16 subvectors: `80` compressed bytes/record, scans `0.76MB/query`, exact-reranks `4849.0 / 5000`
+- 32 subvectors: `160` compressed bytes/record, scans `1.53MB/query`, exact-reranks `4711.8 / 5000`
+- 64 subvectors: `320` compressed bytes/record, scans `3.05MB/query`, exact-reranks `4467.2 / 5000`
+
 Interpretation:
 
 - The internal-fusion prototype proves the exact top-k contract without fixed
@@ -604,6 +626,12 @@ Interpretation:
   a production estimate because doc bounds are still interpreted in Python; the
   production implication is the separation of costs: subtree pruning reduces
   compressed scan bytes, and quantized doc gates reduce full-vector reads.
+- Product quantization is attractive for storage, but the first exact-gate
+  result is not strong enough. Per-subvector centroid code plus one residual
+  norm is safe, but the lower bound is too loose: it keeps recall exact only by
+  reranking almost every full vector. For exact V1 retrieval, scalar
+  per-dimension quantization remains the stronger bound. PQ can return later as
+  an approximate ANN layer or with more detailed residual bounds.
 - Scalar quantization plus per-vector reconstruction-error bounds is the first
   useful Phase 3 vector-bound candidate. On GIST1M 5k with 256 levels it
   preserved exact fixed-vector top-k with zero certification failures while

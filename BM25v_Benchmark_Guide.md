@@ -309,6 +309,11 @@ Current implementation status:
   certification failures. This is the strongest current V1 physical direction:
   hIVF reduces compressed scan scope, and quantized bounds keep full-vector
   rerank tiny;
+- `scripts/benchmark_bm25v_pq_gate.py` tests product-quantized exact bounds.
+  The first GIST1M 5k run shows a useful negative result: PQ compresses the
+  bound scan to `0.76MB`-`3.05MB` per query, but a safe per-subvector residual
+  norm is too loose and still exact-reranks `4467`-`4849` full vectors. This
+  should not replace scalar quantized bounds for exact V1 retrieval;
 - a scalar-level sweep runner is implemented; on GIST1M 20k all tested levels
   kept zero certification failures, but 32/64/128 levels increased exact
   rerank work to about `2544.0`, `363.2`, and `69.4` rows compared with
