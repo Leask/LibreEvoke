@@ -23,6 +23,7 @@
 #define BM25V_HIVF_HEADER_BYTES 104U
 #define BM25V_HIVF_NODE_BYTES 32U
 #define BM25V_HIVF_METADATA_FLAG_LEAF_CONTIGUOUS 1U
+#define BM25V_HIVF_METADATA_FLAG_QUANTIZED_BOXES 2U
 #define BM25V_HIVF_NODE_FLAG_LEAF 1U
 #define BM25V_HIVF_NODE_FLAG_LEAF_RANGE 2U
 #define BM25V_CANDIDATE_SAMPLE_MAX 16U
@@ -125,12 +126,16 @@ typedef struct segment_view
     const uint8_t *codes;
     bool has_hivf;
     bool hivf_leaf_contiguous;
+    bool hivf_has_quantized_boxes;
     uint32_t hivf_flags;
     bm25v_hivf_header hivf_header;
     const bm25v_hivf_node *hivf_nodes;
     const uint32_t *hivf_child_ids;
     const uint32_t *hivf_leaf_rows;
     const float *hivf_centroids;
+    const uint8_t *hivf_qbox_min_codes;
+    const uint8_t *hivf_qbox_max_codes;
+    const float *hivf_qbox_max_errors;
 } segment_view;
 
 typedef struct row_range
@@ -448,9 +453,14 @@ parse_hivf_metadata(
     uint64_t expected_child_ids_offset = 0;
     uint64_t expected_leaf_rows_offset = 0;
     uint64_t expected_centroids_offset = 0;
+    uint64_t expected_qbox_min_offset = 0;
+    uint64_t expected_qbox_max_offset = 0;
+    uint64_t expected_qbox_errors_offset = 0;
+    uint64_t expected_qbox_bytes = 0;
     uint64_t expected_total = 0;
     uint32_t hivf_flags = 0;
     bool leaf_contiguous = false;
+    bool has_quantized_boxes = false;
     uint32_t i;
 
     if (!segment_hivf_range(&view->header, &offset, &bytes))
@@ -484,6 +494,9 @@ parse_hivf_metadata(
     leaf_contiguous = (
         (hivf_flags & BM25V_HIVF_METADATA_FLAG_LEAF_CONTIGUOUS) != 0
     );
+    has_quantized_boxes = (
+        (hivf_flags & BM25V_HIVF_METADATA_FLAG_QUANTIZED_BOXES) != 0
+    );
     if (leaf_contiguous && header->leaf_row_count != 0)
     {
         fprintf(stderr, "leaf-contiguous hIVF must not store leaf rows\n");
@@ -500,9 +513,25 @@ parse_hivf_metadata(
     expected_centroids_offset = (
         expected_leaf_rows_offset + header->leaf_row_count * sizeof(uint32_t)
     );
-    expected_total = (
+    expected_qbox_min_offset = (
         expected_centroids_offset +
         header->node_count * header->dimensions * sizeof(float)
+    );
+    if (has_quantized_boxes)
+    {
+        expected_qbox_bytes = (
+            header->node_count * header->dimensions * 2ULL +
+            header->node_count * sizeof(float)
+        );
+    }
+    expected_qbox_max_offset = (
+        expected_qbox_min_offset + header->node_count * header->dimensions
+    );
+    expected_qbox_errors_offset = (
+        expected_qbox_max_offset + header->node_count * header->dimensions
+    );
+    expected_total = (
+        expected_qbox_min_offset + expected_qbox_bytes
     );
     if (header->nodes_offset != expected_nodes_offset ||
         header->child_ids_offset != expected_child_ids_offset ||
@@ -520,7 +549,8 @@ parse_hivf_metadata(
         !range_is_valid(bytes, header->leaf_rows_offset,
             header->leaf_row_count * sizeof(uint32_t)) ||
         !range_is_valid(bytes, header->centroids_offset,
-            header->node_count * header->dimensions * sizeof(float)))
+            header->node_count * header->dimensions * sizeof(float)) ||
+        !range_is_valid(bytes, expected_qbox_min_offset, expected_qbox_bytes))
     {
         fprintf(stderr, "hIVF metadata contains invalid offsets\n");
         exit(2);
@@ -529,6 +559,7 @@ parse_hivf_metadata(
     view->has_hivf = true;
     view->hivf_flags = hivf_flags;
     view->hivf_leaf_contiguous = leaf_contiguous;
+    view->hivf_has_quantized_boxes = has_quantized_boxes;
     view->hivf_header = *header;
     view->hivf_nodes = (const bm25v_hivf_node *) (
         data + offset + header->nodes_offset
@@ -542,6 +573,14 @@ parse_hivf_metadata(
     view->hivf_centroids = (const float *) (
         data + offset + header->centroids_offset
     );
+    if (has_quantized_boxes)
+    {
+        view->hivf_qbox_min_codes = data + offset + expected_qbox_min_offset;
+        view->hivf_qbox_max_codes = data + offset + expected_qbox_max_offset;
+        view->hivf_qbox_max_errors = (const float *) (
+            data + offset + expected_qbox_errors_offset
+        );
+    }
 
     for (i = 0; i < header->node_count; i++)
     {
@@ -871,6 +910,7 @@ hivf_node_lower_bound(
     size_t i;
     float sum = 0.0f;
     float distance;
+    float lower_bound;
 
     for (i = 0; i < segment->header.dimensions; i++)
     {
@@ -879,7 +919,47 @@ hivf_node_lower_bound(
         sum += diff * diff;
     }
     distance = sqrtf(sum) - node->radius;
-    return distance > 0.0f ? distance : 0.0f;
+    lower_bound = distance > 0.0f ? distance : 0.0f;
+    if (segment->hivf_has_quantized_boxes)
+    {
+        const uint8_t *min_codes = (
+            segment->hivf_qbox_min_codes +
+            ((size_t) node->node_id * segment->header.dimensions)
+        );
+        const uint8_t *max_codes = (
+            segment->hivf_qbox_max_codes +
+            ((size_t) node->node_id * segment->header.dimensions)
+        );
+        float box_sum = 0.0f;
+        float box_distance;
+
+        for (i = 0; i < segment->header.dimensions; i++)
+        {
+            float lower = segment->mins[i] + ((float) min_codes[i] *
+                segment->steps[i]);
+            float upper = segment->mins[i] + ((float) max_codes[i] *
+                segment->steps[i]);
+            float diff = 0.0f;
+
+            if (query[i] < lower)
+            {
+                diff = lower - query[i];
+            }
+            else if (query[i] > upper)
+            {
+                diff = query[i] - upper;
+            }
+            box_sum += diff * diff;
+        }
+        box_distance = (
+            sqrtf(box_sum) - segment->hivf_qbox_max_errors[node->node_id]
+        );
+        if (box_distance > lower_bound)
+        {
+            lower_bound = box_distance;
+        }
+    }
+    return lower_bound > 0.0f ? lower_bound : 0.0f;
 }
 
 static void
@@ -1640,7 +1720,8 @@ main(int argc, char **argv)
         "\"levels\":%u,\"code_bytes_per_record\":%u,"
         "\"scan_records\":%llu,\"mean_scan_records\":%.3f,"
         "\"scan_mode\":\"%s\",\"subset\":%s,\"hivf\":%s,"
-        "\"hivf_leaf_contiguous\":%s,\"k\":%llu,"
+        "\"hivf_leaf_contiguous\":%s,\"hivf_quantized_boxes\":%s,"
+        "\"k\":%llu,"
         "\"warmup\":%llu,\"repeats\":%llu,",
         (unsigned long long) segment.header.generation_id,
         (unsigned long long) segment.header.base_records,
@@ -1653,6 +1734,7 @@ main(int argc, char **argv)
         subset == NULL ? "false" : "true",
         segment.has_hivf ? "true" : "false",
         segment.hivf_leaf_contiguous ? "true" : "false",
+        segment.hivf_has_quantized_boxes ? "true" : "false",
         (unsigned long long) k,
         (unsigned long long) warmup,
         (unsigned long long) repeats

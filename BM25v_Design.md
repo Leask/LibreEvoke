@@ -919,6 +919,18 @@ There are two executor shapes:
   about `4.44ms` with zero candidate/opened-row/doc-id delta. This is still a
   pre-AM benchmark, but it removes both the Python-generated subset file and
   the second compressed-code scan from the core execution shape.
+- the selectivity tuning pass adds an optional `quantized_box` hIVF node bound:
+  every node can store byte-code min/max ranges plus max reconstruction error,
+  and the executor combines that exact-safe box lower bound with the existing
+  centroid/radius lower bound. This does reduce opened rows, but the current
+  implementation is not the default path because high-dimensional box checks
+  add more traversal cost than they save. On GIST1M 20k, `32x4x4` with
+  `quantized_box` opens about `13211.8 / 20000` rows, but the NEON path takes
+  about `13.36ms`; the lean `32x3x8` centroid/radius path opens more rows but
+  remains much faster. The conclusion is that V1 should keep `quantized_box`
+  as an optional research/diagnostic bound while the next real selectivity
+  step should be residual/PQ-style bounds or a graph/codebook scheduler that
+  avoids per-node 960-dimensional box work.
 
 The current storage tradeoff points toward 256-level scalar quantization as
 the first default: on 960-dimensional GIST vectors it uses about `960B` per row
@@ -994,6 +1006,11 @@ certificate source.
   opened row ranges with the same scalar-quantized gate. The native path
   stores lower bounds during the hIVF distance pass, so the candidate compare
   phase no longer rescans compressed codes.
+- Add optional hIVF quantized-box bounds. V1 can now serialize node-level
+  byte-code min/max ranges and max reconstruction error into the hIVF metadata
+  and use that exact-safe lower bound in the native scheduler. Benchmarks show
+  it improves selectivity but not latency on high-dimensional GIST vectors, so
+  it remains non-default.
 - Keep the segment contract reusable outside benchmark orchestration. V1 now
   has a dedicated Python header/layout writer and validator. The validator
   rejects non-canonical offsets for this version, so the next storage prototype

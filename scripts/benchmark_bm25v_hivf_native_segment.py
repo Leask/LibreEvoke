@@ -27,6 +27,7 @@ DEFAULT_OUTPUT = Path(
     'bm25v-hivf-native-segment-gist1m-current.json'
 )
 DEFAULT_BUILD_DIR = Path('/tmp/psql_bm25s_bm25v_hivf_native_segment')
+QuantizedBoxBounds = dict[int, tuple[hivf.np.ndarray, hivf.np.ndarray, float]]
 
 
 def parse_args() -> argparse.Namespace:
@@ -71,6 +72,12 @@ def parse_args() -> argparse.Namespace:
         '--leaf-contiguous',
         action='store_true',
         help='Write segment records in hIVF leaf order.',
+    )
+    parser.add_argument(
+        '--hivf-bound-mode',
+        choices=('centroid_radius', 'quantized_box'),
+        default='centroid_radius',
+        help='Exact-safe hIVF node lower-bound metadata.',
     )
     parser.add_argument('--cc', default='cc')
     parser.add_argument(
@@ -179,10 +186,69 @@ def topk_upper_push(values: list[float], k: int, value: float) -> None:
         values.pop()
 
 
+def flatten_hivf_nodes(root: Any) -> list[Any]:
+    nodes: list[Any] = []
+
+    def visit(node: Any) -> None:
+        nodes.append(node)
+        for child in node.children:
+            visit(child)
+
+    visit(root)
+    return nodes
+
+
+def build_quantized_box_bounds(
+    index: hivf.HivfIndex,
+    generation: oracle.QuantizedVectorGeneration,
+) -> QuantizedBoxBounds:
+    records = generation.base_index.records
+    bounds: QuantizedBoxBounds = {}
+    for node in flatten_hivf_nodes(index.root):
+        node_codes = hivf.np.asarray(
+            [tuple(records[int(row)].code) for row in node.doc_indices],
+            dtype=hivf.np.float32,
+        )
+        node_errors = [
+            float(records[int(row)].error) for row in node.doc_indices
+        ]
+        bounds[int(node.node_id)] = (
+            node_codes.min(axis=0),
+            node_codes.max(axis=0),
+            max(node_errors),
+        )
+    return bounds
+
+
+def node_lower_bound(
+    node: Any,
+    query_vector: hivf.np.ndarray,
+    generation: oracle.QuantizedVectorGeneration,
+    quantized_box_bounds: QuantizedBoxBounds | None,
+) -> float:
+    lower_bound = hivf.node_lower_bound(node, query_vector)
+    if quantized_box_bounds is None:
+        return lower_bound
+
+    min_codes, max_codes, max_error = quantized_box_bounds[int(node.node_id)]
+    mins = hivf.np.asarray(generation.base_index.mins, dtype=hivf.np.float32)
+    steps = hivf.np.asarray(generation.base_index.steps, dtype=hivf.np.float32)
+    box_min = mins + min_codes * steps
+    box_max = mins + max_codes * steps
+    deltas = hivf.np.where(
+        query_vector < box_min,
+        box_min - query_vector,
+        hivf.np.where(query_vector > box_max, query_vector - box_max, 0.0),
+    )
+    box_lower = max(0.0, float(hivf.np.linalg.norm(deltas)) - max_error)
+    return max(lower_bound, box_lower)
+
+
 def python_hivf_upper_gate_reference(
     index: hivf.HivfIndex,
     generation: oracle.QuantizedVectorGeneration,
     query: oracle.QuerySpec,
+    quantized_box_bounds: QuantizedBoxBounds | None = None,
 ) -> dict[str, Any]:
     query_vector = hivf.np.asarray(query.query_vector, dtype=hivf.np.float32)
     frontier: list[tuple[float, int, Any]] = []
@@ -190,7 +256,12 @@ def python_hivf_upper_gate_reference(
     heapq.heappush(
         frontier,
         (
-            hivf.node_lower_bound(index.root, query_vector),
+            node_lower_bound(
+                index.root,
+                query_vector,
+                generation,
+                quantized_box_bounds,
+            ),
             next_id,
             index.root,
         ),
@@ -212,7 +283,12 @@ def python_hivf_upper_gate_reference(
                 heapq.heappush(
                     frontier,
                     (
-                        hivf.node_lower_bound(child, query_vector),
+                        node_lower_bound(
+                            child,
+                            query_vector,
+                            generation,
+                            quantized_box_bounds,
+                        ),
                         next_id,
                         child,
                     ),
@@ -369,6 +445,11 @@ def run_config(
         segment_path,
         hivf_index=index,
         leaf_contiguous=args.leaf_contiguous,
+        hivf_quantized_boxes=args.hivf_bound_mode == 'quantized_box',
+    )
+    quantized_box_bounds = (
+        build_quantized_box_bounds(index, generation)
+        if args.hivf_bound_mode == 'quantized_box' else None
     )
     query_payloads: list[dict[str, Any]] = []
     native_results: list[dict[str, Any]] = []
@@ -379,7 +460,12 @@ def run_config(
 
     for query_index, query in enumerate(queries):
         segment_format.write_query_vector(query, query_path)
-        reference = python_hivf_upper_gate_reference(index, generation, query)
+        reference = python_hivf_upper_gate_reference(
+            index,
+            generation,
+            query,
+            quantized_box_bounds,
+        )
         native = run_native_segment(binary, segment_path, query_path, args)
         native_results.append(native)
         scalar = native['scalar']
@@ -422,12 +508,14 @@ def run_config(
             'max_depth': config.max_depth,
             'leaf_size': config.leaf_size,
             'iterations': args.iterations,
+            'hivf_bound_mode': args.hivf_bound_mode,
         },
         'metadata': {
             'hivf_build_ms': index.build_ms,
             'nodes_total': index.root.subtree_node_count,
             'leaves_total': index.root.leaf_count,
             'leaf_contiguous': args.leaf_contiguous,
+            'quantized_boxes': args.hivf_bound_mode == 'quantized_box',
             'segment': header.to_dict(),
         },
         'native_aggregate': aggregate_native(native_results),

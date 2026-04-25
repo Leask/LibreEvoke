@@ -25,6 +25,7 @@ HIVF_NODE_FORMAT = '<IIIIIIfI'
 HIVF_HEADER_BYTES = struct.calcsize(HIVF_HEADER_FORMAT)
 HIVF_NODE_BYTES = struct.calcsize(HIVF_NODE_FORMAT)
 HIVF_METADATA_FLAG_LEAF_CONTIGUOUS = 1
+HIVF_METADATA_FLAG_QUANTIZED_BOXES = 2
 HIVF_NODE_FLAG_LEAF = 1
 HIVF_NODE_FLAG_LEAF_RANGE = 2
 
@@ -77,12 +78,23 @@ class HivfMetadataHeader:
     def leaf_contiguous(self) -> bool:
         return (self.flags & HIVF_METADATA_FLAG_LEAF_CONTIGUOUS) != 0
 
+    @property
+    def has_quantized_boxes(self) -> bool:
+        return (self.flags & HIVF_METADATA_FLAG_QUANTIZED_BOXES) != 0
+
     def to_dict(self) -> dict[str, int | str | bool]:
+        centroid_bytes = self.node_count * self.dimensions * 4
+        qbox_bytes = (
+            (self.node_count * self.dimensions * 2) +
+            (self.node_count * 4)
+            if self.has_quantized_boxes else 0
+        )
         return {
             'format': 'bm25v_hivf_metadata_v1',
             'version': self.version,
             'flags': self.flags,
             'leaf_contiguous': self.leaf_contiguous,
+            'has_quantized_boxes': self.has_quantized_boxes,
             'header_bytes': self.header_bytes,
             'node_bytes': self.node_bytes,
             'node_count': self.node_count,
@@ -94,6 +106,9 @@ class HivfMetadataHeader:
             'child_ids_offset': self.child_ids_offset,
             'leaf_rows_offset': self.leaf_rows_offset,
             'centroids_offset': self.centroids_offset,
+            'centroids_bytes': centroid_bytes,
+            'quantized_boxes_offset': self.centroids_offset + centroid_bytes,
+            'quantized_boxes_bytes': qbox_bytes,
             'total_bytes': self.total_bytes,
         }
 
@@ -505,13 +520,18 @@ def pack_hivf_metadata(
     base_records: int,
     row_map: dict[int, int] | None = None,
     leaf_contiguous: bool = False,
+    quantized_index: Any | None = None,
 ) -> bytes:
     nodes = flatten_hivf_nodes(hivf_index.root)
     child_ids: list[int] = []
     leaf_rows: list[int] = []
     metadata_nodes: list[HivfMetadataNode] = []
     centroids: list[float] = []
+    qbox_min_codes: bytearray = bytearray()
+    qbox_max_codes: bytearray = bytearray()
+    qbox_max_errors: list[float] = []
     reserved = bytearray(24)
+    include_qbox = quantized_index is not None
 
     if leaf_contiguous:
         struct.pack_into(
@@ -519,6 +539,14 @@ def pack_hivf_metadata(
             reserved,
             0,
             HIVF_METADATA_FLAG_LEAF_CONTIGUOUS,
+        )
+    if include_qbox:
+        flags = struct.unpack('<I', reserved[:4])[0]
+        struct.pack_into(
+            '<I',
+            reserved,
+            0,
+            flags | HIVF_METADATA_FLAG_QUANTIZED_BOXES,
         )
 
     for node in nodes:
@@ -559,6 +587,22 @@ def pack_hivf_metadata(
         if len(centroid) != dimensions:
             raise ValueError('hIVF centroid dimension mismatch')
         centroids.extend(centroid)
+        if include_qbox:
+            node_records = [
+                quantized_index.records[int(index)]
+                for index in node.doc_indices
+            ]
+            if len(node_records) != node.doc_indices.size:
+                raise ValueError('hIVF quantized box record mismatch')
+            code_columns = list(zip(
+                *(record.code for record in node_records),
+                strict=True,
+            ))
+            if len(code_columns) != dimensions:
+                raise ValueError('hIVF quantized box dimension mismatch')
+            qbox_min_codes.extend(min(column) for column in code_columns)
+            qbox_max_codes.extend(max(column) for column in code_columns)
+            qbox_max_errors.append(max(record.error for record in node_records))
         metadata_nodes.append(HivfMetadataNode(
             node_id=node_id,
             depth=int(node.depth),
@@ -574,7 +618,13 @@ def pack_hivf_metadata(
     child_ids_offset = nodes_offset + len(metadata_nodes) * HIVF_NODE_BYTES
     leaf_rows_offset = child_ids_offset + len(child_ids) * 4
     centroids_offset = leaf_rows_offset + len(leaf_rows) * 4
-    total_bytes = centroids_offset + len(centroids) * 4
+    quantized_boxes_offset = centroids_offset + len(centroids) * 4
+    total_bytes = (
+        quantized_boxes_offset +
+        len(qbox_min_codes) +
+        len(qbox_max_codes) +
+        len(qbox_max_errors) * 4
+    )
     header = HivfMetadataHeader(
         magic=HIVF_MAGIC,
         version=HIVF_VERSION,
@@ -598,6 +648,9 @@ def pack_hivf_metadata(
         struct.pack(f'<{len(child_ids)}I', *child_ids) if child_ids else b'',
         struct.pack(f'<{len(leaf_rows)}I', *leaf_rows) if leaf_rows else b'',
         pack_float32(centroids),
+        bytes(qbox_min_codes),
+        bytes(qbox_max_codes),
+        pack_float32(qbox_max_errors),
     ))
 
 
@@ -647,8 +700,15 @@ def validate_hivf_metadata_blob(
     expected_centroids_offset = (
         expected_leaf_rows_offset + header.leaf_row_count * 4
     )
-    expected_total = (
+    expected_qbox_offset = (
         expected_centroids_offset + header.node_count * dimensions * 4
+    )
+    expected_qbox_bytes = (
+        (header.node_count * dimensions * 2) + (header.node_count * 4)
+        if header.has_quantized_boxes else 0
+    )
+    expected_total = (
+        expected_qbox_offset + expected_qbox_bytes
     )
     if (
         header.nodes_offset != expected_nodes_offset or
@@ -664,6 +724,7 @@ def validate_hivf_metadata_blob(
         (header.child_ids_offset, header.child_count * 4),
         (header.leaf_rows_offset, header.leaf_row_count * 4),
         (header.centroids_offset, header.node_count * dimensions * 4),
+        (expected_qbox_offset, expected_qbox_bytes),
     ]
     for local_offset, length in ranges:
         if not range_is_valid(byte_size, local_offset, length):
@@ -801,6 +862,7 @@ def write_generation_segment(
     block_size: int = DEFAULT_BLOCK_SIZE,
     hivf_index: Any | None = None,
     leaf_contiguous: bool = False,
+    hivf_quantized_boxes: bool = False,
 ) -> SegmentHeader:
     index = generation.base_index
     source_records = list(index.records)
@@ -823,6 +885,7 @@ def write_generation_segment(
             len(records),
             row_map,
             leaf_contiguous=leaf_contiguous,
+            quantized_index=index if hivf_quantized_boxes else None,
         )
         if hivf_index is not None else b''
     )

@@ -198,6 +198,40 @@ def test_segment_header_roundtrip_with_leaf_contiguous_hivf() -> None:
         )
 
 
+def test_segment_header_roundtrip_with_quantized_box_hivf() -> None:
+    generation = small_generation()
+    config = hivf.HivfConfig(branch_factor=2, max_depth=2, leaf_size=1)
+    index = hivf.build_hivf_index(
+        [record.doc for record in generation.base_index.records],
+        config,
+        iterations=1,
+    )
+    with tempfile.TemporaryDirectory() as temp_dir:
+        path = Path(temp_dir) / 'generation.bm25vseg'
+        segment_format.write_generation_segment(
+            generation,
+            path,
+            hivf_index=index,
+            leaf_contiguous=True,
+            hivf_quantized_boxes=True,
+        )
+        summary = segment_format.segment_file_summary(path)
+
+        assert_true(
+            summary['hivf_metadata']['has_quantized_boxes'] is True,
+            'quantized-box hIVF metadata flag',
+        )
+        assert_true(
+            summary['hivf_metadata']['quantized_boxes_bytes'] > 0,
+            'quantized-box hIVF metadata bytes',
+        )
+        assert_true(
+            summary['hivf_metadata']['total_bytes'] ==
+            summary['payload_offsets']['hivf_metadata_bytes'],
+            'quantized-box hIVF metadata total bytes',
+        )
+
+
 def main() -> None:
     test_segment_header_roundtrip()
     test_segment_summary_reports_storage_ratio()
@@ -206,6 +240,7 @@ def main() -> None:
     test_segment_header_validation_rejects_oversized_block()
     test_segment_header_roundtrip_with_hivf_metadata()
     test_segment_header_roundtrip_with_leaf_contiguous_hivf()
+    test_segment_header_roundtrip_with_quantized_box_hivf()
     print('bm25v segment format tests passed')
 
 

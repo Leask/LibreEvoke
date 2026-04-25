@@ -603,6 +603,28 @@ Phase 3 native hIVF traversal with a real GIST1M 20k fixture:
 - opened-row count delta against the Python hIVF upper-gate reference: `0`
 - candidate doc-id sum/xor delta against the Python reference: `0`
 
+Phase 3 hIVF selectivity sweep:
+
+- 5k centroid/radius command: `python3 scripts/benchmark_bm25v_hivf_native_segment.py --docs 5000 --query-limit 5 --configs 16x3x8,32x3x8,64x3x8,32x4x4,64x4x4 --iterations 2 --leaf-contiguous --warmup 2 --repeats 5 --output docs/performance/data/diagnostics/bm25v-hivf-selectivity-sweep-gist1m-5k-centroid-current.json`
+- 5k quantized-box command: `python3 scripts/benchmark_bm25v_hivf_native_segment.py --docs 5000 --query-limit 5 --configs 16x3x8,32x3x8,64x3x8,32x4x4,64x4x4 --iterations 2 --leaf-contiguous --hivf-bound-mode quantized_box --warmup 2 --repeats 5 --output docs/performance/data/diagnostics/bm25v-hivf-selectivity-sweep-gist1m-5k-current.json`
+- 20k centroid/radius command: `python3 scripts/benchmark_bm25v_hivf_native_segment.py --fixture-docs /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard_gist20k/gist1m/docs.jsonl --fixture-queries /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard_gist20k/gist1m/queries.jsonl --docs 20000 --query-limit 5 --configs 32x3x8,64x3x8,128x3x4,256x3x4 --iterations 2 --leaf-contiguous --warmup 2 --repeats 5 --output docs/performance/data/diagnostics/bm25v-hivf-selectivity-sweep-gist1m-20k-current.json`
+- 20k quantized-box command: `python3 scripts/benchmark_bm25v_hivf_native_segment.py --fixture-docs /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard_gist20k/gist1m/docs.jsonl --fixture-queries /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard_gist20k/gist1m/queries.jsonl --docs 20000 --query-limit 5 --configs 32x3x8,32x4x4 --iterations 2 --leaf-contiguous --hivf-bound-mode quantized_box --warmup 2 --repeats 5 --output docs/performance/data/diagnostics/bm25v-hivf-selectivity-sweep-gist1m-20k-qbox-current.json`
+- 5k centroid/radius best latency among this sweep: `16x3x8`, `1.32ms`, `4534.0 / 5000` opened rows.
+- 5k quantized-box best selectivity among this sweep: `32x4x4`, `4.07ms`, `3100.0 / 5000` opened rows.
+- 20k centroid/radius best latency among this sweep: `32x3x8`, `5.03ms`, `17866.6 / 20000` opened rows.
+- 20k centroid/radius best selectivity among this sweep: `64x3x8`, `7.52ms`, `15258.6 / 20000` opened rows.
+- 20k quantized-box best selectivity among this sweep: `32x4x4`, `13.36ms`, `13211.8 / 20000` opened rows.
+- all sweep rows preserved zero candidate-count, opened-row, and doc-id checksum deltas against the Python reference.
+- conclusion: `quantized_box` is exact-safe and useful as a diagnostic bound, but not yet a production default because high-dimensional box evaluation costs more than the saved compressed-code rows on GIST1M.
+
+Phase 3 hIVF large-fixture guard:
+
+- command: `python3 scripts/test_bm25v_hivf_large_guard.py`
+- datasets: real GIST1M 20k and 50k fixtures, `960` dimensions, `l2`, `3` queries per scale
+- 20k guard: `32x3x8`, C NEON `4.25ms`, `18146.3 / 20000` opened rows, `24.3` mean candidates
+- 50k guard: `32x3x8`, C NEON `9.58ms`, `46531.0 / 50000` opened rows, `38.0` mean candidates
+- both guards preserved zero candidate-count, opened-row, and doc-id checksum deltas.
+
 Phase 3 product-quantized exact document gate run:
 
 - command: `python3 scripts/benchmark_bm25v_pq_gate.py --docs 5000 --query-limit 5 --subvector-counts 16,32,64 --centroids 256 --iterations 3 --output docs/performance/data/diagnostics/bm25v-pq-gate-gist1m-current.json`

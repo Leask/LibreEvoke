@@ -31,6 +31,8 @@ def run_benchmark(output: Path) -> dict[str, Any]:
             '--configs',
             '8x2x16',
             '--leaf-contiguous',
+            '--hivf-bound-mode',
+            'quantized_box',
             '--warmup',
             '1',
             '--repeats',
@@ -74,6 +76,10 @@ def main() -> None:
     assert_true(
         query['native']['hivf_leaf_contiguous'] is True,
         'C executor must report leaf-contiguous hIVF metadata',
+    )
+    assert_true(
+        query['native']['hivf_quantized_boxes'] is True,
+        'C executor must report quantized-box hIVF metadata',
     )
     assert_true(
         query['native']['scalar']['mean_upper_ms'] == 0.0,
