@@ -22,7 +22,10 @@
 #define BM25V_HIVF_MAGIC "BM25VH1"
 #define BM25V_HIVF_HEADER_BYTES 104U
 #define BM25V_HIVF_NODE_BYTES 32U
+#define BM25V_HIVF_METADATA_FLAG_LEAF_CONTIGUOUS 1U
 #define BM25V_HIVF_NODE_FLAG_LEAF 1U
+#define BM25V_HIVF_NODE_FLAG_LEAF_RANGE 2U
+#define BM25V_CANDIDATE_SAMPLE_MAX 16U
 
 typedef struct bm25v_segment_header
 {
@@ -97,6 +100,13 @@ typedef struct bench_result
     double checksum;
     uint64_t scan_bytes_per_query;
     uint64_t full_vector_bytes_per_query;
+    uint64_t candidate_row_id_sum;
+    uint64_t candidate_row_id_xor;
+    uint64_t candidate_doc_id_sum;
+    uint64_t candidate_doc_id_xor;
+    size_t candidate_sample_count;
+    uint32_t candidate_sample_rows[BM25V_CANDIDATE_SAMPLE_MAX];
+    uint64_t candidate_sample_doc_ids[BM25V_CANDIDATE_SAMPLE_MAX];
 } bench_result;
 
 typedef struct node_frontier_item
@@ -114,6 +124,8 @@ typedef struct segment_view
     const uint64_t *doc_ids;
     const uint8_t *codes;
     bool has_hivf;
+    bool hivf_leaf_contiguous;
+    uint32_t hivf_flags;
     bm25v_hivf_header hivf_header;
     const bm25v_hivf_node *hivf_nodes;
     const uint32_t *hivf_child_ids;
@@ -121,13 +133,45 @@ typedef struct segment_view
     const float *hivf_centroids;
 } segment_view;
 
+typedef struct row_range
+{
+    uint32_t start;
+    uint32_t count;
+    size_t lower_offset;
+} row_range;
+
+typedef struct candidate_stats
+{
+    uint64_t row_id_sum;
+    uint64_t row_id_xor;
+    uint64_t doc_id_sum;
+    uint64_t doc_id_xor;
+    size_t sample_count;
+    uint32_t sample_rows[BM25V_CANDIDATE_SAMPLE_MAX];
+    uint64_t sample_doc_ids[BM25V_CANDIDATE_SAMPLE_MAX];
+} candidate_stats;
+
+typedef struct hivf_candidate_source
+{
+    const uint32_t *rows;
+    const row_range *ranges;
+    const float *lowers;
+    size_t count;
+    size_t range_count;
+    bool range_mode;
+} hivf_candidate_source;
+
 typedef struct scan_workspace
 {
     node_frontier_item *frontier;
     uint32_t *rows;
+    row_range *ranges;
+    float *lowers;
     float *topk;
     size_t frontier_capacity;
     size_t row_capacity;
+    size_t range_capacity;
+    size_t lower_capacity;
     size_t topk_capacity;
 } scan_workspace;
 
@@ -205,6 +249,56 @@ checked_malloc(size_t bytes)
         exit(2);
     }
     return ptr;
+}
+
+static void
+candidate_stats_reset(candidate_stats *stats)
+{
+    memset(stats, 0, sizeof(*stats));
+}
+
+static void
+candidate_stats_add(
+    candidate_stats *stats,
+    uint32_t row,
+    uint64_t doc_id
+)
+{
+    stats->row_id_sum += (uint64_t) row;
+    stats->row_id_xor ^= (uint64_t) row;
+    stats->doc_id_sum += doc_id;
+    stats->doc_id_xor ^= doc_id;
+    if (stats->sample_count < BM25V_CANDIDATE_SAMPLE_MAX)
+    {
+        size_t index = stats->sample_count;
+
+        stats->sample_rows[index] = row;
+        stats->sample_doc_ids[index] = doc_id;
+        stats->sample_count += 1;
+    }
+}
+
+static void
+bench_result_set_candidate_stats(
+    bench_result *result,
+    const candidate_stats *stats
+)
+{
+    result->candidate_row_id_sum = stats->row_id_sum;
+    result->candidate_row_id_xor = stats->row_id_xor;
+    result->candidate_doc_id_sum = stats->doc_id_sum;
+    result->candidate_doc_id_xor = stats->doc_id_xor;
+    result->candidate_sample_count = stats->sample_count;
+    memcpy(
+        result->candidate_sample_rows,
+        stats->sample_rows,
+        sizeof(result->candidate_sample_rows)
+    );
+    memcpy(
+        result->candidate_sample_doc_ids,
+        stats->sample_doc_ids,
+        sizeof(result->candidate_sample_doc_ids)
+    );
 }
 
 static bool
@@ -355,6 +449,8 @@ parse_hivf_metadata(
     uint64_t expected_leaf_rows_offset = 0;
     uint64_t expected_centroids_offset = 0;
     uint64_t expected_total = 0;
+    uint32_t hivf_flags = 0;
+    bool leaf_contiguous = false;
     uint32_t i;
 
     if (!segment_hivf_range(&view->header, &offset, &bytes))
@@ -382,6 +478,15 @@ parse_hivf_metadata(
         header->total_bytes != bytes)
     {
         fprintf(stderr, "hIVF metadata shape is invalid\n");
+        exit(2);
+    }
+    memcpy(&hivf_flags, header->reserved, sizeof(hivf_flags));
+    leaf_contiguous = (
+        (hivf_flags & BM25V_HIVF_METADATA_FLAG_LEAF_CONTIGUOUS) != 0
+    );
+    if (leaf_contiguous && header->leaf_row_count != 0)
+    {
+        fprintf(stderr, "leaf-contiguous hIVF must not store leaf rows\n");
         exit(2);
     }
 
@@ -422,6 +527,8 @@ parse_hivf_metadata(
     }
 
     view->has_hivf = true;
+    view->hivf_flags = hivf_flags;
+    view->hivf_leaf_contiguous = leaf_contiguous;
     view->hivf_header = *header;
     view->hivf_nodes = (const bm25v_hivf_node *) (
         data + offset + header->nodes_offset
@@ -442,11 +549,24 @@ parse_hivf_metadata(
         uint32_t j;
 
         if (node->node_id != i ||
-            node->child_offset + node->child_count > header->child_count ||
-            node->leaf_row_offset + node->leaf_row_count >
-                header->leaf_row_count)
+            node->child_offset + node->child_count > header->child_count)
         {
             fprintf(stderr, "hIVF node table is invalid\n");
+            exit(2);
+        }
+        if (leaf_contiguous)
+        {
+            if (node->leaf_row_offset + node->leaf_row_count >
+                view->header.base_records)
+            {
+                fprintf(stderr, "hIVF node leaf range is invalid\n");
+                exit(2);
+            }
+        }
+        else if (node->leaf_row_offset + node->leaf_row_count >
+            header->leaf_row_count)
+        {
+            fprintf(stderr, "hIVF node leaf row table range is invalid\n");
             exit(2);
         }
         for (j = 0; j < node->child_count; j++)
@@ -458,6 +578,10 @@ parse_hivf_metadata(
                 fprintf(stderr, "hIVF child id is invalid\n");
                 exit(2);
             }
+        }
+        if (leaf_contiguous)
+        {
+            continue;
         }
         for (j = 0; j < node->leaf_row_count; j++)
         {
@@ -696,13 +820,26 @@ scan_workspace_init(
     workspace->frontier_capacity = (
         segment->has_hivf ? segment->hivf_header.node_count : 1
     );
-    workspace->row_capacity = (size_t) segment->header.base_records;
+    workspace->row_capacity = (
+        segment->has_hivf && segment->hivf_leaf_contiguous ?
+        1 : (size_t) segment->header.base_records
+    );
+    workspace->range_capacity = (
+        segment->has_hivf ? segment->hivf_header.node_count : 1
+    );
+    workspace->lower_capacity = (size_t) segment->header.base_records;
     workspace->topk_capacity = k;
     workspace->frontier = checked_malloc(
         workspace->frontier_capacity * sizeof(*workspace->frontier)
     );
     workspace->rows = checked_malloc(
         workspace->row_capacity * sizeof(*workspace->rows)
+    );
+    workspace->ranges = checked_malloc(
+        workspace->range_capacity * sizeof(*workspace->ranges)
+    );
+    workspace->lowers = checked_malloc(
+        workspace->lower_capacity * sizeof(*workspace->lowers)
     );
     workspace->topk = checked_malloc(
         workspace->topk_capacity * sizeof(*workspace->topk)
@@ -714,6 +851,8 @@ scan_workspace_free(scan_workspace *workspace)
 {
     free(workspace->frontier);
     free(workspace->rows);
+    free(workspace->ranges);
+    free(workspace->lowers);
     free(workspace->topk);
     memset(workspace, 0, sizeof(*workspace));
 }
@@ -819,22 +958,25 @@ frontier_pop(node_frontier_item *items, size_t *count)
     return result;
 }
 
-static const uint32_t *
-build_hivf_subset(
+static bool
+build_hivf_candidate_source(
     const segment_view *segment,
     const float *query,
     size_t k,
     distance_fn distance,
     scan_workspace *workspace,
-    size_t *count_out,
+    hivf_candidate_source *source_out,
     float *gate_out
 )
 {
     node_frontier_item *frontier = workspace->frontier;
     uint32_t *rows = workspace->rows;
+    row_range *ranges = workspace->ranges;
+    float *lowers = workspace->lowers;
     float *topk = workspace->topk;
     size_t frontier_count = 0;
     size_t row_count = 0;
+    size_t range_count = 0;
     size_t topk_count = 0;
     size_t dim = segment->header.dimensions;
     size_t stride = segment->header.code_bytes_per_record;
@@ -893,7 +1035,11 @@ build_hivf_subset(
 
         for (i = 0; i < node->leaf_row_count; i++)
         {
-            uint32_t row = segment->hivf_leaf_rows[node->leaf_row_offset + i];
+            uint32_t row = (
+                segment->hivf_leaf_contiguous ?
+                node->leaf_row_offset + i :
+                segment->hivf_leaf_rows[node->leaf_row_offset + i]
+            );
             const uint8_t *code = segment->codes + ((size_t) row * stride);
             float approx = distance(
                 code,
@@ -903,13 +1049,41 @@ build_hivf_subset(
                 dim
             );
             float upper = approx + segment->errors[row];
+            float lower = approx - segment->errors[row];
 
-            if (row_count >= workspace->row_capacity)
+            if (lower < 0.0f)
             {
-                fprintf(stderr, "hIVF row subset overflow\n");
+                lower = 0.0f;
+            }
+            if (row_count >= workspace->lower_capacity)
+            {
+                fprintf(stderr, "hIVF lower-bound buffer overflow\n");
                 exit(2);
             }
-            rows[row_count] = row;
+            if (!segment->hivf_leaf_contiguous)
+            {
+                if (row_count >= workspace->row_capacity)
+                {
+                    fprintf(stderr, "hIVF row subset overflow\n");
+                    exit(2);
+                }
+                rows[row_count] = row;
+            }
+            if (segment->hivf_leaf_contiguous && i == 0)
+            {
+                if (range_count >= workspace->range_capacity)
+                {
+                    fprintf(stderr, "hIVF range subset overflow\n");
+                    exit(2);
+                }
+                ranges[range_count] = (row_range) {
+                    .start = node->leaf_row_offset,
+                    .count = node->leaf_row_count,
+                    .lower_offset = row_count,
+                };
+                range_count += 1;
+            }
+            lowers[row_count] = lower;
             row_count += 1;
             topk_upper_push(topk, &topk_count, k, upper);
         }
@@ -920,9 +1094,16 @@ build_hivf_subset(
         fprintf(stderr, "hIVF traversal produced no rows\n");
         exit(2);
     }
-    *count_out = row_count;
+    *source_out = (hivf_candidate_source) {
+        .rows = rows,
+        .ranges = ranges,
+        .lowers = lowers,
+        .count = row_count,
+        .range_count = range_count,
+        .range_mode = segment->hivf_leaf_contiguous,
+    };
     *gate_out = topk_upper_gate(topk, topk_count);
-    return rows;
+    return true;
 }
 
 static size_t
@@ -939,7 +1120,8 @@ scan_upper_gate_once(
     float *gate_out,
     double *checksum_out,
     uint64_t *upper_ns_out,
-    uint64_t *lower_ns_out
+    uint64_t *lower_ns_out,
+    candidate_stats *stats_out
 )
 {
     float *topk = workspace->topk;
@@ -955,6 +1137,7 @@ scan_upper_gate_once(
 
     *upper_ns_out = 0;
     *lower_ns_out = 0;
+    candidate_stats_reset(stats_out);
     if (has_preset_gate)
     {
         gate = preset_gate;
@@ -1011,11 +1194,14 @@ scan_upper_gate_once(
         }
         if (lower <= gate)
         {
+            uint64_t doc_id = segment->doc_ids[row];
+
             candidates += 1;
             checksum += (
                 (double) lower +
-                ((double) segment->doc_ids[row] * 0.0000001)
+                ((double) doc_id * 0.0000001)
             );
+            candidate_stats_add(stats_out, (uint32_t) row, doc_id);
         }
     }
     if (!mono_now_ns(&finished_ns) || finished_ns < started_ns)
@@ -1025,6 +1211,84 @@ scan_upper_gate_once(
     *lower_ns_out = finished_ns - started_ns;
 
     *gate_out = gate;
+    *checksum_out = checksum;
+    return candidates;
+}
+
+static size_t
+scan_hivf_lower_gate_once(
+    const segment_view *segment,
+    const hivf_candidate_source *source,
+    float gate,
+    double *checksum_out,
+    uint64_t *lower_ns_out,
+    candidate_stats *stats_out
+)
+{
+    size_t candidates = 0;
+    double checksum = 0.0;
+    uint64_t started_ns = 0;
+    uint64_t finished_ns = 0;
+    size_t index = 0;
+
+    *lower_ns_out = 0;
+    candidate_stats_reset(stats_out);
+    if (!mono_now_ns(&started_ns))
+    {
+        return 0;
+    }
+    if (source->range_mode)
+    {
+        size_t range_index;
+
+        for (range_index = 0; range_index < source->range_count; range_index++)
+        {
+            const row_range *range = source->ranges + range_index;
+            uint32_t offset;
+
+            for (offset = 0; offset < range->count; offset++)
+            {
+                size_t lower_index = range->lower_offset + offset;
+                uint32_t row = range->start + offset;
+                float lower = source->lowers[lower_index];
+
+                if (lower <= gate)
+                {
+                    uint64_t doc_id = segment->doc_ids[row];
+
+                    candidates += 1;
+                    checksum += (
+                        (double) lower + ((double) doc_id * 0.0000001)
+                    );
+                    candidate_stats_add(stats_out, row, doc_id);
+                }
+            }
+        }
+    }
+    else
+    {
+        for (index = 0; index < source->count; index++)
+        {
+            uint32_t row = source->rows[index];
+            float lower = source->lowers[index];
+
+            if (lower <= gate)
+            {
+                uint64_t doc_id = segment->doc_ids[row];
+
+                candidates += 1;
+                checksum += (
+                    (double) lower + ((double) doc_id * 0.0000001)
+                );
+                candidate_stats_add(stats_out, row, doc_id);
+            }
+        }
+    }
+    if (!mono_now_ns(&finished_ns) || finished_ns < started_ns)
+    {
+        return 0;
+    }
+    *lower_ns_out = finished_ns - started_ns;
     *checksum_out = checksum;
     return candidates;
 }
@@ -1054,8 +1318,10 @@ run_scan_benchmark(
     double total_scan_records = 0.0;
     double checksum = 0.0;
     size_t last_candidates = 0;
+    candidate_stats last_stats;
     scan_workspace workspace;
 
+    candidate_stats_reset(&last_stats);
     scan_workspace_init(&workspace, segment, k);
 
     for (iter = 0; iter < warmup + repeats; iter++)
@@ -1065,13 +1331,15 @@ run_scan_benchmark(
         size_t candidates;
         size_t iter_scan_records = scan_records;
         const uint32_t *iter_subset = subset;
-        bool has_preset_gate = false;
         float preset_gate = 0.0f;
+        hivf_candidate_source hivf_source;
+        bool use_hivf_source = false;
         uint64_t hivf_started_ns = 0;
         uint64_t hivf_finished_ns = 0;
         uint64_t iter_hivf_ns = 0;
         uint64_t iter_upper_ns = 0;
         uint64_t iter_lower_ns = 0;
+        candidate_stats iter_stats;
 
         if (!mono_now_ns(&started_ns))
         {
@@ -1085,15 +1353,20 @@ run_scan_benchmark(
                 scan_workspace_free(&workspace);
                 return false;
             }
-            iter_subset = build_hivf_subset(
+            if (!build_hivf_candidate_source(
                 segment,
                 query,
                 k,
                 distance,
                 &workspace,
-                &iter_scan_records,
+                &hivf_source,
                 &preset_gate
-            );
+            ))
+            {
+                scan_workspace_free(&workspace);
+                return false;
+            }
+            iter_scan_records = hivf_source.count;
             if (!mono_now_ns(&hivf_finished_ns) ||
                 hivf_finished_ns < hivf_started_ns)
             {
@@ -1101,23 +1374,40 @@ run_scan_benchmark(
                 return false;
             }
             iter_hivf_ns = hivf_finished_ns - hivf_started_ns;
-            has_preset_gate = true;
+            use_hivf_source = true;
         }
-        candidates = scan_upper_gate_once(
-            segment,
-            query,
-            iter_subset,
-            iter_scan_records,
-            k,
-            distance,
-            &workspace,
-            has_preset_gate,
-            preset_gate,
-            &gate,
-            &iter_checksum,
-            &iter_upper_ns,
-            &iter_lower_ns
-        );
+        if (use_hivf_source)
+        {
+            gate = preset_gate;
+            iter_upper_ns = 0;
+            candidates = scan_hivf_lower_gate_once(
+                segment,
+                &hivf_source,
+                gate,
+                &iter_checksum,
+                &iter_lower_ns,
+                &iter_stats
+            );
+        }
+        else
+        {
+            candidates = scan_upper_gate_once(
+                segment,
+                query,
+                iter_subset,
+                iter_scan_records,
+                k,
+                distance,
+                &workspace,
+                false,
+                0.0f,
+                &gate,
+                &iter_checksum,
+                &iter_upper_ns,
+                &iter_lower_ns,
+                &iter_stats
+            );
+        }
         if (candidates == 0)
         {
             /* An empty candidate set is impossible for valid k and rows. */
@@ -1142,9 +1432,10 @@ run_scan_benchmark(
             total_scan_bytes += (
                 iter_scan_records *
                 segment->header.code_bytes_per_record *
-                2ULL
+                (use_hivf_source ? 1ULL : 2ULL)
             );
             last_candidates = candidates;
+            last_stats = iter_stats;
         }
     }
     scan_workspace_free(&workspace);
@@ -1168,6 +1459,7 @@ run_scan_benchmark(
         (uint64_t) last_candidates *
         segment->header.full_vector_bytes_per_record
     );
+    bench_result_set_candidate_stats(result_out, &last_stats);
     if (result_out->mean_ms > 0.0)
     {
         double seconds = result_out->mean_ms / 1000.0;
@@ -1187,12 +1479,17 @@ run_scan_benchmark(
 static void
 print_result_json(const char *name, const bench_result *result)
 {
+    size_t i;
+
     printf(
         "\"%s\":{\"mean_ms\":%.6f,\"scan_gib_s\":%.6f,"
         "\"mean_candidates\":%.3f,\"mean_scan_records\":%.3f,"
         "\"mean_hivf_ms\":%.6f,\"mean_upper_ms\":%.6f,"
         "\"mean_lower_ms\":%.6f,\"scan_bytes_per_query\":%llu,"
-        "\"full_vector_bytes_per_query\":%llu,\"checksum\":%.8f}",
+        "\"full_vector_bytes_per_query\":%llu,\"checksum\":%.8f,"
+        "\"candidate_row_id_sum\":%llu,\"candidate_row_id_xor\":%llu,"
+        "\"candidate_doc_id_sum\":%llu,\"candidate_doc_id_xor\":%llu,"
+        "\"candidate_sample_count\":%llu,",
         name,
         result->mean_ms,
         result->scan_gib_s,
@@ -1203,8 +1500,32 @@ print_result_json(const char *name, const bench_result *result)
         result->mean_lower_ms,
         (unsigned long long) result->scan_bytes_per_query,
         (unsigned long long) result->full_vector_bytes_per_query,
-        result->checksum
+        result->checksum,
+        (unsigned long long) result->candidate_row_id_sum,
+        (unsigned long long) result->candidate_row_id_xor,
+        (unsigned long long) result->candidate_doc_id_sum,
+        (unsigned long long) result->candidate_doc_id_xor,
+        (unsigned long long) result->candidate_sample_count
     );
+    printf("\"candidate_sample_rows\":[");
+    for (i = 0; i < result->candidate_sample_count; i++)
+    {
+        printf(
+            "%s%u",
+            i == 0 ? "" : ",",
+            result->candidate_sample_rows[i]
+        );
+    }
+    printf("],\"candidate_sample_doc_ids\":[");
+    for (i = 0; i < result->candidate_sample_count; i++)
+    {
+        printf(
+            "%s%llu",
+            i == 0 ? "" : ",",
+            (unsigned long long) result->candidate_sample_doc_ids[i]
+        );
+    }
+    printf("]}");
 }
 
 int
@@ -1318,7 +1639,8 @@ main(int argc, char **argv)
         "\"generation_id\":%llu,\"base_records\":%llu,\"dim\":%u,"
         "\"levels\":%u,\"code_bytes_per_record\":%u,"
         "\"scan_records\":%llu,\"mean_scan_records\":%.3f,"
-        "\"scan_mode\":\"%s\",\"subset\":%s,\"hivf\":%s,\"k\":%llu,"
+        "\"scan_mode\":\"%s\",\"subset\":%s,\"hivf\":%s,"
+        "\"hivf_leaf_contiguous\":%s,\"k\":%llu,"
         "\"warmup\":%llu,\"repeats\":%llu,",
         (unsigned long long) segment.header.generation_id,
         (unsigned long long) segment.header.base_records,
@@ -1330,6 +1652,7 @@ main(int argc, char **argv)
         scan_mode,
         subset == NULL ? "false" : "true",
         segment.has_hivf ? "true" : "false",
+        segment.hivf_leaf_contiguous ? "true" : "false",
         (unsigned long long) k,
         (unsigned long long) warmup,
         (unsigned long long) repeats

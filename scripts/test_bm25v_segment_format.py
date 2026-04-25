@@ -185,7 +185,11 @@ def test_segment_header_roundtrip_with_leaf_contiguous_hivf() -> None:
         summary = segment_format.segment_file_summary(path)
 
         assert_true(
-            summary['hivf_metadata']['leaf_row_count'] == 3,
+            summary['hivf_metadata']['leaf_contiguous'] is True,
+            'leaf-contiguous hIVF metadata flag',
+        )
+        assert_true(
+            summary['hivf_metadata']['leaf_row_count'] == 0,
             'leaf-contiguous hIVF leaf row count',
         )
         assert_true(

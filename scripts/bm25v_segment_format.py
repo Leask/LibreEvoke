@@ -24,7 +24,9 @@ HIVF_HEADER_FORMAT = '<8sIIIIIIIIQQQQQ24s'
 HIVF_NODE_FORMAT = '<IIIIIIfI'
 HIVF_HEADER_BYTES = struct.calcsize(HIVF_HEADER_FORMAT)
 HIVF_NODE_BYTES = struct.calcsize(HIVF_NODE_FORMAT)
+HIVF_METADATA_FLAG_LEAF_CONTIGUOUS = 1
 HIVF_NODE_FLAG_LEAF = 1
+HIVF_NODE_FLAG_LEAF_RANGE = 2
 
 
 @dataclass(frozen=True)
@@ -65,10 +67,22 @@ class HivfMetadataHeader:
             self.reserved,
         )
 
-    def to_dict(self) -> dict[str, int | str]:
+    @property
+    def flags(self) -> int:
+        if len(self.reserved) < 4:
+            return 0
+        return struct.unpack('<I', self.reserved[:4])[0]
+
+    @property
+    def leaf_contiguous(self) -> bool:
+        return (self.flags & HIVF_METADATA_FLAG_LEAF_CONTIGUOUS) != 0
+
+    def to_dict(self) -> dict[str, int | str | bool]:
         return {
             'format': 'bm25v_hivf_metadata_v1',
             'version': self.version,
+            'flags': self.flags,
+            'leaf_contiguous': self.leaf_contiguous,
             'header_bytes': self.header_bytes,
             'node_bytes': self.node_bytes,
             'node_count': self.node_count,
@@ -490,12 +504,22 @@ def pack_hivf_metadata(
     dimensions: int,
     base_records: int,
     row_map: dict[int, int] | None = None,
+    leaf_contiguous: bool = False,
 ) -> bytes:
     nodes = flatten_hivf_nodes(hivf_index.root)
     child_ids: list[int] = []
     leaf_rows: list[int] = []
     metadata_nodes: list[HivfMetadataNode] = []
     centroids: list[float] = []
+    reserved = bytearray(24)
+
+    if leaf_contiguous:
+        struct.pack_into(
+            '<I',
+            reserved,
+            0,
+            HIVF_METADATA_FLAG_LEAF_CONTIGUOUS,
+        )
 
     for node in nodes:
         node_id = int(node.node_id)
@@ -515,9 +539,22 @@ def pack_hivf_metadata(
             for row in rows:
                 if row < 0 or row >= base_records:
                     raise ValueError('hIVF leaf row is outside base records')
-            leaf_rows.extend(rows)
             leaf_row_count = len(rows)
             flags = HIVF_NODE_FLAG_LEAF
+            if leaf_contiguous:
+                if rows:
+                    leaf_row_offset = rows[0]
+                    expected_rows = range(
+                        leaf_row_offset,
+                        leaf_row_offset + len(rows),
+                    )
+                    if rows != list(expected_rows):
+                        raise ValueError('leaf-contiguous hIVF rows must be ranges')
+                else:
+                    leaf_row_offset = 0
+                flags |= HIVF_NODE_FLAG_LEAF_RANGE
+            else:
+                leaf_rows.extend(rows)
         centroid = [float(value) for value in node.centroid]
         if len(centroid) != dimensions:
             raise ValueError('hIVF centroid dimension mismatch')
@@ -553,6 +590,7 @@ def pack_hivf_metadata(
         leaf_rows_offset=leaf_rows_offset,
         centroids_offset=centroids_offset,
         total_bytes=total_bytes,
+        reserved=bytes(reserved),
     )
     return b''.join((
         header.pack(),
@@ -596,6 +634,8 @@ def validate_hivf_metadata_blob(
         raise ValueError('hIVF root node id is outside node table')
     if header.total_bytes != byte_size:
         raise ValueError('hIVF metadata size mismatch')
+    if header.leaf_contiguous and header.leaf_row_count != 0:
+        raise ValueError('leaf-contiguous hIVF must not store leaf row table')
 
     expected_nodes_offset = HIVF_HEADER_BYTES
     expected_child_ids_offset = (
@@ -652,22 +692,28 @@ def validate_hivf_metadata_blob(
             raise ValueError('hIVF node table must be ordered by node id')
         if node.child_offset + node.child_count > header.child_count:
             raise ValueError('hIVF node child range is invalid')
-        if node.leaf_row_offset + node.leaf_row_count > header.leaf_row_count:
+        if header.leaf_contiguous:
+            if node.leaf_row_offset + node.leaf_row_count > base_records:
+                raise ValueError('hIVF node leaf row range is invalid')
+        elif node.leaf_row_offset + node.leaf_row_count > header.leaf_row_count:
             raise ValueError('hIVF node leaf row range is invalid')
         for child_id in child_ids[
             node.child_offset:node.child_offset + node.child_count
         ]:
             if child_id >= header.node_count:
                 raise ValueError('hIVF child id is outside node table')
-        for row in leaf_rows[
-            node.leaf_row_offset:node.leaf_row_offset + node.leaf_row_count
-        ]:
-            if row >= base_records:
-                raise ValueError('hIVF leaf row is outside base records')
+        if not header.leaf_contiguous:
+            for row in leaf_rows[
+                node.leaf_row_offset:node.leaf_row_offset + node.leaf_row_count
+            ]:
+                if row >= base_records:
+                    raise ValueError('hIVF leaf row is outside base records')
     return header
 
 
-def read_hivf_metadata_summary(header: SegmentHeader) -> dict[str, int | str]:
+def read_hivf_metadata_summary(
+    header: SegmentHeader,
+) -> dict[str, int | str | bool]:
     return {
         'format': 'bm25v_hivf_metadata_v1',
         'offset': header.hivf_metadata_offset,
@@ -678,7 +724,7 @@ def read_hivf_metadata_summary(header: SegmentHeader) -> dict[str, int | str]:
 def read_hivf_metadata_summary_from_path(
     path: Path,
     header: SegmentHeader,
-) -> dict[str, int | str]:
+) -> dict[str, int | str | bool]:
     if not header.has_hivf_metadata:
         return read_hivf_metadata_summary(header)
     data = path.read_bytes()
@@ -776,6 +822,7 @@ def write_generation_segment(
             index.dimensions,
             len(records),
             row_map,
+            leaf_contiguous=leaf_contiguous,
         )
         if hivf_index is not None else b''
     )

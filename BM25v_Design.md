@@ -905,19 +905,20 @@ There are two executor shapes:
   Python-generated subset file.
 - the native hIVF segment scan implements that next bridge. The binary segment
   now carries hIVF metadata after the quantized code payload and block
-  metadata: a compact node table, child-id table, leaf-row table, and centroid
-  array. The C scanner can read the metadata, traverse node bounds directly,
-  materialize opened rows internally, and then run the existing
-  scalar-quantized gate over those rows. The current C executor reuses a
-  per-query workspace, avoids redoing the upper pass after hIVF traversal, and
-  can consume a leaf-contiguous physical segment layout. On GIST1M 5k with the
+  metadata: a compact node table, child-id table, optional leaf-row table, and
+  centroid array. In leaf-contiguous mode the metadata stores physical row
+  ranges instead of materialized leaf row ids. The C scanner can read the
+  metadata, traverse node bounds directly, open those row ranges, compute
+  upper and lower scalar-quantized bounds in one distance pass, and then
+  compare stored lower bounds against the final gate. On GIST1M 5k with the
   current 32x3x8 hIVF shape, this path opens about `3894.2` rows/query, reads
-  about `7.48MB/query`, returns `19` candidates on average, matches the Python
-  hIVF upper-gate reference exactly, and runs the NEON path in about `2.54ms`.
-  A tiled 20k scaling smoke opens about `13108` rows/query and runs in about
-  `5.79ms` with zero candidate/opened-row delta. This is still a pre-AM
-  benchmark, but it removes the Python-generated subset file from the core
-  execution shape.
+  about `3.74MB/query`, returns `19` candidates on average, matches the Python
+  hIVF upper-gate reference exactly, and runs the NEON path in about `1.97ms`.
+  On the true GIST1M 20k fixture it opens about `18431.6` rows/query, reads
+  about `17.69MB/query`, returns `27.8` candidates on average, and runs in
+  about `4.44ms` with zero candidate/opened-row/doc-id delta. This is still a
+  pre-AM benchmark, but it removes both the Python-generated subset file and
+  the second compressed-code scan from the core execution shape.
 
 The current storage tradeoff points toward 256-level scalar quantization as
 the first default: on 960-dimensional GIST vectors it uses about `960B` per row
@@ -984,12 +985,15 @@ certificate source.
   reference. This keeps the hot loop in native code while the current oracle
   still prototypes tree traversal in Python.
 - Add hIVF metadata to the binary segment. V1 now serializes the hIVF node
-  table, child ids, leaf row ids, and centroids after the existing payloads,
-  guarded by a segment flag and validated by the Python layout reader.
+  table, child ids, optional leaf row ids, and centroids after the existing
+  payloads, guarded by a segment flag and validated by the Python layout
+  reader. Leaf-contiguous metadata stores range starts and counts rather than
+  a per-row table.
 - Add native hIVF traversal. V1 now lets the C scanner traverse hIVF metadata
   directly when no explicit subset file is supplied, then scans the internally
-  opened rows with the same scalar-quantized gate. This turns the previous
-  subset bridge into a native segment-shaped executor prototype.
+  opened row ranges with the same scalar-quantized gate. The native path
+  stores lower bounds during the hIVF distance pass, so the candidate compare
+  phase no longer rescans compressed codes.
 - Keep the segment contract reusable outside benchmark orchestration. V1 now
   has a dedicated Python header/layout writer and validator. The validator
   rejects non-canonical offsets for this version, so the next storage prototype

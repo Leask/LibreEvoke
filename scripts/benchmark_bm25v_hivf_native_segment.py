@@ -229,14 +229,21 @@ def python_hivf_upper_gate_reference(
 
     final_gate = topk_uppers[-1]
     candidates = 0
+    candidate_doc_id_sum = 0
+    candidate_doc_id_xor = 0
     for row in opened_rows:
         record = generation.base_index.records[row]
         lower, _ = oracle.quantized_l2_bounds(record, query.query_vector)
         if lower <= final_gate:
             candidates += 1
+            doc_id = int(record.doc.doc_id)
+            candidate_doc_id_sum += doc_id
+            candidate_doc_id_xor ^= doc_id
     return {
         'opened_rows': len(opened_rows),
         'candidate_count': candidates,
+        'candidate_doc_id_sum': candidate_doc_id_sum,
+        'candidate_doc_id_xor': candidate_doc_id_xor,
         'nodes_popped': nodes_popped,
         'leaves_opened': leaves_opened,
         'gate': final_gate,
@@ -287,6 +294,8 @@ def aggregate_native(results: list[dict[str, Any]]) -> dict[str, Any]:
             'mean_scan_bytes_per_query': mean([
                 float(item['scan_bytes_per_query']) for item in scalar
             ]),
+            'candidate_doc_id_sum': int(scalar[-1]['candidate_doc_id_sum']),
+            'candidate_doc_id_xor': int(scalar[-1]['candidate_doc_id_xor']),
         },
     }
     simd_results = [
@@ -324,6 +333,12 @@ def aggregate_native(results: list[dict[str, Any]]) -> dict[str, Any]:
                 float(item['scan_bytes_per_query'])
                 for item in simd_results
             ]),
+            'candidate_doc_id_sum': int(
+                simd_results[-1]['candidate_doc_id_sum'],
+            ),
+            'candidate_doc_id_xor': int(
+                simd_results[-1]['candidate_doc_id_xor'],
+            ),
         }
     else:
         payload['simd'] = {
@@ -359,6 +374,8 @@ def run_config(
     native_results: list[dict[str, Any]] = []
     candidate_deltas: list[float] = []
     opened_row_deltas: list[float] = []
+    candidate_doc_sum_deltas: list[int] = []
+    candidate_doc_xor_mismatches = 0
 
     for query_index, query in enumerate(queries):
         segment_format.write_query_vector(query, query_path)
@@ -374,8 +391,19 @@ def run_config(
             float(scalar['mean_scan_records']) -
             float(reference['opened_rows'])
         )
+        doc_sum_delta = (
+            int(scalar['candidate_doc_id_sum']) -
+            int(reference['candidate_doc_id_sum'])
+        )
+        doc_xor_mismatch = (
+            int(scalar['candidate_doc_id_xor']) !=
+            int(reference['candidate_doc_id_xor'])
+        )
         candidate_deltas.append(candidate_delta)
         opened_row_deltas.append(opened_delta)
+        candidate_doc_sum_deltas.append(doc_sum_delta)
+        if doc_xor_mismatch:
+            candidate_doc_xor_mismatches += 1
         query_payloads.append({
             'query_index': query_index,
             'query_name': query.name,
@@ -383,6 +411,8 @@ def run_config(
             'native': native,
             'candidate_count_delta': candidate_delta,
             'opened_row_count_delta': opened_delta,
+            'candidate_doc_id_sum_delta': doc_sum_delta,
+            'candidate_doc_id_xor_match': not doc_xor_mismatch,
         })
 
     return {
@@ -407,6 +437,10 @@ def run_config(
         'opened_row_count_delta_max_abs': max(
             abs(delta) for delta in opened_row_deltas
         ),
+        'candidate_doc_id_sum_delta_max_abs': max(
+            abs(delta) for delta in candidate_doc_sum_deltas
+        ),
+        'candidate_doc_id_xor_mismatches': candidate_doc_xor_mismatches,
         'queries': query_payloads,
     }
 
@@ -483,6 +517,12 @@ def main() -> int:
                 ),
                 'opened_row_count_delta_max_abs': (
                     item['opened_row_count_delta_max_abs']
+                ),
+                'candidate_doc_id_sum_delta_max_abs': (
+                    item['candidate_doc_id_sum_delta_max_abs']
+                ),
+                'candidate_doc_id_xor_mismatches': (
+                    item['candidate_doc_id_xor_mismatches']
                 ),
             }
             for item in configs
