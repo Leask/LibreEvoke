@@ -310,6 +310,40 @@ python3 scripts/benchmark_bm25v_scalar_levels.py \
   --output docs/performance/data/diagnostics/bm25v-scalar-level-sweep-current.json
 ```
 
+Standard BEIR+BGE-M3 fixture preparation should be run as a paced streaming
+job rather than a brute-force all-in-memory encode/write:
+
+```bash
+nice -n 10 python3 scripts/prepare_bm25v_standard_datasets.py \
+  --profile beir-scifact-bge-m3 \
+  --output-root /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard_5k \
+  --docs-limit 5000 \
+  --query-limit 100 \
+  --batch-size 16 \
+  --torch-threads 2 \
+  --batch-sleep-seconds 0.2 \
+  --progress-every-batches 5 \
+  --overwrite
+```
+
+Hybrid hIVF field/term layout probe:
+
+```bash
+python3 scripts/benchmark_bm25v_hivf_hybrid.py \
+  --fixture-docs /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard_5k/beir-scifact-bge-m3/docs.jsonl \
+  --fixture-queries /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard_5k/beir-scifact-bge-m3/queries.jsonl \
+  --docs 5000 \
+  --query-limit 25 \
+  --configs 32x3x8 \
+  --iterations 2 \
+  --hivf-bound-mode centroid_radius \
+  --layout-mode static_field_term_hivf \
+  --term-shards 256 \
+  --source-scheduler-mode fused_upper \
+  --repeats 1 \
+  --output docs/performance/data/diagnostics/bm25v-hivf-hybrid-scifact-bge-m3-5k-static_field_term_hivf-current.json
+```
+
 ## Smoke Results
 
 ### Synthetic Fixture
@@ -510,6 +544,45 @@ Phase 3 fixed-normalization block metadata run:
   `5000.0 / 5000.0`, certification failure count `0`
 - GIST1M 5k L2 cell vector bound with 8 cells per block: recall `1.0000`,
   scored `5000.0 / 5000.0`, certification failure count `0`
+
+Phase 3 hybrid hIVF field/term layout probes:
+
+- common shape: `32x3x8`, centroid/radius bound, `fused_upper` scheduler,
+  recall `1.0000`, certification failure count `0`.
+- 500-document BEIR+BGE-M3 cross-dataset runs:
+
+| dataset | layout | mean scored docs | reduction vs vector | mean latency |
+| --- | --- | ---: | ---: | ---: |
+| FiQA | vector hIVF | `250.0 / 500` | `0.0%` | `15.10 ms` |
+| FiQA | term-shard hIVF | `175.3 / 500` | `29.9%` | `11.05 ms` |
+| FiQA | static field/term hIVF | `183.5 / 500` | `26.6%` | `12.79 ms` |
+| FiQA | query field/term oracle | `201.4 / 500` | `19.4%` | `12.58 ms` |
+| Quora | vector hIVF | `330.0 / 500` | `0.0%` | `16.18 ms` |
+| Quora | term-shard hIVF | `164.6 / 500` | `50.1%` | `9.34 ms` |
+| Quora | static field/term hIVF | `201.0 / 500` | `39.1%` | `11.44 ms` |
+| Quora | query field/term oracle | `238.9 / 500` | `27.6%` | `12.11 ms` |
+| SciDocs | vector hIVF | `373.6 / 500` | `0.0%` | `22.58 ms` |
+| SciDocs | term-shard hIVF | `175.2 / 500` | `53.1%` | `12.35 ms` |
+| SciDocs | static field/term hIVF | `217.6 / 500` | `41.7%` | `15.48 ms` |
+| SciDocs | query field/term oracle | `150.8 / 500` | `59.6%` | `9.72 ms` |
+| SciFact | vector hIVF | `316.8 / 500` | `0.0%` | `20.67 ms` |
+| SciFact | term-shard hIVF | `264.6 / 500` | `16.5%` | `18.12 ms` |
+| SciFact | static field/term hIVF | `225.6 / 500` | `28.8%` | `16.34 ms` |
+| SciFact | query field/term oracle | `171.4 / 500` | `45.9%` | `11.54 ms` |
+
+- SciFact+BGE-M3 5k run:
+
+| layout | mean scored docs | reduction vs vector | mean latency |
+| --- | ---: | ---: | ---: |
+| vector hIVF | `3366.0 / 5000` | `0.0%` | `215.97 ms` |
+| term-shard hIVF | `2611.8 / 5000` | `22.4%` | `175.62 ms` |
+| static field/term hIVF | `2992.4 / 5000` | `11.1%` | `194.16 ms` |
+| query field/term oracle | `1738.9 / 5000` | `48.3%` | `116.26 ms` |
+
+The static field/term prototype is therefore a useful storage-shaped
+prototype, but not a sufficient final layout. The query oracle shows the
+remaining headroom; the next credible design should test term-family residuals
+or bounded overlapping field/term shards while keeping certification exact.
 
 Phase 3 block-bound certificate matrix run:
 

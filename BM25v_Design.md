@@ -1004,6 +1004,22 @@ There are two executor shapes:
   relative to the vector-only hIVF baseline. The production translation should
   therefore be a static field/term shard directory and source scheduler that
   approximates this query oracle without query-time rebuild.
+- the first static field/term directory prototype is useful but not yet the
+  final storage answer. It assigns each document to a single stable strongest
+  field/term label and builds a disjoint hIVF shard forest. On 500-document
+  BEIR+BGE-M3 slices it consistently beats the vector-only hIVF baseline, but
+  the winner varies by dataset: term-only shards are stronger on FiQA and
+  Quora, static field/term shards are stronger on SciFact, and the query-time
+  field/term oracle remains the upper bound on SciDocs and SciFact. On the
+  larger SciFact+BGE-M3 5k fixture, the exact-safe `32x3x8` centroid/radius
+  run scores `3366.0 / 5000` rows for vector-only hIVF, `2611.8` for term
+  shards, `2992.4` for static field/term shards, and `1738.9` for the
+  query-field-term oracle; all preserve recall `1.0` with zero certification
+  failures. This pushes the next physical layout away from a naive single-label
+  field/term assignment and toward a richer static shard directory: term-family
+  residuals, optional overlapping postings-like shard membership, or an
+  explicit source scheduler that can prefer lexical evidence without losing the
+  certified fused bound.
 
 The current storage tradeoff points toward 256-level scalar quantization as
 the first default: on 960-dimensional GIST vectors it uses about `960B` per row
@@ -1099,6 +1115,13 @@ certificate source.
   BM25 upper metadata per lexical shard. The current result confirms the design
   direction and also shows that residual shard size is a first-order scheduler
   variable.
+- Add exact-safe hybrid source scheduling and field/term layout probes. V1 can
+  now test `fused_upper`, `lexical_first`, and `vector_first` expansion
+  priorities while still certifying against the maximum true fused upper bound.
+  The current result keeps `fused_upper` as the default. V1 also compares
+  term-only shards, static field/term shards, and a query-field-term oracle on
+  BEIR+BGE-M3 fixtures; the 5k SciFact run confirms the headroom for richer
+  field/term-aware physical layouts without changing correctness semantics.
 - Keep the segment contract reusable outside benchmark orchestration. V1 now
   has a dedicated Python header/layout writer and validator. The validator
   rejects non-canonical offsets for this version, so the next storage prototype

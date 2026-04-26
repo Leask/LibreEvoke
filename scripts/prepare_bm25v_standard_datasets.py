@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
+import time
 from dataclasses import asdict
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,6 +30,7 @@ DEFAULT_BEIR_DIR = oracle.DEFAULT_BEIR_DIR
 DEFAULT_DOCS_LIMIT = 5000
 DEFAULT_QUERY_LIMIT = 100
 DEFAULT_BATCH_SIZE = 64
+DEFAULT_PROGRESS_EVERY_BATCHES = 10
 
 
 @dataclass(frozen=True)
@@ -173,6 +176,23 @@ def parse_args() -> argparse.Namespace:
         help='Embedding batch size for SentenceTransformers encoding.',
     )
     parser.add_argument(
+        '--batch-sleep-seconds',
+        type=float,
+        default=0.0,
+        help='Sleep this many seconds after each embedding batch.',
+    )
+    parser.add_argument(
+        '--progress-every-batches',
+        type=int,
+        default=DEFAULT_PROGRESS_EVERY_BATCHES,
+        help='Print progress after this many embedding batches; 0 disables.',
+    )
+    parser.add_argument(
+        '--torch-threads',
+        type=int,
+        help='Limit PyTorch CPU threads before loading the embedding model.',
+    )
+    parser.add_argument(
         '--top-k',
         type=int,
         default=oracle.DEFAULT_TOP_K,
@@ -232,6 +252,52 @@ def load_sentence_transformer(model_name: str) -> Any:
     return SentenceTransformer(model_name)
 
 
+def configure_torch_threads(threads: int | None) -> None:
+    if threads is None:
+        return
+    if threads <= 0:
+        raise ValueError('--torch-threads must be positive')
+    try:
+        import torch
+    except ImportError as exc:
+        raise RuntimeError(
+            '--torch-threads requires torch to be installed'
+        ) from exc
+    torch.set_num_threads(threads)
+    try:
+        torch.set_num_interop_threads(threads)
+    except RuntimeError:
+        # PyTorch allows setting interop threads only before parallel work
+        # starts.  The intra-op limit above is still useful when this happens.
+        pass
+
+
+def maybe_sleep_after_batch(args: argparse.Namespace) -> None:
+    if args.batch_sleep_seconds < 0:
+        raise ValueError('--batch-sleep-seconds must be non-negative')
+    if args.batch_sleep_seconds > 0:
+        time.sleep(args.batch_sleep_seconds)
+
+
+def report_batch_progress(
+    args: argparse.Namespace,
+    label: str,
+    batches_done: int,
+    rows_done: int,
+    total_rows: int,
+) -> None:
+    if args.progress_every_batches <= 0:
+        return
+    if batches_done % args.progress_every_batches != 0:
+        return
+    print(
+        f'{label}: prepared {rows_done}/{total_rows} rows '
+        f'after {batches_done} batches',
+        file=sys.stderr,
+        flush=True,
+    )
+
+
 def encode_texts(
     model: Any,
     texts: list[str],
@@ -242,7 +308,7 @@ def encode_texts(
         batch_size=batch_size,
         normalize_embeddings=True,
         convert_to_numpy=True,
-        show_progress_bar=True,
+        show_progress_bar=False,
     )
     return embeddings.tolist()
 
@@ -252,6 +318,20 @@ def write_jsonl(path: Path, rows: list[dict[str, Any]]) -> None:
     with path.open('w', encoding='utf-8') as handle:
         for row in rows:
             handle.write(json.dumps(row) + '\n')
+
+
+def write_jsonl_row(handle: Any, row: dict[str, Any]) -> None:
+    handle.write(json.dumps(row) + '\n')
+
+
+def batched_rows(
+    rows: list[dict[str, Any]],
+    batch_size: int,
+) -> Any:
+    if batch_size <= 0:
+        raise ValueError('--batch-size must be positive')
+    for offset in range(0, len(rows), batch_size):
+        yield offset, rows[offset:offset + batch_size]
 
 
 def read_beir_rows(
@@ -376,19 +456,6 @@ def prepare_beir_fixture(
         args.docs_limit,
         args.query_limit,
     )
-    doc_texts: list[str] = []
-    query_texts: list[str] = []
-    for row in corpus_rows:
-        title, body = oracle.combine_beir_text(row)
-        combined = f'{title}\n{body}'.strip()
-        doc_texts.append(combined)
-    for row in query_rows:
-        query_texts.append(str(row.get('text') or '').strip())
-
-    model = load_sentence_transformer(args.embedding_model)
-    doc_vectors = encode_texts(model, doc_texts, args.batch_size)
-    query_vectors = encode_texts(model, query_texts, args.batch_size)
-
     output_dir = profile_output_dir(args.output_root, profile)
     docs_path = output_dir / 'docs.jsonl'
     queries_path = output_dir / 'queries.jsonl'
@@ -401,59 +468,105 @@ def prepare_beir_fixture(
             'to replace them'
         )
 
-    docs_rows: list[dict[str, Any]] = []
-    for index, (row, vector) in enumerate(
-        zip(corpus_rows, doc_vectors, strict=True),
-        start=1,
-    ):
-        title, body = oracle.combine_beir_text(row)
-        docs_rows.append(
-            {
-                'doc_id': index,
-                'source_doc_id': row.get('_id'),
-                'title': title,
-                'body': body,
-                'vector': vector,
-                'year': 2020 + (index % 5),
-                'category': f'beir:{profile.beir_dataset}',
-                'deleted': False,
-            }
-        )
+    output_dir.mkdir(parents=True, exist_ok=True)
+    docs_tmp_path = docs_path.with_suffix(docs_path.suffix + '.tmp')
+    queries_tmp_path = queries_path.with_suffix(queries_path.suffix + '.tmp')
+    metadata_tmp_path = metadata_path.with_suffix(metadata_path.suffix + '.tmp')
+    configure_torch_threads(args.torch_threads)
+    model = load_sentence_transformer(args.embedding_model)
+    documents = 0
+    queries = 0
+    vector_dim = 0
+    with docs_tmp_path.open('w', encoding='utf-8') as docs_handle:
+        doc_batches = 0
+        for offset, batch in batched_rows(corpus_rows, args.batch_size):
+            texts: list[str] = []
+            combined_rows: list[tuple[dict[str, Any], str, str]] = []
+            for row in batch:
+                title, body = oracle.combine_beir_text(row)
+                texts.append(f'{title}\n{body}'.strip())
+                combined_rows.append((row, title, body))
+            vectors = encode_texts(model, texts, args.batch_size)
+            for inner_index, (row, title, body) in enumerate(combined_rows):
+                vector = vectors[inner_index]
+                vector_dim = vector_dim or len(vector)
+                index = offset + inner_index + 1
+                write_jsonl_row(
+                    docs_handle,
+                    {
+                        'doc_id': index,
+                        'source_doc_id': row.get('_id'),
+                        'title': title,
+                        'body': body,
+                        'vector': vector,
+                        'year': 2020 + (index % 5),
+                        'category': f'beir:{profile.beir_dataset}',
+                        'deleted': False,
+                    },
+                )
+                documents += 1
+            doc_batches += 1
+            report_batch_progress(
+                args,
+                'documents',
+                doc_batches,
+                documents,
+                len(corpus_rows),
+            )
+            maybe_sleep_after_batch(args)
 
-    query_rows_out: list[dict[str, Any]] = []
-    for index, (row, vector) in enumerate(
-        zip(query_rows, query_vectors, strict=True),
-        start=1,
-    ):
-        text = str(row.get('text') or '').strip()
-        query_rows_out.append(
-            {
-                'name': f'beir_{profile.beir_dataset}_{index}',
-                'source_query_id': row.get('_id'),
-                'query_text': text,
-                'query_vector': vector,
-                'title_weight': 1.5,
-                'body_weight': 1.0,
-                'bm25_weight': 1.0,
-                'vector_weight': 1.0,
-                'k': args.top_k,
-            }
-        )
+    with queries_tmp_path.open('w', encoding='utf-8') as queries_handle:
+        query_batches = 0
+        for offset, batch in batched_rows(query_rows, args.batch_size):
+            texts = [str(row.get('text') or '').strip() for row in batch]
+            vectors = encode_texts(model, texts, args.batch_size)
+            for inner_index, row in enumerate(batch):
+                vector = vectors[inner_index]
+                vector_dim = vector_dim or len(vector)
+                index = offset + inner_index + 1
+                write_jsonl_row(
+                    queries_handle,
+                    {
+                        'name': f'beir_{profile.beir_dataset}_{index}',
+                        'source_query_id': row.get('_id'),
+                        'query_text': texts[inner_index],
+                        'query_vector': vector,
+                        'title_weight': 1.5,
+                        'body_weight': 1.0,
+                        'bm25_weight': 1.0,
+                        'vector_weight': 1.0,
+                        'k': args.top_k,
+                    },
+                )
+                queries += 1
+            query_batches += 1
+            report_batch_progress(
+                args,
+                'queries',
+                query_batches,
+                queries,
+                len(query_rows),
+            )
+            maybe_sleep_after_batch(args)
 
-    write_jsonl(docs_path, docs_rows)
-    write_jsonl(queries_path, query_rows_out)
     metadata = {
         'profile': asdict(profile),
         'prepared_at_source': str(dataset_dir),
         'embedding_model': args.embedding_model,
-        'documents': len(docs_rows),
-        'queries': len(query_rows_out),
-        'vector_dim': len(doc_vectors[0]) if doc_vectors else 0,
+        'documents': documents,
+        'queries': queries,
+        'vector_dim': vector_dim,
         'vector_metric': profile.vector_metric,
         'docs_path': str(docs_path),
         'queries_path': str(queries_path),
     }
-    metadata_path.write_text(json.dumps(metadata, indent=2) + '\n', 'utf-8')
+    metadata_tmp_path.write_text(
+        json.dumps(metadata, indent=2) + '\n',
+        'utf-8',
+    )
+    docs_tmp_path.replace(docs_path)
+    queries_tmp_path.replace(queries_path)
+    metadata_tmp_path.replace(metadata_path)
     return metadata
 
 

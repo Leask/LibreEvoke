@@ -109,14 +109,17 @@ def parse_args() -> argparse.Namespace:
         choices=(
             'vector_hivf',
             'term_shard_hivf',
+            'static_field_term_hivf',
             'query_field_term_hivf',
         ),
         default='vector_hivf',
         help=(
             'Physical layout to test. vector_hivf builds one vector tree; '
             'term_shard_hivf builds a small forest partitioned by a primary '
-            'lexical term; query_field_term_hivf is an oracle probe that '
-            'partitions documents by the strongest query field/term signal.'
+            'lexical term; static_field_term_hivf builds a disjoint static '
+            'field/term shard directory; query_field_term_hivf is an oracle '
+            'probe that partitions documents by the strongest query '
+            'field/term signal.'
         ),
     )
     parser.add_argument(
@@ -306,6 +309,75 @@ def partition_term_shards(
     ]
 
 
+def primary_field_term_for_doc(
+    doc: oracle.Document,
+    stats: oracle.Bm25Stats,
+) -> str:
+    best_label = '__empty__'
+    best_score = -1.0
+    for field_name, tokens, field_weight in (
+        ('title', doc.title_tokens, 2.0),
+        ('body', doc.body_tokens, 1.0),
+    ):
+        if not tokens:
+            continue
+        term_freqs: dict[str, int] = {}
+        for token in tokens:
+            term_freqs[token] = term_freqs.get(token, 0) + 1
+        for token, term_freq in term_freqs.items():
+            score = field_weight * oracle.bm25_term_contribution(
+                term_freq,
+                len(tokens),
+                token,
+                stats.fields[field_name],
+                stats.num_docs,
+            )
+            label = f'{field_name}:{token}'
+            if score > best_score or (score == best_score and label < best_label):
+                best_label = label
+                best_score = score
+    return best_label
+
+
+def partition_static_field_term_shards(
+    docs: list[oracle.Document],
+    stats: oracle.Bm25Stats,
+    shard_count: int,
+) -> list[tuple[str, list[oracle.Document]]]:
+    active = oracle.active_documents(docs)
+    if shard_count <= 1 or len(active) <= 1:
+        return [('all', active)]
+
+    doc_labels = [
+        (doc, primary_field_term_for_doc(doc, stats))
+        for doc in active
+    ]
+    label_counts: dict[str, int] = {}
+    for _, label in doc_labels:
+        label_counts[label] = label_counts.get(label, 0) + 1
+
+    kept_labels = {
+        label
+        for label, _ in sorted(
+            label_counts.items(),
+            key=lambda item: (-item[1], item[0]),
+        )[:max(shard_count - 1, 1)]
+    }
+    shards: dict[str, list[oracle.Document]] = {
+        label: [] for label in sorted(kept_labels)
+    }
+    shards['__other__'] = []
+    for doc, label in doc_labels:
+        shard_label = label if label in kept_labels else '__other__'
+        shards[shard_label].append(doc)
+
+    return [
+        (label, shard_docs)
+        for label, shard_docs in sorted(shards.items())
+        if shard_docs
+    ]
+
+
 def query_field_term_label(
     doc: oracle.Document,
     query: oracle.QuerySpec,
@@ -398,6 +470,12 @@ def build_hybrid_trees(
         if query is None:
             raise ValueError('query_field_term_hivf requires a query')
         partitions = partition_query_field_term_shards(docs, query, stats)
+    elif args.layout_mode == 'static_field_term_hivf':
+        partitions = partition_static_field_term_shards(
+            docs,
+            stats,
+            args.term_shards,
+        )
     elif args.layout_mode == 'term_shard_hivf':
         partitions = partition_term_shards(docs, stats, args.term_shards)
     else:

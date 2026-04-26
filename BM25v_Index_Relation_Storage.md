@@ -248,6 +248,25 @@ flag. It changes the physical region hierarchy. The next storage prototype
 should treat field/term shard directories as first-class generation metadata,
 then reuse the existing immutable publish and crash-recovery rules.
 
+The first static directory prototype confirms the direction but also rules out
+the simplest implementation as the final design. A disjoint one-label
+assignment per document is easy to publish and scan, but it can underuse
+lexical evidence when one document has several useful field/term signals. On
+the SciFact+BGE-M3 5k fixture, static field/term shards reduce the exact-safe
+rerank set from `3366.0` vector-only rows to `2992.4`, while term-only shards
+reach `2611.8` and the query-field-term oracle reaches `1738.9`. The storage
+contract should therefore keep the static shard directory as a first-class
+concept, but the next prototype should test richer shard membership before the
+format is frozen:
+
+- stable term-family or field/term-family shards instead of raw rare terms;
+- a bounded residual shard per field so frequent terms do not collapse into one
+  large `__other__` region;
+- optional overlapping shard membership with explicit doc-id dedup before
+  exact scoring;
+- per-shard lexical upper metadata that can feed the fused frontier scheduler
+  without requiring query-time forest rebuild.
+
 ## Explicit Non-Goals For V1
 
 - No product quantization or bit-packed scalar codes.

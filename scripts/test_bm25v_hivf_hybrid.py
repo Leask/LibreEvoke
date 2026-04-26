@@ -99,6 +99,7 @@ def main() -> None:
             ('centroid_radius', 'vector_hivf', 'fused_upper'),
             ('pivot_range', 'vector_hivf', 'fused_upper'),
             ('centroid_radius', 'term_shard_hivf', 'lexical_first'),
+            ('centroid_radius', 'static_field_term_hivf', 'fused_upper'),
             ('pivot_range', 'term_shard_hivf', 'vector_first'),
             ('centroid_radius', 'query_field_term_hivf', 'lexical_first'),
         )
