@@ -1020,6 +1020,19 @@ There are two executor shapes:
   residuals, optional overlapping postings-like shard membership, or an
   explicit source scheduler that can prefer lexical evidence without losing the
   certified fused bound.
+- the first term-family residual probe validates that pivot. It keeps the
+  field/term layout disjoint, but replaces the single giant `__other__`
+  residual with bounded stable hash family buckets. On the SciFact+BGE-M3 5k
+  fixture, this is a large win when the family/explicit-label split is balanced:
+  `128` family buckets with a `256` total shard cap scores `1206.5 / 5000`
+  rows at `103.0ms`, versus `3366.0` rows for vector-only hIVF, `2611.8` for
+  term shards, `2992.4` for static field/term shards, and `1738.9` for the
+  query-field-term oracle. The same run with `192` or `224` family buckets
+  regresses sharply because too few explicit labels are retained and important
+  lexical regions merge into loose hash families. The next design step is an
+  adaptive shard allocator: choose the explicit-label/family split from
+  generation statistics, and then test bounded overlap only where disjoint
+  ownership leaves too much lexical evidence in residual families.
 
 The current storage tradeoff points toward 256-level scalar quantization as
 the first default: on 960-dimensional GIST vectors it uses about `960B` per row

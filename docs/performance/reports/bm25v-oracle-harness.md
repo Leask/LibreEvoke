@@ -344,6 +344,25 @@ python3 scripts/benchmark_bm25v_hivf_hybrid.py \
   --output docs/performance/data/diagnostics/bm25v-hivf-hybrid-scifact-bge-m3-5k-static_field_term_hivf-current.json
 ```
 
+Hybrid hIVF term-family residual probe:
+
+```bash
+python3 scripts/benchmark_bm25v_hivf_hybrid.py \
+  --fixture-docs /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard_5k/beir-scifact-bge-m3/docs.jsonl \
+  --fixture-queries /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard_5k/beir-scifact-bge-m3/queries.jsonl \
+  --docs 5000 \
+  --query-limit 25 \
+  --configs 32x3x8 \
+  --iterations 2 \
+  --hivf-bound-mode centroid_radius \
+  --layout-mode field_term_family_hivf \
+  --term-shards 256 \
+  --term-family-buckets 128 \
+  --source-scheduler-mode fused_upper \
+  --repeats 1 \
+  --output docs/performance/data/diagnostics/bm25v-hivf-hybrid-scifact-bge-m3-5k-field_term_family_b128-current.json
+```
+
 ## Smoke Results
 
 ### Synthetic Fixture
@@ -583,6 +602,43 @@ The static field/term prototype is therefore a useful storage-shaped
 prototype, but not a sufficient final layout. The query oracle shows the
 remaining headroom; the next credible design should test term-family residuals
 or bounded overlapping field/term shards while keeping certification exact.
+
+Term-family residual sweep on SciFact+BGE-M3 5k:
+
+| layout | family buckets | mean scored docs | reduction vs vector | mean latency |
+| --- | ---: | ---: | ---: | ---: |
+| field/term family hIVF | `16` | `3815.6 / 5000` | `-13.4%` | `240.01 ms` |
+| field/term family hIVF | `32` | `3013.2 / 5000` | `10.5%` | `197.13 ms` |
+| field/term family hIVF | `64` | `1479.5 / 5000` | `56.0%` | `111.14 ms` |
+| field/term family hIVF | `128` | `1206.5 / 5000` | `64.2%` | `102.96 ms` |
+| field/term family hIVF | `192` | `4254.6 / 5000` | `-26.4%` | `264.52 ms` |
+| field/term family hIVF | `224` | `4796.0 / 5000` | `-42.5%` | `297.30 ms` |
+
+The `128`-bucket run is the first storage-shaped result to beat the
+query-field-term oracle on this 5k slice, while still preserving recall
+`1.0000` and certification failure count `0`. The non-monotonic sweep matters:
+too few buckets leave a loose residual, but too many buckets reduce the
+explicit-label budget and merge important labels into weak family buckets.
+The next allocator should choose this split from generation statistics instead
+of relying on one global constant.
+
+Term-family residual cross-checks on 500-document BEIR+BGE-M3 slices:
+
+| dataset | family buckets | mean scored docs | mean latency |
+| --- | ---: | ---: | ---: |
+| FiQA | `64` | `271.4 / 500` | `16.64 ms` |
+| FiQA | `128` | `269.4 / 500` | `16.22 ms` |
+| Quora | `64` | `261.2 / 500` | `13.27 ms` |
+| Quora | `128` | `269.1 / 500` | `13.72 ms` |
+| SciDocs | `64` | `266.8 / 500` | `17.08 ms` |
+| SciDocs | `128` | `249.6 / 500` | `15.87 ms` |
+| SciFact | `64` | `280.2 / 500` | `18.67 ms` |
+| SciFact | `128` | `277.6 / 500` | `19.24 ms` |
+
+These small-slice results are not uniformly better than term-only or static
+field/term shards. That is expected: the family allocator is scale-sensitive.
+The useful signal is that the same exact-safe mechanism becomes strong at 5k,
+where the single residual shard becomes the bottleneck.
 
 Phase 3 block-bound certificate matrix run:
 

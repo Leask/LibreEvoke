@@ -267,6 +267,23 @@ format is frozen:
 - per-shard lexical upper metadata that can feed the fused frontier scheduler
   without requiring query-time forest rebuild.
 
+The first term-family residual prototype keeps the same crash-safe disjoint
+ownership model while replacing the single `__other__` region with bounded
+stable family buckets. On SciFact+BGE-M3 5k, a `256` shard cap with `128`
+family buckets scores `1206.5 / 5000` rows while preserving exact certification,
+better than both term-only shards and the query-field-term oracle benchmark.
+That result is promising because it is still generation-static and therefore
+publishable. It also shows a real tuning hazard: `192` and `224` family buckets
+regress badly because they leave too few explicit labels. The storage metadata
+should therefore represent shard allocation explicitly rather than encoding a
+fixed split into the page format:
+
+- explicit field/term shard records for high-value labels;
+- family shard records for bounded residual buckets;
+- per-shard document ranges and hIVF roots;
+- per-shard BM25 upper metadata;
+- generation-level allocation parameters and observed shard size summaries.
+
 ## Explicit Non-Goals For V1
 
 - No product quantization or bit-packed scalar codes.

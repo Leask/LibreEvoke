@@ -10,6 +10,7 @@ import statistics
 import subprocess
 import time
 import uuid
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -23,6 +24,7 @@ DEFAULT_OUTPUT = Path(
     'docs/performance/data/diagnostics/'
     'bm25v-hivf-hybrid-scifact-bge-m3-current.json'
 )
+DEFAULT_TERM_FAMILY_BUCKETS = 128
 
 
 @dataclass(frozen=True)
@@ -110,6 +112,7 @@ def parse_args() -> argparse.Namespace:
             'vector_hivf',
             'term_shard_hivf',
             'static_field_term_hivf',
+            'field_term_family_hivf',
             'query_field_term_hivf',
         ),
         default='vector_hivf',
@@ -117,16 +120,26 @@ def parse_args() -> argparse.Namespace:
             'Physical layout to test. vector_hivf builds one vector tree; '
             'term_shard_hivf builds a small forest partitioned by a primary '
             'lexical term; static_field_term_hivf builds a disjoint static '
-            'field/term shard directory; query_field_term_hivf is an oracle '
-            'probe that partitions documents by the strongest query '
-            'field/term signal.'
+            'field/term shard directory; field_term_family_hivf splits rare '
+            'field/term residuals into bounded stable family buckets; '
+            'query_field_term_hivf is an oracle probe that partitions '
+            'documents by the strongest query field/term signal.'
         ),
     )
     parser.add_argument(
         '--term-shards',
         type=int,
         default=256,
-        help='Maximum primary-term shards for term_shard_hivf.',
+        help='Maximum lexical shards for term-aware layout probes.',
+    )
+    parser.add_argument(
+        '--term-family-buckets',
+        type=int,
+        default=DEFAULT_TERM_FAMILY_BUCKETS,
+        help=(
+            'Residual family bucket count for field_term_family_hivf. '
+            'The total shard count remains bounded by --term-shards.'
+        ),
     )
     parser.add_argument(
         '--vector-metric',
@@ -378,6 +391,57 @@ def partition_static_field_term_shards(
     ]
 
 
+def stable_family_label(label: str, bucket_count: int) -> str:
+    if bucket_count <= 0:
+        raise ValueError('--term-family-buckets must be positive')
+    bucket = zlib.crc32(label.encode('utf-8')) % bucket_count
+    return f'__family_{bucket:03d}'
+
+
+def partition_field_term_family_shards(
+    docs: list[oracle.Document],
+    stats: oracle.Bm25Stats,
+    shard_count: int,
+    family_buckets: int,
+) -> list[tuple[str, list[oracle.Document]]]:
+    active = oracle.active_documents(docs)
+    if shard_count <= 1 or len(active) <= 1:
+        return [('all', active)]
+
+    family_buckets = max(1, min(family_buckets, shard_count - 1))
+    kept_label_count = max(shard_count - family_buckets, 1)
+    doc_labels = [
+        (doc, primary_field_term_for_doc(doc, stats))
+        for doc in active
+    ]
+    label_counts: dict[str, int] = {}
+    for _, label in doc_labels:
+        label_counts[label] = label_counts.get(label, 0) + 1
+
+    kept_labels = {
+        label
+        for label, _ in sorted(
+            label_counts.items(),
+            key=lambda item: (-item[1], item[0]),
+        )[:kept_label_count]
+    }
+    shards: dict[str, list[oracle.Document]] = {
+        label: [] for label in sorted(kept_labels)
+    }
+    for doc, label in doc_labels:
+        shard_label = (
+            label if label in kept_labels else
+            stable_family_label(label, family_buckets)
+        )
+        shards.setdefault(shard_label, []).append(doc)
+
+    return [
+        (label, shard_docs)
+        for label, shard_docs in sorted(shards.items())
+        if shard_docs
+    ]
+
+
 def query_field_term_label(
     doc: oracle.Document,
     query: oracle.QuerySpec,
@@ -475,6 +539,13 @@ def build_hybrid_trees(
             docs,
             stats,
             args.term_shards,
+        )
+    elif args.layout_mode == 'field_term_family_hivf':
+        partitions = partition_field_term_family_shards(
+            docs,
+            stats,
+            args.term_shards,
+            args.term_family_buckets,
         )
     elif args.layout_mode == 'term_shard_hivf':
         partitions = partition_term_shards(docs, stats, args.term_shards)
@@ -917,6 +988,7 @@ def run_config(
             'hivf_bound_mode': args.hivf_bound_mode,
             'layout_mode': args.layout_mode,
             'term_shards': args.term_shards,
+            'term_family_buckets': args.term_family_buckets,
             'source_scheduler_mode': args.source_scheduler_mode,
             'pivot_count': (
                 max(
