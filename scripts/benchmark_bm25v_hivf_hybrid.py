@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import heapq
 import json
+import math
 import platform
 import statistics
 import subprocess
@@ -62,6 +63,7 @@ class HybridHivfResult:
     leaves_opened: int
     scored_documents: int
     filtered_documents: int
+    duplicate_documents: int
     frontier_upper_bound: float | None
     topk_threshold: float | None
     certified: bool
@@ -114,6 +116,7 @@ def parse_args() -> argparse.Namespace:
             'static_field_term_hivf',
             'field_term_family_hivf',
             'adaptive_field_term_family_hivf',
+            'overlap_field_term_family_hivf',
             'query_field_term_hivf',
         ),
         default='vector_hivf',
@@ -125,6 +128,8 @@ def parse_args() -> argparse.Namespace:
             'field/term residuals into bounded stable family buckets; '
             'adaptive_field_term_family_hivf chooses that split from '
             'generation label statistics; '
+            'overlap_field_term_family_hivf allows bounded multi-shard '
+            'document membership with query-time doc-id deduplication; '
             'query_field_term_hivf is an oracle probe that partitions '
             'documents by the strongest query field/term signal.'
         ),
@@ -142,6 +147,15 @@ def parse_args() -> argparse.Namespace:
         help=(
             'Residual family bucket count for field_term_family_hivf. '
             'The total shard count remains bounded by --term-shards.'
+        ),
+    )
+    parser.add_argument(
+        '--field-term-overlap',
+        type=int,
+        default=2,
+        help=(
+            'Maximum field/term shard memberships per document for '
+            'overlap_field_term_family_hivf.'
         ),
     )
     parser.add_argument(
@@ -329,8 +343,15 @@ def primary_field_term_for_doc(
     doc: oracle.Document,
     stats: oracle.Bm25Stats,
 ) -> str:
-    best_label = '__empty__'
-    best_score = -1.0
+    labels = field_term_labels_for_doc(doc, stats, 1)
+    return labels[0] if labels else '__empty__'
+
+
+def field_term_scores_for_doc(
+    doc: oracle.Document,
+    stats: oracle.Bm25Stats,
+) -> list[tuple[float, str]]:
+    scores: list[tuple[float, str]] = []
     for field_name, tokens, field_weight in (
         ('title', doc.title_tokens, 2.0),
         ('body', doc.body_tokens, 1.0),
@@ -349,10 +370,27 @@ def primary_field_term_for_doc(
                 stats.num_docs,
             )
             label = f'{field_name}:{token}'
-            if score > best_score or (score == best_score and label < best_label):
-                best_label = label
-                best_score = score
-    return best_label
+            scores.append((score, label))
+    return sorted(scores, key=lambda item: (-item[0], item[1]))
+
+
+def field_term_labels_for_doc(
+    doc: oracle.Document,
+    stats: oracle.Bm25Stats,
+    max_labels: int,
+) -> list[str]:
+    if max_labels <= 0:
+        raise ValueError('--field-term-overlap must be positive')
+    labels: list[str] = []
+    seen: set[str] = set()
+    for _, label in field_term_scores_for_doc(doc, stats):
+        if label in seen:
+            continue
+        labels.append(label)
+        seen.add(label)
+        if len(labels) >= max_labels:
+            break
+    return labels or ['__empty__']
 
 
 def partition_static_field_term_shards(
@@ -401,6 +439,19 @@ def stable_family_label(label: str, bucket_count: int) -> str:
     return f'__family_{bucket:03d}'
 
 
+def shannon_entropy(values: list[int]) -> float:
+    total = sum(values)
+    if total <= 0:
+        return 0.0
+    entropy = 0.0
+    for value in values:
+        if value <= 0:
+            continue
+        probability = value / total
+        entropy -= probability * math.log2(probability)
+    return entropy
+
+
 def field_term_doc_labels(
     docs: list[oracle.Document],
     stats: oracle.Bm25Stats,
@@ -409,6 +460,18 @@ def field_term_doc_labels(
         (doc, primary_field_term_for_doc(doc, stats))
         for doc in oracle.active_documents(docs)
     ]
+
+
+def overlap_field_term_doc_labels(
+    docs: list[oracle.Document],
+    stats: oracle.Bm25Stats,
+    max_labels: int,
+) -> list[tuple[oracle.Document, str]]:
+    doc_labels: list[tuple[oracle.Document, str]] = []
+    for doc in oracle.active_documents(docs):
+        for label in field_term_labels_for_doc(doc, stats, max_labels):
+            doc_labels.append((doc, label))
+    return doc_labels
 
 
 def top_labels_by_count(
@@ -427,6 +490,26 @@ def top_labels_by_count(
     }
 
 
+def routed_field_term_memberships(
+    doc_labels: list[tuple[oracle.Document, str]],
+    kept_labels: set[str],
+    family_buckets: int,
+) -> list[tuple[oracle.Document, str, str]]:
+    memberships: list[tuple[oracle.Document, str, str]] = []
+    seen: set[tuple[str, int]] = set()
+    for doc, label in doc_labels:
+        shard_label = (
+            label if label in kept_labels else
+            stable_family_label(label, family_buckets)
+        )
+        key = (shard_label, doc.doc_id)
+        if key in seen:
+            continue
+        seen.add(key)
+        memberships.append((doc, label, shard_label))
+    return memberships
+
+
 def partition_field_term_labels(
     doc_labels: list[tuple[oracle.Document, str]],
     kept_labels: set[str],
@@ -435,11 +518,11 @@ def partition_field_term_labels(
     shards: dict[str, list[oracle.Document]] = {
         label: [] for label in sorted(kept_labels)
     }
-    for doc, label in doc_labels:
-        shard_label = (
-            label if label in kept_labels else
-            stable_family_label(label, family_buckets)
-        )
+    for doc, _, shard_label in routed_field_term_memberships(
+        doc_labels,
+        kept_labels,
+        family_buckets,
+    ):
         shards.setdefault(shard_label, []).append(doc)
 
     return [
@@ -449,23 +532,110 @@ def partition_field_term_labels(
     ]
 
 
-def partition_field_term_family_shards(
-    docs: list[oracle.Document],
-    stats: oracle.Bm25Stats,
+def field_term_layout_metadata(
+    doc_labels: list[tuple[oracle.Document, str]],
+    kept_labels: set[str],
+    family_buckets: int,
+    partitions: list[tuple[str, list[oracle.Document]]],
+    selection_reason: str,
+    target_max_family_size: int | None = None,
+) -> dict[str, Any]:
+    active_doc_ids = {doc.doc_id for doc, _ in doc_labels}
+    routed = routed_field_term_memberships(
+        doc_labels,
+        kept_labels,
+        family_buckets,
+    )
+    total_memberships = len(routed)
+    explicit_memberships = sum(
+        1 for _, label, _ in routed if label in kept_labels
+    )
+    family_bucket_counts: dict[str, int] = {}
+    for _, label, shard_label in routed:
+        if label in kept_labels:
+            continue
+        family_bucket_counts[shard_label] = (
+            family_bucket_counts.get(shard_label, 0) + 1
+        )
+    family_sizes = list(family_bucket_counts.values())
+    shard_sizes = [len(shard_docs) for _, shard_docs in partitions]
+    active_count = len(active_doc_ids)
+    family_entropy = shannon_entropy(family_sizes)
+    normalized_family_entropy = (
+        family_entropy / math.log2(len(family_sizes))
+        if len(family_sizes) > 1 else 0.0
+    )
+    return {
+        'selection_reason': selection_reason,
+        'effective_term_family_buckets': family_buckets,
+        'kept_explicit_labels': len(kept_labels),
+        'unique_candidate_labels': len({label for _, label in doc_labels}),
+        'active_documents': active_count,
+        'total_shard_memberships': total_memberships,
+        'membership_duplication_ratio': (
+            total_memberships / max(active_count, 1)
+        ),
+        'explicit_membership_ratio': (
+            explicit_memberships / max(total_memberships, 1)
+        ),
+        'family_bucket_count_used': len(family_sizes),
+        'largest_family_bucket_size': max(family_sizes, default=0),
+        'target_max_family_bucket_size': target_max_family_size,
+        'family_entropy': family_entropy,
+        'normalized_family_entropy': normalized_family_entropy,
+        'largest_shard_size': max(shard_sizes, default=0),
+        'largest_shard_ratio': (
+            max(shard_sizes, default=0) / max(active_count, 1)
+        ),
+    }
+
+
+def build_field_term_family_partitions(
+    doc_labels: list[tuple[oracle.Document, str]],
     shard_count: int,
     family_buckets: int,
-) -> list[tuple[str, list[oracle.Document]]]:
-    doc_labels = field_term_doc_labels(docs, stats)
-    if shard_count <= 1 or len(doc_labels) <= 1:
-        return [('all', [doc for doc, _ in doc_labels])]
-
+    selection_reason: str,
+    target_max_family_size: int | None = None,
+) -> tuple[list[tuple[str, list[oracle.Document]]], dict[str, Any]]:
     family_buckets = max(1, min(family_buckets, shard_count - 1))
     kept_label_count = max(shard_count - family_buckets, 1)
     kept_labels = top_labels_by_count(
         [label for _, label in doc_labels],
         kept_label_count,
     )
-    return partition_field_term_labels(doc_labels, kept_labels, family_buckets)
+    partitions = partition_field_term_labels(
+        doc_labels,
+        kept_labels,
+        family_buckets,
+    )
+    metadata = field_term_layout_metadata(
+        doc_labels,
+        kept_labels,
+        family_buckets,
+        partitions,
+        selection_reason,
+        target_max_family_size=target_max_family_size,
+    )
+    return partitions, metadata
+
+
+def partition_field_term_family_shards(
+    docs: list[oracle.Document],
+    stats: oracle.Bm25Stats,
+    shard_count: int,
+    family_buckets: int,
+) -> tuple[list[tuple[str, list[oracle.Document]]], dict[str, Any]]:
+    doc_labels = field_term_doc_labels(docs, stats)
+    if shard_count <= 1 or len(doc_labels) <= 1:
+        partitions = [('all', [doc for doc, _ in doc_labels])]
+        return partitions, {'selection_reason': 'single_shard'}
+
+    return build_field_term_family_partitions(
+        doc_labels,
+        shard_count,
+        family_buckets,
+        'fixed_family_buckets',
+    )
 
 
 def candidate_family_bucket_counts(shard_count: int) -> list[int]:
@@ -491,9 +661,9 @@ def max_family_bucket_size(
 def choose_adaptive_family_buckets(
     labels: list[str],
     shard_count: int,
-) -> int:
+) -> tuple[int, int]:
     if not labels:
-        return 1
+        return 1, 1
     target_max_bucket = max(8, int(len(labels) ** 0.5))
     best_candidate = 1
     best_overflow = None
@@ -507,30 +677,62 @@ def choose_adaptive_family_buckets(
         )
         overflow = max(0, max_bucket - target_max_bucket)
         if overflow == 0:
-            return family_buckets
+            return family_buckets, target_max_bucket
         if best_overflow is None or overflow < best_overflow:
             best_candidate = family_buckets
             best_overflow = overflow
-    return best_candidate
+    return best_candidate, target_max_bucket
 
 
 def partition_adaptive_field_term_family_shards(
     docs: list[oracle.Document],
     stats: oracle.Bm25Stats,
     shard_count: int,
-) -> tuple[list[tuple[str, list[oracle.Document]]], int]:
+) -> tuple[list[tuple[str, list[oracle.Document]]], dict[str, Any]]:
     doc_labels = field_term_doc_labels(docs, stats)
     if shard_count <= 1 or len(doc_labels) <= 1:
-        return [('all', [doc for doc, _ in doc_labels])], 1
+        partitions = [('all', [doc for doc, _ in doc_labels])]
+        return partitions, {'selection_reason': 'single_shard'}
 
     labels = [label for _, label in doc_labels]
-    family_buckets = choose_adaptive_family_buckets(labels, shard_count)
-    kept_label_count = max(shard_count - family_buckets, 1)
-    kept_labels = top_labels_by_count(labels, kept_label_count)
-    return (
-        partition_field_term_labels(doc_labels, kept_labels, family_buckets),
-        family_buckets,
+    family_buckets, target_max_family_size = choose_adaptive_family_buckets(
+        labels,
+        shard_count,
     )
+    return build_field_term_family_partitions(
+        doc_labels,
+        shard_count,
+        family_buckets,
+        'adaptive_sqrt_residual_family_size',
+        target_max_family_size=target_max_family_size,
+    )
+
+
+def partition_overlap_field_term_family_shards(
+    docs: list[oracle.Document],
+    stats: oracle.Bm25Stats,
+    shard_count: int,
+    max_labels: int,
+) -> tuple[list[tuple[str, list[oracle.Document]]], dict[str, Any]]:
+    doc_labels = overlap_field_term_doc_labels(docs, stats, max_labels)
+    if shard_count <= 1 or len(doc_labels) <= 1:
+        partitions = [('all', [doc for doc, _ in doc_labels])]
+        return partitions, {'selection_reason': 'single_shard'}
+
+    labels = [label for _, label in doc_labels]
+    family_buckets, target_max_family_size = choose_adaptive_family_buckets(
+        labels,
+        shard_count,
+    )
+    partitions, metadata = build_field_term_family_partitions(
+        doc_labels,
+        shard_count,
+        family_buckets,
+        'adaptive_overlap_sqrt_residual_family_size',
+        target_max_family_size=target_max_family_size,
+    )
+    metadata['field_term_overlap'] = max_labels
+    return partitions, metadata
 
 
 def query_field_term_label(
@@ -633,22 +835,25 @@ def build_hybrid_trees(
             args.term_shards,
         )
     elif args.layout_mode == 'field_term_family_hivf':
-        partitions = partition_field_term_family_shards(
+        partitions, layout_metadata = partition_field_term_family_shards(
             docs,
             stats,
             args.term_shards,
             args.term_family_buckets,
         )
-        layout_metadata['effective_term_family_buckets'] = (
-            args.term_family_buckets
-        )
     elif args.layout_mode == 'adaptive_field_term_family_hivf':
-        partitions, effective_buckets = partition_adaptive_field_term_family_shards(
+        partitions, layout_metadata = partition_adaptive_field_term_family_shards(
             docs,
             stats,
             args.term_shards,
         )
-        layout_metadata['effective_term_family_buckets'] = effective_buckets
+    elif args.layout_mode == 'overlap_field_term_family_hivf':
+        partitions, layout_metadata = partition_overlap_field_term_family_shards(
+            docs,
+            stats,
+            args.term_shards,
+            args.field_term_overlap,
+        )
     elif args.layout_mode == 'term_shard_hivf':
         partitions = partition_term_shards(docs, stats, args.term_shards)
     else:
@@ -831,6 +1036,8 @@ def query_hivf_hybrid(
     leaves_opened = 0
     scored_documents = 0
     filtered_documents = 0
+    duplicate_documents = 0
+    seen_doc_ids: set[int] = set()
     frontier_upper_bound: float | None = None
     topk_threshold: float | None = None
     stop_reason = 'all_nodes_scored'
@@ -881,6 +1088,10 @@ def query_hivf_hybrid(
             if not oracle.passes_filter(doc, query):
                 continue
             filtered_documents += 1
+            if doc.doc_id in seen_doc_ids:
+                duplicate_documents += 1
+                continue
+            seen_doc_ids.add(doc.doc_id)
             scored_documents += 1
             bm25_score, vector_score, title_score, body_score = (
                 oracle.raw_components_for_doc(
@@ -927,6 +1138,7 @@ def query_hivf_hybrid(
         leaves_opened=leaves_opened,
         scored_documents=scored_documents,
         filtered_documents=filtered_documents,
+        duplicate_documents=duplicate_documents,
         frontier_upper_bound=frontier_upper_bound,
         topk_threshold=topk_threshold,
         certified=True,
@@ -970,6 +1182,12 @@ def aggregate_results(
             'mean_leaves_opened': statistics.fmean(r.leaves_opened for r in results),
             'mean_scored_documents': scored,
             'mean_scored_doc_ratio': scored / max(docs_total, 1),
+            'mean_filtered_documents': statistics.fmean(
+                r.filtered_documents for r in results
+            ),
+            'mean_duplicate_documents': statistics.fmean(
+                r.duplicate_documents for r in results
+            ),
             'bound_certified_count': sum(
                 1 for r in results
                 if r.stop_reason == 'hivf_hybrid_bound_certified'
@@ -1084,6 +1302,7 @@ def run_config(
             'nodes_popped': result.nodes_popped,
             'leaves_opened': result.leaves_opened,
             'scored_documents': result.scored_documents,
+            'duplicate_documents': result.duplicate_documents,
             'stop_reason': result.stop_reason,
             'quality': metric,
         }
@@ -1099,6 +1318,7 @@ def run_config(
             'layout_mode': args.layout_mode,
             'term_shards': args.term_shards,
             'term_family_buckets': args.term_family_buckets,
+            'field_term_overlap': args.field_term_overlap,
             'source_scheduler_mode': args.source_scheduler_mode,
             'pivot_count': (
                 max(

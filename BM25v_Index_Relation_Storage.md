@@ -293,6 +293,21 @@ not a final allocator, but it has the right storage shape: one generation can
 publish the chosen shard directory, future scans read it without query-time
 rebuild, and the diagnostic metadata can explain why the split was chosen.
 
+Bounded overlapping membership is a valid storage shape, but the first
+benchmark makes it a non-default V1 path. It would require:
+
+- a shard-membership table rather than one document range per shard;
+- doc-id deduplication before exact scoring;
+- duplicate and filtered-document telemetry in the executor;
+- allocator metadata that explains the overlap cap and selected family split.
+
+The current diagnostic probe preserves exact fused top-k semantics, but
+membership duplication close to `2x` or `3x` causes the scheduler to open and
+filter too many documents. Until overlap becomes query-aware or label-selective,
+the storage prototype should keep disjoint adaptive field/term-family ownership
+as the default and treat overlapping memberships as an experimental diagnostic
+mode only.
+
 ## Explicit Non-Goals For V1
 
 - No product quantization or bit-packed scalar codes.

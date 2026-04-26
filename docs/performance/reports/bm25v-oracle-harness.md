@@ -381,6 +381,25 @@ python3 scripts/benchmark_bm25v_hivf_hybrid.py \
   --output docs/performance/data/diagnostics/bm25v-hivf-hybrid-scifact-bge-m3-5k-adaptive_field_term_family-current.json
 ```
 
+Hybrid hIVF bounded-overlap field/term-family probe:
+
+```bash
+python3 scripts/benchmark_bm25v_hivf_hybrid.py \
+  --fixture-docs /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard_5k/beir-scifact-bge-m3/docs.jsonl \
+  --fixture-queries /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard_5k/beir-scifact-bge-m3/queries.jsonl \
+  --docs 5000 \
+  --query-limit 25 \
+  --configs 32x3x8 \
+  --iterations 2 \
+  --hivf-bound-mode centroid_radius \
+  --layout-mode overlap_field_term_family_hivf \
+  --field-term-overlap 2 \
+  --term-shards 256 \
+  --source-scheduler-mode fused_upper \
+  --repeats 1 \
+  --output docs/performance/data/diagnostics/bm25v-hivf-hybrid-scifact-bge-m3-5k-overlap_field_term_family_o2-current.json
+```
+
 ## Smoke Results
 
 ### Synthetic Fixture
@@ -657,6 +676,32 @@ It matches the best fixed 5k family-bucket result and avoids applying that
 large fixed bucket count to small slices. It is still only a V1 allocator
 probe; future versions should add label-value and query-distribution-aware
 terms before freezing page metadata.
+
+Bounded-overlap field/term-family results:
+
+| dataset | layout | mean scored docs | filtered docs before dedup | duplicate docs | mean latency |
+| --- | --- | ---: | ---: | ---: | ---: |
+| SciFact 5k | adaptive disjoint | `1206.5 / 5000` | `1206.5` | `0.0` | `101.21 ms` |
+| SciFact 5k | overlap `2` | `2453.2 / 5000` | `3330.3` | `877.1` | `193.43 ms` |
+| SciFact 5k | overlap `3` | `3978.7 / 5000` | `7973.8` | `3995.1` | `290.11 ms` |
+
+Cross-BEIR bounded-overlap check on 500-document slices:
+
+| dataset | adaptive scored docs | overlap `2` scored docs | overlap `2` duplicate docs | adaptive latency | overlap `2` latency |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| FiQA | `271.6 / 500` | `464.1 / 500` | `302.6` | `16.28 ms` | `26.58 ms` |
+| Quora | `234.5 / 500` | `423.6 / 500` | `254.6` | `12.71 ms` | `20.82 ms` |
+| SciDocs | `270.8 / 500` | `461.7 / 500` | `325.0` | `19.99 ms` | `29.44 ms` |
+| SciFact | `263.4 / 500` | `463.5 / 500` | `337.3` | `17.96 ms` | `30.03 ms` |
+
+All overlap runs preserve recall `1.0000` and certification failure count `0`,
+so the mechanism is correctness-safe. The useful negative result is that naive
+bounded overlap is not a better product layout yet: it nearly doubles
+membership count at overlap `2`, inflates duplicate filtering, and pushes the
+scored set close to full-scan behavior on small slices. The next physical
+layout work should keep adaptive disjoint field/term-family ownership as the
+default and only revisit overlap if membership becomes query-aware or
+selective enough to avoid frontier inflation.
 
 Term-family residual cross-checks on 500-document BEIR+BGE-M3 slices:
 

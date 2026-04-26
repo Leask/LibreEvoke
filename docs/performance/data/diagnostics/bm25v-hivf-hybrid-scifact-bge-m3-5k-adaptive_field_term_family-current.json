@@ -8,6 +8,7 @@
       },
       "config": {
         "branch_factor": 32,
+        "field_term_overlap": 2,
         "hivf_bound_mode": "centroid_radius",
         "iterations": 2,
         "label": "32x3x8",
@@ -22,6 +23,8 @@
       "executor": {
         "all_nodes_scored_count": 0,
         "bound_certified_count": 25,
+        "mean_duplicate_documents": 0.0,
+        "mean_filtered_documents": 1206.48,
         "mean_leaves_opened": 138.28,
         "mean_leaves_total": 3232.0,
         "mean_nodes_popped": 234.28,
@@ -31,9 +34,23 @@
       },
       "metadata": {
         "bm25_bound_source": "node_term_max_metadata",
-        "hivf_build_ms": 273.0239619850181,
+        "hivf_build_ms": 263.4359970106743,
         "layout_metadata": {
-          "effective_term_family_buckets": 128
+          "active_documents": 5000,
+          "effective_term_family_buckets": 128,
+          "explicit_membership_ratio": 0.0552,
+          "family_bucket_count_used": 128,
+          "family_entropy": 6.976823402697454,
+          "kept_explicit_labels": 128,
+          "largest_family_bucket_size": 54,
+          "largest_shard_ratio": 0.0108,
+          "largest_shard_size": 54,
+          "membership_duplication_ratio": 1.0,
+          "normalized_family_entropy": 0.9966890575282077,
+          "selection_reason": "adaptive_sqrt_residual_family_size",
+          "target_max_family_bucket_size": 70,
+          "total_shard_memberships": 5000,
+          "unique_candidate_labels": 4670
         },
         "max_query_layout_build_ms": 0.0,
         "max_tree_count": 256,
@@ -42,7 +59,7 @@
         "mean_query_layout_build_ms": 0.0,
         "mean_tree_count": 256.0,
         "normalization": "fixed_monotonic",
-        "static_build_and_metadata_ms": 1381.102541985456,
+        "static_build_and_metadata_ms": 1460.3125000139698,
         "tree_doc_counts": [
           {
             "docs": 37,
@@ -124,7 +141,8 @@
       },
       "queries": {
         "beir_scifact_1": {
-          "elapsed_ms": 79.7812920063734,
+          "duplicate_documents": 0,
+          "elapsed_ms": 81.85750001575798,
           "leaves_opened": 61,
           "nodes_popped": 157,
           "quality": {
@@ -165,7 +183,8 @@
           "stop_reason": "hivf_hybrid_bound_certified"
         },
         "beir_scifact_10": {
-          "elapsed_ms": 110.03829096443951,
+          "duplicate_documents": 0,
+          "elapsed_ms": 112.90849995566532,
           "leaves_opened": 215,
           "nodes_popped": 311,
           "quality": {
@@ -206,7 +225,8 @@
           "stop_reason": "hivf_hybrid_bound_certified"
         },
         "beir_scifact_11": {
-          "elapsed_ms": 90.04087501671165,
+          "duplicate_documents": 0,
+          "elapsed_ms": 91.1511669983156,
           "leaves_opened": 100,
           "nodes_popped": 196,
           "quality": {
@@ -247,7 +267,8 @@
           "stop_reason": "hivf_hybrid_bound_certified"
         },
         "beir_scifact_12": {
-          "elapsed_ms": 99.32808403391391,
+          "duplicate_documents": 0,
+          "elapsed_ms": 98.7782499869354,
           "leaves_opened": 139,
           "nodes_popped": 235,
           "quality": {
@@ -288,7 +309,8 @@
           "stop_reason": "hivf_hybrid_bound_certified"
         },
         "beir_scifact_13": {
-          "elapsed_ms": 105.44554196530953,
+          "duplicate_documents": 0,
+          "elapsed_ms": 103.98308298317716,
           "leaves_opened": 154,
           "nodes_popped": 250,
           "quality": {
@@ -329,7 +351,8 @@
           "stop_reason": "hivf_hybrid_bound_certified"
         },
         "beir_scifact_14": {
-          "elapsed_ms": 103.05804101517424,
+          "duplicate_documents": 0,
+          "elapsed_ms": 100.67716601770371,
           "leaves_opened": 139,
           "nodes_popped": 235,
           "quality": {
@@ -370,7 +393,8 @@
           "stop_reason": "hivf_hybrid_bound_certified"
         },
         "beir_scifact_15": {
-          "elapsed_ms": 143.19737500045449,
+          "duplicate_documents": 0,
+          "elapsed_ms": 120.42104196734726,
           "leaves_opened": 177,
           "nodes_popped": 273,
           "quality": {
@@ -411,7 +435,8 @@
           "stop_reason": "hivf_hybrid_bound_certified"
         },
         "beir_scifact_16": {
-          "elapsed_ms": 109.91537501104176,
+          "duplicate_documents": 0,
+          "elapsed_ms": 95.56641703238711,
           "leaves_opened": 112,
           "nodes_popped": 208,
           "quality": {
@@ -452,7 +477,8 @@
           "stop_reason": "hivf_hybrid_bound_certified"
         },
         "beir_scifact_17": {
-          "elapsed_ms": 113.04566700709984,
+          "duplicate_documents": 0,
+          "elapsed_ms": 117.00712505262345,
           "leaves_opened": 205,
           "nodes_popped": 301,
           "quality": {
@@ -493,7 +519,8 @@
           "stop_reason": "hivf_hybrid_bound_certified"
         },
         "beir_scifact_18": {
-          "elapsed_ms": 92.52095903502777,
+          "duplicate_documents": 0,
+          "elapsed_ms": 100.83229100564495,
           "leaves_opened": 130,
           "nodes_popped": 226,
           "quality": {
@@ -534,7 +561,8 @@
           "stop_reason": "hivf_hybrid_bound_certified"
         },
         "beir_scifact_19": {
-          "elapsed_ms": 102.68608300248161,
+          "duplicate_documents": 0,
+          "elapsed_ms": 107.54954197909683,
           "leaves_opened": 170,
           "nodes_popped": 266,
           "quality": {
@@ -575,7 +603,8 @@
           "stop_reason": "hivf_hybrid_bound_certified"
         },
         "beir_scifact_2": {
-          "elapsed_ms": 96.73145902343094,
+          "duplicate_documents": 0,
+          "elapsed_ms": 96.9316249829717,
           "leaves_opened": 130,
           "nodes_popped": 226,
           "quality": {
@@ -616,7 +645,8 @@
           "stop_reason": "hivf_hybrid_bound_certified"
         },
         "beir_scifact_20": {
-          "elapsed_ms": 101.94658301770687,
+          "duplicate_documents": 0,
+          "elapsed_ms": 110.71004101540893,
           "leaves_opened": 175,
           "nodes_popped": 271,
           "quality": {
@@ -657,7 +687,8 @@
           "stop_reason": "hivf_hybrid_bound_certified"
         },
         "beir_scifact_21": {
-          "elapsed_ms": 112.69129201536998,
+          "duplicate_documents": 0,
+          "elapsed_ms": 136.34895801078528,
           "leaves_opened": 211,
           "nodes_popped": 307,
           "quality": {
@@ -698,7 +729,8 @@
           "stop_reason": "hivf_hybrid_bound_certified"
         },
         "beir_scifact_22": {
-          "elapsed_ms": 124.81166701763868,
+          "duplicate_documents": 0,
+          "elapsed_ms": 105.55108304833993,
           "leaves_opened": 188,
           "nodes_popped": 284,
           "quality": {
@@ -739,7 +771,8 @@
           "stop_reason": "hivf_hybrid_bound_certified"
         },
         "beir_scifact_23": {
-          "elapsed_ms": 88.40941701782867,
+          "duplicate_documents": 0,
+          "elapsed_ms": 88.74237502459437,
           "leaves_opened": 65,
           "nodes_popped": 161,
           "quality": {
@@ -780,7 +813,8 @@
           "stop_reason": "hivf_hybrid_bound_certified"
         },
         "beir_scifact_24": {
-          "elapsed_ms": 83.0684169777669,
+          "duplicate_documents": 0,
+          "elapsed_ms": 84.45783297065645,
           "leaves_opened": 78,
           "nodes_popped": 174,
           "quality": {
@@ -821,7 +855,8 @@
           "stop_reason": "hivf_hybrid_bound_certified"
         },
         "beir_scifact_25": {
-          "elapsed_ms": 86.2188339815475,
+          "duplicate_documents": 0,
+          "elapsed_ms": 89.7183750057593,
           "leaves_opened": 83,
           "nodes_popped": 179,
           "quality": {
@@ -862,7 +897,8 @@
           "stop_reason": "hivf_hybrid_bound_certified"
         },
         "beir_scifact_3": {
-          "elapsed_ms": 110.04749999847263,
+          "duplicate_documents": 0,
+          "elapsed_ms": 104.42508303094655,
           "leaves_opened": 190,
           "nodes_popped": 286,
           "quality": {
@@ -903,7 +939,8 @@
           "stop_reason": "hivf_hybrid_bound_certified"
         },
         "beir_scifact_4": {
-          "elapsed_ms": 101.2496660114266,
+          "duplicate_documents": 0,
+          "elapsed_ms": 105.07099999813363,
           "leaves_opened": 146,
           "nodes_popped": 242,
           "quality": {
@@ -944,7 +981,8 @@
           "stop_reason": "hivf_hybrid_bound_certified"
         },
         "beir_scifact_5": {
-          "elapsed_ms": 105.61566601973027,
+          "duplicate_documents": 0,
+          "elapsed_ms": 102.03050001291558,
           "leaves_opened": 151,
           "nodes_popped": 247,
           "quality": {
@@ -985,7 +1023,8 @@
           "stop_reason": "hivf_hybrid_bound_certified"
         },
         "beir_scifact_6": {
-          "elapsed_ms": 98.73662499012426,
+          "duplicate_documents": 0,
+          "elapsed_ms": 99.60454097017646,
           "leaves_opened": 131,
           "nodes_popped": 227,
           "quality": {
@@ -1026,7 +1065,8 @@
           "stop_reason": "hivf_hybrid_bound_certified"
         },
         "beir_scifact_7": {
-          "elapsed_ms": 97.53100003581494,
+          "duplicate_documents": 0,
+          "elapsed_ms": 98.000125028193,
           "leaves_opened": 131,
           "nodes_popped": 227,
           "quality": {
@@ -1067,7 +1107,8 @@
           "stop_reason": "hivf_hybrid_bound_certified"
         },
         "beir_scifact_8": {
-          "elapsed_ms": 102.10562503198162,
+          "duplicate_documents": 0,
+          "elapsed_ms": 101.13149997778237,
           "leaves_opened": 125,
           "nodes_popped": 221,
           "quality": {
@@ -1108,7 +1149,8 @@
           "stop_reason": "hivf_hybrid_bound_certified"
         },
         "beir_scifact_9": {
-          "elapsed_ms": 76.28954201936722,
+          "duplicate_documents": 0,
+          "elapsed_ms": 76.76166598685086,
           "leaves_opened": 51,
           "nodes_popped": 147,
           "quality": {
@@ -1151,15 +1193,15 @@
       },
       "query_ms": {
         "count": 25,
-        "mean_ms": 101.38043508864939,
-        "p50_ms": 101.94658301770687,
-        "p95_ms": 122.45846701553089,
-        "p99_ms": 138.78480508457866,
-        "qps": 9.863836144770703
+        "mean_ms": 101.20867152232677,
+        "p50_ms": 100.83229100564495,
+        "p95_ms": 119.7382585844025,
+        "p99_ms": 132.52625816036013,
+        "qps": 9.8805762881632
       }
     }
   ],
-  "created_at_unix": 1777166993.0532281,
+  "created_at_unix": 1777223411.061558,
   "dataset": {
     "active_documents": 5000,
     "categories": [
@@ -1178,9 +1220,9 @@
     "year_max": 2024,
     "year_min": 2020
   },
-  "elapsed_ms": 3980.868916027248,
+  "elapsed_ms": 4055.192416999489,
   "git_branch": "bm25v",
-  "git_commit": "3b4db132cead494b89ef9e4046a6a3cdbbb8a37f",
+  "git_commit": "a6af417613fc7d8d15a2aa75f951184846cf993b",
   "platform": {
     "machine": "arm64",
     "processor": "arm",
@@ -1188,5 +1230,5 @@
     "release": "25.5.0",
     "system": "Darwin"
   },
-  "run_id": "67a3841e-c36b-4460-a492-13b752814d9f"
+  "run_id": "50bb969b-1dca-41f3-b0fe-4f8507080ce3"
 }

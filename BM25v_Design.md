@@ -1044,6 +1044,19 @@ There are two executor shapes:
   is the first allocator that looks like product metadata rather than a manual
   benchmark knob, though it still needs a richer objective before storage
   format freeze.
+- bounded overlapping field/term membership is now implemented as a diagnostic
+  probe, and it is not the next default. The idea was to recover documents that
+  carry several useful lexical labels by routing each document into its top
+  `N` field/term-family shards and deduplicating doc ids before exact scoring.
+  The result is exact-safe, but the current V1 layout inflates the frontier too
+  much. On the SciFact+BGE-M3 5k fixture, overlap `2` scores `2453.2 / 5000`
+  docs at `193.4ms`, and overlap `3` scores `3978.7 / 5000` docs at
+  `290.1ms`, versus the adaptive disjoint allocator's `1206.5 / 5000` docs at
+  about `101.2ms`. 500-document FiQA, Quora, SciDocs, and SciFact slices show
+  the same pattern: recall remains `1.0`, but duplicate memberships push the
+  scored set close to a full scan. Overlap should only return if it becomes
+  query-aware or label-selective enough to avoid doubling the candidate
+  frontier.
 
 The current storage tradeoff points toward 256-level scalar quantization as
 the first default: on 960-dimensional GIST vectors it uses about `960B` per row
@@ -1146,6 +1159,11 @@ certificate source.
   term-only shards, static field/term shards, and a query-field-term oracle on
   BEIR+BGE-M3 fixtures; the 5k SciFact run confirms the headroom for richer
   field/term-aware physical layouts without changing correctness semantics.
+- Add bounded-overlap field/term-family diagnostics. V1 can route a document
+  into multiple field/term-family shards with doc-id deduplication and duplicate
+  telemetry. The probe is exact-safe, but current benchmark evidence marks it
+  as non-default because duplicate memberships expand the exact scoring
+  frontier.
 - Keep the segment contract reusable outside benchmark orchestration. V1 now
   has a dedicated Python header/layout writer and validator. The validator
   rejects non-canonical offsets for this version, so the next storage prototype
