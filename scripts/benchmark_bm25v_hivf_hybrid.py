@@ -113,6 +113,7 @@ def parse_args() -> argparse.Namespace:
             'term_shard_hivf',
             'static_field_term_hivf',
             'field_term_family_hivf',
+            'adaptive_field_term_family_hivf',
             'query_field_term_hivf',
         ),
         default='vector_hivf',
@@ -122,6 +123,8 @@ def parse_args() -> argparse.Namespace:
             'lexical term; static_field_term_hivf builds a disjoint static '
             'field/term shard directory; field_term_family_hivf splits rare '
             'field/term residuals into bounded stable family buckets; '
+            'adaptive_field_term_family_hivf chooses that split from '
+            'generation label statistics; '
             'query_field_term_hivf is an oracle probe that partitions '
             'documents by the strongest query field/term signal.'
         ),
@@ -398,33 +401,37 @@ def stable_family_label(label: str, bucket_count: int) -> str:
     return f'__family_{bucket:03d}'
 
 
-def partition_field_term_family_shards(
+def field_term_doc_labels(
     docs: list[oracle.Document],
     stats: oracle.Bm25Stats,
-    shard_count: int,
-    family_buckets: int,
-) -> list[tuple[str, list[oracle.Document]]]:
-    active = oracle.active_documents(docs)
-    if shard_count <= 1 or len(active) <= 1:
-        return [('all', active)]
-
-    family_buckets = max(1, min(family_buckets, shard_count - 1))
-    kept_label_count = max(shard_count - family_buckets, 1)
-    doc_labels = [
+) -> list[tuple[oracle.Document, str]]:
+    return [
         (doc, primary_field_term_for_doc(doc, stats))
-        for doc in active
+        for doc in oracle.active_documents(docs)
     ]
-    label_counts: dict[str, int] = {}
-    for _, label in doc_labels:
-        label_counts[label] = label_counts.get(label, 0) + 1
 
-    kept_labels = {
+
+def top_labels_by_count(
+    labels: list[str],
+    kept_label_count: int,
+) -> set[str]:
+    label_counts: dict[str, int] = {}
+    for label in labels:
+        label_counts[label] = label_counts.get(label, 0) + 1
+    return {
         label
         for label, _ in sorted(
             label_counts.items(),
             key=lambda item: (-item[1], item[0]),
         )[:kept_label_count]
     }
+
+
+def partition_field_term_labels(
+    doc_labels: list[tuple[oracle.Document, str]],
+    kept_labels: set[str],
+    family_buckets: int,
+) -> list[tuple[str, list[oracle.Document]]]:
     shards: dict[str, list[oracle.Document]] = {
         label: [] for label in sorted(kept_labels)
     }
@@ -440,6 +447,90 @@ def partition_field_term_family_shards(
         for label, shard_docs in sorted(shards.items())
         if shard_docs
     ]
+
+
+def partition_field_term_family_shards(
+    docs: list[oracle.Document],
+    stats: oracle.Bm25Stats,
+    shard_count: int,
+    family_buckets: int,
+) -> list[tuple[str, list[oracle.Document]]]:
+    doc_labels = field_term_doc_labels(docs, stats)
+    if shard_count <= 1 or len(doc_labels) <= 1:
+        return [('all', [doc for doc, _ in doc_labels])]
+
+    family_buckets = max(1, min(family_buckets, shard_count - 1))
+    kept_label_count = max(shard_count - family_buckets, 1)
+    kept_labels = top_labels_by_count(
+        [label for _, label in doc_labels],
+        kept_label_count,
+    )
+    return partition_field_term_labels(doc_labels, kept_labels, family_buckets)
+
+
+def candidate_family_bucket_counts(shard_count: int) -> list[int]:
+    upper_bound = max(1, shard_count // 2)
+    candidates = [16, 32, 64, 128]
+    return sorted({max(1, min(item, upper_bound)) for item in candidates})
+
+
+def max_family_bucket_size(
+    labels: list[str],
+    kept_labels: set[str],
+    family_buckets: int,
+) -> int:
+    bucket_counts: dict[str, int] = {}
+    for label in labels:
+        if label in kept_labels:
+            continue
+        family_label = stable_family_label(label, family_buckets)
+        bucket_counts[family_label] = bucket_counts.get(family_label, 0) + 1
+    return max(bucket_counts.values(), default=0)
+
+
+def choose_adaptive_family_buckets(
+    labels: list[str],
+    shard_count: int,
+) -> int:
+    if not labels:
+        return 1
+    target_max_bucket = max(8, int(len(labels) ** 0.5))
+    best_candidate = 1
+    best_overflow = None
+    for family_buckets in candidate_family_bucket_counts(shard_count):
+        kept_label_count = max(shard_count - family_buckets, 1)
+        kept_labels = top_labels_by_count(labels, kept_label_count)
+        max_bucket = max_family_bucket_size(
+            labels,
+            kept_labels,
+            family_buckets,
+        )
+        overflow = max(0, max_bucket - target_max_bucket)
+        if overflow == 0:
+            return family_buckets
+        if best_overflow is None or overflow < best_overflow:
+            best_candidate = family_buckets
+            best_overflow = overflow
+    return best_candidate
+
+
+def partition_adaptive_field_term_family_shards(
+    docs: list[oracle.Document],
+    stats: oracle.Bm25Stats,
+    shard_count: int,
+) -> tuple[list[tuple[str, list[oracle.Document]]], int]:
+    doc_labels = field_term_doc_labels(docs, stats)
+    if shard_count <= 1 or len(doc_labels) <= 1:
+        return [('all', [doc for doc, _ in doc_labels])], 1
+
+    labels = [label for _, label in doc_labels]
+    family_buckets = choose_adaptive_family_buckets(labels, shard_count)
+    kept_label_count = max(shard_count - family_buckets, 1)
+    kept_labels = top_labels_by_count(labels, kept_label_count)
+    return (
+        partition_field_term_labels(doc_labels, kept_labels, family_buckets),
+        family_buckets,
+    )
 
 
 def query_field_term_label(
@@ -528,8 +619,9 @@ def build_hybrid_trees(
     config: hivf.HivfConfig,
     args: argparse.Namespace,
     query: oracle.QuerySpec | None = None,
-) -> tuple[list[HybridTree], float]:
+) -> tuple[list[HybridTree], float, dict[str, Any]]:
     started = time.perf_counter()
+    layout_metadata: dict[str, Any] = {}
     if args.layout_mode == 'query_field_term_hivf':
         if query is None:
             raise ValueError('query_field_term_hivf requires a query')
@@ -547,6 +639,16 @@ def build_hybrid_trees(
             args.term_shards,
             args.term_family_buckets,
         )
+        layout_metadata['effective_term_family_buckets'] = (
+            args.term_family_buckets
+        )
+    elif args.layout_mode == 'adaptive_field_term_family_hivf':
+        partitions, effective_buckets = partition_adaptive_field_term_family_shards(
+            docs,
+            stats,
+            args.term_shards,
+        )
+        layout_metadata['effective_term_family_buckets'] = effective_buckets
     elif args.layout_mode == 'term_shard_hivf':
         partitions = partition_term_shards(docs, stats, args.term_shards)
     else:
@@ -555,7 +657,7 @@ def build_hybrid_trees(
         build_hybrid_tree(label, shard_docs, stats, config, args)
         for label, shard_docs in partitions
     ]
-    return trees, (time.perf_counter() - started) * 1000.0
+    return trees, (time.perf_counter() - started) * 1000.0, layout_metadata
 
 
 def metadata_bm25_upper(
@@ -905,8 +1007,13 @@ def run_config(
     )
     static_trees: list[HybridTree] | None = None
     static_build_and_metadata_ms = 0.0
+    static_layout_metadata: dict[str, Any] = {}
     if args.layout_mode != 'query_field_term_hivf':
-        static_trees, static_build_and_metadata_ms = build_hybrid_trees(
+        (
+            static_trees,
+            static_build_and_metadata_ms,
+            static_layout_metadata,
+        ) = build_hybrid_trees(
             docs,
             stats,
             config,
@@ -920,10 +1027,11 @@ def run_config(
     query_nodes_total: list[int] = []
     query_leaves_total: list[int] = []
     tree_doc_counts: list[dict[str, int | str]] = []
+    query_layout_metadata: list[dict[str, Any]] = []
     query_payload: dict[str, Any] = {}
     for query in queries:
         if static_trees is None:
-            trees, layout_ms = build_hybrid_trees(
+            trees, layout_ms, layout_metadata = build_hybrid_trees(
                 docs,
                 stats,
                 config,
@@ -933,6 +1041,8 @@ def run_config(
         else:
             trees = static_trees
             layout_ms = 0.0
+            layout_metadata = static_layout_metadata
+        query_layout_metadata.append(layout_metadata)
         query_layout_build_ms.append(layout_ms)
         query_tree_counts.append(len(trees))
         query_nodes_total.append(
@@ -1010,6 +1120,7 @@ def run_config(
             'mean_tree_count': statistics.fmean(query_tree_counts),
             'max_tree_count': max(query_tree_counts),
             'tree_doc_counts': tree_doc_counts,
+            'layout_metadata': query_layout_metadata[0],
             'mean_nodes_total': statistics.fmean(query_nodes_total),
             'mean_leaves_total': statistics.fmean(query_leaves_total),
             'hivf_build_ms': (

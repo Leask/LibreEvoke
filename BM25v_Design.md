@@ -1033,6 +1033,17 @@ There are two executor shapes:
   adaptive shard allocator: choose the explicit-label/family split from
   generation statistics, and then test bounded overlap only where disjoint
   ownership leaves too much lexical evidence in residual families.
+- the first adaptive field/term-family allocator is now implemented as an
+  exact-safe generation-static probe. It chooses the smallest family bucket
+  count that keeps the largest residual family near `sqrt(N)` while reserving
+  at least half of the shard budget for explicit field/term labels. On the 5k
+  SciFact+BGE-M3 fixture it selects `128` buckets and matches the best fixed
+  family run: `1206.5 / 5000` scored rows at about `101.4ms`. On 500-document
+  slices it chooses smaller splits (`16` or `32` buckets), improving Quora and
+  SciFact versus the fixed family defaults while avoiding the 5k overfit. This
+  is the first allocator that looks like product metadata rather than a manual
+  benchmark knob, though it still needs a richer objective before storage
+  format freeze.
 
 The current storage tradeoff points toward 256-level scalar quantization as
 the first default: on 960-dimensional GIST vectors it uses about `960B` per row

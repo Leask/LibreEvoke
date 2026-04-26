@@ -284,6 +284,15 @@ fixed split into the page format:
 - per-shard BM25 upper metadata;
 - generation-level allocation parameters and observed shard size summaries.
 
+The adaptive allocator makes that last point concrete. It stores the chosen
+family bucket count as generation metadata and derives it only from label
+distribution, not from query outcomes. The first heuristic reserves at least
+half of the shard budget for explicit labels, then picks the smallest residual
+family bucket count whose largest family is near `sqrt(record_count)`. This is
+not a final allocator, but it has the right storage shape: one generation can
+publish the chosen shard directory, future scans read it without query-time
+rebuild, and the diagnostic metadata can explain why the split was chosen.
+
 ## Explicit Non-Goals For V1
 
 - No product quantization or bit-packed scalar codes.

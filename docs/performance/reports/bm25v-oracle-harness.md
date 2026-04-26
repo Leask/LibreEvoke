@@ -363,6 +363,24 @@ python3 scripts/benchmark_bm25v_hivf_hybrid.py \
   --output docs/performance/data/diagnostics/bm25v-hivf-hybrid-scifact-bge-m3-5k-field_term_family_b128-current.json
 ```
 
+Hybrid hIVF adaptive term-family residual probe:
+
+```bash
+python3 scripts/benchmark_bm25v_hivf_hybrid.py \
+  --fixture-docs /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard_5k/beir-scifact-bge-m3/docs.jsonl \
+  --fixture-queries /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard_5k/beir-scifact-bge-m3/queries.jsonl \
+  --docs 5000 \
+  --query-limit 25 \
+  --configs 32x3x8 \
+  --iterations 2 \
+  --hivf-bound-mode centroid_radius \
+  --layout-mode adaptive_field_term_family_hivf \
+  --term-shards 256 \
+  --source-scheduler-mode fused_upper \
+  --repeats 1 \
+  --output docs/performance/data/diagnostics/bm25v-hivf-hybrid-scifact-bge-m3-5k-adaptive_field_term_family-current.json
+```
+
 ## Smoke Results
 
 ### Synthetic Fixture
@@ -621,6 +639,24 @@ too few buckets leave a loose residual, but too many buckets reduce the
 explicit-label budget and merge important labels into weak family buckets.
 The next allocator should choose this split from generation statistics instead
 of relying on one global constant.
+
+Adaptive term-family residual results:
+
+| dataset | selected family buckets | mean scored docs | mean latency |
+| --- | ---: | ---: | ---: |
+| SciFact 5k | `128` | `1206.5 / 5000` | `101.38 ms` |
+| FiQA 500 | `32` | `271.6 / 500` | `16.28 ms` |
+| Quora 500 | `16` | `234.5 / 500` | `12.71 ms` |
+| SciDocs 500 | `32` | `270.8 / 500` | `19.99 ms` |
+| SciFact 500 | `16` | `263.4 / 500` | `17.96 ms` |
+
+The adaptive heuristic is intentionally simple: reserve at least half the
+shard cap for explicit labels, then choose the smallest residual family bucket
+count that keeps the largest residual family near `sqrt(document_count)`.
+It matches the best fixed 5k family-bucket result and avoids applying that
+large fixed bucket count to small slices. It is still only a V1 allocator
+probe; future versions should add label-value and query-distribution-aware
+terms before freezing page metadata.
 
 Term-family residual cross-checks on 500-document BEIR+BGE-M3 slices:
 
