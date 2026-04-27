@@ -674,8 +674,9 @@ shard cap for explicit labels, then choose the smallest residual family bucket
 count that keeps the largest residual family near `sqrt(document_count)`.
 It matches the best fixed 5k family-bucket result and avoids applying that
 large fixed bucket count to small slices. It is still only a V1 allocator
-probe; future versions should add label-value and query-distribution-aware
-terms before freezing page metadata.
+probe. The later allocator-v2 section below adds label-value,
+query-distribution, and selectivity/tightness terms without freezing page
+metadata yet.
 
 Bounded-overlap field/term-family results:
 
@@ -747,6 +748,65 @@ bound and often only adds priority/certification overhead. The workload-aware
 allocator is more promising but still small; boost `8` is the best current 5k
 point, while cross-BEIR improvements are mixed. Keep it as an optional
 generation-build heuristic, not the default product layout.
+
+Allocator-v2 value/query/tightness probe:
+
+```bash
+python3 scripts/benchmark_bm25v_hivf_hybrid.py \
+  --fixture-docs /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard_5k/beir-scifact-bge-m3/docs.jsonl \
+  --fixture-queries /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard_5k/beir-scifact-bge-m3/queries.jsonl \
+  --docs 5000 \
+  --query-limit 25 \
+  --configs 32x3x8 \
+  --iterations 2 \
+  --hivf-bound-mode centroid_radius \
+  --layout-mode value_adaptive_field_term_family_hivf \
+  --label-value-weight 1 \
+  --label-query-weight 4 \
+  --label-tightness-weight 2 \
+  --term-shards 256 \
+  --source-scheduler-mode fused_upper \
+  --repeats 1 \
+  --output docs/performance/data/diagnostics/bm25v-hivf-hybrid-scifact-bge-m3-5k-value_v2_q4_t2-current.json
+```
+
+SciFact+BGE-M3 5k allocator-v2 sweep:
+
+| variant | mean scored docs | leaves opened | nodes popped | mean latency | recall | certification failures |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| adaptive allocator | `1206.5 / 5000` | `138.3` | `234.3` | `105.93 ms` | `1.0000` | `0` |
+| workload allocator, boost `8` | `1173.5 / 5000` | `135.3` | `232.3` | `100.65 ms` | `1.0000` | `0` |
+| value allocator, weights `2/8/2` | `1196.8 / 5000` | `137.6` | `233.6` | `105.29 ms` | `1.0000` | `0` |
+| value allocator, weights `1/8/1` | `1203.0 / 5000` | `137.6` | `233.6` | `106.67 ms` | `1.0000` | `0` |
+| value allocator, weights `1/4/2` | `1163.6 / 5000` | `136.4` | `233.4` | `104.32 ms` | `1.0000` | `0` |
+| value allocator, weights `1/8/4` | `1196.9 / 5000` | `137.7` | `233.7` | `102.19 ms` | `1.0000` | `0` |
+
+Larger 50-query SciFact+BGE-M3 check:
+
+| variant | mean scored docs | leaves opened | nodes popped | mean latency | recall | certification failures |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| adaptive allocator | `1208.1 / 5000` | `139.4` | `235.3` | `103.40 ms` | `1.0000` | `0` |
+| workload allocator, boost `8` | `1151.9 / 5000` | `135.8` | `233.7` | `100.95 ms` | `1.0000` | `0` |
+| value allocator, weights `1/4/2` | `1165.0 / 5000` | `137.9` | `234.8` | `100.31 ms` | `1.0000` | `0` |
+
+Cross-BEIR 500-document value allocator check:
+
+| dataset | mean scored docs | leaves opened | nodes popped | mean latency | recall | certification failures |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| FiQA | `272.5 / 500` | `40.0` | `40.0` | `16.10 ms` | `1.0000` | `0` |
+| Quora | `235.2 / 500` | `25.5` | `25.5` | `12.23 ms` | `1.0000` | `0` |
+| SciDocs | `273.8 / 500` | `35.9` | `35.9` | `17.78 ms` | `1.0000` | `0` |
+| SciFact | `262.2 / 500` | `20.9` | `20.9` | `17.83 ms` | `1.0000` | `0` |
+
+The value allocator adds a stronger metadata model: generation-local label
+value, query-distribution label value, and label selectivity/tightness are all
+recorded in the layout metadata. It also adds per-query `tree_explain`,
+`frontier_upper_bound`, and `topk_threshold` output so regressions can be
+debugged at the shard-frontier level. The current result is promising but not
+dominant: weights `1/4/2` beat the generation-only adaptive allocator on
+SciFact, but workload-aware boost `8` remains slightly better on the 50-query
+scored-doc metric. Keep allocator-v2 as the next candidate objective, not as
+the default product layout.
 
 Term-family residual cross-checks on 500-document BEIR+BGE-M3 slices:
 
@@ -1318,9 +1378,10 @@ path without changing the existing BM25 access method:
   metadata, because the hybrid oracle shows vector-only hIVF layout is not
   sufficient for RAG-style fused top-k;
 - keep adaptive disjoint field/term-family allocation as the current default
-  storage-shaped layout; workload-aware label selection can remain an optional
-  build-time heuristic, but naive bounded overlap and query-match-first
-  scheduling are diagnostic-only until they show stronger pruning evidence;
+  storage-shaped layout; workload-aware and value-aware label selection can
+  remain optional build-time heuristics, but naive bounded overlap and
+  query-match-first scheduling are diagnostic-only until they show stronger
+  pruning evidence;
 - preserve the current static term-shard and query-field-term oracle
   benchmarks as acceptance tests for the next physical layout;
 - treat simple L2-clustered ordering and smaller scalar-code AABB blocks as
@@ -1337,8 +1398,9 @@ path without changing the existing BM25 access method:
 - preserve certification-failure checks as a hard correctness gate;
 - keep fixed normalization as an approximate/candidate experiment, not the
   default ranking contract;
-- add explain output for frontier expansions, certificates, and skipped
-  regions once the PostgreSQL-facing prototype exists;
+- carry the harness `tree_explain`, frontier-upper, and top-k-threshold
+  diagnostics into the PostgreSQL-facing prototype once the physical scan path
+  exists;
 - broaden standard fixture scale beyond small BEIR slices before treating the
   vector-only storage result as representative for hybrid RAG workloads;
 - treat coarse block geometry as a scheduling and maintenance hint, not as the

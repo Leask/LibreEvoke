@@ -1074,6 +1074,21 @@ There are two executor shapes:
   and SciDocs regresses slightly. This is a useful allocator signal, but not
   strong enough to replace the pure generation-statistics allocator as the
   default.
+- the allocator-v2 probe adds a richer build-time objective without changing
+  correctness semantics. `value_adaptive_field_term_family_hivf` still
+  publishes a disjoint field/term-family shard directory, but scores candidate
+  explicit labels with three normalized signals: generation-local label value,
+  query-distribution label value, and label selectivity/tightness. This is a
+  better production-shaped metadata contract than query priority alone because
+  it can be computed from the indexed generation and optionally tuned with a
+  query workload. The first SciFact+BGE-M3 5k sweep found a useful scored-doc
+  pruning point at weights `1/4/2`: `1163.6 / 5000` scored rows for 25 queries
+  and `1165.0 / 5000` for 50 queries, with recall `1.0` and zero
+  certification failures. However, workload-aware boost `8` still slightly
+  wins the 50-query scored-doc count (`1151.9`) and has comparable latency.
+  The current conclusion is therefore conservative: allocator-v2 is a useful
+  candidate objective and metadata shape, but not the default until it beats
+  workload-aware selection across larger and less SciFact-shaped fixtures.
 
 The current storage tradeoff points toward 256-level scalar quantization as
 the first default: on 960-dimensional GIST vectors it uses about `960B` per row
@@ -1181,12 +1196,14 @@ certificate source.
   telemetry. The probe is exact-safe, but current benchmark evidence marks it
   as non-default because duplicate memberships expand the exact scoring
   frontier.
-- Add query-aware scheduler and workload-aware allocator diagnostics. V1 can
-  now compare fused-upper scheduling against `query_match_first`, and it can
-  choose explicit field/term labels using query-distribution weights. The
-  scheduler variant is currently a negative result; the workload allocator is
-  a small positive signal on 5k SciFact but needs stronger cross-workload
-  evidence before it becomes the default storage allocator.
+- Add query-aware, workload-aware, and value-aware allocator diagnostics. V1
+  can now compare fused-upper scheduling against `query_match_first`, choose
+  explicit field/term labels using query-distribution weights, or combine
+  generation-local label value, query distribution, and selectivity/tightness
+  into one allocator objective. The scheduler variant is currently a negative
+  result. The workload and value allocators are positive signals on 5k SciFact,
+  but both need stronger cross-workload evidence before either becomes the
+  default storage allocator.
 - Keep the segment contract reusable outside benchmark orchestration. V1 now
   has a dedicated Python header/layout writer and validator. The validator
   rejects non-canonical offsets for this version, so the next storage prototype

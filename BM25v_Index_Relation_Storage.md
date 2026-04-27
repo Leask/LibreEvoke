@@ -325,6 +325,24 @@ storage decision further:
   time. Pure generation-statistics allocation remains the safe default, and
   workload-aware allocation remains an optional generation-build strategy.
 
+The allocator-v2 probe makes the generation metadata contract more explicit.
+`value_adaptive_field_term_family_hivf` keeps the same disjoint ownership
+rules, but its directory build records:
+
+- allocator kind and selection reason;
+- value/query/tightness weights;
+- explicit label count and residual family bucket count;
+- selected high-priority label summary;
+- family entropy, largest shard size, and membership duplication ratio.
+
+This is still a storage-shaped diagnostic, not a frozen on-disk format. The
+important invariant is that the allocator changes only which labels become
+first-class shards. It does not change final scoring, document ownership, or
+the fused upper-bound certification rule. The index-relation design should keep
+room for this allocator metadata, plus per-query shard explain counters, while
+leaving pure generation-statistics allocation available when no workload
+profile is provided.
+
 ## Explicit Non-Goals For V1
 
 - No product quantization or bit-packed scalar codes.

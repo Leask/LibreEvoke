@@ -68,6 +68,7 @@ class HybridHivfResult:
     topk_threshold: float | None
     certified: bool
     stop_reason: str
+    tree_explain: list[dict[str, Any]]
 
 
 def parse_args() -> argparse.Namespace:
@@ -117,6 +118,7 @@ def parse_args() -> argparse.Namespace:
             'field_term_family_hivf',
             'adaptive_field_term_family_hivf',
             'workload_adaptive_field_term_family_hivf',
+            'value_adaptive_field_term_family_hivf',
             'overlap_field_term_family_hivf',
             'query_field_term_hivf',
         ),
@@ -131,6 +133,8 @@ def parse_args() -> argparse.Namespace:
             'generation label statistics; '
             'workload_adaptive_field_term_family_hivf uses query workload '
             'statistics to select explicit field/term labels; '
+            'value_adaptive_field_term_family_hivf combines label frequency, '
+            'label value, query distribution, and selectivity; '
             'overlap_field_term_family_hivf allows bounded multi-shard '
             'document membership with query-time doc-id deduplication; '
             'query_field_term_hivf is an oracle probe that partitions '
@@ -169,6 +173,24 @@ def parse_args() -> argparse.Namespace:
             'Query-distribution boost for '
             'workload_adaptive_field_term_family_hivf label selection.'
         ),
+    )
+    parser.add_argument(
+        '--label-value-weight',
+        type=float,
+        default=2.0,
+        help='Allocator-v2 weight for generation-local field/term value.',
+    )
+    parser.add_argument(
+        '--label-query-weight',
+        type=float,
+        default=8.0,
+        help='Allocator-v2 weight for query-distribution label value.',
+    )
+    parser.add_argument(
+        '--label-tightness-weight',
+        type=float,
+        default=2.0,
+        help='Allocator-v2 weight for label selectivity/tightness.',
     )
     parser.add_argument(
         '--vector-metric',
@@ -581,6 +603,75 @@ def query_label_priorities(
     }
 
 
+def normalize_positive(values: dict[str, float]) -> dict[str, float]:
+    if not values:
+        return {}
+    max_value = max(values.values())
+    if max_value <= 0.0:
+        return {}
+    return {
+        label: max(value, 0.0) / max_value
+        for label, value in values.items()
+    }
+
+
+def generation_label_values(
+    docs: list[oracle.Document],
+    stats: oracle.Bm25Stats,
+) -> dict[str, float]:
+    totals: dict[str, float] = {}
+    counts: dict[str, int] = {}
+    for doc in oracle.active_documents(docs):
+        scores = field_term_scores_for_doc(doc, stats)
+        if not scores:
+            label = '__empty__'
+            value = 0.0
+        else:
+            value, label = scores[0]
+        totals[label] = totals.get(label, 0.0) + value
+        counts[label] = counts.get(label, 0) + 1
+    return {
+        label: totals[label] / max(counts[label], 1)
+        for label in totals
+    }
+
+
+def label_selectivity_values(labels: list[str]) -> dict[str, float]:
+    counts: dict[str, int] = {}
+    for label in labels:
+        counts[label] = counts.get(label, 0) + 1
+    total = max(len(labels), 1)
+    return {
+        label: math.log1p(total / max(count, 1))
+        for label, count in counts.items()
+    }
+
+
+def value_adaptive_label_priorities(
+    docs: list[oracle.Document],
+    doc_labels: list[tuple[oracle.Document, str]],
+    queries: list[oracle.QuerySpec],
+    stats: oracle.Bm25Stats,
+    value_weight: float,
+    query_weight: float,
+    tightness_weight: float,
+) -> dict[str, float]:
+    labels = [label for _, label in doc_labels]
+    label_set = set(labels)
+    generation_values = normalize_positive(generation_label_values(docs, stats))
+    query_values = query_label_weights(queries, stats)
+    tightness_values = normalize_positive(label_selectivity_values(labels))
+    return {
+        label: (
+            1.0 +
+            max(value_weight, 0.0) * generation_values.get(label, 0.0) +
+            max(query_weight, 0.0) * query_values.get(label, 0.0) +
+            max(tightness_weight, 0.0) * tightness_values.get(label, 0.0)
+        )
+        for label in label_set
+    }
+
+
 def routed_field_term_memberships(
     doc_labels: list[tuple[oracle.Document, str]],
     kept_labels: set[str],
@@ -850,6 +941,52 @@ def partition_workload_adaptive_field_term_family_shards(
     return partitions, metadata
 
 
+def partition_value_adaptive_field_term_family_shards(
+    docs: list[oracle.Document],
+    queries: list[oracle.QuerySpec],
+    stats: oracle.Bm25Stats,
+    shard_count: int,
+    value_weight: float,
+    query_weight: float,
+    tightness_weight: float,
+) -> tuple[list[tuple[str, list[oracle.Document]]], dict[str, Any]]:
+    doc_labels = field_term_doc_labels(docs, stats)
+    if shard_count <= 1 or len(doc_labels) <= 1:
+        partitions = [('all', [doc for doc, _ in doc_labels])]
+        return partitions, {'selection_reason': 'single_shard'}
+
+    labels = [label for _, label in doc_labels]
+    family_buckets, target_max_family_size = choose_adaptive_family_buckets(
+        labels,
+        shard_count,
+    )
+    label_priorities = value_adaptive_label_priorities(
+        docs,
+        doc_labels,
+        queries,
+        stats,
+        value_weight,
+        query_weight,
+        tightness_weight,
+    )
+    partitions, metadata = build_field_term_family_partitions(
+        doc_labels,
+        shard_count,
+        family_buckets,
+        'value_adaptive_label_value_query_tightness',
+        target_max_family_size=target_max_family_size,
+        label_priorities=label_priorities,
+    )
+    metadata['label_value_weight'] = value_weight
+    metadata['label_query_weight'] = query_weight
+    metadata['label_tightness_weight'] = tightness_weight
+    metadata['priority_mean'] = statistics.fmean(
+        label_priorities.values()
+    ) if label_priorities else 0.0
+    metadata['priority_max'] = max(label_priorities.values(), default=0.0)
+    return partitions, metadata
+
+
 def partition_overlap_field_term_family_shards(
     docs: list[oracle.Document],
     stats: oracle.Bm25Stats,
@@ -1002,6 +1139,22 @@ def build_hybrid_trees(
                 stats,
                 args.term_shards,
                 args.query_label_boost,
+            )
+        )
+    elif args.layout_mode == 'value_adaptive_field_term_family_hivf':
+        if workload_queries is None:
+            raise ValueError(
+                'value_adaptive_field_term_family_hivf requires queries'
+            )
+        partitions, layout_metadata = (
+            partition_value_adaptive_field_term_family_shards(
+                docs,
+                workload_queries,
+                stats,
+                args.term_shards,
+                args.label_value_weight,
+                args.label_query_weight,
+                args.label_tightness_weight,
             )
         )
     elif args.layout_mode == 'overlap_field_term_family_hivf':
@@ -1232,6 +1385,10 @@ def query_hivf_hybrid(
     scored_documents = 0
     filtered_documents = 0
     duplicate_documents = 0
+    nodes_popped_by_tree = [0 for _ in trees]
+    leaves_opened_by_tree = [0 for _ in trees]
+    scored_documents_by_tree = [0 for _ in trees]
+    duplicate_documents_by_tree = [0 for _ in trees]
     seen_doc_ids: set[int] = set()
     frontier_upper_bound: float | None = None
     topk_threshold: float | None = None
@@ -1254,6 +1411,7 @@ def query_hivf_hybrid(
         _, _, tree_index, _, node, _ = heapq.heappop(frontier)
         tree = trees[tree_index]
         nodes_popped += 1
+        nodes_popped_by_tree[tree_index] += 1
         if node.children:
             for child in node.children:
                 child_components = node_bound_components(
@@ -1287,6 +1445,7 @@ def query_hivf_hybrid(
             continue
 
         leaves_opened += 1
+        leaves_opened_by_tree[tree_index] += 1
         for local_index in node.doc_indices:
             doc = tree.index.docs[int(local_index)]
             if not oracle.passes_filter(doc, query):
@@ -1294,9 +1453,11 @@ def query_hivf_hybrid(
             filtered_documents += 1
             if doc.doc_id in seen_doc_ids:
                 duplicate_documents += 1
+                duplicate_documents_by_tree[tree_index] += 1
                 continue
             seen_doc_ids.add(doc.doc_id)
             scored_documents += 1
+            scored_documents_by_tree[tree_index] += 1
             bm25_score, vector_score, title_score, body_score = (
                 oracle.raw_components_for_doc(
                     doc,
@@ -1331,6 +1492,29 @@ def query_hivf_hybrid(
         (item[1] for item in heap),
         key=lambda hit: (-hit.score, hit.doc_id),
     )
+    tree_explain = [
+        {
+            'label': tree.label,
+            'docs': len(tree.index.docs),
+            'nodes_popped': nodes_popped_by_tree[index],
+            'leaves_opened': leaves_opened_by_tree[index],
+            'scored_documents': scored_documents_by_tree[index],
+            'duplicate_documents': duplicate_documents_by_tree[index],
+        }
+        for index, tree in enumerate(trees)
+        if (
+            nodes_popped_by_tree[index] > 0 or
+            leaves_opened_by_tree[index] > 0 or
+            scored_documents_by_tree[index] > 0
+        )
+    ]
+    tree_explain.sort(
+        key=lambda item: (
+            -int(item['scored_documents']),
+            -int(item['leaves_opened']),
+            str(item['label']),
+        )
+    )
     return HybridHivfResult(
         query_name=query.name,
         k=query.k,
@@ -1347,6 +1531,7 @@ def query_hivf_hybrid(
         topk_threshold=topk_threshold,
         certified=True,
         stop_reason=stop_reason,
+        tree_explain=tree_explain[:12],
     )
 
 
@@ -1509,7 +1694,10 @@ def run_config(
             'leaves_opened': result.leaves_opened,
             'scored_documents': result.scored_documents,
             'duplicate_documents': result.duplicate_documents,
+            'frontier_upper_bound': result.frontier_upper_bound,
+            'topk_threshold': result.topk_threshold,
             'stop_reason': result.stop_reason,
+            'tree_explain': result.tree_explain,
             'quality': metric,
         }
     summary = aggregate_results(results, metrics, latencies, len(docs))
@@ -1526,6 +1714,9 @@ def run_config(
             'term_family_buckets': args.term_family_buckets,
             'field_term_overlap': args.field_term_overlap,
             'query_label_boost': args.query_label_boost,
+            'label_value_weight': args.label_value_weight,
+            'label_query_weight': args.label_query_weight,
+            'label_tightness_weight': args.label_tightness_weight,
             'source_scheduler_mode': args.source_scheduler_mode,
             'pivot_count': (
                 max(
