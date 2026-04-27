@@ -808,6 +808,50 @@ SciFact, but workload-aware boost `8` remains slightly better on the 50-query
 scored-doc metric. Keep allocator-v2 as the next candidate objective, not as
 the default product layout.
 
+Shard-forest segment serialization probe:
+
+```bash
+python3 scripts/benchmark_bm25v_shard_forest_segment.py \
+  --fixture-docs /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard_5k/beir-scifact-bge-m3/docs.jsonl \
+  --fixture-queries /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard_5k/beir-scifact-bge-m3/queries.jsonl \
+  --docs 5000 \
+  --query-limit 25 \
+  --configs 32x3x8 \
+  --iterations 2 \
+  --layout-mode adaptive_field_term_family_hivf \
+  --repeats 1 \
+  --native-repeats 1 \
+  --output docs/performance/data/diagnostics/bm25v-shard-forest-segment-scifact-bge-m3-5k-adaptive-current.json
+```
+
+The probe writes a `.bm25vseg` generation with a `BM25VF1` shard-forest
+metadata trailer. It then validates the segment, reruns the certified Python
+hybrid executor, and calls the native C segment reader as a parse/diagnostic
+probe. The C reader intentionally reports `shard_forest_full`: it parses the
+forest and exposes shard counts, but it does not yet perform native
+field/term-aware hybrid traversal.
+
+SciFact+BGE-M3 5k shard-forest results:
+
+| variant | mean scored docs | mean latency | recall | certification failures | shard metadata | native parse scan |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| adaptive allocator | `1206.5 / 5000` | `104.45 ms` | `1.0000` | `0` | `13.8 MB` | `8.92 ms` |
+| workload allocator, boost `8` | `1173.5 / 5000` | `103.31 ms` | `1.0000` | `0` | `13.9 MB` | `8.59 ms` |
+
+Cross-BEIR 500-document shard-forest parse checks:
+
+| dataset | mean scored docs | mean latency | recall | certification failures | shard metadata | native parse scan |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| FiQA | `269.9 / 500` | `17.61 ms` | `1.0000` | `0` | `1.1 MB` | `0.88 ms` |
+| Quora | `202.6 / 500` | `11.07 ms` | `1.0000` | `0` | `1.2 MB` | `0.86 ms` |
+| SciDocs | `270.3 / 500` | `17.82 ms` | `1.0000` | `0` | `1.1 MB` | `0.86 ms` |
+| SciFact | `143.1 / 500` | `11.61 ms` | `1.0000` | `0` | `1.6 MB` | `0.92 ms` |
+
+These runs keep the current adaptive disjoint layout as the baseline/default.
+The useful change is not a new pruning result; it is that the field/term-family
+forest now has a concrete, validated segment representation that native code
+can parse without rebuilding Python objects.
+
 Term-family residual cross-checks on 500-document BEIR+BGE-M3 slices:
 
 | dataset | family buckets | mean scored docs | mean latency |

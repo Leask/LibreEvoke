@@ -1,0 +1,1677 @@
+{
+  "configs": [
+    {
+      "certification": {
+        "certification_failure_count": 0,
+        "certification_rate": 1.0,
+        "certified_count": 10
+      },
+      "config": {
+        "branch_factor": 16,
+        "hivf_bound_mode": "centroid_radius",
+        "iterations": 1,
+        "label": "16x2x16",
+        "layout_mode": "adaptive_field_term_family_hivf",
+        "leaf_size": 16,
+        "max_depth": 2,
+        "source_scheduler_mode": "fused_upper",
+        "term_shards": 256
+      },
+      "executor": {
+        "bound_certified_count": 10,
+        "mean_duplicate_documents": 0.0,
+        "mean_filtered_documents": 143.1,
+        "mean_leaves_opened": 21.0,
+        "mean_leaves_total": 361.0,
+        "mean_nodes_popped": 28.0,
+        "mean_nodes_total": 368.0,
+        "mean_scored_documents": 143.1
+      },
+      "metadata": {
+        "layout_build_ms": 124.98725001933053,
+        "layout_metadata": {
+          "active_documents": 500,
+          "effective_term_family_buckets": 16,
+          "explicit_membership_ratio": 0.488,
+          "family_bucket_count_used": 16,
+          "family_entropy": 3.975641594076105,
+          "kept_explicit_labels": 240,
+          "largest_family_bucket_size": 21,
+          "largest_shard_ratio": 0.042,
+          "largest_shard_size": 21,
+          "membership_duplication_ratio": 1.0,
+          "normalized_family_entropy": 0.9939103985190263,
+          "selection_reason": "adaptive_sqrt_residual_family_size",
+          "target_max_family_bucket_size": 22,
+          "total_shard_memberships": 500,
+          "unique_candidate_labels": 496
+        },
+        "mean_leaves_total": 1.41015625,
+        "mean_nodes_total": 1.4375,
+        "mean_tree_count": 256,
+        "native_parse_probe": {
+          "bench": "bm25v_segment_scan_c",
+          "mean_scan_records": 500.0,
+          "scalar_mean_ms": 0.924,
+          "scan_mode": "shard_forest_full",
+          "shard_count": 256,
+          "shard_forest": true
+        },
+        "segment_payload_offsets": {
+          "block_count": 2,
+          "block_metadata_bytes": 4112,
+          "block_metadata_offset": 526320,
+          "block_size": 256,
+          "codes_offset": 14320,
+          "doc_ids_offset": 10320,
+          "errors_offset": 8320,
+          "header_bytes": 128,
+          "hivf_metadata_bytes": 0,
+          "hivf_metadata_offset": 0,
+          "mins_offset": 128,
+          "shard_forest_metadata_bytes": 1563535,
+          "shard_forest_metadata_offset": 530432,
+          "steps_offset": 4224,
+          "total_bytes": 2093967
+        },
+        "segment_total_bytes": 2093967,
+        "shard_forest": {
+          "bytes": 1563535,
+          "shard_count": 256,
+          "shards_sample": [
+            {
+              "hivf_bytes": 70344,
+              "label": "__family_000",
+              "leaf_count": 16,
+              "node_count": 17,
+              "row_count": 19,
+              "row_start": 0
+            },
+            {
+              "hivf_bytes": 70344,
+              "label": "__family_001",
+              "leaf_count": 16,
+              "node_count": 17,
+              "row_count": 18,
+              "row_start": 19
+            },
+            {
+              "hivf_bytes": 4232,
+              "label": "__family_002",
+              "leaf_count": 1,
+              "node_count": 1,
+              "row_count": 15,
+              "row_start": 37
+            },
+            {
+              "hivf_bytes": 4232,
+              "label": "__family_003",
+              "leaf_count": 1,
+              "node_count": 1,
+              "row_count": 16,
+              "row_start": 52
+            },
+            {
+              "hivf_bytes": 70344,
+              "label": "__family_004",
+              "leaf_count": 16,
+              "node_count": 17,
+              "row_count": 17,
+              "row_start": 68
+            },
+            {
+              "hivf_bytes": 4232,
+              "label": "__family_005",
+              "leaf_count": 1,
+              "node_count": 1,
+              "row_count": 14,
+              "row_start": 85
+            },
+            {
+              "hivf_bytes": 4232,
+              "label": "__family_006",
+              "leaf_count": 1,
+              "node_count": 1,
+              "row_count": 11,
+              "row_start": 99
+            },
+            {
+              "hivf_bytes": 70344,
+              "label": "__family_007",
+              "leaf_count": 16,
+              "node_count": 17,
+              "row_count": 19,
+              "row_start": 110
+            },
+            {
+              "hivf_bytes": 4232,
+              "label": "__family_008",
+              "leaf_count": 1,
+              "node_count": 1,
+              "row_count": 16,
+              "row_start": 129
+            },
+            {
+              "hivf_bytes": 4232,
+              "label": "__family_009",
+              "leaf_count": 1,
+              "node_count": 1,
+              "row_count": 16,
+              "row_start": 145
+            },
+            {
+              "hivf_bytes": 4232,
+              "label": "__family_010",
+              "leaf_count": 1,
+              "node_count": 1,
+              "row_count": 13,
+              "row_start": 161
+            },
+            {
+              "hivf_bytes": 4232,
+              "label": "__family_011",
+              "leaf_count": 1,
+              "node_count": 1,
+              "row_count": 12,
+              "row_start": 174
+            },
+            {
+              "hivf_bytes": 4232,
+              "label": "__family_012",
+              "leaf_count": 1,
+              "node_count": 1,
+              "row_count": 12,
+              "row_start": 186
+            },
+            {
+              "hivf_bytes": 70344,
+              "label": "__family_013",
+              "leaf_count": 16,
+              "node_count": 17,
+              "row_count": 17,
+              "row_start": 198
+            },
+            {
+              "hivf_bytes": 70344,
+              "label": "__family_014",
+              "leaf_count": 16,
+              "node_count": 17,
+              "row_count": 21,
+              "row_start": 215
+            },
+            {
+              "hivf_bytes": 70344,
+              "label": "__family_015",
+              "leaf_count": 16,
+              "node_count": 17,
+              "row_count": 20,
+              "row_start": 236
+            }
+          ],
+          "total_shard_rows": 500
+        }
+      },
+      "quality": {
+        "boundary_miss_count": 0.0,
+        "candidate_count": 143.1,
+        "mean_rank_displacement": 0.0,
+        "ndcg_at_k": 1.0,
+        "oracle_miss_count": 0.0,
+        "queries_with_misses": 0,
+        "recall_at_k": 1.0,
+        "topk_overlap": 1.0,
+        "worst_recall_at_k": 1.0
+      },
+      "queries": {
+        "beir_scifact_1": {
+          "elapsed_ms": 13.394208974204957,
+          "frontier_upper_bound": 0.8825765601396987,
+          "leaves_opened": 22,
+          "nodes_popped": 29,
+          "quality": {
+            "boundary_miss_count": 0,
+            "boundary_miss_ids": [],
+            "candidate_count": 144,
+            "mean_rank_displacement": 0.0,
+            "ndcg_at_k": 1.0,
+            "oracle_ids": [
+              75,
+              452,
+              233,
+              152,
+              154,
+              206,
+              230,
+              267,
+              1,
+              150
+            ],
+            "oracle_miss_count": 0,
+            "recall_at_k": 1.0,
+            "returned_ids": [
+              75,
+              452,
+              233,
+              152,
+              154,
+              206,
+              230,
+              267,
+              1,
+              150
+            ],
+            "topk_overlap": 1.0
+          },
+          "scored_documents": 144,
+          "stop_reason": "hivf_hybrid_bound_certified",
+          "topk_threshold": 0.8990441157037943,
+          "tree_explain": [
+            {
+              "docs": 16,
+              "duplicate_documents": 0,
+              "label": "__family_003",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 16
+            },
+            {
+              "docs": 16,
+              "duplicate_documents": 0,
+              "label": "__family_008",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 16
+            },
+            {
+              "docs": 16,
+              "duplicate_documents": 0,
+              "label": "__family_009",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 16
+            },
+            {
+              "docs": 15,
+              "duplicate_documents": 0,
+              "label": "__family_002",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 15
+            },
+            {
+              "docs": 14,
+              "duplicate_documents": 0,
+              "label": "__family_005",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 14
+            },
+            {
+              "docs": 13,
+              "duplicate_documents": 0,
+              "label": "__family_010",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 13
+            },
+            {
+              "docs": 12,
+              "duplicate_documents": 0,
+              "label": "__family_011",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 12
+            },
+            {
+              "docs": 12,
+              "duplicate_documents": 0,
+              "label": "__family_012",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 12
+            },
+            {
+              "docs": 11,
+              "duplicate_documents": 0,
+              "label": "__family_006",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 11
+            },
+            {
+              "docs": 21,
+              "duplicate_documents": 0,
+              "label": "__family_014",
+              "leaves_opened": 4,
+              "nodes_popped": 5,
+              "scored_documents": 8
+            },
+            {
+              "docs": 19,
+              "duplicate_documents": 0,
+              "label": "__family_000",
+              "leaves_opened": 1,
+              "nodes_popped": 2,
+              "scored_documents": 2
+            },
+            {
+              "docs": 20,
+              "duplicate_documents": 0,
+              "label": "__family_015",
+              "leaves_opened": 1,
+              "nodes_popped": 2,
+              "scored_documents": 2
+            }
+          ]
+        },
+        "beir_scifact_10": {
+          "elapsed_ms": 11.709500045981258,
+          "frontier_upper_bound": 1.183234899940427,
+          "leaves_opened": 21,
+          "nodes_popped": 28,
+          "quality": {
+            "boundary_miss_count": 0,
+            "boundary_miss_ids": [],
+            "candidate_count": 148,
+            "mean_rank_displacement": 0.0,
+            "ndcg_at_k": 1.0,
+            "oracle_ids": [
+              19,
+              152,
+              327,
+              15,
+              311,
+              296,
+              20,
+              103,
+              396,
+              101
+            ],
+            "oracle_miss_count": 0,
+            "recall_at_k": 1.0,
+            "returned_ids": [
+              19,
+              152,
+              327,
+              15,
+              311,
+              296,
+              20,
+              103,
+              396,
+              101
+            ],
+            "topk_overlap": 1.0
+          },
+          "scored_documents": 148,
+          "stop_reason": "hivf_hybrid_bound_certified",
+          "topk_threshold": 1.1841084498828516,
+          "tree_explain": [
+            {
+              "docs": 16,
+              "duplicate_documents": 0,
+              "label": "__family_003",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 16
+            },
+            {
+              "docs": 16,
+              "duplicate_documents": 0,
+              "label": "__family_008",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 16
+            },
+            {
+              "docs": 16,
+              "duplicate_documents": 0,
+              "label": "__family_009",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 16
+            },
+            {
+              "docs": 15,
+              "duplicate_documents": 0,
+              "label": "__family_002",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 15
+            },
+            {
+              "docs": 14,
+              "duplicate_documents": 0,
+              "label": "__family_005",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 14
+            },
+            {
+              "docs": 13,
+              "duplicate_documents": 0,
+              "label": "__family_010",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 13
+            },
+            {
+              "docs": 12,
+              "duplicate_documents": 0,
+              "label": "__family_011",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 12
+            },
+            {
+              "docs": 12,
+              "duplicate_documents": 0,
+              "label": "__family_012",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 12
+            },
+            {
+              "docs": 11,
+              "duplicate_documents": 0,
+              "label": "__family_006",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 11
+            },
+            {
+              "docs": 21,
+              "duplicate_documents": 0,
+              "label": "__family_014",
+              "leaves_opened": 2,
+              "nodes_popped": 3,
+              "scored_documents": 5
+            },
+            {
+              "docs": 20,
+              "duplicate_documents": 0,
+              "label": "__family_015",
+              "leaves_opened": 2,
+              "nodes_popped": 3,
+              "scored_documents": 4
+            },
+            {
+              "docs": 17,
+              "duplicate_documents": 0,
+              "label": "__family_004",
+              "leaves_opened": 2,
+              "nodes_popped": 3,
+              "scored_documents": 3
+            }
+          ]
+        },
+        "beir_scifact_2": {
+          "elapsed_ms": 12.244708021171391,
+          "frontier_upper_bound": 1.0483148789846202,
+          "leaves_opened": 22,
+          "nodes_popped": 29,
+          "quality": {
+            "boundary_miss_count": 0,
+            "boundary_miss_ids": [],
+            "candidate_count": 146,
+            "mean_rank_displacement": 0.0,
+            "ndcg_at_k": 1.0,
+            "oracle_ids": [
+              156,
+              18,
+              139,
+              207,
+              372,
+              292,
+              341,
+              346,
+              427,
+              75
+            ],
+            "oracle_miss_count": 0,
+            "recall_at_k": 1.0,
+            "returned_ids": [
+              156,
+              18,
+              139,
+              207,
+              372,
+              292,
+              341,
+              346,
+              427,
+              75
+            ],
+            "topk_overlap": 1.0
+          },
+          "scored_documents": 146,
+          "stop_reason": "hivf_hybrid_bound_certified",
+          "topk_threshold": 1.057595675453718,
+          "tree_explain": [
+            {
+              "docs": 16,
+              "duplicate_documents": 0,
+              "label": "__family_003",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 16
+            },
+            {
+              "docs": 16,
+              "duplicate_documents": 0,
+              "label": "__family_008",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 16
+            },
+            {
+              "docs": 16,
+              "duplicate_documents": 0,
+              "label": "__family_009",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 16
+            },
+            {
+              "docs": 15,
+              "duplicate_documents": 0,
+              "label": "__family_002",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 15
+            },
+            {
+              "docs": 14,
+              "duplicate_documents": 0,
+              "label": "__family_005",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 14
+            },
+            {
+              "docs": 13,
+              "duplicate_documents": 0,
+              "label": "__family_010",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 13
+            },
+            {
+              "docs": 12,
+              "duplicate_documents": 0,
+              "label": "__family_011",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 12
+            },
+            {
+              "docs": 12,
+              "duplicate_documents": 0,
+              "label": "__family_012",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 12
+            },
+            {
+              "docs": 11,
+              "duplicate_documents": 0,
+              "label": "__family_006",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 11
+            },
+            {
+              "docs": 21,
+              "duplicate_documents": 0,
+              "label": "__family_014",
+              "leaves_opened": 2,
+              "nodes_popped": 3,
+              "scored_documents": 3
+            },
+            {
+              "docs": 19,
+              "duplicate_documents": 0,
+              "label": "__family_007",
+              "leaves_opened": 1,
+              "nodes_popped": 2,
+              "scored_documents": 3
+            },
+            {
+              "docs": 3,
+              "duplicate_documents": 0,
+              "label": "title:il",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 3
+            }
+          ]
+        },
+        "beir_scifact_3": {
+          "elapsed_ms": 11.1602499964647,
+          "frontier_upper_bound": 1.2165056314258769,
+          "leaves_opened": 19,
+          "nodes_popped": 26,
+          "quality": {
+            "boundary_miss_count": 0,
+            "boundary_miss_ids": [],
+            "candidate_count": 139,
+            "mean_rank_displacement": 0.0,
+            "ndcg_at_k": 1.0,
+            "oracle_ids": [
+              106,
+              384,
+              253,
+              462,
+              256,
+              205,
+              440,
+              400,
+              429,
+              346
+            ],
+            "oracle_miss_count": 0,
+            "recall_at_k": 1.0,
+            "returned_ids": [
+              106,
+              384,
+              253,
+              462,
+              256,
+              205,
+              440,
+              400,
+              429,
+              346
+            ],
+            "topk_overlap": 1.0
+          },
+          "scored_documents": 139,
+          "stop_reason": "hivf_hybrid_bound_certified",
+          "topk_threshold": 1.2184129361095457,
+          "tree_explain": [
+            {
+              "docs": 16,
+              "duplicate_documents": 0,
+              "label": "__family_003",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 16
+            },
+            {
+              "docs": 16,
+              "duplicate_documents": 0,
+              "label": "__family_008",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 16
+            },
+            {
+              "docs": 16,
+              "duplicate_documents": 0,
+              "label": "__family_009",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 16
+            },
+            {
+              "docs": 15,
+              "duplicate_documents": 0,
+              "label": "__family_002",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 15
+            },
+            {
+              "docs": 14,
+              "duplicate_documents": 0,
+              "label": "__family_005",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 14
+            },
+            {
+              "docs": 13,
+              "duplicate_documents": 0,
+              "label": "__family_010",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 13
+            },
+            {
+              "docs": 12,
+              "duplicate_documents": 0,
+              "label": "__family_011",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 12
+            },
+            {
+              "docs": 12,
+              "duplicate_documents": 0,
+              "label": "__family_012",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 12
+            },
+            {
+              "docs": 11,
+              "duplicate_documents": 0,
+              "label": "__family_006",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 11
+            },
+            {
+              "docs": 19,
+              "duplicate_documents": 0,
+              "label": "__family_000",
+              "leaves_opened": 2,
+              "nodes_popped": 3,
+              "scored_documents": 3
+            },
+            {
+              "docs": 3,
+              "duplicate_documents": 0,
+              "label": "title:il",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 3
+            },
+            {
+              "docs": 21,
+              "duplicate_documents": 0,
+              "label": "__family_014",
+              "leaves_opened": 2,
+              "nodes_popped": 3,
+              "scored_documents": 2
+            }
+          ]
+        },
+        "beir_scifact_4": {
+          "elapsed_ms": 11.393791995942593,
+          "frontier_upper_bound": 1.1018256678791383,
+          "leaves_opened": 22,
+          "nodes_popped": 29,
+          "quality": {
+            "boundary_miss_count": 0,
+            "boundary_miss_ids": [],
+            "candidate_count": 144,
+            "mean_rank_displacement": 0.0,
+            "ndcg_at_k": 1.0,
+            "oracle_ids": [
+              487,
+              225,
+              169,
+              384,
+              63,
+              232,
+              203,
+              55,
+              60,
+              381
+            ],
+            "oracle_miss_count": 0,
+            "recall_at_k": 1.0,
+            "returned_ids": [
+              487,
+              225,
+              169,
+              384,
+              63,
+              232,
+              203,
+              55,
+              60,
+              381
+            ],
+            "topk_overlap": 1.0
+          },
+          "scored_documents": 144,
+          "stop_reason": "hivf_hybrid_bound_certified",
+          "topk_threshold": 1.1199651558691495,
+          "tree_explain": [
+            {
+              "docs": 16,
+              "duplicate_documents": 0,
+              "label": "__family_003",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 16
+            },
+            {
+              "docs": 16,
+              "duplicate_documents": 0,
+              "label": "__family_008",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 16
+            },
+            {
+              "docs": 16,
+              "duplicate_documents": 0,
+              "label": "__family_009",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 16
+            },
+            {
+              "docs": 15,
+              "duplicate_documents": 0,
+              "label": "__family_002",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 15
+            },
+            {
+              "docs": 14,
+              "duplicate_documents": 0,
+              "label": "__family_005",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 14
+            },
+            {
+              "docs": 13,
+              "duplicate_documents": 0,
+              "label": "__family_010",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 13
+            },
+            {
+              "docs": 12,
+              "duplicate_documents": 0,
+              "label": "__family_011",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 12
+            },
+            {
+              "docs": 12,
+              "duplicate_documents": 0,
+              "label": "__family_012",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 12
+            },
+            {
+              "docs": 11,
+              "duplicate_documents": 0,
+              "label": "__family_006",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 11
+            },
+            {
+              "docs": 19,
+              "duplicate_documents": 0,
+              "label": "__family_007",
+              "leaves_opened": 2,
+              "nodes_popped": 3,
+              "scored_documents": 5
+            },
+            {
+              "docs": 17,
+              "duplicate_documents": 0,
+              "label": "__family_013",
+              "leaves_opened": 2,
+              "nodes_popped": 3,
+              "scored_documents": 2
+            },
+            {
+              "docs": 19,
+              "duplicate_documents": 0,
+              "label": "__family_000",
+              "leaves_opened": 1,
+              "nodes_popped": 2,
+              "scored_documents": 2
+            }
+          ]
+        },
+        "beir_scifact_5": {
+          "elapsed_ms": 11.481957975775003,
+          "frontier_upper_bound": 1.113339195894048,
+          "leaves_opened": 21,
+          "nodes_popped": 28,
+          "quality": {
+            "boundary_miss_count": 0,
+            "boundary_miss_ids": [],
+            "candidate_count": 146,
+            "mean_rank_displacement": 0.0,
+            "ndcg_at_k": 1.0,
+            "oracle_ids": [
+              461,
+              63,
+              55,
+              380,
+              45,
+              464,
+              52,
+              435,
+              316,
+              140
+            ],
+            "oracle_miss_count": 0,
+            "recall_at_k": 1.0,
+            "returned_ids": [
+              461,
+              63,
+              55,
+              380,
+              45,
+              464,
+              52,
+              435,
+              316,
+              140
+            ],
+            "topk_overlap": 1.0
+          },
+          "scored_documents": 146,
+          "stop_reason": "hivf_hybrid_bound_certified",
+          "topk_threshold": 1.1175554315951153,
+          "tree_explain": [
+            {
+              "docs": 16,
+              "duplicate_documents": 0,
+              "label": "__family_003",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 16
+            },
+            {
+              "docs": 16,
+              "duplicate_documents": 0,
+              "label": "__family_008",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 16
+            },
+            {
+              "docs": 16,
+              "duplicate_documents": 0,
+              "label": "__family_009",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 16
+            },
+            {
+              "docs": 15,
+              "duplicate_documents": 0,
+              "label": "__family_002",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 15
+            },
+            {
+              "docs": 14,
+              "duplicate_documents": 0,
+              "label": "__family_005",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 14
+            },
+            {
+              "docs": 13,
+              "duplicate_documents": 0,
+              "label": "__family_010",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 13
+            },
+            {
+              "docs": 12,
+              "duplicate_documents": 0,
+              "label": "__family_011",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 12
+            },
+            {
+              "docs": 12,
+              "duplicate_documents": 0,
+              "label": "__family_012",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 12
+            },
+            {
+              "docs": 11,
+              "duplicate_documents": 0,
+              "label": "__family_006",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 11
+            },
+            {
+              "docs": 20,
+              "duplicate_documents": 0,
+              "label": "__family_015",
+              "leaves_opened": 2,
+              "nodes_popped": 3,
+              "scored_documents": 5
+            },
+            {
+              "docs": 19,
+              "duplicate_documents": 0,
+              "label": "__family_007",
+              "leaves_opened": 1,
+              "nodes_popped": 2,
+              "scored_documents": 3
+            },
+            {
+              "docs": 21,
+              "duplicate_documents": 0,
+              "label": "__family_014",
+              "leaves_opened": 1,
+              "nodes_popped": 2,
+              "scored_documents": 3
+            }
+          ]
+        },
+        "beir_scifact_6": {
+          "elapsed_ms": 10.76808403013274,
+          "frontier_upper_bound": 1.1468902009115847,
+          "leaves_opened": 20,
+          "nodes_popped": 27,
+          "quality": {
+            "boundary_miss_count": 0,
+            "boundary_miss_ids": [],
+            "candidate_count": 138,
+            "mean_rank_displacement": 0.0,
+            "ndcg_at_k": 1.0,
+            "oracle_ids": [
+              343,
+              79,
+              113,
+              245,
+              281,
+              318,
+              94,
+              380,
+              97,
+              156
+            ],
+            "oracle_miss_count": 0,
+            "recall_at_k": 1.0,
+            "returned_ids": [
+              343,
+              79,
+              113,
+              245,
+              281,
+              318,
+              94,
+              380,
+              97,
+              156
+            ],
+            "topk_overlap": 1.0
+          },
+          "scored_documents": 138,
+          "stop_reason": "hivf_hybrid_bound_certified",
+          "topk_threshold": 1.1695404043318882,
+          "tree_explain": [
+            {
+              "docs": 16,
+              "duplicate_documents": 0,
+              "label": "__family_003",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 16
+            },
+            {
+              "docs": 16,
+              "duplicate_documents": 0,
+              "label": "__family_008",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 16
+            },
+            {
+              "docs": 16,
+              "duplicate_documents": 0,
+              "label": "__family_009",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 16
+            },
+            {
+              "docs": 15,
+              "duplicate_documents": 0,
+              "label": "__family_002",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 15
+            },
+            {
+              "docs": 14,
+              "duplicate_documents": 0,
+              "label": "__family_005",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 14
+            },
+            {
+              "docs": 13,
+              "duplicate_documents": 0,
+              "label": "__family_010",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 13
+            },
+            {
+              "docs": 12,
+              "duplicate_documents": 0,
+              "label": "__family_011",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 12
+            },
+            {
+              "docs": 12,
+              "duplicate_documents": 0,
+              "label": "__family_012",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 12
+            },
+            {
+              "docs": 11,
+              "duplicate_documents": 0,
+              "label": "__family_006",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 11
+            },
+            {
+              "docs": 3,
+              "duplicate_documents": 0,
+              "label": "title:il",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 3
+            },
+            {
+              "docs": 17,
+              "duplicate_documents": 0,
+              "label": "__family_004",
+              "leaves_opened": 1,
+              "nodes_popped": 2,
+              "scored_documents": 1
+            },
+            {
+              "docs": 19,
+              "duplicate_documents": 0,
+              "label": "__family_007",
+              "leaves_opened": 1,
+              "nodes_popped": 2,
+              "scored_documents": 1
+            }
+          ]
+        },
+        "beir_scifact_7": {
+          "elapsed_ms": 11.143459007143974,
+          "frontier_upper_bound": 1.15941683321872,
+          "leaves_opened": 20,
+          "nodes_popped": 27,
+          "quality": {
+            "boundary_miss_count": 0,
+            "boundary_miss_ids": [],
+            "candidate_count": 138,
+            "mean_rank_displacement": 0.0,
+            "ndcg_at_k": 1.0,
+            "oracle_ids": [
+              343,
+              79,
+              113,
+              281,
+              245,
+              318,
+              156,
+              94,
+              380,
+              97
+            ],
+            "oracle_miss_count": 0,
+            "recall_at_k": 1.0,
+            "returned_ids": [
+              343,
+              79,
+              113,
+              281,
+              245,
+              318,
+              156,
+              94,
+              380,
+              97
+            ],
+            "topk_overlap": 1.0
+          },
+          "scored_documents": 138,
+          "stop_reason": "hivf_hybrid_bound_certified",
+          "topk_threshold": 1.1738738917097775,
+          "tree_explain": [
+            {
+              "docs": 16,
+              "duplicate_documents": 0,
+              "label": "__family_003",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 16
+            },
+            {
+              "docs": 16,
+              "duplicate_documents": 0,
+              "label": "__family_008",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 16
+            },
+            {
+              "docs": 16,
+              "duplicate_documents": 0,
+              "label": "__family_009",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 16
+            },
+            {
+              "docs": 15,
+              "duplicate_documents": 0,
+              "label": "__family_002",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 15
+            },
+            {
+              "docs": 14,
+              "duplicate_documents": 0,
+              "label": "__family_005",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 14
+            },
+            {
+              "docs": 13,
+              "duplicate_documents": 0,
+              "label": "__family_010",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 13
+            },
+            {
+              "docs": 12,
+              "duplicate_documents": 0,
+              "label": "__family_011",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 12
+            },
+            {
+              "docs": 12,
+              "duplicate_documents": 0,
+              "label": "__family_012",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 12
+            },
+            {
+              "docs": 11,
+              "duplicate_documents": 0,
+              "label": "__family_006",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 11
+            },
+            {
+              "docs": 3,
+              "duplicate_documents": 0,
+              "label": "title:il",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 3
+            },
+            {
+              "docs": 17,
+              "duplicate_documents": 0,
+              "label": "__family_004",
+              "leaves_opened": 1,
+              "nodes_popped": 2,
+              "scored_documents": 1
+            },
+            {
+              "docs": 19,
+              "duplicate_documents": 0,
+              "label": "__family_007",
+              "leaves_opened": 1,
+              "nodes_popped": 2,
+              "scored_documents": 1
+            }
+          ]
+        },
+        "beir_scifact_8": {
+          "elapsed_ms": 12.450042006094009,
+          "frontier_upper_bound": 1.1456913248969678,
+          "leaves_opened": 21,
+          "nodes_popped": 28,
+          "quality": {
+            "boundary_miss_count": 0,
+            "boundary_miss_ids": [],
+            "candidate_count": 143,
+            "mean_rank_displacement": 0.0,
+            "ndcg_at_k": 1.0,
+            "oracle_ids": [
+              47,
+              457,
+              127,
+              95,
+              106,
+              45,
+              376,
+              320,
+              282,
+              325
+            ],
+            "oracle_miss_count": 0,
+            "recall_at_k": 1.0,
+            "returned_ids": [
+              47,
+              457,
+              127,
+              95,
+              106,
+              45,
+              376,
+              320,
+              282,
+              325
+            ],
+            "topk_overlap": 1.0
+          },
+          "scored_documents": 143,
+          "stop_reason": "hivf_hybrid_bound_certified",
+          "topk_threshold": 1.1498275070305122,
+          "tree_explain": [
+            {
+              "docs": 16,
+              "duplicate_documents": 0,
+              "label": "__family_003",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 16
+            },
+            {
+              "docs": 16,
+              "duplicate_documents": 0,
+              "label": "__family_008",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 16
+            },
+            {
+              "docs": 16,
+              "duplicate_documents": 0,
+              "label": "__family_009",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 16
+            },
+            {
+              "docs": 15,
+              "duplicate_documents": 0,
+              "label": "__family_002",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 15
+            },
+            {
+              "docs": 14,
+              "duplicate_documents": 0,
+              "label": "__family_005",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 14
+            },
+            {
+              "docs": 13,
+              "duplicate_documents": 0,
+              "label": "__family_010",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 13
+            },
+            {
+              "docs": 12,
+              "duplicate_documents": 0,
+              "label": "__family_011",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 12
+            },
+            {
+              "docs": 12,
+              "duplicate_documents": 0,
+              "label": "__family_012",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 12
+            },
+            {
+              "docs": 11,
+              "duplicate_documents": 0,
+              "label": "__family_006",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 11
+            },
+            {
+              "docs": 20,
+              "duplicate_documents": 0,
+              "label": "__family_015",
+              "leaves_opened": 3,
+              "nodes_popped": 4,
+              "scored_documents": 5
+            },
+            {
+              "docs": 3,
+              "duplicate_documents": 0,
+              "label": "title:il",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 3
+            },
+            {
+              "docs": 19,
+              "duplicate_documents": 0,
+              "label": "__family_000",
+              "leaves_opened": 1,
+              "nodes_popped": 2,
+              "scored_documents": 2
+            }
+          ]
+        },
+        "beir_scifact_9": {
+          "elapsed_ms": 10.356750048231333,
+          "frontier_upper_bound": 0.7246018578613476,
+          "leaves_opened": 22,
+          "nodes_popped": 29,
+          "quality": {
+            "boundary_miss_count": 0,
+            "boundary_miss_ids": [],
+            "candidate_count": 145,
+            "mean_rank_displacement": 0.0,
+            "ndcg_at_k": 1.0,
+            "oracle_ids": [
+              75,
+              248,
+              341,
+              121,
+              427,
+              196,
+              307,
+              146,
+              73,
+              119
+            ],
+            "oracle_miss_count": 0,
+            "recall_at_k": 1.0,
+            "returned_ids": [
+              75,
+              248,
+              341,
+              121,
+              427,
+              196,
+              307,
+              146,
+              73,
+              119
+            ],
+            "topk_overlap": 1.0
+          },
+          "scored_documents": 145,
+          "stop_reason": "hivf_hybrid_bound_certified",
+          "topk_threshold": 0.7511412266437322,
+          "tree_explain": [
+            {
+              "docs": 16,
+              "duplicate_documents": 0,
+              "label": "__family_003",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 16
+            },
+            {
+              "docs": 16,
+              "duplicate_documents": 0,
+              "label": "__family_008",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 16
+            },
+            {
+              "docs": 16,
+              "duplicate_documents": 0,
+              "label": "__family_009",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 16
+            },
+            {
+              "docs": 15,
+              "duplicate_documents": 0,
+              "label": "__family_002",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 15
+            },
+            {
+              "docs": 14,
+              "duplicate_documents": 0,
+              "label": "__family_005",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 14
+            },
+            {
+              "docs": 13,
+              "duplicate_documents": 0,
+              "label": "__family_010",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 13
+            },
+            {
+              "docs": 12,
+              "duplicate_documents": 0,
+              "label": "__family_011",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 12
+            },
+            {
+              "docs": 12,
+              "duplicate_documents": 0,
+              "label": "__family_012",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 12
+            },
+            {
+              "docs": 11,
+              "duplicate_documents": 0,
+              "label": "__family_006",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 11
+            },
+            {
+              "docs": 18,
+              "duplicate_documents": 0,
+              "label": "__family_001",
+              "leaves_opened": 2,
+              "nodes_popped": 3,
+              "scored_documents": 4
+            },
+            {
+              "docs": 3,
+              "duplicate_documents": 0,
+              "label": "title:il",
+              "leaves_opened": 1,
+              "nodes_popped": 1,
+              "scored_documents": 3
+            },
+            {
+              "docs": 19,
+              "duplicate_documents": 0,
+              "label": "__family_007",
+              "leaves_opened": 1,
+              "nodes_popped": 2,
+              "scored_documents": 2
+            }
+          ]
+        }
+      },
+      "query_ms": {
+        "count": 10,
+        "mean_ms": 11.610275210114196,
+        "p50_ms": 11.437874985858798,
+        "p95_ms": 12.96933383855503,
+        "p99_ms": 13.309233947074972,
+        "qps": 86.13060258286197
+      }
+    }
+  ],
+  "created_at_unix": 1777260807.831289,
+  "dataset": {
+    "active_documents": 500,
+    "categories": [
+      "beir:scifact"
+    ],
+    "deleted_documents": 0,
+    "documents": 500,
+    "has_filters": false,
+    "has_lexical_queries": true,
+    "has_qrels": false,
+    "has_vector_queries": true,
+    "name": "beir-scifact-bge-m3",
+    "queries": 10,
+    "vector_dim": 1024,
+    "vector_metric": "l2",
+    "year_max": 2024,
+    "year_min": 2020
+  },
+  "elapsed_ms": 766.3358330028132,
+  "git_branch": "bm25v",
+  "git_commit": "2fbcc103c5a01d59ab9f1a136d8784ad7191b8b3",
+  "platform": {
+    "machine": "arm64",
+    "processor": "arm",
+    "python": "3.14.4",
+    "release": "25.5.0",
+    "system": "Darwin"
+  },
+  "run_id": "05f7bd8d-1501-4439-b444-f8328dc4493e"
+}

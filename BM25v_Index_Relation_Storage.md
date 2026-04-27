@@ -343,6 +343,25 @@ room for this allocator metadata, plus per-query shard explain counters, while
 leaving pure generation-statistics allocation available when no workload
 profile is provided.
 
+The shard-forest segment prototype is the first concrete serialization of that
+contract. A `.bm25vseg` generation can now carry a `BM25VF1` metadata trailer
+instead of one global hIVF trailer. The trailer contains:
+
+- a fixed-size shard-forest header with the base row count and canonical
+  offsets;
+- one shard record per disjoint field/term-family shard;
+- the UTF-8 shard labels as a compact label table;
+- one nested hIVF metadata blob per shard;
+- a row-order contract where shard ranges are contiguous and cover every base
+  row exactly once.
+
+This keeps the V1 storage model simple: scans can map a query label to a
+stable shard record, open that shard's hIVF root, and still fall back to a
+complete row-coverage proof. The current native scanner only validates and
+reports this forest (`shard_forest_full`); the exact hybrid scheduler still
+lives in the benchmark harness. That split is intentional until the C path can
+open shard roots and preserve the same fused upper-bound certificate.
+
 ## Explicit Non-Goals For V1
 
 - No product quantization or bit-packed scalar codes.

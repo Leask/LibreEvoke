@@ -1089,6 +1089,21 @@ There are two executor shapes:
   The current conclusion is therefore conservative: allocator-v2 is a useful
   candidate objective and metadata shape, but not the default until it beats
   workload-aware selection across larger and less SciFact-shaped fixtures.
+- the shard-forest segment prototype turns the disjoint field/term-family
+  layout into concrete `.bm25vseg` metadata. A segment can now carry a
+  `BM25VF1` shard-forest trailer: one canonical shard directory, contiguous
+  per-shard row ranges, stable labels, and one nested hIVF metadata blob per
+  shard. The writer reorders generation rows into shard order, the validator
+  requires the directory to cover all rows exactly once, and the native C
+  segment reader can parse and report the forest. This is intentionally a
+  storage contract milestone, not yet a full C hybrid traversal: query
+  correctness still comes from the certified Python executor, while the C
+  probe reports `shard_forest_full` to show that the forest is readable and
+  diagnosable from native code. On the SciFact+BGE-M3 5k fixture, the
+  serialized forest preserves the adaptive disjoint result (`1206.5 / 5000`
+  scored rows, recall `1.0`, zero certification failures) with about `13.8MB`
+  of shard metadata; the workload-aware boost-8 variant preserves
+  `1173.5 / 5000` scored rows with about `13.9MB` of shard metadata.
 
 The current storage tradeoff points toward 256-level scalar quantization as
 the first default: on 960-dimensional GIST vectors it uses about `960B` per row

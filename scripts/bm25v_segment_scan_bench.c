@@ -19,9 +19,13 @@
 #define BM25V_SEGMENT_MAGIC "BM25VSG1"
 #define BM25V_SEGMENT_HEADER_BYTES 128U
 #define BM25V_SEGMENT_FLAG_HIVF_METADATA 2U
+#define BM25V_SEGMENT_FLAG_SHARD_FOREST_METADATA 4U
 #define BM25V_HIVF_MAGIC "BM25VH1"
 #define BM25V_HIVF_HEADER_BYTES 104U
 #define BM25V_HIVF_NODE_BYTES 32U
+#define BM25V_SHARD_FOREST_MAGIC "BM25VF1"
+#define BM25V_SHARD_FOREST_HEADER_BYTES 96U
+#define BM25V_SHARD_FOREST_RECORD_BYTES 56U
 #define BM25V_HIVF_METADATA_FLAG_LEAF_CONTIGUOUS 1U
 #define BM25V_HIVF_METADATA_FLAG_QUANTIZED_BOXES 2U
 #define BM25V_HIVF_METADATA_FLAG_PIVOT_RANGES 4U
@@ -82,6 +86,34 @@ typedef struct bm25v_hivf_node
     uint32_t flags;
 } bm25v_hivf_node;
 
+typedef struct bm25v_shard_forest_header
+{
+    char magic[8];
+    uint32_t version;
+    uint32_t header_bytes;
+    uint32_t shard_record_bytes;
+    uint32_t shard_count;
+    uint64_t base_records;
+    uint64_t shard_records_offset;
+    uint64_t labels_offset;
+    uint64_t labels_bytes;
+    uint64_t hivf_blobs_offset;
+    uint64_t total_bytes;
+    unsigned char reserved[24];
+} bm25v_shard_forest_header;
+
+typedef struct bm25v_shard_forest_record
+{
+    uint64_t label_offset;
+    uint64_t label_bytes;
+    uint64_t row_start;
+    uint64_t row_count;
+    uint64_t hivf_offset;
+    uint64_t hivf_bytes;
+    uint32_t node_count;
+    uint32_t leaf_count;
+} bm25v_shard_forest_record;
+
 typedef float (*distance_fn)(
     const uint8_t *code,
     const float *mins,
@@ -126,6 +158,7 @@ typedef struct segment_view
     const uint64_t *doc_ids;
     const uint8_t *codes;
     bool has_hivf;
+    bool has_shard_forest;
     bool hivf_leaf_contiguous;
     bool hivf_has_quantized_boxes;
     bool hivf_has_pivot_ranges;
@@ -142,6 +175,8 @@ typedef struct segment_view
     const float *hivf_pivots;
     const float *hivf_pivot_min_distances;
     const float *hivf_pivot_max_distances;
+    bm25v_shard_forest_header shard_forest_header;
+    const bm25v_shard_forest_record *shard_forest_records;
 } segment_view;
 
 typedef struct row_range
@@ -201,6 +236,16 @@ _Static_assert(
 _Static_assert(
     sizeof(bm25v_hivf_node) == BM25V_HIVF_NODE_BYTES,
     "BM25v hIVF node must stay 32 bytes"
+);
+
+_Static_assert(
+    sizeof(bm25v_shard_forest_header) == BM25V_SHARD_FOREST_HEADER_BYTES,
+    "BM25v shard forest header must stay 96 bytes"
+);
+
+_Static_assert(
+    sizeof(bm25v_shard_forest_record) == BM25V_SHARD_FOREST_RECORD_BYTES,
+    "BM25v shard forest record must stay 56 bytes"
 );
 
 static bool
@@ -440,6 +485,36 @@ segment_hivf_range(
     if (header->total_bytes < offset)
     {
         fprintf(stderr, "hIVF metadata offset is outside segment\n");
+        exit(2);
+    }
+    *offset_out = offset;
+    *bytes_out = header->total_bytes - offset;
+    return true;
+}
+
+static bool
+segment_shard_forest_range(
+    const bm25v_segment_header *header,
+    uint64_t *offset_out,
+    uint64_t *bytes_out
+)
+{
+    uint64_t block_offset = read_reserved_u64(header->reserved, 0);
+    uint64_t block_bytes = read_reserved_u64(header->reserved, 2);
+    uint64_t offset = 0;
+
+    if ((header->flags & BM25V_SEGMENT_FLAG_SHARD_FOREST_METADATA) == 0)
+    {
+        *offset_out = 0;
+        *bytes_out = 0;
+        return false;
+    }
+    offset = block_bytes > 0 ? block_offset + block_bytes : segment_codes_end(
+        header
+    );
+    if (header->total_bytes < offset)
+    {
+        fprintf(stderr, "shard forest metadata offset is outside segment\n");
         exit(2);
     }
     *offset_out = offset;
@@ -690,6 +765,172 @@ parse_hivf_metadata(
     }
 }
 
+static void
+parse_shard_forest_metadata(
+    segment_view *view,
+    const uint8_t *data,
+    size_t file_size
+)
+{
+    uint64_t offset = 0;
+    uint64_t bytes = 0;
+    const bm25v_shard_forest_header *header = NULL;
+    uint64_t expected_records_offset = BM25V_SHARD_FOREST_HEADER_BYTES;
+    uint64_t expected_labels_offset = 0;
+    uint64_t expected_hivf_blobs_offset = 0;
+    uint64_t expected_row_start = 0;
+    uint32_t i;
+
+    if (!segment_shard_forest_range(&view->header, &offset, &bytes))
+    {
+        return;
+    }
+    if (!range_is_valid(file_size, offset, bytes) ||
+        bytes < BM25V_SHARD_FOREST_HEADER_BYTES)
+    {
+        fprintf(stderr, "shard forest metadata range is invalid\n");
+        exit(2);
+    }
+    header = (const bm25v_shard_forest_header *) (data + offset);
+    if (memcmp(header->magic, BM25V_SHARD_FOREST_MAGIC, 7) != 0 ||
+        header->version != 1 ||
+        header->header_bytes != BM25V_SHARD_FOREST_HEADER_BYTES ||
+        header->shard_record_bytes != BM25V_SHARD_FOREST_RECORD_BYTES)
+    {
+        fprintf(stderr, "unsupported shard forest metadata header\n");
+        exit(2);
+    }
+    if (header->shard_count == 0 ||
+        header->base_records != view->header.base_records ||
+        header->total_bytes != bytes)
+    {
+        fprintf(stderr, "shard forest metadata shape is invalid\n");
+        exit(2);
+    }
+
+    expected_labels_offset = (
+        expected_records_offset +
+        header->shard_count * BM25V_SHARD_FOREST_RECORD_BYTES
+    );
+    expected_hivf_blobs_offset = expected_labels_offset + header->labels_bytes;
+    if (header->shard_records_offset != expected_records_offset ||
+        header->labels_offset != expected_labels_offset ||
+        header->hivf_blobs_offset != expected_hivf_blobs_offset)
+    {
+        fprintf(stderr, "shard forest metadata layout is not canonical\n");
+        exit(2);
+    }
+    if (!range_is_valid(bytes, header->shard_records_offset,
+            header->shard_count * BM25V_SHARD_FOREST_RECORD_BYTES) ||
+        !range_is_valid(bytes, header->labels_offset, header->labels_bytes) ||
+        !range_is_valid(bytes, header->hivf_blobs_offset,
+            header->total_bytes - header->hivf_blobs_offset))
+    {
+        fprintf(stderr, "shard forest metadata contains invalid offsets\n");
+        exit(2);
+    }
+
+    view->has_shard_forest = true;
+    view->shard_forest_header = *header;
+    view->shard_forest_records = (const bm25v_shard_forest_record *) (
+        data + offset + header->shard_records_offset
+    );
+
+    for (i = 0; i < header->shard_count; i++)
+    {
+        const bm25v_shard_forest_record *record = (
+            view->shard_forest_records + i
+        );
+        const bm25v_hivf_header *hivf_header = NULL;
+
+        if (record->row_start != expected_row_start ||
+            record->row_count == 0)
+        {
+            fprintf(stderr, "shard forest row coverage is invalid\n");
+            exit(2);
+        }
+        expected_row_start += record->row_count;
+        if (expected_row_start > view->header.base_records)
+        {
+            fprintf(stderr, "shard forest row range exceeds segment records\n");
+            exit(2);
+        }
+        if (!range_is_valid(header->labels_bytes, record->label_offset,
+                record->label_bytes) ||
+            !range_is_valid(bytes, record->hivf_offset, record->hivf_bytes) ||
+            record->hivf_offset < header->hivf_blobs_offset ||
+            record->hivf_bytes < BM25V_HIVF_HEADER_BYTES)
+        {
+            fprintf(stderr, "shard forest record range is invalid\n");
+            exit(2);
+        }
+        hivf_header = (const bm25v_hivf_header *) (
+            data + offset + record->hivf_offset
+        );
+        if (memcmp(hivf_header->magic, BM25V_HIVF_MAGIC, 7) != 0 ||
+            hivf_header->version != 1 ||
+            hivf_header->header_bytes != BM25V_HIVF_HEADER_BYTES ||
+            hivf_header->node_bytes != BM25V_HIVF_NODE_BYTES ||
+            hivf_header->node_count != record->node_count)
+        {
+            fprintf(stderr, "shard forest hIVF header is invalid\n");
+            exit(2);
+        }
+        {
+            uint32_t hivf_flags = 0;
+            uint32_t node_index;
+            const bm25v_hivf_node *nodes = NULL;
+            uint64_t row_end = record->row_start + record->row_count;
+
+            memcpy(&hivf_flags, hivf_header->reserved, sizeof(hivf_flags));
+            if ((hivf_flags & BM25V_HIVF_METADATA_FLAG_LEAF_CONTIGUOUS) == 0)
+            {
+                fprintf(
+                    stderr,
+                    "shard forest hIVF must use contiguous leaves\n"
+                );
+                exit(2);
+            }
+            if (!range_is_valid(record->hivf_bytes, hivf_header->nodes_offset,
+                    hivf_header->node_count * BM25V_HIVF_NODE_BYTES))
+            {
+                fprintf(stderr, "shard forest hIVF node range is invalid\n");
+                exit(2);
+            }
+            nodes = (const bm25v_hivf_node *) (
+                data + offset + record->hivf_offset + hivf_header->nodes_offset
+            );
+            for (node_index = 0; node_index < hivf_header->node_count;
+                node_index++)
+            {
+                const bm25v_hivf_node *node = nodes + node_index;
+                uint64_t node_row_end = (
+                    node->leaf_row_offset + node->leaf_row_count
+                );
+
+                if ((node->flags & BM25V_HIVF_NODE_FLAG_LEAF) == 0)
+                {
+                    continue;
+                }
+                if (node->leaf_row_offset < record->row_start ||
+                    node_row_end > row_end)
+                {
+                    fprintf(
+                        stderr,
+                        "shard forest hIVF leaf range escapes shard\n"
+                    );
+                    exit(2);
+                }
+            }
+        }
+    }
+    if (expected_row_start != view->header.base_records)
+    {
+        fprintf(stderr, "shard forest does not cover all segment records\n");
+        exit(2);
+    }
+}
+
 static segment_view
 parse_segment(const uint8_t *data, size_t file_size)
 {
@@ -738,6 +979,12 @@ parse_segment(const uint8_t *data, size_t file_size)
         fprintf(stderr, "segment total size mismatch\n");
         exit(2);
     }
+    if ((header->flags & BM25V_SEGMENT_FLAG_HIVF_METADATA) != 0 &&
+        (header->flags & BM25V_SEGMENT_FLAG_SHARD_FOREST_METADATA) != 0)
+    {
+        fprintf(stderr, "segment cannot contain both hIVF and shard forest\n");
+        exit(2);
+    }
 
     dim = header->dimensions;
     records = header->base_records;
@@ -767,6 +1014,7 @@ parse_segment(const uint8_t *data, size_t file_size)
     view.doc_ids = (const uint64_t *) (data + header->doc_ids_offset);
     view.codes = data + header->codes_offset;
     parse_hivf_metadata(&view, data, file_size);
+    parse_shard_forest_metadata(&view, data, file_size);
     return view;
 }
 
@@ -1808,6 +2056,10 @@ main(int argc, char **argv)
     {
         scan_mode = "hivf";
     }
+    else if (segment.has_shard_forest)
+    {
+        scan_mode = "shard_forest_full";
+    }
     query_data = read_entire_file(argv[2], &query_size);
     if (query_size != (size_t) segment.header.dimensions * sizeof(float))
     {
@@ -1851,6 +2103,7 @@ main(int argc, char **argv)
         "\"levels\":%u,\"code_bytes_per_record\":%u,"
         "\"scan_records\":%llu,\"mean_scan_records\":%.3f,"
         "\"scan_mode\":\"%s\",\"subset\":%s,\"hivf\":%s,"
+        "\"shard_forest\":%s,\"shard_count\":%u,"
         "\"hivf_leaf_contiguous\":%s,\"hivf_quantized_boxes\":%s,"
         "\"hivf_pivot_ranges\":%s,\"hivf_pivot_count\":%u,\"k\":%llu,"
         "\"warmup\":%llu,\"repeats\":%llu,",
@@ -1864,6 +2117,9 @@ main(int argc, char **argv)
         scan_mode,
         subset == NULL ? "false" : "true",
         segment.has_hivf ? "true" : "false",
+        segment.has_shard_forest ? "true" : "false",
+        segment.has_shard_forest ?
+            segment.shard_forest_header.shard_count : 0,
         segment.hivf_leaf_contiguous ? "true" : "false",
         segment.hivf_has_quantized_boxes ? "true" : "false",
         segment.hivf_has_pivot_ranges ? "true" : "false",

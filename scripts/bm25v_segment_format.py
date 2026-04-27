@@ -15,6 +15,7 @@ SEGMENT_HEADER_BYTES = struct.calcsize(SEGMENT_HEADER_FORMAT)
 SEGMENT_RESERVED_BYTES = b'\0' * 24
 SEGMENT_FLAG_BLOCK_METADATA = 1
 SEGMENT_FLAG_HIVF_METADATA = 2
+SEGMENT_FLAG_SHARD_FOREST_METADATA = 4
 SEGMENT_BLOCK_METADATA_FORMAT = '<QQQ'
 STREAM_CHUNK_BYTES = 8 * 1024 * 1024
 DEFAULT_BLOCK_SIZE = 256
@@ -29,6 +30,12 @@ HIVF_METADATA_FLAG_QUANTIZED_BOXES = 2
 HIVF_METADATA_FLAG_PIVOT_RANGES = 4
 HIVF_NODE_FLAG_LEAF = 1
 HIVF_NODE_FLAG_LEAF_RANGE = 2
+SHARD_FOREST_MAGIC = b'BM25VF1\0'
+SHARD_FOREST_VERSION = 1
+SHARD_FOREST_HEADER_FORMAT = '<8sIIIIQQQQQQ24s'
+SHARD_FOREST_RECORD_FORMAT = '<QQQQQQII'
+SHARD_FOREST_HEADER_BYTES = struct.calcsize(SHARD_FOREST_HEADER_FORMAT)
+SHARD_FOREST_RECORD_BYTES = struct.calcsize(SHARD_FOREST_RECORD_FORMAT)
 
 
 @dataclass(frozen=True)
@@ -162,6 +169,89 @@ class HivfMetadataNode:
 
 
 @dataclass(frozen=True)
+class ShardForestHeader:
+    magic: bytes
+    version: int
+    header_bytes: int
+    shard_record_bytes: int
+    shard_count: int
+    base_records: int
+    shard_records_offset: int
+    labels_offset: int
+    labels_bytes: int
+    hivf_blobs_offset: int
+    total_bytes: int
+    reserved: bytes = b'\0' * 24
+
+    def pack(self) -> bytes:
+        return struct.pack(
+            SHARD_FOREST_HEADER_FORMAT,
+            self.magic,
+            self.version,
+            self.header_bytes,
+            self.shard_record_bytes,
+            self.shard_count,
+            self.base_records,
+            self.shard_records_offset,
+            self.labels_offset,
+            self.labels_bytes,
+            self.hivf_blobs_offset,
+            self.total_bytes,
+            self.reserved,
+        )
+
+    def to_dict(self) -> dict[str, int | str]:
+        return {
+            'format': 'bm25v_shard_forest_metadata_v1',
+            'version': self.version,
+            'header_bytes': self.header_bytes,
+            'shard_record_bytes': self.shard_record_bytes,
+            'shard_count': self.shard_count,
+            'base_records': self.base_records,
+            'shard_records_offset': self.shard_records_offset,
+            'labels_offset': self.labels_offset,
+            'labels_bytes': self.labels_bytes,
+            'hivf_blobs_offset': self.hivf_blobs_offset,
+            'total_bytes': self.total_bytes,
+        }
+
+
+@dataclass(frozen=True)
+class ShardForestRecord:
+    label_offset: int
+    label_bytes: int
+    row_start: int
+    row_count: int
+    hivf_offset: int
+    hivf_bytes: int
+    node_count: int
+    leaf_count: int
+
+    def pack(self) -> bytes:
+        return struct.pack(
+            SHARD_FOREST_RECORD_FORMAT,
+            self.label_offset,
+            self.label_bytes,
+            self.row_start,
+            self.row_count,
+            self.hivf_offset,
+            self.hivf_bytes,
+            self.node_count,
+            self.leaf_count,
+        )
+
+    def to_dict(self, label: str) -> dict[str, int | str]:
+        return {
+            'label': label,
+            'row_start': self.row_start,
+            'row_count': self.row_count,
+            'hivf_bytes': self.hivf_bytes,
+            'node_count': self.node_count,
+            'leaf_count': self.leaf_count,
+        }
+
+
+@dataclass(frozen=True)
 class SegmentHeader:
     magic: bytes
     version: int
@@ -212,6 +302,10 @@ class SegmentHeader:
         return (self.flags & SEGMENT_FLAG_HIVF_METADATA) != 0
 
     @property
+    def has_shard_forest_metadata(self) -> bool:
+        return (self.flags & SEGMENT_FLAG_SHARD_FOREST_METADATA) != 0
+
+    @property
     def codes_end_offset(self) -> int:
         return (
             self.codes_offset +
@@ -219,18 +313,40 @@ class SegmentHeader:
         )
 
     @property
-    def hivf_metadata_offset(self) -> int:
-        if not self.has_hivf_metadata:
+    def segment_metadata_offset(self) -> int:
+        if not (self.has_hivf_metadata or self.has_shard_forest_metadata):
             return 0
         if self.block_metadata_bytes > 0:
             return self.block_metadata_offset + self.block_metadata_bytes
         return self.codes_end_offset
 
     @property
-    def hivf_metadata_bytes(self) -> int:
-        if not self.has_hivf_metadata:
+    def segment_metadata_bytes(self) -> int:
+        if not (self.has_hivf_metadata or self.has_shard_forest_metadata):
             return 0
-        return self.total_bytes - self.hivf_metadata_offset
+        return self.total_bytes - self.segment_metadata_offset
+
+    @property
+    def hivf_metadata_offset(self) -> int:
+        return self.segment_metadata_offset if self.has_hivf_metadata else 0
+
+    @property
+    def hivf_metadata_bytes(self) -> int:
+        return self.segment_metadata_bytes if self.has_hivf_metadata else 0
+
+    @property
+    def shard_forest_metadata_offset(self) -> int:
+        return (
+            self.segment_metadata_offset
+            if self.has_shard_forest_metadata else 0
+        )
+
+    @property
+    def shard_forest_metadata_bytes(self) -> int:
+        return (
+            self.segment_metadata_bytes
+            if self.has_shard_forest_metadata else 0
+        )
 
     def pack(self) -> bytes:
         return struct.pack(
@@ -269,6 +385,10 @@ class SegmentHeader:
             'block_metadata_bytes': self.block_metadata_bytes,
             'hivf_metadata_offset': self.hivf_metadata_offset,
             'hivf_metadata_bytes': self.hivf_metadata_bytes,
+            'shard_forest_metadata_offset': (
+                self.shard_forest_metadata_offset
+            ),
+            'shard_forest_metadata_bytes': self.shard_forest_metadata_bytes,
             'total_bytes': self.total_bytes,
         }
 
@@ -316,6 +436,8 @@ def validate_header(
         raise ValueError('V1 segment expects one byte per dimension')
     if header.total_bytes != file_size:
         raise ValueError('segment total size mismatch')
+    if header.has_hivf_metadata and header.has_shard_forest_metadata:
+        raise ValueError('segment cannot contain both hIVF and shard forest')
 
     dim = header.dimensions
     records = header.base_records
@@ -324,7 +446,7 @@ def validate_header(
         records,
         header.code_bytes_per_record,
         header.block_size,
-        header.hivf_metadata_bytes,
+        header.segment_metadata_bytes,
     )
     observed = {
         'mins_offset': header.mins_offset,
@@ -336,8 +458,8 @@ def validate_header(
         'block_metadata_offset': header.block_metadata_offset,
         'block_count': header.block_count,
         'block_metadata_bytes': header.block_metadata_bytes,
-        'hivf_metadata_offset': header.hivf_metadata_offset,
-        'hivf_metadata_bytes': header.hivf_metadata_bytes,
+        'hivf_metadata_offset': header.segment_metadata_offset,
+        'hivf_metadata_bytes': header.segment_metadata_bytes,
         'total_bytes': header.total_bytes,
     }
     if observed != expected:
@@ -358,6 +480,17 @@ def validate_header(
                 header.dimensions,
                 header.base_records,
             )
+    if header.has_shard_forest_metadata:
+        if header.shard_forest_metadata_bytes <= 0:
+            raise ValueError('shard forest flag requires metadata bytes')
+        if data is not None:
+            validate_shard_forest_metadata_blob(
+                data,
+                header.shard_forest_metadata_offset,
+                header.shard_forest_metadata_bytes,
+                header.dimensions,
+                header.base_records,
+            )
 
     code_bytes = records * header.code_bytes_per_record
     ranges = [
@@ -372,6 +505,11 @@ def validate_header(
             header.block_metadata_offset,
             header.block_metadata_bytes,
         ))
+    if header.has_shard_forest_metadata:
+        ranges.append((
+            header.shard_forest_metadata_offset,
+            header.shard_forest_metadata_bytes,
+        ))
     if not all(range_is_valid(file_size, offset, length) for offset, length in ranges):
         raise ValueError('segment contains invalid offsets')
 
@@ -381,7 +519,7 @@ def read_segment_header(path: Path) -> SegmentHeader:
     with path.open('rb') as handle:
         header = unpack_header(handle.read(SEGMENT_HEADER_BYTES))
         data = None
-        if header.has_hivf_metadata:
+        if header.has_hivf_metadata or header.has_shard_forest_metadata:
             handle.seek(0)
             data = handle.read()
     validate_header(header, file_size, data)
@@ -414,6 +552,7 @@ def segment_summary(
         'block_count': header.block_count,
         'block_metadata_bytes': header.block_metadata_bytes,
         'hivf_metadata_bytes': header.hivf_metadata_bytes,
+        'shard_forest_metadata_bytes': header.shard_forest_metadata_bytes,
         'segment_to_full_vector_ratio': (
             header.total_bytes / full_vector_bytes
             if full_vector_bytes else 0.0
@@ -424,6 +563,10 @@ def segment_summary(
         payload['hivf_metadata'] = (
             hivf_summary if hivf_summary is not None
             else read_hivf_metadata_summary(header)
+        )
+    if header.has_shard_forest_metadata:
+        payload['shard_forest_metadata'] = read_shard_forest_metadata_summary(
+            header
         )
     return payload
 
@@ -855,6 +998,255 @@ def validate_hivf_metadata_blob(
     return header
 
 
+def unpack_shard_forest_header(data: bytes, offset: int) -> ShardForestHeader:
+    if not range_is_valid(len(data), offset, SHARD_FOREST_HEADER_BYTES):
+        raise ValueError('shard forest metadata header is outside segment')
+    return ShardForestHeader(*struct.unpack(
+        SHARD_FOREST_HEADER_FORMAT,
+        data[offset:offset + SHARD_FOREST_HEADER_BYTES],
+    ))
+
+
+def unpack_shard_forest_record(data: bytes, offset: int) -> ShardForestRecord:
+    if not range_is_valid(len(data), offset, SHARD_FOREST_RECORD_BYTES):
+        raise ValueError('shard forest record is outside metadata')
+    return ShardForestRecord(*struct.unpack(
+        SHARD_FOREST_RECORD_FORMAT,
+        data[offset:offset + SHARD_FOREST_RECORD_BYTES],
+    ))
+
+
+def validate_shard_forest_metadata_blob(
+    data: bytes,
+    offset: int,
+    byte_size: int,
+    dimensions: int,
+    base_records: int,
+) -> ShardForestHeader:
+    header = unpack_shard_forest_header(data, offset)
+    if header.magic != SHARD_FOREST_MAGIC:
+        raise ValueError('invalid shard forest metadata magic')
+    if (
+        header.version != SHARD_FOREST_VERSION or
+        header.header_bytes != SHARD_FOREST_HEADER_BYTES or
+        header.shard_record_bytes != SHARD_FOREST_RECORD_BYTES
+    ):
+        raise ValueError('unsupported shard forest metadata version/header')
+    if header.base_records != base_records:
+        raise ValueError('shard forest base record count mismatch')
+    if header.shard_count <= 0:
+        raise ValueError('shard forest must contain at least one shard')
+    if header.total_bytes != byte_size:
+        raise ValueError('shard forest metadata size mismatch')
+
+    expected_records_offset = SHARD_FOREST_HEADER_BYTES
+    expected_labels_offset = (
+        expected_records_offset +
+        header.shard_count * SHARD_FOREST_RECORD_BYTES
+    )
+    expected_hivf_blobs_offset = expected_labels_offset + header.labels_bytes
+    if (
+        header.shard_records_offset != expected_records_offset or
+        header.labels_offset != expected_labels_offset or
+        header.hivf_blobs_offset != expected_hivf_blobs_offset
+    ):
+        raise ValueError('shard forest metadata offsets are not canonical')
+    ranges = [
+        (
+            header.shard_records_offset,
+            header.shard_count * SHARD_FOREST_RECORD_BYTES,
+        ),
+        (header.labels_offset, header.labels_bytes),
+        (
+            header.hivf_blobs_offset,
+            header.total_bytes - header.hivf_blobs_offset,
+        ),
+    ]
+    for local_offset, length in ranges:
+        if not range_is_valid(byte_size, local_offset, length):
+            raise ValueError('shard forest metadata contains invalid offsets')
+
+    expected_row_start = 0
+    for index in range(header.shard_count):
+        record_offset = (
+            offset + header.shard_records_offset +
+            index * SHARD_FOREST_RECORD_BYTES
+        )
+        record = unpack_shard_forest_record(data, record_offset)
+        if record.row_start != expected_row_start:
+            raise ValueError('shard forest rows must be contiguous')
+        if record.row_count <= 0:
+            raise ValueError('shard forest contains empty shard')
+        expected_row_start += record.row_count
+        if expected_row_start > base_records:
+            raise ValueError('shard forest row range exceeds base records')
+        if not range_is_valid(
+            header.labels_bytes,
+            record.label_offset,
+            record.label_bytes,
+        ):
+            raise ValueError('shard forest label range is invalid')
+        if not range_is_valid(
+            byte_size,
+            record.hivf_offset,
+            record.hivf_bytes,
+        ):
+            raise ValueError('shard forest hIVF range is invalid')
+        if record.hivf_offset < header.hivf_blobs_offset:
+            raise ValueError('shard forest hIVF range overlaps directory')
+        hivf_header = validate_hivf_metadata_blob(
+            data,
+            offset + record.hivf_offset,
+            record.hivf_bytes,
+            dimensions,
+            base_records,
+        )
+        if hivf_header.node_count != record.node_count:
+            raise ValueError('shard forest hIVF node count mismatch')
+        if not hivf_header.leaf_contiguous:
+            raise ValueError('shard forest hIVF must use contiguous leaves')
+        nodes_offset = offset + record.hivf_offset + hivf_header.nodes_offset
+        row_end = record.row_start + record.row_count
+        for node_index in range(hivf_header.node_count):
+            node_offset = nodes_offset + node_index * HIVF_NODE_BYTES
+            node = HivfMetadataNode(*struct.unpack(
+                HIVF_NODE_FORMAT,
+                data[node_offset:node_offset + HIVF_NODE_BYTES],
+            ))
+            if (node.flags & HIVF_NODE_FLAG_LEAF) == 0:
+                continue
+            node_row_end = node.leaf_row_offset + node.leaf_row_count
+            if node.leaf_row_offset < record.row_start or node_row_end > row_end:
+                raise ValueError('shard forest hIVF leaf range escapes shard')
+    if expected_row_start != base_records:
+        raise ValueError('shard forest rows must cover all base records')
+    return header
+
+
+def pack_shard_forest_metadata(
+    shards: list[dict[str, Any]],
+    base_records: int,
+) -> bytes:
+    labels = bytearray()
+    hivf_blobs = bytearray()
+    records: list[ShardForestRecord] = []
+    shard_records_offset = SHARD_FOREST_HEADER_BYTES
+    labels_offset = (
+        shard_records_offset + len(shards) * SHARD_FOREST_RECORD_BYTES
+    )
+
+    for shard in shards:
+        label_bytes = str(shard['label']).encode('utf-8')
+        hivf_blob = bytes(shard['hivf_metadata'])
+        record = ShardForestRecord(
+            label_offset=len(labels),
+            label_bytes=len(label_bytes),
+            row_start=int(shard['row_start']),
+            row_count=int(shard['row_count']),
+            hivf_offset=0,
+            hivf_bytes=len(hivf_blob),
+            node_count=int(shard['node_count']),
+            leaf_count=int(shard['leaf_count']),
+        )
+        records.append(record)
+        labels.extend(label_bytes)
+        hivf_blobs.extend(hivf_blob)
+
+    hivf_blobs_offset = labels_offset + len(labels)
+    total_bytes = hivf_blobs_offset + len(hivf_blobs)
+    running_hivf_offset = hivf_blobs_offset
+    fixed_records: list[ShardForestRecord] = []
+    for record in records:
+        fixed_records.append(ShardForestRecord(
+            label_offset=record.label_offset,
+            label_bytes=record.label_bytes,
+            row_start=record.row_start,
+            row_count=record.row_count,
+            hivf_offset=running_hivf_offset,
+            hivf_bytes=record.hivf_bytes,
+            node_count=record.node_count,
+            leaf_count=record.leaf_count,
+        ))
+        running_hivf_offset += record.hivf_bytes
+
+    header = ShardForestHeader(
+        magic=SHARD_FOREST_MAGIC,
+        version=SHARD_FOREST_VERSION,
+        header_bytes=SHARD_FOREST_HEADER_BYTES,
+        shard_record_bytes=SHARD_FOREST_RECORD_BYTES,
+        shard_count=len(shards),
+        base_records=base_records,
+        shard_records_offset=shard_records_offset,
+        labels_offset=labels_offset,
+        labels_bytes=len(labels),
+        hivf_blobs_offset=hivf_blobs_offset,
+        total_bytes=total_bytes,
+    )
+    payload = b''.join((
+        header.pack(),
+        b''.join(record.pack() for record in fixed_records),
+        bytes(labels),
+        bytes(hivf_blobs),
+    ))
+    validate_shard_forest_metadata_blob(
+        payload,
+        0,
+        len(payload),
+        int(shards[0]['dimensions']) if shards else 0,
+        base_records,
+    )
+    return payload
+
+
+def read_shard_forest_metadata_summary(
+    header: SegmentHeader,
+) -> dict[str, Any]:
+    return {
+        'format': 'bm25v_shard_forest_metadata_v1',
+        'offset': header.shard_forest_metadata_offset,
+        'bytes': header.shard_forest_metadata_bytes,
+    }
+
+
+def read_shard_forest_metadata_summary_from_path(
+    path: Path,
+    header: SegmentHeader,
+) -> dict[str, Any]:
+    if not header.has_shard_forest_metadata:
+        return read_shard_forest_metadata_summary(header)
+    data = path.read_bytes()
+    metadata_header = validate_shard_forest_metadata_blob(
+        data,
+        header.shard_forest_metadata_offset,
+        header.shard_forest_metadata_bytes,
+        header.dimensions,
+        header.base_records,
+    )
+    labels_start = header.shard_forest_metadata_offset + (
+        metadata_header.labels_offset
+    )
+    records: list[dict[str, int | str]] = []
+    for index in range(metadata_header.shard_count):
+        record_offset = (
+            header.shard_forest_metadata_offset +
+            metadata_header.shard_records_offset +
+            index * SHARD_FOREST_RECORD_BYTES
+        )
+        record = unpack_shard_forest_record(data, record_offset)
+        label_start = labels_start + record.label_offset
+        label = data[label_start:label_start + record.label_bytes].decode(
+            'utf-8'
+        )
+        records.append(record.to_dict(label))
+    payload = read_shard_forest_metadata_summary(header)
+    payload.update(metadata_header.to_dict())
+    payload['shards_sample'] = records[:16]
+    payload['total_shard_rows'] = sum(
+        int(record['row_count']) for record in records
+    )
+    return payload
+
+
 def read_hivf_metadata_summary(
     header: SegmentHeader,
 ) -> dict[str, int | str | bool]:
@@ -890,23 +1282,32 @@ def segment_file_summary(path: Path) -> dict[str, Any]:
         read_hivf_metadata_summary_from_path(path, header)
         if header.has_hivf_metadata else None
     )
-    return segment_summary(header, hivf_summary)
+    summary = segment_summary(header, hivf_summary)
+    if header.has_shard_forest_metadata:
+        summary['shard_forest_metadata'] = (
+            read_shard_forest_metadata_summary_from_path(path, header)
+        )
+    return summary
 
 
 def build_generation_header(
     generation: Any,
     block_size: int = DEFAULT_BLOCK_SIZE,
     hivf_metadata_bytes: int = 0,
+    shard_forest_metadata_bytes: int = 0,
 ) -> SegmentHeader:
+    if hivf_metadata_bytes > 0 and shard_forest_metadata_bytes > 0:
+        raise ValueError('cannot write both hIVF and shard forest metadata')
     index = generation.base_index
     records = index.records
     code_bytes_per_record = index.harness_code_bytes_per_record
+    metadata_bytes = hivf_metadata_bytes or shard_forest_metadata_bytes
     offsets = segment_payload_offsets(
         index.dimensions,
         len(records),
         code_bytes_per_record,
         block_size,
-        hivf_metadata_bytes,
+        metadata_bytes,
     )
     block_reserved = struct.pack(
         SEGMENT_BLOCK_METADATA_FORMAT,
@@ -920,7 +1321,11 @@ def build_generation_header(
         header_bytes=SEGMENT_HEADER_BYTES,
         flags=(
             (SEGMENT_FLAG_BLOCK_METADATA if block_size > 0 else 0) |
-            (SEGMENT_FLAG_HIVF_METADATA if hivf_metadata_bytes > 0 else 0)
+            (SEGMENT_FLAG_HIVF_METADATA if hivf_metadata_bytes > 0 else 0) |
+            (
+                SEGMENT_FLAG_SHARD_FOREST_METADATA
+                if shard_forest_metadata_bytes > 0 else 0
+            )
         ),
         levels=index.levels,
         dimensions=index.dimensions,
@@ -947,12 +1352,26 @@ def write_generation_segment(
     leaf_contiguous: bool = False,
     hivf_quantized_boxes: bool = False,
     hivf_pivot_vectors: list[list[float]] | None = None,
+    record_order: list[int] | None = None,
+    shard_forest_metadata: bytes = b'',
 ) -> SegmentHeader:
     index = generation.base_index
     source_records = list(index.records)
     records = source_records
     row_map: dict[int, int] | None = None
 
+    if hivf_index is not None and shard_forest_metadata:
+        raise ValueError('single hIVF and shard forest metadata are exclusive')
+    if record_order is not None and leaf_contiguous:
+        raise ValueError('record_order and single hIVF leaf order conflict')
+    if record_order is not None:
+        if sorted(record_order) != list(range(len(source_records))):
+            raise ValueError('record_order must be a permutation of rows')
+        row_map = {
+            old_row: new_row
+            for new_row, old_row in enumerate(record_order)
+        }
+        records = [source_records[old_row] for old_row in record_order]
     if leaf_contiguous:
         if hivf_index is None:
             raise ValueError('leaf-contiguous layout requires hIVF metadata')
@@ -978,6 +1397,7 @@ def write_generation_segment(
         generation,
         block_size,
         len(hivf_metadata),
+        len(shard_forest_metadata),
     )
 
     for record in records:
@@ -1001,11 +1421,14 @@ def write_generation_segment(
             header.block_size,
         ))
         handle.write(hivf_metadata)
+        handle.write(shard_forest_metadata)
 
     validate_header(
         header,
         path.stat().st_size,
-        path.read_bytes() if header.has_hivf_metadata else None,
+        path.read_bytes()
+        if (header.has_hivf_metadata or header.has_shard_forest_metadata)
+        else None,
     )
     return header
 

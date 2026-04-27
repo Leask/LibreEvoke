@@ -278,6 +278,80 @@ def test_segment_header_roundtrip_with_pivot_range_hivf() -> None:
         )
 
 
+def test_segment_header_roundtrip_with_shard_forest() -> None:
+    generation = small_generation()
+    config = hivf.HivfConfig(branch_factor=2, max_depth=2, leaf_size=1)
+    docs = [record.doc for record in generation.base_index.records]
+    first = hivf.build_hivf_index(docs[:2], config, iterations=1)
+    second = hivf.build_hivf_index(docs[2:], config, iterations=1)
+    first_blob = segment_format.pack_hivf_metadata(
+        first,
+        generation.base_index.dimensions,
+        len(docs),
+        row_map={0: 0, 1: 1},
+        leaf_contiguous=True,
+    )
+    second_blob = segment_format.pack_hivf_metadata(
+        second,
+        generation.base_index.dimensions,
+        len(docs),
+        row_map={0: 2},
+        leaf_contiguous=True,
+    )
+    forest = segment_format.pack_shard_forest_metadata(
+        [
+            {
+                'label': 'title:test',
+                'row_start': 0,
+                'row_count': 2,
+                'hivf_metadata': first_blob,
+                'node_count': first.root.subtree_node_count,
+                'leaf_count': first.root.leaf_count,
+                'dimensions': generation.base_index.dimensions,
+            },
+            {
+                'label': '__family_000',
+                'row_start': 2,
+                'row_count': 1,
+                'hivf_metadata': second_blob,
+                'node_count': second.root.subtree_node_count,
+                'leaf_count': second.root.leaf_count,
+                'dimensions': generation.base_index.dimensions,
+            },
+        ],
+        len(docs),
+    )
+    with tempfile.TemporaryDirectory() as temp_dir:
+        path = Path(temp_dir) / 'generation.bm25vseg'
+        segment_format.write_generation_segment(
+            generation,
+            path,
+            record_order=[0, 1, 2],
+            shard_forest_metadata=forest,
+        )
+        header = segment_format.read_segment_header(path)
+        summary = segment_format.segment_file_summary(path)
+
+        assert_true(
+            header.has_shard_forest_metadata,
+            'shard forest metadata flag',
+        )
+        assert_true(not header.has_hivf_metadata, 'single hIVF flag')
+        assert_true(
+            summary['shard_forest_metadata']['shard_count'] == 2,
+            'shard forest shard count',
+        )
+        assert_true(
+            summary['shard_forest_metadata']['total_shard_rows'] == 3,
+            'shard forest row coverage',
+        )
+        assert_true(
+            summary['shard_forest_metadata']['shards_sample'][0]['label'] ==
+            'title:test',
+            'shard forest label roundtrip',
+        )
+
+
 def main() -> None:
     test_segment_header_roundtrip()
     test_segment_summary_reports_storage_ratio()
@@ -288,6 +362,7 @@ def main() -> None:
     test_segment_header_roundtrip_with_leaf_contiguous_hivf()
     test_segment_header_roundtrip_with_quantized_box_hivf()
     test_segment_header_roundtrip_with_pivot_range_hivf()
+    test_segment_header_roundtrip_with_shard_forest()
     print('bm25v segment format tests passed')
 
 
