@@ -487,6 +487,26 @@ def block_pruning_summary(explain: tuple[Any, ...] | None) -> dict[str, Any] | N
     }
 
 
+def shard_layout_summary(explain: tuple[Any, ...] | None) -> dict[str, Any] | None:
+    if explain is None or len(explain) < 17:
+        return None
+
+    shards_total = int(explain[13])
+    shards_scanned = int(explain[14])
+    shards_skipped = int(explain[15])
+    metadata_bytes = int(explain[16])
+    return {
+        'shards_total': shards_total,
+        'shards_scanned': shards_scanned,
+        'shards_skipped': shards_skipped,
+        'shard_layout_metadata_bytes': metadata_bytes,
+        'skip_ratio': (
+            shards_skipped / shards_total
+            if shards_total else 0.0
+        ),
+    }
+
+
 def run_native(
     binary: Path,
     segment_path: Path,
@@ -761,6 +781,7 @@ def run_sql(
                 if index_layout_inspect else None
             ),
             'block_pruning': block_pruning_summary(index_explain),
+            'shard_layout': shard_layout_summary(index_explain),
             'mean_ms': (
                 sum(index_timings) / len(index_timings)
                 if index_timings else 0.0

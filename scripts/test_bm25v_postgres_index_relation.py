@@ -309,6 +309,36 @@ def assert_index_layout_metadata(
         raise AssertionError(f'unexpected index layout row: {row!r}')
 
 
+def assert_index_explain_uses_shards(
+    cur: psycopg.Cursor[Any],
+    query: tuple[float, ...],
+    k: int,
+) -> None:
+    cur.execute(
+        """
+        SELECT
+            stop_reason,
+            shards_total,
+            shards_scanned,
+            shard_layout_metadata_bytes
+        FROM psql_bm25s_bm25v_index_query_l2_explain(
+            'bm25v_index_storage_idx'::regclass,
+            %s::real[],
+            %s
+        )
+        """,
+        (list(query), k),
+    )
+    row = cur.fetchone()
+    if row is None:
+        raise AssertionError('index explain returned no row')
+    stop_reason, shards_total, shards_scanned, metadata_bytes = row
+    if stop_reason != 'page-range-shard-layout-block-metadata-scan':
+        raise AssertionError(f'unexpected shard stop reason: {row!r}')
+    if shards_total != 2 or shards_scanned != 2 or metadata_bytes <= 0:
+        raise AssertionError(f'expected shard-aware scan, got {row!r}')
+
+
 def inspect_pages(cur: psycopg.Cursor[Any]) -> int:
     cur.execute(
         """
@@ -471,6 +501,7 @@ def run_index_relation_check(
                 k,
             )
             assert_index_layout_metadata(cur, docs)
+            assert_index_explain_uses_shards(cur, query, k)
         conn.commit()
 
 

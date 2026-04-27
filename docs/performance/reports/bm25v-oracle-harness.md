@@ -873,6 +873,14 @@ The index-relation smoke now publishes the same shard-forest layout through
 also accepts `--shard-forest-metadata` to record file, `bytea`, and
 index-relation `layout_inspect` rows in the JSON artifact without changing the
 default benchmark path.
+The index-relation L2 scan now consumes the shard records as row-range
+scheduling input. On the current 500-row GIST1M fixture smoke, the
+PostgreSQL path keeps parity with the file and `bytea` scans, reports
+`page-range-shard-layout-block-metadata-scan`, and exposes
+`shards_total=2`, `shards_scanned=2`, and
+`shard_layout_metadata_bytes=104`. This is still vector-only L2 execution; the
+full hybrid shard-forest query-plan and score-table traversal remains in the
+native benchmark oracle.
 
 Cross-BEIR 500-document shard-forest native checks:
 

@@ -1246,6 +1246,13 @@ certificate source.
   preserve a generated `.bm25vseg` file, and the inspector can read the same
   contract to report generation id, dimensions, byte stride, payload offsets,
   and storage ratio.
+- Promote shard-forest metadata from pure diagnostics into PostgreSQL
+  index-relation query execution. The current `USING bm25v` L2 path reads
+  `BM25VF1` shard records, scans their row ranges through the page-range
+  streamer, and reports shard counters in `index_query_l2_explain`. This does
+  not yet implement full hybrid source scheduling inside PostgreSQL, but it
+  proves that generation-local field/term layout is visible to the executor
+  without reading the full segment into backend memory.
 - Integrate BM25 bounds only after the vector-only certificate path is
   stable; otherwise BM25v risks hiding vector-index problems behind lexical
   candidates.
@@ -1258,6 +1265,10 @@ certificate source.
 - Expose `USING bm25v`.
 - Add operator class and query constructors.
 - Add maintenance and diagnostics functions.
+- Add index-relation publish/query/compact/recovery smoke coverage.
+- Add shard-forest layout inspection for visible generations.
+- Add shard-aware page-range streaming for the L2 prototype. This is the
+  current query-usable layout bridge, not the final hybrid scorer.
 - Validate planner behavior.
 
 ## Open Questions

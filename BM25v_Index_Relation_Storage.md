@@ -374,6 +374,11 @@ Once the same segment is published into `USING bm25v`, the visible generation
 can be checked with `psql_bm25s_bm25v_index_layout_inspect()`. This keeps
 index-relation storage validation aligned with the external file and `bytea`
 oracle paths.
+The index-relation L2 query path now also reads the shard records when a
+visible generation carries `BM25VF1`. It scans the same row ranges through the
+normal page-range streamer and exposes shard counters through
+`psql_bm25s_bm25v_index_query_l2_explain()`. This is the executor bridge from
+diagnostic-only layout metadata to query-usable physical layout data.
 
 This keeps the V1 storage model simple: scans can map a query label to a
 stable shard record, open that shard's hIVF root, and still fall back to a
@@ -399,6 +404,10 @@ opened leaves. The permanent storage contract remains query-independent.
 - No shared-memory reader counters.
 - No cross-generation delta-tail merge.
 - No SQL user-facing BM25v API stability promise.
+- No PostgreSQL executor callback for full hybrid shard-forest scoring yet.
+  Current index-relation queries use shard records for row-range scheduling and
+  telemetry; the native benchmark still owns the complete query-plan plus score
+  table traversal oracle.
 
 The V1 goal is to prove PostgreSQL-owned, crash-safe, immutable generation
 storage without regressing the existing BM25 benchmark path. It is now a

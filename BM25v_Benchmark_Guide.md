@@ -246,7 +246,10 @@ Current implementation status:
   full scan, scan one block, and skip one block. The same smoke now publishes
   a deterministic `BM25VF1` shard-forest segment into `USING bm25v` and checks
   that `psql_bm25s_bm25v_index_layout_inspect()` sees the visible generation's
-  shard count, base row coverage, and raw layout metadata;
+  shard count, base row coverage, and raw layout metadata. The index-relation
+  query explain path must then report
+  `page-range-shard-layout-block-metadata-scan`, two scanned shards, and a
+  non-empty shard layout metadata payload;
 - `scripts/benchmark_bm25v_postgres_segment.py` records the same external
   `bytea`, and index-relation segment paths as repeatable JSON artifacts. The
   current synthetic 4096-row, 64-dim V1 run reports `success=true`: Python,
@@ -264,7 +267,10 @@ Current implementation status:
   negative control for the current unclustered physical layout. Passing
   `--shard-forest-metadata` keeps the benchmark's query contract unchanged but
   also attaches deterministic shard-forest metadata and records file, `bytea`,
-  and index-relation `layout_inspect` rows in the JSON artifact;
+  and index-relation `layout_inspect` rows in the JSON artifact. On the current
+  500-row GIST1M fixture smoke, the index-relation path reports
+  `shards_total=2`, `shards_scanned=2`, `shard_layout_metadata_bytes=104`,
+  and `success=true`;
 - `scripts/benchmark_bm25v_postgres_segment.py --dataset-mode clustered-synthetic`
   records a pruning-focused artifact in
   `docs/performance/data/diagnostics/bm25v-postgres-block-pruning-current.json`.
@@ -910,6 +916,8 @@ Recommended deliverables:
     (implemented)
 39. shard-forest layout metadata diagnostics through file, `bytea`, and
     `USING bm25v` index-relation benchmark paths (implemented)
+40. shard-aware index-relation L2 streaming telemetry and smoke/benchmark
+    checks (implemented)
 
 The first benchmark should prove:
 

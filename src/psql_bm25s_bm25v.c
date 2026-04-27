@@ -126,7 +126,24 @@ typedef struct psql_bm25s_bm25v_query_result
     uint64_t blocks_scanned;
     uint64_t blocks_skipped;
     uint32_t block_size;
+    uint64_t shards_total;
+    uint64_t shards_scanned;
+    uint64_t shards_skipped;
+    uint64_t shard_layout_metadata_bytes;
 } psql_bm25s_bm25v_query_result;
+
+typedef struct psql_bm25s_bm25v_shard_range
+{
+    uint64_t row_start;
+    uint64_t row_count;
+} psql_bm25s_bm25v_shard_range;
+
+typedef struct psql_bm25s_bm25v_shard_ranges
+{
+    psql_bm25s_bm25v_shard_range *ranges;
+    uint64_t count;
+    uint64_t layout_metadata_bytes;
+} psql_bm25s_bm25v_shard_ranges;
 
 typedef struct psql_bm25s_bm25v_inspect_state
 {
@@ -1451,6 +1468,189 @@ psql_bm25s_bm25v_read_index_range_alloc(
     return dest;
 }
 
+static bool
+psql_bm25s_bm25v_read_index_shard_ranges(
+    Relation indexRelation,
+    const psql_bm25s_bm25v_index_directory_page *directory,
+    const psql_bm25s_bm25v_segment_view *segment,
+    psql_bm25s_bm25v_shard_ranges *ranges
+)
+{
+    uint8_t header[PSQL_BM25S_BM25V_SHARD_FOREST_HEADER_BYTES];
+    uint64_t metadata_offset = segment->shard_forest_metadata_offset;
+    uint64_t metadata_bytes = segment->shard_forest_metadata_bytes;
+    uint64_t shard_count;
+    uint64_t base_records;
+    uint64_t shard_records_offset;
+    uint64_t labels_offset;
+    uint64_t labels_bytes;
+    uint64_t hivf_blobs_offset;
+    uint64_t total_bytes;
+    uint64_t layout_metadata_offset;
+    uint64_t layout_metadata_bytes;
+    uint64_t expected_labels_offset;
+    uint64_t expected_layout_metadata_offset;
+    uint64_t expected_hivf_blobs_offset;
+    uint64_t expected_row_start = 0;
+    uint64_t records_bytes;
+    uint64_t records_global_offset;
+    uint64_t ranges_bytes;
+    uint8_t *records_data;
+
+    memset(ranges, 0, sizeof(*ranges));
+    if (!psql_bm25s_bm25v_has_shard_forest_metadata(segment))
+    {
+        return false;
+    }
+    if (metadata_bytes < PSQL_BM25S_BM25V_SHARD_FOREST_HEADER_BYTES)
+    {
+        ereport(ERROR, (errmsg("BM25v shard forest metadata is too small")));
+    }
+
+    psql_bm25s_bm25v_read_index_range(
+        indexRelation,
+        directory,
+        metadata_offset,
+        PSQL_BM25S_BM25V_SHARD_FOREST_HEADER_BYTES,
+        header
+    );
+    if (memcmp(header, PSQL_BM25S_BM25V_SHARD_FOREST_MAGIC, 8) != 0)
+    {
+        ereport(ERROR, (errmsg("invalid BM25v shard forest metadata magic")));
+    }
+    if (
+        psql_bm25s_bm25v_read_u32_le(header + 8) !=
+            PSQL_BM25S_BM25V_SHARD_FOREST_VERSION ||
+        psql_bm25s_bm25v_read_u32_le(header + 12) !=
+            PSQL_BM25S_BM25V_SHARD_FOREST_HEADER_BYTES ||
+        psql_bm25s_bm25v_read_u32_le(header + 16) !=
+            PSQL_BM25S_BM25V_SHARD_FOREST_RECORD_BYTES)
+    {
+        ereport(
+            ERROR,
+            (errmsg("unsupported BM25v shard forest metadata version/header"))
+        );
+    }
+
+    shard_count = psql_bm25s_bm25v_read_u32_le(header + 20);
+    base_records = psql_bm25s_bm25v_read_u64_le(header + 24);
+    shard_records_offset = psql_bm25s_bm25v_read_u64_le(header + 32);
+    labels_offset = psql_bm25s_bm25v_read_u64_le(header + 40);
+    labels_bytes = psql_bm25s_bm25v_read_u64_le(header + 48);
+    hivf_blobs_offset = psql_bm25s_bm25v_read_u64_le(header + 56);
+    total_bytes = psql_bm25s_bm25v_read_u64_le(header + 64);
+    layout_metadata_offset = psql_bm25s_bm25v_read_u64_le(header + 72);
+    layout_metadata_bytes = psql_bm25s_bm25v_read_u64_le(header + 80);
+
+    if (shard_count == 0 || base_records != segment->base_records ||
+        total_bytes != metadata_bytes)
+    {
+        ereport(ERROR, (errmsg("BM25v shard forest shape is invalid")));
+    }
+    if (!psql_bm25s_bm25v_mul_u64(
+            shard_count,
+            PSQL_BM25S_BM25V_SHARD_FOREST_RECORD_BYTES,
+            &records_bytes) ||
+        !psql_bm25s_bm25v_add_u64(
+            PSQL_BM25S_BM25V_SHARD_FOREST_HEADER_BYTES,
+            records_bytes,
+            &expected_labels_offset) ||
+        !psql_bm25s_bm25v_add_u64(
+            expected_labels_offset,
+            labels_bytes,
+            &expected_layout_metadata_offset) ||
+        !psql_bm25s_bm25v_add_u64(
+            expected_layout_metadata_offset,
+            layout_metadata_bytes,
+            &expected_hivf_blobs_offset))
+    {
+        ereport(ERROR, (errmsg("BM25v shard forest layout overflows")));
+    }
+    if (
+        shard_records_offset != PSQL_BM25S_BM25V_SHARD_FOREST_HEADER_BYTES ||
+        labels_offset != expected_labels_offset ||
+        hivf_blobs_offset != expected_hivf_blobs_offset)
+    {
+        ereport(ERROR, (errmsg("BM25v shard forest offsets are not canonical")));
+    }
+    if (layout_metadata_bytes > 0)
+    {
+        if (layout_metadata_offset != expected_layout_metadata_offset)
+        {
+            ereport(
+                ERROR,
+                (errmsg("BM25v shard forest layout offset is not canonical"))
+            );
+        }
+    }
+    else if (layout_metadata_offset != 0)
+    {
+        ereport(ERROR, (errmsg("BM25v empty shard layout offset must be zero")));
+    }
+    if (!psql_bm25s_bm25v_range_valid(
+            metadata_bytes,
+            shard_records_offset,
+            records_bytes) ||
+        !psql_bm25s_bm25v_add_u64(
+            metadata_offset,
+            shard_records_offset,
+            &records_global_offset))
+    {
+        ereport(ERROR, (errmsg("BM25v shard forest record range is invalid")));
+    }
+
+    records_data = psql_bm25s_bm25v_read_index_range_alloc(
+        indexRelation,
+        directory,
+        records_global_offset,
+        records_bytes,
+        "shard forest records"
+    );
+    if (!psql_bm25s_bm25v_mul_u64(
+            shard_count,
+            sizeof(*ranges->ranges),
+            &ranges_bytes))
+    {
+        ereport(ERROR, (errmsg("BM25v shard forest range array overflows")));
+    }
+    ranges->ranges = palloc0(psql_bm25s_bm25v_alloc_size(
+        ranges_bytes,
+        "shard forest ranges"
+    ));
+    ranges->count = shard_count;
+    ranges->layout_metadata_bytes = layout_metadata_bytes;
+
+    for (uint64_t shard = 0; shard < shard_count; shard++)
+    {
+        const uint8_t *record = records_data +
+            shard * PSQL_BM25S_BM25V_SHARD_FOREST_RECORD_BYTES;
+        uint64_t row_start = psql_bm25s_bm25v_read_u64_le(record + 16);
+        uint64_t row_count = psql_bm25s_bm25v_read_u64_le(record + 24);
+
+        if (row_start != expected_row_start || row_count == 0)
+        {
+            ereport(ERROR, (errmsg("BM25v shard forest rows are invalid")));
+        }
+        if (!psql_bm25s_bm25v_add_u64(
+                expected_row_start,
+                row_count,
+                &expected_row_start) ||
+            expected_row_start > segment->base_records)
+        {
+            ereport(ERROR, (errmsg("BM25v shard forest row range overflows")));
+        }
+        ranges->ranges[shard].row_start = row_start;
+        ranges->ranges[shard].row_count = row_count;
+    }
+    if (expected_row_start != segment->base_records)
+    {
+        ereport(ERROR, (errmsg("BM25v shard forest rows do not cover base")));
+    }
+
+    pfree(records_data);
+    return true;
+}
+
 static psql_bm25s_bm25v_segment_view
 psql_bm25s_bm25v_read_index_visible_segment_header(
     Relation indexRelation,
@@ -2253,6 +2453,7 @@ psql_bm25s_bm25v_scan_l2_index_stream(
     size_t k;
     size_t chunk_records;
     uint8_t *block_metadata = NULL;
+    bool *block_accounted = NULL;
     uint64_t block_metadata_stride = 0;
     size_t topk_count = 0;
     size_t candidate_capacity = 0;
@@ -2263,7 +2464,10 @@ psql_bm25s_bm25v_scan_l2_index_stream(
     uint64_t *doc_ids;
     uint8_t *codes;
     uint64_t dim_bytes;
-    size_t base;
+    uint64_t block_accounting_bytes;
+    psql_bm25s_bm25v_shard_ranges shard_ranges;
+    bool has_shard_ranges;
+    size_t range_count;
 
     if (k_arg <= 0)
     {
@@ -2336,6 +2540,18 @@ psql_bm25s_bm25v_scan_l2_index_stream(
     result = palloc0(sizeof(*result));
     result->generation_id = segment->generation_id;
     result->scanned_records = segment->base_records;
+    has_shard_ranges = psql_bm25s_bm25v_read_index_shard_ranges(
+        indexRelation,
+        directory,
+        segment,
+        &shard_ranges
+    );
+    if (has_shard_ranges)
+    {
+        result->shards_total = shard_ranges.count;
+        result->shard_layout_metadata_bytes =
+            shard_ranges.layout_metadata_bytes;
+    }
     if (psql_bm25s_bm25v_has_block_metadata(segment))
     {
         block_metadata_stride =
@@ -2349,170 +2565,263 @@ psql_bm25s_bm25v_scan_l2_index_stream(
         );
         result->blocks_total = segment->block_count;
         result->block_size = segment->block_size;
+        if (!psql_bm25s_bm25v_mul_u64(
+                segment->block_count,
+                sizeof(*block_accounted),
+                &block_accounting_bytes))
+        {
+            ereport(ERROR, (errmsg("BM25v block accounting overflows")));
+        }
+        block_accounted = palloc0(psql_bm25s_bm25v_alloc_size(
+            block_accounting_bytes,
+            "block accounting"
+        ));
     }
 
     topk = palloc(sizeof(*topk) * k);
-    for (base = 0; base < records; base += chunk_records)
+    range_count = has_shard_ranges ? (size_t) shard_ranges.count : 1;
+    for (size_t range_index = 0; range_index < range_count; range_index++)
     {
-        size_t block_index = base / chunk_records;
-        size_t count = Min(chunk_records, records - base);
-        const uint8_t *metadata = block_metadata == NULL ? NULL :
-            block_metadata + (block_index * block_metadata_stride);
-        uint64_t errors_offset = psql_bm25s_bm25v_record_offset(
-            segment->errors_offset,
-            base,
-            sizeof(float),
-            "errors"
-        );
-        uint64_t codes_offset = psql_bm25s_bm25v_record_offset(
-            segment->codes_offset,
-            base,
-            stride,
-            "codes"
-        );
-        size_t i;
+        size_t range_start = has_shard_ranges ?
+            (size_t) shard_ranges.ranges[range_index].row_start : 0;
+        size_t range_end = has_shard_ranges ?
+            (size_t) (
+                shard_ranges.ranges[range_index].row_start +
+                shard_ranges.ranges[range_index].row_count
+            ) : records;
 
-        if (metadata != NULL && topk_count == k)
+        for (size_t base = range_start; base < range_end;)
         {
-            float gate = psql_bm25s_bm25v_topk_upper_gate(topk, topk_count);
-            float block_min_upper = psql_bm25s_bm25v_block_min_upper_lower(
-                metadata,
-                mins,
-                steps,
-                query,
-                dimensions
-            );
+            size_t block_index = base / chunk_records;
+            size_t count = Min(chunk_records, range_end - base);
+            const uint8_t *metadata = block_metadata == NULL ? NULL :
+                block_metadata + (block_index * block_metadata_stride);
+            uint64_t errors_offset;
+            uint64_t codes_offset;
+            size_t i;
 
-            if (block_min_upper > gate)
+            if (block_metadata != NULL)
             {
-                continue;
+                size_t block_end = Min(
+                    records,
+                    (block_index + 1) * chunk_records
+                );
+
+                count = Min(count, block_end - base);
             }
-        }
-
-        psql_bm25s_bm25v_read_index_range(
-            indexRelation,
-            directory,
-            errors_offset,
-            (uint64_t) count * sizeof(float),
-            errors
-        );
-        psql_bm25s_bm25v_read_index_range(
-            indexRelation,
-            directory,
-            codes_offset,
-            (uint64_t) count * stride,
-            codes
-        );
-        result->compressed_bytes_scanned += (uint64_t) count * stride;
-
-        for (i = 0; i < count; i++)
-        {
-            const uint8_t *code = codes + (i * stride);
-            float approx = psql_bm25s_bm25v_l2_code(
-                code,
-                mins,
-                steps,
-                query,
-                dimensions
+            errors_offset = psql_bm25s_bm25v_record_offset(
+                segment->errors_offset,
+                base,
+                sizeof(float),
+                "errors"
             );
-            float upper = approx + errors[i];
+            codes_offset = psql_bm25s_bm25v_record_offset(
+                segment->codes_offset,
+                base,
+                stride,
+                "codes"
+            );
 
-            psql_bm25s_bm25v_topk_upper_push(topk, &topk_count, k, upper);
+            if (metadata != NULL && topk_count == k)
+            {
+                float gate = psql_bm25s_bm25v_topk_upper_gate(topk, topk_count);
+                float block_min_upper = psql_bm25s_bm25v_block_min_upper_lower(
+                    metadata,
+                    mins,
+                    steps,
+                    query,
+                    dimensions
+                );
+
+                if (block_min_upper > gate)
+                {
+                    base += count;
+                    continue;
+                }
+            }
+
+            psql_bm25s_bm25v_read_index_range(
+                indexRelation,
+                directory,
+                errors_offset,
+                (uint64_t) count * sizeof(float),
+                errors
+            );
+            psql_bm25s_bm25v_read_index_range(
+                indexRelation,
+                directory,
+                codes_offset,
+                (uint64_t) count * stride,
+                codes
+            );
+            result->compressed_bytes_scanned += (uint64_t) count * stride;
+
+            for (i = 0; i < count; i++)
+            {
+                const uint8_t *code = codes + (i * stride);
+                float approx = psql_bm25s_bm25v_l2_code(
+                    code,
+                    mins,
+                    steps,
+                    query,
+                    dimensions
+                );
+                float upper = approx + errors[i];
+
+                psql_bm25s_bm25v_topk_upper_push(topk, &topk_count, k, upper);
+            }
+            base += count;
         }
     }
     result->gate = psql_bm25s_bm25v_topk_upper_gate(topk, topk_count);
 
-    for (base = 0; base < records; base += chunk_records)
+    for (size_t range_index = 0; range_index < range_count; range_index++)
     {
-        size_t block_index = base / chunk_records;
-        size_t count = Min(chunk_records, records - base);
-        const uint8_t *metadata = block_metadata == NULL ? NULL :
-            block_metadata + (block_index * block_metadata_stride);
-        uint64_t errors_offset = psql_bm25s_bm25v_record_offset(
-            segment->errors_offset,
-            base,
-            sizeof(float),
-            "errors"
-        );
-        uint64_t doc_ids_offset = psql_bm25s_bm25v_record_offset(
-            segment->doc_ids_offset,
-            base,
-            sizeof(uint64_t),
-            "doc_ids"
-        );
-        uint64_t codes_offset = psql_bm25s_bm25v_record_offset(
-            segment->codes_offset,
-            base,
-            stride,
-            "codes"
-        );
-        size_t i;
+        size_t range_start = has_shard_ranges ?
+            (size_t) shard_ranges.ranges[range_index].row_start : 0;
+        size_t range_end = has_shard_ranges ?
+            (size_t) (
+                shard_ranges.ranges[range_index].row_start +
+                shard_ranges.ranges[range_index].row_count
+            ) : records;
+        bool range_scanned = false;
 
-        if (metadata != NULL)
+        for (size_t base = range_start; base < range_end;)
         {
-            float block_lower = psql_bm25s_bm25v_block_min_true_lower(
-                metadata,
-                mins,
-                steps,
-                query,
-                dimensions
-            );
+            size_t block_index = base / chunk_records;
+            size_t count = Min(chunk_records, range_end - base);
+            const uint8_t *metadata = block_metadata == NULL ? NULL :
+                block_metadata + (block_index * block_metadata_stride);
+            uint64_t errors_offset;
+            uint64_t doc_ids_offset;
+            uint64_t codes_offset;
+            size_t i;
 
-            if (block_lower > result->gate)
+            if (block_metadata != NULL)
             {
-                result->blocks_skipped++;
-                continue;
-            }
-        }
-
-        result->blocks_scanned++;
-        psql_bm25s_bm25v_read_index_range(
-            indexRelation,
-            directory,
-            errors_offset,
-            (uint64_t) count * sizeof(float),
-            errors
-        );
-        psql_bm25s_bm25v_read_index_range(
-            indexRelation,
-            directory,
-            doc_ids_offset,
-            (uint64_t) count * sizeof(uint64_t),
-            doc_ids
-        );
-        psql_bm25s_bm25v_read_index_range(
-            indexRelation,
-            directory,
-            codes_offset,
-            (uint64_t) count * stride,
-            codes
-        );
-        result->compressed_bytes_scanned += (uint64_t) count * stride;
-
-        for (i = 0; i < count; i++)
-        {
-            const uint8_t *code = codes + (i * stride);
-            float approx = psql_bm25s_bm25v_l2_code(
-                code,
-                mins,
-                steps,
-                query,
-                dimensions
-            );
-            float lower = approx - errors[i];
-
-            if (lower < 0.0f)
-            {
-                lower = 0.0f;
-            }
-            if (lower <= result->gate)
-            {
-                psql_bm25s_bm25v_candidate_append(
-                    result,
-                    &candidate_capacity,
-                    psql_bm25s_bm25v_read_u64_le((const uint8_t *) &doc_ids[i]),
-                    lower
+                size_t block_end = Min(
+                    records,
+                    (block_index + 1) * chunk_records
                 );
+
+                count = Min(count, block_end - base);
+            }
+            errors_offset = psql_bm25s_bm25v_record_offset(
+                segment->errors_offset,
+                base,
+                sizeof(float),
+                "errors"
+            );
+            doc_ids_offset = psql_bm25s_bm25v_record_offset(
+                segment->doc_ids_offset,
+                base,
+                sizeof(uint64_t),
+                "doc_ids"
+            );
+            codes_offset = psql_bm25s_bm25v_record_offset(
+                segment->codes_offset,
+                base,
+                stride,
+                "codes"
+            );
+
+            if (metadata != NULL)
+            {
+                float block_lower = psql_bm25s_bm25v_block_min_true_lower(
+                    metadata,
+                    mins,
+                    steps,
+                    query,
+                    dimensions
+                );
+
+                if (block_lower > result->gate)
+                {
+                    if (!block_accounted[block_index])
+                    {
+                        block_accounted[block_index] = true;
+                        result->blocks_skipped++;
+                    }
+                    base += count;
+                    continue;
+                }
+            }
+
+            range_scanned = true;
+            if (block_accounted != NULL)
+            {
+                if (!block_accounted[block_index])
+                {
+                    block_accounted[block_index] = true;
+                    result->blocks_scanned++;
+                }
+            }
+            else
+            {
+                result->blocks_scanned++;
+            }
+            psql_bm25s_bm25v_read_index_range(
+                indexRelation,
+                directory,
+                errors_offset,
+                (uint64_t) count * sizeof(float),
+                errors
+            );
+            psql_bm25s_bm25v_read_index_range(
+                indexRelation,
+                directory,
+                doc_ids_offset,
+                (uint64_t) count * sizeof(uint64_t),
+                doc_ids
+            );
+            psql_bm25s_bm25v_read_index_range(
+                indexRelation,
+                directory,
+                codes_offset,
+                (uint64_t) count * stride,
+                codes
+            );
+            result->compressed_bytes_scanned += (uint64_t) count * stride;
+
+            for (i = 0; i < count; i++)
+            {
+                const uint8_t *code = codes + (i * stride);
+                float approx = psql_bm25s_bm25v_l2_code(
+                    code,
+                    mins,
+                    steps,
+                    query,
+                    dimensions
+                );
+                float lower = approx - errors[i];
+
+                if (lower < 0.0f)
+                {
+                    lower = 0.0f;
+                }
+                if (lower <= result->gate)
+                {
+                    psql_bm25s_bm25v_candidate_append(
+                        result,
+                        &candidate_capacity,
+                        psql_bm25s_bm25v_read_u64_le(
+                            (const uint8_t *) &doc_ids[i]
+                        ),
+                        lower
+                    );
+                }
+            }
+            base += count;
+        }
+        if (has_shard_ranges)
+        {
+            if (range_scanned)
+            {
+                result->shards_scanned++;
+            }
+            else
+            {
+                result->shards_skipped++;
             }
         }
     }
@@ -2536,6 +2845,14 @@ psql_bm25s_bm25v_scan_l2_index_stream(
     if (block_metadata != NULL)
     {
         pfree(block_metadata);
+    }
+    if (block_accounted != NULL)
+    {
+        pfree(block_accounted);
+    }
+    if (has_shard_ranges)
+    {
+        pfree(shard_ranges.ranges);
     }
     pfree(errors);
     pfree(doc_ids);
@@ -3965,8 +4282,8 @@ psql_bm25s_bm25v_index_query_l2_explain(PG_FUNCTION_ARGS)
     state = funcctx->user_fctx;
     if (!state->returned)
     {
-        Datum values[14];
-        bool nulls[14] = {false};
+        Datum values[18];
+        bool nulls[18] = {false};
         HeapTuple tuple;
         psql_bm25s_bm25v_query_result *result = &state->result;
 
@@ -3993,8 +4310,17 @@ psql_bm25s_bm25v_index_query_l2_explain(PG_FUNCTION_ARGS)
         values[5] = Float4GetDatum(result->gate);
         values[6] = CStringGetTextDatum("index-relation");
         values[7] = CStringGetTextDatum("upper-lower-bound");
-        values[8] = CStringGetTextDatum(result->blocks_total > 0 ?
-            "page-range-block-metadata-scan" : "page-range-streaming-scan");
+        if (result->shards_total > 0)
+        {
+            values[8] = CStringGetTextDatum(result->blocks_total > 0 ?
+                "page-range-shard-layout-block-metadata-scan" :
+                "page-range-shard-layout-streaming-scan");
+        }
+        else
+        {
+            values[8] = CStringGetTextDatum(result->blocks_total > 0 ?
+                "page-range-block-metadata-scan" : "page-range-streaming-scan");
+        }
         values[9] = Int64GetDatum(psql_bm25s_bm25v_i64(
             result->blocks_total,
             "blocks_total"
@@ -4008,7 +4334,23 @@ psql_bm25s_bm25v_index_query_l2_explain(PG_FUNCTION_ARGS)
             "blocks_skipped"
         ));
         values[12] = Int32GetDatum((int32) result->block_size);
-        values[13] = Int32GetDatum((int32) state->payload_page_count);
+        values[13] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->shards_total,
+            "shards_total"
+        ));
+        values[14] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->shards_scanned,
+            "shards_scanned"
+        ));
+        values[15] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->shards_skipped,
+            "shards_skipped"
+        ));
+        values[16] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->shard_layout_metadata_bytes,
+            "shard_layout_metadata_bytes"
+        ));
+        values[17] = Int32GetDatum((int32) state->payload_page_count);
 
         state->returned = true;
         tuple = heap_form_tuple(funcctx->tuple_desc, values, nulls);

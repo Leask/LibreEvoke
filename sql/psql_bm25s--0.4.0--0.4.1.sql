@@ -145,6 +145,10 @@ RETURNS TABLE(
     blocks_scanned int8,
     blocks_skipped int8,
     block_size int4,
+    shards_total int8,
+    shards_scanned int8,
+    shards_skipped int8,
+    shard_layout_metadata_bytes int8,
     payload_pages int4
 )
 AS 'MODULE_PATHNAME', 'psql_bm25s_bm25v_index_query_l2_explain'
