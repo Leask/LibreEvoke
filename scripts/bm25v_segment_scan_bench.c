@@ -28,6 +28,8 @@
 #define BM25V_SHARD_FOREST_RECORD_BYTES 56U
 #define BM25V_QUERY_PLAN_MAGIC "BM25VQP1"
 #define BM25V_QUERY_PLAN_HEADER_BYTES 96U
+#define BM25V_SCORE_TABLE_MAGIC "BM25VQS1"
+#define BM25V_SCORE_TABLE_HEADER_BYTES 64U
 #define BM25V_HIVF_METADATA_FLAG_LEAF_CONTIGUOUS 1U
 #define BM25V_HIVF_METADATA_FLAG_QUANTIZED_BOXES 2U
 #define BM25V_HIVF_METADATA_FLAG_PIVOT_RANGES 4U
@@ -126,20 +128,37 @@ typedef struct bm25v_query_plan_header
     uint64_t base_records;
     uint64_t shard_count;
     uint64_t node_count;
-    uint64_t row_scores_offset;
     uint64_t node_bm25_upper_offset;
     uint64_t total_bytes;
     float vector_weight;
     float reserved_float;
-    unsigned char reserved[16];
+    unsigned char reserved[24];
 } bm25v_query_plan_header;
 
 typedef struct query_plan_view
 {
     bm25v_query_plan_header header;
-    const float *row_scores;
     const float *node_bm25_upper;
 } query_plan_view;
+
+typedef struct bm25v_score_table_header
+{
+    char magic[8];
+    uint32_t version;
+    uint32_t header_bytes;
+    uint32_t flags;
+    uint32_t reserved32;
+    uint64_t base_records;
+    uint64_t row_scores_offset;
+    uint64_t total_bytes;
+    unsigned char reserved[16];
+} bm25v_score_table_header;
+
+typedef struct score_table_view
+{
+    bm25v_score_table_header header;
+    const float *row_scores;
+} score_table_view;
 
 typedef float (*distance_fn)(
     const uint8_t *code,
@@ -167,6 +186,8 @@ typedef struct bench_result
     uint64_t candidate_doc_id_xor;
     double mean_nodes_popped;
     double mean_leaves_opened;
+    double mean_score_lookups;
+    double mean_score_lookup_ratio;
     double mean_frontier_upper;
     double mean_topk_threshold;
     uint64_t certified_count;
@@ -310,6 +331,11 @@ _Static_assert(
 _Static_assert(
     sizeof(bm25v_query_plan_header) == BM25V_QUERY_PLAN_HEADER_BYTES,
     "BM25v query plan header must stay 96 bytes"
+);
+
+_Static_assert(
+    sizeof(bm25v_score_table_header) == BM25V_SCORE_TABLE_HEADER_BYTES,
+    "BM25v score table header must stay 64 bytes"
 );
 
 static bool
@@ -573,11 +599,7 @@ parse_query_plan(
         fprintf(stderr, "query plan shape does not match segment\n");
         exit(2);
     }
-    if (header->row_scores_offset != BM25V_QUERY_PLAN_HEADER_BYTES ||
-        header->node_bm25_upper_offset != (
-            header->row_scores_offset +
-            header->base_records * sizeof(float)
-        ) ||
+    if (header->node_bm25_upper_offset != BM25V_QUERY_PLAN_HEADER_BYTES ||
         header->total_bytes != (
             header->node_bm25_upper_offset +
             header->node_count * sizeof(float)
@@ -588,11 +610,6 @@ parse_query_plan(
     }
     if (!range_is_valid(
             byte_size,
-            header->row_scores_offset,
-            header->base_records * sizeof(float)
-        ) ||
-        !range_is_valid(
-            byte_size,
             header->node_bm25_upper_offset,
             header->node_count * sizeof(float)
         ))
@@ -601,11 +618,63 @@ parse_query_plan(
         exit(2);
     }
     plan.header = *header;
-    plan.row_scores = (const float *) (data + header->row_scores_offset);
     plan.node_bm25_upper = (
         const float *) (data + header->node_bm25_upper_offset
     );
     return plan;
+}
+
+static score_table_view
+parse_score_table(
+    const uint8_t *data,
+    size_t byte_size,
+    const segment_view *segment
+)
+{
+    score_table_view table;
+    const bm25v_score_table_header *header = NULL;
+
+    memset(&table, 0, sizeof(table));
+    if (byte_size < BM25V_SCORE_TABLE_HEADER_BYTES)
+    {
+        fprintf(stderr, "score table file is too small\n");
+        exit(2);
+    }
+    header = (const bm25v_score_table_header *) data;
+    if (memcmp(header->magic, BM25V_SCORE_TABLE_MAGIC, 8) != 0 ||
+        header->version != 1 ||
+        header->header_bytes != BM25V_SCORE_TABLE_HEADER_BYTES)
+    {
+        fprintf(stderr, "unsupported BM25v score table header\n");
+        exit(2);
+    }
+    if (header->base_records != segment->header.base_records ||
+        header->total_bytes != byte_size)
+    {
+        fprintf(stderr, "score table shape does not match segment\n");
+        exit(2);
+    }
+    if (header->row_scores_offset != BM25V_SCORE_TABLE_HEADER_BYTES ||
+        header->total_bytes != (
+            header->row_scores_offset +
+            header->base_records * sizeof(float)
+        ))
+    {
+        fprintf(stderr, "score table layout is not canonical\n");
+        exit(2);
+    }
+    if (!range_is_valid(
+            byte_size,
+            header->row_scores_offset,
+            header->base_records * sizeof(float)
+        ))
+    {
+        fprintf(stderr, "score table contains invalid offsets\n");
+        exit(2);
+    }
+    table.header = *header;
+    table.row_scores = (const float *) (data + header->row_scores_offset);
+    return table;
 }
 
 static uint64_t
@@ -1886,6 +1955,21 @@ shard_hivf_node_fused_upper(
 }
 
 static bool
+score_table_lookup(
+    const score_table_view *score_table,
+    uint32_t row,
+    float *score_out
+)
+{
+    if ((uint64_t) row >= score_table->header.base_records)
+    {
+        return false;
+    }
+    *score_out = score_table->row_scores[row];
+    return true;
+}
+
+static bool
 build_hivf_candidate_source(
     const segment_view *segment,
     const float *query,
@@ -2229,10 +2313,12 @@ static bool
 run_shard_forest_query_once(
     const segment_view *segment,
     const query_plan_view *plan,
+    const score_table_view *score_table,
     const float *query,
     size_t k,
     scan_workspace *workspace,
     size_t *scored_out,
+    size_t *score_lookups_out,
     size_t *nodes_popped_out,
     size_t *leaves_opened_out,
     float *frontier_upper_out,
@@ -2247,6 +2333,7 @@ run_shard_forest_query_once(
     size_t frontier_count = 0;
     size_t topk_count = 0;
     size_t scored = 0;
+    size_t score_lookups = 0;
     size_t nodes_popped = 0;
     size_t leaves_opened = 0;
     double checksum = 0.0;
@@ -2351,9 +2438,14 @@ run_shard_forest_query_once(
         for (i = 0; i < node->leaf_row_count; i++)
         {
             uint32_t row = node->leaf_row_offset + i;
-            float score = plan->row_scores[row];
+            float score = 0.0f;
             uint64_t doc_id;
 
+            if (!score_table_lookup(score_table, row, &score))
+            {
+                return false;
+            }
+            score_lookups += 1;
             if (!isfinite(score))
             {
                 continue;
@@ -2385,6 +2477,7 @@ run_shard_forest_query_once(
     }
     score_topk_sort(topk, topk_count);
     *scored_out = scored;
+    *score_lookups_out = score_lookups;
     *nodes_popped_out = nodes_popped;
     *leaves_opened_out = leaves_opened;
     *checksum_out = checksum;
@@ -2396,6 +2489,7 @@ static bool
 run_shard_forest_query_benchmark(
     const segment_view *segment,
     const query_plan_view *plan,
+    const score_table_view *score_table,
     const float *query,
     size_t k,
     size_t warmup,
@@ -2408,6 +2502,7 @@ run_shard_forest_query_benchmark(
     uint64_t finished_ns = 0;
     uint64_t total_ns = 0;
     double total_scored = 0.0;
+    double total_score_lookups = 0.0;
     double total_nodes = 0.0;
     double total_leaves = 0.0;
     double total_frontier_upper = 0.0;
@@ -2425,6 +2520,7 @@ run_shard_forest_query_benchmark(
     for (iter = 0; iter < warmup + repeats; iter++)
     {
         size_t scored = 0;
+        size_t score_lookups = 0;
         size_t nodes_popped = 0;
         size_t leaves_opened = 0;
         size_t topk_count = 0;
@@ -2442,10 +2538,12 @@ run_shard_forest_query_benchmark(
         ok = run_shard_forest_query_once(
             segment,
             plan,
+            score_table,
             query,
             k,
             &workspace,
             &scored,
+            &score_lookups,
             &nodes_popped,
             &leaves_opened,
             &frontier_upper,
@@ -2466,6 +2564,7 @@ run_shard_forest_query_benchmark(
         {
             total_ns += finished_ns - started_ns;
             total_scored += (double) scored;
+            total_score_lookups += (double) score_lookups;
             total_nodes += (double) nodes_popped;
             total_leaves += (double) leaves_opened;
             total_frontier_upper += (double) frontier_upper;
@@ -2483,6 +2582,11 @@ run_shard_forest_query_benchmark(
     );
     result_out->mean_candidates = total_scored / (double) repeats;
     result_out->mean_scan_records = result_out->mean_candidates;
+    result_out->mean_score_lookups = total_score_lookups / (double) repeats;
+    result_out->mean_score_lookup_ratio = (
+        result_out->mean_score_lookups /
+        (double) segment->header.base_records
+    );
     result_out->mean_nodes_popped = total_nodes / (double) repeats;
     result_out->mean_leaves_opened = total_leaves / (double) repeats;
     result_out->mean_frontier_upper = (
@@ -2714,6 +2818,7 @@ print_result_json(const char *name, const bench_result *result)
         "\"candidate_row_id_sum\":%llu,\"candidate_row_id_xor\":%llu,"
         "\"candidate_doc_id_sum\":%llu,\"candidate_doc_id_xor\":%llu,"
         "\"mean_nodes_popped\":%.3f,\"mean_leaves_opened\":%.3f,"
+        "\"mean_score_lookups\":%.3f,\"mean_score_lookup_ratio\":%.8f,"
         "\"mean_frontier_upper\":%.8f,\"mean_topk_threshold\":%.8f,"
         "\"certified_count\":%llu,\"topk_sample_count\":%llu,"
         "\"candidate_sample_count\":%llu,",
@@ -2734,6 +2839,8 @@ print_result_json(const char *name, const bench_result *result)
         (unsigned long long) result->candidate_doc_id_xor,
         result->mean_nodes_popped,
         result->mean_leaves_opened,
+        result->mean_score_lookups,
+        result->mean_score_lookup_ratio,
         result->mean_frontier_upper,
         result->mean_topk_threshold,
         (unsigned long long) result->certified_count,
@@ -2787,11 +2894,13 @@ main(int argc, char **argv)
     uint8_t *query_data = NULL;
     uint8_t *subset_data = NULL;
     uint8_t *query_plan_data = NULL;
+    uint8_t *score_table_data = NULL;
     const uint32_t *subset = NULL;
     size_t segment_size = 0;
     size_t query_size = 0;
     size_t subset_size = 0;
     size_t query_plan_size = 0;
+    size_t score_table_size = 0;
     size_t scan_records = 0;
     size_t k = 10;
     size_t warmup = 3;
@@ -2804,6 +2913,7 @@ main(int argc, char **argv)
     bool has_query_plan = false;
     bool shard_forest_native_ok = false;
     query_plan_view query_plan;
+    score_table_view score_table;
     const char *scan_mode = "full";
 
     if (argc < 3)
@@ -2811,7 +2921,7 @@ main(int argc, char **argv)
         fprintf(
             stderr,
             "usage: %s SEGMENT.bin QUERY.f32 [k] [warmup] [repeats] "
-            "[subset.u32|-] [query-plan.bm25vqp]\n",
+            "[subset.u32|-] [query-plan.bm25vqp score-table.bm25vqs]\n",
             argv[0]
         );
         return 2;
@@ -2851,12 +2961,23 @@ main(int argc, char **argv)
         );
         scan_mode = "subset";
     }
+    if (argc == 8)
+    {
+        fprintf(stderr, "native shard forest mode requires a score table\n");
+        return 2;
+    }
     if (argc > 7)
     {
         query_plan_data = read_entire_file(argv[7], &query_plan_size);
         query_plan = parse_query_plan(
             query_plan_data,
             query_plan_size,
+            &segment
+        );
+        score_table_data = read_entire_file(argv[8], &score_table_size);
+        score_table = parse_score_table(
+            score_table_data,
+            score_table_size,
             &segment
         );
         has_query_plan = true;
@@ -2882,6 +3003,7 @@ main(int argc, char **argv)
         shard_forest_native_ok = run_shard_forest_query_benchmark(
             &segment,
             &query_plan,
+            &score_table,
             (const float *) query_data,
             k,
             warmup,
@@ -2979,5 +3101,6 @@ main(int argc, char **argv)
     free(query_data);
     free(subset_data);
     free(query_plan_data);
+    free(score_table_data);
     return simd_ok || !BM25V_HAS_NEON ? 0 : 1;
 }

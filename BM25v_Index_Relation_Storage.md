@@ -358,13 +358,19 @@ instead of one global hIVF trailer. The trailer contains:
 This keeps the V1 storage model simple: scans can map a query label to a
 stable shard record, open that shard's hIVF root, and still fall back to a
 complete row-coverage proof. The current native scanner now has a V1
-`shard_forest_native` path. It consumes a query-plan sidecar containing
-query-specific row scores and per-node BM25 upper bounds, computes vector upper
-bounds from each nested hIVF tree, and runs a global fused-upper frontier over
-all shard roots. That sidecar is deliberately not part of the immutable segment
-format; it models the query-time state PostgreSQL would have from the scan key,
-lexical scorer, and exact rerank path. The permanent storage contract remains
-query-independent.
+`shard_forest_native` path. It consumes two benchmark-only query artifacts:
+
+- `BM25VQP1`, a query-bound plan with per-node BM25 upper bounds and vector
+  weight;
+- `BM25VQS1`, a score-oracle table used only when the native traversal opens a
+  leaf and asks for an exact row score.
+
+These artifacts are deliberately not part of the immutable segment format. The
+split models the query-time state PostgreSQL would have from scan keys,
+lexical scorer state, and exact rerank paths. The standalone benchmark still
+writes a complete score-oracle table because it lacks a PostgreSQL executor
+callback, but the native traversal only performs score lookups for rows in
+opened leaves. The permanent storage contract remains query-independent.
 
 ## Explicit Non-Goals For V1
 

@@ -1095,18 +1095,26 @@ There are two executor shapes:
   per-shard row ranges, stable labels, and one nested hIVF metadata blob per
   shard. The writer reorders generation rows into shard order, the validator
   requires the directory to cover all rows exactly once, and the native C
-  segment reader can parse and traverse the forest. The first C traversal uses
-  a query-plan sidecar for query-specific row scores and per-node BM25 upper
-  bounds, then computes vector upper bounds from the nested hIVF metadata and
-  runs the same fused-upper frontier certificate. This keeps the permanent
-  segment format query-independent while proving the native execution shape.
+  segment reader can parse and traverse the forest. The C traversal now splits
+  query state into a `BM25VQP1` query-bound plan and a `BM25VQS1` score-oracle
+  table. The plan carries only per-node BM25 upper bounds and vector weight;
+  exact row scores are fetched through a lookup boundary only after a leaf is
+  opened. This keeps the permanent segment format query-independent while
+  proving the native scan-time execution shape that PostgreSQL would later
+  back with index tuples, scan keys, and exact rerank state. The standalone
+  benchmark still writes a full score-oracle table because it has no
+  PostgreSQL executor callback; the important boundary is that the native
+  traversal no longer treats exact row scores as part of the query-bound plan
+  and only performs lookups for opened leaves.
   On the SciFact+BGE-M3 5k fixture, the serialized forest preserves the
   adaptive disjoint result (`1206.5 / 5000` scored rows, recall `1.0`, zero
   certification failures) with about `13.8MB` of shard metadata, and C native
-  top-k matches the oracle on all `25 / 25` queries at about `3.17ms` mean
+  top-k matches the oracle on all `25 / 25` queries at about `3.24ms` mean
   traversal time. The workload-aware boost-8 variant preserves `1173.5 / 5000`
   scored rows with about `13.9MB` of shard metadata and also matches
-  `25 / 25` oracle top-k results.
+  `25 / 25` oracle top-k results at about `3.39ms`. In both cases,
+  `score_lookups` equals the scored-document count rather than the full
+  `5000`-row base.
 
 The current storage tradeoff points toward 256-level scalar quantization as
 the first default: on 960-dimensional GIST vectors it uses about `960B` per row

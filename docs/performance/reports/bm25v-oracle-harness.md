@@ -826,25 +826,35 @@ python3 scripts/benchmark_bm25v_shard_forest_segment.py \
 
 The probe writes a `.bm25vseg` generation with a `BM25VF1` shard-forest
 metadata trailer. It then validates the segment, reruns the certified Python
-hybrid executor, writes a query-plan sidecar, and calls the native C segment
-reader in `shard_forest_native` mode. The sidecar carries query-specific row
-scores and per-node BM25 upper bounds; the immutable segment still carries only
-query-independent shard labels, row ranges, and nested hIVF metadata. Native C
-therefore owns the field/term-family frontier traversal and fused-upper stop
-certificate, while Python remains the oracle for exact row scoring in this
-prototype.
+hybrid executor, writes benchmark-only query artifacts, and calls the native C
+segment reader in `shard_forest_native` mode. `BM25VQP1` carries query-specific
+per-node BM25 upper bounds and vector weight. `BM25VQS1` is an exact
+score-oracle table that the C traversal accesses only after a leaf is opened.
+The immutable segment still carries only query-independent shard labels, row
+ranges, and nested hIVF metadata. Native C therefore owns the field/term-family
+frontier traversal and fused-upper stop certificate, while Python remains the
+oracle for exact row scoring in this prototype.
+
+The standalone harness still writes a complete score-oracle table because it
+does not have PostgreSQL's scan-time exact scoring callback. The meaningful
+step in this phase is narrower and explicit: the query-bound plan no longer
+contains all row scores, and C reports score lookups only for opened leaves.
 
 SciFact+BGE-M3 5k shard-forest results:
 
-| variant | Python scored docs | Python latency | native top-k parity | native latency | native scored docs |
+| variant | Python scored docs | Python latency | native top-k parity | native latency | native score lookups |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| adaptive allocator | `1206.5 / 5000` | `104.59 ms` | `25 / 25` | `3.17 ms` | `1206.5` |
-| workload allocator, boost `8` | `1173.5 / 5000` | `105.52 ms` | `25 / 25` | `3.17 ms` | `1173.5` |
+| adaptive allocator | `1206.5 / 5000` | `106.31 ms` | `25 / 25` | `3.24 ms` | `1206.5` |
+| workload allocator, boost `8` | `1173.5 / 5000` | `102.38 ms` | `25 / 25` | `3.39 ms` | `1173.5` |
 
 Both variants preserve recall `1.0000`, NDCG `1.0000`, and zero certification
 failures in the Python oracle. The native path opens the same average frontier
 shape as the Python executor: adaptive opens `234.3` nodes / `138.3` leaves,
-and workload boost `8` opens `232.3` nodes / `135.3` leaves.
+and workload boost `8` opens `232.3` nodes / `135.3` leaves. The C lookup
+counter now confirms that exact score reads happen at scan-time candidate
+boundaries: adaptive performs `1206.5` score lookups per query, and workload
+boost `8` performs `1173.5`, matching the scored-document count rather than
+the full `5000`-row base.
 
 Cross-BEIR 500-document shard-forest native checks:
 

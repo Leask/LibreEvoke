@@ -27,8 +27,11 @@ DEFAULT_OUTPUT = Path(
     'bm25v-shard-forest-segment-scifact-bge-m3-current.json'
 )
 QUERY_PLAN_MAGIC = b'BM25VQP1\0'
-QUERY_PLAN_HEADER_FORMAT = '<8sIIIIQQQQQQff16s'
+QUERY_PLAN_HEADER_FORMAT = '<8sIIIIQQQQQff24s'
 QUERY_PLAN_HEADER_BYTES = struct.calcsize(QUERY_PLAN_HEADER_FORMAT)
+SCORE_TABLE_MAGIC = b'BM25VQS1\0'
+SCORE_TABLE_HEADER_FORMAT = '<8sIIIIQQQ16s'
+SCORE_TABLE_HEADER_BYTES = struct.calcsize(SCORE_TABLE_HEADER_FORMAT)
 
 
 def parse_args() -> argparse.Namespace:
@@ -180,6 +183,7 @@ def run_native_parse_probe(
     segment_path: Path,
     query: oracle.QuerySpec,
     query_plan_path: Path | None,
+    score_table_path: Path | None,
     args: argparse.Namespace,
     build_dir: Path,
 ) -> dict[str, Any]:
@@ -194,7 +198,9 @@ def run_native_parse_probe(
         str(args.native_repeats),
     ]
     if query_plan_path is not None:
-        command.extend(['-', str(query_plan_path)])
+        if score_table_path is None:
+            raise ValueError('query plan requires a score table')
+        command.extend(['-', str(query_plan_path), str(score_table_path)])
     completed = run(command)
     return json.loads(completed.stdout)
 
@@ -323,8 +329,43 @@ def node_bm25_upper_for_query(
 
 def write_query_plan(
     path: Path,
-    generation: oracle.QuantizedVectorGeneration,
     trees: list[hybrid.HybridTree],
+    base_records: int,
+    query: oracle.QuerySpec,
+) -> None:
+    node_bm25_upper: list[float] = []
+    for tree in trees:
+        node_bm25_upper.extend(node_bm25_upper_for_query(tree, query))
+
+    node_bm25_upper_offset = QUERY_PLAN_HEADER_BYTES
+    total_bytes = node_bm25_upper_offset + len(node_bm25_upper) * 4
+    header = struct.pack(
+        QUERY_PLAN_HEADER_FORMAT,
+        QUERY_PLAN_MAGIC,
+        1,
+        QUERY_PLAN_HEADER_BYTES,
+        0,
+        0,
+        base_records,
+        len(trees),
+        len(node_bm25_upper),
+        node_bm25_upper_offset,
+        total_bytes,
+        float(query.vector_weight),
+        0.0,
+        b'\0' * 24,
+    )
+    with path.open('wb') as handle:
+        handle.write(header)
+        handle.write(struct.pack(
+            f'<{len(node_bm25_upper)}f',
+            *node_bm25_upper,
+        ))
+
+
+def write_score_table(
+    path: Path,
+    generation: oracle.QuantizedVectorGeneration,
     record_order: list[int],
     query: oracle.QuerySpec,
     stats: oracle.Bm25Stats,
@@ -334,37 +375,23 @@ def write_query_plan(
         row_final_score(records[old_row].doc, query, stats)
         for old_row in record_order
     ]
-    node_bm25_upper: list[float] = []
-    for tree in trees:
-        node_bm25_upper.extend(node_bm25_upper_for_query(tree, query))
-
-    row_scores_offset = QUERY_PLAN_HEADER_BYTES
-    node_bm25_upper_offset = row_scores_offset + len(row_scores) * 4
-    total_bytes = node_bm25_upper_offset + len(node_bm25_upper) * 4
+    row_scores_offset = SCORE_TABLE_HEADER_BYTES
+    total_bytes = row_scores_offset + len(row_scores) * 4
     header = struct.pack(
-        QUERY_PLAN_HEADER_FORMAT,
-        QUERY_PLAN_MAGIC,
+        SCORE_TABLE_HEADER_FORMAT,
+        SCORE_TABLE_MAGIC,
         1,
-        QUERY_PLAN_HEADER_BYTES,
+        SCORE_TABLE_HEADER_BYTES,
         0,
         0,
         len(row_scores),
-        len(trees),
-        len(node_bm25_upper),
         row_scores_offset,
-        node_bm25_upper_offset,
         total_bytes,
-        float(query.vector_weight),
-        0.0,
         b'\0' * 16,
     )
     with path.open('wb') as handle:
         handle.write(header)
         handle.write(struct.pack(f'<{len(row_scores)}f', *row_scores))
-        handle.write(struct.pack(
-            f'<{len(node_bm25_upper)}f',
-            *node_bm25_upper,
-        ))
 
 
 def run_hybrid_parity(
@@ -488,10 +515,16 @@ def run_config(
         segment_path,
     )
     first_plan_path = build_dir / f'query-plan-{queries[0].name}.bm25vqp'
+    first_score_path = build_dir / f'score-table-{queries[0].name}.bm25vqs'
     write_query_plan(
         first_plan_path,
-        generation,
         trees,
+        len(record_order),
+        queries[0],
+    )
+    write_score_table(
+        first_score_path,
+        generation,
         record_order,
         queries[0],
         stats,
@@ -501,6 +534,7 @@ def run_config(
         segment_path,
         queries[0],
         first_plan_path,
+        first_score_path,
         args,
         build_dir,
     )
@@ -517,10 +551,16 @@ def run_config(
     }
     for query in queries[1:]:
         plan_path = build_dir / f'query-plan-{query.name}.bm25vqp'
+        score_path = build_dir / f'score-table-{query.name}.bm25vqs'
         write_query_plan(
             plan_path,
-            generation,
             trees,
+            len(record_order),
+            query,
+        )
+        write_score_table(
+            score_path,
+            generation,
             record_order,
             query,
             stats,
@@ -530,12 +570,14 @@ def run_config(
             segment_path,
             query,
             plan_path,
+            score_path,
             args,
             build_dir,
         )
     native_matches: list[bool] = []
     native_mean_ms: list[float] = []
     native_scored: list[float] = []
+    native_score_lookups: list[float] = []
     native_nodes: list[float] = []
     native_leaves: list[float] = []
     for query in queries:
@@ -549,6 +591,9 @@ def run_config(
         native_matches.append(native_match)
         native_mean_ms.append(float(native_result.get('mean_ms', 0.0)))
         native_scored.append(float(native_result.get('mean_candidates', 0.0)))
+        native_score_lookups.append(float(
+            native_result.get('mean_score_lookups', 0.0),
+        ))
         native_nodes.append(float(native_result.get('mean_nodes_popped', 0.0)))
         native_leaves.append(float(native_result.get('mean_leaves_opened', 0.0)))
         query_payload[query.name]['native'] = {
@@ -557,6 +602,10 @@ def run_config(
             'oracle_topk_doc_ids': oracle_topk_doc_ids,
             'elapsed_ms': native_result.get('mean_ms'),
             'scored_documents': native_result.get('mean_candidates'),
+            'score_lookups': native_result.get('mean_score_lookups'),
+            'score_lookup_ratio': (
+                native_result.get('mean_score_lookup_ratio')
+            ),
             'nodes_popped': native_result.get('mean_nodes_popped'),
             'leaves_opened': native_result.get('mean_leaves_opened'),
             'frontier_upper_bound': native_result.get('mean_frontier_upper'),
@@ -609,6 +658,14 @@ def run_config(
                     native_probe.get('shard_forest_native', {})
                     .get('mean_candidates')
                 ),
+                'native_score_lookups': (
+                    native_probe.get('shard_forest_native', {})
+                    .get('mean_score_lookups')
+                ),
+                'native_score_lookup_ratio': (
+                    native_probe.get('shard_forest_native', {})
+                    .get('mean_score_lookup_ratio')
+                ),
                 'native_nodes_popped': (
                     native_probe.get('shard_forest_native', {})
                     .get('mean_nodes_popped')
@@ -638,6 +695,13 @@ def run_config(
                 'mean_native_ms': statistics.fmean(native_mean_ms),
                 'mean_native_scored_documents': statistics.fmean(
                     native_scored
+                ),
+                'mean_native_score_lookups': statistics.fmean(
+                    native_score_lookups
+                ),
+                'mean_native_score_lookup_ratio': (
+                    statistics.fmean(native_score_lookups) /
+                    max(float(len(record_order)), 1.0)
                 ),
                 'mean_native_nodes_popped': statistics.fmean(native_nodes),
                 'mean_native_leaves_opened': statistics.fmean(native_leaves),
