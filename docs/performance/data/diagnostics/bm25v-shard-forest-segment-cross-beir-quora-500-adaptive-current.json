@@ -28,7 +28,7 @@
         "mean_scored_documents": 235.6
       },
       "metadata": {
-        "layout_build_ms": 25.138041004538536,
+        "layout_build_ms": 24.245417094789445,
         "layout_metadata": {
           "active_documents": 500,
           "effective_term_family_buckets": 16,
@@ -51,7 +51,7 @@
         "mean_tree_count": 256,
         "native_parity": {
           "mean_native_leaves_opened": 25.5,
-          "mean_native_ms": 0.24609999999999999,
+          "mean_native_ms": 0.2459,
           "mean_native_nodes_popped": 25.5,
           "mean_native_score_lookup_ratio": 0.4712,
           "mean_native_score_lookups": 235.6,
@@ -66,7 +66,7 @@
           "mean_scan_records": 500.0,
           "native_certified_count": 1,
           "native_leaves_opened": 29.0,
-          "native_mean_ms": 0.244,
+          "native_mean_ms": 0.227,
           "native_nodes_popped": 29.0,
           "native_score_lookup_ratio": 0.484,
           "native_score_lookups": 242.0,
@@ -96,10 +96,11 @@
             285,
             315
           ],
-          "scalar_mean_ms": 0.918,
+          "scalar_mean_ms": 0.879,
           "scan_mode": "shard_forest_native",
           "shard_count": 256,
-          "shard_forest": true
+          "shard_forest": true,
+          "shard_forest_layout_metadata_bytes": 502
         },
         "segment_payload_offsets": {
           "block_count": 2,
@@ -113,14 +114,15 @@
           "hivf_metadata_bytes": 0,
           "hivf_metadata_offset": 0,
           "mins_offset": 128,
-          "shard_forest_metadata_bytes": 1100762,
+          "shard_forest_metadata_bytes": 1101264,
           "shard_forest_metadata_offset": 530432,
           "steps_offset": 4224,
-          "total_bytes": 1631194
+          "total_bytes": 1631696
         },
-        "segment_total_bytes": 1631194,
+        "segment_total_bytes": 1631696,
         "shard_forest": {
-          "bytes": 1100762,
+          "bytes": 1101264,
+          "layout_metadata_bytes": 502,
           "shard_count": 256,
           "shards_sample": [
             {
@@ -268,11 +270,11 @@
       },
       "queries": {
         "beir_quora_1": {
-          "elapsed_ms": 14.229750027880073,
+          "elapsed_ms": 14.828041079454124,
           "frontier_upper_bound": 0.8549100150563207,
           "leaves_opened": 29,
           "native": {
-            "elapsed_ms": 0.244,
+            "elapsed_ms": 0.227,
             "frontier_upper_bound": 0.85491002,
             "leaves_opened": 29.0,
             "nodes_popped": 29.0,
@@ -444,11 +446,11 @@
           ]
         },
         "beir_quora_10": {
-          "elapsed_ms": 13.530666008591652,
+          "elapsed_ms": 12.550791958346963,
           "frontier_upper_bound": 0.7873504963228433,
           "leaves_opened": 26,
           "native": {
-            "elapsed_ms": 0.249,
+            "elapsed_ms": 0.243,
             "frontier_upper_bound": 0.78735048,
             "leaves_opened": 26.0,
             "nodes_popped": 26.0,
@@ -620,11 +622,11 @@
           ]
         },
         "beir_quora_2": {
-          "elapsed_ms": 12.623916030861437,
+          "elapsed_ms": 12.796374969184399,
           "frontier_upper_bound": 1.0153570701446624,
           "leaves_opened": 29,
           "native": {
-            "elapsed_ms": 0.247,
+            "elapsed_ms": 0.243,
             "frontier_upper_bound": 1.01535714,
             "leaves_opened": 29.0,
             "nodes_popped": 29.0,
@@ -796,11 +798,11 @@
           ]
         },
         "beir_quora_3": {
-          "elapsed_ms": 11.944415979087353,
+          "elapsed_ms": 11.573499999940395,
           "frontier_upper_bound": 0.8069202811596217,
           "leaves_opened": 23,
           "native": {
-            "elapsed_ms": 0.285,
+            "elapsed_ms": 0.243,
             "frontier_upper_bound": 0.80692035,
             "leaves_opened": 23.0,
             "nodes_popped": 23.0,
@@ -972,11 +974,11 @@
           ]
         },
         "beir_quora_4": {
-          "elapsed_ms": 12.402042048051953,
+          "elapsed_ms": 12.269208091311157,
           "frontier_upper_bound": 0.966293935616879,
           "leaves_opened": 25,
           "native": {
-            "elapsed_ms": 0.227,
+            "elapsed_ms": 0.25,
             "frontier_upper_bound": 0.96629399,
             "leaves_opened": 25.0,
             "nodes_popped": 25.0,
@@ -1148,11 +1150,11 @@
           ]
         },
         "beir_quora_5": {
-          "elapsed_ms": 11.999541893601418,
+          "elapsed_ms": 11.73237501643598,
           "frontier_upper_bound": 0.7496330961908289,
           "leaves_opened": 25,
           "native": {
-            "elapsed_ms": 0.249,
+            "elapsed_ms": 0.248,
             "frontier_upper_bound": 0.74963307,
             "leaves_opened": 25.0,
             "nodes_popped": 25.0,
@@ -1324,11 +1326,11 @@
           ]
         },
         "beir_quora_6": {
-          "elapsed_ms": 12.365959002636373,
+          "elapsed_ms": 12.272583902813494,
           "frontier_upper_bound": 0.93641333082522,
           "leaves_opened": 24,
           "native": {
-            "elapsed_ms": 0.246,
+            "elapsed_ms": 0.254,
             "frontier_upper_bound": 0.93641329,
             "leaves_opened": 24.0,
             "nodes_popped": 24.0,
@@ -1500,11 +1502,11 @@
           ]
         },
         "beir_quora_7": {
-          "elapsed_ms": 12.794625014066696,
+          "elapsed_ms": 12.217417010106146,
           "frontier_upper_bound": 0.9460470879453085,
           "leaves_opened": 25,
           "native": {
-            "elapsed_ms": 0.236,
+            "elapsed_ms": 0.245,
             "frontier_upper_bound": 0.94604707,
             "leaves_opened": 25.0,
             "nodes_popped": 25.0,
@@ -1676,11 +1678,11 @@
           ]
         },
         "beir_quora_8": {
-          "elapsed_ms": 11.91733404994011,
+          "elapsed_ms": 11.707082972861826,
           "frontier_upper_bound": 0.8961531557523532,
           "leaves_opened": 20,
           "native": {
-            "elapsed_ms": 0.244,
+            "elapsed_ms": 0.261,
             "frontier_upper_bound": 0.89615321,
             "leaves_opened": 20.0,
             "nodes_popped": 20.0,
@@ -1852,11 +1854,11 @@
           ]
         },
         "beir_quora_9": {
-          "elapsed_ms": 12.395874946378171,
+          "elapsed_ms": 12.635332997888327,
           "frontier_upper_bound": 0.8675379050938716,
           "leaves_opened": 29,
           "native": {
-            "elapsed_ms": 0.234,
+            "elapsed_ms": 0.245,
             "frontier_upper_bound": 0.86753774,
             "leaves_opened": 29.0,
             "nodes_popped": 29.0,
@@ -2030,15 +2032,15 @@
       },
       "query_ms": {
         "count": 10,
-        "mean_ms": 12.620412500109524,
-        "p50_ms": 12.398958497215062,
-        "p95_ms": 13.915162219200283,
-        "p99_ms": 14.166832466144115,
-        "qps": 79.23671274542902
+        "mean_ms": 12.458270799834281,
+        "p50_ms": 12.270895997062325,
+        "p95_ms": 13.913791329832744,
+        "p99_ms": 14.645191129529849,
+        "qps": 80.26796142634032
       }
     }
   ],
-  "created_at_unix": 1777263470.534692,
+  "created_at_unix": 1777266936.58215,
   "dataset": {
     "active_documents": 500,
     "categories": [
@@ -2057,9 +2059,9 @@
     "year_max": 2024,
     "year_min": 2020
   },
-  "elapsed_ms": 1071.3878750102594,
+  "elapsed_ms": 1083.8543749414384,
   "git_branch": "bm25v",
-  "git_commit": "663b04ca7cac7f60485a64931455103180fc5cf5",
+  "git_commit": "860fb08d9774b70e27a160d842b76661f4bd4bb4",
   "platform": {
     "machine": "arm64",
     "processor": "arm",
@@ -2067,5 +2069,5 @@
     "release": "25.5.0",
     "system": "Darwin"
   },
-  "run_id": "5621b73c-4044-4c6d-98e4-234377726875"
+  "run_id": "3c0e8773-4666-4d4e-9c76-29875865ddc0"
 }

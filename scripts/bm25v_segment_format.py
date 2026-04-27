@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import struct
 from dataclasses import dataclass
 from pathlib import Path
@@ -211,9 +212,27 @@ class ShardForestHeader:
             'shard_records_offset': self.shard_records_offset,
             'labels_offset': self.labels_offset,
             'labels_bytes': self.labels_bytes,
+            'layout_metadata_offset': self.layout_metadata_offset,
+            'layout_metadata_bytes': self.layout_metadata_bytes,
             'hivf_blobs_offset': self.hivf_blobs_offset,
             'total_bytes': self.total_bytes,
         }
+
+    @property
+    def layout_metadata_offset(self) -> int:
+        if len(self.reserved) < 8:
+            return 0
+        return struct.unpack('<Q', self.reserved[:8])[0]
+
+    @property
+    def layout_metadata_bytes(self) -> int:
+        if len(self.reserved) < 16:
+            return 0
+        return struct.unpack('<Q', self.reserved[8:16])[0]
+
+    @property
+    def has_layout_metadata(self) -> bool:
+        return self.layout_metadata_bytes > 0
 
 
 @dataclass(frozen=True)
@@ -1044,19 +1063,32 @@ def validate_shard_forest_metadata_blob(
         expected_records_offset +
         header.shard_count * SHARD_FOREST_RECORD_BYTES
     )
-    expected_hivf_blobs_offset = expected_labels_offset + header.labels_bytes
+    expected_layout_metadata_offset = expected_labels_offset + (
+        header.labels_bytes
+    )
+    expected_hivf_blobs_offset = (
+        expected_layout_metadata_offset + header.layout_metadata_bytes
+    )
     if (
         header.shard_records_offset != expected_records_offset or
         header.labels_offset != expected_labels_offset or
         header.hivf_blobs_offset != expected_hivf_blobs_offset
     ):
         raise ValueError('shard forest metadata offsets are not canonical')
+    if header.has_layout_metadata:
+        if header.layout_metadata_offset != expected_layout_metadata_offset:
+            raise ValueError(
+                'shard forest layout metadata offset is not canonical'
+            )
+    elif header.layout_metadata_offset != 0:
+        raise ValueError('empty shard forest layout metadata must use offset 0')
     ranges = [
         (
             header.shard_records_offset,
             header.shard_count * SHARD_FOREST_RECORD_BYTES,
         ),
         (header.labels_offset, header.labels_bytes),
+        (header.layout_metadata_offset, header.layout_metadata_bytes),
         (
             header.hivf_blobs_offset,
             header.total_bytes - header.hivf_blobs_offset,
@@ -1126,8 +1158,17 @@ def validate_shard_forest_metadata_blob(
 def pack_shard_forest_metadata(
     shards: list[dict[str, Any]],
     base_records: int,
+    layout_metadata: dict[str, Any] | None = None,
 ) -> bytes:
     labels = bytearray()
+    layout_metadata_payload = (
+        json.dumps(
+            layout_metadata,
+            sort_keys=True,
+            separators=(',', ':'),
+        ).encode('utf-8')
+        if layout_metadata else b''
+    )
     hivf_blobs = bytearray()
     records: list[ShardForestRecord] = []
     shard_records_offset = SHARD_FOREST_HEADER_BYTES
@@ -1152,7 +1193,13 @@ def pack_shard_forest_metadata(
         labels.extend(label_bytes)
         hivf_blobs.extend(hivf_blob)
 
-    hivf_blobs_offset = labels_offset + len(labels)
+    layout_metadata_offset = (
+        labels_offset + len(labels)
+        if layout_metadata_payload else 0
+    )
+    hivf_blobs_offset = (
+        labels_offset + len(labels) + len(layout_metadata_payload)
+    )
     total_bytes = hivf_blobs_offset + len(hivf_blobs)
     running_hivf_offset = hivf_blobs_offset
     fixed_records: list[ShardForestRecord] = []
@@ -1181,11 +1228,18 @@ def pack_shard_forest_metadata(
         labels_bytes=len(labels),
         hivf_blobs_offset=hivf_blobs_offset,
         total_bytes=total_bytes,
+        reserved=struct.pack(
+            '<QQQ',
+            layout_metadata_offset,
+            len(layout_metadata_payload),
+            0,
+        ),
     )
     payload = b''.join((
         header.pack(),
         b''.join(record.pack() for record in fixed_records),
         bytes(labels),
+        layout_metadata_payload,
         bytes(hivf_blobs),
     ))
     validate_shard_forest_metadata_blob(
@@ -1240,6 +1294,15 @@ def read_shard_forest_metadata_summary_from_path(
         records.append(record.to_dict(label))
     payload = read_shard_forest_metadata_summary(header)
     payload.update(metadata_header.to_dict())
+    if metadata_header.has_layout_metadata:
+        metadata_start = header.shard_forest_metadata_offset + (
+            metadata_header.layout_metadata_offset
+        )
+        metadata_end = metadata_start + metadata_header.layout_metadata_bytes
+        metadata_bytes = data[metadata_start:metadata_end]
+        payload['layout_metadata'] = json.loads(
+            metadata_bytes.decode('utf-8')
+        )
     payload['shards_sample'] = records[:16]
     payload['total_shard_rows'] = sum(
         int(record['row_count']) for record in records

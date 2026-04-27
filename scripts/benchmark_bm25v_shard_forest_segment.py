@@ -217,6 +217,7 @@ def pivot_payload(tree: hybrid.HybridTree) -> list[list[float]] | None:
 def build_shard_forest_segment(
     generation: oracle.QuantizedVectorGeneration,
     trees: list[hybrid.HybridTree],
+    layout_metadata: dict[str, Any],
     path: Path,
 ) -> tuple[segment_format.SegmentHeader, dict[str, Any], list[int]]:
     records = list(generation.base_index.records)
@@ -264,6 +265,7 @@ def build_shard_forest_segment(
     forest_metadata = segment_format.pack_shard_forest_metadata(
         shard_payloads,
         len(records),
+        layout_metadata=layout_metadata,
     )
     header = segment_format.write_generation_segment(
         generation,
@@ -512,6 +514,7 @@ def run_config(
     header, segment_summary, record_order = build_shard_forest_segment(
         generation,
         trees,
+        layout_metadata,
         segment_path,
     )
     first_plan_path = build_dir / f'query-plan-{queries[0].name}.bm25vqp'
@@ -640,6 +643,10 @@ def run_config(
             'shard_forest': {
                 'bytes': forest['bytes'],
                 'shard_count': forest['shard_count'],
+                'layout_metadata_bytes': forest.get(
+                    'layout_metadata_bytes',
+                    0,
+                ),
                 'total_shard_rows': forest['total_shard_rows'],
                 'shards_sample': forest['shards_sample'],
             },
@@ -648,6 +655,10 @@ def run_config(
                 'scan_mode': native_probe['scan_mode'],
                 'shard_forest': native_probe['shard_forest'],
                 'shard_count': native_probe['shard_count'],
+                'shard_forest_layout_metadata_bytes': native_probe.get(
+                    'shard_forest_layout_metadata_bytes',
+                    0,
+                ),
                 'mean_scan_records': native_probe['mean_scan_records'],
                 'scalar_mean_ms': native_probe['scalar']['mean_ms'],
                 'native_mean_ms': (

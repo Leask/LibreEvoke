@@ -1093,9 +1093,14 @@ There are two executor shapes:
   layout into concrete `.bm25vseg` metadata. A segment can now carry a
   `BM25VF1` shard-forest trailer: one canonical shard directory, contiguous
   per-shard row ranges, stable labels, and one nested hIVF metadata blob per
-  shard. The writer reorders generation rows into shard order, the validator
-  requires the directory to cover all rows exactly once, and the native C
-  segment reader can parse and traverse the forest. The C traversal now splits
+  shard. The trailer now also carries a small generation-level layout metadata
+  payload, so allocator decisions such as selection reason, residual family
+  bucket counts, largest shard size, entropy, and duplication ratio survive
+  segment serialization rather than living only in the benchmark JSON. The
+  writer reorders generation rows into shard order, the validator requires the
+  directory to cover all rows exactly once, and the native C segment reader can
+  validate and skip the metadata payload before traversing the forest. The C
+  traversal now splits
   query state into a `BM25VQP1` query-bound plan and a `BM25VQS1` score-oracle
   table. The plan carries only per-node BM25 upper bounds and vector weight;
   exact row scores are fetched through a lookup boundary only after a leaf is
@@ -1108,11 +1113,13 @@ There are two executor shapes:
   and only performs lookups for opened leaves.
   On the SciFact+BGE-M3 5k fixture, the serialized forest preserves the
   adaptive disjoint result (`1206.5 / 5000` scored rows, recall `1.0`, zero
-  certification failures) with about `13.8MB` of shard metadata, and C native
+  certification failures) with about `13.8MB` of shard metadata plus a `509B`
+  layout metadata payload, and C native
   top-k matches the oracle on all `25 / 25` queries at about `3.24ms` mean
   traversal time. The workload-aware boost-8 variant preserves `1173.5 / 5000`
-  scored rows with about `13.9MB` of shard metadata and also matches
-  `25 / 25` oracle top-k results at about `3.39ms`. In both cases,
+  scored rows with about `13.9MB` of shard metadata plus an `886B` layout
+  metadata payload and also matches `25 / 25` oracle top-k results at about
+  `3.26ms`. In both cases,
   `score_lookups` equals the scored-document count rather than the full
   `5000`-row base.
 

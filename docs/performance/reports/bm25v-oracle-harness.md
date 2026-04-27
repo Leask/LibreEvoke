@@ -831,9 +831,10 @@ segment reader in `shard_forest_native` mode. `BM25VQP1` carries query-specific
 per-node BM25 upper bounds and vector weight. `BM25VQS1` is an exact
 score-oracle table that the C traversal accesses only after a leaf is opened.
 The immutable segment still carries only query-independent shard labels, row
-ranges, and nested hIVF metadata. Native C therefore owns the field/term-family
-frontier traversal and fused-upper stop certificate, while Python remains the
-oracle for exact row scoring in this prototype.
+ranges, nested hIVF metadata, and generation-level layout metadata. Native C
+therefore owns the field/term-family frontier traversal and fused-upper stop
+certificate, while Python remains the oracle for exact row scoring in this
+prototype.
 
 The standalone harness still writes a complete score-oracle table because it
 does not have PostgreSQL's scan-time exact scoring callback. The meaningful
@@ -844,8 +845,8 @@ SciFact+BGE-M3 5k shard-forest results:
 
 | variant | Python scored docs | Python latency | native top-k parity | native latency | native score lookups |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| adaptive allocator | `1206.5 / 5000` | `106.31 ms` | `25 / 25` | `3.24 ms` | `1206.5` |
-| workload allocator, boost `8` | `1173.5 / 5000` | `102.38 ms` | `25 / 25` | `3.39 ms` | `1173.5` |
+| adaptive allocator | `1206.5 / 5000` | `106.79 ms` | `25 / 25` | `3.21 ms` | `1206.5` |
+| workload allocator, boost `8` | `1173.5 / 5000` | `103.06 ms` | `25 / 25` | `3.26 ms` | `1173.5` |
 
 Both variants preserve recall `1.0000`, NDCG `1.0000`, and zero certification
 failures in the Python oracle. The native path opens the same average frontier
@@ -855,6 +856,12 @@ counter now confirms that exact score reads happen at scan-time candidate
 boundaries: adaptive performs `1206.5` score lookups per query, and workload
 boost `8` performs `1173.5`, matching the scored-document count rather than
 the full `5000`-row base.
+
+The `BM25VF1` trailer now also persists generation-level layout metadata.
+Adaptive carries a `509B` metadata payload and workload boost `8` carries
+`886B`; both are validated by the Python segment reader and by the native C
+parser before scan. This records allocator shape without turning allocator
+diagnostics into query-time artifacts.
 
 Cross-BEIR 500-document shard-forest native checks:
 

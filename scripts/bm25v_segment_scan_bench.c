@@ -253,6 +253,8 @@ typedef struct segment_view
     const bm25v_shard_forest_record *shard_forest_records;
     uint64_t shard_forest_offset;
     uint64_t shard_forest_bytes;
+    uint64_t shard_forest_layout_metadata_offset;
+    uint64_t shard_forest_layout_metadata_bytes;
 } segment_view;
 
 typedef struct row_range
@@ -1001,7 +1003,10 @@ parse_shard_forest_metadata(
     const bm25v_shard_forest_header *header = NULL;
     uint64_t expected_records_offset = BM25V_SHARD_FOREST_HEADER_BYTES;
     uint64_t expected_labels_offset = 0;
+    uint64_t expected_layout_metadata_offset = 0;
     uint64_t expected_hivf_blobs_offset = 0;
+    uint64_t layout_metadata_offset = 0;
+    uint64_t layout_metadata_bytes = 0;
     uint64_t expected_row_start = 0;
     uint32_t i;
 
@@ -1036,7 +1041,12 @@ parse_shard_forest_metadata(
         expected_records_offset +
         header->shard_count * BM25V_SHARD_FOREST_RECORD_BYTES
     );
-    expected_hivf_blobs_offset = expected_labels_offset + header->labels_bytes;
+    expected_layout_metadata_offset = expected_labels_offset +
+        header->labels_bytes;
+    layout_metadata_offset = read_reserved_u64(header->reserved, 0);
+    layout_metadata_bytes = read_reserved_u64(header->reserved, 1);
+    expected_hivf_blobs_offset = expected_layout_metadata_offset +
+        layout_metadata_bytes;
     if (header->shard_records_offset != expected_records_offset ||
         header->labels_offset != expected_labels_offset ||
         header->hivf_blobs_offset != expected_hivf_blobs_offset)
@@ -1044,9 +1054,27 @@ parse_shard_forest_metadata(
         fprintf(stderr, "shard forest metadata layout is not canonical\n");
         exit(2);
     }
+    if (layout_metadata_bytes > 0)
+    {
+        if (layout_metadata_offset != expected_layout_metadata_offset)
+        {
+            fprintf(
+                stderr,
+                "shard forest layout metadata offset is not canonical\n"
+            );
+            exit(2);
+        }
+    }
+    else if (layout_metadata_offset != 0)
+    {
+        fprintf(stderr, "empty shard forest layout metadata has an offset\n");
+        exit(2);
+    }
     if (!range_is_valid(bytes, header->shard_records_offset,
             header->shard_count * BM25V_SHARD_FOREST_RECORD_BYTES) ||
         !range_is_valid(bytes, header->labels_offset, header->labels_bytes) ||
+        !range_is_valid(bytes, layout_metadata_offset,
+            layout_metadata_bytes) ||
         !range_is_valid(bytes, header->hivf_blobs_offset,
             header->total_bytes - header->hivf_blobs_offset))
     {
@@ -1058,6 +1086,8 @@ parse_shard_forest_metadata(
     view->shard_forest_header = *header;
     view->shard_forest_offset = offset;
     view->shard_forest_bytes = bytes;
+    view->shard_forest_layout_metadata_offset = layout_metadata_offset;
+    view->shard_forest_layout_metadata_bytes = layout_metadata_bytes;
     view->shard_forest_records = (const bm25v_shard_forest_record *) (
         data + offset + header->shard_records_offset
     );
@@ -3054,6 +3084,7 @@ main(int argc, char **argv)
         "\"scan_records\":%llu,\"mean_scan_records\":%.3f,"
         "\"scan_mode\":\"%s\",\"subset\":%s,\"hivf\":%s,"
         "\"shard_forest\":%s,\"shard_count\":%u,"
+        "\"shard_forest_layout_metadata_bytes\":%llu,"
         "\"hivf_leaf_contiguous\":%s,\"hivf_quantized_boxes\":%s,"
         "\"hivf_pivot_ranges\":%s,\"hivf_pivot_count\":%u,\"k\":%llu,"
         "\"warmup\":%llu,\"repeats\":%llu,",
@@ -3070,6 +3101,10 @@ main(int argc, char **argv)
         segment.has_shard_forest ? "true" : "false",
         segment.has_shard_forest ?
             segment.shard_forest_header.shard_count : 0,
+        (unsigned long long) (
+            segment.has_shard_forest ?
+            segment.shard_forest_layout_metadata_bytes : 0
+        ),
         segment.hivf_leaf_contiguous ? "true" : "false",
         segment.hivf_has_quantized_boxes ? "true" : "false",
         segment.hivf_has_pivot_ranges ? "true" : "false",

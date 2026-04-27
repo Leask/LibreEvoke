@@ -320,6 +320,11 @@ def test_segment_header_roundtrip_with_shard_forest() -> None:
             },
         ],
         len(docs),
+        layout_metadata={
+            'allocator_kind': 'test_allocator',
+            'selection_reason': 'unit_test',
+            'explicit_label_count': 1,
+        },
     )
     with tempfile.TemporaryDirectory() as temp_dir:
         path = Path(temp_dir) / 'generation.bm25vseg'
@@ -349,6 +354,12 @@ def test_segment_header_roundtrip_with_shard_forest() -> None:
             summary['shard_forest_metadata']['shards_sample'][0]['label'] ==
             'title:test',
             'shard forest label roundtrip',
+        )
+        assert_true(
+            summary['shard_forest_metadata']['layout_metadata'][
+                'allocator_kind'
+            ] == 'test_allocator',
+            'shard forest layout metadata roundtrip',
         )
 
 

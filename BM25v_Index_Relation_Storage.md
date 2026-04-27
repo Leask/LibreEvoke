@@ -351,9 +351,18 @@ instead of one global hIVF trailer. The trailer contains:
   offsets;
 - one shard record per disjoint field/term-family shard;
 - the UTF-8 shard labels as a compact label table;
+- an optional generation-level layout metadata payload recorded between the
+  label table and nested hIVF blobs;
 - one nested hIVF metadata blob per shard;
 - a row-order contract where shard ranges are contiguous and cover every base
   row exactly once.
+
+The layout metadata payload is deliberately generation-scoped, not query
+state. It records why the shard directory has its shape: allocator kind,
+selection reason, effective family bucket counts, largest shard size, entropy,
+membership duplication ratio, and related build-time diagnostics. The C native
+scanner validates the payload range and skips it; scan semantics still come
+from the shard records, nested hIVF metadata, and query-time bounds.
 
 This keeps the V1 storage model simple: scans can map a query label to a
 stable shard record, open that shard's hIVF root, and still fall back to a
