@@ -32,6 +32,8 @@
 
 PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_segment_inspect);
 PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_segment_inspect_bytes);
+PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_segment_layout_inspect);
+PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_segment_layout_inspect_bytes);
 PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_segment_query_l2);
 PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_segment_query_l2_bytes);
 PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_segment_query_l2_explain);
@@ -47,6 +49,17 @@ PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_l2_explain);
 #define PSQL_BM25S_BM25V_SEGMENT_HEADER_BYTES UINT32_C(128)
 #define PSQL_BM25S_BM25V_SEGMENT_VERSION UINT32_C(1)
 #define PSQL_BM25S_BM25V_SEGMENT_FLAG_BLOCK_METADATA UINT32_C(1)
+#define PSQL_BM25S_BM25V_SEGMENT_FLAG_HIVF_METADATA UINT32_C(2)
+#define PSQL_BM25S_BM25V_SEGMENT_FLAG_SHARD_FOREST_METADATA UINT32_C(4)
+#define PSQL_BM25S_BM25V_SEGMENT_FLAGS_SUPPORTED \
+    (PSQL_BM25S_BM25V_SEGMENT_FLAG_BLOCK_METADATA | \
+     PSQL_BM25S_BM25V_SEGMENT_FLAG_HIVF_METADATA | \
+     PSQL_BM25S_BM25V_SEGMENT_FLAG_SHARD_FOREST_METADATA)
+
+#define PSQL_BM25S_BM25V_SHARD_FOREST_MAGIC "BM25VF1"
+#define PSQL_BM25S_BM25V_SHARD_FOREST_HEADER_BYTES UINT32_C(96)
+#define PSQL_BM25S_BM25V_SHARD_FOREST_RECORD_BYTES UINT32_C(56)
+#define PSQL_BM25S_BM25V_SHARD_FOREST_VERSION UINT32_C(1)
 
 #define PSQL_BM25S_BM25V_INDEX_MAGIC UINT32_C(0x56353242)
 #define PSQL_BM25S_BM25V_INDEX_VERSION UINT16_C(1)
@@ -77,6 +90,18 @@ typedef struct psql_bm25s_bm25v_segment_view
     uint64_t block_metadata_offset;
     uint64_t block_count;
     uint64_t block_metadata_bytes;
+    uint64_t segment_metadata_offset;
+    uint64_t segment_metadata_bytes;
+    uint64_t hivf_metadata_offset;
+    uint64_t hivf_metadata_bytes;
+    uint64_t shard_forest_metadata_offset;
+    uint64_t shard_forest_metadata_bytes;
+    uint64_t shard_forest_shard_count;
+    uint64_t shard_forest_labels_bytes;
+    uint64_t shard_forest_layout_metadata_offset;
+    uint64_t shard_forest_layout_metadata_bytes;
+    uint64_t shard_forest_hivf_blobs_offset;
+    uint64_t shard_forest_total_shard_rows;
     uint64_t total_bytes;
 } psql_bm25s_bm25v_segment_view;
 
@@ -107,6 +132,13 @@ typedef struct psql_bm25s_bm25v_inspect_state
     bool returned;
     psql_bm25s_bm25v_segment_view segment;
 } psql_bm25s_bm25v_inspect_state;
+
+typedef struct psql_bm25s_bm25v_layout_inspect_state
+{
+    bool returned;
+    psql_bm25s_bm25v_segment_view segment;
+    char *layout_metadata_json;
+} psql_bm25s_bm25v_layout_inspect_state;
 
 typedef struct psql_bm25s_bm25v_explain_state
 {
@@ -289,6 +321,26 @@ psql_bm25s_bm25v_has_block_metadata(
         segment->block_metadata_bytes > 0;
 }
 
+static bool
+psql_bm25s_bm25v_has_hivf_metadata(
+    const psql_bm25s_bm25v_segment_view *segment
+)
+{
+    return (
+        segment->flags & PSQL_BM25S_BM25V_SEGMENT_FLAG_HIVF_METADATA
+    ) != 0;
+}
+
+static bool
+psql_bm25s_bm25v_has_shard_forest_metadata(
+    const psql_bm25s_bm25v_segment_view *segment
+)
+{
+    return (
+        segment->flags & PSQL_BM25S_BM25V_SEGMENT_FLAG_SHARD_FOREST_METADATA
+    ) != 0;
+}
+
 static uint64_t
 psql_bm25s_bm25v_block_metadata_stride(
     const psql_bm25s_bm25v_segment_view *segment
@@ -412,6 +464,9 @@ psql_bm25s_bm25v_validate_canonical_layout(
     uint64_t record_errors;
     uint64_t record_doc_ids;
     uint64_t code_bytes;
+    bool block_flag;
+    bool hivf_flag;
+    bool shard_forest_flag;
 
     if (!psql_bm25s_bm25v_mul_u64(dim, sizeof(float), &dim_floats) ||
         !psql_bm25s_bm25v_mul_u64(records, sizeof(float), &record_errors) ||
@@ -438,8 +493,29 @@ psql_bm25s_bm25v_validate_canonical_layout(
         ereport(ERROR, (errmsg("BM25v segment canonical layout overflows")));
     }
 
+    block_flag = (
+        segment->flags & PSQL_BM25S_BM25V_SEGMENT_FLAG_BLOCK_METADATA
+    ) != 0;
+    hivf_flag = psql_bm25s_bm25v_has_hivf_metadata(segment);
+    shard_forest_flag = psql_bm25s_bm25v_has_shard_forest_metadata(segment);
+    if ((segment->flags & ~PSQL_BM25S_BM25V_SEGMENT_FLAGS_SUPPORTED) != 0)
+    {
+        ereport(ERROR, (errmsg("BM25v segment has unsupported flags")));
+    }
+    if (hivf_flag && shard_forest_flag)
+    {
+        ereport(
+            ERROR,
+            (errmsg("BM25v segment cannot contain both hIVF and shard forest"))
+        );
+    }
+    if (psql_bm25s_bm25v_has_block_metadata(segment) != block_flag)
+    {
+        ereport(ERROR, (errmsg("BM25v segment has invalid block flags")));
+    }
+
     total_bytes = codes_end;
-    if (psql_bm25s_bm25v_has_block_metadata(segment))
+    if (block_flag)
     {
         uint64_t block_count;
         uint64_t block_metadata_bytes;
@@ -447,11 +523,6 @@ psql_bm25s_bm25v_validate_canonical_layout(
         uint64_t stream_record_bytes;
         uint64_t max_block_records;
 
-        if ((segment->flags & ~PSQL_BM25S_BM25V_SEGMENT_FLAG_BLOCK_METADATA) != 0 ||
-            (segment->flags & PSQL_BM25S_BM25V_SEGMENT_FLAG_BLOCK_METADATA) == 0)
-        {
-            ereport(ERROR, (errmsg("BM25v segment has invalid block flags")));
-        }
         if (segment->block_size == 0)
         {
             ereport(ERROR, (errmsg("BM25v block metadata has zero block size")));
@@ -500,9 +571,27 @@ psql_bm25s_bm25v_validate_canonical_layout(
             );
         }
     }
-    else if (segment->flags != 0)
+    if (hivf_flag || shard_forest_flag)
     {
-        ereport(ERROR, (errmsg("BM25v segment has unsupported flags")));
+        if (segment->total_bytes <= total_bytes)
+        {
+            ereport(ERROR, (errmsg("BM25v segment metadata is empty")));
+        }
+        segment->segment_metadata_offset = total_bytes;
+        segment->segment_metadata_bytes = segment->total_bytes - total_bytes;
+        if (hivf_flag)
+        {
+            segment->hivf_metadata_offset = segment->segment_metadata_offset;
+            segment->hivf_metadata_bytes = segment->segment_metadata_bytes;
+        }
+        else
+        {
+            segment->shard_forest_metadata_offset =
+                segment->segment_metadata_offset;
+            segment->shard_forest_metadata_bytes =
+                segment->segment_metadata_bytes;
+        }
+        total_bytes = segment->total_bytes;
     }
 
     if (segment->mins_offset != mins_offset ||
@@ -541,6 +630,14 @@ psql_bm25s_bm25v_validate_canonical_layout(
                 segment->file_size,
                 segment->block_metadata_offset,
                 segment->block_metadata_bytes
+            )
+        ) ||
+        (
+            segment->segment_metadata_bytes > 0 &&
+            !psql_bm25s_bm25v_range_valid(
+                segment->file_size,
+                segment->segment_metadata_offset,
+                segment->segment_metadata_bytes
             )
         ))
     {
@@ -626,6 +723,194 @@ psql_bm25s_bm25v_parse_segment_header(
     return segment;
 }
 
+static void
+psql_bm25s_bm25v_validate_shard_forest_metadata(
+    psql_bm25s_bm25v_segment_view *segment
+)
+{
+    const uint8_t *data = segment->data;
+    uint64_t offset = segment->shard_forest_metadata_offset;
+    uint64_t bytes = segment->shard_forest_metadata_bytes;
+    uint64_t shard_count;
+    uint64_t base_records;
+    uint64_t shard_records_offset;
+    uint64_t labels_offset;
+    uint64_t labels_bytes;
+    uint64_t hivf_blobs_offset;
+    uint64_t total_bytes;
+    uint64_t layout_metadata_offset;
+    uint64_t layout_metadata_bytes;
+    uint64_t expected_labels_offset;
+    uint64_t expected_layout_metadata_offset;
+    uint64_t expected_hivf_blobs_offset;
+    uint64_t expected_row_start = 0;
+
+    if (!psql_bm25s_bm25v_has_shard_forest_metadata(segment))
+    {
+        return;
+    }
+    if (!psql_bm25s_bm25v_range_valid(
+            segment->file_size,
+            offset,
+            PSQL_BM25S_BM25V_SHARD_FOREST_HEADER_BYTES))
+    {
+        ereport(ERROR, (errmsg("BM25v shard forest header is outside segment")));
+    }
+    if (memcmp(data + offset, PSQL_BM25S_BM25V_SHARD_FOREST_MAGIC, 8) != 0)
+    {
+        ereport(ERROR, (errmsg("invalid BM25v shard forest metadata magic")));
+    }
+    if (
+        psql_bm25s_bm25v_read_u32_le(data + offset + 8) !=
+            PSQL_BM25S_BM25V_SHARD_FOREST_VERSION ||
+        psql_bm25s_bm25v_read_u32_le(data + offset + 12) !=
+            PSQL_BM25S_BM25V_SHARD_FOREST_HEADER_BYTES ||
+        psql_bm25s_bm25v_read_u32_le(data + offset + 16) !=
+            PSQL_BM25S_BM25V_SHARD_FOREST_RECORD_BYTES)
+    {
+        ereport(
+            ERROR,
+            (errmsg("unsupported BM25v shard forest metadata version/header"))
+        );
+    }
+
+    shard_count = psql_bm25s_bm25v_read_u32_le(data + offset + 20);
+    base_records = psql_bm25s_bm25v_read_u64_le(data + offset + 24);
+    shard_records_offset = psql_bm25s_bm25v_read_u64_le(data + offset + 32);
+    labels_offset = psql_bm25s_bm25v_read_u64_le(data + offset + 40);
+    labels_bytes = psql_bm25s_bm25v_read_u64_le(data + offset + 48);
+    hivf_blobs_offset = psql_bm25s_bm25v_read_u64_le(data + offset + 56);
+    total_bytes = psql_bm25s_bm25v_read_u64_le(data + offset + 64);
+    layout_metadata_offset = psql_bm25s_bm25v_read_u64_le(data + offset + 72);
+    layout_metadata_bytes = psql_bm25s_bm25v_read_u64_le(data + offset + 80);
+
+    if (base_records != segment->base_records)
+    {
+        ereport(ERROR, (errmsg("BM25v shard forest base_records mismatch")));
+    }
+    if (shard_count == 0)
+    {
+        ereport(ERROR, (errmsg("BM25v shard forest has no shards")));
+    }
+    if (total_bytes != bytes)
+    {
+        ereport(ERROR, (errmsg("BM25v shard forest size mismatch")));
+    }
+    if (!psql_bm25s_bm25v_mul_u64(
+            shard_count,
+            PSQL_BM25S_BM25V_SHARD_FOREST_RECORD_BYTES,
+            &expected_labels_offset) ||
+        !psql_bm25s_bm25v_add_u64(
+            PSQL_BM25S_BM25V_SHARD_FOREST_HEADER_BYTES,
+            expected_labels_offset,
+            &expected_labels_offset) ||
+        !psql_bm25s_bm25v_add_u64(
+            expected_labels_offset,
+            labels_bytes,
+            &expected_layout_metadata_offset) ||
+        !psql_bm25s_bm25v_add_u64(
+            expected_layout_metadata_offset,
+            layout_metadata_bytes,
+            &expected_hivf_blobs_offset))
+    {
+        ereport(ERROR, (errmsg("BM25v shard forest layout overflows")));
+    }
+    if (
+        shard_records_offset != PSQL_BM25S_BM25V_SHARD_FOREST_HEADER_BYTES ||
+        labels_offset != expected_labels_offset ||
+        hivf_blobs_offset != expected_hivf_blobs_offset)
+    {
+        ereport(ERROR, (errmsg("BM25v shard forest offsets are not canonical")));
+    }
+    if (layout_metadata_bytes > 0)
+    {
+        if (layout_metadata_offset != expected_layout_metadata_offset)
+        {
+            ereport(
+                ERROR,
+                (errmsg("BM25v shard forest layout offset is not canonical"))
+            );
+        }
+    }
+    else if (layout_metadata_offset != 0)
+    {
+        ereport(ERROR, (errmsg("BM25v empty shard layout offset must be zero")));
+    }
+    if (!psql_bm25s_bm25v_range_valid(bytes, shard_records_offset,
+            shard_count * PSQL_BM25S_BM25V_SHARD_FOREST_RECORD_BYTES) ||
+        !psql_bm25s_bm25v_range_valid(bytes, labels_offset, labels_bytes) ||
+        !psql_bm25s_bm25v_range_valid(
+            bytes,
+            layout_metadata_offset,
+            layout_metadata_bytes
+        ) ||
+        !psql_bm25s_bm25v_range_valid(
+            bytes,
+            hivf_blobs_offset,
+            bytes - hivf_blobs_offset
+        ))
+    {
+        ereport(ERROR, (errmsg("BM25v shard forest has invalid ranges")));
+    }
+
+    for (uint64_t shard = 0; shard < shard_count; shard++)
+    {
+        uint64_t record_offset = offset + shard_records_offset +
+            shard * PSQL_BM25S_BM25V_SHARD_FOREST_RECORD_BYTES;
+        uint64_t label_offset = psql_bm25s_bm25v_read_u64_le(
+            data + record_offset
+        );
+        uint64_t record_label_bytes = psql_bm25s_bm25v_read_u64_le(
+            data + record_offset + 8
+        );
+        uint64_t row_start = psql_bm25s_bm25v_read_u64_le(
+            data + record_offset + 16
+        );
+        uint64_t row_count = psql_bm25s_bm25v_read_u64_le(
+            data + record_offset + 24
+        );
+        uint64_t hivf_offset = psql_bm25s_bm25v_read_u64_le(
+            data + record_offset + 32
+        );
+        uint64_t hivf_bytes = psql_bm25s_bm25v_read_u64_le(
+            data + record_offset + 40
+        );
+
+        if (row_start != expected_row_start || row_count == 0)
+        {
+            ereport(ERROR, (errmsg("BM25v shard forest rows are invalid")));
+        }
+        if (!psql_bm25s_bm25v_add_u64(
+                expected_row_start,
+                row_count,
+                &expected_row_start) ||
+            expected_row_start > segment->base_records)
+        {
+            ereport(ERROR, (errmsg("BM25v shard forest row range overflows")));
+        }
+        if (!psql_bm25s_bm25v_range_valid(
+                labels_bytes,
+                label_offset,
+                record_label_bytes) ||
+            !psql_bm25s_bm25v_range_valid(bytes, hivf_offset, hivf_bytes) ||
+            hivf_offset < hivf_blobs_offset)
+        {
+            ereport(ERROR, (errmsg("BM25v shard forest record is invalid")));
+        }
+    }
+    if (expected_row_start != segment->base_records)
+    {
+        ereport(ERROR, (errmsg("BM25v shard forest rows do not cover base")));
+    }
+
+    segment->shard_forest_shard_count = shard_count;
+    segment->shard_forest_labels_bytes = labels_bytes;
+    segment->shard_forest_layout_metadata_offset = layout_metadata_offset;
+    segment->shard_forest_layout_metadata_bytes = layout_metadata_bytes;
+    segment->shard_forest_hivf_blobs_offset = hivf_blobs_offset;
+    segment->shard_forest_total_shard_rows = expected_row_start;
+}
+
 static psql_bm25s_bm25v_segment_view
 psql_bm25s_bm25v_parse_segment(uint8_t *data, size_t file_size)
 {
@@ -633,7 +918,44 @@ psql_bm25s_bm25v_parse_segment(uint8_t *data, size_t file_size)
 
     segment = psql_bm25s_bm25v_parse_segment_header(data, file_size);
     segment.data = data;
+    psql_bm25s_bm25v_validate_shard_forest_metadata(&segment);
     return segment;
+}
+
+static char *
+psql_bm25s_bm25v_copy_layout_metadata_json(
+    const psql_bm25s_bm25v_segment_view *segment
+)
+{
+    uint64_t global_offset;
+    Size byte_size;
+    char *copy;
+
+    if (!psql_bm25s_bm25v_has_shard_forest_metadata(segment) ||
+        segment->shard_forest_layout_metadata_bytes == 0)
+    {
+        return NULL;
+    }
+    if (!psql_bm25s_bm25v_add_u64(
+            segment->shard_forest_metadata_offset,
+            segment->shard_forest_layout_metadata_offset,
+            &global_offset) ||
+        !psql_bm25s_bm25v_range_valid(
+            segment->file_size,
+            global_offset,
+            segment->shard_forest_layout_metadata_bytes))
+    {
+        ereport(ERROR, (errmsg("BM25v shard layout metadata range is invalid")));
+    }
+
+    byte_size = psql_bm25s_bm25v_alloc_size(
+        segment->shard_forest_layout_metadata_bytes,
+        "layout_metadata"
+    );
+    copy = palloc(byte_size + 1);
+    memcpy(copy, segment->data + global_offset, byte_size);
+    copy[byte_size] = '\0';
+    return copy;
 }
 
 static psql_bm25s_bm25v_segment_view
@@ -2437,6 +2759,175 @@ psql_bm25s_bm25v_segment_inspect_bytes(PG_FUNCTION_ARGS)
         SRF_RETURN_NEXT(funcctx, HeapTupleGetDatum(tuple));
     }
 
+    pfree(state);
+    funcctx->user_fctx = NULL;
+    SRF_RETURN_DONE(funcctx);
+}
+
+static HeapTuple
+psql_bm25s_bm25v_layout_inspect_tuple(
+    TupleDesc tuple_desc,
+    const psql_bm25s_bm25v_layout_inspect_state *state
+)
+{
+    Datum values[13];
+    bool nulls[13] = {false};
+    const psql_bm25s_bm25v_segment_view *segment = &state->segment;
+    bool has_shard_forest =
+        psql_bm25s_bm25v_has_shard_forest_metadata(segment);
+
+    values[0] = CStringGetTextDatum("bm25v_shard_forest_metadata_v1");
+    values[1] = Int64GetDatum(psql_bm25s_bm25v_i64(
+        segment->generation_id,
+        "generation_id"
+    ));
+    values[2] = BoolGetDatum(has_shard_forest);
+    values[3] = Int64GetDatum(psql_bm25s_bm25v_i64(
+        segment->shard_forest_metadata_offset,
+        "shard_forest_metadata_offset"
+    ));
+    values[4] = Int64GetDatum(psql_bm25s_bm25v_i64(
+        segment->shard_forest_metadata_bytes,
+        "shard_forest_metadata_bytes"
+    ));
+    values[5] = Int64GetDatum(psql_bm25s_bm25v_i64(
+        segment->shard_forest_shard_count,
+        "shard_forest_shard_count"
+    ));
+    values[6] = Int64GetDatum(psql_bm25s_bm25v_i64(
+        segment->base_records,
+        "base_records"
+    ));
+    values[7] = Int64GetDatum(psql_bm25s_bm25v_i64(
+        segment->shard_forest_labels_bytes,
+        "shard_forest_labels_bytes"
+    ));
+    values[8] = Int64GetDatum(psql_bm25s_bm25v_i64(
+        segment->shard_forest_layout_metadata_offset,
+        "shard_forest_layout_metadata_offset"
+    ));
+    values[9] = Int64GetDatum(psql_bm25s_bm25v_i64(
+        segment->shard_forest_layout_metadata_bytes,
+        "shard_forest_layout_metadata_bytes"
+    ));
+    values[10] = Int64GetDatum(psql_bm25s_bm25v_i64(
+        segment->shard_forest_hivf_blobs_offset,
+        "shard_forest_hivf_blobs_offset"
+    ));
+    values[11] = Int64GetDatum(psql_bm25s_bm25v_i64(
+        segment->shard_forest_total_shard_rows,
+        "shard_forest_total_shard_rows"
+    ));
+    if (state->layout_metadata_json != NULL)
+    {
+        values[12] = CStringGetTextDatum(state->layout_metadata_json);
+    }
+    else
+    {
+        nulls[12] = true;
+    }
+    return heap_form_tuple(tuple_desc, values, nulls);
+}
+
+Datum
+psql_bm25s_bm25v_segment_layout_inspect(PG_FUNCTION_ARGS)
+{
+    FuncCallContext *funcctx;
+    psql_bm25s_bm25v_layout_inspect_state *state;
+
+    if (SRF_IS_FIRSTCALL())
+    {
+        MemoryContext oldcontext;
+        text *path_text = PG_GETARG_TEXT_PP(0);
+
+        funcctx = SRF_FIRSTCALL_INIT();
+        oldcontext = MemoryContextSwitchTo(funcctx->multi_call_memory_ctx);
+        state = palloc0(sizeof(*state));
+        state->segment = psql_bm25s_bm25v_read_segment(path_text);
+        state->layout_metadata_json =
+            psql_bm25s_bm25v_copy_layout_metadata_json(&state->segment);
+        pfree(state->segment.data);
+        state->segment.data = NULL;
+        funcctx->user_fctx = state;
+
+        if (get_call_result_type(fcinfo, NULL, &funcctx->tuple_desc) !=
+            TYPEFUNC_COMPOSITE)
+        {
+            ereport(ERROR, (errmsg("could not resolve result record type")));
+        }
+        BlessTupleDesc(funcctx->tuple_desc);
+        MemoryContextSwitchTo(oldcontext);
+    }
+
+    funcctx = SRF_PERCALL_SETUP();
+    state = funcctx->user_fctx;
+    if (!state->returned)
+    {
+        HeapTuple tuple = psql_bm25s_bm25v_layout_inspect_tuple(
+            funcctx->tuple_desc,
+            state
+        );
+
+        state->returned = true;
+        SRF_RETURN_NEXT(funcctx, HeapTupleGetDatum(tuple));
+    }
+
+    if (state->layout_metadata_json != NULL)
+    {
+        pfree(state->layout_metadata_json);
+    }
+    pfree(state);
+    funcctx->user_fctx = NULL;
+    SRF_RETURN_DONE(funcctx);
+}
+
+Datum
+psql_bm25s_bm25v_segment_layout_inspect_bytes(PG_FUNCTION_ARGS)
+{
+    FuncCallContext *funcctx;
+    psql_bm25s_bm25v_layout_inspect_state *state;
+
+    if (SRF_IS_FIRSTCALL())
+    {
+        MemoryContext oldcontext;
+        bytea *segment_bytes = PG_GETARG_BYTEA_PP(0);
+
+        funcctx = SRF_FIRSTCALL_INIT();
+        oldcontext = MemoryContextSwitchTo(funcctx->multi_call_memory_ctx);
+        state = palloc0(sizeof(*state));
+        state->segment = psql_bm25s_bm25v_read_segment_bytes(segment_bytes);
+        state->layout_metadata_json =
+            psql_bm25s_bm25v_copy_layout_metadata_json(&state->segment);
+        pfree(state->segment.data);
+        state->segment.data = NULL;
+        funcctx->user_fctx = state;
+
+        if (get_call_result_type(fcinfo, NULL, &funcctx->tuple_desc) !=
+            TYPEFUNC_COMPOSITE)
+        {
+            ereport(ERROR, (errmsg("could not resolve result record type")));
+        }
+        BlessTupleDesc(funcctx->tuple_desc);
+        MemoryContextSwitchTo(oldcontext);
+    }
+
+    funcctx = SRF_PERCALL_SETUP();
+    state = funcctx->user_fctx;
+    if (!state->returned)
+    {
+        HeapTuple tuple = psql_bm25s_bm25v_layout_inspect_tuple(
+            funcctx->tuple_desc,
+            state
+        );
+
+        state->returned = true;
+        SRF_RETURN_NEXT(funcctx, HeapTupleGetDatum(tuple));
+    }
+
+    if (state->layout_metadata_json != NULL)
+    {
+        pfree(state->layout_metadata_json);
+    }
     pfree(state);
     funcctx->user_fctx = NULL;
     SRF_RETURN_DONE(funcctx);

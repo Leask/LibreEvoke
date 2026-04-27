@@ -15,6 +15,46 @@ CREATE OPERATOR CLASS bm25v_bytea_ops
 DEFAULT FOR TYPE bytea USING bm25v AS
     STORAGE bytea;
 
+CREATE FUNCTION psql_bm25s_bm25v_segment_layout_inspect(segment_path text)
+RETURNS TABLE(
+    format text,
+    generation_id int8,
+    has_shard_forest_metadata bool,
+    shard_forest_metadata_offset int8,
+    shard_forest_metadata_bytes int8,
+    shard_count int8,
+    base_records int8,
+    labels_bytes int8,
+    layout_metadata_offset int8,
+    layout_metadata_bytes int8,
+    hivf_blobs_offset int8,
+    total_shard_rows int8,
+    layout_metadata text
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_bm25v_segment_layout_inspect'
+LANGUAGE C VOLATILE STRICT PARALLEL UNSAFE;
+
+CREATE FUNCTION psql_bm25s_bm25v_segment_layout_inspect_bytes(
+    segment_bytes bytea
+)
+RETURNS TABLE(
+    format text,
+    generation_id int8,
+    has_shard_forest_metadata bool,
+    shard_forest_metadata_offset int8,
+    shard_forest_metadata_bytes int8,
+    shard_count int8,
+    base_records int8,
+    labels_bytes int8,
+    layout_metadata_offset int8,
+    layout_metadata_bytes int8,
+    hivf_blobs_offset int8,
+    total_shard_rows int8,
+    layout_metadata text
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_bm25v_segment_layout_inspect_bytes'
+LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+
 CREATE FUNCTION psql_bm25s_bm25v_index_publish(
     index_name regclass,
     segment_bytes bytea

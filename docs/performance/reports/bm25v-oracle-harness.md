@@ -864,6 +864,9 @@ parser before scan. This records allocator shape without turning allocator
 diagnostics into query-time artifacts. The segment inspector can now emit a
 stable layout summary with `--layout-only --no-raw-layout`, keeping routine
 diagnostics independent from the full allocator JSON shape.
+The PostgreSQL diagnostic smoke now also validates `BM25VF1` segments through
+`psql_bm25s_bm25v_segment_layout_inspect()` and its `bytea` variant, so DB
+tests can inspect shard directories and layout metadata without leaving SQL.
 
 Cross-BEIR 500-document shard-forest native checks:
 

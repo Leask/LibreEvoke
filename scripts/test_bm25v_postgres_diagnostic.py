@@ -10,8 +10,9 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-import benchmark_bm25v_oracle as oracle
 import bm25v_segment_format as segment_format
+import benchmark_bm25v_hivf_gate as hivf
+import benchmark_bm25v_oracle as oracle
 import psycopg
 from psycopg import conninfo
 from psycopg import sql
@@ -175,7 +176,7 @@ def build_segment(
     docs: int,
     seed: int,
     k: int,
-) -> tuple[Path, tuple[float, ...]]:
+) -> tuple[Path, Path, tuple[float, ...]]:
     documents = oracle.make_fixture(docs, seed)
     query = oracle.make_queries(k)[0]
     generation = oracle.build_quantized_vector_generation(
@@ -186,7 +187,75 @@ def build_segment(
     )
     segment_path = root / 'generation.bm25vseg'
     segment_format.write_generation_segment(generation, segment_path)
-    return segment_path, query.query_vector
+    shard_segment_path = root / 'generation_shard_forest.bm25vseg'
+    segment_format.write_generation_segment(
+        generation,
+        shard_segment_path,
+        record_order=list(range(docs)),
+        shard_forest_metadata=build_shard_forest_metadata(generation),
+    )
+    return segment_path, shard_segment_path, query.query_vector
+
+
+def build_shard_forest_metadata(
+    generation: oracle.QuantizedVectorGeneration,
+) -> bytes:
+    records = generation.base_index.records
+    docs = [record.doc for record in records]
+    dimensions = generation.base_index.dimensions
+    midpoint = len(docs) // 2
+    config = hivf.HivfConfig(
+        branch_factor=2,
+        max_depth=1,
+        leaf_size=max(1, len(docs)),
+    )
+    left = hivf.build_hivf_index(docs[:midpoint], config, iterations=1)
+    right = hivf.build_hivf_index(docs[midpoint:], config, iterations=1)
+    left_blob = segment_format.pack_hivf_metadata(
+        left,
+        dimensions,
+        len(docs),
+        row_map={pos: pos for pos in range(midpoint)},
+        leaf_contiguous=True,
+    )
+    right_blob = segment_format.pack_hivf_metadata(
+        right,
+        dimensions,
+        len(docs),
+        row_map={
+            pos: midpoint + pos
+            for pos in range(len(docs) - midpoint)
+        },
+        leaf_contiguous=True,
+    )
+    return segment_format.pack_shard_forest_metadata(
+        [
+            {
+                'label': '__family_000',
+                'row_start': 0,
+                'row_count': midpoint,
+                'hivf_metadata': left_blob,
+                'node_count': left.root.subtree_node_count,
+                'leaf_count': left.root.leaf_count,
+                'dimensions': dimensions,
+            },
+            {
+                'label': '__family_001',
+                'row_start': midpoint,
+                'row_count': len(docs) - midpoint,
+                'hivf_metadata': right_blob,
+                'node_count': right.root.subtree_node_count,
+                'leaf_count': right.root.leaf_count,
+                'dimensions': dimensions,
+            },
+        ],
+        len(docs),
+        layout_metadata={
+            'allocator_kind': 'sql_diagnostic_test',
+            'selection_reason': 'sql_diagnostic_test',
+            'active_documents': len(docs),
+        },
+    )
 
 
 def corrupt_block_count(segment_bytes: bytes) -> bytes:
@@ -198,12 +267,14 @@ def corrupt_block_count(segment_bytes: bytes) -> bytes:
 def run_sql_check(
     target: str,
     segment_path: Path,
+    shard_segment_path: Path,
     query: tuple[float, ...],
     docs: int,
     k: int,
 ) -> None:
     expected, expected_gate = expected_candidates(segment_path, query, k)
     segment_bytes = segment_path.read_bytes()
+    shard_segment_bytes = shard_segment_path.read_bytes()
 
     with psycopg.connect(target) as conn:
         with conn.cursor() as cur:
@@ -272,6 +343,51 @@ def run_sql_check(
             if inspect_bytes != inspect:
                 raise AssertionError(
                     f'unexpected bytea inspect row: {inspect_bytes!r}'
+                )
+
+            cur.execute(
+                """
+                SELECT flags
+                FROM psql_bm25s_bm25v_segment_inspect(%s)
+                """,
+                (str(shard_segment_path),),
+            )
+            shard_flags = cur.fetchone()
+            if shard_flags != (5,):
+                raise AssertionError(
+                    f'unexpected shard segment flags: {shard_flags!r}'
+                )
+
+            cur.execute(
+                """
+                SELECT
+                    has_shard_forest_metadata,
+                    shard_count,
+                    base_records,
+                    layout_metadata::jsonb ->> 'selection_reason'
+                FROM psql_bm25s_bm25v_segment_layout_inspect(%s)
+                """,
+                (str(shard_segment_path),),
+            )
+            layout = cur.fetchone()
+            if layout != (True, 2, docs, 'sql_diagnostic_test'):
+                raise AssertionError(f'unexpected layout row: {layout!r}')
+
+            cur.execute(
+                """
+                SELECT
+                    has_shard_forest_metadata,
+                    shard_count,
+                    base_records,
+                    layout_metadata::jsonb ->> 'selection_reason'
+                FROM psql_bm25s_bm25v_segment_layout_inspect_bytes(%s)
+                """,
+                (shard_segment_bytes,),
+            )
+            layout_bytes = cur.fetchone()
+            if layout_bytes != layout:
+                raise AssertionError(
+                    f'unexpected bytea layout row: {layout_bytes!r}'
                 )
 
             cur.execute(
@@ -383,13 +499,20 @@ def main() -> int:
     create_database(args.admin_dsn, args.database)
     try:
         with tempfile.TemporaryDirectory() as temp_dir:
-            segment_path, query = build_segment(
+            segment_path, shard_segment_path, query = build_segment(
                 Path(temp_dir),
                 args.docs,
                 args.seed,
                 args.k,
             )
-            run_sql_check(target, segment_path, query, args.docs, args.k)
+            run_sql_check(
+                target,
+                segment_path,
+                shard_segment_path,
+                query,
+                args.docs,
+                args.k,
+            )
     finally:
         if not args.keep_database:
             cleanup_database(args.admin_dsn, args.database)

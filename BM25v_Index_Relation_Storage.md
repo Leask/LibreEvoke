@@ -366,6 +366,10 @@ from the shard records, nested hIVF metadata, and query-time bounds.
 `scripts/inspect_bm25v_segment.py --layout-only` exposes this as a stable
 summary surface so allocator diagnostics can be reviewed without depending on
 the full raw JSON payload shape.
+The PostgreSQL diagnostic surface mirrors this with
+`psql_bm25s_bm25v_segment_layout_inspect()` and the `bytea` variant, allowing
+database-owned test segments to expose shard count, layout metadata bytes, and
+raw generation layout JSON without invoking the external Python inspector.
 
 This keeps the V1 storage model simple: scans can map a query label to a
 stable shard record, open that shard's hIVF root, and still fall back to a
