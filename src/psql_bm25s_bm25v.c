@@ -42,6 +42,7 @@ PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_handler);
 PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_publish);
 PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_compact);
 PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_inspect);
+PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_layout_inspect);
 PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_l2);
 PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_l2_explain);
 
@@ -208,6 +209,15 @@ typedef struct psql_bm25s_bm25v_index_inspect_state
     BlockNumber pages;
     bool has_visible_generation;
 } psql_bm25s_bm25v_index_inspect_state;
+
+typedef struct psql_bm25s_bm25v_index_layout_inspect_state
+{
+    bool returned;
+    Oid index_oid;
+    bool has_visible_generation;
+    psql_bm25s_bm25v_segment_view segment;
+    char *layout_metadata_json;
+} psql_bm25s_bm25v_index_layout_inspect_state;
 
 typedef struct psql_bm25s_bm25v_index_explain_state
 {
@@ -3659,6 +3669,153 @@ psql_bm25s_bm25v_index_inspect(PG_FUNCTION_ARGS)
         SRF_RETURN_NEXT(funcctx, HeapTupleGetDatum(tuple));
     }
 
+    pfree(state);
+    funcctx->user_fctx = NULL;
+    SRF_RETURN_DONE(funcctx);
+}
+
+Datum
+psql_bm25s_bm25v_index_layout_inspect(PG_FUNCTION_ARGS)
+{
+    FuncCallContext *funcctx;
+    psql_bm25s_bm25v_index_layout_inspect_state *state;
+
+    if (SRF_IS_FIRSTCALL())
+    {
+        MemoryContext oldcontext;
+        Oid index_oid = PG_GETARG_OID(0);
+        Relation indexRelation;
+        psql_bm25s_bm25v_index_meta_page meta;
+        psql_bm25s_bm25v_index_directory_page directory;
+        BlockNumber directory_block = InvalidBlockNumber;
+
+        funcctx = SRF_FIRSTCALL_INIT();
+        oldcontext = MemoryContextSwitchTo(funcctx->multi_call_memory_ctx);
+        state = palloc0(sizeof(*state));
+        state->index_oid = index_oid;
+        indexRelation = index_open(index_oid, AccessShareLock);
+        psql_bm25s_bm25v_require_index_relation(indexRelation);
+        psql_bm25s_bm25v_read_meta(indexRelation, &meta);
+        state->has_visible_generation = psql_bm25s_bm25v_visible_directory(
+            indexRelation,
+            &meta,
+            &directory,
+            &directory_block
+        );
+        if (state->has_visible_generation)
+        {
+            size_t size = 0;
+            uint8_t *data = psql_bm25s_bm25v_read_index_segment(
+                indexRelation,
+                &directory,
+                &size
+            );
+
+            state->segment = psql_bm25s_bm25v_parse_segment(data, size);
+            state->layout_metadata_json =
+                psql_bm25s_bm25v_copy_layout_metadata_json(&state->segment);
+            pfree(state->segment.data);
+            state->segment.data = NULL;
+        }
+        index_close(indexRelation, AccessShareLock);
+        funcctx->user_fctx = state;
+
+        if (get_call_result_type(fcinfo, NULL, &funcctx->tuple_desc) !=
+            TYPEFUNC_COMPOSITE)
+        {
+            ereport(ERROR, (errmsg("could not resolve result record type")));
+        }
+        BlessTupleDesc(funcctx->tuple_desc);
+        MemoryContextSwitchTo(oldcontext);
+    }
+
+    funcctx = SRF_PERCALL_SETUP();
+    state = funcctx->user_fctx;
+    if (!state->returned)
+    {
+        Datum values[15];
+        bool nulls[15] = {false};
+        HeapTuple tuple;
+        psql_bm25s_bm25v_segment_view *segment = &state->segment;
+
+        values[0] = ObjectIdGetDatum(state->index_oid);
+        values[1] = BoolGetDatum(state->has_visible_generation);
+        if (state->has_visible_generation)
+        {
+            values[2] = CStringGetTextDatum(
+                "bm25v_shard_forest_metadata_v1"
+            );
+            values[3] = Int64GetDatum(psql_bm25s_bm25v_i64(
+                segment->generation_id,
+                "generation_id"
+            ));
+            values[4] = BoolGetDatum(
+                psql_bm25s_bm25v_has_shard_forest_metadata(segment)
+            );
+            values[5] = Int64GetDatum(psql_bm25s_bm25v_i64(
+                segment->shard_forest_metadata_offset,
+                "shard_forest_metadata_offset"
+            ));
+            values[6] = Int64GetDatum(psql_bm25s_bm25v_i64(
+                segment->shard_forest_metadata_bytes,
+                "shard_forest_metadata_bytes"
+            ));
+            values[7] = Int64GetDatum(psql_bm25s_bm25v_i64(
+                segment->shard_forest_shard_count,
+                "shard_forest_shard_count"
+            ));
+            values[8] = Int64GetDatum(psql_bm25s_bm25v_i64(
+                segment->base_records,
+                "base_records"
+            ));
+            values[9] = Int64GetDatum(psql_bm25s_bm25v_i64(
+                segment->shard_forest_labels_bytes,
+                "shard_forest_labels_bytes"
+            ));
+            values[10] = Int64GetDatum(psql_bm25s_bm25v_i64(
+                segment->shard_forest_layout_metadata_offset,
+                "shard_forest_layout_metadata_offset"
+            ));
+            values[11] = Int64GetDatum(psql_bm25s_bm25v_i64(
+                segment->shard_forest_layout_metadata_bytes,
+                "shard_forest_layout_metadata_bytes"
+            ));
+            values[12] = Int64GetDatum(psql_bm25s_bm25v_i64(
+                segment->shard_forest_hivf_blobs_offset,
+                "shard_forest_hivf_blobs_offset"
+            ));
+            values[13] = Int64GetDatum(psql_bm25s_bm25v_i64(
+                segment->shard_forest_total_shard_rows,
+                "shard_forest_total_shard_rows"
+            ));
+            if (state->layout_metadata_json != NULL)
+            {
+                values[14] = CStringGetTextDatum(
+                    state->layout_metadata_json
+                );
+            }
+            else
+            {
+                nulls[14] = true;
+            }
+        }
+        else
+        {
+            for (int index = 2; index < 15; index++)
+            {
+                nulls[index] = true;
+            }
+        }
+
+        state->returned = true;
+        tuple = heap_form_tuple(funcctx->tuple_desc, values, nulls);
+        SRF_RETURN_NEXT(funcctx, HeapTupleGetDatum(tuple));
+    }
+
+    if (state->layout_metadata_json != NULL)
+    {
+        pfree(state->layout_metadata_json);
+    }
     pfree(state);
     funcctx->user_fctx = NULL;
     SRF_RETURN_DONE(funcctx);

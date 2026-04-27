@@ -121,6 +121,29 @@ def build_prunable_segment_bytes(root: Path) -> tuple[bytes, tuple[float, ...]]:
     return segment_path.read_bytes(), tuple(0.0 for _ in range(dimensions))
 
 
+def build_shard_forest_segment_bytes(
+    root: Path,
+    generation_id: int,
+    docs: int,
+    seed: int,
+) -> bytes:
+    documents = oracle.make_fixture(docs, seed)
+    generation = oracle.build_quantized_vector_generation(
+        documents,
+        [],
+        levels=oracle.DEFAULT_QUANTIZED_VECTOR_LEVELS,
+        generation_id=generation_id,
+    )
+    segment_path = root / f'shard-forest-generation-{generation_id}.bm25vseg'
+    segment_format.write_generation_segment(
+        generation,
+        segment_path,
+        record_order=list(range(docs)),
+        shard_forest_metadata=pgdiag.build_shard_forest_metadata(generation),
+    )
+    return segment_path.read_bytes()
+
+
 def publish_generation(
     cur: psycopg.Cursor[Any],
     generation_id: int,
@@ -257,6 +280,35 @@ def assert_index_uses_block_pruning(
         raise AssertionError(f'expected one pruned block, got {row!r}')
 
 
+def assert_index_layout_metadata(
+    cur: psycopg.Cursor[Any],
+    expected_records: int,
+) -> None:
+    cur.execute(
+        """
+        SELECT
+            has_visible_generation,
+            has_shard_forest_metadata,
+            shard_count,
+            base_records,
+            layout_metadata::jsonb ->> 'selection_reason'
+        FROM psql_bm25s_bm25v_index_layout_inspect(
+            'bm25v_index_storage_idx'::regclass
+        )
+        """
+    )
+    row = cur.fetchone()
+    expected = (
+        True,
+        True,
+        2,
+        expected_records,
+        'sql_diagnostic_test',
+    )
+    if row != expected:
+        raise AssertionError(f'unexpected index layout row: {row!r}')
+
+
 def inspect_pages(cur: psycopg.Cursor[Any]) -> int:
     cur.execute(
         """
@@ -273,9 +325,11 @@ def run_index_relation_check(
     target: str,
     generation_segments: dict[int, bytes],
     prunable_segment: bytes,
+    shard_segment: bytes,
     prunable_query: tuple[float, ...],
     query: tuple[float, ...],
     k: int,
+    docs: int,
 ) -> None:
     with psycopg.connect(target) as setup:
         with setup.cursor() as cur:
@@ -408,6 +462,15 @@ def run_index_relation_check(
                 k,
             )
             assert_index_uses_block_pruning(cur, prunable_query, k)
+
+            publish_generation(cur, 100, shard_segment)
+            assert_index_matches_segment_bytes(
+                cur,
+                shard_segment,
+                query,
+                k,
+            )
+            assert_index_layout_metadata(cur, docs)
         conn.commit()
 
 
@@ -428,13 +491,21 @@ def main() -> int:
                 for generation_id in (1, 2, 3)
             }
             prunable_segment, prunable_query = build_prunable_segment_bytes(root)
+            shard_segment = build_shard_forest_segment_bytes(
+                root,
+                100,
+                args.docs,
+                args.seed + 1000,
+            )
             run_index_relation_check(
                 target,
                 generation_segments,
                 prunable_segment,
+                shard_segment,
                 prunable_query,
                 mvcc.make_query(args.k),
                 args.k,
+                args.docs,
             )
     finally:
         if not args.keep_database:

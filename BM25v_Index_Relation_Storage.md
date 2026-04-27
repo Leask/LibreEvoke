@@ -370,6 +370,10 @@ The PostgreSQL diagnostic surface mirrors this with
 `psql_bm25s_bm25v_segment_layout_inspect()` and the `bytea` variant, allowing
 database-owned test segments to expose shard count, layout metadata bytes, and
 raw generation layout JSON without invoking the external Python inspector.
+Once the same segment is published into `USING bm25v`, the visible generation
+can be checked with `psql_bm25s_bm25v_index_layout_inspect()`. This keeps
+index-relation storage validation aligned with the external file and `bytea`
+oracle paths.
 
 This keeps the V1 storage model simple: scans can map a query label to a
 stable shard record, open that shard's hIVF root, and still fall back to a

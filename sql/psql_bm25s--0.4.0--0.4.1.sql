@@ -90,6 +90,27 @@ RETURNS TABLE(
 AS 'MODULE_PATHNAME', 'psql_bm25s_bm25v_index_inspect'
 LANGUAGE C STABLE STRICT PARALLEL UNSAFE;
 
+CREATE FUNCTION psql_bm25s_bm25v_index_layout_inspect(index_name regclass)
+RETURNS TABLE(
+    index_name regclass,
+    has_visible_generation bool,
+    format text,
+    generation_id int8,
+    has_shard_forest_metadata bool,
+    shard_forest_metadata_offset int8,
+    shard_forest_metadata_bytes int8,
+    shard_count int8,
+    base_records int8,
+    labels_bytes int8,
+    layout_metadata_offset int8,
+    layout_metadata_bytes int8,
+    hivf_blobs_offset int8,
+    total_shard_rows int8,
+    layout_metadata text
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_bm25v_index_layout_inspect'
+LANGUAGE C STABLE STRICT PARALLEL UNSAFE;
+
 CREATE FUNCTION psql_bm25s_bm25v_index_query_l2(
     index_name regclass,
     query_vector real[],
