@@ -861,7 +861,9 @@ The `BM25VF1` trailer now also persists generation-level layout metadata.
 Adaptive carries a `509B` metadata payload and workload boost `8` carries
 `886B`; both are validated by the Python segment reader and by the native C
 parser before scan. This records allocator shape without turning allocator
-diagnostics into query-time artifacts.
+diagnostics into query-time artifacts. The segment inspector can now emit a
+stable layout summary with `--layout-only --no-raw-layout`, keeping routine
+diagnostics independent from the full allocator JSON shape.
 
 Cross-BEIR 500-document shard-forest native checks:
 

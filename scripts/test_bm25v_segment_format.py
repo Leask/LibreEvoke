@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+import subprocess
+import sys
 import tempfile
 from dataclasses import replace
 from pathlib import Path
@@ -27,6 +30,54 @@ def small_generation() -> oracle.QuantizedVectorGeneration:
         [],
         levels=256,
         generation_id=7,
+    )
+
+
+def small_shard_forest_blob(
+    generation: oracle.QuantizedVectorGeneration,
+    layout_metadata: dict[str, object] | None = None,
+) -> bytes:
+    config = hivf.HivfConfig(branch_factor=2, max_depth=2, leaf_size=1)
+    docs = [record.doc for record in generation.base_index.records]
+    first = hivf.build_hivf_index(docs[:2], config, iterations=1)
+    second = hivf.build_hivf_index(docs[2:], config, iterations=1)
+    first_blob = segment_format.pack_hivf_metadata(
+        first,
+        generation.base_index.dimensions,
+        len(docs),
+        row_map={0: 0, 1: 1},
+        leaf_contiguous=True,
+    )
+    second_blob = segment_format.pack_hivf_metadata(
+        second,
+        generation.base_index.dimensions,
+        len(docs),
+        row_map={0: 2},
+        leaf_contiguous=True,
+    )
+    return segment_format.pack_shard_forest_metadata(
+        [
+            {
+                'label': 'title:test',
+                'row_start': 0,
+                'row_count': 2,
+                'hivf_metadata': first_blob,
+                'node_count': first.root.subtree_node_count,
+                'leaf_count': first.root.leaf_count,
+                'dimensions': generation.base_index.dimensions,
+            },
+            {
+                'label': '__family_000',
+                'row_start': 2,
+                'row_count': 1,
+                'hivf_metadata': second_blob,
+                'node_count': second.root.subtree_node_count,
+                'leaf_count': second.root.leaf_count,
+                'dimensions': generation.base_index.dimensions,
+            },
+        ],
+        len(docs),
+        layout_metadata=layout_metadata,
     )
 
 
@@ -280,46 +331,8 @@ def test_segment_header_roundtrip_with_pivot_range_hivf() -> None:
 
 def test_segment_header_roundtrip_with_shard_forest() -> None:
     generation = small_generation()
-    config = hivf.HivfConfig(branch_factor=2, max_depth=2, leaf_size=1)
-    docs = [record.doc for record in generation.base_index.records]
-    first = hivf.build_hivf_index(docs[:2], config, iterations=1)
-    second = hivf.build_hivf_index(docs[2:], config, iterations=1)
-    first_blob = segment_format.pack_hivf_metadata(
-        first,
-        generation.base_index.dimensions,
-        len(docs),
-        row_map={0: 0, 1: 1},
-        leaf_contiguous=True,
-    )
-    second_blob = segment_format.pack_hivf_metadata(
-        second,
-        generation.base_index.dimensions,
-        len(docs),
-        row_map={0: 2},
-        leaf_contiguous=True,
-    )
-    forest = segment_format.pack_shard_forest_metadata(
-        [
-            {
-                'label': 'title:test',
-                'row_start': 0,
-                'row_count': 2,
-                'hivf_metadata': first_blob,
-                'node_count': first.root.subtree_node_count,
-                'leaf_count': first.root.leaf_count,
-                'dimensions': generation.base_index.dimensions,
-            },
-            {
-                'label': '__family_000',
-                'row_start': 2,
-                'row_count': 1,
-                'hivf_metadata': second_blob,
-                'node_count': second.root.subtree_node_count,
-                'leaf_count': second.root.leaf_count,
-                'dimensions': generation.base_index.dimensions,
-            },
-        ],
-        len(docs),
+    forest = small_shard_forest_blob(
+        generation,
         layout_metadata={
             'allocator_kind': 'test_allocator',
             'selection_reason': 'unit_test',
@@ -361,6 +374,95 @@ def test_segment_header_roundtrip_with_shard_forest() -> None:
             ] == 'test_allocator',
             'shard forest layout metadata roundtrip',
         )
+        assert_true(
+            summary['shard_forest_metadata']['layout_metadata_summary'][
+                'selection_reason'
+            ] == 'unit_test',
+            'shard forest layout metadata summary',
+        )
+        assert_true(
+            summary['shard_forest_metadata']['layout_metadata_summary'][
+                'metadata_key_count'
+            ] == 3,
+            'shard forest layout metadata key count',
+        )
+
+
+def test_segment_header_roundtrip_with_shard_forest_without_layout() -> None:
+    generation = small_generation()
+    forest = small_shard_forest_blob(generation)
+    with tempfile.TemporaryDirectory() as temp_dir:
+        path = Path(temp_dir) / 'generation.bm25vseg'
+        segment_format.write_generation_segment(
+            generation,
+            path,
+            record_order=[0, 1, 2],
+            shard_forest_metadata=forest,
+        )
+        header = segment_format.read_segment_header(path)
+        summary = segment_format.segment_file_summary(path)
+
+        assert_true(header.has_shard_forest_metadata, 'shard forest flag')
+        assert_true(
+            summary['shard_forest_metadata']['layout_metadata_bytes'] == 0,
+            'empty layout metadata byte count',
+        )
+        assert_true(
+            'layout_metadata' not in summary['shard_forest_metadata'],
+            'empty layout metadata should not emit raw payload',
+        )
+        assert_true(
+            'layout_metadata_summary' not in summary['shard_forest_metadata'],
+            'empty layout metadata should not emit summary',
+        )
+
+
+def test_segment_inspector_layout_only() -> None:
+    generation = small_generation()
+    forest = small_shard_forest_blob(
+        generation,
+        layout_metadata={
+            'allocator_kind': 'test_allocator',
+            'selection_reason': 'unit_test',
+            'explicit_label_count': 1,
+        },
+    )
+    with tempfile.TemporaryDirectory() as temp_dir:
+        path = Path(temp_dir) / 'generation.bm25vseg'
+        segment_format.write_generation_segment(
+            generation,
+            path,
+            record_order=[0, 1, 2],
+            shard_forest_metadata=forest,
+        )
+        script = Path(__file__).with_name('inspect_bm25v_segment.py')
+        completed = subprocess.run(
+            [
+                sys.executable,
+                str(script),
+                str(path),
+                '--layout-only',
+                '--no-raw-layout',
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        payload = json.loads(completed.stdout)
+
+        assert_true(
+            payload['has_layout_metadata'] is True,
+            'inspector should report layout metadata',
+        )
+        assert_true(
+            'layout_metadata' not in payload,
+            'inspector should hide raw layout metadata',
+        )
+        assert_true(
+            payload['layout_metadata_summary']['selection_reason'] ==
+            'unit_test',
+            'inspector should report stable layout summary',
+        )
 
 
 def main() -> None:
@@ -374,6 +476,8 @@ def main() -> None:
     test_segment_header_roundtrip_with_quantized_box_hivf()
     test_segment_header_roundtrip_with_pivot_range_hivf()
     test_segment_header_roundtrip_with_shard_forest()
+    test_segment_header_roundtrip_with_shard_forest_without_layout()
+    test_segment_inspector_layout_only()
     print('bm25v segment format tests passed')
 
 

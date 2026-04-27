@@ -363,6 +363,9 @@ selection reason, effective family bucket counts, largest shard size, entropy,
 membership duplication ratio, and related build-time diagnostics. The C native
 scanner validates the payload range and skips it; scan semantics still come
 from the shard records, nested hIVF metadata, and query-time bounds.
+`scripts/inspect_bm25v_segment.py --layout-only` exposes this as a stable
+summary surface so allocator diagnostics can be reviewed without depending on
+the full raw JSON payload shape.
 
 This keeps the V1 storage model simple: scans can map a query label to a
 stable shard record, open that shard's hIVF root, and still fall back to a

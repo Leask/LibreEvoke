@@ -1262,6 +1262,37 @@ def read_shard_forest_metadata_summary(
     }
 
 
+def layout_metadata_summary(metadata: dict[str, Any]) -> dict[str, Any]:
+    summary: dict[str, Any] = {
+        'format': 'bm25v_shard_forest_layout_metadata_summary_v1',
+        'metadata_key_count': len(metadata),
+        'metadata_keys': sorted(metadata.keys()),
+    }
+    fields = (
+        'allocator_kind',
+        'selection_reason',
+        'active_documents',
+        'effective_term_family_buckets',
+        'family_bucket_count_used',
+        'explicit_label_count',
+        'kept_explicit_labels',
+        'largest_shard_size',
+        'largest_shard_ratio',
+        'largest_family_bucket_size',
+        'membership_duplication_ratio',
+        'explicit_membership_ratio',
+        'family_entropy',
+        'normalized_family_entropy',
+        'target_max_family_bucket_size',
+        'total_shard_memberships',
+        'unique_candidate_labels',
+    )
+    for field in fields:
+        if field in metadata:
+            summary[field] = metadata[field]
+    return summary
+
+
 def read_shard_forest_metadata_summary_from_path(
     path: Path,
     header: SegmentHeader,
@@ -1302,6 +1333,9 @@ def read_shard_forest_metadata_summary_from_path(
         metadata_bytes = data[metadata_start:metadata_end]
         payload['layout_metadata'] = json.loads(
             metadata_bytes.decode('utf-8')
+        )
+        payload['layout_metadata_summary'] = layout_metadata_summary(
+            payload['layout_metadata']
         )
     payload['shards_sample'] = records[:16]
     payload['total_shard_rows'] = sum(
