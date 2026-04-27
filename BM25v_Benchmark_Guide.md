@@ -243,7 +243,10 @@ Current implementation status:
   stay full-segment diagnostic oracles;
 - `scripts/test_bm25v_postgres_index_relation.py` now includes a deterministic
   two-block pruning fixture: the index-relation query must match the `bytea`
-  full scan, scan one block, and skip one block;
+  full scan, scan one block, and skip one block. The same smoke now publishes
+  a deterministic `BM25VF1` shard-forest segment into `USING bm25v` and checks
+  that `psql_bm25s_bm25v_index_layout_inspect()` sees the visible generation's
+  shard count, base row coverage, and raw layout metadata;
 - `scripts/benchmark_bm25v_postgres_segment.py` records the same external
   `bytea`, and index-relation segment paths as repeatable JSON artifacts. The
   current synthetic 4096-row, 64-dim V1 run reports `success=true`: Python,
@@ -258,7 +261,10 @@ Current implementation status:
   SQL index-relation about `10.64ms`, native scalar about `8.40ms`, and native
   NEON about `1.47ms`. The index-relation scan reports 20/20 blocks scanned
   and zero blocks skipped on the sequential GIST slice, which is the expected
-  negative control for the current unclustered physical layout;
+  negative control for the current unclustered physical layout. Passing
+  `--shard-forest-metadata` keeps the benchmark's query contract unchanged but
+  also attaches deterministic shard-forest metadata and records file, `bytea`,
+  and index-relation `layout_inspect` rows in the JSON artifact;
 - `scripts/benchmark_bm25v_postgres_segment.py --dataset-mode clustered-synthetic`
   records a pruning-focused artifact in
   `docs/performance/data/diagnostics/bm25v-postgres-block-pruning-current.json`.
@@ -902,6 +908,8 @@ Recommended deliverables:
     (implemented)
 38. hIVF metadata in the V1 binary segment plus native hIVF traversal scanner
     (implemented)
+39. shard-forest layout metadata diagnostics through file, `bytea`, and
+    `USING bm25v` index-relation benchmark paths (implemented)
 
 The first benchmark should prove:
 

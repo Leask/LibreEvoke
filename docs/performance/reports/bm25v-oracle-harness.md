@@ -867,6 +867,12 @@ diagnostics independent from the full allocator JSON shape.
 The PostgreSQL diagnostic smoke now also validates `BM25VF1` segments through
 `psql_bm25s_bm25v_segment_layout_inspect()` and its `bytea` variant, so DB
 tests can inspect shard directories and layout metadata without leaving SQL.
+The index-relation smoke now publishes the same shard-forest layout through
+`USING bm25v` and validates it with
+`psql_bm25s_bm25v_index_layout_inspect()`. The PostgreSQL segment benchmark
+also accepts `--shard-forest-metadata` to record file, `bytea`, and
+index-relation `layout_inspect` rows in the JSON artifact without changing the
+default benchmark path.
 
 Cross-BEIR 500-document shard-forest native checks:
 

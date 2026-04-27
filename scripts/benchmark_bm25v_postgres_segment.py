@@ -120,6 +120,15 @@ def parse_args() -> argparse.Namespace:
         help='Block size used for segment block metadata.',
     )
     parser.add_argument(
+        '--shard-forest-metadata',
+        action='store_true',
+        help=(
+            'Attach deterministic shard-forest metadata so SQL diagnostics '
+            'can validate layout metadata through file, bytea, and index '
+            'relation paths.'
+        ),
+    )
+    parser.add_argument(
         '--k',
         type=int,
         default=10,
@@ -302,6 +311,17 @@ def build_compacted_generation(
     return oracle.compact_quantized_vector_generation(generation)
 
 
+def optional_shard_forest_metadata(
+    generation: oracle.QuantizedVectorGeneration,
+    args: argparse.Namespace,
+) -> bytes:
+    if not args.shard_forest_metadata:
+        return b''
+    if len(generation.base_index.records) < 2:
+        raise ValueError('--shard-forest-metadata requires at least 2 docs')
+    return pgdiag.build_shard_forest_metadata(generation)
+
+
 def write_synthetic_segment_and_query(
     root: Path,
     args: argparse.Namespace,
@@ -324,6 +344,10 @@ def write_synthetic_segment_and_query(
         generation,
         segment_path,
         block_size=args.segment_block_size,
+        shard_forest_metadata=optional_shard_forest_metadata(
+            generation,
+            args,
+        ),
     )
     segment_format.write_query_vector(QueryVector(query), query_path)
     return segment_path, query_path, query, {
@@ -363,6 +387,10 @@ def write_clustered_synthetic_segment_and_query(
         generation,
         segment_path,
         block_size=args.segment_block_size,
+        shard_forest_metadata=optional_shard_forest_metadata(
+            generation,
+            args,
+        ),
     )
     segment_format.write_query_vector(QueryVector(query), query_path)
     return segment_path, query_path, query, {
@@ -410,6 +438,10 @@ def write_fixture_segment_and_query(
         generation,
         segment_path,
         block_size=args.segment_block_size,
+        shard_forest_metadata=optional_shard_forest_metadata(
+            generation,
+            args,
+        ),
     )
     segment_format.write_query_vector(query_spec, query_path)
     return segment_path, query_path, query_spec.query_vector, {
@@ -560,6 +592,35 @@ def run_sql(
                 """
             )
             index_inspect = cur.fetchone()
+            cur.execute(
+                """
+                SELECT *
+                FROM psql_bm25s_bm25v_segment_layout_inspect(%s)
+                """,
+                (str(segment_path),),
+            )
+            layout_inspect = cur.fetchone()
+            cur.execute(
+                """
+                SELECT s.*
+                FROM bm25v_generations AS g
+                CROSS JOIN LATERAL
+                    psql_bm25s_bm25v_segment_layout_inspect_bytes(
+                        g.segment
+                    ) AS s
+                WHERE g.active
+                """,
+            )
+            bytea_layout_inspect = cur.fetchone()
+            cur.execute(
+                """
+                SELECT *
+                FROM psql_bm25s_bm25v_index_layout_inspect(
+                    'bm25v_index_storage_idx'::regclass
+                )
+                """
+            )
+            index_layout_inspect = cur.fetchone()
 
             for _ in range(args.repeats):
                 started = time.perf_counter()
@@ -667,6 +728,10 @@ def run_sql(
             'doc_ids': [row[0] for row in last_bytea_rows],
             'explain': list(bytea_explain) if bytea_explain else None,
             'inspect': list(bytea_inspect) if bytea_inspect else None,
+            'layout_inspect': (
+                list(bytea_layout_inspect)
+                if bytea_layout_inspect else None
+            ),
             'block_pruning': block_pruning_summary(bytea_explain),
             'mean_ms': (
                 sum(bytea_timings) / len(bytea_timings)
@@ -679,6 +744,9 @@ def run_sql(
             'doc_ids': [row[0] for row in last_rows],
             'explain': list(explain) if explain else None,
             'inspect': list(inspect) if inspect else None,
+            'layout_inspect': (
+                list(layout_inspect) if layout_inspect else None
+            ),
             'block_pruning': block_pruning_summary(explain),
             'mean_ms': sum(timings) / len(timings) if timings else 0.0,
             'timings_ms': timings,
@@ -688,6 +756,10 @@ def run_sql(
             'doc_ids': [row[0] for row in last_index_rows],
             'explain': list(index_explain) if index_explain else None,
             'inspect': list(index_inspect) if index_inspect else None,
+            'layout_inspect': (
+                list(index_layout_inspect)
+                if index_layout_inspect else None
+            ),
             'block_pruning': block_pruning_summary(index_explain),
             'mean_ms': (
                 sum(index_timings) / len(index_timings)
@@ -763,6 +835,7 @@ def main() -> int:
             'seed': args.seed,
             'segment_block_size': args.segment_block_size,
             'segment_partition_mode': args.segment_partition_mode,
+            'shard_forest_metadata': args.shard_forest_metadata,
             'warmup': args.warmup,
         },
         'dataset': dataset,
