@@ -308,6 +308,23 @@ the storage prototype should keep disjoint adaptive field/term-family ownership
 as the default and treat overlapping memberships as an experimental diagnostic
 mode only.
 
+The query-aware scheduler and workload-aware allocator probes narrow the next
+storage decision further:
+
+- `query_match_first` should not be stored as a product scheduling policy yet.
+  It is exact-safe, but it does not change the underlying node bounds, so it
+  mostly adds frontier-certification work without reducing the exact scoring
+  set.
+- Workload-aware label selection is a plausible generation build-time
+  heuristic. It still publishes a disjoint shard directory and therefore keeps
+  the storage format simple: explicit label shards, residual family shards,
+  per-shard hIVF roots, and generation metadata that records the query-label
+  boost and prioritized label count.
+- Because cross-workload gains are still small, the storage contract should
+  allow allocator metadata but should not require a query workload at build
+  time. Pure generation-statistics allocation remains the safe default, and
+  workload-aware allocation remains an optional generation-build strategy.
+
 ## Explicit Non-Goals For V1
 
 - No product quantization or bit-packed scalar codes.

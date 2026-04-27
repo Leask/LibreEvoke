@@ -116,6 +116,7 @@ def parse_args() -> argparse.Namespace:
             'static_field_term_hivf',
             'field_term_family_hivf',
             'adaptive_field_term_family_hivf',
+            'workload_adaptive_field_term_family_hivf',
             'overlap_field_term_family_hivf',
             'query_field_term_hivf',
         ),
@@ -128,6 +129,8 @@ def parse_args() -> argparse.Namespace:
             'field/term residuals into bounded stable family buckets; '
             'adaptive_field_term_family_hivf chooses that split from '
             'generation label statistics; '
+            'workload_adaptive_field_term_family_hivf uses query workload '
+            'statistics to select explicit field/term labels; '
             'overlap_field_term_family_hivf allows bounded multi-shard '
             'document membership with query-time doc-id deduplication; '
             'query_field_term_hivf is an oracle probe that partitions '
@@ -159,6 +162,15 @@ def parse_args() -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        '--query-label-boost',
+        type=float,
+        default=8.0,
+        help=(
+            'Query-distribution boost for '
+            'workload_adaptive_field_term_family_hivf label selection.'
+        ),
+    )
+    parser.add_argument(
         '--vector-metric',
         choices=('l2',),
         default='l2',
@@ -166,7 +178,12 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         '--source-scheduler-mode',
-        choices=('fused_upper', 'lexical_first', 'vector_first'),
+        choices=(
+            'fused_upper',
+            'lexical_first',
+            'vector_first',
+            'query_match_first',
+        ),
         default='fused_upper',
         help=(
             'Frontier expansion priority. Certification still uses the true '
@@ -490,6 +507,80 @@ def top_labels_by_count(
     }
 
 
+def top_labels_by_priority(
+    labels: list[str],
+    kept_label_count: int,
+    priorities: dict[str, float] | None,
+) -> set[str]:
+    if priorities is None:
+        return top_labels_by_count(labels, kept_label_count)
+
+    label_counts: dict[str, int] = {}
+    for label in labels:
+        label_counts[label] = label_counts.get(label, 0) + 1
+    return {
+        label
+        for label, _ in sorted(
+            label_counts.items(),
+            key=lambda item: (
+                -(priorities.get(item[0], 0.0) * item[1]),
+                -item[1],
+                item[0],
+            ),
+        )[:kept_label_count]
+    }
+
+
+def query_label_weights(
+    queries: list[oracle.QuerySpec],
+    stats: oracle.Bm25Stats,
+) -> dict[str, float]:
+    weights: dict[str, float] = {}
+    for query in queries:
+        lexical_weight = query.bm25_weight
+        if lexical_weight <= 0.0:
+            continue
+        for token in dict.fromkeys(query.query_tokens):
+            for field_name, field_weight in (
+                ('title', query.title_weight),
+                ('body', query.body_weight),
+            ):
+                label = f'{field_name}:{token}'
+                field_stats = stats.fields[field_name]
+                idf = oracle.bm25_idf(
+                    stats.num_docs,
+                    field_stats.dfs.get(token, 0),
+                )
+                weights[label] = (
+                    weights.get(label, 0.0) +
+                    lexical_weight * field_weight * idf
+                )
+    if not weights:
+        return {}
+    max_weight = max(weights.values())
+    if max_weight <= 0.0:
+        return {}
+    return {
+        label: weight / max_weight
+        for label, weight in weights.items()
+        if weight > 0.0
+    }
+
+
+def query_label_priorities(
+    doc_labels: list[tuple[oracle.Document, str]],
+    queries: list[oracle.QuerySpec],
+    stats: oracle.Bm25Stats,
+    boost: float,
+) -> dict[str, float]:
+    labels = {label for _, label in doc_labels}
+    weights = query_label_weights(queries, stats)
+    return {
+        label: 1.0 + max(boost, 0.0) * weights.get(label, 0.0)
+        for label in labels
+    }
+
+
 def routed_field_term_memberships(
     doc_labels: list[tuple[oracle.Document, str]],
     kept_labels: set[str],
@@ -596,12 +687,14 @@ def build_field_term_family_partitions(
     family_buckets: int,
     selection_reason: str,
     target_max_family_size: int | None = None,
+    label_priorities: dict[str, float] | None = None,
 ) -> tuple[list[tuple[str, list[oracle.Document]]], dict[str, Any]]:
     family_buckets = max(1, min(family_buckets, shard_count - 1))
     kept_label_count = max(shard_count - family_buckets, 1)
-    kept_labels = top_labels_by_count(
+    kept_labels = top_labels_by_priority(
         [label for _, label in doc_labels],
         kept_label_count,
+        label_priorities,
     )
     partitions = partition_field_term_labels(
         doc_labels,
@@ -616,6 +709,16 @@ def build_field_term_family_partitions(
         selection_reason,
         target_max_family_size=target_max_family_size,
     )
+    if label_priorities is not None:
+        prioritized = [
+            label for label in kept_labels
+            if label_priorities.get(label, 1.0) > 1.0
+        ]
+        metadata['query_prioritized_kept_labels'] = len(prioritized)
+        metadata['top_query_prioritized_labels'] = sorted(
+            prioritized,
+            key=lambda label: (-label_priorities.get(label, 0.0), label),
+        )[:16]
     return partitions, metadata
 
 
@@ -706,6 +809,45 @@ def partition_adaptive_field_term_family_shards(
         'adaptive_sqrt_residual_family_size',
         target_max_family_size=target_max_family_size,
     )
+
+
+def partition_workload_adaptive_field_term_family_shards(
+    docs: list[oracle.Document],
+    queries: list[oracle.QuerySpec],
+    stats: oracle.Bm25Stats,
+    shard_count: int,
+    query_label_boost: float,
+) -> tuple[list[tuple[str, list[oracle.Document]]], dict[str, Any]]:
+    doc_labels = field_term_doc_labels(docs, stats)
+    if shard_count <= 1 or len(doc_labels) <= 1:
+        partitions = [('all', [doc for doc, _ in doc_labels])]
+        return partitions, {'selection_reason': 'single_shard'}
+
+    labels = [label for _, label in doc_labels]
+    family_buckets, target_max_family_size = choose_adaptive_family_buckets(
+        labels,
+        shard_count,
+    )
+    label_priorities = query_label_priorities(
+        doc_labels,
+        queries,
+        stats,
+        query_label_boost,
+    )
+    partitions, metadata = build_field_term_family_partitions(
+        doc_labels,
+        shard_count,
+        family_buckets,
+        'workload_adaptive_query_label_priority',
+        target_max_family_size=target_max_family_size,
+        label_priorities=label_priorities,
+    )
+    metadata['query_label_boost'] = query_label_boost
+    metadata['query_label_weight_count'] = len(query_label_weights(
+        queries,
+        stats,
+    ))
+    return partitions, metadata
 
 
 def partition_overlap_field_term_family_shards(
@@ -821,6 +963,7 @@ def build_hybrid_trees(
     config: hivf.HivfConfig,
     args: argparse.Namespace,
     query: oracle.QuerySpec | None = None,
+    workload_queries: list[oracle.QuerySpec] | None = None,
 ) -> tuple[list[HybridTree], float, dict[str, Any]]:
     started = time.perf_counter()
     layout_metadata: dict[str, Any] = {}
@@ -846,6 +989,20 @@ def build_hybrid_trees(
             docs,
             stats,
             args.term_shards,
+        )
+    elif args.layout_mode == 'workload_adaptive_field_term_family_hivf':
+        if workload_queries is None:
+            raise ValueError(
+                'workload_adaptive_field_term_family_hivf requires queries'
+            )
+        partitions, layout_metadata = (
+            partition_workload_adaptive_field_term_family_shards(
+                docs,
+                workload_queries,
+                stats,
+                args.term_shards,
+                args.query_label_boost,
+            )
         )
     elif args.layout_mode == 'overlap_field_term_family_hivf':
         partitions, layout_metadata = partition_overlap_field_term_family_shards(
@@ -948,7 +1105,15 @@ def node_bound_components(
 def scheduler_priority(
     components: BoundComponents,
     mode: str,
-) -> tuple[float, float, float]:
+    query_affinity: float = 0.0,
+) -> tuple[float, ...]:
+    if mode == 'query_match_first':
+        return (
+            -query_affinity,
+            -components.fused_upper,
+            -components.bm25_upper,
+            -components.vector_upper,
+        )
     if mode == 'lexical_first':
         return (
             -components.bm25_upper,
@@ -968,9 +1133,30 @@ def scheduler_priority(
     )
 
 
+def tree_query_affinity(
+    label: str,
+    query: oracle.QuerySpec,
+    components: BoundComponents,
+) -> float:
+    if not oracle.has_lexical_component(query):
+        return 0.0
+    tokens = set(query.query_tokens)
+    if ':' in label:
+        field_name, token = label.split(':', 1)
+        if token in tokens:
+            if field_name == 'title':
+                return query.title_weight
+            if field_name == 'body':
+                return query.body_weight
+            return 1.0
+    if components.bm25_upper > 0.0:
+        return 0.25
+    return 0.0
+
+
 def frontier_certification_upper(
     frontier: list[
-        tuple[tuple[float, float, float], int, int, int, Any, BoundComponents]
+        tuple[tuple[float, ...], int, int, int, Any, BoundComponents]
     ],
     mode: str,
 ) -> float:
@@ -1001,7 +1187,7 @@ def query_hivf_hybrid(
 
     frontier: list[
         tuple[
-            tuple[float, float, float],
+            tuple[float, ...],
             int,
             int,
             int,
@@ -1019,10 +1205,19 @@ def query_hivf_hybrid(
             query_vector,
             pivot_distances_by_tree[tree_index],
         )
+        query_affinity = tree_query_affinity(
+            tree.label,
+            query,
+            root_components,
+        )
         heapq.heappush(
             frontier,
             (
-                scheduler_priority(root_components, scheduler_mode),
+                scheduler_priority(
+                    root_components,
+                    scheduler_mode,
+                    query_affinity,
+                ),
                 frontier_counter,
                 tree_index,
                 int(root.node_id),
@@ -1068,10 +1263,19 @@ def query_hivf_hybrid(
                     query_vector,
                     pivot_distances_by_tree[tree_index],
                 )
+                query_affinity = tree_query_affinity(
+                    tree.label,
+                    query,
+                    child_components,
+                )
                 heapq.heappush(
                     frontier,
                     (
-                        scheduler_priority(child_components, scheduler_mode),
+                        scheduler_priority(
+                            child_components,
+                            scheduler_mode,
+                            query_affinity,
+                        ),
                         frontier_counter,
                         tree_index,
                         int(child.node_id),
@@ -1236,6 +1440,7 @@ def run_config(
             stats,
             config,
             args,
+            workload_queries=queries,
         )
     results: list[HybridHivfResult] = []
     metrics: list[dict[str, Any]] = []
@@ -1255,6 +1460,7 @@ def run_config(
                 config,
                 args,
                 query=query,
+                workload_queries=queries,
             )
         else:
             trees = static_trees
@@ -1319,6 +1525,7 @@ def run_config(
             'term_shards': args.term_shards,
             'term_family_buckets': args.term_family_buckets,
             'field_term_overlap': args.field_term_overlap,
+            'query_label_boost': args.query_label_boost,
             'source_scheduler_mode': args.source_scheduler_mode,
             'pivot_count': (
                 max(

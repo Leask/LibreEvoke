@@ -108,6 +108,16 @@ def main() -> None:
             ),
             (
                 'centroid_radius',
+                'workload_adaptive_field_term_family_hivf',
+                'fused_upper',
+            ),
+            (
+                'centroid_radius',
+                'adaptive_field_term_family_hivf',
+                'query_match_first',
+            ),
+            (
+                'centroid_radius',
                 'overlap_field_term_family_hivf',
                 'fused_upper',
             ),

@@ -1,0 +1,1256 @@
+{
+  "configs": [
+    {
+      "certification": {
+        "certification_failure_count": 0,
+        "certification_rate": 1.0,
+        "certified_count": 25
+      },
+      "config": {
+        "branch_factor": 32,
+        "field_term_overlap": 2,
+        "hivf_bound_mode": "centroid_radius",
+        "iterations": 2,
+        "label": "32x3x8",
+        "layout_mode": "workload_adaptive_field_term_family_hivf",
+        "leaf_size": 8,
+        "max_depth": 3,
+        "pivot_count": 0,
+        "query_label_boost": 4.0,
+        "source_scheduler_mode": "query_match_first",
+        "term_family_buckets": 128,
+        "term_shards": 256
+      },
+      "executor": {
+        "all_nodes_scored_count": 0,
+        "bound_certified_count": 25,
+        "mean_duplicate_documents": 0.0,
+        "mean_filtered_documents": 243.68,
+        "mean_leaves_opened": 32.76,
+        "mean_leaves_total": 256.0,
+        "mean_nodes_popped": 32.76,
+        "mean_nodes_total": 256.0,
+        "mean_scored_doc_ratio": 0.48736,
+        "mean_scored_documents": 243.68
+      },
+      "metadata": {
+        "bm25_bound_source": "node_term_max_metadata",
+        "hivf_build_ms": 13.492300524376333,
+        "layout_metadata": {
+          "active_documents": 500,
+          "effective_term_family_buckets": 16,
+          "explicit_membership_ratio": 0.56,
+          "family_bucket_count_used": 16,
+          "family_entropy": 3.9425559234868564,
+          "kept_explicit_labels": 240,
+          "largest_family_bucket_size": 23,
+          "largest_shard_ratio": 0.046,
+          "largest_shard_size": 23,
+          "membership_duplication_ratio": 1.0,
+          "normalized_family_entropy": 0.9856389808717141,
+          "query_label_boost": 4.0,
+          "query_label_weight_count": 112,
+          "query_prioritized_kept_labels": 19,
+          "selection_reason": "workload_adaptive_query_label_priority",
+          "target_max_family_bucket_size": 22,
+          "top_query_prioritized_labels": [
+            "body:free",
+            "body:affleck",
+            "body:answer",
+            "body:campaign",
+            "body:creativity",
+            "body:estate",
+            "body:hate",
+            "body:science",
+            "body:5",
+            "body:cause",
+            "body:comments",
+            "body:followers",
+            "body:effects",
+            "body:important",
+            "body:website",
+            "body:4"
+          ],
+          "total_shard_memberships": 500,
+          "unique_candidate_labels": 460
+        },
+        "max_query_layout_build_ms": 0.0,
+        "max_tree_count": 256,
+        "mean_leaves_total": 256.0,
+        "mean_nodes_total": 256.0,
+        "mean_query_layout_build_ms": 0.0,
+        "mean_tree_count": 256.0,
+        "normalization": "fixed_monotonic",
+        "static_build_and_metadata_ms": 22.479332983493805,
+        "tree_doc_counts": [
+          {
+            "docs": 8,
+            "label": "__family_000"
+          },
+          {
+            "docs": 12,
+            "label": "__family_001"
+          },
+          {
+            "docs": 17,
+            "label": "__family_002"
+          },
+          {
+            "docs": 23,
+            "label": "__family_003"
+          },
+          {
+            "docs": 15,
+            "label": "__family_004"
+          },
+          {
+            "docs": 17,
+            "label": "__family_005"
+          },
+          {
+            "docs": 14,
+            "label": "__family_006"
+          },
+          {
+            "docs": 14,
+            "label": "__family_007"
+          },
+          {
+            "docs": 10,
+            "label": "__family_008"
+          },
+          {
+            "docs": 21,
+            "label": "__family_009"
+          },
+          {
+            "docs": 14,
+            "label": "__family_010"
+          },
+          {
+            "docs": 11,
+            "label": "__family_011"
+          },
+          {
+            "docs": 12,
+            "label": "__family_012"
+          },
+          {
+            "docs": 10,
+            "label": "__family_013"
+          },
+          {
+            "docs": 10,
+            "label": "__family_014"
+          },
+          {
+            "docs": 12,
+            "label": "__family_015"
+          }
+        ],
+        "vector_bound_source": "centroid_radius"
+      },
+      "quality": {
+        "boundary_miss_count": 0.0,
+        "candidate_count": 243.68,
+        "mean_rank_displacement": 0.0,
+        "ndcg_at_k": 1.0,
+        "oracle_miss_count": 0.0,
+        "queries_with_misses": 0,
+        "recall_at_k": 1.0,
+        "topk_overlap": 1.0,
+        "worst_recall_at_k": 1.0
+      },
+      "queries": {
+        "beir_quora_1": {
+          "duplicate_documents": 0,
+          "elapsed_ms": 12.82041595550254,
+          "leaves_opened": 29,
+          "nodes_popped": 29,
+          "quality": {
+            "boundary_miss_count": 0,
+            "boundary_miss_ids": [],
+            "candidate_count": 242,
+            "mean_rank_displacement": 0.0,
+            "ndcg_at_k": 1.0,
+            "oracle_ids": [
+              313,
+              93,
+              431,
+              41,
+              48,
+              432,
+              330,
+              314,
+              285,
+              315
+            ],
+            "oracle_miss_count": 0,
+            "recall_at_k": 1.0,
+            "returned_ids": [
+              313,
+              93,
+              431,
+              41,
+              48,
+              432,
+              330,
+              314,
+              285,
+              315
+            ],
+            "topk_overlap": 1.0
+          },
+          "scored_documents": 242,
+          "stop_reason": "hivf_hybrid_bound_certified"
+        },
+        "beir_quora_10": {
+          "duplicate_documents": 0,
+          "elapsed_ms": 13.896915945224464,
+          "leaves_opened": 56,
+          "nodes_popped": 56,
+          "quality": {
+            "boundary_miss_count": 0,
+            "boundary_miss_ids": [],
+            "candidate_count": 267,
+            "mean_rank_displacement": 0.0,
+            "ndcg_at_k": 1.0,
+            "oracle_ids": [
+              398,
+              315,
+              59,
+              74,
+              13,
+              61,
+              369,
+              45,
+              60,
+              345
+            ],
+            "oracle_miss_count": 0,
+            "recall_at_k": 1.0,
+            "returned_ids": [
+              398,
+              315,
+              59,
+              74,
+              13,
+              61,
+              369,
+              45,
+              60,
+              345
+            ],
+            "topk_overlap": 1.0
+          },
+          "scored_documents": 267,
+          "stop_reason": "hivf_hybrid_bound_certified"
+        },
+        "beir_quora_11": {
+          "duplicate_documents": 0,
+          "elapsed_ms": 12.936958984937519,
+          "leaves_opened": 26,
+          "nodes_popped": 26,
+          "quality": {
+            "boundary_miss_count": 0,
+            "boundary_miss_ids": [],
+            "candidate_count": 235,
+            "mean_rank_displacement": 0.0,
+            "ndcg_at_k": 1.0,
+            "oracle_ids": [
+              399,
+              398,
+              412,
+              411,
+              460,
+              60,
+              486,
+              248,
+              376,
+              487
+            ],
+            "oracle_miss_count": 0,
+            "recall_at_k": 1.0,
+            "returned_ids": [
+              399,
+              398,
+              412,
+              411,
+              460,
+              60,
+              486,
+              248,
+              376,
+              487
+            ],
+            "topk_overlap": 1.0
+          },
+          "scored_documents": 235,
+          "stop_reason": "hivf_hybrid_bound_certified"
+        },
+        "beir_quora_12": {
+          "duplicate_documents": 0,
+          "elapsed_ms": 12.46062497375533,
+          "leaves_opened": 19,
+          "nodes_popped": 19,
+          "quality": {
+            "boundary_miss_count": 0,
+            "boundary_miss_ids": [],
+            "candidate_count": 224,
+            "mean_rank_displacement": 0.0,
+            "ndcg_at_k": 1.0,
+            "oracle_ids": [
+              118,
+              76,
+              482,
+              77,
+              196,
+              58,
+              415,
+              57,
+              157,
+              340
+            ],
+            "oracle_miss_count": 0,
+            "recall_at_k": 1.0,
+            "returned_ids": [
+              118,
+              76,
+              482,
+              77,
+              196,
+              58,
+              415,
+              57,
+              157,
+              340
+            ],
+            "topk_overlap": 1.0
+          },
+          "scored_documents": 224,
+          "stop_reason": "hivf_hybrid_bound_certified"
+        },
+        "beir_quora_13": {
+          "duplicate_documents": 0,
+          "elapsed_ms": 13.004167005419731,
+          "leaves_opened": 26,
+          "nodes_popped": 26,
+          "quality": {
+            "boundary_miss_count": 0,
+            "boundary_miss_ids": [],
+            "candidate_count": 237,
+            "mean_rank_displacement": 0.0,
+            "ndcg_at_k": 1.0,
+            "oracle_ids": [
+              131,
+              15,
+              468,
+              429,
+              281,
+              390,
+              389,
+              73,
+              72,
+              361
+            ],
+            "oracle_miss_count": 0,
+            "recall_at_k": 1.0,
+            "returned_ids": [
+              131,
+              15,
+              468,
+              429,
+              281,
+              390,
+              389,
+              73,
+              72,
+              361
+            ],
+            "topk_overlap": 1.0
+          },
+          "scored_documents": 237,
+          "stop_reason": "hivf_hybrid_bound_certified"
+        },
+        "beir_quora_14": {
+          "duplicate_documents": 0,
+          "elapsed_ms": 13.347333995625377,
+          "leaves_opened": 23,
+          "nodes_popped": 23,
+          "quality": {
+            "boundary_miss_count": 0,
+            "boundary_miss_ids": [],
+            "candidate_count": 232,
+            "mean_rank_displacement": 0.0,
+            "ndcg_at_k": 1.0,
+            "oracle_ids": [
+              404,
+              348,
+              384,
+              349,
+              313,
+              191,
+              255,
+              265,
+              65,
+              163
+            ],
+            "oracle_miss_count": 0,
+            "recall_at_k": 1.0,
+            "returned_ids": [
+              404,
+              348,
+              384,
+              349,
+              313,
+              191,
+              255,
+              265,
+              65,
+              163
+            ],
+            "topk_overlap": 1.0
+          },
+          "scored_documents": 232,
+          "stop_reason": "hivf_hybrid_bound_certified"
+        },
+        "beir_quora_15": {
+          "duplicate_documents": 0,
+          "elapsed_ms": 16.00466697709635,
+          "leaves_opened": 85,
+          "nodes_popped": 85,
+          "quality": {
+            "boundary_miss_count": 0,
+            "boundary_miss_ids": [],
+            "candidate_count": 309,
+            "mean_rank_displacement": 0.0,
+            "ndcg_at_k": 1.0,
+            "oracle_ids": [
+              459,
+              460,
+              113,
+              148,
+              59,
+              462,
+              149,
+              201,
+              401,
+              24
+            ],
+            "oracle_miss_count": 0,
+            "recall_at_k": 1.0,
+            "returned_ids": [
+              459,
+              460,
+              113,
+              148,
+              59,
+              462,
+              149,
+              201,
+              401,
+              24
+            ],
+            "topk_overlap": 1.0
+          },
+          "scored_documents": 309,
+          "stop_reason": "hivf_hybrid_bound_certified"
+        },
+        "beir_quora_16": {
+          "duplicate_documents": 0,
+          "elapsed_ms": 12.192457972560078,
+          "leaves_opened": 23,
+          "nodes_popped": 23,
+          "quality": {
+            "boundary_miss_count": 0,
+            "boundary_miss_ids": [],
+            "candidate_count": 233,
+            "mean_rank_displacement": 0.0,
+            "ndcg_at_k": 1.0,
+            "oracle_ids": [
+              429,
+              145,
+              430,
+              375,
+              5,
+              119,
+              26,
+              131,
+              25,
+              209
+            ],
+            "oracle_miss_count": 0,
+            "recall_at_k": 1.0,
+            "returned_ids": [
+              429,
+              145,
+              430,
+              375,
+              5,
+              119,
+              26,
+              131,
+              25,
+              209
+            ],
+            "topk_overlap": 1.0
+          },
+          "scored_documents": 233,
+          "stop_reason": "hivf_hybrid_bound_certified"
+        },
+        "beir_quora_17": {
+          "duplicate_documents": 0,
+          "elapsed_ms": 12.936374987475574,
+          "leaves_opened": 22,
+          "nodes_popped": 22,
+          "quality": {
+            "boundary_miss_count": 0,
+            "boundary_miss_ids": [],
+            "candidate_count": 228,
+            "mean_rank_displacement": 0.0,
+            "ndcg_at_k": 1.0,
+            "oracle_ids": [
+              313,
+              69,
+              388,
+              291,
+              68,
+              310,
+              139,
+              315,
+              432,
+              431
+            ],
+            "oracle_miss_count": 0,
+            "recall_at_k": 1.0,
+            "returned_ids": [
+              313,
+              69,
+              388,
+              291,
+              68,
+              310,
+              139,
+              315,
+              432,
+              431
+            ],
+            "topk_overlap": 1.0
+          },
+          "scored_documents": 228,
+          "stop_reason": "hivf_hybrid_bound_certified"
+        },
+        "beir_quora_18": {
+          "duplicate_documents": 0,
+          "elapsed_ms": 11.810416996013373,
+          "leaves_opened": 22,
+          "nodes_popped": 22,
+          "quality": {
+            "boundary_miss_count": 0,
+            "boundary_miss_ids": [],
+            "candidate_count": 230,
+            "mean_rank_displacement": 0.0,
+            "ndcg_at_k": 1.0,
+            "oracle_ids": [
+              236,
+              235,
+              259,
+              320,
+              287,
+              497,
+              22,
+              115,
+              461,
+              114
+            ],
+            "oracle_miss_count": 0,
+            "recall_at_k": 1.0,
+            "returned_ids": [
+              236,
+              235,
+              259,
+              320,
+              287,
+              497,
+              22,
+              115,
+              461,
+              114
+            ],
+            "topk_overlap": 1.0
+          },
+          "scored_documents": 230,
+          "stop_reason": "hivf_hybrid_bound_certified"
+        },
+        "beir_quora_19": {
+          "duplicate_documents": 0,
+          "elapsed_ms": 13.430375023745,
+          "leaves_opened": 34,
+          "nodes_popped": 34,
+          "quality": {
+            "boundary_miss_count": 0,
+            "boundary_miss_ids": [],
+            "candidate_count": 249,
+            "mean_rank_displacement": 0.0,
+            "ndcg_at_k": 1.0,
+            "oracle_ids": [
+              170,
+              171,
+              208,
+              491,
+              23,
+              312,
+              319,
+              493,
+              340,
+              275
+            ],
+            "oracle_miss_count": 0,
+            "recall_at_k": 1.0,
+            "returned_ids": [
+              170,
+              171,
+              208,
+              491,
+              23,
+              312,
+              319,
+              493,
+              340,
+              275
+            ],
+            "topk_overlap": 1.0
+          },
+          "scored_documents": 249,
+          "stop_reason": "hivf_hybrid_bound_certified"
+        },
+        "beir_quora_2": {
+          "duplicate_documents": 0,
+          "elapsed_ms": 12.900708010420203,
+          "leaves_opened": 30,
+          "nodes_popped": 30,
+          "quality": {
+            "boundary_miss_count": 0,
+            "boundary_miss_ids": [],
+            "candidate_count": 244,
+            "mean_rank_displacement": 0.0,
+            "ndcg_at_k": 1.0,
+            "oracle_ids": [
+              371,
+              157,
+              358,
+              427,
+              334,
+              491,
+              386,
+              109,
+              344,
+              44
+            ],
+            "oracle_miss_count": 0,
+            "recall_at_k": 1.0,
+            "returned_ids": [
+              371,
+              157,
+              358,
+              427,
+              334,
+              491,
+              386,
+              109,
+              344,
+              44
+            ],
+            "topk_overlap": 1.0
+          },
+          "scored_documents": 244,
+          "stop_reason": "hivf_hybrid_bound_certified"
+        },
+        "beir_quora_20": {
+          "duplicate_documents": 0,
+          "elapsed_ms": 12.049665965605527,
+          "leaves_opened": 28,
+          "nodes_popped": 28,
+          "quality": {
+            "boundary_miss_count": 0,
+            "boundary_miss_ids": [],
+            "candidate_count": 240,
+            "mean_rank_displacement": 0.0,
+            "ndcg_at_k": 1.0,
+            "oracle_ids": [
+              218,
+              89,
+              252,
+              53,
+              245,
+              69,
+              238,
+              247,
+              333,
+              268
+            ],
+            "oracle_miss_count": 0,
+            "recall_at_k": 1.0,
+            "returned_ids": [
+              218,
+              89,
+              252,
+              53,
+              245,
+              69,
+              238,
+              247,
+              333,
+              268
+            ],
+            "topk_overlap": 1.0
+          },
+          "scored_documents": 240,
+          "stop_reason": "hivf_hybrid_bound_certified"
+        },
+        "beir_quora_21": {
+          "duplicate_documents": 0,
+          "elapsed_ms": 12.300792033784091,
+          "leaves_opened": 27,
+          "nodes_popped": 27,
+          "quality": {
+            "boundary_miss_count": 0,
+            "boundary_miss_ids": [],
+            "candidate_count": 238,
+            "mean_rank_displacement": 0.0,
+            "ndcg_at_k": 1.0,
+            "oracle_ids": [
+              23,
+              24,
+              91,
+              274,
+              493,
+              430,
+              307,
+              432,
+              117,
+              154
+            ],
+            "oracle_miss_count": 0,
+            "recall_at_k": 1.0,
+            "returned_ids": [
+              23,
+              24,
+              91,
+              274,
+              493,
+              430,
+              307,
+              432,
+              117,
+              154
+            ],
+            "topk_overlap": 1.0
+          },
+          "scored_documents": 238,
+          "stop_reason": "hivf_hybrid_bound_certified"
+        },
+        "beir_quora_22": {
+          "duplicate_documents": 0,
+          "elapsed_ms": 13.299125013872981,
+          "leaves_opened": 26,
+          "nodes_popped": 26,
+          "quality": {
+            "boundary_miss_count": 0,
+            "boundary_miss_ids": [],
+            "candidate_count": 236,
+            "mean_rank_displacement": 0.0,
+            "ndcg_at_k": 1.0,
+            "oracle_ids": [
+              435,
+              436,
+              258,
+              127,
+              481,
+              217,
+              126,
+              257,
+              274,
+              430
+            ],
+            "oracle_miss_count": 0,
+            "recall_at_k": 1.0,
+            "returned_ids": [
+              435,
+              436,
+              258,
+              127,
+              481,
+              217,
+              126,
+              257,
+              274,
+              430
+            ],
+            "topk_overlap": 1.0
+          },
+          "scored_documents": 236,
+          "stop_reason": "hivf_hybrid_bound_certified"
+        },
+        "beir_quora_23": {
+          "duplicate_documents": 0,
+          "elapsed_ms": 12.872707971837372,
+          "leaves_opened": 26,
+          "nodes_popped": 26,
+          "quality": {
+            "boundary_miss_count": 0,
+            "boundary_miss_ids": [],
+            "candidate_count": 235,
+            "mean_rank_displacement": 0.0,
+            "ndcg_at_k": 1.0,
+            "oracle_ids": [
+              5,
+              196,
+              168,
+              449,
+              169,
+              91,
+              229,
+              7,
+              22,
+              437
+            ],
+            "oracle_miss_count": 0,
+            "recall_at_k": 1.0,
+            "returned_ids": [
+              5,
+              196,
+              168,
+              449,
+              169,
+              91,
+              229,
+              7,
+              22,
+              437
+            ],
+            "topk_overlap": 1.0
+          },
+          "scored_documents": 235,
+          "stop_reason": "hivf_hybrid_bound_certified"
+        },
+        "beir_quora_24": {
+          "duplicate_documents": 0,
+          "elapsed_ms": 12.451249989680946,
+          "leaves_opened": 26,
+          "nodes_popped": 26,
+          "quality": {
+            "boundary_miss_count": 0,
+            "boundary_miss_ids": [],
+            "candidate_count": 239,
+            "mean_rank_displacement": 0.0,
+            "ndcg_at_k": 1.0,
+            "oracle_ids": [
+              60,
+              264,
+              223,
+              384,
+              290,
+              254,
+              294,
+              295,
+              369,
+              64
+            ],
+            "oracle_miss_count": 0,
+            "recall_at_k": 1.0,
+            "returned_ids": [
+              60,
+              264,
+              223,
+              384,
+              290,
+              254,
+              294,
+              295,
+              369,
+              64
+            ],
+            "topk_overlap": 1.0
+          },
+          "scored_documents": 239,
+          "stop_reason": "hivf_hybrid_bound_certified"
+        },
+        "beir_quora_25": {
+          "duplicate_documents": 0,
+          "elapsed_ms": 12.224334001075476,
+          "leaves_opened": 22,
+          "nodes_popped": 22,
+          "quality": {
+            "boundary_miss_count": 0,
+            "boundary_miss_ids": [],
+            "candidate_count": 227,
+            "mean_rank_displacement": 0.0,
+            "ndcg_at_k": 1.0,
+            "oracle_ids": [
+              220,
+              128,
+              219,
+              427,
+              430,
+              394,
+              20,
+              47,
+              126,
+              129
+            ],
+            "oracle_miss_count": 0,
+            "recall_at_k": 1.0,
+            "returned_ids": [
+              220,
+              128,
+              219,
+              427,
+              430,
+              394,
+              20,
+              47,
+              126,
+              129
+            ],
+            "topk_overlap": 1.0
+          },
+          "scored_documents": 227,
+          "stop_reason": "hivf_hybrid_bound_certified"
+        },
+        "beir_quora_3": {
+          "duplicate_documents": 0,
+          "elapsed_ms": 13.018375029787421,
+          "leaves_opened": 31,
+          "nodes_popped": 31,
+          "quality": {
+            "boundary_miss_count": 0,
+            "boundary_miss_ids": [],
+            "candidate_count": 240,
+            "mean_rank_displacement": 0.0,
+            "ndcg_at_k": 1.0,
+            "oracle_ids": [
+              372,
+              275,
+              350,
+              389,
+              193,
+              341,
+              202,
+              239,
+              201,
+              95
+            ],
+            "oracle_miss_count": 0,
+            "recall_at_k": 1.0,
+            "returned_ids": [
+              372,
+              275,
+              350,
+              389,
+              193,
+              341,
+              202,
+              239,
+              201,
+              95
+            ],
+            "topk_overlap": 1.0
+          },
+          "scored_documents": 240,
+          "stop_reason": "hivf_hybrid_bound_certified"
+        },
+        "beir_quora_4": {
+          "duplicate_documents": 0,
+          "elapsed_ms": 13.272583950310946,
+          "leaves_opened": 25,
+          "nodes_popped": 25,
+          "quality": {
+            "boundary_miss_count": 0,
+            "boundary_miss_ids": [],
+            "candidate_count": 234,
+            "mean_rank_displacement": 0.0,
+            "ndcg_at_k": 1.0,
+            "oracle_ids": [
+              391,
+              172,
+              173,
+              22,
+              188,
+              160,
+              140,
+              186,
+              366,
+              115
+            ],
+            "oracle_miss_count": 0,
+            "recall_at_k": 1.0,
+            "returned_ids": [
+              391,
+              172,
+              173,
+              22,
+              188,
+              160,
+              140,
+              186,
+              366,
+              115
+            ],
+            "topk_overlap": 1.0
+          },
+          "scored_documents": 234,
+          "stop_reason": "hivf_hybrid_bound_certified"
+        },
+        "beir_quora_5": {
+          "duplicate_documents": 0,
+          "elapsed_ms": 17.777999979443848,
+          "leaves_opened": 114,
+          "nodes_popped": 114,
+          "quality": {
+            "boundary_miss_count": 0,
+            "boundary_miss_ids": [],
+            "candidate_count": 333,
+            "mean_rank_displacement": 0.0,
+            "ndcg_at_k": 1.0,
+            "oracle_ids": [
+              410,
+              133,
+              163,
+              222,
+              315,
+              386,
+              230,
+              107,
+              197,
+              484
+            ],
+            "oracle_miss_count": 0,
+            "recall_at_k": 1.0,
+            "returned_ids": [
+              410,
+              133,
+              163,
+              222,
+              315,
+              386,
+              230,
+              107,
+              197,
+              484
+            ],
+            "topk_overlap": 1.0
+          },
+          "scored_documents": 333,
+          "stop_reason": "hivf_hybrid_bound_certified"
+        },
+        "beir_quora_6": {
+          "duplicate_documents": 0,
+          "elapsed_ms": 13.092499983031303,
+          "leaves_opened": 25,
+          "nodes_popped": 25,
+          "quality": {
+            "boundary_miss_count": 0,
+            "boundary_miss_ids": [],
+            "candidate_count": 234,
+            "mean_rank_displacement": 0.0,
+            "ndcg_at_k": 1.0,
+            "oracle_ids": [
+              427,
+              20,
+              430,
+              390,
+              394,
+              274,
+              435,
+              389,
+              127,
+              436
+            ],
+            "oracle_miss_count": 0,
+            "recall_at_k": 1.0,
+            "returned_ids": [
+              427,
+              20,
+              430,
+              390,
+              394,
+              274,
+              435,
+              389,
+              127,
+              436
+            ],
+            "topk_overlap": 1.0
+          },
+          "scored_documents": 234,
+          "stop_reason": "hivf_hybrid_bound_certified"
+        },
+        "beir_quora_7": {
+          "duplicate_documents": 0,
+          "elapsed_ms": 13.130290957633406,
+          "leaves_opened": 25,
+          "nodes_popped": 25,
+          "quality": {
+            "boundary_miss_count": 0,
+            "boundary_miss_ids": [],
+            "candidate_count": 237,
+            "mean_rank_displacement": 0.0,
+            "ndcg_at_k": 1.0,
+            "oracle_ids": [
+              314,
+              431,
+              36,
+              432,
+              459,
+              17,
+              490,
+              18,
+              381,
+              111
+            ],
+            "oracle_miss_count": 0,
+            "recall_at_k": 1.0,
+            "returned_ids": [
+              314,
+              431,
+              36,
+              432,
+              459,
+              17,
+              490,
+              18,
+              381,
+              111
+            ],
+            "topk_overlap": 1.0
+          },
+          "scored_documents": 237,
+          "stop_reason": "hivf_hybrid_bound_certified"
+        },
+        "beir_quora_8": {
+          "duplicate_documents": 0,
+          "elapsed_ms": 12.365542002953589,
+          "leaves_opened": 20,
+          "nodes_popped": 20,
+          "quality": {
+            "boundary_miss_count": 0,
+            "boundary_miss_ids": [],
+            "candidate_count": 226,
+            "mean_rank_displacement": 0.0,
+            "ndcg_at_k": 1.0,
+            "oracle_ids": [
+              185,
+              184,
+              115,
+              206,
+              458,
+              406,
+              118,
+              68,
+              332,
+              407
+            ],
+            "oracle_miss_count": 0,
+            "recall_at_k": 1.0,
+            "returned_ids": [
+              185,
+              184,
+              115,
+              206,
+              458,
+              406,
+              118,
+              68,
+              332,
+              407
+            ],
+            "topk_overlap": 1.0
+          },
+          "scored_documents": 226,
+          "stop_reason": "hivf_hybrid_bound_certified"
+        },
+        "beir_quora_9": {
+          "duplicate_documents": 0,
+          "elapsed_ms": 13.209708034992218,
+          "leaves_opened": 29,
+          "nodes_popped": 29,
+          "quality": {
+            "boundary_miss_count": 0,
+            "boundary_miss_ids": [],
+            "candidate_count": 243,
+            "mean_rank_displacement": 0.0,
+            "ndcg_at_k": 1.0,
+            "oracle_ids": [
+              44,
+              304,
+              358,
+              16,
+              43,
+              208,
+              227,
+              345,
+              163,
+              228
+            ],
+            "oracle_miss_count": 0,
+            "recall_at_k": 1.0,
+            "returned_ids": [
+              44,
+              304,
+              358,
+              16,
+              43,
+              208,
+              227,
+              345,
+              163,
+              228
+            ],
+            "topk_overlap": 1.0
+          },
+          "scored_documents": 243,
+          "stop_reason": "hivf_hybrid_bound_certified"
+        }
+      },
+      "query_ms": {
+        "count": 25,
+        "mean_ms": 13.152251669671386,
+        "p50_ms": 12.936958984937519,
+        "p95_ms": 15.583116770721965,
+        "p99_ms": 17.352400058880445,
+        "qps": 76.03260834081844
+      }
+    }
+  ],
+  "created_at_unix": 1777256032.267688,
+  "dataset": {
+    "active_documents": 500,
+    "categories": [
+      "beir:quora"
+    ],
+    "deleted_documents": 0,
+    "documents": 500,
+    "has_filters": false,
+    "has_lexical_queries": true,
+    "has_qrels": false,
+    "has_vector_queries": true,
+    "name": "beir-quora-bge-m3",
+    "queries": 25,
+    "vector_dim": 1024,
+    "vector_metric": "l2",
+    "year_max": 2024,
+    "year_min": 2020
+  },
+  "elapsed_ms": 356.4796250429936,
+  "git_branch": "bm25v",
+  "git_commit": "b43e354f861a52072b3b93a8442c16ec5d28b0ce",
+  "platform": {
+    "machine": "arm64",
+    "processor": "arm",
+    "python": "3.14.4",
+    "release": "25.5.0",
+    "system": "Darwin"
+  },
+  "run_id": "aebf5558-a7ed-4b00-9aa4-ebab522d734d"
+}

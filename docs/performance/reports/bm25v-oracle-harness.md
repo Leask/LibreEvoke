@@ -703,6 +703,51 @@ layout work should keep adaptive disjoint field/term-family ownership as the
 default and only revisit overlap if membership becomes query-aware or
 selective enough to avoid frontier inflation.
 
+Query-aware scheduler and workload-aware allocator probes:
+
+```bash
+python3 scripts/benchmark_bm25v_hivf_hybrid.py \
+  --fixture-docs /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard_5k/beir-scifact-bge-m3/docs.jsonl \
+  --fixture-queries /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard_5k/beir-scifact-bge-m3/queries.jsonl \
+  --docs 5000 \
+  --query-limit 25 \
+  --configs 32x3x8 \
+  --iterations 2 \
+  --hivf-bound-mode centroid_radius \
+  --layout-mode workload_adaptive_field_term_family_hivf \
+  --query-label-boost 8 \
+  --term-shards 256 \
+  --source-scheduler-mode fused_upper \
+  --repeats 1 \
+  --output docs/performance/data/diagnostics/bm25v-hivf-hybrid-scifact-bge-m3-5k-workload_boost8-current.json
+```
+
+SciFact+BGE-M3 5k query-aware results:
+
+| variant | scheduler | mean scored docs | leaves opened | nodes popped | mean latency |
+| --- | --- | ---: | ---: | ---: | ---: |
+| adaptive allocator | `fused_upper` | `1206.5 / 5000` | `138.3` | `234.3` | `105.53 ms` |
+| adaptive allocator | `query_match_first` | `1206.5 / 5000` | `138.3` | `234.3` | `128.09 ms` |
+| workload allocator, boost `4` | `fused_upper` | `1204.4 / 5000` | `137.0` | `233.0` | `104.94 ms` |
+| workload allocator, boost `8` | `fused_upper` | `1173.5 / 5000` | `135.3` | `232.3` | `101.18 ms` |
+| workload allocator, boost `16` | `fused_upper` | `1173.5 / 5000` | `135.3` | `232.3` | `103.41 ms` |
+
+Cross-BEIR 500-document query-aware results:
+
+| dataset | adaptive fused scored docs | workload boost `8` scored docs | adaptive query-match scored docs | adaptive fused latency | workload boost `8` latency |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| FiQA | `271.6 / 500` | `269.9 / 500` | `272.2 / 500` | `16.40 ms` | `16.77 ms` |
+| Quora | `234.5 / 500` | `235.0 / 500` | `240.2 / 500` | `12.53 ms` | `12.33 ms` |
+| SciDocs | `270.8 / 500` | `271.2 / 500` | `270.9 / 500` | `17.78 ms` | `17.31 ms` |
+| SciFact | `263.4 / 500` | `263.3 / 500` | `263.4 / 500` | `17.58 ms` | `18.42 ms` |
+
+All runs preserve recall `1.0000` and certification failure count `0`.
+`query_match_first` is a negative result: it does not tighten the certified
+bound and often only adds priority/certification overhead. The workload-aware
+allocator is more promising but still small; boost `8` is the best current 5k
+point, while cross-BEIR improvements are mixed. Keep it as an optional
+generation-build heuristic, not the default product layout.
+
 Term-family residual cross-checks on 500-document BEIR+BGE-M3 slices:
 
 | dataset | family buckets | mean scored docs | mean latency |
@@ -1272,6 +1317,10 @@ path without changing the existing BM25 access method:
 - investigate field/term-aware shard directories as first-class generation
   metadata, because the hybrid oracle shows vector-only hIVF layout is not
   sufficient for RAG-style fused top-k;
+- keep adaptive disjoint field/term-family allocation as the current default
+  storage-shaped layout; workload-aware label selection can remain an optional
+  build-time heuristic, but naive bounded overlap and query-match-first
+  scheduling are diagnostic-only until they show stronger pruning evidence;
 - preserve the current static term-shard and query-field-term oracle
   benchmarks as acceptance tests for the next physical layout;
 - treat simple L2-clustered ordering and smaller scalar-code AABB blocks as

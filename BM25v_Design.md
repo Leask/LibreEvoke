@@ -1057,6 +1057,23 @@ There are two executor shapes:
   scored set close to a full scan. Overlap should only return if it becomes
   query-aware or label-selective enough to avoid doubling the candidate
   frontier.
+- the follow-up query-aware exploration separates two new ideas. First,
+  `query_match_first` changes source scheduling priority to open exact
+  field/term label shards before other frontier nodes while preserving the same
+  max-fused-upper certification rule. It is exact-safe, but it is not a win:
+  on SciFact 5k it opens and scores the same `1206.5 / 5000` documents as
+  `fused_upper` while increasing latency from about `105.5ms` to `128.1ms`.
+  Cross-BEIR slices show the same pattern or only noise-level changes. This
+  means simple priority reshuffling is not enough; the physical layout must
+  make the fused bound tighter, not merely visit query-labelled shards earlier.
+  Second, `workload_adaptive_field_term_family_hivf` keeps disjoint ownership
+  but lets a query distribution influence which labels stay explicit. With a
+  `query_label_boost` of `8`, SciFact 5k improves from `1206.5` to `1173.5`
+  scored docs with recall `1.0`. The cross-BEIR 500-document slices are mixed
+  and mostly small: FiQA improves slightly, Quora and SciFact are roughly flat,
+  and SciDocs regresses slightly. This is a useful allocator signal, but not
+  strong enough to replace the pure generation-statistics allocator as the
+  default.
 
 The current storage tradeoff points toward 256-level scalar quantization as
 the first default: on 960-dimensional GIST vectors it uses about `960B` per row
@@ -1164,6 +1181,12 @@ certificate source.
   telemetry. The probe is exact-safe, but current benchmark evidence marks it
   as non-default because duplicate memberships expand the exact scoring
   frontier.
+- Add query-aware scheduler and workload-aware allocator diagnostics. V1 can
+  now compare fused-upper scheduling against `query_match_first`, and it can
+  choose explicit field/term labels using query-distribution weights. The
+  scheduler variant is currently a negative result; the workload allocator is
+  a small positive signal on 5k SciFact but needs stronger cross-workload
+  evidence before it becomes the default storage allocator.
 - Keep the segment contract reusable outside benchmark orchestration. V1 now
   has a dedicated Python header/layout writer and validator. The validator
   rejects non-canonical offsets for this version, so the next storage prototype
