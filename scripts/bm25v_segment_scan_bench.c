@@ -26,6 +26,8 @@
 #define BM25V_SHARD_FOREST_MAGIC "BM25VF1"
 #define BM25V_SHARD_FOREST_HEADER_BYTES 96U
 #define BM25V_SHARD_FOREST_RECORD_BYTES 56U
+#define BM25V_QUERY_PLAN_MAGIC "BM25VQP1"
+#define BM25V_QUERY_PLAN_HEADER_BYTES 96U
 #define BM25V_HIVF_METADATA_FLAG_LEAF_CONTIGUOUS 1U
 #define BM25V_HIVF_METADATA_FLAG_QUANTIZED_BOXES 2U
 #define BM25V_HIVF_METADATA_FLAG_PIVOT_RANGES 4U
@@ -114,6 +116,31 @@ typedef struct bm25v_shard_forest_record
     uint32_t leaf_count;
 } bm25v_shard_forest_record;
 
+typedef struct bm25v_query_plan_header
+{
+    char magic[8];
+    uint32_t version;
+    uint32_t header_bytes;
+    uint32_t flags;
+    uint32_t reserved32;
+    uint64_t base_records;
+    uint64_t shard_count;
+    uint64_t node_count;
+    uint64_t row_scores_offset;
+    uint64_t node_bm25_upper_offset;
+    uint64_t total_bytes;
+    float vector_weight;
+    float reserved_float;
+    unsigned char reserved[16];
+} bm25v_query_plan_header;
+
+typedef struct query_plan_view
+{
+    bm25v_query_plan_header header;
+    const float *row_scores;
+    const float *node_bm25_upper;
+} query_plan_view;
+
 typedef float (*distance_fn)(
     const uint8_t *code,
     const float *mins,
@@ -138,6 +165,14 @@ typedef struct bench_result
     uint64_t candidate_row_id_xor;
     uint64_t candidate_doc_id_sum;
     uint64_t candidate_doc_id_xor;
+    double mean_nodes_popped;
+    double mean_leaves_opened;
+    double mean_frontier_upper;
+    double mean_topk_threshold;
+    uint64_t certified_count;
+    size_t topk_sample_count;
+    uint64_t topk_sample_doc_ids[BM25V_CANDIDATE_SAMPLE_MAX];
+    float topk_sample_scores[BM25V_CANDIDATE_SAMPLE_MAX];
     size_t candidate_sample_count;
     uint32_t candidate_sample_rows[BM25V_CANDIDATE_SAMPLE_MAX];
     uint64_t candidate_sample_doc_ids[BM25V_CANDIDATE_SAMPLE_MAX];
@@ -149,9 +184,27 @@ typedef struct node_frontier_item
     uint32_t node_id;
 } node_frontier_item;
 
+typedef struct shard_frontier_item
+{
+    float upper;
+    uint32_t shard_index;
+    uint32_t node_id;
+    uint64_t node_upper_offset;
+    uint64_t serial;
+} shard_frontier_item;
+
+typedef struct score_heap_item
+{
+    float score;
+    uint32_t row;
+    uint64_t doc_id;
+} score_heap_item;
+
 typedef struct segment_view
 {
     bm25v_segment_header header;
+    const uint8_t *data;
+    size_t file_size;
     const float *mins;
     const float *steps;
     const float *errors;
@@ -177,6 +230,8 @@ typedef struct segment_view
     const float *hivf_pivot_max_distances;
     bm25v_shard_forest_header shard_forest_header;
     const bm25v_shard_forest_record *shard_forest_records;
+    uint64_t shard_forest_offset;
+    uint64_t shard_forest_bytes;
 } segment_view;
 
 typedef struct row_range
@@ -215,12 +270,16 @@ typedef struct scan_workspace
     float *lowers;
     float *pivot_distances;
     float *topk;
+    shard_frontier_item *shard_frontier;
+    score_heap_item *score_topk;
     size_t frontier_capacity;
     size_t row_capacity;
     size_t range_capacity;
     size_t lower_capacity;
     size_t pivot_capacity;
     size_t topk_capacity;
+    size_t shard_frontier_capacity;
+    size_t score_topk_capacity;
 } scan_workspace;
 
 _Static_assert(
@@ -246,6 +305,11 @@ _Static_assert(
 _Static_assert(
     sizeof(bm25v_shard_forest_record) == BM25V_SHARD_FOREST_RECORD_BYTES,
     "BM25v shard forest record must stay 56 bytes"
+);
+
+_Static_assert(
+    sizeof(bm25v_query_plan_header) == BM25V_QUERY_PLAN_HEADER_BYTES,
+    "BM25v query plan header must stay 96 bytes"
 );
 
 static bool
@@ -451,6 +515,97 @@ parse_subset(
     }
     *count_out = count;
     return subset;
+}
+
+static uint64_t
+shard_forest_node_count(const segment_view *segment)
+{
+    uint64_t total = 0;
+    uint32_t shard;
+
+    if (!segment->has_shard_forest)
+    {
+        return 0;
+    }
+    for (shard = 0; shard < segment->shard_forest_header.shard_count; shard++)
+    {
+        total += segment->shard_forest_records[shard].node_count;
+    }
+    return total;
+}
+
+static query_plan_view
+parse_query_plan(
+    const uint8_t *data,
+    size_t byte_size,
+    const segment_view *segment
+)
+{
+    query_plan_view plan;
+    const bm25v_query_plan_header *header = NULL;
+    uint64_t expected_node_count;
+
+    memset(&plan, 0, sizeof(plan));
+    if (byte_size < BM25V_QUERY_PLAN_HEADER_BYTES)
+    {
+        fprintf(stderr, "query plan file is too small\n");
+        exit(2);
+    }
+    header = (const bm25v_query_plan_header *) data;
+    if (memcmp(header->magic, BM25V_QUERY_PLAN_MAGIC, 8) != 0 ||
+        header->version != 1 ||
+        header->header_bytes != BM25V_QUERY_PLAN_HEADER_BYTES)
+    {
+        fprintf(stderr, "unsupported BM25v query plan header\n");
+        exit(2);
+    }
+    if (!segment->has_shard_forest)
+    {
+        fprintf(stderr, "query plan requires a shard forest segment\n");
+        exit(2);
+    }
+    expected_node_count = shard_forest_node_count(segment);
+    if (header->base_records != segment->header.base_records ||
+        header->shard_count != segment->shard_forest_header.shard_count ||
+        header->node_count != expected_node_count ||
+        header->total_bytes != byte_size)
+    {
+        fprintf(stderr, "query plan shape does not match segment\n");
+        exit(2);
+    }
+    if (header->row_scores_offset != BM25V_QUERY_PLAN_HEADER_BYTES ||
+        header->node_bm25_upper_offset != (
+            header->row_scores_offset +
+            header->base_records * sizeof(float)
+        ) ||
+        header->total_bytes != (
+            header->node_bm25_upper_offset +
+            header->node_count * sizeof(float)
+        ))
+    {
+        fprintf(stderr, "query plan layout is not canonical\n");
+        exit(2);
+    }
+    if (!range_is_valid(
+            byte_size,
+            header->row_scores_offset,
+            header->base_records * sizeof(float)
+        ) ||
+        !range_is_valid(
+            byte_size,
+            header->node_bm25_upper_offset,
+            header->node_count * sizeof(float)
+        ))
+    {
+        fprintf(stderr, "query plan contains invalid offsets\n");
+        exit(2);
+    }
+    plan.header = *header;
+    plan.row_scores = (const float *) (data + header->row_scores_offset);
+    plan.node_bm25_upper = (
+        const float *) (data + header->node_bm25_upper_offset
+    );
+    return plan;
 }
 
 static uint64_t
@@ -832,6 +987,8 @@ parse_shard_forest_metadata(
 
     view->has_shard_forest = true;
     view->shard_forest_header = *header;
+    view->shard_forest_offset = offset;
+    view->shard_forest_bytes = bytes;
     view->shard_forest_records = (const bm25v_shard_forest_record *) (
         data + offset + header->shard_records_offset
     );
@@ -1008,6 +1165,8 @@ parse_segment(const uint8_t *data, size_t file_size)
     }
 
     view.header = *header;
+    view.data = data;
+    view.file_size = file_size;
     view.mins = (const float *) (data + header->mins_offset);
     view.steps = (const float *) (data + header->steps_offset);
     view.errors = (const float *) (data + header->errors_offset);
@@ -1158,22 +1317,28 @@ scan_workspace_init(
     size_t k
 )
 {
-    memset(workspace, 0, sizeof(*workspace));
-    workspace->frontier_capacity = (
+    uint64_t forest_nodes = shard_forest_node_count(segment);
+    uint64_t single_nodes = (
         segment->has_hivf ? segment->hivf_header.node_count : 1
     );
+    uint64_t node_capacity = (
+        forest_nodes > single_nodes ? forest_nodes : single_nodes
+    );
+
+    memset(workspace, 0, sizeof(*workspace));
+    workspace->frontier_capacity = (size_t) node_capacity;
     workspace->row_capacity = (
         segment->has_hivf && segment->hivf_leaf_contiguous ?
         1 : (size_t) segment->header.base_records
     );
-    workspace->range_capacity = (
-        segment->has_hivf ? segment->hivf_header.node_count : 1
-    );
+    workspace->range_capacity = (size_t) node_capacity;
     workspace->lower_capacity = (size_t) segment->header.base_records;
     workspace->pivot_capacity = (
         segment->has_hivf ? segment->hivf_pivot_count : 0
     );
     workspace->topk_capacity = k;
+    workspace->shard_frontier_capacity = (size_t) node_capacity;
+    workspace->score_topk_capacity = k;
     workspace->frontier = checked_malloc(
         workspace->frontier_capacity * sizeof(*workspace->frontier)
     );
@@ -1192,6 +1357,12 @@ scan_workspace_init(
     workspace->topk = checked_malloc(
         workspace->topk_capacity * sizeof(*workspace->topk)
     );
+    workspace->shard_frontier = checked_malloc(
+        workspace->shard_frontier_capacity * sizeof(*workspace->shard_frontier)
+    );
+    workspace->score_topk = checked_malloc(
+        workspace->score_topk_capacity * sizeof(*workspace->score_topk)
+    );
 }
 
 static void
@@ -1203,6 +1374,8 @@ scan_workspace_free(scan_workspace *workspace)
     free(workspace->lowers);
     free(workspace->pivot_distances);
     free(workspace->topk);
+    free(workspace->shard_frontier);
+    free(workspace->score_topk);
     memset(workspace, 0, sizeof(*workspace));
 }
 
@@ -1410,6 +1583,306 @@ frontier_pop(node_frontier_item *items, size_t *count)
         index = smallest;
     }
     return result;
+}
+
+static bool
+shard_frontier_less(
+    const shard_frontier_item *left,
+    const shard_frontier_item *right
+)
+{
+    if (left->upper != right->upper)
+    {
+        return left->upper < right->upper;
+    }
+    return left->serial > right->serial;
+}
+
+static void
+shard_frontier_swap(shard_frontier_item *left, shard_frontier_item *right)
+{
+    shard_frontier_item temp = *left;
+
+    *left = *right;
+    *right = temp;
+}
+
+static void
+shard_frontier_push(
+    shard_frontier_item *items,
+    size_t *count,
+    size_t capacity,
+    shard_frontier_item item
+)
+{
+    size_t index;
+
+    if (*count >= capacity)
+    {
+        fprintf(stderr, "shard forest frontier overflow\n");
+        exit(2);
+    }
+    index = *count;
+    items[index] = item;
+    *count += 1;
+    while (index > 0)
+    {
+        size_t parent = (index - 1) / 2;
+
+        if (!shard_frontier_less(items + parent, items + index))
+        {
+            break;
+        }
+        shard_frontier_swap(items + parent, items + index);
+        index = parent;
+    }
+}
+
+static shard_frontier_item
+shard_frontier_pop(shard_frontier_item *items, size_t *count)
+{
+    shard_frontier_item result = items[0];
+    size_t index = 0;
+
+    *count -= 1;
+    if (*count == 0)
+    {
+        return result;
+    }
+    items[0] = items[*count];
+    for (;;)
+    {
+        size_t left = (index * 2) + 1;
+        size_t right = left + 1;
+        size_t largest = index;
+
+        if (left < *count &&
+            shard_frontier_less(items + largest, items + left))
+        {
+            largest = left;
+        }
+        if (right < *count &&
+            shard_frontier_less(items + largest, items + right))
+        {
+            largest = right;
+        }
+        if (largest == index)
+        {
+            break;
+        }
+        shard_frontier_swap(items + index, items + largest);
+        index = largest;
+    }
+    return result;
+}
+
+static bool
+score_heap_better(const score_heap_item *left, const score_heap_item *right)
+{
+    if (left->score != right->score)
+    {
+        return left->score > right->score;
+    }
+    return left->doc_id < right->doc_id;
+}
+
+static float
+score_topk_threshold(const score_heap_item *items, size_t count)
+{
+    size_t index;
+    size_t worst = 0;
+
+    if (count == 0)
+    {
+        return -INFINITY;
+    }
+    for (index = 1; index < count; index++)
+    {
+        if (score_heap_better(items + worst, items + index))
+        {
+            worst = index;
+        }
+    }
+    return items[worst].score;
+}
+
+static void
+score_topk_push(
+    score_heap_item *items,
+    size_t *count,
+    size_t k,
+    score_heap_item item
+)
+{
+    size_t index;
+    size_t worst = 0;
+
+    if (*count < k)
+    {
+        items[*count] = item;
+        *count += 1;
+        return;
+    }
+    for (index = 1; index < k; index++)
+    {
+        if (score_heap_better(items + worst, items + index))
+        {
+            worst = index;
+        }
+    }
+    if (score_heap_better(&item, items + worst))
+    {
+        items[worst] = item;
+    }
+}
+
+static void
+score_topk_sort(score_heap_item *items, size_t count)
+{
+    size_t i;
+
+    for (i = 0; i < count; i++)
+    {
+        size_t best = i;
+        size_t j;
+
+        for (j = i + 1; j < count; j++)
+        {
+            if (score_heap_better(items + j, items + best))
+            {
+                best = j;
+            }
+        }
+        if (best != i)
+        {
+            score_heap_item temp = items[i];
+
+            items[i] = items[best];
+            items[best] = temp;
+        }
+    }
+}
+
+static float
+fixed_vector_norm_l2(float distance)
+{
+    if (!isfinite(distance))
+    {
+        return 0.0f;
+    }
+    if (distance < 0.0f)
+    {
+        distance = 0.0f;
+    }
+    return 1.0f / (1.0f + distance);
+}
+
+static const bm25v_hivf_header *
+shard_hivf_header(
+    const segment_view *segment,
+    const bm25v_shard_forest_record *record
+)
+{
+    return (const bm25v_hivf_header *) (
+        segment->data + segment->shard_forest_offset + record->hivf_offset
+    );
+}
+
+static const bm25v_hivf_node *
+shard_hivf_nodes(
+    const segment_view *segment,
+    const bm25v_shard_forest_record *record,
+    const bm25v_hivf_header *header
+)
+{
+    return (const bm25v_hivf_node *) (
+        segment->data +
+        segment->shard_forest_offset +
+        record->hivf_offset +
+        header->nodes_offset
+    );
+}
+
+static const uint32_t *
+shard_hivf_child_ids(
+    const segment_view *segment,
+    const bm25v_shard_forest_record *record,
+    const bm25v_hivf_header *header
+)
+{
+    return (const uint32_t *) (
+        segment->data +
+        segment->shard_forest_offset +
+        record->hivf_offset +
+        header->child_ids_offset
+    );
+}
+
+static const float *
+shard_hivf_centroids(
+    const segment_view *segment,
+    const bm25v_shard_forest_record *record,
+    const bm25v_hivf_header *header
+)
+{
+    return (const float *) (
+        segment->data +
+        segment->shard_forest_offset +
+        record->hivf_offset +
+        header->centroids_offset
+    );
+}
+
+static float
+shard_hivf_node_lower_bound(
+    const segment_view *segment,
+    const bm25v_shard_forest_record *record,
+    const bm25v_hivf_header *header,
+    const bm25v_hivf_node *node,
+    const float *query
+)
+{
+    const float *centroids = shard_hivf_centroids(segment, record, header);
+    const float *centroid = (
+        centroids + ((size_t) node->node_id * segment->header.dimensions)
+    );
+    float sum = 0.0f;
+    float distance;
+    size_t dim;
+
+    for (dim = 0; dim < segment->header.dimensions; dim++)
+    {
+        float diff = centroid[dim] - query[dim];
+
+        sum += diff * diff;
+    }
+    distance = sqrtf(sum) - node->radius;
+    return distance > 0.0f ? distance : 0.0f;
+}
+
+static float
+shard_hivf_node_fused_upper(
+    const segment_view *segment,
+    const query_plan_view *plan,
+    const bm25v_shard_forest_record *record,
+    const bm25v_hivf_header *header,
+    const bm25v_hivf_node *node,
+    uint64_t node_upper_offset,
+    const float *query
+)
+{
+    float lower = shard_hivf_node_lower_bound(
+        segment,
+        record,
+        header,
+        node,
+        query
+    );
+    float vector_upper = (
+        plan->header.vector_weight * fixed_vector_norm_l2(lower)
+    );
+    return plan->node_bm25_upper[node_upper_offset + node->node_id] +
+        vector_upper;
 }
 
 static bool
@@ -1753,6 +2226,297 @@ scan_hivf_lower_gate_once(
 }
 
 static bool
+run_shard_forest_query_once(
+    const segment_view *segment,
+    const query_plan_view *plan,
+    const float *query,
+    size_t k,
+    scan_workspace *workspace,
+    size_t *scored_out,
+    size_t *nodes_popped_out,
+    size_t *leaves_opened_out,
+    float *frontier_upper_out,
+    float *topk_threshold_out,
+    double *checksum_out,
+    candidate_stats *stats_out,
+    size_t *topk_count_out
+)
+{
+    shard_frontier_item *frontier = workspace->shard_frontier;
+    score_heap_item *topk = workspace->score_topk;
+    size_t frontier_count = 0;
+    size_t topk_count = 0;
+    size_t scored = 0;
+    size_t nodes_popped = 0;
+    size_t leaves_opened = 0;
+    double checksum = 0.0;
+    uint64_t node_upper_offset = 0;
+    uint64_t serial = 0;
+    uint32_t shard;
+
+    candidate_stats_reset(stats_out);
+    for (shard = 0; shard < segment->shard_forest_header.shard_count; shard++)
+    {
+        const bm25v_shard_forest_record *record = (
+            segment->shard_forest_records + shard
+        );
+        const bm25v_hivf_header *header = shard_hivf_header(segment, record);
+        const bm25v_hivf_node *nodes = shard_hivf_nodes(
+            segment,
+            record,
+            header
+        );
+        uint32_t root_id = header->root_node_id;
+
+        shard_frontier_push(
+            frontier,
+            &frontier_count,
+            workspace->shard_frontier_capacity,
+            (shard_frontier_item) {
+                .upper = shard_hivf_node_fused_upper(
+                    segment,
+                    plan,
+                    record,
+                    header,
+                    nodes + root_id,
+                    node_upper_offset,
+                    query
+                ),
+                .shard_index = shard,
+                .node_id = root_id,
+                .node_upper_offset = node_upper_offset,
+                .serial = serial++,
+            }
+        );
+        node_upper_offset += record->node_count;
+    }
+
+    while (frontier_count > 0)
+    {
+        float threshold = score_topk_threshold(topk, topk_count);
+        shard_frontier_item item = frontier[0];
+        const bm25v_shard_forest_record *record;
+        const bm25v_hivf_header *header;
+        const bm25v_hivf_node *nodes;
+        const bm25v_hivf_node *node;
+        const uint32_t *child_ids;
+        uint32_t i;
+
+        if (topk_count >= k && item.upper < threshold)
+        {
+            *frontier_upper_out = item.upper;
+            *topk_threshold_out = threshold;
+            break;
+        }
+
+        item = shard_frontier_pop(frontier, &frontier_count);
+        record = segment->shard_forest_records + item.shard_index;
+        header = shard_hivf_header(segment, record);
+        nodes = shard_hivf_nodes(segment, record, header);
+        node = nodes + item.node_id;
+        nodes_popped += 1;
+
+        if (node->child_count > 0)
+        {
+            child_ids = shard_hivf_child_ids(segment, record, header);
+            for (i = 0; i < node->child_count; i++)
+            {
+                uint32_t child_id = child_ids[node->child_offset + i];
+
+                shard_frontier_push(
+                    frontier,
+                    &frontier_count,
+                    workspace->shard_frontier_capacity,
+                    (shard_frontier_item) {
+                        .upper = shard_hivf_node_fused_upper(
+                            segment,
+                            plan,
+                            record,
+                            header,
+                            nodes + child_id,
+                            item.node_upper_offset,
+                            query
+                        ),
+                        .shard_index = item.shard_index,
+                        .node_id = child_id,
+                        .node_upper_offset = item.node_upper_offset,
+                        .serial = serial++,
+                    }
+                );
+            }
+            continue;
+        }
+
+        leaves_opened += 1;
+        for (i = 0; i < node->leaf_row_count; i++)
+        {
+            uint32_t row = node->leaf_row_offset + i;
+            float score = plan->row_scores[row];
+            uint64_t doc_id;
+
+            if (!isfinite(score))
+            {
+                continue;
+            }
+            doc_id = segment->doc_ids[row];
+            score_topk_push(
+                topk,
+                &topk_count,
+                k,
+                (score_heap_item) {
+                    .score = score,
+                    .row = row,
+                    .doc_id = doc_id,
+                }
+            );
+            scored += 1;
+            checksum += (double) score + ((double) doc_id * 0.0000001);
+            candidate_stats_add(stats_out, row, doc_id);
+        }
+    }
+    if (topk_count == 0)
+    {
+        return false;
+    }
+    if (frontier_count == 0)
+    {
+        *frontier_upper_out = -INFINITY;
+        *topk_threshold_out = score_topk_threshold(topk, topk_count);
+    }
+    score_topk_sort(topk, topk_count);
+    *scored_out = scored;
+    *nodes_popped_out = nodes_popped;
+    *leaves_opened_out = leaves_opened;
+    *checksum_out = checksum;
+    *topk_count_out = topk_count;
+    return true;
+}
+
+static bool
+run_shard_forest_query_benchmark(
+    const segment_view *segment,
+    const query_plan_view *plan,
+    const float *query,
+    size_t k,
+    size_t warmup,
+    size_t repeats,
+    bench_result *result_out
+)
+{
+    size_t iter;
+    uint64_t started_ns = 0;
+    uint64_t finished_ns = 0;
+    uint64_t total_ns = 0;
+    double total_scored = 0.0;
+    double total_nodes = 0.0;
+    double total_leaves = 0.0;
+    double total_frontier_upper = 0.0;
+    double total_topk_threshold = 0.0;
+    double checksum = 0.0;
+    uint64_t certified_count = 0;
+    candidate_stats last_stats;
+    size_t last_topk_count = 0;
+    scan_workspace workspace;
+
+    memset(result_out, 0, sizeof(*result_out));
+    candidate_stats_reset(&last_stats);
+    scan_workspace_init(&workspace, segment, k);
+
+    for (iter = 0; iter < warmup + repeats; iter++)
+    {
+        size_t scored = 0;
+        size_t nodes_popped = 0;
+        size_t leaves_opened = 0;
+        size_t topk_count = 0;
+        float frontier_upper = -INFINITY;
+        float topk_threshold = -INFINITY;
+        double iter_checksum = 0.0;
+        candidate_stats iter_stats;
+        bool ok;
+
+        if (!mono_now_ns(&started_ns))
+        {
+            scan_workspace_free(&workspace);
+            return false;
+        }
+        ok = run_shard_forest_query_once(
+            segment,
+            plan,
+            query,
+            k,
+            &workspace,
+            &scored,
+            &nodes_popped,
+            &leaves_opened,
+            &frontier_upper,
+            &topk_threshold,
+            &iter_checksum,
+            &iter_stats,
+            &topk_count
+        );
+        if (!ok ||
+            !mono_now_ns(&finished_ns) ||
+            finished_ns < started_ns)
+        {
+            scan_workspace_free(&workspace);
+            return false;
+        }
+        checksum += iter_checksum;
+        if (iter >= warmup)
+        {
+            total_ns += finished_ns - started_ns;
+            total_scored += (double) scored;
+            total_nodes += (double) nodes_popped;
+            total_leaves += (double) leaves_opened;
+            total_frontier_upper += (double) frontier_upper;
+            total_topk_threshold += (double) topk_threshold;
+            if (frontier_upper < topk_threshold)
+            {
+                certified_count += 1;
+            }
+            last_stats = iter_stats;
+            last_topk_count = topk_count;
+        }
+    }
+    result_out->mean_ms = (
+        ((double) total_ns / (double) repeats) / 1000000.0
+    );
+    result_out->mean_candidates = total_scored / (double) repeats;
+    result_out->mean_scan_records = result_out->mean_candidates;
+    result_out->mean_nodes_popped = total_nodes / (double) repeats;
+    result_out->mean_leaves_opened = total_leaves / (double) repeats;
+    result_out->mean_frontier_upper = (
+        total_frontier_upper / (double) repeats
+    );
+    result_out->mean_topk_threshold = (
+        total_topk_threshold / (double) repeats
+    );
+    result_out->certified_count = certified_count;
+    result_out->full_vector_bytes_per_query = (
+        (uint64_t) result_out->mean_candidates *
+        segment->header.full_vector_bytes_per_record
+    );
+    result_out->scan_bytes_per_query = (
+        (uint64_t) result_out->mean_nodes_popped *
+        sizeof(bm25v_hivf_node)
+    );
+    result_out->checksum = checksum;
+    bench_result_set_candidate_stats(result_out, &last_stats);
+    result_out->topk_sample_count = (
+        last_topk_count < BM25V_CANDIDATE_SAMPLE_MAX ?
+        last_topk_count : BM25V_CANDIDATE_SAMPLE_MAX
+    );
+    for (iter = 0; iter < result_out->topk_sample_count; iter++)
+    {
+        result_out->topk_sample_doc_ids[iter] =
+            workspace.score_topk[iter].doc_id;
+        result_out->topk_sample_scores[iter] = workspace.score_topk[iter].score;
+    }
+    scan_workspace_free(&workspace);
+    return true;
+}
+
+static bool
 run_scan_benchmark(
     const segment_view *segment,
     const float *query,
@@ -1780,6 +2544,7 @@ run_scan_benchmark(
     candidate_stats last_stats;
     scan_workspace workspace;
 
+    memset(result_out, 0, sizeof(*result_out));
     candidate_stats_reset(&last_stats);
     scan_workspace_init(&workspace, segment, k);
 
@@ -1948,6 +2713,9 @@ print_result_json(const char *name, const bench_result *result)
         "\"full_vector_bytes_per_query\":%llu,\"checksum\":%.8f,"
         "\"candidate_row_id_sum\":%llu,\"candidate_row_id_xor\":%llu,"
         "\"candidate_doc_id_sum\":%llu,\"candidate_doc_id_xor\":%llu,"
+        "\"mean_nodes_popped\":%.3f,\"mean_leaves_opened\":%.3f,"
+        "\"mean_frontier_upper\":%.8f,\"mean_topk_threshold\":%.8f,"
+        "\"certified_count\":%llu,\"topk_sample_count\":%llu,"
         "\"candidate_sample_count\":%llu,",
         name,
         result->mean_ms,
@@ -1964,8 +2732,33 @@ print_result_json(const char *name, const bench_result *result)
         (unsigned long long) result->candidate_row_id_xor,
         (unsigned long long) result->candidate_doc_id_sum,
         (unsigned long long) result->candidate_doc_id_xor,
+        result->mean_nodes_popped,
+        result->mean_leaves_opened,
+        result->mean_frontier_upper,
+        result->mean_topk_threshold,
+        (unsigned long long) result->certified_count,
+        (unsigned long long) result->topk_sample_count,
         (unsigned long long) result->candidate_sample_count
     );
+    printf("\"topk_sample_doc_ids\":[");
+    for (i = 0; i < result->topk_sample_count; i++)
+    {
+        printf(
+            "%s%llu",
+            i == 0 ? "" : ",",
+            (unsigned long long) result->topk_sample_doc_ids[i]
+        );
+    }
+    printf("],\"topk_sample_scores\":[");
+    for (i = 0; i < result->topk_sample_count; i++)
+    {
+        printf(
+            "%s%.8f",
+            i == 0 ? "" : ",",
+            result->topk_sample_scores[i]
+        );
+    }
+    printf("],");
     printf("\"candidate_sample_rows\":[");
     for (i = 0; i < result->candidate_sample_count; i++)
     {
@@ -1993,10 +2786,12 @@ main(int argc, char **argv)
     uint8_t *segment_data = NULL;
     uint8_t *query_data = NULL;
     uint8_t *subset_data = NULL;
+    uint8_t *query_plan_data = NULL;
     const uint32_t *subset = NULL;
     size_t segment_size = 0;
     size_t query_size = 0;
     size_t subset_size = 0;
+    size_t query_plan_size = 0;
     size_t scan_records = 0;
     size_t k = 10;
     size_t warmup = 3;
@@ -2004,7 +2799,11 @@ main(int argc, char **argv)
     segment_view segment;
     bench_result scalar_result;
     bench_result simd_result;
+    bench_result shard_forest_native_result;
     bool simd_ok = false;
+    bool has_query_plan = false;
+    bool shard_forest_native_ok = false;
+    query_plan_view query_plan;
     const char *scan_mode = "full";
 
     if (argc < 3)
@@ -2012,7 +2811,7 @@ main(int argc, char **argv)
         fprintf(
             stderr,
             "usage: %s SEGMENT.bin QUERY.f32 [k] [warmup] [repeats] "
-            "[subset.u32]\n",
+            "[subset.u32|-] [query-plan.bm25vqp]\n",
             argv[0]
         );
         return 2;
@@ -2041,7 +2840,7 @@ main(int argc, char **argv)
     segment_data = read_entire_file(argv[1], &segment_size);
     segment = parse_segment(segment_data, segment_size);
     scan_records = (size_t) segment.header.base_records;
-    if (argc > 6)
+    if (argc > 6 && strcmp(argv[6], "-") != 0)
     {
         subset_data = read_entire_file(argv[6], &subset_size);
         subset = parse_subset(
@@ -2051,6 +2850,17 @@ main(int argc, char **argv)
             &scan_records
         );
         scan_mode = "subset";
+    }
+    if (argc > 7)
+    {
+        query_plan_data = read_entire_file(argv[7], &query_plan_size);
+        query_plan = parse_query_plan(
+            query_plan_data,
+            query_plan_size,
+            &segment
+        );
+        has_query_plan = true;
+        scan_mode = "shard_forest_native";
     }
     else if (segment.has_hivf)
     {
@@ -2065,6 +2875,24 @@ main(int argc, char **argv)
     {
         fprintf(stderr, "query vector size does not match segment dims\n");
         return 2;
+    }
+
+    if (has_query_plan)
+    {
+        shard_forest_native_ok = run_shard_forest_query_benchmark(
+            &segment,
+            &query_plan,
+            (const float *) query_data,
+            k,
+            warmup,
+            repeats,
+            &shard_forest_native_result
+        );
+        if (!shard_forest_native_ok)
+        {
+            fprintf(stderr, "shard forest native benchmark failed\n");
+            return 1;
+        }
     }
 
     if (!run_scan_benchmark(
@@ -2129,6 +2957,11 @@ main(int argc, char **argv)
         (unsigned long long) repeats
     );
     print_result_json("scalar", &scalar_result);
+    if (has_query_plan)
+    {
+        printf(",");
+        print_result_json("shard_forest_native", &shard_forest_native_result);
+    }
     printf(",\"simd\":{\"available\":%s", simd_ok ? "true" : "false");
 #if BM25V_HAS_NEON
     printf(",\"name\":\"neon\"");
@@ -2145,5 +2978,6 @@ main(int argc, char **argv)
     free(segment_data);
     free(query_data);
     free(subset_data);
+    free(query_plan_data);
     return simd_ok || !BM25V_HAS_NEON ? 0 : 1;
 }

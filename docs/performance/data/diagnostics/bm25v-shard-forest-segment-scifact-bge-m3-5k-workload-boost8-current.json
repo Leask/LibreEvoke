@@ -28,7 +28,7 @@
         "mean_scored_documents": 1173.52
       },
       "metadata": {
-        "layout_build_ms": 1574.1522499592975,
+        "layout_build_ms": 1578.2652079942636,
         "layout_metadata": {
           "active_documents": 5000,
           "effective_term_family_buckets": 128,
@@ -70,11 +70,51 @@
         "mean_leaves_total": 12.74609375,
         "mean_nodes_total": 13.125,
         "mean_tree_count": 256,
+        "native_parity": {
+          "mean_native_leaves_opened": 135.28,
+          "mean_native_ms": 3.1669600000000004,
+          "mean_native_nodes_popped": 232.28,
+          "mean_native_scored_documents": 1173.52,
+          "query_count": 25,
+          "topk_match_count": 25,
+          "topk_match_rate": 1.0,
+          "topk_mismatch_count": 0
+        },
         "native_parse_probe": {
           "bench": "bm25v_segment_scan_c",
           "mean_scan_records": 5000.0,
-          "scalar_mean_ms": 8.585,
-          "scan_mode": "shard_forest_full",
+          "native_certified_count": 1,
+          "native_leaves_opened": 59.0,
+          "native_mean_ms": 3.126,
+          "native_nodes_popped": 156.0,
+          "native_scored_documents": 971.0,
+          "native_topk_doc_ids": [
+            4888,
+            1739,
+            4743,
+            3743,
+            1261,
+            4601,
+            4861,
+            1665,
+            4492,
+            665
+          ],
+          "native_topk_matches_oracle": true,
+          "oracle_topk_doc_ids": [
+            4888,
+            1739,
+            4743,
+            3743,
+            1261,
+            4601,
+            4861,
+            1665,
+            4492,
+            665
+          ],
+          "scalar_mean_ms": 8.891,
+          "scan_mode": "shard_forest_native",
           "shard_count": 256,
           "shard_forest": true
         },
@@ -245,9 +285,42 @@
       },
       "queries": {
         "beir_scifact_1": {
-          "elapsed_ms": 92.0840420294553,
+          "elapsed_ms": 93.9842090010643,
           "frontier_upper_bound": 1.102088428532905,
           "leaves_opened": 59,
+          "native": {
+            "elapsed_ms": 3.126,
+            "frontier_upper_bound": 1.10208845,
+            "leaves_opened": 59.0,
+            "nodes_popped": 156.0,
+            "oracle_topk_doc_ids": [
+              4888,
+              1739,
+              4743,
+              3743,
+              1261,
+              4601,
+              4861,
+              1665,
+              4492,
+              665
+            ],
+            "scored_documents": 971.0,
+            "topk_doc_ids": [
+              4888,
+              1739,
+              4743,
+              3743,
+              1261,
+              4601,
+              4861,
+              1665,
+              4492,
+              665
+            ],
+            "topk_matches_oracle": true,
+            "topk_threshold": 1.10468054
+          },
           "nodes_popped": 156,
           "quality": {
             "boundary_miss_count": 0,
@@ -386,9 +459,42 @@
           ]
         },
         "beir_scifact_10": {
-          "elapsed_ms": 105.6540830177255,
+          "elapsed_ms": 112.61516599915922,
           "frontier_upper_bound": 1.3006163611046073,
           "leaves_opened": 208,
+          "native": {
+            "elapsed_ms": 3.1,
+            "frontier_upper_bound": 1.30061626,
+            "leaves_opened": 208.0,
+            "nodes_popped": 305.0,
+            "oracle_topk_doc_ids": [
+              2892,
+              3652,
+              2489,
+              1731,
+              4218,
+              4702,
+              19,
+              3720,
+              627,
+              3545
+            ],
+            "scored_documents": 1367.0,
+            "topk_doc_ids": [
+              2892,
+              3652,
+              2489,
+              1731,
+              4218,
+              4702,
+              19,
+              3720,
+              627,
+              3545
+            ],
+            "topk_matches_oracle": true,
+            "topk_threshold": 1.30217445
+          },
           "nodes_popped": 305,
           "quality": {
             "boundary_miss_count": 0,
@@ -527,9 +633,42 @@
           ]
         },
         "beir_scifact_11": {
-          "elapsed_ms": 90.94825002830476,
+          "elapsed_ms": 94.99908302677795,
           "frontier_upper_bound": 1.2441471115795668,
           "leaves_opened": 100,
+          "native": {
+            "elapsed_ms": 3.148,
+            "frontier_upper_bound": 1.24414706,
+            "leaves_opened": 100.0,
+            "nodes_popped": 197.0,
+            "oracle_topk_doc_ids": [
+              1392,
+              1031,
+              3915,
+              225,
+              3716,
+              4193,
+              3364,
+              2972,
+              4409,
+              1910
+            ],
+            "scored_documents": 1086.0,
+            "topk_doc_ids": [
+              1392,
+              1031,
+              3915,
+              225,
+              3716,
+              4193,
+              3364,
+              2972,
+              4409,
+              1910
+            ],
+            "topk_matches_oracle": true,
+            "topk_threshold": 1.24536693
+          },
           "nodes_popped": 197,
           "quality": {
             "boundary_miss_count": 0,
@@ -668,9 +807,42 @@
           ]
         },
         "beir_scifact_12": {
-          "elapsed_ms": 97.57470799377188,
+          "elapsed_ms": 105.75216700090095,
           "frontier_upper_bound": 1.3082431682107436,
           "leaves_opened": 134,
+          "native": {
+            "elapsed_ms": 3.311,
+            "frontier_upper_bound": 1.30824327,
+            "leaves_opened": 134.0,
+            "nodes_popped": 231.0,
+            "oracle_topk_doc_ids": [
+              1857,
+              3681,
+              1055,
+              3481,
+              4706,
+              4238,
+              4861,
+              594,
+              106,
+              3503
+            ],
+            "scored_documents": 1176.0,
+            "topk_doc_ids": [
+              1857,
+              3681,
+              1055,
+              3481,
+              4706,
+              4238,
+              4861,
+              594,
+              106,
+              3503
+            ],
+            "topk_matches_oracle": true,
+            "topk_threshold": 1.30944872
+          },
           "nodes_popped": 231,
           "quality": {
             "boundary_miss_count": 0,
@@ -809,9 +981,42 @@
           ]
         },
         "beir_scifact_13": {
-          "elapsed_ms": 105.5152919725515,
+          "elapsed_ms": 110.51133298315108,
           "frontier_upper_bound": 1.3121439701267077,
           "leaves_opened": 152,
+          "native": {
+            "elapsed_ms": 3.224,
+            "frontier_upper_bound": 1.3121438,
+            "leaves_opened": 152.0,
+            "nodes_popped": 249.0,
+            "oracle_topk_doc_ids": [
+              4486,
+              2144,
+              3151,
+              1292,
+              578,
+              2608,
+              202,
+              3308,
+              2646,
+              1658
+            ],
+            "scored_documents": 1223.0,
+            "topk_doc_ids": [
+              4486,
+              2144,
+              3151,
+              1292,
+              578,
+              2608,
+              202,
+              3308,
+              2646,
+              1658
+            ],
+            "topk_matches_oracle": true,
+            "topk_threshold": 1.3126595
+          },
           "nodes_popped": 249,
           "quality": {
             "boundary_miss_count": 0,
@@ -950,9 +1155,42 @@
           ]
         },
         "beir_scifact_14": {
-          "elapsed_ms": 108.52783400332555,
+          "elapsed_ms": 105.01745797228068,
           "frontier_upper_bound": 1.3051889475083787,
           "leaves_opened": 135,
+          "native": {
+            "elapsed_ms": 3.177,
+            "frontier_upper_bound": 1.30518889,
+            "leaves_opened": 135.0,
+            "nodes_popped": 232.0,
+            "oracle_topk_doc_ids": [
+              2144,
+              4486,
+              3151,
+              1292,
+              2608,
+              578,
+              202,
+              1658,
+              2646,
+              3308
+            ],
+            "scored_documents": 1175.0,
+            "topk_doc_ids": [
+              2144,
+              4486,
+              3151,
+              1292,
+              2608,
+              578,
+              202,
+              1658,
+              2646,
+              3308
+            ],
+            "topk_matches_oracle": true,
+            "topk_threshold": 1.30643618
+          },
           "nodes_popped": 232,
           "quality": {
             "boundary_miss_count": 0,
@@ -1091,9 +1329,42 @@
           ]
         },
         "beir_scifact_15": {
-          "elapsed_ms": 118.8056250102818,
+          "elapsed_ms": 112.51000000629574,
           "frontier_upper_bound": 1.2973224359253286,
           "leaves_opened": 171,
+          "native": {
+            "elapsed_ms": 3.518,
+            "frontier_upper_bound": 1.29732239,
+            "leaves_opened": 171.0,
+            "nodes_popped": 268.0,
+            "oracle_topk_doc_ids": [
+              2317,
+              2936,
+              2621,
+              655,
+              4802,
+              461,
+              3314,
+              3914,
+              4655,
+              4956
+            ],
+            "scored_documents": 1268.0,
+            "topk_doc_ids": [
+              2317,
+              2936,
+              2621,
+              655,
+              4802,
+              461,
+              3314,
+              3914,
+              4655,
+              4956
+            ],
+            "topk_matches_oracle": true,
+            "topk_threshold": 1.29876328
+          },
           "nodes_popped": 268,
           "quality": {
             "boundary_miss_count": 0,
@@ -1232,9 +1503,42 @@
           ]
         },
         "beir_scifact_16": {
-          "elapsed_ms": 131.6726669901982,
+          "elapsed_ms": 113.4619580116123,
           "frontier_upper_bound": 1.3093948093271026,
           "leaves_opened": 109,
+          "native": {
+            "elapsed_ms": 3.232,
+            "frontier_upper_bound": 1.30939484,
+            "leaves_opened": 109.0,
+            "nodes_popped": 206.0,
+            "oracle_topk_doc_ids": [
+              1198,
+              3751,
+              3576,
+              2420,
+              2599,
+              3161,
+              2360,
+              4431,
+              4009,
+              2295
+            ],
+            "scored_documents": 1098.0,
+            "topk_doc_ids": [
+              1198,
+              3751,
+              3576,
+              2420,
+              2599,
+              3161,
+              2360,
+              4431,
+              4009,
+              2295
+            ],
+            "topk_matches_oracle": true,
+            "topk_threshold": 1.30967116
+          },
           "nodes_popped": 206,
           "quality": {
             "boundary_miss_count": 0,
@@ -1373,9 +1677,42 @@
           ]
         },
         "beir_scifact_17": {
-          "elapsed_ms": 119.36295795021579,
+          "elapsed_ms": 120.39912503678352,
           "frontier_upper_bound": 1.3581560916813613,
           "leaves_opened": 208,
+          "native": {
+            "elapsed_ms": 3.271,
+            "frontier_upper_bound": 1.35815597,
+            "leaves_opened": 208.0,
+            "nodes_popped": 305.0,
+            "oracle_topk_doc_ids": [
+              346,
+              1579,
+              880,
+              1752,
+              4305,
+              2471,
+              2851,
+              1582,
+              3802,
+              4861
+            ],
+            "scored_documents": 1377.0,
+            "topk_doc_ids": [
+              346,
+              1579,
+              880,
+              1752,
+              4305,
+              2471,
+              2851,
+              1582,
+              3802,
+              4861
+            ],
+            "topk_matches_oracle": true,
+            "topk_threshold": 1.35904515
+          },
           "nodes_popped": 305,
           "quality": {
             "boundary_miss_count": 0,
@@ -1514,9 +1851,42 @@
           ]
         },
         "beir_scifact_18": {
-          "elapsed_ms": 99.88808399066329,
+          "elapsed_ms": 134.00137500138953,
           "frontier_upper_bound": 1.2284219740823525,
           "leaves_opened": 133,
+          "native": {
+            "elapsed_ms": 3.195,
+            "frontier_upper_bound": 1.22842193,
+            "leaves_opened": 133.0,
+            "nodes_popped": 230.0,
+            "oracle_topk_doc_ids": [
+              487,
+              3404,
+              3130,
+              3024,
+              4453,
+              2727,
+              4166,
+              1860,
+              923,
+              2597
+            ],
+            "scored_documents": 1164.0,
+            "topk_doc_ids": [
+              487,
+              3404,
+              3130,
+              3024,
+              4453,
+              2727,
+              4166,
+              1860,
+              923,
+              2597
+            ],
+            "topk_matches_oracle": true,
+            "topk_threshold": 1.22875214
+          },
           "nodes_popped": 230,
           "quality": {
             "boundary_miss_count": 0,
@@ -1655,9 +2025,42 @@
           ]
         },
         "beir_scifact_19": {
-          "elapsed_ms": 108.73154096771032,
+          "elapsed_ms": 108.78595901886001,
           "frontier_upper_bound": 1.2382257667154684,
           "leaves_opened": 163,
+          "native": {
+            "elapsed_ms": 3.026,
+            "frontier_upper_bound": 1.23822582,
+            "leaves_opened": 163.0,
+            "nodes_popped": 260.0,
+            "oracle_topk_doc_ids": [
+              63,
+              4619,
+              4549,
+              248,
+              3195,
+              759,
+              4720,
+              4084,
+              4132,
+              642
+            ],
+            "scored_documents": 1237.0,
+            "topk_doc_ids": [
+              63,
+              4619,
+              4549,
+              248,
+              3195,
+              759,
+              4720,
+              4084,
+              4132,
+              642
+            ],
+            "topk_matches_oracle": true,
+            "topk_threshold": 1.23916137
+          },
           "nodes_popped": 260,
           "quality": {
             "boundary_miss_count": 0,
@@ -1796,9 +2199,42 @@
           ]
         },
         "beir_scifact_2": {
-          "elapsed_ms": 96.46954201161861,
+          "elapsed_ms": 99.4524999987334,
           "frontier_upper_bound": 1.1872175257159399,
           "leaves_opened": 132,
+          "native": {
+            "elapsed_ms": 3.176,
+            "frontier_upper_bound": 1.18721747,
+            "leaves_opened": 132.0,
+            "nodes_popped": 229.0,
+            "oracle_topk_doc_ids": [
+              2233,
+              4284,
+              929,
+              2727,
+              2342,
+              18,
+              2833,
+              4463,
+              2863,
+              4607
+            ],
+            "scored_documents": 1168.0,
+            "topk_doc_ids": [
+              2233,
+              4284,
+              929,
+              2727,
+              2342,
+              18,
+              2833,
+              4463,
+              2863,
+              4607
+            ],
+            "topk_matches_oracle": true,
+            "topk_threshold": 1.18759668
+          },
           "nodes_popped": 229,
           "quality": {
             "boundary_miss_count": 0,
@@ -1937,9 +2373,42 @@
           ]
         },
         "beir_scifact_20": {
-          "elapsed_ms": 110.19074998330325,
+          "elapsed_ms": 111.81054101325572,
           "frontier_upper_bound": 1.2582566348053292,
           "leaves_opened": 170,
+          "native": {
+            "elapsed_ms": 3.265,
+            "frontier_upper_bound": 1.25825655,
+            "leaves_opened": 170.0,
+            "nodes_popped": 267.0,
+            "oracle_topk_doc_ids": [
+              63,
+              4619,
+              248,
+              3195,
+              759,
+              4549,
+              4084,
+              4720,
+              4301,
+              2049
+            ],
+            "scored_documents": 1258.0,
+            "topk_doc_ids": [
+              63,
+              4619,
+              248,
+              3195,
+              759,
+              4549,
+              4084,
+              4720,
+              4301,
+              2049
+            ],
+            "topk_matches_oracle": true,
+            "topk_threshold": 1.25895202
+          },
           "nodes_popped": 267,
           "quality": {
             "boundary_miss_count": 0,
@@ -2078,9 +2547,42 @@
           ]
         },
         "beir_scifact_21": {
-          "elapsed_ms": 113.69370901957154,
+          "elapsed_ms": 144.2208749940619,
           "frontier_upper_bound": 1.3336495992325148,
           "leaves_opened": 206,
+          "native": {
+            "elapsed_ms": 3.104,
+            "frontier_upper_bound": 1.3336494,
+            "leaves_opened": 206.0,
+            "nodes_popped": 303.0,
+            "oracle_topk_doc_ids": [
+              2082,
+              4037,
+              2459,
+              4029,
+              1025,
+              3156,
+              1536,
+              1266,
+              4192,
+              1845
+            ],
+            "scored_documents": 1370.0,
+            "topk_doc_ids": [
+              2082,
+              4037,
+              2459,
+              4029,
+              1025,
+              3156,
+              1536,
+              1266,
+              4192,
+              1845
+            ],
+            "topk_matches_oracle": true,
+            "topk_threshold": 1.33478582
+          },
           "nodes_popped": 303,
           "quality": {
             "boundary_miss_count": 0,
@@ -2219,9 +2721,42 @@
           ]
         },
         "beir_scifact_22": {
-          "elapsed_ms": 131.27433299086988,
+          "elapsed_ms": 109.52312499284744,
           "frontier_upper_bound": 1.2897945610539012,
           "leaves_opened": 184,
+          "native": {
+            "elapsed_ms": 3.19,
+            "frontier_upper_bound": 1.28979468,
+            "leaves_opened": 184.0,
+            "nodes_popped": 281.0,
+            "oracle_topk_doc_ids": [
+              3581,
+              3055,
+              2140,
+              57,
+              4220,
+              2590,
+              3429,
+              2049,
+              2130,
+              3324
+            ],
+            "scored_documents": 1294.0,
+            "topk_doc_ids": [
+              3581,
+              3055,
+              2140,
+              57,
+              4220,
+              2590,
+              3429,
+              2049,
+              2130,
+              3324
+            ],
+            "topk_matches_oracle": true,
+            "topk_threshold": 1.29005241
+          },
           "nodes_popped": 281,
           "quality": {
             "boundary_miss_count": 0,
@@ -2360,9 +2895,42 @@
           ]
         },
         "beir_scifact_23": {
-          "elapsed_ms": 91.31991700269282,
+          "elapsed_ms": 91.43629198661074,
           "frontier_upper_bound": 1.2989925599700536,
           "leaves_opened": 67,
+          "native": {
+            "elapsed_ms": 3.185,
+            "frontier_upper_bound": 1.29899251,
+            "leaves_opened": 67.0,
+            "nodes_popped": 164.0,
+            "oracle_topk_doc_ids": [
+              2047,
+              4929,
+              4351,
+              3830,
+              363,
+              3674,
+              2238,
+              523,
+              4273,
+              2310
+            ],
+            "scored_documents": 998.0,
+            "topk_doc_ids": [
+              2047,
+              4929,
+              4351,
+              3830,
+              363,
+              3674,
+              2238,
+              523,
+              4273,
+              2310
+            ],
+            "topk_matches_oracle": true,
+            "topk_threshold": 1.30076563
+          },
           "nodes_popped": 164,
           "quality": {
             "boundary_miss_count": 0,
@@ -2501,9 +3069,42 @@
           ]
         },
         "beir_scifact_24": {
-          "elapsed_ms": 88.70562503580004,
+          "elapsed_ms": 87.77070796350017,
           "frontier_upper_bound": 1.2929416146657937,
           "leaves_opened": 78,
+          "native": {
+            "elapsed_ms": 3.213,
+            "frontier_upper_bound": 1.29294157,
+            "leaves_opened": 78.0,
+            "nodes_popped": 175.0,
+            "oracle_topk_doc_ids": [
+              1951,
+              4564,
+              4851,
+              3223,
+              2856,
+              1802,
+              4808,
+              2606,
+              979,
+              3538
+            ],
+            "scored_documents": 1023.0,
+            "topk_doc_ids": [
+              1951,
+              4564,
+              4851,
+              3223,
+              2856,
+              1802,
+              4808,
+              2606,
+              979,
+              3538
+            ],
+            "topk_matches_oracle": true,
+            "topk_threshold": 1.29563284
+          },
           "nodes_popped": 175,
           "quality": {
             "boundary_miss_count": 0,
@@ -2642,9 +3243,42 @@
           ]
         },
         "beir_scifact_25": {
-          "elapsed_ms": 88.05575000587851,
+          "elapsed_ms": 87.09679200546816,
           "frontier_upper_bound": 1.2871559149836866,
           "leaves_opened": 80,
+          "native": {
+            "elapsed_ms": 3.035,
+            "frontier_upper_bound": 1.28715622,
+            "leaves_opened": 80.0,
+            "nodes_popped": 177.0,
+            "oracle_topk_doc_ids": [
+              1951,
+              4334,
+              4851,
+              2856,
+              2606,
+              4564,
+              3426,
+              3223,
+              1662,
+              2176
+            ],
+            "scored_documents": 1021.0,
+            "topk_doc_ids": [
+              1951,
+              4334,
+              4851,
+              2856,
+              2606,
+              4564,
+              3426,
+              3223,
+              1662,
+              2176
+            ],
+            "topk_matches_oracle": true,
+            "topk_threshold": 1.29170406
+          },
           "nodes_popped": 177,
           "quality": {
             "boundary_miss_count": 0,
@@ -2783,9 +3417,42 @@
           ]
         },
         "beir_scifact_3": {
-          "elapsed_ms": 108.0688750371337,
+          "elapsed_ms": 109.8798339953646,
           "frontier_upper_bound": 1.324057936644801,
           "leaves_opened": 186,
+          "native": {
+            "elapsed_ms": 3.249,
+            "frontier_upper_bound": 1.32405794,
+            "leaves_opened": 186.0,
+            "nodes_popped": 283.0,
+            "oracle_topk_doc_ids": [
+              1857,
+              3681,
+              1055,
+              3481,
+              4706,
+              594,
+              4238,
+              106,
+              4861,
+              3383
+            ],
+            "scored_documents": 1296.0,
+            "topk_doc_ids": [
+              1857,
+              3681,
+              1055,
+              3481,
+              4706,
+              594,
+              4238,
+              106,
+              4861,
+              3383
+            ],
+            "topk_matches_oracle": true,
+            "topk_threshold": 1.32487404
+          },
           "nodes_popped": 283,
           "quality": {
             "boundary_miss_count": 0,
@@ -2924,9 +3591,42 @@
           ]
         },
         "beir_scifact_4": {
-          "elapsed_ms": 101.38962499331683,
+          "elapsed_ms": 105.10058398358524,
           "frontier_upper_bound": 1.2289492070491603,
           "leaves_opened": 147,
+          "native": {
+            "elapsed_ms": 3.059,
+            "frontier_upper_bound": 1.22894931,
+            "leaves_opened": 147.0,
+            "nodes_popped": 244.0,
+            "oracle_topk_doc_ids": [
+              487,
+              3404,
+              3130,
+              3024,
+              4453,
+              2727,
+              4841,
+              1860,
+              4166,
+              2597
+            ],
+            "scored_documents": 1192.0,
+            "topk_doc_ids": [
+              487,
+              3404,
+              3130,
+              3024,
+              4453,
+              2727,
+              4841,
+              1860,
+              4166,
+              2597
+            ],
+            "topk_matches_oracle": true,
+            "topk_threshold": 1.22924745
+          },
           "nodes_popped": 244,
           "quality": {
             "boundary_miss_count": 0,
@@ -3065,9 +3765,42 @@
           ]
         },
         "beir_scifact_5": {
-          "elapsed_ms": 100.78833397710696,
+          "elapsed_ms": 100.59029201511294,
           "frontier_upper_bound": 1.2510772780463484,
           "leaves_opened": 139,
+          "native": {
+            "elapsed_ms": 3.192,
+            "frontier_upper_bound": 1.25107718,
+            "leaves_opened": 139.0,
+            "nodes_popped": 236.0,
+            "oracle_topk_doc_ids": [
+              4914,
+              3633,
+              1463,
+              3716,
+              4964,
+              4305,
+              1588,
+              1051,
+              2413,
+              3681
+            ],
+            "scored_documents": 1185.0,
+            "topk_doc_ids": [
+              4914,
+              3633,
+              1463,
+              3716,
+              4964,
+              4305,
+              1588,
+              1051,
+              2413,
+              3681
+            ],
+            "topk_matches_oracle": true,
+            "topk_threshold": 1.25190926
+          },
           "nodes_popped": 236,
           "quality": {
             "boundary_miss_count": 0,
@@ -3206,9 +3939,42 @@
           ]
         },
         "beir_scifact_6": {
-          "elapsed_ms": 98.64254097919911,
+          "elapsed_ms": 100.12820799602196,
           "frontier_upper_bound": 1.3066903483467298,
           "leaves_opened": 126,
+          "native": {
+            "elapsed_ms": 2.981,
+            "frontier_upper_bound": 1.30669045,
+            "leaves_opened": 126.0,
+            "nodes_popped": 223.0,
+            "oracle_topk_doc_ids": [
+              3762,
+              2951,
+              1504,
+              4121,
+              1355,
+              4620,
+              4289,
+              711,
+              575,
+              3134
+            ],
+            "scored_documents": 1158.0,
+            "topk_doc_ids": [
+              3762,
+              2951,
+              1504,
+              4121,
+              1355,
+              4620,
+              4289,
+              711,
+              575,
+              3134
+            ],
+            "topk_matches_oracle": true,
+            "topk_threshold": 1.30981958
+          },
           "nodes_popped": 223,
           "quality": {
             "boundary_miss_count": 0,
@@ -3347,9 +4113,42 @@
           ]
         },
         "beir_scifact_7": {
-          "elapsed_ms": 98.94758398877457,
+          "elapsed_ms": 100.438125024084,
           "frontier_upper_bound": 1.3102781510820043,
           "leaves_opened": 127,
+          "native": {
+            "elapsed_ms": 3.081,
+            "frontier_upper_bound": 1.31027806,
+            "leaves_opened": 127.0,
+            "nodes_popped": 224.0,
+            "oracle_topk_doc_ids": [
+              3762,
+              2951,
+              1504,
+              4121,
+              1355,
+              4620,
+              4289,
+              575,
+              802,
+              3134
+            ],
+            "scored_documents": 1157.0,
+            "topk_doc_ids": [
+              3762,
+              2951,
+              1504,
+              4121,
+              1355,
+              4620,
+              4289,
+              575,
+              802,
+              3134
+            ],
+            "topk_matches_oracle": true,
+            "topk_threshold": 1.31122839
+          },
           "nodes_popped": 224,
           "quality": {
             "boundary_miss_count": 0,
@@ -3488,9 +4287,42 @@
           ]
         },
         "beir_scifact_8": {
-          "elapsed_ms": 100.64424999291077,
+          "elapsed_ms": 102.5810000137426,
           "frontier_upper_bound": 1.3447031909414167,
           "leaves_opened": 118,
+          "native": {
+            "elapsed_ms": 3.081,
+            "frontier_upper_bound": 1.3447032,
+            "leaves_opened": 118.0,
+            "nodes_popped": 215.0,
+            "oracle_topk_doc_ids": [
+              4334,
+              1951,
+              4895,
+              3443,
+              3223,
+              4564,
+              2974,
+              979,
+              2918,
+              3857
+            ],
+            "scored_documents": 1145.0,
+            "topk_doc_ids": [
+              4334,
+              1951,
+              4895,
+              3443,
+              3223,
+              4564,
+              2974,
+              979,
+              2918,
+              3857
+            ],
+            "topk_matches_oracle": true,
+            "topk_threshold": 1.34474492
+          },
           "nodes_popped": 215,
           "quality": {
             "boundary_miss_count": 0,
@@ -3629,9 +4461,42 @@
           ]
         },
         "beir_scifact_9": {
-          "elapsed_ms": 75.75183402514085,
+          "elapsed_ms": 75.9542909800075,
           "frontier_upper_bound": 1.0547280572097164,
           "leaves_opened": 50,
+          "native": {
+            "elapsed_ms": 3.035,
+            "frontier_upper_bound": 1.05472803,
+            "leaves_opened": 50.0,
+            "nodes_popped": 147.0,
+            "oracle_topk_doc_ids": [
+              75,
+              1187,
+              248,
+              3646,
+              4500,
+              1800,
+              1499,
+              121,
+              4860,
+              341
+            ],
+            "scored_documents": 931.0,
+            "topk_doc_ids": [
+              75,
+              1187,
+              248,
+              3646,
+              4500,
+              1800,
+              1499,
+              121,
+              4860,
+              341
+            ],
+            "topk_matches_oracle": true,
+            "topk_threshold": 1.0603193
+          },
           "nodes_popped": 147,
           "quality": {
             "boundary_miss_count": 0,
@@ -3772,15 +4637,15 @@
       },
       "query_ms": {
         "count": 25,
-        "mean_ms": 103.30831011990085,
-        "p50_ms": 100.78833397710696,
-        "p95_ms": 128.89205798273903,
-        "p99_ms": 131.5770668303594,
-        "qps": 9.679763407603785
+        "mean_ms": 105.52084000082687,
+        "p50_ms": 105.10058398358524,
+        "p95_ms": 131.28092500846827,
+        "p99_ms": 141.76819499582052,
+        "qps": 9.476800980660919
       }
     }
   ],
-  "created_at_unix": 1777260776.917923,
+  "created_at_unix": 1777262309.311719,
   "dataset": {
     "active_documents": 5000,
     "categories": [
@@ -3799,9 +4664,9 @@
     "year_max": 2024,
     "year_min": 2020
   },
-  "elapsed_ms": 5176.270708034281,
+  "elapsed_ms": 15244.43241598783,
   "git_branch": "bm25v",
-  "git_commit": "2fbcc103c5a01d59ab9f1a136d8784ad7191b8b3",
+  "git_commit": "e6bfcee5b1f058db3a6d536cf7c80ad9719d3e04",
   "platform": {
     "machine": "arm64",
     "processor": "arm",
@@ -3809,5 +4674,5 @@
     "release": "25.5.0",
     "system": "Darwin"
   },
-  "run_id": "dc23d9e0-9ee5-40c3-b29c-3c05682af766"
+  "run_id": "fb4a0200-1bf8-4321-9404-36b0a730f716"
 }

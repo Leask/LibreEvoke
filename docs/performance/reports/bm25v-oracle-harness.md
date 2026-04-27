@@ -826,31 +826,39 @@ python3 scripts/benchmark_bm25v_shard_forest_segment.py \
 
 The probe writes a `.bm25vseg` generation with a `BM25VF1` shard-forest
 metadata trailer. It then validates the segment, reruns the certified Python
-hybrid executor, and calls the native C segment reader as a parse/diagnostic
-probe. The C reader intentionally reports `shard_forest_full`: it parses the
-forest and exposes shard counts, but it does not yet perform native
-field/term-aware hybrid traversal.
+hybrid executor, writes a query-plan sidecar, and calls the native C segment
+reader in `shard_forest_native` mode. The sidecar carries query-specific row
+scores and per-node BM25 upper bounds; the immutable segment still carries only
+query-independent shard labels, row ranges, and nested hIVF metadata. Native C
+therefore owns the field/term-family frontier traversal and fused-upper stop
+certificate, while Python remains the oracle for exact row scoring in this
+prototype.
 
 SciFact+BGE-M3 5k shard-forest results:
 
-| variant | mean scored docs | mean latency | recall | certification failures | shard metadata | native parse scan |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| adaptive allocator | `1206.5 / 5000` | `104.45 ms` | `1.0000` | `0` | `13.8 MB` | `8.92 ms` |
-| workload allocator, boost `8` | `1173.5 / 5000` | `103.31 ms` | `1.0000` | `0` | `13.9 MB` | `8.59 ms` |
+| variant | Python scored docs | Python latency | native top-k parity | native latency | native scored docs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| adaptive allocator | `1206.5 / 5000` | `104.59 ms` | `25 / 25` | `3.17 ms` | `1206.5` |
+| workload allocator, boost `8` | `1173.5 / 5000` | `105.52 ms` | `25 / 25` | `3.17 ms` | `1173.5` |
 
-Cross-BEIR 500-document shard-forest parse checks:
+Both variants preserve recall `1.0000`, NDCG `1.0000`, and zero certification
+failures in the Python oracle. The native path opens the same average frontier
+shape as the Python executor: adaptive opens `234.3` nodes / `138.3` leaves,
+and workload boost `8` opens `232.3` nodes / `135.3` leaves.
 
-| dataset | mean scored docs | mean latency | recall | certification failures | shard metadata | native parse scan |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| FiQA | `269.9 / 500` | `17.61 ms` | `1.0000` | `0` | `1.1 MB` | `0.88 ms` |
-| Quora | `202.6 / 500` | `11.07 ms` | `1.0000` | `0` | `1.2 MB` | `0.86 ms` |
-| SciDocs | `270.3 / 500` | `17.82 ms` | `1.0000` | `0` | `1.1 MB` | `0.86 ms` |
-| SciFact | `143.1 / 500` | `11.61 ms` | `1.0000` | `0` | `1.6 MB` | `0.92 ms` |
+Cross-BEIR 500-document shard-forest native checks:
+
+| dataset | Python scored docs | Python latency | native top-k parity | native latency | native scored docs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| FiQA | `269.9 / 500` | `17.54 ms` | `10 / 10` | `0.24 ms` | `269.9` |
+| Quora | `202.6 / 500` | `11.98 ms` | `10 / 10` | `0.29 ms` | `202.6` |
+| SciDocs | `270.3 / 500` | `18.22 ms` | `10 / 10` | `0.24 ms` | `270.3` |
+| SciFact | `143.1 / 500` | `12.17 ms` | `10 / 10` | `0.37 ms` | `143.1` |
 
 These runs keep the current adaptive disjoint layout as the baseline/default.
 The useful change is not a new pruning result; it is that the field/term-family
-forest now has a concrete, validated segment representation that native code
-can parse without rebuilding Python objects.
+forest now has a concrete, validated segment representation and a native
+frontier executor whose top-k output is checked against the oracle.
 
 Term-family residual cross-checks on 500-document BEIR+BGE-M3 slices:
 

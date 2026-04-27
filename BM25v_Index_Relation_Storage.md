@@ -357,10 +357,14 @@ instead of one global hIVF trailer. The trailer contains:
 
 This keeps the V1 storage model simple: scans can map a query label to a
 stable shard record, open that shard's hIVF root, and still fall back to a
-complete row-coverage proof. The current native scanner only validates and
-reports this forest (`shard_forest_full`); the exact hybrid scheduler still
-lives in the benchmark harness. That split is intentional until the C path can
-open shard roots and preserve the same fused upper-bound certificate.
+complete row-coverage proof. The current native scanner now has a V1
+`shard_forest_native` path. It consumes a query-plan sidecar containing
+query-specific row scores and per-node BM25 upper bounds, computes vector upper
+bounds from each nested hIVF tree, and runs a global fused-upper frontier over
+all shard roots. That sidecar is deliberately not part of the immutable segment
+format; it models the query-time state PostgreSQL would have from the scan key,
+lexical scorer, and exact rerank path. The permanent storage contract remains
+query-independent.
 
 ## Explicit Non-Goals For V1
 

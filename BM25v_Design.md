@@ -1095,15 +1095,18 @@ There are two executor shapes:
   per-shard row ranges, stable labels, and one nested hIVF metadata blob per
   shard. The writer reorders generation rows into shard order, the validator
   requires the directory to cover all rows exactly once, and the native C
-  segment reader can parse and report the forest. This is intentionally a
-  storage contract milestone, not yet a full C hybrid traversal: query
-  correctness still comes from the certified Python executor, while the C
-  probe reports `shard_forest_full` to show that the forest is readable and
-  diagnosable from native code. On the SciFact+BGE-M3 5k fixture, the
-  serialized forest preserves the adaptive disjoint result (`1206.5 / 5000`
-  scored rows, recall `1.0`, zero certification failures) with about `13.8MB`
-  of shard metadata; the workload-aware boost-8 variant preserves
-  `1173.5 / 5000` scored rows with about `13.9MB` of shard metadata.
+  segment reader can parse and traverse the forest. The first C traversal uses
+  a query-plan sidecar for query-specific row scores and per-node BM25 upper
+  bounds, then computes vector upper bounds from the nested hIVF metadata and
+  runs the same fused-upper frontier certificate. This keeps the permanent
+  segment format query-independent while proving the native execution shape.
+  On the SciFact+BGE-M3 5k fixture, the serialized forest preserves the
+  adaptive disjoint result (`1206.5 / 5000` scored rows, recall `1.0`, zero
+  certification failures) with about `13.8MB` of shard metadata, and C native
+  top-k matches the oracle on all `25 / 25` queries at about `3.17ms` mean
+  traversal time. The workload-aware boost-8 variant preserves `1173.5 / 5000`
+  scored rows with about `13.9MB` of shard metadata and also matches
+  `25 / 25` oracle top-k results.
 
 The current storage tradeoff points toward 256-level scalar quantization as
 the first default: on 960-dimensional GIST vectors it uses about `960B` per row

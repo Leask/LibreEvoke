@@ -6,6 +6,7 @@ import argparse
 import json
 import platform
 import statistics
+import struct
 import subprocess
 import tempfile
 import time
@@ -25,6 +26,9 @@ DEFAULT_OUTPUT = Path(
     'docs/performance/data/diagnostics/'
     'bm25v-shard-forest-segment-scifact-bge-m3-current.json'
 )
+QUERY_PLAN_MAGIC = b'BM25VQP1\0'
+QUERY_PLAN_HEADER_FORMAT = '<8sIIIIQQQQQQff16s'
+QUERY_PLAN_HEADER_BYTES = struct.calcsize(QUERY_PLAN_HEADER_FORMAT)
 
 
 def parse_args() -> argparse.Namespace:
@@ -175,19 +179,23 @@ def run_native_parse_probe(
     binary: Path,
     segment_path: Path,
     query: oracle.QuerySpec,
+    query_plan_path: Path | None,
     args: argparse.Namespace,
     build_dir: Path,
 ) -> dict[str, Any]:
     query_path = build_dir / 'query.f32'
     segment_format.write_query_vector(query, query_path)
-    completed = run([
+    command = [
         str(binary),
         str(segment_path),
         str(query_path),
         str(args.k),
         str(args.warmup),
         str(args.native_repeats),
-    ])
+    ]
+    if query_plan_path is not None:
+        command.extend(['-', str(query_plan_path)])
+    completed = run(command)
     return json.loads(completed.stdout)
 
 
@@ -204,7 +212,7 @@ def build_shard_forest_segment(
     generation: oracle.QuantizedVectorGeneration,
     trees: list[hybrid.HybridTree],
     path: Path,
-) -> tuple[segment_format.SegmentHeader, dict[str, Any]]:
+) -> tuple[segment_format.SegmentHeader, dict[str, Any], list[int]]:
     records = list(generation.base_index.records)
     dimensions = generation.base_index.dimensions
     doc_row_by_id = {
@@ -258,7 +266,105 @@ def build_shard_forest_segment(
         shard_forest_metadata=forest_metadata,
     )
     summary = segment_format.segment_file_summary(path)
-    return header, summary
+    return header, summary, record_order
+
+
+def row_final_score(
+    doc: oracle.Document,
+    query: oracle.QuerySpec,
+    stats: oracle.Bm25Stats,
+) -> float:
+    if not oracle.passes_filter(doc, query):
+        return float('-inf')
+    bm25_score, vector_score, title_score, body_score = (
+        oracle.raw_components_for_doc(
+            doc,
+            query,
+            stats,
+            'l2',
+            lexical_enabled=oracle.has_lexical_component(query),
+            vector_enabled=oracle.has_vector_component(query),
+        )
+    )
+    hit = oracle.make_fixed_hit_from_raw_components(
+        doc,
+        query,
+        bm25_score,
+        vector_score,
+        title_score,
+        body_score,
+        'l2',
+        oracle.DEFAULT_BM25_FIXED_PIVOT,
+    )
+    return float(hit.score)
+
+
+def node_bm25_upper_for_query(
+    tree: hybrid.HybridTree,
+    query: oracle.QuerySpec,
+) -> list[float]:
+    values: list[float] = []
+    lexical_enabled = oracle.has_lexical_component(query)
+    for node in segment_format.flatten_hivf_nodes(tree.index.root):
+        if lexical_enabled:
+            raw_upper = hybrid.metadata_bm25_upper(
+                tree.metadata[int(node.node_id)],
+                query,
+            )
+            normalized = oracle.fixed_bm25_norm(
+                raw_upper,
+                oracle.DEFAULT_BM25_FIXED_PIVOT,
+            )
+            values.append(float(query.bm25_weight * normalized))
+        else:
+            values.append(0.0)
+    return values
+
+
+def write_query_plan(
+    path: Path,
+    generation: oracle.QuantizedVectorGeneration,
+    trees: list[hybrid.HybridTree],
+    record_order: list[int],
+    query: oracle.QuerySpec,
+    stats: oracle.Bm25Stats,
+) -> None:
+    records = list(generation.base_index.records)
+    row_scores = [
+        row_final_score(records[old_row].doc, query, stats)
+        for old_row in record_order
+    ]
+    node_bm25_upper: list[float] = []
+    for tree in trees:
+        node_bm25_upper.extend(node_bm25_upper_for_query(tree, query))
+
+    row_scores_offset = QUERY_PLAN_HEADER_BYTES
+    node_bm25_upper_offset = row_scores_offset + len(row_scores) * 4
+    total_bytes = node_bm25_upper_offset + len(node_bm25_upper) * 4
+    header = struct.pack(
+        QUERY_PLAN_HEADER_FORMAT,
+        QUERY_PLAN_MAGIC,
+        1,
+        QUERY_PLAN_HEADER_BYTES,
+        0,
+        0,
+        len(row_scores),
+        len(trees),
+        len(node_bm25_upper),
+        row_scores_offset,
+        node_bm25_upper_offset,
+        total_bytes,
+        float(query.vector_weight),
+        0.0,
+        b'\0' * 16,
+    )
+    with path.open('wb') as handle:
+        handle.write(header)
+        handle.write(struct.pack(f'<{len(row_scores)}f', *row_scores))
+        handle.write(struct.pack(
+            f'<{len(node_bm25_upper)}f',
+            *node_bm25_upper,
+        ))
 
 
 def run_hybrid_parity(
@@ -376,15 +482,25 @@ def run_config(
     segment_path = (
         build_dir / f'shard-forest-{hivf.config_label(config)}.bm25vseg'
     )
-    header, segment_summary = build_shard_forest_segment(
+    header, segment_summary, record_order = build_shard_forest_segment(
         generation,
         trees,
         segment_path,
+    )
+    first_plan_path = build_dir / f'query-plan-{queries[0].name}.bm25vqp'
+    write_query_plan(
+        first_plan_path,
+        generation,
+        trees,
+        record_order,
+        queries[0],
+        stats,
     )
     native_probe = run_native_parse_probe(
         native_binary,
         segment_path,
         queries[0],
+        first_plan_path,
         args,
         build_dir,
     )
@@ -396,7 +512,65 @@ def run_config(
         args.source_scheduler_mode,
         args.repeats,
     )
+    native_probes: dict[str, dict[str, Any]] = {
+        queries[0].name: native_probe,
+    }
+    for query in queries[1:]:
+        plan_path = build_dir / f'query-plan-{query.name}.bm25vqp'
+        write_query_plan(
+            plan_path,
+            generation,
+            trees,
+            record_order,
+            query,
+            stats,
+        )
+        native_probes[query.name] = run_native_parse_probe(
+            native_binary,
+            segment_path,
+            query,
+            plan_path,
+            args,
+            build_dir,
+        )
+    native_matches: list[bool] = []
+    native_mean_ms: list[float] = []
+    native_scored: list[float] = []
+    native_nodes: list[float] = []
+    native_leaves: list[float] = []
+    for query in queries:
+        probe = native_probes[query.name]
+        native_result = probe.get('shard_forest_native', {})
+        native_topk_doc_ids = native_result.get('topk_sample_doc_ids', [])
+        oracle_topk_doc_ids = [
+            hit.doc_id for hit in exact_results[query.name].hits[:args.k]
+        ]
+        native_match = native_topk_doc_ids[:args.k] == oracle_topk_doc_ids
+        native_matches.append(native_match)
+        native_mean_ms.append(float(native_result.get('mean_ms', 0.0)))
+        native_scored.append(float(native_result.get('mean_candidates', 0.0)))
+        native_nodes.append(float(native_result.get('mean_nodes_popped', 0.0)))
+        native_leaves.append(float(native_result.get('mean_leaves_opened', 0.0)))
+        query_payload[query.name]['native'] = {
+            'topk_matches_oracle': native_match,
+            'topk_doc_ids': native_topk_doc_ids[:args.k],
+            'oracle_topk_doc_ids': oracle_topk_doc_ids,
+            'elapsed_ms': native_result.get('mean_ms'),
+            'scored_documents': native_result.get('mean_candidates'),
+            'nodes_popped': native_result.get('mean_nodes_popped'),
+            'leaves_opened': native_result.get('mean_leaves_opened'),
+            'frontier_upper_bound': native_result.get('mean_frontier_upper'),
+            'topk_threshold': native_result.get('mean_topk_threshold'),
+        }
     forest = segment_summary['shard_forest_metadata']
+    native_topk_doc_ids = (
+        native_probe.get('shard_forest_native', {})
+        .get('topk_sample_doc_ids', [])
+    )
+    oracle_topk_doc_ids = [
+        hit.doc_id for hit in exact_results[queries[0].name].hits[:args.k]
+    ]
+    native_topk_matches = native_topk_doc_ids[:args.k] == oracle_topk_doc_ids
     parity_summary.update({
         'config': {
             'label': hivf.config_label(config),
@@ -427,6 +601,46 @@ def run_config(
                 'shard_count': native_probe['shard_count'],
                 'mean_scan_records': native_probe['mean_scan_records'],
                 'scalar_mean_ms': native_probe['scalar']['mean_ms'],
+                'native_mean_ms': (
+                    native_probe.get('shard_forest_native', {})
+                    .get('mean_ms')
+                ),
+                'native_scored_documents': (
+                    native_probe.get('shard_forest_native', {})
+                    .get('mean_candidates')
+                ),
+                'native_nodes_popped': (
+                    native_probe.get('shard_forest_native', {})
+                    .get('mean_nodes_popped')
+                ),
+                'native_leaves_opened': (
+                    native_probe.get('shard_forest_native', {})
+                    .get('mean_leaves_opened')
+                ),
+                'native_certified_count': (
+                    native_probe.get('shard_forest_native', {})
+                    .get('certified_count')
+                ),
+                'native_topk_matches_oracle': native_topk_matches,
+                'native_topk_doc_ids': native_topk_doc_ids[:args.k],
+                'oracle_topk_doc_ids': oracle_topk_doc_ids,
+            },
+            'native_parity': {
+                'query_count': len(queries),
+                'topk_match_count': sum(1 for item in native_matches if item),
+                'topk_mismatch_count': sum(
+                    1 for item in native_matches if not item
+                ),
+                'topk_match_rate': (
+                    sum(1 for item in native_matches if item) /
+                    max(len(native_matches), 1)
+                ),
+                'mean_native_ms': statistics.fmean(native_mean_ms),
+                'mean_native_scored_documents': statistics.fmean(
+                    native_scored
+                ),
+                'mean_native_nodes_popped': statistics.fmean(native_nodes),
+                'mean_native_leaves_opened': statistics.fmean(native_leaves),
             },
             'mean_tree_count': len(trees),
             'mean_nodes_total': statistics.fmean(
@@ -517,6 +731,7 @@ def main() -> int:
                 'certification': item['certification'],
                 'shard_forest': item['metadata']['shard_forest'],
                 'native_parse_probe': item['metadata']['native_parse_probe'],
+                'native_parity': item['metadata']['native_parity'],
             }
             for item in configs
         ],
