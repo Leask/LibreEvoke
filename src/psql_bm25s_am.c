@@ -215,6 +215,14 @@ typedef struct psql_bm25s_am_background_launch_stamp
     TimestampTz last_launch;
 } psql_bm25s_am_background_launch_stamp;
 
+typedef struct psql_bm25s_am_maintenance_candidate
+{
+    Oid index_oid;
+    uint64 debt_records;
+    uint64 debt_bytes;
+    bool stale;
+} psql_bm25s_am_maintenance_candidate;
+
 typedef struct psql_bm25s_am_meta_page
 {
     uint32 magic;
@@ -719,6 +727,7 @@ static void psql_bm25s_am_read_meta(
     Relation indexRelation,
     psql_bm25s_am_meta_page *meta_out
 );
+static BlockNumber psql_bm25s_am_relation_nblocks(Relation indexRelation);
 static void psql_bm25s_am_load_payload(
     Relation indexRelation,
     bool suppress_stale_warning,
@@ -852,7 +861,7 @@ static void psql_bm25s_am_request_background_maintenance(
 static void psql_bm25s_am_schedule_background_maintenance(
     Relation indexRelation
 );
-static void psql_bm25s_am_launch_background_maintenance(
+static bool psql_bm25s_am_launch_background_maintenance(
     Oid target_index_oid,
     int max_indexes,
     int cooldown_ms
@@ -4287,7 +4296,7 @@ psql_bm25s_am_background_launch_allowed(
     return true;
 }
 
-static void
+static bool
 psql_bm25s_am_launch_background_maintenance(
     Oid target_index_oid,
     int max_indexes,
@@ -4303,7 +4312,7 @@ psql_bm25s_am_launch_background_maintenance(
     }
     if (RecoveryInProgress())
     {
-        return;
+        return false;
     }
 
     /*
@@ -4315,7 +4324,7 @@ psql_bm25s_am_launch_background_maintenance(
             target_index_oid,
             cooldown_ms))
     {
-        return;
+        return false;
     }
 
     memset(&worker, 0, sizeof(worker));
@@ -4358,7 +4367,10 @@ psql_bm25s_am_launch_background_maintenance(
             DEBUG1,
             (errmsg("psql_bm25s could not launch maintenance worker"))
         );
+        return false;
     }
+
+    return true;
 }
 
 static void
@@ -6013,12 +6025,15 @@ psql_bm25s_am_write_new_page(Relation indexRelation, const void *contents, Size 
     MarkBufferDirty(buffer);
     if (RelationNeedsWAL(indexRelation))
     {
+        XLogRecPtr recptr;
+
         /*
          * These pages store raw custom payload in PageGetContents() and do
          * not maintain the standard pd_lower/pd_upper item layout, so WAL
          * must treat them as non-standard full-page images.
          */
-        log_newpage_buffer(buffer, false);
+        recptr = log_newpage_buffer(buffer, false);
+        PageSetLSN(page, recptr);
     }
     UnlockReleaseBuffer(buffer);
 }
@@ -6233,7 +6248,10 @@ psql_bm25s_am_note_delta_record(
     MarkBufferDirty(meta_buffer);
     if (RelationNeedsWAL(indexRelation))
     {
-        log_newpage_buffer(meta_buffer, false);
+        XLogRecPtr recptr;
+
+        recptr = log_newpage_buffer(meta_buffer, false);
+        PageSetLSN(meta_page_raw, recptr);
     }
     UnlockReleaseBuffer(meta_buffer);
     psql_bm25s_am_unlock_maintenance(indexRelation);
@@ -8074,19 +8092,32 @@ psql_bm25s_am_xact_callback(XactEvent event, void *arg)
                 if (psql_bm25s_am_pending_background_oids != NIL)
                 {
                     ListCell *cell;
+                    int attempts = 0;
+                    int launch_budget;
 
+                    launch_budget =
+                        psql_bm25s_am_pending_background_max_indexes;
+                    if (launch_budget < 1)
+                    {
+                        launch_budget = 1;
+                    }
                     foreach (cell, psql_bm25s_am_pending_background_oids)
                     {
-                        psql_bm25s_am_launch_background_maintenance(
+                        if (attempts >= launch_budget)
+                        {
+                            break;
+                        }
+                        (void) psql_bm25s_am_launch_background_maintenance(
                             lfirst_oid(cell),
                             1,
                             psql_bm25s_am_pending_background_cooldown_ms
                         );
+                        attempts++;
                     }
                 }
                 else
                 {
-                    psql_bm25s_am_launch_background_maintenance(
+                    (void) psql_bm25s_am_launch_background_maintenance(
                         InvalidOid,
                         psql_bm25s_am_pending_background_max_indexes,
                         psql_bm25s_am_pending_background_cooldown_ms
@@ -8121,9 +8152,18 @@ psql_bm25s_am_read_meta(
     Page page;
     psql_bm25s_am_meta_page *meta;
 
-    if (RelationGetNumberOfBlocks(indexRelation) == 0)
+    if (psql_bm25s_am_relation_nblocks(indexRelation) == 0)
     {
-        ereport(ERROR, (errmsg("psql_bm25s index relation is empty")));
+        ereport(
+            ERROR,
+            (
+                errmsg(
+                    "psql_bm25s index relation %u (%s) is empty",
+                    RelationGetRelid(indexRelation),
+                    RelationGetRelationName(indexRelation)
+                )
+            )
+        );
     }
 
     buffer = ReadBufferExtended(indexRelation, MAIN_FORKNUM, 0, RBM_NORMAL, NULL);
@@ -8135,12 +8175,52 @@ psql_bm25s_am_read_meta(
         meta->version != PSQL_BM25S_AM_VERSION ||
         meta->page_kind != PSQL_BM25S_AM_PAGE_META)
     {
+        uint32 magic = meta->magic;
+        uint32 version = meta->version;
+        uint32 page_kind = meta->page_kind;
+        Oid relid = RelationGetRelid(indexRelation);
+        const char *relname = RelationGetRelationName(indexRelation);
+
         UnlockReleaseBuffer(buffer);
-        ereport(ERROR, (errmsg("invalid psql_bm25s index metapage")));
+        ereport(
+            ERROR,
+            (
+                errmsg(
+                    "invalid psql_bm25s index metapage for relation %u (%s): "
+                    "magic=%u version=%u page_kind=%u",
+                    relid,
+                    relname != NULL ? relname : "<unknown>",
+                    magic,
+                    version,
+                    page_kind
+                )
+            )
+        );
     }
 
     *meta_out = *meta;
     UnlockReleaseBuffer(buffer);
+}
+
+static BlockNumber
+psql_bm25s_am_relation_nblocks(Relation indexRelation)
+{
+    BlockNumber nblocks;
+
+    nblocks = RelationGetNumberOfBlocks(indexRelation);
+    if (nblocks != 0)
+    {
+        return nblocks;
+    }
+
+    /*
+     * Full rewrites truncate then extend the relation. The smgr nblocks cache
+     * can transiently retain the post-truncate zero size after new pages are
+     * visible. Close/reopen only on this rare zero-size path, so normal query
+     * scans keep the cheap cached nblocks check.
+     */
+    RelationCloseSmgr(indexRelation);
+    return RelationGetNumberOfBlocks(indexRelation);
 }
 
 static void
@@ -8201,7 +8281,7 @@ psql_bm25s_am_load_payload(
         }
     }
 
-    nblocks = RelationGetNumberOfBlocks(indexRelation);
+    nblocks = psql_bm25s_am_relation_nblocks(indexRelation);
     for (blkno = 1; blkno < nblocks; blkno++)
     {
         Buffer buffer;
@@ -8341,7 +8421,10 @@ psql_bm25s_am_set_meta_flags(
     MarkBufferDirty(buffer);
     if (RelationNeedsWAL(indexRelation))
     {
-        log_newpage_buffer(buffer, false);
+        XLogRecPtr recptr;
+
+        recptr = log_newpage_buffer(buffer, false);
+        PageSetLSN(page, recptr);
     }
     UnlockReleaseBuffer(buffer);
     psql_bm25s_am_unlock_maintenance(indexRelation);
@@ -8389,7 +8472,10 @@ psql_bm25s_am_note_maintenance_activity(
     MarkBufferDirty(buffer);
     if (RelationNeedsWAL(indexRelation))
     {
-        log_newpage_buffer(buffer, false);
+        XLogRecPtr recptr;
+
+        recptr = log_newpage_buffer(buffer, false);
+        PageSetLSN(page, recptr);
     }
     UnlockReleaseBuffer(buffer);
     psql_bm25s_am_unlock_maintenance(indexRelation);
@@ -10320,12 +10406,62 @@ psql_bm25s_am_append_search_hit(
     state->topk.scores[pos] = score;
 }
 
-static bool
-psql_bm25s_am_can_use_sparse_path(
+static size_t
+psql_bm25s_am_sparse_positive_score_count(
     const psql_bm25s_am_cache_entry *entry
 )
 {
-    return entry->generation.index.nonoccurrence == NULL;
+    size_t count = 0;
+    size_t i;
+
+    for (i = 0; i < entry->workspace.touched_doc_len; i++)
+    {
+        uint32_t doc_id = entry->workspace.touched_doc_ids[i];
+
+        if (entry->workspace.score_workspace[doc_id] > 0.0f)
+        {
+            count++;
+        }
+    }
+
+    return count;
+}
+
+static size_t
+psql_bm25s_am_append_visible_ranked_hits(
+    psql_bm25s_am_cache_entry *entry,
+    const psql_bm25s_topk_result *ranked,
+    size_t wanted_k,
+    psql_bm25s_am_visibility_ctx *visibility,
+    psql_bm25s_search_state *state_out
+)
+{
+    size_t visible = 0;
+    size_t i;
+
+    for (i = 0; i < ranked->len && visible < wanted_k; i++)
+    {
+        uint32_t doc_id = ranked->doc_ids[i];
+
+        if (!psql_bm25s_am_tid_visible(
+                visibility,
+                &entry->generation.doc_tids[doc_id]))
+        {
+            continue;
+        }
+
+        psql_bm25s_am_append_search_hit(
+            state_out,
+            visible,
+            &entry->generation.doc_tids[doc_id],
+            doc_id,
+            ranked->scores[i]
+        );
+        visible++;
+    }
+
+    state_out->topk.len = visible;
+    return visible;
 }
 
 static bool
@@ -10344,6 +10480,30 @@ psql_bm25s_am_sparse_weight_mask_supported(
     for (i = 0; i < num_docs; i++)
     {
         if (!isfinite(weight_mask[i]))
+        {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+static bool
+psql_bm25s_am_sparse_weight_mask_nonnegative(
+    const float *weight_mask,
+    size_t num_docs
+)
+{
+    size_t i;
+
+    if (weight_mask == NULL)
+    {
+        return true;
+    }
+
+    for (i = 0; i < num_docs; i++)
+    {
+        if (weight_mask[i] < 0.0f)
         {
             return false;
         }
@@ -10376,7 +10536,60 @@ psql_bm25s_am_field_weights_supported(
     return true;
 }
 
-static void
+static bool
+psql_bm25s_am_field_weights_nonnegative(
+    const float *field_weights,
+    size_t num_fields
+)
+{
+    size_t i;
+
+    if (field_weights == NULL || num_fields == 0)
+    {
+        return false;
+    }
+
+    for (i = 0; i < num_fields; i++)
+    {
+        if (field_weights[i] < 0.0f)
+        {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+static bool
+psql_bm25s_am_sparse_posting_scores_strictly_positive(
+    const psql_bm25s_am_cache_entry *entry
+)
+{
+    /*
+     * The unsigned fast path uses score_workspace == 0 as its touched sentinel.
+     * That is only safe when every real posting contribution is strictly
+     * positive. Lucene idf is positive for every indexed term; Robertson and
+     * ATIRE can produce zero idf for very common terms.
+     */
+    return entry->generation.index.params.idf_method ==
+        PSQL_BM25S_METHOD_LUCENE;
+}
+
+static bool
+psql_bm25s_am_can_use_unsigned_sparse_path(
+    const psql_bm25s_am_cache_entry *entry,
+    const float *weight_mask
+)
+{
+    return entry->generation.index.nonoccurrence == NULL &&
+        psql_bm25s_am_sparse_posting_scores_strictly_positive(entry) &&
+        psql_bm25s_am_sparse_weight_mask_nonnegative(
+            weight_mask,
+            entry->generation.index.num_docs
+        );
+}
+
+static inline void
 psql_bm25s_am_sparse_add_score(
     psql_bm25s_am_cache_entry *entry,
     uint32_t doc_id,
@@ -10393,6 +10606,43 @@ psql_bm25s_am_sparse_add_score(
         ] = doc_id;
     }
     entry->workspace.score_workspace[doc_id] += score;
+}
+
+static inline void
+psql_bm25s_am_unsigned_sparse_add_score(
+    psql_bm25s_am_cache_entry *entry,
+    uint32_t doc_id,
+    float score
+)
+{
+    if (entry->workspace.score_workspace[doc_id] == 0.0f)
+    {
+        entry->workspace.touched_doc_ids[
+            entry->workspace.touched_doc_len++
+        ] = doc_id;
+    }
+    entry->workspace.score_workspace[doc_id] += score;
+}
+
+static void
+psql_bm25s_am_clear_sparse_candidate_flags(
+    psql_bm25s_am_cache_entry *entry,
+    const uint32_t *candidate_ids,
+    size_t candidate_len
+)
+{
+    size_t i;
+
+    if (entry == NULL || entry->workspace.candidate_workspace == NULL)
+    {
+        return;
+    }
+
+    for (i = 0; i < candidate_len; i++)
+    {
+        entry->workspace.candidate_workspace[candidate_ids[i]] &=
+            (uint8_t) ~PSQL_BM25S_WORKSPACE_CANDIDATE;
+    }
 }
 
 static void
@@ -10442,7 +10692,7 @@ psql_bm25s_am_cache_reset_signed_sparse_workspace(
     entry->workspace.touched_doc_len = 0;
 }
 
-static uint32_t *
+static inline uint32_t *
 psql_bm25s_am_filter_query_ids_for_sparse(
     const psql_bm25s_index *index,
     const uint32_t *query_ids,
@@ -10672,6 +10922,343 @@ psql_bm25s_am_rank_signed_sparse_scores(
 }
 
 static void
+psql_bm25s_am_rank_unsigned_sparse_candidates(
+    psql_bm25s_am_cache_entry *entry,
+    const uint32_t *candidate_ids,
+    size_t candidate_len,
+    const uint32_t *query_ids,
+    size_t query_len,
+    const float *weight_mask,
+    size_t limit,
+    bool positive_only,
+    psql_bm25s_topk_result *ranked_out
+)
+{
+    psql_bm25s_topk_result positive_ranked = {0};
+    const uint32_t *scan_ids = NULL;
+    uint32_t *filtered_ids = NULL;
+    size_t scan_len = 0;
+    uint32_t *zero_ids = NULL;
+    size_t filtered_len = 0;
+    size_t zero_len = 0;
+    size_t out_len = 0;
+    size_t wanted;
+    size_t bytes;
+    size_t i;
+    bool rank_all_candidates;
+    bool merge_all_candidates;
+    psql_bm25s_status status;
+
+    wanted = Min(limit, candidate_len);
+    rank_all_candidates = !positive_only && wanted == candidate_len;
+    /*
+     * Keep the legacy filtered-ordered hot path for the common Lucene/no-mask
+     * case: rank positive matches, then append zero-score candidate docs by id.
+     * Sorting every candidate is measurably slower for the small/medium
+     * candidate slices produced by @@ filters.
+     */
+    merge_all_candidates = rank_all_candidates && weight_mask == NULL &&
+        !entry->generation.index.has_empty_token;
+    memset(ranked_out, 0, sizeof(*ranked_out));
+    if (wanted == 0)
+    {
+        return;
+    }
+
+    /*
+     * Fast path for the common Lucene-idf case: all posting scores are
+     * strictly positive and untouched docs have the same zero score. Keep the
+     * old hot path free from signed base-score bookkeeping; signed sparse
+     * remains responsible for zero-idf methods, BM25+ non-occurrence, and
+     * negative masks/weights.
+     */
+    psql_bm25s_am_cache_ensure_sparse_workspace(entry);
+    psql_bm25s_am_cache_ensure_candidate_workspace(entry);
+    psql_bm25s_am_cache_reset_sparse_workspace(entry);
+    if (!merge_all_candidates)
+    {
+        filtered_ids = psql_bm25s_am_filter_query_ids_for_sparse(
+            &entry->generation.index,
+            query_ids,
+            query_len,
+            &filtered_len
+        );
+        scan_ids = filtered_ids;
+        scan_len = filtered_len;
+    }
+    else
+    {
+        scan_ids = query_ids;
+        scan_len = query_len;
+    }
+
+    if (merge_all_candidates || !rank_all_candidates)
+    {
+        psql_bm25s_am_init_ranked_storage(wanted, ranked_out);
+    }
+
+    for (i = 0; i < candidate_len; i++)
+    {
+        entry->workspace.candidate_workspace[candidate_ids[i]] |=
+            PSQL_BM25S_WORKSPACE_CANDIDATE;
+    }
+
+    for (i = 0; i < scan_len; i++)
+    {
+        uint32_t token_id = scan_ids[i];
+        uint64_t start;
+        uint64_t end;
+        uint64_t j;
+
+        if (token_id >= entry->generation.index.vocab_size)
+        {
+            continue;
+        }
+
+        start = entry->generation.index.indptr[token_id];
+        end = entry->generation.index.indptr[token_id + 1];
+        for (j = start; j < end; j++)
+        {
+            uint32_t doc_id = entry->generation.index.indices[j];
+
+            if ((entry->workspace.candidate_workspace[doc_id] &
+                 PSQL_BM25S_WORKSPACE_CANDIDATE) == 0)
+            {
+                continue;
+            }
+            psql_bm25s_am_unsigned_sparse_add_score(
+                entry,
+                doc_id,
+                entry->generation.index.data[j]
+            );
+        }
+    }
+
+    if (merge_all_candidates)
+    {
+        if (entry->workspace.touched_doc_len > 0)
+        {
+            size_t positive_wanted =
+                Min(wanted, entry->workspace.touched_doc_len);
+
+            status = psql_bm25s_topk_subset(
+                entry->workspace.score_workspace,
+                entry->workspace.touched_doc_ids,
+                entry->workspace.touched_doc_len,
+                positive_wanted,
+                true,
+                false,
+                &positive_ranked
+            );
+            if (status != PSQL_BM25S_OK)
+            {
+                psql_bm25s_topk_result_free(ranked_out);
+                psql_bm25s_am_clear_sparse_candidate_flags(
+                    entry,
+                    candidate_ids,
+                    candidate_len
+                );
+                psql_bm25s_am_cache_reset_sparse_workspace(entry);
+                ereport(ERROR, (errmsg("failed to rank sparse candidates: %s",
+                                       psql_bm25s_strerror(status))));
+            }
+
+            /*
+             * This path is deliberately kept as the filtered-ordered hot path:
+             * positive candidates first, then zero-score candidates by doc id.
+             * The explicit bounds are a safety net for any unexpected
+             * workspace contamination or duplicate touched ids; without them a
+             * stale candidate bit could overrun the candidate-sized output
+             * arrays and corrupt later backend state.
+             */
+            for (i = 0; i < positive_ranked.len && out_len < wanted; i++)
+            {
+                ranked_out->doc_ids[out_len] = positive_ranked.doc_ids[i];
+                ranked_out->scores[out_len] = positive_ranked.scores[i];
+                out_len++;
+            }
+        }
+
+        for (i = 0; i < candidate_len && out_len < wanted; i++)
+        {
+            uint32_t doc_id = candidate_ids[i];
+
+            if (entry->workspace.score_workspace[doc_id] == 0.0f)
+            {
+                ranked_out->doc_ids[out_len++] = doc_id;
+            }
+        }
+        if (out_len > positive_ranked.len)
+        {
+            qsort(
+                ranked_out->doc_ids + positive_ranked.len,
+                out_len - positive_ranked.len,
+                sizeof(*ranked_out->doc_ids),
+                psql_bm25s_am_cmp_uint32_asc
+            );
+        }
+
+        ranked_out->len = out_len;
+        psql_bm25s_topk_result_free(&positive_ranked);
+        psql_bm25s_am_clear_sparse_candidate_flags(
+            entry,
+            candidate_ids,
+            candidate_len
+        );
+        psql_bm25s_am_cache_reset_sparse_workspace(entry);
+        return;
+    }
+
+    psql_bm25s_am_apply_sparse_weight_mask(entry, weight_mask);
+
+    if (rank_all_candidates)
+    {
+        /*
+         * Filtered ordered scans usually ask for every candidate. Ranking the
+         * candidate slice directly avoids the positive/zero merge overhead
+         * while preserving zero-score docs and doc-id tie ordering.
+         */
+        status = psql_bm25s_topk_subset(
+            entry->workspace.score_workspace,
+            candidate_ids,
+            candidate_len,
+            wanted,
+            true,
+            false,
+            ranked_out
+        );
+        if (status != PSQL_BM25S_OK)
+        {
+            psql_bm25s_am_clear_sparse_candidate_flags(
+                entry,
+                candidate_ids,
+                candidate_len
+            );
+            psql_bm25s_am_cache_reset_sparse_workspace(entry);
+            free(filtered_ids);
+            ereport(ERROR, (errmsg("failed to rank sparse candidates: %s",
+                                   psql_bm25s_strerror(status))));
+        }
+
+        psql_bm25s_am_clear_sparse_candidate_flags(
+            entry,
+            candidate_ids,
+            candidate_len
+        );
+        psql_bm25s_am_cache_reset_sparse_workspace(entry);
+        free(filtered_ids);
+        return;
+    }
+
+    if (entry->workspace.touched_doc_len > 0)
+    {
+        size_t positive_wanted = positive_only
+            ? wanted
+            : Min(wanted, entry->workspace.touched_doc_len);
+
+        status = psql_bm25s_topk_subset(
+            entry->workspace.score_workspace,
+            entry->workspace.touched_doc_ids,
+            entry->workspace.touched_doc_len,
+            positive_wanted,
+            true,
+            true,
+            &positive_ranked
+        );
+        if (status != PSQL_BM25S_OK)
+        {
+            psql_bm25s_topk_result_free(ranked_out);
+            psql_bm25s_am_clear_sparse_candidate_flags(
+                entry,
+                candidate_ids,
+                candidate_len
+            );
+            psql_bm25s_am_cache_reset_sparse_workspace(entry);
+            free(filtered_ids);
+            free(zero_ids);
+            ereport(ERROR, (errmsg("failed to rank sparse candidates: %s",
+                                   psql_bm25s_strerror(status))));
+        }
+
+        for (i = 0; i < positive_ranked.len && out_len < wanted; i++)
+        {
+            ranked_out->doc_ids[out_len] = positive_ranked.doc_ids[i];
+            ranked_out->scores[out_len] = positive_ranked.scores[i];
+            out_len++;
+        }
+    }
+
+    if (!positive_only && out_len < wanted)
+    {
+        if (!psql_bm25s_am_checked_mul_size(
+                candidate_len,
+                sizeof(*zero_ids),
+                &bytes))
+        {
+            psql_bm25s_topk_result_free(&positive_ranked);
+            psql_bm25s_topk_result_free(ranked_out);
+            psql_bm25s_am_clear_sparse_candidate_flags(
+                entry,
+                candidate_ids,
+                candidate_len
+            );
+            psql_bm25s_am_cache_reset_sparse_workspace(entry);
+            free(filtered_ids);
+            psql_bm25s_am_oom();
+        }
+        zero_ids = malloc(bytes);
+        if (zero_ids == NULL)
+        {
+            psql_bm25s_topk_result_free(&positive_ranked);
+            psql_bm25s_topk_result_free(ranked_out);
+            psql_bm25s_am_clear_sparse_candidate_flags(
+                entry,
+                candidate_ids,
+                candidate_len
+            );
+            psql_bm25s_am_cache_reset_sparse_workspace(entry);
+            free(filtered_ids);
+            psql_bm25s_am_oom();
+        }
+
+        for (i = 0; i < candidate_len; i++)
+        {
+            uint32_t doc_id = candidate_ids[i];
+
+            if (entry->workspace.score_workspace[doc_id] > 0.0f)
+            {
+                continue;
+            }
+            zero_ids[zero_len++] = doc_id;
+        }
+        qsort(
+            zero_ids,
+            zero_len,
+            sizeof(*zero_ids),
+            psql_bm25s_am_cmp_uint32_asc
+        );
+
+        for (i = 0; i < zero_len && out_len < wanted; i++)
+        {
+            ranked_out->doc_ids[out_len] = zero_ids[i];
+            ranked_out->scores[out_len] = 0.0f;
+            out_len++;
+        }
+    }
+
+    ranked_out->len = out_len;
+    psql_bm25s_topk_result_free(&positive_ranked);
+    psql_bm25s_am_clear_sparse_candidate_flags(
+        entry,
+        candidate_ids,
+        candidate_len
+    );
+    psql_bm25s_am_cache_reset_sparse_workspace(entry);
+    free(filtered_ids);
+    free(zero_ids);
+}
+
+static void
 psql_bm25s_am_rank_signed_sparse_candidates(
     psql_bm25s_am_cache_entry *entry,
     const uint32_t *candidate_ids,
@@ -10711,19 +11298,19 @@ psql_bm25s_am_rank_signed_sparse_candidates(
     psql_bm25s_am_cache_ensure_sparse_workspace(entry);
     psql_bm25s_am_cache_ensure_candidate_workspace(entry);
     psql_bm25s_am_cache_reset_signed_sparse_workspace(entry);
-
-    for (i = 0; i < candidate_len; i++)
-    {
-        entry->workspace.candidate_workspace[candidate_ids[i]] |=
-            PSQL_BM25S_WORKSPACE_CANDIDATE;
-    }
-
     filtered_ids = psql_bm25s_am_filter_query_ids_for_sparse(
         &entry->generation.index,
         query_ids,
         query_len,
         &filtered_len
     );
+
+    psql_bm25s_am_init_ranked_storage(wanted, ranked_out);
+    for (i = 0; i < candidate_len; i++)
+    {
+        entry->workspace.candidate_workspace[candidate_ids[i]] |=
+            PSQL_BM25S_WORKSPACE_CANDIDATE;
+    }
 
     for (i = 0; i < filtered_len; i++)
     {
@@ -10763,6 +11350,14 @@ psql_bm25s_am_rank_signed_sparse_candidates(
                 sizeof(*above_ids),
                 &bytes))
         {
+            psql_bm25s_am_clear_sparse_candidate_flags(
+                entry,
+                candidate_ids,
+                candidate_len
+            );
+            psql_bm25s_am_cache_reset_signed_sparse_workspace(entry);
+            psql_bm25s_topk_result_free(ranked_out);
+            free(filtered_ids);
             psql_bm25s_am_oom();
         }
         above_ids = malloc(bytes);
@@ -10771,6 +11366,14 @@ psql_bm25s_am_rank_signed_sparse_candidates(
         {
             free(above_ids);
             free(below_ids);
+            psql_bm25s_am_clear_sparse_candidate_flags(
+                entry,
+                candidate_ids,
+                candidate_len
+            );
+            psql_bm25s_am_cache_reset_signed_sparse_workspace(entry);
+            psql_bm25s_topk_result_free(ranked_out);
+            free(filtered_ids);
             psql_bm25s_am_oom();
         }
     }
@@ -10801,7 +11404,6 @@ psql_bm25s_am_rank_signed_sparse_candidates(
         }
     }
 
-    psql_bm25s_am_init_ranked_storage(wanted, ranked_out);
     if (above_len > 0)
     {
         status = psql_bm25s_topk_subset(
@@ -10815,7 +11417,19 @@ psql_bm25s_am_rank_signed_sparse_candidates(
         );
         if (status != PSQL_BM25S_OK)
         {
+            psql_bm25s_topk_result_free(&above_ranked);
+            psql_bm25s_topk_result_free(&below_ranked);
             psql_bm25s_topk_result_free(ranked_out);
+            psql_bm25s_am_clear_sparse_candidate_flags(
+                entry,
+                candidate_ids,
+                candidate_len
+            );
+            psql_bm25s_am_cache_reset_signed_sparse_workspace(entry);
+            free(filtered_ids);
+            free(above_ids);
+            free(base_ids);
+            free(below_ids);
             ereport(ERROR, (errmsg("failed to rank sparse candidates: %s",
                                    psql_bm25s_strerror(status))));
         }
@@ -10835,13 +11449,35 @@ psql_bm25s_am_rank_signed_sparse_candidates(
                 sizeof(*base_ids),
                 &bytes))
         {
+            psql_bm25s_topk_result_free(&above_ranked);
+            psql_bm25s_topk_result_free(&below_ranked);
             psql_bm25s_topk_result_free(ranked_out);
+            psql_bm25s_am_clear_sparse_candidate_flags(
+                entry,
+                candidate_ids,
+                candidate_len
+            );
+            psql_bm25s_am_cache_reset_signed_sparse_workspace(entry);
+            free(filtered_ids);
+            free(above_ids);
+            free(below_ids);
             psql_bm25s_am_oom();
         }
         base_ids = malloc(bytes);
         if (base_ids == NULL)
         {
+            psql_bm25s_topk_result_free(&above_ranked);
+            psql_bm25s_topk_result_free(&below_ranked);
             psql_bm25s_topk_result_free(ranked_out);
+            psql_bm25s_am_clear_sparse_candidate_flags(
+                entry,
+                candidate_ids,
+                candidate_len
+            );
+            psql_bm25s_am_cache_reset_signed_sparse_workspace(entry);
+            free(filtered_ids);
+            free(above_ids);
+            free(below_ids);
             psql_bm25s_am_oom();
         }
 
@@ -10885,7 +11521,19 @@ psql_bm25s_am_rank_signed_sparse_candidates(
         );
         if (status != PSQL_BM25S_OK)
         {
+            psql_bm25s_topk_result_free(&above_ranked);
+            psql_bm25s_topk_result_free(&below_ranked);
             psql_bm25s_topk_result_free(ranked_out);
+            psql_bm25s_am_clear_sparse_candidate_flags(
+                entry,
+                candidate_ids,
+                candidate_len
+            );
+            psql_bm25s_am_cache_reset_signed_sparse_workspace(entry);
+            free(filtered_ids);
+            free(above_ids);
+            free(base_ids);
+            free(below_ids);
             ereport(ERROR, (errmsg("failed to rank sparse candidates: %s",
                                    psql_bm25s_strerror(status))));
         }
@@ -10901,11 +11549,11 @@ psql_bm25s_am_rank_signed_sparse_candidates(
     ranked_out->len = out_len;
     psql_bm25s_topk_result_free(&above_ranked);
     psql_bm25s_topk_result_free(&below_ranked);
-    for (i = 0; i < candidate_len; i++)
-    {
-        entry->workspace.candidate_workspace[candidate_ids[i]] &=
-            (uint8_t) ~PSQL_BM25S_WORKSPACE_CANDIDATE;
-    }
+    psql_bm25s_am_clear_sparse_candidate_flags(
+        entry,
+        candidate_ids,
+        candidate_len
+    );
     psql_bm25s_am_cache_reset_signed_sparse_workspace(entry);
     free(filtered_ids);
     free(above_ids);
@@ -10974,6 +11622,172 @@ psql_bm25s_am_rank_all_signed_sparse(
         ranked_out
     );
     psql_bm25s_am_cache_reset_signed_sparse_workspace(entry);
+    free(filtered_ids);
+}
+
+static void
+psql_bm25s_am_prepare_search_state_unsigned_sparse(
+    psql_bm25s_am_cache_entry *entry,
+    Relation heapRelation,
+    const uint32_t *query_ids,
+    size_t query_len,
+    const float *weight_mask,
+    size_t requested_k,
+    psql_bm25s_search_state *state_out
+)
+{
+    psql_bm25s_topk_result ranked = {0};
+    psql_bm25s_am_visibility_ctx visibility = {0};
+    uint32_t *filtered_ids = NULL;
+    size_t filtered_len = 0;
+    size_t visible = 0;
+    size_t positive_count;
+    size_t wanted_k;
+    size_t i;
+    psql_bm25s_status status;
+
+    wanted_k = Min(requested_k, (size_t) entry->generation.index.num_docs);
+    memset(state_out, 0, sizeof(*state_out));
+    if (wanted_k == 0)
+    {
+        return;
+    }
+
+    psql_bm25s_am_visibility_begin(heapRelation, &visibility);
+    psql_bm25s_am_cache_ensure_sparse_workspace(entry);
+    psql_bm25s_am_cache_reset_sparse_workspace(entry);
+    filtered_ids = psql_bm25s_am_filter_query_ids_for_sparse(
+        &entry->generation.index,
+        query_ids,
+        query_len,
+        &filtered_len
+    );
+
+    for (i = 0; i < filtered_len; i++)
+    {
+        uint32_t token_id = filtered_ids[i];
+        uint64_t start = entry->generation.index.indptr[token_id];
+        uint64_t end = entry->generation.index.indptr[token_id + 1];
+        uint64_t j;
+
+        for (j = start; j < end; j++)
+        {
+            uint32_t doc_id = entry->generation.index.indices[j];
+
+            psql_bm25s_am_unsigned_sparse_add_score(
+                entry,
+                doc_id,
+                entry->generation.index.data[j]
+            );
+        }
+    }
+
+    psql_bm25s_am_apply_sparse_weight_mask(entry, weight_mask);
+    status = psql_bm25s_topk_subset(
+        entry->workspace.score_workspace,
+        entry->workspace.touched_doc_ids,
+        entry->workspace.touched_doc_len,
+        wanted_k,
+        true,
+        true,
+        &ranked
+    );
+    if (status != PSQL_BM25S_OK)
+    {
+        psql_bm25s_am_visibility_end(&visibility);
+        psql_bm25s_am_cache_reset_sparse_workspace(entry);
+        free(filtered_ids);
+        ereport(ERROR, (errmsg("failed to compute sparse top-k: %s",
+                               psql_bm25s_strerror(status))));
+    }
+
+    psql_bm25s_am_init_search_result(wanted_k, state_out);
+    visible = psql_bm25s_am_append_visible_ranked_hits(
+        entry,
+        &ranked,
+        wanted_k,
+        &visibility,
+        state_out
+    );
+
+    positive_count = ranked.len;
+    if (visible < wanted_k)
+    {
+        positive_count = psql_bm25s_am_sparse_positive_score_count(entry);
+    }
+
+    if (visible < wanted_k && ranked.len < positive_count)
+    {
+        psql_bm25s_topk_result_free(&ranked);
+        status = psql_bm25s_topk_subset(
+            entry->workspace.score_workspace,
+            entry->workspace.touched_doc_ids,
+            entry->workspace.touched_doc_len,
+            positive_count,
+            true,
+            true,
+            &ranked
+        );
+        if (status != PSQL_BM25S_OK)
+        {
+            psql_bm25s_am_visibility_end(&visibility);
+            psql_bm25s_am_search_state_reset(state_out);
+            psql_bm25s_am_cache_reset_sparse_workspace(entry);
+            free(filtered_ids);
+            ereport(ERROR, (errmsg("failed to expand sparse top-k: %s",
+                                   psql_bm25s_strerror(status))));
+        }
+
+        psql_bm25s_am_search_state_reset(state_out);
+        psql_bm25s_am_init_search_result(wanted_k, state_out);
+        visible = psql_bm25s_am_append_visible_ranked_hits(
+            entry,
+            &ranked,
+            wanted_k,
+            &visibility,
+            state_out
+        );
+    }
+
+    /*
+     * Only zero-score docs can be appended after all positive candidates have
+     * been considered. This preserves BM25 ordering under MVCC churn without
+     * charging the normal low-churn path for a full positive ranking.
+     */
+    if (visible < wanted_k)
+    {
+        uint32_t doc_id;
+
+        for (doc_id = 0;
+             doc_id < entry->generation.index.num_docs && visible < wanted_k;
+             doc_id++)
+        {
+            if (entry->workspace.score_workspace[doc_id] > 0.0f)
+            {
+                continue;
+            }
+            if (!psql_bm25s_am_tid_visible(
+                    &visibility,
+                    &entry->generation.doc_tids[doc_id]))
+            {
+                continue;
+            }
+
+            psql_bm25s_am_append_search_hit(
+                state_out,
+                visible,
+                &entry->generation.doc_tids[doc_id],
+                doc_id,
+                0.0f
+            );
+            visible++;
+        }
+    }
+
+    state_out->topk.len = visible;
+    psql_bm25s_am_visibility_end(&visibility);
+    psql_bm25s_am_cache_reset_sparse_workspace(entry);
+    psql_bm25s_topk_result_free(&ranked);
     free(filtered_ids);
 }
 
@@ -11112,6 +11926,230 @@ psql_bm25s_am_prepare_search_state_sparse(
     psql_bm25s_am_cache_reset_signed_sparse_workspace(entry);
     psql_bm25s_topk_result_free(&ranked);
     free(filtered_ids);
+}
+
+static void
+psql_bm25s_am_prepare_field_tokens_search_state_unsigned_sparse(
+    psql_bm25s_am_cache_entry *entry,
+    Relation heapRelation,
+    char **query_tokens,
+    size_t query_len,
+    int *field_indexes,
+    float *field_weights,
+    size_t num_fields,
+    const float *weight_mask,
+    size_t requested_k,
+    psql_bm25s_search_state *state_out
+)
+{
+    psql_bm25s_topk_result ranked = {0};
+    psql_bm25s_am_visibility_ctx visibility = {0};
+    size_t wanted_k;
+    size_t visible = 0;
+    size_t positive_count;
+    size_t field_idx;
+    size_t i;
+    psql_bm25s_status status;
+
+    wanted_k = Min(requested_k, (size_t) entry->generation.index.num_docs);
+    memset(state_out, 0, sizeof(*state_out));
+    if (wanted_k == 0)
+    {
+        return;
+    }
+
+    /*
+     * Field-aware scoring has the same non-negative hot path when all field
+     * weights are >= 0 and there is no BM25+ base score. Negative boosts must
+     * stay on the signed path so zero-score docs can outrank penalized docs.
+     */
+    psql_bm25s_am_visibility_begin(heapRelation, &visibility);
+    psql_bm25s_am_cache_ensure_sparse_workspace(entry);
+    psql_bm25s_am_cache_reset_sparse_workspace(entry);
+
+    for (field_idx = 0; field_idx < num_fields; field_idx++)
+    {
+        char **field_tokens = NULL;
+        uint32_t *query_ids = NULL;
+        size_t query_id_len = 0;
+        uint32_t *filtered_ids = NULL;
+        size_t filtered_len = 0;
+        size_t bytes;
+        float field_weight = field_weights[field_idx];
+
+        if (field_weight == 0.0f)
+        {
+            continue;
+        }
+
+        if (!psql_bm25s_am_checked_mul_size(
+                query_len,
+                sizeof(*field_tokens),
+                &bytes))
+        {
+            ereport(ERROR, (errmsg("psql_bm25s query is too large")));
+        }
+        field_tokens = palloc0(bytes);
+        for (i = 0; i < query_len; i++)
+        {
+            field_tokens[i] = psql_bm25s_am_make_field_token(
+                field_indexes[field_idx],
+                query_tokens[i]
+            );
+        }
+
+        status = psql_bm25s_am_query_token_ids_cached(
+            entry,
+            field_tokens,
+            query_len,
+            &query_ids,
+            &query_id_len
+        );
+        for (i = 0; i < query_len; i++)
+        {
+            pfree(field_tokens[i]);
+        }
+        pfree(field_tokens);
+        if (status != PSQL_BM25S_OK)
+        {
+            ereport(ERROR, (errmsg("failed to resolve field query tokens: %s",
+                                   psql_bm25s_strerror(status))));
+        }
+
+        filtered_ids = psql_bm25s_am_filter_query_ids_for_sparse(
+            &entry->generation.index,
+            query_ids,
+            query_id_len,
+            &filtered_len
+        );
+        free(query_ids);
+
+        for (i = 0; i < filtered_len; i++)
+        {
+            uint32_t token_id = filtered_ids[i];
+            uint64_t start = entry->generation.index.indptr[token_id];
+            uint64_t end = entry->generation.index.indptr[token_id + 1];
+            uint64_t j;
+
+            for (j = start; j < end; j++)
+            {
+                uint32_t doc_id = entry->generation.index.indices[j];
+                float score = entry->generation.index.data[j] * field_weight;
+
+                psql_bm25s_am_unsigned_sparse_add_score(
+                    entry,
+                    doc_id,
+                    score
+                );
+            }
+        }
+        free(filtered_ids);
+    }
+
+    psql_bm25s_am_apply_sparse_weight_mask(entry, weight_mask);
+    status = psql_bm25s_topk_subset(
+        entry->workspace.score_workspace,
+        entry->workspace.touched_doc_ids,
+        entry->workspace.touched_doc_len,
+        wanted_k,
+        true,
+        true,
+        &ranked
+    );
+    if (status != PSQL_BM25S_OK)
+    {
+        psql_bm25s_am_visibility_end(&visibility);
+        psql_bm25s_am_cache_reset_sparse_workspace(entry);
+        ereport(ERROR, (errmsg("failed to compute field-aware top-k: %s",
+                               psql_bm25s_strerror(status))));
+    }
+
+    psql_bm25s_am_init_search_result(wanted_k, state_out);
+    visible = psql_bm25s_am_append_visible_ranked_hits(
+        entry,
+        &ranked,
+        wanted_k,
+        &visibility,
+        state_out
+    );
+
+    positive_count = ranked.len;
+    if (visible < wanted_k)
+    {
+        positive_count = psql_bm25s_am_sparse_positive_score_count(entry);
+    }
+
+    if (visible < wanted_k && ranked.len < positive_count)
+    {
+        psql_bm25s_topk_result_free(&ranked);
+        status = psql_bm25s_topk_subset(
+            entry->workspace.score_workspace,
+            entry->workspace.touched_doc_ids,
+            entry->workspace.touched_doc_len,
+            positive_count,
+            true,
+            true,
+            &ranked
+        );
+        if (status != PSQL_BM25S_OK)
+        {
+            psql_bm25s_am_visibility_end(&visibility);
+            psql_bm25s_am_search_state_reset(state_out);
+            psql_bm25s_am_cache_reset_sparse_workspace(entry);
+            ereport(ERROR, (errmsg("failed to expand field-aware top-k: %s",
+                                   psql_bm25s_strerror(status))));
+        }
+
+        psql_bm25s_am_search_state_reset(state_out);
+        psql_bm25s_am_init_search_result(wanted_k, state_out);
+        visible = psql_bm25s_am_append_visible_ranked_hits(
+            entry,
+            &ranked,
+            wanted_k,
+            &visibility,
+            state_out
+        );
+    }
+
+    /*
+     * Field-aware unsigned scoring follows the same ordering rule as the
+     * single-field path: all positive visible docs must be considered before
+     * zero-score fallback docs are emitted.
+     */
+    if (visible < wanted_k)
+    {
+        uint32_t doc_id;
+
+        for (doc_id = 0;
+             doc_id < entry->generation.index.num_docs && visible < wanted_k;
+             doc_id++)
+        {
+            if (entry->workspace.score_workspace[doc_id] > 0.0f)
+            {
+                continue;
+            }
+            if (!psql_bm25s_am_tid_visible(
+                    &visibility,
+                    &entry->generation.doc_tids[doc_id]))
+            {
+                continue;
+            }
+
+            psql_bm25s_am_append_search_hit(
+                state_out,
+                visible,
+                &entry->generation.doc_tids[doc_id],
+                doc_id,
+                0.0f
+            );
+            visible++;
+        }
+    }
+
+    state_out->topk.len = visible;
+    psql_bm25s_am_visibility_end(&visibility);
+    psql_bm25s_am_cache_reset_sparse_workspace(entry);
+    psql_bm25s_topk_result_free(&ranked);
 }
 
 static void
@@ -11638,7 +12676,10 @@ psql_bm25s_am_scan_init(IndexScanDesc scan, psql_bm25s_am_scan_opaque *opaque)
         query_len = mapped_query_len;
     }
 
-    opaque->use_sparse = psql_bm25s_am_can_use_sparse_path(opaque->entry);
+    opaque->use_sparse = psql_bm25s_am_can_use_unsigned_sparse_path(
+        opaque->entry,
+        NULL
+    );
     if (opaque->use_sparse)
     {
         uint32_t *filtered_ids = NULL;
@@ -11646,6 +12687,13 @@ psql_bm25s_am_scan_init(IndexScanDesc scan, psql_bm25s_am_scan_opaque *opaque)
 
         psql_bm25s_am_cache_ensure_sparse_workspace(opaque->entry);
         psql_bm25s_am_cache_reset_sparse_workspace(opaque->entry);
+        /*
+         * This ordered-scan path is latency-sensitive enough that even a
+         * non-inlined helper call is measurable. Keep the tiny filter loop
+         * local and leave the shared helper for candidate/direct ranking paths
+         * where correctness cleanup is more important than sub-millisecond
+         * call overhead.
+         */
         if (query_len > 0)
         {
             filtered_ids = malloc(sizeof(*filtered_ids) * query_len);
@@ -11697,6 +12745,7 @@ psql_bm25s_am_scan_init(IndexScanDesc scan, psql_bm25s_am_scan_opaque *opaque)
         free(filtered_ids);
         if (status != PSQL_BM25S_OK)
         {
+            psql_bm25s_am_cache_reset_sparse_workspace(opaque->entry);
             ereport(ERROR, (errmsg("failed to compute ordered sparse scan: %s",
                                    psql_bm25s_strerror(status))));
         }
@@ -12920,15 +13969,30 @@ psql_bm25s_am_prepare_search_state(
             weight_mask,
             entry->generation.index.num_docs))
     {
-        psql_bm25s_am_prepare_search_state_sparse(
-            entry,
-            heapRelation,
-            query_ids,
-            query_len,
-            weight_mask,
-            requested_k,
-            state_out
-        );
+        if (psql_bm25s_am_can_use_unsigned_sparse_path(entry, weight_mask))
+        {
+            psql_bm25s_am_prepare_search_state_unsigned_sparse(
+                entry,
+                heapRelation,
+                query_ids,
+                query_len,
+                weight_mask,
+                requested_k,
+                state_out
+            );
+        }
+        else
+        {
+            psql_bm25s_am_prepare_search_state_sparse(
+                entry,
+                heapRelation,
+                query_ids,
+                query_len,
+                weight_mask,
+                requested_k,
+                state_out
+            );
+        }
         if (weight_mask != NULL)
         {
             pfree(weight_mask);
@@ -13075,18 +14139,39 @@ psql_bm25s_am_prepare_field_tokens_search_state(
             entry->generation.index.num_docs) &&
         psql_bm25s_am_field_weights_supported(field_weights, num_fields))
     {
-        psql_bm25s_am_prepare_field_tokens_search_state_sparse(
-            entry,
-            heapRelation,
-            query_tokens,
-            query_len,
-            field_indexes,
-            field_weights,
-            num_fields,
-            weight_mask,
-            requested_k,
-            state_out
-        );
+        if (psql_bm25s_am_can_use_unsigned_sparse_path(entry, weight_mask) &&
+            psql_bm25s_am_field_weights_nonnegative(
+                field_weights,
+                num_fields))
+        {
+            psql_bm25s_am_prepare_field_tokens_search_state_unsigned_sparse(
+                entry,
+                heapRelation,
+                query_tokens,
+                query_len,
+                field_indexes,
+                field_weights,
+                num_fields,
+                weight_mask,
+                requested_k,
+                state_out
+            );
+        }
+        else
+        {
+            psql_bm25s_am_prepare_field_tokens_search_state_sparse(
+                entry,
+                heapRelation,
+                query_tokens,
+                query_len,
+                field_indexes,
+                field_weights,
+                num_fields,
+                weight_mask,
+                requested_k,
+                state_out
+            );
+        }
         if (include_delta)
         {
             psql_bm25s_am_merge_field_delta_tokens(
@@ -16521,17 +17606,34 @@ psql_bm25s_am_prepare_verified_query_search_state_with_candidates(
     );
     if (use_sparse_scores)
     {
-        psql_bm25s_am_rank_signed_sparse_candidates(
-            entry,
-            candidate_ids,
-            candidate_len,
-            query_ids,
-            query_len,
-            weight_mask,
-            rank_k,
-            true,
-            &ranked
-        );
+        if (psql_bm25s_am_can_use_unsigned_sparse_path(entry, weight_mask))
+        {
+            psql_bm25s_am_rank_unsigned_sparse_candidates(
+                entry,
+                candidate_ids,
+                candidate_len,
+                query_ids,
+                query_len,
+                weight_mask,
+                rank_k,
+                true,
+                &ranked
+            );
+        }
+        else
+        {
+            psql_bm25s_am_rank_signed_sparse_candidates(
+                entry,
+                candidate_ids,
+                candidate_len,
+                query_ids,
+                query_len,
+                weight_mask,
+                rank_k,
+                true,
+                &ranked
+            );
+        }
     }
     else
     {
@@ -16589,17 +17691,36 @@ psql_bm25s_am_prepare_verified_query_search_state_with_candidates(
         memset(&ranked, 0, sizeof(ranked));
         if (use_sparse_scores)
         {
-            psql_bm25s_am_rank_signed_sparse_candidates(
-                entry,
-                candidate_ids,
-                candidate_len,
-                query_ids,
-                query_len,
-                weight_mask,
-                candidate_len,
-                true,
-                &ranked
-            );
+            if (psql_bm25s_am_can_use_unsigned_sparse_path(
+                    entry,
+                    weight_mask))
+            {
+                psql_bm25s_am_rank_unsigned_sparse_candidates(
+                    entry,
+                    candidate_ids,
+                    candidate_len,
+                    query_ids,
+                    query_len,
+                    weight_mask,
+                    candidate_len,
+                    true,
+                    &ranked
+                );
+            }
+            else
+            {
+                psql_bm25s_am_rank_signed_sparse_candidates(
+                    entry,
+                    candidate_ids,
+                    candidate_len,
+                    query_ids,
+                    query_len,
+                    weight_mask,
+                    candidate_len,
+                    true,
+                    &ranked
+                );
+            }
         }
         else
         {
@@ -18239,17 +19360,34 @@ psql_bm25s_am_rank_candidate_ids(
         return;
     }
 
-    psql_bm25s_am_rank_signed_sparse_candidates(
-        entry,
-        candidate_ids,
-        candidate_len,
-        query_ids,
-        query_len,
-        NULL,
-        candidate_len,
-        false,
-        ranked_out
-    );
+    if (psql_bm25s_am_can_use_unsigned_sparse_path(entry, NULL))
+    {
+        psql_bm25s_am_rank_unsigned_sparse_candidates(
+            entry,
+            candidate_ids,
+            candidate_len,
+            query_ids,
+            query_len,
+            NULL,
+            candidate_len,
+            false,
+            ranked_out
+        );
+    }
+    else
+    {
+        psql_bm25s_am_rank_signed_sparse_candidates(
+            entry,
+            candidate_ids,
+            candidate_len,
+            query_ids,
+            query_len,
+            NULL,
+            candidate_len,
+            false,
+            ranked_out
+        );
+    }
 }
 
 static void
@@ -18276,17 +19414,34 @@ psql_bm25s_am_rank_candidate_ids_prefix(
         return;
     }
 
-    psql_bm25s_am_rank_signed_sparse_candidates(
-        entry,
-        candidate_ids,
-        candidate_len,
-        query_ids,
-        query_len,
-        NULL,
-        wanted,
-        false,
-        ranked_out
-    );
+    if (psql_bm25s_am_can_use_unsigned_sparse_path(entry, NULL))
+    {
+        psql_bm25s_am_rank_unsigned_sparse_candidates(
+            entry,
+            candidate_ids,
+            candidate_len,
+            query_ids,
+            query_len,
+            NULL,
+            wanted,
+            false,
+            ranked_out
+        );
+    }
+    else
+    {
+        psql_bm25s_am_rank_signed_sparse_candidates(
+            entry,
+            candidate_ids,
+            candidate_len,
+            query_ids,
+            query_len,
+            NULL,
+            wanted,
+            false,
+            ranked_out
+        );
+    }
 }
 
 static bool
@@ -19902,12 +21057,16 @@ psql_bm25s_am_maintenance_result_counts(text *result)
 }
 
 static bool
-psql_bm25s_am_index_is_background_due(Oid index_oid)
+psql_bm25s_am_get_background_due_candidate(
+    Oid index_oid,
+    psql_bm25s_am_maintenance_candidate *candidate_out
+)
 {
     Relation indexRelation;
     psql_bm25s_am_meta_page meta;
     bool due = false;
 
+    memset(candidate_out, 0, sizeof(*candidate_out));
     if (!SearchSysCacheExists1(RELOID, ObjectIdGetDatum(index_oid)))
     {
         return false;
@@ -19924,9 +21083,24 @@ psql_bm25s_am_index_is_background_due(Oid index_oid)
             indexRelation->rd_rel->relam == get_am_oid("psql_bm25s", false) &&
             psql_bm25s_am_background_policy_active(indexRelation))
         {
+            uint64 pending_total;
+
             psql_bm25s_am_read_meta(indexRelation, &meta);
             due = psql_bm25s_am_meta_has_pending_maintenance(&meta) ||
                 (meta.flags & PSQL_BM25S_AM_FLAG_STALE) != 0;
+            if (due)
+            {
+                pending_total = (uint64) meta.pending_write_tuples +
+                    (uint64) meta.pending_delete_tuples;
+                candidate_out->index_oid = index_oid;
+                candidate_out->debt_records = Max(
+                    pending_total,
+                    (uint64) meta.delta_record_count
+                );
+                candidate_out->debt_bytes = meta.delta_bytes_len;
+                candidate_out->stale =
+                    (meta.flags & PSQL_BM25S_AM_FLAG_STALE) != 0;
+            }
         }
     }
     PG_CATCH();
@@ -19940,12 +21114,48 @@ psql_bm25s_am_index_is_background_due(Oid index_oid)
     return due;
 }
 
+static bool
+psql_bm25s_am_index_is_background_due(Oid index_oid)
+{
+    psql_bm25s_am_maintenance_candidate candidate;
+
+    return psql_bm25s_am_get_background_due_candidate(index_oid, &candidate);
+}
+
+static int
+psql_bm25s_am_cmp_maintenance_candidate(const void *left, const void *right)
+{
+    const psql_bm25s_am_maintenance_candidate *a = left;
+    const psql_bm25s_am_maintenance_candidate *b = right;
+
+    if (a->stale != b->stale)
+    {
+        return a->stale ? -1 : 1;
+    }
+    if (a->debt_records != b->debt_records)
+    {
+        return a->debt_records > b->debt_records ? -1 : 1;
+    }
+    if (a->debt_bytes != b->debt_bytes)
+    {
+        return a->debt_bytes > b->debt_bytes ? -1 : 1;
+    }
+    if (a->index_oid == b->index_oid)
+    {
+        return 0;
+    }
+    return a->index_oid < b->index_oid ? -1 : 1;
+}
+
 static int
 psql_bm25s_am_maintenance_worker_due_indexes(int max_indexes)
 {
     int ret;
     uint64 i;
     int maintained = 0;
+    psql_bm25s_am_maintenance_candidate *candidates = NULL;
+    size_t candidate_len = 0;
+    size_t candidate_capacity = 0;
     List *candidate_oids = NIL;
     ListCell *cell;
 
@@ -20011,17 +21221,64 @@ psql_bm25s_am_maintenance_worker_due_indexes(int max_indexes)
     foreach (cell, candidate_oids)
     {
         Oid index_oid = lfirst_oid(cell);
+        psql_bm25s_am_maintenance_candidate candidate;
+
+        if (!psql_bm25s_am_get_background_due_candidate(
+                index_oid,
+                &candidate))
+        {
+            continue;
+        }
+        if (candidate_len == candidate_capacity)
+        {
+            size_t new_capacity = candidate_capacity == 0
+                ? 16
+                : candidate_capacity * 2;
+            size_t bytes;
+
+            if (!psql_bm25s_am_checked_mul_size(
+                    new_capacity,
+                    sizeof(*candidates),
+                    &bytes))
+            {
+                list_free(candidate_oids);
+                pfree(candidates);
+                psql_bm25s_am_oom();
+            }
+            if (candidates == NULL)
+            {
+                candidates = palloc(bytes);
+            }
+            else
+            {
+                candidates = repalloc(candidates, bytes);
+            }
+            candidate_capacity = new_capacity;
+        }
+        candidates[candidate_len++] = candidate;
+    }
+
+    list_free(candidate_oids);
+
+    if (candidate_len > 1)
+    {
+        qsort(
+            candidates,
+            candidate_len,
+            sizeof(*candidates),
+            psql_bm25s_am_cmp_maintenance_candidate
+        );
+    }
+
+    for (i = 0; i < candidate_len; i++)
+    {
+        Oid index_oid = candidates[i].index_oid;
         text *result;
 
         if (maintained >= max_indexes)
         {
             break;
         }
-        if (!psql_bm25s_am_index_is_background_due(index_oid))
-        {
-            continue;
-        }
-
         result = psql_bm25s_am_try_maintain_index_oid(index_oid);
         if (psql_bm25s_am_maintenance_result_counts(result))
         {
@@ -20033,7 +21290,7 @@ psql_bm25s_am_maintenance_worker_due_indexes(int max_indexes)
         }
     }
 
-    list_free(candidate_oids);
+    pfree(candidates);
     return maintained;
 }
 

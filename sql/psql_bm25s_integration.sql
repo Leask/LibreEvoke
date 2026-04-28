@@ -1354,6 +1354,19 @@ COPY (
 
 COPY (
     SELECT d.id, round(h.score::numeric, 6)::text
+    FROM public.psql_bm25s_field_aware_query_tokens(
+        'bm25_it.docs_tokens_multi_field_bm25_idx'::regclass,
+        ARRAY['bird'],
+        ARRAY['title_tokens', 'body_tokens'],
+        ARRAY[-1.0, 1.0]::real[],
+        6
+    ) h
+    JOIN bm25_it.docs_tokens_multi d ON d.ctid = h.ctid
+    ORDER BY h.score DESC, d.id
+) TO STDOUT;
+
+COPY (
+    SELECT d.id, round(h.score::numeric, 6)::text
     FROM public.psql_bm25s_field_aware_query(
         'bm25_it.docs_tokens_multi_field_bm25_idx'::regclass,
         'bird',
@@ -3330,6 +3343,138 @@ COPY (
     )
 ) TO STDOUT;
 
+CREATE TABLE docs_ids_sparse_paths (
+    id integer PRIMARY KEY,
+    token_ids integer[] NOT NULL
+);
+
+INSERT INTO docs_ids_sparse_paths VALUES
+    (1, ARRAY[0]),
+    (2, ARRAY[1]),
+    (3, ARRAY[0,1]);
+
+CREATE INDEX docs_ids_sparse_paths_bm25_idx
+ON docs_ids_sparse_paths USING psql_bm25s (token_ids)
+WITH (
+    method = 'lucene',
+    idf_method = 'lucene',
+    k1 = 1.5,
+    b = 0.75,
+    delta = 0.5,
+    create_empty_token = true,
+    consistency = 'manual'
+);
+
+COPY (
+    SELECT array_agg(d.id ORDER BY h.score DESC, d.id)::text
+    FROM public.psql_bm25s_query_ids(
+        'bm25_it.docs_ids_sparse_paths_bm25_idx'::regclass,
+        ARRAY[0],
+        3,
+        NULL
+    ) h
+    JOIN bm25_it.docs_ids_sparse_paths d ON d.ctid = h.ctid
+) TO STDOUT;
+
+COPY (
+    SELECT array_agg(d.id ORDER BY h.score DESC, d.id)::text
+    FROM public.psql_bm25s_query_ids(
+        'bm25_it.docs_ids_sparse_paths_bm25_idx'::regclass,
+        ARRAY[0],
+        3,
+        ARRAY[-1.0, 1.0, 1.0]::real[]
+    ) h
+    JOIN bm25_it.docs_ids_sparse_paths d ON d.ctid = h.ctid
+) TO STDOUT;
+
+CREATE TABLE docs_ids_zero_idf (
+    id integer PRIMARY KEY,
+    token_ids integer[] NOT NULL
+);
+
+INSERT INTO docs_ids_zero_idf VALUES
+    (1, ARRAY[0]),
+    (2, ARRAY[0]),
+    (3, ARRAY[0]);
+
+CREATE INDEX docs_ids_zero_idf_bm25_idx
+ON docs_ids_zero_idf USING psql_bm25s (token_ids)
+WITH (
+    method = 'robertson',
+    idf_method = 'robertson',
+    k1 = 1.5,
+    b = 0.75,
+    delta = 0.5,
+    create_empty_token = true,
+    consistency = 'manual'
+);
+
+COPY (
+    SELECT
+        array_agg(d.id ORDER BY h.score DESC, d.id)::text || '|' ||
+        COALESCE(sum(h.score), 0)::text
+    FROM public.psql_bm25s_query_ids(
+        'bm25_it.docs_ids_zero_idf_bm25_idx'::regclass,
+        ARRAY[0,0,0],
+        3,
+        NULL
+    ) h
+    JOIN bm25_it.docs_ids_zero_idf d ON d.ctid = h.ctid
+) TO STDOUT;
+
+CREATE TABLE docs_ids_mvcc_sparse_expand (
+    id integer PRIMARY KEY,
+    token_ids integer[] NOT NULL
+);
+
+INSERT INTO docs_ids_mvcc_sparse_expand VALUES
+    (1, ARRAY[0]),
+    (2, ARRAY[0]),
+    (3, ARRAY[0]),
+    (4, ARRAY[0]),
+    (5, ARRAY[0]),
+    (6, ARRAY[1]);
+
+CREATE INDEX docs_ids_mvcc_sparse_expand_bm25_idx
+ON docs_ids_mvcc_sparse_expand USING psql_bm25s (token_ids)
+WITH (
+    method = 'lucene',
+    idf_method = 'lucene',
+    k1 = 1.5,
+    b = 0.75,
+    delta = 0.5,
+    consistency = 'manual'
+);
+
+DELETE FROM docs_ids_mvcc_sparse_expand WHERE id = 1;
+
+COPY (
+    SELECT array_agg(d.id ORDER BY h.score DESC, d.id)::text
+    FROM public.psql_bm25s_query_ids(
+        'bm25_it.docs_ids_mvcc_sparse_expand_bm25_idx'::regclass,
+        ARRAY[0],
+        3,
+        NULL
+    ) h
+    JOIN bm25_it.docs_ids_mvcc_sparse_expand d ON d.ctid = h.ctid
+) TO STDOUT;
+
+SET enable_seqscan = off;
+SET enable_sort = off;
+
+COPY (
+    SELECT array_agg(id ORDER BY id)::text
+    FROM (
+        SELECT id
+        FROM bm25_it.docs_ids_zero_idf
+        ORDER BY token_ids <=> ARRAY[0,0,0]::int4[] ASC
+        LIMIT 3
+    ) ranked
+) TO STDOUT;
+
+RESET enable_sort;
+RESET enable_seqscan;
+
 CREATE TABLE docs_ids_auto_txn (
     id int primary key,
     token_ids int4[] not null
@@ -3356,6 +3501,20 @@ COPY (
     SELECT public.psql_bm25s_index_details(
         'bm25_it.docs_ids_auto_txn_bm25_idx'::regclass
     )
+) TO STDOUT;
+
+COPY (
+    SELECT
+        array_agg(d.id ORDER BY h.score DESC, d.id)::text || '|' ||
+        array_agg(round(h.score::numeric, 6)::text
+            ORDER BY h.score DESC, d.id)::text
+    FROM public.psql_bm25s_query_ids(
+        'bm25_it.docs_ids_auto_txn_bm25_idx'::regclass,
+        ARRAY[0,2],
+        4,
+        ARRAY[1.0, 0.0, -1.0, 1.0]::real[]
+    ) h
+    JOIN bm25_it.docs_ids_auto_txn d ON d.ctid = h.ctid
 ) TO STDOUT;
 
 BEGIN;

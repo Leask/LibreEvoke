@@ -101,7 +101,7 @@ accidental weakening of realtime semantics.
 | `query_overlay_max_bytes` | `16777216` | Maximum pending delta bytes that a query may merge inline under the eventual policy. `0` disables inline overlay. |
 | `query_overlay_timeout_ms` | `25` | Best-effort query overlay time budget. If overlay work exceeds the budget, the query returns the base-index result. |
 | `maintenance_worker_cooldown_ms` | `60000` | Per-backend, per-index cooldown before launching another maintenance worker. This limits repeated fire-and-forget wakeups for the same index without blocking workers for other indexes. |
-| `maintenance_worker_max_indexes` | `1` | Maximum number of due indexes a generic catch-up worker may attempt in one run. Self-triggered maintenance normally launches one targeted worker per index. |
+| `maintenance_worker_max_indexes` | `1` | Maximum number of targeted maintenance workers a self-triggered transaction may launch, and maximum number of due indexes a generic catch-up worker may maintain in one run. Generic catch-up workers prioritize stale and higher-debt indexes. |
 
 See [Index Policy](index-policy.md) for the operational behavior of these
 parameters, their policy-specific validity rules, and minimal scheduler

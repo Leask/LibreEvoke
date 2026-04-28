@@ -52,12 +52,15 @@ Queries stay responsive by design. They use bounded overlays when cheap and
 otherwise return base-index results with maintenance debt left for convergence.
 Short-term stale BM25 results are allowed.
 
-Committed write debt, `VACUUM` cleanup, and later query traffic can wake a
-bounded dynamic maintenance worker. Self-triggered maintenance is targeted:
-each stale index is assigned to its own worker, with a per-index advisory lock
-deduplicating duplicate wakeups for the same index. External schedulers may
-also call the maintenance helpers. Canceled maintenance before the final swap
-is retryable and leaves the old index plus debt intact.
+Committed write debt, `VACUUM` cleanup, and later query traffic can wake
+bounded dynamic maintenance workers. Self-triggered maintenance is targeted:
+stale indexes are assigned to per-index workers up to
+`maintenance_worker_max_indexes` per triggering transaction, with a per-index
+advisory lock deduplicating duplicate wakeups for the same index. Generic
+catch-up workers scan due indexes, skip indexes that are no longer due, and
+prioritize stale or higher-debt indexes before lower-debt work. External
+schedulers may also call the maintenance helpers. Canceled maintenance before
+the final swap is retryable and leaves the old index plus debt intact.
 
 ### `manual`
 
@@ -199,7 +202,7 @@ Eventual query and worker parameters:
 | `query_overlay_max_bytes` | `16777216` | Maximum pending delta bytes a query may merge inline. `0` disables inline overlay. |
 | `query_overlay_timeout_ms` | `25` | Best-effort overlay time budget. If exceeded, the query returns the base-index result. |
 | `maintenance_worker_cooldown_ms` | `60000` | Per-backend, per-index cooldown before launching another self-triggered maintenance worker for the same index. |
-| `maintenance_worker_max_indexes` | `1` | Maximum number of due indexes a generic catch-up worker may attempt in one run. Self-triggered maintenance normally uses one targeted worker per index. |
+| `maintenance_worker_max_indexes` | `1` | Maximum number of targeted workers a self-triggered transaction may launch, and maximum number of due indexes a generic catch-up worker may maintain in one run. Generic catch-up workers prioritize stale and higher-debt indexes. |
 
 These parameters can only be explicitly set when
 `consistency = 'eventual'`. They do not weaken realtime query behavior.
