@@ -94,6 +94,7 @@
 #define PSQL_BM25S_AM_SHARED_GENERATION_MIN_SIZE (256 * 1024 * 1024)
 #define PSQL_BM25S_AM_GENERATION_ADVISORY_LOCK 1
 #define PSQL_BM25S_AM_GENERATION_LOCK_TAG UINT32_C(0x32534247)
+#define PSQL_BM25S_AM_MAINTENANCE_LOCK_TAG UINT32_C(0x3253424D)
 #define PSQL_BM25S_AM_SHARED_PRELOAD_MAGIC UINT32_C(0x50323542)
 #define PSQL_BM25S_AM_SHARED_PRELOAD_VERSION 1
 #define PSQL_BM25S_AM_SHARED_PRELOAD_MAX_ENTRIES 128
@@ -1941,6 +1942,70 @@ psql_bm25s_am_generation_wait_for_publish_lock(
     return PSQL_BM25S_AM_GENERATION_ADVISORY_LOCK;
 }
 
+static bool
+psql_bm25s_am_try_maintenance_lock(Oid index_oid)
+{
+    LOCKTAG tag;
+    LockAcquireResult result;
+
+    SET_LOCKTAG_ADVISORY(
+        tag,
+        MyDatabaseId,
+        PSQL_BM25S_AM_MAINTENANCE_LOCK_TAG,
+        index_oid,
+        0
+    );
+    result = LockAcquire(&tag, ExclusiveLock, false, true);
+    return result != LOCKACQUIRE_NOT_AVAIL;
+}
+
+static void
+psql_bm25s_am_maintenance_unlock(Oid index_oid)
+{
+    LOCKTAG tag;
+
+    SET_LOCKTAG_ADVISORY(
+        tag,
+        MyDatabaseId,
+        PSQL_BM25S_AM_MAINTENANCE_LOCK_TAG,
+        index_oid,
+        0
+    );
+    LockRelease(&tag, ExclusiveLock, false);
+}
+
+static bool
+psql_bm25s_am_try_background_maintenance_lock(void)
+{
+    LOCKTAG tag;
+    LockAcquireResult result;
+
+    SET_LOCKTAG_ADVISORY(
+        tag,
+        MyDatabaseId,
+        PSQL_BM25S_AM_MAINTENANCE_LOCK_TAG,
+        InvalidOid,
+        0
+    );
+    result = LockAcquire(&tag, ExclusiveLock, false, true);
+    return result != LOCKACQUIRE_NOT_AVAIL;
+}
+
+static void
+psql_bm25s_am_background_maintenance_unlock(void)
+{
+    LOCKTAG tag;
+
+    SET_LOCKTAG_ADVISORY(
+        tag,
+        MyDatabaseId,
+        PSQL_BM25S_AM_MAINTENANCE_LOCK_TAG,
+        InvalidOid,
+        0
+    );
+    LockRelease(&tag, ExclusiveLock, false);
+}
+
 static void
 psql_bm25s_am_generation_publish_failure_unlink(
     Relation indexRelation,
@@ -2339,6 +2404,10 @@ psql_bm25s_am_generation_read_f32_array(
     dst = (float *) psql_bm25s_am_generation_ptr(block, offset);
     for (i = 0; i < count; i++)
     {
+        if ((i & 0xFFFFF) == 0)
+        {
+            CHECK_FOR_INTERRUPTS();
+        }
         dst[i] = psql_bm25s_am_read_f32_le(*ptr);
         *ptr += sizeof(float);
     }
@@ -2363,6 +2432,10 @@ psql_bm25s_am_generation_read_u32_array(
     dst = (uint32_t *) psql_bm25s_am_generation_ptr(block, offset);
     for (i = 0; i < count; i++)
     {
+        if ((i & 0xFFFFF) == 0)
+        {
+            CHECK_FOR_INTERRUPTS();
+        }
         dst[i] = psql_bm25s_am_read_u32_le(*ptr);
         *ptr += sizeof(uint32_t);
     }
@@ -2387,6 +2460,10 @@ psql_bm25s_am_generation_read_u64_array(
     dst = (uint64_t *) psql_bm25s_am_generation_ptr(block, offset);
     for (i = 0; i < count; i++)
     {
+        if ((i & 0xFFFFF) == 0)
+        {
+            CHECK_FOR_INTERRUPTS();
+        }
         dst[i] = psql_bm25s_am_read_u64_le(*ptr);
         *ptr += sizeof(uint64_t);
     }
@@ -2585,17 +2662,27 @@ psql_bm25s_am_generation_fill_sorted_vocab_ids(
 
     for (i = 0; i < header->vocab_size; i++)
     {
+        if ((i & 0xFFFF) == 0)
+        {
+            CHECK_FOR_INTERRUPTS();
+        }
         items[i].token = psql_bm25s_am_generation_ptr(block, vocab_offsets[i]);
         items[i].token_id = i;
     }
+    CHECK_FOR_INTERRUPTS();
     qsort(
         items,
         header->vocab_size,
         sizeof(*items),
         psql_bm25s_am_cmp_vocab_item
     );
+    CHECK_FOR_INTERRUPTS();
     for (i = 0; i < header->vocab_size; i++)
     {
+        if ((i & 0xFFFF) == 0)
+        {
+            CHECK_FOR_INTERRUPTS();
+        }
         sorted_ids[i] = items[i].token_id;
     }
     free(items);
@@ -2726,6 +2813,7 @@ psql_bm25s_am_generation_build_block_from_payload(
         psql_bm25s_am_oom();
     }
     memset(block, 0, header.total_size);
+    CHECK_FOR_INTERRUPTS();
     block_header = (psql_bm25s_am_generation_block_header *) block;
     *block_header = header;
     psql_bm25s_am_generation_fill_block_from_payload(
@@ -2858,6 +2946,7 @@ psql_bm25s_am_generation_build_shared_from_payload(
     {
         return false;
     }
+    CHECK_FOR_INTERRUPTS();
     segment = dsm_create((Size) header.total_size, DSM_CREATE_NULL_IF_MAXSEGMENTS);
     if (segment == NULL)
     {
@@ -2867,6 +2956,7 @@ psql_bm25s_am_generation_build_shared_from_payload(
     dsm_pin_mapping(segment);
     block = dsm_segment_address(segment);
     memset(block, 0, header.total_size);
+    CHECK_FOR_INTERRUPTS();
     block_header = (psql_bm25s_am_generation_block_header *) block;
     *block_header = header;
     psql_bm25s_am_generation_fill_block_from_payload(
@@ -8011,6 +8101,10 @@ psql_bm25s_am_load_payload(
         const char *page_data;
         Size header_size = MAXALIGN(sizeof(psql_bm25s_am_data_page));
 
+        if ((blkno & 0x7F) == 0)
+        {
+            CHECK_FOR_INTERRUPTS();
+        }
         buffer = ReadBufferExtended(
             indexRelation,
             MAIN_FORKNUM,
@@ -8300,7 +8394,14 @@ psql_bm25s_am_get_cached_index(
     }
 
     psql_bm25s_am_cache_entry_reset(entry);
-    LockRelation(indexRelation, ShareLock);
+    /*
+     * AccessShareLock is enough to keep relation rewrites from replacing the
+     * physical index while a cold backend reads payload pages. The previous
+     * ShareLock also blocked normal RowExclusiveLock writers, so a slow
+     * first-query generation load could stall ingest during eventual
+     * maintenance.
+     */
+    LockRelation(indexRelation, AccessShareLock);
     cache_load_locked = true;
     PG_TRY();
     {
@@ -8517,7 +8618,7 @@ psql_bm25s_am_get_cached_index(
                 psql_bm25s_am_payload_free(&payload);
             }
         }
-        UnlockRelation(indexRelation, ShareLock);
+        UnlockRelation(indexRelation, AccessShareLock);
         cache_load_locked = false;
     }
     PG_CATCH();
@@ -8533,7 +8634,7 @@ psql_bm25s_am_get_cached_index(
         }
         if (cache_load_locked)
         {
-            UnlockRelation(indexRelation, ShareLock);
+            UnlockRelation(indexRelation, AccessShareLock);
             cache_load_locked = false;
         }
         PG_RE_THROW();
@@ -18907,12 +19008,28 @@ psql_bm25s_am_try_maintain_index_oid(Oid index_oid)
     bool use_online;
 
     psql_bm25s_init_reloptions();
-    if (!ConditionalLockRelationOid(index_oid, AccessShareLock))
+    /*
+     * Online maintenance releases heavyweight relation locks while building
+     * the replacement index so normal queries and RowExclusive writes keep
+     * moving. This per-index advisory lock only deduplicates psql_bm25s
+     * maintenance workers, preventing parallel rebuilds of the same index.
+     */
+    if (!psql_bm25s_am_try_maintenance_lock(index_oid))
     {
         return cstring_to_text(
             "psql_bm25s_maintenance_result(maintained=false, "
+            "reason=lock_busy, mode=maintenance)"
+        );
+    }
+
+    if (!ConditionalLockRelationOid(index_oid, AccessShareLock))
+    {
+        result = cstring_to_text(
+            "psql_bm25s_maintenance_result(maintained=false, "
             "reason=lock_busy, mode=try)"
         );
+        psql_bm25s_am_maintenance_unlock(index_oid);
+        return result;
     }
 
     indexRelation = index_open(index_oid, NoLock);
@@ -18943,6 +19060,7 @@ psql_bm25s_am_try_maintain_index_oid(Oid index_oid)
             pfree(indexInfo);
         }
         index_close(indexRelation, AccessShareLock);
+        psql_bm25s_am_maintenance_unlock(index_oid);
         PG_RE_THROW();
     }
     PG_END_TRY();
@@ -18955,10 +19073,22 @@ psql_bm25s_am_try_maintain_index_oid(Oid index_oid)
 
     if (result != NULL)
     {
+        psql_bm25s_am_maintenance_unlock(index_oid);
         return result;
     }
 
-    result = psql_bm25s_am_try_blocking_maintain_oid(index_oid);
+    PG_TRY();
+    {
+        result = psql_bm25s_am_try_blocking_maintain_oid(index_oid);
+    }
+    PG_CATCH();
+    {
+        psql_bm25s_am_maintenance_unlock(index_oid);
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+
+    psql_bm25s_am_maintenance_unlock(index_oid);
     return result;
 }
 
@@ -19134,6 +19264,7 @@ psql_bm25s_maintenance_worker_main(Datum main_arg)
     psql_bm25s_am_bgworker_args args;
     bool pushed_snapshot = false;
     bool transaction_started = false;
+    bool background_lock_acquired = false;
 
     (void) main_arg;
 
@@ -19163,12 +19294,26 @@ psql_bm25s_maintenance_worker_main(Datum main_arg)
     {
         StartTransactionCommand();
         transaction_started = true;
-        PushActiveSnapshot(GetTransactionSnapshot());
-        pushed_snapshot = true;
-        psql_bm25s_init_reloptions();
-        (void) psql_bm25s_am_maintenance_worker_due_indexes(args.max_indexes);
-        PopActiveSnapshot();
-        pushed_snapshot = false;
+        /*
+         * Large online rebuilds are CPU and memory-bandwidth heavy. Keep
+         * automatic background maintenance single-file per database so query
+         * latency remains predictable; explicit SQL maintenance can still be
+         * scheduled separately.
+         */
+        if (psql_bm25s_am_try_background_maintenance_lock())
+        {
+            background_lock_acquired = true;
+            PushActiveSnapshot(GetTransactionSnapshot());
+            pushed_snapshot = true;
+            psql_bm25s_init_reloptions();
+            (void) psql_bm25s_am_maintenance_worker_due_indexes(
+                args.max_indexes
+            );
+            PopActiveSnapshot();
+            pushed_snapshot = false;
+            psql_bm25s_am_background_maintenance_unlock();
+            background_lock_acquired = false;
+        }
         CommitTransactionCommand();
         transaction_started = false;
     }
@@ -19180,12 +19325,22 @@ psql_bm25s_maintenance_worker_main(Datum main_arg)
         {
             PopActiveSnapshot();
         }
+        if (background_lock_acquired)
+        {
+            psql_bm25s_am_background_maintenance_unlock();
+            background_lock_acquired = false;
+        }
         if (transaction_started)
         {
             AbortCurrentTransaction();
         }
     }
     PG_END_TRY();
+
+    if (background_lock_acquired)
+    {
+        psql_bm25s_am_background_maintenance_unlock();
+    }
 }
 
 static int
