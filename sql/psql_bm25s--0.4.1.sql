@@ -577,11 +577,15 @@ BEGIN
         RAISE EXCEPTION 'psql_bm25s extension schema not found';
     END IF;
 
-    FOR candidate IN
+    FOR candidate IN EXECUTE format(
+        $query$
         SELECT c.oid::regclass
         FROM pg_catalog.pg_class c
         JOIN pg_catalog.pg_am am ON am.oid = c.relam
         JOIN pg_catalog.pg_index i ON i.indexrelid = c.oid
+        CROSS JOIN LATERAL %I.psql_bm25s_index_details(
+            c.oid::regclass
+        ) AS d
         WHERE c.relkind = 'i'
           AND am.amname = 'psql_bm25s'
           AND i.indisvalid
@@ -589,7 +593,18 @@ BEGIN
           AND pg_catalog.pg_has_role(c.relowner, 'USAGE')
           AND coalesce(c.reloptions, ARRAY[]::text[])
               @> ARRAY['consistency=eventual']::text[]
-        ORDER BY c.oid
+          AND d.consistency = 'eventual'
+          AND (d.stale OR d.pending_writes > 0 OR d.pending_deletes > 0)
+        ORDER BY d.stale DESC,
+                 GREATEST(
+                     d.pending_writes + d.pending_deletes,
+                     d.delta_records
+                 ) DESC,
+                 d.delta_bytes DESC,
+                 c.oid
+        $query$,
+        extension_schema
+    )
     LOOP
         EXECUTE format(
             'SELECT %I.psql_bm25s_index_try_maintain($1)',

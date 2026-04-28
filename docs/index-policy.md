@@ -222,7 +222,8 @@ These parameters can only be explicitly set when
   staged payload is invalidated by non-tail-compatible concurrent changes.
 - `psql_bm25s_index_maintain_due(max_indexes integer DEFAULT 1)` scans due
   `eventual` indexes owned by the current role in the current database and
-  calls the same non-blocking maintenance primitive.
+  calls the same non-blocking maintenance primitive. It uses the same stale and
+  debt priority as the built-in catch-up worker.
 - `psql_bm25s_index_refresh(regclass)` forces a refresh of the named index.
 - `psql_bm25s_generation_cache_clear()` clears backend-local cache state and
   best-effort volatile shared-generation descriptors.
