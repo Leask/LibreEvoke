@@ -305,7 +305,8 @@ changes still return a retryable no-op result.
 
 `psql_bm25s_index_maintain_due(...)` scans due `eventual` indexes owned by
 the current role, then calls the same try-maintenance primitive. It is suitable
-for pg_cron, systemd timers, or application schedulers.
+for pg_cron, systemd timers, or application schedulers. It prioritizes stale
+indexes first, then larger record and byte maintenance debt.
 
 `psql_bm25s_index_details(...)` is the structured inspection surface for index
 metadata, persisted maintenance state, consistency mode, and active reloptions.

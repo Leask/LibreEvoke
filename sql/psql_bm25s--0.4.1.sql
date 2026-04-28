@@ -112,9 +112,7 @@ RETURNS TABLE(
     auto_rebuild_churn_ratio float8,
     query_overlay_max_records int4,
     query_overlay_max_bytes int4,
-    query_overlay_timeout_ms int4,
-    maintenance_worker_cooldown_ms int4,
-    maintenance_worker_max_indexes int4
+    query_overlay_timeout_ms int4
 )
 AS 'MODULE_PATHNAME', 'psql_bm25s_index_details'
 LANGUAGE C STABLE PARALLEL SAFE;
@@ -577,11 +575,15 @@ BEGIN
         RAISE EXCEPTION 'psql_bm25s extension schema not found';
     END IF;
 
-    FOR candidate IN
+    FOR candidate IN EXECUTE format(
+        $query$
         SELECT c.oid::regclass
         FROM pg_catalog.pg_class c
         JOIN pg_catalog.pg_am am ON am.oid = c.relam
         JOIN pg_catalog.pg_index i ON i.indexrelid = c.oid
+        CROSS JOIN LATERAL %I.psql_bm25s_index_details(
+            c.oid::regclass
+        ) AS d
         WHERE c.relkind = 'i'
           AND am.amname = 'psql_bm25s'
           AND i.indisvalid
@@ -589,7 +591,51 @@ BEGIN
           AND pg_catalog.pg_has_role(c.relowner, 'USAGE')
           AND coalesce(c.reloptions, ARRAY[]::text[])
               @> ARRAY['consistency=eventual']::text[]
-        ORDER BY c.oid
+          AND d.consistency = 'eventual'
+          AND (
+              d.stale
+              OR (
+                  d.pending_writes + d.pending_deletes > 0
+                  AND (
+                      d.pending_writes + d.pending_deletes <> d.delta_records
+                      OR (
+                          d.auto_rebuild_threshold > 0
+                          AND d.pending_writes + d.pending_deletes
+                              >= d.auto_rebuild_threshold
+                      )
+                      OR d.query_overlay_max_records = 0
+                      OR d.delta_records > d.query_overlay_max_records
+                      OR d.query_overlay_max_bytes = 0
+                      OR d.delta_bytes > d.query_overlay_max_bytes
+                  )
+              )
+          )
+        ORDER BY d.stale DESC,
+                 (
+                     d.pending_writes + d.pending_deletes > 0
+                     AND (
+                         d.pending_writes + d.pending_deletes
+                             <> d.delta_records
+                         OR (
+                             d.auto_rebuild_threshold > 0
+                             AND d.pending_writes + d.pending_deletes
+                                 >= d.auto_rebuild_threshold
+                         )
+                         OR d.query_overlay_max_records = 0
+                         OR d.delta_records > d.query_overlay_max_records
+                         OR d.query_overlay_max_bytes = 0
+                         OR d.delta_bytes > d.query_overlay_max_bytes
+                     )
+                 ) DESC,
+                 GREATEST(
+                     d.pending_writes + d.pending_deletes,
+                     d.delta_records
+                 ) DESC,
+                 d.delta_bytes DESC,
+                 c.oid
+        $query$,
+        extension_schema
+    )
     LOOP
         EXECUTE format(
             'SELECT %I.psql_bm25s_index_try_maintain($1)',

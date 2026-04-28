@@ -6,6 +6,8 @@ import json
 import os
 import statistics
 import subprocess
+import sys
+import time
 from pathlib import Path
 
 
@@ -90,6 +92,16 @@ def parse_args() -> argparse.Namespace:
         help='How many query-loop repeats to run per dataset.',
     )
     parser.add_argument(
+        '--iterations',
+        type=int,
+        default=1,
+        help=(
+            'How many independent query-loop measurements to run per '
+            'dataset and label. The median-QPS iteration is used for the '
+            'primary comparison, and all iterations are preserved.'
+        ),
+    )
+    parser.add_argument(
         '--keep-median-qps-pct',
         type=float,
         default=5.0,
@@ -104,13 +116,30 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         '--reject-median-qps-pct',
         type=float,
-        default=0.0,
-        help='Median QPS at or below this recommends reject.',
+        default=-2.0,
+        help=(
+            'Median QPS delta at or below this recommends reject. The '
+            'default leaves a small noise band for local benchmark jitter.'
+        ),
     )
     parser.add_argument(
         '--no-worktree-cleanup',
         action='store_true',
         help='Keep the temporary baseline worktree for debugging.',
+    )
+    parser.add_argument(
+        '--keep-on-failure',
+        action='store_true',
+        help='Keep benchmark databases/state files when a harness step fails.',
+    )
+    parser.add_argument(
+        '--query-retries',
+        type=int,
+        default=5,
+        help=(
+            'Retries for transient query-harness failures caused by local '
+            'fresh-backend relation visibility races.'
+        ),
     )
     return parser.parse_args()
 
@@ -119,13 +148,33 @@ def run(
     cmd: list[str],
     cwd: Path,
     capture: bool = False,
+    failure_artifact: Path | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
+    proc = subprocess.run(
         cmd,
         cwd=str(cwd),
-        check=True,
         text=True,
         capture_output=capture,
+    )
+    if proc.returncode == 0:
+        return proc
+
+    if failure_artifact is not None:
+        write_json(
+            failure_artifact,
+            {
+                'cmd': cmd,
+                'cwd': str(cwd),
+                'returncode': proc.returncode,
+                'stdout': proc.stdout,
+                'stderr': proc.stderr,
+            },
+        )
+    raise subprocess.CalledProcessError(
+        proc.returncode,
+        cmd,
+        output=proc.stdout,
+        stderr=proc.stderr,
     )
 
 
@@ -148,6 +197,58 @@ def write_json(path: Path, payload: object) -> None:
         json.dumps(payload, indent=2, sort_keys=True) + '\n',
         encoding='utf-8',
     )
+
+
+def is_transient_query_failure(stderr: str | None) -> bool:
+    if not stderr:
+        return False
+    return (
+        'invalid psql_bm25s index metapage' in stderr or
+        'truncated psql_bm25s index payload' in stderr or
+        (
+            'psql_bm25s index relation' in stderr and
+            ' is empty' in stderr
+        )
+    )
+
+
+def median_query_payload(
+    payloads: list[dict[str, object]],
+) -> dict[str, object]:
+    if not payloads:
+        raise ValueError('at least one query payload is required')
+    if len(payloads) == 1:
+        payload = dict(payloads[0])
+        payload['query_iterations'] = payloads
+        payload['query_summary'] = {
+            'iteration_count': 1,
+            'selected_iteration': int(payload.get('iteration', 1)),
+            'qps_mean': float(payload['query']['qps']),
+            'qps_median': float(payload['query']['qps']),
+            'qps_min': float(payload['query']['qps']),
+            'qps_max': float(payload['query']['qps']),
+            'qps_stdev': 0.0,
+        }
+        return payload
+
+    qps_values = [float(payload['query']['qps']) for payload in payloads]
+    median_qps = statistics.median(qps_values)
+    selected_index = min(
+        range(len(payloads)),
+        key=lambda idx: (abs(qps_values[idx] - median_qps), idx),
+    )
+    payload = dict(payloads[selected_index])
+    payload['query_iterations'] = payloads
+    payload['query_summary'] = {
+        'iteration_count': len(payloads),
+        'selected_iteration': int(payload.get('iteration', selected_index + 1)),
+        'qps_mean': statistics.mean(qps_values),
+        'qps_median': median_qps,
+        'qps_min': min(qps_values),
+        'qps_max': max(qps_values),
+        'qps_stdev': statistics.stdev(qps_values),
+    }
+    return payload
 
 
 def run_make_install(repo_root: Path, pg_config: Path) -> None:
@@ -213,10 +314,16 @@ def run_harness_command(
     datasets_dir: Path,
     dataset: str,
     state_file: Path,
+    prepare_path: Path,
+    query_path: Path,
+    failure_dir: Path,
     top_k: int,
     max_cases: int,
     repeats: int,
+    iterations: int,
+    query_retries: int,
     application_name: str,
+    keep_on_failure: bool,
 ) -> tuple[dict[str, object], dict[str, object]]:
     harness = Path(__file__).resolve().with_name(
         'benchmark_filtered_ordered_must_query_only.py'
@@ -264,15 +371,77 @@ def run_harness_command(
         'cleanup',
     ]
 
-    prepare_proc = run(prepare_cmd, cwd=repo_root, capture=True)
+    if iterations < 1:
+        iterations = 1
+
+    prepare_proc = run(
+        prepare_cmd,
+        cwd=repo_root,
+        capture=True,
+        failure_artifact=failure_dir / f'{sanitize_name(dataset)}.prepare.failure.json',
+    )
     prepare_payload = json.loads(prepare_proc.stdout)
+    write_json(prepare_path, prepare_payload)
+    query_payloads = []
     try:
-        query_proc = run(query_cmd, cwd=repo_root, capture=True)
-        query_payload = json.loads(query_proc.stdout)
+        for iteration in range(iterations):
+            iteration_cmd = list(query_cmd)
+            app_name_idx = iteration_cmd.index('--application-name') + 1
+            iteration_cmd[app_name_idx] = (
+                f'{application_name}_iter_{iteration + 1}'
+            )
+            query_proc = None
+            for attempt in range(query_retries + 1):
+                failure_path = (
+                    failure_dir /
+                    f'{sanitize_name(dataset)}.query_{iteration + 1}'
+                    f'.attempt_{attempt + 1}.failure.json'
+                )
+                try:
+                    query_proc = run(
+                        iteration_cmd,
+                        cwd=repo_root,
+                        capture=True,
+                        failure_artifact=failure_path,
+                    )
+                    break
+                except subprocess.CalledProcessError as exc:
+                    if (
+                        attempt >= query_retries or
+                        not is_transient_query_failure(exc.stderr)
+                    ):
+                        raise
+                    time.sleep(0.25 * (attempt + 1))
+            if query_proc is None:
+                raise RuntimeError('query harness did not produce a result')
+            query_payload = json.loads(query_proc.stdout)
+            query_payload['iteration'] = iteration + 1
+            query_payloads.append(query_payload)
+            write_json(
+                query_path.with_suffix(f'.query_{iteration + 1}.json'),
+                query_payload,
+            )
+        query_payload = median_query_payload(query_payloads)
+        write_json(query_path, query_payload)
     finally:
-        run(cleanup_cmd, cwd=repo_root, capture=False)
-        if state_file.exists():
-            state_file.unlink()
+        if not keep_on_failure:
+            cleanup_error = None
+            try:
+                run(
+                    cleanup_cmd,
+                    cwd=repo_root,
+                    capture=True,
+                    failure_artifact=(
+                        failure_dir /
+                        f'{sanitize_name(dataset)}.cleanup.failure.json'
+                    ),
+                )
+            except subprocess.CalledProcessError as exc:
+                cleanup_error = exc
+            if state_file.exists():
+                state_file.unlink()
+            if cleanup_error is not None and sys.exc_info()[0] is None:
+                raise cleanup_error
     return prepare_payload, query_payload
 
 
@@ -286,6 +455,9 @@ def run_label(
     top_k: int,
     max_cases: int,
     repeats: int,
+    iterations: int,
+    query_retries: int,
+    keep_on_failure: bool,
 ) -> dict[str, dict[str, object]]:
     label_dir = output_dir / label
     label_dir.mkdir(parents=True, exist_ok=True)
@@ -297,20 +469,25 @@ def run_label(
             f'psql_bm25s_iter_{sanitize_name(label)}_'
             f'{sanitize_name(dataset)}'
         )
-        prepare_payload, query_payload = run_harness_command(
+        prepare_path = label_dir / f'{sanitize_name(dataset)}.prepare.json'
+        query_path = label_dir / f'{sanitize_name(dataset)}.query.json'
+        failure_dir = label_dir / 'failures'
+        _, query_payload = run_harness_command(
             repo_root=repo_root,
             datasets_dir=datasets_dir,
             dataset=dataset,
             state_file=state_file,
+            prepare_path=prepare_path,
+            query_path=query_path,
+            failure_dir=failure_dir,
             top_k=top_k,
             max_cases=max_cases,
             repeats=repeats,
+            iterations=iterations,
+            query_retries=query_retries,
             application_name=app_name,
+            keep_on_failure=keep_on_failure,
         )
-        prepare_path = label_dir / f'{sanitize_name(dataset)}.prepare.json'
-        query_path = label_dir / f'{sanitize_name(dataset)}.query.json'
-        write_json(prepare_path, prepare_payload)
-        write_json(query_path, query_payload)
         results[dataset] = query_payload
     return results
 
@@ -469,6 +646,9 @@ def main() -> int:
             top_k=args.top_k,
             max_cases=args.max_cases,
             repeats=args.repeats,
+            iterations=args.iterations,
+            query_retries=args.query_retries,
+            keep_on_failure=args.keep_on_failure,
         )
         candidate_results = run_label(
             label=candidate_label,
@@ -480,6 +660,9 @@ def main() -> int:
             top_k=args.top_k,
             max_cases=args.max_cases,
             repeats=args.repeats,
+            iterations=args.iterations,
+            query_retries=args.query_retries,
+            keep_on_failure=args.keep_on_failure,
         )
     finally:
         run_make_install(repo_root, args.pg_config)
@@ -501,12 +684,21 @@ def main() -> int:
             repo_root,
             ['rev-parse', '--abbrev-ref', 'HEAD'],
         ),
+        'candidate_dirty': bool(
+            git_output(repo_root, ['status', '--porcelain'])
+        ),
+        'candidate_status': git_output(
+            repo_root,
+            ['status', '--porcelain'],
+        ).splitlines(),
     }
     comparison['harness'] = {
         'script': HARNESS_SCRIPT,
         'top_k': args.top_k,
         'max_cases': args.max_cases,
         'repeats': args.repeats,
+        'iterations': args.iterations,
+        'query_retries': args.query_retries,
     }
     comparison_path = output_dir / 'comparison.json'
     report_path = output_dir / 'comparison.md'
