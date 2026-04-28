@@ -882,6 +882,15 @@ PostgreSQL path keeps parity with the file and `bytea` scans, reports
 full hybrid shard-forest query-plan and score-table traversal remains in the
 native benchmark oracle.
 
+The PostgreSQL path now also has a vector-side shard selector. It parses shard
+hIVF root centroid/radius bounds from the immutable `BM25VF1` payload, scans
+the most promising shard first, and skips shards whose lower bound cannot beat
+the top-k gate. On the 512-row clustered synthetic selector smoke, file and
+`bytea` remain full scans over `16384` compressed bytes, while the
+index-relation path keeps result parity and reports `shards_scanned=1`,
+`shards_skipped=1`, `blocks_scanned=1`, `blocks_skipped=1`, and `8192`
+compressed bytes scanned.
+
 Cross-BEIR 500-document shard-forest native checks:
 
 | dataset | Python scored docs | Python latency | native top-k parity | native latency | native scored docs |

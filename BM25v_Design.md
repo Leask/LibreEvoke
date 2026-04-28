@@ -1248,11 +1248,14 @@ certificate source.
   and storage ratio.
 - Promote shard-forest metadata from pure diagnostics into PostgreSQL
   index-relation query execution. The current `USING bm25v` L2 path reads
-  `BM25VF1` shard records, scans their row ranges through the page-range
-  streamer, and reports shard counters in `index_query_l2_explain`. This does
-  not yet implement full hybrid source scheduling inside PostgreSQL, but it
-  proves that generation-local field/term layout is visible to the executor
-  without reading the full segment into backend memory.
+  `BM25VF1` shard records, parses each shard's hIVF root centroid/radius,
+  orders shards by a conservative vector lower bound, and skips shards whose
+  lower bound cannot beat the established top-k gate. It still scans row ranges
+  through the page-range streamer and reports shard counters in
+  `index_query_l2_explain`. This does not yet implement full hybrid source
+  scheduling inside PostgreSQL, but it proves that generation-local physical
+  layout is visible to the executor without reading the full segment into
+  backend memory.
 - Integrate BM25 bounds only after the vector-only certificate path is
   stable; otherwise BM25v risks hiding vector-index problems behind lexical
   candidates.
@@ -1269,6 +1272,9 @@ certificate source.
 - Add shard-forest layout inspection for visible generations.
 - Add shard-aware page-range streaming for the L2 prototype. This is the
   current query-usable layout bridge, not the final hybrid scorer.
+- Add vector-side shard selection for the L2 prototype. This is an exact-safe
+  selector based on shard hIVF root centroid/radius bounds, not yet the final
+  BM25+vector hybrid source scheduler.
 - Validate planner behavior.
 
 ## Open Questions

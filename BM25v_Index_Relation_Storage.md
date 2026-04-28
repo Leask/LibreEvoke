@@ -375,10 +375,13 @@ can be checked with `psql_bm25s_bm25v_index_layout_inspect()`. This keeps
 index-relation storage validation aligned with the external file and `bytea`
 oracle paths.
 The index-relation L2 query path now also reads the shard records when a
-visible generation carries `BM25VF1`. It scans the same row ranges through the
-normal page-range streamer and exposes shard counters through
-`psql_bm25s_bm25v_index_query_l2_explain()`. This is the executor bridge from
-diagnostic-only layout metadata to query-usable physical layout data.
+visible generation carries `BM25VF1`. It parses each shard's hIVF root
+centroid/radius, orders shards by the resulting vector lower bound, and skips a
+shard once the shard lower bound is worse than the established top-k gate. The
+remaining shards still scan through the normal page-range streamer, and
+`psql_bm25s_bm25v_index_query_l2_explain()` exposes both shard counters and
+block counters. This is the executor bridge from diagnostic-only layout
+metadata to query-usable physical layout data.
 
 This keeps the V1 storage model simple: scans can map a query label to a
 stable shard record, open that shard's hIVF root, and still fall back to a

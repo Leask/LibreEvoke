@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import benchmark_bm25v_oracle as oracle
+import benchmark_bm25v_hivf_gate as hivf
 import bm25v_segment_format as segment_format
 import psycopg
 
@@ -142,6 +143,112 @@ def build_shard_forest_segment_bytes(
         shard_forest_metadata=pgdiag.build_shard_forest_metadata(generation),
     )
     return segment_path.read_bytes()
+
+
+def build_prunable_shard_forest_segment_bytes(
+    root: Path,
+    generation_id: int,
+    docs: int,
+    k: int,
+) -> tuple[bytes, tuple[float, ...], int]:
+    dimensions = 4
+    local_docs = max(docs, k * 2, 32)
+    midpoint = local_docs // 2
+    documents: list[oracle.Document] = []
+
+    for index in range(midpoint):
+        value = float(index % 7) / 100.0
+        documents.append(oracle.Document(
+            index + 1,
+            (),
+            (),
+            (value, value, value, value),
+            2024,
+            'near',
+        ))
+    for index in range(local_docs - midpoint):
+        value = 1000.0 + float(index % 7)
+        documents.append(oracle.Document(
+            midpoint + index + 1,
+            (),
+            (),
+            (value, value, value, value),
+            2024,
+            'far',
+        ))
+
+    generation = oracle.build_quantized_vector_generation(
+        documents,
+        [],
+        levels=oracle.DEFAULT_QUANTIZED_VECTOR_LEVELS,
+        generation_id=generation_id,
+    )
+    config = hivf.HivfConfig(
+        branch_factor=2,
+        max_depth=1,
+        leaf_size=max(1, local_docs),
+    )
+    left = hivf.build_hivf_index(documents[:midpoint], config, iterations=1)
+    right = hivf.build_hivf_index(documents[midpoint:], config, iterations=1)
+    left_blob = segment_format.pack_hivf_metadata(
+        left,
+        dimensions,
+        local_docs,
+        row_map={pos: pos for pos in range(midpoint)},
+        leaf_contiguous=True,
+    )
+    right_blob = segment_format.pack_hivf_metadata(
+        right,
+        dimensions,
+        local_docs,
+        row_map={
+            pos: midpoint + pos
+            for pos in range(local_docs - midpoint)
+        },
+        leaf_contiguous=True,
+    )
+    forest_metadata = segment_format.pack_shard_forest_metadata(
+        [
+            {
+                'label': '__family_near',
+                'row_start': 0,
+                'row_count': midpoint,
+                'hivf_metadata': left_blob,
+                'node_count': left.root.subtree_node_count,
+                'leaf_count': left.root.leaf_count,
+                'dimensions': dimensions,
+            },
+            {
+                'label': '__family_far',
+                'row_start': midpoint,
+                'row_count': local_docs - midpoint,
+                'hivf_metadata': right_blob,
+                'node_count': right.root.subtree_node_count,
+                'leaf_count': right.root.leaf_count,
+                'dimensions': dimensions,
+            },
+        ],
+        local_docs,
+        layout_metadata={
+            'allocator_kind': 'sql_shard_selector_test',
+            'selection_reason': 'sql_shard_selector_test',
+            'active_documents': local_docs,
+        },
+    )
+    segment_path = root / (
+        f'prunable-shard-forest-generation-{generation_id}.bm25vseg'
+    )
+    segment_format.write_generation_segment(
+        generation,
+        segment_path,
+        record_order=list(range(local_docs)),
+        shard_forest_metadata=forest_metadata,
+    )
+    return (
+        segment_path.read_bytes(),
+        tuple(0.0 for _ in range(dimensions)),
+        local_docs,
+    )
 
 
 def publish_generation(
@@ -283,6 +390,7 @@ def assert_index_uses_block_pruning(
 def assert_index_layout_metadata(
     cur: psycopg.Cursor[Any],
     expected_records: int,
+    selection_reason: str = 'sql_diagnostic_test',
 ) -> None:
     cur.execute(
         """
@@ -303,7 +411,7 @@ def assert_index_layout_metadata(
         True,
         2,
         expected_records,
-        'sql_diagnostic_test',
+        selection_reason,
     )
     if row != expected:
         raise AssertionError(f'unexpected index layout row: {row!r}')
@@ -339,6 +447,48 @@ def assert_index_explain_uses_shards(
         raise AssertionError(f'expected shard-aware scan, got {row!r}')
 
 
+def assert_index_explain_skips_shard(
+    cur: psycopg.Cursor[Any],
+    query: tuple[float, ...],
+    k: int,
+) -> None:
+    cur.execute(
+        """
+        SELECT
+            stop_reason,
+            shards_total,
+            shards_scanned,
+            shards_skipped,
+            shard_layout_metadata_bytes
+        FROM psql_bm25s_bm25v_index_query_l2_explain(
+            'bm25v_index_storage_idx'::regclass,
+            %s::real[],
+            %s
+        )
+        """,
+        (list(query), k),
+    )
+    row = cur.fetchone()
+    if row is None:
+        raise AssertionError('index explain returned no row')
+    (
+        stop_reason,
+        shards_total,
+        shards_scanned,
+        shards_skipped,
+        metadata_bytes,
+    ) = row
+    if stop_reason != 'page-range-shard-layout-block-metadata-scan':
+        raise AssertionError(f'unexpected shard selector stop reason: {row!r}')
+    if (
+        shards_total != 2 or
+        shards_scanned != 1 or
+        shards_skipped != 1 or
+        metadata_bytes <= 0
+    ):
+        raise AssertionError(f'expected one skipped shard, got {row!r}')
+
+
 def inspect_pages(cur: psycopg.Cursor[Any]) -> int:
     cur.execute(
         """
@@ -356,10 +506,13 @@ def run_index_relation_check(
     generation_segments: dict[int, bytes],
     prunable_segment: bytes,
     shard_segment: bytes,
+    prunable_shard_segment: bytes,
     prunable_query: tuple[float, ...],
+    prunable_shard_query: tuple[float, ...],
     query: tuple[float, ...],
     k: int,
     docs: int,
+    prunable_shard_docs: int,
 ) -> None:
     with psycopg.connect(target) as setup:
         with setup.cursor() as cur:
@@ -502,6 +655,20 @@ def run_index_relation_check(
             )
             assert_index_layout_metadata(cur, docs)
             assert_index_explain_uses_shards(cur, query, k)
+
+            publish_generation(cur, 101, prunable_shard_segment)
+            assert_index_matches_segment_bytes(
+                cur,
+                prunable_shard_segment,
+                prunable_shard_query,
+                k,
+            )
+            assert_index_layout_metadata(
+                cur,
+                prunable_shard_docs,
+                'sql_shard_selector_test',
+            )
+            assert_index_explain_skips_shard(cur, prunable_shard_query, k)
         conn.commit()
 
 
@@ -528,15 +695,28 @@ def main() -> int:
                 args.docs,
                 args.seed + 1000,
             )
+            (
+                prunable_shard_segment,
+                prunable_shard_query,
+                prunable_shard_docs,
+            ) = build_prunable_shard_forest_segment_bytes(
+                root,
+                101,
+                args.docs,
+                args.k,
+            )
             run_index_relation_check(
                 target,
                 generation_segments,
                 prunable_segment,
                 shard_segment,
+                prunable_shard_segment,
                 prunable_query,
+                prunable_shard_query,
                 mvcc.make_query(args.k),
                 args.k,
                 args.docs,
+                prunable_shard_docs,
             )
     finally:
         if not args.keep_database:
