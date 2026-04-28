@@ -354,7 +354,7 @@ def main() -> None:
         args,
         args.upgrade_db,
         "VERSION '0.2.0'",
-        "ALTER EXTENSION psql_bm25s UPDATE TO '0.4.1';",
+        "ALTER EXTENSION psql_bm25s UPDATE TO '0.4.2';",
     )
     run_relocation_guard(args)
     print('extension schema smoke passed')
