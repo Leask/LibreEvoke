@@ -53,9 +53,11 @@ otherwise return base-index results with maintenance debt left for convergence.
 Short-term stale BM25 results are allowed.
 
 Committed write debt, `VACUUM` cleanup, and later query traffic can wake a
-bounded dynamic maintenance worker. External schedulers may also call the
-maintenance helpers. Canceled maintenance before the final swap is retryable
-and leaves the old index plus debt intact.
+bounded dynamic maintenance worker. Self-triggered maintenance is targeted:
+each stale index is assigned to its own worker, with a per-index advisory lock
+deduplicating duplicate wakeups for the same index. External schedulers may
+also call the maintenance helpers. Canceled maintenance before the final swap
+is retryable and leaves the old index plus debt intact.
 
 ### `manual`
 
@@ -196,8 +198,8 @@ Eventual query and worker parameters:
 | `query_overlay_max_records` | `50000` | Maximum pending delta records a query may merge inline. `0` disables inline overlay. |
 | `query_overlay_max_bytes` | `16777216` | Maximum pending delta bytes a query may merge inline. `0` disables inline overlay. |
 | `query_overlay_timeout_ms` | `25` | Best-effort overlay time budget. If exceeded, the query returns the base-index result. |
-| `maintenance_worker_cooldown_ms` | `60000` | Per-backend cooldown before launching another self-triggered maintenance worker. |
-| `maintenance_worker_max_indexes` | `1` | Maximum number of due indexes a self-triggered worker may attempt in one run. |
+| `maintenance_worker_cooldown_ms` | `60000` | Per-backend, per-index cooldown before launching another self-triggered maintenance worker for the same index. |
+| `maintenance_worker_max_indexes` | `1` | Maximum number of due indexes a generic catch-up worker may attempt in one run. Self-triggered maintenance normally uses one targeted worker per index. |
 
 These parameters can only be explicitly set when
 `consistency = 'eventual'`. They do not weaken realtime query behavior.
