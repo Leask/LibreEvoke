@@ -1743,6 +1743,34 @@ psql_bm25s_am_generation_descriptor_init(
 }
 
 static bool
+psql_bm25s_am_generation_identity_matches(
+    const psql_bm25s_am_meta_page *cached,
+    const psql_bm25s_am_meta_page *current
+)
+{
+    if (cached == NULL || current == NULL)
+    {
+        return false;
+    }
+
+    /*
+     * Shared generation blocks contain the immutable base BM25 payload.
+     * Eventual-consistency delta counters and stale flags live outside that
+     * payload and can change on every write. Including them here invalidates
+     * shared-preload/DSM cache entries during normal ingest and forces query
+     * backends to rebuild multi-GB generations.
+     */
+    return cached->magic == current->magic &&
+        cached->version == current->version &&
+        cached->page_kind == current->page_kind &&
+        cached->cache_epoch == current->cache_epoch &&
+        cached->source_type == current->source_type &&
+        cached->num_docs == current->num_docs &&
+        cached->tid_bytes_len == current->tid_bytes_len &&
+        cached->index_bytes_len == current->index_bytes_len;
+}
+
+static bool
 psql_bm25s_am_generation_descriptor_matches(
     const psql_bm25s_am_generation_descriptor *descriptor,
     Relation indexRelation,
@@ -1754,19 +1782,10 @@ psql_bm25s_am_generation_descriptor_matches(
         descriptor->database_oid == MyDatabaseId &&
         descriptor->index_oid == RelationGetRelid(indexRelation) &&
         RelFileLocatorEquals(descriptor->locator, indexRelation->rd_locator) &&
-        descriptor->meta.magic == meta->magic &&
-        descriptor->meta.version == meta->version &&
-        descriptor->meta.page_kind == meta->page_kind &&
-        descriptor->meta.flags == meta->flags &&
-        descriptor->meta.cache_epoch == meta->cache_epoch &&
-        descriptor->meta.source_type == meta->source_type &&
-        descriptor->meta.num_docs == meta->num_docs &&
-        descriptor->meta.tid_bytes_len == meta->tid_bytes_len &&
-        descriptor->meta.index_bytes_len == meta->index_bytes_len &&
-        descriptor->meta.delta_record_count == meta->delta_record_count &&
-        descriptor->meta.delta_bytes_len == meta->delta_bytes_len &&
-        descriptor->meta.pending_write_tuples == meta->pending_write_tuples &&
-        descriptor->meta.pending_delete_tuples == meta->pending_delete_tuples &&
+        psql_bm25s_am_generation_identity_matches(
+            &descriptor->meta,
+            meta
+        ) &&
         descriptor->mapped_size > sizeof(psql_bm25s_am_generation_block_header);
 }
 
@@ -3016,21 +3035,10 @@ psql_bm25s_am_shared_preload_entry_matches(
     return shared_entry->database_oid == MyDatabaseId &&
         shared_entry->index_oid == RelationGetRelid(indexRelation) &&
         RelFileLocatorEquals(shared_entry->locator, indexRelation->rd_locator) &&
-        shared_entry->meta.magic == meta->magic &&
-        shared_entry->meta.version == meta->version &&
-        shared_entry->meta.page_kind == meta->page_kind &&
-        shared_entry->meta.flags == meta->flags &&
-        shared_entry->meta.cache_epoch == meta->cache_epoch &&
-        shared_entry->meta.source_type == meta->source_type &&
-        shared_entry->meta.num_docs == meta->num_docs &&
-        shared_entry->meta.tid_bytes_len == meta->tid_bytes_len &&
-        shared_entry->meta.index_bytes_len == meta->index_bytes_len &&
-        shared_entry->meta.delta_record_count == meta->delta_record_count &&
-        shared_entry->meta.delta_bytes_len == meta->delta_bytes_len &&
-        shared_entry->meta.pending_write_tuples ==
-            meta->pending_write_tuples &&
-        shared_entry->meta.pending_delete_tuples ==
-            meta->pending_delete_tuples &&
+        psql_bm25s_am_generation_identity_matches(
+            &shared_entry->meta,
+            meta
+        ) &&
         shared_entry->mapped_size >
             sizeof(psql_bm25s_am_generation_block_header);
 }
@@ -3393,21 +3401,34 @@ psql_bm25s_am_cache_entry_matches(
     const psql_bm25s_am_meta_page *meta
 )
 {
-    return entry->mcxt != NULL &&
-        RelFileLocatorEquals(entry->generation.locator, indexRelation->rd_locator) &&
-        entry->generation.meta.magic == meta->magic &&
-        entry->generation.meta.version == meta->version &&
-        entry->generation.meta.page_kind == meta->page_kind &&
-        entry->generation.meta.flags == meta->flags &&
-        entry->generation.meta.cache_epoch == meta->cache_epoch &&
-        entry->generation.meta.source_type == meta->source_type &&
-        entry->generation.meta.num_docs == meta->num_docs &&
+    if (entry->mcxt == NULL ||
+        !RelFileLocatorEquals(
+            entry->generation.locator,
+            indexRelation->rd_locator
+        ))
+    {
+        return false;
+    }
+
+    if (!psql_bm25s_am_generation_identity_matches(
+            &entry->generation.meta,
+            meta))
+    {
+        return false;
+    }
+
+    if (!entry->generation.delta_overlay_materialized)
+    {
+        return true;
+    }
+
+    return entry->generation.meta.flags == meta->flags &&
         entry->generation.meta.delta_record_count == meta->delta_record_count &&
         entry->generation.meta.delta_bytes_len == meta->delta_bytes_len &&
-        entry->generation.meta.pending_write_tuples == meta->pending_write_tuples &&
-        entry->generation.meta.pending_delete_tuples == meta->pending_delete_tuples &&
-        entry->generation.meta.tid_bytes_len == meta->tid_bytes_len &&
-        entry->generation.meta.index_bytes_len == meta->index_bytes_len;
+        entry->generation.meta.pending_write_tuples ==
+            meta->pending_write_tuples &&
+        entry->generation.meta.pending_delete_tuples ==
+            meta->pending_delete_tuples;
 }
 
 static void
@@ -8386,6 +8407,10 @@ psql_bm25s_am_get_cached_index(
     entry = psql_bm25s_am_cache_get_entry(RelationGetRelid(indexRelation));
     if (psql_bm25s_am_cache_entry_matches(entry, indexRelation, &meta))
     {
+        if (!entry->generation.delta_overlay_materialized)
+        {
+            entry->generation.meta = meta;
+        }
         psql_bm25s_am_cache_maybe_shrink_idle_workspace(entry);
         if (!materialize_delta_overlay || entry->generation.delta_overlay_materialized)
         {
