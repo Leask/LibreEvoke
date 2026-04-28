@@ -112,9 +112,7 @@ RETURNS TABLE(
     auto_rebuild_churn_ratio float8,
     query_overlay_max_records int4,
     query_overlay_max_bytes int4,
-    query_overlay_timeout_ms int4,
-    maintenance_worker_cooldown_ms int4,
-    maintenance_worker_max_indexes int4
+    query_overlay_timeout_ms int4
 )
 AS 'MODULE_PATHNAME', 'psql_bm25s_index_details'
 LANGUAGE C STABLE PARALLEL SAFE;
@@ -594,8 +592,41 @@ BEGIN
           AND coalesce(c.reloptions, ARRAY[]::text[])
               @> ARRAY['consistency=eventual']::text[]
           AND d.consistency = 'eventual'
-          AND (d.stale OR d.pending_writes > 0 OR d.pending_deletes > 0)
+          AND (
+              d.stale
+              OR (
+                  d.pending_writes + d.pending_deletes > 0
+                  AND (
+                      d.pending_writes + d.pending_deletes <> d.delta_records
+                      OR (
+                          d.auto_rebuild_threshold > 0
+                          AND d.pending_writes + d.pending_deletes
+                              >= d.auto_rebuild_threshold
+                      )
+                      OR d.query_overlay_max_records = 0
+                      OR d.delta_records > d.query_overlay_max_records
+                      OR d.query_overlay_max_bytes = 0
+                      OR d.delta_bytes > d.query_overlay_max_bytes
+                  )
+              )
+          )
         ORDER BY d.stale DESC,
+                 (
+                     d.pending_writes + d.pending_deletes > 0
+                     AND (
+                         d.pending_writes + d.pending_deletes
+                             <> d.delta_records
+                         OR (
+                             d.auto_rebuild_threshold > 0
+                             AND d.pending_writes + d.pending_deletes
+                                 >= d.auto_rebuild_threshold
+                         )
+                         OR d.query_overlay_max_records = 0
+                         OR d.delta_records > d.query_overlay_max_records
+                         OR d.query_overlay_max_bytes = 0
+                         OR d.delta_bytes > d.query_overlay_max_bytes
+                     )
+                 ) DESC,
                  GREATEST(
                      d.pending_writes + d.pending_deletes,
                      d.delta_records

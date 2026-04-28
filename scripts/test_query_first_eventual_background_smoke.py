@@ -82,9 +82,7 @@ def setup_schema(args: argparse.Namespace) -> None:
             ON {SCHEMA}.docs USING psql_bm25s (tokens)
             WITH (
                 consistency = 'eventual',
-                auto_rebuild_threshold = 1000000,
-                maintenance_worker_cooldown_ms = 0,
-                maintenance_worker_max_indexes = 1
+                auto_rebuild_threshold = 1
             );
 
         INSERT INTO {SCHEMA}.docs VALUES

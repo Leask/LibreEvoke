@@ -3861,9 +3861,7 @@ CREATE INDEX docs_ids_eventual_policy_bm25_idx
         auto_rebuild_threshold = 1000,
         query_overlay_max_records = 1234,
         query_overlay_max_bytes = 5678,
-        query_overlay_timeout_ms = 9,
-        maintenance_worker_cooldown_ms = 10,
-        maintenance_worker_max_indexes = 3
+        query_overlay_timeout_ms = 9
     );
 
 COPY (
@@ -4425,6 +4423,9 @@ COPY (
         'bm25_it.docs_text_eventual_online_bm25_idx'::regclass
     )
 ) TO STDOUT;
+
+ALTER INDEX docs_text_eventual_online_bm25_idx
+    SET (auto_rebuild_threshold = 1);
 
 INSERT INTO docs_text_eventual_online VALUES
     (4, ARRAY['online','cron']);

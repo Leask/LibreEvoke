@@ -337,13 +337,13 @@ COPY (
         'bm25_it.docs_tokens_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_tokens_bm25_idx,text[],4,246,2,f,realtime,1,0,0,0,0,0,0,0,,,,,)
+(docs_tokens_bm25_idx,text[],4,246,2,f,realtime,1,0,0,0,0,0,0,0,,,)
 COPY (
     SELECT public.psql_bm25s_index_details(
         'bm25_it.docs_tokens_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_tokens_bm25_idx,text[],4,246,2,f,realtime,1,0,0,0,0,0,0,0,,,,,)
+(docs_tokens_bm25_idx,text[],4,246,2,f,realtime,1,0,0,0,0,0,0,0,,,)
 COPY (
     SELECT public.psql_bm25s_generation_cache_clear() >= 0
 ) TO STDOUT;
@@ -417,7 +417,7 @@ COPY (
         'bm25_it.docs_tokens_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_tokens_bm25_idx,text[],4,246,2,f,realtime,1,0,0,0,0,0,0,0,,,,,)
+(docs_tokens_bm25_idx,text[],4,246,2,f,realtime,1,0,0,0,0,0,0,0,,,)
 SELECT id, score
 FROM public.psql_bm25s_query_tokens(
     'bm25_it.docs_tokens_bm25_idx'::regclass,
@@ -495,7 +495,7 @@ COPY (
         'bm25_it.docs_tokens_varchar_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_tokens_varchar_bm25_idx,"character varying[]",4,246,2,f,realtime,1,0,0,0,0,0,0,0,,,,,)
+(docs_tokens_varchar_bm25_idx,"character varying[]",4,246,2,f,realtime,1,0,0,0,0,0,0,0,,,)
 COPY (
     WITH advice AS (
         SELECT public.psql_bm25s_fast_path_advice(
@@ -578,7 +578,7 @@ COPY (
         'bm25_it.docs_text_scalar_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_text_scalar_bm25_idx,text,4,290,2,f,realtime,1,0,0,0,0,0,0,0,,,,,)
+(docs_text_scalar_bm25_idx,text,4,290,2,f,realtime,1,0,0,0,0,0,0,0,,,)
 COPY (
     WITH advice AS (
         SELECT public.psql_bm25s_fast_path_advice(
@@ -822,7 +822,7 @@ COPY (
         'bm25_it.docs_varchar_scalar_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_varchar_scalar_bm25_idx,"character varying",4,290,2,f,realtime,1,0,0,0,0,0,0,0,,,,,)
+(docs_varchar_scalar_bm25_idx,"character varying",4,290,2,f,realtime,1,0,0,0,0,0,0,0,,,)
 COPY (
     WITH advice AS (
         SELECT public.psql_bm25s_fast_path_advice(
@@ -3174,13 +3174,13 @@ COPY (
         'bm25_it.docs_ids_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_ids_bm25_idx,integer[],4,236,2,f,manual,1,0,0,0,0,,,,,,,,)
+(docs_ids_bm25_idx,integer[],4,236,2,f,manual,1,0,0,0,0,,,,,,)
 COPY (
     SELECT public.psql_bm25s_index_details(
         'bm25_it.docs_ids_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_ids_bm25_idx,integer[],4,236,2,f,manual,1,0,0,0,0,,,,,,,,)
+(docs_ids_bm25_idx,integer[],4,236,2,f,manual,1,0,0,0,0,,,,,,)
 COPY (
     SELECT id::text || '|' || score::text
     FROM public.psql_bm25s_query_ids(
@@ -3238,13 +3238,13 @@ COPY (
         'bm25_it.docs_ids_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_ids_bm25_idx,integer[],4,236,2,t,manual,1,1,0,0,0,,,,,,,,)
+(docs_ids_bm25_idx,integer[],4,236,2,t,manual,1,1,0,0,0,,,,,,)
 COPY (
     SELECT public.psql_bm25s_index_details(
         'bm25_it.docs_ids_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_ids_bm25_idx,integer[],4,236,2,t,manual,1,1,0,0,0,,,,,,,,)
+(docs_ids_bm25_idx,integer[],4,236,2,t,manual,1,1,0,0,0,,,,,,)
 COPY (
     SELECT public.psql_bm25s_index_policy_recommend(
         'bm25_it.docs_ids_bm25_idx'::regclass,
@@ -3306,13 +3306,13 @@ COPY (
         'bm25_it.docs_ids_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_ids_bm25_idx,integer[],5,280,2,f,manual,2,0,0,0,0,,,,,,,,)
+(docs_ids_bm25_idx,integer[],5,280,2,f,manual,2,0,0,0,0,,,,,,)
 COPY (
     SELECT public.psql_bm25s_index_details(
         'bm25_it.docs_ids_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_ids_bm25_idx,integer[],5,280,2,f,manual,2,0,0,0,0,,,,,,,,)
+(docs_ids_bm25_idx,integer[],5,280,2,f,manual,2,0,0,0,0,,,,,,)
 SELECT id, score
 FROM public.psql_bm25s_query_ids(
     'bm25_it.docs_ids_bm25_idx'::regclass,
@@ -3381,7 +3381,7 @@ COPY (
         'bm25_it.docs_ids_auto_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_ids_auto_bm25_idx,integer[],5,280,2,f,realtime,2,0,0,0,0,0,0,0,,,,,)
+(docs_ids_auto_bm25_idx,integer[],5,280,2,f,realtime,2,0,0,0,0,0,0,0,,,)
 COPY (
     WITH advice AS (
         SELECT public.psql_bm25s_fast_path_advice(
@@ -3430,7 +3430,7 @@ COPY (
         'bm25_it.docs_ids_auto_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_ids_auto_bm25_idx,integer[],5,280,2,f,realtime,2,0,0,0,0,0,0,0,,,,,)
+(docs_ids_auto_bm25_idx,integer[],5,280,2,f,realtime,2,0,0,0,0,0,0,0,,,)
 SELECT id, score
 FROM public.psql_bm25s_query_ids(
     'bm25_it.docs_ids_auto_bm25_idx'::regclass,
@@ -3520,14 +3520,14 @@ COPY (
         'bm25_it.docs_text_eager_unchanged_bm25_idx'::regclass
     )::text
 ) TO STDOUT;
-(docs_text_eager_unchanged_bm25_idx,text[],3,214,2,f,realtime,1,0,0,0,0,0,0,0,,,,,)
+(docs_text_eager_unchanged_bm25_idx,text[],3,214,2,f,realtime,1,0,0,0,0,0,0,0,,,)
 COMMIT;
 COPY (
     SELECT public.psql_bm25s_index_details(
         'bm25_it.docs_text_eager_unchanged_bm25_idx'::regclass
     )::text
 ) TO STDOUT;
-(docs_text_eager_unchanged_bm25_idx,text[],3,214,2,f,realtime,1,0,0,0,0,0,0,0,,,,,)
+(docs_text_eager_unchanged_bm25_idx,text[],3,214,2,f,realtime,1,0,0,0,0,0,0,0,,,)
 COPY (
     SELECT doc_ids::text || '|' || scores::text
     FROM bm25_it.search_query(
@@ -3571,7 +3571,7 @@ COPY (
         'bm25_it.docs_expr_eager_commit_bm25_idx'::regclass
     )::text
 ) TO STDOUT;
-(docs_expr_eager_commit_bm25_idx,text[],2,202,2,f,realtime,1,0,0,0,0,0,0,0,,,,,)
+(docs_expr_eager_commit_bm25_idx,text[],2,202,2,f,realtime,1,0,0,0,0,0,0,0,,,)
 COPY (
     SELECT doc_ids::text || '|' || scores::text
     FROM bm25_it.search_query(
@@ -3756,7 +3756,7 @@ COPY (
         'bm25_it.docs_ids_auto_txn_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_ids_auto_txn_bm25_idx,integer[],4,236,2,f,realtime,1,0,0,0,0,0,0,0,,,,,)
+(docs_ids_auto_txn_bm25_idx,integer[],4,236,2,f,realtime,1,0,0,0,0,0,0,0,,,)
 COPY (
     SELECT
         array_agg(d.id ORDER BY h.score DESC, d.id)::text || '|' ||
@@ -3782,13 +3782,13 @@ COPY (
         'bm25_it.docs_ids_auto_txn_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_ids_auto_txn_bm25_idx,integer[],5,292,2,f,realtime,2,0,0,0,0,0,0,0,,,,,)
+(docs_ids_auto_txn_bm25_idx,integer[],5,292,2,f,realtime,2,0,0,0,0,0,0,0,,,)
 COPY (
     SELECT public.psql_bm25s_index_details(
         'bm25_it.docs_ids_auto_txn_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_ids_auto_txn_bm25_idx,integer[],5,292,2,f,realtime,2,0,0,0,0,0,0,0,,,,,)
+(docs_ids_auto_txn_bm25_idx,integer[],5,292,2,f,realtime,2,0,0,0,0,0,0,0,,,)
 SELECT id, score
 FROM public.psql_bm25s_query_ids(
     'bm25_it.docs_ids_auto_txn_bm25_idx'::regclass,
@@ -3845,7 +3845,7 @@ COPY (
         'bm25_it.docs_ids_auto_query_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_ids_auto_query_bm25_idx,integer[],4,236,2,f,realtime,1,1,0,0,0,0,0,0,,,,,)
+(docs_ids_auto_query_bm25_idx,integer[],4,236,2,f,realtime,1,1,0,0,0,0,0,0,,,)
 SELECT *
 FROM public.psql_bm25s_query_ids(
     'bm25_it.docs_ids_auto_query_bm25_idx'::regclass,
@@ -3865,7 +3865,7 @@ COPY (
         'bm25_it.docs_ids_auto_query_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_ids_auto_query_bm25_idx,integer[],5,280,2,f,realtime,2,0,0,0,0,0,0,0,,,,,)
+(docs_ids_auto_query_bm25_idx,integer[],5,280,2,f,realtime,2,0,0,0,0,0,0,0,,,)
 COMMIT;
 CREATE TABLE docs_ids_auto_threshold (
     id int primary key,
@@ -3893,7 +3893,7 @@ COPY (
         'bm25_it.docs_ids_auto_threshold_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_ids_auto_threshold_bm25_idx,integer[],4,236,3,f,realtime,1,1,0,1,32,10,0,0,,,,,)
+(docs_ids_auto_threshold_bm25_idx,integer[],4,236,3,f,realtime,1,1,0,1,32,10,0,0,,,)
 COPY (
     SELECT public.psql_bm25s_index_policy_recommend(
         'bm25_it.docs_ids_auto_threshold_bm25_idx'::regclass,
@@ -3920,7 +3920,7 @@ COPY (
         'bm25_it.docs_ids_auto_threshold_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_ids_auto_threshold_bm25_idx,integer[],4,236,3,f,realtime,1,1,0,1,32,10,0,0,,,,,)
+(docs_ids_auto_threshold_bm25_idx,integer[],4,236,3,f,realtime,1,1,0,1,32,10,0,0,,,)
 CREATE TABLE docs_text_auto_threshold (
     id int primary key,
     tokens text[] not null
@@ -3945,7 +3945,7 @@ COPY (
         'bm25_it.docs_text_auto_threshold_bm25_idx'::regclass
     )::text
 ) TO STDOUT;
-(docs_text_auto_threshold_bm25_idx,text[],3,276,3,f,realtime,1,1,0,1,48,10,0,0,,,,,)
+(docs_text_auto_threshold_bm25_idx,text[],3,276,3,f,realtime,1,1,0,1,48,10,0,0,,,)
 COPY (
     SELECT d.id, h.score
     FROM public.psql_bm25s_query_tokens(
@@ -3988,7 +3988,7 @@ COPY (
         'bm25_it.docs_ids_auto_threshold_update_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_ids_auto_threshold_update_bm25_idx,integer[],4,236,3,f,realtime,1,1,0,1,32,10,0,0,,,,,)
+(docs_ids_auto_threshold_update_bm25_idx,integer[],4,236,3,f,realtime,1,1,0,1,32,10,0,0,,,)
 SELECT *
 FROM public.psql_bm25s_query_ids(
     'bm25_it.docs_ids_auto_threshold_update_bm25_idx'::regclass,
@@ -4007,7 +4007,7 @@ COPY (
         'bm25_it.docs_ids_auto_threshold_update_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_ids_auto_threshold_update_bm25_idx,integer[],4,236,3,f,realtime,1,1,0,1,32,10,0,0,,,,,)
+(docs_ids_auto_threshold_update_bm25_idx,integer[],4,236,3,f,realtime,1,1,0,1,32,10,0,0,,,)
 CREATE TABLE docs_ids_auto_threshold_bytes (
     id int primary key,
     token_ids int4[] not null
@@ -4035,7 +4035,7 @@ COPY (
         'bm25_it.docs_ids_auto_threshold_bytes_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_ids_auto_threshold_bytes_bm25_idx,integer[],5,280,2,f,realtime,2,0,0,0,0,10,16,0,,,,,)
+(docs_ids_auto_threshold_bytes_bm25_idx,integer[],5,280,2,f,realtime,2,0,0,0,0,10,16,0,,,)
 COPY (
     SELECT public.psql_bm25s_index_policy_recommend(
         'bm25_it.docs_ids_auto_threshold_bytes_bm25_idx'::regclass,
@@ -4055,7 +4055,7 @@ COPY (
         'bm25_it.docs_ids_auto_threshold_bytes_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_ids_auto_threshold_bytes_bm25_idx,integer[],5,280,2,f,realtime,2,0,0,0,0,10,16,0,,,,,)
+(docs_ids_auto_threshold_bytes_bm25_idx,integer[],5,280,2,f,realtime,2,0,0,0,0,10,16,0,,,)
 SELECT *
 FROM public.psql_bm25s_query_ids(
     'bm25_it.docs_ids_auto_threshold_bytes_bm25_idx'::regclass,
@@ -4097,7 +4097,7 @@ COPY (
         'bm25_it.docs_ids_auto_threshold_ratio_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_ids_auto_threshold_ratio_bm25_idx,integer[],5,280,2,f,realtime,2,0,0,0,0,10,1000,0.2,,,,,)
+(docs_ids_auto_threshold_ratio_bm25_idx,integer[],5,280,2,f,realtime,2,0,0,0,0,10,1000,0.2,,,)
 COPY (
     SELECT public.psql_bm25s_index_policy_recommend(
         'bm25_it.docs_ids_auto_threshold_ratio_bm25_idx'::regclass,
@@ -4117,7 +4117,7 @@ COPY (
         'bm25_it.docs_ids_auto_threshold_ratio_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_ids_auto_threshold_ratio_bm25_idx,integer[],5,280,2,f,realtime,2,0,0,0,0,10,1000,0.2,,,,,)
+(docs_ids_auto_threshold_ratio_bm25_idx,integer[],5,280,2,f,realtime,2,0,0,0,0,10,1000,0.2,,,)
 CREATE TABLE docs_ids_eventual_policy (
     id int primary key,
     token_ids int4[] not null
@@ -4132,16 +4132,14 @@ CREATE INDEX docs_ids_eventual_policy_bm25_idx
         auto_rebuild_threshold = 1000,
         query_overlay_max_records = 1234,
         query_overlay_max_bytes = 5678,
-        query_overlay_timeout_ms = 9,
-        maintenance_worker_cooldown_ms = 10,
-        maintenance_worker_max_indexes = 3
+        query_overlay_timeout_ms = 9
     );
 COPY (
     SELECT public.psql_bm25s_index_details(
         'bm25_it.docs_ids_eventual_policy_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_ids_eventual_policy_bm25_idx,integer[],2,160,2,f,eventual,1,0,0,0,0,1000,,,1234,5678,9,10,3)
+(docs_ids_eventual_policy_bm25_idx,integer[],2,160,2,f,eventual,1,0,0,0,0,1000,,,1234,5678,9)
 CREATE TABLE docs_default_policy (
     id int primary key,
     tokens text[] not null
@@ -4155,7 +4153,7 @@ COPY (
         'bm25_it.docs_default_policy_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_default_policy_bm25_idx,text[],1,129,2,f,realtime,1,0,0,0,0,0,0,0,,,,,)
+(docs_default_policy_bm25_idx,text[],1,129,2,f,realtime,1,0,0,0,0,0,0,0,,,)
 CREATE TABLE docs_eventual_default_policy (
     id int primary key,
     tokens text[] not null
@@ -4172,7 +4170,7 @@ COPY (
         'bm25_it.docs_eventual_default_policy_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_eventual_default_policy_bm25_idx,text[],1,131,2,f,eventual,1,0,0,0,0,50000,,,50000,16777216,25,60000,1)
+(docs_eventual_default_policy_bm25_idx,text[],1,131,2,f,eventual,1,0,0,0,0,50000,,,50000,16777216,25)
 CREATE TABLE docs_manual_payload_policy (
     id int primary key,
     tokens text[] not null
@@ -4555,7 +4553,7 @@ COPY (
         'bm25_it.docs_text_eventual_unchanged_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_text_eventual_unchanged_bm25_idx,text[],2,175,2,f,eventual,1,1,0,0,0,10,,,50000,16777216,25,60000,1)
+(docs_text_eventual_unchanged_bm25_idx,text[],2,175,2,f,eventual,1,1,0,0,0,10,,,50000,16777216,25)
 CREATE TEMP TABLE maintain_epoch_probe AS
 SELECT substring(
     public.psql_bm25s_generation_cache_state(
@@ -4582,7 +4580,7 @@ COPY (
         'bm25_it.docs_text_eventual_unchanged_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_text_eventual_unchanged_bm25_idx,text[],2,175,2,f,eventual,2,0,0,0,0,10,,,50000,16777216,25,60000,1)
+(docs_text_eventual_unchanged_bm25_idx,text[],2,175,2,f,eventual,2,0,0,0,0,10,,,50000,16777216,25)
 COPY (
     SELECT public.psql_bm25s_index_maintain(
         'bm25_it.docs_text_eventual_unchanged_bm25_idx'::regclass
@@ -4642,7 +4640,9 @@ COPY (
         'bm25_it.docs_text_eventual_online_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_text_eventual_online_bm25_idx,text[],3,225,2,f,eventual,2,0,0,0,0,10,,,50000,16777216,25,60000,1)
+(docs_text_eventual_online_bm25_idx,text[],3,225,2,f,eventual,2,0,0,0,0,10,,,50000,16777216,25)
+ALTER INDEX docs_text_eventual_online_bm25_idx
+    SET (auto_rebuild_threshold = 1);
 INSERT INTO docs_text_eventual_online VALUES
     (4, ARRAY['online','cron']);
 CREATE TEMP TABLE due_epoch_probe AS
@@ -4671,7 +4671,7 @@ COPY (
         'bm25_it.docs_text_eventual_online_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_text_eventual_online_bm25_idx,text[],4,273,2,f,eventual,3,0,0,0,0,10,,,50000,16777216,25,60000,1)
+(docs_text_eventual_online_bm25_idx,text[],4,273,2,f,eventual,3,0,0,0,0,1,,,50000,16777216,25)
 SELECT *
 FROM public.psql_bm25s_query_ids(
     'bm25_it.docs_ids_auto_threshold_ratio_bm25_idx'::regclass,
@@ -4713,7 +4713,7 @@ COPY (
         'bm25_it.docs_ids_auto_threshold_delete_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_ids_auto_threshold_delete_bm25_idx,integer[],4,236,3,f,realtime,1,0,1,1,4,10,0,0,,,,,)
+(docs_ids_auto_threshold_delete_bm25_idx,integer[],4,236,3,f,realtime,1,0,1,1,4,10,0,0,,,)
 SELECT d.id, h.score
 FROM public.psql_bm25s_query_ids(
     'bm25_it.docs_ids_auto_threshold_delete_bm25_idx'::regclass,
@@ -4735,7 +4735,7 @@ COPY (
         'bm25_it.docs_ids_auto_threshold_delete_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_ids_auto_threshold_delete_bm25_idx,integer[],4,236,3,f,realtime,1,0,1,1,4,10,0,0,,,,,)
+(docs_ids_auto_threshold_delete_bm25_idx,integer[],4,236,3,f,realtime,1,0,1,1,4,10,0,0,,,)
 DELETE FROM docs_ids_auto
 WHERE id = 5;
 VACUUM (INDEX_CLEANUP ON) docs_ids_auto;
@@ -4744,13 +4744,13 @@ COPY (
         'bm25_it.docs_ids_auto_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_ids_auto_bm25_idx,integer[],4,236,2,f,realtime,3,0,0,0,0,0,0,0,,,,,)
+(docs_ids_auto_bm25_idx,integer[],4,236,2,f,realtime,3,0,0,0,0,0,0,0,,,)
 COPY (
     SELECT public.psql_bm25s_index_details(
         'bm25_it.docs_ids_auto_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_ids_auto_bm25_idx,integer[],4,236,2,f,realtime,3,0,0,0,0,0,0,0,,,,,)
+(docs_ids_auto_bm25_idx,integer[],4,236,2,f,realtime,3,0,0,0,0,0,0,0,,,)
 SELECT id, score
 FROM public.psql_bm25s_query_ids(
     'bm25_it.docs_ids_auto_bm25_idx'::regclass,
@@ -4785,13 +4785,13 @@ COPY (
         'bm25_it.docs_ids_auto_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_ids_auto_bm25_idx,integer[],4,264,2,f,realtime,4,0,0,0,0,0,0,0,,,,,)
+(docs_ids_auto_bm25_idx,integer[],4,264,2,f,realtime,4,0,0,0,0,0,0,0,,,)
 COPY (
     SELECT public.psql_bm25s_index_details(
         'bm25_it.docs_ids_auto_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_ids_auto_bm25_idx,integer[],4,264,2,f,realtime,4,0,0,0,0,0,0,0,,,,,)
+(docs_ids_auto_bm25_idx,integer[],4,264,2,f,realtime,4,0,0,0,0,0,0,0,,,)
 SELECT id, score
 FROM public.psql_bm25s_query_ids(
     'bm25_it.docs_ids_auto_bm25_idx'::regclass,
