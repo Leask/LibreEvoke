@@ -101,6 +101,15 @@ accidental weakening of realtime semantics.
 | `query_overlay_max_bytes` | `16777216` | Maximum pending delta bytes that a query may merge inline under the eventual policy. `0` disables inline overlay. |
 | `query_overlay_timeout_ms` | `25` | Best-effort query overlay time budget. If overlay work exceeds the budget, the query returns the base-index result. |
 
+## Shared-Preload Parameters
+
+These parameters only affect optional shared-preload residency. They do not
+change BM25 scoring or consistency semantics.
+
+| Parameter | Default | Meaning |
+| --- | --- | --- |
+| `auto_preload` | `0` | Best-effort automatic shared-preload priority. `0` disables automatic preload. Positive values mark the index for background preload when `shared_preload_libraries` includes `psql_bm25s` and `psql_bm25s.shared_generation_cache_size` is positive. Larger values are attempted first; equal values have no ordering guarantee. |
+
 Background maintenance is controlled by global GUCs, not per-index reloptions:
 
 | GUC | Default | Meaning |

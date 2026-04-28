@@ -317,8 +317,10 @@ index.
 
 `psql_bm25s_generation_cache_state(...)` reports the observable immutable
 generation key and shared-cache state for one index, including DSM descriptor
-state and optional shared-preload arena counters. Use it for debugging shared
-generation reuse and invalidation, not in latency-sensitive query paths.
+state, optional shared-preload arena counters, and whether that specific index
+is resident or currently loading in the shared-preload arena. Use it for
+debugging shared generation reuse and invalidation, not in latency-sensitive
+query paths.
 
 `psql_bm25s_generation_cache_clear()` clears backend-local cache state and
 best-effort volatile shared-generation descriptors, failure markers,
@@ -359,6 +361,11 @@ shared-preload deployment it can populate the main shared-memory arena before
 application traffic reaches an index; otherwise it warms the DSM tier for
 share-eligible generations or the selected backend-local path for small
 indexes.
+
+Indexes can also set `auto_preload = <priority>` as a reloption. The default
+priority is `0`, which disables automatic preload. Positive priorities are
+best-effort hints consumed by the shared-preload background worker; larger
+values are attempted first.
 
 See [Index Policy](index-policy.md) for consistency modes, maintenance
 behavior, and scheduler guidance.

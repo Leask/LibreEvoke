@@ -101,6 +101,7 @@
 #define PSQL_BM25S_AM_GENERATION_LOCK_TAG UINT32_C(0x32534247)
 #define PSQL_BM25S_AM_MAINTENANCE_LOCK_TAG UINT32_C(0x3253424D)
 #define PSQL_BM25S_AM_MAINTENANCE_WORKER_LOCK_TAG UINT32_C(0x32534257)
+#define PSQL_BM25S_AM_AUTO_PRELOAD_LOCK_TAG UINT32_C(0x32534250)
 #define PSQL_BM25S_AM_SHARED_PRELOAD_MAGIC UINT32_C(0x50323542)
 #define PSQL_BM25S_AM_SHARED_PRELOAD_VERSION 1
 #define PSQL_BM25S_AM_SHARED_PRELOAD_MAX_ENTRIES 128
@@ -196,6 +197,7 @@ typedef struct psql_bm25s_am_options
     int query_overlay_max_records;
     int query_overlay_max_bytes;
     int query_overlay_timeout_ms;
+    int auto_preload;
     double auto_rebuild_churn_ratio;
     double k1;
     double b;
@@ -973,6 +975,11 @@ static const relopt_parse_elt psql_bm25s_relopt_elems[] = {
         "query_overlay_timeout_ms",
         RELOPT_TYPE_INT,
         offsetof(psql_bm25s_am_options, query_overlay_timeout_ms)
+    },
+    {
+        "auto_preload",
+        RELOPT_TYPE_INT,
+        offsetof(psql_bm25s_am_options, auto_preload)
     },
     {
         "auto_rebuild_churn_ratio",
@@ -2057,6 +2064,38 @@ psql_bm25s_am_release_maintenance_worker_slot(int slot)
     LockRelease(&tag, ExclusiveLock, false);
 }
 
+static bool
+psql_bm25s_am_try_auto_preload_lock(void)
+{
+    LOCKTAG tag;
+    LockAcquireResult result;
+
+    SET_LOCKTAG_ADVISORY(
+        tag,
+        InvalidOid,
+        PSQL_BM25S_AM_AUTO_PRELOAD_LOCK_TAG,
+        0,
+        0
+    );
+    result = LockAcquire(&tag, ExclusiveLock, false, true);
+    return result != LOCKACQUIRE_NOT_AVAIL;
+}
+
+static void
+psql_bm25s_am_release_auto_preload_lock(void)
+{
+    LOCKTAG tag;
+
+    SET_LOCKTAG_ADVISORY(
+        tag,
+        InvalidOid,
+        PSQL_BM25S_AM_AUTO_PRELOAD_LOCK_TAG,
+        0,
+        0
+    );
+    LockRelease(&tag, ExclusiveLock, false);
+}
+
 static void
 psql_bm25s_am_maintenance_unlock(Oid index_oid)
 {
@@ -3067,14 +3106,13 @@ psql_bm25s_am_generation_build_shared_from_payload(
 }
 
 static bool
-psql_bm25s_am_shared_preload_entry_matches(
+psql_bm25s_am_shared_preload_entry_same_generation(
     const psql_bm25s_am_shared_preload_entry *shared_entry,
     Relation indexRelation,
     const psql_bm25s_am_meta_page *meta
 )
 {
-    if (shared_entry == NULL || !shared_entry->in_use ||
-        !shared_entry->ready)
+    if (shared_entry == NULL || !shared_entry->in_use)
     {
         return false;
     }
@@ -3088,6 +3126,25 @@ psql_bm25s_am_shared_preload_entry_matches(
         ) &&
         shared_entry->mapped_size >
             sizeof(psql_bm25s_am_generation_block_header);
+}
+
+static bool
+psql_bm25s_am_shared_preload_entry_matches(
+    const psql_bm25s_am_shared_preload_entry *shared_entry,
+    Relation indexRelation,
+    const psql_bm25s_am_meta_page *meta
+)
+{
+    if (shared_entry == NULL || !shared_entry->ready)
+    {
+        return false;
+    }
+
+    return psql_bm25s_am_shared_preload_entry_same_generation(
+        shared_entry,
+        indexRelation,
+        meta
+    );
 }
 
 static bool
@@ -3160,6 +3217,128 @@ psql_bm25s_am_generation_attach_preload(
     psql_bm25s_am_generation_attach_index(&entry->generation, entry->mcxt);
     psql_bm25s_am_cache_build_sorted_vocab(entry);
     return true;
+}
+
+static bool
+psql_bm25s_am_shared_preload_index_state(
+    Relation indexRelation,
+    const psql_bm25s_am_meta_page *meta,
+    bool *resident_out,
+    bool *loading_out
+)
+{
+    int i;
+    bool resident = false;
+    bool loading = false;
+
+    if (resident_out != NULL)
+    {
+        *resident_out = false;
+    }
+    if (loading_out != NULL)
+    {
+        *loading_out = false;
+    }
+    if (!psql_bm25s_am_shared_preload_available())
+    {
+        return false;
+    }
+
+    SpinLockAcquire(&psql_bm25s_shared_preload->mutex);
+    for (i = 0; i < PSQL_BM25S_AM_SHARED_PRELOAD_MAX_ENTRIES; i++)
+    {
+        psql_bm25s_am_shared_preload_entry *shared_entry;
+
+        shared_entry = &psql_bm25s_shared_preload->entries[i];
+        if (!psql_bm25s_am_shared_preload_entry_same_generation(
+                shared_entry,
+                indexRelation,
+                meta))
+        {
+            continue;
+        }
+        if (shared_entry->ready)
+        {
+            resident = true;
+        }
+        else
+        {
+            loading = true;
+        }
+        break;
+    }
+    SpinLockRelease(&psql_bm25s_shared_preload->mutex);
+
+    if (resident_out != NULL)
+    {
+        *resident_out = resident;
+    }
+    if (loading_out != NULL)
+    {
+        *loading_out = loading;
+    }
+    return resident || loading;
+}
+
+static bool
+psql_bm25s_am_shared_preload_should_load(
+    Relation indexRelation,
+    const psql_bm25s_am_meta_page *meta
+)
+{
+    int i;
+    bool free_slot = false;
+    Size used;
+    Size arena_size;
+    Size end;
+
+    if (!psql_bm25s_am_shared_preload_cache_available() ||
+        meta->index_bytes_len == 0)
+    {
+        return false;
+    }
+
+    SpinLockAcquire(&psql_bm25s_shared_preload->mutex);
+    used = MAXALIGN(psql_bm25s_shared_preload->used);
+    arena_size = psql_bm25s_shared_preload->arena_size;
+    for (i = 0; i < PSQL_BM25S_AM_SHARED_PRELOAD_MAX_ENTRIES; i++)
+    {
+        psql_bm25s_am_shared_preload_entry *shared_entry;
+
+        shared_entry = &psql_bm25s_shared_preload->entries[i];
+        if (psql_bm25s_am_shared_preload_entry_same_generation(
+                shared_entry,
+                indexRelation,
+                meta))
+        {
+            SpinLockRelease(&psql_bm25s_shared_preload->mutex);
+            return false;
+        }
+        if (!shared_entry->in_use)
+        {
+            free_slot = true;
+        }
+    }
+    SpinLockRelease(&psql_bm25s_shared_preload->mutex);
+
+    if (!free_slot)
+    {
+        return false;
+    }
+    /*
+     * This is a cheap admission check, not the final allocator. It avoids
+     * obviously oversized candidates without reading the full payload; the
+     * reserve path still validates the exact resident block size from the
+     * payload header before publishing.
+     */
+    if (!psql_bm25s_am_checked_add_size(
+            used,
+            (Size) meta->index_bytes_len,
+            &end))
+    {
+        return false;
+    }
+    return MAXALIGN(end) <= arena_size;
 }
 
 static bool
@@ -4242,6 +4421,20 @@ psql_bm25s_am_eventual_policy_enabled(Relation indexRelation)
     return psql_bm25s_am_eventual_consistency_enabled(indexRelation);
 }
 
+static int
+psql_bm25s_am_auto_preload_priority(Relation indexRelation)
+{
+    psql_bm25s_am_options *options;
+
+    options = (psql_bm25s_am_options *) indexRelation->rd_options;
+    if (options == NULL)
+    {
+        return 0;
+    }
+
+    return options->auto_preload;
+}
+
 static bool
 psql_bm25s_am_foreground_maintenance_enabled(Relation indexRelation)
 {
@@ -4687,6 +4880,15 @@ psql_bm25s_init_reloptions(void)
         "query_overlay_timeout_ms",
         "Best-effort per-query delta overlay budget in milliseconds",
         25,
+        0,
+        INT_MAX,
+        AccessExclusiveLock
+    );
+    add_int_reloption(
+        psql_bm25s_relopt_kind,
+        "auto_preload",
+        "Shared-preload auto warmup priority; zero disables auto preload",
+        0,
         0,
         INT_MAX,
         AccessExclusiveLock
@@ -20485,6 +20687,8 @@ psql_bm25s_generation_cache_state(PG_FUNCTION_ARGS)
     Size shared_preload_used = 0;
     int shared_preload_entries = 0;
     int shared_preload_ready_entries = 0;
+    bool shared_preload_resident = false;
+    bool shared_preload_loading = false;
     Size mapped_size = 0;
     text *result;
     char *state;
@@ -20518,6 +20722,12 @@ psql_bm25s_generation_cache_state(PG_FUNCTION_ARGS)
     {
         int i;
 
+        psql_bm25s_am_shared_preload_index_state(
+            indexRelation,
+            &meta,
+            &shared_preload_resident,
+            &shared_preload_loading
+        );
         SpinLockAcquire(&psql_bm25s_shared_preload->mutex);
         shared_preload_arena_size = psql_bm25s_shared_preload->arena_size;
         shared_preload_used = psql_bm25s_shared_preload->used;
@@ -20549,6 +20759,8 @@ psql_bm25s_generation_cache_state(PG_FUNCTION_ARGS)
         "shared_preload_used=%zu, "
         "shared_preload_entries=%d, "
         "shared_preload_ready_entries=%d, "
+        "shared_preload_resident=%s, "
+        "shared_preload_loading=%s, "
         "index_bytes=%llu, "
         "docs=%u, "
         "locator=%u/%u/%u)",
@@ -20564,6 +20776,8 @@ psql_bm25s_generation_cache_state(PG_FUNCTION_ARGS)
         (size_t) shared_preload_used,
         shared_preload_entries,
         shared_preload_ready_entries,
+        shared_preload_resident ? "true" : "false",
+        shared_preload_loading ? "true" : "false",
         (unsigned long long) meta.index_bytes_len,
         meta.num_docs,
         indexRelation->rd_locator.spcOid,
@@ -21260,6 +21474,163 @@ psql_bm25s_am_cmp_maintenance_candidate(const void *left, const void *right)
     return a->index_oid < b->index_oid ? -1 : 1;
 }
 
+static bool
+psql_bm25s_am_try_auto_preload_index_oid(Oid index_oid)
+{
+    Relation indexRelation;
+    psql_bm25s_am_meta_page meta;
+    psql_bm25s_am_cache_entry *entry = NULL;
+    bool preloaded = false;
+
+    if (!psql_bm25s_am_try_maintenance_lock(index_oid))
+    {
+        return false;
+    }
+    if (!ConditionalLockRelationOid(index_oid, AccessShareLock))
+    {
+        psql_bm25s_am_maintenance_unlock(index_oid);
+        return false;
+    }
+
+    indexRelation = index_open(index_oid, NoLock);
+    PG_TRY();
+    {
+        psql_bm25s_am_require_index_relation(indexRelation);
+        psql_bm25s_am_read_meta(indexRelation, &meta);
+        if (psql_bm25s_am_auto_preload_priority(indexRelation) > 0 &&
+            psql_bm25s_am_shared_preload_should_load(indexRelation, &meta))
+        {
+            entry = psql_bm25s_am_get_cached_index(
+                indexRelation,
+                meta.source_type
+            );
+            preloaded = entry != NULL &&
+                psql_bm25s_am_generation_block_is_preload(
+                    entry->generation.block
+                );
+        }
+    }
+    PG_CATCH();
+    {
+        index_close(indexRelation, AccessShareLock);
+        psql_bm25s_am_maintenance_unlock(index_oid);
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+
+    index_close(indexRelation, AccessShareLock);
+    psql_bm25s_am_maintenance_unlock(index_oid);
+    return preloaded;
+}
+
+static int
+psql_bm25s_am_auto_preload_due_indexes(void)
+{
+    int ret;
+    uint64 i;
+    int preloaded = 0;
+    List *candidate_oids = NIL;
+    ListCell *cell;
+    bool spi_connected = false;
+
+    if (!psql_bm25s_am_shared_preload_cache_available() ||
+        !psql_bm25s_am_try_auto_preload_lock())
+    {
+        return 0;
+    }
+
+    PG_TRY();
+    {
+        ret = SPI_connect();
+        if (ret != SPI_OK_CONNECT)
+        {
+            ereport(ERROR, (errmsg("SPI_connect failed: %d", ret)));
+        }
+        spi_connected = true;
+
+        ret = SPI_execute(
+            "SELECT c.oid "
+            "FROM pg_catalog.pg_class c "
+            "JOIN pg_catalog.pg_am am ON am.oid = c.relam "
+            "JOIN pg_catalog.pg_index i ON i.indexrelid = c.oid "
+            "CROSS JOIN LATERAL ( "
+            "    SELECT substring(opt FROM '^auto_preload=([0-9]+)$')::int4 "
+            "        AS priority "
+            "    FROM pg_catalog.unnest(c.reloptions) AS opt "
+            "    WHERE opt LIKE 'auto_preload=%' "
+            "    LIMIT 1 "
+            ") preload "
+            "WHERE c.relkind = 'i' "
+            "AND am.amname = 'psql_bm25s' "
+            "AND i.indisvalid "
+            "AND i.indisready "
+            "AND preload.priority > 0 "
+            "AND pg_catalog.pg_has_role(c.relowner, 'USAGE') "
+            "ORDER BY preload.priority DESC, c.oid",
+            true,
+            0
+        );
+        if (ret != SPI_OK_SELECT)
+        {
+            ereport(ERROR, (errmsg("SPI_execute failed: %d", ret)));
+        }
+
+        for (i = 0; i < SPI_processed; i++)
+        {
+            bool isnull;
+            Datum datum;
+            MemoryContext oldcontext;
+
+            datum = SPI_getbinval(
+                SPI_tuptable->vals[i],
+                SPI_tuptable->tupdesc,
+                1,
+                &isnull
+            );
+            if (isnull)
+            {
+                continue;
+            }
+
+            oldcontext = MemoryContextSwitchTo(TopTransactionContext);
+            candidate_oids = lappend_oid(
+                candidate_oids,
+                DatumGetObjectId(datum)
+            );
+            MemoryContextSwitchTo(oldcontext);
+        }
+
+        SPI_finish();
+        spi_connected = false;
+
+        foreach (cell, candidate_oids)
+        {
+            Oid index_oid = lfirst_oid(cell);
+
+            if (psql_bm25s_am_try_auto_preload_index_oid(index_oid))
+            {
+                preloaded++;
+                break;
+            }
+        }
+    }
+    PG_CATCH();
+    {
+        if (spi_connected)
+        {
+            SPI_finish();
+        }
+        list_free(candidate_oids);
+        psql_bm25s_am_release_auto_preload_lock();
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+
+    list_free(candidate_oids);
+    psql_bm25s_am_release_auto_preload_lock();
+    return preloaded;
+}
+
 static int
 psql_bm25s_am_maintenance_worker_due_indexes(void)
 {
@@ -21568,7 +21939,16 @@ psql_bm25s_maintenance_worker_main(Datum main_arg)
             PushActiveSnapshot(GetTransactionSnapshot());
             pushed_snapshot = true;
             psql_bm25s_init_reloptions();
-            (void) psql_bm25s_am_maintenance_worker_due_indexes();
+            /*
+             * Auto-preload uses the same bounded worker pool as maintenance.
+             * A worker performs at most one heavy action: first warm one marked
+             * index into the shared-preload arena, otherwise converge one stale
+             * eventual-consistency index.
+             */
+            if (psql_bm25s_am_auto_preload_due_indexes() == 0)
+            {
+                (void) psql_bm25s_am_maintenance_worker_due_indexes();
+            }
             PopActiveSnapshot();
             pushed_snapshot = false;
             psql_bm25s_am_note_maintenance_worker_finished();

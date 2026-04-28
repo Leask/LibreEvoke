@@ -206,6 +206,17 @@ Eventual query parameters:
 These parameters can only be explicitly set when
 `consistency = 'eventual'`. They do not weaken realtime query behavior.
 
+Shared-preload parameters:
+
+| Parameter | Default | Meaning |
+| --- | --- | --- |
+| `auto_preload` | `0` | Best-effort shared-preload priority. `0` disables automatic preload. Positive values mark the index for background preload when `psql_bm25s` is loaded through `shared_preload_libraries` and `psql_bm25s.shared_generation_cache_size` is positive. Larger values are attempted first; equal values have no ordering guarantee. |
+
+`auto_preload` is independent of `consistency`: it controls immutable
+generation residency, not write/query freshness. If the shared-preload arena is
+disabled, full, or unavailable, marked indexes are skipped and ordinary lazy
+load behavior still applies.
+
 Global maintenance GUCs:
 
 | GUC | Default | Meaning |
