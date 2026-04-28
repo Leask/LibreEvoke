@@ -106,7 +106,9 @@
 #define PSQL_BM25S_AM_SHARED_PRELOAD_MAX_ENTRIES 128
 #define PSQL_BM25S_AM_SHARED_PRELOAD_MAX_MB 1048576
 #define PSQL_BM25S_AM_DEFAULT_MAINTENANCE_TIMER_INTERVAL_MS 60000
+#define PSQL_BM25S_AM_MIN_MAINTENANCE_TIMER_INTERVAL_MS 1000
 #define PSQL_BM25S_AM_DEFAULT_MAINTENANCE_WORKER_LIMIT 1
+#define PSQL_BM25S_AM_BACKGROUND_LAUNCH_STAMP_LIMIT 1024
 
 typedef struct psql_bm25s_tid_builder
 {
@@ -4285,13 +4287,88 @@ psql_bm25s_am_effective_maintenance_worker_limit(void)
 static int
 psql_bm25s_am_maintenance_timer_interval(void)
 {
-    return Max(0, psql_bm25s_maintenance_timer_interval_ms);
+    /*
+     * Treat zero and sub-second values as "use the minimum interval" instead
+     * of "launch immediately". This keeps the no-preload touch fallback from
+     * starting a dynamic worker on every foreground read/write.
+     */
+    return Max(
+        PSQL_BM25S_AM_MIN_MAINTENANCE_TIMER_INTERVAL_MS,
+        psql_bm25s_maintenance_timer_interval_ms
+    );
 }
 
 static bool
 psql_bm25s_am_background_policy_active(Relation indexRelation)
 {
     return psql_bm25s_am_eventual_policy_enabled(indexRelation);
+}
+
+static void
+psql_bm25s_am_prune_background_launch_stamps(
+    TimestampTz now,
+    int cooldown_ms
+)
+{
+    ListCell *cell;
+
+    foreach (cell, psql_bm25s_am_background_launch_stamps)
+    {
+        psql_bm25s_am_background_launch_stamp *stamp = lfirst(cell);
+
+        if (TimestampDifferenceExceeds(
+                stamp->last_launch,
+                now,
+                cooldown_ms))
+        {
+            pfree(stamp);
+            psql_bm25s_am_background_launch_stamps =
+                foreach_delete_current(
+                    psql_bm25s_am_background_launch_stamps,
+                    cell
+                );
+        }
+    }
+
+    /*
+     * The list lives in TopMemoryContext because touch wakeups are throttled
+     * across transactions in long-lived backends. Bound it defensively for
+     * deployments that touch many distinct indexes before old stamps expire.
+     */
+    while (list_length(psql_bm25s_am_background_launch_stamps) >=
+           PSQL_BM25S_AM_BACKGROUND_LAUNCH_STAMP_LIMIT)
+    {
+        int index = 0;
+        int oldest_index = -1;
+        TimestampTz oldest_launch = 0;
+        psql_bm25s_am_background_launch_stamp *oldest_stamp;
+
+        foreach (cell, psql_bm25s_am_background_launch_stamps)
+        {
+            psql_bm25s_am_background_launch_stamp *stamp = lfirst(cell);
+
+            if (oldest_index < 0 || stamp->last_launch < oldest_launch)
+            {
+                oldest_index = index;
+                oldest_launch = stamp->last_launch;
+            }
+            index++;
+        }
+        if (oldest_index < 0)
+        {
+            break;
+        }
+
+        oldest_stamp = list_nth(
+            psql_bm25s_am_background_launch_stamps,
+            oldest_index
+        );
+        pfree(oldest_stamp);
+        psql_bm25s_am_background_launch_stamps = list_delete_nth_cell(
+            psql_bm25s_am_background_launch_stamps,
+            oldest_index
+        );
+    }
 }
 
 static bool
@@ -4305,12 +4382,12 @@ psql_bm25s_am_background_launch_allowed(
     MemoryContext oldcontext;
     psql_bm25s_am_background_launch_stamp *stamp;
 
-    if (cooldown_ms <= 0)
-    {
-        return true;
-    }
-
+    cooldown_ms = Max(
+        PSQL_BM25S_AM_MIN_MAINTENANCE_TIMER_INTERVAL_MS,
+        cooldown_ms
+    );
     now = GetCurrentTimestamp();
+    psql_bm25s_am_prune_background_launch_stamps(now, cooldown_ms);
     foreach (cell, psql_bm25s_am_background_launch_stamps)
     {
         stamp = lfirst(cell);
@@ -4905,7 +4982,8 @@ psql_bm25s_am_init_gucs(void)
             "The shared-preload supervisor uses this as its timer interval. "
             "Deployments without shared_preload_libraries use the same value "
             "as the lightweight touch cooldown before launching a dynamic "
-            "generic catch-up worker.",
+            "generic catch-up worker. Values below one second are clamped to "
+            "one second.",
             &psql_bm25s_maintenance_timer_interval_ms,
             PSQL_BM25S_AM_DEFAULT_MAINTENANCE_TIMER_INTERVAL_MS,
             0,

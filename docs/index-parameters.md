@@ -106,7 +106,7 @@ Background maintenance is controlled by global GUCs, not per-index reloptions:
 | GUC | Default | Meaning |
 | --- | --- | --- |
 | `psql_bm25s.maintenance_worker_limit` | `1` | Extension-level background maintenance worker cap, clamped to PostgreSQL `max_worker_processes`. Each worker maintains at most one due index. |
-| `psql_bm25s.maintenance_timer_interval_ms` | `60000` | Shared-preload supervisor timer interval. Without `shared_preload_libraries`, frontend touch wakeups use the same value as their cooldown. |
+| `psql_bm25s.maintenance_timer_interval_ms` | `60000` | Shared-preload supervisor timer interval. Without `shared_preload_libraries`, frontend touch wakeups use the same value as their cooldown. Values below `1000` are clamped to one second. |
 
 These are global `SIGHUP` GUCs. Configure them in PostgreSQL configuration and
 reload or restart the server; they are intentionally not per-index knobs.

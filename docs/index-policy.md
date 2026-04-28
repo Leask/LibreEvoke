@@ -211,7 +211,7 @@ Global maintenance GUCs:
 | GUC | Default | Meaning |
 | --- | --- | --- |
 | `psql_bm25s.maintenance_worker_limit` | `1` | Extension-level worker cap, clamped to PostgreSQL `max_worker_processes`. |
-| `psql_bm25s.maintenance_timer_interval_ms` | `60000` | Supervisor timer interval and no-preload touch cooldown. |
+| `psql_bm25s.maintenance_timer_interval_ms` | `60000` | Supervisor timer interval and no-preload touch cooldown; values below `1000` are clamped to one second. |
 
 Both GUCs are global `SIGHUP` settings. Configure them through PostgreSQL
 configuration and reload or restart the server; they are not per-index
