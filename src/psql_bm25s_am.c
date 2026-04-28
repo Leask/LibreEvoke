@@ -875,6 +875,7 @@ static int psql_bm25s_am_effective_maintenance_worker_limit(void);
 static int psql_bm25s_am_maintenance_timer_interval(void);
 static bool psql_bm25s_am_try_maintenance_worker_slot(int *slot_out);
 static void psql_bm25s_am_release_maintenance_worker_slot(int slot);
+static void psql_bm25s_am_register_maintenance_worker_exit(void);
 static int psql_bm25s_am_maintenance_worker_due_indexes(void);
 static void psql_bm25s_am_validate_policy_reloptions(
     Datum reloptions,
@@ -907,6 +908,8 @@ static bool psql_bm25s_am_flush_running = false;
 static bool psql_bm25s_am_workspace_gucs_initialized = false;
 static bool psql_bm25s_am_maintenance_gucs_initialized = false;
 static bool psql_bm25s_am_shared_preload_gucs_initialized = false;
+static bool psql_bm25s_am_maintenance_worker_counted_active = false;
+static bool psql_bm25s_am_maintenance_worker_exit_registered = false;
 static int psql_bm25s_shared_generation_cache_size_mb = 0;
 static int psql_bm25s_maintenance_worker_limit =
     PSQL_BM25S_AM_DEFAULT_MAINTENANCE_WORKER_LIMIT;
@@ -2012,7 +2015,8 @@ psql_bm25s_am_try_maintenance_worker_slot(int *slot_out)
 
         SET_LOCKTAG_ADVISORY(
             tag,
-            MyDatabaseId,
+            /* Cluster-wide worker slots: do not scope this limit per database. */
+            InvalidOid,
             PSQL_BM25S_AM_MAINTENANCE_WORKER_LOCK_TAG,
             (uint32) slot,
             0
@@ -2043,7 +2047,7 @@ psql_bm25s_am_release_maintenance_worker_slot(int slot)
 
     SET_LOCKTAG_ADVISORY(
         tag,
-        MyDatabaseId,
+        InvalidOid,
         PSQL_BM25S_AM_MAINTENANCE_WORKER_LOCK_TAG,
         (uint32) slot,
         0
@@ -21329,7 +21333,8 @@ psql_bm25s_am_maintenance_worker_due_indexes(void)
 static void
 psql_bm25s_am_note_maintenance_worker_started(void)
 {
-    if (!psql_bm25s_am_shared_preload_available())
+    if (!psql_bm25s_am_shared_preload_available() ||
+        psql_bm25s_am_maintenance_worker_counted_active)
     {
         return;
     }
@@ -21340,13 +21345,19 @@ psql_bm25s_am_note_maintenance_worker_started(void)
         psql_bm25s_shared_preload->active_maintenance_workers++;
     }
     SpinLockRelease(&psql_bm25s_shared_preload->mutex);
+    psql_bm25s_am_maintenance_worker_counted_active = true;
 }
 
 static void
 psql_bm25s_am_note_maintenance_worker_finished(void)
 {
+    if (!psql_bm25s_am_maintenance_worker_counted_active)
+    {
+        return;
+    }
     if (!psql_bm25s_am_shared_preload_available())
     {
+        psql_bm25s_am_maintenance_worker_counted_active = false;
         return;
     }
 
@@ -21356,6 +21367,34 @@ psql_bm25s_am_note_maintenance_worker_finished(void)
         psql_bm25s_shared_preload->active_maintenance_workers--;
     }
     SpinLockRelease(&psql_bm25s_shared_preload->mutex);
+    psql_bm25s_am_maintenance_worker_counted_active = false;
+}
+
+static void
+psql_bm25s_am_maintenance_worker_shmem_exit(int code, Datum arg)
+{
+    (void) code;
+    (void) arg;
+
+    /*
+     * Heavyweight locks are process-owned and PostgreSQL releases them during
+     * backend exit, but the supervisor's active-worker counter is extension
+     * shared memory. Keep it balanced even if a worker exits outside the normal
+     * success or ERROR cleanup paths.
+     */
+    psql_bm25s_am_note_maintenance_worker_finished();
+}
+
+static void
+psql_bm25s_am_register_maintenance_worker_exit(void)
+{
+    if (psql_bm25s_am_maintenance_worker_exit_registered)
+    {
+        return;
+    }
+
+    before_shmem_exit(psql_bm25s_am_maintenance_worker_shmem_exit, 0);
+    psql_bm25s_am_maintenance_worker_exit_registered = true;
 }
 
 static uint32
@@ -21432,6 +21471,7 @@ psql_bm25s_maintenance_worker_main(Datum main_arg)
         args.user_oid,
         0
     );
+    psql_bm25s_am_register_maintenance_worker_exit();
 
     PG_TRY();
     {
