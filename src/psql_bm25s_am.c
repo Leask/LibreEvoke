@@ -10314,37 +10314,91 @@ psql_bm25s_am_append_search_hit(
 
 static bool
 psql_bm25s_am_can_use_sparse_path(
-    const psql_bm25s_am_cache_entry *entry,
-    ArrayType *weight_mask_array
+    const psql_bm25s_am_cache_entry *entry
 )
 {
-    return entry->generation.index.nonoccurrence == NULL && weight_mask_array == NULL;
+    return entry->generation.index.nonoccurrence == NULL;
+}
+
+static bool
+psql_bm25s_am_sparse_weight_mask_safe(
+    const float *weight_mask,
+    size_t num_docs
+)
+{
+    size_t i;
+
+    if (weight_mask == NULL)
+    {
+        return true;
+    }
+
+    /*
+     * A non-negative doc mask cannot promote an untouched zero-score document
+     * above a touched positive-score document. Negative or NaN masks can flip
+     * score ordering, so those stay on the dense compatibility path.
+     */
+    for (i = 0; i < num_docs; i++)
+    {
+        if (!isfinite(weight_mask[i]) || weight_mask[i] < 0.0f)
+        {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+static void
+psql_bm25s_am_apply_sparse_weight_mask(
+    psql_bm25s_am_cache_entry *entry,
+    const float *weight_mask
+)
+{
+    size_t i;
+
+    if (entry == NULL || weight_mask == NULL)
+    {
+        return;
+    }
+
+    for (i = 0; i < entry->workspace.touched_doc_len; i++)
+    {
+        uint32_t doc_id = entry->workspace.touched_doc_ids[i];
+
+        entry->workspace.score_workspace[doc_id] *= weight_mask[doc_id];
+    }
 }
 
 static bool
 psql_bm25s_am_can_use_field_sparse_path(
     const psql_bm25s_am_cache_entry *entry,
-    ArrayType *weight_mask_array,
+    const float *weight_mask,
     const float *field_weights,
     size_t num_fields
 )
 {
     size_t i;
 
-    if (!psql_bm25s_am_can_use_sparse_path(entry, weight_mask_array) ||
+    if (!psql_bm25s_am_can_use_sparse_path(entry) ||
+        !psql_bm25s_am_sparse_weight_mask_safe(
+            weight_mask,
+            entry->generation.index.num_docs
+        ) ||
         field_weights == NULL || num_fields == 0)
     {
         return false;
     }
 
     /*
-     * The sparse field-aware path only accumulates positive posting evidence.
-     * Keep dense scoring as the compatibility path for zero/negative/custom
-     * weighting semantics.
+     * Zero weights are safe because they can be skipped entirely. Negative
+     * weights can push touched documents below untouched zero-score documents,
+     * so keep them on the dense compatibility path until we add a signed
+     * sparse top-k merger.
      */
     for (i = 0; i < num_fields; i++)
     {
-        if (!isfinite(field_weights[i]) || field_weights[i] <= 0.0f)
+        if (!isfinite(field_weights[i]) || field_weights[i] < 0.0f)
         {
             return false;
         }
@@ -10359,6 +10413,7 @@ psql_bm25s_am_prepare_search_state_sparse(
     Relation heapRelation,
     const uint32_t *query_ids,
     size_t query_len,
+    const float *weight_mask,
     size_t requested_k,
     psql_bm25s_search_state *state_out
 )
@@ -10419,6 +10474,7 @@ psql_bm25s_am_prepare_search_state_sparse(
         }
     }
 
+    psql_bm25s_am_apply_sparse_weight_mask(entry, weight_mask);
     status = psql_bm25s_topk_subset(
         entry->workspace.score_workspace,
         entry->workspace.touched_doc_ids,
@@ -10499,6 +10555,7 @@ psql_bm25s_am_prepare_field_tokens_search_state_sparse(
     int *field_indexes,
     float *field_weights,
     size_t num_fields,
+    const float *weight_mask,
     size_t requested_k,
     psql_bm25s_search_state *state_out
 )
@@ -10528,6 +10585,12 @@ psql_bm25s_am_prepare_field_tokens_search_state_sparse(
         uint32_t *query_ids = NULL;
         size_t query_id_len = 0;
         size_t bytes;
+        float field_weight = field_weights[field_idx];
+
+        if (field_weight == 0.0f)
+        {
+            continue;
+        }
 
         if (!psql_bm25s_am_checked_mul_size(
                 query_len,
@@ -10579,8 +10642,7 @@ psql_bm25s_am_prepare_field_tokens_search_state_sparse(
             for (j = start; j < end; j++)
             {
                 uint32_t doc_id = entry->generation.index.indices[j];
-                float score = entry->generation.index.data[j] *
-                    field_weights[field_idx];
+                float score = entry->generation.index.data[j] * field_weight;
 
                 if (entry->workspace.score_workspace[doc_id] == 0.0f)
                 {
@@ -10594,6 +10656,7 @@ psql_bm25s_am_prepare_field_tokens_search_state_sparse(
         free(query_ids);
     }
 
+    psql_bm25s_am_apply_sparse_weight_mask(entry, weight_mask);
     status = psql_bm25s_topk_subset(
         entry->workspace.score_workspace,
         entry->workspace.touched_doc_ids,
@@ -10997,7 +11060,7 @@ psql_bm25s_am_scan_init(IndexScanDesc scan, psql_bm25s_am_scan_opaque *opaque)
         query_len = mapped_query_len;
     }
 
-    opaque->use_sparse = psql_bm25s_am_can_use_sparse_path(opaque->entry, NULL);
+    opaque->use_sparse = psql_bm25s_am_can_use_sparse_path(opaque->entry);
     if (opaque->use_sparse)
     {
         uint32_t *filtered_ids = NULL;
@@ -12288,23 +12351,40 @@ psql_bm25s_am_prepare_search_state(
         ereport(ERROR, (errmsg("psql_bm25s cache entry is missing")));
     }
 
-    if (psql_bm25s_am_can_use_sparse_path(entry, weight_mask_array))
+    if (psql_bm25s_am_can_use_sparse_path(entry))
     {
-        psql_bm25s_am_prepare_search_state_sparse(
-            entry,
-            heapRelation,
-            query_ids,
-            query_len,
-            requested_k,
-            state_out
+        weight_mask = psql_bm25s_array_read_weight_mask(
+            weight_mask_array,
+            entry->generation.index.num_docs
         );
-        return;
+        if (psql_bm25s_am_sparse_weight_mask_safe(
+                weight_mask,
+                entry->generation.index.num_docs))
+        {
+            psql_bm25s_am_prepare_search_state_sparse(
+                entry,
+                heapRelation,
+                query_ids,
+                query_len,
+                weight_mask,
+                requested_k,
+                state_out
+            );
+            if (weight_mask != NULL)
+            {
+                pfree(weight_mask);
+            }
+            return;
+        }
     }
 
-    weight_mask = psql_bm25s_array_read_weight_mask(
-        weight_mask_array,
-        entry->generation.index.num_docs
-    );
+    if (weight_mask == NULL)
+    {
+        weight_mask = psql_bm25s_array_read_weight_mask(
+            weight_mask_array,
+            entry->generation.index.num_docs
+        );
+    }
     status = psql_bm25s_scores_from_ids(
         &entry->generation.index,
         query_ids,
@@ -12435,9 +12515,16 @@ psql_bm25s_am_prepare_field_tokens_search_state(
             )
         );
     }
+    if (psql_bm25s_am_can_use_sparse_path(entry))
+    {
+        weight_mask = psql_bm25s_array_read_weight_mask(
+            weight_mask_array,
+            entry->generation.index.num_docs
+        );
+    }
     if (psql_bm25s_am_can_use_field_sparse_path(
             entry,
-            weight_mask_array,
+            weight_mask,
             field_weights,
             num_fields))
     {
@@ -12449,6 +12536,7 @@ psql_bm25s_am_prepare_field_tokens_search_state(
             field_indexes,
             field_weights,
             num_fields,
+            weight_mask,
             requested_k,
             state_out
         );
@@ -12468,6 +12556,10 @@ psql_bm25s_am_prepare_field_tokens_search_state(
                 state_out
             );
         }
+        if (weight_mask != NULL)
+        {
+            pfree(weight_mask);
+        }
         return;
     }
     if (!psql_bm25s_am_checked_mul_size(
@@ -12478,10 +12570,13 @@ psql_bm25s_am_prepare_field_tokens_search_state(
         ereport(ERROR, (errmsg("psql_bm25s score workspace is too large")));
     }
     scores = palloc0(bytes);
-    weight_mask = psql_bm25s_array_read_weight_mask(
-        weight_mask_array,
-        entry->generation.index.num_docs
-    );
+    if (weight_mask == NULL)
+    {
+        weight_mask = psql_bm25s_array_read_weight_mask(
+            weight_mask_array,
+            entry->generation.index.num_docs
+        );
+    }
 
     for (field_idx = 0; field_idx < num_fields; field_idx++)
     {
@@ -17510,9 +17605,7 @@ psql_bm25s_am_should_use_candidate_restricted_sparse(
     {
         return false;
     }
-    if (!psql_bm25s_am_can_use_sparse_path(
-            entry,
-            NULL))
+    if (!psql_bm25s_am_can_use_sparse_path(entry))
     {
         return false;
     }
