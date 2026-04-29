@@ -1788,6 +1788,62 @@ def aggregate_results(
     }
 
 
+def percentile(values: list[int], quantile: float) -> float:
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    index = int(math.ceil(quantile * len(ordered))) - 1
+    index = max(0, min(index, len(ordered) - 1))
+    return float(ordered[index])
+
+
+def lexical_upper_metadata_summary(
+    trees: list[HybridTree],
+) -> dict[str, Any]:
+    title_terms: set[str] = set()
+    body_terms: set[str] = set()
+    entries_per_node: list[int] = []
+    title_entries = 0
+    body_entries = 0
+
+    for tree in trees:
+        for metadata in tree.metadata.values():
+            title_count = len(metadata.title_term_upper)
+            body_count = len(metadata.body_term_upper)
+
+            title_entries += title_count
+            body_entries += body_count
+            entries_per_node.append(title_count + body_count)
+            title_terms.update(metadata.title_term_upper)
+            body_terms.update(metadata.body_term_upper)
+
+    node_count = len(entries_per_node)
+    total_entries = title_entries + body_entries
+    compact_bytes = total_entries * 8 + (node_count + 1) * 8
+    return {
+        'nodes_total': node_count,
+        'title_entries': title_entries,
+        'body_entries': body_entries,
+        'total_entries': total_entries,
+        'unique_title_terms': len(title_terms),
+        'unique_body_terms': len(body_terms),
+        'mean_entries_per_node': (
+            statistics.fmean(entries_per_node) if entries_per_node else 0.0
+        ),
+        'p95_entries_per_node': percentile(entries_per_node, 0.95),
+        'max_entries_per_node': max(entries_per_node, default=0),
+        'compact_u32_f32_bytes_excluding_vocab': compact_bytes,
+        'compact_bytes_per_node': (
+            compact_bytes / node_count if node_count else 0.0
+        ),
+        'encoding_model': (
+            'per-node offset table plus compact (term_id u32, upper f32) '
+            'entries; vocabulary dictionary is assumed to be shared with '
+            'the BM25 term dictionary'
+        ),
+    }
+
+
 def run_config(
     docs: list[oracle.Document],
     queries: list[oracle.QuerySpec],
@@ -1805,6 +1861,7 @@ def run_config(
     static_trees: list[HybridTree] | None = None
     static_build_and_metadata_ms = 0.0
     static_layout_metadata: dict[str, Any] = {}
+    lexical_metadata_summary: dict[str, Any] = {}
     if args.layout_mode != 'query_field_term_hivf':
         (
             static_trees,
@@ -1817,6 +1874,7 @@ def run_config(
             args,
             workload_queries=queries,
         )
+        lexical_metadata_summary = lexical_upper_metadata_summary(static_trees)
     results: list[HybridHivfResult] = []
     metrics: list[dict[str, Any]] = []
     latencies: list[float] = []
@@ -1841,6 +1899,8 @@ def run_config(
             trees = static_trees
             layout_ms = 0.0
             layout_metadata = static_layout_metadata
+        if not lexical_metadata_summary:
+            lexical_metadata_summary = lexical_upper_metadata_summary(trees)
         query_layout_metadata.append(layout_metadata)
         query_layout_build_ms.append(layout_ms)
         query_tree_counts.append(len(trees))
@@ -1938,6 +1998,7 @@ def run_config(
             'normalization': 'fixed_monotonic',
             'bm25_bound_source': 'node_term_max_metadata',
             'vector_bound_source': args.hivf_bound_mode,
+            'lexical_upper_metadata': lexical_metadata_summary,
         },
         'queries': query_payload,
     })

@@ -240,6 +240,15 @@ index-relation fused API. The current SciFact+BGE-M3 500-doc field/term-family
 run returns the exact fused top-10 and certifies after scoring `408 / 500`
 rows. This is a storage-path proof, not a final SQL surface.
 
+The first exact lexical-upper footprint check argues against blindly embedding
+full per-node term maps as the final format. On the SciFact+BGE-M3 500-doc
+adaptive field/term-family fixture, exact node upper maps need `65,189`
+entries across `104` nodes, about `522KB` with a compact `(term_id u32,
+upper f32)` representation before vocabulary costs. This keeps full maps useful
+for correctness oracles and diagnostic bridges, but production storage should
+evaluate term-family summaries, bounded top-N maps with safe residual bounds,
+or shard-level lexical upper metadata.
+
 ## Field/Term-Aware Layout Implication
 
 The hybrid oracle now shows that vector-only hIVF layout is not enough for

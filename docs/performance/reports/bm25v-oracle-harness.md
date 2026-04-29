@@ -1566,6 +1566,13 @@ access method:
   fixed-normalized row scores, and query-local per-node BM25 upper bounds. It
   returns the exact fused top-10, pops `57` hIVF nodes, opens `47` leaves, and
   certifies after `408 / 500` row-score lookups;
+- use
+  `docs/performance/data/diagnostics/bm25v-hivf-hybrid-scifact-bge-m3-500-lexical-upper-metadata-current.json`
+  to track the exact lexical-upper metadata footprint. The current adaptive
+  field/term-family run reports `65,189` node term-upper entries across `104`
+  nodes, or about `522KB` with compact `(term_id u32, upper f32)` entries
+  excluding the shared vocabulary. This is too large to freeze as the final
+  large-index representation without a compression or residual-bound strategy;
 - broaden standard fixture scale beyond small BEIR slices before treating the
   vector-only storage result as representative for hybrid RAG workloads;
 - treat coarse block geometry as a scheduling and maintenance hint, not as the

@@ -266,6 +266,12 @@ Current implementation status:
   run reports `success=true`: exact fused top-10 match, `408 / 500` row-score
   lookups, `57` hIVF nodes popped, `47` leaves opened, and fused-bound
   certification;
+- `scripts/benchmark_bm25v_hivf_hybrid.py` now reports the storage footprint of
+  exact per-node lexical upper metadata. The current
+  `bm25v-hivf-hybrid-scifact-bge-m3-500-lexical-upper-metadata-current.json`
+  artifact shows that full exact node term-upper maps are a useful oracle but
+  not a final storage choice: `65,189` entries across `104` nodes, roughly
+  `522KB` excluding the shared vocabulary dictionary;
 - `scripts/benchmark_bm25v_postgres_segment.py` records the same external
   `bytea`, and index-relation segment paths as repeatable JSON artifacts. The
   current synthetic 4096-row, 64-dim V1 run reports `success=true`: Python,

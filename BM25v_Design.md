@@ -1335,6 +1335,16 @@ certificate source.
   parity and certification after `408 / 500` row-score lookups. This is enough
   evidence to move the next design step from "can PostgreSQL execute fused
   frontier?" to "where should lexical upper metadata live in the generation?"
+- Quantify the exact per-node lexical upper table before freezing storage. The
+  native hybrid harness now reports a `lexical_upper_metadata` footprint. On
+  the same SciFact+BGE-M3 500-doc adaptive field/term-family fixture, full
+  exact node term-upper metadata uses `65,189` entries across `104` nodes,
+  roughly `522KB` with a compact `(term_id u32, upper f32)` encoding excluding
+  the shared vocabulary. That is useful as an oracle and bridge format, but it
+  is too large to adopt directly for large RAG indexes. The next storage
+  format should test term-family upper summaries, bounded top-N entries with a
+  safe residual bound, or shard-level lexical bounds before committing to full
+  per-node term maps.
 - Validate planner behavior.
 
 ## Open Questions
