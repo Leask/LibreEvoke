@@ -1584,6 +1584,15 @@ access method:
   (`128` buckets: about `131KB`, `63.7x` mean positive-bound ratio). Seen
   workload exact terms plus family fallback are tight for seen queries, but the
   half-workload holdout still shows about `31.3x` inflation at 128 buckets;
+- use
+  `docs/performance/data/diagnostics/bm25v-postgres-segment-scifact-bge-m3-500-workload-upper-current.json`
+  for the PostgreSQL fused diagnostic comparison of compressed lexical upper
+  models. On the 500-doc SciFact fixture, all modes preserve exact fused top-10
+  with zero bound violations. Full `term-exact` upper metadata uses about
+  `522KB` and scores `444 / 500` rows. `workload-exact-family` keeps the same
+  score count while reducing compact metadata to about `149KB`; plain
+  `family`, `topn-residual`, and the half-workload holdout are safe but too
+  loose and score nearly all rows;
 - broaden standard fixture scale beyond small BEIR slices before treating the
   vector-only storage result as representative for hybrid RAG workloads;
 - treat coarse block geometry as a scheduling and maintenance hint, not as the

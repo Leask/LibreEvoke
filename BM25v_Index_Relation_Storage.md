@@ -266,6 +266,17 @@ half-workload holdout still averages about `31.3x` inflation at 128 buckets.
 That points toward a generation-local workload dictionary plus safe fallback,
 not a static hash-family table alone.
 
+The PostgreSQL index-relation bridge now validates that conclusion in the same
+fused frontier used by `psql_bm25s_bm25v_index_query_fused(...)`. The benchmark
+can feed compressed node upper arrays derived from generation lexical metadata
+instead of the row-exact oracle. On the SciFact+BGE-M3 500-doc fixture,
+`workload-exact-family` preserves exact fused top-10 with zero bound
+violations, keeps the same `444 / 500` row-score lookups as full `term-exact`,
+and cuts compact metadata from about `522KB` to `149KB`. `family`,
+`topn-residual`, and the half-workload holdout are safe but too loose here, so
+they remain fallback/error-bound strategies rather than the preferred
+scheduler signal.
+
 ## Field/Term-Aware Layout Implication
 
 The hybrid oracle now shows that vector-only hIVF layout is not enough for

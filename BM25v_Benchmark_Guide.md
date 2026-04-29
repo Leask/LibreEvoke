@@ -286,6 +286,16 @@ Current implementation status:
   but a half-workload holdout still shows large slack (`128` buckets: about
   `143KB`, `31.3x`). This keeps workload-aware exact dictionaries viable, but
   rules out plain family buckets as the primary scheduler signal;
+- `bm25v-postgres-segment-scifact-bge-m3-500-workload-upper-current.json`
+  moves the lexical-upper compression comparison into the PostgreSQL
+  index-relation fused diagnostic. The benchmark accepts
+  `--index-fused-upper-mode=row-exact|term-exact|topn-residual|family|workload-exact-family|half-workload-exact-family`.
+  All modes preserve exact fused top-10 and report zero bound violations on the
+  500-doc SciFact fixture. `workload-exact-family` is the strongest storage
+  signal: it keeps the same `444 / 500` row-score lookups as full `term-exact`
+  while reducing compact upper metadata from about `522KB` to `149KB`. Plain
+  `family`, `topn-residual`, and the half-workload holdout remain safe but too
+  loose on this query, scoring almost all rows;
 - `scripts/benchmark_bm25v_postgres_segment.py` records the same external
   `bytea`, and index-relation segment paths as repeatable JSON artifacts. The
   current synthetic 4096-row, 64-dim V1 run reports `success=true`: Python,

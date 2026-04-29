@@ -53,6 +53,13 @@ class FusedDiagnosticPayload:
     row_scores: tuple[float, ...]
     vector_weight: float
     expected_doc_ids: tuple[int, ...]
+    upper_model: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class NodeLexicalUpper:
+    title_term_upper: dict[str, float]
+    body_term_upper: dict[str, float]
 
 
 def parse_args() -> argparse.Namespace:
@@ -212,6 +219,38 @@ def parse_args() -> argparse.Namespace:
             'node upper bounds; this is a storage-path bridge, not the final '
             'BM25v product API.'
         ),
+    )
+    parser.add_argument(
+        '--index-fused-upper-mode',
+        choices=(
+            'row-exact',
+            'term-exact',
+            'topn-residual',
+            'family',
+            'workload-exact-family',
+            'half-workload-exact-family',
+        ),
+        default='row-exact',
+        help=(
+            'Lexical node-upper model used by --index-fused-diagnostic. '
+            'row-exact preserves the existing oracle path. Other modes '
+            'derive safe node upper bounds from generation lexical metadata.'
+        ),
+    )
+    parser.add_argument(
+        '--index-fused-family-buckets',
+        type=int,
+        default=hybrid.DEFAULT_TERM_FAMILY_BUCKETS,
+        help=(
+            'Family bucket count for family and workload-exact-family fused '
+            'upper modes.'
+        ),
+    )
+    parser.add_argument(
+        '--index-fused-topn',
+        type=int,
+        default=64,
+        help='Top-N terms per node and field for topn-residual fused upper.',
     )
     parser.add_argument(
         '--field-term-layout-mode',
@@ -828,10 +867,7 @@ def fused_rows_for_hivf_node(
     return rows
 
 
-def fused_node_bm25_upper_from_segment(
-    segment_path: Path,
-    bm25_upper_by_row: list[float],
-) -> tuple[float, ...]:
+def fused_node_rows_from_segment(segment_path: Path) -> list[tuple[int, ...]]:
     data = segment_path.read_bytes()
     header = segment_format.unpack_header(
         data[:segment_format.SEGMENT_HEADER_BYTES]
@@ -847,7 +883,7 @@ def fused_node_bm25_upper_from_segment(
         header.dimensions,
         header.base_records,
     )
-    node_upper: list[float] = []
+    node_rows: list[tuple[int, ...]] = []
     for shard in range(forest.shard_count):
         record = segment_format.unpack_shard_forest_record(
             data,
@@ -885,11 +921,265 @@ def fused_node_bm25_upper_from_segment(
         )
         memo: dict[int, tuple[int, ...]] = {}
         for node_id in range(hivf_header.node_count):
-            rows = fused_rows_for_hivf_node(nodes, child_ids, node_id, memo)
-            upper = max((bm25_upper_by_row[row] for row in rows), default=0.0)
-            node_upper.append(float(upper))
+            node_rows.append(
+                fused_rows_for_hivf_node(nodes, child_ids, node_id, memo)
+            )
 
-    return tuple(node_upper)
+    return node_rows
+
+
+def fused_node_bm25_upper_from_segment(
+    segment_path: Path,
+    bm25_upper_by_row: list[float],
+) -> tuple[float, ...]:
+    return tuple(
+        float(max((bm25_upper_by_row[row] for row in rows), default=0.0))
+        for rows in fused_node_rows_from_segment(segment_path)
+    )
+
+
+def field_term_upper_for_rows(
+    records: list[Any],
+    stats: oracle.Bm25Stats,
+    rows: tuple[int, ...],
+    field_name: str,
+) -> dict[str, float]:
+    upper: dict[str, float] = {}
+    field_stats = stats.fields[field_name]
+
+    for row in rows:
+        tokens = (
+            records[row].doc.title_tokens
+            if field_name == 'title'
+            else records[row].doc.body_tokens
+        )
+        if not tokens:
+            continue
+        term_freqs: dict[str, int] = {}
+        for token in tokens:
+            term_freqs[token] = term_freqs.get(token, 0) + 1
+        for token, term_freq in term_freqs.items():
+            value = oracle.bm25_term_contribution(
+                term_freq,
+                len(tokens),
+                token,
+                field_stats,
+                stats.num_docs,
+            )
+            upper[token] = max(upper.get(token, 0.0), float(value))
+
+    return upper
+
+
+def fused_node_lexical_upper_from_segment(
+    segment_path: Path,
+    records: list[Any],
+    stats: oracle.Bm25Stats,
+) -> list[NodeLexicalUpper]:
+    return [
+        NodeLexicalUpper(
+            title_term_upper=field_term_upper_for_rows(
+                records,
+                stats,
+                rows,
+                'title',
+            ),
+            body_term_upper=field_term_upper_for_rows(
+                records,
+                stats,
+                rows,
+                'body',
+            ),
+        )
+        for rows in fused_node_rows_from_segment(segment_path)
+    ]
+
+
+def node_raw_bm25_upper(
+    metadata: NodeLexicalUpper,
+    query: oracle.QuerySpec,
+    args: argparse.Namespace,
+    exact_terms_by_field: dict[str, set[str]],
+) -> float:
+    mode = args.index_fused_upper_mode
+    if mode == 'topn-residual':
+        title_upper = hybrid.topn_residual_field_upper(
+            metadata.title_term_upper,
+            query.query_tokens,
+            args.index_fused_topn,
+        )
+        body_upper = hybrid.topn_residual_field_upper(
+            metadata.body_term_upper,
+            query.query_tokens,
+            args.index_fused_topn,
+        )
+    elif mode in {
+        'family',
+        'workload-exact-family',
+        'half-workload-exact-family',
+    }:
+        title_upper = hybrid.field_family_upper(
+            metadata.title_term_upper,
+            query.query_tokens,
+            args.index_fused_family_buckets,
+            exact_terms_by_field.get('title', set()),
+        )
+        body_upper = hybrid.field_family_upper(
+            metadata.body_term_upper,
+            query.query_tokens,
+            args.index_fused_family_buckets,
+            exact_terms_by_field.get('body', set()),
+        )
+    else:
+        title_upper = sum(
+            metadata.title_term_upper.get(token, 0.0)
+            for token in query.query_tokens
+        )
+        body_upper = sum(
+            metadata.body_term_upper.get(token, 0.0)
+            for token in query.query_tokens
+        )
+
+    return query.title_weight * title_upper + query.body_weight * body_upper
+
+
+def fused_node_upper_from_lexical_metadata(
+    metadata_items: list[NodeLexicalUpper],
+    query: oracle.QuerySpec,
+    args: argparse.Namespace,
+    exact_terms_by_field: dict[str, set[str]],
+) -> tuple[float, ...]:
+    upper: list[float] = []
+    for metadata in metadata_items:
+        raw_upper = node_raw_bm25_upper(
+            metadata,
+            query,
+            args,
+            exact_terms_by_field,
+        )
+        upper.append(
+            float(
+                query.bm25_weight *
+                oracle.fixed_bm25_norm(
+                    raw_upper,
+                    oracle.DEFAULT_BM25_FIXED_PIVOT,
+                )
+            )
+        )
+    return tuple(upper)
+
+
+def fused_exact_terms_by_field(
+    mode: str,
+    queries: list[oracle.QuerySpec],
+) -> dict[str, set[str]]:
+    if mode == 'workload-exact-family':
+        return hybrid.workload_exact_terms_by_field(queries)
+    if mode == 'half-workload-exact-family':
+        return hybrid.workload_exact_terms_by_field(
+            queries,
+            max(1, len(queries) // 2),
+        )
+    return {'title': set(), 'body': set()}
+
+
+def fused_upper_model_size(
+    metadata_items: list[NodeLexicalUpper],
+    args: argparse.Namespace,
+    exact_terms_by_field: dict[str, set[str]],
+) -> tuple[int, int]:
+    mode = args.index_fused_upper_mode
+    entries = 0
+
+    for metadata in metadata_items:
+        for field_name, term_upper in (
+            ('title', metadata.title_term_upper),
+            ('body', metadata.body_term_upper),
+        ):
+            exact_terms = exact_terms_by_field.get(field_name, set())
+            if mode == 'topn-residual':
+                entries += min(args.index_fused_topn, len(term_upper)) + 1
+            elif mode in {
+                'family',
+                'workload-exact-family',
+                'half-workload-exact-family',
+            }:
+                buckets = {
+                    hybrid.stable_family_label(
+                        term,
+                        args.index_fused_family_buckets,
+                    )
+                    for term in term_upper
+                    if term not in exact_terms
+                }
+                exact_present = set(term_upper) & exact_terms
+                entries += len(buckets) + len(exact_present)
+            else:
+                entries += len(term_upper)
+
+    compact_bytes = entries * 8 + (len(metadata_items) + 1) * 8
+    return entries, compact_bytes
+
+
+def fused_upper_model_summary(
+    mode: str,
+    node_upper: tuple[float, ...],
+    exact_node_upper: tuple[float, ...],
+    metadata_items: list[NodeLexicalUpper] | None,
+    args: argparse.Namespace,
+    exact_terms_by_field: dict[str, set[str]],
+) -> dict[str, Any]:
+    slacks: list[float] = []
+    ratios: list[float] = []
+    false_positive_bounds = 0
+    violations = 0
+    max_violation = 0.0
+
+    for upper, exact in zip(node_upper, exact_node_upper):
+        if upper + 1e-6 < exact:
+            violations += 1
+            max_violation = max(max_violation, exact - upper)
+        slacks.append(max(0.0, upper - exact))
+        if exact > 0.0:
+            ratios.append(upper / exact)
+        elif upper > 0.0:
+            false_positive_bounds += 1
+
+    if metadata_items is None:
+        entries = 0
+        compact_bytes = 0
+    else:
+        entries, compact_bytes = fused_upper_model_size(
+            metadata_items,
+            args,
+            exact_terms_by_field,
+        )
+
+    return {
+        'mode': mode,
+        'node_count': len(node_upper),
+        'entries': entries,
+        'compact_u32_f32_bytes_excluding_vocab': compact_bytes,
+        'family_buckets': args.index_fused_family_buckets,
+        'topn_per_field': args.index_fused_topn,
+        'workload_exact_title_terms': len(
+            exact_terms_by_field.get('title', set())
+        ),
+        'workload_exact_body_terms': len(
+            exact_terms_by_field.get('body', set())
+        ),
+        'mean_additive_slack': (
+            sum(slacks) / len(slacks) if slacks else 0.0
+        ),
+        'max_additive_slack': max(slacks, default=0.0),
+        'mean_ratio_when_exact_positive': (
+            sum(ratios) / len(ratios) if ratios else 0.0
+        ),
+        'max_ratio_when_exact_positive': max(ratios, default=0.0),
+        'false_positive_bound_count': false_positive_bounds,
+        'bound_violations': violations,
+        'max_bound_violation': max_violation,
+    }
 
 
 def build_fused_diagnostic_payload(
@@ -897,6 +1187,8 @@ def build_fused_diagnostic_payload(
     generation: oracle.QuantizedVectorGeneration,
     query: oracle.QuerySpec,
     record_order: list[int] | None,
+    workload_queries: list[oracle.QuerySpec],
+    args: argparse.Namespace,
 ) -> FusedDiagnosticPayload | None:
     records = ordered_generation_records(generation, record_order)
     if not records:
@@ -934,9 +1226,36 @@ def build_fused_diagnostic_payload(
         bm25_upper_by_row.append(float(query.bm25_weight * hit.bm25_norm))
         ranked.append((float(hit.score), int(record.doc.doc_id)))
 
-    node_bm25_upper = fused_node_bm25_upper_from_segment(
+    exact_node_upper = fused_node_bm25_upper_from_segment(
         segment_path,
         bm25_upper_by_row,
+    )
+    exact_terms_by_field = fused_exact_terms_by_field(
+        args.index_fused_upper_mode,
+        workload_queries,
+    )
+    metadata_items: list[NodeLexicalUpper] | None = None
+    if args.index_fused_upper_mode == 'row-exact':
+        node_bm25_upper = exact_node_upper
+    else:
+        metadata_items = fused_node_lexical_upper_from_segment(
+            segment_path,
+            records,
+            stats,
+        )
+        node_bm25_upper = fused_node_upper_from_lexical_metadata(
+            metadata_items,
+            query,
+            args,
+            exact_terms_by_field,
+        )
+    upper_model = fused_upper_model_summary(
+        args.index_fused_upper_mode,
+        node_bm25_upper,
+        exact_node_upper,
+        metadata_items,
+        args,
+        exact_terms_by_field,
     )
     expected_doc_ids = tuple(
         doc_id
@@ -949,6 +1268,7 @@ def build_fused_diagnostic_payload(
         row_scores=tuple(row_scores),
         vector_weight=float(query.vector_weight),
         expected_doc_ids=expected_doc_ids,
+        upper_model=upper_model,
     )
 
 
@@ -991,6 +1311,8 @@ def write_synthetic_segment_and_query(
             generation,
             make_vector_only_query('synthetic', query, args.k),
             shard_forest.record_order,
+            [],
+            args,
         )
         if args.index_fused_diagnostic and args.shard_forest_metadata
         else None
@@ -1050,6 +1372,8 @@ def write_clustered_synthetic_segment_and_query(
             generation,
             make_vector_only_query('near-origin-cluster', query, args.k),
             shard_forest.record_order,
+            [],
+            args,
         )
         if args.index_fused_diagnostic and args.shard_forest_metadata
         else None
@@ -1117,6 +1441,8 @@ def write_fixture_segment_and_query(
             generation,
             query_spec,
             shard_forest.record_order,
+            queries,
+            args,
         )
         if args.index_fused_diagnostic and args.shard_forest_metadata
         else None
@@ -1566,6 +1892,7 @@ def run_sql(
             'doc_ids': list(fused_doc_ids),
             'expected_doc_ids': list(fused_diagnostic.expected_doc_ids),
             'exact_match': fused_doc_ids == fused_diagnostic.expected_doc_ids,
+            'upper_model': fused_diagnostic.upper_model,
             'explain': list(fused_explain) if fused_explain else None,
             'mean_ms': (
                 sum(fused_timings) / len(fused_timings)
@@ -1641,6 +1968,10 @@ def main() -> int:
     args = parse_args()
     if args.segment_block_size <= 0:
         raise ValueError('--segment-block-size must be positive')
+    if args.index_fused_family_buckets <= 0:
+        raise ValueError('--index-fused-family-buckets must be positive')
+    if args.index_fused_topn <= 0:
+        raise ValueError('--index-fused-topn must be positive')
     target = pgdiag.target_dsn(args.admin_dsn, args.database)
     binary = compile_native(args, args.build_dir)
     pgdiag.create_database(args.admin_dsn, args.database)
@@ -1679,7 +2010,15 @@ def main() -> int:
     native_candidates = native['scalar']['mean_candidates']
     fused_result = sql_result.get('index_fused_diagnostic')
     fused_success = (
-        fused_result is None or bool(fused_result.get('exact_match'))
+        fused_result is None or (
+            bool(fused_result.get('exact_match')) and
+            int(
+                fused_result.get('upper_model', {}).get(
+                    'bound_violations',
+                    0,
+                )
+            ) == 0
+        )
     )
     success = (
         sql_file_doc_ids == expected_doc_ids and
@@ -1716,6 +2055,9 @@ def main() -> int:
             'shard_hivf_qbox': args.shard_hivf_qbox,
             'index_query_label_scheduler': args.index_query_label_scheduler,
             'index_fused_diagnostic': args.index_fused_diagnostic,
+            'index_fused_upper_mode': args.index_fused_upper_mode,
+            'index_fused_family_buckets': args.index_fused_family_buckets,
+            'index_fused_topn': args.index_fused_topn,
             'field_term_layout_mode': args.field_term_layout_mode,
             'term_shards': args.term_shards,
             'term_family_buckets': args.term_family_buckets,

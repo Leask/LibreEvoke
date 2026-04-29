@@ -1365,6 +1365,18 @@ certificate source.
   inflation for unseen terms. This suggests a viable production direction only
   if the generation owns a workload/query-log exact-term dictionary that is
   periodically refreshed; family buckets alone are not tight enough.
+- Move that compression check into the PostgreSQL fused diagnostic bridge
+  before changing the physical format. The benchmark can now pass compressed
+  node upper arrays derived from generation lexical metadata into
+  `psql_bm25s_bm25v_index_query_fused(...)`. On the SciFact+BGE-M3 500-doc
+  fixture, all tested upper models preserve exact fused top-10 and report zero
+  bound violations. The useful result is the tradeoff: `workload-exact-family`
+  keeps the same `444 / 500` row-score lookup count as full `term-exact`, but
+  lowers compact upper metadata from about `522KB` to `149KB`. Plain `family`
+  and `topn-residual` stay safe but are too loose on this query and score
+  essentially the full 500 rows. This confirms the next storage prototype
+  should carry a workload exact-term dictionary plus family fallback, not only
+  static family buckets.
 - Validate planner behavior.
 
 ## Open Questions
