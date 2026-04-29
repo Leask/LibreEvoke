@@ -28,7 +28,7 @@
         "mean_scored_documents": 428.4
       },
       "metadata": {
-        "layout_build_ms": 122.51233399729244,
+        "layout_build_ms": 120.4414160019951,
         "layout_metadata": {
           "active_documents": 500,
           "effective_term_family_buckets": 32,
@@ -51,7 +51,7 @@
         "mean_tree_count": 64,
         "native_parity": {
           "mean_native_leaves_opened": 49.8,
-          "mean_native_ms": 0.10979999999999998,
+          "mean_native_ms": 0.1042,
           "mean_native_nodes_popped": 59.8,
           "mean_native_score_lookup_ratio": 0.8568,
           "mean_native_score_lookups": 428.4,
@@ -66,7 +66,7 @@
           "mean_scan_records": 500.0,
           "native_certified_count": 1,
           "native_leaves_opened": 47.0,
-          "native_mean_ms": 0.102,
+          "native_mean_ms": 0.108,
           "native_nodes_popped": 57.0,
           "native_score_lookup_ratio": 0.816,
           "native_score_lookups": 408.0,
@@ -96,7 +96,7 @@
             1,
             150
           ],
-          "scalar_mean_ms": 0.91,
+          "scalar_mean_ms": 0.909,
           "scan_mode": "shard_forest_native",
           "shard_count": 64,
           "shard_forest": true,
@@ -114,20 +114,20 @@
           "hivf_metadata_bytes": 0,
           "hivf_metadata_offset": 0,
           "mins_offset": 128,
-          "shard_forest_metadata_bytes": 1567774,
+          "shard_forest_metadata_bytes": 1567778,
           "shard_forest_metadata_offset": 530432,
           "steps_offset": 4224,
-          "total_bytes": 2098206
+          "total_bytes": 2098210
         },
-        "segment_total_bytes": 2098206,
+        "segment_total_bytes": 2098210,
         "shard_forest": {
-          "bytes": 1567774,
+          "bytes": 1567778,
           "layout_metadata_bytes": 497,
           "lexical_upper_metadata": {
-            "bytes": 1126754,
+            "bytes": 1126758,
             "field_term_count": 13483,
             "field_term_record_bytes": 32,
-            "field_term_records_offset": 100,
+            "field_term_records_offset": 104,
             "field_terms_sample": [
               {
                 "label": "body:0",
@@ -212,14 +212,14 @@
             ],
             "fixed_u32_f32_postings_bytes": 521512,
             "format": "bm25v_lexical_upper_metadata_v1",
-            "header_bytes": 100,
+            "header_bytes": 104,
             "labels_bytes": 173686,
-            "labels_offset": 431556,
+            "labels_offset": 431560,
             "offset": 971452,
             "posting_count": 65189,
             "posting_record_bytes": 8,
-            "postings_offset": 605242,
-            "total_bytes": 1126754,
+            "postings_offset": 605246,
+            "total_bytes": 1126758,
             "version": 1
           },
           "shard_count": 64,
@@ -369,11 +369,11 @@
       },
       "queries": {
         "beir_scifact_1": {
-          "elapsed_ms": 28.034209011821076,
+          "elapsed_ms": 36.14254199783318,
           "frontier_upper_bound": 0.8943295831022046,
           "leaves_opened": 47,
           "native": {
-            "elapsed_ms": 0.102,
+            "elapsed_ms": 0.108,
             "frontier_upper_bound": 0.89432961,
             "leaves_opened": 47.0,
             "nodes_popped": 57.0,
@@ -545,11 +545,11 @@
           ]
         },
         "beir_scifact_2": {
-          "elapsed_ms": 27.841707997140475,
+          "elapsed_ms": 31.193415998131968,
           "frontier_upper_bound": 1.0095058143280415,
           "leaves_opened": 53,
           "native": {
-            "elapsed_ms": 0.121,
+            "elapsed_ms": 0.104,
             "frontier_upper_bound": 1.00950587,
             "leaves_opened": 53.0,
             "nodes_popped": 63.0,
@@ -721,11 +721,11 @@
           ]
         },
         "beir_scifact_3": {
-          "elapsed_ms": 27.040250002755783,
+          "elapsed_ms": 28.754665996530093,
           "frontier_upper_bound": 1.2011550064549668,
           "leaves_opened": 51,
           "native": {
-            "elapsed_ms": 0.12,
+            "elapsed_ms": 0.105,
             "frontier_upper_bound": 1.20115519,
             "leaves_opened": 51.0,
             "nodes_popped": 61.0,
@@ -897,11 +897,11 @@
           ]
         },
         "beir_scifact_4": {
-          "elapsed_ms": 26.64545801235363,
+          "elapsed_ms": 27.403542000683956,
           "frontier_upper_bound": 1.1192872301389813,
           "leaves_opened": 49,
           "native": {
-            "elapsed_ms": 0.104,
+            "elapsed_ms": 0.106,
             "frontier_upper_bound": 1.11928749,
             "leaves_opened": 49.0,
             "nodes_popped": 59.0,
@@ -1073,11 +1073,11 @@
           ]
         },
         "beir_scifact_5": {
-          "elapsed_ms": 27.044000002206303,
+          "elapsed_ms": 27.252833009697497,
           "frontier_upper_bound": 1.0975498315490364,
           "leaves_opened": 49,
           "native": {
-            "elapsed_ms": 0.102,
+            "elapsed_ms": 0.098,
             "frontier_upper_bound": 1.09754992,
             "leaves_opened": 49.0,
             "nodes_popped": 59.0,
@@ -1251,15 +1251,15 @@
       },
       "query_ms": {
         "count": 5,
-        "mean_ms": 27.321125005255453,
-        "p50_ms": 27.044000002206303,
-        "p95_ms": 27.995708808884956,
-        "p99_ms": 28.026508971233852,
-        "qps": 36.601713868211554
+        "mean_ms": 30.14939980057534,
+        "p50_ms": 28.754665996530093,
+        "p95_ms": 35.152716797892936,
+        "p99_ms": 35.94457695784513,
+        "qps": 33.168156136259704
       }
     }
   ],
-  "created_at_unix": 1777486225.812503,
+  "created_at_unix": 1777487500.0286531,
   "dataset": {
     "active_documents": 500,
     "categories": [
@@ -1278,9 +1278,9 @@
     "year_max": 2024,
     "year_min": 2020
   },
-  "elapsed_ms": 1309.8041659977753,
+  "elapsed_ms": 1306.4765409944812,
   "git_branch": "bm25v",
-  "git_commit": "ae27fb9400604738addc269346402847659e21b5",
+  "git_commit": "7122e84e63e7b0f3e4269e182faf037d359b1a1f",
   "platform": {
     "machine": "arm64",
     "processor": "arm",
@@ -1288,5 +1288,5 @@
     "release": "25.5.0",
     "system": "Darwin"
   },
-  "run_id": "0063db51-e4f5-4d09-b6f6-76cd251cd720"
+  "run_id": "3503f038-fe48-48e1-afb8-880e62a1fbac"
 }

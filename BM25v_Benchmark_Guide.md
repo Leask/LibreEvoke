@@ -246,8 +246,9 @@ Current implementation status:
   full scan, scan one block, and skip one block. The same smoke now publishes
   a deterministic `BM25VF1` shard-forest segment into `USING bm25v` and checks
   that `psql_bm25s_bm25v_index_layout_inspect()` sees the visible generation's
-  shard count, base row coverage, and raw layout metadata. The index-relation
-  query explain path must then report
+  shard count, base row coverage, raw layout metadata, and optional `BM25VL1`
+  lexical-upper trailer counters. The index-relation query explain path must
+  then report
   `page-range-shard-layout-block-metadata-scan`, two scanned shards, and a
   non-empty shard layout metadata payload. A second near/far shard fixture
   proves the selector path: it matches the `bytea` full scan while scanning one

@@ -358,19 +358,26 @@ def parse_args() -> argparse.Namespace:
 
 
 def run(args: list[str], cwd: Path = REPO_ROOT) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
+    completed = subprocess.run(
         args,
         cwd=cwd,
-        check=True,
         text=True,
         capture_output=True,
     )
+    if completed.returncode != 0:
+        raise RuntimeError(
+            'command failed with exit code '
+            f'{completed.returncode}: {args!r}\n'
+            f'stdout:\n{completed.stdout}\n'
+            f'stderr:\n{completed.stderr}'
+        )
+    return completed
 
 
 def git_text(args: list[str]) -> str:
     try:
         completed = run(['git', *args])
-    except (subprocess.CalledProcessError, FileNotFoundError):
+    except (RuntimeError, FileNotFoundError):
         return ''
     return completed.stdout.strip()
 

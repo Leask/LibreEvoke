@@ -175,6 +175,10 @@ RETURNS TABLE(
     layout_metadata_bytes int8,
     hivf_blobs_offset int8,
     total_shard_rows int8,
+    lexical_upper_metadata_offset int8,
+    lexical_upper_metadata_bytes int8,
+    lexical_upper_field_term_count int8,
+    lexical_upper_posting_count int8,
     layout_metadata text
 )
 AS 'MODULE_PATHNAME', 'psql_bm25s_bm25v_segment_layout_inspect'
@@ -196,6 +200,10 @@ RETURNS TABLE(
     layout_metadata_bytes int8,
     hivf_blobs_offset int8,
     total_shard_rows int8,
+    lexical_upper_metadata_offset int8,
+    lexical_upper_metadata_bytes int8,
+    lexical_upper_field_term_count int8,
+    lexical_upper_posting_count int8,
     layout_metadata text
 )
 AS 'MODULE_PATHNAME', 'psql_bm25s_bm25v_segment_layout_inspect_bytes'
@@ -328,6 +336,10 @@ RETURNS TABLE(
     layout_metadata_bytes int8,
     hivf_blobs_offset int8,
     total_shard_rows int8,
+    lexical_upper_metadata_offset int8,
+    lexical_upper_metadata_bytes int8,
+    lexical_upper_field_term_count int8,
+    lexical_upper_posting_count int8,
     layout_metadata text
 )
 AS 'MODULE_PATHNAME', 'psql_bm25s_bm25v_index_layout_inspect'

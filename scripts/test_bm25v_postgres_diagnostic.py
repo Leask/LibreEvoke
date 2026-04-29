@@ -228,6 +228,10 @@ def build_shard_forest_metadata(
         },
         leaf_contiguous=True,
     )
+    lexical_upper_metadata = segment_format.pack_lexical_upper_metadata({
+        'body:beta': [(1, 0.25)],
+        'title:alpha': [(0, 1.0), (1, 0.5)],
+    })
     return segment_format.pack_shard_forest_metadata(
         [
             {
@@ -255,6 +259,7 @@ def build_shard_forest_metadata(
             'selection_reason': 'sql_diagnostic_test',
             'active_documents': len(docs),
         },
+        lexical_upper_metadata=lexical_upper_metadata,
     )
 
 
@@ -364,13 +369,27 @@ def run_sql_check(
                     has_shard_forest_metadata,
                     shard_count,
                     base_records,
+                    lexical_upper_metadata_offset > 0,
+                    lexical_upper_metadata_bytes > 0,
+                    lexical_upper_field_term_count,
+                    lexical_upper_posting_count,
                     layout_metadata::jsonb ->> 'selection_reason'
                 FROM psql_bm25s_bm25v_segment_layout_inspect(%s)
                 """,
                 (str(shard_segment_path),),
             )
             layout = cur.fetchone()
-            if layout != (True, 2, docs, 'sql_diagnostic_test'):
+            expected_layout = (
+                True,
+                2,
+                docs,
+                True,
+                True,
+                2,
+                3,
+                'sql_diagnostic_test',
+            )
+            if layout != expected_layout:
                 raise AssertionError(f'unexpected layout row: {layout!r}')
 
             cur.execute(
@@ -379,6 +398,10 @@ def run_sql_check(
                     has_shard_forest_metadata,
                     shard_count,
                     base_records,
+                    lexical_upper_metadata_offset > 0,
+                    lexical_upper_metadata_bytes > 0,
+                    lexical_upper_field_term_count,
+                    lexical_upper_posting_count,
                     layout_metadata::jsonb ->> 'selection_reason'
                 FROM psql_bm25s_bm25v_segment_layout_inspect_bytes(%s)
                 """,

@@ -1345,6 +1345,12 @@ certificate source.
   format should test term-family upper summaries, bounded top-N entries with a
   safe residual bound, or shard-level lexical bounds before committing to full
   per-node term maps.
+- Persist that exact oracle as an optional `BM25VL1` trailer on `BM25VF1`
+  shard-forest segments. The Python writer/validator and PostgreSQL C layout
+  inspector now agree on the trailer header, record counts, offsets, and
+  posting ranges. This does not yet change fused execution; it makes lexical
+  upper metadata generation-owned and testable before introducing compressed
+  query-time readers.
 - Test the simplest compression idea and record why it is not enough. A
   per-node top-N term table plus one residual upper per field cuts storage
   sharply (`top4` about `8KB`, `top64` about `90KB` on the 500-doc fixture),

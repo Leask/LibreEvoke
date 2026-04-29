@@ -463,6 +463,9 @@ instead of one global hIVF trailer. The trailer contains:
 - an optional generation-level layout metadata payload recorded between the
   label table and nested hIVF blobs;
 - one nested hIVF metadata blob per shard;
+- an optional `BM25VL1` lexical-upper metadata trailer after the nested hIVF
+  blobs, currently used as an exact oracle/diagnostic bridge before the query
+  executor consumes compressed lexical bounds directly;
 - a row-order contract where shard ranges are contiguous and cover every base
   row exactly once.
 
@@ -479,6 +482,10 @@ The PostgreSQL diagnostic surface mirrors this with
 `psql_bm25s_bm25v_segment_layout_inspect()` and the `bytea` variant, allowing
 database-owned test segments to expose shard count, layout metadata bytes, and
 raw generation layout JSON without invoking the external Python inspector.
+When a `BM25VL1` trailer is present, the same SQL rows also expose its offset,
+byte size, field-term count, and posting count. The diagnostic intentionally
+reports counts rather than raw postings so routine SQL inspection stays small
+while still proving that PostgreSQL validated the trailer shape.
 Once the same segment is published into `USING bm25v`, the visible generation
 can be checked with `psql_bm25s_bm25v_index_layout_inspect()`. This keeps
 index-relation storage validation aligned with the external file and `bytea`
