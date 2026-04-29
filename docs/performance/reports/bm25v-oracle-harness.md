@@ -907,6 +907,23 @@ parity but only saves about `1.1%` compressed bytes. The next physical-layout
 work should therefore use the existing hybrid source-scheduler and field/term
 oracle evidence rather than only tightening vector hIVF bounds.
 
+The PostgreSQL path now has a first field/term-aware shard-forest source as
+well: `--shard-forest-source field-term-family-hivf`. It reuses the adaptive
+field/term-family layout from the hybrid oracle, serializes one immutable
+`BM25VF1` shard directory, and gives each shard its own leaf-contiguous hIVF
+tree. File and `bytea` scans intentionally remain full-segment oracles; only
+the index-relation path consumes shard and leaf ranges. The first smoke exposed
+an important exactness boundary: shard/leaf lower bounds must be adjusted by
+the packed-vector reconstruction error before skipping, because the candidate
+test is based on `approx - error <= gate`. With that conservative margin in
+place, the 500-row SciFact+BGE-M3 smoke reports exact file/`bytea`/index
+parity, `64` total shards, `38` scanned shards, `26` skipped shards, and about
+`5.9%` compressed-byte savings. The 5k SciFact+BGE-M3 run also preserves
+parity, but scans all `256` shards and saves about `1.05%` compressed bytes.
+That is useful evidence: the PostgreSQL storage path is now correct and
+field/term-aware, but the current static layout is still not strong enough to
+declare a production pruning win.
+
 Cross-BEIR 500-document shard-forest native checks:
 
 | dataset | Python scored docs | Python latency | native top-k parity | native latency | native scored docs |
@@ -1480,16 +1497,16 @@ The narrow storage prototype stage is now complete at the harness level:
   explicit compaction, first block-metadata pruning smoke, and clustered
   synthetic pruning benchmark telemetry.
 
-The next development step is to translate the field/query-term layout oracle
-into a static generation layout while continuing to harden the index-relation
-path without changing the existing BM25 access method:
+The next development step is to improve field/term-aware selectivity while
+continuing to harden the index-relation path without changing the existing BM25
+access method:
 
 - keep file and `bytea` scans as full-scan oracle diagnostics;
 - broaden block-metadata pruning validation beyond the deterministic two-block
   fixture and synthetic 4096-row parity run;
-- investigate field/term-aware shard directories as first-class generation
-  metadata, because the hybrid oracle shows vector-only hIVF layout is not
-  sufficient for RAG-style fused top-k;
+- improve field/term-aware shard directories beyond the current static
+  field/term-family prototype, because the PostgreSQL path is now wired but the
+  5k SciFact run still shows weak real-fixture pruning;
 - keep adaptive disjoint field/term-family allocation as the current default
   storage-shaped layout; workload-aware and value-aware label selection can
   remain optional build-time heuristics, but naive bounded overlap and

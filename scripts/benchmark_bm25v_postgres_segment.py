@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import benchmark_bm25v_hivf_gate as hivf
+import benchmark_bm25v_hivf_hybrid as hybrid
 import benchmark_bm25v_oracle as oracle
 import bm25v_segment_format as segment_format
 import test_bm25v_postgres_diagnostic as pgdiag
@@ -138,13 +139,19 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         '--shard-forest-source',
-        choices=('diagnostic-halves', 'vector-hivf'),
+        choices=(
+            'diagnostic-halves',
+            'vector-hivf',
+            'field-term-family-hivf',
+        ),
         default='diagnostic-halves',
         help=(
             'Shard-forest layout source used when --shard-forest-metadata is '
             'enabled. diagnostic-halves keeps the original two-shard smoke '
             'layout; vector-hivf builds query-independent vector shards from '
-            'a top-level hIVF partition and stores records in shard order.'
+            'a top-level hIVF partition and stores records in shard order; '
+            'field-term-family-hivf builds static lexical shards with nested '
+            'vector hIVF trees.'
         ),
     )
     parser.add_argument(
@@ -169,6 +176,51 @@ def parse_args() -> argparse.Namespace:
         type=int,
         default=1,
         help='Lloyd refinement iterations for vector-hivf shard metadata.',
+    )
+    parser.add_argument(
+        '--field-term-layout-mode',
+        choices=('adaptive', 'fixed', 'workload', 'value'),
+        default='adaptive',
+        help=(
+            'Field/term-family allocator used when '
+            '--shard-forest-source=field-term-family-hivf.'
+        ),
+    )
+    parser.add_argument(
+        '--term-shards',
+        type=int,
+        default=256,
+        help='Maximum static field/term-family shards.',
+    )
+    parser.add_argument(
+        '--term-family-buckets',
+        type=int,
+        default=hybrid.DEFAULT_TERM_FAMILY_BUCKETS,
+        help='Residual family buckets for fixed field/term-family layout.',
+    )
+    parser.add_argument(
+        '--query-label-boost',
+        type=float,
+        default=8.0,
+        help='Query-distribution boost for workload field/term layout.',
+    )
+    parser.add_argument(
+        '--label-value-weight',
+        type=float,
+        default=2.0,
+        help='Value allocator weight for generation-local field/term value.',
+    )
+    parser.add_argument(
+        '--label-query-weight',
+        type=float,
+        default=8.0,
+        help='Value allocator weight for workload query distribution.',
+    )
+    parser.add_argument(
+        '--label-tightness-weight',
+        type=float,
+        default=2.0,
+        help='Value allocator weight for label selectivity/tightness.',
     )
     parser.add_argument(
         '--k',
@@ -356,6 +408,7 @@ def build_compacted_generation(
 def optional_shard_forest_metadata(
     generation: oracle.QuantizedVectorGeneration,
     args: argparse.Namespace,
+    workload_queries: list[oracle.QuerySpec] | None = None,
 ) -> ShardForestPayload:
     if not args.shard_forest_metadata:
         return ShardForestPayload(b'', None, None)
@@ -363,6 +416,12 @@ def optional_shard_forest_metadata(
         raise ValueError('--shard-forest-metadata requires at least 2 docs')
     if args.shard_forest_source == 'vector-hivf':
         return build_vector_hivf_shard_forest(generation, args)
+    if args.shard_forest_source == 'field-term-family-hivf':
+        return build_field_term_family_shard_forest(
+            generation,
+            args,
+            workload_queries,
+        )
     return ShardForestPayload(
         pgdiag.build_shard_forest_metadata(generation),
         None,
@@ -370,6 +429,94 @@ def optional_shard_forest_metadata(
             'source': 'diagnostic-halves',
             'shard_count': 2,
             'record_order': 'identity',
+        },
+    )
+
+
+def build_shard_forest_from_partitions(
+    generation: oracle.QuantizedVectorGeneration,
+    partitions: list[tuple[str, list[oracle.Document]]],
+    args: argparse.Namespace,
+    layout_metadata: dict[str, Any],
+    source: str,
+) -> ShardForestPayload:
+    records = list(generation.base_index.records)
+    dimensions = generation.base_index.dimensions
+    doc_row_by_id = {
+        int(record.doc.doc_id): row
+        for row, record in enumerate(records)
+    }
+    record_order: list[int] = []
+    shard_payloads: list[dict[str, Any]] = []
+    shard_sizes: list[int] = []
+
+    for shard_id, (label, shard_docs) in enumerate(partitions):
+        if not shard_docs:
+            continue
+        shard_index = hivf.build_hivf_index(
+            shard_docs,
+            args.shard_hivf_config,
+            args.shard_forest_iterations,
+        )
+        local_leaf_order = segment_format.hivf_leaf_row_order(
+            shard_index,
+            len(shard_docs),
+        )
+        row_start = len(record_order)
+        for local_row in local_leaf_order:
+            doc_id = int(shard_index.docs[local_row].doc_id)
+            record_order.append(doc_row_by_id[doc_id])
+        row_map = {
+            int(local_row): row_start + offset
+            for offset, local_row in enumerate(local_leaf_order)
+        }
+        hivf_blob = segment_format.pack_hivf_metadata(
+            shard_index,
+            dimensions,
+            len(records),
+            row_map=row_map,
+            leaf_contiguous=True,
+        )
+        shard_sizes.append(len(local_leaf_order))
+        shard_payloads.append({
+            'label': label or f'{source}_{shard_id:03d}',
+            'row_start': row_start,
+            'row_count': len(local_leaf_order),
+            'hivf_metadata': hivf_blob,
+            'node_count': shard_index.root.subtree_node_count,
+            'leaf_count': shard_index.root.leaf_count,
+            'dimensions': dimensions,
+        })
+
+    if sorted(record_order) != list(range(len(records))):
+        raise ValueError(f'{source} shard order must cover all records')
+
+    layout_payload = {
+        'allocator_kind': f'postgres_segment_{source}',
+        'active_documents': len(records),
+        'shard_hivf_config': hivf.config_label(args.shard_hivf_config),
+        'iterations': args.shard_forest_iterations,
+        'shard_count': len(shard_payloads),
+        'largest_shard': max(shard_sizes) if shard_sizes else 0,
+        'smallest_shard': min(shard_sizes) if shard_sizes else 0,
+        **layout_metadata,
+    }
+    metadata = segment_format.pack_shard_forest_metadata(
+        shard_payloads,
+        len(records),
+        layout_metadata=layout_payload,
+    )
+    return ShardForestPayload(
+        metadata,
+        record_order,
+        {
+            'source': source,
+            'shard_hivf_config': hivf.config_label(args.shard_hivf_config),
+            'iterations': args.shard_forest_iterations,
+            'shard_count': len(shard_payloads),
+            'largest_shard': max(shard_sizes) if shard_sizes else 0,
+            'smallest_shard': min(shard_sizes) if shard_sizes else 0,
+            'layout': layout_payload,
         },
     )
 
@@ -470,6 +617,78 @@ def build_vector_hivf_shard_forest(
             'largest_shard': max(shard_sizes) if shard_sizes else 0,
             'smallest_shard': min(shard_sizes) if shard_sizes else 0,
         },
+    )
+
+
+def build_field_term_family_shard_forest(
+    generation: oracle.QuantizedVectorGeneration,
+    args: argparse.Namespace,
+    workload_queries: list[oracle.QuerySpec] | None,
+) -> ShardForestPayload:
+    docs = [record.doc for record in generation.base_index.records]
+    stats = oracle.build_bm25_stats(docs)
+
+    if args.field_term_layout_mode == 'fixed':
+        partitions, layout_metadata = hybrid.partition_field_term_family_shards(
+            docs,
+            stats,
+            args.term_shards,
+            args.term_family_buckets,
+        )
+    elif args.field_term_layout_mode == 'workload':
+        if workload_queries is None:
+            raise ValueError(
+                'workload field/term layout requires fixture queries'
+            )
+        partitions, layout_metadata = (
+            hybrid.partition_workload_adaptive_field_term_family_shards(
+                docs,
+                workload_queries,
+                stats,
+                args.term_shards,
+                args.query_label_boost,
+            )
+        )
+    elif args.field_term_layout_mode == 'value':
+        if workload_queries is None:
+            raise ValueError(
+                'value field/term layout requires fixture queries'
+            )
+        partitions, layout_metadata = (
+            hybrid.partition_value_adaptive_field_term_family_shards(
+                docs,
+                workload_queries,
+                stats,
+                args.term_shards,
+                args.label_value_weight,
+                args.label_query_weight,
+                args.label_tightness_weight,
+            )
+        )
+    else:
+        partitions, layout_metadata = (
+            hybrid.partition_adaptive_field_term_family_shards(
+                docs,
+                stats,
+                args.term_shards,
+            )
+        )
+
+    layout_metadata = {
+        'selection_reason': (
+            f'field_term_family_{args.field_term_layout_mode}'
+        ),
+        'field_term_layout_mode': args.field_term_layout_mode,
+        'term_shards': args.term_shards,
+        'term_family_buckets': args.term_family_buckets,
+        **layout_metadata,
+    }
+    return build_shard_forest_from_partitions(
+        generation,
+        partitions,
+        args,
+        layout_metadata,
+        'field_term_family_hivf',
     )
 
 
@@ -585,7 +804,7 @@ def write_fixture_segment_and_query(
     )
     segment_path = root / 'generation.bm25vseg'
     query_path = root / 'query.f32'
-    shard_forest = optional_shard_forest_metadata(generation, args)
+    shard_forest = optional_shard_forest_metadata(generation, args, queries)
     segment_format.write_generation_segment(
         generation,
         segment_path,
@@ -1061,6 +1280,13 @@ def main() -> int:
             ),
             'shard_hivf_config': hivf.config_label(args.shard_hivf_config),
             'shard_forest_iterations': args.shard_forest_iterations,
+            'field_term_layout_mode': args.field_term_layout_mode,
+            'term_shards': args.term_shards,
+            'term_family_buckets': args.term_family_buckets,
+            'query_label_boost': args.query_label_boost,
+            'label_value_weight': args.label_value_weight,
+            'label_query_weight': args.label_query_weight,
+            'label_tightness_weight': args.label_tightness_weight,
             'warmup': args.warmup,
         },
         'dataset': dataset,

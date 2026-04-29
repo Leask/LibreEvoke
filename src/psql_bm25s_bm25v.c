@@ -2778,6 +2778,76 @@ psql_bm25s_bm25v_block_min_upper_lower(
     ) + min_error;
 }
 
+static uint64_t psql_bm25s_bm25v_record_offset(
+    uint64_t base_offset,
+    uint64_t record_index,
+    uint64_t record_width,
+    const char *field_name
+);
+
+static float
+psql_bm25s_bm25v_index_range_max_error(
+    Relation indexRelation,
+    const psql_bm25s_bm25v_index_directory_page *directory,
+    const psql_bm25s_bm25v_segment_view *segment,
+    size_t range_start,
+    size_t range_end,
+    size_t chunk_records,
+    float *errors
+)
+{
+    float max_error = 0.0f;
+
+    if (range_end < range_start || range_end > segment->base_records)
+    {
+        ereport(ERROR, (errmsg("BM25v range error bounds are invalid")));
+    }
+
+    for (size_t base = range_start; base < range_end;)
+    {
+        size_t count = Min(chunk_records, range_end - base);
+        uint64_t errors_offset = psql_bm25s_bm25v_record_offset(
+            segment->errors_offset,
+            base,
+            sizeof(float),
+            "errors"
+        );
+
+        psql_bm25s_bm25v_read_index_range(
+            indexRelation,
+            directory,
+            errors_offset,
+            (uint64_t) count * sizeof(float),
+            errors
+        );
+        for (size_t index = 0; index < count; index++)
+        {
+            if (!isfinite(errors[index]) || errors[index] < 0.0f)
+            {
+                ereport(ERROR, (errmsg("BM25v vector error is invalid")));
+            }
+            if (errors[index] > max_error)
+            {
+                max_error = errors[index];
+            }
+        }
+        base += count;
+    }
+
+    return max_error;
+}
+
+static float
+psql_bm25s_bm25v_candidate_effective_lower(
+    float geometric_lower,
+    float max_error
+)
+{
+    float lower = geometric_lower - (2.0f * max_error);
+
+    return lower > 0.0f ? lower : 0.0f;
+}
+
 static void
 psql_bm25s_bm25v_topk_upper_push(
     float *values,
@@ -3498,9 +3568,31 @@ psql_bm25s_bm25v_scan_l2_index_stream(
                 range->row_start + range->row_count
             ) : records;
         bool range_scanned = false;
+        bool skip_range = false;
 
-        if (has_shard_ranges && range->has_selector_lower &&
-            range->selector_lower > result->gate)
+        if (has_shard_ranges && range->has_selector_lower)
+        {
+            float max_error = psql_bm25s_bm25v_index_range_max_error(
+                indexRelation,
+                directory,
+                segment,
+                range_start,
+                range_end,
+                chunk_records,
+                errors
+            );
+            float effective_lower =
+                psql_bm25s_bm25v_candidate_effective_lower(
+                    range->selector_lower,
+                    max_error
+                );
+
+            if (effective_lower > result->gate)
+            {
+                skip_range = true;
+            }
+        }
+        if (skip_range)
         {
             if (block_accounted != NULL)
             {
@@ -3547,8 +3639,25 @@ psql_bm25s_bm25v_scan_l2_index_stream(
                 {
                     psql_bm25s_bm25v_leaf_range *leaf =
                         &leaf_ranges.ranges[leaf_index];
+                    float max_error =
+                        psql_bm25s_bm25v_index_range_max_error(
+                            indexRelation,
+                            directory,
+                            segment,
+                            (size_t) leaf->row_start,
+                            (size_t) (
+                                leaf->row_start + leaf->row_count
+                            ),
+                            chunk_records,
+                            errors
+                        );
+                    float effective_lower =
+                        psql_bm25s_bm25v_candidate_effective_lower(
+                            leaf->lower,
+                            max_error
+                        );
 
-                    if (leaf->lower > result->gate)
+                    if (effective_lower > result->gate)
                     {
                         continue;
                     }

@@ -1264,6 +1264,17 @@ certificate source.
   compressed-byte savings. The next BM25v storage step should translate the
   existing field/term-family and source-scheduler oracle evidence into static
   generation metadata instead of relying on deeper vector hIVF alone.
+- Translate field/term-family layout evidence into the PostgreSQL
+  index-relation path. V1 can now build a static field/term-family shard forest
+  for `BM25VF1`, store rows in shard/leaf-contiguous order, and query it through
+  the same `USING bm25v` page-range scanner. This path is exact only when shard
+  and leaf skips account for scalar-code reconstruction error: a pure geometric
+  hIVF lower bound can skip rows that still pass the packed-code candidate
+  bound. The executor therefore uses a conservative quantization-error margin
+  before skipping index-relation ranges. Current SciFact+BGE-M3 evidence shows
+  correctness and measurable smoke-test pruning, but the 5k fixture still scans
+  all shards for the sampled query, so the remaining work is layout/selectivity
+  quality rather than storage plumbing.
 - Integrate BM25 bounds only after the vector-only certificate path is
   stable; otherwise BM25v risks hiding vector-index problems behind lexical
   candidates.
@@ -1283,6 +1294,9 @@ certificate source.
 - Add vector-side shard selection for the L2 prototype. This is an exact-safe
   selector based on shard hIVF root centroid/radius bounds, not yet the final
   BM25+vector hybrid source scheduler.
+- Add a field/term-family shard-forest source for the L2 prototype. This proves
+  the PostgreSQL index-relation path can consume field/term-aware physical
+  layout metadata while preserving file/`bytea` parity.
 - Validate planner behavior.
 
 ## Open Questions

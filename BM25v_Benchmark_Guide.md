@@ -292,6 +292,21 @@ Current implementation status:
   shard selection is exact-safe and measurable, but it is not strong enough for
   RAG-style fused top-k without field/term-aware physical layout or a stronger
   hybrid source scheduler;
+- the PostgreSQL segment benchmark now also accepts
+  `--shard-forest-source field-term-family-hivf`. This source translates the
+  adaptive field/term-family oracle layout into the immutable `BM25VF1`
+  index-relation path: documents are assigned to static field/term-family
+  shards, each shard owns leaf-contiguous hIVF metadata, and file/`bytea` scans
+  remain full-scan diagnostic oracles. The index-relation executor must use a
+  quantization-error-aware lower-bound margin when it skips shards or leaves;
+  otherwise it can miss legal candidates that pass the packed-code
+  `approx - error <= gate` test. The current 500-row SciFact+BGE-M3 smoke
+  reports `success=true`, file/`bytea`/index result parity,
+  `shards_total=64`, `shards_scanned=38`, `shards_skipped=26`, and about
+  `5.9%` compressed-byte savings. The current 5k SciFact+BGE-M3 run also keeps
+  exact parity but scans all `256` shards and saves only about `1.05%`
+  compressed bytes, so this path is now validated as correct plumbing rather
+  than proven as the final production layout;
 - `scripts/benchmark_bm25v_postgres_segment.py --dataset-mode clustered-synthetic`
   records a pruning-focused artifact in
   `docs/performance/data/diagnostics/bm25v-postgres-block-pruning-current.json`.
