@@ -109,6 +109,22 @@ resident generation.
 This is the intended path for large connection-pool services where first-query
 latency matters.
 
+Indexes can opt into best-effort background preload with the `auto_preload`
+reloption:
+
+```sql
+CREATE INDEX docs_bm25_idx
+    ON docs USING psql_bm25s (body)
+    WITH (auto_preload = 10);
+```
+
+`auto_preload = 0` is the default and disables automatic preload. Positive
+values mark an index as preloadable; larger values are attempted first, and
+equal values have no ordering guarantee. The shared-preload maintenance worker
+uses the same global worker cap and timer as eventual-consistency maintenance,
+loads at most one marked index per worker, and skips indexes that are already
+resident, currently loading, locked, or too large for the remaining arena.
+
 Properties:
 
 - optional, never required for correctness;
@@ -166,8 +182,8 @@ Current diagnostics:
 - `psql_bm25s_generation_cache_state(index regclass)` reports observable
   generation key details, DSM share eligibility, whether sharing is currently
   required, descriptor validity, mapped DSM size, shared-preload
-  configuration, shared-preload availability, resident entry counts, and
-  arena usage.
+  configuration, shared-preload availability, resident entry counts, whether
+  the requested index is resident or loading, and arena usage.
 - `psql_bm25s_generation_cache_clear()` clears backend-local state and
   best-effort volatile shared-generation descriptors, failure markers,
   interrupted temp descriptors, old lock files, and shared-preload registry
