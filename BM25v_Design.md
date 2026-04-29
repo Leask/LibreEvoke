@@ -1291,6 +1291,14 @@ certificate source.
   SciFact+BGE-M3 5k result preserves parity without improving skip rate and
   increases payload size/latency. This keeps qbox as a diagnostic option, not
   a default storage decision.
+- Add a PostgreSQL index-relation fused-frontier diagnostic. V1 now exposes a
+  controlled C path that reads the committed `USING bm25v` generation and
+  executes a fused upper-bound frontier using query-local `node_bm25_upper`
+  and exact `row_scores` arrays supplied by the harness. A prunable two-shard
+  smoke proves exact top-k output and fused-bound certification after opening
+  only the near shard. This is not the final BM25v user API yet; it is the
+  storage-path bridge needed before lexical upper metadata is embedded in the
+  generation itself.
 - Integrate BM25 bounds only after the vector-only certificate path is
   stable; otherwise BM25v risks hiding vector-index problems behind lexical
   candidates.
@@ -1316,6 +1324,10 @@ certificate source.
 - Add query-label-aware index-relation scheduling diagnostics for the L2
   prototype. This confirms the plumbing but also confirms that lexical labels
   need fused bounds before they can materially prune real fixtures.
+- Add fused-frontier index-relation diagnostics over explicit per-query
+  lexical upper and score-table arrays. This proves the PostgreSQL storage path
+  can run the same fused stop rule as the native harness before the physical
+  generation format stores BM25v lexical upper metadata internally.
 - Validate planner behavior.
 
 ## Open Questions

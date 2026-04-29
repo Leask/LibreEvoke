@@ -1554,6 +1554,11 @@ access method:
 - carry the harness `tree_explain`, frontier-upper, and top-k-threshold
   diagnostics into the PostgreSQL-facing prototype once the physical scan path
   exists;
+- keep the new PostgreSQL fused-frontier diagnostic as an explicit bridge:
+  it already executes the fused upper-bound stop rule against
+  index-relation generations when the harness supplies `node_bm25_upper` and
+  exact `row_scores`, but it should remain diagnostic until those lexical
+  upper inputs are stored or derived from BM25v generation metadata;
 - broaden standard fixture scale beyond small BEIR slices before treating the
   vector-only storage result as representative for hybrid RAG workloads;
 - treat coarse block geometry as a scheduling and maintenance hint, not as the

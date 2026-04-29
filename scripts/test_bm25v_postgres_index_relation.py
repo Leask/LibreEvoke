@@ -489,6 +489,103 @@ def assert_index_explain_skips_shard(
         raise AssertionError(f'expected one skipped shard, got {row!r}')
 
 
+def prunable_shard_fused_scores(local_docs: int) -> list[float]:
+    midpoint = local_docs // 2
+    scores: list[float] = []
+
+    for index in range(midpoint):
+        value = float(index % 7) / 100.0
+        scores.append(1.0 / (1.0 + abs(value) * 2.0))
+    for index in range(local_docs - midpoint):
+        value = 1000.0 + float(index % 7)
+        scores.append(1.0 / (1.0 + abs(value) * 2.0))
+    return scores
+
+
+def assert_index_fused_frontier_query(
+    cur: psycopg.Cursor[Any],
+    query: tuple[float, ...],
+    k: int,
+    local_docs: int,
+) -> None:
+    row_scores = prunable_shard_fused_scores(local_docs)
+    expected_doc_ids = [
+        doc_id
+        for doc_id, _ in sorted(
+            enumerate(row_scores, start=1),
+            key=lambda item: (-item[1], item[0]),
+        )[:k]
+    ]
+
+    cur.execute(
+        """
+        SELECT doc_id, rank, score
+        FROM psql_bm25s_bm25v_index_query_fused(
+            'bm25v_index_storage_idx'::regclass,
+            %s::real[],
+            ARRAY[0.0, 0.0]::real[],
+            %s::real[],
+            1.0,
+            %s
+        )
+        ORDER BY rank
+        """,
+        (list(query), row_scores, k),
+    )
+    rows = cur.fetchall()
+    actual_doc_ids = [int(row[0]) for row in rows]
+    if actual_doc_ids != expected_doc_ids:
+        raise AssertionError(
+            f'fused frontier top-k mismatch: {actual_doc_ids!r} '
+            f'!= {expected_doc_ids!r}'
+        )
+
+    cur.execute(
+        """
+        SELECT
+            scored_records,
+            score_lookups,
+            nodes_popped,
+            leaves_opened,
+            stop_reason,
+            shards_total,
+            node_upper_count
+        FROM psql_bm25s_bm25v_index_query_fused_explain(
+            'bm25v_index_storage_idx'::regclass,
+            %s::real[],
+            ARRAY[0.0, 0.0]::real[],
+            %s::real[],
+            1.0,
+            %s
+        )
+        """,
+        (list(query), row_scores, k),
+    )
+    explain = cur.fetchone()
+    if explain is None:
+        raise AssertionError('fused frontier explain returned no row')
+    (
+        scored_records,
+        score_lookups,
+        nodes_popped,
+        leaves_opened,
+        stop_reason,
+        shards_total,
+        node_upper_count,
+    ) = explain
+    if stop_reason != 'fused-bound-certified':
+        raise AssertionError(f'fused frontier did not certify: {explain!r}')
+    if (
+        scored_records >= local_docs or
+        score_lookups >= local_docs or
+        nodes_popped != 1 or
+        leaves_opened != 1 or
+        shards_total != 2 or
+        node_upper_count != 2
+    ):
+        raise AssertionError(f'unexpected fused frontier explain: {explain!r}')
+
+
 def inspect_pages(cur: psycopg.Cursor[Any]) -> int:
     cur.execute(
         """
@@ -669,6 +766,12 @@ def run_index_relation_check(
                 'sql_shard_selector_test',
             )
             assert_index_explain_skips_shard(cur, prunable_shard_query, k)
+            assert_index_fused_frontier_query(
+                cur,
+                prunable_shard_query,
+                k,
+                prunable_shard_docs,
+            )
         conn.commit()
 
 

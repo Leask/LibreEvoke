@@ -1,6 +1,7 @@
 # BM25v Index-Relation Storage Design
 
-Status: implemented V1 storage prototype with block-metadata pruning
+Status: implemented V1 storage prototype with block-metadata pruning and
+fused-frontier diagnostics
 
 Branch: `bm25v`
 
@@ -218,7 +219,18 @@ The current block-pruning implementation is deliberately conservative. The
 scanner uses metadata only when the segment advertises block metadata and the
 layout validator proves that the metadata range follows the packed code
 payload. Synthetic parity tests include a prunable two-block fixture that must
-scan one block, skip one block, and still match the `bytea` full-scan result.
+skip exactly one block before the implementation can be considered valid.
+
+The current fused-frontier implementation is still a diagnostic bridge, not the
+final user-facing BM25v query contract. `psql_bm25s_bm25v_index_query_fused(...)`
+and `psql_bm25s_bm25v_index_query_fused_explain(...)` reuse the index-relation
+generation, shard-forest metadata, and hIVF node geometry, but the benchmark
+passes query-local `node_bm25_upper` and exact `row_scores` arrays explicitly.
+That keeps ranking correctness controlled by the oracle while proving that the
+PostgreSQL-owned generation can execute a fused BM25/vector frontier and stop
+on a fused upper-bound certificate. The next production step is to store or
+derive these query-local lexical upper inputs from real BM25v generation
+metadata instead of passing them as arrays.
 
 ## Field/Term-Aware Layout Implication
 

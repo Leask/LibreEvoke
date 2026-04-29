@@ -251,7 +251,12 @@ Current implementation status:
   `page-range-shard-layout-block-metadata-scan`, two scanned shards, and a
   non-empty shard layout metadata payload. A second near/far shard fixture
   proves the selector path: it matches the `bytea` full scan while scanning one
-  shard and skipping one shard;
+  shard and skipping one shard. The same near/far fixture now covers the first
+  PostgreSQL fused-frontier diagnostic API:
+  `psql_bm25s_bm25v_index_query_fused(...)` and
+  `psql_bm25s_bm25v_index_query_fused_explain(...)`. The test supplies
+  explicit `node_bm25_upper` and exact `row_scores`, proves exact top-k order,
+  and requires fused-bound certification after opening only the near shard;
 - `scripts/benchmark_bm25v_postgres_segment.py` records the same external
   `bytea`, and index-relation segment paths as repeatable JSON artifacts. The
   current synthetic 4096-row, 64-dim V1 run reports `success=true`: Python,

@@ -47,6 +47,8 @@ PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_l2);
 PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_l2_labels);
 PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_l2_explain);
 PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_l2_explain_labels);
+PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_fused);
+PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_fused_explain);
 
 #define PSQL_BM25S_BM25V_SEGMENT_MAGIC "BM25VSG1"
 #define PSQL_BM25S_BM25V_SEGMENT_HEADER_BYTES UINT32_C(128)
@@ -282,6 +284,78 @@ typedef struct psql_bm25s_bm25v_index_explain_state
     psql_bm25s_bm25v_query_result result;
     uint32 payload_page_count;
 } psql_bm25s_bm25v_index_explain_state;
+
+typedef struct psql_bm25s_bm25v_fused_candidate
+{
+    uint64_t doc_id;
+    float score;
+} psql_bm25s_bm25v_fused_candidate;
+
+typedef struct psql_bm25s_bm25v_fused_result
+{
+    psql_bm25s_bm25v_fused_candidate *candidates;
+    size_t len;
+    size_t pos;
+    float frontier_upper;
+    float topk_threshold;
+    uint64_t generation_id;
+    uint64_t scored_records;
+    uint64_t score_lookups;
+    uint64_t nodes_popped;
+    uint64_t leaves_opened;
+    uint64_t shards_total;
+    uint64_t node_upper_count;
+    bool bound_certified;
+} psql_bm25s_bm25v_fused_result;
+
+typedef struct psql_bm25s_bm25v_fused_state
+{
+    bool returned;
+    psql_bm25s_bm25v_fused_result result;
+    uint32 payload_page_count;
+} psql_bm25s_bm25v_fused_state;
+
+typedef struct psql_bm25s_bm25v_fused_frontier_item
+{
+    float upper;
+    uint64_t shard_index;
+    uint32_t node_id;
+    uint64_t node_upper_offset;
+    uint64_t serial;
+} psql_bm25s_bm25v_fused_frontier_item;
+
+typedef struct psql_bm25s_bm25v_score_heap_item
+{
+    float score;
+    uint64_t doc_id;
+} psql_bm25s_bm25v_score_heap_item;
+
+typedef struct psql_bm25s_bm25v_loaded_hivf
+{
+    uint8_t *blob;
+    uint32_t node_count;
+    uint32_t child_count;
+    uint32_t leaf_row_count;
+    uint32_t dimensions;
+    uint32_t root_node_id;
+    uint64_t nodes_offset;
+    uint64_t child_ids_offset;
+    uint64_t leaf_rows_offset;
+    uint64_t centroids_offset;
+    uint64_t total_bytes;
+    uint32_t flags;
+} psql_bm25s_bm25v_loaded_hivf;
+
+typedef struct psql_bm25s_bm25v_loaded_shard
+{
+    psql_bm25s_bm25v_shard_range range;
+    psql_bm25s_bm25v_loaded_hivf hivf;
+} psql_bm25s_bm25v_loaded_shard;
+
+static void psql_bm25s_bm25v_free_fused_shards(
+    psql_bm25s_bm25v_loaded_shard *shards,
+    uint64_t shard_count
+);
 
 static bool psql_bm25s_bm25v_label_matches(
     const char *label,
@@ -2857,6 +2931,59 @@ psql_bm25s_bm25v_read_query_vector(
     return query;
 }
 
+static float *
+psql_bm25s_bm25v_read_real_array_exact(
+    ArrayType *array,
+    uint64_t expected_count,
+    const char *field_name
+)
+{
+    Datum *datums;
+    bool *nulls;
+    int nelems;
+    float *values;
+
+    if (ARR_NDIM(array) != 1)
+    {
+        ereport(ERROR, (errmsg("%s must be a one-dimensional real[]",
+            field_name)));
+    }
+    if (expected_count > (uint64_t) PG_INT32_MAX)
+    {
+        ereport(ERROR, (errmsg("%s exceeds int4 array length", field_name)));
+    }
+
+    deconstruct_array(
+        array,
+        FLOAT4OID,
+        4,
+        true,
+        TYPALIGN_INT,
+        &datums,
+        &nulls,
+        &nelems
+    );
+    if (nelems != (int) expected_count)
+    {
+        ereport(ERROR, (errmsg("%s length does not match BM25v generation",
+            field_name)));
+    }
+
+    values = palloc(sizeof(*values) * (size_t) nelems);
+    for (int i = 0; i < nelems; i++)
+    {
+        if (nulls[i])
+        {
+            ereport(ERROR, (errmsg("%s cannot contain NULLs", field_name)));
+        }
+        values[i] = DatumGetFloat4(datums[i]);
+    }
+
+    pfree(datums);
+    pfree(nulls);
+    return values;
+}
+
 static char **
 psql_bm25s_bm25v_read_query_labels(ArrayType *array, int *label_count_out)
 {
@@ -4225,6 +4352,908 @@ psql_bm25s_bm25v_scan_l2_index_stream(
     pfree(doc_ids);
     pfree(codes);
     pfree(topk);
+    return result;
+}
+
+static float
+psql_bm25s_bm25v_fixed_vector_norm_l2(float distance)
+{
+    if (!isfinite(distance))
+    {
+        return 0.0f;
+    }
+    if (distance < 0.0f)
+    {
+        distance = 0.0f;
+    }
+    return 1.0f / (1.0f + distance);
+}
+
+static bool
+psql_bm25s_bm25v_score_item_better(
+    const psql_bm25s_bm25v_score_heap_item *left,
+    const psql_bm25s_bm25v_score_heap_item *right
+)
+{
+    if (left->score > right->score)
+    {
+        return true;
+    }
+    if (left->score < right->score)
+    {
+        return false;
+    }
+    return left->doc_id < right->doc_id;
+}
+
+static bool
+psql_bm25s_bm25v_score_item_worse(
+    const psql_bm25s_bm25v_score_heap_item *left,
+    const psql_bm25s_bm25v_score_heap_item *right
+)
+{
+    if (left->score < right->score)
+    {
+        return true;
+    }
+    if (left->score > right->score)
+    {
+        return false;
+    }
+    return left->doc_id > right->doc_id;
+}
+
+static void
+psql_bm25s_bm25v_score_heap_swap(
+    psql_bm25s_bm25v_score_heap_item *left,
+    psql_bm25s_bm25v_score_heap_item *right
+)
+{
+    psql_bm25s_bm25v_score_heap_item temp = *left;
+
+    *left = *right;
+    *right = temp;
+}
+
+static void
+psql_bm25s_bm25v_score_heap_push(
+    psql_bm25s_bm25v_score_heap_item *heap,
+    size_t *count,
+    size_t capacity,
+    psql_bm25s_bm25v_score_heap_item item
+)
+{
+    size_t index;
+
+    if (*count >= capacity)
+    {
+        ereport(ERROR, (errmsg("BM25v fused top-k heap overflow")));
+    }
+    index = (*count)++;
+    heap[index] = item;
+    while (index > 0)
+    {
+        size_t parent = (index - 1) / 2;
+
+        if (!psql_bm25s_bm25v_score_item_worse(
+                heap + index,
+                heap + parent))
+        {
+            break;
+        }
+        psql_bm25s_bm25v_score_heap_swap(heap + index, heap + parent);
+        index = parent;
+    }
+}
+
+static void
+psql_bm25s_bm25v_score_heapify_down(
+    psql_bm25s_bm25v_score_heap_item *heap,
+    size_t count,
+    size_t index
+)
+{
+    for (;;)
+    {
+        size_t left = index * 2 + 1;
+        size_t right = left + 1;
+        size_t worst = index;
+
+        if (left < count &&
+            psql_bm25s_bm25v_score_item_worse(heap + left, heap + worst))
+        {
+            worst = left;
+        }
+        if (right < count &&
+            psql_bm25s_bm25v_score_item_worse(heap + right, heap + worst))
+        {
+            worst = right;
+        }
+        if (worst == index)
+        {
+            break;
+        }
+        psql_bm25s_bm25v_score_heap_swap(heap + index, heap + worst);
+        index = worst;
+    }
+}
+
+static void
+psql_bm25s_bm25v_score_heap_offer(
+    psql_bm25s_bm25v_score_heap_item *heap,
+    size_t *count,
+    size_t k,
+    psql_bm25s_bm25v_score_heap_item item
+)
+{
+    if (*count < k)
+    {
+        psql_bm25s_bm25v_score_heap_push(heap, count, k, item);
+        return;
+    }
+    if (psql_bm25s_bm25v_score_item_better(&item, heap))
+    {
+        heap[0] = item;
+        psql_bm25s_bm25v_score_heapify_down(heap, *count, 0);
+    }
+}
+
+static int
+psql_bm25s_bm25v_fused_candidate_cmp(const void *left, const void *right)
+{
+    const psql_bm25s_bm25v_fused_candidate *a = left;
+    const psql_bm25s_bm25v_fused_candidate *b = right;
+
+    if (a->score > b->score)
+    {
+        return -1;
+    }
+    if (a->score < b->score)
+    {
+        return 1;
+    }
+    if (a->doc_id < b->doc_id)
+    {
+        return -1;
+    }
+    if (a->doc_id > b->doc_id)
+    {
+        return 1;
+    }
+    return 0;
+}
+
+static bool
+psql_bm25s_bm25v_fused_frontier_better(
+    const psql_bm25s_bm25v_fused_frontier_item *left,
+    const psql_bm25s_bm25v_fused_frontier_item *right
+)
+{
+    if (left->upper > right->upper)
+    {
+        return true;
+    }
+    if (left->upper < right->upper)
+    {
+        return false;
+    }
+    return left->serial < right->serial;
+}
+
+static void
+psql_bm25s_bm25v_fused_frontier_swap(
+    psql_bm25s_bm25v_fused_frontier_item *left,
+    psql_bm25s_bm25v_fused_frontier_item *right
+)
+{
+    psql_bm25s_bm25v_fused_frontier_item temp = *left;
+
+    *left = *right;
+    *right = temp;
+}
+
+static void
+psql_bm25s_bm25v_fused_frontier_push(
+    psql_bm25s_bm25v_fused_frontier_item *heap,
+    size_t *count,
+    size_t capacity,
+    psql_bm25s_bm25v_fused_frontier_item item
+)
+{
+    size_t index;
+
+    if (*count >= capacity)
+    {
+        ereport(ERROR, (errmsg("BM25v fused frontier overflow")));
+    }
+    index = (*count)++;
+    heap[index] = item;
+    while (index > 0)
+    {
+        size_t parent = (index - 1) / 2;
+
+        if (!psql_bm25s_bm25v_fused_frontier_better(
+                heap + index,
+                heap + parent))
+        {
+            break;
+        }
+        psql_bm25s_bm25v_fused_frontier_swap(heap + index, heap + parent);
+        index = parent;
+    }
+}
+
+static psql_bm25s_bm25v_fused_frontier_item
+psql_bm25s_bm25v_fused_frontier_pop(
+    psql_bm25s_bm25v_fused_frontier_item *heap,
+    size_t *count
+)
+{
+    psql_bm25s_bm25v_fused_frontier_item result = heap[0];
+    size_t index = 0;
+
+    heap[0] = heap[--(*count)];
+    for (;;)
+    {
+        size_t left = index * 2 + 1;
+        size_t right = left + 1;
+        size_t best = index;
+
+        if (left < *count &&
+            psql_bm25s_bm25v_fused_frontier_better(heap + left, heap + best))
+        {
+            best = left;
+        }
+        if (right < *count &&
+            psql_bm25s_bm25v_fused_frontier_better(heap + right, heap + best))
+        {
+            best = right;
+        }
+        if (best == index)
+        {
+            break;
+        }
+        psql_bm25s_bm25v_fused_frontier_swap(heap + index, heap + best);
+        index = best;
+    }
+    return result;
+}
+
+static const uint8_t *
+psql_bm25s_bm25v_hivf_node_ptr(
+    const psql_bm25s_bm25v_loaded_hivf *hivf,
+    uint32_t node_id
+)
+{
+    if (node_id >= hivf->node_count)
+    {
+        ereport(ERROR, (errmsg("BM25v hIVF node id is out of range")));
+    }
+    return hivf->blob + hivf->nodes_offset +
+        ((uint64_t) node_id * PSQL_BM25S_BM25V_HIVF_NODE_BYTES);
+}
+
+static float
+psql_bm25s_bm25v_loaded_hivf_node_lower(
+    const psql_bm25s_bm25v_loaded_hivf *hivf,
+    uint32_t node_id,
+    const float *query
+)
+{
+    const uint8_t *node = psql_bm25s_bm25v_hivf_node_ptr(hivf, node_id);
+    const uint8_t *centroid;
+    float radius = psql_bm25s_bm25v_read_f32_le(node + 24);
+    double squared = 0.0;
+
+    if (radius < 0.0f || !isfinite(radius))
+    {
+        ereport(ERROR, (errmsg("BM25v hIVF node radius is invalid")));
+    }
+    centroid = hivf->blob + hivf->centroids_offset +
+        ((uint64_t) node_id * hivf->dimensions * sizeof(float));
+    for (uint32_t dim = 0; dim < hivf->dimensions; dim++)
+    {
+        float value = psql_bm25s_bm25v_read_f32_le(
+            centroid + (uint64_t) dim * sizeof(float)
+        );
+        float diff;
+
+        if (!isfinite(value))
+        {
+            ereport(ERROR, (errmsg("BM25v hIVF centroid is invalid")));
+        }
+        diff = value - query[dim];
+        squared += (double) diff * (double) diff;
+    }
+    radius = sqrt(squared) - radius;
+    return radius > 0.0f ? radius : 0.0f;
+}
+
+static float
+psql_bm25s_bm25v_loaded_hivf_node_fused_upper(
+    const psql_bm25s_bm25v_loaded_hivf *hivf,
+    uint32_t node_id,
+    const float *node_bm25_upper,
+    uint64_t node_upper_offset,
+    float vector_weight,
+    const float *query
+)
+{
+    float lower = psql_bm25s_bm25v_loaded_hivf_node_lower(
+        hivf,
+        node_id,
+        query
+    );
+
+    return node_bm25_upper[node_upper_offset + node_id] +
+        vector_weight * psql_bm25s_bm25v_fixed_vector_norm_l2(lower);
+}
+
+static void
+psql_bm25s_bm25v_load_hivf_metadata(
+    Relation indexRelation,
+    const psql_bm25s_bm25v_index_directory_page *directory,
+    const psql_bm25s_bm25v_segment_view *segment,
+    const psql_bm25s_bm25v_shard_range *range,
+    psql_bm25s_bm25v_loaded_hivf *hivf
+)
+{
+    uint64_t global_offset;
+    uint32_t version;
+    uint32_t header_bytes;
+    uint32_t node_bytes;
+    uint64_t expected_child_ids_offset;
+    uint64_t expected_leaf_rows_offset;
+    uint64_t expected_centroids_offset;
+    uint64_t centroid_bytes;
+    uint64_t qbox_bytes = 0;
+    uint64_t pivot_offset;
+    uint64_t pivot_bytes;
+    uint64_t pivot_ranges_offset;
+    uint64_t pivot_range_bytes = 0;
+    uint64_t expected_total_bytes;
+
+    memset(hivf, 0, sizeof(*hivf));
+    if (range->hivf_bytes == 0)
+    {
+        ereport(ERROR, (errmsg("BM25v shard has no hIVF metadata")));
+    }
+    if (!psql_bm25s_bm25v_range_valid(
+            segment->shard_forest_metadata_bytes,
+            range->hivf_offset,
+            range->hivf_bytes) ||
+        !psql_bm25s_bm25v_add_u64(
+            segment->shard_forest_metadata_offset,
+            range->hivf_offset,
+            &global_offset))
+    {
+        ereport(ERROR, (errmsg("BM25v shard hIVF range is invalid")));
+    }
+
+    hivf->blob = psql_bm25s_bm25v_read_index_range_alloc(
+        indexRelation,
+        directory,
+        global_offset,
+        range->hivf_bytes,
+        "fused shard hIVF metadata"
+    );
+    if (range->hivf_bytes < PSQL_BM25S_BM25V_HIVF_HEADER_BYTES ||
+        memcmp(hivf->blob, PSQL_BM25S_BM25V_HIVF_MAGIC, 8) != 0)
+    {
+        ereport(ERROR, (errmsg("invalid BM25v fused hIVF metadata")));
+    }
+
+    version = psql_bm25s_bm25v_read_u32_le(hivf->blob + 8);
+    header_bytes = psql_bm25s_bm25v_read_u32_le(hivf->blob + 12);
+    node_bytes = psql_bm25s_bm25v_read_u32_le(hivf->blob + 16);
+    hivf->node_count = psql_bm25s_bm25v_read_u32_le(hivf->blob + 20);
+    hivf->child_count = psql_bm25s_bm25v_read_u32_le(hivf->blob + 24);
+    hivf->leaf_row_count = psql_bm25s_bm25v_read_u32_le(hivf->blob + 28);
+    hivf->dimensions = psql_bm25s_bm25v_read_u32_le(hivf->blob + 32);
+    hivf->root_node_id = psql_bm25s_bm25v_read_u32_le(hivf->blob + 36);
+    hivf->nodes_offset = psql_bm25s_bm25v_read_u64_le(hivf->blob + 40);
+    hivf->child_ids_offset = psql_bm25s_bm25v_read_u64_le(hivf->blob + 48);
+    hivf->leaf_rows_offset = psql_bm25s_bm25v_read_u64_le(hivf->blob + 56);
+    hivf->centroids_offset = psql_bm25s_bm25v_read_u64_le(hivf->blob + 64);
+    hivf->total_bytes = psql_bm25s_bm25v_read_u64_le(hivf->blob + 72);
+    hivf->flags = psql_bm25s_bm25v_read_u32_le(hivf->blob + 80);
+
+    if ((hivf->flags & ~UINT32_C(7)) != 0 ||
+        version != PSQL_BM25S_BM25V_HIVF_VERSION ||
+        header_bytes != PSQL_BM25S_BM25V_HIVF_HEADER_BYTES ||
+        node_bytes != PSQL_BM25S_BM25V_HIVF_NODE_BYTES ||
+        hivf->dimensions != segment->dimensions ||
+        hivf->node_count == 0 ||
+        hivf->root_node_id >= hivf->node_count ||
+        hivf->total_bytes != range->hivf_bytes)
+    {
+        ereport(ERROR, (errmsg("unsupported BM25v fused hIVF metadata")));
+    }
+    if (!psql_bm25s_bm25v_mul_u64(
+            hivf->node_count,
+            PSQL_BM25S_BM25V_HIVF_NODE_BYTES,
+            &expected_child_ids_offset) ||
+        !psql_bm25s_bm25v_add_u64(
+            PSQL_BM25S_BM25V_HIVF_HEADER_BYTES,
+            expected_child_ids_offset,
+            &expected_child_ids_offset) ||
+        !psql_bm25s_bm25v_mul_u64(
+            hivf->child_count,
+            sizeof(uint32_t),
+            &expected_leaf_rows_offset) ||
+        !psql_bm25s_bm25v_add_u64(
+            hivf->child_ids_offset,
+            expected_leaf_rows_offset,
+            &expected_leaf_rows_offset) ||
+        !psql_bm25s_bm25v_mul_u64(
+            hivf->leaf_row_count,
+            sizeof(uint32_t),
+            &expected_centroids_offset) ||
+        !psql_bm25s_bm25v_add_u64(
+            hivf->leaf_rows_offset,
+            expected_centroids_offset,
+            &expected_centroids_offset) ||
+        !psql_bm25s_bm25v_mul_u64(
+            hivf->node_count,
+            segment->dimensions,
+            &centroid_bytes) ||
+        !psql_bm25s_bm25v_mul_u64(
+            centroid_bytes,
+            sizeof(float),
+            &centroid_bytes))
+    {
+        ereport(ERROR, (errmsg("BM25v fused hIVF layout overflows")));
+    }
+    if (hivf->flags & PSQL_BM25S_BM25V_HIVF_FLAG_QUANTIZED_BOXES)
+    {
+        uint64_t qbox_code_bytes;
+
+        if (!psql_bm25s_bm25v_mul_u64(
+                hivf->node_count,
+                segment->dimensions,
+                &qbox_code_bytes) ||
+            !psql_bm25s_bm25v_mul_u64(qbox_code_bytes, 2,
+                &qbox_code_bytes) ||
+            !psql_bm25s_bm25v_mul_u64(
+                hivf->node_count,
+                sizeof(float),
+                &qbox_bytes) ||
+            !psql_bm25s_bm25v_add_u64(
+                qbox_code_bytes,
+                qbox_bytes,
+                &qbox_bytes))
+        {
+            ereport(ERROR, (errmsg("BM25v fused hIVF qbox overflows")));
+        }
+    }
+    if (!psql_bm25s_bm25v_add_u64(
+            hivf->centroids_offset,
+            centroid_bytes,
+            &pivot_offset) ||
+        !psql_bm25s_bm25v_add_u64(
+            pivot_offset,
+            qbox_bytes,
+            &pivot_offset) ||
+        !psql_bm25s_bm25v_mul_u64(
+            psql_bm25s_bm25v_read_u32_le(hivf->blob + 84),
+            segment->dimensions,
+            &pivot_bytes) ||
+        !psql_bm25s_bm25v_mul_u64(pivot_bytes, sizeof(float),
+            &pivot_bytes) ||
+        !psql_bm25s_bm25v_add_u64(
+            pivot_offset,
+            pivot_bytes,
+            &pivot_ranges_offset))
+    {
+        ereport(ERROR, (errmsg("BM25v fused hIVF pivot layout overflows")));
+    }
+    if (hivf->flags & PSQL_BM25S_BM25V_HIVF_FLAG_PIVOT_RANGES)
+    {
+        uint32_t pivot_count = psql_bm25s_bm25v_read_u32_le(hivf->blob + 84);
+
+        if (!psql_bm25s_bm25v_mul_u64(
+                hivf->node_count,
+                pivot_count,
+                &pivot_range_bytes) ||
+            !psql_bm25s_bm25v_mul_u64(
+                pivot_range_bytes,
+                2 * sizeof(float),
+                &pivot_range_bytes))
+        {
+            ereport(ERROR, (errmsg("BM25v fused hIVF pivot range overflows")));
+        }
+    }
+    if (!psql_bm25s_bm25v_add_u64(
+            pivot_ranges_offset,
+            pivot_range_bytes,
+            &expected_total_bytes))
+    {
+        ereport(ERROR, (errmsg("BM25v fused hIVF total overflows")));
+    }
+    if (hivf->nodes_offset != PSQL_BM25S_BM25V_HIVF_HEADER_BYTES ||
+        hivf->child_ids_offset != expected_child_ids_offset ||
+        hivf->leaf_rows_offset != expected_leaf_rows_offset ||
+        hivf->centroids_offset != expected_centroids_offset ||
+        expected_total_bytes != hivf->total_bytes)
+    {
+        ereport(ERROR, (errmsg("BM25v fused hIVF offsets are not canonical")));
+    }
+}
+
+static psql_bm25s_bm25v_loaded_shard *
+psql_bm25s_bm25v_load_fused_shards(
+    Relation indexRelation,
+    const psql_bm25s_bm25v_index_directory_page *directory,
+    psql_bm25s_bm25v_segment_view *segment,
+    const float *query,
+    uint64_t *shard_count_out,
+    uint64_t *node_count_out
+)
+{
+    psql_bm25s_bm25v_shard_ranges ranges;
+    psql_bm25s_bm25v_loaded_shard *shards;
+    uint64_t shard_count;
+    uint64_t node_count = 0;
+    uint64_t shards_bytes;
+
+    if (!psql_bm25s_bm25v_read_index_shard_ranges(
+            indexRelation,
+            directory,
+            segment,
+            query,
+            segment->dimensions,
+            NULL,
+            0,
+            &ranges))
+    {
+        ereport(
+            ERROR,
+            (errmsg("BM25v fused query requires shard-forest metadata"))
+        );
+    }
+    shard_count = ranges.count;
+    if (!psql_bm25s_bm25v_mul_u64(
+            shard_count,
+            sizeof(*shards),
+            &shards_bytes))
+    {
+        pfree(ranges.ranges);
+        ereport(ERROR, (errmsg("BM25v fused shard metadata overflows")));
+    }
+    shards = palloc0(psql_bm25s_bm25v_alloc_size(
+        shards_bytes,
+        "fused shard metadata"
+    ));
+    for (uint64_t shard = 0; shard < shard_count; shard++)
+    {
+        shards[shard].range = ranges.ranges[shard];
+        psql_bm25s_bm25v_load_hivf_metadata(
+            indexRelation,
+            directory,
+            segment,
+            &ranges.ranges[shard],
+            &shards[shard].hivf
+        );
+        if (!psql_bm25s_bm25v_add_u64(
+                node_count,
+                shards[shard].hivf.node_count,
+                &node_count))
+        {
+            psql_bm25s_bm25v_free_fused_shards(shards, shard + 1);
+            pfree(ranges.ranges);
+            ereport(ERROR, (errmsg("BM25v fused node count overflows")));
+        }
+    }
+    pfree(ranges.ranges);
+
+    *shard_count_out = shard_count;
+    *node_count_out = node_count;
+    return shards;
+}
+
+static void
+psql_bm25s_bm25v_free_fused_shards(
+    psql_bm25s_bm25v_loaded_shard *shards,
+    uint64_t shard_count
+)
+{
+    for (uint64_t shard = 0; shard < shard_count; shard++)
+    {
+        if (shards[shard].hivf.blob != NULL)
+        {
+            pfree(shards[shard].hivf.blob);
+        }
+    }
+    pfree(shards);
+}
+
+static uint32_t
+psql_bm25s_bm25v_loaded_leaf_row(
+    const psql_bm25s_bm25v_loaded_hivf *hivf,
+    const uint8_t *node,
+    uint32_t offset
+)
+{
+    uint32_t leaf_offset = psql_bm25s_bm25v_read_u32_le(node + 16);
+    uint32_t row_count = psql_bm25s_bm25v_read_u32_le(node + 20);
+
+    if (offset >= row_count)
+    {
+        ereport(ERROR, (errmsg("BM25v fused leaf row offset is invalid")));
+    }
+    if ((hivf->flags & PSQL_BM25S_BM25V_HIVF_FLAG_LEAF_CONTIGUOUS) != 0)
+    {
+        return leaf_offset + offset;
+    }
+    if (leaf_offset + offset >= hivf->leaf_row_count)
+    {
+        ereport(ERROR, (errmsg("BM25v fused leaf row id is out of range")));
+    }
+    return psql_bm25s_bm25v_read_u32_le(
+        hivf->blob + hivf->leaf_rows_offset +
+        ((uint64_t) (leaf_offset + offset) * sizeof(uint32_t))
+    );
+}
+
+static psql_bm25s_bm25v_fused_result *
+psql_bm25s_bm25v_scan_index_fused(
+    Relation indexRelation,
+    const psql_bm25s_bm25v_index_directory_page *directory,
+    psql_bm25s_bm25v_segment_view *segment,
+    const float *query,
+    const float *node_bm25_upper,
+    uint64_t node_upper_count,
+    const float *row_scores,
+    float vector_weight,
+    int32 k
+)
+{
+    psql_bm25s_bm25v_loaded_shard *shards;
+    psql_bm25s_bm25v_fused_frontier_item *frontier;
+    psql_bm25s_bm25v_score_heap_item *topk;
+    uint8_t *doc_ids;
+    psql_bm25s_bm25v_fused_result *result;
+    uint64_t shard_count;
+    uint64_t actual_node_count;
+    uint64_t node_upper_offset = 0;
+    uint64_t serial = 0;
+    size_t frontier_count = 0;
+    size_t topk_count = 0;
+    size_t k_size;
+    uint64_t doc_id_bytes;
+    uint64_t frontier_bytes;
+    uint64_t topk_bytes;
+
+    if (k <= 0)
+    {
+        ereport(ERROR, (errmsg("k must be positive")));
+    }
+    k_size = (size_t) k;
+    shards = psql_bm25s_bm25v_load_fused_shards(
+        indexRelation,
+        directory,
+        segment,
+        query,
+        &shard_count,
+        &actual_node_count
+    );
+    if (node_upper_count != actual_node_count)
+    {
+        psql_bm25s_bm25v_free_fused_shards(shards, shard_count);
+        ereport(
+            ERROR,
+            (errmsg("node_bm25_upper length does not match BM25v hIVF nodes"))
+        );
+    }
+    if (!psql_bm25s_bm25v_mul_u64(
+            segment->base_records,
+            sizeof(uint64_t),
+            &doc_id_bytes))
+    {
+        psql_bm25s_bm25v_free_fused_shards(shards, shard_count);
+        ereport(ERROR, (errmsg("BM25v doc id bytes overflow")));
+    }
+    doc_ids = psql_bm25s_bm25v_read_index_range_alloc(
+        indexRelation,
+        directory,
+        segment->doc_ids_offset,
+        doc_id_bytes,
+        "fused doc ids"
+    );
+    if (!psql_bm25s_bm25v_mul_u64(
+            actual_node_count,
+            sizeof(*frontier),
+            &frontier_bytes) ||
+        !psql_bm25s_bm25v_mul_u64(
+            k_size,
+            sizeof(*topk),
+            &topk_bytes))
+    {
+        pfree(doc_ids);
+        psql_bm25s_bm25v_free_fused_shards(shards, shard_count);
+        ereport(ERROR, (errmsg("BM25v fused workspace overflows")));
+    }
+    frontier = palloc0(psql_bm25s_bm25v_alloc_size(
+        frontier_bytes,
+        "fused frontier"
+    ));
+    topk = palloc0(psql_bm25s_bm25v_alloc_size(
+        topk_bytes,
+        "fused top-k heap"
+    ));
+    result = palloc0(sizeof(*result));
+    result->generation_id = segment->generation_id;
+    result->frontier_upper = -INFINITY;
+    result->topk_threshold = -INFINITY;
+    result->shards_total = shard_count;
+    result->node_upper_count = actual_node_count;
+
+    for (uint64_t shard = 0; shard < shard_count; shard++)
+    {
+        psql_bm25s_bm25v_loaded_hivf *hivf = &shards[shard].hivf;
+
+        psql_bm25s_bm25v_fused_frontier_push(
+            frontier,
+            &frontier_count,
+            (size_t) actual_node_count,
+            (psql_bm25s_bm25v_fused_frontier_item) {
+                .upper = psql_bm25s_bm25v_loaded_hivf_node_fused_upper(
+                    hivf,
+                    hivf->root_node_id,
+                    node_bm25_upper,
+                    node_upper_offset,
+                    vector_weight,
+                    query
+                ),
+                .shard_index = shard,
+                .node_id = hivf->root_node_id,
+                .node_upper_offset = node_upper_offset,
+                .serial = serial++,
+            }
+        );
+        node_upper_offset += hivf->node_count;
+    }
+
+    while (frontier_count > 0)
+    {
+        float threshold = topk_count >= k_size ? topk[0].score : -INFINITY;
+        psql_bm25s_bm25v_fused_frontier_item item = frontier[0];
+        psql_bm25s_bm25v_loaded_hivf *hivf;
+        const uint8_t *node;
+        uint32_t child_count;
+        uint32_t leaf_count;
+        uint32_t node_flags;
+
+        if (topk_count >= k_size && item.upper < threshold)
+        {
+            result->frontier_upper = item.upper;
+            result->topk_threshold = threshold;
+            result->bound_certified = true;
+            break;
+        }
+        item = psql_bm25s_bm25v_fused_frontier_pop(
+            frontier,
+            &frontier_count
+        );
+        hivf = &shards[item.shard_index].hivf;
+        node = psql_bm25s_bm25v_hivf_node_ptr(hivf, item.node_id);
+        child_count = psql_bm25s_bm25v_read_u32_le(node + 12);
+        leaf_count = psql_bm25s_bm25v_read_u32_le(node + 20);
+        node_flags = psql_bm25s_bm25v_read_u32_le(node + 28);
+        result->nodes_popped++;
+
+        if (child_count > 0)
+        {
+            uint32_t child_offset = psql_bm25s_bm25v_read_u32_le(node + 8);
+
+            if ((uint64_t) child_offset + child_count > hivf->child_count)
+            {
+                ereport(ERROR, (errmsg("BM25v fused child range is invalid")));
+            }
+            for (uint32_t child = 0; child < child_count; child++)
+            {
+                uint32_t child_id = psql_bm25s_bm25v_read_u32_le(
+                    hivf->blob + hivf->child_ids_offset +
+                    ((uint64_t) (child_offset + child) * sizeof(uint32_t))
+                );
+
+                psql_bm25s_bm25v_fused_frontier_push(
+                    frontier,
+                    &frontier_count,
+                    (size_t) actual_node_count,
+                    (psql_bm25s_bm25v_fused_frontier_item) {
+                        .upper =
+                            psql_bm25s_bm25v_loaded_hivf_node_fused_upper(
+                                hivf,
+                                child_id,
+                                node_bm25_upper,
+                                item.node_upper_offset,
+                                vector_weight,
+                                query
+                            ),
+                        .shard_index = item.shard_index,
+                        .node_id = child_id,
+                        .node_upper_offset = item.node_upper_offset,
+                        .serial = serial++,
+                    }
+                );
+            }
+            continue;
+        }
+
+        if ((node_flags & PSQL_BM25S_BM25V_HIVF_NODE_FLAG_LEAF) == 0)
+        {
+            ereport(ERROR, (errmsg("BM25v fused hIVF node is not a leaf")));
+        }
+        result->leaves_opened++;
+        for (uint32_t offset = 0; offset < leaf_count; offset++)
+        {
+            uint32_t row = psql_bm25s_bm25v_loaded_leaf_row(
+                hivf,
+                node,
+                offset
+            );
+            float score;
+            uint64_t doc_id;
+
+            if ((uint64_t) row >= segment->base_records)
+            {
+                ereport(ERROR, (errmsg("BM25v fused row id is out of range")));
+            }
+            result->score_lookups++;
+            score = row_scores[row];
+            if (!isfinite(score))
+            {
+                continue;
+            }
+            doc_id = psql_bm25s_bm25v_read_u64_le(
+                doc_ids + (uint64_t) row * sizeof(uint64_t)
+            );
+            result->scored_records++;
+            psql_bm25s_bm25v_score_heap_offer(
+                topk,
+                &topk_count,
+                k_size,
+                (psql_bm25s_bm25v_score_heap_item) {
+                    .score = score,
+                    .doc_id = doc_id,
+                }
+            );
+        }
+    }
+
+    if (topk_count == 0)
+    {
+        pfree(doc_ids);
+        pfree(frontier);
+        pfree(topk);
+        psql_bm25s_bm25v_free_fused_shards(shards, shard_count);
+        pfree(result);
+        ereport(ERROR, (errmsg("BM25v fused query produced no candidates")));
+    }
+    if (frontier_count == 0)
+    {
+        result->frontier_upper = -INFINITY;
+        result->topk_threshold = topk[0].score;
+    }
+    result->len = topk_count;
+    result->candidates = palloc(sizeof(*result->candidates) * topk_count);
+    for (size_t i = 0; i < topk_count; i++)
+    {
+        result->candidates[i].doc_id = topk[i].doc_id;
+        result->candidates[i].score = topk[i].score;
+    }
+    qsort(
+        result->candidates,
+        result->len,
+        sizeof(*result->candidates),
+        psql_bm25s_bm25v_fused_candidate_cmp
+    );
+
+    pfree(doc_ids);
+    pfree(frontier);
+    pfree(topk);
+    psql_bm25s_bm25v_free_fused_shards(shards, shard_count);
     return result;
 }
 
@@ -5984,6 +7013,279 @@ psql_bm25s_bm25v_index_query_l2_explain_labels(PG_FUNCTION_ARGS)
             "shard_layout_metadata_bytes"
         ));
         values[17] = Int32GetDatum((int32) state->payload_page_count);
+
+        state->returned = true;
+        tuple = heap_form_tuple(funcctx->tuple_desc, values, nulls);
+        SRF_RETURN_NEXT(funcctx, HeapTupleGetDatum(tuple));
+    }
+
+    if (state->result.candidates != NULL)
+    {
+        pfree(state->result.candidates);
+    }
+    pfree(state);
+    funcctx->user_fctx = NULL;
+    SRF_RETURN_DONE(funcctx);
+}
+
+Datum
+psql_bm25s_bm25v_index_query_fused(PG_FUNCTION_ARGS)
+{
+    FuncCallContext *funcctx;
+    psql_bm25s_bm25v_fused_result *result;
+
+    if (SRF_IS_FIRSTCALL())
+    {
+        MemoryContext oldcontext;
+        Oid index_oid = PG_GETARG_OID(0);
+        ArrayType *query_array = PG_GETARG_ARRAYTYPE_P(1);
+        ArrayType *node_upper_array = PG_GETARG_ARRAYTYPE_P(2);
+        ArrayType *row_scores_array = PG_GETARG_ARRAYTYPE_P(3);
+        float4 vector_weight = PG_GETARG_FLOAT4(4);
+        int32 k = PG_GETARG_INT32(5);
+        Relation indexRelation;
+        psql_bm25s_bm25v_index_directory_page directory;
+        psql_bm25s_bm25v_segment_view segment;
+        psql_bm25s_bm25v_loaded_shard *shards;
+        uint64_t shard_count;
+        uint64_t node_count;
+        float *query;
+        float *node_bm25_upper;
+        float *row_scores;
+
+        funcctx = SRF_FIRSTCALL_INIT();
+        oldcontext = MemoryContextSwitchTo(funcctx->multi_call_memory_ctx);
+        indexRelation = index_open(index_oid, AccessShareLock);
+        psql_bm25s_bm25v_require_index_relation(indexRelation);
+        segment = psql_bm25s_bm25v_read_index_visible_segment_header(
+            indexRelation,
+            &directory
+        );
+        query = psql_bm25s_bm25v_read_query_vector(
+            query_array,
+            segment.dimensions
+        );
+        /*
+         * The fused diagnostic keeps query-local lexical upper metadata
+         * outside the physical segment for now. Load the shard metadata once
+         * here to validate the exact node count before reading the array.
+         */
+        shards = psql_bm25s_bm25v_load_fused_shards(
+            indexRelation,
+            &directory,
+            &segment,
+            query,
+            &shard_count,
+            &node_count
+        );
+        psql_bm25s_bm25v_free_fused_shards(shards, shard_count);
+        node_bm25_upper = psql_bm25s_bm25v_read_real_array_exact(
+            node_upper_array,
+            node_count,
+            "node_bm25_upper"
+        );
+        row_scores = psql_bm25s_bm25v_read_real_array_exact(
+            row_scores_array,
+            segment.base_records,
+            "row_scores"
+        );
+        result = psql_bm25s_bm25v_scan_index_fused(
+            indexRelation,
+            &directory,
+            &segment,
+            query,
+            node_bm25_upper,
+            node_count,
+            row_scores,
+            vector_weight,
+            k
+        );
+        index_close(indexRelation, AccessShareLock);
+        pfree(query);
+        pfree(node_bm25_upper);
+        pfree(row_scores);
+        funcctx->user_fctx = result;
+
+        if (get_call_result_type(fcinfo, NULL, &funcctx->tuple_desc) !=
+            TYPEFUNC_COMPOSITE)
+        {
+            ereport(ERROR, (errmsg("could not resolve result record type")));
+        }
+        BlessTupleDesc(funcctx->tuple_desc);
+        MemoryContextSwitchTo(oldcontext);
+    }
+
+    funcctx = SRF_PERCALL_SETUP();
+    result = funcctx->user_fctx;
+    if (result->pos < result->len)
+    {
+        Datum values[6];
+        bool nulls[6] = {false};
+        HeapTuple tuple;
+        size_t pos = result->pos++;
+
+        if (pos > (size_t) PG_INT32_MAX)
+        {
+            ereport(ERROR, (errmsg("BM25v result rank exceeds int4 range")));
+        }
+        values[0] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->candidates[pos].doc_id,
+            "doc_id"
+        ));
+        values[1] = Int32GetDatum((int32) pos + 1);
+        values[2] = Float4GetDatum(result->candidates[pos].score);
+        values[3] = Float4GetDatum(result->frontier_upper);
+        values[4] = Float4GetDatum(result->topk_threshold);
+        values[5] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->generation_id,
+            "generation_id"
+        ));
+        tuple = heap_form_tuple(funcctx->tuple_desc, values, nulls);
+        SRF_RETURN_NEXT(funcctx, HeapTupleGetDatum(tuple));
+    }
+
+    if (result->candidates != NULL)
+    {
+        pfree(result->candidates);
+    }
+    pfree(result);
+    funcctx->user_fctx = NULL;
+    SRF_RETURN_DONE(funcctx);
+}
+
+Datum
+psql_bm25s_bm25v_index_query_fused_explain(PG_FUNCTION_ARGS)
+{
+    FuncCallContext *funcctx;
+    psql_bm25s_bm25v_fused_state *state;
+
+    if (SRF_IS_FIRSTCALL())
+    {
+        MemoryContext oldcontext;
+        Oid index_oid = PG_GETARG_OID(0);
+        ArrayType *query_array = PG_GETARG_ARRAYTYPE_P(1);
+        ArrayType *node_upper_array = PG_GETARG_ARRAYTYPE_P(2);
+        ArrayType *row_scores_array = PG_GETARG_ARRAYTYPE_P(3);
+        float4 vector_weight = PG_GETARG_FLOAT4(4);
+        int32 k = PG_GETARG_INT32(5);
+        Relation indexRelation;
+        psql_bm25s_bm25v_index_directory_page directory;
+        psql_bm25s_bm25v_segment_view segment;
+        psql_bm25s_bm25v_loaded_shard *shards;
+        psql_bm25s_bm25v_fused_result *result;
+        uint64_t shard_count;
+        uint64_t node_count;
+        float *query;
+        float *node_bm25_upper;
+        float *row_scores;
+
+        funcctx = SRF_FIRSTCALL_INIT();
+        oldcontext = MemoryContextSwitchTo(funcctx->multi_call_memory_ctx);
+        indexRelation = index_open(index_oid, AccessShareLock);
+        psql_bm25s_bm25v_require_index_relation(indexRelation);
+        segment = psql_bm25s_bm25v_read_index_visible_segment_header(
+            indexRelation,
+            &directory
+        );
+        query = psql_bm25s_bm25v_read_query_vector(
+            query_array,
+            segment.dimensions
+        );
+        shards = psql_bm25s_bm25v_load_fused_shards(
+            indexRelation,
+            &directory,
+            &segment,
+            query,
+            &shard_count,
+            &node_count
+        );
+        psql_bm25s_bm25v_free_fused_shards(shards, shard_count);
+        node_bm25_upper = psql_bm25s_bm25v_read_real_array_exact(
+            node_upper_array,
+            node_count,
+            "node_bm25_upper"
+        );
+        row_scores = psql_bm25s_bm25v_read_real_array_exact(
+            row_scores_array,
+            segment.base_records,
+            "row_scores"
+        );
+        result = psql_bm25s_bm25v_scan_index_fused(
+            indexRelation,
+            &directory,
+            &segment,
+            query,
+            node_bm25_upper,
+            node_count,
+            row_scores,
+            vector_weight,
+            k
+        );
+        state = palloc0(sizeof(*state));
+        state->result = *result;
+        state->payload_page_count = directory.payload_page_count;
+        index_close(indexRelation, AccessShareLock);
+        pfree(query);
+        pfree(node_bm25_upper);
+        pfree(row_scores);
+        pfree(result);
+        funcctx->user_fctx = state;
+
+        if (get_call_result_type(fcinfo, NULL, &funcctx->tuple_desc) !=
+            TYPEFUNC_COMPOSITE)
+        {
+            ereport(ERROR, (errmsg("could not resolve result record type")));
+        }
+        BlessTupleDesc(funcctx->tuple_desc);
+        MemoryContextSwitchTo(oldcontext);
+    }
+
+    funcctx = SRF_PERCALL_SETUP();
+    state = funcctx->user_fctx;
+    if (!state->returned)
+    {
+        Datum values[13];
+        bool nulls[13] = {false};
+        HeapTuple tuple;
+        psql_bm25s_bm25v_fused_result *result = &state->result;
+
+        values[0] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->generation_id,
+            "generation_id"
+        ));
+        values[1] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->scored_records,
+            "scored_records"
+        ));
+        values[2] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->score_lookups,
+            "score_lookups"
+        ));
+        values[3] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->nodes_popped,
+            "nodes_popped"
+        ));
+        values[4] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->leaves_opened,
+            "leaves_opened"
+        ));
+        values[5] = Float4GetDatum(result->frontier_upper);
+        values[6] = Float4GetDatum(result->topk_threshold);
+        values[7] = CStringGetTextDatum("index-relation");
+        values[8] = CStringGetTextDatum("fused-frontier");
+        values[9] = CStringGetTextDatum(
+            result->bound_certified ?
+            "fused-bound-certified" : "all-nodes-scored"
+        );
+        values[10] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->shards_total,
+            "shards_total"
+        ));
+        values[11] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->node_upper_count,
+            "node_upper_count"
+        ));
+        values[12] = Int32GetDatum((int32) state->payload_page_count);
 
         state->returned = true;
         tuple = heap_form_tuple(funcctx->tuple_desc, values, nulls);
