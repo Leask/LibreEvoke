@@ -67,7 +67,7 @@ def reset_database(args: argparse.Namespace, dbname: str) -> None:
         WHERE datname = '{dbname}'
           AND pid <> pg_backend_pid();
         DROP DATABASE IF EXISTS {dbname};
-        CREATE DATABASE {dbname};
+        CREATE DATABASE {dbname} TEMPLATE template0;
         ''',
     )
 
@@ -354,7 +354,7 @@ def main() -> None:
         args,
         args.upgrade_db,
         "VERSION '0.2.0'",
-        "ALTER EXTENSION psql_bm25s UPDATE TO '0.4.2';",
+        "ALTER EXTENSION psql_bm25s UPDATE TO '0.4.3';",
     )
     run_relocation_guard(args)
     print('extension schema smoke passed')
