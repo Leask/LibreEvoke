@@ -249,6 +249,13 @@ for correctness oracles and diagnostic bridges, but production storage should
 evaluate term-family summaries, bounded top-N maps with safe residual bounds,
 or shard-level lexical upper metadata.
 
+A simple top-N plus residual model is not enough by itself. The 500-doc probe
+cuts compact metadata to about `8KB` at `top4` and `90KB` at `top64`, but the
+safe residual bound inflates the lexical upper badly. At `top64`, positive
+exact-bound cases still average about `12.7x` upper inflation with p95 additive
+slack around `88.5`. The final format should therefore prefer term-family or
+workload-aware upper summaries over a blind per-node top-N table.
+
 ## Field/Term-Aware Layout Implication
 
 The hybrid oracle now shows that vector-only hIVF layout is not enough for

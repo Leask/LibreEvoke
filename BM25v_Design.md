@@ -1345,6 +1345,15 @@ certificate source.
   format should test term-family upper summaries, bounded top-N entries with a
   safe residual bound, or shard-level lexical bounds before committing to full
   per-node term maps.
+- Test the simplest compression idea and record why it is not enough. A
+  per-node top-N term table plus one residual upper per field cuts storage
+  sharply (`top4` about `8KB`, `top64` about `90KB` on the 500-doc fixture),
+  but the bound becomes too loose: even `top64` has mean positive-bound ratio
+  around `12.7x` and p95 additive slack around `88.5` in raw BM25 upper space.
+  This keeps top-N residual maps as a possible fallback guard, not the main
+  source scheduler representation. The next promising path is a term-family or
+  workload-aware upper table that preserves useful query terms without paying
+  for full per-node maps.
 - Validate planner behavior.
 
 ## Open Questions

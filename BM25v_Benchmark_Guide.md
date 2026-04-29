@@ -272,6 +272,12 @@ Current implementation status:
   artifact shows that full exact node term-upper maps are a useful oracle but
   not a final storage choice: `65,189` entries across `104` nodes, roughly
   `522KB` excluding the shared vocabulary dictionary;
+- the same hybrid harness records top-N plus residual compression probes in
+  `bm25v-hivf-hybrid-scifact-bge-m3-500-lexical-upper-topn-current.json`.
+  On the 500-doc fixture, `top4` compresses to about `8KB` and `top64` to about
+  `90KB`, but the residual upper is too loose for a strong scheduler: `top64`
+  still reports about `12.7x` mean ratio when exact upper is positive and p95
+  additive slack around `88.5`;
 - `scripts/benchmark_bm25v_postgres_segment.py` records the same external
   `bytea`, and index-relation segment paths as repeatable JSON artifacts. The
   current synthetic 4096-row, 64-dim V1 run reports `success=true`: Python,

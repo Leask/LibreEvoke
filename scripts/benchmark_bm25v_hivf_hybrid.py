@@ -1797,8 +1797,103 @@ def percentile(values: list[int], quantile: float) -> float:
     return float(ordered[index])
 
 
+def percentile_float(values: list[float], quantile: float) -> float:
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    index = int(math.ceil(quantile * len(ordered))) - 1
+    index = max(0, min(index, len(ordered) - 1))
+    return float(ordered[index])
+
+
+def topn_residual_field_upper(
+    term_upper: dict[str, float],
+    tokens: tuple[str, ...],
+    top_n: int,
+) -> float:
+    if not term_upper:
+        return 0.0
+    ordered = sorted(
+        term_upper.items(),
+        key=lambda item: (-item[1], item[0]),
+    )
+    kept = dict(ordered[:top_n])
+    residual = max((value for _, value in ordered[top_n:]), default=0.0)
+    return sum(kept.get(token, residual) for token in tokens)
+
+
+def topn_residual_compression_summary(
+    trees: list[HybridTree],
+    queries: list[oracle.QuerySpec],
+    top_ns: tuple[int, ...] = (4, 8, 16, 32, 64),
+) -> list[dict[str, Any]]:
+    metadata_items = [
+        metadata
+        for tree in trees
+        for metadata in tree.metadata.values()
+    ]
+    summaries: list[dict[str, Any]] = []
+    node_count = len(metadata_items)
+
+    for top_n in top_ns:
+        additive_slack: list[float] = []
+        ratios: list[float] = []
+        false_positive_bounds = 0
+        kept_entries = 0
+
+        for metadata in metadata_items:
+            kept_entries += min(top_n, len(metadata.title_term_upper))
+            kept_entries += min(top_n, len(metadata.body_term_upper))
+            for query in queries:
+                exact = metadata_bm25_upper(metadata, query)
+                compressed = (
+                    query.title_weight * topn_residual_field_upper(
+                        metadata.title_term_upper,
+                        query.query_tokens,
+                        top_n,
+                    ) +
+                    query.body_weight * topn_residual_field_upper(
+                        metadata.body_term_upper,
+                        query.query_tokens,
+                        top_n,
+                    )
+                )
+                slack = max(0.0, compressed - exact)
+                additive_slack.append(slack)
+                if exact > 0.0:
+                    ratios.append(compressed / exact)
+                elif compressed > 0.0:
+                    false_positive_bounds += 1
+
+        compact_bytes = kept_entries * 8 + (node_count + 1) * 8
+        compact_bytes += node_count * 8
+        summaries.append({
+            'top_n_per_field': top_n,
+            'kept_entries': kept_entries,
+            'compact_u32_f32_bytes_excluding_vocab': compact_bytes,
+            'mean_additive_slack': (
+                statistics.fmean(additive_slack) if additive_slack else 0.0
+            ),
+            'p95_additive_slack': percentile_float(additive_slack, 0.95),
+            'max_additive_slack': max(additive_slack, default=0.0),
+            'mean_ratio_when_exact_positive': (
+                statistics.fmean(ratios) if ratios else 0.0
+            ),
+            'p95_ratio_when_exact_positive': percentile_float(ratios, 0.95),
+            'false_positive_bound_count': false_positive_bounds,
+            'bound_cases': node_count * len(queries),
+            'encoding_model': (
+                'top-N (term_id u32, upper f32) entries per field plus one '
+                'residual f32 per field and node'
+            ),
+        })
+
+    return summaries
+
+
 def lexical_upper_metadata_summary(
     trees: list[HybridTree],
+    queries: list[oracle.QuerySpec],
 ) -> dict[str, Any]:
     title_terms: set[str] = set()
     body_terms: set[str] = set()
@@ -1841,6 +1936,10 @@ def lexical_upper_metadata_summary(
             'entries; vocabulary dictionary is assumed to be shared with '
             'the BM25 term dictionary'
         ),
+        'topn_residual_models': topn_residual_compression_summary(
+            trees,
+            queries,
+        ),
     }
 
 
@@ -1874,7 +1973,10 @@ def run_config(
             args,
             workload_queries=queries,
         )
-        lexical_metadata_summary = lexical_upper_metadata_summary(static_trees)
+        lexical_metadata_summary = lexical_upper_metadata_summary(
+            static_trees,
+            queries,
+        )
     results: list[HybridHivfResult] = []
     metrics: list[dict[str, Any]] = []
     latencies: list[float] = []
@@ -1900,7 +2002,10 @@ def run_config(
             layout_ms = 0.0
             layout_metadata = static_layout_metadata
         if not lexical_metadata_summary:
-            lexical_metadata_summary = lexical_upper_metadata_summary(trees)
+            lexical_metadata_summary = lexical_upper_metadata_summary(
+                trees,
+                queries,
+            )
         query_layout_metadata.append(layout_metadata)
         query_layout_build_ms.append(layout_ms)
         query_tree_counts.append(len(trees))

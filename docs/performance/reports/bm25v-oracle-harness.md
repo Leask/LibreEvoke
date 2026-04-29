@@ -1573,6 +1573,11 @@ access method:
   nodes, or about `522KB` with compact `(term_id u32, upper f32)` entries
   excluding the shared vocabulary. This is too large to freeze as the final
   large-index representation without a compression or residual-bound strategy;
+- use
+  `docs/performance/data/diagnostics/bm25v-hivf-hybrid-scifact-bge-m3-500-lexical-upper-topn-current.json`
+  for the first compression probe. It shows that top-N plus residual is compact
+  but too loose: `top64` is about `90KB`, but still has about `12.7x` mean upper
+  inflation on positive exact-bound cases and p95 additive slack around `88.5`;
 - broaden standard fixture scale beyond small BEIR slices before treating the
   vector-only storage result as representative for hybrid RAG workloads;
 - treat coarse block geometry as a scheduling and maintenance hint, not as the
