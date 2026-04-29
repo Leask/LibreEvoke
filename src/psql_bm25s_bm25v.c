@@ -49,6 +49,8 @@ PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_l2_explain);
 PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_l2_explain_labels);
 PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_fused);
 PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_fused_explain);
+PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_fused_lexical);
+PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_fused_lexical_explain);
 
 #define PSQL_BM25S_BM25V_SEGMENT_MAGIC "BM25VSG1"
 #define PSQL_BM25S_BM25V_SEGMENT_HEADER_BYTES UINT32_C(128)
@@ -324,6 +326,21 @@ typedef struct psql_bm25s_bm25v_fused_state
     psql_bm25s_bm25v_fused_result result;
     uint32 payload_page_count;
 } psql_bm25s_bm25v_fused_state;
+
+static psql_bm25s_bm25v_fused_result *
+psql_bm25s_bm25v_index_query_fused_lexical_result(
+    Oid index_oid,
+    ArrayType *query_array,
+    ArrayType *query_terms_array,
+    ArrayType *row_scores_array,
+    float title_weight,
+    float body_weight,
+    float bm25_weight,
+    float vector_weight,
+    float bm25_pivot,
+    int32 k,
+    uint32 *payload_page_count_out
+);
 
 typedef struct psql_bm25s_bm25v_fused_frontier_item
 {
@@ -974,8 +991,11 @@ psql_bm25s_bm25v_validate_lexical_upper_metadata(
     uint64_t expected_labels_offset;
     uint64_t expected_postings_offset;
     uint64_t previous_posting_end = 0;
+    uint64_t previous_label_offset = 0;
+    uint64_t previous_label_bytes = 0;
     uint64_t field_term_records_bytes;
     uint64_t posting_bytes;
+    bool have_previous_label = false;
 
     if (!psql_bm25s_bm25v_range_valid(
             bytes,
@@ -1089,6 +1109,32 @@ psql_bm25s_bm25v_validate_lexical_upper_metadata(
         {
             ereport(ERROR, (errmsg("BM25v lexical upper record is invalid")));
         }
+        if (label_bytes_for_term > (uint64_t) SIZE_MAX)
+        {
+            ereport(ERROR, (errmsg("BM25v lexical upper label is too large")));
+        }
+        if (have_previous_label)
+        {
+            size_t previous_size = (size_t) previous_label_bytes;
+            size_t label_size = (size_t) label_bytes_for_term;
+            size_t common = Min(previous_size, label_size);
+            int cmp = memcmp(
+                data + offset + labels_offset + previous_label_offset,
+                data + offset + labels_offset + label_offset,
+                common
+            );
+
+            if (cmp > 0 || (cmp == 0 && previous_size >= label_size))
+            {
+                ereport(
+                    ERROR,
+                    (errmsg("BM25v lexical upper labels are not sorted"))
+                );
+            }
+        }
+        previous_label_offset = label_offset;
+        previous_label_bytes = label_bytes_for_term;
+        have_previous_label = true;
         if (!psql_bm25s_bm25v_add_u64(
                 previous_posting_end,
                 posting_count_for_term,
@@ -1105,6 +1151,102 @@ psql_bm25s_bm25v_validate_lexical_upper_metadata(
 
     *field_term_count_out = field_term_count;
     *posting_count_out = posting_count;
+}
+
+static int
+psql_bm25s_bm25v_lexical_label_cmp(
+    const uint8_t *labels,
+    uint64_t labels_bytes,
+    uint64_t label_offset,
+    uint64_t label_bytes,
+    const char *needle,
+    size_t needle_len
+)
+{
+    size_t common;
+    int result;
+
+    if (!psql_bm25s_bm25v_range_valid(labels_bytes, label_offset, label_bytes))
+    {
+        ereport(ERROR, (errmsg("BM25v lexical upper label range is invalid")));
+    }
+    if (label_bytes > (uint64_t) SIZE_MAX)
+    {
+        ereport(ERROR, (errmsg("BM25v lexical upper label is too large")));
+    }
+    common = Min((size_t) label_bytes, needle_len);
+    result = memcmp(labels + label_offset, needle, common);
+    if (result != 0)
+    {
+        return result;
+    }
+    if ((size_t) label_bytes < needle_len)
+    {
+        return -1;
+    }
+    if ((size_t) label_bytes > needle_len)
+    {
+        return 1;
+    }
+    return 0;
+}
+
+static bool
+psql_bm25s_bm25v_lexical_upper_find_label(
+    const uint8_t *metadata,
+    uint64_t field_term_count,
+    uint64_t labels_offset,
+    uint64_t labels_bytes,
+    const char *label,
+    uint64_t *posting_offset_out,
+    uint64_t *posting_count_out
+)
+{
+    uint64_t low = 0;
+    uint64_t high = field_term_count;
+    size_t label_len = strlen(label);
+
+    while (low < high)
+    {
+        uint64_t mid = low + ((high - low) / 2);
+        uint64_t record_offset =
+            PSQL_BM25S_BM25V_LEXICAL_UPPER_HEADER_BYTES +
+            mid * PSQL_BM25S_BM25V_LEXICAL_UPPER_FIELD_TERM_BYTES;
+        uint64_t label_offset = psql_bm25s_bm25v_read_u64_le(
+            metadata + record_offset
+        );
+        uint64_t label_bytes_for_term = psql_bm25s_bm25v_read_u64_le(
+            metadata + record_offset + 8
+        );
+        int cmp = psql_bm25s_bm25v_lexical_label_cmp(
+            metadata + labels_offset,
+            labels_bytes,
+            label_offset,
+            label_bytes_for_term,
+            label,
+            label_len
+        );
+
+        if (cmp == 0)
+        {
+            *posting_offset_out = psql_bm25s_bm25v_read_u64_le(
+                metadata + record_offset + 16
+            );
+            *posting_count_out = psql_bm25s_bm25v_read_u64_le(
+                metadata + record_offset + 24
+            );
+            return true;
+        }
+        if (cmp < 0)
+        {
+            low = mid + 1;
+        }
+        else
+        {
+            high = mid;
+        }
+    }
+    return false;
 }
 
 static void
@@ -3239,6 +3381,19 @@ psql_bm25s_bm25v_read_query_labels(ArrayType *array, int *label_count_out)
     return labels;
 }
 
+static void
+psql_bm25s_bm25v_free_cstrings(char **values, int count)
+{
+    for (int i = 0; i < count; i++)
+    {
+        pfree(values[i]);
+    }
+    if (values != NULL)
+    {
+        pfree(values);
+    }
+}
+
 static bool
 psql_bm25s_bm25v_label_matches(
     const char *label,
@@ -4566,6 +4721,20 @@ psql_bm25s_bm25v_scan_l2_index_stream(
 }
 
 static float
+psql_bm25s_bm25v_fixed_bm25_norm(float value, float pivot)
+{
+    if (!isfinite(value) || value <= 0.0f)
+    {
+        return 0.0f;
+    }
+    if (!isfinite(pivot) || pivot <= 0.0f)
+    {
+        ereport(ERROR, (errmsg("bm25_pivot must be a positive finite value")));
+    }
+    return value / (value + pivot);
+}
+
+static float
 psql_bm25s_bm25v_fixed_vector_norm_l2(float distance)
 {
     if (!isfinite(distance))
@@ -4897,6 +5066,245 @@ psql_bm25s_bm25v_loaded_hivf_node_fused_upper(
 
     return node_bm25_upper[node_upper_offset + node_id] +
         vector_weight * psql_bm25s_bm25v_fixed_vector_norm_l2(lower);
+}
+
+static void
+psql_bm25s_bm25v_apply_lexical_upper_label(
+    const uint8_t *metadata,
+    uint64_t field_term_count,
+    uint64_t labels_offset,
+    uint64_t labels_bytes,
+    uint64_t postings_offset,
+    const char *label,
+    float field_weight,
+    uint64_t node_count,
+    float *raw_node_upper
+)
+{
+    uint64_t posting_offset;
+    uint64_t posting_count;
+
+    if (field_weight == 0.0f ||
+        !psql_bm25s_bm25v_lexical_upper_find_label(
+            metadata,
+            field_term_count,
+            labels_offset,
+            labels_bytes,
+            label,
+            &posting_offset,
+            &posting_count))
+    {
+        return;
+    }
+
+    for (uint64_t index = 0; index < posting_count; index++)
+    {
+        uint64_t offset = postings_offset +
+            (posting_offset + index) *
+            PSQL_BM25S_BM25V_LEXICAL_UPPER_POSTING_BYTES;
+        uint32_t node_id = psql_bm25s_bm25v_read_u32_le(metadata + offset);
+        float upper = psql_bm25s_bm25v_read_f32_le(metadata + offset + 4);
+
+        if ((uint64_t) node_id >= node_count)
+        {
+            ereport(ERROR, (errmsg("BM25v lexical upper node id is invalid")));
+        }
+        if (!isfinite(upper) || upper < 0.0f)
+        {
+            ereport(ERROR, (errmsg("BM25v lexical upper score is invalid")));
+        }
+        raw_node_upper[node_id] += field_weight * upper;
+    }
+}
+
+static void
+psql_bm25s_bm25v_apply_lexical_upper_term(
+    const uint8_t *metadata,
+    uint64_t field_term_count,
+    uint64_t labels_offset,
+    uint64_t labels_bytes,
+    uint64_t postings_offset,
+    const char *prefix,
+    const char *term,
+    float field_weight,
+    uint64_t node_count,
+    float *raw_node_upper
+)
+{
+    char *label;
+
+    if (field_weight == 0.0f)
+    {
+        return;
+    }
+    label = psprintf("%s%s", prefix, term);
+    psql_bm25s_bm25v_apply_lexical_upper_label(
+        metadata,
+        field_term_count,
+        labels_offset,
+        labels_bytes,
+        postings_offset,
+        label,
+        field_weight,
+        node_count,
+        raw_node_upper
+    );
+    pfree(label);
+}
+
+static float *
+psql_bm25s_bm25v_read_lexical_node_upper(
+    Relation indexRelation,
+    const psql_bm25s_bm25v_index_directory_page *directory,
+    const psql_bm25s_bm25v_segment_view *segment,
+    char **query_terms,
+    int query_term_count,
+    float title_weight,
+    float body_weight,
+    float bm25_weight,
+    float bm25_pivot,
+    uint64_t node_count
+)
+{
+    uint8_t header[PSQL_BM25S_BM25V_SHARD_FOREST_HEADER_BYTES];
+    uint64_t lexical_upper_offset;
+    uint64_t lexical_upper_bytes;
+    uint64_t lexical_upper_global_offset;
+    uint64_t field_term_count;
+    uint64_t posting_count;
+    uint64_t labels_offset;
+    uint64_t labels_bytes;
+    uint64_t postings_offset;
+    uint64_t node_upper_bytes;
+    uint8_t *metadata;
+    float *raw_node_upper;
+    float *node_upper;
+
+    if (query_term_count < 0)
+    {
+        ereport(ERROR, (errmsg("query_terms length is invalid")));
+    }
+    if (!isfinite(title_weight) || !isfinite(body_weight) ||
+        !isfinite(bm25_weight))
+    {
+        ereport(ERROR, (errmsg("BM25v lexical weights must be finite")));
+    }
+    if (title_weight < 0.0f || body_weight < 0.0f || bm25_weight < 0.0f)
+    {
+        ereport(ERROR, (errmsg("BM25v lexical weights must be non-negative")));
+    }
+    if (!psql_bm25s_bm25v_has_shard_forest_metadata(segment))
+    {
+        ereport(ERROR, (errmsg("BM25v lexical fused query requires BM25VF1")));
+    }
+    if (segment->shard_forest_metadata_bytes <
+        PSQL_BM25S_BM25V_SHARD_FOREST_HEADER_BYTES)
+    {
+        ereport(ERROR, (errmsg("BM25v shard forest metadata is too small")));
+    }
+
+    psql_bm25s_bm25v_read_index_range(
+        indexRelation,
+        directory,
+        segment->shard_forest_metadata_offset,
+        PSQL_BM25S_BM25V_SHARD_FOREST_HEADER_BYTES,
+        header
+    );
+    lexical_upper_offset = psql_bm25s_bm25v_read_u64_le(header + 88);
+    if (lexical_upper_offset == 0)
+    {
+        ereport(ERROR, (errmsg("BM25v generation has no BM25VL1 trailer")));
+    }
+    if (lexical_upper_offset > segment->shard_forest_metadata_bytes)
+    {
+        ereport(ERROR, (errmsg("BM25v lexical upper range is invalid")));
+    }
+    lexical_upper_bytes =
+        segment->shard_forest_metadata_bytes - lexical_upper_offset;
+    if (!psql_bm25s_bm25v_range_valid(
+            segment->shard_forest_metadata_bytes,
+            lexical_upper_offset,
+            lexical_upper_bytes) ||
+        !psql_bm25s_bm25v_add_u64(
+            segment->shard_forest_metadata_offset,
+            lexical_upper_offset,
+            &lexical_upper_global_offset))
+    {
+        ereport(ERROR, (errmsg("BM25v lexical upper range is invalid")));
+    }
+    metadata = psql_bm25s_bm25v_read_index_range_alloc(
+        indexRelation,
+        directory,
+        lexical_upper_global_offset,
+        lexical_upper_bytes,
+        "BM25v lexical upper metadata"
+    );
+    psql_bm25s_bm25v_validate_lexical_upper_metadata(
+        metadata,
+        0,
+        lexical_upper_bytes,
+        &field_term_count,
+        &posting_count
+    );
+    (void) posting_count;
+    labels_offset = psql_bm25s_bm25v_read_u64_le(metadata + 48);
+    labels_bytes = psql_bm25s_bm25v_read_u64_le(metadata + 56);
+    postings_offset = psql_bm25s_bm25v_read_u64_le(metadata + 64);
+    if (!psql_bm25s_bm25v_mul_u64(
+            node_count,
+            sizeof(*raw_node_upper),
+            &node_upper_bytes))
+    {
+        pfree(metadata);
+        ereport(ERROR, (errmsg("BM25v lexical node upper bytes overflow")));
+    }
+
+    raw_node_upper = palloc0(psql_bm25s_bm25v_alloc_size(
+        node_upper_bytes,
+        "BM25v lexical raw node upper"
+    ));
+    node_upper = palloc0(psql_bm25s_bm25v_alloc_size(
+        node_upper_bytes,
+        "BM25v lexical node upper"
+    ));
+    for (int term_index = 0; term_index < query_term_count; term_index++)
+    {
+        psql_bm25s_bm25v_apply_lexical_upper_term(
+            metadata,
+            field_term_count,
+            labels_offset,
+            labels_bytes,
+            postings_offset,
+            "title:",
+            query_terms[term_index],
+            title_weight,
+            node_count,
+            raw_node_upper
+        );
+        psql_bm25s_bm25v_apply_lexical_upper_term(
+            metadata,
+            field_term_count,
+            labels_offset,
+            labels_bytes,
+            postings_offset,
+            "body:",
+            query_terms[term_index],
+            body_weight,
+            node_count,
+            raw_node_upper
+        );
+    }
+    for (uint64_t node = 0; node < node_count; node++)
+    {
+        node_upper[node] = bm25_weight * psql_bm25s_bm25v_fixed_bm25_norm(
+            raw_node_upper[node],
+            bm25_pivot
+        );
+    }
+
+    pfree(raw_node_upper);
+    pfree(metadata);
+    return node_upper;
 }
 
 static void
@@ -5577,6 +5985,203 @@ psql_bm25s_bm25v_segment_inspect(PG_FUNCTION_ARGS)
         SRF_RETURN_NEXT(funcctx, HeapTupleGetDatum(tuple));
     }
 
+    pfree(state);
+    funcctx->user_fctx = NULL;
+    SRF_RETURN_DONE(funcctx);
+}
+
+Datum
+psql_bm25s_bm25v_index_query_fused_lexical(PG_FUNCTION_ARGS)
+{
+    FuncCallContext *funcctx;
+    psql_bm25s_bm25v_fused_result *result;
+
+    if (SRF_IS_FIRSTCALL())
+    {
+        MemoryContext oldcontext;
+        Oid index_oid = PG_GETARG_OID(0);
+        ArrayType *query_array = PG_GETARG_ARRAYTYPE_P(1);
+        ArrayType *query_terms_array = PG_GETARG_ARRAYTYPE_P(2);
+        ArrayType *row_scores_array = PG_GETARG_ARRAYTYPE_P(3);
+        float4 title_weight = PG_GETARG_FLOAT4(4);
+        float4 body_weight = PG_GETARG_FLOAT4(5);
+        float4 bm25_weight = PG_GETARG_FLOAT4(6);
+        float4 vector_weight = PG_GETARG_FLOAT4(7);
+        float4 bm25_pivot = PG_GETARG_FLOAT4(8);
+        int32 k = PG_GETARG_INT32(9);
+
+        funcctx = SRF_FIRSTCALL_INIT();
+        oldcontext = MemoryContextSwitchTo(funcctx->multi_call_memory_ctx);
+        result = psql_bm25s_bm25v_index_query_fused_lexical_result(
+            index_oid,
+            query_array,
+            query_terms_array,
+            row_scores_array,
+            title_weight,
+            body_weight,
+            bm25_weight,
+            vector_weight,
+            bm25_pivot,
+            k,
+            NULL
+        );
+        funcctx->user_fctx = result;
+
+        if (get_call_result_type(fcinfo, NULL, &funcctx->tuple_desc) !=
+            TYPEFUNC_COMPOSITE)
+        {
+            ereport(ERROR, (errmsg("could not resolve result record type")));
+        }
+        BlessTupleDesc(funcctx->tuple_desc);
+        MemoryContextSwitchTo(oldcontext);
+    }
+
+    funcctx = SRF_PERCALL_SETUP();
+    result = funcctx->user_fctx;
+    if (result->pos < result->len)
+    {
+        Datum values[6];
+        bool nulls[6] = {false};
+        HeapTuple tuple;
+        size_t pos = result->pos++;
+
+        if (pos > (size_t) PG_INT32_MAX)
+        {
+            ereport(ERROR, (errmsg("BM25v result rank exceeds int4 range")));
+        }
+        values[0] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->candidates[pos].doc_id,
+            "doc_id"
+        ));
+        values[1] = Int32GetDatum((int32) pos + 1);
+        values[2] = Float4GetDatum(result->candidates[pos].score);
+        values[3] = Float4GetDatum(result->frontier_upper);
+        values[4] = Float4GetDatum(result->topk_threshold);
+        values[5] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->generation_id,
+            "generation_id"
+        ));
+        tuple = heap_form_tuple(funcctx->tuple_desc, values, nulls);
+        SRF_RETURN_NEXT(funcctx, HeapTupleGetDatum(tuple));
+    }
+
+    if (result->candidates != NULL)
+    {
+        pfree(result->candidates);
+    }
+    pfree(result);
+    funcctx->user_fctx = NULL;
+    SRF_RETURN_DONE(funcctx);
+}
+
+Datum
+psql_bm25s_bm25v_index_query_fused_lexical_explain(PG_FUNCTION_ARGS)
+{
+    FuncCallContext *funcctx;
+    psql_bm25s_bm25v_fused_state *state;
+
+    if (SRF_IS_FIRSTCALL())
+    {
+        MemoryContext oldcontext;
+        Oid index_oid = PG_GETARG_OID(0);
+        ArrayType *query_array = PG_GETARG_ARRAYTYPE_P(1);
+        ArrayType *query_terms_array = PG_GETARG_ARRAYTYPE_P(2);
+        ArrayType *row_scores_array = PG_GETARG_ARRAYTYPE_P(3);
+        float4 title_weight = PG_GETARG_FLOAT4(4);
+        float4 body_weight = PG_GETARG_FLOAT4(5);
+        float4 bm25_weight = PG_GETARG_FLOAT4(6);
+        float4 vector_weight = PG_GETARG_FLOAT4(7);
+        float4 bm25_pivot = PG_GETARG_FLOAT4(8);
+        int32 k = PG_GETARG_INT32(9);
+        uint32 payload_page_count = 0;
+        psql_bm25s_bm25v_fused_result *result;
+
+        funcctx = SRF_FIRSTCALL_INIT();
+        oldcontext = MemoryContextSwitchTo(funcctx->multi_call_memory_ctx);
+        result = psql_bm25s_bm25v_index_query_fused_lexical_result(
+            index_oid,
+            query_array,
+            query_terms_array,
+            row_scores_array,
+            title_weight,
+            body_weight,
+            bm25_weight,
+            vector_weight,
+            bm25_pivot,
+            k,
+            &payload_page_count
+        );
+        state = palloc0(sizeof(*state));
+        state->result = *result;
+        state->payload_page_count = payload_page_count;
+        pfree(result);
+        funcctx->user_fctx = state;
+
+        if (get_call_result_type(fcinfo, NULL, &funcctx->tuple_desc) !=
+            TYPEFUNC_COMPOSITE)
+        {
+            ereport(ERROR, (errmsg("could not resolve result record type")));
+        }
+        BlessTupleDesc(funcctx->tuple_desc);
+        MemoryContextSwitchTo(oldcontext);
+    }
+
+    funcctx = SRF_PERCALL_SETUP();
+    state = funcctx->user_fctx;
+    if (!state->returned)
+    {
+        Datum values[13];
+        bool nulls[13] = {false};
+        HeapTuple tuple;
+        psql_bm25s_bm25v_fused_result *result = &state->result;
+
+        values[0] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->generation_id,
+            "generation_id"
+        ));
+        values[1] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->scored_records,
+            "scored_records"
+        ));
+        values[2] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->score_lookups,
+            "score_lookups"
+        ));
+        values[3] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->nodes_popped,
+            "nodes_popped"
+        ));
+        values[4] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->leaves_opened,
+            "leaves_opened"
+        ));
+        values[5] = Float4GetDatum(result->frontier_upper);
+        values[6] = Float4GetDatum(result->topk_threshold);
+        values[7] = CStringGetTextDatum("index-relation");
+        values[8] = CStringGetTextDatum("fused-frontier-lexical-upper");
+        values[9] = CStringGetTextDatum(
+            result->bound_certified ?
+            "fused-bound-certified" : "all-nodes-scored"
+        );
+        values[10] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->shards_total,
+            "shards_total"
+        ));
+        values[11] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->node_upper_count,
+            "node_upper_count"
+        ));
+        values[12] = Int32GetDatum((int32) state->payload_page_count);
+
+        state->returned = true;
+        tuple = heap_form_tuple(funcctx->tuple_desc, values, nulls);
+        SRF_RETURN_NEXT(funcctx, HeapTupleGetDatum(tuple));
+    }
+
+    if (state->result.candidates != NULL)
+    {
+        pfree(state->result.candidates);
+    }
     pfree(state);
     funcctx->user_fctx = NULL;
     SRF_RETURN_DONE(funcctx);
@@ -7268,6 +7873,97 @@ psql_bm25s_bm25v_index_query_l2_explain_labels(PG_FUNCTION_ARGS)
     pfree(state);
     funcctx->user_fctx = NULL;
     SRF_RETURN_DONE(funcctx);
+}
+
+static psql_bm25s_bm25v_fused_result *
+psql_bm25s_bm25v_index_query_fused_lexical_result(
+    Oid index_oid,
+    ArrayType *query_array,
+    ArrayType *query_terms_array,
+    ArrayType *row_scores_array,
+    float title_weight,
+    float body_weight,
+    float bm25_weight,
+    float vector_weight,
+    float bm25_pivot,
+    int32 k,
+    uint32 *payload_page_count_out
+)
+{
+    Relation indexRelation;
+    psql_bm25s_bm25v_index_directory_page directory;
+    psql_bm25s_bm25v_segment_view segment;
+    psql_bm25s_bm25v_loaded_shard *shards;
+    psql_bm25s_bm25v_fused_result *result;
+    uint64_t shard_count;
+    uint64_t node_count;
+    float *query;
+    float *node_bm25_upper;
+    float *row_scores;
+    char **query_terms;
+    int query_term_count = 0;
+
+    indexRelation = index_open(index_oid, AccessShareLock);
+    psql_bm25s_bm25v_require_index_relation(indexRelation);
+    segment = psql_bm25s_bm25v_read_index_visible_segment_header(
+        indexRelation,
+        &directory
+    );
+    query = psql_bm25s_bm25v_read_query_vector(
+        query_array,
+        segment.dimensions
+    );
+    query_terms = psql_bm25s_bm25v_read_query_labels(
+        query_terms_array,
+        &query_term_count
+    );
+    shards = psql_bm25s_bm25v_load_fused_shards(
+        indexRelation,
+        &directory,
+        &segment,
+        query,
+        &shard_count,
+        &node_count
+    );
+    psql_bm25s_bm25v_free_fused_shards(shards, shard_count);
+    node_bm25_upper = psql_bm25s_bm25v_read_lexical_node_upper(
+        indexRelation,
+        &directory,
+        &segment,
+        query_terms,
+        query_term_count,
+        title_weight,
+        body_weight,
+        bm25_weight,
+        bm25_pivot,
+        node_count
+    );
+    row_scores = psql_bm25s_bm25v_read_real_array_exact(
+        row_scores_array,
+        segment.base_records,
+        "row_scores"
+    );
+    result = psql_bm25s_bm25v_scan_index_fused(
+        indexRelation,
+        &directory,
+        &segment,
+        query,
+        node_bm25_upper,
+        node_count,
+        row_scores,
+        vector_weight,
+        k
+    );
+    if (payload_page_count_out != NULL)
+    {
+        *payload_page_count_out = directory.payload_page_count;
+    }
+    index_close(indexRelation, AccessShareLock);
+    pfree(query);
+    psql_bm25s_bm25v_free_cstrings(query_terms, query_term_count);
+    pfree(node_bm25_upper);
+    pfree(row_scores);
+    return result;
 }
 
 Datum

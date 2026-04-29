@@ -1428,6 +1428,12 @@ certificate source.
   first, then teach C/PostgreSQL to derive query-local `node_bm25_upper` from
   it. The current fixed-width trailer is about `1.13MB`, so storage compression
   remains open.
+- Teach the PostgreSQL fused diagnostic to consume that generation-local
+  lexical upper metadata. `psql_bm25s_bm25v_index_query_fused_lexical(...)`
+  derives per-node BM25 upper bounds from `BM25VL1` for the query's `title:`
+  and `body:` terms, then runs the existing exact fused frontier. Exact row
+  scores are still supplied externally, so this stage proves executor-owned
+  upper-bound derivation without yet changing final ranking-score ownership.
 - Validate planner behavior.
 
 ## Open Questions

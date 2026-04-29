@@ -263,23 +263,26 @@ payload. Synthetic parity tests include a prunable two-block fixture that must
 skip exactly one block before the implementation can be considered valid.
 
 The current fused-frontier implementation is still a diagnostic bridge, not the
-final user-facing BM25v query contract. `psql_bm25s_bm25v_index_query_fused(...)`
-and `psql_bm25s_bm25v_index_query_fused_explain(...)` reuse the index-relation
-generation, shard-forest metadata, and hIVF node geometry, but the benchmark
+final user-facing BM25v query contract.
+`psql_bm25s_bm25v_index_query_fused(...)` and
+`psql_bm25s_bm25v_index_query_fused_explain(...)` reuse the index-relation
+generation, shard-forest metadata, and hIVF node geometry, while the caller
 passes query-local `node_bm25_upper` and exact `row_scores` arrays explicitly.
-That keeps ranking correctness controlled by the oracle while proving that the
-PostgreSQL-owned generation can execute a fused BM25/vector frontier and stop
-on a fused upper-bound certificate. The next production step is to store or
-derive these query-local lexical upper inputs from real BM25v generation
-metadata instead of passing them as arrays.
+`psql_bm25s_bm25v_index_query_fused_lexical(...)` and its explain variant move
+one step closer to the intended generation-owned path: they derive the
+query-local node BM25 upper bounds from the visible generation's `BM25VL1`
+lexical-upper trailer for `title:` and `body:` query terms. Exact per-row fused
+scores are still supplied by the oracle, which keeps ranking correctness
+controlled while proving that PostgreSQL-owned generation metadata can feed a
+certified fused BM25/vector frontier.
 
 The repeatable benchmark bridge lives behind
 `scripts/benchmark_bm25v_postgres_segment.py --index-fused-diagnostic`. The
 flag keeps the default L2 benchmark unchanged, but additionally derives exact
 row scores and per-node BM25 upper bounds for the fixture and calls the
-index-relation fused API. The current SciFact+BGE-M3 500-doc field/term-family
-run returns the exact fused top-10 and certifies after scoring `408 / 500`
-rows. This is a storage-path proof, not a final SQL surface.
+index-relation fused API. The current index-relation smoke also checks that a
+generation-local `BM25VL1` trailer produces the same frontier as the explicit
+upper-array diagnostic. This is a storage-path proof, not a final SQL surface.
 
 The first exact lexical-upper footprint check argues against blindly embedding
 full per-node term maps as the final format. On the SciFact+BGE-M3 500-doc

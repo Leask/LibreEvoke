@@ -257,7 +257,10 @@ Current implementation status:
   `psql_bm25s_bm25v_index_query_fused(...)` and
   `psql_bm25s_bm25v_index_query_fused_explain(...)`. The test supplies
   explicit `node_bm25_upper` and exact `row_scores`, proves exact top-k order,
-  and requires fused-bound certification after opening only the near shard;
+  and requires fused-bound certification after opening only the near shard.
+  It also publishes a `BM25VL1` lexical-upper trailer and verifies that
+  `psql_bm25s_bm25v_index_query_fused_lexical(...)` derives the same per-node
+  upper bounds from generation metadata;
 - `scripts/benchmark_bm25v_postgres_segment.py` can now run the same
   index-relation fused-frontier diagnostic with `--index-fused-diagnostic`.
   This flag does not change the default L2 benchmark path. It derives exact

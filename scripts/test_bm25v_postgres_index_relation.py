@@ -207,6 +207,9 @@ def build_prunable_shard_forest_segment_bytes(
         },
         leaf_contiguous=True,
     )
+    lexical_upper_metadata = segment_format.pack_lexical_upper_metadata({
+        'title:alpha': [(0, 1.0), (1, 0.5)],
+    })
     forest_metadata = segment_format.pack_shard_forest_metadata(
         [
             {
@@ -234,6 +237,7 @@ def build_prunable_shard_forest_segment_bytes(
             'selection_reason': 'sql_shard_selector_test',
             'active_documents': local_docs,
         },
+        lexical_upper_metadata=lexical_upper_metadata,
     )
     segment_path = root / (
         f'prunable-shard-forest-generation-{generation_id}.bm25vseg'
@@ -509,6 +513,7 @@ def assert_index_fused_frontier_query(
     local_docs: int,
 ) -> None:
     row_scores = prunable_shard_fused_scores(local_docs)
+    node_upper = [1.0 / 9.0, 0.5 / 8.5]
     expected_doc_ids = [
         doc_id
         for doc_id, _ in sorted(
@@ -523,14 +528,14 @@ def assert_index_fused_frontier_query(
         FROM psql_bm25s_bm25v_index_query_fused(
             'bm25v_index_storage_idx'::regclass,
             %s::real[],
-            ARRAY[0.0, 0.0]::real[],
+            %s::real[],
             %s::real[],
             1.0,
             %s
         )
         ORDER BY rank
         """,
-        (list(query), row_scores, k),
+        (list(query), node_upper, row_scores, k),
     )
     rows = cur.fetchall()
     actual_doc_ids = [int(row[0]) for row in rows]
@@ -553,13 +558,13 @@ def assert_index_fused_frontier_query(
         FROM psql_bm25s_bm25v_index_query_fused_explain(
             'bm25v_index_storage_idx'::regclass,
             %s::real[],
-            ARRAY[0.0, 0.0]::real[],
+            %s::real[],
             %s::real[],
             1.0,
             %s
         )
         """,
-        (list(query), row_scores, k),
+        (list(query), node_upper, row_scores, k),
     )
     explain = cur.fetchone()
     if explain is None:
@@ -584,6 +589,64 @@ def assert_index_fused_frontier_query(
         node_upper_count != 2
     ):
         raise AssertionError(f'unexpected fused frontier explain: {explain!r}')
+
+    cur.execute(
+        """
+        SELECT doc_id, rank, score
+        FROM psql_bm25s_bm25v_index_query_fused_lexical(
+            'bm25v_index_storage_idx'::regclass,
+            %s::real[],
+            ARRAY['alpha']::text[],
+            %s::real[],
+            1.0,
+            0.0,
+            1.0,
+            1.0,
+            8.0,
+            %s
+        )
+        ORDER BY rank
+        """,
+        (list(query), row_scores, k),
+    )
+    lexical_rows = cur.fetchall()
+    if lexical_rows != rows:
+        raise AssertionError(
+            'lexical fused frontier differs from explicit upper array: '
+            f'{lexical_rows!r} != {rows!r}'
+        )
+
+    cur.execute(
+        """
+        SELECT
+            scored_records,
+            score_lookups,
+            nodes_popped,
+            leaves_opened,
+            stop_reason,
+            shards_total,
+            node_upper_count
+        FROM psql_bm25s_bm25v_index_query_fused_lexical_explain(
+            'bm25v_index_storage_idx'::regclass,
+            %s::real[],
+            ARRAY['alpha']::text[],
+            %s::real[],
+            1.0,
+            0.0,
+            1.0,
+            1.0,
+            8.0,
+            %s
+        )
+        """,
+        (list(query), row_scores, k),
+    )
+    lexical_explain = cur.fetchone()
+    if lexical_explain != explain:
+        raise AssertionError(
+            'lexical fused explain differs from explicit upper array: '
+            f'{lexical_explain!r} != {explain!r}'
+        )
 
 
 def inspect_pages(cur: psycopg.Cursor[Any]) -> int:
