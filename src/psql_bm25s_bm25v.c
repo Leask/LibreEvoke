@@ -1842,6 +1842,41 @@ psql_bm25s_bm25v_leaf_range_cmp(const void *left, const void *right)
     return 0;
 }
 
+static int
+psql_bm25s_bm25v_leaf_candidate_lower_cmp(
+    const void *left,
+    const void *right
+)
+{
+    const psql_bm25s_bm25v_leaf_range *a = left;
+    const psql_bm25s_bm25v_leaf_range *b = right;
+
+    if (a->has_candidate_lower != b->has_candidate_lower)
+    {
+        return a->has_candidate_lower ? -1 : 1;
+    }
+    if (a->has_candidate_lower && b->has_candidate_lower)
+    {
+        if (a->candidate_lower < b->candidate_lower)
+        {
+            return -1;
+        }
+        if (a->candidate_lower > b->candidate_lower)
+        {
+            return 1;
+        }
+    }
+    if (a->lower < b->lower)
+    {
+        return -1;
+    }
+    if (a->lower > b->lower)
+    {
+        return 1;
+    }
+    return psql_bm25s_bm25v_leaf_range_cmp(left, right);
+}
+
 static bool
 psql_bm25s_bm25v_read_index_hivf_leaf_ranges(
     Relation indexRelation,
@@ -3369,6 +3404,118 @@ psql_bm25s_bm25v_stream_buffer_size(
     return psql_bm25s_bm25v_alloc_size(bytes, field_name);
 }
 
+static void
+psql_bm25s_bm25v_scan_l2_index_stream_upper_range(
+    Relation indexRelation,
+    const psql_bm25s_bm25v_index_directory_page *directory,
+    psql_bm25s_bm25v_segment_view *segment,
+    psql_bm25s_bm25v_query_result *result,
+    float *topk,
+    size_t *topk_count,
+    size_t k,
+    size_t records,
+    size_t dimensions,
+    size_t stride,
+    size_t chunk_records,
+    uint8_t *block_metadata,
+    uint64_t block_metadata_stride,
+    float *mins,
+    float *steps,
+    float *errors,
+    uint8_t *codes,
+    const float *query,
+    size_t range_start,
+    size_t range_end
+)
+{
+    for (size_t base = range_start; base < range_end;)
+    {
+        size_t block_index = base / chunk_records;
+        size_t count = Min(chunk_records, range_end - base);
+        const uint8_t *metadata = block_metadata == NULL ? NULL :
+            block_metadata + (block_index * block_metadata_stride);
+        uint64_t errors_offset;
+        uint64_t codes_offset;
+
+        if (block_metadata != NULL)
+        {
+            size_t block_end = Min(
+                records,
+                (block_index + 1) * chunk_records
+            );
+
+            count = Min(count, block_end - base);
+        }
+        errors_offset = psql_bm25s_bm25v_record_offset(
+            segment->errors_offset,
+            base,
+            sizeof(float),
+            "errors"
+        );
+        codes_offset = psql_bm25s_bm25v_record_offset(
+            segment->codes_offset,
+            base,
+            stride,
+            "codes"
+        );
+
+        if (metadata != NULL && *topk_count == k)
+        {
+            float gate = psql_bm25s_bm25v_topk_upper_gate(topk, *topk_count);
+            float block_min_upper = psql_bm25s_bm25v_block_min_upper_lower(
+                metadata,
+                mins,
+                steps,
+                query,
+                dimensions
+            );
+
+            if (block_min_upper > gate)
+            {
+                base += count;
+                continue;
+            }
+        }
+
+        psql_bm25s_bm25v_read_index_range(
+            indexRelation,
+            directory,
+            errors_offset,
+            (uint64_t) count * sizeof(float),
+            errors
+        );
+        psql_bm25s_bm25v_read_index_range(
+            indexRelation,
+            directory,
+            codes_offset,
+            (uint64_t) count * stride,
+            codes
+        );
+        result->compressed_bytes_scanned += (uint64_t) count * stride;
+
+        for (size_t i = 0; i < count; i++)
+        {
+            const uint8_t *code = codes + (i * stride);
+            float approx = psql_bm25s_bm25v_l2_code(
+                code,
+                mins,
+                steps,
+                query,
+                dimensions
+            );
+            float upper = approx + errors[i];
+
+            psql_bm25s_bm25v_topk_upper_push(
+                topk,
+                topk_count,
+                k,
+                upper
+            );
+        }
+        base += count;
+    }
+}
+
 static bool
 psql_bm25s_bm25v_scan_l2_index_stream_lower_range(
     Relation indexRelation,
@@ -3725,88 +3872,114 @@ psql_bm25s_bm25v_scan_l2_index_stream(
             continue;
         }
 
-        for (size_t base = range_start; base < range_end;)
+        if (has_shard_ranges && range->hivf_bytes > 0)
         {
-            size_t block_index = base / chunk_records;
-            size_t count = Min(chunk_records, range_end - base);
-            const uint8_t *metadata = block_metadata == NULL ? NULL :
-                block_metadata + (block_index * block_metadata_stride);
-            uint64_t errors_offset;
-            uint64_t codes_offset;
-            size_t i;
-
-            if (block_metadata != NULL)
-            {
-                size_t block_end = Min(
-                    records,
-                    (block_index + 1) * chunk_records
-                );
-
-                count = Min(count, block_end - base);
-            }
-            errors_offset = psql_bm25s_bm25v_record_offset(
-                segment->errors_offset,
-                base,
-                sizeof(float),
-                "errors"
-            );
-            codes_offset = psql_bm25s_bm25v_record_offset(
-                segment->codes_offset,
-                base,
-                stride,
-                "codes"
-            );
-
-            if (metadata != NULL && topk_count == k)
-            {
-                float gate = psql_bm25s_bm25v_topk_upper_gate(topk, topk_count);
-                float block_min_upper = psql_bm25s_bm25v_block_min_upper_lower(
-                    metadata,
+            psql_bm25s_bm25v_leaf_ranges leaf_ranges;
+            bool has_leaf_ranges =
+                psql_bm25s_bm25v_read_index_hivf_leaf_ranges(
+                    indexRelation,
+                    directory,
+                    segment,
+                    segment->shard_forest_metadata_offset,
+                    segment->shard_forest_metadata_bytes,
+                    range,
                     mins,
                     steps,
                     query,
-                    dimensions
+                    dimensions,
+                    &leaf_ranges
                 );
+            bool has_candidate_lower = false;
 
-                if (block_min_upper > gate)
+            if (has_leaf_ranges)
+            {
+                for (size_t leaf_index = 0; leaf_index < leaf_ranges.count;
+                    leaf_index++)
                 {
-                    base += count;
-                    continue;
+                    if (leaf_ranges.ranges[leaf_index].has_candidate_lower)
+                    {
+                        has_candidate_lower = true;
+                        break;
+                    }
                 }
             }
-
-            psql_bm25s_bm25v_read_index_range(
-                indexRelation,
-                directory,
-                errors_offset,
-                (uint64_t) count * sizeof(float),
-                errors
-            );
-            psql_bm25s_bm25v_read_index_range(
-                indexRelation,
-                directory,
-                codes_offset,
-                (uint64_t) count * stride,
-                codes
-            );
-            result->compressed_bytes_scanned += (uint64_t) count * stride;
-
-            for (i = 0; i < count; i++)
+            if (has_leaf_ranges && has_candidate_lower)
             {
-                const uint8_t *code = codes + (i * stride);
-                float approx = psql_bm25s_bm25v_l2_code(
-                    code,
-                    mins,
-                    steps,
-                    query,
-                    dimensions
+                qsort(
+                    leaf_ranges.ranges,
+                    leaf_ranges.count,
+                    sizeof(*leaf_ranges.ranges),
+                    psql_bm25s_bm25v_leaf_candidate_lower_cmp
                 );
-                float upper = approx + errors[i];
+                for (size_t leaf_index = 0; leaf_index < leaf_ranges.count;
+                    leaf_index++)
+                {
+                    psql_bm25s_bm25v_leaf_range *leaf =
+                        &leaf_ranges.ranges[leaf_index];
 
-                psql_bm25s_bm25v_topk_upper_push(topk, &topk_count, k, upper);
+                    if (topk_count == k && leaf->has_candidate_lower &&
+                        leaf->candidate_lower >
+                            psql_bm25s_bm25v_topk_upper_gate(
+                                topk,
+                                topk_count
+                            ))
+                    {
+                        continue;
+                    }
+                    psql_bm25s_bm25v_scan_l2_index_stream_upper_range(
+                        indexRelation,
+                        directory,
+                        segment,
+                        result,
+                        topk,
+                        &topk_count,
+                        k,
+                        records,
+                        dimensions,
+                        stride,
+                        chunk_records,
+                        block_metadata,
+                        block_metadata_stride,
+                        mins,
+                        steps,
+                        errors,
+                        codes,
+                        query,
+                        (size_t) leaf->row_start,
+                        (size_t) (leaf->row_start + leaf->row_count)
+                    );
+                }
+                pfree(leaf_ranges.ranges);
+                continue;
             }
-            base += count;
+            if (has_leaf_ranges)
+            {
+                pfree(leaf_ranges.ranges);
+            }
         }
+
+        psql_bm25s_bm25v_scan_l2_index_stream_upper_range(
+            indexRelation,
+            directory,
+            segment,
+            result,
+            topk,
+            &topk_count,
+            k,
+            records,
+            dimensions,
+            stride,
+            chunk_records,
+            block_metadata,
+            block_metadata_stride,
+            mins,
+            steps,
+            errors,
+            codes,
+            query,
+            range_start,
+            range_end
+        );
     }
     result->gate = psql_bm25s_bm25v_topk_upper_gate(topk, topk_count);
 

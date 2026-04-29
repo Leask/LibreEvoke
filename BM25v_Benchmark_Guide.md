@@ -311,6 +311,12 @@ Current implementation status:
   evidence, not a production pruning win: lexical labels currently affect
   shard order and layout only, while the executor still certifies skips with a
   pure L2 bound;
+- the qbox leaf-scheduler diagnostic is also now measured for the same 5k
+  SciFact+BGE-M3 shape. With `--shard-hivf-qbox`, exact parity still holds,
+  but `shards_skipped` remains `1 / 256`, compressed-byte savings remain about
+  `1.06%`, and index-relation latency grows to about `20ms` because the qbox
+  metadata increases the stored payload and adds per-leaf bound work. This
+  marks qbox upper-pass scheduling as a negative result for this layout;
 - `scripts/benchmark_bm25v_postgres_segment.py --dataset-mode clustered-synthetic`
   records a pruning-focused artifact in
   `docs/performance/data/diagnostics/bm25v-postgres-block-pruning-current.json`.

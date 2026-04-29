@@ -937,6 +937,16 @@ certificates, lexical labels can improve order but cannot by themselves create
 a strong fused stop condition. The next credible storage step is therefore a
 fused BM25+vector bound/source scheduler, not more shard-order tuning.
 
+The qbox leaf-scheduler diagnostic reaches the same conclusion from the vector
+side. With `--shard-hivf-qbox`, the index-relation upper pass can use
+per-leaf quantized-box candidate lower bounds while building the top-k gate.
+On the same 5k SciFact+BGE-M3 sample, exact parity still holds, but
+`shards_skipped` stays at `1 / 256`, compressed-byte savings stay near `1.06%`,
+and index-relation latency increases to about `20ms` because the segment grows
+from about `9.58MB` to about `11.70MB`. The qbox path remains useful as a
+diagnostic selector-bound implementation, but it should not become the default
+layout without a workload where the tighter leaf bound actually skips work.
+
 Cross-BEIR 500-document shard-forest native checks:
 
 | dataset | Python scored docs | Python latency | native top-k parity | native latency | native scored docs |

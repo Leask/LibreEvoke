@@ -1285,6 +1285,12 @@ certificate source.
   conclusion is to stop treating shard order as the main lever: the next
   material win requires fused BM25+vector bounds or a source scheduler whose
   stop condition includes lexical upper bounds.
+- Add qbox leaf-scheduler diagnostics as a negative vector-side control. The
+  index-relation upper pass can use per-leaf quantized-box candidate lower
+  bounds when qbox hIVF metadata is explicitly present, but the current
+  SciFact+BGE-M3 5k result preserves parity without improving skip rate and
+  increases payload size/latency. This keeps qbox as a diagnostic option, not
+  a default storage decision.
 - Integrate BM25 bounds only after the vector-only certificate path is
   stable; otherwise BM25v risks hiding vector-index problems behind lexical
   candidates.
