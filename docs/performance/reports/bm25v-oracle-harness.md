@@ -1593,6 +1593,17 @@ access method:
   score count while reducing compact metadata to about `149KB`; plain
   `family`, `topn-residual`, and the half-workload holdout are safe but too
   loose and score nearly all rows;
+- use
+  `docs/performance/data/diagnostics/bm25v-strategy-matrix-scifact-bge-m3-500-current.json`
+  for the broader strategy matrix. It compares lexical upper representation,
+  source scheduler priority, and field/term layout on the same 500-doc /
+  10-query SciFact+BGE-M3 fixture. `term-centric-exact` matches `node-exact`
+  pruning (`431.8 / 500` mean scored docs) while average query-time access is
+  only about `4.5KB` of upper postings. `topn-residual` and plain `family`
+  regress to almost full scoring. `fused_upper` remains the safest scheduler
+  priority, while `vector_first` regresses to `464.7` scored docs. This makes
+  term-centric exact upper postings plus field/term-aware layout the next
+  storage-shaped direction to test;
 - broaden standard fixture scale beyond small BEIR slices before treating the
   vector-only storage result as representative for hybrid RAG workloads;
 - treat coarse block geometry as a scheduling and maintenance hint, not as the

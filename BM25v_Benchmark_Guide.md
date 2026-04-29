@@ -296,6 +296,17 @@ Current implementation status:
   while reducing compact upper metadata from about `522KB` to `149KB`. Plain
   `family`, `topn-residual`, and the half-workload holdout remain safe but too
   loose on this query, scoring almost all rows;
+- `bm25v-strategy-matrix-scifact-bge-m3-500-current.json` runs the broader
+  research matrix over lexical upper models, source scheduler modes, and
+  field/term layouts. On the 500-doc / 10-query SciFact+BGE-M3 fixture,
+  `term-centric-exact` matches `node-exact` pruning (`431.8 / 500` mean scored
+  docs) while reporting about `4.5KB` average query-time upper-posting access.
+  `topn-residual` and plain `family` remain too loose (`499.5` and `498.9`
+  scored docs). The source scheduler result keeps `fused_upper` as the default:
+  `lexical_first` scores `442.8` docs and `vector_first` scores `464.7`. The
+  layout sweep keeps field/term-aware layouts ahead of vector-only layout:
+  vector-only scores `498.8` docs, while adaptive field/term-family scores
+  `431.8`;
 - `scripts/benchmark_bm25v_postgres_segment.py` records the same external
   `bytea`, and index-relation segment paths as repeatable JSON artifacts. The
   current synthetic 4096-row, 64-dim V1 run reports `success=true`: Python,

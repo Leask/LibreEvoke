@@ -277,6 +277,17 @@ and cuts compact metadata from about `522KB` to `149KB`. `family`,
 they remain fallback/error-bound strategies rather than the preferred
 scheduler signal.
 
+The broader strategy matrix shifts the storage recommendation from
+"compressed node maps" to "term-centric exact postings". A term-centric layout
+stores `field + term -> (node_id, upper)` postings, so unseen queries still get
+exact lexical upper bounds without requiring the term to be in a workload
+dictionary. On the current SciFact+BGE-M3 500-doc matrix, this has the same
+pruning as full node maps, but query-time upper access averages only about
+`4.5KB` of postings. Total storage is still in the same family as full node
+maps, so the benefit is access locality and cacheability first, not raw total
+byte reduction. Workload dictionaries should therefore be treated as a hot-term
+acceleration layer on top of exact postings, not as the only correctness path.
+
 ## Field/Term-Aware Layout Implication
 
 The hybrid oracle now shows that vector-only hIVF layout is not enough for

@@ -52,6 +52,14 @@ class BoundComponents:
 
 
 @dataclass(frozen=True)
+class LexicalUpperOptions:
+    mode: str
+    family_buckets: int
+    topn: int
+    exact_terms_by_field: dict[str, set[str]]
+
+
+@dataclass(frozen=True)
 class HybridHivfResult:
     query_name: str
     k: int
@@ -216,6 +224,36 @@ def parse_args() -> argparse.Namespace:
             'maximum fused upper bound, so non-fused priorities are exact-safe '
             'scheduler experiments.'
         ),
+    )
+    parser.add_argument(
+        '--lexical-upper-mode',
+        choices=(
+            'node-exact',
+            'term-centric-exact',
+            'topn-residual',
+            'family',
+            'workload-exact-family',
+            'half-workload-exact-family',
+        ),
+        default='node-exact',
+        help=(
+            'Lexical upper-bound representation used by the hybrid scheduler. '
+            'term-centric-exact has the same exact upper values as node-exact '
+            'but reports term-posting access costs. Family and top-N modes '
+            'are safe compressed-bound experiments.'
+        ),
+    )
+    parser.add_argument(
+        '--upper-family-buckets',
+        type=int,
+        default=DEFAULT_TERM_FAMILY_BUCKETS,
+        help='Family bucket count for compressed lexical upper experiments.',
+    )
+    parser.add_argument(
+        '--upper-topn',
+        type=int,
+        default=64,
+        help='Top-N entries per node and field for topn-residual upper.',
     )
     parser.add_argument('--repeats', type=int, default=3)
     parser.add_argument('--output', type=Path, default=DEFAULT_OUTPUT)
@@ -1380,6 +1418,51 @@ def metadata_bm25_upper(
     return query.title_weight * title_upper + query.body_weight * body_upper
 
 
+def metadata_bm25_upper_with_options(
+    metadata: NodeMetadata,
+    query: oracle.QuerySpec,
+    options: LexicalUpperOptions,
+) -> float:
+    if options.mode == 'topn-residual':
+        title_upper = topn_residual_field_upper(
+            metadata.title_term_upper,
+            query.query_tokens,
+            options.topn,
+        )
+        body_upper = topn_residual_field_upper(
+            metadata.body_term_upper,
+            query.query_tokens,
+            options.topn,
+        )
+    elif options.mode in {
+        'family',
+        'workload-exact-family',
+        'half-workload-exact-family',
+    }:
+        title_upper = field_family_upper(
+            metadata.title_term_upper,
+            query.query_tokens,
+            options.family_buckets,
+            options.exact_terms_by_field.get('title', set()),
+        )
+        body_upper = field_family_upper(
+            metadata.body_term_upper,
+            query.query_tokens,
+            options.family_buckets,
+            options.exact_terms_by_field.get('body', set()),
+        )
+    else:
+        title_upper = sum(
+            metadata.title_term_upper.get(token, 0.0)
+            for token in query.query_tokens
+        )
+        body_upper = sum(
+            metadata.body_term_upper.get(token, 0.0)
+            for token in query.query_tokens
+        )
+    return query.title_weight * title_upper + query.body_weight * body_upper
+
+
 def pivot_lower_bound(
     metadata: NodeMetadata,
     pivot_query_distances: hivf.np.ndarray | None,
@@ -1416,11 +1499,16 @@ def node_bound_components(
     query: oracle.QuerySpec,
     query_vector: hivf.np.ndarray,
     pivot_query_distances: hivf.np.ndarray | None,
+    lexical_upper_options: LexicalUpperOptions,
 ) -> BoundComponents:
     bm25_upper = 0.0
     if oracle.has_lexical_component(query):
         bm25_upper = oracle.fixed_bm25_norm(
-            metadata_bm25_upper(metadata, query),
+            metadata_bm25_upper_with_options(
+                metadata,
+                query,
+                lexical_upper_options,
+            ),
             oracle.DEFAULT_BM25_FIXED_PIVOT,
         )
     vector_upper = 0.0
@@ -1515,6 +1603,7 @@ def query_hivf_hybrid(
     query: oracle.QuerySpec,
     stats: oracle.Bm25Stats,
     scheduler_mode: str,
+    lexical_upper_options: LexicalUpperOptions,
 ) -> HybridHivfResult:
     started = time.perf_counter()
     query_vector = hivf.np.asarray(query.query_vector, dtype=hivf.np.float32)
@@ -1547,6 +1636,7 @@ def query_hivf_hybrid(
             query,
             query_vector,
             pivot_distances_by_tree[tree_index],
+            lexical_upper_options,
         )
         query_affinity = tree_query_affinity(
             tree.label,
@@ -1610,6 +1700,7 @@ def query_hivf_hybrid(
                     query,
                     query_vector,
                     pivot_distances_by_tree[tree_index],
+                    lexical_upper_options,
                 )
                 query_affinity = tree_query_affinity(
                     tree.label,
@@ -1934,6 +2025,33 @@ def workload_exact_terms_by_field(
     return exact
 
 
+def make_lexical_upper_options(
+    args: argparse.Namespace,
+    queries: list[oracle.QuerySpec],
+) -> LexicalUpperOptions:
+    if args.upper_family_buckets <= 0:
+        raise ValueError('--upper-family-buckets must be positive')
+    if args.upper_topn <= 0:
+        raise ValueError('--upper-topn must be positive')
+
+    if args.lexical_upper_mode == 'workload-exact-family':
+        exact_terms_by_field = workload_exact_terms_by_field(queries)
+    elif args.lexical_upper_mode == 'half-workload-exact-family':
+        exact_terms_by_field = workload_exact_terms_by_field(
+            queries,
+            max(1, len(queries) // 2),
+        )
+    else:
+        exact_terms_by_field = {'title': set(), 'body': set()}
+
+    return LexicalUpperOptions(
+        mode=args.lexical_upper_mode,
+        family_buckets=args.upper_family_buckets,
+        topn=args.upper_topn,
+        exact_terms_by_field=exact_terms_by_field,
+    )
+
+
 def family_upper_model_size(
     metadata_items: list[NodeMetadata],
     family_buckets: int,
@@ -2053,6 +2171,74 @@ def family_upper_compression_summary(
     return summaries
 
 
+def term_centric_posting_summary(
+    trees: list[HybridTree],
+    queries: list[oracle.QuerySpec],
+) -> dict[str, Any]:
+    title_postings: dict[str, int] = {}
+    body_postings: dict[str, int] = {}
+    metadata_items = [
+        metadata
+        for tree in trees
+        for metadata in tree.metadata.values()
+    ]
+
+    for metadata in metadata_items:
+        for term in metadata.title_term_upper:
+            title_postings[term] = title_postings.get(term, 0) + 1
+        for term in metadata.body_term_upper:
+            body_postings[term] = body_postings.get(term, 0) + 1
+
+    accessed_entries: list[int] = []
+    accessed_field_terms: list[int] = []
+    for query in queries:
+        tokens = tuple(dict.fromkeys(query.query_tokens))
+        entries = 0
+        field_terms = 0
+        if query.title_weight > 0.0:
+            field_terms += len(tokens)
+            entries += sum(title_postings.get(token, 0) for token in tokens)
+        if query.body_weight > 0.0:
+            field_terms += len(tokens)
+            entries += sum(body_postings.get(token, 0) for token in tokens)
+        accessed_entries.append(entries)
+        accessed_field_terms.append(field_terms)
+
+    total_entries = sum(title_postings.values()) + sum(body_postings.values())
+    unique_field_terms = len(title_postings) + len(body_postings)
+    total_bytes = total_entries * 8 + (unique_field_terms + 1) * 8
+    mean_accessed = (
+        statistics.fmean(accessed_entries) if accessed_entries else 0.0
+    )
+    mean_field_terms = (
+        statistics.fmean(accessed_field_terms)
+        if accessed_field_terms else 0.0
+    )
+    return {
+        'encoding_model': (
+            'field+term -> sorted (node_id u32, upper f32) postings; '
+            'query-time reads only the postings for query terms'
+        ),
+        'exact_upper_semantics': True,
+        'title_unique_terms': len(title_postings),
+        'body_unique_terms': len(body_postings),
+        'unique_field_terms': unique_field_terms,
+        'total_postings': total_entries,
+        'compact_total_u32_f32_bytes_excluding_vocab': total_bytes,
+        'mean_query_field_terms': mean_field_terms,
+        'mean_query_postings_accessed': mean_accessed,
+        'p95_query_postings_accessed': percentile(
+            accessed_entries,
+            0.95,
+        ),
+        'max_query_postings_accessed': max(accessed_entries, default=0),
+        'mean_query_access_bytes_excluding_vocab': mean_accessed * 8,
+        'p95_query_access_bytes_excluding_vocab': (
+            percentile(accessed_entries, 0.95) * 8
+        ),
+    }
+
+
 def lexical_upper_metadata_summary(
     trees: list[HybridTree],
     queries: list[oracle.QuerySpec],
@@ -2106,6 +2292,10 @@ def lexical_upper_metadata_summary(
             trees,
             queries,
         ),
+        'term_centric_postings': term_centric_posting_summary(
+            trees,
+            queries,
+        ),
     }
 
 
@@ -2127,6 +2317,7 @@ def run_config(
     static_build_and_metadata_ms = 0.0
     static_layout_metadata: dict[str, Any] = {}
     lexical_metadata_summary: dict[str, Any] = {}
+    lexical_upper_options = make_lexical_upper_options(args, queries)
     if args.layout_mode != 'query_field_term_hivf':
         (
             static_trees,
@@ -2194,6 +2385,7 @@ def run_config(
             query,
             stats,
             args.source_scheduler_mode,
+            lexical_upper_options,
         )
         candidate = result_candidate(result)
         metric = oracle.quality_metrics(exact_results[query.name], candidate)
@@ -2207,6 +2399,7 @@ def run_config(
                     query,
                     stats,
                     args.source_scheduler_mode,
+                    lexical_upper_options,
                 ).elapsed_ms
             )
         query_payload[query.name] = {
@@ -2239,6 +2432,9 @@ def run_config(
             'label_query_weight': args.label_query_weight,
             'label_tightness_weight': args.label_tightness_weight,
             'source_scheduler_mode': args.source_scheduler_mode,
+            'lexical_upper_mode': args.lexical_upper_mode,
+            'upper_family_buckets': args.upper_family_buckets,
+            'upper_topn': args.upper_topn,
             'pivot_count': (
                 max(
                     (
@@ -2267,7 +2463,7 @@ def run_config(
                 if static_trees is not None else 0.0
             ),
             'normalization': 'fixed_monotonic',
-            'bm25_bound_source': 'node_term_max_metadata',
+            'bm25_bound_source': args.lexical_upper_mode,
             'vector_bound_source': args.hivf_bound_mode,
             'lexical_upper_metadata': lexical_metadata_summary,
         },

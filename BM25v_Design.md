@@ -1377,6 +1377,19 @@ certificate source.
   essentially the full 500 rows. This confirms the next storage prototype
   should carry a workload exact-term dictionary plus family fallback, not only
   static family buckets.
+- Run the broader strategy matrix before promoting any compressed upper model.
+  `bm25v-strategy-matrix-scifact-bge-m3-500-current.json` compares lexical
+  upper models, source schedulers, and field/term layouts on the same 500-doc,
+  10-query SciFact+BGE-M3 fixture. The result is deliberately conservative:
+  `term-centric-exact` has the same pruning as `node-exact` (`431.8 / 500`
+  mean scored docs), but only needs about `4.5KB` of query-time upper postings
+  on average. `topn-residual` and plain `family` are safe but collapse to
+  almost full scoring (`499.5` and `498.9` docs). `half-workload-exact-family`
+  improves over plain family but still scores `462.3` docs. Among schedulers,
+  `fused_upper` remains best; `vector_first` regresses to `464.7` scored docs.
+  The best next direction is therefore not another coarse upper compression
+  pass. It is a term-centric exact upper posting layout combined with a
+  field/term-aware physical layout and a fused/query-match-aware scheduler.
 - Validate planner behavior.
 
 ## Open Questions
