@@ -214,6 +214,26 @@ def pivot_payload(tree: hybrid.HybridTree) -> list[list[float]] | None:
     ]
 
 
+def build_lexical_upper_metadata(
+    trees: list[hybrid.HybridTree],
+) -> bytes:
+    postings: dict[str, list[tuple[int, float]]] = {}
+    global_node_id = 0
+    for tree in trees:
+        for node in segment_format.flatten_hivf_nodes(tree.index.root):
+            metadata = tree.metadata[int(node.node_id)]
+            for term, upper in metadata.title_term_upper.items():
+                postings.setdefault(f'title:{term}', []).append(
+                    (global_node_id, float(upper))
+                )
+            for term, upper in metadata.body_term_upper.items():
+                postings.setdefault(f'body:{term}', []).append(
+                    (global_node_id, float(upper))
+                )
+            global_node_id += 1
+    return segment_format.pack_lexical_upper_metadata(postings)
+
+
 def build_shard_forest_segment(
     generation: oracle.QuantizedVectorGeneration,
     trees: list[hybrid.HybridTree],
@@ -266,6 +286,7 @@ def build_shard_forest_segment(
         shard_payloads,
         len(records),
         layout_metadata=layout_metadata,
+        lexical_upper_metadata=build_lexical_upper_metadata(trees),
     )
     header = segment_format.write_generation_segment(
         generation,
@@ -408,6 +429,12 @@ def run_hybrid_parity(
     metrics: list[dict[str, Any]] = []
     latencies: list[float] = []
     query_payload: dict[str, Any] = {}
+    lexical_upper_options = hybrid.LexicalUpperOptions(
+        mode='node-exact',
+        family_buckets=128,
+        topn=64,
+        exact_terms_by_field={'title': set(), 'body': set()},
+    )
 
     for query in queries:
         result = hybrid.query_hivf_hybrid(
@@ -415,6 +442,7 @@ def run_hybrid_parity(
             query,
             stats,
             scheduler_mode,
+            lexical_upper_options,
         )
         candidate = hybrid.result_candidate(result)
         metric = oracle.quality_metrics(exact_results[query.name], candidate)
@@ -428,6 +456,7 @@ def run_hybrid_parity(
                     query,
                     stats,
                     scheduler_mode,
+                    lexical_upper_options,
                 ).elapsed_ms
             )
         query_payload[query.name] = {
@@ -649,6 +678,9 @@ def run_config(
                 ),
                 'total_shard_rows': forest['total_shard_rows'],
                 'shards_sample': forest['shards_sample'],
+                'lexical_upper_metadata': forest.get(
+                    'lexical_upper_metadata',
+                ),
             },
             'native_parse_probe': {
                 'bench': native_probe['bench'],

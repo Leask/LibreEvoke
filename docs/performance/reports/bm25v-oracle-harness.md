@@ -1624,6 +1624,16 @@ access method:
   lookups. This keeps the PostgreSQL C path aligned with the term-centric
   storage direction before the generation format stores the posting lists
   directly;
+- use
+  `docs/performance/data/diagnostics/bm25v-shard-forest-lexical-trailer-500-current.json`
+  for the first generation-local lexical-upper metadata slice. The segment
+  carries a `BM25VL1` trailer after the `BM25VF1` shard forest, with `13,483`
+  field terms and `65,189` postings on the 500-doc SciFact+BGE-M3 fixture. The
+  native shard-forest executor still reports top-k parity `1.0`. This proves
+  the format can carry term-centric upper metadata without breaking the current
+  C reader, but the fixed-width trailer is about `1.13MB`, so the next storage
+  optimization should make C/PostgreSQL read the trailer and then test
+  delta-varint or dictionary-compacted encodings;
 - broaden standard fixture scale beyond small BEIR slices before treating the
   vector-only storage result as representative for hybrid RAG workloads;
 - treat coarse block geometry as a scheduling and maintenance hint, not as the

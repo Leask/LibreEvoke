@@ -1036,6 +1036,9 @@ Recommended deliverables:
 46. PostgreSQL fused diagnostic support for term-centric-derived node upper
     arrays and 500-doc / 5k strategy-matrix artifacts for the current
     field/term-aware direction (implemented)
+47. `BM25VL1` lexical-upper metadata trailer attached to `BM25VF1` shard-forest
+    generations, with Python validation, inspector summary, and native
+    shard-forest parity smoke (implemented)
 
 The first benchmark should prove:
 

@@ -1413,6 +1413,15 @@ certificate source.
   generation does not yet store the posting lists, but it proves the C
   index-relation frontier does not require a dense per-node term map at query
   time.
+- Add the first generation-local lexical upper metadata slice. `BM25VF1` shard
+  forests can now carry an optional `BM25VL1` trailer with term-centric upper
+  postings. The 500-doc SciFact+BGE-M3 smoke stores `13,483` field terms and
+  `65,189` postings, and the existing native shard-forest executor still
+  matches the oracle top-k because it can ignore the trailer. This is the
+  correct migration shape: publish query-independent lexical upper metadata
+  first, then teach C/PostgreSQL to derive query-local `node_bm25_upper` from
+  it. The current fixed-width trailer is about `1.13MB`, so storage compression
+  remains open.
 - Validate planner behavior.
 
 ## Open Questions

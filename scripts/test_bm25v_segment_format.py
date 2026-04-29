@@ -36,6 +36,7 @@ def small_generation() -> oracle.QuantizedVectorGeneration:
 def small_shard_forest_blob(
     generation: oracle.QuantizedVectorGeneration,
     layout_metadata: dict[str, object] | None = None,
+    lexical_upper_metadata: bytes = b'',
 ) -> bytes:
     config = hivf.HivfConfig(branch_factor=2, max_depth=2, leaf_size=1)
     docs = [record.doc for record in generation.base_index.records]
@@ -78,7 +79,15 @@ def small_shard_forest_blob(
         ],
         len(docs),
         layout_metadata=layout_metadata,
+        lexical_upper_metadata=lexical_upper_metadata,
     )
+
+
+def small_lexical_upper_blob() -> bytes:
+    return segment_format.pack_lexical_upper_metadata({
+        'body:test': [(0, 2.0), (1, 1.0)],
+        'title:test': [(0, 1.0), (2, 0.5)],
+    })
 
 
 def test_segment_header_roundtrip() -> None:
@@ -388,6 +397,42 @@ def test_segment_header_roundtrip_with_shard_forest() -> None:
         )
 
 
+def test_segment_header_roundtrip_with_lexical_upper_metadata() -> None:
+    generation = small_generation()
+    forest = small_shard_forest_blob(
+        generation,
+        lexical_upper_metadata=small_lexical_upper_blob(),
+    )
+    with tempfile.TemporaryDirectory() as temp_dir:
+        path = Path(temp_dir) / 'generation.bm25vseg'
+        segment_format.write_generation_segment(
+            generation,
+            path,
+            record_order=[0, 1, 2],
+            shard_forest_metadata=forest,
+        )
+        summary = segment_format.segment_file_summary(path)
+        lexical = summary['shard_forest_metadata']['lexical_upper_metadata']
+
+        assert_true(
+            lexical['field_term_count'] == 2,
+            'lexical upper field-term count',
+        )
+        assert_true(
+            lexical['posting_count'] == 4,
+            'lexical upper posting count',
+        )
+        assert_true(
+            lexical['fixed_u32_f32_postings_bytes'] ==
+            4 * segment_format.LEXICAL_UPPER_POSTING_BYTES,
+            'lexical upper fixed posting bytes',
+        )
+        assert_true(
+            lexical['field_terms_sample'][0]['label'] == 'body:test',
+            'lexical upper labels should be sorted',
+        )
+
+
 def test_segment_header_roundtrip_with_shard_forest_without_layout() -> None:
     generation = small_generation()
     forest = small_shard_forest_blob(generation)
@@ -476,6 +521,7 @@ def main() -> None:
     test_segment_header_roundtrip_with_quantized_box_hivf()
     test_segment_header_roundtrip_with_pivot_range_hivf()
     test_segment_header_roundtrip_with_shard_forest()
+    test_segment_header_roundtrip_with_lexical_upper_metadata()
     test_segment_header_roundtrip_with_shard_forest_without_layout()
     test_segment_inspector_layout_only()
     print('bm25v segment format tests passed')

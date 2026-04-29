@@ -147,6 +147,18 @@ the term-centric posting directory and payload next to the shard-forest
 metadata, then make the PostgreSQL fused diagnostic derive `node_bm25_upper`
 from index-relation pages instead of Python-supplied arrays.
 
+The first format slice now exists as `BM25VL1`, an optional lexical-upper
+metadata trailer appended to the `BM25VF1` shard-forest blob. Existing readers
+that only understand `BM25VF1` keep using the hIVF shard records; Python
+validation and inspection additionally parse the trailer when the shard-forest
+header's reserved lexical offset is non-zero. On the 500-doc SciFact+BGE-M3
+smoke this stores `13,483` field terms and `65,189` postings, and the native C
+shard-forest query still matches the oracle top-k. The payload is about
+`1.13MB` because it still uses fixed `(node_id u32, upper f32)` postings plus
+labels and directory records. That is acceptable for the correctness slice but
+not yet the final large-index encoding; delta-varint node ordinals and a
+compact field/term dictionary remain the next storage optimization.
+
 ## Publish Sequence
 
 The safe publish sequence is:

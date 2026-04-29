@@ -37,6 +37,16 @@ SHARD_FOREST_HEADER_FORMAT = '<8sIIIIQQQQQQ24s'
 SHARD_FOREST_RECORD_FORMAT = '<QQQQQQII'
 SHARD_FOREST_HEADER_BYTES = struct.calcsize(SHARD_FOREST_HEADER_FORMAT)
 SHARD_FOREST_RECORD_BYTES = struct.calcsize(SHARD_FOREST_RECORD_FORMAT)
+LEXICAL_UPPER_MAGIC = b'BM25VL1\0'
+LEXICAL_UPPER_VERSION = 1
+LEXICAL_UPPER_HEADER_FORMAT = '<8sIIIIIQQQQQQ24s'
+LEXICAL_UPPER_FIELD_TERM_FORMAT = '<QQQQ'
+LEXICAL_UPPER_POSTING_FORMAT = '<If'
+LEXICAL_UPPER_HEADER_BYTES = struct.calcsize(LEXICAL_UPPER_HEADER_FORMAT)
+LEXICAL_UPPER_FIELD_TERM_BYTES = struct.calcsize(
+    LEXICAL_UPPER_FIELD_TERM_FORMAT
+)
+LEXICAL_UPPER_POSTING_BYTES = struct.calcsize(LEXICAL_UPPER_POSTING_FORMAT)
 
 
 @dataclass(frozen=True)
@@ -214,6 +224,9 @@ class ShardForestHeader:
             'labels_bytes': self.labels_bytes,
             'layout_metadata_offset': self.layout_metadata_offset,
             'layout_metadata_bytes': self.layout_metadata_bytes,
+            'lexical_upper_metadata_offset': (
+                self.lexical_upper_metadata_offset
+            ),
             'hivf_blobs_offset': self.hivf_blobs_offset,
             'total_bytes': self.total_bytes,
         }
@@ -233,6 +246,16 @@ class ShardForestHeader:
     @property
     def has_layout_metadata(self) -> bool:
         return self.layout_metadata_bytes > 0
+
+    @property
+    def lexical_upper_metadata_offset(self) -> int:
+        if len(self.reserved) < 24:
+            return 0
+        return struct.unpack('<Q', self.reserved[16:24])[0]
+
+    @property
+    def has_lexical_upper_metadata(self) -> bool:
+        return self.lexical_upper_metadata_offset > 0
 
 
 @dataclass(frozen=True)
@@ -267,6 +290,81 @@ class ShardForestRecord:
             'hivf_bytes': self.hivf_bytes,
             'node_count': self.node_count,
             'leaf_count': self.leaf_count,
+        }
+
+
+@dataclass(frozen=True)
+class LexicalUpperHeader:
+    magic: bytes
+    version: int
+    header_bytes: int
+    field_term_record_bytes: int
+    posting_record_bytes: int
+    field_term_count: int
+    posting_count: int
+    field_term_records_offset: int
+    labels_offset: int
+    labels_bytes: int
+    postings_offset: int
+    total_bytes: int
+    reserved: bytes = b'\0' * 24
+
+    def pack(self) -> bytes:
+        return struct.pack(
+            LEXICAL_UPPER_HEADER_FORMAT,
+            self.magic,
+            self.version,
+            self.header_bytes,
+            self.field_term_record_bytes,
+            self.posting_record_bytes,
+            self.field_term_count,
+            self.posting_count,
+            self.field_term_records_offset,
+            self.labels_offset,
+            self.labels_bytes,
+            self.postings_offset,
+            self.total_bytes,
+            self.reserved,
+        )
+
+    def to_dict(self) -> dict[str, int | str]:
+        return {
+            'format': 'bm25v_lexical_upper_metadata_v1',
+            'version': self.version,
+            'header_bytes': self.header_bytes,
+            'field_term_record_bytes': self.field_term_record_bytes,
+            'posting_record_bytes': self.posting_record_bytes,
+            'field_term_count': self.field_term_count,
+            'posting_count': self.posting_count,
+            'field_term_records_offset': self.field_term_records_offset,
+            'labels_offset': self.labels_offset,
+            'labels_bytes': self.labels_bytes,
+            'postings_offset': self.postings_offset,
+            'total_bytes': self.total_bytes,
+        }
+
+
+@dataclass(frozen=True)
+class LexicalUpperFieldTermRecord:
+    label_offset: int
+    label_bytes: int
+    posting_offset: int
+    posting_count: int
+
+    def pack(self) -> bytes:
+        return struct.pack(
+            LEXICAL_UPPER_FIELD_TERM_FORMAT,
+            self.label_offset,
+            self.label_bytes,
+            self.posting_offset,
+            self.posting_count,
+        )
+
+    def to_dict(self, label: str) -> dict[str, int | str]:
+        return {
+            'label': label,
+            'posting_offset': self.posting_offset,
+            'posting_count': self.posting_count,
         }
 
 
@@ -1017,6 +1115,182 @@ def validate_hivf_metadata_blob(
     return header
 
 
+def pack_lexical_upper_metadata(
+    field_term_postings: dict[str, list[tuple[int, float]]],
+) -> bytes:
+    labels = bytearray()
+    postings_payload = bytearray()
+    records: list[LexicalUpperFieldTermRecord] = []
+    posting_count = 0
+    field_term_records_offset = LEXICAL_UPPER_HEADER_BYTES
+    labels_offset = (
+        field_term_records_offset +
+        len(field_term_postings) * LEXICAL_UPPER_FIELD_TERM_BYTES
+    )
+
+    for label in sorted(field_term_postings):
+        label_bytes = label.encode('utf-8')
+        postings = sorted(field_term_postings[label])
+        record = LexicalUpperFieldTermRecord(
+            label_offset=len(labels),
+            label_bytes=len(label_bytes),
+            posting_offset=posting_count,
+            posting_count=len(postings),
+        )
+        records.append(record)
+        labels.extend(label_bytes)
+        for node_id, upper in postings:
+            if node_id < 0:
+                raise ValueError('lexical upper node id must be non-negative')
+            postings_payload.extend(struct.pack(
+                LEXICAL_UPPER_POSTING_FORMAT,
+                int(node_id),
+                float(upper),
+            ))
+        posting_count += len(postings)
+
+    postings_offset = labels_offset + len(labels)
+    total_bytes = postings_offset + len(postings_payload)
+    header = LexicalUpperHeader(
+        magic=LEXICAL_UPPER_MAGIC,
+        version=LEXICAL_UPPER_VERSION,
+        header_bytes=LEXICAL_UPPER_HEADER_BYTES,
+        field_term_record_bytes=LEXICAL_UPPER_FIELD_TERM_BYTES,
+        posting_record_bytes=LEXICAL_UPPER_POSTING_BYTES,
+        field_term_count=len(records),
+        posting_count=posting_count,
+        field_term_records_offset=field_term_records_offset,
+        labels_offset=labels_offset,
+        labels_bytes=len(labels),
+        postings_offset=postings_offset,
+        total_bytes=total_bytes,
+    )
+    payload = b''.join((
+        header.pack(),
+        b''.join(record.pack() for record in records),
+        bytes(labels),
+        bytes(postings_payload),
+    ))
+    validate_lexical_upper_metadata_blob(payload, 0, len(payload))
+    return payload
+
+
+def unpack_lexical_upper_header(
+    data: bytes,
+    offset: int,
+) -> LexicalUpperHeader:
+    if not range_is_valid(len(data), offset, LEXICAL_UPPER_HEADER_BYTES):
+        raise ValueError('lexical upper metadata header is outside segment')
+    return LexicalUpperHeader(*struct.unpack(
+        LEXICAL_UPPER_HEADER_FORMAT,
+        data[offset:offset + LEXICAL_UPPER_HEADER_BYTES],
+    ))
+
+
+def unpack_lexical_upper_field_term_record(
+    data: bytes,
+    offset: int,
+) -> LexicalUpperFieldTermRecord:
+    if not range_is_valid(len(data), offset, LEXICAL_UPPER_FIELD_TERM_BYTES):
+        raise ValueError('lexical upper field-term record is outside metadata')
+    return LexicalUpperFieldTermRecord(*struct.unpack(
+        LEXICAL_UPPER_FIELD_TERM_FORMAT,
+        data[offset:offset + LEXICAL_UPPER_FIELD_TERM_BYTES],
+    ))
+
+
+def validate_lexical_upper_metadata_blob(
+    data: bytes,
+    offset: int,
+    byte_size: int,
+) -> LexicalUpperHeader:
+    header = unpack_lexical_upper_header(data, offset)
+    if header.magic != LEXICAL_UPPER_MAGIC:
+        raise ValueError('invalid lexical upper metadata magic')
+    if (
+        header.version != LEXICAL_UPPER_VERSION or
+        header.header_bytes != LEXICAL_UPPER_HEADER_BYTES or
+        header.field_term_record_bytes != LEXICAL_UPPER_FIELD_TERM_BYTES or
+        header.posting_record_bytes != LEXICAL_UPPER_POSTING_BYTES
+    ):
+        raise ValueError('unsupported lexical upper metadata version/header')
+    if header.total_bytes != byte_size:
+        raise ValueError('lexical upper metadata size mismatch')
+
+    expected_records_offset = LEXICAL_UPPER_HEADER_BYTES
+    expected_labels_offset = (
+        expected_records_offset +
+        header.field_term_count * LEXICAL_UPPER_FIELD_TERM_BYTES
+    )
+    expected_postings_offset = expected_labels_offset + header.labels_bytes
+    if (
+        header.field_term_records_offset != expected_records_offset or
+        header.labels_offset != expected_labels_offset or
+        header.postings_offset != expected_postings_offset
+    ):
+        raise ValueError('lexical upper metadata offsets are not canonical')
+
+    ranges = [
+        (
+            header.field_term_records_offset,
+            header.field_term_count * LEXICAL_UPPER_FIELD_TERM_BYTES,
+        ),
+        (header.labels_offset, header.labels_bytes),
+        (
+            header.postings_offset,
+            header.posting_count * LEXICAL_UPPER_POSTING_BYTES,
+        ),
+    ]
+    for local_offset, length in ranges:
+        if not range_is_valid(byte_size, local_offset, length):
+            raise ValueError('lexical upper metadata contains invalid offsets')
+
+    previous_label: str | None = None
+    previous_posting_end = 0
+    labels_start = offset + header.labels_offset
+    for index in range(header.field_term_count):
+        record_offset = (
+            offset + header.field_term_records_offset +
+            index * LEXICAL_UPPER_FIELD_TERM_BYTES
+        )
+        record = unpack_lexical_upper_field_term_record(data, record_offset)
+        if not range_is_valid(
+            header.labels_bytes,
+            record.label_offset,
+            record.label_bytes,
+        ):
+            raise ValueError('lexical upper label range is invalid')
+        label_start = labels_start + record.label_offset
+        label = data[label_start:label_start + record.label_bytes].decode(
+            'utf-8'
+        )
+        if previous_label is not None and label <= previous_label:
+            raise ValueError('lexical upper labels must be sorted and unique')
+        previous_label = label
+        if record.posting_offset != previous_posting_end:
+            raise ValueError('lexical upper postings must be contiguous')
+        if record.posting_offset + record.posting_count > header.posting_count:
+            raise ValueError('lexical upper posting range is invalid')
+        previous_node_id = -1
+        for posting_index in range(record.posting_count):
+            posting_offset = (
+                offset + header.postings_offset +
+                (record.posting_offset + posting_index) *
+                LEXICAL_UPPER_POSTING_BYTES
+            )
+            node_id, _ = struct.unpack(
+                LEXICAL_UPPER_POSTING_FORMAT,
+                data[posting_offset:posting_offset + LEXICAL_UPPER_POSTING_BYTES],
+            )
+            if int(node_id) <= previous_node_id:
+                raise ValueError('lexical upper postings must sort by node id')
+            previous_node_id = int(node_id)
+        previous_posting_end += record.posting_count
+    if previous_posting_end != header.posting_count:
+        raise ValueError('lexical upper postings must be fully referenced')
+    return header
+
+
 def unpack_shard_forest_header(data: bytes, offset: int) -> ShardForestHeader:
     if not range_is_valid(len(data), offset, SHARD_FOREST_HEADER_BYTES):
         raise ValueError('shard forest metadata header is outside segment')
@@ -1069,6 +1343,7 @@ def validate_shard_forest_metadata_blob(
     expected_hivf_blobs_offset = (
         expected_layout_metadata_offset + header.layout_metadata_bytes
     )
+    lexical_upper_offset = header.lexical_upper_metadata_offset
     if (
         header.shard_records_offset != expected_records_offset or
         header.labels_offset != expected_labels_offset or
@@ -1082,6 +1357,8 @@ def validate_shard_forest_metadata_blob(
             )
     elif header.layout_metadata_offset != 0:
         raise ValueError('empty shard forest layout metadata must use offset 0')
+    if lexical_upper_offset != 0 and lexical_upper_offset < header.hivf_blobs_offset:
+        raise ValueError('lexical upper metadata overlaps shard forest directory')
     ranges = [
         (
             header.shard_records_offset,
@@ -1089,16 +1366,27 @@ def validate_shard_forest_metadata_blob(
         ),
         (header.labels_offset, header.labels_bytes),
         (header.layout_metadata_offset, header.layout_metadata_bytes),
-        (
+    ]
+    if lexical_upper_offset > 0:
+        ranges.append((
+            header.hivf_blobs_offset,
+            lexical_upper_offset - header.hivf_blobs_offset,
+        ))
+        ranges.append((
+            lexical_upper_offset,
+            header.total_bytes - lexical_upper_offset,
+        ))
+    else:
+        ranges.append((
             header.hivf_blobs_offset,
             header.total_bytes - header.hivf_blobs_offset,
-        ),
-    ]
+        ))
     for local_offset, length in ranges:
         if not range_is_valid(byte_size, local_offset, length):
             raise ValueError('shard forest metadata contains invalid offsets')
 
     expected_row_start = 0
+    hivf_end = header.hivf_blobs_offset
     for index in range(header.shard_count):
         record_offset = (
             offset + header.shard_records_offset +
@@ -1126,6 +1414,7 @@ def validate_shard_forest_metadata_blob(
             raise ValueError('shard forest hIVF range is invalid')
         if record.hivf_offset < header.hivf_blobs_offset:
             raise ValueError('shard forest hIVF range overlaps directory')
+        hivf_end = max(hivf_end, record.hivf_offset + record.hivf_bytes)
         hivf_header = validate_hivf_metadata_blob(
             data,
             offset + record.hivf_offset,
@@ -1152,6 +1441,16 @@ def validate_shard_forest_metadata_blob(
                 raise ValueError('shard forest hIVF leaf range escapes shard')
     if expected_row_start != base_records:
         raise ValueError('shard forest rows must cover all base records')
+    if lexical_upper_offset > 0:
+        if lexical_upper_offset != hivf_end:
+            raise ValueError('lexical upper metadata offset is not canonical')
+        validate_lexical_upper_metadata_blob(
+            data,
+            offset + lexical_upper_offset,
+            header.total_bytes - lexical_upper_offset,
+        )
+    elif hivf_end != header.total_bytes:
+        raise ValueError('shard forest hIVF blobs must be fully referenced')
     return header
 
 
@@ -1159,6 +1458,7 @@ def pack_shard_forest_metadata(
     shards: list[dict[str, Any]],
     base_records: int,
     layout_metadata: dict[str, Any] | None = None,
+    lexical_upper_metadata: bytes = b'',
 ) -> bytes:
     labels = bytearray()
     layout_metadata_payload = (
@@ -1200,7 +1500,15 @@ def pack_shard_forest_metadata(
     hivf_blobs_offset = (
         labels_offset + len(labels) + len(layout_metadata_payload)
     )
-    total_bytes = hivf_blobs_offset + len(hivf_blobs)
+    lexical_upper_metadata_offset = (
+        hivf_blobs_offset + len(hivf_blobs)
+        if lexical_upper_metadata else 0
+    )
+    total_bytes = (
+        hivf_blobs_offset +
+        len(hivf_blobs) +
+        len(lexical_upper_metadata)
+    )
     running_hivf_offset = hivf_blobs_offset
     fixed_records: list[ShardForestRecord] = []
     for record in records:
@@ -1232,7 +1540,7 @@ def pack_shard_forest_metadata(
             '<QQQ',
             layout_metadata_offset,
             len(layout_metadata_payload),
-            0,
+            lexical_upper_metadata_offset,
         ),
     )
     payload = b''.join((
@@ -1241,6 +1549,7 @@ def pack_shard_forest_metadata(
         bytes(labels),
         layout_metadata_payload,
         bytes(hivf_blobs),
+        lexical_upper_metadata,
     ))
     validate_shard_forest_metadata_blob(
         payload,
@@ -1260,6 +1569,36 @@ def read_shard_forest_metadata_summary(
         'offset': header.shard_forest_metadata_offset,
         'bytes': header.shard_forest_metadata_bytes,
     }
+
+
+def read_lexical_upper_metadata_summary_from_blob(
+    data: bytes,
+    offset: int,
+    byte_size: int,
+) -> dict[str, Any]:
+    header = validate_lexical_upper_metadata_blob(data, offset, byte_size)
+    records: list[dict[str, int | str]] = []
+    labels_start = offset + header.labels_offset
+    for index in range(header.field_term_count):
+        record_offset = (
+            offset + header.field_term_records_offset +
+            index * LEXICAL_UPPER_FIELD_TERM_BYTES
+        )
+        record = unpack_lexical_upper_field_term_record(data, record_offset)
+        label_start = labels_start + record.label_offset
+        label = data[label_start:label_start + record.label_bytes].decode(
+            'utf-8'
+        )
+        records.append(record.to_dict(label))
+
+    payload = header.to_dict()
+    payload['offset'] = offset
+    payload['bytes'] = byte_size
+    payload['fixed_u32_f32_postings_bytes'] = (
+        header.posting_count * LEXICAL_UPPER_POSTING_BYTES
+    )
+    payload['field_terms_sample'] = records[:16]
+    return payload
 
 
 def layout_metadata_summary(metadata: dict[str, Any]) -> dict[str, Any]:
@@ -1336,6 +1675,21 @@ def read_shard_forest_metadata_summary_from_path(
         )
         payload['layout_metadata_summary'] = layout_metadata_summary(
             payload['layout_metadata']
+        )
+    if metadata_header.has_lexical_upper_metadata:
+        metadata_start = header.shard_forest_metadata_offset + (
+            metadata_header.lexical_upper_metadata_offset
+        )
+        metadata_bytes = (
+            metadata_header.total_bytes -
+            metadata_header.lexical_upper_metadata_offset
+        )
+        payload['lexical_upper_metadata'] = (
+            read_lexical_upper_metadata_summary_from_blob(
+                data,
+                metadata_start,
+                metadata_bytes,
+            )
         )
     payload['shards_sample'] = records[:16]
     payload['total_shard_rows'] = sum(
