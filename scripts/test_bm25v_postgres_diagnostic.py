@@ -97,7 +97,7 @@ def create_database(admin_dsn: str, database: str) -> None:
         with conn.cursor() as cur:
             drop_database(cur, database)
             cur.execute(
-                sql.SQL('CREATE DATABASE {}').format(
+                sql.SQL('CREATE DATABASE {} TEMPLATE template0').format(
                     quote_database_name(database),
                 )
             )

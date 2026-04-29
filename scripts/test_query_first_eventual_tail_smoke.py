@@ -80,8 +80,7 @@ def setup_schema(args: argparse.Namespace) -> None:
             ON {SCHEMA}.worker_warmup USING psql_bm25s (tokens)
             WITH (
                 consistency = 'eventual',
-                auto_rebuild_threshold = 1000000,
-                maintenance_worker_cooldown_ms = 600000
+                auto_rebuild_threshold = 1000000
             );
 
         INSERT INTO {SCHEMA}.worker_warmup VALUES

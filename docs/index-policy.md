@@ -12,7 +12,7 @@ For the complete `CREATE INDEX ... WITH (...)` parameter reference, see
 | Policy | Best Fit | Query Contract | Write And Convergence | Optional Parameters |
 | --- | --- | --- | --- | --- |
 | `realtime` | Default for ordinary mutable tables.<br>Committed writes should be searchable immediately. | Exact committed BM25 semantics.<br>Queries may wait, use exact overlay, or trigger required foreground maintenance. | Records exact maintenance debt.<br>`INSERT`, `UPDATE`, `DELETE`, and `VACUUM` participate automatically. | `auto_rebuild_threshold`<br>`auto_rebuild_delta_bytes`<br>`auto_rebuild_churn_ratio` |
-| `eventual` | Large RAG and AI knowledge-base tables.<br>Read/write latency matters more than immediate BM25 freshness. | Query-first and responsive.<br>May return stable base-index results while maintenance catches up. | Records durable debt.<br>Bounded workers or schedulers converge the index later. | `auto_rebuild_threshold`<br>`query_overlay_max_records`<br>`query_overlay_max_bytes`<br>`query_overlay_timeout_ms`<br>`maintenance_worker_cooldown_ms`<br>`maintenance_worker_max_indexes` |
+| `eventual` | Large RAG and AI knowledge-base tables.<br>Read/write latency matters more than immediate BM25 freshness. | Query-first and responsive.<br>May return stable base-index results while maintenance catches up. | Records durable debt.<br>Bounded workers or schedulers converge the index later. | `auto_rebuild_threshold`<br>`query_overlay_max_records`<br>`query_overlay_max_bytes`<br>`query_overlay_timeout_ms` |
 | `manual` | Mostly static corpora, benchmarks, and explicit refresh jobs. | Reads the current base index.<br>Emits a stale-index `NOTICE` when pending stale state exists. | Marks stale with lightweight counters.<br>No self-triggered maintenance. | Usually none.<br>Use explicit maintenance APIs or an external scheduler. |
 
 ## Policy Details
@@ -52,10 +52,16 @@ Queries stay responsive by design. They use bounded overlays when cheap and
 otherwise return base-index results with maintenance debt left for convergence.
 Short-term stale BM25 results are allowed.
 
-Committed write debt, `VACUUM` cleanup, and later query traffic can wake a
-bounded dynamic maintenance worker. External schedulers may also call the
-maintenance helpers. Canceled maintenance before the final swap is retryable
-and leaves the old index plus debt intact.
+The recommended deployment path loads `psql_bm25s` through
+`shared_preload_libraries`. That starts a timer-based generic catch-up
+supervisor which periodically wakes bounded workers. Each worker maintains at
+most one due index, exits, and uses advisory locks to avoid duplicate work on
+the same index. Due indexes are prioritized by stale state, hot shared-cache
+presence, urgency, and debt. Deployments without `shared_preload_libraries`
+fall back to lightweight touch wakeups from commit/query/vacuum paths; those
+touches only launch the same generic worker and never wait for maintenance.
+External schedulers may also call the maintenance helpers. Canceled maintenance
+before the final swap is retryable and leaves the old index plus debt intact.
 
 ### `manual`
 
@@ -87,8 +93,8 @@ make unrelated parameters active.
 
 | Policy | Valid maintenance parameters | Invalid maintenance parameters |
 | --- | --- | --- |
-| `realtime` | `auto_rebuild_threshold`, `auto_rebuild_delta_bytes`, `auto_rebuild_churn_ratio` | `query_overlay_max_records`, `query_overlay_max_bytes`, `query_overlay_timeout_ms`, `maintenance_worker_cooldown_ms`, `maintenance_worker_max_indexes` |
-| `eventual` | `auto_rebuild_threshold`, `query_overlay_max_records`, `query_overlay_max_bytes`, `query_overlay_timeout_ms`, `maintenance_worker_cooldown_ms`, `maintenance_worker_max_indexes` | `auto_rebuild_delta_bytes`, `auto_rebuild_churn_ratio` |
+| `realtime` | `auto_rebuild_threshold`, `auto_rebuild_delta_bytes`, `auto_rebuild_churn_ratio` | `query_overlay_max_records`, `query_overlay_max_bytes`, `query_overlay_timeout_ms` |
+| `eventual` | `auto_rebuild_threshold`, `query_overlay_max_records`, `query_overlay_max_bytes`, `query_overlay_timeout_ms` | `auto_rebuild_delta_bytes`, `auto_rebuild_churn_ratio` |
 | `manual` | none | all automatic-maintenance, overlay, and worker parameters |
 
 The default realtime thresholds are all disabled:
@@ -100,20 +106,20 @@ The default realtime thresholds are all disabled:
 That preserves the original eager strong-consistency behavior unless the user
 explicitly chooses deferred realtime consolidation.
 
-The default eventual overlay and worker limits are intentionally conservative:
+The default eventual overlay limits are intentionally conservative:
 
 - `auto_rebuild_threshold = 50000`
 - `query_overlay_max_records = 50000`
 - `query_overlay_max_bytes = 16777216`
 - `query_overlay_timeout_ms = 25`
-- `maintenance_worker_cooldown_ms = 60000`
-- `maintenance_worker_max_indexes = 1`
 
 These defaults allow bounded committed deltas to stay searchable before
-convergence, bound foreground query work, and avoid launching many background
-workers from normal query/write traffic. Set `auto_rebuild_threshold = 0`
-explicitly only when the lowest write-path payload cost is more important than
-short-term delta searchability.
+convergence and bound foreground query work. Global maintenance scheduling is
+controlled by `psql_bm25s.maintenance_worker_limit` and
+`psql_bm25s.maintenance_timer_interval_ms`; set them in `postgresql.conf` and
+reload or restart PostgreSQL. Set
+`auto_rebuild_threshold = 0` explicitly only when the lowest write-path payload
+cost is more important than short-term delta searchability.
 
 ## Scenario Presets
 
@@ -189,24 +195,45 @@ Automatic maintenance debt parameters:
 | `auto_rebuild_delta_bytes` | `0` | Valid only with `realtime`. Pending delta-byte threshold for consolidation. `0` disables this byte threshold. |
 | `auto_rebuild_churn_ratio` | `0.0` | Valid only with `realtime`. Pending changes divided by indexed document count. Positive values consolidate after enough churn. |
 
-Eventual query and worker parameters:
+Eventual query parameters:
 
 | Parameter | Default | Meaning |
 | --- | --- | --- |
 | `query_overlay_max_records` | `50000` | Maximum pending delta records a query may merge inline. `0` disables inline overlay. |
 | `query_overlay_max_bytes` | `16777216` | Maximum pending delta bytes a query may merge inline. `0` disables inline overlay. |
 | `query_overlay_timeout_ms` | `25` | Best-effort overlay time budget. If exceeded, the query returns the base-index result. |
-| `maintenance_worker_cooldown_ms` | `60000` | Per-backend cooldown before launching another self-triggered maintenance worker. |
-| `maintenance_worker_max_indexes` | `1` | Maximum number of due indexes a self-triggered worker may attempt in one run. |
 
 These parameters can only be explicitly set when
 `consistency = 'eventual'`. They do not weaken realtime query behavior.
+
+Shared-preload parameters:
+
+| Parameter | Default | Meaning |
+| --- | --- | --- |
+| `auto_preload` | `0` | Best-effort shared-preload priority. `0` disables automatic preload. Positive values mark the index for background preload when `psql_bm25s` is loaded through `shared_preload_libraries` and `psql_bm25s.shared_generation_cache_size` is positive. Larger values are attempted first; equal values have no ordering guarantee. |
+
+`auto_preload` is independent of `consistency`: it controls immutable
+generation residency, not write/query freshness. If the shared-preload arena is
+disabled, full, or unavailable, marked indexes are skipped and ordinary lazy
+load behavior still applies.
+
+Global maintenance GUCs:
+
+| GUC | Default | Meaning |
+| --- | --- | --- |
+| `psql_bm25s.maintenance_worker_limit` | `1` | Extension-level worker cap, clamped to PostgreSQL `max_worker_processes`. |
+| `psql_bm25s.maintenance_timer_interval_ms` | `60000` | Supervisor timer interval and no-preload touch cooldown; values below `1000` are clamped to one second. |
+
+Both GUCs are global `SIGHUP` settings. Configure them through PostgreSQL
+configuration and reload or restart the server; they are not per-index
+reloptions and are not meant to be adjusted per query session.
 
 ## Maintenance APIs
 
 - `psql_bm25s_index_details(regclass)` reports index metadata, consistency
   mode, pending writes, pending deletes, delta records, delta bytes, rebuild
-  count, stale state, and active maintenance reloptions as structured columns.
+  count, stale state, and active maintenance policy parameters as structured
+  columns.
 - `psql_bm25s_index_policy_recommend(regclass, profile text DEFAULT
   'balanced')` returns a structured recommendation for a workload profile. It
   is advisory only and does not mutate the index.
@@ -217,7 +244,8 @@ These parameters can only be explicitly set when
   staged payload is invalidated by non-tail-compatible concurrent changes.
 - `psql_bm25s_index_maintain_due(max_indexes integer DEFAULT 1)` scans due
   `eventual` indexes owned by the current role in the current database and
-  calls the same non-blocking maintenance primitive.
+  calls the same non-blocking maintenance primitive. It uses the same stale and
+  debt priority as the built-in catch-up worker.
 - `psql_bm25s_index_refresh(regclass)` forces a refresh of the named index.
 - `psql_bm25s_generation_cache_clear()` clears backend-local cache state and
   best-effort volatile shared-generation descriptors.

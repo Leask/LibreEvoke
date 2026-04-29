@@ -118,6 +118,17 @@ This script starts a temporary PostgreSQL cluster with
 queries it from independent `psql` backends, and verifies that the main
 shared-memory arena has one ready resident generation.
 
+Focused shared-preload automatic preload smoke:
+
+```bash
+python3 scripts/test_shared_preload_auto_preload.py \
+    --bindir /opt/homebrew/opt/postgresql@18/bin
+```
+
+This script verifies the `auto_preload` reloption validation, priority order,
+background preload through the shared-preload worker, and the no-op behavior for
+unmarked indexes.
+
 Focused generation cache connection-churn benchmark:
 
 ```bash

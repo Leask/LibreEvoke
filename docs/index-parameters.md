@@ -100,8 +100,25 @@ accidental weakening of realtime semantics.
 | `query_overlay_max_records` | `50000` | Maximum pending delta records that a query may merge inline under the eventual policy. `0` disables inline overlay. |
 | `query_overlay_max_bytes` | `16777216` | Maximum pending delta bytes that a query may merge inline under the eventual policy. `0` disables inline overlay. |
 | `query_overlay_timeout_ms` | `25` | Best-effort query overlay time budget. If overlay work exceeds the budget, the query returns the base-index result. |
-| `maintenance_worker_cooldown_ms` | `60000` | Per-backend cooldown before launching another maintenance worker. This limits repeated fire-and-forget wakeups. |
-| `maintenance_worker_max_indexes` | `1` | Maximum number of due indexes a self-triggered worker may attempt in one run. |
+
+## Shared-Preload Parameters
+
+These parameters only affect optional shared-preload residency. They do not
+change BM25 scoring or consistency semantics.
+
+| Parameter | Default | Meaning |
+| --- | --- | --- |
+| `auto_preload` | `0` | Best-effort automatic shared-preload priority. `0` disables automatic preload. Positive values mark the index for background preload when `shared_preload_libraries` includes `psql_bm25s` and `psql_bm25s.shared_generation_cache_size` is positive. Larger values are attempted first; equal values have no ordering guarantee. |
+
+Background maintenance is controlled by global GUCs, not per-index reloptions:
+
+| GUC | Default | Meaning |
+| --- | --- | --- |
+| `psql_bm25s.maintenance_worker_limit` | `1` | Extension-level background maintenance worker cap, clamped to PostgreSQL `max_worker_processes`. Each worker maintains at most one due index. |
+| `psql_bm25s.maintenance_timer_interval_ms` | `60000` | Shared-preload supervisor timer interval. Without `shared_preload_libraries`, frontend touch wakeups use the same value as their cooldown. Values below `1000` are clamped to one second. |
+
+These are global `SIGHUP` GUCs. Configure them in PostgreSQL configuration and
+reload or restart the server; they are intentionally not per-index knobs.
 
 See [Index Policy](index-policy.md) for the operational behavior of these
 parameters, their policy-specific validity rules, and minimal scheduler

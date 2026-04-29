@@ -305,7 +305,8 @@ changes still return a retryable no-op result.
 
 `psql_bm25s_index_maintain_due(...)` scans due `eventual` indexes owned by
 the current role, then calls the same try-maintenance primitive. It is suitable
-for pg_cron, systemd timers, or application schedulers.
+for pg_cron, systemd timers, or application schedulers. It prioritizes stale
+indexes first, then larger record and byte maintenance debt.
 
 `psql_bm25s_index_details(...)` is the structured inspection surface for index
 metadata, persisted maintenance state, consistency mode, and active reloptions.
@@ -316,8 +317,10 @@ index.
 
 `psql_bm25s_generation_cache_state(...)` reports the observable immutable
 generation key and shared-cache state for one index, including DSM descriptor
-state and optional shared-preload arena counters. Use it for debugging shared
-generation reuse and invalidation, not in latency-sensitive query paths.
+state, optional shared-preload arena counters, and whether that specific index
+is resident or currently loading in the shared-preload arena. Use it for
+debugging shared generation reuse and invalidation, not in latency-sensitive
+query paths.
 
 `psql_bm25s_generation_cache_clear()` clears backend-local cache state and
 best-effort volatile shared-generation descriptors, failure markers,
@@ -358,6 +361,11 @@ shared-preload deployment it can populate the main shared-memory arena before
 application traffic reaches an index; otherwise it warms the DSM tier for
 share-eligible generations or the selected backend-local path for small
 indexes.
+
+Indexes can also set `auto_preload = <priority>` as a reloption. The default
+priority is `0`, which disables automatic preload. Positive priorities are
+best-effort hints consumed by the shared-preload background worker; larger
+values are attempted first.
 
 See [Index Policy](index-policy.md) for consistency modes, maintenance
 behavior, and scheduler guidance.

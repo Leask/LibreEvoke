@@ -131,8 +131,6 @@ def setup_database(args: argparse.Namespace) -> None:
     eventual_options = (
         "method = 'lucene', idf_method = 'lucene', "
         "consistency = 'eventual', "
-        'maintenance_worker_cooldown_ms = 0, '
-        'maintenance_worker_max_indexes = 1, '
         'auto_rebuild_threshold = 1000000, '
         'query_overlay_max_records = 50000, '
         'query_overlay_max_bytes = 16777216, '
@@ -161,9 +159,9 @@ def maintenance_state(cur: psycopg.Cursor, index_name: str) -> str:
     cur.execute(
         '''
         SELECT format(
-            'psql_bm25s_maintenance_state(rebuilds=%s, '
-            'pending_writes=%s, pending_deletes=%s, delta_records=%s, '
-            'delta_bytes=%s, stale=%s)',
+            'psql_bm25s_maintenance_state(rebuilds=%%s, '
+            'pending_writes=%%s, pending_deletes=%%s, delta_records=%%s, '
+            'delta_bytes=%%s, stale=%%s)',
             rebuilds,
             pending_writes,
             pending_deletes,
@@ -394,8 +392,6 @@ def main() -> None:
     eventual_options = (
         "method = 'lucene', idf_method = 'lucene', "
         "consistency = 'eventual', "
-        'maintenance_worker_cooldown_ms = 0, '
-        'maintenance_worker_max_indexes = 1, '
         'auto_rebuild_threshold = 1000000, '
         'query_overlay_max_records = 50000, '
         'query_overlay_max_bytes = 16777216, '

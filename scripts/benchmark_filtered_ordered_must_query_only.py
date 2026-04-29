@@ -280,6 +280,46 @@ def read_state(state_file: Path) -> dict[str, object]:
     return json.loads(state_file.read_text(encoding='utf-8'))
 
 
+def wait_for_index_ready(
+    db_name: str,
+    expected_bytes: int,
+    timeout_s: float = 5.0,
+) -> None:
+    deadline = time.monotonic() + timeout_s
+    last_error: Exception | None = None
+    db_dsn = conninfo.make_conninfo(
+        PG_DSN,
+        dbname=db_name,
+        application_name='psql_bm25s_filtered_ordered_must_ready',
+    )
+
+    while time.monotonic() < deadline:
+        try:
+            with psycopg.connect(db_dsn, autocommit=True) as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "SELECT pg_relation_size("
+                        "'bench.docs_tokens_bm25_idx'::regclass)"
+                    )
+                    relation_bytes = int(cur.fetchone()[0])
+                    cur.execute(
+                        "SELECT 1 FROM psql_bm25s_index_details("
+                        "'bench.docs_tokens_bm25_idx'::regclass)"
+                    )
+                    cur.fetchone()
+            if relation_bytes == expected_bytes and relation_bytes > 0:
+                return
+        except Exception as exc:
+            last_error = exc
+        time.sleep(0.05)
+
+    detail = f'last error: {last_error}' if last_error is not None else ''
+    raise RuntimeError(
+        'psql_bm25s benchmark index was not visible to a fresh backend '
+        f'within {timeout_s:.1f}s; expected {expected_bytes} bytes. {detail}'
+    )
+
+
 def prepare_state(
     repo_root: Path,
     dataset: str,
@@ -363,6 +403,7 @@ def prepare_state(
                     '::regclass)'
                 )
                 build_bytes = cur.fetchone()[0]
+                wait_for_index_ready(db_name, int(build_bytes))
                 cur.execute('SET enable_seqscan = off')
                 cur.execute('SET enable_bitmapscan = off')
                 plan = fetch_plan(
