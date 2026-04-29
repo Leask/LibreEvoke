@@ -118,6 +118,35 @@ worse than the current top-k gate. File and `bytea` diagnostic scans remain
 full-segment oracle paths; block pruning is only enabled on the production-
 shaped index-relation scan path.
 
+## Lexical Upper Metadata Direction
+
+The fused-frontier diagnostic originally accepted a dense per-node
+`node_bm25_upper` array supplied by the harness. That proves the C frontier can
+combine lexical and vector upper bounds, but it does not define a scalable
+generation format.
+
+The current storage-shaped direction is term-centric upper postings:
+
+- build one posting list per `(field, term)`;
+- each posting stores the hIVF node ordinal and the term's node-local BM25
+  upper contribution;
+- at query time, merge only the posting lists for query terms, preserving query
+  token multiplicity;
+- feed the resulting sparse node upper map into the same fused frontier.
+
+This keeps the published generation query-independent while avoiding a dense
+per-node term map on every scan. On the 500-doc SciFact+BGE-M3 fixture,
+term-centric execution matches dense node-exact pruning (`431.8 / 500` mean
+scored docs) and reads about `4.5KB` of fixed-width postings per query, or
+about `2.8KB` with delta-varint node ordinals. On the 5k fixture it still
+matches node-exact pruning (`4463.65 / 5000` mean scored docs) and reads about
+`46.8KB` fixed-width postings or `29.2KB` delta-varint postings per query.
+
+The generation format is not frozen yet. The next storage step should embed
+the term-centric posting directory and payload next to the shard-forest
+metadata, then make the PostgreSQL fused diagnostic derive `node_bm25_upper`
+from index-relation pages instead of Python-supplied arrays.
+
 ## Publish Sequence
 
 The safe publish sequence is:

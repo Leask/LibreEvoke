@@ -1381,15 +1381,38 @@ certificate source.
   `bm25v-strategy-matrix-scifact-bge-m3-500-current.json` compares lexical
   upper models, source schedulers, and field/term layouts on the same 500-doc,
   10-query SciFact+BGE-M3 fixture. The result is deliberately conservative:
-  `term-centric-exact` has the same pruning as `node-exact` (`431.8 / 500`
-  mean scored docs), but only needs about `4.5KB` of query-time upper postings
-  on average. `topn-residual` and plain `family` are safe but collapse to
-  almost full scoring (`499.5` and `498.9` docs). `half-workload-exact-family`
-  improves over plain family but still scores `462.3` docs. Among schedulers,
-  `fused_upper` remains best; `vector_first` regresses to `464.7` scored docs.
-  The best next direction is therefore not another coarse upper compression
-  pass. It is a term-centric exact upper posting layout combined with a
-  field/term-aware physical layout and a fused/query-match-aware scheduler.
+  the actual `term-centric-exact` posting path has the same pruning as
+  `node-exact` (`431.8 / 500` mean scored docs), but reads only about `4.5KB`
+  of fixed-width upper postings per query on average, or about `2.8KB` with
+  delta-varint node ordinals. The implementation exposed and fixed an important
+  query-semantics bug: repeated query tokens must multiply posting
+  contributions, not be treated as a set, otherwise term-centric upper bounds
+  understate node scores. `topn-residual` and plain `family` are safe but
+  collapse to almost full scoring (`499.5` and `498.9` docs).
+  `half-workload-exact-family` improves over plain family but still scores
+  `462.3` docs. Among schedulers, `fused_upper` remains best; `vector_first`
+  regresses to `464.7` scored docs. The 5k SciFact+BGE-M3 matrix confirms the
+  same direction at a less toy scale: term-centric and node-exact both score
+  `4463.65 / 5000` rows with exact recall and zero oracle misses, while query
+  access is about `46.8KB` fixed postings or `29.2KB` delta-varint postings.
+  `topn-residual` and plain `family` again approach full scoring, and
+  `vector_first` regresses to `4894.4` scored docs. The best current layout
+  signal is `workload_adaptive_field_term_family_hivf` /
+  `value_adaptive_field_term_family_hivf`, which both reduce 5k scoring to
+  `4346.5 / 5000` with exact recall. The next direction is therefore not
+  another coarse upper compression pass. It is a term-centric exact upper
+  posting layout embedded in the generation, paired with workload/value-aware
+  field/term layout and fused source scheduling.
+- Promote the PostgreSQL fused diagnostic bridge from "external per-node array"
+  to "can consume term-centric-derived upper metadata". The segment benchmark
+  can now build field/term postings, merge the current query terms with token
+  multiplicity, and pass the resulting node upper array into
+  `psql_bm25s_bm25v_index_query_fused(...)`. The 500-doc SciFact+BGE-M3 smoke
+  returns exact top-10, reports zero bound violations, and certifies after
+  `444 / 500` row-score lookups. This is still a diagnostic bridge because the
+  generation does not yet store the posting lists, but it proves the C
+  index-relation frontier does not require a dense per-node term map at query
+  time.
 - Validate planner behavior.
 
 ## Open Questions

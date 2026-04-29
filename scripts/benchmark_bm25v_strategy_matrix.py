@@ -156,16 +156,28 @@ def extract_summary(group: str, label: str, payload: dict[str, Any]) -> dict[str
         ),
         'term_centric_total_postings': term_centric.get('total_postings'),
         'term_centric_total_bytes': term_centric.get(
-            'compact_total_u32_f32_bytes_excluding_vocab'
+            'fixed_u32_f32_total_bytes_excluding_vocab'
+        ),
+        'term_centric_delta_varint_total_bytes': term_centric.get(
+            'delta_varint_node_f32_total_bytes_excluding_vocab'
+        ),
+        'term_centric_delta_varint_saving_ratio': term_centric.get(
+            'delta_varint_total_saving_ratio'
         ),
         'term_centric_mean_query_postings': term_centric.get(
             'mean_query_postings_accessed'
         ),
         'term_centric_mean_query_access_bytes': term_centric.get(
-            'mean_query_access_bytes_excluding_vocab'
+            'mean_query_fixed_access_bytes_excluding_vocab'
         ),
         'term_centric_p95_query_access_bytes': term_centric.get(
-            'p95_query_access_bytes_excluding_vocab'
+            'p95_query_fixed_access_bytes_excluding_vocab'
+        ),
+        'term_centric_mean_query_delta_varint_access_bytes': term_centric.get(
+            'mean_query_delta_varint_access_bytes_excluding_vocab'
+        ),
+        'term_centric_p95_query_delta_varint_access_bytes': term_centric.get(
+            'p95_query_delta_varint_access_bytes_excluding_vocab'
         ),
     }
 

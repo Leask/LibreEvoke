@@ -13,6 +13,7 @@ import time
 import uuid
 import zlib
 from dataclasses import dataclass
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -57,6 +58,14 @@ class LexicalUpperOptions:
     family_buckets: int
     topn: int
     exact_terms_by_field: dict[str, set[str]]
+    term_centric_query_upper: dict[int, float] | None = None
+
+
+@dataclass(frozen=True)
+class TermCentricUpperIndex:
+    title_postings: dict[str, tuple[tuple[int, int, float], ...]]
+    body_postings: dict[str, tuple[tuple[int, int, float], ...]]
+    node_count: int
 
 
 @dataclass(frozen=True)
@@ -1423,6 +1432,11 @@ def metadata_bm25_upper_with_options(
     query: oracle.QuerySpec,
     options: LexicalUpperOptions,
 ) -> float:
+    if (
+        options.mode == 'term-centric-exact' and
+        options.term_centric_query_upper is not None
+    ):
+        return options.term_centric_query_upper.get(id(metadata), 0.0)
     if options.mode == 'topn-residual':
         title_upper = topn_residual_field_upper(
             metadata.title_term_upper,
@@ -2171,72 +2185,185 @@ def family_upper_compression_summary(
     return summaries
 
 
-def term_centric_posting_summary(
+def varint_u32_bytes(value: int) -> int:
+    if value < 0:
+        raise ValueError('varint value must be non-negative')
+    size = 1
+    while value >= 128:
+        value >>= 7
+        size += 1
+    return size
+
+
+def build_term_centric_upper_index(
     trees: list[HybridTree],
+) -> TermCentricUpperIndex:
+    title_mutable: dict[str, list[tuple[int, int, float]]] = {}
+    body_mutable: dict[str, list[tuple[int, int, float]]] = {}
+    node_ord = 0
+    for tree in trees:
+        for node_id in sorted(tree.metadata):
+            metadata = tree.metadata[node_id]
+            metadata_id = id(metadata)
+            for term, upper in metadata.title_term_upper.items():
+                title_mutable.setdefault(term, []).append(
+                    (node_ord, metadata_id, upper)
+                )
+            for term, upper in metadata.body_term_upper.items():
+                body_mutable.setdefault(term, []).append(
+                    (node_ord, metadata_id, upper)
+                )
+            node_ord += 1
+
+    title_postings = {
+        term: tuple(sorted(postings))
+        for term, postings in title_mutable.items()
+    }
+    body_postings = {
+        term: tuple(sorted(postings))
+        for term, postings in body_mutable.items()
+    }
+    return TermCentricUpperIndex(
+        title_postings=title_postings,
+        body_postings=body_postings,
+        node_count=node_ord,
+    )
+
+
+def query_term_centric_upper(
+    index: TermCentricUpperIndex,
+    query: oracle.QuerySpec,
+) -> dict[int, float]:
+    upper_by_metadata_id: dict[int, float] = {}
+    token_counts: dict[str, int] = {}
+    for token in query.query_tokens:
+        token_counts[token] = token_counts.get(token, 0) + 1
+    if query.title_weight > 0.0:
+        for token, token_count in token_counts.items():
+            for _, metadata_id, upper in index.title_postings.get(token, ()):
+                weighted = query.title_weight * token_count * upper
+                upper_by_metadata_id[metadata_id] = (
+                    upper_by_metadata_id.get(metadata_id, 0.0) + weighted
+                )
+    if query.body_weight > 0.0:
+        for token, token_count in token_counts.items():
+            for _, metadata_id, upper in index.body_postings.get(token, ()):
+                weighted = query.body_weight * token_count * upper
+                upper_by_metadata_id[metadata_id] = (
+                    upper_by_metadata_id.get(metadata_id, 0.0) + weighted
+                )
+    return upper_by_metadata_id
+
+
+def postings_delta_varint_bytes(
+    postings: tuple[tuple[int, int, float], ...],
+) -> int:
+    previous = 0
+    total = 0
+    for offset, (node_ord, _, _) in enumerate(postings):
+        delta = node_ord if offset == 0 else node_ord - previous
+        total += varint_u32_bytes(delta) + 4
+        previous = node_ord
+    return total
+
+
+def term_posting_encoding_summary(
+    index: TermCentricUpperIndex,
     queries: list[oracle.QuerySpec],
 ) -> dict[str, Any]:
-    title_postings: dict[str, int] = {}
-    body_postings: dict[str, int] = {}
-    metadata_items = [
-        metadata
-        for tree in trees
-        for metadata in tree.metadata.values()
-    ]
-
-    for metadata in metadata_items:
-        for term in metadata.title_term_upper:
-            title_postings[term] = title_postings.get(term, 0) + 1
-        for term in metadata.body_term_upper:
-            body_postings[term] = body_postings.get(term, 0) + 1
+    posting_lists = (
+        list(index.title_postings.values()) +
+        list(index.body_postings.values())
+    )
+    total_postings = sum(len(postings) for postings in posting_lists)
+    unique_field_terms = len(posting_lists)
+    fixed_bytes = total_postings * 8 + (unique_field_terms + 1) * 8
+    delta_varint_bytes = sum(
+        postings_delta_varint_bytes(postings)
+        for postings in posting_lists
+    ) + (unique_field_terms + 1) * 8
 
     accessed_entries: list[int] = []
     accessed_field_terms: list[int] = []
+    accessed_delta_varint_bytes: list[int] = []
     for query in queries:
         tokens = tuple(dict.fromkeys(query.query_tokens))
-        entries = 0
+        lists: list[tuple[tuple[int, int, float], ...]] = []
         field_terms = 0
         if query.title_weight > 0.0:
             field_terms += len(tokens)
-            entries += sum(title_postings.get(token, 0) for token in tokens)
+            lists.extend(
+                index.title_postings.get(token, ())
+                for token in tokens
+            )
         if query.body_weight > 0.0:
             field_terms += len(tokens)
-            entries += sum(body_postings.get(token, 0) for token in tokens)
-        accessed_entries.append(entries)
+            lists.extend(
+                index.body_postings.get(token, ())
+                for token in tokens
+            )
         accessed_field_terms.append(field_terms)
+        accessed_entries.append(sum(len(postings) for postings in lists))
+        accessed_delta_varint_bytes.append(
+            sum(postings_delta_varint_bytes(postings) for postings in lists)
+        )
 
-    total_entries = sum(title_postings.values()) + sum(body_postings.values())
-    unique_field_terms = len(title_postings) + len(body_postings)
-    total_bytes = total_entries * 8 + (unique_field_terms + 1) * 8
     mean_accessed = (
         statistics.fmean(accessed_entries) if accessed_entries else 0.0
     )
-    mean_field_terms = (
-        statistics.fmean(accessed_field_terms)
-        if accessed_field_terms else 0.0
+    mean_accessed_varint = (
+        statistics.fmean(accessed_delta_varint_bytes)
+        if accessed_delta_varint_bytes else 0.0
     )
     return {
         'encoding_model': (
-            'field+term -> sorted (node_id u32, upper f32) postings; '
-            'query-time reads only the postings for query terms'
+            'field+term -> sorted postings over node ordinals; exact upper '
+            'queries merge only the postings for query terms'
         ),
         'exact_upper_semantics': True,
-        'title_unique_terms': len(title_postings),
-        'body_unique_terms': len(body_postings),
+        'node_count': index.node_count,
         'unique_field_terms': unique_field_terms,
-        'total_postings': total_entries,
-        'compact_total_u32_f32_bytes_excluding_vocab': total_bytes,
-        'mean_query_field_terms': mean_field_terms,
+        'total_postings': total_postings,
+        'fixed_u32_f32_total_bytes_excluding_vocab': fixed_bytes,
+        'delta_varint_node_f32_total_bytes_excluding_vocab': (
+            delta_varint_bytes
+        ),
+        'delta_varint_total_saving_ratio': (
+            1.0 - delta_varint_bytes / fixed_bytes
+            if fixed_bytes else 0.0
+        ),
+        'mean_query_field_terms': (
+            statistics.fmean(accessed_field_terms)
+            if accessed_field_terms else 0.0
+        ),
         'mean_query_postings_accessed': mean_accessed,
         'p95_query_postings_accessed': percentile(
             accessed_entries,
             0.95,
         ),
         'max_query_postings_accessed': max(accessed_entries, default=0),
-        'mean_query_access_bytes_excluding_vocab': mean_accessed * 8,
-        'p95_query_access_bytes_excluding_vocab': (
+        'mean_query_fixed_access_bytes_excluding_vocab': mean_accessed * 8,
+        'p95_query_fixed_access_bytes_excluding_vocab': (
             percentile(accessed_entries, 0.95) * 8
         ),
+        'mean_query_delta_varint_access_bytes_excluding_vocab': (
+            mean_accessed_varint
+        ),
+        'p95_query_delta_varint_access_bytes_excluding_vocab': percentile(
+            accessed_delta_varint_bytes,
+            0.95,
+        ),
     }
+
+
+def term_centric_posting_summary(
+    trees: list[HybridTree],
+    queries: list[oracle.QuerySpec],
+) -> dict[str, Any]:
+    return term_posting_encoding_summary(
+        build_term_centric_upper_index(trees),
+        queries,
+    )
 
 
 def lexical_upper_metadata_summary(
@@ -2334,6 +2461,14 @@ def run_config(
             static_trees,
             queries,
         )
+    static_term_centric_index = (
+        build_term_centric_upper_index(static_trees)
+        if (
+            static_trees is not None and
+            lexical_upper_options.mode == 'term-centric-exact'
+        )
+        else None
+    )
     results: list[HybridHivfResult] = []
     metrics: list[dict[str, Any]] = []
     latencies: list[float] = []
@@ -2380,12 +2515,24 @@ def run_config(
                 }
                 for tree in trees[:16]
             ]
+        query_lexical_upper_options = lexical_upper_options
+        if lexical_upper_options.mode == 'term-centric-exact':
+            current_index = static_term_centric_index
+            if current_index is None:
+                current_index = build_term_centric_upper_index(trees)
+            query_lexical_upper_options = replace(
+                lexical_upper_options,
+                term_centric_query_upper=query_term_centric_upper(
+                    current_index,
+                    query,
+                ),
+            )
         result = query_hivf_hybrid(
             trees,
             query,
             stats,
             args.source_scheduler_mode,
-            lexical_upper_options,
+            query_lexical_upper_options,
         )
         candidate = result_candidate(result)
         metric = oracle.quality_metrics(exact_results[query.name], candidate)
@@ -2399,7 +2546,7 @@ def run_config(
                     query,
                     stats,
                     args.source_scheduler_mode,
-                    lexical_upper_options,
+                    query_lexical_upper_options,
                 ).elapsed_ms
             )
         query_payload[query.name] = {

@@ -1030,6 +1030,12 @@ Recommended deliverables:
     shard scheduling for the L2 prototype, preserving parity but showing that
     lexical labels need fused bounds before they can materially prune real
     RAG-shaped fixtures (implemented)
+45. actual term-centric lexical-upper posting execution in the native hybrid
+    harness, including duplicate query-token multiplicity and fixed/delta-varint
+    storage telemetry (implemented)
+46. PostgreSQL fused diagnostic support for term-centric-derived node upper
+    arrays and 500-doc / 5k strategy-matrix artifacts for the current
+    field/term-aware direction (implemented)
 
 The first benchmark should prove:
 

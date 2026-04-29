@@ -1597,13 +1597,33 @@ access method:
   `docs/performance/data/diagnostics/bm25v-strategy-matrix-scifact-bge-m3-500-current.json`
   for the broader strategy matrix. It compares lexical upper representation,
   source scheduler priority, and field/term layout on the same 500-doc /
-  10-query SciFact+BGE-M3 fixture. `term-centric-exact` matches `node-exact`
-  pruning (`431.8 / 500` mean scored docs) while average query-time access is
-  only about `4.5KB` of upper postings. `topn-residual` and plain `family`
-  regress to almost full scoring. `fused_upper` remains the safest scheduler
-  priority, while `vector_first` regresses to `464.7` scored docs. This makes
-  term-centric exact upper postings plus field/term-aware layout the next
-  storage-shaped direction to test;
+  10-query SciFact+BGE-M3 fixture. `term-centric-exact` now uses actual
+  field/term posting lists rather than only a summary estimate. It matches
+  `node-exact` pruning (`431.8 / 500` mean scored docs) while average
+  query-time access is only about `4.5KB` of fixed-width upper postings, or
+  about `2.8KB` with delta-varint node ordinals. `topn-residual` and plain
+  `family` regress to almost full scoring. `fused_upper` remains the safest
+  scheduler priority, while `vector_first` regresses to `464.7` scored docs;
+- use
+  `docs/performance/data/diagnostics/bm25v-strategy-matrix-scifact-bge-m3-5k-current.json`
+  for the same matrix on the 5k SciFact+BGE-M3 fixture. The result confirms the
+  direction at a less toy scale: term-centric and node-exact both score
+  `4463.65 / 5000` rows with exact recall and zero oracle misses; average
+  query-time posting access is about `46.8KB` fixed-width or `29.2KB`
+  delta-varint. `topn-residual` and plain `family` again approach full scoring.
+  `fused_upper` and `query_match_first` tie on scored rows, while `vector_first`
+  regresses to `4894.4`. The best layout signal is workload/value-aware
+  field/term-family allocation, which reduces scored rows to `4346.5 / 5000`
+  with exact recall;
+- use
+  `docs/performance/data/diagnostics/bm25v-postgres-segment-scifact-bge-m3-500-term-centric-fused-current.json`
+  for the PostgreSQL fused-frontier bridge with term-centric-derived upper
+  metadata. The run builds query-local node upper bounds from field/term
+  postings, preserves repeated query-token multiplicity, returns exact top-10,
+  reports zero bound violations, and certifies after `444 / 500` row-score
+  lookups. This keeps the PostgreSQL C path aligned with the term-centric
+  storage direction before the generation format stores the posting lists
+  directly;
 - broaden standard fixture scale beyond small BEIR slices before treating the
   vector-only storage result as representative for hybrid RAG workloads;
 - treat coarse block geometry as a scheduling and maintenance hint, not as the

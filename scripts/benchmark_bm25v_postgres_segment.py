@@ -225,6 +225,7 @@ def parse_args() -> argparse.Namespace:
         choices=(
             'row-exact',
             'term-exact',
+            'term-centric-exact',
             'topn-residual',
             'family',
             'workload-exact-family',
@@ -1069,6 +1070,78 @@ def fused_node_upper_from_lexical_metadata(
     return tuple(upper)
 
 
+def fused_term_centric_node_upper(
+    metadata_items: list[NodeLexicalUpper],
+    query: oracle.QuerySpec,
+) -> tuple[tuple[float, ...], dict[str, Any]]:
+    title_postings: dict[str, list[tuple[int, float]]] = {}
+    body_postings: dict[str, list[tuple[int, float]]] = {}
+    for node_id, metadata in enumerate(metadata_items):
+        for term, upper in metadata.title_term_upper.items():
+            title_postings.setdefault(term, []).append((node_id, upper))
+        for term, upper in metadata.body_term_upper.items():
+            body_postings.setdefault(term, []).append((node_id, upper))
+
+    token_counts: dict[str, int] = {}
+    for token in query.query_tokens:
+        token_counts[token] = token_counts.get(token, 0) + 1
+
+    raw_upper = [0.0 for _ in metadata_items]
+    accessed_postings = 0
+    if query.title_weight > 0.0:
+        for token, token_count in token_counts.items():
+            postings = title_postings.get(token, ())
+            accessed_postings += len(postings)
+            for node_id, upper in postings:
+                raw_upper[node_id] += query.title_weight * token_count * upper
+    if query.body_weight > 0.0:
+        for token, token_count in token_counts.items():
+            postings = body_postings.get(token, ())
+            accessed_postings += len(postings)
+            for node_id, upper in postings:
+                raw_upper[node_id] += query.body_weight * token_count * upper
+
+    node_upper = tuple(
+        float(
+            query.bm25_weight *
+            oracle.fixed_bm25_norm(
+                value,
+                oracle.DEFAULT_BM25_FIXED_PIVOT,
+            )
+        )
+        for value in raw_upper
+    )
+    total_postings = (
+        sum(len(postings) for postings in title_postings.values()) +
+        sum(len(postings) for postings in body_postings.values())
+    )
+    unique_field_terms = len(title_postings) + len(body_postings)
+    fixed_bytes = total_postings * 8 + (unique_field_terms + 1) * 8
+    delta_varint_bytes = 0
+    for postings in (
+        list(title_postings.values()) + list(body_postings.values())
+    ):
+        previous = 0
+        for offset, (node_id, _) in enumerate(sorted(postings)):
+            delta = node_id if offset == 0 else node_id - previous
+            delta_varint_bytes += hybrid.varint_u32_bytes(delta) + 4
+            previous = node_id
+    delta_varint_bytes += (unique_field_terms + 1) * 8
+    summary = {
+        'term_centric_total_postings': total_postings,
+        'term_centric_unique_field_terms': unique_field_terms,
+        'term_centric_fixed_u32_f32_bytes_excluding_vocab': fixed_bytes,
+        'term_centric_delta_varint_node_f32_bytes_excluding_vocab': (
+            delta_varint_bytes
+        ),
+        'term_centric_query_postings_accessed': accessed_postings,
+        'term_centric_query_fixed_access_bytes_excluding_vocab': (
+            accessed_postings * 8
+        ),
+    }
+    return node_upper, summary
+
+
 def fused_exact_terms_by_field(
     mode: str,
     queries: list[oracle.QuerySpec],
@@ -1237,18 +1310,25 @@ def build_fused_diagnostic_payload(
     metadata_items: list[NodeLexicalUpper] | None = None
     if args.index_fused_upper_mode == 'row-exact':
         node_bm25_upper = exact_node_upper
+        term_centric_summary: dict[str, Any] = {}
     else:
         metadata_items = fused_node_lexical_upper_from_segment(
             segment_path,
             records,
             stats,
         )
-        node_bm25_upper = fused_node_upper_from_lexical_metadata(
-            metadata_items,
-            query,
-            args,
-            exact_terms_by_field,
-        )
+        if args.index_fused_upper_mode == 'term-centric-exact':
+            node_bm25_upper, term_centric_summary = (
+                fused_term_centric_node_upper(metadata_items, query)
+            )
+        else:
+            node_bm25_upper = fused_node_upper_from_lexical_metadata(
+                metadata_items,
+                query,
+                args,
+                exact_terms_by_field,
+            )
+            term_centric_summary = {}
     upper_model = fused_upper_model_summary(
         args.index_fused_upper_mode,
         node_bm25_upper,
@@ -1257,6 +1337,7 @@ def build_fused_diagnostic_payload(
         args,
         exact_terms_by_field,
     )
+    upper_model.update(term_centric_summary)
     expected_doc_ids = tuple(
         doc_id
         for _, doc_id in sorted(ranked, key=lambda item: (-item[0], item[1]))[
