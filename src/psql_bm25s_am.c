@@ -101,7 +101,6 @@
 #define PSQL_BM25S_AM_GENERATION_LOCK_TAG UINT32_C(0x32534247)
 #define PSQL_BM25S_AM_MAINTENANCE_LOCK_TAG UINT32_C(0x3253424D)
 #define PSQL_BM25S_AM_MAINTENANCE_WORKER_LOCK_TAG UINT32_C(0x32534257)
-#define PSQL_BM25S_AM_AUTO_PRELOAD_LOCK_TAG UINT32_C(0x32534250)
 #define PSQL_BM25S_AM_SHARED_PRELOAD_MAGIC UINT32_C(0x50323542)
 #define PSQL_BM25S_AM_SHARED_PRELOAD_VERSION 1
 #define PSQL_BM25S_AM_SHARED_PRELOAD_MAX_ENTRIES 128
@@ -2059,38 +2058,6 @@ psql_bm25s_am_release_maintenance_worker_slot(int slot)
         InvalidOid,
         PSQL_BM25S_AM_MAINTENANCE_WORKER_LOCK_TAG,
         (uint32) slot,
-        0
-    );
-    LockRelease(&tag, ExclusiveLock, false);
-}
-
-static bool
-psql_bm25s_am_try_auto_preload_lock(void)
-{
-    LOCKTAG tag;
-    LockAcquireResult result;
-
-    SET_LOCKTAG_ADVISORY(
-        tag,
-        InvalidOid,
-        PSQL_BM25S_AM_AUTO_PRELOAD_LOCK_TAG,
-        0,
-        0
-    );
-    result = LockAcquire(&tag, ExclusiveLock, false, true);
-    return result != LOCKACQUIRE_NOT_AVAIL;
-}
-
-static void
-psql_bm25s_am_release_auto_preload_lock(void)
-{
-    LOCKTAG tag;
-
-    SET_LOCKTAG_ADVISORY(
-        tag,
-        InvalidOid,
-        PSQL_BM25S_AM_AUTO_PRELOAD_LOCK_TAG,
-        0,
         0
     );
     LockRelease(&tag, ExclusiveLock, false);
@@ -21533,8 +21500,7 @@ psql_bm25s_am_auto_preload_due_indexes(void)
     ListCell *cell;
     bool spi_connected = false;
 
-    if (!psql_bm25s_am_shared_preload_cache_available() ||
-        !psql_bm25s_am_try_auto_preload_lock())
+    if (!psql_bm25s_am_shared_preload_cache_available())
     {
         return 0;
     }
@@ -21621,13 +21587,11 @@ psql_bm25s_am_auto_preload_due_indexes(void)
             SPI_finish();
         }
         list_free(candidate_oids);
-        psql_bm25s_am_release_auto_preload_lock();
         PG_RE_THROW();
     }
     PG_END_TRY();
 
     list_free(candidate_oids);
-    psql_bm25s_am_release_auto_preload_lock();
     return preloaded;
 }
 
@@ -21941,9 +21905,9 @@ psql_bm25s_maintenance_worker_main(Datum main_arg)
             psql_bm25s_init_reloptions();
             /*
              * Auto-preload uses the same bounded worker pool as maintenance.
-             * A worker performs at most one heavy action: first warm one marked
-             * index into the shared-preload arena, otherwise converge one stale
-             * eventual-consistency index.
+             * Each worker performs at most one heavy action. Per-index
+             * maintenance locks let concurrent workers skip an already claimed
+             * preload candidate and warm a different marked index instead.
              */
             if (psql_bm25s_am_auto_preload_due_indexes() == 0)
             {
