@@ -1328,6 +1328,13 @@ certificate source.
   lexical upper and score-table arrays. This proves the PostgreSQL storage path
   can run the same fused stop rule as the native harness before the physical
   generation format stores BM25v lexical upper metadata internally.
+- Add repeatable PostgreSQL benchmark coverage for that diagnostic bridge. The
+  benchmark can derive exact row scores and query-local per-node BM25 upper
+  bounds from a fixture, then call the index-relation fused API. The first
+  SciFact+BGE-M3 500-doc field/term-family run proves exact fused top-10
+  parity and certification after `408 / 500` row-score lookups. This is enough
+  evidence to move the next design step from "can PostgreSQL execute fused
+  frontier?" to "where should lexical upper metadata live in the generation?"
 - Validate planner behavior.
 
 ## Open Questions

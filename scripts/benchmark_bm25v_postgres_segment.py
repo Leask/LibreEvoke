@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import platform
+import struct
 import subprocess
 import tempfile
 import time
@@ -44,6 +45,14 @@ class ShardForestPayload:
     metadata: bytes
     record_order: list[int] | None
     summary: dict[str, Any] | None
+
+
+@dataclass(frozen=True)
+class FusedDiagnosticPayload:
+    node_bm25_upper: tuple[float, ...]
+    row_scores: tuple[float, ...]
+    vector_weight: float
+    expected_doc_ids: tuple[int, ...]
 
 
 def parse_args() -> argparse.Namespace:
@@ -192,6 +201,16 @@ def parse_args() -> argparse.Namespace:
         help=(
             'Use query field/term labels to prioritize matching shard labels '
             'in the index-relation path. Final candidate semantics remain L2.'
+        ),
+    )
+    parser.add_argument(
+        '--index-fused-diagnostic',
+        action='store_true',
+        help=(
+            'Run the PostgreSQL index-relation fused-frontier diagnostic. '
+            'The benchmark supplies exact row scores and query-local BM25 '
+            'node upper bounds; this is a storage-path bridge, not the final '
+            'BM25v product API.'
         ),
     )
     parser.add_argument(
@@ -752,10 +771,197 @@ def build_field_term_family_shard_forest(
     )
 
 
+def make_vector_only_query(
+    name: str,
+    query_vector: tuple[float, ...],
+    k: int,
+) -> oracle.QuerySpec:
+    return oracle.QuerySpec(
+        name=name,
+        query_tokens=(),
+        query_vector=query_vector,
+        bm25_weight=0.0,
+        vector_weight=1.0,
+        k=k,
+    )
+
+
+def ordered_generation_records(
+    generation: oracle.QuantizedVectorGeneration,
+    record_order: list[int] | None,
+) -> list[Any]:
+    records = list(generation.base_index.records)
+    if record_order is None:
+        return records
+    return [records[index] for index in record_order]
+
+
+def fused_rows_for_hivf_node(
+    nodes: list[segment_format.HivfMetadataNode],
+    child_ids: tuple[int, ...],
+    node_id: int,
+    memo: dict[int, tuple[int, ...]],
+) -> tuple[int, ...]:
+    cached = memo.get(node_id)
+    if cached is not None:
+        return cached
+
+    node = nodes[node_id]
+    if node.child_count == 0:
+        rows = tuple(
+            range(
+                node.leaf_row_offset,
+                node.leaf_row_offset + node.leaf_row_count,
+            )
+        )
+    else:
+        ranges: list[int] = []
+        for child_id in child_ids[
+            node.child_offset:node.child_offset + node.child_count
+        ]:
+            ranges.extend(
+                fused_rows_for_hivf_node(nodes, child_ids, child_id, memo)
+            )
+        rows = tuple(ranges)
+
+    memo[node_id] = rows
+    return rows
+
+
+def fused_node_bm25_upper_from_segment(
+    segment_path: Path,
+    bm25_upper_by_row: list[float],
+) -> tuple[float, ...]:
+    data = segment_path.read_bytes()
+    header = segment_format.unpack_header(
+        data[:segment_format.SEGMENT_HEADER_BYTES]
+    )
+    if not header.has_shard_forest_metadata:
+        raise ValueError('fused diagnostic requires shard-forest metadata')
+
+    metadata_offset = header.shard_forest_metadata_offset
+    forest = segment_format.validate_shard_forest_metadata_blob(
+        data,
+        metadata_offset,
+        header.shard_forest_metadata_bytes,
+        header.dimensions,
+        header.base_records,
+    )
+    node_upper: list[float] = []
+    for shard in range(forest.shard_count):
+        record = segment_format.unpack_shard_forest_record(
+            data,
+            metadata_offset + forest.shard_records_offset +
+            shard * segment_format.SHARD_FOREST_RECORD_BYTES,
+        )
+        hivf_offset = metadata_offset + record.hivf_offset
+        hivf_header = segment_format.validate_hivf_metadata_blob(
+            data,
+            hivf_offset,
+            record.hivf_bytes,
+            header.dimensions,
+            header.base_records,
+        )
+        nodes = [
+            segment_format.HivfMetadataNode(*struct.unpack(
+                segment_format.HIVF_NODE_FORMAT,
+                data[
+                    hivf_offset + hivf_header.nodes_offset +
+                    index * segment_format.HIVF_NODE_BYTES:
+                    hivf_offset + hivf_header.nodes_offset +
+                    (index + 1) * segment_format.HIVF_NODE_BYTES
+                ],
+            ))
+            for index in range(hivf_header.node_count)
+        ]
+        child_payload = data[
+            hivf_offset + hivf_header.child_ids_offset:
+            hivf_offset + hivf_header.child_ids_offset +
+            hivf_header.child_count * 4
+        ]
+        child_ids = (
+            struct.unpack(f'<{hivf_header.child_count}I', child_payload)
+            if hivf_header.child_count else ()
+        )
+        memo: dict[int, tuple[int, ...]] = {}
+        for node_id in range(hivf_header.node_count):
+            rows = fused_rows_for_hivf_node(nodes, child_ids, node_id, memo)
+            upper = max((bm25_upper_by_row[row] for row in rows), default=0.0)
+            node_upper.append(float(upper))
+
+    return tuple(node_upper)
+
+
+def build_fused_diagnostic_payload(
+    segment_path: Path,
+    generation: oracle.QuantizedVectorGeneration,
+    query: oracle.QuerySpec,
+    record_order: list[int] | None,
+) -> FusedDiagnosticPayload | None:
+    records = ordered_generation_records(generation, record_order)
+    if not records:
+        return None
+
+    stats = oracle.build_bm25_stats([record.doc for record in records])
+    lexical_enabled = oracle.has_lexical_component(query)
+    vector_enabled = oracle.has_vector_component(query)
+    row_scores: list[float] = []
+    bm25_upper_by_row: list[float] = []
+    ranked: list[tuple[float, int]] = []
+
+    for record in records:
+        bm25_score, vector_score, title_score, body_score = (
+            oracle.raw_components_for_doc(
+                record.doc,
+                query,
+                stats,
+                'l2',
+                lexical_enabled=lexical_enabled,
+                vector_enabled=vector_enabled,
+            )
+        )
+        hit = oracle.make_fixed_hit_from_raw_components(
+            record.doc,
+            query,
+            bm25_score,
+            vector_score,
+            title_score,
+            body_score,
+            'l2',
+            oracle.DEFAULT_BM25_FIXED_PIVOT,
+        )
+        row_scores.append(float(hit.score))
+        bm25_upper_by_row.append(float(query.bm25_weight * hit.bm25_norm))
+        ranked.append((float(hit.score), int(record.doc.doc_id)))
+
+    node_bm25_upper = fused_node_bm25_upper_from_segment(
+        segment_path,
+        bm25_upper_by_row,
+    )
+    expected_doc_ids = tuple(
+        doc_id
+        for _, doc_id in sorted(ranked, key=lambda item: (-item[0], item[1]))[
+            :query.k
+        ]
+    )
+    return FusedDiagnosticPayload(
+        node_bm25_upper=node_bm25_upper,
+        row_scores=tuple(row_scores),
+        vector_weight=float(query.vector_weight),
+        expected_doc_ids=expected_doc_ids,
+    )
+
+
 def write_synthetic_segment_and_query(
     root: Path,
     args: argparse.Namespace,
-) -> tuple[Path, Path, tuple[float, ...], dict[str, Any]]:
+) -> tuple[
+    Path,
+    Path,
+    tuple[float, ...],
+    dict[str, Any],
+    FusedDiagnosticPayload | None,
+]:
     documents = partition_documents(
         make_documents(args.docs, args.dimensions, args.seed),
         args,
@@ -779,6 +985,16 @@ def write_synthetic_segment_and_query(
         shard_forest_metadata=shard_forest.metadata,
     )
     segment_format.write_query_vector(QueryVector(query), query_path)
+    fused = (
+        build_fused_diagnostic_payload(
+            segment_path,
+            generation,
+            make_vector_only_query('synthetic', query, args.k),
+            shard_forest.record_order,
+        )
+        if args.index_fused_diagnostic and args.shard_forest_metadata
+        else None
+    )
     return segment_path, query_path, query, {
         'mode': 'synthetic',
         'documents': args.docs,
@@ -788,13 +1004,19 @@ def write_synthetic_segment_and_query(
         'vector_dim': args.dimensions,
         'segment_partition_mode': args.segment_partition_mode,
         'shard_forest': shard_forest.summary,
-    }
+    }, fused
 
 
 def write_clustered_synthetic_segment_and_query(
     root: Path,
     args: argparse.Namespace,
-) -> tuple[Path, Path, tuple[float, ...], dict[str, Any]]:
+) -> tuple[
+    Path,
+    Path,
+    tuple[float, ...],
+    dict[str, Any],
+    FusedDiagnosticPayload | None,
+]:
     documents = partition_documents(
         make_clustered_documents(
             args.docs,
@@ -822,6 +1044,16 @@ def write_clustered_synthetic_segment_and_query(
         shard_forest_metadata=shard_forest.metadata,
     )
     segment_format.write_query_vector(QueryVector(query), query_path)
+    fused = (
+        build_fused_diagnostic_payload(
+            segment_path,
+            generation,
+            make_vector_only_query('near-origin-cluster', query, args.k),
+            shard_forest.record_order,
+        )
+        if args.index_fused_diagnostic and args.shard_forest_metadata
+        else None
+    )
     return segment_path, query_path, query, {
         'mode': 'clustered-synthetic',
         'documents': args.docs,
@@ -832,13 +1064,19 @@ def write_clustered_synthetic_segment_and_query(
         'cluster_block_size': args.segment_block_size,
         'segment_partition_mode': args.segment_partition_mode,
         'shard_forest': shard_forest.summary,
-    }
+    }, fused
 
 
 def write_fixture_segment_and_query(
     root: Path,
     args: argparse.Namespace,
-) -> tuple[Path, Path, tuple[float, ...], dict[str, Any]]:
+) -> tuple[
+    Path,
+    Path,
+    tuple[float, ...],
+    dict[str, Any],
+    FusedDiagnosticPayload | None,
+]:
     documents, queries, dataset_name = oracle.load_fixture_jsonl(
         args.fixture_docs,
         args.fixture_queries,
@@ -873,6 +1111,16 @@ def write_fixture_segment_and_query(
         shard_forest_metadata=shard_forest.metadata,
     )
     segment_format.write_query_vector(query_spec, query_path)
+    fused = (
+        build_fused_diagnostic_payload(
+            segment_path,
+            generation,
+            query_spec,
+            shard_forest.record_order,
+        )
+        if args.index_fused_diagnostic and args.shard_forest_metadata
+        else None
+    )
     return segment_path, query_path, query_spec.query_vector, {
         'mode': 'fixture-jsonl',
         'name': dataset_name,
@@ -884,13 +1132,19 @@ def write_fixture_segment_and_query(
         'segment_partition_mode': args.segment_partition_mode,
         'shard_forest': shard_forest.summary,
         'query_labels': field_term_query_labels(query_spec),
-    }
+    }, fused
 
 
 def write_segment_and_query(
     root: Path,
     args: argparse.Namespace,
-) -> tuple[Path, Path, tuple[float, ...], dict[str, Any]]:
+) -> tuple[
+    Path,
+    Path,
+    tuple[float, ...],
+    dict[str, Any],
+    FusedDiagnosticPayload | None,
+]:
     if args.dataset_mode == 'fixture-jsonl':
         return write_fixture_segment_and_query(root, args)
     if args.dataset_mode == 'clustered-synthetic':
@@ -1009,15 +1263,19 @@ def run_sql(
     segment_path: Path,
     query: tuple[float, ...],
     query_labels: list[str],
+    fused_diagnostic: FusedDiagnosticPayload | None,
     args: argparse.Namespace,
 ) -> dict[str, Any]:
     timings: list[float] = []
     bytea_timings: list[float] = []
     index_timings: list[float] = []
+    fused_timings: list[float] = []
     last_rows: list[tuple[Any, ...]] = []
     last_bytea_rows: list[tuple[Any, ...]] = []
     last_index_rows: list[tuple[Any, ...]] = []
+    last_fused_rows: list[tuple[Any, ...]] = []
     segment_bytes = segment_path.read_bytes()
+    fused_explain: tuple[Any, ...] | None = None
 
     with psycopg.connect(target) as conn:
         with conn.cursor() as cur:
@@ -1195,6 +1453,35 @@ def run_sql(
                     (time.perf_counter() - started) * 1000.0
                 )
 
+            if fused_diagnostic is not None:
+                for _ in range(args.repeats):
+                    started = time.perf_counter()
+                    cur.execute(
+                        """
+                        SELECT doc_id, rank, score, generation_id
+                        FROM psql_bm25s_bm25v_index_query_fused(
+                            'bm25v_index_storage_idx'::regclass,
+                            %s::real[],
+                            %s::real[],
+                            %s::real[],
+                            %s::real,
+                            %s::int4
+                        )
+                        ORDER BY rank
+                        """,
+                        (
+                            list(query),
+                            list(fused_diagnostic.node_bm25_upper),
+                            list(fused_diagnostic.row_scores),
+                            fused_diagnostic.vector_weight,
+                            args.k,
+                        ),
+                    )
+                    last_fused_rows = cur.fetchall()
+                    fused_timings.append(
+                        (time.perf_counter() - started) * 1000.0
+                    )
+
             cur.execute(
                 """
                 SELECT *
@@ -1248,6 +1535,46 @@ def run_sql(
                     (list(query), args.k),
                 )
             index_explain = cur.fetchone()
+            if fused_diagnostic is not None:
+                cur.execute(
+                    """
+                    SELECT *
+                    FROM psql_bm25s_bm25v_index_query_fused_explain(
+                        'bm25v_index_storage_idx'::regclass,
+                        %s::real[],
+                        %s::real[],
+                        %s::real[],
+                        %s::real,
+                        %s::int4
+                    )
+                    """,
+                    (
+                        list(query),
+                        list(fused_diagnostic.node_bm25_upper),
+                        list(fused_diagnostic.row_scores),
+                        fused_diagnostic.vector_weight,
+                        args.k,
+                    ),
+                )
+                fused_explain = cur.fetchone()
+
+    fused_result = None
+    if fused_diagnostic is not None:
+        fused_doc_ids = tuple(int(row[0]) for row in last_fused_rows)
+        fused_result = {
+            'candidate_count': len(last_fused_rows),
+            'doc_ids': list(fused_doc_ids),
+            'expected_doc_ids': list(fused_diagnostic.expected_doc_ids),
+            'exact_match': fused_doc_ids == fused_diagnostic.expected_doc_ids,
+            'explain': list(fused_explain) if fused_explain else None,
+            'mean_ms': (
+                sum(fused_timings) / len(fused_timings)
+                if fused_timings else 0.0
+            ),
+            'timings_ms': fused_timings,
+            'node_bm25_upper_count': len(fused_diagnostic.node_bm25_upper),
+            'row_score_count': len(fused_diagnostic.row_scores),
+        }
 
     return {
         'bytea': {
@@ -1295,6 +1622,7 @@ def run_sql(
             ),
             'timings_ms': index_timings,
         },
+        'index_fused_diagnostic': fused_result,
         'repeats': args.repeats,
     }
 
@@ -1319,10 +1647,13 @@ def main() -> int:
 
     try:
         with tempfile.TemporaryDirectory() as temp_dir:
-            segment_path, query_path, query, dataset = write_segment_and_query(
-                Path(temp_dir),
-                args,
-            )
+            (
+                segment_path,
+                query_path,
+                query,
+                dataset,
+                fused_diagnostic,
+            ) = write_segment_and_query(Path(temp_dir), args)
             expected, gate = pgdiag.expected_candidates(
                 segment_path,
                 query,
@@ -1334,6 +1665,7 @@ def main() -> int:
                 segment_path,
                 query,
                 dataset.get('query_labels', []),
+                fused_diagnostic,
                 args,
             )
     finally:
@@ -1345,11 +1677,16 @@ def main() -> int:
     sql_bytea_doc_ids = sql_result['bytea']['doc_ids']
     sql_index_doc_ids = sql_result['index_relation']['doc_ids']
     native_candidates = native['scalar']['mean_candidates']
+    fused_result = sql_result.get('index_fused_diagnostic')
+    fused_success = (
+        fused_result is None or bool(fused_result.get('exact_match'))
+    )
     success = (
         sql_file_doc_ids == expected_doc_ids and
         sql_bytea_doc_ids == expected_doc_ids and
         sql_index_doc_ids == expected_doc_ids and
-        abs(native_candidates - float(len(expected))) < 0.0001
+        abs(native_candidates - float(len(expected))) < 0.0001 and
+        fused_success
     )
     payload = {
         'run_id': str(uuid.uuid4()),
@@ -1378,6 +1715,7 @@ def main() -> int:
             'shard_forest_iterations': args.shard_forest_iterations,
             'shard_hivf_qbox': args.shard_hivf_qbox,
             'index_query_label_scheduler': args.index_query_label_scheduler,
+            'index_fused_diagnostic': args.index_fused_diagnostic,
             'field_term_layout_mode': args.field_term_layout_mode,
             'term_shards': args.term_shards,
             'term_family_buckets': args.term_family_buckets,

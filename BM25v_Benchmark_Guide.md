@@ -257,6 +257,15 @@ Current implementation status:
   `psql_bm25s_bm25v_index_query_fused_explain(...)`. The test supplies
   explicit `node_bm25_upper` and exact `row_scores`, proves exact top-k order,
   and requires fused-bound certification after opening only the near shard;
+- `scripts/benchmark_bm25v_postgres_segment.py` can now run the same
+  index-relation fused-frontier diagnostic with `--index-fused-diagnostic`.
+  This flag does not change the default L2 benchmark path. It derives exact
+  fixed-normalized row scores and per-node BM25 upper bounds from the fixture,
+  then verifies that the PostgreSQL `USING bm25v` generation returns the exact
+  top-k row-score oracle. The current SciFact+BGE-M3 500-doc field/term-family
+  run reports `success=true`: exact fused top-10 match, `408 / 500` row-score
+  lookups, `57` hIVF nodes popped, `47` leaves opened, and fused-bound
+  certification;
 - `scripts/benchmark_bm25v_postgres_segment.py` records the same external
   `bytea`, and index-relation segment paths as repeatable JSON artifacts. The
   current synthetic 4096-row, 64-dim V1 run reports `success=true`: Python,

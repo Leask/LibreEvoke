@@ -232,6 +232,14 @@ on a fused upper-bound certificate. The next production step is to store or
 derive these query-local lexical upper inputs from real BM25v generation
 metadata instead of passing them as arrays.
 
+The repeatable benchmark bridge lives behind
+`scripts/benchmark_bm25v_postgres_segment.py --index-fused-diagnostic`. The
+flag keeps the default L2 benchmark unchanged, but additionally derives exact
+row scores and per-node BM25 upper bounds for the fixture and calls the
+index-relation fused API. The current SciFact+BGE-M3 500-doc field/term-family
+run returns the exact fused top-10 and certifies after scoring `408 / 500`
+rows. This is a storage-path proof, not a final SQL surface.
+
 ## Field/Term-Aware Layout Implication
 
 The hybrid oracle now shows that vector-only hIVF layout is not enough for

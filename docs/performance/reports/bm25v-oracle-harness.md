@@ -1559,6 +1559,13 @@ access method:
   index-relation generations when the harness supplies `node_bm25_upper` and
   exact `row_scores`, but it should remain diagnostic until those lexical
   upper inputs are stored or derived from BM25v generation metadata;
+- use
+  `docs/performance/data/diagnostics/bm25v-postgres-segment-scifact-bge-m3-500-fused-diagnostic-current.json`
+  as the current PostgreSQL fused-frontier bridge artifact. The run uses the
+  SciFact+BGE-M3 500-doc fixture, field/term-family shard forest, exact
+  fixed-normalized row scores, and query-local per-node BM25 upper bounds. It
+  returns the exact fused top-10, pops `57` hIVF nodes, opens `47` leaves, and
+  certifies after `408 / 500` row-score lookups;
 - broaden standard fixture scale beyond small BEIR slices before treating the
   vector-only storage result as representative for hybrid RAG workloads;
 - treat coarse block geometry as a scheduling and maintenance hint, not as the
