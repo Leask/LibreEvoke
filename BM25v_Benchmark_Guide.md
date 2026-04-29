@@ -278,6 +278,14 @@ Current implementation status:
   `90KB`, but the residual upper is too loose for a strong scheduler: `top64`
   still reports about `12.7x` mean ratio when exact upper is positive and p95
   additive slack around `88.5`;
+- `bm25v-hivf-hybrid-scifact-bge-m3-500-family-upper-current.json` records the
+  first term-family upper probe over 10 SciFact queries. Pure family buckets
+  are compact but too loose (`128` buckets: about `131KB`, `63.7x` mean
+  positive-bound ratio). Storing all seen workload query terms exactly and
+  hashing the rest into family buckets is tight for those seen terms (`1.0x`),
+  but a half-workload holdout still shows large slack (`128` buckets: about
+  `143KB`, `31.3x`). This keeps workload-aware exact dictionaries viable, but
+  rules out plain family buckets as the primary scheduler signal;
 - `scripts/benchmark_bm25v_postgres_segment.py` records the same external
   `bytea`, and index-relation segment paths as repeatable JSON artifacts. The
   current synthetic 4096-row, 64-dim V1 run reports `success=true`: Python,

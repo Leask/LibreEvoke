@@ -1891,6 +1891,168 @@ def topn_residual_compression_summary(
     return summaries
 
 
+def field_family_upper(
+    term_upper: dict[str, float],
+    tokens: tuple[str, ...],
+    family_buckets: int,
+    exact_terms: set[str] | None = None,
+) -> float:
+    if not term_upper:
+        return 0.0
+    exact_terms = exact_terms or set()
+    bucket_upper: dict[str, float] = {}
+    for term, value in term_upper.items():
+        if term in exact_terms:
+            continue
+        family = stable_family_label(term, family_buckets)
+        bucket_upper[family] = max(bucket_upper.get(family, 0.0), value)
+
+    total = 0.0
+    for token in tokens:
+        if token in exact_terms:
+            total += term_upper.get(token, 0.0)
+        else:
+            total += bucket_upper.get(
+                stable_family_label(token, family_buckets),
+                0.0,
+            )
+    return total
+
+
+def workload_exact_terms_by_field(
+    queries: list[oracle.QuerySpec],
+    query_limit: int | None = None,
+) -> dict[str, set[str]]:
+    exact = {'title': set(), 'body': set()}
+    training_queries = queries[:query_limit] if query_limit is not None else queries
+    for query in training_queries:
+        tokens = set(query.query_tokens)
+        if query.title_weight > 0.0:
+            exact['title'].update(tokens)
+        if query.body_weight > 0.0:
+            exact['body'].update(tokens)
+    return exact
+
+
+def family_upper_model_size(
+    metadata_items: list[NodeMetadata],
+    family_buckets: int,
+    exact_terms_by_field: dict[str, set[str]] | None = None,
+) -> tuple[int, int]:
+    exact_terms_by_field = exact_terms_by_field or {
+        'title': set(),
+        'body': set(),
+    }
+    entries = 0
+    node_count = len(metadata_items)
+
+    for metadata in metadata_items:
+        for field_name, term_upper in (
+            ('title', metadata.title_term_upper),
+            ('body', metadata.body_term_upper),
+        ):
+            exact_terms = exact_terms_by_field.get(field_name, set())
+            buckets = {
+                stable_family_label(term, family_buckets)
+                for term in term_upper
+                if term not in exact_terms
+            }
+            exact_present = set(term_upper) & exact_terms
+            entries += len(buckets) + len(exact_present)
+
+    compact_bytes = entries * 8 + (node_count + 1) * 8
+    return entries, compact_bytes
+
+
+def family_upper_compression_summary(
+    trees: list[HybridTree],
+    queries: list[oracle.QuerySpec],
+    family_bucket_counts: tuple[int, ...] = (16, 32, 64, 128, 256),
+) -> list[dict[str, Any]]:
+    metadata_items = [
+        metadata
+        for tree in trees
+        for metadata in tree.metadata.values()
+    ]
+    summaries: list[dict[str, Any]] = []
+
+    for mode, exact_terms_by_field in (
+        ('family_only', {'title': set(), 'body': set()}),
+        ('workload_exact_family', workload_exact_terms_by_field(queries)),
+        (
+            'half_workload_exact_family',
+            workload_exact_terms_by_field(
+                queries,
+                max(1, len(queries) // 2),
+            ),
+        ),
+    ):
+        for family_buckets in family_bucket_counts:
+            additive_slack: list[float] = []
+            ratios: list[float] = []
+            false_positive_bounds = 0
+            entries, compact_bytes = family_upper_model_size(
+                metadata_items,
+                family_buckets,
+                exact_terms_by_field,
+            )
+            for metadata in metadata_items:
+                for query in queries:
+                    exact = metadata_bm25_upper(metadata, query)
+                    compressed = (
+                        query.title_weight * field_family_upper(
+                            metadata.title_term_upper,
+                            query.query_tokens,
+                            family_buckets,
+                            exact_terms_by_field['title'],
+                        ) +
+                        query.body_weight * field_family_upper(
+                            metadata.body_term_upper,
+                            query.query_tokens,
+                            family_buckets,
+                            exact_terms_by_field['body'],
+                        )
+                    )
+                    slack = max(0.0, compressed - exact)
+                    additive_slack.append(slack)
+                    if exact > 0.0:
+                        ratios.append(compressed / exact)
+                    elif compressed > 0.0:
+                        false_positive_bounds += 1
+
+            summaries.append({
+                'mode': mode,
+                'family_buckets_per_field': family_buckets,
+                'entries': entries,
+                'compact_u32_f32_bytes_excluding_vocab': compact_bytes,
+                'mean_additive_slack': (
+                    statistics.fmean(additive_slack)
+                    if additive_slack else 0.0
+                ),
+                'p95_additive_slack': percentile_float(additive_slack, 0.95),
+                'max_additive_slack': max(additive_slack, default=0.0),
+                'mean_ratio_when_exact_positive': (
+                    statistics.fmean(ratios) if ratios else 0.0
+                ),
+                'p95_ratio_when_exact_positive': percentile_float(ratios, 0.95),
+                'false_positive_bound_count': false_positive_bounds,
+                'bound_cases': len(metadata_items) * len(queries),
+                'workload_exact_title_terms': len(
+                    exact_terms_by_field.get('title', set())
+                ),
+                'workload_exact_body_terms': len(
+                    exact_terms_by_field.get('body', set())
+                ),
+                'encoding_model': (
+                    'per-field family bucket upper entries; '
+                    'workload_exact_family stores exact workload query terms '
+                    'and hashes the remaining terms into safe family buckets'
+                ),
+            })
+
+    return summaries
+
+
 def lexical_upper_metadata_summary(
     trees: list[HybridTree],
     queries: list[oracle.QuerySpec],
@@ -1937,6 +2099,10 @@ def lexical_upper_metadata_summary(
             'the BM25 term dictionary'
         ),
         'topn_residual_models': topn_residual_compression_summary(
+            trees,
+            queries,
+        ),
+        'term_family_models': family_upper_compression_summary(
             trees,
             queries,
         ),

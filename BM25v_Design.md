@@ -1354,6 +1354,17 @@ certificate source.
   source scheduler representation. The next promising path is a term-family or
   workload-aware upper table that preserves useful query terms without paying
   for full per-node maps.
+- Test term-family and workload-aware lexical upper tables. Pure family buckets
+  are safe and smaller than full maps, but still too loose on the 10-query
+  SciFact 500-doc probe: `family_only` with 128 buckets uses about `131KB`, but
+  still has mean positive-bound inflation around `63.7x`. If the query workload
+  terms are stored exactly and only the remaining terms fall back to family
+  buckets, the same run is exact for seen workload terms (`1.0x` positive-bound
+  ratio). The holdout-style half-workload probe is more realistic: with 128
+  buckets it uses about `143KB`, but still has about `31.3x` positive-bound
+  inflation for unseen terms. This suggests a viable production direction only
+  if the generation owns a workload/query-log exact-term dictionary that is
+  periodically refreshed; family buckets alone are not tight enough.
 - Validate planner behavior.
 
 ## Open Questions

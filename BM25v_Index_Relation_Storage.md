@@ -256,6 +256,16 @@ exact-bound cases still average about `12.7x` upper inflation with p95 additive
 slack around `88.5`. The final format should therefore prefer term-family or
 workload-aware upper summaries over a blind per-node top-N table.
 
+The first term-family probe narrows that recommendation. Plain family buckets
+are not tight enough: with 128 buckets per field on the 10-query SciFact
+500-doc probe, compact metadata is about `131KB`, but positive exact-bound
+cases still average about `63.7x` upper inflation. Workload-aware exact terms
+change the shape: storing seen workload query terms exactly and sending all
+other terms to family buckets is exact for the seen workload, while a
+half-workload holdout still averages about `31.3x` inflation at 128 buckets.
+That points toward a generation-local workload dictionary plus safe fallback,
+not a static hash-family table alone.
+
 ## Field/Term-Aware Layout Implication
 
 The hybrid oracle now shows that vector-only hIVF layout is not enough for
