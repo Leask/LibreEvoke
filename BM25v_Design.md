@@ -1250,12 +1250,20 @@ certificate source.
   index-relation query execution. The current `USING bm25v` L2 path reads
   `BM25VF1` shard records, parses each shard's hIVF root centroid/radius,
   orders shards by a conservative vector lower bound, and skips shards whose
-  lower bound cannot beat the established top-k gate. It still scans row ranges
-  through the page-range streamer and reports shard counters in
-  `index_query_l2_explain`. This does not yet implement full hybrid source
-  scheduling inside PostgreSQL, but it proves that generation-local physical
-  layout is visible to the executor without reading the full segment into
-  backend memory.
+  lower bound cannot beat the established top-k gate. When a shard carries
+  leaf-contiguous hIVF metadata, the executor now also reads certified leaf row
+  ranges and scans only leaf ranges whose vector lower bound can still beat the
+  top-k gate. It still streams data through index-relation page ranges and
+  reports shard/block counters in `index_query_l2_explain`. This does not yet
+  implement full hybrid source scheduling inside PostgreSQL, but it proves that
+  generation-local physical layout is visible to the executor without reading
+  the full segment into backend memory.
+- Treat vector-only shard selection as a measured baseline, not as the final
+  RAG layout. Controlled clustered fixtures prove the selector and leaf
+  traversal machinery, but real GIST1M and BEIR+BGE-M3 runs show only small
+  compressed-byte savings. The next BM25v storage step should translate the
+  existing field/term-family and source-scheduler oracle evidence into static
+  generation metadata instead of relying on deeper vector hIVF alone.
 - Integrate BM25 bounds only after the vector-only certificate path is
   stable; otherwise BM25v risks hiding vector-index problems behind lexical
   candidates.

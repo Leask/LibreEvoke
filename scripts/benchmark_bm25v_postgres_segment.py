@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import benchmark_bm25v_hivf_gate as hivf
 import benchmark_bm25v_oracle as oracle
 import bm25v_segment_format as segment_format
 import test_bm25v_postgres_diagnostic as pgdiag
@@ -34,6 +35,13 @@ DEFAULT_DATABASE = 'psql_bm25s_bm25v_segment_bench'
 @dataclass(frozen=True)
 class QueryVector:
     query_vector: tuple[float, ...]
+
+
+@dataclass(frozen=True)
+class ShardForestPayload:
+    metadata: bytes
+    record_order: list[int] | None
+    summary: dict[str, Any] | None
 
 
 def parse_args() -> argparse.Namespace:
@@ -127,6 +135,40 @@ def parse_args() -> argparse.Namespace:
             'can validate layout metadata through file, bytea, and index '
             'relation paths.'
         ),
+    )
+    parser.add_argument(
+        '--shard-forest-source',
+        choices=('diagnostic-halves', 'vector-hivf'),
+        default='diagnostic-halves',
+        help=(
+            'Shard-forest layout source used when --shard-forest-metadata is '
+            'enabled. diagnostic-halves keeps the original two-shard smoke '
+            'layout; vector-hivf builds query-independent vector shards from '
+            'a top-level hIVF partition and stores records in shard order.'
+        ),
+    )
+    parser.add_argument(
+        '--shard-selector-config',
+        type=hivf.parse_config,
+        default=hivf.parse_config('8x1x1'),
+        help=(
+            'Top-level hIVF config used by --shard-forest-source=vector-hivf '
+            'to choose generation shards.'
+        ),
+    )
+    parser.add_argument(
+        '--shard-hivf-config',
+        type=hivf.parse_config,
+        default=hivf.parse_config('4x2x32'),
+        help=(
+            'Per-shard hIVF config embedded into vector-hivf shard metadata.'
+        ),
+    )
+    parser.add_argument(
+        '--shard-forest-iterations',
+        type=int,
+        default=1,
+        help='Lloyd refinement iterations for vector-hivf shard metadata.',
     )
     parser.add_argument(
         '--k',
@@ -314,12 +356,121 @@ def build_compacted_generation(
 def optional_shard_forest_metadata(
     generation: oracle.QuantizedVectorGeneration,
     args: argparse.Namespace,
-) -> bytes:
+) -> ShardForestPayload:
     if not args.shard_forest_metadata:
-        return b''
+        return ShardForestPayload(b'', None, None)
     if len(generation.base_index.records) < 2:
         raise ValueError('--shard-forest-metadata requires at least 2 docs')
-    return pgdiag.build_shard_forest_metadata(generation)
+    if args.shard_forest_source == 'vector-hivf':
+        return build_vector_hivf_shard_forest(generation, args)
+    return ShardForestPayload(
+        pgdiag.build_shard_forest_metadata(generation),
+        None,
+        {
+            'source': 'diagnostic-halves',
+            'shard_count': 2,
+            'record_order': 'identity',
+        },
+    )
+
+
+def build_vector_hivf_shard_forest(
+    generation: oracle.QuantizedVectorGeneration,
+    args: argparse.Namespace,
+) -> ShardForestPayload:
+    records = list(generation.base_index.records)
+    docs = [record.doc for record in records]
+    dimensions = generation.base_index.dimensions
+    doc_row_by_id = {
+        int(record.doc.doc_id): row
+        for row, record in enumerate(records)
+    }
+    selector_index = hivf.build_hivf_index(
+        docs,
+        args.shard_selector_config,
+        args.shard_forest_iterations,
+    )
+    selector_children = tuple(selector_index.root.children)
+    selector_nodes = selector_children if selector_children else (
+        selector_index.root,
+    )
+    record_order: list[int] = []
+    shard_payloads: list[dict[str, Any]] = []
+    shard_sizes: list[int] = []
+
+    for shard_id, selector_node in enumerate(selector_nodes):
+        shard_docs = [
+            docs[int(local_index)]
+            for local_index in selector_node.doc_indices
+        ]
+        if not shard_docs:
+            continue
+        shard_index = hivf.build_hivf_index(
+            shard_docs,
+            args.shard_hivf_config,
+            args.shard_forest_iterations,
+        )
+        local_leaf_order = segment_format.hivf_leaf_row_order(
+            shard_index,
+            len(shard_docs),
+        )
+        row_start = len(record_order)
+        for local_row in local_leaf_order:
+            doc_id = int(shard_index.docs[local_row].doc_id)
+            record_order.append(doc_row_by_id[doc_id])
+        row_map = {
+            int(local_row): row_start + offset
+            for offset, local_row in enumerate(local_leaf_order)
+        }
+        hivf_blob = segment_format.pack_hivf_metadata(
+            shard_index,
+            dimensions,
+            len(records),
+            row_map=row_map,
+            leaf_contiguous=True,
+        )
+        shard_sizes.append(len(local_leaf_order))
+        shard_payloads.append({
+            'label': f'vector_hivf_{shard_id:03d}',
+            'row_start': row_start,
+            'row_count': len(local_leaf_order),
+            'hivf_metadata': hivf_blob,
+            'node_count': shard_index.root.subtree_node_count,
+            'leaf_count': shard_index.root.leaf_count,
+            'dimensions': dimensions,
+        })
+
+    if sorted(record_order) != list(range(len(records))):
+        raise ValueError('vector-hivf shard order must cover all records')
+    layout_metadata = {
+        'allocator_kind': 'postgres_segment_vector_hivf',
+        'selection_reason': 'query_independent_vector_hivf',
+        'active_documents': len(records),
+        'selector_config': hivf.config_label(args.shard_selector_config),
+        'shard_hivf_config': hivf.config_label(args.shard_hivf_config),
+        'iterations': args.shard_forest_iterations,
+        'shard_count': len(shard_payloads),
+        'largest_shard': max(shard_sizes) if shard_sizes else 0,
+        'smallest_shard': min(shard_sizes) if shard_sizes else 0,
+    }
+    metadata = segment_format.pack_shard_forest_metadata(
+        shard_payloads,
+        len(records),
+        layout_metadata=layout_metadata,
+    )
+    return ShardForestPayload(
+        metadata,
+        record_order,
+        {
+            'source': 'vector-hivf',
+            'selector_config': hivf.config_label(args.shard_selector_config),
+            'shard_hivf_config': hivf.config_label(args.shard_hivf_config),
+            'iterations': args.shard_forest_iterations,
+            'shard_count': len(shard_payloads),
+            'largest_shard': max(shard_sizes) if shard_sizes else 0,
+            'smallest_shard': min(shard_sizes) if shard_sizes else 0,
+        },
+    )
 
 
 def write_synthetic_segment_and_query(
@@ -339,15 +490,14 @@ def write_synthetic_segment_and_query(
     query = make_query(args.dimensions, args.seed)
     segment_path = root / 'generation.bm25vseg'
     query_path = root / 'query.f32'
+    shard_forest = optional_shard_forest_metadata(generation, args)
 
     segment_format.write_generation_segment(
         generation,
         segment_path,
         block_size=args.segment_block_size,
-        shard_forest_metadata=optional_shard_forest_metadata(
-            generation,
-            args,
-        ),
+        record_order=shard_forest.record_order,
+        shard_forest_metadata=shard_forest.metadata,
     )
     segment_format.write_query_vector(QueryVector(query), query_path)
     return segment_path, query_path, query, {
@@ -358,6 +508,7 @@ def write_synthetic_segment_and_query(
         'query_name': 'synthetic',
         'vector_dim': args.dimensions,
         'segment_partition_mode': args.segment_partition_mode,
+        'shard_forest': shard_forest.summary,
     }
 
 
@@ -382,15 +533,14 @@ def write_clustered_synthetic_segment_and_query(
     query = tuple(0.0 for _ in range(args.dimensions))
     segment_path = root / 'generation.bm25vseg'
     query_path = root / 'query.f32'
+    shard_forest = optional_shard_forest_metadata(generation, args)
 
     segment_format.write_generation_segment(
         generation,
         segment_path,
         block_size=args.segment_block_size,
-        shard_forest_metadata=optional_shard_forest_metadata(
-            generation,
-            args,
-        ),
+        record_order=shard_forest.record_order,
+        shard_forest_metadata=shard_forest.metadata,
     )
     segment_format.write_query_vector(QueryVector(query), query_path)
     return segment_path, query_path, query, {
@@ -402,6 +552,7 @@ def write_clustered_synthetic_segment_and_query(
         'vector_dim': args.dimensions,
         'cluster_block_size': args.segment_block_size,
         'segment_partition_mode': args.segment_partition_mode,
+        'shard_forest': shard_forest.summary,
     }
 
 
@@ -434,14 +585,13 @@ def write_fixture_segment_and_query(
     )
     segment_path = root / 'generation.bm25vseg'
     query_path = root / 'query.f32'
+    shard_forest = optional_shard_forest_metadata(generation, args)
     segment_format.write_generation_segment(
         generation,
         segment_path,
         block_size=args.segment_block_size,
-        shard_forest_metadata=optional_shard_forest_metadata(
-            generation,
-            args,
-        ),
+        record_order=shard_forest.record_order,
+        shard_forest_metadata=shard_forest.metadata,
     )
     segment_format.write_query_vector(query_spec, query_path)
     return segment_path, query_path, query_spec.query_vector, {
@@ -453,6 +603,7 @@ def write_fixture_segment_and_query(
         'query_name': query_spec.name,
         'vector_dim': len(documents[0].vector),
         'segment_partition_mode': args.segment_partition_mode,
+        'shard_forest': shard_forest.summary,
     }
 
 
@@ -503,6 +654,53 @@ def shard_layout_summary(explain: tuple[Any, ...] | None) -> dict[str, Any] | No
         'skip_ratio': (
             shards_skipped / shards_total
             if shards_total else 0.0
+        ),
+    }
+
+
+def explain_compressed_bytes(explain: list[Any] | tuple[Any, ...] | None) -> int:
+    if explain is None or len(explain) < 4:
+        return 0
+    return int(explain[3])
+
+
+def selector_quality_summary(sql_result: dict[str, Any]) -> dict[str, Any]:
+    file_explain = sql_result['file']['explain']
+    bytea_explain = sql_result['bytea']['explain']
+    index_explain = sql_result['index_relation']['explain']
+    file_bytes = explain_compressed_bytes(file_explain)
+    bytea_bytes = explain_compressed_bytes(bytea_explain)
+    index_bytes = explain_compressed_bytes(index_explain)
+    baseline_bytes = max(file_bytes, bytea_bytes)
+    saved_vs_file = max(0, file_bytes - index_bytes)
+    saved_vs_bytea = max(0, bytea_bytes - index_bytes)
+    saved_vs_baseline = max(0, baseline_bytes - index_bytes)
+
+    return {
+        'compressed_bytes_file': file_bytes,
+        'compressed_bytes_bytea': bytea_bytes,
+        'compressed_bytes_index_relation': index_bytes,
+        'compressed_bytes_saved_vs_file': saved_vs_file,
+        'compressed_bytes_saved_vs_bytea': saved_vs_bytea,
+        'compressed_bytes_saved_vs_baseline': saved_vs_baseline,
+        'compressed_bytes_saved_ratio_vs_file': (
+            saved_vs_file / file_bytes if file_bytes else 0.0
+        ),
+        'compressed_bytes_saved_ratio_vs_bytea': (
+            saved_vs_bytea / bytea_bytes if bytea_bytes else 0.0
+        ),
+        'compressed_bytes_saved_ratio_vs_baseline': (
+            saved_vs_baseline / baseline_bytes if baseline_bytes else 0.0
+        ),
+        'block_pruning': sql_result['index_relation']['block_pruning'],
+        'shard_layout': sql_result['index_relation']['shard_layout'],
+        'file_doc_ids_match_index': (
+            sql_result['file']['doc_ids'] ==
+            sql_result['index_relation']['doc_ids']
+        ),
+        'bytea_doc_ids_match_index': (
+            sql_result['bytea']['doc_ids'] ==
+            sql_result['index_relation']['doc_ids']
         ),
     }
 
@@ -857,6 +1055,12 @@ def main() -> int:
             'segment_block_size': args.segment_block_size,
             'segment_partition_mode': args.segment_partition_mode,
             'shard_forest_metadata': args.shard_forest_metadata,
+            'shard_forest_source': args.shard_forest_source,
+            'shard_selector_config': hivf.config_label(
+                args.shard_selector_config,
+            ),
+            'shard_hivf_config': hivf.config_label(args.shard_hivf_config),
+            'shard_forest_iterations': args.shard_forest_iterations,
             'warmup': args.warmup,
         },
         'dataset': dataset,
@@ -873,6 +1077,7 @@ def main() -> int:
         },
         'native': native,
         'sql': sql_result,
+        'selector_quality': selector_quality_summary(sql_result),
         'success': success,
     }
     write_json(args.output, payload)

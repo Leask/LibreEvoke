@@ -889,7 +889,23 @@ the top-k gate. On the 512-row clustered synthetic selector smoke, file and
 `bytea` remain full scans over `16384` compressed bytes, while the
 index-relation path keeps result parity and reports `shards_scanned=1`,
 `shards_skipped=1`, `blocks_scanned=1`, `blocks_skipped=1`, and `8192`
-compressed bytes scanned.
+compressed bytes scanned. The smoke is now covered by
+`scripts/test_bm25v_postgres_segment_vector_hivf.py`.
+
+The PostgreSQL segment benchmark can also build query-independent vector hIVF
+shard forests from real fixtures with `--shard-forest-source vector-hivf`.
+This validates the production-shaped path where the immutable generation
+stores records in shard/leaf order and the index relation consumes shard
+metadata without reading the full segment into backend memory. The current
+GIST1M 5k selector run with `32x1x1` top-level shards and `4x2x32` per-shard
+hIVF keeps file/`bytea`/index parity, skips `14 / 32` shards, and reads
+`9542400` compressed bytes before leaf traversal. After the index-relation
+executor reads per-shard leaf ranges, the same shape reads `9480000` compressed
+bytes. This is a small but real gain; the larger finding is that vector-only
+shard bounds are too loose on real RAG-shaped fixtures. SciFact+BGE-M3 5k keeps
+parity but only saves about `1.1%` compressed bytes. The next physical-layout
+work should therefore use the existing hybrid source-scheduler and field/term
+oracle evidence rather than only tightening vector hIVF bounds.
 
 Cross-BEIR 500-document shard-forest native checks:
 

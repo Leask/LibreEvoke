@@ -269,14 +269,29 @@ Current implementation status:
   negative control for the current unclustered physical layout. Passing
   `--shard-forest-metadata` keeps the benchmark's query contract unchanged but
   also attaches deterministic shard-forest metadata and records file, `bytea`,
-  and index-relation `layout_inspect` rows in the JSON artifact. On the current
-  500-row GIST1M fixture smoke, the index-relation path reports
+  and index-relation `layout_inspect` rows in the JSON artifact. The default
+  `diagnostic-halves` source is a deterministic smoke layout; the
+  `vector-hivf` source builds query-independent top-level vector shards, stores
+  records in shard/leaf order, and embeds per-shard hIVF metadata. The benchmark
+  now records selector-quality counters so every run can compare file, `bytea`,
+  and index-relation compressed bytes plus shard/block skip telemetry. On the
+  current 500-row GIST1M fixture smoke, the index-relation path reports
   `shards_total=2`, `shards_scanned=2`, `shard_layout_metadata_bytes=104`,
-  and `success=true`. On the current 512-row clustered synthetic selector
-  smoke, the same benchmark reports `success=true`, `shards_scanned=1`,
-  `shards_skipped=1`, `blocks_scanned=1`, `blocks_skipped=1`, and compressed
-  bytes scanned drop from `16384` in the file/`bytea` full scans to `8192` in
-  the index-relation path;
+  and `success=true`. On the current 512-row clustered synthetic
+  `vector-hivf` selector smoke, the same benchmark reports `success=true`,
+  `shards_scanned=1`, `shards_skipped=1`, `blocks_scanned=1`,
+  `blocks_skipped=1`, and compressed bytes scanned drop from `16384` in the
+  file/`bytea` full scans to `8192` in the index-relation path;
+- real-fixture `vector-hivf` selector quality is now measured rather than
+  assumed. On GIST1M 5k with `32x1x1` top-level shards and `4x2x32` per-shard
+  hIVF, parity holds and the index-relation path skips `14 / 32` shards; after
+  per-shard leaf-range traversal, compressed bytes drop from full-scan
+  `9600000` to `9480000` (`1.25%` saved). On SciFact+BGE-M3 5k with the same
+  selector shape, parity also holds, but the pure vector selector saves only
+  about `1.1%`. The result is a useful engineering constraint: vector-only
+  shard selection is exact-safe and measurable, but it is not strong enough for
+  RAG-style fused top-k without field/term-aware physical layout or a stronger
+  hybrid source scheduler;
 - `scripts/benchmark_bm25v_postgres_segment.py --dataset-mode clustered-synthetic`
   records a pruning-focused artifact in
   `docs/performance/data/diagnostics/bm25v-postgres-block-pruning-current.json`.
@@ -926,6 +941,11 @@ Recommended deliverables:
     checks (implemented)
 41. vector-side shard selector for `USING bm25v` index-relation L2 scans using
     shard hIVF root centroid/radius lower bounds (implemented)
+42. real-fixture selector-quality telemetry for file, `bytea`, and
+    index-relation compressed-byte comparisons (implemented)
+43. per-shard hIVF leaf-range traversal for `USING bm25v` index-relation scans,
+    preserving file/`bytea` parity while reducing page-range reads when shard
+    leaves can be certified stale for the current top-k gate (implemented)
 
 The first benchmark should prove:
 
