@@ -1275,6 +1275,16 @@ certificate source.
   correctness and measurable smoke-test pruning, but the 5k fixture still scans
   all shards for the sampled query, so the remaining work is layout/selectivity
   quality rather than storage plumbing.
+- Add query-label-aware PostgreSQL shard scheduling diagnostics. V1 can now
+  pass query field/term labels into the index-relation L2 path, sort matching
+  field/term-family shards ahead of non-matching shards, and build a
+  workload-aware disjoint layout that forces available query labels into
+  explicit shards with a per-label document cap. This preserves exact file,
+  `bytea`, and index parity, but the 5k SciFact+BGE-M3 result only skips
+  `1 / 256` shards because the certificate is still pure L2. The design
+  conclusion is to stop treating shard order as the main lever: the next
+  material win requires fused BM25+vector bounds or a source scheduler whose
+  stop condition includes lexical upper bounds.
 - Integrate BM25 bounds only after the vector-only certificate path is
   stable; otherwise BM25v risks hiding vector-index problems behind lexical
   candidates.
@@ -1297,6 +1307,9 @@ certificate source.
 - Add a field/term-family shard-forest source for the L2 prototype. This proves
   the PostgreSQL index-relation path can consume field/term-aware physical
   layout metadata while preserving file/`bytea` parity.
+- Add query-label-aware index-relation scheduling diagnostics for the L2
+  prototype. This confirms the plumbing but also confirms that lexical labels
+  need fused bounds before they can materially prune real fixtures.
 - Validate planner behavior.
 
 ## Open Questions

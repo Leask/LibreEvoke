@@ -304,9 +304,13 @@ Current implementation status:
   reports `success=true`, file/`bytea`/index result parity,
   `shards_total=64`, `shards_scanned=38`, `shards_skipped=26`, and about
   `5.9%` compressed-byte savings. The current 5k SciFact+BGE-M3 run also keeps
-  exact parity but scans all `256` shards and saves only about `1.05%`
-  compressed bytes, so this path is now validated as correct plumbing rather
-  than proven as the final production layout;
+  exact parity. With workload-aware query-label routing and the index-relation
+  label scheduler enabled, it keeps all `10` available query labels explicit,
+  routes `317` documents through capped query-label shards, scans `255 / 256`
+  shards, and saves about `1.06%` compressed bytes. This is useful diagnostic
+  evidence, not a production pruning win: lexical labels currently affect
+  shard order and layout only, while the executor still certifies skips with a
+  pure L2 bound;
 - `scripts/benchmark_bm25v_postgres_segment.py --dataset-mode clustered-synthetic`
   records a pruning-focused artifact in
   `docs/performance/data/diagnostics/bm25v-postgres-block-pruning-current.json`.
@@ -961,6 +965,10 @@ Recommended deliverables:
 43. per-shard hIVF leaf-range traversal for `USING bm25v` index-relation scans,
     preserving file/`bytea` parity while reducing page-range reads when shard
     leaves can be certified stale for the current top-k gate (implemented)
+44. query-label-aware field/term-family layout diagnostics and index-relation
+    shard scheduling for the L2 prototype, preserving parity but showing that
+    lexical labels need fused bounds before they can materially prune real
+    RAG-shaped fixtures (implemented)
 
 The first benchmark should prove:
 

@@ -348,6 +348,22 @@ RETURNS TABLE(
 AS 'MODULE_PATHNAME', 'psql_bm25s_bm25v_index_query_l2'
 LANGUAGE C STABLE STRICT PARALLEL UNSAFE;
 
+CREATE FUNCTION psql_bm25s_bm25v_index_query_l2_labels(
+    index_name regclass,
+    query_vector real[],
+    query_labels text[],
+    k int4 DEFAULT 10
+)
+RETURNS TABLE(
+    doc_id int8,
+    rank int4,
+    lower_bound real,
+    gate real,
+    generation_id int8
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_bm25v_index_query_l2_labels'
+LANGUAGE C STABLE STRICT PARALLEL UNSAFE;
+
 CREATE FUNCTION psql_bm25s_bm25v_index_query_l2_explain(
     index_name regclass,
     query_vector real[],
@@ -374,6 +390,35 @@ RETURNS TABLE(
     payload_pages int4
 )
 AS 'MODULE_PATHNAME', 'psql_bm25s_bm25v_index_query_l2_explain'
+LANGUAGE C STABLE STRICT PARALLEL UNSAFE;
+
+CREATE FUNCTION psql_bm25s_bm25v_index_query_l2_explain_labels(
+    index_name regclass,
+    query_vector real[],
+    query_labels text[],
+    k int4 DEFAULT 10
+)
+RETURNS TABLE(
+    generation_id int8,
+    scanned_records int8,
+    candidate_records int8,
+    compressed_bytes_scanned int8,
+    full_vector_bytes_rerank int8,
+    gate real,
+    path text,
+    certificate_state text,
+    stop_reason text,
+    blocks_total int8,
+    blocks_scanned int8,
+    blocks_skipped int8,
+    block_size int4,
+    shards_total int8,
+    shards_scanned int8,
+    shards_skipped int8,
+    shard_layout_metadata_bytes int8,
+    payload_pages int4
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_bm25v_index_query_l2_explain_labels'
 LANGUAGE C STABLE STRICT PARALLEL UNSAFE;
 
 CREATE FUNCTION psql_bm25s_index_details(index_name regclass)

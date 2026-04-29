@@ -924,6 +924,19 @@ That is useful evidence: the PostgreSQL storage path is now correct and
 field/term-aware, but the current static layout is still not strong enough to
 declare a production pruning win.
 
+The next PostgreSQL segment diagnostic adds query-label-aware routing and
+index-relation shard scheduling to the same field/term-family source. The
+workload layout now forces available query labels into explicit shards, caps
+per-label routed documents to avoid hot shards, and the index-relation path can
+scan matching shard labels before the rest of the vector frontier. On the
+current SciFact+BGE-M3 5k sample, this preserves file/`bytea`/index parity,
+keeps `10` query labels explicit, routes `317` documents through capped query
+label shards, and skips `1 / 256` shards (`1.06%` compressed-byte savings). The
+negative part of the result matters: because this prototype still uses pure L2
+certificates, lexical labels can improve order but cannot by themselves create
+a strong fused stop condition. The next credible storage step is therefore a
+fused BM25+vector bound/source scheduler, not more shard-order tuning.
+
 Cross-BEIR 500-document shard-forest native checks:
 
 | dataset | Python scored docs | Python latency | native top-k parity | native latency | native scored docs |

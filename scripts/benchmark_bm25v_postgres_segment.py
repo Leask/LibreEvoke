@@ -12,6 +12,7 @@ import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import benchmark_bm25v_hivf_gate as hivf
@@ -178,8 +179,29 @@ def parse_args() -> argparse.Namespace:
         help='Lloyd refinement iterations for vector-hivf shard metadata.',
     )
     parser.add_argument(
+        '--shard-hivf-qbox',
+        action='store_true',
+        help=(
+            'Attach quantized-box metadata to per-shard hIVF trees. This is a '
+            'diagnostic selector-bound option and is not the default path.'
+        ),
+    )
+    parser.add_argument(
+        '--index-query-label-scheduler',
+        action='store_true',
+        help=(
+            'Use query field/term labels to prioritize matching shard labels '
+            'in the index-relation path. Final candidate semantics remain L2.'
+        ),
+    )
+    parser.add_argument(
         '--field-term-layout-mode',
-        choices=('adaptive', 'fixed', 'workload', 'value'),
+        choices=(
+            'adaptive',
+            'fixed',
+            'workload',
+            'value',
+        ),
         default='adaptive',
         help=(
             'Field/term-family allocator used when '
@@ -433,6 +455,16 @@ def optional_shard_forest_metadata(
     )
 
 
+def field_term_query_labels(query: oracle.QuerySpec) -> list[str]:
+    labels: list[str] = []
+    tokens = tuple(dict.fromkeys(query.query_tokens))
+    if query.title_weight > 0.0:
+        labels.extend(f'title:{token}' for token in tokens)
+    if query.body_weight > 0.0:
+        labels.extend(f'body:{token}' for token in tokens)
+    return labels
+
+
 def build_shard_forest_from_partitions(
     generation: oracle.QuantizedVectorGeneration,
     partitions: list[tuple[str, list[oracle.Document]]],
@@ -445,6 +477,10 @@ def build_shard_forest_from_partitions(
     doc_row_by_id = {
         int(record.doc.doc_id): row
         for row, record in enumerate(records)
+    }
+    record_by_doc_id = {
+        int(record.doc.doc_id): record
+        for record in records
     }
     record_order: list[int] = []
     shard_payloads: list[dict[str, Any]] = []
@@ -470,12 +506,22 @@ def build_shard_forest_from_partitions(
             int(local_row): row_start + offset
             for offset, local_row in enumerate(local_leaf_order)
         }
+        local_quantized_index = (
+            SimpleNamespace(
+                records=tuple(
+                    record_by_doc_id[int(doc.doc_id)]
+                    for doc in shard_index.docs
+                )
+            )
+            if args.shard_hivf_qbox else None
+        )
         hivf_blob = segment_format.pack_hivf_metadata(
             shard_index,
             dimensions,
             len(records),
             row_map=row_map,
             leaf_contiguous=True,
+            quantized_index=local_quantized_index,
         )
         shard_sizes.append(len(local_leaf_order))
         shard_payloads.append({
@@ -532,6 +578,10 @@ def build_vector_hivf_shard_forest(
         int(record.doc.doc_id): row
         for row, record in enumerate(records)
     }
+    record_by_doc_id = {
+        int(record.doc.doc_id): record
+        for record in records
+    }
     selector_index = hivf.build_hivf_index(
         docs,
         args.shard_selector_config,
@@ -569,12 +619,22 @@ def build_vector_hivf_shard_forest(
             int(local_row): row_start + offset
             for offset, local_row in enumerate(local_leaf_order)
         }
+        local_quantized_index = (
+            SimpleNamespace(
+                records=tuple(
+                    record_by_doc_id[int(doc.doc_id)]
+                    for doc in shard_index.docs
+                )
+            )
+            if args.shard_hivf_qbox else None
+        )
         hivf_blob = segment_format.pack_hivf_metadata(
             shard_index,
             dimensions,
             len(records),
             row_map=row_map,
             leaf_contiguous=True,
+            quantized_index=local_quantized_index,
         )
         shard_sizes.append(len(local_leaf_order))
         shard_payloads.append({
@@ -823,6 +883,7 @@ def write_fixture_segment_and_query(
         'vector_dim': len(documents[0].vector),
         'segment_partition_mode': args.segment_partition_mode,
         'shard_forest': shard_forest.summary,
+        'query_labels': field_term_query_labels(query_spec),
     }
 
 
@@ -947,6 +1008,7 @@ def run_sql(
     target: str,
     segment_path: Path,
     query: tuple[float, ...],
+    query_labels: list[str],
     args: argparse.Namespace,
 ) -> dict[str, Any]:
     timings: list[float] = []
@@ -1103,17 +1165,31 @@ def run_sql(
 
             for _ in range(args.repeats):
                 started = time.perf_counter()
-                cur.execute(
-                    """
-                    SELECT doc_id, rank, lower_bound, gate, generation_id
-                    FROM psql_bm25s_bm25v_index_query_l2(
-                        'bm25v_index_storage_idx'::regclass,
-                        %s::real[],
-                        %s
+                if args.index_query_label_scheduler:
+                    cur.execute(
+                        """
+                        SELECT doc_id, rank, lower_bound, gate, generation_id
+                        FROM psql_bm25s_bm25v_index_query_l2_labels(
+                            'bm25v_index_storage_idx'::regclass,
+                            %s::real[],
+                            %s::text[],
+                            %s
+                        )
+                        """,
+                        (list(query), query_labels, args.k),
                     )
-                    """,
-                    (list(query), args.k),
-                )
+                else:
+                    cur.execute(
+                        """
+                        SELECT doc_id, rank, lower_bound, gate, generation_id
+                        FROM psql_bm25s_bm25v_index_query_l2(
+                            'bm25v_index_storage_idx'::regclass,
+                            %s::real[],
+                            %s
+                        )
+                        """,
+                        (list(query), args.k),
+                    )
                 last_index_rows = cur.fetchall()
                 index_timings.append(
                     (time.perf_counter() - started) * 1000.0
@@ -1146,17 +1222,31 @@ def run_sql(
                 (list(query), args.k),
             )
             bytea_explain = cur.fetchone()
-            cur.execute(
-                """
-                SELECT *
-                FROM psql_bm25s_bm25v_index_query_l2_explain(
-                    'bm25v_index_storage_idx'::regclass,
-                    %s::real[],
-                    %s
+            if args.index_query_label_scheduler:
+                cur.execute(
+                    """
+                    SELECT *
+                    FROM psql_bm25s_bm25v_index_query_l2_explain_labels(
+                        'bm25v_index_storage_idx'::regclass,
+                        %s::real[],
+                        %s::text[],
+                        %s
+                    )
+                    """,
+                    (list(query), query_labels, args.k),
                 )
-                """,
-                (list(query), args.k),
-            )
+            else:
+                cur.execute(
+                    """
+                    SELECT *
+                    FROM psql_bm25s_bm25v_index_query_l2_explain(
+                        'bm25v_index_storage_idx'::regclass,
+                        %s::real[],
+                        %s
+                    )
+                    """,
+                    (list(query), args.k),
+                )
             index_explain = cur.fetchone()
 
     return {
@@ -1239,7 +1329,13 @@ def main() -> int:
                 args.k,
             )
             native = run_native(binary, segment_path, query_path, args)
-            sql_result = run_sql(target, segment_path, query, args)
+            sql_result = run_sql(
+                target,
+                segment_path,
+                query,
+                dataset.get('query_labels', []),
+                args,
+            )
     finally:
         if not args.keep_database:
             pgdiag.cleanup_database(args.admin_dsn, args.database)
@@ -1280,6 +1376,8 @@ def main() -> int:
             ),
             'shard_hivf_config': hivf.config_label(args.shard_hivf_config),
             'shard_forest_iterations': args.shard_forest_iterations,
+            'shard_hivf_qbox': args.shard_hivf_qbox,
+            'index_query_label_scheduler': args.index_query_label_scheduler,
             'field_term_layout_mode': args.field_term_layout_mode,
             'term_shards': args.term_shards,
             'term_family_buckets': args.term_family_buckets,

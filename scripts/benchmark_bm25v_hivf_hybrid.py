@@ -120,6 +120,7 @@ def parse_args() -> argparse.Namespace:
             'workload_adaptive_field_term_family_hivf',
             'value_adaptive_field_term_family_hivf',
             'overlap_field_term_family_hivf',
+            'workload_overlap_field_term_family_hivf',
             'query_field_term_hivf',
         ),
         default='vector_hivf',
@@ -137,6 +138,9 @@ def parse_args() -> argparse.Namespace:
             'label value, query distribution, and selectivity; '
             'overlap_field_term_family_hivf allows bounded multi-shard '
             'document membership with query-time doc-id deduplication; '
+            'workload_overlap_field_term_family_hivf keeps overlap '
+            'memberships and forces query labels into explicit shards when '
+            'possible; '
             'query_field_term_hivf is an oracle probe that partitions '
             'documents by the strongest query field/term signal.'
         ),
@@ -501,6 +505,72 @@ def field_term_doc_labels(
     ]
 
 
+def workload_field_term_doc_labels(
+    docs: list[oracle.Document],
+    queries: list[oracle.QuerySpec],
+    stats: oracle.Bm25Stats,
+    max_query_label_docs: int | None = None,
+) -> list[tuple[oracle.Document, str]]:
+    query_weights = query_label_weights(queries, stats)
+    candidates: list[tuple[oracle.Document, str, str, float]] = []
+    candidates_by_label: dict[str, list[int]] = {}
+    for doc in oracle.active_documents(docs):
+        best_query_value = 0.0
+        best_query_label = ''
+        fallback_label = '__empty__'
+        for score, label in field_term_scores_for_doc(doc, stats):
+            if fallback_label == '__empty__':
+                fallback_label = label
+            query_weight = query_weights.get(label, 0.0)
+            query_value = score * query_weight
+            if (
+                query_value > best_query_value or
+                (
+                    query_value == best_query_value and
+                    query_value > 0.0 and
+                    label < best_query_label
+                )
+            ):
+                best_query_value = query_value
+                best_query_label = label
+        index = len(candidates)
+        candidates.append((
+            doc,
+            fallback_label,
+            best_query_label,
+            best_query_value,
+        ))
+        if best_query_value > 0.0:
+            candidates_by_label.setdefault(best_query_label, []).append(index)
+
+    kept_query_doc_indexes: set[int] | None = None
+    if max_query_label_docs is not None:
+        kept_query_doc_indexes = set()
+        limit = max(0, max_query_label_docs)
+        for label, indexes in candidates_by_label.items():
+            indexes.sort(
+                key=lambda index: (
+                    -candidates[index][3],
+                    candidates[index][0].doc_id,
+                    label,
+                ),
+            )
+            kept_query_doc_indexes.update(indexes[:limit])
+
+    doc_labels: list[tuple[oracle.Document, str]] = []
+    for index, (doc, fallback_label, best_query_label, best_query_value) in (
+        enumerate(candidates)
+    ):
+        use_query_label = best_query_value > 0.0 and (
+            kept_query_doc_indexes is None or index in kept_query_doc_indexes
+        )
+        doc_labels.append((
+            doc,
+            best_query_label if use_query_label else fallback_label,
+        ))
+    return doc_labels
+
+
 def overlap_field_term_doc_labels(
     docs: list[oracle.Document],
     stats: oracle.Bm25Stats,
@@ -529,27 +599,60 @@ def top_labels_by_count(
     }
 
 
-def top_labels_by_priority(
+def label_priority_sort_key(
+    label: str,
+    label_counts: dict[str, int],
+    priorities: dict[str, float] | None,
+) -> tuple[float, int, str]:
+    priority = priorities.get(label, 1.0) if priorities is not None else 1.0
+    count = label_counts.get(label, 0)
+    return (-(priority * count), -count, label)
+
+
+def select_kept_field_term_labels(
     labels: list[str],
     kept_label_count: int,
     priorities: dict[str, float] | None,
-) -> set[str]:
-    if priorities is None:
-        return top_labels_by_count(labels, kept_label_count)
-
+    forced_labels: set[str] | None,
+) -> tuple[set[str], dict[str, Any]]:
     label_counts: dict[str, int] = {}
     for label in labels:
         label_counts[label] = label_counts.get(label, 0) + 1
-    return {
-        label
-        for label, _ in sorted(
-            label_counts.items(),
-            key=lambda item: (
-                -(priorities.get(item[0], 0.0) * item[1]),
-                -item[1],
-                item[0],
+
+    forced_available = sorted(
+        (forced_labels or set()) & set(label_counts),
+        key=lambda label: label_priority_sort_key(
+            label,
+            label_counts,
+            priorities,
+        ),
+    )
+    forced_kept = forced_available[:kept_label_count]
+    kept_labels = set(forced_kept)
+
+    remaining = max(kept_label_count - len(kept_labels), 0)
+    if remaining > 0:
+        candidates = [
+            label for label in label_counts
+            if label not in kept_labels
+        ]
+        candidates.sort(
+            key=lambda label: label_priority_sort_key(
+                label,
+                label_counts,
+                priorities,
             ),
-        )[:kept_label_count]
+        )
+        kept_labels.update(candidates[:remaining])
+
+    return kept_labels, {
+        'forced_query_labels': len(forced_labels or set()),
+        'forced_query_labels_available': len(forced_available),
+        'forced_query_labels_kept': len(forced_kept),
+        'forced_query_labels_dropped': (
+            max(len(forced_available) - len(forced_kept), 0)
+        ),
+        'top_forced_query_labels_kept': forced_kept[:16],
     }
 
 
@@ -779,13 +882,15 @@ def build_field_term_family_partitions(
     selection_reason: str,
     target_max_family_size: int | None = None,
     label_priorities: dict[str, float] | None = None,
+    forced_labels: set[str] | None = None,
 ) -> tuple[list[tuple[str, list[oracle.Document]]], dict[str, Any]]:
     family_buckets = max(1, min(family_buckets, shard_count - 1))
     kept_label_count = max(shard_count - family_buckets, 1)
-    kept_labels = top_labels_by_priority(
+    kept_labels, forced_metadata = select_kept_field_term_labels(
         [label for _, label in doc_labels],
         kept_label_count,
         label_priorities,
+        forced_labels,
     )
     partitions = partition_field_term_labels(
         doc_labels,
@@ -800,6 +905,8 @@ def build_field_term_family_partitions(
         selection_reason,
         target_max_family_size=target_max_family_size,
     )
+    if forced_labels is not None:
+        metadata.update(forced_metadata)
     if label_priorities is not None:
         prioritized = [
             label for label in kept_labels
@@ -909,7 +1016,14 @@ def partition_workload_adaptive_field_term_family_shards(
     shard_count: int,
     query_label_boost: float,
 ) -> tuple[list[tuple[str, list[oracle.Document]]], dict[str, Any]]:
-    doc_labels = field_term_doc_labels(docs, stats)
+    active_count = len(oracle.active_documents(docs))
+    query_label_doc_cap = max(8, int(active_count ** 0.5))
+    doc_labels = workload_field_term_doc_labels(
+        docs,
+        queries,
+        stats,
+        max_query_label_docs=query_label_doc_cap,
+    )
     if shard_count <= 1 or len(doc_labels) <= 1:
         partitions = [('all', [doc for doc, _ in doc_labels])]
         return partitions, {'selection_reason': 'single_shard'}
@@ -925,6 +1039,8 @@ def partition_workload_adaptive_field_term_family_shards(
         stats,
         query_label_boost,
     )
+    query_weights = query_label_weights(queries, stats)
+    forced_labels = set(query_weights) & set(labels)
     partitions, metadata = build_field_term_family_partitions(
         doc_labels,
         shard_count,
@@ -932,12 +1048,15 @@ def partition_workload_adaptive_field_term_family_shards(
         'workload_adaptive_query_label_priority',
         target_max_family_size=target_max_family_size,
         label_priorities=label_priorities,
+        forced_labels=forced_labels,
     )
     metadata['query_label_boost'] = query_label_boost
-    metadata['query_label_weight_count'] = len(query_label_weights(
-        queries,
-        stats,
-    ))
+    metadata['query_label_weight_count'] = len(query_weights)
+    metadata['query_routed_documents'] = sum(
+        1 for _, label in doc_labels
+        if label in query_weights
+    )
+    metadata['query_label_doc_cap'] = query_label_doc_cap
     return partitions, metadata
 
 
@@ -950,7 +1069,14 @@ def partition_value_adaptive_field_term_family_shards(
     query_weight: float,
     tightness_weight: float,
 ) -> tuple[list[tuple[str, list[oracle.Document]]], dict[str, Any]]:
-    doc_labels = field_term_doc_labels(docs, stats)
+    active_count = len(oracle.active_documents(docs))
+    query_label_doc_cap = max(8, int(active_count ** 0.5))
+    doc_labels = workload_field_term_doc_labels(
+        docs,
+        queries,
+        stats,
+        max_query_label_docs=query_label_doc_cap,
+    )
     if shard_count <= 1 or len(doc_labels) <= 1:
         partitions = [('all', [doc for doc, _ in doc_labels])]
         return partitions, {'selection_reason': 'single_shard'}
@@ -969,6 +1095,8 @@ def partition_value_adaptive_field_term_family_shards(
         query_weight,
         tightness_weight,
     )
+    query_weights = query_label_weights(queries, stats)
+    forced_labels = set(query_weights) & set(labels)
     partitions, metadata = build_field_term_family_partitions(
         doc_labels,
         shard_count,
@@ -976,6 +1104,7 @@ def partition_value_adaptive_field_term_family_shards(
         'value_adaptive_label_value_query_tightness',
         target_max_family_size=target_max_family_size,
         label_priorities=label_priorities,
+        forced_labels=forced_labels,
     )
     metadata['label_value_weight'] = value_weight
     metadata['label_query_weight'] = query_weight
@@ -984,6 +1113,11 @@ def partition_value_adaptive_field_term_family_shards(
         label_priorities.values()
     ) if label_priorities else 0.0
     metadata['priority_max'] = max(label_priorities.values(), default=0.0)
+    metadata['query_routed_documents'] = sum(
+        1 for _, label in doc_labels
+        if label in query_weights
+    )
+    metadata['query_label_doc_cap'] = query_label_doc_cap
     return partitions, metadata
 
 
@@ -1011,6 +1145,47 @@ def partition_overlap_field_term_family_shards(
         target_max_family_size=target_max_family_size,
     )
     metadata['field_term_overlap'] = max_labels
+    return partitions, metadata
+
+
+def partition_workload_overlap_field_term_family_shards(
+    docs: list[oracle.Document],
+    queries: list[oracle.QuerySpec],
+    stats: oracle.Bm25Stats,
+    shard_count: int,
+    query_label_boost: float,
+    max_labels: int,
+) -> tuple[list[tuple[str, list[oracle.Document]]], dict[str, Any]]:
+    doc_labels = overlap_field_term_doc_labels(docs, stats, max_labels)
+    if shard_count <= 1 or len(doc_labels) <= 1:
+        partitions = [('all', [doc for doc, _ in doc_labels])]
+        return partitions, {'selection_reason': 'single_shard'}
+
+    labels = [label for _, label in doc_labels]
+    family_buckets, target_max_family_size = choose_adaptive_family_buckets(
+        labels,
+        shard_count,
+    )
+    label_priorities = query_label_priorities(
+        doc_labels,
+        queries,
+        stats,
+        query_label_boost,
+    )
+    query_weights = query_label_weights(queries, stats)
+    forced_labels = set(query_weights) & set(labels)
+    partitions, metadata = build_field_term_family_partitions(
+        doc_labels,
+        shard_count,
+        family_buckets,
+        'workload_overlap_query_label_priority',
+        target_max_family_size=target_max_family_size,
+        label_priorities=label_priorities,
+        forced_labels=forced_labels,
+    )
+    metadata['field_term_overlap'] = max_labels
+    metadata['query_label_boost'] = query_label_boost
+    metadata['query_label_weight_count'] = len(query_weights)
     return partitions, metadata
 
 
@@ -1163,6 +1338,21 @@ def build_hybrid_trees(
             stats,
             args.term_shards,
             args.field_term_overlap,
+        )
+    elif args.layout_mode == 'workload_overlap_field_term_family_hivf':
+        if workload_queries is None:
+            raise ValueError(
+                'workload_overlap_field_term_family_hivf requires queries'
+            )
+        partitions, layout_metadata = (
+            partition_workload_overlap_field_term_family_shards(
+                docs,
+                workload_queries,
+                stats,
+                args.term_shards,
+                args.query_label_boost,
+                args.field_term_overlap,
+            )
         )
     elif args.layout_mode == 'term_shard_hivf':
         partitions = partition_term_shards(docs, stats, args.term_shards)

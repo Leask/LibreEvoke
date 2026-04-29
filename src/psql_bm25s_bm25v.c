@@ -44,7 +44,9 @@ PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_compact);
 PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_inspect);
 PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_layout_inspect);
 PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_l2);
+PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_l2_labels);
 PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_l2_explain);
+PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_l2_explain_labels);
 
 #define PSQL_BM25S_BM25V_SEGMENT_MAGIC "BM25VSG1"
 #define PSQL_BM25S_BM25V_SEGMENT_HEADER_BYTES UINT32_C(128)
@@ -67,6 +69,8 @@ PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_l2_explain);
 #define PSQL_BM25S_BM25V_HIVF_NODE_BYTES UINT32_C(32)
 #define PSQL_BM25S_BM25V_HIVF_VERSION UINT32_C(1)
 #define PSQL_BM25S_BM25V_HIVF_FLAG_LEAF_CONTIGUOUS UINT32_C(1)
+#define PSQL_BM25S_BM25V_HIVF_FLAG_QUANTIZED_BOXES UINT32_C(2)
+#define PSQL_BM25S_BM25V_HIVF_FLAG_PIVOT_RANGES UINT32_C(4)
 #define PSQL_BM25S_BM25V_HIVF_NODE_FLAG_LEAF UINT32_C(1)
 #define PSQL_BM25S_BM25V_HIVF_NODE_FLAG_LEAF_RANGE UINT32_C(2)
 
@@ -148,6 +152,7 @@ typedef struct psql_bm25s_bm25v_shard_range
     uint64_t hivf_bytes;
     bool has_selector_lower;
     float selector_lower;
+    bool query_label_match;
 } psql_bm25s_bm25v_shard_range;
 
 typedef struct psql_bm25s_bm25v_shard_ranges
@@ -162,6 +167,7 @@ typedef struct psql_bm25s_bm25v_shard_scan_order
     size_t range_index;
     bool has_selector_lower;
     float selector_lower;
+    bool query_label_match;
 } psql_bm25s_bm25v_shard_scan_order;
 
 typedef struct psql_bm25s_bm25v_leaf_range
@@ -169,6 +175,8 @@ typedef struct psql_bm25s_bm25v_leaf_range
     uint64_t row_start;
     uint64_t row_count;
     float lower;
+    bool has_candidate_lower;
+    float candidate_lower;
 } psql_bm25s_bm25v_leaf_range;
 
 typedef struct psql_bm25s_bm25v_leaf_ranges
@@ -274,6 +282,13 @@ typedef struct psql_bm25s_bm25v_index_explain_state
     psql_bm25s_bm25v_query_result result;
     uint32 payload_page_count;
 } psql_bm25s_bm25v_index_explain_state;
+
+static bool psql_bm25s_bm25v_label_matches(
+    const char *label,
+    size_t label_len,
+    char **query_labels,
+    int query_label_count
+);
 
 static uint32_t
 psql_bm25s_bm25v_read_u32_le(const uint8_t *ptr)
@@ -426,6 +441,67 @@ psql_bm25s_bm25v_block_metadata_stride(
         ereport(ERROR, (errmsg("BM25v block metadata stride overflows")));
     }
     return codes;
+}
+
+static bool
+psql_bm25s_bm25v_can_use_hivf_qbox(
+    const psql_bm25s_bm25v_segment_view *segment
+)
+{
+    return segment->levels == 256 &&
+        segment->code_bytes_per_record == segment->dimensions;
+}
+
+static float
+psql_bm25s_bm25v_qbox_candidate_lower(
+    const uint8_t *min_codes,
+    const uint8_t *max_codes,
+    float max_error,
+    const float *mins,
+    const float *steps,
+    const float *query,
+    size_t dimensions
+)
+{
+    double squared = 0.0;
+    float lower;
+
+    if (max_error < 0.0f || !isfinite(max_error))
+    {
+        ereport(ERROR, (errmsg("BM25v hIVF qbox error is invalid")));
+    }
+
+    for (size_t dim = 0; dim < dimensions; dim++)
+    {
+        uint8_t min_code = min_codes[dim];
+        uint8_t max_code = max_codes[dim];
+        float min_value;
+        float max_value;
+        float diff = 0.0f;
+
+        if (min_code > max_code)
+        {
+            ereport(ERROR, (errmsg("BM25v hIVF qbox codes are invalid")));
+        }
+        min_value = mins[dim] + (float) min_code * steps[dim];
+        max_value = mins[dim] + (float) max_code * steps[dim];
+        if (!isfinite(min_value) || !isfinite(max_value))
+        {
+            ereport(ERROR, (errmsg("BM25v hIVF qbox values are invalid")));
+        }
+        if (query[dim] < min_value)
+        {
+            diff = min_value - query[dim];
+        }
+        else if (query[dim] > max_value)
+        {
+            diff = query[dim] - max_value;
+        }
+        squared += (double) diff * (double) diff;
+    }
+
+    lower = sqrt(squared) - max_error;
+    return lower > 0.0f ? lower : 0.0f;
 }
 
 static uint8_t *
@@ -1770,9 +1846,12 @@ static bool
 psql_bm25s_bm25v_read_index_hivf_leaf_ranges(
     Relation indexRelation,
     const psql_bm25s_bm25v_index_directory_page *directory,
+    const psql_bm25s_bm25v_segment_view *segment,
     uint64_t metadata_offset,
     uint64_t metadata_bytes,
     const psql_bm25s_bm25v_shard_range *shard,
+    const float *mins,
+    const float *steps,
     const float *query,
     size_t dimensions,
     psql_bm25s_bm25v_leaf_ranges *leaf_ranges
@@ -1803,10 +1882,14 @@ psql_bm25s_bm25v_read_index_hivf_leaf_ranges(
     uint64_t pivot_bytes;
     uint64_t pivot_ranges_offset;
     uint64_t pivot_range_bytes = 0;
+    uint64_t qbox_min_codes_offset = 0;
+    uint64_t qbox_max_codes_offset = 0;
+    uint64_t qbox_errors_offset = 0;
     uint64_t expected_total_bytes;
     uint64_t dim_bytes;
     uint64_t leaf_bytes;
     size_t leaf_count = 0;
+    bool can_use_qbox = false;
 
     memset(leaf_ranges, 0, sizeof(*leaf_ranges));
     if (shard->hivf_bytes == 0)
@@ -1889,7 +1972,7 @@ psql_bm25s_bm25v_read_index_hivf_leaf_ranges(
     {
         ereport(ERROR, (errmsg("BM25v shard hIVF layout overflows")));
     }
-    if (flags & UINT32_C(2))
+    if (flags & PSQL_BM25S_BM25V_HIVF_FLAG_QUANTIZED_BOXES)
     {
         uint64_t qbox_code_bytes;
 
@@ -1904,6 +1987,7 @@ psql_bm25s_bm25v_read_index_hivf_leaf_ranges(
         {
             ereport(ERROR, (errmsg("BM25v shard hIVF qbox overflows")));
         }
+        can_use_qbox = psql_bm25s_bm25v_can_use_hivf_qbox(segment);
     }
     if (!psql_bm25s_bm25v_add_u64(centroids_offset, centroid_bytes,
             &pivot_offset) ||
@@ -1915,7 +1999,7 @@ psql_bm25s_bm25v_read_index_hivf_leaf_ranges(
     {
         ereport(ERROR, (errmsg("BM25v shard hIVF pivot layout overflows")));
     }
-    if (flags & UINT32_C(4))
+    if (flags & PSQL_BM25S_BM25V_HIVF_FLAG_PIVOT_RANGES)
     {
         if (!psql_bm25s_bm25v_mul_u64(node_count, pivot_count,
                 &pivot_range_bytes) ||
@@ -1951,6 +2035,31 @@ psql_bm25s_bm25v_read_index_hivf_leaf_ranges(
     if (!psql_bm25s_bm25v_mul_u64(dimensions, sizeof(float), &dim_bytes))
     {
         ereport(ERROR, (errmsg("BM25v dimension byte count overflows")));
+    }
+    if (can_use_qbox)
+    {
+        uint64_t qbox_code_bytes;
+
+        if (!psql_bm25s_bm25v_mul_u64(
+                node_count,
+                dimensions,
+                &qbox_code_bytes))
+        {
+            ereport(ERROR, (errmsg("BM25v hIVF qbox code size overflows")));
+        }
+        if (!psql_bm25s_bm25v_add_u64(centroids_offset, centroid_bytes,
+                &qbox_min_codes_offset) ||
+            !psql_bm25s_bm25v_add_u64(
+                qbox_min_codes_offset,
+                qbox_code_bytes,
+                &qbox_max_codes_offset) ||
+            !psql_bm25s_bm25v_add_u64(
+                qbox_max_codes_offset,
+                qbox_code_bytes,
+                &qbox_errors_offset))
+        {
+            ereport(ERROR, (errmsg("BM25v hIVF qbox offsets overflow")));
+        }
     }
 
     for (uint32_t node_index = 0; node_index < node_count; node_index++)
@@ -2015,6 +2124,27 @@ psql_bm25s_bm25v_read_index_hivf_leaf_ranges(
         leaf_ranges->ranges[leaf_count].row_start = leaf_start;
         leaf_ranges->ranges[leaf_count].row_count = leaf_count_for_node;
         leaf_ranges->ranges[leaf_count].lower = lower > 0.0f ? lower : 0.0f;
+        if (can_use_qbox)
+        {
+            const uint8_t *min_codes = blob + qbox_min_codes_offset +
+                ((uint64_t) node_index * dimensions);
+            const uint8_t *max_codes = blob + qbox_max_codes_offset +
+                ((uint64_t) node_index * dimensions);
+            const uint8_t *max_error_ptr = blob + qbox_errors_offset +
+                ((uint64_t) node_index * sizeof(float));
+            float candidate_lower = psql_bm25s_bm25v_qbox_candidate_lower(
+                min_codes,
+                max_codes,
+                psql_bm25s_bm25v_read_f32_le(max_error_ptr),
+                mins,
+                steps,
+                query,
+                dimensions
+            );
+
+            leaf_ranges->ranges[leaf_count].has_candidate_lower = true;
+            leaf_ranges->ranges[leaf_count].candidate_lower = candidate_lower;
+        }
         leaf_count++;
     }
     leaf_ranges->count = leaf_count;
@@ -2038,6 +2168,8 @@ psql_bm25s_bm25v_read_index_shard_ranges(
     const psql_bm25s_bm25v_segment_view *segment,
     const float *query,
     size_t dimensions,
+    char **query_labels,
+    int query_label_count,
     psql_bm25s_bm25v_shard_ranges *ranges
 )
 {
@@ -2061,6 +2193,7 @@ psql_bm25s_bm25v_read_index_shard_ranges(
     uint64_t records_global_offset;
     uint64_t ranges_bytes;
     uint8_t *records_data;
+    uint8_t *labels_data = NULL;
 
     memset(ranges, 0, sizeof(*ranges));
     if (!psql_bm25s_bm25v_has_shard_forest_metadata(segment))
@@ -2171,6 +2304,25 @@ psql_bm25s_bm25v_read_index_shard_ranges(
         records_bytes,
         "shard forest records"
     );
+    if (query_label_count > 0 && labels_bytes > 0)
+    {
+        uint64_t labels_global_offset;
+
+        if (!psql_bm25s_bm25v_add_u64(
+                metadata_offset,
+                labels_offset,
+                &labels_global_offset))
+        {
+            ereport(ERROR, (errmsg("BM25v shard labels offset overflows")));
+        }
+        labels_data = psql_bm25s_bm25v_read_index_range_alloc(
+            indexRelation,
+            directory,
+            labels_global_offset,
+            labels_bytes,
+            "shard forest labels"
+        );
+    }
     if (!psql_bm25s_bm25v_mul_u64(
             shard_count,
             sizeof(*ranges->ranges),
@@ -2189,6 +2341,9 @@ psql_bm25s_bm25v_read_index_shard_ranges(
     {
         const uint8_t *record = records_data +
             shard * PSQL_BM25S_BM25V_SHARD_FOREST_RECORD_BYTES;
+        uint64_t label_offset = psql_bm25s_bm25v_read_u64_le(record);
+        uint64_t label_bytes_for_shard =
+            psql_bm25s_bm25v_read_u64_le(record + 8);
         uint64_t row_start = psql_bm25s_bm25v_read_u64_le(record + 16);
         uint64_t row_count = psql_bm25s_bm25v_read_u64_le(record + 24);
         uint64_t hivf_offset = psql_bm25s_bm25v_read_u64_le(record + 32);
@@ -2210,6 +2365,23 @@ psql_bm25s_bm25v_read_index_shard_ranges(
         ranges->ranges[shard].row_count = row_count;
         ranges->ranges[shard].hivf_offset = hivf_offset;
         ranges->ranges[shard].hivf_bytes = hivf_bytes;
+        if (labels_data != NULL)
+        {
+            if (!psql_bm25s_bm25v_range_valid(
+                    labels_bytes,
+                    label_offset,
+                    label_bytes_for_shard))
+            {
+                ereport(ERROR, (errmsg("BM25v shard label range is invalid")));
+            }
+            ranges->ranges[shard].query_label_match =
+                psql_bm25s_bm25v_label_matches(
+                    (const char *) labels_data + label_offset,
+                    (size_t) label_bytes_for_shard,
+                    query_labels,
+                    query_label_count
+                );
+        }
         ranges->ranges[shard].has_selector_lower =
             psql_bm25s_bm25v_read_index_hivf_root_lower(
                 indexRelation,
@@ -2229,6 +2401,10 @@ psql_bm25s_bm25v_read_index_shard_ranges(
     }
 
     pfree(records_data);
+    if (labels_data != NULL)
+    {
+        pfree(labels_data);
+    }
     return true;
 }
 
@@ -2241,6 +2417,10 @@ psql_bm25s_bm25v_shard_scan_order_cmp(const void *left, const void *right)
     if (a->has_selector_lower != b->has_selector_lower)
     {
         return a->has_selector_lower ? -1 : 1;
+    }
+    if (a->query_label_match != b->query_label_match)
+    {
+        return a->query_label_match ? -1 : 1;
     }
     if (a->has_selector_lower && b->has_selector_lower)
     {
@@ -2640,6 +2820,75 @@ psql_bm25s_bm25v_read_query_vector(
     pfree(datums);
     pfree(nulls);
     return query;
+}
+
+static char **
+psql_bm25s_bm25v_read_query_labels(ArrayType *array, int *label_count_out)
+{
+    Datum *datums;
+    bool *nulls;
+    int nelems;
+    char **labels;
+
+    if (ARR_NDIM(array) == 0)
+    {
+        *label_count_out = 0;
+        return NULL;
+    }
+    if (ARR_NDIM(array) != 1)
+    {
+        ereport(ERROR, (errmsg("query_labels must be a text[] array")));
+    }
+
+    deconstruct_array(
+        array,
+        TEXTOID,
+        -1,
+        false,
+        TYPALIGN_INT,
+        &datums,
+        &nulls,
+        &nelems
+    );
+
+    labels = nelems > 0 ? palloc0(sizeof(*labels) * (size_t) nelems) : NULL;
+    for (int i = 0; i < nelems; i++)
+    {
+        if (nulls[i])
+        {
+            ereport(ERROR, (errmsg("query_labels cannot contain NULLs")));
+        }
+        labels[i] = TextDatumGetCString(datums[i]);
+    }
+
+    pfree(datums);
+    pfree(nulls);
+    *label_count_out = nelems;
+    return labels;
+}
+
+static bool
+psql_bm25s_bm25v_label_matches(
+    const char *label,
+    size_t label_len,
+    char **query_labels,
+    int query_label_count
+)
+{
+    if (query_labels == NULL || query_label_count <= 0)
+    {
+        return false;
+    }
+
+    for (int i = 0; i < query_label_count; i++)
+    {
+        if (strlen(query_labels[i]) == label_len &&
+            memcmp(query_labels[i], label, label_len) == 0)
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 static float
@@ -3282,7 +3531,9 @@ psql_bm25s_bm25v_scan_l2_index_stream(
     const psql_bm25s_bm25v_index_directory_page *directory,
     psql_bm25s_bm25v_segment_view *segment,
     const float *query,
-    int32 k_arg
+    int32 k_arg,
+    char **query_labels,
+    int query_label_count
 )
 {
     psql_bm25s_bm25v_query_result *result;
@@ -3387,6 +3638,8 @@ psql_bm25s_bm25v_scan_l2_index_stream(
         segment,
         query,
         dimensions,
+        query_labels,
+        query_label_count,
         &shard_ranges
     );
     if (has_shard_ranges)
@@ -3413,6 +3666,8 @@ psql_bm25s_bm25v_scan_l2_index_stream(
                 shard_ranges.ranges[range_index].has_selector_lower;
             range_order[range_index].selector_lower =
                 shard_ranges.ranges[range_index].selector_lower;
+            range_order[range_index].query_label_match =
+                shard_ranges.ranges[range_index].query_label_match;
         }
         qsort(
             range_order,
@@ -3624,9 +3879,12 @@ psql_bm25s_bm25v_scan_l2_index_stream(
                 psql_bm25s_bm25v_read_index_hivf_leaf_ranges(
                     indexRelation,
                     directory,
+                    segment,
                     segment->shard_forest_metadata_offset,
                     segment->shard_forest_metadata_bytes,
                     range,
+                    mins,
+                    steps,
                     query,
                     dimensions,
                     &leaf_ranges
@@ -3639,23 +3897,29 @@ psql_bm25s_bm25v_scan_l2_index_stream(
                 {
                     psql_bm25s_bm25v_leaf_range *leaf =
                         &leaf_ranges.ranges[leaf_index];
-                    float max_error =
-                        psql_bm25s_bm25v_index_range_max_error(
-                            indexRelation,
-                            directory,
-                            segment,
-                            (size_t) leaf->row_start,
-                            (size_t) (
-                                leaf->row_start + leaf->row_count
-                            ),
-                            chunk_records,
-                            errors
-                        );
-                    float effective_lower =
-                        psql_bm25s_bm25v_candidate_effective_lower(
-                            leaf->lower,
-                            max_error
-                        );
+                    float effective_lower = leaf->candidate_lower;
+
+                    if (!leaf->has_candidate_lower)
+                    {
+                        float max_error =
+                            psql_bm25s_bm25v_index_range_max_error(
+                                indexRelation,
+                                directory,
+                                segment,
+                                (size_t) leaf->row_start,
+                                (size_t) (
+                                    leaf->row_start + leaf->row_count
+                                ),
+                                chunk_records,
+                                errors
+                            );
+
+                        effective_lower =
+                            psql_bm25s_bm25v_candidate_effective_lower(
+                                leaf->lower,
+                                max_error
+                            );
+                    }
 
                     if (effective_lower > result->gate)
                     {
@@ -5102,10 +5366,115 @@ psql_bm25s_bm25v_index_query_l2(PG_FUNCTION_ARGS)
             &directory,
             &segment,
             query,
-            k
+            k,
+            NULL,
+            0
         );
         index_close(indexRelation, AccessShareLock);
         pfree(query);
+        funcctx->user_fctx = result;
+
+        if (get_call_result_type(fcinfo, NULL, &funcctx->tuple_desc) !=
+            TYPEFUNC_COMPOSITE)
+        {
+            ereport(ERROR, (errmsg("could not resolve result record type")));
+        }
+        BlessTupleDesc(funcctx->tuple_desc);
+        MemoryContextSwitchTo(oldcontext);
+    }
+
+    funcctx = SRF_PERCALL_SETUP();
+    result = funcctx->user_fctx;
+    if (result->pos < result->len)
+    {
+        Datum values[5];
+        bool nulls[5] = {false};
+        HeapTuple tuple;
+        size_t pos = result->pos++;
+
+        if (pos > (size_t) PG_INT32_MAX)
+        {
+            ereport(ERROR, (errmsg("BM25v result rank exceeds int4 range")));
+        }
+        values[0] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->candidates[pos].doc_id,
+            "doc_id"
+        ));
+        values[1] = Int32GetDatum((int32) pos + 1);
+        values[2] = Float4GetDatum(result->candidates[pos].lower_bound);
+        values[3] = Float4GetDatum(result->gate);
+        values[4] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->generation_id,
+            "generation_id"
+        ));
+        tuple = heap_form_tuple(funcctx->tuple_desc, values, nulls);
+        SRF_RETURN_NEXT(funcctx, HeapTupleGetDatum(tuple));
+    }
+
+    if (result->candidates != NULL)
+    {
+        pfree(result->candidates);
+    }
+    pfree(result);
+    funcctx->user_fctx = NULL;
+    SRF_RETURN_DONE(funcctx);
+}
+
+Datum
+psql_bm25s_bm25v_index_query_l2_labels(PG_FUNCTION_ARGS)
+{
+    FuncCallContext *funcctx;
+    psql_bm25s_bm25v_query_result *result;
+
+    if (SRF_IS_FIRSTCALL())
+    {
+        MemoryContext oldcontext;
+        Oid index_oid = PG_GETARG_OID(0);
+        ArrayType *query_array = PG_GETARG_ARRAYTYPE_P(1);
+        ArrayType *labels_array = PG_GETARG_ARRAYTYPE_P(2);
+        int32 k = PG_GETARG_INT32(3);
+        Relation indexRelation;
+        psql_bm25s_bm25v_index_directory_page directory;
+        psql_bm25s_bm25v_segment_view segment;
+        float *query;
+        char **query_labels;
+        int query_label_count = 0;
+
+        funcctx = SRF_FIRSTCALL_INIT();
+        oldcontext = MemoryContextSwitchTo(funcctx->multi_call_memory_ctx);
+        indexRelation = index_open(index_oid, AccessShareLock);
+        psql_bm25s_bm25v_require_index_relation(indexRelation);
+        segment = psql_bm25s_bm25v_read_index_visible_segment_header(
+            indexRelation,
+            &directory
+        );
+        query = psql_bm25s_bm25v_read_query_vector(
+            query_array,
+            segment.dimensions
+        );
+        query_labels = psql_bm25s_bm25v_read_query_labels(
+            labels_array,
+            &query_label_count
+        );
+        result = psql_bm25s_bm25v_scan_l2_index_stream(
+            indexRelation,
+            &directory,
+            &segment,
+            query,
+            k,
+            query_labels,
+            query_label_count
+        );
+        index_close(indexRelation, AccessShareLock);
+        pfree(query);
+        for (int i = 0; i < query_label_count; i++)
+        {
+            pfree(query_labels[i]);
+        }
+        if (query_labels != NULL)
+        {
+            pfree(query_labels);
+        }
         funcctx->user_fctx = result;
 
         if (get_call_result_type(fcinfo, NULL, &funcctx->tuple_desc) !=
@@ -5189,13 +5558,174 @@ psql_bm25s_bm25v_index_query_l2_explain(PG_FUNCTION_ARGS)
             &directory,
             &segment,
             query,
-            k
+            k,
+            NULL,
+            0
         );
         state = palloc0(sizeof(*state));
         state->result = *result;
         state->payload_page_count = directory.payload_page_count;
         index_close(indexRelation, AccessShareLock);
         pfree(query);
+        pfree(result);
+        funcctx->user_fctx = state;
+
+        if (get_call_result_type(fcinfo, NULL, &funcctx->tuple_desc) !=
+            TYPEFUNC_COMPOSITE)
+        {
+            ereport(ERROR, (errmsg("could not resolve result record type")));
+        }
+        BlessTupleDesc(funcctx->tuple_desc);
+        MemoryContextSwitchTo(oldcontext);
+    }
+
+    funcctx = SRF_PERCALL_SETUP();
+    state = funcctx->user_fctx;
+    if (!state->returned)
+    {
+        Datum values[18];
+        bool nulls[18] = {false};
+        HeapTuple tuple;
+        psql_bm25s_bm25v_query_result *result = &state->result;
+
+        values[0] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->generation_id,
+            "generation_id"
+        ));
+        values[1] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->scanned_records,
+            "scanned_records"
+        ));
+        values[2] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->len,
+            "candidate_records"
+        ));
+        values[3] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->compressed_bytes_scanned,
+            "compressed_bytes_scanned"
+        ));
+        values[4] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->full_vector_bytes_rerank,
+            "full_vector_bytes_rerank"
+        ));
+        values[5] = Float4GetDatum(result->gate);
+        values[6] = CStringGetTextDatum("index-relation");
+        values[7] = CStringGetTextDatum("upper-lower-bound");
+        if (result->shards_total > 0)
+        {
+            values[8] = CStringGetTextDatum(result->blocks_total > 0 ?
+                "page-range-shard-layout-block-metadata-scan" :
+                "page-range-shard-layout-streaming-scan");
+        }
+        else
+        {
+            values[8] = CStringGetTextDatum(result->blocks_total > 0 ?
+                "page-range-block-metadata-scan" : "page-range-streaming-scan");
+        }
+        values[9] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->blocks_total,
+            "blocks_total"
+        ));
+        values[10] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->blocks_scanned,
+            "blocks_scanned"
+        ));
+        values[11] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->blocks_skipped,
+            "blocks_skipped"
+        ));
+        values[12] = Int32GetDatum((int32) result->block_size);
+        values[13] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->shards_total,
+            "shards_total"
+        ));
+        values[14] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->shards_scanned,
+            "shards_scanned"
+        ));
+        values[15] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->shards_skipped,
+            "shards_skipped"
+        ));
+        values[16] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->shard_layout_metadata_bytes,
+            "shard_layout_metadata_bytes"
+        ));
+        values[17] = Int32GetDatum((int32) state->payload_page_count);
+
+        state->returned = true;
+        tuple = heap_form_tuple(funcctx->tuple_desc, values, nulls);
+        SRF_RETURN_NEXT(funcctx, HeapTupleGetDatum(tuple));
+    }
+
+    if (state->result.candidates != NULL)
+    {
+        pfree(state->result.candidates);
+    }
+    pfree(state);
+    funcctx->user_fctx = NULL;
+    SRF_RETURN_DONE(funcctx);
+}
+
+Datum
+psql_bm25s_bm25v_index_query_l2_explain_labels(PG_FUNCTION_ARGS)
+{
+    FuncCallContext *funcctx;
+    psql_bm25s_bm25v_index_explain_state *state;
+
+    if (SRF_IS_FIRSTCALL())
+    {
+        MemoryContext oldcontext;
+        Oid index_oid = PG_GETARG_OID(0);
+        ArrayType *query_array = PG_GETARG_ARRAYTYPE_P(1);
+        ArrayType *labels_array = PG_GETARG_ARRAYTYPE_P(2);
+        int32 k = PG_GETARG_INT32(3);
+        Relation indexRelation;
+        psql_bm25s_bm25v_index_directory_page directory;
+        psql_bm25s_bm25v_segment_view segment;
+        psql_bm25s_bm25v_query_result *result;
+        float *query;
+        char **query_labels;
+        int query_label_count = 0;
+
+        funcctx = SRF_FIRSTCALL_INIT();
+        oldcontext = MemoryContextSwitchTo(funcctx->multi_call_memory_ctx);
+        indexRelation = index_open(index_oid, AccessShareLock);
+        psql_bm25s_bm25v_require_index_relation(indexRelation);
+        segment = psql_bm25s_bm25v_read_index_visible_segment_header(
+            indexRelation,
+            &directory
+        );
+        query = psql_bm25s_bm25v_read_query_vector(
+            query_array,
+            segment.dimensions
+        );
+        query_labels = psql_bm25s_bm25v_read_query_labels(
+            labels_array,
+            &query_label_count
+        );
+        result = psql_bm25s_bm25v_scan_l2_index_stream(
+            indexRelation,
+            &directory,
+            &segment,
+            query,
+            k,
+            query_labels,
+            query_label_count
+        );
+        state = palloc0(sizeof(*state));
+        state->result = *result;
+        state->payload_page_count = directory.payload_page_count;
+        index_close(indexRelation, AccessShareLock);
+        pfree(query);
+        for (int i = 0; i < query_label_count; i++)
+        {
+            pfree(query_labels[i]);
+        }
+        if (query_labels != NULL)
+        {
+            pfree(query_labels);
+        }
         pfree(result);
         funcctx->user_fctx = state;
 
