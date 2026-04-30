@@ -1483,17 +1483,27 @@ certificate source.
   storage work is dictionary design for large vocabularies, not executor
   ownership.
 - Add bounded query-local vector score caching for the lexical-row fused path.
-  When the generation's quantized code payload is under the dense-code budget,
-  query setup reads the code payload once, computes exact fixed-normalized
-  vector scores into a dense `float4` array, and lets frontier candidate lookup
-  reuse those scores. Larger generations keep the previous on-demand row-code
-  lookup. This is intended to remove random payload-page reads in the current
-  medium fixture without changing vector ranking semantics.
+  When the generation is above the dense-vector minimum and its quantized code
+  payload is under the dense-code budget, query setup reads the code payload
+  once, computes exact fixed-normalized vector scores into a dense `float4`
+  array, and lets frontier candidate lookup reuse those scores. Small
+  generations keep on-demand row-code lookup because the precompute fixed cost
+  can dominate the few rows actually scored by the frontier. Larger generations
+  also keep on-demand lookup if they exceed the workspace budget. This is
+  intended to remove random payload-page reads in medium fixtures without
+  changing vector ranking semantics.
 - Replace the score source's single payload-page cache with a bounded
   direct-mapped payload cache. This keeps index-backed score-table and posting
   reads exact, but reduces avoidable buffer reads when the frontier alternates
   across a small set of payload pages. The cache is intentionally tiny and
   query-local; it is not a shared generation cache.
+- Add fused-frontier upper-source telemetry to the explain path. Each popped
+  frontier node now records the BM25 upper component and vector upper component,
+  then reports mean popped upper values plus BM25/vector dominance counts. This
+  is the measurement surface for the next hybrid source scheduler iteration:
+  if BM25 dominates most popped nodes, the scheduler should invest in tighter
+  lexical layout or lexical residual bounds; if vector dominates, vector-side
+  shard ordering and payload scheduling become the primary target.
 - Validate planner behavior.
 
 ## Open Questions

@@ -327,15 +327,17 @@ new lexical-row-owned score source, and requires certified top-k output. This
 is a storage-path proof, not a final SQL surface.
 
 The lexical-row fused path also has bounded query-local vector scheduling. If
-the visible generation's quantized code payload fits under the dense-code
-budget, query setup reads the code payload once and materializes exact
-fixed-normalized vector scores into a dense row-score array. Candidate scoring
-then combines the dense vector score with the dense or posting-list BM25 score.
-Large generations keep the previous on-demand vector-code lookup, so memory use
-stays bounded and the on-disk segment format does not change. Index-backed
-payload reads use a small direct-mapped page cache rather than a single cached
-page, which reduces repeated buffer reads for mixed posting/score-table access
-patterns while preserving exact bytes read from the visible generation.
+the visible generation is above the dense-vector minimum and its quantized code
+payload fits under the dense-code budget, query setup reads the code payload
+once and materializes exact fixed-normalized vector scores into a dense
+row-score array. Candidate scoring then combines the dense vector score with
+the dense or posting-list BM25 score. Small generations and oversized
+generations keep the previous on-demand vector-code lookup, so fixed precompute
+cost and memory use stay bounded while the on-disk segment format remains
+unchanged. Index-backed payload reads use a small direct-mapped page cache
+rather than a single cached page, which reduces repeated buffer reads for mixed
+posting/score-table access patterns while preserving exact bytes read from the
+visible generation.
 
 Full executor-owned row-score derivation is intentionally not bolted onto this
 format slice. The current BM25v segment stores compressed vector codes, errors,

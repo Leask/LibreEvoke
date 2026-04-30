@@ -1887,6 +1887,26 @@ def timing_stats(timings: list[float]) -> dict[str, Any]:
     }
 
 
+def fused_source_summary(
+    explain: list[Any] | tuple[Any, ...] | None,
+) -> dict[str, Any] | None:
+    if explain is None or len(explain) < 17:
+        return None
+
+    bm25_dominant = int(explain[15])
+    vector_dominant = int(explain[16])
+    total = bm25_dominant + vector_dominant
+    return {
+        'mean_popped_bm25_upper': float(explain[13]),
+        'mean_popped_vector_upper': float(explain[14]),
+        'bm25_upper_dominant_nodes': bm25_dominant,
+        'vector_upper_dominant_nodes': vector_dominant,
+        'bm25_upper_dominant_ratio': (
+            bm25_dominant / total if total else 0.0
+        ),
+    }
+
+
 def selector_quality_summary(sql_result: dict[str, Any]) -> dict[str, Any]:
     file_explain = sql_result['file']['explain']
     bytea_explain = sql_result['bytea']['explain']
@@ -2557,21 +2577,32 @@ def run_sql(
             ),
             'upper_model': fused_diagnostic.upper_model,
             'explain': list(fused_explain) if fused_explain else None,
+            'source_summary': fused_source_summary(fused_explain),
             'lexical_explain': (
                 list(fused_lexical_explain)
                 if fused_lexical_explain else None
+            ),
+            'lexical_source_summary': fused_source_summary(
+                fused_lexical_explain
             ),
             'owned_explain': (
                 list(fused_owned_explain)
                 if fused_owned_explain else None
             ),
+            'owned_source_summary': fused_source_summary(fused_owned_explain),
             'lexical_row_owned_explain': (
                 list(fused_lexical_row_owned_explain)
                 if fused_lexical_row_owned_explain else None
             ),
+            'lexical_row_owned_source_summary': fused_source_summary(
+                fused_lexical_row_owned_explain
+            ),
             'vector_owned_explain': (
                 list(fused_vector_owned_explain)
                 if fused_vector_owned_explain else None
+            ),
+            'vector_owned_source_summary': fused_source_summary(
+                fused_vector_owned_explain
             ),
             'mean_ms': (
                 sum(fused_timings) / len(fused_timings)

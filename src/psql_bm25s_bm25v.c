@@ -91,6 +91,7 @@ PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_fused_lexical_row_owned_explain
     UINT64_C(67108864)
 #define PSQL_BM25S_BM25V_VECTOR_DENSE_MAX_CODE_BYTES \
     UINT64_C(67108864)
+#define PSQL_BM25S_BM25V_VECTOR_DENSE_MIN_RECORDS UINT64_C(2048)
 #define PSQL_BM25S_BM25V_SCORE_SOURCE_PAYLOAD_CACHE_SLOTS 8
 #define PSQL_BM25S_BM25V_SECTION_DIRECTORY_MAGIC "BM25VD1"
 #define PSQL_BM25S_BM25V_SECTION_DIRECTORY_HEADER_BYTES UINT32_C(64)
@@ -343,6 +344,10 @@ typedef struct psql_bm25s_bm25v_fused_result
     uint64_t leaves_opened;
     uint64_t shards_total;
     uint64_t node_upper_count;
+    uint64_t bm25_upper_dominant_nodes;
+    uint64_t vector_upper_dominant_nodes;
+    double popped_bm25_upper_sum;
+    double popped_vector_upper_sum;
     bool bound_certified;
 } psql_bm25s_bm25v_fused_result;
 
@@ -469,6 +474,8 @@ psql_bm25s_bm25v_index_query_fused_vector_result(
 typedef struct psql_bm25s_bm25v_fused_frontier_item
 {
     float upper;
+    float bm25_upper;
+    float vector_upper;
     uint64_t shard_index;
     uint32_t node_id;
     uint64_t node_upper_offset;
@@ -5956,11 +5963,9 @@ psql_bm25s_bm25v_loaded_hivf_node_lower(
 }
 
 static float
-psql_bm25s_bm25v_loaded_hivf_node_fused_upper(
+psql_bm25s_bm25v_loaded_hivf_node_vector_upper(
     const psql_bm25s_bm25v_loaded_hivf *hivf,
     uint32_t node_id,
-    const float *node_bm25_upper,
-    uint64_t node_upper_offset,
     float vector_weight,
     const float *query
 )
@@ -5971,8 +5976,46 @@ psql_bm25s_bm25v_loaded_hivf_node_fused_upper(
         query
     );
 
-    return node_bm25_upper[node_upper_offset + node_id] +
-        vector_weight * psql_bm25s_bm25v_fixed_vector_norm_l2(lower);
+    return vector_weight * psql_bm25s_bm25v_fixed_vector_norm_l2(lower);
+}
+
+static psql_bm25s_bm25v_fused_frontier_item
+psql_bm25s_bm25v_loaded_hivf_node_fused_item(
+    const psql_bm25s_bm25v_loaded_hivf *hivf,
+    uint32_t node_id,
+    const float *node_bm25_upper,
+    uint64_t node_upper_offset,
+    float vector_weight,
+    const float *query,
+    uint64_t shard_index,
+    uint64_t serial
+)
+{
+    float bm25_upper = node_bm25_upper[node_upper_offset + node_id];
+    float vector_upper = psql_bm25s_bm25v_loaded_hivf_node_vector_upper(
+        hivf,
+        node_id,
+        vector_weight,
+        query
+    );
+
+    if (!isfinite(bm25_upper) || bm25_upper < 0.0f)
+    {
+        ereport(ERROR, (errmsg("BM25v fused BM25 upper is invalid")));
+    }
+    if (!isfinite(vector_upper) || vector_upper < 0.0f)
+    {
+        ereport(ERROR, (errmsg("BM25v fused vector upper is invalid")));
+    }
+    return (psql_bm25s_bm25v_fused_frontier_item) {
+        .upper = bm25_upper + vector_upper,
+        .bm25_upper = bm25_upper,
+        .vector_upper = vector_upper,
+        .shard_index = shard_index,
+        .node_id = node_id,
+        .node_upper_offset = node_upper_offset,
+        .serial = serial,
+    };
 }
 
 static void
@@ -7004,6 +7047,10 @@ psql_bm25s_bm25v_score_source_build_vector_dense_scores(
     {
         return;
     }
+    if (source->score_count < PSQL_BM25S_BM25V_VECTOR_DENSE_MIN_RECORDS)
+    {
+        return;
+    }
     if (!psql_bm25s_bm25v_mul_u64(
             source->score_count,
             source->code_bytes_per_record,
@@ -7788,20 +7835,16 @@ psql_bm25s_bm25v_scan_index_fused(
             frontier,
             &frontier_count,
             (size_t) actual_node_count,
-            (psql_bm25s_bm25v_fused_frontier_item) {
-                .upper = psql_bm25s_bm25v_loaded_hivf_node_fused_upper(
-                    hivf,
-                    hivf->root_node_id,
-                    node_bm25_upper,
-                    node_upper_offset,
-                    vector_weight,
-                    query
-                ),
-                .shard_index = shard,
-                .node_id = hivf->root_node_id,
-                .node_upper_offset = node_upper_offset,
-                .serial = serial++,
-            }
+            psql_bm25s_bm25v_loaded_hivf_node_fused_item(
+                hivf,
+                hivf->root_node_id,
+                node_bm25_upper,
+                node_upper_offset,
+                vector_weight,
+                query,
+                shard,
+                serial++
+            )
         );
         node_upper_offset += hivf->node_count;
     }
@@ -7833,6 +7876,16 @@ psql_bm25s_bm25v_scan_index_fused(
         leaf_count = psql_bm25s_bm25v_read_u32_le(node + 20);
         node_flags = psql_bm25s_bm25v_read_u32_le(node + 28);
         result->nodes_popped++;
+        result->popped_bm25_upper_sum += item.bm25_upper;
+        result->popped_vector_upper_sum += item.vector_upper;
+        if (item.bm25_upper >= item.vector_upper)
+        {
+            result->bm25_upper_dominant_nodes++;
+        }
+        else
+        {
+            result->vector_upper_dominant_nodes++;
+        }
 
         if (child_count > 0)
         {
@@ -7853,21 +7906,16 @@ psql_bm25s_bm25v_scan_index_fused(
                     frontier,
                     &frontier_count,
                     (size_t) actual_node_count,
-                    (psql_bm25s_bm25v_fused_frontier_item) {
-                        .upper =
-                            psql_bm25s_bm25v_loaded_hivf_node_fused_upper(
-                                hivf,
-                                child_id,
-                                node_bm25_upper,
-                                item.node_upper_offset,
-                                vector_weight,
-                                query
-                            ),
-                        .shard_index = item.shard_index,
-                        .node_id = child_id,
-                        .node_upper_offset = item.node_upper_offset,
-                        .serial = serial++,
-                    }
+                    psql_bm25s_bm25v_loaded_hivf_node_fused_item(
+                        hivf,
+                        child_id,
+                        node_bm25_upper,
+                        item.node_upper_offset,
+                        vector_weight,
+                        query,
+                        item.shard_index,
+                        serial++
+                    )
                 );
             }
             continue;
@@ -7950,6 +7998,29 @@ psql_bm25s_bm25v_scan_index_fused(
     pfree(topk);
     psql_bm25s_bm25v_free_fused_shards(shards, shard_count);
     return result;
+}
+
+static void
+psql_bm25s_bm25v_set_fused_explain_source_values(
+    Datum *values,
+    const psql_bm25s_bm25v_fused_result *result
+)
+{
+    double denominator = result->nodes_popped > 0 ?
+        (double) result->nodes_popped : 1.0;
+
+    values[13] = Float8GetDatum(result->popped_bm25_upper_sum / denominator);
+    values[14] = Float8GetDatum(
+        result->popped_vector_upper_sum / denominator
+    );
+    values[15] = Int64GetDatum(psql_bm25s_bm25v_i64(
+        result->bm25_upper_dominant_nodes,
+        "bm25_upper_dominant_nodes"
+    ));
+    values[16] = Int64GetDatum(psql_bm25s_bm25v_i64(
+        result->vector_upper_dominant_nodes,
+        "vector_upper_dominant_nodes"
+    ));
 }
 
 Datum
@@ -8210,8 +8281,8 @@ psql_bm25s_bm25v_index_query_fused_lexical_explain(PG_FUNCTION_ARGS)
     state = funcctx->user_fctx;
     if (!state->returned)
     {
-        Datum values[13];
-        bool nulls[13] = {false};
+        Datum values[17];
+        bool nulls[17] = {false};
         HeapTuple tuple;
         psql_bm25s_bm25v_fused_result *result = &state->result;
 
@@ -8252,6 +8323,7 @@ psql_bm25s_bm25v_index_query_fused_lexical_explain(PG_FUNCTION_ARGS)
             "node_upper_count"
         ));
         values[12] = Int32GetDatum((int32) state->payload_page_count);
+        psql_bm25s_bm25v_set_fused_explain_source_values(values, result);
 
         state->returned = true;
         tuple = heap_form_tuple(funcctx->tuple_desc, values, nulls);
@@ -8408,8 +8480,8 @@ psql_bm25s_bm25v_index_query_fused_lexical_owned_explain(PG_FUNCTION_ARGS)
     state = funcctx->user_fctx;
     if (!state->returned)
     {
-        Datum values[13];
-        bool nulls[13] = {false};
+        Datum values[17];
+        bool nulls[17] = {false};
         HeapTuple tuple;
         psql_bm25s_bm25v_fused_result *result = &state->result;
 
@@ -8450,6 +8522,7 @@ psql_bm25s_bm25v_index_query_fused_lexical_owned_explain(PG_FUNCTION_ARGS)
             "node_upper_count"
         ));
         values[12] = Int32GetDatum((int32) state->payload_page_count);
+        psql_bm25s_bm25v_set_fused_explain_source_values(values, result);
 
         state->returned = true;
         tuple = heap_form_tuple(funcctx->tuple_desc, values, nulls);
@@ -8606,8 +8679,8 @@ psql_bm25s_bm25v_index_query_fused_lexical_row_owned_explain(PG_FUNCTION_ARGS)
     state = funcctx->user_fctx;
     if (!state->returned)
     {
-        Datum values[13];
-        bool nulls[13] = {false};
+        Datum values[17];
+        bool nulls[17] = {false};
         HeapTuple tuple;
         psql_bm25s_bm25v_fused_result *result = &state->result;
 
@@ -8648,6 +8721,7 @@ psql_bm25s_bm25v_index_query_fused_lexical_row_owned_explain(PG_FUNCTION_ARGS)
             "node_upper_count"
         ));
         values[12] = Int32GetDatum((int32) state->payload_page_count);
+        psql_bm25s_bm25v_set_fused_explain_source_values(values, result);
 
         state->returned = true;
         tuple = heap_form_tuple(funcctx->tuple_desc, values, nulls);
@@ -8780,8 +8854,8 @@ psql_bm25s_bm25v_index_query_fused_vector_owned_explain(PG_FUNCTION_ARGS)
     state = funcctx->user_fctx;
     if (!state->returned)
     {
-        Datum values[13];
-        bool nulls[13] = {false};
+        Datum values[17];
+        bool nulls[17] = {false};
         HeapTuple tuple;
         psql_bm25s_bm25v_fused_result *result = &state->result;
 
@@ -8822,6 +8896,7 @@ psql_bm25s_bm25v_index_query_fused_vector_owned_explain(PG_FUNCTION_ARGS)
             "node_upper_count"
         ));
         values[12] = Int32GetDatum((int32) state->payload_page_count);
+        psql_bm25s_bm25v_set_fused_explain_source_values(values, result);
 
         state->returned = true;
         tuple = heap_form_tuple(funcctx->tuple_desc, values, nulls);
@@ -9327,8 +9402,8 @@ psql_bm25s_bm25v_segment_query_l2_explain(PG_FUNCTION_ARGS)
     state = funcctx->user_fctx;
     if (!state->returned)
     {
-        Datum values[13];
-        bool nulls[13] = {false};
+        Datum values[17];
+        bool nulls[17] = {false};
         HeapTuple tuple;
         psql_bm25s_bm25v_query_result *result = &state->result;
 
@@ -9428,8 +9503,8 @@ psql_bm25s_bm25v_segment_query_l2_explain_bytes(PG_FUNCTION_ARGS)
     state = funcctx->user_fctx;
     if (!state->returned)
     {
-        Datum values[13];
-        bool nulls[13] = {false};
+        Datum values[17];
+        bool nulls[17] = {false};
         HeapTuple tuple;
         psql_bm25s_bm25v_query_result *result = &state->result;
 
@@ -10991,8 +11066,8 @@ psql_bm25s_bm25v_index_query_fused_explain(PG_FUNCTION_ARGS)
     state = funcctx->user_fctx;
     if (!state->returned)
     {
-        Datum values[13];
-        bool nulls[13] = {false};
+        Datum values[17];
+        bool nulls[17] = {false};
         HeapTuple tuple;
         psql_bm25s_bm25v_fused_result *result = &state->result;
 
@@ -11033,6 +11108,7 @@ psql_bm25s_bm25v_index_query_fused_explain(PG_FUNCTION_ARGS)
             "node_upper_count"
         ));
         values[12] = Int32GetDatum((int32) state->payload_page_count);
+        psql_bm25s_bm25v_set_fused_explain_source_values(values, result);
 
         state->returned = true;
         tuple = heap_form_tuple(funcctx->tuple_desc, values, nulls);

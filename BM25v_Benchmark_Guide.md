@@ -1108,10 +1108,16 @@ Recommended deliverables:
     per-posting-list binary search to avoid unbounded workspace growth
     (implemented)
 55. Query-local vector scheduling for lexical-row fused diagnostics: bounded
-    generations precompute exact fixed-normalized vector scores from stored
-    quantized codes, larger generations keep on-demand vector-code lookup, and
-    index-backed score sources use a small direct-mapped payload-page cache
-    instead of a single cached page (implemented)
+    medium generations precompute exact fixed-normalized vector scores from
+    stored quantized codes, small and oversized generations keep on-demand
+    vector-code lookup, and index-backed score sources use a small
+    direct-mapped payload-page cache instead of a single cached page
+    (implemented)
+56. Fused-frontier source telemetry: explain output reports mean popped BM25
+    upper, mean popped vector upper, and BM25/vector-dominant popped-node
+    counts. Benchmark JSON mirrors these fields as `source_summary` blocks so
+    scheduler experiments can distinguish loose lexical bounds from vector
+    traversal cost (implemented)
 
 The first benchmark should prove:
 
