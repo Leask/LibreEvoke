@@ -477,7 +477,8 @@ RETURNS TABLE(
     mean_popped_bm25_upper float8,
     mean_popped_vector_upper float8,
     bm25_upper_dominant_nodes int8,
-    vector_upper_dominant_nodes int8
+    vector_upper_dominant_nodes int8,
+    hivf_shards_loaded int8
 )
 AS 'MODULE_PATHNAME', 'psql_bm25s_bm25v_index_query_fused_explain'
 LANGUAGE C STABLE STRICT PARALLEL UNSAFE;
@@ -534,7 +535,8 @@ RETURNS TABLE(
     mean_popped_bm25_upper float8,
     mean_popped_vector_upper float8,
     bm25_upper_dominant_nodes int8,
-    vector_upper_dominant_nodes int8
+    vector_upper_dominant_nodes int8,
+    hivf_shards_loaded int8
 )
 AS 'MODULE_PATHNAME', 'psql_bm25s_bm25v_index_query_fused_lexical_explain'
 LANGUAGE C STABLE STRICT PARALLEL UNSAFE;
@@ -589,7 +591,8 @@ RETURNS TABLE(
     mean_popped_bm25_upper float8,
     mean_popped_vector_upper float8,
     bm25_upper_dominant_nodes int8,
-    vector_upper_dominant_nodes int8
+    vector_upper_dominant_nodes int8,
+    hivf_shards_loaded int8
 )
 AS 'MODULE_PATHNAME',
    'psql_bm25s_bm25v_index_query_fused_lexical_owned_explain'
@@ -645,7 +648,8 @@ RETURNS TABLE(
     mean_popped_bm25_upper float8,
     mean_popped_vector_upper float8,
     bm25_upper_dominant_nodes int8,
-    vector_upper_dominant_nodes int8
+    vector_upper_dominant_nodes int8,
+    hivf_shards_loaded int8
 )
 AS 'MODULE_PATHNAME',
    'psql_bm25s_bm25v_index_query_fused_lexical_row_owned_explain'
@@ -691,7 +695,8 @@ RETURNS TABLE(
     mean_popped_bm25_upper float8,
     mean_popped_vector_upper float8,
     bm25_upper_dominant_nodes int8,
-    vector_upper_dominant_nodes int8
+    vector_upper_dominant_nodes int8,
+    hivf_shards_loaded int8
 )
 AS 'MODULE_PATHNAME',
    'psql_bm25s_bm25v_index_query_fused_vector_owned_explain'

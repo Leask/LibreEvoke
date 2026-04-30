@@ -1118,6 +1118,11 @@ Recommended deliverables:
     counts. Benchmark JSON mirrors these fields as `source_summary` blocks so
     scheduler experiments can distinguish loose lexical bounds from vector
     traversal cost (implemented)
+57. Bounded lazy hIVF shard loading: fused scans validate shard headers first
+    and lazily load full hIVF blobs only for small shard forests. Larger shard
+    forests retain eager preloading because the 5k fixture showed random lazy
+    metadata reads lose to sequential preloading. Explain output and benchmark
+    JSON report `hivf_shards_loaded` (implemented)
 
 The first benchmark should prove:
 

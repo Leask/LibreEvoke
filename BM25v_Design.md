@@ -1504,6 +1504,12 @@ certificate source.
   if BM25 dominates most popped nodes, the scheduler should invest in tighter
   lexical layout or lexical residual bounds; if vector dominates, vector-side
   shard ordering and payload scheduling become the primary target.
+- Add bounded lazy hIVF shard loading. Fused scans now validate shard headers
+  first and can push root frontier items from shard-root selector lower bounds.
+  Small shard forests keep full hIVF blobs lazy and only load popped shards.
+  Large shard forests keep eager hIVF preloading because the benchmark showed
+  sequential metadata loading is faster than many random lazy reads on the
+  current PostgreSQL payload path.
 - Validate planner behavior.
 
 ## Open Questions

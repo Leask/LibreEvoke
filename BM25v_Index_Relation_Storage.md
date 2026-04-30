@@ -339,6 +339,16 @@ rather than a single cached page, which reduces repeated buffer reads for mixed
 posting/score-table access patterns while preserving exact bytes read from the
 visible generation.
 
+Fused hIVF loading is also bounded by shard count. The scan first builds
+header-level shard descriptors so it can validate node counts and push root
+frontier items from certified shard-root lower bounds. For small shard forests
+the executor keeps full hIVF blobs lazy and loads only shards that are actually
+popped by the fused frontier. For larger shard forests it deliberately falls
+back to eager hIVF blob loading because sequential preloading is faster than
+many small random metadata reads on the current PostgreSQL payload path. The
+explain output reports `hivf_shards_loaded`, so this heuristic stays measurable
+rather than implicit.
+
 Full executor-owned row-score derivation is intentionally not bolted onto this
 format slice. The current BM25v segment stores compressed vector codes, errors,
 doc ids, shard geometry, lexical upper metadata, query-independent lexical row

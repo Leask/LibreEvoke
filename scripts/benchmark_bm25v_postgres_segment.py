@@ -1890,7 +1890,7 @@ def timing_stats(timings: list[float]) -> dict[str, Any]:
 def fused_source_summary(
     explain: list[Any] | tuple[Any, ...] | None,
 ) -> dict[str, Any] | None:
-    if explain is None or len(explain) < 17:
+    if explain is None or len(explain) < 18:
         return None
 
     bm25_dominant = int(explain[15])
@@ -1901,6 +1901,7 @@ def fused_source_summary(
         'mean_popped_vector_upper': float(explain[14]),
         'bm25_upper_dominant_nodes': bm25_dominant,
         'vector_upper_dominant_nodes': vector_dominant,
+        'hivf_shards_loaded': int(explain[17]),
         'bm25_upper_dominant_ratio': (
             bm25_dominant / total if total else 0.0
         ),
