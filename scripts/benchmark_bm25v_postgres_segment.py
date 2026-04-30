@@ -621,6 +621,7 @@ def build_shard_forest_from_partitions(
         **layout_metadata,
     }
     lexical_upper_metadata = b''
+    lexical_row_metadata = b''
     score_table_metadata = b''
     if args.index_fused_diagnostic:
         ordered_records = [records[index] for index in record_order]
@@ -640,6 +641,10 @@ def build_shard_forest_from_partitions(
         layout_payload['lexical_upper_metadata_bytes'] = len(
             lexical_upper_metadata
         )
+        lexical_row_metadata = pack_lexical_row_scores(ordered_records, stats)
+        layout_payload['lexical_row_metadata_bytes'] = len(
+            lexical_row_metadata
+        )
         if score_query is not None:
             score_table_metadata = segment_format.pack_score_table_metadata(
                 fused_row_scores_for_query(generation, score_query, record_order)[
@@ -654,6 +659,7 @@ def build_shard_forest_from_partitions(
         len(records),
         layout_metadata=layout_payload,
         lexical_upper_metadata=lexical_upper_metadata,
+        lexical_row_metadata=lexical_row_metadata,
         score_table_metadata=score_table_metadata,
     )
     return ShardForestPayload(
@@ -766,6 +772,7 @@ def build_vector_hivf_shard_forest(
         'smallest_shard': min(shard_sizes) if shard_sizes else 0,
     }
     lexical_upper_metadata = b''
+    lexical_row_metadata = b''
     score_table_metadata = b''
     if args.index_fused_diagnostic:
         ordered_records = [records[index] for index in record_order]
@@ -785,6 +792,10 @@ def build_vector_hivf_shard_forest(
         layout_metadata['lexical_upper_metadata_bytes'] = len(
             lexical_upper_metadata
         )
+        lexical_row_metadata = pack_lexical_row_scores(ordered_records, stats)
+        layout_metadata['lexical_row_metadata_bytes'] = len(
+            lexical_row_metadata
+        )
         if score_query is not None:
             score_table_metadata = segment_format.pack_score_table_metadata(
                 fused_row_scores_for_query(generation, score_query, record_order)[
@@ -799,6 +810,7 @@ def build_vector_hivf_shard_forest(
         len(records),
         layout_metadata=layout_metadata,
         lexical_upper_metadata=lexical_upper_metadata,
+        lexical_row_metadata=lexical_row_metadata,
         score_table_metadata=score_table_metadata,
     )
     return ShardForestPayload(
@@ -1149,6 +1161,43 @@ def pack_lexical_upper_for_node_rows(
                         [],
                     ).append((node_id, float(upper)))
     return segment_format.pack_lexical_upper_metadata(field_term_postings)
+
+
+def pack_lexical_row_scores(
+    records: list[Any],
+    stats: oracle.Bm25Stats,
+) -> bytes:
+    field_term_postings: dict[str, list[tuple[int, float]]] = {}
+    for row, record in enumerate(records):
+        for field_name in ('title', 'body'):
+            tokens = (
+                record.doc.title_tokens
+                if field_name == 'title'
+                else record.doc.body_tokens
+            )
+            if not tokens:
+                continue
+            field_stats = stats.fields[field_name]
+            term_freqs: dict[str, int] = {}
+            for token in tokens:
+                term_freqs[token] = term_freqs.get(token, 0) + 1
+            for token, term_freq in term_freqs.items():
+                contribution = oracle.bm25_term_contribution(
+                    term_freq,
+                    len(tokens),
+                    token,
+                    field_stats,
+                    stats.num_docs,
+                )
+                if contribution > 0.0:
+                    field_term_postings.setdefault(
+                        f'{field_name}:{token}',
+                        [],
+                    ).append((row, float(contribution)))
+    return segment_format.pack_lexical_row_metadata(
+        field_term_postings,
+        len(records),
+    )
 
 
 def node_raw_bm25_upper(
@@ -1882,6 +1931,7 @@ def run_sql(
     fused_timings: list[float] = []
     fused_lexical_timings: list[float] = []
     fused_owned_timings: list[float] = []
+    fused_lexical_row_owned_timings: list[float] = []
     fused_vector_owned_timings: list[float] = []
     last_rows: list[tuple[Any, ...]] = []
     last_bytea_rows: list[tuple[Any, ...]] = []
@@ -1889,11 +1939,13 @@ def run_sql(
     last_fused_rows: list[tuple[Any, ...]] = []
     last_fused_lexical_rows: list[tuple[Any, ...]] = []
     last_fused_owned_rows: list[tuple[Any, ...]] = []
+    last_fused_lexical_row_owned_rows: list[tuple[Any, ...]] = []
     last_fused_vector_owned_rows: list[tuple[Any, ...]] = []
     segment_bytes = segment_path.read_bytes()
     fused_explain: tuple[Any, ...] | None = None
     fused_lexical_explain: tuple[Any, ...] | None = None
     fused_owned_explain: tuple[Any, ...] | None = None
+    fused_lexical_row_owned_explain: tuple[Any, ...] | None = None
     fused_vector_owned_explain: tuple[Any, ...] | None = None
     segment_summary = segment_format.segment_file_summary(segment_path)
     has_owned_score_table = (
@@ -2184,6 +2236,40 @@ def run_sql(
                     cur.execute(
                         """
                         SELECT doc_id, rank, score, generation_id
+                        FROM psql_bm25s_bm25v_index_query_fused_lexical_row_owned(
+                            'bm25v_index_storage_idx'::regclass,
+                            %s::real[],
+                            %s::text[],
+                            %s::text[],
+                            %s::real[],
+                            %s::real,
+                            %s::real,
+                            %s::real,
+                            %s::int4
+                        )
+                        ORDER BY rank
+                        """,
+                        (
+                            list(query),
+                            list(fused_diagnostic.query_terms),
+                            list(fused_diagnostic.field_names),
+                            list(fused_diagnostic.field_weights),
+                            fused_diagnostic.bm25_weight,
+                            fused_diagnostic.vector_weight,
+                            oracle.DEFAULT_BM25_FIXED_PIVOT,
+                            args.k,
+                        ),
+                    )
+                    last_fused_lexical_row_owned_rows = cur.fetchall()
+                    fused_lexical_row_owned_timings.append(
+                        (time.perf_counter() - started) * 1000.0
+                    )
+
+                for _ in range(args.repeats):
+                    started = time.perf_counter()
+                    cur.execute(
+                        """
+                        SELECT doc_id, rank, score, generation_id
                         FROM psql_bm25s_bm25v_index_query_fused_vector_owned(
                             'bm25v_index_storage_idx'::regclass,
                             %s::real[],
@@ -2338,6 +2424,33 @@ def run_sql(
                 cur.execute(
                     """
                     SELECT *
+                    FROM psql_bm25s_bm25v_index_query_fused_lexical_row_owned_explain(
+                        'bm25v_index_storage_idx'::regclass,
+                        %s::real[],
+                        %s::text[],
+                        %s::text[],
+                        %s::real[],
+                        %s::real,
+                        %s::real,
+                        %s::real,
+                        %s::int4
+                    )
+                    """,
+                    (
+                        list(query),
+                        list(fused_diagnostic.query_terms),
+                        list(fused_diagnostic.field_names),
+                        list(fused_diagnostic.field_weights),
+                        fused_diagnostic.bm25_weight,
+                        fused_diagnostic.vector_weight,
+                        oracle.DEFAULT_BM25_FIXED_PIVOT,
+                        args.k,
+                    ),
+                )
+                fused_lexical_row_owned_explain = cur.fetchone()
+                cur.execute(
+                    """
+                    SELECT *
                     FROM psql_bm25s_bm25v_index_query_fused_vector_owned_explain(
                         'bm25v_index_storage_idx'::regclass,
                         %s::real[],
@@ -2361,6 +2474,9 @@ def run_sql(
         )
         fused_owned_doc_ids = tuple(
             int(row[0]) for row in last_fused_owned_rows
+        )
+        fused_lexical_row_owned_doc_ids = tuple(
+            int(row[0]) for row in last_fused_lexical_row_owned_rows
         )
         fused_vector_owned_doc_ids = tuple(
             int(row[0]) for row in last_fused_vector_owned_rows
@@ -2387,6 +2503,19 @@ def run_sql(
             'owned_matches_lexical_array': (
                 fused_owned_doc_ids == fused_lexical_doc_ids
             ),
+            'lexical_row_owned_candidate_count': len(
+                last_fused_lexical_row_owned_rows
+            ),
+            'lexical_row_owned_doc_ids': list(
+                fused_lexical_row_owned_doc_ids
+            ),
+            'lexical_row_owned_matches_explicit_topk': (
+                fused_lexical_row_owned_doc_ids ==
+                fused_diagnostic.expected_doc_ids
+            ),
+            'lexical_row_owned_matches_lexical_array': (
+                fused_lexical_row_owned_doc_ids == fused_lexical_doc_ids
+            ),
             'vector_owned_candidate_count': len(last_fused_vector_owned_rows),
             'vector_owned_doc_ids': list(fused_vector_owned_doc_ids),
             'vector_owned_matches_l2_index_topk': (
@@ -2406,6 +2535,10 @@ def run_sql(
                 list(fused_owned_explain)
                 if fused_owned_explain else None
             ),
+            'lexical_row_owned_explain': (
+                list(fused_lexical_row_owned_explain)
+                if fused_lexical_row_owned_explain else None
+            ),
             'vector_owned_explain': (
                 list(fused_vector_owned_explain)
                 if fused_vector_owned_explain else None
@@ -2422,6 +2555,11 @@ def run_sql(
                 sum(fused_owned_timings) / len(fused_owned_timings)
                 if fused_owned_timings else 0.0
             ),
+            'lexical_row_owned_mean_ms': (
+                sum(fused_lexical_row_owned_timings) /
+                len(fused_lexical_row_owned_timings)
+                if fused_lexical_row_owned_timings else 0.0
+            ),
             'vector_owned_mean_ms': (
                 sum(fused_vector_owned_timings) /
                 len(fused_vector_owned_timings)
@@ -2430,6 +2568,9 @@ def run_sql(
             'timings_ms': fused_timings,
             'lexical_timings_ms': fused_lexical_timings,
             'owned_timings_ms': fused_owned_timings,
+            'lexical_row_owned_timings_ms': (
+                fused_lexical_row_owned_timings
+            ),
             'vector_owned_timings_ms': fused_vector_owned_timings,
             'node_bm25_upper_count': len(fused_diagnostic.node_bm25_upper),
             'row_score_count': len(fused_diagnostic.row_scores),

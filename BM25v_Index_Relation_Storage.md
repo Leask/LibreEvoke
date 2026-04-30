@@ -295,24 +295,35 @@ generation-owned. It is exact for the stored quantized representation, while
 full-vector rerank and lexical row-score callbacks remain future storage
 extensions.
 
+The next scorer callback is lexical-row-owned. `BM25VD1` can now also contain
+a `BM25VR1` row metadata section. `BM25VR1` stores query-independent
+`(field, term) -> (row, raw BM25 contribution)` postings. The fused diagnostic
+uses `BM25VL1` for node upper bounds, `BM25VR1` for row-level BM25 scoring, and
+the existing quantized vector payload for row-level vector scoring. This
+removes both SQL `row_scores[]` and query-specific `BM25VS1` from the newest
+diagnostic path. The current encoding is intentionally fixed-width and simple;
+it proves executor ownership and correctness before compact term dictionaries
+or compressed row postings are designed.
+
 The repeatable benchmark bridge lives behind
 `scripts/benchmark_bm25v_postgres_segment.py --index-fused-diagnostic`. The
 flag keeps the default L2 benchmark unchanged, but additionally derives exact
 row scores and per-node BM25 upper bounds for the fixture and calls the
 index-relation fused API. The current benchmark also runs the field-aware
 lexical section path and the owned-score section path beside the explicit
-upper-array diagnostic, plus the quantized vector-owned score source, and
-requires certified top-k output. This is a storage-path proof, not a final SQL
-surface.
+upper-array diagnostic, plus the quantized vector-owned score source and the
+new lexical-row-owned score source, and requires certified top-k output. This
+is a storage-path proof, not a final SQL surface.
 
 Full executor-owned row-score derivation is intentionally not bolted onto this
 format slice. The current BM25v segment stores compressed vector codes, errors,
-doc ids, shard geometry, lexical upper metadata, and can optionally store a
-diagnostic `BM25VS1` score table. That score table proves generation-owned
-score lookup and avoids another ad hoc SQL argument wrapper, but it is not the
-final large-index scoring model because it is query-specific. The production
-path still needs either scorer callbacks over stored lexical/vector state or a
-query-independent score representation.
+doc ids, shard geometry, lexical upper metadata, query-independent lexical row
+metadata, and can optionally store a diagnostic `BM25VS1` score table. That
+score table proves generation-owned score lookup and avoids another ad hoc SQL
+argument wrapper, but it is not the final large-index scoring model because it
+is query-specific. `BM25VR1` is the first query-independent lexical row-score
+representation; its remaining open question is compact storage, not whether
+the executor can use generation-owned row scores.
 
 The first exact lexical-upper footprint check argues against blindly embedding
 full per-node term maps as the final format. On the SciFact+BGE-M3 500-doc

@@ -210,6 +210,17 @@ def build_prunable_shard_forest_segment_bytes(
     lexical_upper_metadata = segment_format.pack_lexical_upper_metadata({
         'title:alpha': [(0, 1.0), (1, 0.5)],
     })
+    lexical_row_metadata = segment_format.pack_lexical_row_metadata(
+        {
+            'title:alpha': (
+                [(row, 1.0) for row in range(midpoint)] +
+                [(midpoint + row, 0.5) for row in range(
+                    local_docs - midpoint
+                )]
+            ),
+        },
+        local_docs,
+    )
     score_table_metadata = segment_format.pack_score_table_metadata(
         prunable_shard_fused_scores(local_docs)
     )
@@ -241,6 +252,7 @@ def build_prunable_shard_forest_segment_bytes(
             'active_documents': local_docs,
         },
         lexical_upper_metadata=lexical_upper_metadata,
+        lexical_row_metadata=lexical_row_metadata,
         score_table_metadata=score_table_metadata,
     )
     segment_path = root / (
@@ -787,6 +799,86 @@ def assert_index_fused_frontier_query(
         raise AssertionError(
             'unexpected vector-owned fused explain: '
             f'{vector_explain!r}'
+        )
+
+    cur.execute(
+        """
+        SELECT doc_id, rank, score
+        FROM psql_bm25s_bm25v_index_query_fused_lexical_row_owned(
+            'bm25v_index_storage_idx'::regclass,
+            %s::real[],
+            ARRAY['alpha']::text[],
+            ARRAY['title']::text[],
+            ARRAY[1.0]::real[],
+            1.0,
+            0.0,
+            8.0,
+            %s
+        )
+        ORDER BY rank
+        """,
+        (list(query), k),
+    )
+    lexical_row_rows = cur.fetchall()
+    lexical_row_doc_ids = [int(row[0]) for row in lexical_row_rows]
+    if lexical_row_doc_ids != expected_vector_doc_ids:
+        raise AssertionError(
+            'lexical-row-owned fused top-k differs from expected docs: '
+            f'{lexical_row_doc_ids!r} != {expected_vector_doc_ids!r}'
+        )
+
+    cur.execute(
+        """
+        SELECT
+            scored_records,
+            score_lookups,
+            nodes_popped,
+            leaves_opened,
+            certificate_state,
+            stop_reason,
+            shards_total,
+            node_upper_count
+        FROM psql_bm25s_bm25v_index_query_fused_lexical_row_owned_explain(
+            'bm25v_index_storage_idx'::regclass,
+            %s::real[],
+            ARRAY['alpha']::text[],
+            ARRAY['title']::text[],
+            ARRAY[1.0]::real[],
+            1.0,
+            0.0,
+            8.0,
+            %s
+        )
+        """,
+        (list(query), k),
+    )
+    lexical_row_explain = cur.fetchone()
+    if lexical_row_explain is None:
+        raise AssertionError('lexical-row-owned fused explain returned no row')
+    (
+        lexical_row_scored_records,
+        lexical_row_score_lookups,
+        lexical_row_nodes_popped,
+        lexical_row_leaves_opened,
+        lexical_row_certificate_state,
+        lexical_row_stop_reason,
+        lexical_row_shards_total,
+        lexical_row_node_upper_count,
+    ) = lexical_row_explain
+    if (
+        lexical_row_scored_records >= local_docs or
+        lexical_row_score_lookups >= local_docs or
+        lexical_row_nodes_popped != 1 or
+        lexical_row_leaves_opened != 1 or
+        lexical_row_certificate_state !=
+            'fused-frontier-lexical-row-owned-score' or
+        lexical_row_stop_reason != 'fused-bound-certified' or
+        lexical_row_shards_total != 2 or
+        lexical_row_node_upper_count != 2
+    ):
+        raise AssertionError(
+            'unexpected lexical-row-owned fused explain: '
+            f'{lexical_row_explain!r}'
         )
 
 

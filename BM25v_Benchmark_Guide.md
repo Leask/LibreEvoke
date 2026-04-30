@@ -268,21 +268,24 @@ Current implementation status:
   scores from the visible generation's stored quantized vector codes and uses
   the same certified frontier stop rule. This vector-owned path is exact
   relative to the stored quantized representation, not a full-vector rerank
-  replacement;
+  replacement. The same fixture now publishes a `BM25VR1` lexical row metadata
+  section and exercises
+  `psql_bm25s_bm25v_index_query_fused_lexical_row_owned(...)`, which computes
+  row BM25 from generation-owned `(field, term)` postings and vector scores
+  from stored quantized codes without SQL `row_scores[]` or query-specific
+  `BM25VS1`;
 - `scripts/benchmark_bm25v_postgres_segment.py` can now run the same
   index-relation fused-frontier diagnostic with `--index-fused-diagnostic`.
   This flag does not change the default L2 benchmark path. It derives exact
   fixed-normalized row scores and per-node BM25 upper bounds from the fixture,
   attaches `BM25VL1` lexical-upper metadata and, for the selected diagnostic
-  query, a `BM25VS1` owned score table when shard-forest metadata is generated,
-  then verifies that the PostgreSQL `USING bm25v` generation returns the exact
-  top-k row-score oracle. The current SciFact+BGE-M3 500-doc field/term-family
-  run reports `success=true`: explicit fused, lexical fused, and owned-score
-  fused all match the exact fused top-10; the owned-score path averages about
-  `3.28ms` over five repeats after switching the owned score source to a
-  page-cached index-backed reader. The default L2 guard remains unchanged and
-  reports `success=true` with about `2.68ms` mean index-relation latency over
-  ten repeats;
+  query, a `BM25VS1` owned score table when shard-forest metadata is generated.
+  It also attaches query-independent `BM25VR1` lexical row metadata. The
+  benchmark verifies that the PostgreSQL `USING bm25v` generation returns the
+  exact top-k row-score oracle for explicit fused, lexical fused, and
+  owned-score fused paths, and records the lexical-row-owned diagnostic beside
+  them. The default L2 guard remains unchanged and continues to verify that the
+  ordinary vector path is not affected by fused diagnostic work;
 - `scripts/benchmark_bm25v_hivf_hybrid.py` now reports the storage footprint of
   exact per-node lexical upper metadata. The current
   `bm25v-hivf-hybrid-scifact-bge-m3-500-lexical-upper-metadata-current.json`
@@ -1066,6 +1069,10 @@ Recommended deliverables:
     computing fixed-normalized L2 scores from stored quantized vector codes
     without SQL `row_scores[]` or query-specific `BM25VS1` payloads
     (implemented)
+51. Generation-owned lexical row score source for the PostgreSQL fused
+    diagnostic, using `BM25VR1` field/term row postings plus stored quantized
+    vector codes to remove both SQL `row_scores[]` and query-specific
+    `BM25VS1` from the newest fused path (implemented)
 
 The first benchmark should prove:
 
