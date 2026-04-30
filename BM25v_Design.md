@@ -1463,17 +1463,19 @@ certificate source.
   not rely on query-specific `BM25VS1` tables. The result is exact relative to
   the stored quantized representation; full-vector rerank and lexical row
   scoring remain separate next steps.
-- Add the first query-independent lexical row-score callback:
-  `BM25VR1` stores `(field, term) -> (row, raw BM25 contribution)` postings in
+- Add the first compressed query-independent lexical row-score callback:
+  `BM25VR2` stores `(field, term) -> (row, raw BM25 contribution)` postings in
   the visible generation. `psql_bm25s_bm25v_index_query_fused_lexical_row_owned(...)`
-  derives node upper bounds from `BM25VL1`, computes row BM25 from `BM25VR1`,
+  derives node upper bounds from `BM25VL1`, computes row BM25 from `BM25VR2`,
   and computes vector scores from stored quantized codes through the same score
   source interface. This removes both SQL `row_scores[]` and query-specific
-  `BM25VS1` from the newest fused diagnostic path. The reader now loads only
-  the `BM25VR1` header, directory, and labels into backend memory; row postings
-  stay in immutable index payload pages and are fetched through a one-page
-  cache during score lookup. The remaining storage work is compression,
-  dictionary design, and faster posting lookup, not executor ownership.
+  `BM25VS1` from the newest fused diagnostic path. Row ids are delta-varint
+  encoded and raw BM25 contributions remain `float4`, preserving exact fused
+  ranking while reducing row metadata bytes. The reader loads only the
+  `BM25VR2` header, directory, and labels into backend memory, then decodes the
+  query-selected posting lists into query-local arrays for fast candidate-row
+  lookup. The remaining storage work is dictionary design and larger-query
+  scheduling, not executor ownership.
 - Validate planner behavior.
 
 ## Open Questions

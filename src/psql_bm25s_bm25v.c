@@ -80,14 +80,13 @@ PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_fused_lexical_row_owned_explain
 #define PSQL_BM25S_BM25V_LEXICAL_UPPER_FIELD_TERM_BYTES UINT32_C(32)
 #define PSQL_BM25S_BM25V_LEXICAL_UPPER_POSTING_BYTES UINT32_C(8)
 #define PSQL_BM25S_BM25V_LEXICAL_UPPER_VERSION UINT32_C(1)
-#define PSQL_BM25S_BM25V_LEXICAL_ROW_MAGIC "BM25VR1"
+#define PSQL_BM25S_BM25V_LEXICAL_ROW_MAGIC "BM25VR2"
 #define PSQL_BM25S_BM25V_LEXICAL_ROW_HEADER_BYTES \
     PSQL_BM25S_BM25V_LEXICAL_UPPER_HEADER_BYTES
 #define PSQL_BM25S_BM25V_LEXICAL_ROW_FIELD_TERM_BYTES \
     PSQL_BM25S_BM25V_LEXICAL_UPPER_FIELD_TERM_BYTES
-#define PSQL_BM25S_BM25V_LEXICAL_ROW_POSTING_BYTES \
-    PSQL_BM25S_BM25V_LEXICAL_UPPER_POSTING_BYTES
-#define PSQL_BM25S_BM25V_LEXICAL_ROW_VERSION UINT32_C(1)
+#define PSQL_BM25S_BM25V_LEXICAL_ROW_POSTING_BYTES UINT32_C(0)
+#define PSQL_BM25S_BM25V_LEXICAL_ROW_VERSION UINT32_C(2)
 #define PSQL_BM25S_BM25V_SECTION_DIRECTORY_MAGIC "BM25VD1"
 #define PSQL_BM25S_BM25V_SECTION_DIRECTORY_HEADER_BYTES UINT32_C(64)
 #define PSQL_BM25S_BM25V_SECTION_DIRECTORY_RECORD_BYTES UINT32_C(32)
@@ -352,7 +351,8 @@ typedef struct psql_bm25s_bm25v_fused_state
 
 typedef struct psql_bm25s_bm25v_lexical_row_query_posting
 {
-    uint64_t posting_offset;
+    uint32_t *row_ids;
+    float *scores;
     uint64_t posting_count;
     float field_weight;
 } psql_bm25s_bm25v_lexical_row_query_posting;
@@ -394,6 +394,7 @@ typedef struct psql_bm25s_bm25v_score_source
     uint64_t lexical_row_labels_offset;
     uint64_t lexical_row_labels_bytes;
     uint64_t lexical_row_postings_global_offset;
+    uint64_t lexical_row_postings_global_end;
     psql_bm25s_bm25v_lexical_row_query_posting *lexical_row_queries;
     int lexical_row_query_count;
     float bm25_weight;
@@ -525,6 +526,41 @@ psql_bm25s_bm25v_read_f32_le(const uint8_t *ptr)
 
     conv.u = psql_bm25s_bm25v_read_u32_le(ptr);
     return conv.f;
+}
+
+static uint64_t
+psql_bm25s_bm25v_read_uvarint_blob(
+    const uint8_t *data,
+    uint64_t pos,
+    uint64_t limit,
+    uint64_t *value_out
+)
+{
+    uint64_t value = 0;
+    int shift = 0;
+
+    while (pos < limit)
+    {
+        uint8_t byte = data[pos++];
+        uint64_t chunk = (uint64_t) (byte & UINT8_C(0x7f));
+
+        if (shift == 63 && chunk > 1)
+        {
+            ereport(ERROR, (errmsg("BM25v varint is too large")));
+        }
+        value |= chunk << shift;
+        if ((byte & UINT8_C(0x80)) == 0)
+        {
+            *value_out = value;
+            return pos;
+        }
+        shift += 7;
+        if (shift >= 64)
+        {
+            ereport(ERROR, (errmsg("BM25v varint is too large")));
+        }
+    }
+    ereport(ERROR, (errmsg("truncated BM25v varint")));
 }
 
 static bool
@@ -1270,6 +1306,7 @@ psql_bm25s_bm25v_validate_lexical_row_metadata(
 {
     uint64_t field_term_count;
     uint64_t posting_count;
+    uint64_t decoded_posting_count = 0;
     uint64_t field_term_records_offset;
     uint64_t labels_offset;
     uint64_t labels_bytes;
@@ -1281,7 +1318,6 @@ psql_bm25s_bm25v_validate_lexical_row_metadata(
     uint64_t previous_label_offset = 0;
     uint64_t previous_label_bytes = 0;
     uint64_t field_term_records_bytes;
-    uint64_t posting_bytes;
     bool have_previous_label = false;
 
     if (!psql_bm25s_bm25v_range_valid(
@@ -1351,10 +1387,7 @@ psql_bm25s_bm25v_validate_lexical_row_metadata(
             field_term_count,
             PSQL_BM25S_BM25V_LEXICAL_ROW_FIELD_TERM_BYTES,
             &field_term_records_bytes) ||
-        !psql_bm25s_bm25v_mul_u64(
-            posting_count,
-            PSQL_BM25S_BM25V_LEXICAL_ROW_POSTING_BYTES,
-            &posting_bytes))
+        postings_offset > bytes)
     {
         ereport(ERROR, (errmsg("BM25v lexical row range overflows")));
     }
@@ -1363,10 +1396,8 @@ psql_bm25s_bm25v_validate_lexical_row_metadata(
             field_term_records_offset,
             field_term_records_bytes) ||
         !psql_bm25s_bm25v_range_valid(bytes, labels_offset, labels_bytes) ||
-        !psql_bm25s_bm25v_range_valid(
-            bytes,
-            postings_offset,
-            posting_bytes))
+        !psql_bm25s_bm25v_range_valid(bytes, postings_offset,
+            total_bytes - postings_offset))
     {
         ereport(ERROR, (errmsg("BM25v lexical row has invalid ranges")));
     }
@@ -1387,14 +1418,17 @@ psql_bm25s_bm25v_validate_lexical_row_metadata(
         uint64_t posting_count_for_term = psql_bm25s_bm25v_read_u64_le(
             data + record_offset + 24
         );
-        uint32_t previous_row_id = 0;
+        uint64_t payload_pos = offset + postings_offset + posting_offset;
+        uint64_t payload_limit = offset + total_bytes;
+        uint64_t previous_row_id = 0;
         bool have_previous_row = false;
 
         if (!psql_bm25s_bm25v_range_valid(
                 labels_bytes,
                 label_offset,
                 label_bytes_for_term) ||
-            posting_offset != previous_posting_end)
+            posting_offset != previous_posting_end ||
+            posting_offset > total_bytes - postings_offset)
         {
             ereport(ERROR, (errmsg("BM25v lexical row record is invalid")));
         }
@@ -1422,25 +1456,51 @@ psql_bm25s_bm25v_validate_lexical_row_metadata(
         previous_label_bytes = label_bytes_for_term;
         have_previous_label = true;
         if (!psql_bm25s_bm25v_add_u64(
-                previous_posting_end,
+                decoded_posting_count,
                 posting_count_for_term,
-                &previous_posting_end) ||
-            previous_posting_end > posting_count)
+                &decoded_posting_count) ||
+            decoded_posting_count > posting_count)
         {
             ereport(ERROR, (errmsg("BM25v lexical row postings overflow")));
         }
         for (uint64_t posting = 0; posting < posting_count_for_term; posting++)
         {
-            uint64_t row_posting_offset = offset + postings_offset +
-                (posting_offset + posting) *
-                PSQL_BM25S_BM25V_LEXICAL_ROW_POSTING_BYTES;
-            uint32_t row_id = psql_bm25s_bm25v_read_u32_le(
-                data + row_posting_offset
-            );
-            float contribution = psql_bm25s_bm25v_read_f32_le(
-                data + row_posting_offset + 4
-            );
+            uint64_t delta;
+            uint64_t row_id;
+            float contribution;
 
+            payload_pos = psql_bm25s_bm25v_read_uvarint_blob(
+                data,
+                payload_pos,
+                payload_limit,
+                &delta
+            );
+            if (!psql_bm25s_bm25v_range_valid(
+                    payload_limit,
+                    payload_pos,
+                    sizeof(float)))
+            {
+                ereport(
+                    ERROR,
+                    (errmsg("BM25v lexical row contribution is truncated"))
+                );
+            }
+            contribution = psql_bm25s_bm25v_read_f32_le(data + payload_pos);
+            payload_pos += sizeof(float);
+            if (have_previous_row)
+            {
+                if (!psql_bm25s_bm25v_add_u64(
+                        previous_row_id,
+                        delta,
+                        &row_id))
+                {
+                    ereport(ERROR, (errmsg("BM25v lexical row id overflows")));
+                }
+            }
+            else
+            {
+                row_id = delta;
+            }
             if ((uint64_t) row_id >= base_records ||
                 (have_previous_row && row_id <= previous_row_id))
             {
@@ -1456,8 +1516,13 @@ psql_bm25s_bm25v_validate_lexical_row_metadata(
             previous_row_id = row_id;
             have_previous_row = true;
         }
+        previous_posting_end = payload_pos - offset - postings_offset;
     }
-    if (previous_posting_end != posting_count)
+    if (decoded_posting_count != posting_count)
+    {
+        ereport(ERROR, (errmsg("BM25v lexical row posting count mismatch")));
+    }
+    if (previous_posting_end != total_bytes - postings_offset)
     {
         ereport(ERROR, (errmsg("BM25v lexical row postings are incomplete")));
     }
@@ -1491,12 +1556,13 @@ psql_bm25s_bm25v_read_lexical_row_directory(
     uint64_t expected_labels_offset;
     uint64_t expected_postings_offset;
     uint64_t field_term_records_bytes;
-    uint64_t posting_bytes;
-    uint64_t postings_end;
-    uint64_t previous_posting_end = 0;
+    uint64_t compressed_postings_bytes;
+    uint64_t decoded_posting_count = 0;
+    uint64_t previous_posting_offset = 0;
     uint64_t previous_label_offset = 0;
     uint64_t previous_label_bytes = 0;
     bool have_previous_label = false;
+    bool have_previous_posting_offset = false;
     uint8_t *metadata;
 
     if (base_records > PG_UINT32_MAX)
@@ -1556,24 +1622,20 @@ psql_bm25s_bm25v_read_lexical_row_directory(
         !psql_bm25s_bm25v_add_u64(
             expected_labels_offset,
             labels_bytes,
-            &expected_postings_offset) ||
-        !psql_bm25s_bm25v_mul_u64(
-            posting_count,
-            PSQL_BM25S_BM25V_LEXICAL_ROW_POSTING_BYTES,
-            &posting_bytes) ||
-        !psql_bm25s_bm25v_add_u64(
-            expected_postings_offset,
-            posting_bytes,
-            &postings_end))
+            &expected_postings_offset))
     {
         ereport(ERROR, (errmsg("BM25v lexical row layout overflows")));
     }
+    if (postings_offset > total_bytes)
+    {
+        ereport(ERROR, (errmsg("BM25v lexical row layout overflows")));
+    }
+    compressed_postings_bytes = total_bytes - postings_offset;
     if (
         field_term_records_offset !=
             PSQL_BM25S_BM25V_LEXICAL_ROW_HEADER_BYTES ||
         labels_offset != expected_labels_offset ||
-        postings_offset != expected_postings_offset ||
-        postings_end != total_bytes)
+        postings_offset != expected_postings_offset)
     {
         ereport(ERROR, (errmsg("BM25v lexical row offsets are not canonical")));
     }
@@ -1605,7 +1667,9 @@ psql_bm25s_bm25v_read_lexical_row_directory(
                 labels_bytes,
                 label_offset,
                 label_bytes_for_term) ||
-            posting_offset != previous_posting_end)
+            posting_offset > compressed_postings_bytes ||
+            (have_previous_posting_offset &&
+                posting_offset < previous_posting_offset))
         {
             ereport(ERROR, (errmsg("BM25v lexical row record is invalid")));
         }
@@ -1635,18 +1699,20 @@ psql_bm25s_bm25v_read_lexical_row_directory(
         previous_label_offset = label_offset;
         previous_label_bytes = label_bytes_for_term;
         have_previous_label = true;
+        previous_posting_offset = posting_offset;
+        have_previous_posting_offset = true;
         if (!psql_bm25s_bm25v_add_u64(
-                previous_posting_end,
+                decoded_posting_count,
                 posting_count_for_term,
-                &previous_posting_end) ||
-            previous_posting_end > posting_count)
+                &decoded_posting_count) ||
+            decoded_posting_count > posting_count)
         {
             ereport(ERROR, (errmsg("BM25v lexical row postings overflow")));
         }
     }
-    if (previous_posting_end != posting_count)
+    if (decoded_posting_count != posting_count)
     {
-        ereport(ERROR, (errmsg("BM25v lexical row postings are incomplete")));
+        ereport(ERROR, (errmsg("BM25v lexical row posting count mismatch")));
     }
     if (!psql_bm25s_bm25v_add_u64(
             section_global_offset,
@@ -6294,6 +6360,15 @@ psql_bm25s_bm25v_score_source_init_vector_l2(
 }
 
 static void
+psql_bm25s_bm25v_score_source_decode_lexical_row_postings(
+    psql_bm25s_bm25v_score_source *source,
+    uint64_t posting_offset,
+    uint64_t posting_count,
+    float field_weight,
+    psql_bm25s_bm25v_lexical_row_query_posting *query
+);
+
+static void
 psql_bm25s_bm25v_score_source_init_lexical_row_vector(
     psql_bm25s_bm25v_score_source *source,
     Relation indexRelation,
@@ -6377,7 +6452,7 @@ psql_bm25s_bm25v_score_source_init_lexical_row_vector(
             &section_global_offset,
             &section_bytes))
     {
-        ereport(ERROR, (errmsg("BM25v generation has no BM25VR1 row metadata")));
+        ereport(ERROR, (errmsg("BM25v generation has no BM25VR2 row metadata")));
     }
     source->lexical_row_metadata = psql_bm25s_bm25v_read_lexical_row_directory(
         indexRelation,
@@ -6391,6 +6466,13 @@ psql_bm25s_bm25v_score_source_init_lexical_row_vector(
         &source->lexical_row_labels_bytes,
         &source->lexical_row_postings_global_offset
     );
+    if (!psql_bm25s_bm25v_add_u64(
+            section_global_offset,
+            section_bytes,
+            &source->lexical_row_postings_global_end))
+    {
+        ereport(ERROR, (errmsg("BM25v lexical row range is invalid")));
+    }
     source->lexical_row_field_term_count = field_term_count;
 
     if (!psql_bm25s_bm25v_mul_u64(
@@ -6431,13 +6513,15 @@ psql_bm25s_bm25v_score_source_init_lexical_row_vector(
                     &posting_offset,
                     &posting_count_for_term))
             {
-                source->lexical_row_queries[
-                    source->lexical_row_query_count++
-                ] = (psql_bm25s_bm25v_lexical_row_query_posting) {
-                    .posting_offset = posting_offset,
-                    .posting_count = posting_count_for_term,
-                    .field_weight = field_weights[field_index],
-                };
+                psql_bm25s_bm25v_score_source_decode_lexical_row_postings(
+                    source,
+                    posting_offset,
+                    posting_count_for_term,
+                    field_weights[field_index],
+                    source->lexical_row_queries +
+                        source->lexical_row_query_count
+                );
+                source->lexical_row_query_count++;
             }
             pfree(label);
         }
@@ -6472,6 +6556,17 @@ psql_bm25s_bm25v_score_source_finish(
     }
     if (source->lexical_row_queries != NULL)
     {
+        for (int index = 0; index < source->lexical_row_query_count; index++)
+        {
+            if (source->lexical_row_queries[index].row_ids != NULL)
+            {
+                pfree(source->lexical_row_queries[index].row_ids);
+            }
+            if (source->lexical_row_queries[index].scores != NULL)
+            {
+                pfree(source->lexical_row_queries[index].scores);
+            }
+        }
         pfree(source->lexical_row_queries);
         source->lexical_row_queries = NULL;
     }
@@ -6584,6 +6679,156 @@ psql_bm25s_bm25v_score_source_read_cached(
     memcpy(dest, source->cached_payload_page + page_offset, length);
 }
 
+static uint64_t
+psql_bm25s_bm25v_score_source_read_uvarint(
+    psql_bm25s_bm25v_score_source *source,
+    uint64_t *offset_inout,
+    uint64_t limit
+)
+{
+    uint64_t value = 0;
+    int shift = 0;
+
+    for (;;)
+    {
+        uint8_t byte;
+        uint64_t chunk;
+
+        if (*offset_inout >= limit)
+        {
+            ereport(ERROR, (errmsg("truncated BM25v lexical row varint")));
+        }
+        psql_bm25s_bm25v_score_source_read_cached(
+            source,
+            *offset_inout,
+            sizeof(byte),
+            &byte
+        );
+        *offset_inout += sizeof(byte);
+        chunk = (uint64_t) (byte & UINT8_C(0x7f));
+        if (shift == 63 && chunk > 1)
+        {
+            ereport(ERROR, (errmsg("BM25v lexical row varint is too large")));
+        }
+        value |= chunk << shift;
+        if ((byte & UINT8_C(0x80)) == 0)
+        {
+            return value;
+        }
+        shift += 7;
+        if (shift >= 64)
+        {
+            ereport(ERROR, (errmsg("BM25v lexical row varint is too large")));
+        }
+    }
+}
+
+static void
+psql_bm25s_bm25v_score_source_decode_lexical_row_postings(
+    psql_bm25s_bm25v_score_source *source,
+    uint64_t posting_offset,
+    uint64_t posting_count,
+    float field_weight,
+    psql_bm25s_bm25v_lexical_row_query_posting *query
+)
+{
+    uint64_t row_bytes;
+    uint64_t score_bytes;
+    uint64_t payload_offset;
+    uint64_t previous_row_id = 0;
+    bool have_previous_row = false;
+
+    query->posting_count = posting_count;
+    query->field_weight = field_weight;
+    if (posting_count == 0)
+    {
+        return;
+    }
+    if (!psql_bm25s_bm25v_mul_u64(
+            posting_count,
+            sizeof(uint32_t),
+            &row_bytes) ||
+        !psql_bm25s_bm25v_mul_u64(posting_count, sizeof(float), &score_bytes) ||
+        !psql_bm25s_bm25v_add_u64(
+            source->lexical_row_postings_global_offset,
+            posting_offset,
+            &payload_offset))
+    {
+        ereport(ERROR, (errmsg("BM25v lexical row range overflows")));
+    }
+    if (payload_offset > source->lexical_row_postings_global_end)
+    {
+        ereport(ERROR, (errmsg("BM25v lexical row range is invalid")));
+    }
+    query->row_ids = palloc(psql_bm25s_bm25v_alloc_size(
+        row_bytes,
+        "lexical row ids"
+    ));
+    query->scores = palloc(psql_bm25s_bm25v_alloc_size(
+        score_bytes,
+        "lexical row scores"
+    ));
+
+    for (uint64_t index = 0; index < posting_count; index++)
+    {
+        uint64_t delta;
+        uint64_t row_id;
+        uint8_t score_bytes_local[sizeof(float)];
+        float contribution;
+
+        delta = psql_bm25s_bm25v_score_source_read_uvarint(
+            source,
+            &payload_offset,
+            source->lexical_row_postings_global_end
+        );
+        if (!psql_bm25s_bm25v_range_valid(
+                source->lexical_row_postings_global_end,
+                payload_offset,
+                sizeof(float)))
+        {
+            ereport(
+                ERROR,
+                (errmsg("BM25v lexical row contribution is truncated"))
+            );
+        }
+        psql_bm25s_bm25v_score_source_read_cached(
+            source,
+            payload_offset,
+            sizeof(float),
+            score_bytes_local
+        );
+        payload_offset += sizeof(float);
+        contribution = psql_bm25s_bm25v_read_f32_le(score_bytes_local);
+        if (have_previous_row)
+        {
+            if (!psql_bm25s_bm25v_add_u64(previous_row_id, delta, &row_id))
+            {
+                ereport(ERROR, (errmsg("BM25v lexical row id overflows")));
+            }
+        }
+        else
+        {
+            row_id = delta;
+        }
+        if (row_id >= source->score_count || row_id > PG_UINT32_MAX ||
+            (have_previous_row && row_id <= previous_row_id))
+        {
+            ereport(ERROR, (errmsg("BM25v lexical row id is invalid")));
+        }
+        if (!isfinite(contribution) || contribution < 0.0f)
+        {
+            ereport(
+                ERROR,
+                (errmsg("BM25v lexical row contribution is invalid"))
+            );
+        }
+        query->row_ids[index] = (uint32_t) row_id;
+        query->scores[index] = contribution;
+        previous_row_id = row_id;
+        have_previous_row = true;
+    }
+}
+
 static float
 psql_bm25s_bm25v_score_source_lookup_vector_l2(
     psql_bm25s_bm25v_score_source *source,
@@ -6637,6 +6882,7 @@ psql_bm25s_bm25v_score_source_lookup_lexical_row(
     uint64_t low = 0;
     uint64_t high = query->posting_count;
 
+    (void) source;
     if (row > PG_UINT32_MAX)
     {
         return 0.0f;
@@ -6644,29 +6890,7 @@ psql_bm25s_bm25v_score_source_lookup_lexical_row(
     while (low < high)
     {
         uint64_t mid = low + ((high - low) / 2);
-        uint64_t posting_index = query->posting_offset + mid;
-        uint64_t posting_offset;
-        uint8_t posting_record[PSQL_BM25S_BM25V_LEXICAL_ROW_POSTING_BYTES];
-        uint32_t row_id;
-
-        if (!psql_bm25s_bm25v_mul_u64(
-                posting_index,
-                PSQL_BM25S_BM25V_LEXICAL_ROW_POSTING_BYTES,
-                &posting_offset) ||
-            !psql_bm25s_bm25v_add_u64(
-                source->lexical_row_postings_global_offset,
-                posting_offset,
-                &posting_offset))
-        {
-            ereport(ERROR, (errmsg("BM25v lexical row range overflows")));
-        }
-        psql_bm25s_bm25v_score_source_read_cached(
-            source,
-            posting_offset,
-            PSQL_BM25S_BM25V_LEXICAL_ROW_POSTING_BYTES,
-            posting_record
-        );
-        row_id = psql_bm25s_bm25v_read_u32_le(posting_record);
+        uint32_t row_id = query->row_ids[mid];
 
         if ((uint64_t) row_id < row)
         {
@@ -6678,9 +6902,7 @@ psql_bm25s_bm25v_score_source_lookup_lexical_row(
             high = mid;
             continue;
         }
-        return query->field_weight * psql_bm25s_bm25v_read_f32_le(
-            posting_record + 4
-        );
+        return query->field_weight * query->scores[mid];
     }
     return 0.0f;
 }

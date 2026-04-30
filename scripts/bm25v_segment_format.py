@@ -48,14 +48,13 @@ LEXICAL_UPPER_FIELD_TERM_BYTES = struct.calcsize(
     LEXICAL_UPPER_FIELD_TERM_FORMAT
 )
 LEXICAL_UPPER_POSTING_BYTES = struct.calcsize(LEXICAL_UPPER_POSTING_FORMAT)
-LEXICAL_ROW_MAGIC = b'BM25VR1\0'
-LEXICAL_ROW_VERSION = 1
+LEXICAL_ROW_MAGIC = b'BM25VR2\0'
+LEXICAL_ROW_VERSION = 2
 LEXICAL_ROW_HEADER_FORMAT = LEXICAL_UPPER_HEADER_FORMAT
 LEXICAL_ROW_FIELD_TERM_FORMAT = LEXICAL_UPPER_FIELD_TERM_FORMAT
-LEXICAL_ROW_POSTING_FORMAT = LEXICAL_UPPER_POSTING_FORMAT
 LEXICAL_ROW_HEADER_BYTES = LEXICAL_UPPER_HEADER_BYTES
 LEXICAL_ROW_FIELD_TERM_BYTES = LEXICAL_UPPER_FIELD_TERM_BYTES
-LEXICAL_ROW_POSTING_BYTES = LEXICAL_UPPER_POSTING_BYTES
+LEXICAL_ROW_POSTING_BYTES = 0
 SECTION_DIRECTORY_MAGIC = b'BM25VD1\0'
 SECTION_DIRECTORY_VERSION = 1
 SECTION_DIRECTORY_HEADER_FORMAT = '<8sIIIIQQ24s'
@@ -493,7 +492,7 @@ class LexicalRowHeader:
 
     def to_dict(self) -> dict[str, int | str]:
         return {
-            'format': 'bm25v_lexical_row_metadata_v1',
+            'format': 'bm25v_lexical_row_metadata_v2',
             'version': self.version,
             'header_bytes': self.header_bytes,
             'field_term_record_bytes': self.field_term_record_bytes,
@@ -1464,6 +1463,34 @@ def validate_lexical_upper_metadata_blob(
     return header
 
 
+def encode_uvarint(value: int) -> bytes:
+    if value < 0:
+        raise ValueError('varint value must be non-negative')
+    chunks = bytearray()
+    remaining = int(value)
+    while remaining >= 0x80:
+        chunks.append((remaining & 0x7f) | 0x80)
+        remaining >>= 7
+    chunks.append(remaining)
+    return bytes(chunks)
+
+
+def decode_uvarint(data: bytes, offset: int, limit: int) -> tuple[int, int]:
+    shift = 0
+    value = 0
+    pos = offset
+    while pos < limit:
+        byte = data[pos]
+        pos += 1
+        value |= (byte & 0x7f) << shift
+        if byte < 0x80:
+            return value, pos
+        shift += 7
+        if shift >= 64:
+            raise ValueError('varint is too large')
+    raise ValueError('truncated varint')
+
+
 def pack_lexical_row_metadata(
     field_term_postings: dict[str, list[tuple[int, float]]],
     base_records: int,
@@ -1486,7 +1513,7 @@ def pack_lexical_row_metadata(
         record = LexicalUpperFieldTermRecord(
             label_offset=len(labels),
             label_bytes=len(label_bytes),
-            posting_offset=posting_count,
+            posting_offset=len(postings_payload),
             posting_count=len(postings),
         )
         records.append(record)
@@ -1501,11 +1528,9 @@ def pack_lexical_row_metadata(
                 raise ValueError('lexical row id is out of range')
             if not math.isfinite(value) or value < 0.0:
                 raise ValueError('lexical row contribution must be finite')
-            postings_payload.extend(struct.pack(
-                LEXICAL_ROW_POSTING_FORMAT,
-                row,
-                value,
-            ))
+            delta = row if previous_row_id < 0 else row - previous_row_id
+            postings_payload.extend(encode_uvarint(delta))
+            postings_payload.extend(struct.pack('<f', value))
             previous_row_id = row
         posting_count += len(postings)
 
@@ -1584,7 +1609,7 @@ def validate_lexical_row_metadata_blob(
         (header.labels_offset, header.labels_bytes),
         (
             header.postings_offset,
-            header.posting_count * LEXICAL_ROW_POSTING_BYTES,
+            header.total_bytes - header.postings_offset,
         ),
     ]
     for local_offset, length in ranges:
@@ -1593,6 +1618,7 @@ def validate_lexical_row_metadata_blob(
 
     previous_label: str | None = None
     previous_posting_end = 0
+    decoded_posting_count = 0
     labels_start = offset + header.labels_offset
     for index in range(header.field_term_count):
         record_offset = (
@@ -1615,19 +1641,27 @@ def validate_lexical_row_metadata_blob(
         previous_label = label
         if record.posting_offset != previous_posting_end:
             raise ValueError('lexical row postings must be contiguous')
-        if record.posting_offset + record.posting_count > header.posting_count:
+        if record.posting_count > header.posting_count:
             raise ValueError('lexical row posting range is invalid')
+        decoded_posting_count += record.posting_count
+        if decoded_posting_count > header.posting_count:
+            raise ValueError('lexical row posting range is invalid')
+        payload_pos = offset + header.postings_offset + record.posting_offset
+        payload_limit = offset + header.total_bytes
         previous_row_id = -1
         for posting_index in range(record.posting_count):
-            posting_offset = (
-                offset + header.postings_offset +
-                (record.posting_offset + posting_index) *
-                LEXICAL_ROW_POSTING_BYTES
+            delta, payload_pos = decode_uvarint(
+                data,
+                payload_pos,
+                payload_limit,
             )
-            row_id, contribution = struct.unpack(
-                LEXICAL_ROW_POSTING_FORMAT,
-                data[posting_offset:posting_offset + LEXICAL_ROW_POSTING_BYTES],
-            )
+            if payload_pos + 4 > payload_limit:
+                raise ValueError('lexical row contribution is truncated')
+            contribution = struct.unpack('<f', data[payload_pos:payload_pos + 4])[
+                0
+            ]
+            payload_pos += 4
+            row_id = delta if previous_row_id < 0 else previous_row_id + delta
             if int(row_id) <= previous_row_id:
                 raise ValueError('lexical row postings must sort by row id')
             if int(row_id) >= base_records:
@@ -1635,8 +1669,10 @@ def validate_lexical_row_metadata_blob(
             if not math.isfinite(float(contribution)) or contribution < 0.0:
                 raise ValueError('lexical row contribution is invalid')
             previous_row_id = int(row_id)
-        previous_posting_end += record.posting_count
-    if previous_posting_end != header.posting_count:
+        previous_posting_end = payload_pos - offset - header.postings_offset
+    if decoded_posting_count != header.posting_count:
+        raise ValueError('lexical row posting count mismatch')
+    if previous_posting_end != header.total_bytes - header.postings_offset:
         raise ValueError('lexical row postings must be fully referenced')
     return header
 
@@ -1745,7 +1781,10 @@ def read_lexical_row_metadata_summary_from_blob(
     payload = header.to_dict()
     payload['offset'] = offset
     payload['bytes'] = byte_size
-    payload['fixed_u32_f32_postings_bytes'] = header.posting_count * 8
+    payload['compressed_postings_bytes'] = (
+        header.total_bytes - header.postings_offset
+    )
+    payload['uncompressed_u32_f32_postings_bytes'] = header.posting_count * 8
     return payload
 
 

@@ -268,21 +268,23 @@ Current implementation status:
   scores from the visible generation's stored quantized vector codes and uses
   the same certified frontier stop rule. This vector-owned path is exact
   relative to the stored quantized representation, not a full-vector rerank
-  replacement. The same fixture now publishes a `BM25VR1` lexical row metadata
+  replacement. The same fixture now publishes a `BM25VR2` lexical row metadata
   section and exercises
   `psql_bm25s_bm25v_index_query_fused_lexical_row_owned(...)`, which computes
   row BM25 from generation-owned `(field, term)` postings and vector scores
   from stored quantized codes without SQL `row_scores[]` or query-specific
-  `BM25VS1`. The C path keeps only the `BM25VR1` directory and labels in
-  backend memory; posting records are read through index payload pages as rows
-  are scored;
+  `BM25VS1`. `BM25VR2` delta-varint encodes row ids but keeps row BM25
+  contributions as `float4`, so the C path preserves exact ranking while
+  reducing metadata bytes. Query setup keeps only the `BM25VR2` directory and
+  labels in backend memory, then decodes only the selected posting lists into
+  query-local arrays;
 - `scripts/benchmark_bm25v_postgres_segment.py` can now run the same
   index-relation fused-frontier diagnostic with `--index-fused-diagnostic`.
   This flag does not change the default L2 benchmark path. It derives exact
   fixed-normalized row scores and per-node BM25 upper bounds from the fixture,
   attaches `BM25VL1` lexical-upper metadata and, for the selected diagnostic
   query, a `BM25VS1` owned score table when shard-forest metadata is generated.
-  It also attaches query-independent `BM25VR1` lexical row metadata. The
+  It also attaches query-independent `BM25VR2` lexical row metadata. The
   benchmark verifies that the PostgreSQL `USING bm25v` generation returns the
   exact top-k row-score oracle for explicit fused, lexical fused, and
   owned-score fused paths, and records the lexical-row-owned diagnostic beside
@@ -1078,6 +1080,9 @@ Recommended deliverables:
 52. Page-backed `BM25VR1` row-posting reads for the PostgreSQL fused
     diagnostic, keeping query setup bounded to the directory/label slice
     instead of materializing the full lexical row payload (implemented)
+53. Compressed `BM25VR2` lexical row metadata: row ids are delta-varint encoded,
+    row BM25 contributions stay exact `float4`, and query setup decodes only
+    selected posting lists into query-local arrays (implemented)
 
 The first benchmark should prove:
 

@@ -37,6 +37,7 @@ def small_shard_forest_blob(
     generation: oracle.QuantizedVectorGeneration,
     layout_metadata: dict[str, object] | None = None,
     lexical_upper_metadata: bytes = b'',
+    lexical_row_metadata: bytes = b'',
     score_table_metadata: bytes = b'',
 ) -> bytes:
     config = hivf.HivfConfig(branch_factor=2, max_depth=2, leaf_size=1)
@@ -81,6 +82,7 @@ def small_shard_forest_blob(
         len(docs),
         layout_metadata=layout_metadata,
         lexical_upper_metadata=lexical_upper_metadata,
+        lexical_row_metadata=lexical_row_metadata,
         score_table_metadata=score_table_metadata,
     )
 
@@ -90,6 +92,16 @@ def small_lexical_upper_blob() -> bytes:
         'body:test': [(0, 2.0), (1, 1.0)],
         'title:test': [(0, 1.0), (2, 0.5)],
     })
+
+
+def small_lexical_row_blob() -> bytes:
+    return segment_format.pack_lexical_row_metadata(
+        {
+            'body:test': [(0, 2.0), (2, 1.25)],
+            'title:test': [(0, 1.0), (1, 0.75)],
+        },
+        base_records=3,
+    )
 
 
 def small_score_table_blob() -> bytes:
@@ -436,6 +448,43 @@ def test_segment_header_roundtrip_with_lexical_upper_metadata() -> None:
         assert_true(
             lexical['field_terms_sample'][0]['label'] == 'body:test',
             'lexical upper labels should be sorted',
+        )
+
+
+def test_segment_header_roundtrip_with_lexical_row_metadata() -> None:
+    generation = small_generation()
+    forest = small_shard_forest_blob(
+        generation,
+        lexical_upper_metadata=small_lexical_upper_blob(),
+        lexical_row_metadata=small_lexical_row_blob(),
+    )
+    with tempfile.TemporaryDirectory() as temp_dir:
+        path = Path(temp_dir) / 'generation.bm25vseg'
+        segment_format.write_generation_segment(
+            generation,
+            path,
+            record_order=[0, 1, 2],
+            shard_forest_metadata=forest,
+        )
+        summary = segment_format.segment_file_summary(path)
+        lexical = summary['shard_forest_metadata']['lexical_row_metadata']
+
+        assert_true(
+            lexical['format'] == 'bm25v_lexical_row_metadata_v2',
+            'lexical row format',
+        )
+        assert_true(
+            lexical['posting_record_bytes'] == 0,
+            'lexical row variable posting width',
+        )
+        assert_true(
+            lexical['posting_count'] == 4,
+            'lexical row posting count',
+        )
+        assert_true(
+            lexical['compressed_postings_bytes'] <
+            lexical['uncompressed_u32_f32_postings_bytes'],
+            'lexical row postings should be compressed',
         )
 
 
