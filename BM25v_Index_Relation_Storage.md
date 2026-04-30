@@ -271,18 +271,25 @@ passes query-local `node_bm25_upper` and exact `row_scores` arrays explicitly.
 `psql_bm25s_bm25v_index_query_fused_lexical(...)` and its explain variant move
 one step closer to the intended generation-owned path: they derive the
 query-local node BM25 upper bounds from the visible generation's `BM25VL1`
-lexical-upper trailer for `title:` and `body:` query terms. Exact per-row fused
-scores are still supplied by the oracle, which keeps ranking correctness
-controlled while proving that PostgreSQL-owned generation metadata can feed a
-certified fused BM25/vector frontier.
+lexical-upper trailer using explicit `field_names[]` and `field_weights[]`.
+Exact per-row fused scores are still supplied by the oracle, which keeps ranking
+correctness controlled while proving that PostgreSQL-owned generation metadata
+can feed a certified fused BM25/vector frontier.
 
 The repeatable benchmark bridge lives behind
 `scripts/benchmark_bm25v_postgres_segment.py --index-fused-diagnostic`. The
 flag keeps the default L2 benchmark unchanged, but additionally derives exact
 row scores and per-node BM25 upper bounds for the fixture and calls the
-index-relation fused API. The current index-relation smoke also checks that a
-generation-local `BM25VL1` trailer produces the same frontier as the explicit
-upper-array diagnostic. This is a storage-path proof, not a final SQL surface.
+index-relation fused API. The current benchmark also runs the field-aware
+lexical trailer path beside the explicit upper-array diagnostic and requires the
+same exact top-k output. This is a storage-path proof, not a final SQL surface.
+
+Full executor-owned row-score derivation is intentionally not bolted onto this
+format slice. The current BM25v segment stores compressed vector codes, errors,
+doc ids, shard geometry, and lexical upper metadata, but not an exact per-row
+fusion score table or full vectors. Moving exact score ownership into the
+generation needs a small format step, either a `BM25VF2` trailer directory or an
+equivalent sub-section table, rather than another ad hoc argument wrapper.
 
 The first exact lexical-upper footprint check argues against blindly embedding
 full per-node term maps as the final format. On the SciFact+BGE-M3 500-doc

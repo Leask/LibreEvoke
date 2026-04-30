@@ -51,6 +51,10 @@ class ShardForestPayload:
 class FusedDiagnosticPayload:
     node_bm25_upper: tuple[float, ...]
     row_scores: tuple[float, ...]
+    query_terms: tuple[str, ...]
+    field_names: tuple[str, ...]
+    field_weights: tuple[float, ...]
+    bm25_weight: float
     vector_weight: float
     expected_doc_ids: tuple[int, ...]
     upper_model: dict[str, Any]
@@ -613,10 +617,30 @@ def build_shard_forest_from_partitions(
         'smallest_shard': min(shard_sizes) if shard_sizes else 0,
         **layout_metadata,
     }
+    lexical_upper_metadata = b''
+    if args.index_fused_diagnostic:
+        ordered_records = [records[index] for index in record_order]
+        stats = oracle.build_bm25_stats(
+            [record.doc for record in ordered_records]
+        )
+        node_rows = fused_node_rows_from_shard_payloads(
+            shard_payloads,
+            dimensions,
+            len(records),
+        )
+        lexical_upper_metadata = pack_lexical_upper_for_node_rows(
+            ordered_records,
+            node_rows,
+            stats,
+        )
+        layout_payload['lexical_upper_metadata_bytes'] = len(
+            lexical_upper_metadata
+        )
     metadata = segment_format.pack_shard_forest_metadata(
         shard_payloads,
         len(records),
         layout_metadata=layout_payload,
+        lexical_upper_metadata=lexical_upper_metadata,
     )
     return ShardForestPayload(
         metadata,
@@ -726,10 +750,30 @@ def build_vector_hivf_shard_forest(
         'largest_shard': max(shard_sizes) if shard_sizes else 0,
         'smallest_shard': min(shard_sizes) if shard_sizes else 0,
     }
+    lexical_upper_metadata = b''
+    if args.index_fused_diagnostic:
+        ordered_records = [records[index] for index in record_order]
+        stats = oracle.build_bm25_stats(
+            [record.doc for record in ordered_records]
+        )
+        node_rows = fused_node_rows_from_shard_payloads(
+            shard_payloads,
+            dimensions,
+            len(records),
+        )
+        lexical_upper_metadata = pack_lexical_upper_for_node_rows(
+            ordered_records,
+            node_rows,
+            stats,
+        )
+        layout_metadata['lexical_upper_metadata_bytes'] = len(
+            lexical_upper_metadata
+        )
     metadata = segment_format.pack_shard_forest_metadata(
         shard_payloads,
         len(records),
         layout_metadata=layout_metadata,
+        lexical_upper_metadata=lexical_upper_metadata,
     )
     return ShardForestPayload(
         metadata,
@@ -875,6 +919,59 @@ def fused_rows_for_hivf_node(
     return rows
 
 
+def fused_node_rows_from_hivf_blob(
+    data: bytes,
+    dimensions: int,
+    base_records: int,
+) -> list[tuple[int, ...]]:
+    header = segment_format.validate_hivf_metadata_blob(
+        data,
+        0,
+        len(data),
+        dimensions,
+        base_records,
+    )
+    nodes = [
+        segment_format.HivfMetadataNode(*struct.unpack(
+            segment_format.HIVF_NODE_FORMAT,
+            data[
+                header.nodes_offset + index * segment_format.HIVF_NODE_BYTES:
+                header.nodes_offset + (index + 1) *
+                segment_format.HIVF_NODE_BYTES
+            ],
+        ))
+        for index in range(header.node_count)
+    ]
+    child_payload = data[
+        header.child_ids_offset:
+        header.child_ids_offset + header.child_count * 4
+    ]
+    child_ids = (
+        struct.unpack(f'<{header.child_count}I', child_payload)
+        if header.child_count else ()
+    )
+    memo: dict[int, tuple[int, ...]] = {}
+    return [
+        fused_rows_for_hivf_node(nodes, child_ids, node_id, memo)
+        for node_id in range(header.node_count)
+    ]
+
+
+def fused_node_rows_from_shard_payloads(
+    shard_payloads: list[dict[str, Any]],
+    dimensions: int,
+    base_records: int,
+) -> list[tuple[int, ...]]:
+    node_rows: list[tuple[int, ...]] = []
+    for shard in shard_payloads:
+        node_rows.extend(fused_node_rows_from_hivf_blob(
+            bytes(shard['hivf_metadata']),
+            dimensions,
+            base_records,
+        ))
+    return node_rows
+
+
 def fused_node_rows_from_segment(segment_path: Path) -> list[tuple[int, ...]]:
     data = segment_path.read_bytes()
     header = segment_format.unpack_header(
@@ -1001,6 +1098,29 @@ def fused_node_lexical_upper_from_segment(
         )
         for rows in fused_node_rows_from_segment(segment_path)
     ]
+
+
+def pack_lexical_upper_for_node_rows(
+    records: list[Any],
+    node_rows: list[tuple[int, ...]],
+    stats: oracle.Bm25Stats,
+) -> bytes:
+    field_term_postings: dict[str, list[tuple[int, float]]] = {}
+    for node_id, rows in enumerate(node_rows):
+        for field_name in ('title', 'body'):
+            field_upper = field_term_upper_for_rows(
+                records,
+                stats,
+                rows,
+                field_name,
+            )
+            for term, upper in field_upper.items():
+                if upper > 0.0:
+                    field_term_postings.setdefault(
+                        f'{field_name}:{term}',
+                        [],
+                    ).append((node_id, float(upper)))
+    return segment_format.pack_lexical_upper_metadata(field_term_postings)
 
 
 def node_raw_bm25_upper(
@@ -1354,6 +1474,24 @@ def build_fused_diagnostic_payload(
     return FusedDiagnosticPayload(
         node_bm25_upper=node_bm25_upper,
         row_scores=tuple(row_scores),
+        query_terms=tuple(query.query_tokens),
+        field_names=tuple(
+            name
+            for name, weight in (
+                ('title', query.title_weight),
+                ('body', query.body_weight),
+            )
+            if weight > 0.0
+        ),
+        field_weights=tuple(
+            float(weight)
+            for _, weight in (
+                ('title', query.title_weight),
+                ('body', query.body_weight),
+            )
+            if weight > 0.0
+        ),
+        bm25_weight=float(query.bm25_weight),
         vector_weight=float(query.vector_weight),
         expected_doc_ids=expected_doc_ids,
         upper_model=upper_model,
@@ -1684,12 +1822,15 @@ def run_sql(
     bytea_timings: list[float] = []
     index_timings: list[float] = []
     fused_timings: list[float] = []
+    fused_lexical_timings: list[float] = []
     last_rows: list[tuple[Any, ...]] = []
     last_bytea_rows: list[tuple[Any, ...]] = []
     last_index_rows: list[tuple[Any, ...]] = []
     last_fused_rows: list[tuple[Any, ...]] = []
+    last_fused_lexical_rows: list[tuple[Any, ...]] = []
     segment_bytes = segment_path.read_bytes()
     fused_explain: tuple[Any, ...] | None = None
+    fused_lexical_explain: tuple[Any, ...] | None = None
 
     with psycopg.connect(target) as conn:
         with conn.cursor() as cur:
@@ -1896,6 +2037,42 @@ def run_sql(
                         (time.perf_counter() - started) * 1000.0
                     )
 
+                for _ in range(args.repeats):
+                    started = time.perf_counter()
+                    cur.execute(
+                        """
+                        SELECT doc_id, rank, score, generation_id
+                        FROM psql_bm25s_bm25v_index_query_fused_lexical(
+                            'bm25v_index_storage_idx'::regclass,
+                            %s::real[],
+                            %s::text[],
+                            %s::text[],
+                            %s::real[],
+                            %s::real[],
+                            %s::real,
+                            %s::real,
+                            %s::real,
+                            %s::int4
+                        )
+                        ORDER BY rank
+                        """,
+                        (
+                            list(query),
+                            list(fused_diagnostic.query_terms),
+                            list(fused_diagnostic.field_names),
+                            list(fused_diagnostic.field_weights),
+                            list(fused_diagnostic.row_scores),
+                            fused_diagnostic.bm25_weight,
+                            fused_diagnostic.vector_weight,
+                            oracle.DEFAULT_BM25_FIXED_PIVOT,
+                            args.k,
+                        ),
+                    )
+                    last_fused_lexical_rows = cur.fetchall()
+                    fused_lexical_timings.append(
+                        (time.perf_counter() - started) * 1000.0
+                    )
+
             cur.execute(
                 """
                 SELECT *
@@ -1971,24 +2148,76 @@ def run_sql(
                     ),
                 )
                 fused_explain = cur.fetchone()
+                cur.execute(
+                    """
+                    SELECT *
+                    FROM psql_bm25s_bm25v_index_query_fused_lexical_explain(
+                        'bm25v_index_storage_idx'::regclass,
+                        %s::real[],
+                        %s::text[],
+                        %s::text[],
+                        %s::real[],
+                        %s::real[],
+                        %s::real,
+                        %s::real,
+                        %s::real,
+                        %s::int4
+                    )
+                    """,
+                    (
+                        list(query),
+                        list(fused_diagnostic.query_terms),
+                        list(fused_diagnostic.field_names),
+                        list(fused_diagnostic.field_weights),
+                        list(fused_diagnostic.row_scores),
+                        fused_diagnostic.bm25_weight,
+                        fused_diagnostic.vector_weight,
+                        oracle.DEFAULT_BM25_FIXED_PIVOT,
+                        args.k,
+                    ),
+                )
+                fused_lexical_explain = cur.fetchone()
 
     fused_result = None
     if fused_diagnostic is not None:
         fused_doc_ids = tuple(int(row[0]) for row in last_fused_rows)
+        fused_lexical_doc_ids = tuple(
+            int(row[0]) for row in last_fused_lexical_rows
+        )
         fused_result = {
             'candidate_count': len(last_fused_rows),
             'doc_ids': list(fused_doc_ids),
             'expected_doc_ids': list(fused_diagnostic.expected_doc_ids),
             'exact_match': fused_doc_ids == fused_diagnostic.expected_doc_ids,
+            'lexical_candidate_count': len(last_fused_lexical_rows),
+            'lexical_doc_ids': list(fused_lexical_doc_ids),
+            'lexical_exact_match': (
+                fused_lexical_doc_ids == fused_diagnostic.expected_doc_ids
+            ),
+            'lexical_matches_explicit_upper': (
+                fused_lexical_doc_ids == fused_doc_ids
+            ),
             'upper_model': fused_diagnostic.upper_model,
             'explain': list(fused_explain) if fused_explain else None,
+            'lexical_explain': (
+                list(fused_lexical_explain)
+                if fused_lexical_explain else None
+            ),
             'mean_ms': (
                 sum(fused_timings) / len(fused_timings)
                 if fused_timings else 0.0
             ),
+            'lexical_mean_ms': (
+                sum(fused_lexical_timings) / len(fused_lexical_timings)
+                if fused_lexical_timings else 0.0
+            ),
             'timings_ms': fused_timings,
+            'lexical_timings_ms': fused_lexical_timings,
             'node_bm25_upper_count': len(fused_diagnostic.node_bm25_upper),
             'row_score_count': len(fused_diagnostic.row_scores),
+            'query_terms': list(fused_diagnostic.query_terms),
+            'field_names': list(fused_diagnostic.field_names),
+            'field_weights': list(fused_diagnostic.field_weights),
         }
 
     return {
@@ -2100,6 +2329,8 @@ def main() -> int:
     fused_success = (
         fused_result is None or (
             bool(fused_result.get('exact_match')) and
+            bool(fused_result.get('lexical_exact_match')) and
+            bool(fused_result.get('lexical_matches_explicit_upper')) and
             int(
                 fused_result.get('upper_model', {}).get(
                     'bound_violations',

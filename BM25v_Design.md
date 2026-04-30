@@ -1430,10 +1430,13 @@ certificate source.
   remains open.
 - Teach the PostgreSQL fused diagnostic to consume that generation-local
   lexical upper metadata. `psql_bm25s_bm25v_index_query_fused_lexical(...)`
-  derives per-node BM25 upper bounds from `BM25VL1` for the query's `title:`
-  and `body:` terms, then runs the existing exact fused frontier. Exact row
-  scores are still supplied externally, so this stage proves executor-owned
-  upper-bound derivation without yet changing final ranking-score ownership.
+  derives per-node BM25 upper bounds from `BM25VL1` using query-time
+  `field_names[]` and `field_weights[]`, then runs the existing exact fused
+  frontier. Exact row scores are still supplied externally, because the current
+  segment does not store full vectors or an exact per-row fusion score table.
+  This stage proves executor-owned upper-bound derivation and keeps the next
+  score-ownership step scoped to a real format extension rather than an ad hoc
+  SQL wrapper.
 - Validate planner behavior.
 
 ## Open Questions

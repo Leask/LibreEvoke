@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <math.h>
 #include <stdint.h>
+#include <string.h>
 
 #include "access/amapi.h"
 #include "access/genam.h"
@@ -332,9 +333,9 @@ psql_bm25s_bm25v_index_query_fused_lexical_result(
     Oid index_oid,
     ArrayType *query_array,
     ArrayType *query_terms_array,
+    ArrayType *field_names_array,
+    ArrayType *field_weights_array,
     ArrayType *row_scores_array,
-    float title_weight,
-    float body_weight,
     float bm25_weight,
     float vector_weight,
     float bm25_pivot,
@@ -3295,6 +3296,10 @@ psql_bm25s_bm25v_read_real_array_exact(
     int nelems;
     float *values;
 
+    if (ARR_NDIM(array) == 0 && expected_count == 0)
+    {
+        return palloc0(0);
+    }
     if (ARR_NDIM(array) != 1)
     {
         ereport(ERROR, (errmsg("%s must be a one-dimensional real[]",
@@ -3337,7 +3342,11 @@ psql_bm25s_bm25v_read_real_array_exact(
 }
 
 static char **
-psql_bm25s_bm25v_read_query_labels(ArrayType *array, int *label_count_out)
+psql_bm25s_bm25v_read_text_array(
+    ArrayType *array,
+    const char *field_name,
+    int *count_out
+)
 {
     Datum *datums;
     bool *nulls;
@@ -3346,12 +3355,12 @@ psql_bm25s_bm25v_read_query_labels(ArrayType *array, int *label_count_out)
 
     if (ARR_NDIM(array) == 0)
     {
-        *label_count_out = 0;
+        *count_out = 0;
         return NULL;
     }
     if (ARR_NDIM(array) != 1)
     {
-        ereport(ERROR, (errmsg("query_labels must be a text[] array")));
+        ereport(ERROR, (errmsg("%s must be a text[] array", field_name)));
     }
 
     deconstruct_array(
@@ -3370,15 +3379,25 @@ psql_bm25s_bm25v_read_query_labels(ArrayType *array, int *label_count_out)
     {
         if (nulls[i])
         {
-            ereport(ERROR, (errmsg("query_labels cannot contain NULLs")));
+            ereport(ERROR, (errmsg("%s cannot contain NULLs", field_name)));
         }
         labels[i] = TextDatumGetCString(datums[i]);
     }
 
     pfree(datums);
     pfree(nulls);
-    *label_count_out = nelems;
+    *count_out = nelems;
     return labels;
+}
+
+static char **
+psql_bm25s_bm25v_read_query_labels(ArrayType *array, int *label_count_out)
+{
+    return psql_bm25s_bm25v_read_text_array(
+        array,
+        "query_labels",
+        label_count_out
+    );
 }
 
 static void
@@ -5159,8 +5178,9 @@ psql_bm25s_bm25v_read_lexical_node_upper(
     const psql_bm25s_bm25v_segment_view *segment,
     char **query_terms,
     int query_term_count,
-    float title_weight,
-    float body_weight,
+    char **field_names,
+    float *field_weights,
+    int field_count,
     float bm25_weight,
     float bm25_pivot,
     uint64_t node_count
@@ -5177,22 +5197,67 @@ psql_bm25s_bm25v_read_lexical_node_upper(
     uint64_t postings_offset;
     uint64_t node_upper_bytes;
     uint8_t *metadata;
-    float *raw_node_upper;
     float *node_upper;
+    char **field_prefixes;
+    bool has_active_field = false;
 
     if (query_term_count < 0)
     {
         ereport(ERROR, (errmsg("query_terms length is invalid")));
     }
-    if (!isfinite(title_weight) || !isfinite(body_weight) ||
-        !isfinite(bm25_weight))
+    if (field_count < 0)
     {
-        ereport(ERROR, (errmsg("BM25v lexical weights must be finite")));
+        ereport(ERROR, (errmsg("field_names length is invalid")));
     }
-    if (title_weight < 0.0f || body_weight < 0.0f || bm25_weight < 0.0f)
+    if (!isfinite(bm25_weight))
     {
-        ereport(ERROR, (errmsg("BM25v lexical weights must be non-negative")));
+        ereport(ERROR, (errmsg("bm25_weight must be finite")));
     }
+    if (bm25_weight < 0.0f)
+    {
+        ereport(ERROR, (errmsg("bm25_weight must be non-negative")));
+    }
+    for (int field_index = 0; field_index < field_count; field_index++)
+    {
+        if (field_names[field_index][0] == '\0')
+        {
+            ereport(ERROR, (errmsg("field_names cannot contain empty names")));
+        }
+        if (strchr(field_names[field_index], ':') != NULL)
+        {
+            ereport(ERROR, (errmsg("field_names cannot contain ':'")));
+        }
+        if (!isfinite(field_weights[field_index]))
+        {
+            ereport(ERROR, (errmsg("field_weights must be finite")));
+        }
+        if (field_weights[field_index] < 0.0f)
+        {
+            ereport(ERROR, (errmsg("field_weights must be non-negative")));
+        }
+        if (field_weights[field_index] > 0.0f)
+        {
+            has_active_field = true;
+        }
+    }
+    if (!psql_bm25s_bm25v_mul_u64(
+            node_count,
+            sizeof(*node_upper),
+            &node_upper_bytes))
+    {
+        ereport(ERROR, (errmsg("BM25v lexical node upper bytes overflow")));
+    }
+
+    node_upper = palloc0(psql_bm25s_bm25v_alloc_size(
+        node_upper_bytes,
+        "BM25v lexical node upper"
+    ));
+    if (bm25_weight == 0.0f || query_term_count == 0 ||
+        field_count == 0 || !has_active_field)
+    {
+        return node_upper;
+    }
+
     if (!psql_bm25s_bm25v_has_shard_forest_metadata(segment))
     {
         ereport(ERROR, (errmsg("BM25v lexical fused query requires BM25VF1")));
@@ -5250,59 +5315,38 @@ psql_bm25s_bm25v_read_lexical_node_upper(
     labels_offset = psql_bm25s_bm25v_read_u64_le(metadata + 48);
     labels_bytes = psql_bm25s_bm25v_read_u64_le(metadata + 56);
     postings_offset = psql_bm25s_bm25v_read_u64_le(metadata + 64);
-    if (!psql_bm25s_bm25v_mul_u64(
-            node_count,
-            sizeof(*raw_node_upper),
-            &node_upper_bytes))
+    field_prefixes = palloc0(sizeof(*field_prefixes) * (size_t) field_count);
+    for (int field_index = 0; field_index < field_count; field_index++)
     {
-        pfree(metadata);
-        ereport(ERROR, (errmsg("BM25v lexical node upper bytes overflow")));
+        field_prefixes[field_index] = psprintf("%s:", field_names[field_index]);
     }
-
-    raw_node_upper = palloc0(psql_bm25s_bm25v_alloc_size(
-        node_upper_bytes,
-        "BM25v lexical raw node upper"
-    ));
-    node_upper = palloc0(psql_bm25s_bm25v_alloc_size(
-        node_upper_bytes,
-        "BM25v lexical node upper"
-    ));
     for (int term_index = 0; term_index < query_term_count; term_index++)
     {
-        psql_bm25s_bm25v_apply_lexical_upper_term(
-            metadata,
-            field_term_count,
-            labels_offset,
-            labels_bytes,
-            postings_offset,
-            "title:",
-            query_terms[term_index],
-            title_weight,
-            node_count,
-            raw_node_upper
-        );
-        psql_bm25s_bm25v_apply_lexical_upper_term(
-            metadata,
-            field_term_count,
-            labels_offset,
-            labels_bytes,
-            postings_offset,
-            "body:",
-            query_terms[term_index],
-            body_weight,
-            node_count,
-            raw_node_upper
-        );
+        for (int field_index = 0; field_index < field_count; field_index++)
+        {
+            psql_bm25s_bm25v_apply_lexical_upper_term(
+                metadata,
+                field_term_count,
+                labels_offset,
+                labels_bytes,
+                postings_offset,
+                field_prefixes[field_index],
+                query_terms[term_index],
+                field_weights[field_index],
+                node_count,
+                node_upper
+            );
+        }
     }
     for (uint64_t node = 0; node < node_count; node++)
     {
         node_upper[node] = bm25_weight * psql_bm25s_bm25v_fixed_bm25_norm(
-            raw_node_upper[node],
+            node_upper[node],
             bm25_pivot
         );
     }
 
-    pfree(raw_node_upper);
+    psql_bm25s_bm25v_free_cstrings(field_prefixes, field_count);
     pfree(metadata);
     return node_upper;
 }
@@ -6002,9 +6046,9 @@ psql_bm25s_bm25v_index_query_fused_lexical(PG_FUNCTION_ARGS)
         Oid index_oid = PG_GETARG_OID(0);
         ArrayType *query_array = PG_GETARG_ARRAYTYPE_P(1);
         ArrayType *query_terms_array = PG_GETARG_ARRAYTYPE_P(2);
-        ArrayType *row_scores_array = PG_GETARG_ARRAYTYPE_P(3);
-        float4 title_weight = PG_GETARG_FLOAT4(4);
-        float4 body_weight = PG_GETARG_FLOAT4(5);
+        ArrayType *field_names_array = PG_GETARG_ARRAYTYPE_P(3);
+        ArrayType *field_weights_array = PG_GETARG_ARRAYTYPE_P(4);
+        ArrayType *row_scores_array = PG_GETARG_ARRAYTYPE_P(5);
         float4 bm25_weight = PG_GETARG_FLOAT4(6);
         float4 vector_weight = PG_GETARG_FLOAT4(7);
         float4 bm25_pivot = PG_GETARG_FLOAT4(8);
@@ -6016,9 +6060,9 @@ psql_bm25s_bm25v_index_query_fused_lexical(PG_FUNCTION_ARGS)
             index_oid,
             query_array,
             query_terms_array,
+            field_names_array,
+            field_weights_array,
             row_scores_array,
-            title_weight,
-            body_weight,
             bm25_weight,
             vector_weight,
             bm25_pivot,
@@ -6086,9 +6130,9 @@ psql_bm25s_bm25v_index_query_fused_lexical_explain(PG_FUNCTION_ARGS)
         Oid index_oid = PG_GETARG_OID(0);
         ArrayType *query_array = PG_GETARG_ARRAYTYPE_P(1);
         ArrayType *query_terms_array = PG_GETARG_ARRAYTYPE_P(2);
-        ArrayType *row_scores_array = PG_GETARG_ARRAYTYPE_P(3);
-        float4 title_weight = PG_GETARG_FLOAT4(4);
-        float4 body_weight = PG_GETARG_FLOAT4(5);
+        ArrayType *field_names_array = PG_GETARG_ARRAYTYPE_P(3);
+        ArrayType *field_weights_array = PG_GETARG_ARRAYTYPE_P(4);
+        ArrayType *row_scores_array = PG_GETARG_ARRAYTYPE_P(5);
         float4 bm25_weight = PG_GETARG_FLOAT4(6);
         float4 vector_weight = PG_GETARG_FLOAT4(7);
         float4 bm25_pivot = PG_GETARG_FLOAT4(8);
@@ -6102,9 +6146,9 @@ psql_bm25s_bm25v_index_query_fused_lexical_explain(PG_FUNCTION_ARGS)
             index_oid,
             query_array,
             query_terms_array,
+            field_names_array,
+            field_weights_array,
             row_scores_array,
-            title_weight,
-            body_weight,
             bm25_weight,
             vector_weight,
             bm25_pivot,
@@ -7880,9 +7924,9 @@ psql_bm25s_bm25v_index_query_fused_lexical_result(
     Oid index_oid,
     ArrayType *query_array,
     ArrayType *query_terms_array,
+    ArrayType *field_names_array,
+    ArrayType *field_weights_array,
     ArrayType *row_scores_array,
-    float title_weight,
-    float body_weight,
     float bm25_weight,
     float vector_weight,
     float bm25_pivot,
@@ -7901,7 +7945,10 @@ psql_bm25s_bm25v_index_query_fused_lexical_result(
     float *node_bm25_upper;
     float *row_scores;
     char **query_terms;
+    char **field_names;
+    float *field_weights;
     int query_term_count = 0;
+    int field_count = 0;
 
     indexRelation = index_open(index_oid, AccessShareLock);
     psql_bm25s_bm25v_require_index_relation(indexRelation);
@@ -7916,6 +7963,16 @@ psql_bm25s_bm25v_index_query_fused_lexical_result(
     query_terms = psql_bm25s_bm25v_read_query_labels(
         query_terms_array,
         &query_term_count
+    );
+    field_names = psql_bm25s_bm25v_read_text_array(
+        field_names_array,
+        "field_names",
+        &field_count
+    );
+    field_weights = psql_bm25s_bm25v_read_real_array_exact(
+        field_weights_array,
+        (uint64_t) field_count,
+        "field_weights"
     );
     shards = psql_bm25s_bm25v_load_fused_shards(
         indexRelation,
@@ -7932,8 +7989,9 @@ psql_bm25s_bm25v_index_query_fused_lexical_result(
         &segment,
         query_terms,
         query_term_count,
-        title_weight,
-        body_weight,
+        field_names,
+        field_weights,
+        field_count,
         bm25_weight,
         bm25_pivot,
         node_count
@@ -7961,6 +8019,8 @@ psql_bm25s_bm25v_index_query_fused_lexical_result(
     index_close(indexRelation, AccessShareLock);
     pfree(query);
     psql_bm25s_bm25v_free_cstrings(query_terms, query_term_count);
+    psql_bm25s_bm25v_free_cstrings(field_names, field_count);
+    pfree(field_weights);
     pfree(node_bm25_upper);
     pfree(row_scores);
     return result;

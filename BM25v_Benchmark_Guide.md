@@ -259,13 +259,15 @@ Current implementation status:
   explicit `node_bm25_upper` and exact `row_scores`, proves exact top-k order,
   and requires fused-bound certification after opening only the near shard.
   It also publishes a `BM25VL1` lexical-upper trailer and verifies that
-  `psql_bm25s_bm25v_index_query_fused_lexical(...)` derives the same per-node
-  upper bounds from generation metadata;
+  `psql_bm25s_bm25v_index_query_fused_lexical(...)` derives the same certified
+  top-k result from generation metadata and explicit field weights;
 - `scripts/benchmark_bm25v_postgres_segment.py` can now run the same
   index-relation fused-frontier diagnostic with `--index-fused-diagnostic`.
   This flag does not change the default L2 benchmark path. It derives exact
   fixed-normalized row scores and per-node BM25 upper bounds from the fixture,
-  then verifies that the PostgreSQL `USING bm25v` generation returns the exact
+  attaches a `BM25VL1` lexical-upper trailer when shard-forest metadata is
+  generated, then verifies that the PostgreSQL `USING bm25v` generation returns
+  the exact
   top-k row-score oracle. The current SciFact+BGE-M3 500-doc field/term-family
   run reports `success=true`: exact fused top-10 match, `408 / 500` row-score
   lookups, `57` hIVF nodes popped, `47` leaves opened, and fused-bound
