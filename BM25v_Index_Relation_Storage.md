@@ -349,6 +349,13 @@ many small random metadata reads on the current PostgreSQL payload path. The
 explain output reports `hivf_shards_loaded`, so this heuristic stays measurable
 rather than implicit.
 
+Lexical fused diagnostics now also derive query labels from the query's active
+`field:term` pairs and pass them into the shard metadata reader. The executor
+does not use those labels to reorder the fused frontier yet; it only reports
+matched/unmatched shard counts, popped nodes, and hIVF loads. That keeps the
+experiment exact while telling us whether the physical field/term layout is
+actually reducing work on query-relevant shards.
+
 Full executor-owned row-score derivation is intentionally not bolted onto this
 format slice. The current BM25v segment stores compressed vector codes, errors,
 doc ids, shard geometry, lexical upper metadata, query-independent lexical row

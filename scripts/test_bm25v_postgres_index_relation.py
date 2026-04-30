@@ -227,7 +227,7 @@ def build_prunable_shard_forest_segment_bytes(
     forest_metadata = segment_format.pack_shard_forest_metadata(
         [
             {
-                'label': '__family_near',
+                'label': 'title:alpha',
                 'row_start': 0,
                 'row_count': midpoint,
                 'hivf_metadata': left_blob,
@@ -641,7 +641,13 @@ def assert_index_fused_frontier_query(
             leaves_opened,
             stop_reason,
             shards_total,
-            node_upper_count
+            node_upper_count,
+            query_label_matched_shards,
+            query_label_unmatched_shards,
+            query_label_matched_nodes_popped,
+            query_label_unmatched_nodes_popped,
+            query_label_matched_hivf_shards_loaded,
+            query_label_unmatched_hivf_shards_loaded
         FROM psql_bm25s_bm25v_index_query_fused_lexical_explain(
             'bm25v_index_storage_idx'::regclass,
             %s::real[],
@@ -658,10 +664,18 @@ def assert_index_fused_frontier_query(
         (list(query), row_scores, k),
     )
     lexical_explain = cur.fetchone()
-    if lexical_explain != explain:
+    expected_lexical_explain = explain + (
+        1,
+        1,
+        1,
+        0,
+        1,
+        0,
+    )
+    if lexical_explain != expected_lexical_explain:
         raise AssertionError(
-            'lexical fused explain differs from explicit upper array: '
-            f'{lexical_explain!r} != {explain!r}'
+            'lexical fused explain differs from expected telemetry: '
+            f'{lexical_explain!r} != {expected_lexical_explain!r}'
         )
 
     cur.execute(

@@ -1123,6 +1123,12 @@ Recommended deliverables:
     forests retain eager preloading because the 5k fixture showed random lazy
     metadata reads lose to sequential preloading. Explain output and benchmark
     JSON report `hivf_shards_loaded` (implemented)
+58. Fused query-label telemetry: lexical fused diagnostics derive `field:term`
+    labels from `query_terms`, `field_names`, and active `field_weights`, then
+    report matched/unmatched shard counts, popped nodes, and hIVF loads. This
+    does not change scheduling or pruning; it measures whether field/term-aware
+    layout is placing frontier work near query-relevant shards before we add
+    any stronger bound or scheduler policy (implemented)
 
 The first benchmark should prove:
 

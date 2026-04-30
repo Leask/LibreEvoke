@@ -132,7 +132,13 @@ RETURNS TABLE(
     mean_popped_vector_upper float8,
     bm25_upper_dominant_nodes int8,
     vector_upper_dominant_nodes int8,
-    hivf_shards_loaded int8
+    hivf_shards_loaded int8,
+    query_label_matched_shards int8,
+    query_label_unmatched_shards int8,
+    query_label_matched_nodes_popped int8,
+    query_label_unmatched_nodes_popped int8,
+    query_label_matched_hivf_shards_loaded int8,
+    query_label_unmatched_hivf_shards_loaded int8
 )
 AS 'MODULE_PATHNAME', 'psql_bm25s_bm25v_index_query_fused_lexical_explain'
 LANGUAGE C STABLE STRICT PARALLEL UNSAFE;
@@ -188,7 +194,13 @@ RETURNS TABLE(
     mean_popped_vector_upper float8,
     bm25_upper_dominant_nodes int8,
     vector_upper_dominant_nodes int8,
-    hivf_shards_loaded int8
+    hivf_shards_loaded int8,
+    query_label_matched_shards int8,
+    query_label_unmatched_shards int8,
+    query_label_matched_nodes_popped int8,
+    query_label_unmatched_nodes_popped int8,
+    query_label_matched_hivf_shards_loaded int8,
+    query_label_unmatched_hivf_shards_loaded int8
 )
 AS 'MODULE_PATHNAME',
    'psql_bm25s_bm25v_index_query_fused_lexical_owned_explain'
@@ -245,7 +257,13 @@ RETURNS TABLE(
     mean_popped_vector_upper float8,
     bm25_upper_dominant_nodes int8,
     vector_upper_dominant_nodes int8,
-    hivf_shards_loaded int8
+    hivf_shards_loaded int8,
+    query_label_matched_shards int8,
+    query_label_unmatched_shards int8,
+    query_label_matched_nodes_popped int8,
+    query_label_unmatched_nodes_popped int8,
+    query_label_matched_hivf_shards_loaded int8,
+    query_label_unmatched_hivf_shards_loaded int8
 )
 AS 'MODULE_PATHNAME',
    'psql_bm25s_bm25v_index_query_fused_lexical_row_owned_explain'
@@ -292,7 +310,13 @@ RETURNS TABLE(
     mean_popped_vector_upper float8,
     bm25_upper_dominant_nodes int8,
     vector_upper_dominant_nodes int8,
-    hivf_shards_loaded int8
+    hivf_shards_loaded int8,
+    query_label_matched_shards int8,
+    query_label_unmatched_shards int8,
+    query_label_matched_nodes_popped int8,
+    query_label_unmatched_nodes_popped int8,
+    query_label_matched_hivf_shards_loaded int8,
+    query_label_unmatched_hivf_shards_loaded int8
 )
 AS 'MODULE_PATHNAME',
    'psql_bm25s_bm25v_index_query_fused_vector_owned_explain'

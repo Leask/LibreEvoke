@@ -1482,6 +1482,12 @@ certificate source.
   binary search instead of allocating unbounded workspace. The remaining
   storage work is dictionary design for large vocabularies, not executor
   ownership.
+- Add fused query-label telemetry. Lexical fused scans derive active
+  `field:term` labels from the query and feed them to shard metadata loading,
+  but still keep the exact fused frontier order. Explain output splits shard
+  totals, popped nodes, and hIVF loads by query-label match so we can judge
+  whether field/term-aware layout is useful before promoting a scheduler or
+  stronger fused-bound policy.
 - Add bounded query-local vector score caching for the lexical-row fused path.
   When the generation is above the dense-vector minimum and its quantized code
   payload is under the dense-code budget, query setup reads the code payload

@@ -1896,7 +1896,7 @@ def fused_source_summary(
     bm25_dominant = int(explain[15])
     vector_dominant = int(explain[16])
     total = bm25_dominant + vector_dominant
-    return {
+    summary = {
         'mean_popped_bm25_upper': float(explain[13]),
         'mean_popped_vector_upper': float(explain[14]),
         'bm25_upper_dominant_nodes': bm25_dominant,
@@ -1906,6 +1906,34 @@ def fused_source_summary(
             bm25_dominant / total if total else 0.0
         ),
     }
+    if len(explain) >= 24:
+        matched_shards = int(explain[18])
+        unmatched_shards = int(explain[19])
+        matched_nodes = int(explain[20])
+        unmatched_nodes = int(explain[21])
+        matched_hivf = int(explain[22])
+        unmatched_hivf = int(explain[23])
+        shard_total = matched_shards + unmatched_shards
+        node_total = matched_nodes + unmatched_nodes
+        hivf_total = matched_hivf + unmatched_hivf
+        summary.update({
+            'query_label_matched_shards': matched_shards,
+            'query_label_unmatched_shards': unmatched_shards,
+            'query_label_matched_nodes_popped': matched_nodes,
+            'query_label_unmatched_nodes_popped': unmatched_nodes,
+            'query_label_matched_hivf_shards_loaded': matched_hivf,
+            'query_label_unmatched_hivf_shards_loaded': unmatched_hivf,
+            'query_label_matched_shard_ratio': (
+                matched_shards / shard_total if shard_total else 0.0
+            ),
+            'query_label_matched_node_pop_ratio': (
+                matched_nodes / node_total if node_total else 0.0
+            ),
+            'query_label_matched_hivf_load_ratio': (
+                matched_hivf / hivf_total if hivf_total else 0.0
+            ),
+        })
+    return summary
 
 
 def selector_quality_summary(sql_result: dict[str, Any]) -> dict[str, Any]:
