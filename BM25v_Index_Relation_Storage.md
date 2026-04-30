@@ -306,7 +306,7 @@ remain exact `float4` values, so compression reduces storage without changing
 ranking semantics. The reader no longer materializes the whole `BM25VR2`
 section: query setup reads only the fixed header, field-term directory, and
 labels into backend memory, decodes only the selected query posting lists into
-query-local arrays, and then scores candidate rows through query-local row-score
+query-local score state, and then scores candidate rows through row-score
 state. Duplicate query labels are merged before decode by summing field weights,
 so repeated terms preserve multiplicity without decoding the same posting list
 twice. When the visible generation is small enough to keep

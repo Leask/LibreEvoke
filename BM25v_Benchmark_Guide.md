@@ -1089,15 +1089,15 @@ Recommended deliverables:
     without SQL `row_scores[]` or query-specific `BM25VS1` payloads
     (implemented)
 51. Generation-owned lexical row score source for the PostgreSQL fused
-    diagnostic, using `BM25VR1` field/term row postings plus stored quantized
+    diagnostic, using `BM25VR2` field/term row postings plus stored quantized
     vector codes to remove both SQL `row_scores[]` and query-specific
     `BM25VS1` from the newest fused path (implemented)
-52. Page-backed `BM25VR1` row-posting reads for the PostgreSQL fused
+52. Page-backed `BM25VR2` row-posting reads for the PostgreSQL fused
     diagnostic, keeping query setup bounded to the directory/label slice
     instead of materializing the full lexical row payload (implemented)
 53. Compressed `BM25VR2` lexical row metadata: row ids are delta-varint encoded,
     row BM25 contributions stay exact `float4`, and query setup decodes only
-    selected posting lists into query-local arrays (implemented)
+    selected posting lists into query-local score state (implemented)
 54. Query-local `BM25VR2` scheduling: duplicate query labels are coalesced
     before decode, bounded generations build a dense raw-BM25 row-score cache
     for O(1) candidate lookup, and larger generations retain exact
