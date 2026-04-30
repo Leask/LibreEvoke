@@ -620,6 +620,19 @@ def build_shard_forest_from_partitions(
         'smallest_shard': min(shard_sizes) if shard_sizes else 0,
         **layout_metadata,
     }
+    if score_query is not None:
+        query_labels = set(field_term_query_labels(score_query))
+        retained_labels = sorted(
+            query_labels & {label for label, _ in partitions}
+        )
+        layout_payload['score_query_label_count'] = len(query_labels)
+        layout_payload['score_query_labels_retained'] = len(retained_labels)
+        layout_payload['score_query_label_retention_ratio'] = (
+            len(retained_labels) / len(query_labels) if query_labels else 0.0
+        )
+        layout_payload['score_query_labels_retained_top'] = (
+            retained_labels[:16]
+        )
     lexical_upper_metadata = b''
     lexical_row_metadata = b''
     score_table_metadata = b''

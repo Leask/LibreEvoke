@@ -1129,6 +1129,11 @@ Recommended deliverables:
     does not change scheduling or pruning; it measures whether field/term-aware
     layout is placing frontier work near query-relevant shards before we add
     any stronger bound or scheduler policy (implemented)
+59. Score-query label retention telemetry: shard-forest layout metadata reports
+    how many of the benchmark score query's active `field:term` labels survived
+    as explicit shard labels. This separates a layout that cannot possibly get
+    query-label hits from one whose hits still fail to dominate the fused
+    frontier (implemented)
 
 The first benchmark should prove:
 

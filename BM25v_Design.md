@@ -1488,6 +1488,10 @@ certificate source.
   totals, popped nodes, and hIVF loads by query-label match so we can judge
   whether field/term-aware layout is useful before promoting a scheduler or
   stronger fused-bound policy.
+- Add score-query label retention telemetry. Benchmark layout metadata now
+  records how many active `field:term` labels for the measured fused query are
+  retained as explicit shard labels, so a zero query-label hit rate can be
+  attributed to either layout retention or later frontier behavior.
 - Add bounded query-local vector score caching for the lexical-row fused path.
   When the generation is above the dense-vector minimum and its quantized code
   payload is under the dense-code budget, query setup reads the code payload
