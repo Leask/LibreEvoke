@@ -1134,6 +1134,11 @@ Recommended deliverables:
     as explicit shard labels. This separates a layout that cannot possibly get
     query-label hits from one whose hits still fail to dominate the fused
     frontier (implemented)
+60. Score-query layout experiment: benchmark-only `--field-term-layout-mode
+    score-query` builds the field/term family layout from the measured query
+    rather than the whole workload. This intentionally overfits the diagnostic
+    query so we can separate label retention from frontier/bound quality before
+    designing a production scheduler (implemented)
 
 The first benchmark should prove:
 

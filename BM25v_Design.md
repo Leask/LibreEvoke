@@ -1492,6 +1492,11 @@ certificate source.
   records how many active `field:term` labels for the measured fused query are
   retained as explicit shard labels, so a zero query-label hit rate can be
   attributed to either layout retention or later frontier behavior.
+- Add a benchmark-only score-query layout mode. It overfits the field/term
+  shard layout to the measured query and is not a production policy; the point
+  is to determine whether perfect or near-perfect query-label retention would
+  materially improve the fused frontier before we spend engineering budget on
+  a more general scheduler.
 - Add bounded query-local vector score caching for the lexical-row fused path.
   When the generation is above the dense-vector minimum and its quantized code
   payload is under the dense-code budget, query setup reads the code payload

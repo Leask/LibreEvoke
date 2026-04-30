@@ -263,6 +263,7 @@ def parse_args() -> argparse.Namespace:
             'adaptive',
             'fixed',
             'workload',
+            'score-query',
             'value',
         ),
         default='adaptive',
@@ -871,6 +872,21 @@ def build_field_term_family_shard_forest(
                 args.query_label_boost,
             )
         )
+    elif args.field_term_layout_mode == 'score-query':
+        if score_query is None:
+            raise ValueError(
+                'score-query field/term layout requires a score query'
+            )
+        partitions, layout_metadata = (
+            hybrid.partition_workload_adaptive_field_term_family_shards(
+                docs,
+                [score_query],
+                stats,
+                args.term_shards,
+                args.query_label_boost,
+            )
+        )
+        layout_metadata['score_query_forced_layout'] = True
     elif args.field_term_layout_mode == 'value':
         if workload_queries is None:
             raise ValueError(
