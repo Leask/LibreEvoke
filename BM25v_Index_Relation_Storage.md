@@ -142,22 +142,23 @@ about `2.8KB` with delta-varint node ordinals. On the 5k fixture it still
 matches node-exact pruning (`4463.65 / 5000` mean scored docs) and reads about
 `46.8KB` fixed-width postings or `29.2KB` delta-varint postings per query.
 
-The generation format is not frozen yet. The next storage step should embed
-the term-centric posting directory and payload next to the shard-forest
-metadata, then make the PostgreSQL fused diagnostic derive `node_bm25_upper`
-from index-relation pages instead of Python-supplied arrays.
+The generation format is not frozen yet. The current storage step embeds the
+term-centric posting directory and payload next to the shard-forest metadata,
+then lets the PostgreSQL fused diagnostic derive `node_bm25_upper` from
+index-relation pages instead of Python-supplied arrays.
 
 The first format slice now exists as `BM25VL1`, an optional lexical-upper
-metadata trailer appended to the `BM25VF1` shard-forest blob. Existing readers
-that only understand `BM25VF1` keep using the hIVF shard records; Python
-validation and inspection additionally parse the trailer when the shard-forest
-header's reserved lexical offset is non-zero. On the 500-doc SciFact+BGE-M3
-smoke this stores `13,483` field terms and `65,189` postings, and the native C
-shard-forest query still matches the oracle top-k. The payload is about
-`1.13MB` because it still uses fixed `(node_id u32, upper f32)` postings plus
-labels and directory records. That is acceptable for the correctness slice but
-not yet the final large-index encoding; delta-varint node ordinals and a
-compact field/term dictionary remain the next storage optimization.
+metadata section for `BM25VF1` shard-forest blobs. Existing readers that only
+understand `BM25VF1` keep using the hIVF shard records; Python validation and
+inspection additionally parse either a legacy direct `BM25VL1` trailer or a
+`BM25VD1` section directory when the shard-forest header's reserved metadata
+extension offset is non-zero. On the 500-doc SciFact+BGE-M3 smoke this stores
+`13,483` field terms and `65,189` postings, and the native C shard-forest query
+still matches the oracle top-k. The payload is about `1.13MB` because it still
+uses fixed `(node_id u32, upper f32)` postings plus labels and directory
+records. That is acceptable for the correctness slice but not yet the final
+large-index encoding; delta-varint node ordinals and a compact field/term
+dictionary remain the next storage optimization.
 
 ## Publish Sequence
 
@@ -271,25 +272,34 @@ passes query-local `node_bm25_upper` and exact `row_scores` arrays explicitly.
 `psql_bm25s_bm25v_index_query_fused_lexical(...)` and its explain variant move
 one step closer to the intended generation-owned path: they derive the
 query-local node BM25 upper bounds from the visible generation's `BM25VL1`
-lexical-upper trailer using explicit `field_names[]` and `field_weights[]`.
-Exact per-row fused scores are still supplied by the oracle, which keeps ranking
-correctness controlled while proving that PostgreSQL-owned generation metadata
-can feed a certified fused BM25/vector frontier.
+lexical-upper section using explicit `field_names[]` and `field_weights[]`.
+`psql_bm25s_bm25v_index_query_fused_lexical_owned(...)` and its explain variant
+then remove the SQL `row_scores[]` argument by reading exact row scores from a
+generation-local `BM25VS1` score-table section listed in the `BM25VD1`
+directory. This proves that both upper-bound scheduling state and exact score
+lookup state can be owned by the visible generation. `BM25VS1` is still a
+diagnostic bridge because the current benchmark writes scores for one selected
+query and fusion formula; the final format should derive exact scores from
+stored lexical/vector inputs or executor scorer callbacks rather than storing a
+query-specific score table.
 
 The repeatable benchmark bridge lives behind
 `scripts/benchmark_bm25v_postgres_segment.py --index-fused-diagnostic`. The
 flag keeps the default L2 benchmark unchanged, but additionally derives exact
 row scores and per-node BM25 upper bounds for the fixture and calls the
 index-relation fused API. The current benchmark also runs the field-aware
-lexical trailer path beside the explicit upper-array diagnostic and requires the
-same exact top-k output. This is a storage-path proof, not a final SQL surface.
+lexical section path and the owned-score section path beside the explicit
+upper-array diagnostic and requires the same exact top-k output. This is a
+storage-path proof, not a final SQL surface.
 
 Full executor-owned row-score derivation is intentionally not bolted onto this
 format slice. The current BM25v segment stores compressed vector codes, errors,
-doc ids, shard geometry, and lexical upper metadata, but not an exact per-row
-fusion score table or full vectors. Moving exact score ownership into the
-generation needs a small format step, either a `BM25VF2` trailer directory or an
-equivalent sub-section table, rather than another ad hoc argument wrapper.
+doc ids, shard geometry, lexical upper metadata, and can optionally store a
+diagnostic `BM25VS1` score table. That score table proves generation-owned
+score lookup and avoids another ad hoc SQL argument wrapper, but it is not the
+final large-index scoring model because it is query-specific. The production
+path still needs either scorer callbacks over stored lexical/vector state or a
+query-independent score representation.
 
 The first exact lexical-upper footprint check argues against blindly embedding
 full per-node term maps as the final format. On the SciFact+BGE-M3 500-doc
@@ -473,9 +483,10 @@ instead of one global hIVF trailer. The trailer contains:
 - an optional generation-level layout metadata payload recorded between the
   label table and nested hIVF blobs;
 - one nested hIVF metadata blob per shard;
-- an optional `BM25VL1` lexical-upper metadata trailer after the nested hIVF
-  blobs, currently used as an exact oracle/diagnostic bridge before the query
-  executor consumes compressed lexical bounds directly;
+- an optional metadata extension after the nested hIVF blobs. Legacy test
+  segments may store a direct `BM25VL1` lexical-upper trailer. Newer diagnostic
+  segments may store a `BM25VD1` section directory containing `BM25VL1` plus an
+  optional `BM25VS1` owned score table;
 - a row-order contract where shard ranges are contiguous and cover every base
   row exactly once.
 
@@ -492,10 +503,12 @@ The PostgreSQL diagnostic surface mirrors this with
 `psql_bm25s_bm25v_segment_layout_inspect()` and the `bytea` variant, allowing
 database-owned test segments to expose shard count, layout metadata bytes, and
 raw generation layout JSON without invoking the external Python inspector.
-When a `BM25VL1` trailer is present, the same SQL rows also expose its offset,
-byte size, field-term count, and posting count. The diagnostic intentionally
-reports counts rather than raw postings so routine SQL inspection stays small
-while still proving that PostgreSQL validated the trailer shape.
+When a `BM25VL1` section is present, the same SQL rows also expose its offset,
+byte size, field-term count, and posting count. If a `BM25VD1` directory is
+present, PostgreSQL resolves the lexical section through the directory before
+reporting those counters. The diagnostic intentionally reports counts rather
+than raw postings so routine SQL inspection stays small while still proving
+that PostgreSQL validated the generation metadata shape.
 Once the same segment is published into `USING bm25v`, the visible generation
 can be checked with `psql_bm25s_bm25v_index_layout_inspect()`. This keeps
 index-relation storage validation aligned with the external file and `bytea`

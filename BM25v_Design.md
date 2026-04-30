@@ -1345,12 +1345,11 @@ certificate source.
   format should test term-family upper summaries, bounded top-N entries with a
   safe residual bound, or shard-level lexical bounds before committing to full
   per-node term maps.
-- Persist that exact oracle as an optional `BM25VL1` trailer on `BM25VF1`
+- Persist that exact oracle as an optional `BM25VL1` section on `BM25VF1`
   shard-forest segments. The Python writer/validator and PostgreSQL C layout
-  inspector now agree on the trailer header, record counts, offsets, and
-  posting ranges. This does not yet change fused execution; it makes lexical
-  upper metadata generation-owned and testable before introducing compressed
-  query-time readers.
+  inspector now agree on the section header, record counts, offsets, and
+  posting ranges. Later C fused diagnostics consume the same metadata to derive
+  query-local BM25 upper bounds.
 - Test the simplest compression idea and record why it is not enough. A
   per-node top-N term table plus one residual upper per field cuts storage
   sharply (`top4` about `8KB`, `top64` about `90KB` on the 500-doc fixture),
@@ -1420,23 +1419,33 @@ certificate source.
   index-relation frontier does not require a dense per-node term map at query
   time.
 - Add the first generation-local lexical upper metadata slice. `BM25VF1` shard
-  forests can now carry an optional `BM25VL1` trailer with term-centric upper
+  forests can now carry an optional `BM25VL1` section with term-centric upper
   postings. The 500-doc SciFact+BGE-M3 smoke stores `13,483` field terms and
   `65,189` postings, and the existing native shard-forest executor still
-  matches the oracle top-k because it can ignore the trailer. This is the
+  matches the oracle top-k because it can ignore the section. This is the
   correct migration shape: publish query-independent lexical upper metadata
   first, then teach C/PostgreSQL to derive query-local `node_bm25_upper` from
-  it. The current fixed-width trailer is about `1.13MB`, so storage compression
+  it. The current fixed-width section is about `1.13MB`, so storage compression
   remains open.
 - Teach the PostgreSQL fused diagnostic to consume that generation-local
   lexical upper metadata. `psql_bm25s_bm25v_index_query_fused_lexical(...)`
   derives per-node BM25 upper bounds from `BM25VL1` using query-time
   `field_names[]` and `field_weights[]`, then runs the existing exact fused
-  frontier. Exact row scores are still supplied externally, because the current
-  segment does not store full vectors or an exact per-row fusion score table.
-  This stage proves executor-owned upper-bound derivation and keeps the next
-  score-ownership step scoped to a real format extension rather than an ad hoc
-  SQL wrapper.
+  frontier. This stage proves executor-owned upper-bound derivation and keeps
+  the score-ownership step scoped to a real format extension rather than an ad
+  hoc SQL wrapper.
+- Add a generation-owned score-source bridge. `BM25VF1` metadata extensions can
+  now use a `BM25VD1` section directory that points to `BM25VL1` lexical upper
+  metadata and an optional `BM25VS1` score table.
+  `psql_bm25s_bm25v_index_query_fused_lexical_owned(...)` derives BM25 upper
+  bounds from `BM25VL1` and reads exact row scores from `BM25VS1`, so the SQL
+  caller no longer passes `row_scores[]`. On the 500-doc SciFact+BGE-M3
+  field/term-family smoke, explicit fused, lexical fused, and owned-score fused
+  all return the same exact top-10; the owned-score path averages about
+  `3.19ms` over three repeats. This remains a diagnostic bridge because
+  `BM25VS1` is query/fusion-specific in the benchmark writer. The production
+  design still needs query-independent scorer state or executor scorer
+  callbacks.
 - Validate planner behavior.
 
 ## Open Questions

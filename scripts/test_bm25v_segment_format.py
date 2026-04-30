@@ -37,6 +37,7 @@ def small_shard_forest_blob(
     generation: oracle.QuantizedVectorGeneration,
     layout_metadata: dict[str, object] | None = None,
     lexical_upper_metadata: bytes = b'',
+    score_table_metadata: bytes = b'',
 ) -> bytes:
     config = hivf.HivfConfig(branch_factor=2, max_depth=2, leaf_size=1)
     docs = [record.doc for record in generation.base_index.records]
@@ -80,6 +81,7 @@ def small_shard_forest_blob(
         len(docs),
         layout_metadata=layout_metadata,
         lexical_upper_metadata=lexical_upper_metadata,
+        score_table_metadata=score_table_metadata,
     )
 
 
@@ -88,6 +90,10 @@ def small_lexical_upper_blob() -> bytes:
         'body:test': [(0, 2.0), (1, 1.0)],
         'title:test': [(0, 1.0), (2, 0.5)],
     })
+
+
+def small_score_table_blob() -> bytes:
+    return segment_format.pack_score_table_metadata([0.25, 0.5, 0.75])
 
 
 def test_segment_header_roundtrip() -> None:
@@ -433,6 +439,46 @@ def test_segment_header_roundtrip_with_lexical_upper_metadata() -> None:
         )
 
 
+def test_segment_header_roundtrip_with_section_directory() -> None:
+    generation = small_generation()
+    forest = small_shard_forest_blob(
+        generation,
+        lexical_upper_metadata=small_lexical_upper_blob(),
+        score_table_metadata=small_score_table_blob(),
+    )
+    with tempfile.TemporaryDirectory() as temp_dir:
+        path = Path(temp_dir) / 'generation.bm25vseg'
+        segment_format.write_generation_segment(
+            generation,
+            path,
+            record_order=[0, 1, 2],
+            shard_forest_metadata=forest,
+        )
+        summary = segment_format.segment_file_summary(path)
+        forest_summary = summary['shard_forest_metadata']
+        directory = forest_summary['section_directory']
+        score_table = forest_summary['score_table_metadata']
+
+        assert_true(
+            directory['section_count'] == 2,
+            'section directory section count',
+        )
+        assert_true(
+            [section['tag'] for section in directory['sections']] ==
+            ['BM25VL1', 'BM25VS1'],
+            'section directory tags',
+        )
+        assert_true(score_table['score_count'] == 3, 'score table count')
+        assert_true(
+            score_table['fixed_f32_scores_bytes'] == 12,
+            'score table fixed score bytes',
+        )
+        assert_true(
+            forest_summary['lexical_upper_metadata']['posting_count'] == 4,
+            'section directory lexical upper metadata',
+        )
+
+
 def test_segment_header_roundtrip_with_shard_forest_without_layout() -> None:
     generation = small_generation()
     forest = small_shard_forest_blob(generation)
@@ -522,6 +568,7 @@ def main() -> None:
     test_segment_header_roundtrip_with_pivot_range_hivf()
     test_segment_header_roundtrip_with_shard_forest()
     test_segment_header_roundtrip_with_lexical_upper_metadata()
+    test_segment_header_roundtrip_with_section_directory()
     test_segment_header_roundtrip_with_shard_forest_without_layout()
     test_segment_inspector_layout_only()
     print('bm25v segment format tests passed')

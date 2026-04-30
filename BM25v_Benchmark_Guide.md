@@ -247,7 +247,7 @@ Current implementation status:
   a deterministic `BM25VF1` shard-forest segment into `USING bm25v` and checks
   that `psql_bm25s_bm25v_index_layout_inspect()` sees the visible generation's
   shard count, base row coverage, raw layout metadata, and optional `BM25VL1`
-  lexical-upper trailer counters. The index-relation query explain path must
+  lexical-upper section counters. The index-relation query explain path must
   then report
   `page-range-shard-layout-block-metadata-scan`, two scanned shards, and a
   non-empty shard layout metadata payload. A second near/far shard fixture
@@ -258,20 +258,25 @@ Current implementation status:
   `psql_bm25s_bm25v_index_query_fused_explain(...)`. The test supplies
   explicit `node_bm25_upper` and exact `row_scores`, proves exact top-k order,
   and requires fused-bound certification after opening only the near shard.
-  It also publishes a `BM25VL1` lexical-upper trailer and verifies that
-  `psql_bm25s_bm25v_index_query_fused_lexical(...)` derives the same certified
-  top-k result from generation metadata and explicit field weights;
+  It also publishes a `BM25VD1` metadata directory containing a `BM25VL1`
+  lexical-upper section and a `BM25VS1` owned score table. The smoke verifies
+  that `psql_bm25s_bm25v_index_query_fused_lexical(...)` derives the same
+  certified top-k result from generation metadata and explicit field weights,
+  and that `psql_bm25s_bm25v_index_query_fused_lexical_owned(...)` does the
+  same without the SQL `row_scores[]` argument;
 - `scripts/benchmark_bm25v_postgres_segment.py` can now run the same
   index-relation fused-frontier diagnostic with `--index-fused-diagnostic`.
   This flag does not change the default L2 benchmark path. It derives exact
   fixed-normalized row scores and per-node BM25 upper bounds from the fixture,
-  attaches a `BM25VL1` lexical-upper trailer when shard-forest metadata is
-  generated, then verifies that the PostgreSQL `USING bm25v` generation returns
-  the exact
+  attaches `BM25VL1` lexical-upper metadata and, for the selected diagnostic
+  query, a `BM25VS1` owned score table when shard-forest metadata is generated,
+  then verifies that the PostgreSQL `USING bm25v` generation returns the exact
   top-k row-score oracle. The current SciFact+BGE-M3 500-doc field/term-family
-  run reports `success=true`: exact fused top-10 match, `408 / 500` row-score
-  lookups, `57` hIVF nodes popped, `47` leaves opened, and fused-bound
-  certification;
+  run reports `success=true`: explicit fused, lexical fused, and owned-score
+  fused all match the exact fused top-10; the owned-score path averages about
+  `3.19ms` over three repeats. The default L2 guard remains unchanged and
+  reports `success=true` with about `2.66ms` mean index-relation latency over
+  five repeats;
 - `scripts/benchmark_bm25v_hivf_hybrid.py` now reports the storage footprint of
   exact per-node lexical upper metadata. The current
   `bm25v-hivf-hybrid-scifact-bge-m3-500-lexical-upper-metadata-current.json`
@@ -1042,9 +1047,12 @@ Recommended deliverables:
 46. PostgreSQL fused diagnostic support for term-centric-derived node upper
     arrays and 500-doc / 5k strategy-matrix artifacts for the current
     field/term-aware direction (implemented)
-47. `BM25VL1` lexical-upper metadata trailer attached to `BM25VF1` shard-forest
+47. `BM25VL1` lexical-upper metadata section attached to `BM25VF1` shard-forest
     generations, with Python validation, inspector summary, and native
     shard-forest parity smoke (implemented)
+48. `BM25VD1` section directory plus `BM25VS1` owned score table for the
+    PostgreSQL fused diagnostic, proving generation-owned lexical upper lookup
+    and exact score lookup without SQL `row_scores[]` (implemented)
 
 The first benchmark should prove:
 

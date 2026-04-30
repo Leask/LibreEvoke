@@ -210,6 +210,9 @@ def build_prunable_shard_forest_segment_bytes(
     lexical_upper_metadata = segment_format.pack_lexical_upper_metadata({
         'title:alpha': [(0, 1.0), (1, 0.5)],
     })
+    score_table_metadata = segment_format.pack_score_table_metadata(
+        prunable_shard_fused_scores(local_docs)
+    )
     forest_metadata = segment_format.pack_shard_forest_metadata(
         [
             {
@@ -238,6 +241,7 @@ def build_prunable_shard_forest_segment_bytes(
             'active_documents': local_docs,
         },
         lexical_upper_metadata=lexical_upper_metadata,
+        score_table_metadata=score_table_metadata,
     )
     segment_path = root / (
         f'prunable-shard-forest-generation-{generation_id}.bm25vseg'
@@ -646,6 +650,73 @@ def assert_index_fused_frontier_query(
         raise AssertionError(
             'lexical fused explain differs from explicit upper array: '
             f'{lexical_explain!r} != {explain!r}'
+        )
+
+    cur.execute(
+        """
+        SELECT doc_id, rank, score
+        FROM psql_bm25s_bm25v_index_query_fused_lexical_owned(
+            'bm25v_index_storage_idx'::regclass,
+            %s::real[],
+            ARRAY['alpha']::text[],
+            ARRAY['title']::text[],
+            ARRAY[1.0]::real[],
+            1.0,
+            1.0,
+            8.0,
+            %s
+        )
+        ORDER BY rank
+        """,
+        (list(query), k),
+    )
+    owned_rows = cur.fetchall()
+    if owned_rows != rows:
+        raise AssertionError(
+            'owned-score lexical fused frontier differs from explicit array: '
+            f'{owned_rows!r} != {rows!r}'
+        )
+
+    cur.execute(
+        """
+        SELECT
+            scored_records,
+            score_lookups,
+            nodes_popped,
+            leaves_opened,
+            certificate_state,
+            stop_reason,
+            shards_total,
+            node_upper_count
+        FROM psql_bm25s_bm25v_index_query_fused_lexical_owned_explain(
+            'bm25v_index_storage_idx'::regclass,
+            %s::real[],
+            ARRAY['alpha']::text[],
+            ARRAY['title']::text[],
+            ARRAY[1.0]::real[],
+            1.0,
+            1.0,
+            8.0,
+            %s
+        )
+        """,
+        (list(query), k),
+    )
+    owned_explain = cur.fetchone()
+    expected_owned_explain = (
+        explain[0],
+        explain[1],
+        explain[2],
+        explain[3],
+        'fused-frontier-lexical-owned-score',
+        explain[4],
+        explain[5],
+        explain[6],
+    )
+    if owned_explain != expected_owned_explain:
+        raise AssertionError(
+            'owned-score lexical fused explain differs from expected: '
+            f'{owned_explain!r} != {expected_owned_explain!r}'
         )
 
 

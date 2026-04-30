@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import struct
 from dataclasses import dataclass
 from pathlib import Path
@@ -47,6 +48,20 @@ LEXICAL_UPPER_FIELD_TERM_BYTES = struct.calcsize(
     LEXICAL_UPPER_FIELD_TERM_FORMAT
 )
 LEXICAL_UPPER_POSTING_BYTES = struct.calcsize(LEXICAL_UPPER_POSTING_FORMAT)
+SECTION_DIRECTORY_MAGIC = b'BM25VD1\0'
+SECTION_DIRECTORY_VERSION = 1
+SECTION_DIRECTORY_HEADER_FORMAT = '<8sIIIIQQ24s'
+SECTION_DIRECTORY_RECORD_FORMAT = '<8sQQQ'
+SECTION_DIRECTORY_HEADER_BYTES = struct.calcsize(
+    SECTION_DIRECTORY_HEADER_FORMAT
+)
+SECTION_DIRECTORY_RECORD_BYTES = struct.calcsize(
+    SECTION_DIRECTORY_RECORD_FORMAT
+)
+SCORE_TABLE_MAGIC = b'BM25VS1\0'
+SCORE_TABLE_VERSION = 1
+SCORE_TABLE_HEADER_FORMAT = '<8sIIQQQ24s'
+SCORE_TABLE_HEADER_BYTES = struct.calcsize(SCORE_TABLE_HEADER_FORMAT)
 
 
 @dataclass(frozen=True)
@@ -224,6 +239,7 @@ class ShardForestHeader:
             'labels_bytes': self.labels_bytes,
             'layout_metadata_offset': self.layout_metadata_offset,
             'layout_metadata_bytes': self.layout_metadata_bytes,
+            'metadata_extension_offset': self.metadata_extension_offset,
             'lexical_upper_metadata_offset': (
                 self.lexical_upper_metadata_offset
             ),
@@ -249,6 +265,10 @@ class ShardForestHeader:
 
     @property
     def lexical_upper_metadata_offset(self) -> int:
+        return self.metadata_extension_offset
+
+    @property
+    def metadata_extension_offset(self) -> int:
         if len(self.reserved) < 24:
             return 0
         return struct.unpack('<Q', self.reserved[16:24])[0]
@@ -256,6 +276,67 @@ class ShardForestHeader:
     @property
     def has_lexical_upper_metadata(self) -> bool:
         return self.lexical_upper_metadata_offset > 0
+
+
+@dataclass(frozen=True)
+class SectionDirectoryHeader:
+    magic: bytes
+    version: int
+    header_bytes: int
+    section_record_bytes: int
+    section_count: int
+    section_records_offset: int
+    total_bytes: int
+    reserved: bytes = b'\0' * 24
+
+    def pack(self) -> bytes:
+        return struct.pack(
+            SECTION_DIRECTORY_HEADER_FORMAT,
+            self.magic,
+            self.version,
+            self.header_bytes,
+            self.section_record_bytes,
+            self.section_count,
+            self.section_records_offset,
+            self.total_bytes,
+            self.reserved,
+        )
+
+    def to_dict(self) -> dict[str, int | str]:
+        return {
+            'format': 'bm25v_section_directory_v1',
+            'version': self.version,
+            'header_bytes': self.header_bytes,
+            'section_record_bytes': self.section_record_bytes,
+            'section_count': self.section_count,
+            'section_records_offset': self.section_records_offset,
+            'total_bytes': self.total_bytes,
+        }
+
+
+@dataclass(frozen=True)
+class SectionDirectoryRecord:
+    tag: bytes
+    section_offset: int
+    section_bytes: int
+    flags: int = 0
+
+    def pack(self) -> bytes:
+        return struct.pack(
+            SECTION_DIRECTORY_RECORD_FORMAT,
+            self.tag,
+            self.section_offset,
+            self.section_bytes,
+            self.flags,
+        )
+
+    def to_dict(self) -> dict[str, int | str]:
+        return {
+            'tag': self.tag.rstrip(b'\0').decode('ascii'),
+            'section_offset': self.section_offset,
+            'section_bytes': self.section_bytes,
+            'flags': self.flags,
+        }
 
 
 @dataclass(frozen=True)
@@ -365,6 +446,39 @@ class LexicalUpperFieldTermRecord:
             'label': label,
             'posting_offset': self.posting_offset,
             'posting_count': self.posting_count,
+        }
+
+
+@dataclass(frozen=True)
+class ScoreTableHeader:
+    magic: bytes
+    version: int
+    header_bytes: int
+    score_count: int
+    scores_offset: int
+    total_bytes: int
+    reserved: bytes = b'\0' * 24
+
+    def pack(self) -> bytes:
+        return struct.pack(
+            SCORE_TABLE_HEADER_FORMAT,
+            self.magic,
+            self.version,
+            self.header_bytes,
+            self.score_count,
+            self.scores_offset,
+            self.total_bytes,
+            self.reserved,
+        )
+
+    def to_dict(self) -> dict[str, int | str]:
+        return {
+            'format': 'bm25v_score_table_v1',
+            'version': self.version,
+            'header_bytes': self.header_bytes,
+            'score_count': self.score_count,
+            'scores_offset': self.scores_offset,
+            'total_bytes': self.total_bytes,
         }
 
 
@@ -1291,6 +1405,297 @@ def validate_lexical_upper_metadata_blob(
     return header
 
 
+def pack_score_table_metadata(
+    row_scores: tuple[float, ...] | list[float],
+) -> bytes:
+    payload = bytearray()
+    for score in row_scores:
+        if not math.isfinite(float(score)):
+            raise ValueError('score table values must be finite')
+        payload.extend(struct.pack('<f', float(score)))
+
+    scores_offset = SCORE_TABLE_HEADER_BYTES
+    total_bytes = scores_offset + len(payload)
+    header = ScoreTableHeader(
+        magic=SCORE_TABLE_MAGIC,
+        version=SCORE_TABLE_VERSION,
+        header_bytes=SCORE_TABLE_HEADER_BYTES,
+        score_count=len(row_scores),
+        scores_offset=scores_offset,
+        total_bytes=total_bytes,
+    )
+    blob = header.pack() + bytes(payload)
+    validate_score_table_metadata_blob(blob, 0, len(blob))
+    return blob
+
+
+def unpack_score_table_header(data: bytes, offset: int) -> ScoreTableHeader:
+    if not range_is_valid(len(data), offset, SCORE_TABLE_HEADER_BYTES):
+        raise ValueError('score table metadata header is outside segment')
+    return ScoreTableHeader(*struct.unpack(
+        SCORE_TABLE_HEADER_FORMAT,
+        data[offset:offset + SCORE_TABLE_HEADER_BYTES],
+    ))
+
+
+def validate_score_table_metadata_blob(
+    data: bytes,
+    offset: int,
+    byte_size: int,
+) -> ScoreTableHeader:
+    header = unpack_score_table_header(data, offset)
+    if header.magic != SCORE_TABLE_MAGIC:
+        raise ValueError('invalid score table metadata magic')
+    if (
+        header.version != SCORE_TABLE_VERSION or
+        header.header_bytes != SCORE_TABLE_HEADER_BYTES
+    ):
+        raise ValueError('unsupported score table metadata version/header')
+    if header.scores_offset != SCORE_TABLE_HEADER_BYTES:
+        raise ValueError('score table metadata offsets are not canonical')
+    if header.total_bytes != byte_size:
+        raise ValueError('score table metadata size mismatch')
+    if not range_is_valid(byte_size, header.scores_offset, header.score_count * 4):
+        raise ValueError('score table metadata contains invalid offsets')
+    if header.scores_offset + header.score_count * 4 != header.total_bytes:
+        raise ValueError('score table metadata payload size mismatch')
+
+    scores_start = offset + header.scores_offset
+    for index in range(header.score_count):
+        score = struct.unpack(
+            '<f',
+            data[scores_start + index * 4:scores_start + index * 4 + 4],
+        )[0]
+        if not math.isfinite(float(score)):
+            raise ValueError('score table values must be finite')
+    return header
+
+
+def read_score_table_metadata_summary_from_blob(
+    data: bytes,
+    offset: int,
+    byte_size: int,
+) -> dict[str, Any]:
+    header = validate_score_table_metadata_blob(data, offset, byte_size)
+    scores_start = offset + header.scores_offset
+    sample_count = min(int(header.score_count), 16)
+    scores_sample = [
+        struct.unpack(
+            '<f',
+            data[scores_start + index * 4:scores_start + index * 4 + 4],
+        )[0]
+        for index in range(sample_count)
+    ]
+    payload = header.to_dict()
+    payload['offset'] = offset
+    payload['bytes'] = byte_size
+    payload['fixed_f32_scores_bytes'] = header.score_count * 4
+    payload['scores_sample'] = scores_sample
+    return payload
+
+
+def read_section_directory_summary_from_blob(
+    data: bytes,
+    offset: int,
+    byte_size: int,
+    directory_offset: int,
+) -> dict[str, Any]:
+    header = validate_section_directory_blob(
+        data,
+        offset,
+        byte_size,
+        directory_offset,
+    )
+    records: list[dict[str, int | str]] = []
+    for index in range(header.section_count):
+        record = unpack_section_directory_record(
+            data,
+            offset + header.section_records_offset +
+            index * SECTION_DIRECTORY_RECORD_BYTES,
+        )
+        records.append(record.to_dict())
+    payload = header.to_dict()
+    payload['offset'] = offset
+    payload['bytes'] = byte_size
+    payload['sections'] = records
+    return payload
+
+
+def pack_section_directory(
+    sections: list[tuple[bytes, bytes]],
+    directory_offset: int,
+) -> bytes:
+    if not sections:
+        raise ValueError('section directory requires at least one section')
+
+    normalized: list[tuple[bytes, bytes]] = []
+    seen: set[bytes] = set()
+    for tag, payload in sections:
+        if len(tag) != 8:
+            raise ValueError('section tag must be exactly 8 bytes')
+        if tag in seen:
+            raise ValueError('section tags must be unique')
+        seen.add(tag)
+        normalized.append((tag, bytes(payload)))
+    normalized.sort(key=lambda item: item[0])
+
+    records_offset = SECTION_DIRECTORY_HEADER_BYTES
+    payload_offset = (
+        directory_offset +
+        SECTION_DIRECTORY_HEADER_BYTES +
+        len(normalized) * SECTION_DIRECTORY_RECORD_BYTES
+    )
+    records: list[SectionDirectoryRecord] = []
+    payloads = bytearray()
+    running_offset = payload_offset
+    for tag, payload in normalized:
+        records.append(SectionDirectoryRecord(
+            tag=tag,
+            section_offset=running_offset,
+            section_bytes=len(payload),
+        ))
+        payloads.extend(payload)
+        running_offset += len(payload)
+
+    total_bytes = running_offset - directory_offset
+    header = SectionDirectoryHeader(
+        magic=SECTION_DIRECTORY_MAGIC,
+        version=SECTION_DIRECTORY_VERSION,
+        header_bytes=SECTION_DIRECTORY_HEADER_BYTES,
+        section_record_bytes=SECTION_DIRECTORY_RECORD_BYTES,
+        section_count=len(records),
+        section_records_offset=records_offset,
+        total_bytes=total_bytes,
+    )
+    blob = b''.join((
+        header.pack(),
+        b''.join(record.pack() for record in records),
+        bytes(payloads),
+    ))
+    validate_section_directory_blob(blob, 0, len(blob), directory_offset)
+    return blob
+
+
+def unpack_section_directory_header(
+    data: bytes,
+    offset: int,
+) -> SectionDirectoryHeader:
+    if not range_is_valid(len(data), offset, SECTION_DIRECTORY_HEADER_BYTES):
+        raise ValueError('section directory header is outside segment')
+    return SectionDirectoryHeader(*struct.unpack(
+        SECTION_DIRECTORY_HEADER_FORMAT,
+        data[offset:offset + SECTION_DIRECTORY_HEADER_BYTES],
+    ))
+
+
+def unpack_section_directory_record(
+    data: bytes,
+    offset: int,
+) -> SectionDirectoryRecord:
+    if not range_is_valid(len(data), offset, SECTION_DIRECTORY_RECORD_BYTES):
+        raise ValueError('section directory record is outside segment')
+    return SectionDirectoryRecord(*struct.unpack(
+        SECTION_DIRECTORY_RECORD_FORMAT,
+        data[offset:offset + SECTION_DIRECTORY_RECORD_BYTES],
+    ))
+
+
+def validate_section_directory_blob(
+    data: bytes,
+    offset: int,
+    byte_size: int,
+    directory_offset: int,
+) -> SectionDirectoryHeader:
+    header = unpack_section_directory_header(data, offset)
+    if header.magic != SECTION_DIRECTORY_MAGIC:
+        raise ValueError('invalid section directory magic')
+    if (
+        header.version != SECTION_DIRECTORY_VERSION or
+        header.header_bytes != SECTION_DIRECTORY_HEADER_BYTES or
+        header.section_record_bytes != SECTION_DIRECTORY_RECORD_BYTES
+    ):
+        raise ValueError('unsupported section directory version/header')
+    if header.total_bytes != byte_size:
+        raise ValueError('section directory size mismatch')
+    expected_records_offset = SECTION_DIRECTORY_HEADER_BYTES
+    expected_payload_offset = (
+        directory_offset +
+        SECTION_DIRECTORY_HEADER_BYTES +
+        header.section_count * SECTION_DIRECTORY_RECORD_BYTES
+    )
+    if header.section_records_offset != expected_records_offset:
+        raise ValueError('section directory records offset is not canonical')
+    if not range_is_valid(
+        byte_size,
+        header.section_records_offset,
+        header.section_count * SECTION_DIRECTORY_RECORD_BYTES,
+    ):
+        raise ValueError('section directory records range is invalid')
+
+    previous_tag: bytes | None = None
+    running_offset = expected_payload_offset
+    for index in range(header.section_count):
+        record = unpack_section_directory_record(
+            data,
+            offset + header.section_records_offset +
+            index * SECTION_DIRECTORY_RECORD_BYTES,
+        )
+        if previous_tag is not None and record.tag <= previous_tag:
+            raise ValueError('section directory tags must be sorted and unique')
+        previous_tag = record.tag
+        if record.section_offset != running_offset:
+            raise ValueError('section directory sections must be contiguous')
+        if not range_is_valid(
+            byte_size,
+            record.section_offset - directory_offset,
+            record.section_bytes,
+        ):
+            raise ValueError('section directory section range is invalid')
+        running_offset += record.section_bytes
+    if running_offset - directory_offset != header.total_bytes:
+        raise ValueError('section directory payload size mismatch')
+    return header
+
+
+def find_shard_forest_section(
+    data: bytes,
+    offset: int,
+    byte_size: int,
+    tag: bytes,
+) -> tuple[int, int] | None:
+    if len(tag) != 8:
+        raise ValueError('section tag must be exactly 8 bytes')
+    header = unpack_shard_forest_header(data, offset)
+    extension_offset = header.metadata_extension_offset
+    if extension_offset == 0:
+        return None
+    if not range_is_valid(byte_size, extension_offset, 8):
+        raise ValueError('shard forest metadata extension range is invalid')
+
+    magic = data[offset + extension_offset:offset + extension_offset + 8]
+    if magic == tag:
+        return offset + extension_offset, byte_size - extension_offset
+    if magic != SECTION_DIRECTORY_MAGIC:
+        return None
+
+    directory_header = validate_section_directory_blob(
+        data,
+        offset + extension_offset,
+        byte_size - extension_offset,
+        extension_offset,
+    )
+    for index in range(directory_header.section_count):
+        record = unpack_section_directory_record(
+            data,
+            offset + extension_offset +
+            directory_header.section_records_offset +
+            index * SECTION_DIRECTORY_RECORD_BYTES,
+        )
+        if record.tag == tag:
+            return offset + record.section_offset, record.section_bytes
+    return None
+
+
 def unpack_shard_forest_header(data: bytes, offset: int) -> ShardForestHeader:
     if not range_is_valid(len(data), offset, SHARD_FOREST_HEADER_BYTES):
         raise ValueError('shard forest metadata header is outside segment')
@@ -1307,6 +1712,71 @@ def unpack_shard_forest_record(data: bytes, offset: int) -> ShardForestRecord:
         SHARD_FOREST_RECORD_FORMAT,
         data[offset:offset + SHARD_FOREST_RECORD_BYTES],
     ))
+
+
+def validate_shard_forest_metadata_extension(
+    data: bytes,
+    offset: int,
+    header: ShardForestHeader,
+    byte_size: int,
+    base_records: int,
+) -> tuple[int, int]:
+    extension_offset = header.metadata_extension_offset
+    if extension_offset == 0:
+        return 0, 0
+    if not range_is_valid(byte_size, extension_offset, 8):
+        raise ValueError('shard forest metadata extension range is invalid')
+
+    magic = data[offset + extension_offset:offset + extension_offset + 8]
+    if magic == LEXICAL_UPPER_MAGIC:
+        lexical_header = validate_lexical_upper_metadata_blob(
+            data,
+            offset + extension_offset,
+            header.total_bytes - extension_offset,
+        )
+        return lexical_header.field_term_count, lexical_header.posting_count
+
+    if magic != SECTION_DIRECTORY_MAGIC:
+        raise ValueError('unsupported shard forest metadata extension magic')
+
+    directory_header = validate_section_directory_blob(
+        data,
+        offset + extension_offset,
+        header.total_bytes - extension_offset,
+        extension_offset,
+    )
+    lexical_field_term_count = 0
+    lexical_posting_count = 0
+    seen_tags: set[bytes] = set()
+    for index in range(directory_header.section_count):
+        record = unpack_section_directory_record(
+            data,
+            offset + extension_offset +
+            directory_header.section_records_offset +
+            index * SECTION_DIRECTORY_RECORD_BYTES,
+        )
+        seen_tags.add(record.tag)
+        section_offset = offset + record.section_offset
+        if record.tag == LEXICAL_UPPER_MAGIC:
+            lexical_header = validate_lexical_upper_metadata_blob(
+                data,
+                section_offset,
+                record.section_bytes,
+            )
+            lexical_field_term_count = lexical_header.field_term_count
+            lexical_posting_count = lexical_header.posting_count
+        elif record.tag == SCORE_TABLE_MAGIC:
+            score_header = validate_score_table_metadata_blob(
+                data,
+                section_offset,
+                record.section_bytes,
+            )
+            if score_header.score_count != base_records:
+                raise ValueError('score table count must match base records')
+
+    if SCORE_TABLE_MAGIC in seen_tags and LEXICAL_UPPER_MAGIC not in seen_tags:
+        raise ValueError('score table extension requires lexical upper metadata')
+    return lexical_field_term_count, lexical_posting_count
 
 
 def validate_shard_forest_metadata_blob(
@@ -1343,7 +1813,7 @@ def validate_shard_forest_metadata_blob(
     expected_hivf_blobs_offset = (
         expected_layout_metadata_offset + header.layout_metadata_bytes
     )
-    lexical_upper_offset = header.lexical_upper_metadata_offset
+    metadata_extension_offset = header.metadata_extension_offset
     if (
         header.shard_records_offset != expected_records_offset or
         header.labels_offset != expected_labels_offset or
@@ -1357,8 +1827,11 @@ def validate_shard_forest_metadata_blob(
             )
     elif header.layout_metadata_offset != 0:
         raise ValueError('empty shard forest layout metadata must use offset 0')
-    if lexical_upper_offset != 0 and lexical_upper_offset < header.hivf_blobs_offset:
-        raise ValueError('lexical upper metadata overlaps shard forest directory')
+    if (
+        metadata_extension_offset != 0 and
+        metadata_extension_offset < header.hivf_blobs_offset
+    ):
+        raise ValueError('metadata extension overlaps shard forest directory')
     ranges = [
         (
             header.shard_records_offset,
@@ -1367,14 +1840,14 @@ def validate_shard_forest_metadata_blob(
         (header.labels_offset, header.labels_bytes),
         (header.layout_metadata_offset, header.layout_metadata_bytes),
     ]
-    if lexical_upper_offset > 0:
+    if metadata_extension_offset > 0:
         ranges.append((
             header.hivf_blobs_offset,
-            lexical_upper_offset - header.hivf_blobs_offset,
+            metadata_extension_offset - header.hivf_blobs_offset,
         ))
         ranges.append((
-            lexical_upper_offset,
-            header.total_bytes - lexical_upper_offset,
+            metadata_extension_offset,
+            header.total_bytes - metadata_extension_offset,
         ))
     else:
         ranges.append((
@@ -1441,13 +1914,15 @@ def validate_shard_forest_metadata_blob(
                 raise ValueError('shard forest hIVF leaf range escapes shard')
     if expected_row_start != base_records:
         raise ValueError('shard forest rows must cover all base records')
-    if lexical_upper_offset > 0:
-        if lexical_upper_offset != hivf_end:
-            raise ValueError('lexical upper metadata offset is not canonical')
-        validate_lexical_upper_metadata_blob(
+    if metadata_extension_offset > 0:
+        if metadata_extension_offset != hivf_end:
+            raise ValueError('metadata extension offset is not canonical')
+        validate_shard_forest_metadata_extension(
             data,
-            offset + lexical_upper_offset,
-            header.total_bytes - lexical_upper_offset,
+            offset,
+            header,
+            byte_size,
+            base_records,
         )
     elif hivf_end != header.total_bytes:
         raise ValueError('shard forest hIVF blobs must be fully referenced')
@@ -1459,6 +1934,7 @@ def pack_shard_forest_metadata(
     base_records: int,
     layout_metadata: dict[str, Any] | None = None,
     lexical_upper_metadata: bytes = b'',
+    score_table_metadata: bytes = b'',
 ) -> bytes:
     labels = bytearray()
     layout_metadata_payload = (
@@ -1500,14 +1976,26 @@ def pack_shard_forest_metadata(
     hivf_blobs_offset = (
         labels_offset + len(labels) + len(layout_metadata_payload)
     )
-    lexical_upper_metadata_offset = (
-        hivf_blobs_offset + len(hivf_blobs)
-        if lexical_upper_metadata else 0
-    )
+    extension_payload = b''
+    metadata_extension_offset = 0
+    if score_table_metadata and not lexical_upper_metadata:
+        raise ValueError('score table metadata requires lexical upper metadata')
+    if lexical_upper_metadata and score_table_metadata:
+        metadata_extension_offset = hivf_blobs_offset + len(hivf_blobs)
+        extension_payload = pack_section_directory(
+            [
+                (LEXICAL_UPPER_MAGIC, lexical_upper_metadata),
+                (SCORE_TABLE_MAGIC, score_table_metadata),
+            ],
+            metadata_extension_offset,
+        )
+    elif lexical_upper_metadata:
+        metadata_extension_offset = hivf_blobs_offset + len(hivf_blobs)
+        extension_payload = lexical_upper_metadata
     total_bytes = (
         hivf_blobs_offset +
         len(hivf_blobs) +
-        len(lexical_upper_metadata)
+        len(extension_payload)
     )
     running_hivf_offset = hivf_blobs_offset
     fixed_records: list[ShardForestRecord] = []
@@ -1540,7 +2028,7 @@ def pack_shard_forest_metadata(
             '<QQQ',
             layout_metadata_offset,
             len(layout_metadata_payload),
-            lexical_upper_metadata_offset,
+            metadata_extension_offset,
         ),
     )
     payload = b''.join((
@@ -1549,7 +2037,7 @@ def pack_shard_forest_metadata(
         bytes(labels),
         layout_metadata_payload,
         bytes(hivf_blobs),
-        lexical_upper_metadata,
+        extension_payload,
     ))
     validate_shard_forest_metadata_blob(
         payload,
@@ -1676,16 +2164,44 @@ def read_shard_forest_metadata_summary_from_path(
         payload['layout_metadata_summary'] = layout_metadata_summary(
             payload['layout_metadata']
         )
-    if metadata_header.has_lexical_upper_metadata:
-        metadata_start = header.shard_forest_metadata_offset + (
-            metadata_header.lexical_upper_metadata_offset
-        )
-        metadata_bytes = (
-            metadata_header.total_bytes -
-            metadata_header.lexical_upper_metadata_offset
-        )
+    extension_offset = metadata_header.metadata_extension_offset
+    if extension_offset:
+        metadata_start = header.shard_forest_metadata_offset + extension_offset
+        extension_magic = data[metadata_start:metadata_start + 8]
+        if extension_magic == SECTION_DIRECTORY_MAGIC:
+            payload['section_directory'] = (
+                read_section_directory_summary_from_blob(
+                    data,
+                    metadata_start,
+                    metadata_header.total_bytes - extension_offset,
+                    extension_offset,
+                )
+            )
+    lexical_section = find_shard_forest_section(
+        data,
+        header.shard_forest_metadata_offset,
+        header.shard_forest_metadata_bytes,
+        LEXICAL_UPPER_MAGIC,
+    )
+    if lexical_section is not None:
+        metadata_start, metadata_bytes = lexical_section
         payload['lexical_upper_metadata'] = (
             read_lexical_upper_metadata_summary_from_blob(
+                data,
+                metadata_start,
+                metadata_bytes,
+            )
+        )
+    score_section = find_shard_forest_section(
+        data,
+        header.shard_forest_metadata_offset,
+        header.shard_forest_metadata_bytes,
+        SCORE_TABLE_MAGIC,
+    )
+    if score_section is not None:
+        metadata_start, metadata_bytes = score_section
+        payload['score_table_metadata'] = (
+            read_score_table_metadata_summary_from_blob(
                 data,
                 metadata_start,
                 metadata_bytes,

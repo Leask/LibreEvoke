@@ -52,6 +52,8 @@ PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_fused);
 PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_fused_explain);
 PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_fused_lexical);
 PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_fused_lexical_explain);
+PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_fused_lexical_owned);
+PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_fused_lexical_owned_explain);
 
 #define PSQL_BM25S_BM25V_SEGMENT_MAGIC "BM25VSG1"
 #define PSQL_BM25S_BM25V_SEGMENT_HEADER_BYTES UINT32_C(128)
@@ -74,6 +76,13 @@ PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_fused_lexical_explain);
 #define PSQL_BM25S_BM25V_LEXICAL_UPPER_FIELD_TERM_BYTES UINT32_C(32)
 #define PSQL_BM25S_BM25V_LEXICAL_UPPER_POSTING_BYTES UINT32_C(8)
 #define PSQL_BM25S_BM25V_LEXICAL_UPPER_VERSION UINT32_C(1)
+#define PSQL_BM25S_BM25V_SECTION_DIRECTORY_MAGIC "BM25VD1"
+#define PSQL_BM25S_BM25V_SECTION_DIRECTORY_HEADER_BYTES UINT32_C(64)
+#define PSQL_BM25S_BM25V_SECTION_DIRECTORY_RECORD_BYTES UINT32_C(32)
+#define PSQL_BM25S_BM25V_SECTION_DIRECTORY_VERSION UINT32_C(1)
+#define PSQL_BM25S_BM25V_SCORE_TABLE_MAGIC "BM25VS1"
+#define PSQL_BM25S_BM25V_SCORE_TABLE_HEADER_BYTES UINT32_C(64)
+#define PSQL_BM25S_BM25V_SCORE_TABLE_VERSION UINT32_C(1)
 
 #define PSQL_BM25S_BM25V_HIVF_MAGIC "BM25VH1"
 #define PSQL_BM25S_BM25V_HIVF_HEADER_BYTES UINT32_C(104)
@@ -326,6 +335,7 @@ typedef struct psql_bm25s_bm25v_fused_state
     bool returned;
     psql_bm25s_bm25v_fused_result result;
     uint32 payload_page_count;
+    const char *path;
 } psql_bm25s_bm25v_fused_state;
 
 static psql_bm25s_bm25v_fused_result *
@@ -336,6 +346,7 @@ psql_bm25s_bm25v_index_query_fused_lexical_result(
     ArrayType *field_names_array,
     ArrayType *field_weights_array,
     ArrayType *row_scores_array,
+    bool use_owned_score_table,
     float bm25_weight,
     float vector_weight,
     float bm25_pivot,
@@ -1154,6 +1165,250 @@ psql_bm25s_bm25v_validate_lexical_upper_metadata(
     *posting_count_out = posting_count;
 }
 
+static uint64_t
+psql_bm25s_bm25v_validate_score_table_metadata(
+    const uint8_t *data,
+    uint64_t offset,
+    uint64_t bytes
+)
+{
+    uint64_t score_count;
+    uint64_t scores_offset;
+    uint64_t total_bytes;
+    uint64_t score_bytes;
+    uint64_t scores_end;
+
+    if (!psql_bm25s_bm25v_range_valid(
+            bytes,
+            0,
+            PSQL_BM25S_BM25V_SCORE_TABLE_HEADER_BYTES))
+    {
+        ereport(ERROR, (errmsg("BM25v score table header is too small")));
+    }
+    if (memcmp(data + offset, PSQL_BM25S_BM25V_SCORE_TABLE_MAGIC, 8) != 0)
+    {
+        ereport(ERROR, (errmsg("invalid BM25v score table metadata magic")));
+    }
+    if (
+        psql_bm25s_bm25v_read_u32_le(data + offset + 8) !=
+            PSQL_BM25S_BM25V_SCORE_TABLE_VERSION ||
+        psql_bm25s_bm25v_read_u32_le(data + offset + 12) !=
+            PSQL_BM25S_BM25V_SCORE_TABLE_HEADER_BYTES)
+    {
+        ereport(
+            ERROR,
+            (errmsg("unsupported BM25v score table metadata version/header"))
+        );
+    }
+
+    score_count = psql_bm25s_bm25v_read_u64_le(data + offset + 16);
+    scores_offset = psql_bm25s_bm25v_read_u64_le(data + offset + 24);
+    total_bytes = psql_bm25s_bm25v_read_u64_le(data + offset + 32);
+    if (total_bytes != bytes ||
+        scores_offset != PSQL_BM25S_BM25V_SCORE_TABLE_HEADER_BYTES)
+    {
+        ereport(ERROR, (errmsg("BM25v score table offsets are not canonical")));
+    }
+    if (!psql_bm25s_bm25v_mul_u64(score_count, sizeof(float), &score_bytes) ||
+        !psql_bm25s_bm25v_add_u64(scores_offset, score_bytes, &scores_end) ||
+        !psql_bm25s_bm25v_range_valid(bytes, scores_offset, score_bytes) ||
+        scores_end != total_bytes)
+    {
+        ereport(ERROR, (errmsg("BM25v score table range is invalid")));
+    }
+    for (uint64_t index = 0; index < score_count; index++)
+    {
+        float score;
+
+        memcpy(
+            &score,
+            data + offset + scores_offset + index * sizeof(float),
+            sizeof(score)
+        );
+        if (!isfinite(score))
+        {
+            ereport(ERROR, (errmsg("BM25v score table contains non-finite score")));
+        }
+    }
+    return score_count;
+}
+
+static void
+psql_bm25s_bm25v_validate_section_directory_metadata(
+    const uint8_t *data,
+    uint64_t forest_offset,
+    uint64_t forest_bytes,
+    uint64_t directory_offset,
+    uint64_t base_records,
+    uint64_t *lexical_offset_out,
+    uint64_t *lexical_bytes_out,
+    uint64_t *field_term_count_out,
+    uint64_t *posting_count_out
+)
+{
+    uint64_t directory_global_offset;
+    uint64_t directory_bytes;
+    uint64_t section_count;
+    uint64_t section_records_offset;
+    uint64_t section_records_bytes;
+    uint64_t total_bytes;
+    uint64_t expected_payload_offset;
+    uint64_t running_offset;
+    uint64_t running_bytes;
+    uint8_t previous_tag[8];
+    bool have_previous_tag = false;
+    bool have_lexical = false;
+    bool have_score_table = false;
+
+    if (directory_offset > forest_bytes ||
+        !psql_bm25s_bm25v_add_u64(
+            forest_offset,
+            directory_offset,
+            &directory_global_offset))
+    {
+        ereport(ERROR, (errmsg("BM25v section directory range is invalid")));
+    }
+    directory_bytes = forest_bytes - directory_offset;
+    if (!psql_bm25s_bm25v_range_valid(
+            directory_bytes,
+            0,
+            PSQL_BM25S_BM25V_SECTION_DIRECTORY_HEADER_BYTES))
+    {
+        ereport(ERROR, (errmsg("BM25v section directory header is too small")));
+    }
+    if (memcmp(
+            data + directory_global_offset,
+            PSQL_BM25S_BM25V_SECTION_DIRECTORY_MAGIC,
+            8) != 0)
+    {
+        ereport(ERROR, (errmsg("invalid BM25v section directory magic")));
+    }
+    if (
+        psql_bm25s_bm25v_read_u32_le(data + directory_global_offset + 8) !=
+            PSQL_BM25S_BM25V_SECTION_DIRECTORY_VERSION ||
+        psql_bm25s_bm25v_read_u32_le(data + directory_global_offset + 12) !=
+            PSQL_BM25S_BM25V_SECTION_DIRECTORY_HEADER_BYTES ||
+        psql_bm25s_bm25v_read_u32_le(data + directory_global_offset + 16) !=
+            PSQL_BM25S_BM25V_SECTION_DIRECTORY_RECORD_BYTES)
+    {
+        ereport(
+            ERROR,
+            (errmsg("unsupported BM25v section directory version/header"))
+        );
+    }
+
+    section_count = psql_bm25s_bm25v_read_u32_le(
+        data + directory_global_offset + 20
+    );
+    section_records_offset = psql_bm25s_bm25v_read_u64_le(
+        data + directory_global_offset + 24
+    );
+    total_bytes = psql_bm25s_bm25v_read_u64_le(
+        data + directory_global_offset + 32
+    );
+    if (total_bytes != directory_bytes ||
+        section_records_offset !=
+            PSQL_BM25S_BM25V_SECTION_DIRECTORY_HEADER_BYTES)
+    {
+        ereport(ERROR, (errmsg("BM25v section directory offsets are invalid")));
+    }
+    if (!psql_bm25s_bm25v_mul_u64(
+            section_count,
+            PSQL_BM25S_BM25V_SECTION_DIRECTORY_RECORD_BYTES,
+            &section_records_bytes) ||
+        !psql_bm25s_bm25v_add_u64(
+            PSQL_BM25S_BM25V_SECTION_DIRECTORY_HEADER_BYTES,
+            section_records_bytes,
+            &expected_payload_offset) ||
+        !psql_bm25s_bm25v_range_valid(
+            directory_bytes,
+            section_records_offset,
+            section_records_bytes))
+    {
+        ereport(ERROR, (errmsg("BM25v section directory range is invalid")));
+    }
+    if (!psql_bm25s_bm25v_add_u64(
+            directory_offset,
+            expected_payload_offset,
+            &running_offset))
+    {
+        ereport(ERROR, (errmsg("BM25v section directory range is invalid")));
+    }
+
+    for (uint64_t index = 0; index < section_count; index++)
+    {
+        uint64_t record_offset = directory_global_offset +
+            section_records_offset +
+            index * PSQL_BM25S_BM25V_SECTION_DIRECTORY_RECORD_BYTES;
+        const uint8_t *tag = data + record_offset;
+        uint64_t section_offset = psql_bm25s_bm25v_read_u64_le(
+            data + record_offset + 8
+        );
+        uint64_t section_bytes = psql_bm25s_bm25v_read_u64_le(
+            data + record_offset + 16
+        );
+
+        if (have_previous_tag && memcmp(tag, previous_tag, 8) <= 0)
+        {
+            ereport(ERROR, (errmsg("BM25v section tags are not sorted")));
+        }
+        memcpy(previous_tag, tag, 8);
+        have_previous_tag = true;
+        if (section_offset != running_offset ||
+            !psql_bm25s_bm25v_range_valid(
+                forest_bytes,
+                section_offset,
+                section_bytes))
+        {
+            ereport(ERROR, (errmsg("BM25v section range is invalid")));
+        }
+        if (memcmp(tag, PSQL_BM25S_BM25V_LEXICAL_UPPER_MAGIC, 8) == 0)
+        {
+            psql_bm25s_bm25v_validate_lexical_upper_metadata(
+                data,
+                forest_offset + section_offset,
+                section_bytes,
+                field_term_count_out,
+                posting_count_out
+            );
+            *lexical_offset_out = section_offset;
+            *lexical_bytes_out = section_bytes;
+            have_lexical = true;
+        }
+        else if (memcmp(tag, PSQL_BM25S_BM25V_SCORE_TABLE_MAGIC, 8) == 0)
+        {
+            if (psql_bm25s_bm25v_validate_score_table_metadata(
+                    data,
+                    forest_offset + section_offset,
+                    section_bytes) != base_records)
+            {
+                ereport(ERROR, (errmsg("BM25v score table count mismatch")));
+            }
+            have_score_table = true;
+        }
+        if (!psql_bm25s_bm25v_add_u64(
+                running_offset,
+                section_bytes,
+                &running_offset))
+        {
+            ereport(ERROR, (errmsg("BM25v section range is invalid")));
+        }
+    }
+    if (running_offset < directory_offset)
+    {
+        ereport(ERROR, (errmsg("BM25v section directory payload is invalid")));
+    }
+    running_bytes = running_offset - directory_offset;
+    if (running_bytes != total_bytes)
+    {
+        ereport(ERROR, (errmsg("BM25v section directory payload is incomplete")));
+    }
+    if (have_score_table && !have_lexical)
+    {
+        ereport(ERROR, (errmsg("BM25v score table requires lexical metadata")));
+    }
+}
+
 static int
 psql_bm25s_bm25v_lexical_label_cmp(
     const uint8_t *labels,
@@ -1267,7 +1522,8 @@ psql_bm25s_bm25v_validate_shard_forest_metadata(
     uint64_t total_bytes;
     uint64_t layout_metadata_offset;
     uint64_t layout_metadata_bytes;
-    uint64_t lexical_upper_metadata_offset;
+    uint64_t metadata_extension_offset;
+    uint64_t lexical_upper_metadata_offset = 0;
     uint64_t lexical_upper_metadata_bytes = 0;
     uint64_t lexical_upper_field_term_count = 0;
     uint64_t lexical_upper_posting_count = 0;
@@ -1315,7 +1571,7 @@ psql_bm25s_bm25v_validate_shard_forest_metadata(
     total_bytes = psql_bm25s_bm25v_read_u64_le(data + offset + 64);
     layout_metadata_offset = psql_bm25s_bm25v_read_u64_le(data + offset + 72);
     layout_metadata_bytes = psql_bm25s_bm25v_read_u64_le(data + offset + 80);
-    lexical_upper_metadata_offset =
+    metadata_extension_offset =
         psql_bm25s_bm25v_read_u64_le(data + offset + 88);
 
     if (base_records != segment->base_records)
@@ -1370,10 +1626,10 @@ psql_bm25s_bm25v_validate_shard_forest_metadata(
     {
         ereport(ERROR, (errmsg("BM25v empty shard layout offset must be zero")));
     }
-    if (lexical_upper_metadata_offset > 0 &&
-        lexical_upper_metadata_offset < hivf_blobs_offset)
+    if (metadata_extension_offset > 0 &&
+        metadata_extension_offset < hivf_blobs_offset)
     {
-        ereport(ERROR, (errmsg("BM25v lexical upper overlaps shard directory")));
+        ereport(ERROR, (errmsg("BM25v metadata extension overlaps shard directory")));
     }
     if (!psql_bm25s_bm25v_range_valid(bytes, shard_records_offset,
             shard_count * PSQL_BM25S_BM25V_SHARD_FOREST_RECORD_BYTES) ||
@@ -1450,20 +1706,48 @@ psql_bm25s_bm25v_validate_shard_forest_metadata(
     {
         ereport(ERROR, (errmsg("BM25v shard forest rows do not cover base")));
     }
-    if (lexical_upper_metadata_offset > 0)
+    if (metadata_extension_offset > 0)
     {
-        if (lexical_upper_metadata_offset != hivf_end)
+        if (metadata_extension_offset != hivf_end)
         {
-            ereport(ERROR, (errmsg("BM25v lexical upper offset is invalid")));
+            ereport(ERROR, (errmsg("BM25v metadata extension offset is invalid")));
         }
-        lexical_upper_metadata_bytes = bytes - lexical_upper_metadata_offset;
-        psql_bm25s_bm25v_validate_lexical_upper_metadata(
-            data,
-            offset + lexical_upper_metadata_offset,
-            lexical_upper_metadata_bytes,
-            &lexical_upper_field_term_count,
-            &lexical_upper_posting_count
-        );
+        lexical_upper_metadata_bytes = bytes - metadata_extension_offset;
+        if (memcmp(
+                data + offset + metadata_extension_offset,
+                PSQL_BM25S_BM25V_LEXICAL_UPPER_MAGIC,
+                8) == 0)
+        {
+            psql_bm25s_bm25v_validate_lexical_upper_metadata(
+                data,
+                offset + metadata_extension_offset,
+                lexical_upper_metadata_bytes,
+                &lexical_upper_field_term_count,
+                &lexical_upper_posting_count
+            );
+            lexical_upper_metadata_offset = metadata_extension_offset;
+        }
+        else if (memcmp(
+                    data + offset + metadata_extension_offset,
+                    PSQL_BM25S_BM25V_SECTION_DIRECTORY_MAGIC,
+                    8) == 0)
+        {
+            psql_bm25s_bm25v_validate_section_directory_metadata(
+                data,
+                offset,
+                bytes,
+                metadata_extension_offset,
+                segment->base_records,
+                &lexical_upper_metadata_offset,
+                &lexical_upper_metadata_bytes,
+                &lexical_upper_field_term_count,
+                &lexical_upper_posting_count
+            );
+        }
+        else
+        {
+            ereport(ERROR, (errmsg("unsupported BM25v metadata extension magic")));
+        }
     }
     else if (hivf_end != bytes)
     {
@@ -5171,6 +5455,223 @@ psql_bm25s_bm25v_apply_lexical_upper_term(
     pfree(label);
 }
 
+static bool
+psql_bm25s_bm25v_locate_index_shard_forest_section(
+    Relation indexRelation,
+    const psql_bm25s_bm25v_index_directory_page *directory,
+    const psql_bm25s_bm25v_segment_view *segment,
+    const char *tag,
+    uint64_t *section_global_offset_out,
+    uint64_t *section_bytes_out
+)
+{
+    uint8_t header[PSQL_BM25S_BM25V_SHARD_FOREST_HEADER_BYTES];
+    uint8_t magic[8];
+    uint64_t extension_offset;
+    uint64_t extension_global_offset;
+
+    if (!psql_bm25s_bm25v_has_shard_forest_metadata(segment))
+    {
+        return false;
+    }
+    if (segment->shard_forest_metadata_bytes <
+        PSQL_BM25S_BM25V_SHARD_FOREST_HEADER_BYTES)
+    {
+        ereport(ERROR, (errmsg("BM25v shard forest metadata is too small")));
+    }
+    psql_bm25s_bm25v_read_index_range(
+        indexRelation,
+        directory,
+        segment->shard_forest_metadata_offset,
+        PSQL_BM25S_BM25V_SHARD_FOREST_HEADER_BYTES,
+        header
+    );
+    extension_offset = psql_bm25s_bm25v_read_u64_le(header + 88);
+    if (extension_offset == 0)
+    {
+        return false;
+    }
+    if (!psql_bm25s_bm25v_range_valid(
+            segment->shard_forest_metadata_bytes,
+            extension_offset,
+            sizeof(magic)) ||
+        !psql_bm25s_bm25v_add_u64(
+            segment->shard_forest_metadata_offset,
+            extension_offset,
+            &extension_global_offset))
+    {
+        ereport(ERROR, (errmsg("BM25v metadata extension range is invalid")));
+    }
+    psql_bm25s_bm25v_read_index_range(
+        indexRelation,
+        directory,
+        extension_global_offset,
+        sizeof(magic),
+        magic
+    );
+
+    if (memcmp(magic, tag, sizeof(magic)) == 0)
+    {
+        *section_global_offset_out = extension_global_offset;
+        *section_bytes_out = segment->shard_forest_metadata_bytes -
+            extension_offset;
+        return true;
+    }
+    if (memcmp(
+            magic,
+            PSQL_BM25S_BM25V_SECTION_DIRECTORY_MAGIC,
+            sizeof(magic)) != 0)
+    {
+        ereport(ERROR, (errmsg("unsupported BM25v metadata extension magic")));
+    }
+
+    {
+        uint8_t directory_header[
+            PSQL_BM25S_BM25V_SECTION_DIRECTORY_HEADER_BYTES
+        ];
+        uint64_t section_count;
+        uint64_t records_offset;
+        uint64_t total_bytes;
+        uint64_t expected_records_bytes;
+
+        psql_bm25s_bm25v_read_index_range(
+            indexRelation,
+            directory,
+            extension_global_offset,
+            PSQL_BM25S_BM25V_SECTION_DIRECTORY_HEADER_BYTES,
+            directory_header
+        );
+        if (
+            psql_bm25s_bm25v_read_u32_le(directory_header + 8) !=
+                PSQL_BM25S_BM25V_SECTION_DIRECTORY_VERSION ||
+            psql_bm25s_bm25v_read_u32_le(directory_header + 12) !=
+                PSQL_BM25S_BM25V_SECTION_DIRECTORY_HEADER_BYTES ||
+            psql_bm25s_bm25v_read_u32_le(directory_header + 16) !=
+                PSQL_BM25S_BM25V_SECTION_DIRECTORY_RECORD_BYTES)
+        {
+            ereport(
+                ERROR,
+                (errmsg("unsupported BM25v section directory version/header"))
+            );
+        }
+        section_count = psql_bm25s_bm25v_read_u32_le(directory_header + 20);
+        records_offset = psql_bm25s_bm25v_read_u64_le(directory_header + 24);
+        total_bytes = psql_bm25s_bm25v_read_u64_le(directory_header + 32);
+        if (records_offset != PSQL_BM25S_BM25V_SECTION_DIRECTORY_HEADER_BYTES ||
+            total_bytes != segment->shard_forest_metadata_bytes -
+                extension_offset ||
+            !psql_bm25s_bm25v_mul_u64(
+                section_count,
+                PSQL_BM25S_BM25V_SECTION_DIRECTORY_RECORD_BYTES,
+                &expected_records_bytes) ||
+            !psql_bm25s_bm25v_range_valid(
+                total_bytes,
+                records_offset,
+                expected_records_bytes))
+        {
+            ereport(ERROR, (errmsg("BM25v section directory range is invalid")));
+        }
+
+        for (uint64_t index = 0; index < section_count; index++)
+        {
+            uint8_t record[PSQL_BM25S_BM25V_SECTION_DIRECTORY_RECORD_BYTES];
+            uint64_t section_offset;
+            uint64_t section_bytes;
+            uint64_t section_global_offset;
+
+            psql_bm25s_bm25v_read_index_range(
+                indexRelation,
+                directory,
+                extension_global_offset + records_offset +
+                    index * PSQL_BM25S_BM25V_SECTION_DIRECTORY_RECORD_BYTES,
+                PSQL_BM25S_BM25V_SECTION_DIRECTORY_RECORD_BYTES,
+                record
+            );
+            if (memcmp(record, tag, sizeof(magic)) != 0)
+            {
+                continue;
+            }
+            section_offset = psql_bm25s_bm25v_read_u64_le(record + 8);
+            section_bytes = psql_bm25s_bm25v_read_u64_le(record + 16);
+            if (!psql_bm25s_bm25v_range_valid(
+                    segment->shard_forest_metadata_bytes,
+                    section_offset,
+                    section_bytes) ||
+                !psql_bm25s_bm25v_add_u64(
+                    segment->shard_forest_metadata_offset,
+                    section_offset,
+                    &section_global_offset))
+            {
+                ereport(ERROR, (errmsg("BM25v section range is invalid")));
+            }
+            *section_global_offset_out = section_global_offset;
+            *section_bytes_out = section_bytes;
+            return true;
+        }
+    }
+    return false;
+}
+
+static float *
+psql_bm25s_bm25v_read_index_score_table(
+    Relation indexRelation,
+    const psql_bm25s_bm25v_index_directory_page *directory,
+    const psql_bm25s_bm25v_segment_view *segment
+)
+{
+    uint64_t section_global_offset;
+    uint64_t section_bytes;
+    uint64_t score_count;
+    uint64_t scores_offset;
+    uint64_t total_bytes;
+    uint64_t score_bytes;
+    uint64_t scores_end;
+    uint8_t *metadata;
+    float *row_scores;
+
+    if (!psql_bm25s_bm25v_locate_index_shard_forest_section(
+            indexRelation,
+            directory,
+            segment,
+            PSQL_BM25S_BM25V_SCORE_TABLE_MAGIC,
+            &section_global_offset,
+            &section_bytes))
+    {
+        ereport(ERROR, (errmsg("BM25v generation has no BM25VS1 score table")));
+    }
+    metadata = psql_bm25s_bm25v_read_index_range_alloc(
+        indexRelation,
+        directory,
+        section_global_offset,
+        section_bytes,
+        "BM25v score table metadata"
+    );
+    score_count = psql_bm25s_bm25v_validate_score_table_metadata(
+        metadata,
+        0,
+        section_bytes
+    );
+    if (score_count != segment->base_records)
+    {
+        ereport(ERROR, (errmsg("BM25v score table count mismatch")));
+    }
+    scores_offset = psql_bm25s_bm25v_read_u64_le(metadata + 24);
+    total_bytes = psql_bm25s_bm25v_read_u64_le(metadata + 32);
+    if (!psql_bm25s_bm25v_mul_u64(score_count, sizeof(float), &score_bytes) ||
+        !psql_bm25s_bm25v_add_u64(scores_offset, score_bytes, &scores_end) ||
+        scores_end != total_bytes)
+    {
+        ereport(ERROR, (errmsg("BM25v score table payload is invalid")));
+    }
+    row_scores = palloc(psql_bm25s_bm25v_alloc_size(
+        score_bytes,
+        "BM25v row scores"
+    ));
+    memcpy(row_scores, metadata + scores_offset, score_bytes);
+    pfree(metadata);
+    return row_scores;
+}
+
 static float *
 psql_bm25s_bm25v_read_lexical_node_upper(
     Relation indexRelation,
@@ -5186,8 +5687,6 @@ psql_bm25s_bm25v_read_lexical_node_upper(
     uint64_t node_count
 )
 {
-    uint8_t header[PSQL_BM25S_BM25V_SHARD_FOREST_HEADER_BYTES];
-    uint64_t lexical_upper_offset;
     uint64_t lexical_upper_bytes;
     uint64_t lexical_upper_global_offset;
     uint64_t field_term_count;
@@ -5258,44 +5757,15 @@ psql_bm25s_bm25v_read_lexical_node_upper(
         return node_upper;
     }
 
-    if (!psql_bm25s_bm25v_has_shard_forest_metadata(segment))
-    {
-        ereport(ERROR, (errmsg("BM25v lexical fused query requires BM25VF1")));
-    }
-    if (segment->shard_forest_metadata_bytes <
-        PSQL_BM25S_BM25V_SHARD_FOREST_HEADER_BYTES)
-    {
-        ereport(ERROR, (errmsg("BM25v shard forest metadata is too small")));
-    }
-
-    psql_bm25s_bm25v_read_index_range(
-        indexRelation,
-        directory,
-        segment->shard_forest_metadata_offset,
-        PSQL_BM25S_BM25V_SHARD_FOREST_HEADER_BYTES,
-        header
-    );
-    lexical_upper_offset = psql_bm25s_bm25v_read_u64_le(header + 88);
-    if (lexical_upper_offset == 0)
+    if (!psql_bm25s_bm25v_locate_index_shard_forest_section(
+            indexRelation,
+            directory,
+            segment,
+            PSQL_BM25S_BM25V_LEXICAL_UPPER_MAGIC,
+            &lexical_upper_global_offset,
+            &lexical_upper_bytes))
     {
         ereport(ERROR, (errmsg("BM25v generation has no BM25VL1 trailer")));
-    }
-    if (lexical_upper_offset > segment->shard_forest_metadata_bytes)
-    {
-        ereport(ERROR, (errmsg("BM25v lexical upper range is invalid")));
-    }
-    lexical_upper_bytes =
-        segment->shard_forest_metadata_bytes - lexical_upper_offset;
-    if (!psql_bm25s_bm25v_range_valid(
-            segment->shard_forest_metadata_bytes,
-            lexical_upper_offset,
-            lexical_upper_bytes) ||
-        !psql_bm25s_bm25v_add_u64(
-            segment->shard_forest_metadata_offset,
-            lexical_upper_offset,
-            &lexical_upper_global_offset))
-    {
-        ereport(ERROR, (errmsg("BM25v lexical upper range is invalid")));
     }
     metadata = psql_bm25s_bm25v_read_index_range_alloc(
         indexRelation,
@@ -6063,6 +6533,7 @@ psql_bm25s_bm25v_index_query_fused_lexical(PG_FUNCTION_ARGS)
             field_names_array,
             field_weights_array,
             row_scores_array,
+            false,
             bm25_weight,
             vector_weight,
             bm25_pivot,
@@ -6149,6 +6620,7 @@ psql_bm25s_bm25v_index_query_fused_lexical_explain(PG_FUNCTION_ARGS)
             field_names_array,
             field_weights_array,
             row_scores_array,
+            false,
             bm25_weight,
             vector_weight,
             bm25_pivot,
@@ -6158,6 +6630,7 @@ psql_bm25s_bm25v_index_query_fused_lexical_explain(PG_FUNCTION_ARGS)
         state = palloc0(sizeof(*state));
         state->result = *result;
         state->payload_page_count = payload_page_count;
+        state->path = "fused-frontier-lexical-upper";
         pfree(result);
         funcctx->user_fctx = state;
 
@@ -6202,7 +6675,205 @@ psql_bm25s_bm25v_index_query_fused_lexical_explain(PG_FUNCTION_ARGS)
         values[5] = Float4GetDatum(result->frontier_upper);
         values[6] = Float4GetDatum(result->topk_threshold);
         values[7] = CStringGetTextDatum("index-relation");
-        values[8] = CStringGetTextDatum("fused-frontier-lexical-upper");
+        values[8] = CStringGetTextDatum(state->path);
+        values[9] = CStringGetTextDatum(
+            result->bound_certified ?
+            "fused-bound-certified" : "all-nodes-scored"
+        );
+        values[10] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->shards_total,
+            "shards_total"
+        ));
+        values[11] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->node_upper_count,
+            "node_upper_count"
+        ));
+        values[12] = Int32GetDatum((int32) state->payload_page_count);
+
+        state->returned = true;
+        tuple = heap_form_tuple(funcctx->tuple_desc, values, nulls);
+        SRF_RETURN_NEXT(funcctx, HeapTupleGetDatum(tuple));
+    }
+
+    if (state->result.candidates != NULL)
+    {
+        pfree(state->result.candidates);
+    }
+    pfree(state);
+    funcctx->user_fctx = NULL;
+    SRF_RETURN_DONE(funcctx);
+}
+
+Datum
+psql_bm25s_bm25v_index_query_fused_lexical_owned(PG_FUNCTION_ARGS)
+{
+    FuncCallContext *funcctx;
+    psql_bm25s_bm25v_fused_result *result;
+
+    if (SRF_IS_FIRSTCALL())
+    {
+        MemoryContext oldcontext;
+        Oid index_oid = PG_GETARG_OID(0);
+        ArrayType *query_array = PG_GETARG_ARRAYTYPE_P(1);
+        ArrayType *query_terms_array = PG_GETARG_ARRAYTYPE_P(2);
+        ArrayType *field_names_array = PG_GETARG_ARRAYTYPE_P(3);
+        ArrayType *field_weights_array = PG_GETARG_ARRAYTYPE_P(4);
+        float4 bm25_weight = PG_GETARG_FLOAT4(5);
+        float4 vector_weight = PG_GETARG_FLOAT4(6);
+        float4 bm25_pivot = PG_GETARG_FLOAT4(7);
+        int32 k = PG_GETARG_INT32(8);
+
+        funcctx = SRF_FIRSTCALL_INIT();
+        oldcontext = MemoryContextSwitchTo(funcctx->multi_call_memory_ctx);
+        result = psql_bm25s_bm25v_index_query_fused_lexical_result(
+            index_oid,
+            query_array,
+            query_terms_array,
+            field_names_array,
+            field_weights_array,
+            NULL,
+            true,
+            bm25_weight,
+            vector_weight,
+            bm25_pivot,
+            k,
+            NULL
+        );
+        funcctx->user_fctx = result;
+
+        if (get_call_result_type(fcinfo, NULL, &funcctx->tuple_desc) !=
+            TYPEFUNC_COMPOSITE)
+        {
+            ereport(ERROR, (errmsg("could not resolve result record type")));
+        }
+        BlessTupleDesc(funcctx->tuple_desc);
+        MemoryContextSwitchTo(oldcontext);
+    }
+
+    funcctx = SRF_PERCALL_SETUP();
+    result = funcctx->user_fctx;
+    if (result->pos < result->len)
+    {
+        Datum values[6];
+        bool nulls[6] = {false};
+        HeapTuple tuple;
+        size_t pos = result->pos++;
+
+        if (pos > (size_t) PG_INT32_MAX)
+        {
+            ereport(ERROR, (errmsg("BM25v result rank exceeds int4 range")));
+        }
+        values[0] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->candidates[pos].doc_id,
+            "doc_id"
+        ));
+        values[1] = Int32GetDatum((int32) pos + 1);
+        values[2] = Float4GetDatum(result->candidates[pos].score);
+        values[3] = Float4GetDatum(result->frontier_upper);
+        values[4] = Float4GetDatum(result->topk_threshold);
+        values[5] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->generation_id,
+            "generation_id"
+        ));
+        tuple = heap_form_tuple(funcctx->tuple_desc, values, nulls);
+        SRF_RETURN_NEXT(funcctx, HeapTupleGetDatum(tuple));
+    }
+
+    if (result->candidates != NULL)
+    {
+        pfree(result->candidates);
+    }
+    pfree(result);
+    funcctx->user_fctx = NULL;
+    SRF_RETURN_DONE(funcctx);
+}
+
+Datum
+psql_bm25s_bm25v_index_query_fused_lexical_owned_explain(PG_FUNCTION_ARGS)
+{
+    FuncCallContext *funcctx;
+    psql_bm25s_bm25v_fused_state *state;
+
+    if (SRF_IS_FIRSTCALL())
+    {
+        MemoryContext oldcontext;
+        Oid index_oid = PG_GETARG_OID(0);
+        ArrayType *query_array = PG_GETARG_ARRAYTYPE_P(1);
+        ArrayType *query_terms_array = PG_GETARG_ARRAYTYPE_P(2);
+        ArrayType *field_names_array = PG_GETARG_ARRAYTYPE_P(3);
+        ArrayType *field_weights_array = PG_GETARG_ARRAYTYPE_P(4);
+        float4 bm25_weight = PG_GETARG_FLOAT4(5);
+        float4 vector_weight = PG_GETARG_FLOAT4(6);
+        float4 bm25_pivot = PG_GETARG_FLOAT4(7);
+        int32 k = PG_GETARG_INT32(8);
+        uint32 payload_page_count = 0;
+        psql_bm25s_bm25v_fused_result *result;
+
+        funcctx = SRF_FIRSTCALL_INIT();
+        oldcontext = MemoryContextSwitchTo(funcctx->multi_call_memory_ctx);
+        result = psql_bm25s_bm25v_index_query_fused_lexical_result(
+            index_oid,
+            query_array,
+            query_terms_array,
+            field_names_array,
+            field_weights_array,
+            NULL,
+            true,
+            bm25_weight,
+            vector_weight,
+            bm25_pivot,
+            k,
+            &payload_page_count
+        );
+        state = palloc0(sizeof(*state));
+        state->result = *result;
+        state->payload_page_count = payload_page_count;
+        state->path = "fused-frontier-lexical-owned-score";
+        pfree(result);
+        funcctx->user_fctx = state;
+
+        if (get_call_result_type(fcinfo, NULL, &funcctx->tuple_desc) !=
+            TYPEFUNC_COMPOSITE)
+        {
+            ereport(ERROR, (errmsg("could not resolve result record type")));
+        }
+        BlessTupleDesc(funcctx->tuple_desc);
+        MemoryContextSwitchTo(oldcontext);
+    }
+
+    funcctx = SRF_PERCALL_SETUP();
+    state = funcctx->user_fctx;
+    if (!state->returned)
+    {
+        Datum values[13];
+        bool nulls[13] = {false};
+        HeapTuple tuple;
+        psql_bm25s_bm25v_fused_result *result = &state->result;
+
+        values[0] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->generation_id,
+            "generation_id"
+        ));
+        values[1] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->scored_records,
+            "scored_records"
+        ));
+        values[2] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->score_lookups,
+            "score_lookups"
+        ));
+        values[3] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->nodes_popped,
+            "nodes_popped"
+        ));
+        values[4] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->leaves_opened,
+            "leaves_opened"
+        ));
+        values[5] = Float4GetDatum(result->frontier_upper);
+        values[6] = Float4GetDatum(result->topk_threshold);
+        values[7] = CStringGetTextDatum("index-relation");
+        values[8] = CStringGetTextDatum(state->path);
         values[9] = CStringGetTextDatum(
             result->bound_certified ?
             "fused-bound-certified" : "all-nodes-scored"
@@ -7927,6 +8598,7 @@ psql_bm25s_bm25v_index_query_fused_lexical_result(
     ArrayType *field_names_array,
     ArrayType *field_weights_array,
     ArrayType *row_scores_array,
+    bool use_owned_score_table,
     float bm25_weight,
     float vector_weight,
     float bm25_pivot,
@@ -7996,11 +8668,22 @@ psql_bm25s_bm25v_index_query_fused_lexical_result(
         bm25_pivot,
         node_count
     );
-    row_scores = psql_bm25s_bm25v_read_real_array_exact(
-        row_scores_array,
-        segment.base_records,
-        "row_scores"
-    );
+    if (use_owned_score_table)
+    {
+        row_scores = psql_bm25s_bm25v_read_index_score_table(
+            indexRelation,
+            &directory,
+            &segment
+        );
+    }
+    else
+    {
+        row_scores = psql_bm25s_bm25v_read_real_array_exact(
+            row_scores_array,
+            segment.base_records,
+            "row_scores"
+        );
+    }
     result = psql_bm25s_bm25v_scan_index_fused(
         indexRelation,
         &directory,
@@ -8222,6 +8905,7 @@ psql_bm25s_bm25v_index_query_fused_explain(PG_FUNCTION_ARGS)
         state = palloc0(sizeof(*state));
         state->result = *result;
         state->payload_page_count = directory.payload_page_count;
+        state->path = "fused-frontier";
         index_close(indexRelation, AccessShareLock);
         pfree(query);
         pfree(node_bm25_upper);
@@ -8270,7 +8954,7 @@ psql_bm25s_bm25v_index_query_fused_explain(PG_FUNCTION_ARGS)
         values[5] = Float4GetDatum(result->frontier_upper);
         values[6] = Float4GetDatum(result->topk_threshold);
         values[7] = CStringGetTextDatum("index-relation");
-        values[8] = CStringGetTextDatum("fused-frontier");
+        values[8] = CStringGetTextDatum(state->path);
         values[9] = CStringGetTextDatum(
             result->bound_certified ?
             "fused-bound-certified" : "all-nodes-scored"

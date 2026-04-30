@@ -501,18 +501,20 @@ def optional_shard_forest_metadata(
     generation: oracle.QuantizedVectorGeneration,
     args: argparse.Namespace,
     workload_queries: list[oracle.QuerySpec] | None = None,
+    score_query: oracle.QuerySpec | None = None,
 ) -> ShardForestPayload:
     if not args.shard_forest_metadata:
         return ShardForestPayload(b'', None, None)
     if len(generation.base_index.records) < 2:
         raise ValueError('--shard-forest-metadata requires at least 2 docs')
     if args.shard_forest_source == 'vector-hivf':
-        return build_vector_hivf_shard_forest(generation, args)
+        return build_vector_hivf_shard_forest(generation, args, score_query)
     if args.shard_forest_source == 'field-term-family-hivf':
         return build_field_term_family_shard_forest(
             generation,
             args,
             workload_queries,
+            score_query,
         )
     return ShardForestPayload(
         pgdiag.build_shard_forest_metadata(generation),
@@ -541,6 +543,7 @@ def build_shard_forest_from_partitions(
     args: argparse.Namespace,
     layout_metadata: dict[str, Any],
     source: str,
+    score_query: oracle.QuerySpec | None = None,
 ) -> ShardForestPayload:
     records = list(generation.base_index.records)
     dimensions = generation.base_index.dimensions
@@ -618,6 +621,7 @@ def build_shard_forest_from_partitions(
         **layout_metadata,
     }
     lexical_upper_metadata = b''
+    score_table_metadata = b''
     if args.index_fused_diagnostic:
         ordered_records = [records[index] for index in record_order]
         stats = oracle.build_bm25_stats(
@@ -636,11 +640,21 @@ def build_shard_forest_from_partitions(
         layout_payload['lexical_upper_metadata_bytes'] = len(
             lexical_upper_metadata
         )
+        if score_query is not None:
+            score_table_metadata = segment_format.pack_score_table_metadata(
+                fused_row_scores_for_query(generation, score_query, record_order)[
+                    0
+                ]
+            )
+            layout_payload['score_table_metadata_bytes'] = len(
+                score_table_metadata
+            )
     metadata = segment_format.pack_shard_forest_metadata(
         shard_payloads,
         len(records),
         layout_metadata=layout_payload,
         lexical_upper_metadata=lexical_upper_metadata,
+        score_table_metadata=score_table_metadata,
     )
     return ShardForestPayload(
         metadata,
@@ -660,6 +674,7 @@ def build_shard_forest_from_partitions(
 def build_vector_hivf_shard_forest(
     generation: oracle.QuantizedVectorGeneration,
     args: argparse.Namespace,
+    score_query: oracle.QuerySpec | None = None,
 ) -> ShardForestPayload:
     records = list(generation.base_index.records)
     docs = [record.doc for record in records]
@@ -751,6 +766,7 @@ def build_vector_hivf_shard_forest(
         'smallest_shard': min(shard_sizes) if shard_sizes else 0,
     }
     lexical_upper_metadata = b''
+    score_table_metadata = b''
     if args.index_fused_diagnostic:
         ordered_records = [records[index] for index in record_order]
         stats = oracle.build_bm25_stats(
@@ -769,11 +785,21 @@ def build_vector_hivf_shard_forest(
         layout_metadata['lexical_upper_metadata_bytes'] = len(
             lexical_upper_metadata
         )
+        if score_query is not None:
+            score_table_metadata = segment_format.pack_score_table_metadata(
+                fused_row_scores_for_query(generation, score_query, record_order)[
+                    0
+                ]
+            )
+            layout_metadata['score_table_metadata_bytes'] = len(
+                score_table_metadata
+            )
     metadata = segment_format.pack_shard_forest_metadata(
         shard_payloads,
         len(records),
         layout_metadata=layout_metadata,
         lexical_upper_metadata=lexical_upper_metadata,
+        score_table_metadata=score_table_metadata,
     )
     return ShardForestPayload(
         metadata,
@@ -794,6 +820,7 @@ def build_field_term_family_shard_forest(
     generation: oracle.QuantizedVectorGeneration,
     args: argparse.Namespace,
     workload_queries: list[oracle.QuerySpec] | None,
+    score_query: oracle.QuerySpec | None = None,
 ) -> ShardForestPayload:
     docs = [record.doc for record in generation.base_index.records]
     stats = oracle.build_bm25_stats(docs)
@@ -859,6 +886,7 @@ def build_field_term_family_shard_forest(
         args,
         layout_metadata,
         'field_term_family_hivf',
+        score_query,
     )
 
 
@@ -1382,18 +1410,12 @@ def fused_upper_model_summary(
     }
 
 
-def build_fused_diagnostic_payload(
-    segment_path: Path,
+def fused_row_scores_for_query(
     generation: oracle.QuantizedVectorGeneration,
     query: oracle.QuerySpec,
     record_order: list[int] | None,
-    workload_queries: list[oracle.QuerySpec],
-    args: argparse.Namespace,
-) -> FusedDiagnosticPayload | None:
+) -> tuple[list[float], list[float], list[tuple[float, int]]]:
     records = ordered_generation_records(generation, record_order)
-    if not records:
-        return None
-
     stats = oracle.build_bm25_stats([record.doc for record in records])
     lexical_enabled = oracle.has_lexical_component(query)
     vector_enabled = oracle.has_vector_component(query)
@@ -1425,6 +1447,27 @@ def build_fused_diagnostic_payload(
         row_scores.append(float(hit.score))
         bm25_upper_by_row.append(float(query.bm25_weight * hit.bm25_norm))
         ranked.append((float(hit.score), int(record.doc.doc_id)))
+    return row_scores, bm25_upper_by_row, ranked
+
+
+def build_fused_diagnostic_payload(
+    segment_path: Path,
+    generation: oracle.QuantizedVectorGeneration,
+    query: oracle.QuerySpec,
+    record_order: list[int] | None,
+    workload_queries: list[oracle.QuerySpec],
+    args: argparse.Namespace,
+) -> FusedDiagnosticPayload | None:
+    records = ordered_generation_records(generation, record_order)
+    if not records:
+        return None
+
+    stats = oracle.build_bm25_stats([record.doc for record in records])
+    row_scores, bm25_upper_by_row, ranked = fused_row_scores_for_query(
+        generation,
+        query,
+        record_order,
+    )
 
     exact_node_upper = fused_node_bm25_upper_from_segment(
         segment_path,
@@ -1521,7 +1564,12 @@ def write_synthetic_segment_and_query(
     query = make_query(args.dimensions, args.seed)
     segment_path = root / 'generation.bm25vseg'
     query_path = root / 'query.f32'
-    shard_forest = optional_shard_forest_metadata(generation, args)
+    fused_query = make_vector_only_query('synthetic', query, args.k)
+    shard_forest = optional_shard_forest_metadata(
+        generation,
+        args,
+        score_query=fused_query if args.index_fused_diagnostic else None,
+    )
 
     segment_format.write_generation_segment(
         generation,
@@ -1535,7 +1583,7 @@ def write_synthetic_segment_and_query(
         build_fused_diagnostic_payload(
             segment_path,
             generation,
-            make_vector_only_query('synthetic', query, args.k),
+            fused_query,
             shard_forest.record_order,
             [],
             args,
@@ -1582,7 +1630,12 @@ def write_clustered_synthetic_segment_and_query(
     query = tuple(0.0 for _ in range(args.dimensions))
     segment_path = root / 'generation.bm25vseg'
     query_path = root / 'query.f32'
-    shard_forest = optional_shard_forest_metadata(generation, args)
+    fused_query = make_vector_only_query('near-origin-cluster', query, args.k)
+    shard_forest = optional_shard_forest_metadata(
+        generation,
+        args,
+        score_query=fused_query if args.index_fused_diagnostic else None,
+    )
 
     segment_format.write_generation_segment(
         generation,
@@ -1596,7 +1649,7 @@ def write_clustered_synthetic_segment_and_query(
         build_fused_diagnostic_payload(
             segment_path,
             generation,
-            make_vector_only_query('near-origin-cluster', query, args.k),
+            fused_query,
             shard_forest.record_order,
             [],
             args,
@@ -1652,7 +1705,12 @@ def write_fixture_segment_and_query(
     )
     segment_path = root / 'generation.bm25vseg'
     query_path = root / 'query.f32'
-    shard_forest = optional_shard_forest_metadata(generation, args, queries)
+    shard_forest = optional_shard_forest_metadata(
+        generation,
+        args,
+        queries,
+        query_spec if args.index_fused_diagnostic else None,
+    )
     segment_format.write_generation_segment(
         generation,
         segment_path,
@@ -1823,14 +1881,24 @@ def run_sql(
     index_timings: list[float] = []
     fused_timings: list[float] = []
     fused_lexical_timings: list[float] = []
+    fused_owned_timings: list[float] = []
     last_rows: list[tuple[Any, ...]] = []
     last_bytea_rows: list[tuple[Any, ...]] = []
     last_index_rows: list[tuple[Any, ...]] = []
     last_fused_rows: list[tuple[Any, ...]] = []
     last_fused_lexical_rows: list[tuple[Any, ...]] = []
+    last_fused_owned_rows: list[tuple[Any, ...]] = []
     segment_bytes = segment_path.read_bytes()
     fused_explain: tuple[Any, ...] | None = None
     fused_lexical_explain: tuple[Any, ...] | None = None
+    fused_owned_explain: tuple[Any, ...] | None = None
+    segment_summary = segment_format.segment_file_summary(segment_path)
+    has_owned_score_table = (
+        fused_diagnostic is not None and
+        segment_summary.get('shard_forest_metadata', {}).get(
+            'score_table_metadata'
+        ) is not None
+    )
 
     with psycopg.connect(target) as conn:
         with conn.cursor() as cur:
@@ -2073,6 +2141,41 @@ def run_sql(
                         (time.perf_counter() - started) * 1000.0
                     )
 
+                if has_owned_score_table:
+                    for _ in range(args.repeats):
+                        started = time.perf_counter()
+                        cur.execute(
+                            """
+                            SELECT doc_id, rank, score, generation_id
+                            FROM psql_bm25s_bm25v_index_query_fused_lexical_owned(
+                                'bm25v_index_storage_idx'::regclass,
+                                %s::real[],
+                                %s::text[],
+                                %s::text[],
+                                %s::real[],
+                                %s::real,
+                                %s::real,
+                                %s::real,
+                                %s::int4
+                            )
+                            ORDER BY rank
+                            """,
+                            (
+                                list(query),
+                                list(fused_diagnostic.query_terms),
+                                list(fused_diagnostic.field_names),
+                                list(fused_diagnostic.field_weights),
+                                fused_diagnostic.bm25_weight,
+                                fused_diagnostic.vector_weight,
+                                oracle.DEFAULT_BM25_FIXED_PIVOT,
+                                args.k,
+                            ),
+                        )
+                        last_fused_owned_rows = cur.fetchall()
+                        fused_owned_timings.append(
+                            (time.perf_counter() - started) * 1000.0
+                        )
+
             cur.execute(
                 """
                 SELECT *
@@ -2177,12 +2280,43 @@ def run_sql(
                     ),
                 )
                 fused_lexical_explain = cur.fetchone()
+                if has_owned_score_table:
+                    cur.execute(
+                        """
+                        SELECT *
+                        FROM psql_bm25s_bm25v_index_query_fused_lexical_owned_explain(
+                            'bm25v_index_storage_idx'::regclass,
+                            %s::real[],
+                            %s::text[],
+                            %s::text[],
+                            %s::real[],
+                            %s::real,
+                            %s::real,
+                            %s::real,
+                            %s::int4
+                        )
+                        """,
+                        (
+                            list(query),
+                            list(fused_diagnostic.query_terms),
+                            list(fused_diagnostic.field_names),
+                            list(fused_diagnostic.field_weights),
+                            fused_diagnostic.bm25_weight,
+                            fused_diagnostic.vector_weight,
+                            oracle.DEFAULT_BM25_FIXED_PIVOT,
+                            args.k,
+                        ),
+                    )
+                    fused_owned_explain = cur.fetchone()
 
     fused_result = None
     if fused_diagnostic is not None:
         fused_doc_ids = tuple(int(row[0]) for row in last_fused_rows)
         fused_lexical_doc_ids = tuple(
             int(row[0]) for row in last_fused_lexical_rows
+        )
+        fused_owned_doc_ids = tuple(
+            int(row[0]) for row in last_fused_owned_rows
         )
         fused_result = {
             'candidate_count': len(last_fused_rows),
@@ -2197,11 +2331,24 @@ def run_sql(
             'lexical_matches_explicit_upper': (
                 fused_lexical_doc_ids == fused_doc_ids
             ),
+            'owned_candidate_count': len(last_fused_owned_rows),
+            'owned_doc_ids': list(fused_owned_doc_ids),
+            'owned_exact_match': (
+                fused_owned_doc_ids == fused_diagnostic.expected_doc_ids
+            ),
+            'owned_matches_explicit_upper': fused_owned_doc_ids == fused_doc_ids,
+            'owned_matches_lexical_array': (
+                fused_owned_doc_ids == fused_lexical_doc_ids
+            ),
             'upper_model': fused_diagnostic.upper_model,
             'explain': list(fused_explain) if fused_explain else None,
             'lexical_explain': (
                 list(fused_lexical_explain)
                 if fused_lexical_explain else None
+            ),
+            'owned_explain': (
+                list(fused_owned_explain)
+                if fused_owned_explain else None
             ),
             'mean_ms': (
                 sum(fused_timings) / len(fused_timings)
@@ -2211,8 +2358,13 @@ def run_sql(
                 sum(fused_lexical_timings) / len(fused_lexical_timings)
                 if fused_lexical_timings else 0.0
             ),
+            'owned_mean_ms': (
+                sum(fused_owned_timings) / len(fused_owned_timings)
+                if fused_owned_timings else 0.0
+            ),
             'timings_ms': fused_timings,
             'lexical_timings_ms': fused_lexical_timings,
+            'owned_timings_ms': fused_owned_timings,
             'node_bm25_upper_count': len(fused_diagnostic.node_bm25_upper),
             'row_score_count': len(fused_diagnostic.row_scores),
             'query_terms': list(fused_diagnostic.query_terms),
@@ -2326,11 +2478,20 @@ def main() -> int:
     sql_index_doc_ids = sql_result['index_relation']['doc_ids']
     native_candidates = native['scalar']['mean_candidates']
     fused_result = sql_result.get('index_fused_diagnostic')
+    owned_success = (
+        fused_result is None or
+        not fused_result.get('owned_explain') or (
+            bool(fused_result.get('owned_exact_match')) and
+            bool(fused_result.get('owned_matches_explicit_upper')) and
+            bool(fused_result.get('owned_matches_lexical_array'))
+        )
+    )
     fused_success = (
         fused_result is None or (
             bool(fused_result.get('exact_match')) and
             bool(fused_result.get('lexical_exact_match')) and
             bool(fused_result.get('lexical_matches_explicit_upper')) and
+            owned_success and
             int(
                 fused_result.get('upper_model', {}).get(
                     'bound_violations',

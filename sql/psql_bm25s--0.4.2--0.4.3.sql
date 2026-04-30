@@ -1,5 +1,6 @@
 -- 0.4.3 refreshes the BM25v layout inspection SQL surface so PostgreSQL can
--- expose optional BM25VL1 lexical-upper trailer counters.
+-- expose optional BM25VL1 lexical-upper counters, and adds BM25VD1/BM25VS1
+-- fused diagnostic helpers.
 
 DROP FUNCTION IF EXISTS psql_bm25s_bm25v_segment_layout_inspect(text);
 DROP FUNCTION IF EXISTS psql_bm25s_bm25v_segment_layout_inspect_bytes(bytea);
@@ -129,4 +130,56 @@ RETURNS TABLE(
     payload_pages int4
 )
 AS 'MODULE_PATHNAME', 'psql_bm25s_bm25v_index_query_fused_lexical_explain'
+LANGUAGE C STABLE STRICT PARALLEL UNSAFE;
+
+CREATE FUNCTION psql_bm25s_bm25v_index_query_fused_lexical_owned(
+    index_name regclass,
+    query_vector real[],
+    query_terms text[],
+    field_names text[],
+    field_weights real[],
+    bm25_weight real DEFAULT 1.0,
+    vector_weight real DEFAULT 1.0,
+    bm25_pivot real DEFAULT 8.0,
+    k int4 DEFAULT 10
+)
+RETURNS TABLE(
+    doc_id int8,
+    rank int4,
+    score real,
+    frontier_upper real,
+    topk_threshold real,
+    generation_id int8
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_bm25v_index_query_fused_lexical_owned'
+LANGUAGE C STABLE STRICT PARALLEL UNSAFE;
+
+CREATE FUNCTION psql_bm25s_bm25v_index_query_fused_lexical_owned_explain(
+    index_name regclass,
+    query_vector real[],
+    query_terms text[],
+    field_names text[],
+    field_weights real[],
+    bm25_weight real DEFAULT 1.0,
+    vector_weight real DEFAULT 1.0,
+    bm25_pivot real DEFAULT 8.0,
+    k int4 DEFAULT 10
+)
+RETURNS TABLE(
+    generation_id int8,
+    scored_records int8,
+    score_lookups int8,
+    nodes_popped int8,
+    leaves_opened int8,
+    frontier_upper real,
+    topk_threshold real,
+    path text,
+    certificate_state text,
+    stop_reason text,
+    shards_total int8,
+    node_upper_count int8,
+    payload_pages int4
+)
+AS 'MODULE_PATHNAME',
+   'psql_bm25s_bm25v_index_query_fused_lexical_owned_explain'
 LANGUAGE C STABLE STRICT PARALLEL UNSAFE;
