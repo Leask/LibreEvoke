@@ -1857,6 +1857,36 @@ def explain_compressed_bytes(explain: list[Any] | tuple[Any, ...] | None) -> int
     return int(explain[3])
 
 
+def timing_stats(timings: list[float]) -> dict[str, Any]:
+    if not timings:
+        return {
+            'repeat_count': 0,
+            'mean_ms': 0.0,
+            'median_ms': 0.0,
+            'trimmed_mean_ms': 0.0,
+            'min_ms': 0.0,
+            'max_ms': 0.0,
+        }
+
+    ordered = sorted(timings)
+    count = len(ordered)
+    midpoint = count // 2
+    if count % 2:
+        median = ordered[midpoint]
+    else:
+        median = (ordered[midpoint - 1] + ordered[midpoint]) / 2.0
+    trim = 1 if count >= 5 else 0
+    trimmed = ordered[trim:count - trim] if trim else ordered
+    return {
+        'repeat_count': count,
+        'mean_ms': sum(timings) / count,
+        'median_ms': median,
+        'trimmed_mean_ms': sum(trimmed) / len(trimmed),
+        'min_ms': ordered[0],
+        'max_ms': ordered[-1],
+    }
+
+
 def selector_quality_summary(sql_result: dict[str, Any]) -> dict[str, Any]:
     file_explain = sql_result['file']['explain']
     bytea_explain = sql_result['bytea']['explain']
@@ -2547,23 +2577,32 @@ def run_sql(
                 sum(fused_timings) / len(fused_timings)
                 if fused_timings else 0.0
             ),
+            'timing_stats': timing_stats(fused_timings),
             'lexical_mean_ms': (
                 sum(fused_lexical_timings) / len(fused_lexical_timings)
                 if fused_lexical_timings else 0.0
             ),
+            'lexical_timing_stats': timing_stats(fused_lexical_timings),
             'owned_mean_ms': (
                 sum(fused_owned_timings) / len(fused_owned_timings)
                 if fused_owned_timings else 0.0
             ),
+            'owned_timing_stats': timing_stats(fused_owned_timings),
             'lexical_row_owned_mean_ms': (
                 sum(fused_lexical_row_owned_timings) /
                 len(fused_lexical_row_owned_timings)
                 if fused_lexical_row_owned_timings else 0.0
             ),
+            'lexical_row_owned_timing_stats': timing_stats(
+                fused_lexical_row_owned_timings
+            ),
             'vector_owned_mean_ms': (
                 sum(fused_vector_owned_timings) /
                 len(fused_vector_owned_timings)
                 if fused_vector_owned_timings else 0.0
+            ),
+            'vector_owned_timing_stats': timing_stats(
+                fused_vector_owned_timings
             ),
             'timings_ms': fused_timings,
             'lexical_timings_ms': fused_lexical_timings,
@@ -2594,6 +2633,7 @@ def run_sql(
                 sum(bytea_timings) / len(bytea_timings)
                 if bytea_timings else 0.0
             ),
+            'timing_stats': timing_stats(bytea_timings),
             'timings_ms': bytea_timings,
         },
         'file': {
@@ -2606,6 +2646,7 @@ def run_sql(
             ),
             'block_pruning': block_pruning_summary(explain),
             'mean_ms': sum(timings) / len(timings) if timings else 0.0,
+            'timing_stats': timing_stats(timings),
             'timings_ms': timings,
         },
         'index_relation': {
@@ -2623,6 +2664,7 @@ def run_sql(
                 sum(index_timings) / len(index_timings)
                 if index_timings else 0.0
             ),
+            'timing_stats': timing_stats(index_timings),
             'timings_ms': index_timings,
         },
         'index_fused_diagnostic': fused_result,

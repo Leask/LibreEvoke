@@ -305,6 +305,10 @@ Current implementation status:
   scanned all `256` shards, so the next measured bottleneck is selector,
   frontier, vector payload, and label/directory shape rather than row-score
   materialization itself;
+- benchmark JSON now records timing arrays plus per-path timing summaries with
+  mean, median, trimmed mean, min, max, and repeat count. Mean remains for
+  backward compatibility, but median and trimmed mean should be preferred when
+  the development machine is under visible load;
 - `scripts/benchmark_bm25v_hivf_hybrid.py` now reports the storage footprint of
   exact per-node lexical upper metadata. The current
   `bm25v-hivf-hybrid-scifact-bge-m3-500-lexical-upper-metadata-current.json`
