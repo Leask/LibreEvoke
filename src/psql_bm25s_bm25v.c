@@ -89,6 +89,9 @@ PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_fused_lexical_row_owned_explain
 #define PSQL_BM25S_BM25V_LEXICAL_ROW_VERSION UINT32_C(2)
 #define PSQL_BM25S_BM25V_LEXICAL_ROW_DENSE_MAX_BYTES \
     UINT64_C(67108864)
+#define PSQL_BM25S_BM25V_VECTOR_DENSE_MAX_CODE_BYTES \
+    UINT64_C(67108864)
+#define PSQL_BM25S_BM25V_SCORE_SOURCE_PAYLOAD_CACHE_SLOTS 8
 #define PSQL_BM25S_BM25V_SECTION_DIRECTORY_MAGIC "BM25VD1"
 #define PSQL_BM25S_BM25V_SECTION_DIRECTORY_HEADER_BYTES UINT32_C(64)
 #define PSQL_BM25S_BM25V_SECTION_DIRECTORY_RECORD_BYTES UINT32_C(32)
@@ -388,6 +391,8 @@ typedef struct psql_bm25s_bm25v_score_source
     uint32_t code_bytes_per_record;
     float vector_weight;
     const float *query;
+    float *vector_dense_scores;
+    uint64_t vector_dense_score_count;
     float *mins;
     float *steps;
     uint8_t *row_code;
@@ -404,10 +409,18 @@ typedef struct psql_bm25s_bm25v_score_source
     uint64_t lexical_row_dense_score_count;
     float bm25_weight;
     float bm25_pivot;
-    uint8_t *cached_payload_page;
-    uint64_t cached_page_index;
-    uint64_t cached_page_used_bytes;
-    bool has_cached_page;
+    uint8_t *cached_payload_pages[
+        PSQL_BM25S_BM25V_SCORE_SOURCE_PAYLOAD_CACHE_SLOTS
+    ];
+    uint64_t cached_page_indexes[
+        PSQL_BM25S_BM25V_SCORE_SOURCE_PAYLOAD_CACHE_SLOTS
+    ];
+    uint64_t cached_page_used_bytes[
+        PSQL_BM25S_BM25V_SCORE_SOURCE_PAYLOAD_CACHE_SLOTS
+    ];
+    bool has_cached_pages[
+        PSQL_BM25S_BM25V_SCORE_SOURCE_PAYLOAD_CACHE_SLOTS
+    ];
 } psql_bm25s_bm25v_score_source;
 
 static void
@@ -6379,6 +6392,11 @@ psql_bm25s_bm25v_score_source_build_lexical_row_dense_scores(
 );
 
 static void
+psql_bm25s_bm25v_score_source_build_vector_dense_scores(
+    psql_bm25s_bm25v_score_source *source
+);
+
+static void
 psql_bm25s_bm25v_score_source_init_lexical_row_vector(
     psql_bm25s_bm25v_score_source *source,
     Relation indexRelation,
@@ -6413,6 +6431,8 @@ psql_bm25s_bm25v_score_source_init_lexical_row_vector(
     source->kind = PSQL_BM25S_BM25V_SCORE_SOURCE_LEXICAL_ROW_VECTOR;
     source->bm25_weight = bm25_weight;
     source->bm25_pivot = bm25_pivot;
+
+    psql_bm25s_bm25v_score_source_build_vector_dense_scores(source);
 
     if (!isfinite(bm25_weight))
     {
@@ -6589,6 +6609,11 @@ psql_bm25s_bm25v_score_source_finish(
         pfree(source->row_code);
         source->row_code = NULL;
     }
+    if (source->vector_dense_scores != NULL)
+    {
+        pfree(source->vector_dense_scores);
+        source->vector_dense_scores = NULL;
+    }
     if (source->lexical_row_metadata != NULL)
     {
         pfree(source->lexical_row_metadata);
@@ -6615,17 +6640,23 @@ psql_bm25s_bm25v_score_source_finish(
         pfree(source->lexical_row_queries);
         source->lexical_row_queries = NULL;
     }
-    if (source->cached_payload_page != NULL)
+    for (int index = 0;
+         index < PSQL_BM25S_BM25V_SCORE_SOURCE_PAYLOAD_CACHE_SLOTS;
+         index++)
     {
-        pfree(source->cached_payload_page);
-        source->cached_payload_page = NULL;
+        if (source->cached_payload_pages[index] != NULL)
+        {
+            pfree(source->cached_payload_pages[index]);
+            source->cached_payload_pages[index] = NULL;
+        }
     }
 }
 
 static void
 psql_bm25s_bm25v_score_source_load_payload_page(
     psql_bm25s_bm25v_score_source *source,
-    uint64_t page_index_u64
+    uint64_t page_index_u64,
+    int cache_slot
 )
 {
     Size payload_capacity = psql_bm25s_bm25v_payload_capacity();
@@ -6641,9 +6672,9 @@ psql_bm25s_bm25v_score_source_load_payload_page(
         ereport(ERROR, (errmsg("BM25v score table references no page")));
     }
     page_index = (uint32) page_index_u64;
-    if (source->cached_payload_page == NULL)
+    if (source->cached_payload_pages[cache_slot] == NULL)
     {
-        source->cached_payload_page = palloc(payload_capacity);
+        source->cached_payload_pages[cache_slot] = palloc(payload_capacity);
     }
 
     buffer = ReadBufferExtended(
@@ -6670,11 +6701,39 @@ psql_bm25s_bm25v_score_source_load_payload_page(
     }
     payload_data = (const char *) PageGetContents(page) +
         MAXALIGN(sizeof(payload_header));
-    memcpy(source->cached_payload_page, payload_data, payload_header.used_bytes);
-    source->cached_page_index = page_index_u64;
-    source->cached_page_used_bytes = payload_header.used_bytes;
-    source->has_cached_page = true;
+    memcpy(
+        source->cached_payload_pages[cache_slot],
+        payload_data,
+        payload_header.used_bytes
+    );
+    source->cached_page_indexes[cache_slot] = page_index_u64;
+    source->cached_page_used_bytes[cache_slot] = payload_header.used_bytes;
+    source->has_cached_pages[cache_slot] = true;
     UnlockReleaseBuffer(buffer);
+}
+
+static uint8_t *
+psql_bm25s_bm25v_score_source_get_payload_page(
+    psql_bm25s_bm25v_score_source *source,
+    uint64_t page_index,
+    uint64_t *used_bytes_out
+)
+{
+    int cache_slot = (int) (
+        page_index % PSQL_BM25S_BM25V_SCORE_SOURCE_PAYLOAD_CACHE_SLOTS
+    );
+
+    if (!source->has_cached_pages[cache_slot] ||
+        source->cached_page_indexes[cache_slot] != page_index)
+    {
+        psql_bm25s_bm25v_score_source_load_payload_page(
+            source,
+            page_index,
+            cache_slot
+        );
+    }
+    *used_bytes_out = source->cached_page_used_bytes[cache_slot];
+    return source->cached_payload_pages[cache_slot];
 }
 
 static void
@@ -6688,6 +6747,8 @@ psql_bm25s_bm25v_score_source_read_cached(
     Size payload_capacity = psql_bm25s_bm25v_payload_capacity();
     uint64_t page_index;
     uint64_t page_offset;
+    uint64_t page_used_bytes;
+    const uint8_t *payload_page;
 
     if (!psql_bm25s_bm25v_range_valid(
             source->directory->segment_total_bytes,
@@ -6713,15 +6774,16 @@ psql_bm25s_bm25v_score_source_read_cached(
         );
         return;
     }
-    if (!source->has_cached_page || source->cached_page_index != page_index)
-    {
-        psql_bm25s_bm25v_score_source_load_payload_page(source, page_index);
-    }
-    if (page_offset + length > source->cached_page_used_bytes)
+    payload_page = psql_bm25s_bm25v_score_source_get_payload_page(
+        source,
+        page_index,
+        &page_used_bytes
+    );
+    if (page_offset + length > page_used_bytes)
     {
         ereport(ERROR, (errmsg("BM25v score source range exceeds page")));
     }
-    memcpy(dest, source->cached_payload_page + page_offset, length);
+    memcpy(dest, payload_page + page_offset, length);
 }
 
 static uint64_t
@@ -6929,6 +6991,65 @@ psql_bm25s_bm25v_score_source_build_lexical_row_dense_scores(
     }
 }
 
+static void
+psql_bm25s_bm25v_score_source_build_vector_dense_scores(
+    psql_bm25s_bm25v_score_source *source
+)
+{
+    uint64_t code_bytes;
+    uint64_t score_bytes;
+    uint8_t *codes;
+
+    if (source->vector_weight == 0.0f)
+    {
+        return;
+    }
+    if (!psql_bm25s_bm25v_mul_u64(
+            source->score_count,
+            source->code_bytes_per_record,
+            &code_bytes) ||
+        !psql_bm25s_bm25v_mul_u64(
+            source->score_count,
+            sizeof(float),
+            &score_bytes) ||
+        code_bytes > PSQL_BM25S_BM25V_VECTOR_DENSE_MAX_CODE_BYTES ||
+        score_bytes > PSQL_BM25S_BM25V_LEXICAL_ROW_DENSE_MAX_BYTES)
+    {
+        return;
+    }
+    codes = palloc(psql_bm25s_bm25v_alloc_size(
+        code_bytes,
+        "BM25v dense vector codes"
+    ));
+    source->vector_dense_scores = palloc(psql_bm25s_bm25v_alloc_size(
+        score_bytes,
+        "BM25v dense vector scores"
+    ));
+    source->vector_dense_score_count = source->score_count;
+    psql_bm25s_bm25v_read_index_range(
+        source->indexRelation,
+        source->directory,
+        source->codes_offset,
+        code_bytes,
+        codes
+    );
+    for (uint64_t row = 0; row < source->score_count; row++)
+    {
+        const uint8_t *row_code = codes + (row * source->code_bytes_per_record);
+        float distance = psql_bm25s_bm25v_l2_code(
+            row_code,
+            source->mins,
+            source->steps,
+            source->query,
+            source->dimensions
+        );
+
+        source->vector_dense_scores[row] = source->vector_weight *
+            psql_bm25s_bm25v_fixed_vector_norm_l2(distance);
+    }
+    pfree(codes);
+}
+
 static float
 psql_bm25s_bm25v_score_source_lookup_vector_l2(
     psql_bm25s_bm25v_score_source *source,
@@ -6942,6 +7063,14 @@ psql_bm25s_bm25v_score_source_lookup_vector_l2(
     if (source->vector_weight == 0.0f)
     {
         return 0.0f;
+    }
+    if (source->vector_dense_scores != NULL)
+    {
+        if (row >= source->vector_dense_score_count)
+        {
+            ereport(ERROR, (errmsg("BM25v vector dense score is invalid")));
+        }
+        return source->vector_dense_scores[row];
     }
     if (!psql_bm25s_bm25v_mul_u64(
             row,
@@ -7030,6 +7159,8 @@ psql_bm25s_bm25v_score_source_lookup(
         uint64_t score_offset;
         uint64_t page_index;
         uint64_t page_offset;
+        uint64_t page_used_bytes;
+        const uint8_t *payload_page;
 
         if (!psql_bm25s_bm25v_mul_u64(row, sizeof(float), &row_bytes) ||
             !psql_bm25s_bm25v_add_u64(
@@ -7052,19 +7183,16 @@ psql_bm25s_bm25v_score_source_lookup(
             );
             return score;
         }
-        if (!source->has_cached_page ||
-            source->cached_page_index != page_index)
-        {
-            psql_bm25s_bm25v_score_source_load_payload_page(
-                source,
-                page_index
-            );
-        }
-        if (page_offset + sizeof(float) > source->cached_page_used_bytes)
+        payload_page = psql_bm25s_bm25v_score_source_get_payload_page(
+            source,
+            page_index,
+            &page_used_bytes
+        );
+        if (page_offset + sizeof(float) > page_used_bytes)
         {
             ereport(ERROR, (errmsg("BM25v score source range exceeds page")));
         }
-        memcpy(&score, source->cached_payload_page + page_offset, sizeof(score));
+        memcpy(&score, payload_page + page_offset, sizeof(score));
         return score;
     }
     if (source->kind == PSQL_BM25S_BM25V_SCORE_SOURCE_VECTOR_L2)

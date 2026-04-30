@@ -1103,6 +1103,11 @@ Recommended deliverables:
     for O(1) candidate lookup, and larger generations retain exact
     per-posting-list binary search to avoid unbounded workspace growth
     (implemented)
+55. Query-local vector scheduling for lexical-row fused diagnostics: bounded
+    generations precompute exact fixed-normalized vector scores from stored
+    quantized codes, larger generations keep on-demand vector-code lookup, and
+    index-backed score sources use a small direct-mapped payload-page cache
+    instead of a single cached page (implemented)
 
 The first benchmark should prove:
 

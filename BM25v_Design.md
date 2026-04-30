@@ -1482,6 +1482,18 @@ certificate source.
   binary search instead of allocating unbounded workspace. The remaining
   storage work is dictionary design for large vocabularies, not executor
   ownership.
+- Add bounded query-local vector score caching for the lexical-row fused path.
+  When the generation's quantized code payload is under the dense-code budget,
+  query setup reads the code payload once, computes exact fixed-normalized
+  vector scores into a dense `float4` array, and lets frontier candidate lookup
+  reuse those scores. Larger generations keep the previous on-demand row-code
+  lookup. This is intended to remove random payload-page reads in the current
+  medium fixture without changing vector ranking semantics.
+- Replace the score source's single payload-page cache with a bounded
+  direct-mapped payload cache. This keeps index-backed score-table and posting
+  reads exact, but reduces avoidable buffer reads when the frontier alternates
+  across a small set of payload pages. The cache is intentionally tiny and
+  query-local; it is not a shared generation cache.
 - Validate planner behavior.
 
 ## Open Questions
