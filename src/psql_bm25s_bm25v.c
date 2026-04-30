@@ -87,6 +87,8 @@ PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_fused_lexical_row_owned_explain
     PSQL_BM25S_BM25V_LEXICAL_UPPER_FIELD_TERM_BYTES
 #define PSQL_BM25S_BM25V_LEXICAL_ROW_POSTING_BYTES UINT32_C(0)
 #define PSQL_BM25S_BM25V_LEXICAL_ROW_VERSION UINT32_C(2)
+#define PSQL_BM25S_BM25V_LEXICAL_ROW_DENSE_MAX_BYTES \
+    UINT64_C(67108864)
 #define PSQL_BM25S_BM25V_SECTION_DIRECTORY_MAGIC "BM25VD1"
 #define PSQL_BM25S_BM25V_SECTION_DIRECTORY_HEADER_BYTES UINT32_C(64)
 #define PSQL_BM25S_BM25V_SECTION_DIRECTORY_RECORD_BYTES UINT32_C(32)
@@ -351,6 +353,7 @@ typedef struct psql_bm25s_bm25v_fused_state
 
 typedef struct psql_bm25s_bm25v_lexical_row_query_posting
 {
+    uint64_t posting_offset;
     uint32_t *row_ids;
     float *scores;
     uint64_t posting_count;
@@ -397,6 +400,8 @@ typedef struct psql_bm25s_bm25v_score_source
     uint64_t lexical_row_postings_global_end;
     psql_bm25s_bm25v_lexical_row_query_posting *lexical_row_queries;
     int lexical_row_query_count;
+    float *lexical_row_dense_scores;
+    uint64_t lexical_row_dense_score_count;
     float bm25_weight;
     float bm25_pivot;
     uint8_t *cached_payload_page;
@@ -6369,6 +6374,11 @@ psql_bm25s_bm25v_score_source_decode_lexical_row_postings(
 );
 
 static void
+psql_bm25s_bm25v_score_source_build_lexical_row_dense_scores(
+    psql_bm25s_bm25v_score_source *source
+);
+
+static void
 psql_bm25s_bm25v_score_source_init_lexical_row_vector(
     psql_bm25s_bm25v_score_source *source,
     Relation indexRelation,
@@ -6513,6 +6523,35 @@ psql_bm25s_bm25v_score_source_init_lexical_row_vector(
                     &posting_offset,
                     &posting_count_for_term))
             {
+                bool merged_query = false;
+
+                for (int query_index = 0;
+                     query_index < source->lexical_row_query_count;
+                     query_index++)
+                {
+                    psql_bm25s_bm25v_lexical_row_query_posting *query =
+                        source->lexical_row_queries + query_index;
+
+                    if (query->posting_offset == posting_offset &&
+                        query->posting_count == posting_count_for_term)
+                    {
+                        query->field_weight += field_weights[field_index];
+                        if (!isfinite(query->field_weight))
+                        {
+                            ereport(
+                                ERROR,
+                                (errmsg("field_weights sum must be finite"))
+                            );
+                        }
+                        merged_query = true;
+                        break;
+                    }
+                }
+                if (merged_query)
+                {
+                    pfree(label);
+                    continue;
+                }
                 psql_bm25s_bm25v_score_source_decode_lexical_row_postings(
                     source,
                     posting_offset,
@@ -6527,6 +6566,7 @@ psql_bm25s_bm25v_score_source_init_lexical_row_vector(
         }
     }
     psql_bm25s_bm25v_free_cstrings(field_prefixes, field_count);
+    psql_bm25s_bm25v_score_source_build_lexical_row_dense_scores(source);
 }
 
 static void
@@ -6553,6 +6593,11 @@ psql_bm25s_bm25v_score_source_finish(
     {
         pfree(source->lexical_row_metadata);
         source->lexical_row_metadata = NULL;
+    }
+    if (source->lexical_row_dense_scores != NULL)
+    {
+        pfree(source->lexical_row_dense_scores);
+        source->lexical_row_dense_scores = NULL;
     }
     if (source->lexical_row_queries != NULL)
     {
@@ -6738,6 +6783,7 @@ psql_bm25s_bm25v_score_source_decode_lexical_row_postings(
     uint64_t previous_row_id = 0;
     bool have_previous_row = false;
 
+    query->posting_offset = posting_offset;
     query->posting_count = posting_count;
     query->field_weight = field_weight;
     if (posting_count == 0)
@@ -6826,6 +6872,60 @@ psql_bm25s_bm25v_score_source_decode_lexical_row_postings(
         query->scores[index] = contribution;
         previous_row_id = row_id;
         have_previous_row = true;
+    }
+}
+
+static void
+psql_bm25s_bm25v_score_source_build_lexical_row_dense_scores(
+    psql_bm25s_bm25v_score_source *source
+)
+{
+    uint64_t score_bytes;
+
+    if (source->lexical_row_query_count == 0)
+    {
+        return;
+    }
+    if (!psql_bm25s_bm25v_mul_u64(
+            source->score_count,
+            sizeof(float),
+            &score_bytes) ||
+        score_bytes > PSQL_BM25S_BM25V_LEXICAL_ROW_DENSE_MAX_BYTES)
+    {
+        return;
+    }
+    source->lexical_row_dense_scores = palloc0(psql_bm25s_bm25v_alloc_size(
+        score_bytes,
+        "lexical row dense scores"
+    ));
+    source->lexical_row_dense_score_count = source->score_count;
+    for (int query_index = 0;
+         query_index < source->lexical_row_query_count;
+         query_index++)
+    {
+        psql_bm25s_bm25v_lexical_row_query_posting *query =
+            source->lexical_row_queries + query_index;
+
+        for (uint64_t posting_index = 0;
+             posting_index < query->posting_count;
+             posting_index++)
+        {
+            uint32_t row_id = query->row_ids[posting_index];
+
+            source->lexical_row_dense_scores[row_id] +=
+                query->field_weight * query->scores[posting_index];
+        }
+        if (query->row_ids != NULL)
+        {
+            pfree(query->row_ids);
+            query->row_ids = NULL;
+        }
+        if (query->scores != NULL)
+        {
+            pfree(query->scores);
+            query->scores = NULL;
+        }
+        query->posting_count = 0;
     }
 }
 
@@ -6976,13 +7076,24 @@ psql_bm25s_bm25v_score_source_lookup(
         float raw_bm25 = 0.0f;
         float bm25_score;
 
-        for (int index = 0; index < source->lexical_row_query_count; index++)
+        if (source->lexical_row_dense_scores != NULL)
         {
-            raw_bm25 += psql_bm25s_bm25v_score_source_lookup_lexical_row(
-                source,
-                source->lexical_row_queries + index,
-                row
-            );
+            if (row >= source->lexical_row_dense_score_count)
+            {
+                ereport(ERROR, (errmsg("BM25v lexical row score is invalid")));
+            }
+            raw_bm25 = source->lexical_row_dense_scores[row];
+        }
+        else
+        {
+            for (int index = 0; index < source->lexical_row_query_count; index++)
+            {
+                raw_bm25 += psql_bm25s_bm25v_score_source_lookup_lexical_row(
+                    source,
+                    source->lexical_row_queries + index,
+                    row
+                );
+            }
         }
         bm25_score = source->bm25_weight *
             psql_bm25s_bm25v_fixed_bm25_norm(raw_bm25, source->bm25_pivot);

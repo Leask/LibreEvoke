@@ -276,8 +276,11 @@ Current implementation status:
   `BM25VS1`. `BM25VR2` delta-varint encodes row ids but keeps row BM25
   contributions as `float4`, so the C path preserves exact ranking while
   reducing metadata bytes. Query setup keeps only the `BM25VR2` directory and
-  labels in backend memory, then decodes only the selected posting lists into
-  query-local arrays;
+  labels in backend memory, merges duplicate query labels by summing field
+  weights, then decodes only the selected posting lists into query-local score
+  state. Bounded generations fold selected postings into a dense raw-BM25
+  row-score cache for O(1) candidate lookup; larger generations keep the exact
+  per-posting-list binary-search fallback;
 - `scripts/benchmark_bm25v_postgres_segment.py` can now run the same
   index-relation fused-frontier diagnostic with `--index-fused-diagnostic`.
   This flag does not change the default L2 benchmark path. It derives exact
@@ -290,6 +293,18 @@ Current implementation status:
   owned-score fused paths, and records the lexical-row-owned diagnostic beside
   them. The default L2 guard remains unchanged and continues to verify that the
   ordinary vector path is not affected by fused diagnostic work;
+- the current 500-doc SciFact+BGE-M3 diagnostic bridge keeps the default L2
+  guard unchanged while exercising the dense row-score path. A 10-repeat run
+  recorded `lexical_row_metadata_bytes=946766`,
+  `lexical_upper_metadata_bytes=1043694`, certified exact lexical-row-owned
+  top-k, and about `3.23ms` mean lexical-row-owned fused time with the default
+  index-relation L2 guard around `2.65ms`. A medium-plus 5k run recorded
+  `lexical_row_metadata_bytes=5470525`,
+  `lexical_upper_metadata_bytes=7703620`, certified exact lexical-row-owned
+  top-k, and about `9.59ms` mean lexical-row-owned fused time. The 5k layout
+  scanned all `256` shards, so the next measured bottleneck is selector,
+  frontier, vector payload, and label/directory shape rather than row-score
+  materialization itself;
 - `scripts/benchmark_bm25v_hivf_hybrid.py` now reports the storage footprint of
   exact per-node lexical upper metadata. The current
   `bm25v-hivf-hybrid-scifact-bge-m3-500-lexical-upper-metadata-current.json`
@@ -1083,6 +1098,11 @@ Recommended deliverables:
 53. Compressed `BM25VR2` lexical row metadata: row ids are delta-varint encoded,
     row BM25 contributions stay exact `float4`, and query setup decodes only
     selected posting lists into query-local arrays (implemented)
+54. Query-local `BM25VR2` scheduling: duplicate query labels are coalesced
+    before decode, bounded generations build a dense raw-BM25 row-score cache
+    for O(1) candidate lookup, and larger generations retain exact
+    per-posting-list binary search to avoid unbounded workspace growth
+    (implemented)
 
 The first benchmark should prove:
 

@@ -306,8 +306,15 @@ remain exact `float4` values, so compression reduces storage without changing
 ranking semantics. The reader no longer materializes the whole `BM25VR2`
 section: query setup reads only the fixed header, field-term directory, and
 labels into backend memory, decodes only the selected query posting lists into
-query-local arrays, and then scores candidate rows through in-memory binary
-search.
+query-local arrays, and then scores candidate rows through query-local row-score
+state. Duplicate query labels are merged before decode by summing field weights,
+so repeated terms preserve multiplicity without decoding the same posting list
+twice. When the visible generation is small enough to keep
+`base_records * sizeof(float)` under the bounded dense-cache limit, query setup
+also folds the selected postings into a dense raw-BM25 row-score array for
+O(1) candidate-row lookup. Larger generations keep the previous per-posting-list
+binary-search fallback, preserving exact ranking while avoiding unbounded query
+workspace growth.
 
 The repeatable benchmark bridge lives behind
 `scripts/benchmark_bm25v_postgres_segment.py --index-fused-diagnostic`. The
@@ -326,9 +333,10 @@ metadata, and can optionally store a diagnostic `BM25VS1` score table. That
 score table proves generation-owned score lookup and avoids another ad hoc SQL
 argument wrapper, but it is not the final large-index scoring model because it
 is query-specific. `BM25VR2` is the first query-independent compressed lexical
-row-score representation; its remaining open question is dictionary design and
-larger-query scheduling, not whether the executor can use generation-owned row
-scores.
+row-score representation. Query-local dense row scoring and duplicate-label
+coalescing close the first scheduling gap without changing the on-disk format.
+The remaining open question is dictionary design for very large vocabularies,
+not whether the executor can use generation-owned row scores.
 
 The first exact lexical-upper footprint check argues against blindly embedding
 full per-node term maps as the final format. On the SciFact+BGE-M3 500-doc

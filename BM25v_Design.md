@@ -1473,9 +1473,15 @@ certificate source.
   encoded and raw BM25 contributions remain `float4`, preserving exact fused
   ranking while reducing row metadata bytes. The reader loads only the
   `BM25VR2` header, directory, and labels into backend memory, then decodes the
-  query-selected posting lists into query-local arrays for fast candidate-row
-  lookup. The remaining storage work is dictionary design and larger-query
-  scheduling, not executor ownership.
+  query-selected posting lists into query-local score state for fast
+  candidate-row lookup. Query setup now coalesces duplicate query labels by
+  summing their field weights before posting decode. For bounded generations it
+  also folds selected postings into a query-local dense raw-BM25 row-score
+  cache, giving candidate scoring O(1) lookup while preserving exact
+  multiplicity and ranking. Larger generations fall back to per-posting-list
+  binary search instead of allocating unbounded workspace. The remaining
+  storage work is dictionary design for large vocabularies, not executor
+  ownership.
 - Validate planner behavior.
 
 ## Open Questions

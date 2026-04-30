@@ -829,6 +829,36 @@ def assert_index_fused_frontier_query(
 
     cur.execute(
         """
+        SELECT doc_id, rank
+        FROM psql_bm25s_bm25v_index_query_fused_lexical_row_owned(
+            'bm25v_index_storage_idx'::regclass,
+            %s::real[],
+            ARRAY['alpha', 'alpha']::text[],
+            ARRAY['title', 'title']::text[],
+            ARRAY[0.25, 0.75]::real[],
+            1.0,
+            0.0,
+            8.0,
+            %s
+        )
+        ORDER BY rank
+        """,
+        (list(query), k),
+    )
+    duplicate_lexical_row_ranks = [
+        (int(row[0]), int(row[1])) for row in cur.fetchall()
+    ]
+    lexical_row_ranks = [
+        (int(row[0]), int(row[1])) for row in lexical_row_rows
+    ]
+    if duplicate_lexical_row_ranks != lexical_row_ranks:
+        raise AssertionError(
+            'duplicate lexical-row query labels changed top-k ranks: '
+            f'{duplicate_lexical_row_ranks!r} != {lexical_row_ranks!r}'
+        )
+
+    cur.execute(
+        """
         SELECT
             scored_records,
             score_lookups,
