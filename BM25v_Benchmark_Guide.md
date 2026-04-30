@@ -274,9 +274,10 @@ Current implementation status:
   top-k row-score oracle. The current SciFact+BGE-M3 500-doc field/term-family
   run reports `success=true`: explicit fused, lexical fused, and owned-score
   fused all match the exact fused top-10; the owned-score path averages about
-  `3.19ms` over three repeats. The default L2 guard remains unchanged and
-  reports `success=true` with about `2.66ms` mean index-relation latency over
-  five repeats;
+  `3.28ms` over five repeats after switching the owned score source to a
+  page-cached index-backed reader. The default L2 guard remains unchanged and
+  reports `success=true` with about `2.68ms` mean index-relation latency over
+  ten repeats;
 - `scripts/benchmark_bm25v_hivf_hybrid.py` now reports the storage footprint of
   exact per-node lexical upper metadata. The current
   `bm25v-hivf-hybrid-scifact-bge-m3-500-lexical-upper-metadata-current.json`
@@ -1053,6 +1054,9 @@ Recommended deliverables:
 48. `BM25VD1` section directory plus `BM25VS1` owned score table for the
     PostgreSQL fused diagnostic, proving generation-owned lexical upper lookup
     and exact score lookup without SQL `row_scores[]` (implemented)
+49. Fused score-source abstraction, with explicit diagnostics using array
+    scores and the `BM25VS1` diagnostic using a page-cached index-backed source
+    instead of full score-table materialization (implemented)
 
 The first benchmark should prove:
 

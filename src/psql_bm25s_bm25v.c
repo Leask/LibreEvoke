@@ -338,6 +338,26 @@ typedef struct psql_bm25s_bm25v_fused_state
     const char *path;
 } psql_bm25s_bm25v_fused_state;
 
+typedef enum psql_bm25s_bm25v_score_source_kind
+{
+    PSQL_BM25S_BM25V_SCORE_SOURCE_ARRAY = 0,
+    PSQL_BM25S_BM25V_SCORE_SOURCE_INDEX_TABLE = 1,
+} psql_bm25s_bm25v_score_source_kind;
+
+typedef struct psql_bm25s_bm25v_score_source
+{
+    psql_bm25s_bm25v_score_source_kind kind;
+    const float *array_scores;
+    Relation indexRelation;
+    const psql_bm25s_bm25v_index_directory_page *directory;
+    uint64_t score_count;
+    uint64_t scores_global_offset;
+    uint8_t *cached_payload_page;
+    uint64_t cached_page_index;
+    uint64_t cached_page_used_bytes;
+    bool has_cached_page;
+} psql_bm25s_bm25v_score_source;
+
 static psql_bm25s_bm25v_fused_result *
 psql_bm25s_bm25v_index_query_fused_lexical_result(
     Oid index_oid,
@@ -5612,8 +5632,22 @@ psql_bm25s_bm25v_locate_index_shard_forest_section(
     return false;
 }
 
-static float *
-psql_bm25s_bm25v_read_index_score_table(
+static void
+psql_bm25s_bm25v_score_source_init_array(
+    psql_bm25s_bm25v_score_source *source,
+    const float *row_scores,
+    uint64_t score_count
+)
+{
+    memset(source, 0, sizeof(*source));
+    source->kind = PSQL_BM25S_BM25V_SCORE_SOURCE_ARRAY;
+    source->array_scores = row_scores;
+    source->score_count = score_count;
+}
+
+static void
+psql_bm25s_bm25v_score_source_init_index_table(
+    psql_bm25s_bm25v_score_source *source,
     Relation indexRelation,
     const psql_bm25s_bm25v_index_directory_page *directory,
     const psql_bm25s_bm25v_segment_view *segment
@@ -5626,9 +5660,9 @@ psql_bm25s_bm25v_read_index_score_table(
     uint64_t total_bytes;
     uint64_t score_bytes;
     uint64_t scores_end;
-    uint8_t *metadata;
-    float *row_scores;
+    uint8_t header[PSQL_BM25S_BM25V_SCORE_TABLE_HEADER_BYTES];
 
+    memset(source, 0, sizeof(*source));
     if (!psql_bm25s_bm25v_locate_index_shard_forest_section(
             indexRelation,
             directory,
@@ -5639,37 +5673,184 @@ psql_bm25s_bm25v_read_index_score_table(
     {
         ereport(ERROR, (errmsg("BM25v generation has no BM25VS1 score table")));
     }
-    metadata = psql_bm25s_bm25v_read_index_range_alloc(
+    psql_bm25s_bm25v_read_index_range(
         indexRelation,
         directory,
         section_global_offset,
-        section_bytes,
-        "BM25v score table metadata"
+        PSQL_BM25S_BM25V_SCORE_TABLE_HEADER_BYTES,
+        header
     );
-    score_count = psql_bm25s_bm25v_validate_score_table_metadata(
-        metadata,
-        0,
-        section_bytes
-    );
-    if (score_count != segment->base_records)
+    if (memcmp(header, PSQL_BM25S_BM25V_SCORE_TABLE_MAGIC, 8) != 0)
     {
-        ereport(ERROR, (errmsg("BM25v score table count mismatch")));
+        ereport(ERROR, (errmsg("invalid BM25v score table metadata magic")));
     }
-    scores_offset = psql_bm25s_bm25v_read_u64_le(metadata + 24);
-    total_bytes = psql_bm25s_bm25v_read_u64_le(metadata + 32);
-    if (!psql_bm25s_bm25v_mul_u64(score_count, sizeof(float), &score_bytes) ||
+    if (
+        psql_bm25s_bm25v_read_u32_le(header + 8) !=
+            PSQL_BM25S_BM25V_SCORE_TABLE_VERSION ||
+        psql_bm25s_bm25v_read_u32_le(header + 12) !=
+            PSQL_BM25S_BM25V_SCORE_TABLE_HEADER_BYTES)
+    {
+        ereport(
+            ERROR,
+            (errmsg("unsupported BM25v score table metadata version/header"))
+        );
+    }
+
+    score_count = psql_bm25s_bm25v_read_u64_le(header + 16);
+    scores_offset = psql_bm25s_bm25v_read_u64_le(header + 24);
+    total_bytes = psql_bm25s_bm25v_read_u64_le(header + 32);
+    if (score_count != segment->base_records ||
+        total_bytes != section_bytes ||
+        scores_offset != PSQL_BM25S_BM25V_SCORE_TABLE_HEADER_BYTES ||
+        !psql_bm25s_bm25v_mul_u64(score_count, sizeof(float), &score_bytes) ||
         !psql_bm25s_bm25v_add_u64(scores_offset, score_bytes, &scores_end) ||
         scores_end != total_bytes)
     {
-        ereport(ERROR, (errmsg("BM25v score table payload is invalid")));
+        ereport(ERROR, (errmsg("BM25v score table header is invalid")));
     }
-    row_scores = palloc(psql_bm25s_bm25v_alloc_size(
-        score_bytes,
-        "BM25v row scores"
-    ));
-    memcpy(row_scores, metadata + scores_offset, score_bytes);
-    pfree(metadata);
-    return row_scores;
+    if (!psql_bm25s_bm25v_add_u64(
+            section_global_offset,
+            scores_offset,
+            &source->scores_global_offset))
+    {
+        ereport(ERROR, (errmsg("BM25v score table range is invalid")));
+    }
+
+    source->kind = PSQL_BM25S_BM25V_SCORE_SOURCE_INDEX_TABLE;
+    source->indexRelation = indexRelation;
+    source->directory = directory;
+    source->score_count = score_count;
+}
+
+static void
+psql_bm25s_bm25v_score_source_finish(
+    psql_bm25s_bm25v_score_source *source
+)
+{
+    if (source->cached_payload_page != NULL)
+    {
+        pfree(source->cached_payload_page);
+        source->cached_payload_page = NULL;
+    }
+}
+
+static void
+psql_bm25s_bm25v_score_source_load_payload_page(
+    psql_bm25s_bm25v_score_source *source,
+    uint64_t page_index_u64
+)
+{
+    Size payload_capacity = psql_bm25s_bm25v_payload_capacity();
+    uint32 page_index;
+    Buffer buffer;
+    Page page;
+    psql_bm25s_bm25v_index_payload_page payload_header;
+    const char *payload_data;
+
+    if (page_index_u64 >= source->directory->payload_page_count ||
+        page_index_u64 > PG_UINT32_MAX)
+    {
+        ereport(ERROR, (errmsg("BM25v score table references no page")));
+    }
+    page_index = (uint32) page_index_u64;
+    if (source->cached_payload_page == NULL)
+    {
+        source->cached_payload_page = palloc(payload_capacity);
+    }
+
+    buffer = ReadBufferExtended(
+        source->indexRelation,
+        MAIN_FORKNUM,
+        source->directory->first_payload_block + page_index,
+        RBM_NORMAL,
+        NULL
+    );
+    LockBuffer(buffer, BUFFER_LOCK_SHARE);
+    page = BufferGetPage(buffer);
+    memcpy(&payload_header, PageGetContents(page), sizeof(payload_header));
+    if (payload_header.magic != PSQL_BM25S_BM25V_INDEX_MAGIC ||
+        payload_header.version != PSQL_BM25S_BM25V_INDEX_VERSION ||
+        payload_header.page_kind != PSQL_BM25S_BM25V_INDEX_PAGE_PAYLOAD ||
+        payload_header.generation_id != source->directory->generation_id ||
+        payload_header.page_index != page_index ||
+        payload_header.segment_total_bytes !=
+            source->directory->segment_total_bytes ||
+        payload_header.used_bytes > payload_capacity)
+    {
+        UnlockReleaseBuffer(buffer);
+        ereport(ERROR, (errmsg("invalid BM25v score payload page")));
+    }
+    payload_data = (const char *) PageGetContents(page) +
+        MAXALIGN(sizeof(payload_header));
+    memcpy(source->cached_payload_page, payload_data, payload_header.used_bytes);
+    source->cached_page_index = page_index_u64;
+    source->cached_page_used_bytes = payload_header.used_bytes;
+    source->has_cached_page = true;
+    UnlockReleaseBuffer(buffer);
+}
+
+static float
+psql_bm25s_bm25v_score_source_lookup(
+    psql_bm25s_bm25v_score_source *source,
+    uint64_t row
+)
+{
+    float score;
+
+    if (row >= source->score_count)
+    {
+        ereport(ERROR, (errmsg("BM25v score source row is out of range")));
+    }
+    if (source->kind == PSQL_BM25S_BM25V_SCORE_SOURCE_ARRAY)
+    {
+        return source->array_scores[row];
+    }
+    if (source->kind == PSQL_BM25S_BM25V_SCORE_SOURCE_INDEX_TABLE)
+    {
+        Size payload_capacity = psql_bm25s_bm25v_payload_capacity();
+        uint64_t row_bytes;
+        uint64_t score_offset;
+        uint64_t page_index;
+        uint64_t page_offset;
+
+        if (!psql_bm25s_bm25v_mul_u64(row, sizeof(float), &row_bytes) ||
+            !psql_bm25s_bm25v_add_u64(
+                source->scores_global_offset,
+                row_bytes,
+                &score_offset))
+        {
+            ereport(ERROR, (errmsg("BM25v score source range overflows")));
+        }
+        page_index = score_offset / payload_capacity;
+        page_offset = score_offset % payload_capacity;
+        if (page_offset + sizeof(float) > payload_capacity)
+        {
+            psql_bm25s_bm25v_read_index_range(
+                source->indexRelation,
+                source->directory,
+                score_offset,
+                sizeof(score),
+                &score
+            );
+            return score;
+        }
+        if (!source->has_cached_page ||
+            source->cached_page_index != page_index)
+        {
+            psql_bm25s_bm25v_score_source_load_payload_page(
+                source,
+                page_index
+            );
+        }
+        if (page_offset + sizeof(float) > source->cached_page_used_bytes)
+        {
+            ereport(ERROR, (errmsg("BM25v score source range exceeds page")));
+        }
+        memcpy(&score, source->cached_payload_page + page_offset, sizeof(score));
+        return score;
+    }
+    ereport(ERROR, (errmsg("unsupported BM25v score source kind")));
+    return 0.0f;
 }
 
 static float *
@@ -6135,7 +6316,7 @@ psql_bm25s_bm25v_scan_index_fused(
     const float *query,
     const float *node_bm25_upper,
     uint64_t node_upper_count,
-    const float *row_scores,
+    psql_bm25s_bm25v_score_source *score_source,
     float vector_weight,
     int32 k
 )
@@ -6333,7 +6514,10 @@ psql_bm25s_bm25v_scan_index_fused(
                 ereport(ERROR, (errmsg("BM25v fused row id is out of range")));
             }
             result->score_lookups++;
-            score = row_scores[row];
+            score = psql_bm25s_bm25v_score_source_lookup(
+                score_source,
+                row
+            );
             if (!isfinite(score))
             {
                 continue;
@@ -8616,6 +8800,7 @@ psql_bm25s_bm25v_index_query_fused_lexical_result(
     float *query;
     float *node_bm25_upper;
     float *row_scores;
+    psql_bm25s_bm25v_score_source score_source;
     char **query_terms;
     char **field_names;
     float *field_weights;
@@ -8670,7 +8855,9 @@ psql_bm25s_bm25v_index_query_fused_lexical_result(
     );
     if (use_owned_score_table)
     {
-        row_scores = psql_bm25s_bm25v_read_index_score_table(
+        row_scores = NULL;
+        psql_bm25s_bm25v_score_source_init_index_table(
+            &score_source,
             indexRelation,
             &directory,
             &segment
@@ -8683,6 +8870,11 @@ psql_bm25s_bm25v_index_query_fused_lexical_result(
             segment.base_records,
             "row_scores"
         );
+        psql_bm25s_bm25v_score_source_init_array(
+            &score_source,
+            row_scores,
+            segment.base_records
+        );
     }
     result = psql_bm25s_bm25v_scan_index_fused(
         indexRelation,
@@ -8691,7 +8883,7 @@ psql_bm25s_bm25v_index_query_fused_lexical_result(
         query,
         node_bm25_upper,
         node_count,
-        row_scores,
+        &score_source,
         vector_weight,
         k
     );
@@ -8705,7 +8897,11 @@ psql_bm25s_bm25v_index_query_fused_lexical_result(
     psql_bm25s_bm25v_free_cstrings(field_names, field_count);
     pfree(field_weights);
     pfree(node_bm25_upper);
-    pfree(row_scores);
+    psql_bm25s_bm25v_score_source_finish(&score_source);
+    if (row_scores != NULL)
+    {
+        pfree(row_scores);
+    }
     return result;
 }
 
@@ -8733,6 +8929,7 @@ psql_bm25s_bm25v_index_query_fused(PG_FUNCTION_ARGS)
         float *query;
         float *node_bm25_upper;
         float *row_scores;
+        psql_bm25s_bm25v_score_source score_source;
 
         funcctx = SRF_FIRSTCALL_INIT();
         oldcontext = MemoryContextSwitchTo(funcctx->multi_call_memory_ctx);
@@ -8770,6 +8967,11 @@ psql_bm25s_bm25v_index_query_fused(PG_FUNCTION_ARGS)
             segment.base_records,
             "row_scores"
         );
+        psql_bm25s_bm25v_score_source_init_array(
+            &score_source,
+            row_scores,
+            segment.base_records
+        );
         result = psql_bm25s_bm25v_scan_index_fused(
             indexRelation,
             &directory,
@@ -8777,13 +8979,14 @@ psql_bm25s_bm25v_index_query_fused(PG_FUNCTION_ARGS)
             query,
             node_bm25_upper,
             node_count,
-            row_scores,
+            &score_source,
             vector_weight,
             k
         );
         index_close(indexRelation, AccessShareLock);
         pfree(query);
         pfree(node_bm25_upper);
+        psql_bm25s_bm25v_score_source_finish(&score_source);
         pfree(row_scores);
         funcctx->user_fctx = result;
 
@@ -8859,6 +9062,7 @@ psql_bm25s_bm25v_index_query_fused_explain(PG_FUNCTION_ARGS)
         float *query;
         float *node_bm25_upper;
         float *row_scores;
+        psql_bm25s_bm25v_score_source score_source;
 
         funcctx = SRF_FIRSTCALL_INIT();
         oldcontext = MemoryContextSwitchTo(funcctx->multi_call_memory_ctx);
@@ -8891,6 +9095,11 @@ psql_bm25s_bm25v_index_query_fused_explain(PG_FUNCTION_ARGS)
             segment.base_records,
             "row_scores"
         );
+        psql_bm25s_bm25v_score_source_init_array(
+            &score_source,
+            row_scores,
+            segment.base_records
+        );
         result = psql_bm25s_bm25v_scan_index_fused(
             indexRelation,
             &directory,
@@ -8898,7 +9107,7 @@ psql_bm25s_bm25v_index_query_fused_explain(PG_FUNCTION_ARGS)
             query,
             node_bm25_upper,
             node_count,
-            row_scores,
+            &score_source,
             vector_weight,
             k
         );
@@ -8909,6 +9118,7 @@ psql_bm25s_bm25v_index_query_fused_explain(PG_FUNCTION_ARGS)
         index_close(indexRelation, AccessShareLock);
         pfree(query);
         pfree(node_bm25_upper);
+        psql_bm25s_bm25v_score_source_finish(&score_source);
         pfree(row_scores);
         pfree(result);
         funcctx->user_fctx = state;

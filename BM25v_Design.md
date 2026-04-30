@@ -1446,6 +1446,15 @@ certificate source.
   `BM25VS1` is query/fusion-specific in the benchmark writer. The production
   design still needs query-independent scorer state or executor scorer
   callbacks.
+- Split fused execution from the physical score source. The C frontier scanner
+  now reads row scores through a score-source interface instead of directly
+  indexing a materialized `float[]`. Explicit diagnostics still use an array
+  source, while the `BM25VS1` owned-score diagnostic uses an index-backed,
+  page-cached source and no longer copies the whole score table into backend
+  memory. The 500-doc SciFact+BGE-M3 owned-score smoke remains exact and
+  averages about `3.28ms` over five repeats; the default L2 guard remains
+  `success=true` at about `2.68ms` over ten repeats. This is the bridge needed
+  for a future query-independent lexical/vector scorer callback.
 - Validate planner behavior.
 
 ## Open Questions

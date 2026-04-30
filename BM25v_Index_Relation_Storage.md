@@ -276,12 +276,15 @@ lexical-upper section using explicit `field_names[]` and `field_weights[]`.
 `psql_bm25s_bm25v_index_query_fused_lexical_owned(...)` and its explain variant
 then remove the SQL `row_scores[]` argument by reading exact row scores from a
 generation-local `BM25VS1` score-table section listed in the `BM25VD1`
-directory. This proves that both upper-bound scheduling state and exact score
-lookup state can be owned by the visible generation. `BM25VS1` is still a
-diagnostic bridge because the current benchmark writes scores for one selected
-query and fusion formula; the final format should derive exact scores from
-stored lexical/vector inputs or executor scorer callbacks rather than storing a
-query-specific score table.
+directory. The C frontier scanner consumes scores through a score-source
+interface: explicit diagnostics use an array source, while owned-score
+diagnostics use an index-backed page cache over the `BM25VS1` payload instead
+of materializing the full score table in backend memory. This proves that both
+upper-bound scheduling state and exact score lookup state can be owned by the
+visible generation. `BM25VS1` is still a diagnostic bridge because the current
+benchmark writes scores for one selected query and fusion formula; the final
+format should derive exact scores from stored lexical/vector inputs or executor
+scorer callbacks rather than storing a query-specific score table.
 
 The repeatable benchmark bridge lives behind
 `scripts/benchmark_bm25v_postgres_segment.py --index-fused-diagnostic`. The
