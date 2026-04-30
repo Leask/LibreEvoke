@@ -286,14 +286,24 @@ benchmark writes scores for one selected query and fusion formula; the final
 format should derive exact scores from stored lexical/vector inputs or executor
 scorer callbacks rather than storing a query-specific score table.
 
+The first non-`BM25VS1` scorer callback is now vector-owned. The
+`psql_bm25s_bm25v_index_query_fused_vector_owned(...)` diagnostic reads
+`mins`, `steps`, and per-row quantized vector codes from the visible generation,
+computes fixed-normalized L2 scores on demand, and feeds those scores into the
+same frontier scanner. That keeps row-score state query-independent and
+generation-owned. It is exact for the stored quantized representation, while
+full-vector rerank and lexical row-score callbacks remain future storage
+extensions.
+
 The repeatable benchmark bridge lives behind
 `scripts/benchmark_bm25v_postgres_segment.py --index-fused-diagnostic`. The
 flag keeps the default L2 benchmark unchanged, but additionally derives exact
 row scores and per-node BM25 upper bounds for the fixture and calls the
 index-relation fused API. The current benchmark also runs the field-aware
 lexical section path and the owned-score section path beside the explicit
-upper-array diagnostic and requires the same exact top-k output. This is a
-storage-path proof, not a final SQL surface.
+upper-array diagnostic, plus the quantized vector-owned score source, and
+requires certified top-k output. This is a storage-path proof, not a final SQL
+surface.
 
 Full executor-owned row-score derivation is intentionally not bolted onto this
 format slice. The current BM25v segment stores compressed vector codes, errors,

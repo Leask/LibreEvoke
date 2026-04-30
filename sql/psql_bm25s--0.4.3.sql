@@ -583,6 +583,48 @@ AS 'MODULE_PATHNAME',
    'psql_bm25s_bm25v_index_query_fused_lexical_owned_explain'
 LANGUAGE C STABLE STRICT PARALLEL UNSAFE;
 
+CREATE FUNCTION psql_bm25s_bm25v_index_query_fused_vector_owned(
+    index_name regclass,
+    query_vector real[],
+    vector_weight real DEFAULT 1.0,
+    k int4 DEFAULT 10
+)
+RETURNS TABLE(
+    doc_id int8,
+    rank int4,
+    score real,
+    frontier_upper real,
+    topk_threshold real,
+    generation_id int8
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_bm25v_index_query_fused_vector_owned'
+LANGUAGE C STABLE STRICT PARALLEL UNSAFE;
+
+CREATE FUNCTION psql_bm25s_bm25v_index_query_fused_vector_owned_explain(
+    index_name regclass,
+    query_vector real[],
+    vector_weight real DEFAULT 1.0,
+    k int4 DEFAULT 10
+)
+RETURNS TABLE(
+    generation_id int8,
+    scored_records int8,
+    score_lookups int8,
+    nodes_popped int8,
+    leaves_opened int8,
+    frontier_upper real,
+    topk_threshold real,
+    path text,
+    certificate_state text,
+    stop_reason text,
+    shards_total int8,
+    node_upper_count int8,
+    payload_pages int4
+)
+AS 'MODULE_PATHNAME',
+   'psql_bm25s_bm25v_index_query_fused_vector_owned_explain'
+LANGUAGE C STABLE STRICT PARALLEL UNSAFE;
+
 CREATE FUNCTION psql_bm25s_index_details(index_name regclass)
 RETURNS TABLE(
     index_name regclass,

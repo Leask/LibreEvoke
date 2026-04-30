@@ -263,7 +263,12 @@ Current implementation status:
   that `psql_bm25s_bm25v_index_query_fused_lexical(...)` derives the same
   certified top-k result from generation metadata and explicit field weights,
   and that `psql_bm25s_bm25v_index_query_fused_lexical_owned(...)` does the
-  same without the SQL `row_scores[]` argument;
+  same without the SQL `row_scores[]` argument. The fixture also exercises
+  `psql_bm25s_bm25v_index_query_fused_vector_owned(...)`, which computes row
+  scores from the visible generation's stored quantized vector codes and uses
+  the same certified frontier stop rule. This vector-owned path is exact
+  relative to the stored quantized representation, not a full-vector rerank
+  replacement;
 - `scripts/benchmark_bm25v_postgres_segment.py` can now run the same
   index-relation fused-frontier diagnostic with `--index-fused-diagnostic`.
   This flag does not change the default L2 benchmark path. It derives exact
@@ -1057,6 +1062,10 @@ Recommended deliverables:
 49. Fused score-source abstraction, with explicit diagnostics using array
     scores and the `BM25VS1` diagnostic using a page-cached index-backed source
     instead of full score-table materialization (implemented)
+50. Generation-owned vector score source for the PostgreSQL fused diagnostic,
+    computing fixed-normalized L2 scores from stored quantized vector codes
+    without SQL `row_scores[]` or query-specific `BM25VS1` payloads
+    (implemented)
 
 The first benchmark should prove:
 

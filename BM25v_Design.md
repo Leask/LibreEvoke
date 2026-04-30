@@ -1455,6 +1455,14 @@ certificate source.
   averages about `3.28ms` over five repeats; the default L2 guard remains
   `success=true` at about `2.68ms` over ten repeats. This is the bridge needed
   for a future query-independent lexical/vector scorer callback.
+- Add the first query-independent row-score callback: vector-owned fused
+  scoring. `psql_bm25s_bm25v_index_query_fused_vector_owned(...)` computes
+  fixed-normalized L2 scores directly from the visible generation's stored
+  quantized vector codes. It still uses the same fused frontier, hIVF bounds,
+  and score-source interface, but it does not need SQL `row_scores[]` and does
+  not rely on query-specific `BM25VS1` tables. The result is exact relative to
+  the stored quantized representation; full-vector rerank and lexical row
+  scoring remain separate next steps.
 - Validate planner behavior.
 
 ## Open Questions

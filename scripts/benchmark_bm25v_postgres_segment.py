@@ -1882,16 +1882,19 @@ def run_sql(
     fused_timings: list[float] = []
     fused_lexical_timings: list[float] = []
     fused_owned_timings: list[float] = []
+    fused_vector_owned_timings: list[float] = []
     last_rows: list[tuple[Any, ...]] = []
     last_bytea_rows: list[tuple[Any, ...]] = []
     last_index_rows: list[tuple[Any, ...]] = []
     last_fused_rows: list[tuple[Any, ...]] = []
     last_fused_lexical_rows: list[tuple[Any, ...]] = []
     last_fused_owned_rows: list[tuple[Any, ...]] = []
+    last_fused_vector_owned_rows: list[tuple[Any, ...]] = []
     segment_bytes = segment_path.read_bytes()
     fused_explain: tuple[Any, ...] | None = None
     fused_lexical_explain: tuple[Any, ...] | None = None
     fused_owned_explain: tuple[Any, ...] | None = None
+    fused_vector_owned_explain: tuple[Any, ...] | None = None
     segment_summary = segment_format.segment_file_summary(segment_path)
     has_owned_score_table = (
         fused_diagnostic is not None and
@@ -2176,6 +2179,30 @@ def run_sql(
                             (time.perf_counter() - started) * 1000.0
                         )
 
+                for _ in range(args.repeats):
+                    started = time.perf_counter()
+                    cur.execute(
+                        """
+                        SELECT doc_id, rank, score, generation_id
+                        FROM psql_bm25s_bm25v_index_query_fused_vector_owned(
+                            'bm25v_index_storage_idx'::regclass,
+                            %s::real[],
+                            %s::real,
+                            %s::int4
+                        )
+                        ORDER BY rank
+                        """,
+                        (
+                            list(query),
+                            fused_diagnostic.vector_weight,
+                            args.k,
+                        ),
+                    )
+                    last_fused_vector_owned_rows = cur.fetchall()
+                    fused_vector_owned_timings.append(
+                        (time.perf_counter() - started) * 1000.0
+                    )
+
             cur.execute(
                 """
                 SELECT *
@@ -2308,6 +2335,23 @@ def run_sql(
                         ),
                     )
                     fused_owned_explain = cur.fetchone()
+                cur.execute(
+                    """
+                    SELECT *
+                    FROM psql_bm25s_bm25v_index_query_fused_vector_owned_explain(
+                        'bm25v_index_storage_idx'::regclass,
+                        %s::real[],
+                        %s::real,
+                        %s::int4
+                    )
+                    """,
+                    (
+                        list(query),
+                        fused_diagnostic.vector_weight,
+                        args.k,
+                    ),
+                )
+                fused_vector_owned_explain = cur.fetchone()
 
     fused_result = None
     if fused_diagnostic is not None:
@@ -2317,6 +2361,9 @@ def run_sql(
         )
         fused_owned_doc_ids = tuple(
             int(row[0]) for row in last_fused_owned_rows
+        )
+        fused_vector_owned_doc_ids = tuple(
+            int(row[0]) for row in last_fused_vector_owned_rows
         )
         fused_result = {
             'candidate_count': len(last_fused_rows),
@@ -2340,6 +2387,15 @@ def run_sql(
             'owned_matches_lexical_array': (
                 fused_owned_doc_ids == fused_lexical_doc_ids
             ),
+            'vector_owned_candidate_count': len(last_fused_vector_owned_rows),
+            'vector_owned_doc_ids': list(fused_vector_owned_doc_ids),
+            'vector_owned_matches_l2_index_topk': (
+                fused_vector_owned_doc_ids ==
+                tuple(
+                    int(row[0])
+                    for row in last_index_rows[:len(fused_vector_owned_doc_ids)]
+                )
+            ),
             'upper_model': fused_diagnostic.upper_model,
             'explain': list(fused_explain) if fused_explain else None,
             'lexical_explain': (
@@ -2349,6 +2405,10 @@ def run_sql(
             'owned_explain': (
                 list(fused_owned_explain)
                 if fused_owned_explain else None
+            ),
+            'vector_owned_explain': (
+                list(fused_vector_owned_explain)
+                if fused_vector_owned_explain else None
             ),
             'mean_ms': (
                 sum(fused_timings) / len(fused_timings)
@@ -2362,9 +2422,15 @@ def run_sql(
                 sum(fused_owned_timings) / len(fused_owned_timings)
                 if fused_owned_timings else 0.0
             ),
+            'vector_owned_mean_ms': (
+                sum(fused_vector_owned_timings) /
+                len(fused_vector_owned_timings)
+                if fused_vector_owned_timings else 0.0
+            ),
             'timings_ms': fused_timings,
             'lexical_timings_ms': fused_lexical_timings,
             'owned_timings_ms': fused_owned_timings,
+            'vector_owned_timings_ms': fused_vector_owned_timings,
             'node_bm25_upper_count': len(fused_diagnostic.node_bm25_upper),
             'row_score_count': len(fused_diagnostic.row_scores),
             'query_terms': list(fused_diagnostic.query_terms),

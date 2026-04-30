@@ -719,6 +719,76 @@ def assert_index_fused_frontier_query(
             f'{owned_explain!r} != {expected_owned_explain!r}'
         )
 
+    expected_vector_doc_ids = list(range(1, k + 1))
+    cur.execute(
+        """
+        SELECT doc_id, rank, score
+        FROM psql_bm25s_bm25v_index_query_fused_vector_owned(
+            'bm25v_index_storage_idx'::regclass,
+            %s::real[],
+            1.0,
+            %s
+        )
+        ORDER BY rank
+        """,
+        (list(query), k),
+    )
+    vector_rows = cur.fetchall()
+    vector_doc_ids = [int(row[0]) for row in vector_rows]
+    if vector_doc_ids != expected_vector_doc_ids:
+        raise AssertionError(
+            'vector-owned fused top-k differs from expected near shard docs: '
+            f'{vector_doc_ids!r} != {expected_vector_doc_ids!r}'
+        )
+
+    cur.execute(
+        """
+        SELECT
+            scored_records,
+            score_lookups,
+            nodes_popped,
+            leaves_opened,
+            certificate_state,
+            stop_reason,
+            shards_total,
+            node_upper_count
+        FROM psql_bm25s_bm25v_index_query_fused_vector_owned_explain(
+            'bm25v_index_storage_idx'::regclass,
+            %s::real[],
+            1.0,
+            %s
+        )
+        """,
+        (list(query), k),
+    )
+    vector_explain = cur.fetchone()
+    if vector_explain is None:
+        raise AssertionError('vector-owned fused explain returned no row')
+    (
+        vector_scored_records,
+        vector_score_lookups,
+        vector_nodes_popped,
+        vector_leaves_opened,
+        vector_certificate_state,
+        vector_stop_reason,
+        vector_shards_total,
+        vector_node_upper_count,
+    ) = vector_explain
+    if (
+        vector_scored_records >= local_docs or
+        vector_score_lookups >= local_docs or
+        vector_nodes_popped != 1 or
+        vector_leaves_opened != 1 or
+        vector_certificate_state != 'fused-frontier-vector-owned-score' or
+        vector_stop_reason != 'fused-bound-certified' or
+        vector_shards_total != 2 or
+        vector_node_upper_count != 2
+    ):
+        raise AssertionError(
+            'unexpected vector-owned fused explain: '
+            f'{vector_explain!r}'
+        )
+
 
 def inspect_pages(cur: psycopg.Cursor[Any]) -> int:
     cur.execute(
