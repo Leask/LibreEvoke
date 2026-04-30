@@ -273,7 +273,9 @@ Current implementation status:
   `psql_bm25s_bm25v_index_query_fused_lexical_row_owned(...)`, which computes
   row BM25 from generation-owned `(field, term)` postings and vector scores
   from stored quantized codes without SQL `row_scores[]` or query-specific
-  `BM25VS1`;
+  `BM25VS1`. The C path keeps only the `BM25VR1` directory and labels in
+  backend memory; posting records are read through index payload pages as rows
+  are scored;
 - `scripts/benchmark_bm25v_postgres_segment.py` can now run the same
   index-relation fused-frontier diagnostic with `--index-fused-diagnostic`.
   This flag does not change the default L2 benchmark path. It derives exact
@@ -1073,6 +1075,9 @@ Recommended deliverables:
     diagnostic, using `BM25VR1` field/term row postings plus stored quantized
     vector codes to remove both SQL `row_scores[]` and query-specific
     `BM25VS1` from the newest fused path (implemented)
+52. Page-backed `BM25VR1` row-posting reads for the PostgreSQL fused
+    diagnostic, keeping query setup bounded to the directory/label slice
+    instead of materializing the full lexical row payload (implemented)
 
 The first benchmark should prove:
 

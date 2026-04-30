@@ -1469,8 +1469,11 @@ certificate source.
   derives node upper bounds from `BM25VL1`, computes row BM25 from `BM25VR1`,
   and computes vector scores from stored quantized codes through the same score
   source interface. This removes both SQL `row_scores[]` and query-specific
-  `BM25VS1` from the newest fused diagnostic path. The remaining storage work
-  is compression and dictionary design, not executor ownership.
+  `BM25VS1` from the newest fused diagnostic path. The reader now loads only
+  the `BM25VR1` header, directory, and labels into backend memory; row postings
+  stay in immutable index payload pages and are fetched through a one-page
+  cache during score lookup. The remaining storage work is compression,
+  dictionary design, and faster posting lookup, not executor ownership.
 - Validate planner behavior.
 
 ## Open Questions

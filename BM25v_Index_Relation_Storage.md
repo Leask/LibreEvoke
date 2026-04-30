@@ -303,7 +303,12 @@ the existing quantized vector payload for row-level vector scoring. This
 removes both SQL `row_scores[]` and query-specific `BM25VS1` from the newest
 diagnostic path. The current encoding is intentionally fixed-width and simple;
 it proves executor ownership and correctness before compact term dictionaries
-or compressed row postings are designed.
+or compressed row postings are designed. The reader no longer materializes the
+whole `BM25VR1` section: query setup reads only the fixed header, field-term
+directory, and labels into backend memory, while row postings are fetched from
+immutable index payload pages through the existing one-page score-source
+cache. That keeps the V1 diagnostic usable on larger sections without changing
+the published generation format.
 
 The repeatable benchmark bridge lives behind
 `scripts/benchmark_bm25v_postgres_segment.py --index-fused-diagnostic`. The
@@ -322,8 +327,8 @@ metadata, and can optionally store a diagnostic `BM25VS1` score table. That
 score table proves generation-owned score lookup and avoids another ad hoc SQL
 argument wrapper, but it is not the final large-index scoring model because it
 is query-specific. `BM25VR1` is the first query-independent lexical row-score
-representation; its remaining open question is compact storage, not whether
-the executor can use generation-owned row scores.
+representation; its remaining open question is compact storage and faster
+posting lookup, not whether the executor can use generation-owned row scores.
 
 The first exact lexical-upper footprint check argues against blindly embedding
 full per-node term maps as the final format. On the SciFact+BGE-M3 500-doc
