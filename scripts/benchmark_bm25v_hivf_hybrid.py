@@ -191,6 +191,7 @@ def parse_args() -> argparse.Namespace:
             'value_adaptive_field_term_family_hivf',
             'overlap_field_term_family_hivf',
             'workload_overlap_field_term_family_hivf',
+            'workload_query_field_term_family_hivf',
             'query_field_term_hivf',
         ),
         default='vector_hivf',
@@ -211,6 +212,9 @@ def parse_args() -> argparse.Namespace:
             'workload_overlap_field_term_family_hivf keeps overlap '
             'memberships and forces query labels into explicit shards when '
             'possible; '
+            'workload_query_field_term_family_hivf assigns bounded '
+            'memberships from the workload query field/term labels that '
+            'actually match each document; '
             'query_field_term_hivf is an oracle probe that partitions '
             'documents by the strongest query field/term signal.'
         ),
@@ -240,12 +244,31 @@ def parse_args() -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        '--query-label-overlap',
+        type=int,
+        default=1,
+        help=(
+            'Maximum workload query field/term label memberships per '
+            'document for workload_query_field_term_family_hivf.'
+        ),
+    )
+    parser.add_argument(
         '--query-label-boost',
         type=float,
         default=8.0,
         help=(
             'Query-distribution boost for '
             'workload_adaptive_field_term_family_hivf label selection.'
+        ),
+    )
+    parser.add_argument(
+        '--query-label-min-idf',
+        type=float,
+        default=4.0,
+        help=(
+            'Minimum field-specific IDF for workload query field/term labels. '
+            'This keeps common terms from dominating static query-label '
+            'layout probes.'
         ),
     )
     parser.add_argument(
@@ -279,6 +302,8 @@ def parse_args() -> argparse.Namespace:
             'lexical_first',
             'vector_first',
             'query_match_first',
+            'source_balanced',
+            'bm25_dominance_first',
         ),
         default='fused_upper',
         help=(
@@ -897,6 +922,7 @@ def select_kept_field_term_labels(
 def query_label_weights(
     queries: list[oracle.QuerySpec],
     stats: oracle.Bm25Stats,
+    min_idf: float = 0.0,
 ) -> dict[str, float]:
     weights: dict[str, float] = {}
     for query in queries:
@@ -914,6 +940,8 @@ def query_label_weights(
                     stats.num_docs,
                     field_stats.dfs.get(token, 0),
                 )
+                if idf < min_idf:
+                    continue
                 weights[label] = (
                     weights.get(label, 0.0) +
                     lexical_weight * field_weight * idf
@@ -935,9 +963,10 @@ def query_label_priorities(
     queries: list[oracle.QuerySpec],
     stats: oracle.Bm25Stats,
     boost: float,
+    min_idf: float = 0.0,
 ) -> dict[str, float]:
     labels = {label for _, label in doc_labels}
-    weights = query_label_weights(queries, stats)
+    weights = query_label_weights(queries, stats, min_idf)
     return {
         label: 1.0 + max(boost, 0.0) * weights.get(label, 0.0)
         for label in labels
@@ -1427,6 +1456,128 @@ def partition_workload_overlap_field_term_family_shards(
     return partitions, metadata
 
 
+def matching_workload_query_labels_for_doc(
+    doc: oracle.Document,
+    stats: oracle.Bm25Stats,
+    query_weights: dict[str, float],
+    max_labels: int,
+) -> list[str]:
+    candidates: list[tuple[float, str]] = []
+    for label, query_weight in query_weights.items():
+        if ':' not in label:
+            continue
+        field_name, token = label.split(':', 1)
+        tokens = oracle.tokens_for_field(doc, field_name)
+        if not tokens:
+            continue
+        term_freq = 0
+        for item in tokens:
+            if item == token:
+                term_freq += 1
+        if term_freq <= 0:
+            continue
+        contribution = oracle.bm25_term_contribution(
+            term_freq,
+            len(tokens),
+            token,
+            stats.fields[field_name],
+            stats.num_docs,
+        )
+        value = query_weight * contribution
+        if value > 0.0:
+            candidates.append((value, label))
+    candidates.sort(key=lambda item: (-item[0], item[1]))
+    return [label for _, label in candidates[:max_labels]]
+
+
+def workload_query_field_term_doc_labels(
+    docs: list[oracle.Document],
+    queries: list[oracle.QuerySpec],
+    stats: oracle.Bm25Stats,
+    max_labels: int,
+    min_idf: float,
+) -> tuple[list[tuple[oracle.Document, str]], dict[str, Any]]:
+    if max_labels <= 0:
+        raise ValueError('--field-term-overlap must be positive')
+    query_weights = query_label_weights(queries, stats, min_idf)
+    doc_labels: list[tuple[oracle.Document, str]] = []
+    matched_docs = 0
+    matched_memberships = 0
+    fallback_memberships = 0
+    for doc in oracle.active_documents(docs):
+        labels = matching_workload_query_labels_for_doc(
+            doc,
+            stats,
+            query_weights,
+            max_labels,
+        )
+        if labels:
+            matched_docs += 1
+            matched_memberships += len(labels)
+            for label in labels:
+                doc_labels.append((doc, label))
+        else:
+            fallback_memberships += 1
+            doc_labels.append((doc, primary_field_term_for_doc(doc, stats)))
+    metadata = {
+        'query_label_weight_count': len(query_weights),
+        'query_label_min_idf': min_idf,
+        'query_matching_documents': matched_docs,
+        'query_matching_memberships': matched_memberships,
+        'fallback_memberships': fallback_memberships,
+        'field_term_overlap': max_labels,
+    }
+    return doc_labels, metadata
+
+
+def partition_workload_query_field_term_family_shards(
+    docs: list[oracle.Document],
+    queries: list[oracle.QuerySpec],
+    stats: oracle.Bm25Stats,
+    shard_count: int,
+    query_label_boost: float,
+    max_labels: int,
+    min_idf: float,
+) -> tuple[list[tuple[str, list[oracle.Document]]], dict[str, Any]]:
+    doc_labels, query_metadata = workload_query_field_term_doc_labels(
+        docs,
+        queries,
+        stats,
+        max_labels,
+        min_idf,
+    )
+    if shard_count <= 1 or len(doc_labels) <= 1:
+        partitions = [('all', [doc for doc, _ in doc_labels])]
+        return partitions, {'selection_reason': 'single_shard'}
+
+    labels = [label for _, label in doc_labels]
+    family_buckets, target_max_family_size = choose_adaptive_family_buckets(
+        labels,
+        shard_count,
+    )
+    label_priorities = query_label_priorities(
+        doc_labels,
+        queries,
+        stats,
+        query_label_boost,
+        min_idf,
+    )
+    query_weights = query_label_weights(queries, stats, min_idf)
+    forced_labels = set(query_weights) & set(labels)
+    partitions, metadata = build_field_term_family_partitions(
+        doc_labels,
+        shard_count,
+        family_buckets,
+        'workload_query_matching_field_term_membership',
+        target_max_family_size=target_max_family_size,
+        label_priorities=label_priorities,
+        forced_labels=forced_labels,
+    )
+    metadata.update(query_metadata)
+    metadata['query_label_boost'] = query_label_boost
+    return partitions, metadata
+
+
 def query_field_term_label(
     doc: oracle.Document,
     query: oracle.QuerySpec,
@@ -1600,6 +1751,22 @@ def build_hybrid_trees(
                 args.term_shards,
                 args.query_label_boost,
                 args.field_term_overlap,
+            )
+        )
+    elif args.layout_mode == 'workload_query_field_term_family_hivf':
+        if workload_queries is None:
+            raise ValueError(
+                'workload_query_field_term_family_hivf requires queries'
+            )
+        partitions, layout_metadata = (
+            partition_workload_query_field_term_family_shards(
+                docs,
+                workload_queries,
+                stats,
+                args.term_shards,
+                args.query_label_boost,
+                args.query_label_overlap,
+                args.query_label_min_idf,
             )
         )
     elif args.layout_mode == 'term_shard_hivf':
@@ -1831,6 +1998,20 @@ def scheduler_priority(
     if mode == 'query_match_first':
         return (
             -query_affinity,
+            -components.fused_upper,
+            -components.bm25_upper,
+            -components.vector_upper,
+        )
+    if mode == 'source_balanced':
+        return (
+            -min(components.bm25_upper, components.vector_upper),
+            -components.fused_upper,
+            -max(components.bm25_upper, components.vector_upper),
+        )
+    if mode == 'bm25_dominance_first':
+        bm25_dominates = components.bm25_upper >= components.vector_upper
+        return (
+            0.0 if bm25_dominates else 1.0,
             -components.fused_upper,
             -components.bm25_upper,
             -components.vector_upper,

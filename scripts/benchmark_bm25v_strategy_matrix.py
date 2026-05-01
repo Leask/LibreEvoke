@@ -60,6 +60,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--term-family-buckets', type=int, default=128)
     parser.add_argument('--upper-family-buckets', type=int, default=128)
     parser.add_argument('--upper-topn', type=int, default=64)
+    parser.add_argument('--query-label-overlap', type=int, default=1)
+    parser.add_argument('--query-label-min-idf', type=float, default=4.0)
     parser.add_argument('--repeats', type=int, default=1)
     parser.add_argument('--output', type=Path, default=DEFAULT_OUTPUT)
     return parser.parse_args()
@@ -105,6 +107,10 @@ def run_hybrid(args: argparse.Namespace, output: Path, **kwargs: str) -> dict[st
         str(args.upper_family_buckets),
         '--upper-topn',
         str(args.upper_topn),
+        '--query-label-overlap',
+        str(args.query_label_overlap),
+        '--query-label-min-idf',
+        str(args.query_label_min_idf),
         '--repeats',
         str(args.repeats),
         '--output',
@@ -212,12 +218,18 @@ def main() -> int:
         'lexical_first',
         'vector_first',
         'query_match_first',
+        'source_balanced',
+        'bm25_dominance_first',
     )
     layouts = (
         'vector_hivf',
         'adaptive_field_term_family_hivf',
         'workload_adaptive_field_term_family_hivf',
         'value_adaptive_field_term_family_hivf',
+        'overlap_field_term_family_hivf',
+        'workload_overlap_field_term_family_hivf',
+        'workload_query_field_term_family_hivf',
+        'query_field_term_hivf',
     )
 
     with tempfile.TemporaryDirectory() as temp_dir:
@@ -295,6 +307,8 @@ def main() -> int:
             'term_family_buckets': args.term_family_buckets,
             'upper_family_buckets': args.upper_family_buckets,
             'upper_topn': args.upper_topn,
+            'query_label_overlap': args.query_label_overlap,
+            'query_label_min_idf': args.query_label_min_idf,
             'repeats': args.repeats,
         },
         'dataset': dataset,

@@ -84,6 +84,17 @@ def parse_csv_ints(raw_value: str) -> tuple[int, ...]:
     return tuple(values)
 
 
+def parse_csv_floats(raw_value: str) -> tuple[float, ...]:
+    values = []
+    for item in raw_value.split(','):
+        item = item.strip()
+        if item:
+            values.append(float(item))
+    if not values:
+        raise argparse.ArgumentTypeError('float list cannot be empty')
+    return tuple(values)
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description='Benchmark BM25v product-quantized exact gate.',
@@ -135,6 +146,34 @@ def parse_args() -> argparse.Namespace:
         type=int,
         default=3,
         help='Lloyd refinement iterations per subvector.',
+    )
+    parser.add_argument(
+        '--shortlist-multipliers',
+        type=parse_csv_floats,
+        default=(4.0, 8.0, 16.0, 32.0),
+        help=(
+            'Comma-separated k multipliers for approximate PQ ADC shortlist '
+            'probes before exact rerank.'
+        ),
+    )
+    parser.add_argument(
+        '--bm25-shortlist-multipliers',
+        type=parse_csv_floats,
+        default=(4.0, 8.0, 16.0, 32.0),
+        help=(
+            'Comma-separated k multipliers for BM25 candidate union probes '
+            'when --query-mode=hybrid.'
+        ),
+    )
+    parser.add_argument(
+        '--query-mode',
+        choices=('vector', 'hybrid'),
+        default='vector',
+        help=(
+            'vector keeps the original vector-only PQ gate contract. hybrid '
+            'keeps fixture BM25/vector weights and also probes vector-ADC '
+            'plus BM25 candidate unions.'
+        ),
     )
     parser.add_argument(
         '--seed',
@@ -313,40 +352,150 @@ def pq_l2_bounds(index: PqIndex, query_vector: tuple[float, ...]) -> tuple[
     return np.sqrt(lower_squared), np.sqrt(upper_squared)
 
 
+def pq_adc_distances(
+    index: PqIndex,
+    query_vector: tuple[float, ...],
+) -> np.ndarray:
+    query = np.asarray(query_vector, dtype=np.float32)
+    squared = np.zeros(index.codes.shape[0], dtype=np.float32)
+    for subspace_id, subspace in enumerate(index.subspaces):
+        query_slice = query[subspace.start:subspace.end]
+        centroid_rows = subspace.centroids[index.codes[:, subspace_id]]
+        deltas = centroid_rows - query_slice
+        squared += np.einsum('ij,ij->i', deltas, deltas)
+    return np.sqrt(squared)
+
+
 def exact_hits_for_candidates(
     index: PqIndex,
     query: oracle.QuerySpec,
     candidate_indexes: np.ndarray,
+    stats: oracle.Bm25Stats,
+    vector_metric: str,
 ) -> list[oracle.Hit]:
     if candidate_indexes.size == 0:
         return []
-    query_vector = np.asarray(query.query_vector, dtype=np.float32)
-    candidate_vectors = index.vectors[candidate_indexes]
-    deltas = candidate_vectors - query_vector
-    distances = np.sqrt(np.einsum('ij,ij->i', deltas, deltas))
+    lexical_enabled = oracle.has_lexical_component(query)
+    vector_enabled = oracle.has_vector_component(query)
     hits: list[oracle.Hit] = []
-    for local_index, distance in zip(
-        candidate_indexes,
-        distances,
-        strict=True,
-    ):
+    for local_index in candidate_indexes:
         doc = index.docs[int(local_index)]
+        bm25_score, vector_score, title_score, body_score = (
+            oracle.raw_components_for_doc(
+                doc,
+                query,
+                stats,
+                vector_metric,
+                lexical_enabled=lexical_enabled,
+                vector_enabled=vector_enabled,
+            )
+        )
         hits.append(
             oracle.make_fixed_hit_from_raw_components(
                 doc,
                 query,
-                0.0,
-                float(distance),
-                0.0,
-                0.0,
-                'l2',
+                bm25_score,
+                vector_score,
+                title_score,
+                body_score,
+                vector_metric,
                 oracle.DEFAULT_BM25_FIXED_PIVOT,
             )
         )
     return sorted(hits, key=lambda hit: (-hit.score, hit.doc_id))[:query.k]
 
 
-def query_pq_index(index: PqIndex, query: oracle.QuerySpec) -> PqResult:
+def bm25_shortlist_indexes(
+    index: PqIndex,
+    query: oracle.QuerySpec,
+    stats: oracle.Bm25Stats,
+    candidate_count: int,
+) -> np.ndarray:
+    if not oracle.has_lexical_component(query):
+        return np.empty(0, dtype=np.int64)
+    scored: list[tuple[float, int, int]] = []
+    for row_index, doc in enumerate(index.docs):
+        bm25_score, _, _ = oracle.bm25_components(doc, query, stats)
+        scored.append((bm25_score, -doc.doc_id, row_index))
+    scored.sort(reverse=True)
+    kept = [
+        row_index for score, _, row_index in scored[:candidate_count]
+        if score > 0.0
+    ]
+    return np.asarray(kept, dtype=np.int64)
+
+
+def query_pq_adc_shortlist(
+    index: PqIndex,
+    query: oracle.QuerySpec,
+    candidate_count: int,
+    stats: oracle.Bm25Stats,
+    vector_metric: str,
+    bm25_candidate_count: int = 0,
+) -> PqResult:
+    started = time.perf_counter()
+    distances = pq_adc_distances(index, query.query_vector)
+    candidate_count = max(query.k, min(candidate_count, distances.shape[0]))
+    if candidate_count == distances.shape[0]:
+        candidate_indexes = np.arange(distances.shape[0])
+    else:
+        candidate_indexes = np.argpartition(
+            distances,
+            candidate_count - 1,
+        )[:candidate_count]
+    if bm25_candidate_count > 0:
+        bm25_indexes = bm25_shortlist_indexes(
+            index,
+            query,
+            stats,
+            bm25_candidate_count,
+        )
+        candidate_indexes = np.unique(
+            np.concatenate((candidate_indexes, bm25_indexes))
+        )
+    hits = exact_hits_for_candidates(
+        index,
+        query,
+        candidate_indexes,
+        stats,
+        vector_metric,
+    )
+    threshold = (
+        float(np.partition(distances, candidate_count - 1)[candidate_count - 1])
+        if candidate_count > 0 else None
+    )
+    return PqResult(
+        query_name=query.name,
+        k=query.k,
+        hits=hits,
+        elapsed_ms=(time.perf_counter() - started) * 1000.0,
+        bounded_documents=index.codes.shape[0],
+        exact_rerank_count=int(candidate_indexes.size),
+        compressed_passes=1,
+        compressed_bytes_scanned=int(
+            index.codes.shape[0] * index.code_bytes_per_record
+        ),
+        full_vector_bytes_reranked=int(
+            candidate_indexes.size * index.full_vector_bytes_per_record
+        ),
+        upper_bound_gate=None,
+        lower_bound_frontier=threshold,
+        topk_distance_threshold=None,
+        certified=False,
+        stop_reason=(
+            'pq_adc_bm25_union_exact_rerank'
+            if bm25_candidate_count > 0 else
+            'pq_adc_shortlist_exact_rerank'
+        ),
+    )
+
+
+def query_pq_index(
+    index: PqIndex,
+    query: oracle.QuerySpec,
+    stats: oracle.Bm25Stats,
+    vector_metric: str,
+) -> PqResult:
     started = time.perf_counter()
     lower_bounds, upper_bounds = pq_l2_bounds(index, query.query_vector)
     if upper_bounds.shape[0] < query.k:
@@ -356,7 +505,13 @@ def query_pq_index(index: PqIndex, query: oracle.QuerySpec) -> PqResult:
             np.partition(upper_bounds, query.k - 1)[query.k - 1]
         )
     candidate_indexes = np.flatnonzero(lower_bounds <= upper_bound_gate)
-    hits = exact_hits_for_candidates(index, query, candidate_indexes)
+    hits = exact_hits_for_candidates(
+        index,
+        query,
+        candidate_indexes,
+        stats,
+        vector_metric,
+    )
     if hits and len(hits) >= query.k:
         threshold = hits[-1].vector_score
         outside = lower_bounds[lower_bounds > upper_bound_gate]
@@ -460,6 +615,8 @@ def run_subvector_count(
     exact_results: dict[str, oracle.QueryResult],
     args: argparse.Namespace,
     subvector_count: int,
+    stats: oracle.Bm25Stats,
+    vector_metric: str,
 ) -> dict[str, Any]:
     print(
         f'building pq subvector_count={subvector_count} '
@@ -477,7 +634,7 @@ def run_subvector_count(
     metrics: list[dict[str, Any]] = []
     queries_payload: dict[str, Any] = {}
     for query in queries:
-        result = query_pq_index(index, query)
+        result = query_pq_index(index, query, stats, vector_metric)
         metric = oracle.quality_metrics(
             exact_results[query.name],
             result_candidate(result),
@@ -496,6 +653,79 @@ def run_subvector_count(
         }
 
     summary = summarize_results(results, metrics)
+    shortlist_payloads: list[dict[str, Any]] = []
+    for multiplier in args.shortlist_multipliers:
+        shortlist_results: list[PqResult] = []
+        shortlist_metrics: list[dict[str, Any]] = []
+        for query in queries:
+            candidate_count = int(math.ceil(query.k * max(multiplier, 1.0)))
+            result = query_pq_adc_shortlist(
+                index,
+                query,
+                candidate_count,
+                stats,
+                vector_metric,
+            )
+            metric = oracle.quality_metrics(
+                exact_results[query.name],
+                result_candidate(result),
+            )
+            shortlist_results.append(result)
+            shortlist_metrics.append(metric)
+        payload = summarize_results(shortlist_results, shortlist_metrics)
+        payload.update({
+            'candidate_multiplier': multiplier,
+            'candidate_count': int(math.ceil(args.k * max(multiplier, 1.0))),
+            'semantics': (
+                'approximate PQ ADC shortlist followed by exact full-vector '
+                'rerank; not a certified pruning path'
+            ),
+        })
+        shortlist_payloads.append(payload)
+    hybrid_union_payloads: list[dict[str, Any]] = []
+    if args.query_mode == 'hybrid':
+        for vector_multiplier in args.shortlist_multipliers:
+            for bm25_multiplier in args.bm25_shortlist_multipliers:
+                union_results: list[PqResult] = []
+                union_metrics: list[dict[str, Any]] = []
+                for query in queries:
+                    vector_count = int(
+                        math.ceil(query.k * max(vector_multiplier, 1.0))
+                    )
+                    bm25_count = int(
+                        math.ceil(query.k * max(bm25_multiplier, 1.0))
+                    )
+                    result = query_pq_adc_shortlist(
+                        index,
+                        query,
+                        vector_count,
+                        stats,
+                        vector_metric,
+                        bm25_candidate_count=bm25_count,
+                    )
+                    metric = oracle.quality_metrics(
+                        exact_results[query.name],
+                        result_candidate(result),
+                    )
+                    union_results.append(result)
+                    union_metrics.append(metric)
+                payload = summarize_results(union_results, union_metrics)
+                payload.update({
+                    'vector_candidate_multiplier': vector_multiplier,
+                    'bm25_candidate_multiplier': bm25_multiplier,
+                    'vector_candidate_count': int(
+                        math.ceil(args.k * max(vector_multiplier, 1.0))
+                    ),
+                    'bm25_candidate_count': int(
+                        math.ceil(args.k * max(bm25_multiplier, 1.0))
+                    ),
+                    'semantics': (
+                        'approximate PQ ADC vector shortlist unioned with '
+                        'BM25 candidates, followed by exact fixed-score '
+                        'hybrid rerank; not a certified pruning path'
+                    ),
+                })
+                hybrid_union_payloads.append(payload)
     summary.update(
         {
             'config': {
@@ -518,6 +748,8 @@ def run_subvector_count(
                 ),
             },
             'queries': queries_payload,
+            'adc_shortlists': shortlist_payloads,
+            'hybrid_adc_bm25_unions': hybrid_union_payloads,
         }
     )
     return summary
@@ -552,7 +784,7 @@ def best_configs(configs: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def load_vector_only_fixture(
+def load_fixture_for_mode(
     args: argparse.Namespace,
 ) -> tuple[list[oracle.Document], list[oracle.QuerySpec], str, str]:
     docs, queries, dataset_name = oracle.load_fixture_jsonl(
@@ -562,21 +794,24 @@ def load_vector_only_fixture(
         args.query_limit,
         args.k,
     )
-    queries = [
-        replace(
-            query,
-            k=args.k,
-            query_tokens=(),
-            bm25_weight=0.0,
-            vector_weight=1.0,
-        )
-        for query in queries
-    ]
+    if args.query_mode == 'vector':
+        queries = [
+            replace(
+                query,
+                k=args.k,
+                query_tokens=(),
+                bm25_weight=0.0,
+                vector_weight=1.0,
+            )
+            for query in queries
+        ]
+    else:
+        queries = [replace(query, k=args.k) for query in queries]
     return oracle.validate_dataset(docs, queries, dataset_name, 'l2')
 
 
 def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
-    docs, queries, dataset_name, vector_metric = load_vector_only_fixture(args)
+    docs, queries, dataset_name, vector_metric = load_fixture_for_mode(args)
     stats = oracle.build_bm25_stats(docs)
     exact_results = {
         query.name: oracle.fixed_oracle(docs, query, stats, vector_metric)
@@ -590,6 +825,8 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
             exact_results,
             args,
             subvector_count,
+            stats,
+            vector_metric,
         )
         for subvector_count in args.subvector_counts
     ]
@@ -612,10 +849,15 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
             'subvector_counts': list(args.subvector_counts),
             'centroids': args.centroids,
             'iterations': args.iterations,
+            'shortlist_multipliers': list(args.shortlist_multipliers),
+            'bm25_shortlist_multipliers': list(
+                args.bm25_shortlist_multipliers
+            ),
+            'query_mode': args.query_mode,
             'k': args.k,
             'contract': (
-                'exact l2 top-k after certified product-quantized '
-                'document pruning'
+                'exact fixed-score l2 top-k after certified '
+                'product-quantized document pruning'
             ),
         },
         'oracle': {

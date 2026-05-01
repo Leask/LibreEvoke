@@ -1640,6 +1640,59 @@ certificate source.
   source-aware scheduler, PQ/asymmetric-distance shortlist, or field/term-aware
   physical layout instead of spending more effort on standalone hIVF bound
   variants.
+- Try the three next-stage directions side by side. The strategy matrix now
+  includes two additional exact-safe source schedulers, `source_balanced` and
+  `bm25_dominance_first`, plus overlap and query-field-term layout probes. On
+  the SciFact+BGE-M3 1k slice, plain `fused_upper` remains the best scheduler
+  (`38.5ms`, `605.6` scored docs). The new source-aware priorities preserve
+  recall but do not beat it: `source_balanced` regresses to `43.5ms` and
+  `679.0` scored docs, while `bm25_dominance_first` lands at `42.0ms` and
+  `643.4` scored docs. This reinforces the earlier conclusion that scheduler
+  priority alone is not the breakthrough unless it is paired with a stronger
+  physical certificate.
+- The field/term-aware layout signal is stronger. On the same 1k slice,
+  `workload_adaptive_field_term_family_hivf` improves the static layout to
+  `35.9ms` and `553.0` scored docs, while bounded overlap reaches `35.5ms` and
+  `483.3` scored docs at the cost of roughly `2.7x` more lexical upper entries
+  (`375918` versus `137114`). The query-time field/term oracle is the clearest
+  target shape: `23.2ms`, `367.6` scored docs, exact recall. The next layout
+  iteration should therefore try to approximate that oracle with static
+  multi-label routing or compact query-label directories, not just increase
+  overlap everywhere.
+- The first static query-label approximation works only after filtering common
+  terms. A naive workload query-label layout was worse than the adaptive
+  baseline because common query tokens such as stopword-like terms made almost
+  every document look query-relevant. Adding a field-specific IDF gate and
+  limiting query-label membership fixes the shape. On the same SciFact+BGE-M3
+  1k slice, `workload_query_field_term_family_hivf` with
+  `query_label_min_idf=4.0` and `query_label_overlap=1` reaches exact recall
+  with `27.8ms` mean query time and `414.6` scored docs. This is close to the
+  per-query oracle (`24.6ms`, `367.6` scored docs), beats generic overlap's
+  scored-doc count (`483.3`), and uses much less lexical upper metadata
+  (`156090` entries versus `375918`). This is the strongest production-shaped
+  layout direction so far: compact workload query-label directories plus a
+  residual/family route, not unfiltered overlap.
+- The PQ/asymmetric-distance shortlist path is the most promising vector-side
+  accelerator, but it is not an exact certificate by itself. On GIST 5k,
+  `32` subvectors and `128` centroids reach exact recall with only `80`
+  full-vector reranks (`3.67ms`) versus the certified PQ gate's near-full
+  rerank (`17.1ms`). On SciFact+BGE-M3 5k, the same setting is weaker:
+  `32x128` at `640` reranks reaches about `0.98` recall, while `64x128`
+  reaches exact recall at `640` reranks (`7.28ms`) and `64x256` needs `1280`
+  reranks (`8.12ms`). The right production interpretation is a fast
+  asymmetric candidate source feeding exact rerank and hybrid fusion, with a
+  recall/latency knob; do not present it as the exact-safe pruning mechanism
+  unless it is paired with a conservative fallback gate.
+- For hybrid fusion, PQ ADC should be treated as one candidate source rather
+  than a standalone vector answer. On SciFact+BGE-M3 5k hybrid queries, pure
+  vector ADC shortlists miss lexical-heavy results (`32x128` at `640` reranks
+  is only about `0.79` recall). Unioning a tiny BM25 candidate source changes
+  the result: `32x128` with `8k` vector ADC candidates and `8k` BM25 candidates
+  averages about `147` exact reranks and reaches exact recall in the current
+  fixture. The Python harness spends about `94ms` because BM25 shortlist
+  generation is still a full scan, but the candidate size signal is strong.
+  The production path should therefore build postings-backed BM25 candidate
+  generation and feed the union into exact fixed-score rerank.
 - Validate planner behavior.
 
 ## Open Questions
