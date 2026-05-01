@@ -1744,6 +1744,15 @@ certificate source.
   that source-frontier summaries are useful only if they avoid both false
   stopping and extra guard reranking; until then, cached axis growth is the
   safer scheduler.
+- Fix the current source-union benchmark contract. The new
+  `scripts/benchmark_bm25v_source_union_contract.py` runner executes the
+  cached-axis source-union path across four 500-document BEIR+BGE-M3 smoke
+  cases and the 5k SciFact+BGE-M3 medium case, then emits JSON and Markdown
+  artifacts. The current run is exact on all five cases with zero oracle
+  misses. It also confirms the next C bridge target: adaptive source growth
+  lowers the final union size, but Python probe scoring still adds overhead,
+  so the PostgreSQL/C diagnostic should reuse generation-owned score sources
+  instead of materializing external candidate windows.
 - Validate planner behavior.
 
 ## Open Questions

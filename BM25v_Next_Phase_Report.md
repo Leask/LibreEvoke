@@ -1,0 +1,206 @@
+# BM25v Next-Phase Engineering Report
+
+Status: source-union contract established; PostgreSQL/C bridge gap isolated
+
+Branch: `bm25v`
+
+## Scope
+
+This report advances the four immediate BM25v goals:
+
+1. fix the benchmark contract for the current winning source-union path;
+2. move the winning path toward the PostgreSQL/C diagnostic bridge;
+3. define the minimal generation metadata needed by that path;
+4. compare BM25v against the existing late-fusion hybrid helper.
+
+## 1. Benchmark Contract
+
+The source-union benchmark contract is now executable through:
+
+```bash
+python3 scripts/benchmark_bm25v_source_union_contract.py
+```
+
+The contract fixes the current winning shape:
+
+- PQ ADC vector candidate source;
+- postings-backed BM25 candidate source;
+- cached axis-adaptive source expansion;
+- exact fixed-score rerank of the final candidate union.
+
+Current artifacts:
+
+- JSON:
+  `docs/performance/data/diagnostics/bm25v-source-union-contract-current.json`
+- Markdown:
+  `BM25v_Source_Union_Contract_Report.md`
+
+Current result summary:
+
+| Case | Recall | Miss | Mean ms | Rerank | Score evals | Final v/b |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| FiQA 500 | 1.000 | 0.00 | 1.770 | 24.3 | 47.1 | 1.15 / 1.50 |
+| SciDocs 500 | 1.000 | 0.00 | 1.643 | 20.2 | 41.6 | 1.10 / 1.30 |
+| Quora 500 | 1.000 | 0.00 | 1.431 | 23.0 | 45.0 | 1.00 / 1.55 |
+| SciFact 500 | 1.000 | 0.00 | 2.458 | 22.9 | 44.6 | 1.00 / 1.50 |
+| SciFact 5k | 1.000 | 0.00 | 15.965 | 24.0 | 47.4 | 1.02 / 1.68 |
+
+Interpretation:
+
+- The path is exact on all current contract cases.
+- Adaptive source growth consistently lowers final rerank count versus the
+  best fixed exact `v1/b2` candidate budget.
+- Python latency is not always lower because adaptive probes still evaluate
+  extra exact scores. This is the C bridge opportunity: preserve the smaller
+  final union while making probe scoring and score reuse cheaper.
+
+## 2. PostgreSQL/C Diagnostic Bridge
+
+The repository already has a PostgreSQL/C fused-frontier bridge:
+
+- explicit row-score fused diagnostic;
+- lexical upper metadata diagnostic;
+- generation-owned score table diagnostic;
+- lexical-row owned score source;
+- vector-owned score source;
+- explain timing and source telemetry.
+
+Current validation run:
+
+```bash
+python3 scripts/test_bm25v_postgres_index_relation.py --docs 64
+```
+
+Result: passed.
+
+Additional diagnostic smoke:
+
+```bash
+python3 scripts/benchmark_bm25v_postgres_segment.py \
+  --dataset-mode clustered-synthetic \
+  --docs 512 \
+  --dimensions 16 \
+  --segment-block-size 256 \
+  --shard-forest-metadata \
+  --index-fused-diagnostic \
+  --warmup 1 \
+  --repeats 2 \
+  --output /tmp/bm25v-postgres-fused-smoke.json
+```
+
+Result summary:
+
+- `success=true`;
+- explicit fused diagnostic exact top-k match: `true`;
+- lexical-row-owned score source exact top-k match: `true`;
+- index-relation block skip ratio: `0.5`;
+- index-relation mean latency: about `0.261ms`;
+- lexical-row-owned fused mean latency: about `0.149ms`.
+
+The winning Python source-union path is not yet fully represented in C because
+the generation format does not yet carry a PQ ADC vector candidate source and
+a first-class source-union scheduler contract.
+
+The next C diagnostic should therefore be deliberately narrow:
+
+```text
+psql_bm25s_bm25v_index_query_source_union(...)
+```
+
+Target behavior:
+
+1. derive vector candidates from generation-owned compressed vector codes;
+2. derive BM25 candidates from generation-owned lexical row postings;
+3. grow vector and BM25 source budgets with cached axis-adaptive logic;
+4. exact rerank the final union through the same score-source interface used
+   by the existing fused diagnostics;
+5. expose explain fields matching the Python contract:
+   final vector multiplier, final BM25 multiplier, final rerank count, exact
+   score evaluations, probe overhead, and stop reason.
+
+Acceptance gate:
+
+- output top-k matches the Python source-union contract for the same fixture;
+- recall is exact with zero oracle misses;
+- normal BM25 benchmarks remain unaffected;
+- explain output is sufficient to compare C probe cost against Python probe
+  cost.
+
+## 3. Minimal Generation Metadata
+
+Current generation sections already cover several required pieces:
+
+| Section | Current role |
+| --- | --- |
+| `BM25VF1` | shard forest and hIVF physical layout |
+| `BM25VL1` | term-centric node lexical upper metadata |
+| `BM25VR2` | lexical row-score postings |
+| `BM25VD1` | section directory for optional metadata |
+| `BM25VS1` | diagnostic score table |
+
+The source-union C bridge needs one additional vector-candidate slice before
+it can faithfully represent the Python contract:
+
+| Proposed slice | Purpose |
+| --- | --- |
+| `BM25VP1` | PQ ADC codebooks, row codes, and vector source parameters |
+
+The minimal V1 source-union generation should therefore contain:
+
+- document id and row ordering metadata;
+- scalar or full-vector payload for exact vector scoring;
+- `BM25VP1` PQ ADC source metadata for fast vector candidates;
+- `BM25VR2` lexical row postings for BM25 candidate generation and scoring;
+- query-independent BM25 stats needed by fixed-score rerank;
+- fusion/scoring parameter metadata sufficient to reject incompatible queries;
+- optional `BM25VL1` upper metadata for later certified fused-frontier work.
+
+Important boundary:
+
+- `BM25VS1` remains diagnostic-only because it is query/fusion-specific.
+- Production source-union should compute row scores from generation-owned
+  query-independent data, not from precomputed per-query score tables.
+
+## 4. Existing Hybrid Helper Comparison
+
+The current public hybrid helper remains the deployable production API:
+
+```sql
+psql_bm25s_hybrid_fuse_candidates(...)
+```
+
+It is intentionally late fusion:
+
+- BM25 indexes own BM25 candidate retrieval;
+- vector extensions own vector candidate retrieval;
+- SQL materializes candidate windows;
+- the C helper normalizes, weights, deduplicates, and sorts candidates.
+
+This is a good stable boundary for today's extension because it keeps vector
+support optional and does not force a new physical engine.
+
+BM25v is aiming at a different layer:
+
+| Area | Existing hybrid helper | BM25v target |
+| --- | --- | --- |
+| Candidate generation | external SQL windows | generation-owned sources |
+| Candidate budget | user-provided `candidate_k` | adaptive internal growth |
+| Data ownership | separate BM25/vector indexes | one immutable generation |
+| Score cache | per function call input arrays | executor-owned score source |
+| Maintenance | separate indexes | shared generation lifecycle |
+| Query shape | late fusion helper | eventual single index scan |
+
+The contract result justifies continuing BM25v: it shows exact top-k can be
+kept with small final unions across multiple BEIR fixtures. The remaining
+work is not ranking theory; it is moving source ownership, score caching, and
+adaptive source scheduling into the PostgreSQL/C generation path.
+
+## Recommended Next Work
+
+1. Add `BM25VP1` to the Python segment writer/validator first.
+2. Add a small C reader for `BM25VP1` that can emit PQ ADC vector candidates.
+3. Reuse `BM25VR2` to emit BM25 posting candidates in C.
+4. Implement `psql_bm25s_bm25v_index_query_source_union_explain(...)` before
+   the non-explain API so telemetry is available from day one.
+5. Use `scripts/benchmark_bm25v_source_union_contract.py` as the regression
+   target for every C bridge iteration.

@@ -160,6 +160,51 @@ records. That is acceptable for the correctness slice but not yet the final
 large-index encoding; delta-varint node ordinals and a compact field/term
 dictionary remain the next storage optimization.
 
+## Source-Union Metadata Direction
+
+The current winning BM25v source-union path is not a pure fused-frontier
+certificate. It is a two-source candidate scheduler:
+
+- PQ ADC vector candidates;
+- postings-backed BM25 candidates;
+- cached axis-adaptive source growth;
+- exact fixed-score rerank of the final union.
+
+The benchmark contract is now captured by
+`scripts/benchmark_bm25v_source_union_contract.py`. The storage implication is
+that the generation must own both candidate sources instead of relying on SQL
+to materialize external candidate windows.
+
+Existing sections already cover part of this:
+
+- `BM25VF1` owns shard/hIVF physical layout;
+- `BM25VL1` owns term-centric node upper metadata;
+- `BM25VR2` owns lexical row-score postings;
+- `BM25VD1` owns the optional section directory.
+
+The missing source-union slice is a vector candidate source section. The next
+format candidate should be a `BM25VP1`-style PQ ADC section containing:
+
+- subvector count;
+- centroid count;
+- vector metric;
+- codebook payload;
+- per-row PQ codes in generation row order;
+- enough normalization and compatibility metadata to reject incompatible
+  queries before scoring.
+
+`BM25VS1` should remain diagnostic-only because it stores query/fusion-specific
+score tables. Production source-union must compute final scores from
+query-independent generation metadata: vector payloads or codes for vector
+scores, and `BM25VR2` plus generation BM25 stats for lexical scores.
+
+The first C diagnostic should therefore not attempt to become a full index AM
+operator immediately. It should expose an explain-first source-union function
+that reads `BM25VP1` and `BM25VR2`, applies the cached axis-adaptive scheduler,
+and reports the same telemetry as the Python contract: final source
+multipliers, final rerank count, exact score evaluations, probe overhead, and
+stop reason.
+
 ## Publish Sequence
 
 The safe publish sequence is:

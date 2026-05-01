@@ -481,6 +481,12 @@ Current implementation status:
   the NEON path in about `2.54ms`. A tiled 20k scaling smoke keeps both
   candidate and opened-row deltas at `0`, with NEON at about `5.79ms`;
 - `scripts/benchmark_bm25v_pq_gate.py` tests product-quantized exact bounds.
+- `scripts/benchmark_bm25v_source_union_contract.py` fixes the current
+  winning hybrid source-union contract: PQ ADC vector candidates,
+  postings-backed BM25 candidates, cached axis-adaptive source growth, and
+  exact fixed-score rerank. It emits both JSON and a Markdown report so the
+  Python harness result can become the regression target for the PostgreSQL/C
+  diagnostic bridge.
   The first GIST1M 5k run shows a useful negative result: PQ compresses the
   bound scan to `0.76MB`-`3.05MB` per query, but a safe per-subvector residual
   norm is too loose and still exact-reranks `4467`-`4849` full vectors. This
