@@ -1753,6 +1753,12 @@ certificate source.
   lowers the final union size, but Python probe scoring still adds overhead,
   so the PostgreSQL/C diagnostic should reuse generation-owned score sources
   instead of materializing external candidate windows.
+- Add the first `BM25VP1` segment metadata slice for PQ ADC vector candidates.
+  Python packing, validation, and summary inspection now cover PQ codebooks,
+  per-row codes, metric, dimensions, subvector count, centroid count, code
+  width, and canonical offsets. This closes the first storage gap for moving
+  the source-union contract from in-memory harness state toward a
+  generation-owned C diagnostic path.
 - Validate planner behavior.
 
 ## Open Questions

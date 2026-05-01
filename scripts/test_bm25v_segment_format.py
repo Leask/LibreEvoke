@@ -12,6 +12,7 @@ from pathlib import Path
 import benchmark_bm25v_oracle as oracle
 import benchmark_bm25v_hivf_gate as hivf
 import bm25v_segment_format as segment_format
+import numpy as np
 
 
 def assert_true(condition: bool, message: str) -> None:
@@ -39,6 +40,7 @@ def small_shard_forest_blob(
     lexical_upper_metadata: bytes = b'',
     lexical_row_metadata: bytes = b'',
     score_table_metadata: bytes = b'',
+    vector_pq_metadata: bytes = b'',
 ) -> bytes:
     config = hivf.HivfConfig(branch_factor=2, max_depth=2, leaf_size=1)
     docs = [record.doc for record in generation.base_index.records]
@@ -84,6 +86,7 @@ def small_shard_forest_blob(
         lexical_upper_metadata=lexical_upper_metadata,
         lexical_row_metadata=lexical_row_metadata,
         score_table_metadata=score_table_metadata,
+        vector_pq_metadata=vector_pq_metadata,
     )
 
 
@@ -106,6 +109,20 @@ def small_lexical_row_blob() -> bytes:
 
 def small_score_table_blob() -> bytes:
     return segment_format.pack_score_table_metadata([0.25, 0.5, 0.75])
+
+
+def small_vector_pq_blob() -> bytes:
+    centroids = [
+        np.asarray(
+            [
+                [0.0, 1.0, 2.0],
+                [2.0, 3.0, 4.0],
+            ],
+            dtype=np.float32,
+        )
+    ]
+    codes = np.asarray([[0], [0], [1]], dtype=np.uint8)
+    return segment_format.pack_vector_pq_metadata(centroids, codes)
 
 
 def test_segment_header_roundtrip() -> None:
@@ -528,6 +545,74 @@ def test_segment_header_roundtrip_with_section_directory() -> None:
         )
 
 
+def test_segment_header_roundtrip_with_vector_pq_metadata() -> None:
+    generation = small_generation()
+    forest = small_shard_forest_blob(
+        generation,
+        lexical_upper_metadata=small_lexical_upper_blob(),
+        lexical_row_metadata=small_lexical_row_blob(),
+        vector_pq_metadata=small_vector_pq_blob(),
+    )
+    with tempfile.TemporaryDirectory() as temp_dir:
+        path = Path(temp_dir) / 'generation.bm25vseg'
+        segment_format.write_generation_segment(
+            generation,
+            path,
+            record_order=[0, 1, 2],
+            shard_forest_metadata=forest,
+        )
+        summary = segment_format.segment_file_summary(path)
+        forest_summary = summary['shard_forest_metadata']
+        directory = forest_summary['section_directory']
+        vector_pq = forest_summary['vector_pq_metadata']
+
+        assert_true(
+            [section['tag'] for section in directory['sections']] ==
+            ['BM25VL1', 'BM25VP1', 'BM25VR2'],
+            'section directory should include vector PQ metadata',
+        )
+        assert_true(
+            vector_pq['format'] == 'bm25v_vector_pq_metadata_v1',
+            'vector PQ format',
+        )
+        assert_true(vector_pq['row_count'] == 3, 'vector PQ row count')
+        assert_true(vector_pq['dimensions'] == 3, 'vector PQ dimensions')
+        assert_true(
+            vector_pq['subvector_count'] == 1,
+            'vector PQ subvector count',
+        )
+        assert_true(
+            vector_pq['codes_bytes_per_row'] == 1,
+            'vector PQ code bytes per row',
+        )
+        assert_true(
+            vector_pq['codebook_float_count'] == 6,
+            'vector PQ codebook float count',
+        )
+
+
+def test_vector_pq_metadata_rejects_bad_row_count() -> None:
+    payload = bytearray(small_vector_pq_blob())
+    header = segment_format.unpack_vector_pq_header(payload, 0)
+    bad_header = replace(header, row_count=header.row_count + 1)
+    payload[:segment_format.VECTOR_PQ_HEADER_BYTES] = bad_header.pack()
+
+    try:
+        segment_format.validate_vector_pq_metadata_blob(
+            bytes(payload),
+            0,
+            len(payload),
+            base_records=3,
+        )
+    except ValueError as exc:
+        assert_true(
+            'row count' in str(exc),
+            'bad vector PQ row count should be rejected',
+        )
+    else:
+        raise AssertionError('bad vector PQ row count should raise ValueError')
+
+
 def test_segment_header_roundtrip_with_shard_forest_without_layout() -> None:
     generation = small_generation()
     forest = small_shard_forest_blob(generation)
@@ -618,6 +703,8 @@ def main() -> None:
     test_segment_header_roundtrip_with_shard_forest()
     test_segment_header_roundtrip_with_lexical_upper_metadata()
     test_segment_header_roundtrip_with_section_directory()
+    test_segment_header_roundtrip_with_vector_pq_metadata()
+    test_vector_pq_metadata_rejects_bad_row_count()
     test_segment_header_roundtrip_with_shard_forest_without_layout()
     test_segment_inspector_layout_only()
     print('bm25v segment format tests passed')

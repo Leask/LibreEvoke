@@ -182,8 +182,8 @@ Existing sections already cover part of this:
 - `BM25VR2` owns lexical row-score postings;
 - `BM25VD1` owns the optional section directory.
 
-The missing source-union slice is a vector candidate source section. The next
-format candidate should be a `BM25VP1`-style PQ ADC section containing:
+The missing source-union slice is a vector candidate source section. The first
+Python format slice now exists as `BM25VP1`, a PQ ADC section containing:
 
 - subvector count;
 - centroid count;

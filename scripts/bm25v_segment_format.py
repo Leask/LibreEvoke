@@ -59,6 +59,13 @@ LEXICAL_ROW_FIELD_TERM_FORMAT = LEXICAL_UPPER_FIELD_TERM_FORMAT
 LEXICAL_ROW_HEADER_BYTES = LEXICAL_UPPER_HEADER_BYTES
 LEXICAL_ROW_FIELD_TERM_BYTES = LEXICAL_UPPER_FIELD_TERM_BYTES
 LEXICAL_ROW_POSTING_BYTES = 0
+VECTOR_PQ_MAGIC = b'BM25VP1\0'
+VECTOR_PQ_VERSION = 1
+VECTOR_PQ_METRIC_L2 = 1
+VECTOR_PQ_METRIC_NAMES = {VECTOR_PQ_METRIC_L2: 'l2'}
+VECTOR_PQ_METRIC_CODES = {'l2': VECTOR_PQ_METRIC_L2}
+VECTOR_PQ_HEADER_FORMAT = '<8sIIIIIIIIQQQQQQ24s'
+VECTOR_PQ_HEADER_BYTES = struct.calcsize(VECTOR_PQ_HEADER_FORMAT)
 SECTION_DIRECTORY_MAGIC = b'BM25VD1\0'
 SECTION_DIRECTORY_VERSION = 1
 SECTION_DIRECTORY_HEADER_FORMAT = '<8sIIIIQQ24s'
@@ -598,6 +605,65 @@ class LexicalRowHeader:
             'labels_offset': self.labels_offset,
             'labels_bytes': self.labels_bytes,
             'postings_offset': self.postings_offset,
+            'total_bytes': self.total_bytes,
+        }
+
+
+@dataclass(frozen=True)
+class VectorPqHeader:
+    magic: bytes
+    version: int
+    header_bytes: int
+    dimensions: int
+    subvector_count: int
+    centroid_count: int
+    code_dtype_bytes: int
+    metric: int
+    reserved32: int
+    row_count: int
+    codebook_offset: int
+    codebook_bytes: int
+    codes_offset: int
+    codes_bytes: int
+    total_bytes: int
+    reserved: bytes = b'\0' * 24
+
+    def pack(self) -> bytes:
+        return struct.pack(
+            VECTOR_PQ_HEADER_FORMAT,
+            self.magic,
+            self.version,
+            self.header_bytes,
+            self.dimensions,
+            self.subvector_count,
+            self.centroid_count,
+            self.code_dtype_bytes,
+            self.metric,
+            self.reserved32,
+            self.row_count,
+            self.codebook_offset,
+            self.codebook_bytes,
+            self.codes_offset,
+            self.codes_bytes,
+            self.total_bytes,
+            self.reserved,
+        )
+
+    def to_dict(self) -> dict[str, int | str]:
+        return {
+            'format': 'bm25v_vector_pq_metadata_v1',
+            'version': self.version,
+            'header_bytes': self.header_bytes,
+            'dimensions': self.dimensions,
+            'subvector_count': self.subvector_count,
+            'centroid_count': self.centroid_count,
+            'code_dtype_bytes': self.code_dtype_bytes,
+            'metric': VECTOR_PQ_METRIC_NAMES.get(self.metric, 'unknown'),
+            'row_count': self.row_count,
+            'codebook_offset': self.codebook_offset,
+            'codebook_bytes': self.codebook_bytes,
+            'codes_offset': self.codes_offset,
+            'codes_bytes': self.codes_bytes,
             'total_bytes': self.total_bytes,
         }
 
@@ -1402,7 +1468,7 @@ def pack_hivf_metadata(
                     for vector in node_vectors
                 ]
                 pivot_min_distances.append(min(distances))
-            pivot_max_distances.append(max(distances))
+                pivot_max_distances.append(max(distances))
         metadata_nodes.append(HivfMetadataNode(
             node_id=node_id,
             depth=int(node.depth),
@@ -2113,6 +2179,149 @@ def validate_lexical_row_metadata_blob(
     return header
 
 
+def vector_pq_code_dtype(code_dtype_bytes: int) -> np.dtype[Any]:
+    if code_dtype_bytes == 1:
+        return np.dtype(np.uint8)
+    if code_dtype_bytes == 2:
+        return np.dtype('<u2')
+    if code_dtype_bytes == 4:
+        return np.dtype('<u4')
+    raise ValueError('vector PQ code dtype width must be 1, 2, or 4')
+
+
+def pack_vector_pq_metadata(
+    centroids: list[np.ndarray] | tuple[np.ndarray, ...],
+    codes: np.ndarray,
+    metric: str = 'l2',
+) -> bytes:
+    if metric not in VECTOR_PQ_METRIC_CODES:
+        raise ValueError('unsupported vector PQ metric')
+    if not centroids:
+        raise ValueError('vector PQ metadata requires centroids')
+    if codes.ndim != 2:
+        raise ValueError('vector PQ codes must be a two-dimensional array')
+
+    subvector_count = len(centroids)
+    row_count = int(codes.shape[0])
+    if int(codes.shape[1]) != subvector_count:
+        raise ValueError('vector PQ code width must match subvector count')
+    dtype = vector_pq_code_dtype(codes.dtype.itemsize)
+    canonical_codes = np.ascontiguousarray(codes.astype(dtype, copy=False))
+
+    first = np.asarray(centroids[0], dtype=np.float32)
+    if first.ndim != 2:
+        raise ValueError('vector PQ centroids must be two-dimensional')
+    centroid_count = int(first.shape[0])
+    subvector_width = int(first.shape[1])
+    if centroid_count <= 0 or subvector_width <= 0:
+        raise ValueError('vector PQ centroid dimensions must be positive')
+
+    codebook_parts: list[np.ndarray] = []
+    for subspace in centroids:
+        values = np.asarray(subspace, dtype=np.float32)
+        if values.shape != (centroid_count, subvector_width):
+            raise ValueError('vector PQ centroids must share one shape')
+        codebook_parts.append(np.ascontiguousarray(values))
+    dimensions = subvector_count * subvector_width
+
+    codebook_offset = VECTOR_PQ_HEADER_BYTES
+    codebook_payload = b''.join(part.tobytes() for part in codebook_parts)
+    codes_offset = codebook_offset + len(codebook_payload)
+    codes_payload = canonical_codes.tobytes()
+    total_bytes = codes_offset + len(codes_payload)
+    header = VectorPqHeader(
+        magic=VECTOR_PQ_MAGIC,
+        version=VECTOR_PQ_VERSION,
+        header_bytes=VECTOR_PQ_HEADER_BYTES,
+        dimensions=dimensions,
+        subvector_count=subvector_count,
+        centroid_count=centroid_count,
+        code_dtype_bytes=dtype.itemsize,
+        metric=VECTOR_PQ_METRIC_CODES[metric],
+        reserved32=0,
+        row_count=row_count,
+        codebook_offset=codebook_offset,
+        codebook_bytes=len(codebook_payload),
+        codes_offset=codes_offset,
+        codes_bytes=len(codes_payload),
+        total_bytes=total_bytes,
+    )
+    payload = header.pack() + codebook_payload + codes_payload
+    validate_vector_pq_metadata_blob(payload, 0, len(payload), row_count)
+    return payload
+
+
+def unpack_vector_pq_header(data: bytes, offset: int) -> VectorPqHeader:
+    if not range_is_valid(len(data), offset, VECTOR_PQ_HEADER_BYTES):
+        raise ValueError('vector PQ metadata header is outside segment')
+    return VectorPqHeader(*struct.unpack(
+        VECTOR_PQ_HEADER_FORMAT,
+        data[offset:offset + VECTOR_PQ_HEADER_BYTES],
+    ))
+
+
+def validate_vector_pq_metadata_blob(
+    data: bytes,
+    offset: int,
+    byte_size: int,
+    base_records: int,
+) -> VectorPqHeader:
+    header = unpack_vector_pq_header(data, offset)
+    if header.magic != VECTOR_PQ_MAGIC:
+        raise ValueError('invalid vector PQ metadata magic')
+    if (
+        header.version != VECTOR_PQ_VERSION or
+        header.header_bytes != VECTOR_PQ_HEADER_BYTES
+    ):
+        raise ValueError('unsupported vector PQ metadata version/header')
+    if header.metric not in VECTOR_PQ_METRIC_NAMES:
+        raise ValueError('unsupported vector PQ metric')
+    if header.row_count != base_records:
+        raise ValueError('vector PQ row count must match base records')
+    if header.total_bytes != byte_size:
+        raise ValueError('vector PQ metadata size mismatch')
+    if header.dimensions <= 0 or header.subvector_count <= 0:
+        raise ValueError('vector PQ dimensions must be positive')
+    if header.dimensions % header.subvector_count != 0:
+        raise ValueError('vector PQ dimensions must divide into subvectors')
+    if header.centroid_count <= 0:
+        raise ValueError('vector PQ centroid count must be positive')
+    vector_pq_code_dtype(header.code_dtype_bytes)
+
+    expected_codebook_offset = VECTOR_PQ_HEADER_BYTES
+    subvector_width = header.dimensions // header.subvector_count
+    expected_codebook_bytes = (
+        header.subvector_count *
+        header.centroid_count *
+        subvector_width *
+        4
+    )
+    expected_codes_offset = (
+        expected_codebook_offset + expected_codebook_bytes
+    )
+    expected_codes_bytes = (
+        header.row_count *
+        header.subvector_count *
+        header.code_dtype_bytes
+    )
+    if (
+        header.codebook_offset != expected_codebook_offset or
+        header.codebook_bytes != expected_codebook_bytes or
+        header.codes_offset != expected_codes_offset or
+        header.codes_bytes != expected_codes_bytes
+    ):
+        raise ValueError('vector PQ metadata offsets are not canonical')
+    if header.total_bytes != header.codes_offset + header.codes_bytes:
+        raise ValueError('vector PQ metadata payload size mismatch')
+    for local_offset, length in (
+        (header.codebook_offset, header.codebook_bytes),
+        (header.codes_offset, header.codes_bytes),
+    ):
+        if not range_is_valid(byte_size, local_offset, length):
+            raise ValueError('vector PQ metadata contains invalid offsets')
+    return header
+
+
 def pack_score_table_metadata(
     row_scores: tuple[float, ...] | list[float],
 ) -> bytes:
@@ -2221,6 +2430,30 @@ def read_lexical_row_metadata_summary_from_blob(
         header.total_bytes - header.postings_offset
     )
     payload['uncompressed_u32_f32_postings_bytes'] = header.posting_count * 8
+    return payload
+
+
+def read_vector_pq_metadata_summary_from_blob(
+    data: bytes,
+    offset: int,
+    byte_size: int,
+    base_records: int,
+) -> dict[str, Any]:
+    header = validate_vector_pq_metadata_blob(
+        data,
+        offset,
+        byte_size,
+        base_records,
+    )
+    payload = header.to_dict()
+    payload['offset'] = offset
+    payload['bytes'] = byte_size
+    payload['subvector_width'] = header.dimensions // header.subvector_count
+    payload['codebook_float_count'] = header.codebook_bytes // 4
+    payload['codes_per_row'] = header.subvector_count
+    payload['codes_bytes_per_row'] = (
+        header.subvector_count * header.code_dtype_bytes
+    )
     return payload
 
 
@@ -2465,6 +2698,14 @@ def validate_shard_forest_metadata_extension(
             header.total_bytes - extension_offset,
         )
         return lexical_header.field_term_count, lexical_header.posting_count
+    if magic == VECTOR_PQ_MAGIC:
+        validate_vector_pq_metadata_blob(
+            data,
+            offset + extension_offset,
+            header.total_bytes - extension_offset,
+            base_records,
+        )
+        return 0, 0
 
     if magic != SECTION_DIRECTORY_MAGIC:
         raise ValueError('unsupported shard forest metadata extension magic')
@@ -2510,6 +2751,15 @@ def validate_shard_forest_metadata_extension(
                 record.section_bytes,
                 base_records,
             )
+        elif record.tag == VECTOR_PQ_MAGIC:
+            validate_vector_pq_metadata_blob(
+                data,
+                section_offset,
+                record.section_bytes,
+                base_records,
+            )
+        else:
+            raise ValueError('unsupported shard forest section tag')
 
     if SCORE_TABLE_MAGIC in seen_tags and LEXICAL_UPPER_MAGIC not in seen_tags:
         raise ValueError('score table extension requires lexical upper metadata')
@@ -2675,6 +2925,7 @@ def pack_shard_forest_metadata(
     lexical_upper_metadata: bytes = b'',
     lexical_row_metadata: bytes = b'',
     score_table_metadata: bytes = b'',
+    vector_pq_metadata: bytes = b'',
 ) -> bytes:
     labels = bytearray()
     layout_metadata_payload = (
@@ -2722,13 +2973,25 @@ def pack_shard_forest_metadata(
         raise ValueError('score table metadata requires lexical upper metadata')
     if lexical_row_metadata and not lexical_upper_metadata:
         raise ValueError('lexical row metadata requires lexical upper metadata')
-    if lexical_upper_metadata and (score_table_metadata or lexical_row_metadata):
+    if vector_pq_metadata:
+        validate_vector_pq_metadata_blob(
+            vector_pq_metadata,
+            0,
+            len(vector_pq_metadata),
+            base_records,
+        )
+    if (
+        lexical_upper_metadata and
+        (score_table_metadata or lexical_row_metadata or vector_pq_metadata)
+    ):
         metadata_extension_offset = hivf_blobs_offset + len(hivf_blobs)
         sections = [(LEXICAL_UPPER_MAGIC, lexical_upper_metadata)]
         if lexical_row_metadata:
             sections.append((LEXICAL_ROW_MAGIC, lexical_row_metadata))
         if score_table_metadata:
             sections.append((SCORE_TABLE_MAGIC, score_table_metadata))
+        if vector_pq_metadata:
+            sections.append((VECTOR_PQ_MAGIC, vector_pq_metadata))
         extension_payload = pack_section_directory(
             sections,
             metadata_extension_offset,
@@ -2736,6 +2999,12 @@ def pack_shard_forest_metadata(
     elif lexical_upper_metadata:
         metadata_extension_offset = hivf_blobs_offset + len(hivf_blobs)
         extension_payload = lexical_upper_metadata
+    elif vector_pq_metadata:
+        metadata_extension_offset = hivf_blobs_offset + len(hivf_blobs)
+        extension_payload = pack_section_directory(
+            [(VECTOR_PQ_MAGIC, vector_pq_metadata)],
+            metadata_extension_offset,
+        )
     total_bytes = (
         hivf_blobs_offset +
         len(hivf_blobs) +
@@ -2965,6 +3234,22 @@ def read_shard_forest_metadata_summary_from_path(
                 data,
                 metadata_start,
                 metadata_bytes,
+            )
+        )
+    vector_pq_section = find_shard_forest_section(
+        data,
+        header.shard_forest_metadata_offset,
+        header.shard_forest_metadata_bytes,
+        VECTOR_PQ_MAGIC,
+    )
+    if vector_pq_section is not None:
+        metadata_start, metadata_bytes = vector_pq_section
+        payload['vector_pq_metadata'] = (
+            read_vector_pq_metadata_summary_from_blob(
+                data,
+                metadata_start,
+                metadata_bytes,
+                header.base_records,
             )
         )
     payload['shards_sample'] = records[:16]

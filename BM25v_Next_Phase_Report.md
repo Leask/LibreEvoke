@@ -139,11 +139,20 @@ Current generation sections already cover several required pieces:
 | `BM25VS1` | diagnostic score table |
 
 The source-union C bridge needs one additional vector-candidate slice before
-it can faithfully represent the Python contract:
+it can faithfully represent the Python contract. The Python segment format now
+implements this first slice:
 
 | Proposed slice | Purpose |
 | --- | --- |
 | `BM25VP1` | PQ ADC codebooks, row codes, and vector source parameters |
+
+Current `BM25VP1` status:
+
+- Python packer, validator, and summary reader are implemented.
+- The section lives under the existing `BM25VD1` section directory.
+- The validator checks canonical offsets, row count, dimensions,
+  subvector count, centroid count, code width, codebook bytes, and code bytes.
+- Segment format tests cover roundtrip and bad-row-count rejection.
 
 The minimal V1 source-union generation should therefore contain:
 
