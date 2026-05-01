@@ -1204,6 +1204,19 @@ Recommended deliverables:
     metadata. This is a useful source-certificate improvement, but GIST still
     needs the existing compressed-code gate/PQ-style path for a real
     vector-only breakthrough (measured)
+68. Native segment cover-ball section: `.bm25vseg` hIVF metadata can now carry
+    a fixed-width vector cover-ball section with one global 8/16-bit
+    generation codebook, per-node quantized center codes, and inflated f32
+    radii. The native C segment scanner consumes the section and matches the
+    Python upper-gate reference exactly on GIST 5k (`candidate/opened-row/doc
+    id deltas = 0`). The warning is cost: 8-bit `32` balls/node reduces opened
+    rows from `3894.2` to `849.6`, but NEON latency is still `18.3ms` after
+    early-exit versus `1.94ms` for centroid/radius because each popped node
+    evaluates many 960-dimensional center distances. `8` balls/node is
+    cheaper (`6.49ms`) but still slower than centroid while opening `2481.2`
+    rows. This confirms the metadata format and exactness, but production
+    should not enable full-dimensional cover-ball bounds by default without
+    SIMD/subspace/PQ-style bound acceleration (implemented, not default)
 
 The first benchmark should prove:
 

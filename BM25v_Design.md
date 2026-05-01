@@ -1609,6 +1609,18 @@ certificate source.
   shard scheduling, while the vector-only breakthrough still needs the
   compressed-code gate/PQ-style path that already exists elsewhere in the
   BM25v harness.
+- Treat full-dimensional cover-ball traversal as a validated format, not a
+  default hot path yet. The native segment prototype now stores a fixed-width
+  cover-ball section in hIVF metadata and the C scanner consumes it with exact
+  parity against the Python reference. The result validates the canonical
+  section layout and radius-inflation correctness. It also shows why the
+  production version needs acceleration: on GIST 5k, 8-bit `32` balls/node
+  opens only `849.6` rows instead of `3894.2`, but NEON latency is still about
+  `18.3ms` versus `1.94ms` for centroid/radius because every popped node may
+  evaluate many full-dimensional center distances. The next production-shaped
+  step is not more balls; it is subspace/PQ cover bounds, SIMD distance
+  kernels for cover centers, or a two-tier policy that applies cover balls only
+  to promising shallow nodes.
 - Validate planner behavior.
 
 ## Open Questions

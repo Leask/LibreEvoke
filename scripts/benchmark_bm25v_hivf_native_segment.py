@@ -29,6 +29,7 @@ DEFAULT_OUTPUT = Path(
 DEFAULT_BUILD_DIR = Path('/tmp/psql_bm25s_bm25v_hivf_native_segment')
 QuantizedBoxBounds = dict[int, tuple[hivf.np.ndarray, hivf.np.ndarray, float]]
 PivotRangeBounds = dict[int, tuple[hivf.np.ndarray, hivf.np.ndarray]]
+VectorCoverBallBounds = dict[int, tuple[hivf.np.ndarray, hivf.np.ndarray]]
 
 
 def parse_args() -> argparse.Namespace:
@@ -76,9 +77,27 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         '--hivf-bound-mode',
-        choices=('centroid_radius', 'quantized_box', 'pivot_range'),
+        choices=(
+            'centroid_radius',
+            'quantized_box',
+            'pivot_range',
+            'vector_cover_balls',
+        ),
         default='centroid_radius',
         help='Exact-safe hIVF node lower-bound metadata.',
+    )
+    parser.add_argument(
+        '--hivf-vector-cover-balls',
+        type=int,
+        default=32,
+        help='Vector cover balls per hIVF node for vector_cover_balls mode.',
+    )
+    parser.add_argument(
+        '--hivf-vector-cover-bits',
+        type=int,
+        choices=(8, 16),
+        default=8,
+        help='Vector cover-ball center quantization bits.',
     )
     parser.add_argument(
         '--hivf-pivot-count',
@@ -272,6 +291,42 @@ def build_pivot_range_bounds(
     return bounds
 
 
+def build_vector_cover_ball_bounds(
+    index: hivf.HivfIndex,
+    ball_count: int,
+    bits: int,
+) -> VectorCoverBallBounds:
+    min_values, steps = segment_format.vector_cover_quantization_params(
+        index.vectors,
+        bits,
+    )
+    levels = float((1 << bits) - 1)
+    bounds: VectorCoverBallBounds = {}
+    for node in flatten_hivf_nodes(index.root):
+        node_vectors = hivf.np.asarray(
+            index.vectors[node.doc_indices],
+            dtype=hivf.np.float32,
+        )
+        centers, radii = segment_format.vector_cover_balls_for_node(
+            node_vectors,
+            ball_count,
+        )
+        codes = hivf.np.rint((centers - min_values) / steps)
+        codes = hivf.np.clip(codes, 0.0, levels)
+        decoded = (min_values + codes.astype(hivf.np.float32) * steps).astype(
+            hivf.np.float32,
+        )
+        errors = decoded - centers
+        center_errors = hivf.np.sqrt(hivf.np.einsum('ij,ij->i', errors, errors))
+        bounds[int(node.node_id)] = (
+            decoded,
+            (radii + center_errors.astype(hivf.np.float32)).astype(
+                hivf.np.float32,
+            ),
+        )
+    return bounds
+
+
 def node_lower_bound(
     node: Any,
     query_vector: hivf.np.ndarray,
@@ -280,6 +335,7 @@ def node_lower_bound(
     pivot_vectors: hivf.np.ndarray | None = None,
     pivot_range_bounds: PivotRangeBounds | None = None,
     pivot_query_distances: hivf.np.ndarray | None = None,
+    vector_cover_ball_bounds: VectorCoverBallBounds | None = None,
 ) -> float:
     lower_bound = hivf.node_lower_bound(node, query_vector)
     if quantized_box_bounds is not None:
@@ -316,6 +372,12 @@ def node_lower_bound(
             0.0,
         )
         lower_bound = max(lower_bound, float(candidates.max()))
+    if vector_cover_ball_bounds is not None:
+        centers, radii = vector_cover_ball_bounds[int(node.node_id)]
+        deltas = centers - query_vector
+        distances = hivf.np.sqrt(hivf.np.einsum('ij,ij->i', deltas, deltas))
+        ball_lowers = hivf.np.maximum(distances - radii, 0.0)
+        lower_bound = max(lower_bound, float(ball_lowers.min()))
     return lower_bound
 
 
@@ -326,6 +388,7 @@ def python_hivf_upper_gate_reference(
     quantized_box_bounds: QuantizedBoxBounds | None = None,
     pivot_vectors: hivf.np.ndarray | None = None,
     pivot_range_bounds: PivotRangeBounds | None = None,
+    vector_cover_ball_bounds: VectorCoverBallBounds | None = None,
 ) -> dict[str, Any]:
     query_vector = hivf.np.asarray(query.query_vector, dtype=hivf.np.float32)
     pivot_query_distances = None
@@ -347,6 +410,7 @@ def python_hivf_upper_gate_reference(
                 pivot_vectors,
                 pivot_range_bounds,
                 pivot_query_distances,
+                vector_cover_ball_bounds,
             ),
             next_id,
             index.root,
@@ -377,6 +441,7 @@ def python_hivf_upper_gate_reference(
                             pivot_vectors,
                             pivot_range_bounds,
                             pivot_query_distances,
+                            vector_cover_ball_bounds,
                         ),
                         next_id,
                         child,
@@ -551,10 +616,23 @@ def run_config(
         leaf_contiguous=args.leaf_contiguous,
         hivf_quantized_boxes=args.hivf_bound_mode == 'quantized_box',
         hivf_pivot_vectors=pivot_payload,
+        hivf_vector_cover_ball_count=(
+            args.hivf_vector_cover_balls
+            if args.hivf_bound_mode == 'vector_cover_balls' else 0
+        ),
+        hivf_vector_cover_ball_bits=args.hivf_vector_cover_bits,
     )
     quantized_box_bounds = (
         build_quantized_box_bounds(index, generation)
         if args.hivf_bound_mode == 'quantized_box' else None
+    )
+    vector_cover_ball_bounds = (
+        build_vector_cover_ball_bounds(
+            index,
+            args.hivf_vector_cover_balls,
+            args.hivf_vector_cover_bits,
+        )
+        if args.hivf_bound_mode == 'vector_cover_balls' else None
     )
     query_payloads: list[dict[str, Any]] = []
     native_results: list[dict[str, Any]] = []
@@ -572,6 +650,7 @@ def run_config(
             quantized_box_bounds,
             pivot_vectors,
             pivot_range_bounds,
+            vector_cover_ball_bounds,
         )
         native = run_native_segment(binary, segment_path, query_path, args)
         native_results.append(native)
@@ -624,6 +703,17 @@ def run_config(
             'leaf_contiguous': args.leaf_contiguous,
             'quantized_boxes': args.hivf_bound_mode == 'quantized_box',
             'pivot_ranges': args.hivf_bound_mode == 'pivot_range',
+            'vector_cover_balls': (
+                args.hivf_bound_mode == 'vector_cover_balls'
+            ),
+            'vector_cover_ball_count': (
+                args.hivf_vector_cover_balls
+                if args.hivf_bound_mode == 'vector_cover_balls' else 0
+            ),
+            'vector_cover_ball_bits': (
+                args.hivf_vector_cover_bits
+                if args.hivf_bound_mode == 'vector_cover_balls' else 0
+            ),
             'pivot_count': (
                 int(pivot_vectors.shape[0])
                 if pivot_vectors is not None else 0
