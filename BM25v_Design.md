@@ -1713,6 +1713,18 @@ certificate source.
   a universal default yet, but it strongly supports the source-union shape:
   use small independent vector and lexical candidate budgets first, then grow
   adaptively only when the exact rerank frontier is unstable.
+- Axis-aware adaptive source growth is a better operational policy than
+  symmetric growth. Starting from `1k` vector and `1k` BM25 candidates, the
+  harness expands the vector or lexical source independently and stops when
+  one-step expansion of either source no longer changes the top-k document ids.
+  On the 5k SciFact+BGE-M3 50-query slice, this reaches exact recall with only
+  `24.0` mean exact reranks. The mean final budget is asymmetric:
+  `1.02k` vector candidates and `1.68k` BM25 candidates, which matches the
+  earlier fixed-budget observation that the tested workload is more
+  lexical-sensitive than vector-sensitive. Python latency is still about
+  `17.3ms` because the harness reranks probe windows while deciding which axis
+  to grow; production should make the source-axis decision with cheaper
+  frontier summaries before the final exact rerank.
 - Validate planner behavior.
 
 ## Open Questions
