@@ -220,12 +220,30 @@ kept with small final unions across multiple BEIR fixtures. The remaining
 work is not ranking theory; it is moving source ownership, score caching, and
 adaptive source scheduling into the PostgreSQL/C generation path.
 
+Current implementation boundary after the `BM25VP1` work:
+
+- Existing hybrid helpers still own production hybrid search. They are stable,
+  vector-extension-agnostic, and good for deployments that already have
+  separate BM25 and vector indexes.
+- BM25v now owns the vector candidate source in the segment format and has a
+  C diagnostic reader for PQ ADC candidates.
+- BM25v does not yet have a C `BM25VR2` candidate-source reader or a
+  PostgreSQL source-union SRF. Until those exist, BM25v is still an engineering
+  harness path, not a replacement for `psql_bm25s_hybrid_fuse_candidates(...)`.
+
 ## Recommended Next Work
 
-1. Add `BM25VP1` to the Python segment writer/validator first.
-2. Add a small C reader for `BM25VP1` that can emit PQ ADC vector candidates.
-3. Reuse `BM25VR2` to emit BM25 posting candidates in C.
-4. Implement `psql_bm25s_bm25v_index_query_source_union_explain(...)` before
+Completed:
+
+- Add `BM25VP1` to the Python segment writer/validator.
+- Add Python decoders for `BM25VP1` and `BM25VR2`.
+- Add a small C reader for `BM25VP1` that emits PQ ADC vector candidates.
+- Add a JSON C/Python parity contract for that C reader.
+
+Next:
+
+1. Reuse `BM25VR2` to emit BM25 posting candidates in C.
+2. Implement `psql_bm25s_bm25v_index_query_source_union_explain(...)` before
    the non-explain API so telemetry is available from day one.
-5. Use `scripts/benchmark_bm25v_source_union_contract.py` as the regression
+3. Use `scripts/benchmark_bm25v_source_union_contract.py` as the regression
    target for every C bridge iteration.
