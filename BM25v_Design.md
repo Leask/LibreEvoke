@@ -1705,6 +1705,14 @@ certificate source.
   candidates, followed by exact fixed-score rerank. A parity guard confirms
   that the postings shortlist exactly matches the full-scan BM25 shortlist for
   the tested `80`-candidate window (`10/10` queries, exact order match).
+- The candidate budget is smaller than expected on the current SciFact slice.
+  With postings-backed BM25 candidates, a 50-query sweep over the 5k fixture
+  shows `2k` vector ADC candidates unioned with `2k` BM25 candidates already
+  reaches exact recall (`0` oracle misses), averages only `34.6` exact reranks,
+  and runs in about `17.7ms` per query in Python. This should not be treated as
+  a universal default yet, but it strongly supports the source-union shape:
+  use small independent vector and lexical candidate budgets first, then grow
+  adaptively only when the exact rerank frontier is unstable.
 - Validate planner behavior.
 
 ## Open Questions
