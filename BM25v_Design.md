@@ -1525,6 +1525,29 @@ certificate source.
   Large shard forests keep eager hIVF preloading because the benchmark showed
   sequential metadata loading is faster than many random lazy reads on the
   current PostgreSQL payload path.
+- Add fused phase timing telemetry. Explain output now carries millisecond
+  timings for preliminary shard loading, upper-source setup, score-source
+  setup, scan shard loading, frontier traversal, hIVF loading, and score
+  lookup. The 5k SciFact+BGE-M3 phase runs show that score-query/workload
+  layouts can improve query-label retention and slightly reduce popped nodes,
+  but the newest lexical-row owned path is currently dominated by score-source
+  setup, especially dense vector score precompute. The next executor-side
+  breakthrough should therefore focus on score-source scheduling/caching and
+  field/term-aware physical layout, not another standalone hIVF bound tweak.
+  Timing collection is intentionally explain-only; normal fused query entry
+  points must not pay per-lookup timer overhead.
+- Reject routing lazy vector row-code reads through the existing direct-mapped
+  payload-page cache for now. The experiment preserved exactness but made the
+  5k workload `vector_owned` path slower because full row-code reads have
+  different locality from small score/posting reads. Vector-side caching needs
+  a dedicated row-code page or batch-gather design rather than reuse of the
+  current tiny payload cache.
+- Reject bluntly raising the dense-vector precompute threshold. Forcing the 5k
+  fixture onto lazy vector row-code lookup reduced score-source setup time, but
+  moved much more cost into per-candidate score lookup and made the fused path
+  substantially slower. The medium-size path should keep dense exact
+  precompute; future work should use adaptive batch-gathered vector scoring
+  rather than a static threshold increase.
 - Validate planner behavior.
 
 ## Open Questions

@@ -1139,6 +1139,14 @@ Recommended deliverables:
     rather than the whole workload. This intentionally overfits the diagnostic
     query so we can separate label retention from frontier/bound quality before
     designing a production scheduler (implemented)
+61. Fused phase timing telemetry: fused explain output now reports query-local
+    phase timings for preliminary shard loading, upper-source setup,
+    score-source setup, scan shard loading, frontier traversal, hIVF loading,
+    and score lookup. The benchmark JSON mirrors these values under
+    `phase_timing_ms`. The current 5k adaptive SciFact+BGE-M3 run shows the
+    lexical-row owned path is dominated by score-source setup, while the fused
+    frontier itself is sub-millisecond. This rules out another pure hIVF-bound
+    tweak as the next high-leverage optimization (implemented)
 
 The first benchmark should prove:
 

@@ -21,6 +21,7 @@
 #include "funcapi.h"
 #include "miscadmin.h"
 #include "nodes/pathnodes.h"
+#include "portability/instr_time.h"
 #include "storage/bufmgr.h"
 #include "storage/bufpage.h"
 #include "storage/fd.h"
@@ -356,6 +357,13 @@ typedef struct psql_bm25s_bm25v_fused_result
     uint64_t vector_upper_dominant_nodes;
     double popped_bm25_upper_sum;
     double popped_vector_upper_sum;
+    double preload_shards_ms;
+    double upper_source_ms;
+    double score_source_setup_ms;
+    double scan_load_shards_ms;
+    double frontier_ms;
+    double hivf_load_ms;
+    double score_lookup_ms;
     bool bound_certified;
 } psql_bm25s_bm25v_fused_result;
 
@@ -467,6 +475,7 @@ psql_bm25s_bm25v_index_query_fused_lexical_result(
     float vector_weight,
     float bm25_pivot,
     int32 k,
+    bool collect_timing,
     uint32 *payload_page_count_out
 );
 
@@ -476,6 +485,7 @@ psql_bm25s_bm25v_index_query_fused_vector_result(
     ArrayType *query_array,
     float vector_weight,
     int32 k,
+    bool collect_timing,
     uint32 *payload_page_count_out
 );
 
@@ -517,6 +527,16 @@ typedef struct psql_bm25s_bm25v_loaded_shard
     psql_bm25s_bm25v_shard_range range;
     psql_bm25s_bm25v_loaded_hivf hivf;
 } psql_bm25s_bm25v_loaded_shard;
+
+static double
+psql_bm25s_bm25v_elapsed_ms(instr_time start_time)
+{
+    instr_time elapsed;
+
+    INSTR_TIME_SET_CURRENT(elapsed);
+    INSTR_TIME_SUBTRACT(elapsed, start_time);
+    return INSTR_TIME_GET_MILLISEC(elapsed);
+}
 
 static void psql_bm25s_bm25v_free_fused_shards(
     psql_bm25s_bm25v_loaded_shard *shards,
@@ -8151,7 +8171,8 @@ psql_bm25s_bm25v_scan_index_fused(
     uint64_t node_upper_count,
     psql_bm25s_bm25v_score_source *score_source,
     float vector_weight,
-    int32 k
+    int32 k,
+    bool collect_timing
 )
 {
     psql_bm25s_bm25v_loaded_shard *shards;
@@ -8169,12 +8190,19 @@ psql_bm25s_bm25v_scan_index_fused(
     uint64_t doc_id_bytes;
     uint64_t frontier_bytes;
     uint64_t topk_bytes;
+    double scan_load_shards_ms;
+    instr_time phase_start;
+    instr_time frontier_start;
 
     if (k <= 0)
     {
         ereport(ERROR, (errmsg("k must be positive")));
     }
     k_size = (size_t) k;
+    if (collect_timing)
+    {
+        INSTR_TIME_SET_CURRENT(phase_start);
+    }
     shards = psql_bm25s_bm25v_load_fused_shards(
         indexRelation,
         directory,
@@ -8186,6 +8214,8 @@ psql_bm25s_bm25v_scan_index_fused(
         &shard_count,
         &actual_node_count
     );
+    scan_load_shards_ms = collect_timing ?
+        psql_bm25s_bm25v_elapsed_ms(phase_start) : 0.0;
     if (node_upper_count != actual_node_count)
     {
         psql_bm25s_bm25v_free_fused_shards(shards, shard_count);
@@ -8236,6 +8266,7 @@ psql_bm25s_bm25v_scan_index_fused(
     result->topk_threshold = -INFINITY;
     result->shards_total = shard_count;
     result->node_upper_count = actual_node_count;
+    result->scan_load_shards_ms = scan_load_shards_ms;
 
     for (uint64_t shard = 0; shard < shard_count; shard++)
     {
@@ -8279,6 +8310,10 @@ psql_bm25s_bm25v_scan_index_fused(
         node_upper_offset += hivf->node_count;
     }
 
+    if (collect_timing)
+    {
+        INSTR_TIME_SET_CURRENT(frontier_start);
+    }
     while (frontier_count > 0)
     {
         float threshold = topk_count >= k_size ? topk[0].score : -INFINITY;
@@ -8304,13 +8339,23 @@ psql_bm25s_bm25v_scan_index_fused(
         {
             bool label_matched =
                 shards[item.shard_index].range.query_label_match;
+            instr_time load_start;
 
+            if (collect_timing)
+            {
+                INSTR_TIME_SET_CURRENT(load_start);
+            }
             psql_bm25s_bm25v_ensure_fused_shard_hivf_loaded(
                 indexRelation,
                 directory,
                 segment,
                 &shards[item.shard_index]
             );
+            if (collect_timing)
+            {
+                result->hivf_load_ms +=
+                    psql_bm25s_bm25v_elapsed_ms(load_start);
+            }
             result->hivf_shards_loaded++;
             if (label_matched)
             {
@@ -8394,16 +8439,26 @@ psql_bm25s_bm25v_scan_index_fused(
             );
             float score;
             uint64_t doc_id;
+            instr_time lookup_start;
 
             if ((uint64_t) row >= segment->base_records)
             {
                 ereport(ERROR, (errmsg("BM25v fused row id is out of range")));
             }
             result->score_lookups++;
+            if (collect_timing)
+            {
+                INSTR_TIME_SET_CURRENT(lookup_start);
+            }
             score = psql_bm25s_bm25v_score_source_lookup(
                 score_source,
                 row
             );
+            if (collect_timing)
+            {
+                result->score_lookup_ms +=
+                    psql_bm25s_bm25v_elapsed_ms(lookup_start);
+            }
             if (!isfinite(score))
             {
                 continue;
@@ -8423,6 +8478,8 @@ psql_bm25s_bm25v_scan_index_fused(
             );
         }
     }
+    result->frontier_ms = collect_timing ?
+        psql_bm25s_bm25v_elapsed_ms(frontier_start) : 0.0;
 
     if (topk_count == 0)
     {
@@ -8508,6 +8565,13 @@ psql_bm25s_bm25v_set_fused_explain_source_values(
         result->query_label_unmatched_hivf_shards_loaded,
         "query_label_unmatched_hivf_shards_loaded"
     ));
+    values[24] = Float8GetDatum(result->preload_shards_ms);
+    values[25] = Float8GetDatum(result->upper_source_ms);
+    values[26] = Float8GetDatum(result->score_source_setup_ms);
+    values[27] = Float8GetDatum(result->scan_load_shards_ms);
+    values[28] = Float8GetDatum(result->frontier_ms);
+    values[29] = Float8GetDatum(result->hivf_load_ms);
+    values[30] = Float8GetDatum(result->score_lookup_ms);
 }
 
 Datum
@@ -8659,6 +8723,7 @@ psql_bm25s_bm25v_index_query_fused_lexical(PG_FUNCTION_ARGS)
             vector_weight,
             bm25_pivot,
             k,
+            false,
             NULL
         );
         funcctx->user_fctx = result;
@@ -8746,6 +8811,7 @@ psql_bm25s_bm25v_index_query_fused_lexical_explain(PG_FUNCTION_ARGS)
             vector_weight,
             bm25_pivot,
             k,
+            true,
             &payload_page_count
         );
         state = palloc0(sizeof(*state));
@@ -8768,8 +8834,8 @@ psql_bm25s_bm25v_index_query_fused_lexical_explain(PG_FUNCTION_ARGS)
     state = funcctx->user_fctx;
     if (!state->returned)
     {
-        Datum values[24];
-        bool nulls[24] = {false};
+        Datum values[31];
+        bool nulls[31] = {false};
         HeapTuple tuple;
         psql_bm25s_bm25v_fused_result *result = &state->result;
 
@@ -8859,6 +8925,7 @@ psql_bm25s_bm25v_index_query_fused_lexical_owned(PG_FUNCTION_ARGS)
             vector_weight,
             bm25_pivot,
             k,
+            false,
             NULL
         );
         funcctx->user_fctx = result;
@@ -8945,6 +9012,7 @@ psql_bm25s_bm25v_index_query_fused_lexical_owned_explain(PG_FUNCTION_ARGS)
             vector_weight,
             bm25_pivot,
             k,
+            true,
             &payload_page_count
         );
         state = palloc0(sizeof(*state));
@@ -8967,8 +9035,8 @@ psql_bm25s_bm25v_index_query_fused_lexical_owned_explain(PG_FUNCTION_ARGS)
     state = funcctx->user_fctx;
     if (!state->returned)
     {
-        Datum values[24];
-        bool nulls[24] = {false};
+        Datum values[31];
+        bool nulls[31] = {false};
         HeapTuple tuple;
         psql_bm25s_bm25v_fused_result *result = &state->result;
 
@@ -9058,6 +9126,7 @@ psql_bm25s_bm25v_index_query_fused_lexical_row_owned(PG_FUNCTION_ARGS)
             vector_weight,
             bm25_pivot,
             k,
+            false,
             NULL
         );
         funcctx->user_fctx = result;
@@ -9144,6 +9213,7 @@ psql_bm25s_bm25v_index_query_fused_lexical_row_owned_explain(PG_FUNCTION_ARGS)
             vector_weight,
             bm25_pivot,
             k,
+            true,
             &payload_page_count
         );
         state = palloc0(sizeof(*state));
@@ -9166,8 +9236,8 @@ psql_bm25s_bm25v_index_query_fused_lexical_row_owned_explain(PG_FUNCTION_ARGS)
     state = funcctx->user_fctx;
     if (!state->returned)
     {
-        Datum values[24];
-        bool nulls[24] = {false};
+        Datum values[31];
+        bool nulls[31] = {false};
         HeapTuple tuple;
         psql_bm25s_bm25v_fused_result *result = &state->result;
 
@@ -9245,6 +9315,7 @@ psql_bm25s_bm25v_index_query_fused_vector_owned(PG_FUNCTION_ARGS)
             query_array,
             vector_weight,
             k,
+            false,
             NULL
         );
         funcctx->user_fctx = result;
@@ -9319,6 +9390,7 @@ psql_bm25s_bm25v_index_query_fused_vector_owned_explain(PG_FUNCTION_ARGS)
             query_array,
             vector_weight,
             k,
+            true,
             &payload_page_count
         );
         state = palloc0(sizeof(*state));
@@ -9341,8 +9413,8 @@ psql_bm25s_bm25v_index_query_fused_vector_owned_explain(PG_FUNCTION_ARGS)
     state = funcctx->user_fctx;
     if (!state->returned)
     {
-        Datum values[24];
-        bool nulls[24] = {false};
+        Datum values[31];
+        bool nulls[31] = {false};
         HeapTuple tuple;
         psql_bm25s_bm25v_fused_result *result = &state->result;
 
@@ -11100,6 +11172,7 @@ psql_bm25s_bm25v_index_query_fused_lexical_result(
     float vector_weight,
     float bm25_pivot,
     int32 k,
+    bool collect_timing,
     uint32 *payload_page_count_out
 )
 {
@@ -11121,6 +11194,10 @@ psql_bm25s_bm25v_index_query_fused_lexical_result(
     int query_term_count = 0;
     int field_count = 0;
     int query_label_count = 0;
+    double preload_shards_ms;
+    double upper_source_ms;
+    double score_source_setup_ms;
+    instr_time phase_start;
 
     indexRelation = index_open(index_oid, AccessShareLock);
     psql_bm25s_bm25v_require_index_relation(indexRelation);
@@ -11155,6 +11232,10 @@ psql_bm25s_bm25v_index_query_fused_lexical_result(
         bm25_weight,
         &query_label_count
     );
+    if (collect_timing)
+    {
+        INSTR_TIME_SET_CURRENT(phase_start);
+    }
     shards = psql_bm25s_bm25v_load_fused_shards(
         indexRelation,
         &directory,
@@ -11166,7 +11247,13 @@ psql_bm25s_bm25v_index_query_fused_lexical_result(
         &shard_count,
         &node_count
     );
+    preload_shards_ms = collect_timing ?
+        psql_bm25s_bm25v_elapsed_ms(phase_start) : 0.0;
     psql_bm25s_bm25v_free_fused_shards(shards, shard_count);
+    if (collect_timing)
+    {
+        INSTR_TIME_SET_CURRENT(phase_start);
+    }
     node_bm25_upper = psql_bm25s_bm25v_read_lexical_node_upper(
         indexRelation,
         &directory,
@@ -11180,6 +11267,12 @@ psql_bm25s_bm25v_index_query_fused_lexical_result(
         bm25_pivot,
         node_count
     );
+    upper_source_ms = collect_timing ?
+        psql_bm25s_bm25v_elapsed_ms(phase_start) : 0.0;
+    if (collect_timing)
+    {
+        INSTR_TIME_SET_CURRENT(phase_start);
+    }
     if (score_mode == PSQL_BM25S_BM25V_FUSED_SCORE_TABLE)
     {
         row_scores = NULL;
@@ -11226,6 +11319,8 @@ psql_bm25s_bm25v_index_query_fused_lexical_result(
     {
         ereport(ERROR, (errmsg("unsupported BM25v fused score mode")));
     }
+    score_source_setup_ms = collect_timing ?
+        psql_bm25s_bm25v_elapsed_ms(phase_start) : 0.0;
     result = psql_bm25s_bm25v_scan_index_fused(
         indexRelation,
         &directory,
@@ -11237,8 +11332,12 @@ psql_bm25s_bm25v_index_query_fused_lexical_result(
         node_count,
         &score_source,
         vector_weight,
-        k
+        k,
+        collect_timing
     );
+    result->preload_shards_ms = preload_shards_ms;
+    result->upper_source_ms = upper_source_ms;
+    result->score_source_setup_ms = score_source_setup_ms;
     if (payload_page_count_out != NULL)
     {
         *payload_page_count_out = directory.payload_page_count;
@@ -11264,6 +11363,7 @@ psql_bm25s_bm25v_index_query_fused_vector_result(
     ArrayType *query_array,
     float vector_weight,
     int32 k,
+    bool collect_timing,
     uint32 *payload_page_count_out
 )
 {
@@ -11278,6 +11378,10 @@ psql_bm25s_bm25v_index_query_fused_vector_result(
     float *query;
     float *node_bm25_upper;
     psql_bm25s_bm25v_score_source score_source;
+    double preload_shards_ms;
+    double upper_source_ms;
+    double score_source_setup_ms;
+    instr_time phase_start;
 
     indexRelation = index_open(index_oid, AccessShareLock);
     psql_bm25s_bm25v_require_index_relation(indexRelation);
@@ -11289,6 +11393,10 @@ psql_bm25s_bm25v_index_query_fused_vector_result(
         query_array,
         segment.dimensions
     );
+    if (collect_timing)
+    {
+        INSTR_TIME_SET_CURRENT(phase_start);
+    }
     shards = psql_bm25s_bm25v_load_fused_shards(
         indexRelation,
         &directory,
@@ -11300,7 +11408,13 @@ psql_bm25s_bm25v_index_query_fused_vector_result(
         &shard_count,
         &node_count
     );
+    preload_shards_ms = collect_timing ?
+        psql_bm25s_bm25v_elapsed_ms(phase_start) : 0.0;
     psql_bm25s_bm25v_free_fused_shards(shards, shard_count);
+    if (collect_timing)
+    {
+        INSTR_TIME_SET_CURRENT(phase_start);
+    }
     if (!psql_bm25s_bm25v_mul_u64(
             node_count,
             sizeof(*node_bm25_upper),
@@ -11312,6 +11426,12 @@ psql_bm25s_bm25v_index_query_fused_vector_result(
         node_upper_bytes,
         "BM25v vector node upper"
     ));
+    upper_source_ms = collect_timing ?
+        psql_bm25s_bm25v_elapsed_ms(phase_start) : 0.0;
+    if (collect_timing)
+    {
+        INSTR_TIME_SET_CURRENT(phase_start);
+    }
     psql_bm25s_bm25v_score_source_init_vector_l2(
         &score_source,
         indexRelation,
@@ -11320,6 +11440,8 @@ psql_bm25s_bm25v_index_query_fused_vector_result(
         query,
         vector_weight
     );
+    score_source_setup_ms = collect_timing ?
+        psql_bm25s_bm25v_elapsed_ms(phase_start) : 0.0;
     result = psql_bm25s_bm25v_scan_index_fused(
         indexRelation,
         &directory,
@@ -11331,8 +11453,12 @@ psql_bm25s_bm25v_index_query_fused_vector_result(
         node_count,
         &score_source,
         vector_weight,
-        k
+        k,
+        collect_timing
     );
+    result->preload_shards_ms = preload_shards_ms;
+    result->upper_source_ms = upper_source_ms;
+    result->score_source_setup_ms = score_source_setup_ms;
     if (payload_page_count_out != NULL)
     {
         *payload_page_count_out = directory.payload_page_count;
@@ -11369,6 +11495,9 @@ psql_bm25s_bm25v_index_query_fused(PG_FUNCTION_ARGS)
         float *node_bm25_upper;
         float *row_scores;
         psql_bm25s_bm25v_score_source score_source;
+        double preload_shards_ms = 0.0;
+        double upper_source_ms = 0.0;
+        double score_source_setup_ms = 0.0;
 
         funcctx = SRF_FIRSTCALL_INIT();
         oldcontext = MemoryContextSwitchTo(funcctx->multi_call_memory_ctx);
@@ -11425,8 +11554,12 @@ psql_bm25s_bm25v_index_query_fused(PG_FUNCTION_ARGS)
             node_count,
             &score_source,
             vector_weight,
-            k
+            k,
+            false
         );
+        result->preload_shards_ms = preload_shards_ms;
+        result->upper_source_ms = upper_source_ms;
+        result->score_source_setup_ms = score_source_setup_ms;
         index_close(indexRelation, AccessShareLock);
         pfree(query);
         pfree(node_bm25_upper);
@@ -11507,6 +11640,10 @@ psql_bm25s_bm25v_index_query_fused_explain(PG_FUNCTION_ARGS)
         float *node_bm25_upper;
         float *row_scores;
         psql_bm25s_bm25v_score_source score_source;
+        double preload_shards_ms;
+        double upper_source_ms;
+        double score_source_setup_ms;
+        instr_time phase_start;
 
         funcctx = SRF_FIRSTCALL_INIT();
         oldcontext = MemoryContextSwitchTo(funcctx->multi_call_memory_ctx);
@@ -11520,6 +11657,7 @@ psql_bm25s_bm25v_index_query_fused_explain(PG_FUNCTION_ARGS)
             query_array,
             segment.dimensions
         );
+        INSTR_TIME_SET_CURRENT(phase_start);
         shards = psql_bm25s_bm25v_load_fused_shards(
             indexRelation,
             &directory,
@@ -11531,12 +11669,16 @@ psql_bm25s_bm25v_index_query_fused_explain(PG_FUNCTION_ARGS)
             &shard_count,
             &node_count
         );
+        preload_shards_ms = psql_bm25s_bm25v_elapsed_ms(phase_start);
         psql_bm25s_bm25v_free_fused_shards(shards, shard_count);
+        INSTR_TIME_SET_CURRENT(phase_start);
         node_bm25_upper = psql_bm25s_bm25v_read_real_array_exact(
             node_upper_array,
             node_count,
             "node_bm25_upper"
         );
+        upper_source_ms = psql_bm25s_bm25v_elapsed_ms(phase_start);
+        INSTR_TIME_SET_CURRENT(phase_start);
         row_scores = psql_bm25s_bm25v_read_real_array_exact(
             row_scores_array,
             segment.base_records,
@@ -11547,6 +11689,7 @@ psql_bm25s_bm25v_index_query_fused_explain(PG_FUNCTION_ARGS)
             row_scores,
             segment.base_records
         );
+        score_source_setup_ms = psql_bm25s_bm25v_elapsed_ms(phase_start);
         result = psql_bm25s_bm25v_scan_index_fused(
             indexRelation,
             &directory,
@@ -11558,8 +11701,12 @@ psql_bm25s_bm25v_index_query_fused_explain(PG_FUNCTION_ARGS)
             node_count,
             &score_source,
             vector_weight,
-            k
+            k,
+            true
         );
+        result->preload_shards_ms = preload_shards_ms;
+        result->upper_source_ms = upper_source_ms;
+        result->score_source_setup_ms = score_source_setup_ms;
         state = palloc0(sizeof(*state));
         state->result = *result;
         state->payload_page_count = directory.payload_page_count;
@@ -11585,8 +11732,8 @@ psql_bm25s_bm25v_index_query_fused_explain(PG_FUNCTION_ARGS)
     state = funcctx->user_fctx;
     if (!state->returned)
     {
-        Datum values[24];
-        bool nulls[24] = {false};
+        Datum values[31];
+        bool nulls[31] = {false};
         HeapTuple tuple;
         psql_bm25s_bm25v_fused_result *result = &state->result;
 

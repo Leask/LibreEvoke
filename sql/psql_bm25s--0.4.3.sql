@@ -484,7 +484,14 @@ RETURNS TABLE(
     query_label_matched_nodes_popped int8,
     query_label_unmatched_nodes_popped int8,
     query_label_matched_hivf_shards_loaded int8,
-    query_label_unmatched_hivf_shards_loaded int8
+    query_label_unmatched_hivf_shards_loaded int8,
+    preload_shards_ms float8,
+    upper_source_ms float8,
+    score_source_setup_ms float8,
+    scan_load_shards_ms float8,
+    frontier_ms float8,
+    hivf_load_ms float8,
+    score_lookup_ms float8
 )
 AS 'MODULE_PATHNAME', 'psql_bm25s_bm25v_index_query_fused_explain'
 LANGUAGE C STABLE STRICT PARALLEL UNSAFE;
@@ -548,7 +555,14 @@ RETURNS TABLE(
     query_label_matched_nodes_popped int8,
     query_label_unmatched_nodes_popped int8,
     query_label_matched_hivf_shards_loaded int8,
-    query_label_unmatched_hivf_shards_loaded int8
+    query_label_unmatched_hivf_shards_loaded int8,
+    preload_shards_ms float8,
+    upper_source_ms float8,
+    score_source_setup_ms float8,
+    scan_load_shards_ms float8,
+    frontier_ms float8,
+    hivf_load_ms float8,
+    score_lookup_ms float8
 )
 AS 'MODULE_PATHNAME', 'psql_bm25s_bm25v_index_query_fused_lexical_explain'
 LANGUAGE C STABLE STRICT PARALLEL UNSAFE;
@@ -610,7 +624,14 @@ RETURNS TABLE(
     query_label_matched_nodes_popped int8,
     query_label_unmatched_nodes_popped int8,
     query_label_matched_hivf_shards_loaded int8,
-    query_label_unmatched_hivf_shards_loaded int8
+    query_label_unmatched_hivf_shards_loaded int8,
+    preload_shards_ms float8,
+    upper_source_ms float8,
+    score_source_setup_ms float8,
+    scan_load_shards_ms float8,
+    frontier_ms float8,
+    hivf_load_ms float8,
+    score_lookup_ms float8
 )
 AS 'MODULE_PATHNAME',
    'psql_bm25s_bm25v_index_query_fused_lexical_owned_explain'
@@ -673,7 +694,14 @@ RETURNS TABLE(
     query_label_matched_nodes_popped int8,
     query_label_unmatched_nodes_popped int8,
     query_label_matched_hivf_shards_loaded int8,
-    query_label_unmatched_hivf_shards_loaded int8
+    query_label_unmatched_hivf_shards_loaded int8,
+    preload_shards_ms float8,
+    upper_source_ms float8,
+    score_source_setup_ms float8,
+    scan_load_shards_ms float8,
+    frontier_ms float8,
+    hivf_load_ms float8,
+    score_lookup_ms float8
 )
 AS 'MODULE_PATHNAME',
    'psql_bm25s_bm25v_index_query_fused_lexical_row_owned_explain'
@@ -726,7 +754,14 @@ RETURNS TABLE(
     query_label_matched_nodes_popped int8,
     query_label_unmatched_nodes_popped int8,
     query_label_matched_hivf_shards_loaded int8,
-    query_label_unmatched_hivf_shards_loaded int8
+    query_label_unmatched_hivf_shards_loaded int8,
+    preload_shards_ms float8,
+    upper_source_ms float8,
+    score_source_setup_ms float8,
+    scan_load_shards_ms float8,
+    frontier_ms float8,
+    hivf_load_ms float8,
+    score_lookup_ms float8
 )
 AS 'MODULE_PATHNAME',
    'psql_bm25s_bm25v_index_query_fused_vector_owned_explain'

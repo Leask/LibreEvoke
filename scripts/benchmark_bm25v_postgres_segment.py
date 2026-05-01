@@ -1962,6 +1962,18 @@ def fused_source_summary(
                 matched_hivf / hivf_total if hivf_total else 0.0
             ),
         })
+    if len(explain) >= 31:
+        summary.update({
+            'phase_timing_ms': {
+                'preload_shards': float(explain[24]),
+                'upper_source': float(explain[25]),
+                'score_source_setup': float(explain[26]),
+                'scan_load_shards': float(explain[27]),
+                'frontier': float(explain[28]),
+                'hivf_load': float(explain[29]),
+                'score_lookup': float(explain[30]),
+            },
+        })
     return summary
 
 
