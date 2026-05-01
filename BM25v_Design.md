@@ -1725,6 +1725,23 @@ certificate source.
   `17.3ms` because the harness reranks probe windows while deciding which axis
   to grow; production should make the source-axis decision with cheaper
   frontier summaries before the final exact rerank.
+- Cache exact probe scores inside the adaptive source scheduler. The same 5k
+  SciFact+BGE-M3 50-query run now keeps exact recall, mean final rerank count
+  `24.0`, and asymmetric final budgets (`1.02k` vector / `1.68k` BM25), while
+  reducing Python mean query time to about `14.46ms`. The scheduler still
+  evaluates about `47.4` exact scores per query because probe branches need
+  scoring before the final union is chosen, but those scores are no longer
+  recomputed. This makes cached axis growth the current default research
+  scheduler.
+- Test score-frontier stopping as a cheaper source scheduler and keep it as a
+  negative result. A single-source exact frontier stop is too aggressive:
+  it scored only about `25.5` documents but dropped recall to `0.984` on the
+  5k SciFact+BGE-M3 50-query slice. Adding a joint next-vector + next-BM25
+  guard restores exact recall, but raises cost to about `26.7` final reranks,
+  `53.4` exact score evaluations, and `15.96ms` mean query time. The lesson is
+  that source-frontier summaries are useful only if they avoid both false
+  stopping and extra guard reranking; until then, cached axis growth is the
+  safer scheduler.
 - Validate planner behavior.
 
 ## Open Questions

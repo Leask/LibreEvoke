@@ -95,6 +95,7 @@ class AdaptiveSourceResult:
     final_multiplier: float
     final_vector_multiplier: float
     final_bm25_multiplier: float
+    exact_score_evaluations: int
     stable_rounds: int
     stop_reason: str
 
@@ -220,12 +221,13 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         '--adaptive-source-mode',
-        choices=('symmetric', 'axis'),
+        choices=('symmetric', 'axis', 'frontier'),
         default='axis',
         help=(
             'Adaptive budget policy. symmetric grows vector and BM25 budgets '
             'together; axis expands only the source whose next prefix changes '
-            'the current top-k.'
+            'the current top-k; frontier uses source score frontiers to avoid '
+            'reranking both probe branches.'
         ),
     )
     parser.add_argument(
@@ -469,29 +471,47 @@ def exact_hits_for_candidates(
         doc = index.docs[int(local_index)]
         if not oracle.passes_filter(doc, query):
             continue
-        bm25_score, vector_score, title_score, body_score = (
-            oracle.raw_components_for_doc(
+        hits.append(
+            exact_hit_for_doc(
                 doc,
                 query,
                 stats,
                 vector_metric,
-                lexical_enabled=lexical_enabled,
-                vector_enabled=vector_enabled,
-            )
-        )
-        hits.append(
-            oracle.make_fixed_hit_from_raw_components(
-                doc,
-                query,
-                bm25_score,
-                vector_score,
-                title_score,
-                body_score,
-                vector_metric,
-                oracle.DEFAULT_BM25_FIXED_PIVOT,
+                lexical_enabled,
+                vector_enabled,
             )
         )
     return sorted(hits, key=lambda hit: (-hit.score, hit.doc_id))[:query.k]
+
+
+def exact_hit_for_doc(
+    doc: oracle.Document,
+    query: oracle.QuerySpec,
+    stats: oracle.Bm25Stats,
+    vector_metric: str,
+    lexical_enabled: bool,
+    vector_enabled: bool,
+) -> oracle.Hit:
+    bm25_score, vector_score, title_score, body_score = (
+        oracle.raw_components_for_doc(
+            doc,
+            query,
+            stats,
+            vector_metric,
+            lexical_enabled=lexical_enabled,
+            vector_enabled=vector_enabled,
+        )
+    )
+    return oracle.make_fixed_hit_from_raw_components(
+        doc,
+        query,
+        bm25_score,
+        vector_score,
+        title_score,
+        body_score,
+        vector_metric,
+        oracle.DEFAULT_BM25_FIXED_PIVOT,
+    )
 
 
 def term_freqs(tokens: tuple[str, ...]) -> dict[str, int]:
@@ -548,35 +568,46 @@ def empty_bm25_posting_index() -> Bm25PostingIndex:
     )
 
 
+def bm25_full_scan_ranked_candidates(
+    index: PqIndex,
+    query: oracle.QuerySpec,
+    stats: oracle.Bm25Stats,
+) -> tuple[tuple[float, int], ...]:
+    if not oracle.has_lexical_component(query):
+        return ()
+    scored: list[tuple[float, int, int]] = []
+    for row_index, doc in enumerate(index.docs):
+        bm25_score, _, _ = oracle.bm25_components(doc, query, stats)
+        scored.append((bm25_score, -doc.doc_id, row_index))
+    scored.sort(reverse=True)
+    return tuple(
+        (score, row_index)
+        for score, _, row_index in scored
+        if score > 0.0
+    )
+
+
 def bm25_full_scan_shortlist_indexes(
     index: PqIndex,
     query: oracle.QuerySpec,
     stats: oracle.Bm25Stats,
     candidate_count: int,
 ) -> np.ndarray:
-    if not oracle.has_lexical_component(query):
-        return np.empty(0, dtype=np.int64)
-    scored: list[tuple[float, int, int]] = []
-    for row_index, doc in enumerate(index.docs):
-        bm25_score, _, _ = oracle.bm25_components(doc, query, stats)
-        scored.append((bm25_score, -doc.doc_id, row_index))
-    scored.sort(reverse=True)
-    kept = [
-        row_index for score, _, row_index in scored[:candidate_count]
-        if score > 0.0
-    ]
-    return np.asarray(kept, dtype=np.int64)
+    ranked = bm25_full_scan_ranked_candidates(index, query, stats)
+    return np.asarray(
+        [row_index for _, row_index in ranked[:candidate_count]],
+        dtype=np.int64,
+    )
 
 
-def bm25_postings_shortlist_indexes(
+def bm25_postings_ranked_candidates(
     index: PqIndex,
     posting_index: Bm25PostingIndex,
     query: oracle.QuerySpec,
     stats: oracle.Bm25Stats,
-    candidate_count: int,
-) -> np.ndarray:
+) -> tuple[tuple[float, int], ...]:
     if not oracle.has_lexical_component(query):
-        return np.empty(0, dtype=np.int64)
+        return ()
     scores: dict[int, float] = {}
     query_counts = term_freqs(query.query_tokens)
     for field_name, field_weight, postings_by_term in (
@@ -601,7 +632,7 @@ def bm25_postings_shortlist_indexes(
                     scores.get(posting.doc_index, 0.0) + weighted
                 )
     if not scores:
-        return np.empty(0, dtype=np.int64)
+        return ()
     ranked = sorted(
         (
             (score, -index.docs[doc_index].doc_id, doc_index)
@@ -610,8 +641,26 @@ def bm25_postings_shortlist_indexes(
         ),
         reverse=True,
     )
-    kept = [doc_index for _, _, doc_index in ranked[:candidate_count]]
-    return np.asarray(kept, dtype=np.int64)
+    return tuple((score, doc_index) for score, _, doc_index in ranked)
+
+
+def bm25_postings_shortlist_indexes(
+    index: PqIndex,
+    posting_index: Bm25PostingIndex,
+    query: oracle.QuerySpec,
+    stats: oracle.Bm25Stats,
+    candidate_count: int,
+) -> np.ndarray:
+    ranked = bm25_postings_ranked_candidates(
+        index,
+        posting_index,
+        query,
+        stats,
+    )
+    return np.asarray(
+        [row_index for _, row_index in ranked[:candidate_count]],
+        dtype=np.int64,
+    )
 
 
 def bm25_shortlist_indexes(
@@ -638,6 +687,23 @@ def bm25_shortlist_indexes(
     )
 
 
+def bm25_ranked_candidates(
+    index: PqIndex,
+    posting_index: Bm25PostingIndex,
+    query: oracle.QuerySpec,
+    stats: oracle.Bm25Stats,
+    mode: str,
+) -> tuple[tuple[float, int], ...]:
+    if mode == 'full-scan':
+        return bm25_full_scan_ranked_candidates(index, query, stats)
+    return bm25_postings_ranked_candidates(
+        index,
+        posting_index,
+        query,
+        stats,
+    )
+
+
 def bm25_ranked_indexes(
     index: PqIndex,
     posting_index: Bm25PostingIndex,
@@ -645,14 +711,14 @@ def bm25_ranked_indexes(
     stats: oracle.Bm25Stats,
     mode: str,
 ) -> np.ndarray:
-    return bm25_shortlist_indexes(
+    ranked = bm25_ranked_candidates(
         index,
         posting_index,
         query,
         stats,
-        len(index.docs),
         mode,
     )
+    return np.asarray([row_index for _, row_index in ranked], dtype=np.int64)
 
 
 def bm25_postings_parity_summary(
@@ -730,6 +796,59 @@ def make_pq_result_from_candidates(
         ),
         upper_bound_gate=None,
         lower_bound_frontier=lower_bound_frontier,
+        topk_distance_threshold=None,
+        certified=False,
+        stop_reason=stop_reason,
+    )
+
+
+def make_pq_result_from_cached_candidates(
+    index: PqIndex,
+    query: oracle.QuerySpec,
+    candidate_indexes: np.ndarray,
+    stats: oracle.Bm25Stats,
+    vector_metric: str,
+    hit_cache: dict[int, oracle.Hit],
+    elapsed_ms: float,
+    compressed_bytes_scanned: int,
+    stop_reason: str,
+) -> PqResult:
+    candidate_indexes = np.unique(candidate_indexes)
+    lexical_enabled = oracle.has_lexical_component(query)
+    vector_enabled = oracle.has_vector_component(query)
+    hits: list[oracle.Hit] = []
+    for local_index in candidate_indexes:
+        doc_index = int(local_index)
+        cached = hit_cache.get(doc_index)
+        if cached is None:
+            doc = index.docs[doc_index]
+            if not oracle.passes_filter(doc, query):
+                continue
+            cached = exact_hit_for_doc(
+                doc,
+                query,
+                stats,
+                vector_metric,
+                lexical_enabled,
+                vector_enabled,
+            )
+            hit_cache[doc_index] = cached
+        hits.append(cached)
+    ranked = sorted(hits, key=lambda hit: (-hit.score, hit.doc_id))[:query.k]
+    return PqResult(
+        query_name=query.name,
+        k=query.k,
+        hits=ranked,
+        elapsed_ms=elapsed_ms,
+        bounded_documents=index.codes.shape[0],
+        exact_rerank_count=int(candidate_indexes.size),
+        compressed_passes=1,
+        compressed_bytes_scanned=compressed_bytes_scanned,
+        full_vector_bytes_reranked=int(
+            candidate_indexes.size * index.full_vector_bytes_per_record
+        ),
+        upper_bound_gate=None,
+        lower_bound_frontier=None,
         topk_distance_threshold=None,
         certified=False,
         stop_reason=stop_reason,
@@ -828,6 +947,43 @@ def source_union_result_from_orders(
     )
 
 
+def cached_source_union_result_from_orders(
+    index: PqIndex,
+    query: oracle.QuerySpec,
+    stats: oracle.Bm25Stats,
+    vector_metric: str,
+    adc_order: np.ndarray,
+    bm25_order: np.ndarray,
+    vector_multiplier: float,
+    bm25_multiplier: float,
+    started: float,
+    hit_cache: dict[int, oracle.Hit],
+) -> PqResult:
+    vector_count = min(
+        int(math.ceil(query.k * max(vector_multiplier, 1.0))),
+        adc_order.size,
+    )
+    bm25_count = min(
+        int(math.ceil(query.k * max(bm25_multiplier, 1.0))),
+        bm25_order.size,
+    )
+    candidate_indexes = np.concatenate((
+        adc_order[:vector_count],
+        bm25_order[:bm25_count],
+    ))
+    return make_pq_result_from_cached_candidates(
+        index,
+        query,
+        candidate_indexes,
+        stats,
+        vector_metric,
+        hit_cache,
+        (time.perf_counter() - started) * 1000.0,
+        int(index.codes.shape[0] * index.code_bytes_per_record),
+        'adaptive_pq_adc_bm25_union_exact_rerank',
+    )
+
+
 def hit_threshold(result: PqResult) -> float:
     if len(result.hits) < result.k:
         return -float('inf')
@@ -869,6 +1025,87 @@ def choose_axis_result(
     )
 
 
+def adaptive_source_semantics(mode: str) -> str:
+    if mode == 'axis':
+        return (
+            'adaptive PQ ADC plus BM25 postings source union; independently '
+            'probes vector and BM25 budget growth, reuses exact probe scores, '
+            'and exact fixed-score reranks the final union'
+        )
+    if mode == 'frontier':
+        return (
+            'adaptive PQ ADC plus BM25 postings source union; uses exact '
+            'source frontier scores with a joint next-source guard before '
+            'exact fixed-score reranking the final union'
+        )
+    return (
+        'adaptive PQ ADC plus BM25 postings source union; grows both '
+        'candidate budgets until top-k doc ids are stable, then exact '
+        'fixed-score reranks the final union'
+    )
+
+
+def source_prefix_count(
+    k: int,
+    multiplier: float,
+    source_size: int,
+) -> int:
+    return min(int(math.ceil(k * max(multiplier, 1.0))), source_size)
+
+
+def cached_hit_for_doc_index(
+    index: PqIndex,
+    query: oracle.QuerySpec,
+    stats: oracle.Bm25Stats,
+    vector_metric: str,
+    hit_cache: dict[int, oracle.Hit],
+    doc_index: int,
+) -> oracle.Hit | None:
+    cached = hit_cache.get(doc_index)
+    if cached is not None:
+        return cached
+    doc = index.docs[doc_index]
+    if not oracle.passes_filter(doc, query):
+        return None
+    cached = exact_hit_for_doc(
+        doc,
+        query,
+        stats,
+        vector_metric,
+        oracle.has_lexical_component(query),
+        oracle.has_vector_component(query),
+    )
+    hit_cache[doc_index] = cached
+    return cached
+
+
+def exact_source_frontier_score(
+    index: PqIndex,
+    query: oracle.QuerySpec,
+    stats: oracle.Bm25Stats,
+    vector_metric: str,
+    hit_cache: dict[int, oracle.Hit],
+    source_order: np.ndarray,
+    current_multiplier: float,
+) -> float:
+    current_count = source_prefix_count(
+        query.k,
+        current_multiplier,
+        source_order.size,
+    )
+    if current_count >= source_order.size:
+        return -float('inf')
+    hit = cached_hit_for_doc_index(
+        index,
+        query,
+        stats,
+        vector_metric,
+        hit_cache,
+        int(source_order[current_count]),
+    )
+    return hit.score if hit is not None else -float('inf')
+
+
 def query_adaptive_source_union(
     index: PqIndex,
     posting_index: Bm25PostingIndex,
@@ -885,13 +1122,18 @@ def query_adaptive_source_union(
     started = time.perf_counter()
     distances = pq_adc_distances(index, query.query_vector)
     adc_order = np.argsort(distances)
-    bm25_order = bm25_ranked_indexes(
+    bm25_candidates = bm25_ranked_candidates(
         index,
         posting_index,
         query,
         stats,
         bm25_shortlist_mode,
     )
+    bm25_order = np.asarray(
+        [row_index for _, row_index in bm25_candidates],
+        dtype=np.int64,
+    )
+    hit_cache: dict[int, oracle.Hit] = {}
 
     multiplier = max(initial_multiplier, 1.0)
     max_multiplier = max(max_multiplier, multiplier)
@@ -902,7 +1144,7 @@ def query_adaptive_source_union(
     expansions = 0
     current_vector_multiplier = multiplier
     current_bm25_multiplier = multiplier
-    final_result = source_union_result_from_orders(
+    final_result = cached_source_union_result_from_orders(
         index,
         query,
         stats,
@@ -912,8 +1154,106 @@ def query_adaptive_source_union(
         current_vector_multiplier,
         current_bm25_multiplier,
         started,
+        hit_cache,
     )
     expansions = 1
+    if mode == 'frontier':
+        while (
+            current_vector_multiplier < max_multiplier or
+            current_bm25_multiplier < max_multiplier
+        ):
+            threshold = hit_threshold(final_result)
+            next_vector_multiplier = min(
+                current_vector_multiplier * growth,
+                max_multiplier,
+            )
+            next_bm25_multiplier = min(
+                current_bm25_multiplier * growth,
+                max_multiplier,
+            )
+            vector_frontier = exact_source_frontier_score(
+                index,
+                query,
+                stats,
+                vector_metric,
+                hit_cache,
+                adc_order,
+                current_vector_multiplier,
+            )
+            bm25_frontier = exact_source_frontier_score(
+                index,
+                query,
+                stats,
+                vector_metric,
+                hit_cache,
+                bm25_order,
+                current_bm25_multiplier,
+            )
+            can_grow_vector = next_vector_multiplier > current_vector_multiplier
+            can_grow_bm25 = next_bm25_multiplier > current_bm25_multiplier
+            if not can_grow_vector:
+                vector_frontier = -float('inf')
+            if not can_grow_bm25:
+                bm25_frontier = -float('inf')
+            if max(vector_frontier, bm25_frontier) <= threshold:
+                guard_result = cached_source_union_result_from_orders(
+                    index,
+                    query,
+                    stats,
+                    vector_metric,
+                    adc_order,
+                    bm25_order,
+                    next_vector_multiplier,
+                    next_bm25_multiplier,
+                    started,
+                    hit_cache,
+                )
+                expansions += 1
+                if hit_signature(guard_result) == hit_signature(final_result):
+                    stable_rounds = required_stable_rounds
+                    break
+                current_vector_multiplier = next_vector_multiplier
+                current_bm25_multiplier = next_bm25_multiplier
+                final_result = guard_result
+                continue
+            if bm25_frontier >= vector_frontier:
+                current_bm25_multiplier = next_bm25_multiplier
+            else:
+                current_vector_multiplier = next_vector_multiplier
+            final_result = cached_source_union_result_from_orders(
+                index,
+                query,
+                stats,
+                vector_metric,
+                adc_order,
+                bm25_order,
+                current_vector_multiplier,
+                current_bm25_multiplier,
+                started,
+                hit_cache,
+            )
+            expansions += 1
+        stop_reason = (
+            'adaptive_source_frontier_stable'
+            if stable_rounds >= required_stable_rounds else
+            'adaptive_source_frontier_max_budget'
+        )
+        final_multiplier = max(
+            current_vector_multiplier,
+            current_bm25_multiplier,
+        )
+        final_result = replace(final_result, stop_reason=stop_reason)
+        return AdaptiveSourceResult(
+            result=final_result,
+            expansions=expansions,
+            final_multiplier=final_multiplier,
+            final_vector_multiplier=current_vector_multiplier,
+            final_bm25_multiplier=current_bm25_multiplier,
+            exact_score_evaluations=len(hit_cache),
+            stable_rounds=stable_rounds,
+            stop_reason=stop_reason,
+        )
+
     if mode == 'axis':
         while (
             current_vector_multiplier < max_multiplier or
@@ -930,7 +1270,7 @@ def query_adaptive_source_union(
             vector_result = None
             bm25_result = None
             if next_vector_multiplier > current_vector_multiplier:
-                vector_result = source_union_result_from_orders(
+                vector_result = cached_source_union_result_from_orders(
                     index,
                     query,
                     stats,
@@ -940,10 +1280,11 @@ def query_adaptive_source_union(
                     next_vector_multiplier,
                     current_bm25_multiplier,
                     started,
+                    hit_cache,
                 )
                 expansions += 1
             if next_bm25_multiplier > current_bm25_multiplier:
-                bm25_result = source_union_result_from_orders(
+                bm25_result = cached_source_union_result_from_orders(
                     index,
                     query,
                     stats,
@@ -953,6 +1294,7 @@ def query_adaptive_source_union(
                     current_vector_multiplier,
                     next_bm25_multiplier,
                     started,
+                    hit_cache,
                 )
                 expansions += 1
             chosen = choose_axis_result(
@@ -987,6 +1329,7 @@ def query_adaptive_source_union(
             final_multiplier=final_multiplier,
             final_vector_multiplier=current_vector_multiplier,
             final_bm25_multiplier=current_bm25_multiplier,
+            exact_score_evaluations=len(hit_cache),
             stable_rounds=stable_rounds,
             stop_reason=stop_reason,
         )
@@ -994,7 +1337,7 @@ def query_adaptive_source_union(
     stop_reason = 'adaptive_source_max_budget'
 
     while True:
-        result = source_union_result_from_orders(
+        result = cached_source_union_result_from_orders(
             index,
             query,
             stats,
@@ -1004,6 +1347,7 @@ def query_adaptive_source_union(
             multiplier,
             multiplier,
             started,
+            hit_cache,
         )
         expansions += 1
         signature = hit_signature(result)
@@ -1027,6 +1371,7 @@ def query_adaptive_source_union(
         final_multiplier=multiplier,
         final_vector_multiplier=multiplier,
         final_bm25_multiplier=multiplier,
+        exact_score_evaluations=len(hit_cache),
         stable_rounds=stable_rounds,
         stop_reason=stop_reason,
     )
@@ -1337,11 +1682,23 @@ def run_subvector_count(
             'mean_final_bm25_multiplier': statistics.fmean(
                 item.final_bm25_multiplier for item in adaptive_states
             ),
+            'mean_exact_score_evaluations': statistics.fmean(
+                item.exact_score_evaluations for item in adaptive_states
+            ),
+            'mean_probe_score_overhead': statistics.fmean(
+                max(
+                    item.exact_score_evaluations -
+                    item.result.exact_rerank_count,
+                    0,
+                )
+                for item in adaptive_states
+            ),
             'stable_stop_count': sum(
                 1 for item in adaptive_states
                 if item.stop_reason in {
                     'adaptive_source_topk_stable',
                     'adaptive_source_axis_stable',
+                    'adaptive_source_frontier_stable',
                 }
             ),
             'max_budget_stop_count': sum(
@@ -1349,13 +1706,10 @@ def run_subvector_count(
                 if item.stop_reason in {
                     'adaptive_source_max_budget',
                     'adaptive_source_axis_max_budget',
+                    'adaptive_source_frontier_max_budget',
                 }
             ),
-            'semantics': (
-                'adaptive PQ ADC plus BM25 postings source union; grows both '
-                'candidate budgets until top-k doc ids are stable, then exact '
-                'fixed-score reranks the final union'
-            ),
+            'semantics': adaptive_source_semantics(args.adaptive_source_mode),
         })
     summary.update(
         {
