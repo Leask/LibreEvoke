@@ -1732,7 +1732,9 @@ certificate source.
   evaluates about `47.4` exact scores per query because probe branches need
   scoring before the final union is chosen, but those scores are no longer
   recomputed. This makes cached axis growth the current default research
-  scheduler.
+  scheduler. A smaller 500-doc, 20-query cross-workload smoke on FiQA,
+  SciDocs, Quora, and SciFact also preserves exact recall with zero oracle
+  misses, so the behavior is not isolated to the larger SciFact slice.
 - Test score-frontier stopping as a cheaper source scheduler and keep it as a
   negative result. A single-source exact frontier stop is too aggressive:
   it scored only about `25.5` documents but dropped recall to `0.984` on the
