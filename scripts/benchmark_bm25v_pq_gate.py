@@ -191,6 +191,15 @@ def parse_args() -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        '--check-bm25-postings-parity',
+        action='store_true',
+        help=(
+            'When using postings BM25 shortlist mode, compare postings top-N '
+            'against the full-scan BM25 shortlist for the largest configured '
+            'BM25 candidate count.'
+        ),
+    )
+    parser.add_argument(
         '--query-mode',
         choices=('vector', 'hybrid'),
         default='vector',
@@ -507,6 +516,7 @@ def bm25_full_scan_shortlist_indexes(
 
 
 def bm25_postings_shortlist_indexes(
+    index: PqIndex,
     posting_index: Bm25PostingIndex,
     query: oracle.QuerySpec,
     stats: oracle.Bm25Stats,
@@ -541,7 +551,7 @@ def bm25_postings_shortlist_indexes(
         return np.empty(0, dtype=np.int64)
     ranked = sorted(
         (
-            (score, -doc_index, doc_index)
+            (score, -index.docs[doc_index].doc_id, doc_index)
             for doc_index, score in scores.items()
             if score > 0.0
         ),
@@ -567,11 +577,54 @@ def bm25_shortlist_indexes(
             candidate_count,
         )
     return bm25_postings_shortlist_indexes(
+        index,
         posting_index,
         query,
         stats,
         candidate_count,
     )
+
+
+def bm25_postings_parity_summary(
+    index: PqIndex,
+    posting_index: Bm25PostingIndex,
+    queries: list[oracle.QuerySpec],
+    stats: oracle.Bm25Stats,
+    candidate_count: int,
+) -> dict[str, Any]:
+    mismatches = 0
+    overlaps: list[float] = []
+    for query in queries:
+        full_scan = bm25_full_scan_shortlist_indexes(
+            index,
+            query,
+            stats,
+            candidate_count,
+        )
+        postings = bm25_postings_shortlist_indexes(
+            index,
+            posting_index,
+            query,
+            stats,
+            candidate_count,
+        )
+        full_set = set(int(item) for item in full_scan)
+        postings_set = set(int(item) for item in postings)
+        if list(full_scan) != list(postings):
+            mismatches += 1
+        denominator = max(len(full_set | postings_set), 1)
+        overlaps.append(len(full_set & postings_set) / denominator)
+    return {
+        'candidate_count': candidate_count,
+        'query_count': len(queries),
+        'mismatch_count': mismatches,
+        'mean_set_overlap': (
+            statistics.fmean(overlaps) if overlaps else 1.0
+        ),
+        'exact_order_match_rate': (
+            (len(queries) - mismatches) / max(len(queries), 1)
+        ),
+    }
 
 
 def query_pq_adc_shortlist(
@@ -787,6 +840,20 @@ def run_subvector_count(
         posting_index = build_bm25_posting_index(index)
     else:
         posting_index = empty_bm25_posting_index()
+    bm25_parity = None
+    if (
+        args.check_bm25_postings_parity and
+        args.query_mode == 'hybrid' and
+        args.bm25_shortlist_mode == 'postings'
+    ):
+        max_multiplier = max(args.bm25_shortlist_multipliers, default=1.0)
+        bm25_parity = bm25_postings_parity_summary(
+            index,
+            posting_index,
+            queries,
+            stats,
+            int(math.ceil(args.k * max(max_multiplier, 1.0))),
+        )
     results: list[PqResult] = []
     metrics: list[dict[str, Any]] = []
     queries_payload: dict[str, Any] = {}
@@ -897,6 +964,7 @@ def run_subvector_count(
                 'build_ms': index.build_ms,
                 'bm25_posting_build_ms': posting_index.build_ms,
                 'bm25_posting_count': posting_index.posting_count,
+                'bm25_postings_parity': bm25_parity,
                 'bm25_shortlist_mode': args.bm25_shortlist_mode,
                 'subvector_count': index.subvector_count,
                 'centroid_count': index.centroid_count,
@@ -1017,6 +1085,7 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
                 args.bm25_shortlist_multipliers
             ),
             'bm25_shortlist_mode': args.bm25_shortlist_mode,
+            'check_bm25_postings_parity': args.check_bm25_postings_parity,
             'query_mode': args.query_mode,
             'k': args.k,
             'contract': (

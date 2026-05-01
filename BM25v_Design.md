@@ -1702,7 +1702,9 @@ certificate source.
   `106ms` with the full-scan BM25 source to about `21.5ms`. This is still a
   Python harness, but it is the first production-shaped hybrid source
   scheduler result: compressed vector candidates plus postings-backed lexical
-  candidates, followed by exact fixed-score rerank.
+  candidates, followed by exact fixed-score rerank. A parity guard confirms
+  that the postings shortlist exactly matches the full-scan BM25 shortlist for
+  the tested `80`-candidate window (`10/10` queries, exact order match).
 - Validate planner behavior.
 
 ## Open Questions
