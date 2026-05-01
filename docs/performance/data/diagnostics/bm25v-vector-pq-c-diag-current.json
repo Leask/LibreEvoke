@@ -1,0 +1,180 @@
+{
+  "cases": [
+    {
+      "actual_doc_ids": [
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        24,
+        25,
+        381,
+        382
+      ],
+      "c_process_ms": 296.7175000230782,
+      "expected_doc_ids": [
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        24,
+        25,
+        381,
+        382
+      ],
+      "matches_python_topk": true,
+      "max_distance_abs_error": 1.523384093871094e-08,
+      "python_adc_ms": 0.5408329889178276,
+      "query": "balanced_alpha_candidate_window_miss"
+    },
+    {
+      "actual_doc_ids": [
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        24,
+        25,
+        381,
+        382
+      ],
+      "c_process_ms": 3.8383749779313803,
+      "expected_doc_ids": [
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        24,
+        25,
+        381,
+        382
+      ],
+      "matches_python_topk": true,
+      "max_distance_abs_error": 1.4201353981668774e-10,
+      "python_adc_ms": 0.5361249786801636,
+      "query": "recent_science_alpha"
+    },
+    {
+      "actual_doc_ids": [
+        75,
+        76,
+        77,
+        78,
+        91,
+        92,
+        93,
+        94,
+        95,
+        448
+      ],
+      "c_process_ms": 3.5118749947287142,
+      "expected_doc_ids": [
+        75,
+        76,
+        77,
+        78,
+        91,
+        92,
+        93,
+        94,
+        95,
+        448
+      ],
+      "matches_python_topk": true,
+      "max_distance_abs_error": 4.5932768699685766e-10,
+      "python_adc_ms": 0.5019999807700515,
+      "query": "policy_database"
+    },
+    {
+      "actual_doc_ids": [
+        108,
+        109,
+        110,
+        111,
+        112,
+        483,
+        484,
+        485,
+        486,
+        839
+      ],
+      "c_process_ms": 3.5802500206045806,
+      "expected_doc_ids": [
+        108,
+        109,
+        110,
+        111,
+        112,
+        483,
+        484,
+        485,
+        486,
+        839
+      ],
+      "matches_python_topk": true,
+      "max_distance_abs_error": 4.3448639130971856e-10,
+      "python_adc_ms": 0.45837502693757415,
+      "query": "medical_vector"
+    },
+    {
+      "actual_doc_ids": [
+        197,
+        198,
+        212,
+        213,
+        214,
+        215,
+        569,
+        570,
+        571,
+        572
+      ],
+      "c_process_ms": 3.442375047598034,
+      "expected_doc_ids": [
+        197,
+        198,
+        212,
+        213,
+        214,
+        215,
+        569,
+        570,
+        571,
+        572
+      ],
+      "matches_python_topk": true,
+      "max_distance_abs_error": 2.6562502197791105e-10,
+      "python_adc_ms": 0.48429099842906,
+      "query": "engineering_retrieval"
+    }
+  ],
+  "config": {
+    "centroids": 64,
+    "docs": 1024,
+    "iterations": 2,
+    "k": 10,
+    "subvector_count": 1
+  },
+  "generated_at": "2026-05-01T22:35:20.610845+00:00",
+  "git": {
+    "branch": "bm25v",
+    "commit": "dd416bdd6141e907f04c0ab17f38218136b2121c"
+  },
+  "quality": {
+    "max_distance_abs_error": 1.523384093871094e-08,
+    "mismatch_count": 0,
+    "query_count": 5
+  },
+  "timing": {
+    "mean_c_process_ms": 62.21807501278818,
+    "mean_python_adc_ms": 0.5043247947469354
+  }
+}

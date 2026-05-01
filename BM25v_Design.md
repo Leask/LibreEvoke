@@ -1763,6 +1763,12 @@ certificate source.
   segment-owned source-union smoke now reconstructs PQ ADC vector order and
   BM25 row-posting order from stored metadata, then confirms the final top-k
   equals the in-memory source-union oracle.
+- Add the first C `BM25VP1` diagnostic reader. The reader is currently a
+  standalone harness binary, not a PostgreSQL SRF, and verifies that C PQ ADC
+  top-k rows/doc ids/distances match the Python segment-owned oracle.
+- Record a C/Python parity artifact for `BM25VP1` on 1,024 synthetic documents
+  and five queries. The current contract has zero top-k mismatches and max
+  distance error around `1.6e-8`.
 - Validate planner behavior.
 
 ## Open Questions

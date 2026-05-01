@@ -286,6 +286,13 @@ Current implementation status:
   `BM25VR2` lexical row postings into a segment, decodes both sections, and
   verifies that decoded PQ ADC order, decoded BM25 posting order, and final
   source-union top-k match the in-memory benchmark sources;
+- `scripts/test_bm25v_vector_pq_diag.py` is the C reader parity smoke for
+  `BM25VP1`. It compiles `scripts/bm25v_vector_pq_diag.c`, runs it against the
+  same segment-owned metadata, and asserts that C PQ ADC top-k rows, doc ids,
+  and distances match the Python ADC oracle;
+- `scripts/benchmark_bm25v_vector_pq_diag.py` is the JSON-producing C/Python
+  parity contract. The current artifact is
+  `docs/performance/data/diagnostics/bm25v-vector-pq-c-diag-current.json`;
 - `scripts/benchmark_bm25v_postgres_segment.py` can now run the same
   index-relation fused-frontier diagnostic with `--index-fused-diagnostic`.
   This flag does not change the default L2 benchmark path. It derives exact

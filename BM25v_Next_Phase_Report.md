@@ -158,6 +158,17 @@ Current `BM25VP1` status:
 - `scripts/test_bm25v_source_union_segment.py` writes a segment containing
   `BM25VP1` and `BM25VR2`, decodes both sections, and verifies that the
   reconstructed source-union top-k matches the in-memory oracle.
+- `scripts/bm25v_vector_pq_diag.c` is the first C diagnostic reader for
+  `BM25VP1`. It reads a segment file, locates the vector-PQ section, computes
+  PQ ADC top-k, and emits JSON.
+- `scripts/test_bm25v_vector_pq_diag.py` compiles that C reader and checks its
+  top-k rows, doc ids, and distances against the Python ADC oracle.
+- `scripts/benchmark_bm25v_vector_pq_diag.py` records the current C/Python
+  parity contract in
+  `docs/performance/data/diagnostics/bm25v-vector-pq-c-diag-current.json`.
+  The current 1,024-document smoke covers five synthetic queries with
+  `mismatch_count=0` and max distance error about `1.6e-8`. Its C timing is a
+  process-level diagnostic timing, not an in-process PostgreSQL latency target.
 
 The minimal V1 source-union generation should therefore contain:
 
