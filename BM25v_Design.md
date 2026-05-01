@@ -1693,6 +1693,16 @@ certificate source.
   generation is still a full scan, but the candidate size signal is strong.
   The production path should therefore build postings-backed BM25 candidate
   generation and feed the union into exact fixed-score rerank.
+- A postings-backed BM25 shortlist probe confirms that the source model is
+  viable. The harness now builds a lightweight field/term posting directory
+  and scores only the posting lists for query terms before unioning with PQ ADC
+  candidates. On the same SciFact+BGE-M3 5k hybrid probe, `32x128` with `8k`
+  vector ADC candidates and `8k` BM25 posting candidates keeps exact recall and
+  the same `146.9` mean rerank count, while query time drops from about
+  `106ms` with the full-scan BM25 source to about `21.5ms`. This is still a
+  Python harness, but it is the first production-shaped hybrid source
+  scheduler result: compressed vector candidates plus postings-backed lexical
+  candidates, followed by exact fixed-score rerank.
 - Validate planner behavior.
 
 ## Open Questions

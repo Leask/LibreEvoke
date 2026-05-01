@@ -56,6 +56,21 @@ class PqIndex:
 
 
 @dataclass(frozen=True)
+class Bm25Posting:
+    doc_index: int
+    term_freq: int
+    doc_len: int
+
+
+@dataclass(frozen=True)
+class Bm25PostingIndex:
+    title_postings: dict[str, tuple[Bm25Posting, ...]]
+    body_postings: dict[str, tuple[Bm25Posting, ...]]
+    build_ms: float
+    posting_count: int
+
+
+@dataclass(frozen=True)
 class PqResult:
     query_name: str
     k: int
@@ -163,6 +178,16 @@ def parse_args() -> argparse.Namespace:
         help=(
             'Comma-separated k multipliers for BM25 candidate union probes '
             'when --query-mode=hybrid.'
+        ),
+    )
+    parser.add_argument(
+        '--bm25-shortlist-mode',
+        choices=('full-scan', 'postings'),
+        default='postings',
+        help=(
+            'BM25 candidate source used by hybrid ADC union probes. '
+            'postings scans only query-term posting lists and is the '
+            'production-shaped path.'
         ),
     )
     parser.add_argument(
@@ -380,6 +405,8 @@ def exact_hits_for_candidates(
     hits: list[oracle.Hit] = []
     for local_index in candidate_indexes:
         doc = index.docs[int(local_index)]
+        if not oracle.passes_filter(doc, query):
+            continue
         bm25_score, vector_score, title_score, body_score = (
             oracle.raw_components_for_doc(
                 doc,
@@ -405,7 +432,61 @@ def exact_hits_for_candidates(
     return sorted(hits, key=lambda hit: (-hit.score, hit.doc_id))[:query.k]
 
 
-def bm25_shortlist_indexes(
+def term_freqs(tokens: tuple[str, ...]) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for token in tokens:
+        counts[token] = counts.get(token, 0) + 1
+    return counts
+
+
+def build_bm25_posting_index(index: PqIndex) -> Bm25PostingIndex:
+    started = time.perf_counter()
+    mutable = {
+        'title': {},
+        'body': {},
+    }
+    posting_count = 0
+    for doc_index, doc in enumerate(index.docs):
+        for field_name, tokens in (
+            ('title', doc.title_tokens),
+            ('body', doc.body_tokens),
+        ):
+            field_postings: dict[str, list[Bm25Posting]] = mutable[field_name]
+            for token, term_freq in term_freqs(tokens).items():
+                field_postings.setdefault(token, []).append(
+                    Bm25Posting(
+                        doc_index=doc_index,
+                        term_freq=term_freq,
+                        doc_len=len(tokens),
+                    )
+                )
+                posting_count += 1
+    title_postings = {
+        token: tuple(postings)
+        for token, postings in mutable['title'].items()
+    }
+    body_postings = {
+        token: tuple(postings)
+        for token, postings in mutable['body'].items()
+    }
+    return Bm25PostingIndex(
+        title_postings=title_postings,
+        body_postings=body_postings,
+        build_ms=(time.perf_counter() - started) * 1000.0,
+        posting_count=posting_count,
+    )
+
+
+def empty_bm25_posting_index() -> Bm25PostingIndex:
+    return Bm25PostingIndex(
+        title_postings={},
+        body_postings={},
+        build_ms=0.0,
+        posting_count=0,
+    )
+
+
+def bm25_full_scan_shortlist_indexes(
     index: PqIndex,
     query: oracle.QuerySpec,
     stats: oracle.Bm25Stats,
@@ -425,13 +506,83 @@ def bm25_shortlist_indexes(
     return np.asarray(kept, dtype=np.int64)
 
 
+def bm25_postings_shortlist_indexes(
+    posting_index: Bm25PostingIndex,
+    query: oracle.QuerySpec,
+    stats: oracle.Bm25Stats,
+    candidate_count: int,
+) -> np.ndarray:
+    if not oracle.has_lexical_component(query):
+        return np.empty(0, dtype=np.int64)
+    scores: dict[int, float] = {}
+    query_counts = term_freqs(query.query_tokens)
+    for field_name, field_weight, postings_by_term in (
+        ('title', query.title_weight, posting_index.title_postings),
+        ('body', query.body_weight, posting_index.body_postings),
+    ):
+        if field_weight <= 0.0:
+            continue
+        field_stats = stats.fields[field_name]
+        for token, query_freq in query_counts.items():
+            postings = postings_by_term.get(token, ())
+            for posting in postings:
+                contribution = oracle.bm25_term_contribution(
+                    posting.term_freq,
+                    posting.doc_len,
+                    token,
+                    field_stats,
+                    stats.num_docs,
+                )
+                weighted = field_weight * query_freq * contribution
+                scores[posting.doc_index] = (
+                    scores.get(posting.doc_index, 0.0) + weighted
+                )
+    if not scores:
+        return np.empty(0, dtype=np.int64)
+    ranked = sorted(
+        (
+            (score, -doc_index, doc_index)
+            for doc_index, score in scores.items()
+            if score > 0.0
+        ),
+        reverse=True,
+    )
+    kept = [doc_index for _, _, doc_index in ranked[:candidate_count]]
+    return np.asarray(kept, dtype=np.int64)
+
+
+def bm25_shortlist_indexes(
+    index: PqIndex,
+    posting_index: Bm25PostingIndex,
+    query: oracle.QuerySpec,
+    stats: oracle.Bm25Stats,
+    candidate_count: int,
+    mode: str,
+) -> np.ndarray:
+    if mode == 'full-scan':
+        return bm25_full_scan_shortlist_indexes(
+            index,
+            query,
+            stats,
+            candidate_count,
+        )
+    return bm25_postings_shortlist_indexes(
+        posting_index,
+        query,
+        stats,
+        candidate_count,
+    )
+
+
 def query_pq_adc_shortlist(
     index: PqIndex,
+    posting_index: Bm25PostingIndex,
     query: oracle.QuerySpec,
     candidate_count: int,
     stats: oracle.Bm25Stats,
     vector_metric: str,
     bm25_candidate_count: int = 0,
+    bm25_shortlist_mode: str = 'postings',
 ) -> PqResult:
     started = time.perf_counter()
     distances = pq_adc_distances(index, query.query_vector)
@@ -446,9 +597,11 @@ def query_pq_adc_shortlist(
     if bm25_candidate_count > 0:
         bm25_indexes = bm25_shortlist_indexes(
             index,
+            posting_index,
             query,
             stats,
             bm25_candidate_count,
+            bm25_shortlist_mode,
         )
         candidate_indexes = np.unique(
             np.concatenate((candidate_indexes, bm25_indexes))
@@ -630,6 +783,10 @@ def run_subvector_count(
         args.iterations,
         args.seed,
     )
+    if args.query_mode == 'hybrid' and args.bm25_shortlist_mode == 'postings':
+        posting_index = build_bm25_posting_index(index)
+    else:
+        posting_index = empty_bm25_posting_index()
     results: list[PqResult] = []
     metrics: list[dict[str, Any]] = []
     queries_payload: dict[str, Any] = {}
@@ -661,6 +818,7 @@ def run_subvector_count(
             candidate_count = int(math.ceil(query.k * max(multiplier, 1.0)))
             result = query_pq_adc_shortlist(
                 index,
+                posting_index,
                 query,
                 candidate_count,
                 stats,
@@ -697,11 +855,13 @@ def run_subvector_count(
                     )
                     result = query_pq_adc_shortlist(
                         index,
+                        posting_index,
                         query,
                         vector_count,
                         stats,
                         vector_metric,
                         bm25_candidate_count=bm25_count,
+                        bm25_shortlist_mode=args.bm25_shortlist_mode,
                     )
                     metric = oracle.quality_metrics(
                         exact_results[query.name],
@@ -735,6 +895,9 @@ def run_subvector_count(
             },
             'metadata': {
                 'build_ms': index.build_ms,
+                'bm25_posting_build_ms': posting_index.build_ms,
+                'bm25_posting_count': posting_index.posting_count,
+                'bm25_shortlist_mode': args.bm25_shortlist_mode,
                 'subvector_count': index.subvector_count,
                 'centroid_count': index.centroid_count,
                 'code_bytes_per_record': index.code_bytes_per_record,
@@ -853,6 +1016,7 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
             'bm25_shortlist_multipliers': list(
                 args.bm25_shortlist_multipliers
             ),
+            'bm25_shortlist_mode': args.bm25_shortlist_mode,
             'query_mode': args.query_mode,
             'k': args.k,
             'contract': (
