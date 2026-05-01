@@ -1147,6 +1147,12 @@ Recommended deliverables:
     lexical-row owned path is dominated by score-source setup, while the fused
     frontier itself is sub-millisecond. This rules out another pure hIVF-bound
     tweak as the next high-leverage optimization (implemented)
+62. Contiguous-leaf vector batch scoring for lazy vector score sources: when
+    a popped hIVF leaf maps to contiguous row ids, the executor reads the
+    leaf's vector-code span once and scores from that query-local buffer. The
+    current 5k workload improves the vector-only owned diagnostic, while the
+    hybrid lexical-row-owned path remains governed by dense vector setup and
+    field/term layout quality (implemented)
 
 The first benchmark should prove:
 

@@ -93,6 +93,8 @@ PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_fused_lexical_row_owned_explain
 #define PSQL_BM25S_BM25V_VECTOR_DENSE_MAX_CODE_BYTES \
     UINT64_C(67108864)
 #define PSQL_BM25S_BM25V_VECTOR_DENSE_MIN_RECORDS UINT64_C(2048)
+#define PSQL_BM25S_BM25V_VECTOR_LEAF_BATCH_MAX_CODE_BYTES \
+    UINT64_C(1048576)
 #define PSQL_BM25S_BM25V_FUSED_LAZY_SHARD_LIMIT UINT64_C(128)
 #define PSQL_BM25S_BM25V_SCORE_SOURCE_PAYLOAD_CACHE_SLOTS 8
 #define PSQL_BM25S_BM25V_SECTION_DIRECTORY_MAGIC "BM25VD1"
@@ -7307,6 +7309,91 @@ psql_bm25s_bm25v_score_source_lookup_vector_l2(
         psql_bm25s_bm25v_fixed_vector_norm_l2(distance);
 }
 
+static float *
+psql_bm25s_bm25v_score_source_try_batch_vector_leaf(
+    psql_bm25s_bm25v_score_source *source,
+    uint64_t first_row,
+    uint64_t row_count
+)
+{
+    uint64_t row_bytes;
+    uint64_t code_offset;
+    uint64_t code_bytes;
+    uint64_t score_bytes;
+    uint8_t *codes;
+    float *scores;
+
+    if (row_count == 0 ||
+        source->vector_weight == 0.0f ||
+        source->vector_dense_scores != NULL)
+    {
+        return NULL;
+    }
+    if (source->kind != PSQL_BM25S_BM25V_SCORE_SOURCE_VECTOR_L2 &&
+        source->kind != PSQL_BM25S_BM25V_SCORE_SOURCE_LEXICAL_ROW_VECTOR)
+    {
+        return NULL;
+    }
+    if (!psql_bm25s_bm25v_range_valid(
+            source->score_count,
+            first_row,
+            row_count))
+    {
+        ereport(ERROR, (errmsg("BM25v vector leaf row range is invalid")));
+    }
+    if (!psql_bm25s_bm25v_mul_u64(
+            first_row,
+            source->code_bytes_per_record,
+            &row_bytes) ||
+        !psql_bm25s_bm25v_mul_u64(
+            row_count,
+            source->code_bytes_per_record,
+            &code_bytes) ||
+        !psql_bm25s_bm25v_mul_u64(row_count, sizeof(float), &score_bytes) ||
+        !psql_bm25s_bm25v_add_u64(source->codes_offset, row_bytes,
+            &code_offset))
+    {
+        ereport(ERROR, (errmsg("BM25v vector leaf range overflows")));
+    }
+    if (code_bytes == 0 ||
+        code_bytes > PSQL_BM25S_BM25V_VECTOR_LEAF_BATCH_MAX_CODE_BYTES)
+    {
+        return NULL;
+    }
+
+    codes = palloc(psql_bm25s_bm25v_alloc_size(
+        code_bytes,
+        "BM25v vector leaf codes"
+    ));
+    scores = palloc(psql_bm25s_bm25v_alloc_size(
+        score_bytes,
+        "BM25v vector leaf scores"
+    ));
+    psql_bm25s_bm25v_read_index_range(
+        source->indexRelation,
+        source->directory,
+        code_offset,
+        code_bytes,
+        codes
+    );
+    for (uint64_t row = 0; row < row_count; row++)
+    {
+        const uint8_t *row_code = codes + (row * source->code_bytes_per_record);
+        float distance = psql_bm25s_bm25v_l2_code(
+            row_code,
+            source->mins,
+            source->steps,
+            source->query,
+            source->dimensions
+        );
+
+        scores[row] = source->vector_weight *
+            psql_bm25s_bm25v_fixed_vector_norm_l2(distance);
+    }
+    pfree(codes);
+    return scores;
+}
+
 static float
 psql_bm25s_bm25v_score_source_lookup_lexical_row(
     psql_bm25s_bm25v_score_source *source,
@@ -7339,6 +7426,59 @@ psql_bm25s_bm25v_score_source_lookup_lexical_row(
         }
         return query->field_weight * query->scores[mid];
     }
+    return 0.0f;
+}
+
+static float
+psql_bm25s_bm25v_score_source_lookup_lexical_row_component(
+    psql_bm25s_bm25v_score_source *source,
+    uint64_t row
+)
+{
+    float raw_bm25 = 0.0f;
+
+    if (source->lexical_row_dense_scores != NULL)
+    {
+        if (row >= source->lexical_row_dense_score_count)
+        {
+            ereport(ERROR, (errmsg("BM25v lexical row score is invalid")));
+        }
+        raw_bm25 = source->lexical_row_dense_scores[row];
+    }
+    else
+    {
+        for (int index = 0; index < source->lexical_row_query_count; index++)
+        {
+            raw_bm25 += psql_bm25s_bm25v_score_source_lookup_lexical_row(
+                source,
+                source->lexical_row_queries + index,
+                row
+            );
+        }
+    }
+    return source->bm25_weight *
+        psql_bm25s_bm25v_fixed_bm25_norm(raw_bm25, source->bm25_pivot);
+}
+
+static float
+psql_bm25s_bm25v_score_source_combine_batched_vector(
+    psql_bm25s_bm25v_score_source *source,
+    uint64_t row,
+    float vector_score
+)
+{
+    if (source->kind == PSQL_BM25S_BM25V_SCORE_SOURCE_VECTOR_L2)
+    {
+        return vector_score;
+    }
+    if (source->kind == PSQL_BM25S_BM25V_SCORE_SOURCE_LEXICAL_ROW_VECTOR)
+    {
+        return psql_bm25s_bm25v_score_source_lookup_lexical_row_component(
+            source,
+            row
+        ) + vector_score;
+    }
+    ereport(ERROR, (errmsg("unsupported BM25v batched vector score source")));
     return 0.0f;
 }
 
@@ -7407,31 +7547,10 @@ psql_bm25s_bm25v_score_source_lookup(
     }
     if (source->kind == PSQL_BM25S_BM25V_SCORE_SOURCE_LEXICAL_ROW_VECTOR)
     {
-        float raw_bm25 = 0.0f;
-        float bm25_score;
-
-        if (source->lexical_row_dense_scores != NULL)
-        {
-            if (row >= source->lexical_row_dense_score_count)
-            {
-                ereport(ERROR, (errmsg("BM25v lexical row score is invalid")));
-            }
-            raw_bm25 = source->lexical_row_dense_scores[row];
-        }
-        else
-        {
-            for (int index = 0; index < source->lexical_row_query_count; index++)
-            {
-                raw_bm25 += psql_bm25s_bm25v_score_source_lookup_lexical_row(
-                    source,
-                    source->lexical_row_queries + index,
-                    row
-                );
-            }
-        }
-        bm25_score = source->bm25_weight *
-            psql_bm25s_bm25v_fixed_bm25_norm(raw_bm25, source->bm25_pivot);
-        return bm25_score +
+        return psql_bm25s_bm25v_score_source_lookup_lexical_row_component(
+            source,
+            row
+        ) +
             psql_bm25s_bm25v_score_source_lookup_vector_l2(source, row);
     }
     ereport(ERROR, (errmsg("unsupported BM25v score source kind")));
@@ -8323,6 +8442,10 @@ psql_bm25s_bm25v_scan_index_fused(
         uint32_t child_count;
         uint32_t leaf_count;
         uint32_t node_flags;
+        uint32_t leaf_offset;
+        bool leaf_rows_contiguous;
+        float *batch_vector_scores;
+        instr_time batch_lookup_start;
 
         if (topk_count >= k_size && item.upper < threshold)
         {
@@ -8430,6 +8553,32 @@ psql_bm25s_bm25v_scan_index_fused(
             ereport(ERROR, (errmsg("BM25v fused hIVF node is not a leaf")));
         }
         result->leaves_opened++;
+        leaf_offset = psql_bm25s_bm25v_read_u32_le(node + 16);
+        leaf_rows_contiguous =
+            (hivf->flags & PSQL_BM25S_BM25V_HIVF_FLAG_LEAF_CONTIGUOUS) != 0;
+        batch_vector_scores = NULL;
+        if (leaf_rows_contiguous &&
+            score_source->vector_dense_scores == NULL &&
+            (score_source->kind == PSQL_BM25S_BM25V_SCORE_SOURCE_VECTOR_L2 ||
+             score_source->kind ==
+                PSQL_BM25S_BM25V_SCORE_SOURCE_LEXICAL_ROW_VECTOR))
+        {
+            if (collect_timing)
+            {
+                INSTR_TIME_SET_CURRENT(batch_lookup_start);
+            }
+            batch_vector_scores =
+                psql_bm25s_bm25v_score_source_try_batch_vector_leaf(
+                    score_source,
+                    leaf_offset,
+                    leaf_count
+                );
+            if (collect_timing)
+            {
+                result->score_lookup_ms +=
+                    psql_bm25s_bm25v_elapsed_ms(batch_lookup_start);
+            }
+        }
         for (uint32_t offset = 0; offset < leaf_count; offset++)
         {
             uint32_t row = psql_bm25s_bm25v_loaded_leaf_row(
@@ -8446,18 +8595,38 @@ psql_bm25s_bm25v_scan_index_fused(
                 ereport(ERROR, (errmsg("BM25v fused row id is out of range")));
             }
             result->score_lookups++;
-            if (collect_timing)
+            if (batch_vector_scores != NULL)
             {
-                INSTR_TIME_SET_CURRENT(lookup_start);
+                if (collect_timing)
+                {
+                    INSTR_TIME_SET_CURRENT(lookup_start);
+                }
+                score = psql_bm25s_bm25v_score_source_combine_batched_vector(
+                    score_source,
+                    row,
+                    batch_vector_scores[offset]
+                );
+                if (collect_timing)
+                {
+                    result->score_lookup_ms +=
+                        psql_bm25s_bm25v_elapsed_ms(lookup_start);
+                }
             }
-            score = psql_bm25s_bm25v_score_source_lookup(
-                score_source,
-                row
-            );
-            if (collect_timing)
+            else
             {
-                result->score_lookup_ms +=
-                    psql_bm25s_bm25v_elapsed_ms(lookup_start);
+                if (collect_timing)
+                {
+                    INSTR_TIME_SET_CURRENT(lookup_start);
+                }
+                score = psql_bm25s_bm25v_score_source_lookup(
+                    score_source,
+                    row
+                );
+                if (collect_timing)
+                {
+                    result->score_lookup_ms +=
+                        psql_bm25s_bm25v_elapsed_ms(lookup_start);
+                }
             }
             if (!isfinite(score))
             {
@@ -8476,6 +8645,10 @@ psql_bm25s_bm25v_scan_index_fused(
                     .doc_id = doc_id,
                 }
             );
+        }
+        if (batch_vector_scores != NULL)
+        {
+            pfree(batch_vector_scores);
         }
     }
     result->frontier_ms = collect_timing ?

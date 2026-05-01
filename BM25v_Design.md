@@ -1548,6 +1548,14 @@ certificate source.
   substantially slower. The medium-size path should keep dense exact
   precompute; future work should use adaptive batch-gathered vector scoring
   rather than a static threshold increase.
+- Add exact-safe contiguous-leaf vector batch scoring for lazy vector score
+  sources. When a popped hIVF leaf maps to a contiguous row-id range and the
+  score source has not materialized dense vector scores, the executor reads the
+  leaf's row-code span once and computes vector scores from that buffer. This
+  improves the vector-only owned diagnostic on the 5k workload, but hybrid
+  lexical-row-owned remains dominated by dense vector setup, so it is a
+  targeted lazy-vector improvement rather than the next broad hybrid
+  breakthrough.
 - Validate planner behavior.
 
 ## Open Questions
