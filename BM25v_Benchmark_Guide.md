@@ -281,6 +281,11 @@ Current implementation status:
   state. Bounded generations fold selected postings into a dense raw-BM25
   row-score cache for O(1) candidate lookup; larger generations keep the exact
   per-posting-list binary-search fallback;
+- `scripts/test_bm25v_source_union_segment.py` is the segment-owned Python
+  source-union oracle smoke. It writes `BM25VP1` PQ codebooks/codes and
+  `BM25VR2` lexical row postings into a segment, decodes both sections, and
+  verifies that decoded PQ ADC order, decoded BM25 posting order, and final
+  source-union top-k match the in-memory benchmark sources;
 - `scripts/benchmark_bm25v_postgres_segment.py` can now run the same
   index-relation fused-frontier diagnostic with `--index-fused-diagnostic`.
   This flag does not change the default L2 benchmark path. It derives exact

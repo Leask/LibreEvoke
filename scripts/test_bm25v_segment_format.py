@@ -591,6 +591,60 @@ def test_segment_header_roundtrip_with_vector_pq_metadata() -> None:
         )
 
 
+def test_lexical_row_metadata_postings_decode() -> None:
+    payload = small_lexical_row_blob()
+    postings = segment_format.read_lexical_row_metadata_postings_from_blob(
+        payload,
+        0,
+        len(payload),
+        base_records=3,
+    )
+
+    assert_true(
+        sorted(postings) == ['body:test', 'title:test'],
+        'lexical row decoded labels',
+    )
+    assert_true(
+        postings['body:test'] == ((0, 2.0), (2, 1.25)),
+        'lexical row body postings',
+    )
+    title = postings['title:test']
+    assert_true([row for row, _ in title] == [0, 1], 'title row ids')
+    assert_true(abs(title[1][1] - 0.75) < 1e-6, 'title contribution')
+
+
+def test_vector_pq_metadata_arrays_decode() -> None:
+    payload = small_vector_pq_blob()
+    header, centroids, codes = (
+        segment_format.read_vector_pq_metadata_arrays_from_blob(
+            payload,
+            0,
+            len(payload),
+            base_records=3,
+        )
+    )
+
+    assert_true(header.row_count == 3, 'decoded vector PQ row count')
+    assert_true(len(centroids) == 1, 'decoded vector PQ subspaces')
+    assert_true(
+        np.allclose(
+            centroids[0],
+            np.asarray(
+                [
+                    [0.0, 1.0, 2.0],
+                    [2.0, 3.0, 4.0],
+                ],
+                dtype=np.float32,
+            ),
+        ),
+        'decoded vector PQ centroids',
+    )
+    assert_true(
+        np.array_equal(codes, np.asarray([[0], [0], [1]], dtype=np.uint8)),
+        'decoded vector PQ codes',
+    )
+
+
 def test_vector_pq_metadata_rejects_bad_row_count() -> None:
     payload = bytearray(small_vector_pq_blob())
     header = segment_format.unpack_vector_pq_header(payload, 0)
@@ -704,6 +758,8 @@ def main() -> None:
     test_segment_header_roundtrip_with_lexical_upper_metadata()
     test_segment_header_roundtrip_with_section_directory()
     test_segment_header_roundtrip_with_vector_pq_metadata()
+    test_lexical_row_metadata_postings_decode()
+    test_vector_pq_metadata_arrays_decode()
     test_vector_pq_metadata_rejects_bad_row_count()
     test_segment_header_roundtrip_with_shard_forest_without_layout()
     test_segment_inspector_layout_only()

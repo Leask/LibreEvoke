@@ -148,11 +148,16 @@ implements this first slice:
 
 Current `BM25VP1` status:
 
-- Python packer, validator, and summary reader are implemented.
+- Python packer, validator, summary reader, and array decoder are implemented.
 - The section lives under the existing `BM25VD1` section directory.
 - The validator checks canonical offsets, row count, dimensions,
   subvector count, centroid count, code width, codebook bytes, and code bytes.
 - Segment format tests cover roundtrip and bad-row-count rejection.
+- `BM25VR2` now has a Python postings decoder, so the harness can read both
+  vector and lexical candidate sources from segment-owned metadata.
+- `scripts/test_bm25v_source_union_segment.py` writes a segment containing
+  `BM25VP1` and `BM25VR2`, decodes both sections, and verifies that the
+  reconstructed source-union top-k matches the in-memory oracle.
 
 The minimal V1 source-union generation should therefore contain:
 

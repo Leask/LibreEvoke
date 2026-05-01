@@ -2433,6 +2433,59 @@ def read_lexical_row_metadata_summary_from_blob(
     return payload
 
 
+def read_lexical_row_metadata_postings_from_blob(
+    data: bytes,
+    offset: int,
+    byte_size: int,
+    base_records: int,
+) -> dict[str, tuple[tuple[int, float], ...]]:
+    header = validate_lexical_row_metadata_blob(
+        data,
+        offset,
+        byte_size,
+        base_records,
+    )
+    labels_start = offset + header.labels_offset
+    postings_start = offset + header.postings_offset
+    postings_limit = offset + header.total_bytes
+    postings_by_label: dict[str, tuple[tuple[int, float], ...]] = {}
+
+    for index in range(header.field_term_count):
+        record_offset = (
+            offset + header.field_term_records_offset +
+            index * LEXICAL_ROW_FIELD_TERM_BYTES
+        )
+        record = unpack_lexical_upper_field_term_record(data, record_offset)
+        label_start = labels_start + record.label_offset
+        label = data[label_start:label_start + record.label_bytes].decode(
+            'utf-8'
+        )
+        payload_pos = postings_start + record.posting_offset
+        previous_row_id = -1
+        decoded: list[tuple[int, float]] = []
+        for _ in range(record.posting_count):
+            delta, payload_pos = decode_uvarint(
+                data,
+                payload_pos,
+                postings_limit,
+            )
+            contribution = struct.unpack(
+                '<f',
+                data[payload_pos:payload_pos + 4],
+            )[0]
+            payload_pos += 4
+            row_id = (
+                int(delta)
+                if previous_row_id < 0
+                else previous_row_id + int(delta)
+            )
+            decoded.append((row_id, float(contribution)))
+            previous_row_id = row_id
+        postings_by_label[label] = tuple(decoded)
+
+    return postings_by_label
+
+
 def read_vector_pq_metadata_summary_from_blob(
     data: bytes,
     offset: int,
@@ -2455,6 +2508,43 @@ def read_vector_pq_metadata_summary_from_blob(
         header.subvector_count * header.code_dtype_bytes
     )
     return payload
+
+
+def read_vector_pq_metadata_arrays_from_blob(
+    data: bytes,
+    offset: int,
+    byte_size: int,
+    base_records: int,
+) -> tuple[VectorPqHeader, tuple[np.ndarray, ...], np.ndarray]:
+    header = validate_vector_pq_metadata_blob(
+        data,
+        offset,
+        byte_size,
+        base_records,
+    )
+    subvector_width = header.dimensions // header.subvector_count
+    codebook_start = offset + header.codebook_offset
+    codebook_end = codebook_start + header.codebook_bytes
+    codebook = np.frombuffer(
+        data[codebook_start:codebook_end],
+        dtype=np.dtype('<f4'),
+    ).reshape((
+        header.subvector_count,
+        header.centroid_count,
+        subvector_width,
+    ))
+    centroids = tuple(
+        np.ascontiguousarray(codebook[index].copy())
+        for index in range(header.subvector_count)
+    )
+
+    codes_start = offset + header.codes_offset
+    codes_end = codes_start + header.codes_bytes
+    codes = np.frombuffer(
+        data[codes_start:codes_end],
+        dtype=vector_pq_code_dtype(header.code_dtype_bytes),
+    ).reshape((header.row_count, header.subvector_count))
+    return header, centroids, np.ascontiguousarray(codes.copy())
 
 
 def read_section_directory_summary_from_blob(

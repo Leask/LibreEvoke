@@ -1759,6 +1759,10 @@ certificate source.
   width, and canonical offsets. This closes the first storage gap for moving
   the source-union contract from in-memory harness state toward a
   generation-owned C diagnostic path.
+- Decode `BM25VP1` and `BM25VR2` back into Python candidate sources. The
+  segment-owned source-union smoke now reconstructs PQ ADC vector order and
+  BM25 row-posting order from stored metadata, then confirms the final top-k
+  equals the in-memory source-union oracle.
 - Validate planner behavior.
 
 ## Open Questions
