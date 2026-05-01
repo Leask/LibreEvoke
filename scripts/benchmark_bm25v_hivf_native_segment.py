@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import heapq
 import json
+import os
 import platform
 import shutil
 import subprocess
@@ -30,6 +31,9 @@ DEFAULT_BUILD_DIR = Path('/tmp/psql_bm25s_bm25v_hivf_native_segment')
 QuantizedBoxBounds = dict[int, tuple[hivf.np.ndarray, hivf.np.ndarray, float]]
 PivotRangeBounds = dict[int, tuple[hivf.np.ndarray, hivf.np.ndarray]]
 VectorCoverBallBounds = dict[int, tuple[hivf.np.ndarray, hivf.np.ndarray]]
+VectorSubspaceCoverBallBounds = dict[int, list[
+    tuple[hivf.np.ndarray, hivf.np.ndarray, int, int]
+]]
 
 
 def parse_args() -> argparse.Namespace:
@@ -82,6 +86,7 @@ def parse_args() -> argparse.Namespace:
             'quantized_box',
             'pivot_range',
             'vector_cover_balls',
+            'vector_subspace_cover_balls',
         ),
         default='centroid_radius',
         help='Exact-safe hIVF node lower-bound metadata.',
@@ -100,10 +105,35 @@ def parse_args() -> argparse.Namespace:
         help='Vector cover-ball center quantization bits.',
     )
     parser.add_argument(
+        '--hivf-vector-subspace-cover-balls',
+        type=int,
+        default=4,
+        help='Cover balls per subspace for vector_subspace_cover_balls mode.',
+    )
+    parser.add_argument(
+        '--hivf-vector-subspace-cover-count',
+        type=int,
+        default=16,
+        help='Subspaces for vector_subspace_cover_balls mode.',
+    )
+    parser.add_argument(
+        '--hivf-vector-subspace-cover-bits',
+        type=int,
+        choices=(8, 16),
+        default=8,
+        help='Subspace cover-ball center quantization bits.',
+    )
+    parser.add_argument(
         '--hivf-pivot-count',
         type=int,
         default=8,
         help='Global farthest-first pivots for pivot_range hIVF bounds.',
+    )
+    parser.add_argument(
+        '--hivf-cover-max-depth',
+        type=int,
+        default=-1,
+        help='Maximum hIVF node depth that may use cover-ball bounds.',
     )
     parser.add_argument('--cc', default='cc')
     parser.add_argument(
@@ -122,10 +152,15 @@ def parse_args() -> argparse.Namespace:
 def run(
     args: list[str],
     cwd: Path = REPO_ROOT,
+    env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
+    process_env = os.environ.copy()
+    if env is not None:
+        process_env.update(env)
     return subprocess.run(
         args,
         cwd=cwd,
+        env=process_env,
         check=True,
         text=True,
         capture_output=True,
@@ -327,6 +362,62 @@ def build_vector_cover_ball_bounds(
     return bounds
 
 
+def build_vector_subspace_cover_ball_bounds(
+    index: hivf.HivfIndex,
+    ball_count: int,
+    subspace_count: int,
+    bits: int,
+) -> VectorSubspaceCoverBallBounds:
+    min_values, steps = segment_format.vector_cover_quantization_params(
+        index.vectors,
+        bits,
+    )
+    subspaces = segment_format.split_subspace_ranges(
+        index.vectors.shape[1],
+        subspace_count,
+    )
+    levels = float((1 << bits) - 1)
+    bounds: VectorSubspaceCoverBallBounds = {}
+    for node in flatten_hivf_nodes(index.root):
+        node_vectors = hivf.np.asarray(
+            index.vectors[node.doc_indices],
+            dtype=hivf.np.float32,
+        )
+        node_bounds: list[tuple[
+            hivf.np.ndarray,
+            hivf.np.ndarray,
+            int,
+            int,
+        ]] = []
+        for start, end in subspaces:
+            centers, radii = segment_format.vector_cover_balls_for_node(
+                node_vectors[:, start:end],
+                ball_count,
+            )
+            sub_min_values = min_values[start:end]
+            sub_steps = steps[start:end]
+            codes = hivf.np.rint((centers - sub_min_values) / sub_steps)
+            codes = hivf.np.clip(codes, 0.0, levels)
+            decoded = (
+                sub_min_values +
+                codes.astype(hivf.np.float32) * sub_steps
+            ).astype(hivf.np.float32)
+            errors = decoded - centers
+            center_errors = hivf.np.sqrt(
+                hivf.np.einsum('ij,ij->i', errors, errors),
+            )
+            node_bounds.append((
+                decoded,
+                (radii + center_errors.astype(hivf.np.float32)).astype(
+                    hivf.np.float32,
+                ),
+                start,
+                end,
+            ))
+        bounds[int(node.node_id)] = node_bounds
+    return bounds
+
+
 def node_lower_bound(
     node: Any,
     query_vector: hivf.np.ndarray,
@@ -336,6 +427,10 @@ def node_lower_bound(
     pivot_range_bounds: PivotRangeBounds | None = None,
     pivot_query_distances: hivf.np.ndarray | None = None,
     vector_cover_ball_bounds: VectorCoverBallBounds | None = None,
+    vector_subspace_cover_ball_bounds: (
+        VectorSubspaceCoverBallBounds | None
+    ) = None,
+    cover_max_depth: int = -1,
 ) -> float:
     lower_bound = hivf.node_lower_bound(node, query_vector)
     if quantized_box_bounds is not None:
@@ -372,12 +467,32 @@ def node_lower_bound(
             0.0,
         )
         lower_bound = max(lower_bound, float(candidates.max()))
-    if vector_cover_ball_bounds is not None:
+    if (
+        vector_cover_ball_bounds is not None and
+        (cover_max_depth < 0 or int(node.depth) <= cover_max_depth)
+    ):
         centers, radii = vector_cover_ball_bounds[int(node.node_id)]
         deltas = centers - query_vector
         distances = hivf.np.sqrt(hivf.np.einsum('ij,ij->i', deltas, deltas))
         ball_lowers = hivf.np.maximum(distances - radii, 0.0)
         lower_bound = max(lower_bound, float(ball_lowers.min()))
+    if (
+        vector_subspace_cover_ball_bounds is not None and
+        (cover_max_depth < 0 or int(node.depth) <= cover_max_depth)
+    ):
+        subspace_sum = 0.0
+        for centers, radii, start, end in (
+            vector_subspace_cover_ball_bounds[int(node.node_id)]
+        ):
+            sub_query = query_vector[start:end]
+            deltas = centers - sub_query
+            distances = hivf.np.sqrt(
+                hivf.np.einsum('ij,ij->i', deltas, deltas),
+            )
+            ball_lowers = hivf.np.maximum(distances - radii, 0.0)
+            subspace_lower = float(ball_lowers.min())
+            subspace_sum += subspace_lower * subspace_lower
+        lower_bound = max(lower_bound, subspace_sum ** 0.5)
     return lower_bound
 
 
@@ -389,6 +504,10 @@ def python_hivf_upper_gate_reference(
     pivot_vectors: hivf.np.ndarray | None = None,
     pivot_range_bounds: PivotRangeBounds | None = None,
     vector_cover_ball_bounds: VectorCoverBallBounds | None = None,
+    vector_subspace_cover_ball_bounds: (
+        VectorSubspaceCoverBallBounds | None
+    ) = None,
+    cover_max_depth: int = -1,
 ) -> dict[str, Any]:
     query_vector = hivf.np.asarray(query.query_vector, dtype=hivf.np.float32)
     pivot_query_distances = None
@@ -411,6 +530,8 @@ def python_hivf_upper_gate_reference(
                 pivot_range_bounds,
                 pivot_query_distances,
                 vector_cover_ball_bounds,
+                vector_subspace_cover_ball_bounds,
+                cover_max_depth,
             ),
             next_id,
             index.root,
@@ -442,6 +563,8 @@ def python_hivf_upper_gate_reference(
                             pivot_range_bounds,
                             pivot_query_distances,
                             vector_cover_ball_bounds,
+                            vector_subspace_cover_ball_bounds,
+                            cover_max_depth,
                         ),
                         next_id,
                         child,
@@ -486,6 +609,11 @@ def run_native_segment(
     query_path: Path,
     args: argparse.Namespace,
 ) -> dict[str, Any]:
+    env = None
+    if args.hivf_cover_max_depth >= 0:
+        env = {
+            'BM25V_HIVF_COVER_MAX_DEPTH': str(args.hivf_cover_max_depth),
+        }
     completed = run([
         str(binary),
         str(segment_path),
@@ -493,7 +621,7 @@ def run_native_segment(
         str(args.k),
         str(args.warmup),
         str(args.repeats),
-    ])
+    ], env=env)
     return json.loads(completed.stdout)
 
 
@@ -621,6 +749,15 @@ def run_config(
             if args.hivf_bound_mode == 'vector_cover_balls' else 0
         ),
         hivf_vector_cover_ball_bits=args.hivf_vector_cover_bits,
+        hivf_vector_subspace_cover_ball_count=(
+            args.hivf_vector_subspace_cover_balls
+            if args.hivf_bound_mode == 'vector_subspace_cover_balls' else 0
+        ),
+        hivf_vector_subspace_cover_count=(
+            args.hivf_vector_subspace_cover_count
+            if args.hivf_bound_mode == 'vector_subspace_cover_balls' else 0
+        ),
+        hivf_vector_subspace_cover_bits=args.hivf_vector_subspace_cover_bits,
     )
     quantized_box_bounds = (
         build_quantized_box_bounds(index, generation)
@@ -633,6 +770,15 @@ def run_config(
             args.hivf_vector_cover_bits,
         )
         if args.hivf_bound_mode == 'vector_cover_balls' else None
+    )
+    vector_subspace_cover_ball_bounds = (
+        build_vector_subspace_cover_ball_bounds(
+            index,
+            args.hivf_vector_subspace_cover_balls,
+            args.hivf_vector_subspace_cover_count,
+            args.hivf_vector_subspace_cover_bits,
+        )
+        if args.hivf_bound_mode == 'vector_subspace_cover_balls' else None
     )
     query_payloads: list[dict[str, Any]] = []
     native_results: list[dict[str, Any]] = []
@@ -651,6 +797,8 @@ def run_config(
             pivot_vectors,
             pivot_range_bounds,
             vector_cover_ball_bounds,
+            vector_subspace_cover_ball_bounds,
+            args.hivf_cover_max_depth,
         )
         native = run_native_segment(binary, segment_path, query_path, args)
         native_results.append(native)
@@ -706,6 +854,9 @@ def run_config(
             'vector_cover_balls': (
                 args.hivf_bound_mode == 'vector_cover_balls'
             ),
+            'vector_subspace_cover_balls': (
+                args.hivf_bound_mode == 'vector_subspace_cover_balls'
+            ),
             'vector_cover_ball_count': (
                 args.hivf_vector_cover_balls
                 if args.hivf_bound_mode == 'vector_cover_balls' else 0
@@ -714,10 +865,23 @@ def run_config(
                 args.hivf_vector_cover_bits
                 if args.hivf_bound_mode == 'vector_cover_balls' else 0
             ),
+            'vector_subspace_cover_ball_count': (
+                args.hivf_vector_subspace_cover_balls
+                if args.hivf_bound_mode == 'vector_subspace_cover_balls' else 0
+            ),
+            'vector_subspace_cover_count': (
+                args.hivf_vector_subspace_cover_count
+                if args.hivf_bound_mode == 'vector_subspace_cover_balls' else 0
+            ),
+            'vector_subspace_cover_bits': (
+                args.hivf_vector_subspace_cover_bits
+                if args.hivf_bound_mode == 'vector_subspace_cover_balls' else 0
+            ),
             'pivot_count': (
                 int(pivot_vectors.shape[0])
                 if pivot_vectors is not None else 0
             ),
+            'cover_max_depth': args.hivf_cover_max_depth,
             'segment': header.to_dict(),
         },
         'native_aggregate': aggregate_native(native_results),

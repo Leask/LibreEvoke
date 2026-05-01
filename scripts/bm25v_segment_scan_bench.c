@@ -34,6 +34,7 @@
 #define BM25V_HIVF_METADATA_FLAG_QUANTIZED_BOXES 2U
 #define BM25V_HIVF_METADATA_FLAG_PIVOT_RANGES 4U
 #define BM25V_HIVF_METADATA_FLAG_VECTOR_COVER_BALLS 8U
+#define BM25V_HIVF_METADATA_FLAG_VECTOR_SUBSPACE_COVER_BALLS 16U
 #define BM25V_HIVF_NODE_FLAG_LEAF 1U
 #define BM25V_HIVF_NODE_FLAG_LEAF_RANGE 2U
 #define BM25V_CANDIDATE_SAMPLE_MAX 16U
@@ -238,10 +239,14 @@ typedef struct segment_view
     bool hivf_has_quantized_boxes;
     bool hivf_has_pivot_ranges;
     bool hivf_has_vector_cover_balls;
+    bool hivf_has_vector_subspace_cover_balls;
     uint32_t hivf_flags;
     uint32_t hivf_pivot_count;
     uint32_t hivf_vector_cover_ball_count;
     uint32_t hivf_vector_cover_ball_bits;
+    uint32_t hivf_vector_subspace_cover_ball_count;
+    uint32_t hivf_vector_subspace_cover_count;
+    uint32_t hivf_cover_max_depth;
     bm25v_hivf_header hivf_header;
     const bm25v_hivf_node *hivf_nodes;
     const uint32_t *hivf_child_ids;
@@ -790,10 +795,13 @@ parse_hivf_metadata(
     uint32_t pivot_count = 0;
     uint32_t cover_ball_count = 0;
     uint32_t cover_ball_bits = 0;
+    uint32_t subspace_cover_ball_count = 0;
+    uint32_t subspace_cover_count = 0;
     bool leaf_contiguous = false;
     bool has_quantized_boxes = false;
     bool has_pivot_ranges = false;
     bool has_vector_cover_balls = false;
+    bool has_vector_subspace_cover_balls = false;
     uint32_t i;
 
     if (!segment_hivf_range(&view->header, &offset, &bytes))
@@ -827,6 +835,16 @@ parse_hivf_metadata(
     memcpy(&pivot_count, header->reserved + 4, sizeof(pivot_count));
     memcpy(&cover_ball_count, header->reserved + 8, sizeof(cover_ball_count));
     memcpy(&cover_ball_bits, header->reserved + 12, sizeof(cover_ball_bits));
+    memcpy(
+        &subspace_cover_ball_count,
+        header->reserved + 16,
+        sizeof(subspace_cover_ball_count)
+    );
+    memcpy(
+        &subspace_cover_count,
+        header->reserved + 20,
+        sizeof(subspace_cover_count)
+    );
     leaf_contiguous = (
         (hivf_flags & BM25V_HIVF_METADATA_FLAG_LEAF_CONTIGUOUS) != 0
     );
@@ -838,6 +856,12 @@ parse_hivf_metadata(
     );
     has_vector_cover_balls = (
         (hivf_flags & BM25V_HIVF_METADATA_FLAG_VECTOR_COVER_BALLS) != 0
+    );
+    has_vector_subspace_cover_balls = (
+        (
+            hivf_flags &
+            BM25V_HIVF_METADATA_FLAG_VECTOR_SUBSPACE_COVER_BALLS
+        ) != 0
     );
     if (leaf_contiguous && header->leaf_row_count != 0)
     {
@@ -853,10 +877,24 @@ parse_hivf_metadata(
     if (
         (has_vector_cover_balls && (
             cover_ball_count == 0 ||
+            (cover_ball_bits != 8 && cover_ball_bits != 16) ||
+            subspace_cover_ball_count != 0 ||
+            subspace_cover_count != 0
+        )) ||
+        (has_vector_subspace_cover_balls && (
+            cover_ball_count != 0 ||
+            subspace_cover_ball_count == 0 ||
+            subspace_cover_count == 0 ||
+            subspace_cover_count > header->dimensions ||
             (cover_ball_bits != 8 && cover_ball_bits != 16)
         )) ||
-        (!has_vector_cover_balls && (
-            cover_ball_count != 0 || cover_ball_bits != 0
+        (has_vector_cover_balls && has_vector_subspace_cover_balls) ||
+        (!has_vector_cover_balls &&
+            !has_vector_subspace_cover_balls && (
+            cover_ball_count != 0 ||
+            cover_ball_bits != 0 ||
+            subspace_cover_ball_count != 0 ||
+            subspace_cover_count != 0
         ))
     )
     {
@@ -907,10 +945,13 @@ parse_hivf_metadata(
     expected_cover_codebook_offset = (
         expected_pivot_mins_offset + expected_pivot_range_bytes
     );
-    if (has_vector_cover_balls)
+    if (has_vector_cover_balls || has_vector_subspace_cover_balls)
     {
         expected_cover_codebook_bytes = header->dimensions * 2ULL *
             sizeof(float);
+    }
+    if (has_vector_cover_balls)
+    {
         expected_cover_codes_bytes = (
             header->node_count *
             (uint64_t) cover_ball_count *
@@ -920,6 +961,21 @@ parse_hivf_metadata(
         expected_cover_radii_bytes = (
             header->node_count *
             (uint64_t) cover_ball_count *
+            sizeof(float)
+        );
+    }
+    if (has_vector_subspace_cover_balls)
+    {
+        expected_cover_codes_bytes = (
+            header->node_count *
+            (uint64_t) subspace_cover_ball_count *
+            header->dimensions *
+            (cover_ball_bits / 8U)
+        );
+        expected_cover_radii_bytes = (
+            header->node_count *
+            (uint64_t) subspace_cover_count *
+            subspace_cover_ball_count *
             sizeof(float)
         );
     }
@@ -968,9 +1024,14 @@ parse_hivf_metadata(
     view->hivf_has_quantized_boxes = has_quantized_boxes;
     view->hivf_has_pivot_ranges = has_pivot_ranges;
     view->hivf_has_vector_cover_balls = has_vector_cover_balls;
+    view->hivf_has_vector_subspace_cover_balls = (
+        has_vector_subspace_cover_balls
+    );
     view->hivf_pivot_count = pivot_count;
     view->hivf_vector_cover_ball_count = cover_ball_count;
     view->hivf_vector_cover_ball_bits = cover_ball_bits;
+    view->hivf_vector_subspace_cover_ball_count = subspace_cover_ball_count;
+    view->hivf_vector_subspace_cover_count = subspace_cover_count;
     view->hivf_header = *header;
     view->hivf_nodes = (const bm25v_hivf_node *) (
         data + offset + header->nodes_offset
@@ -1004,7 +1065,7 @@ parse_hivf_metadata(
             data + offset + expected_pivot_maxes_offset
         );
     }
-    if (has_vector_cover_balls)
+    if (has_vector_cover_balls || has_vector_subspace_cover_balls)
     {
         view->hivf_cover_mins = (const float *) (
             data + offset + expected_cover_codebook_offset
@@ -1280,6 +1341,7 @@ parse_segment(const uint8_t *data, size_t file_size)
     uint64_t code_bytes = 0;
 
     memset(&view, 0, sizeof(view));
+    view.hivf_cover_max_depth = (uint32_t) -1;
     if (file_size < sizeof(*header))
     {
         fprintf(stderr, "segment file is too small\n");
@@ -1656,7 +1718,10 @@ hivf_node_lower_bound(
             }
         }
     }
-    if (segment->hivf_has_vector_cover_balls)
+    if (
+        segment->hivf_has_vector_cover_balls &&
+        node->depth <= segment->hivf_cover_max_depth
+    )
     {
         size_t ball_count = segment->hivf_vector_cover_ball_count;
         size_t code_width = segment->hivf_vector_cover_ball_bits / 8U;
@@ -1725,6 +1790,102 @@ hivf_node_lower_bound(
         if (best > lower_bound)
         {
             lower_bound = best;
+        }
+    }
+    if (
+        segment->hivf_has_vector_subspace_cover_balls &&
+        node->depth <= segment->hivf_cover_max_depth
+    )
+    {
+        size_t ball_count = segment->hivf_vector_subspace_cover_ball_count;
+        size_t subspace_count = segment->hivf_vector_subspace_cover_count;
+        size_t code_width = segment->hivf_vector_cover_ball_bits / 8U;
+        size_t dimensions = segment->header.dimensions;
+        size_t base_width = dimensions / subspace_count;
+        size_t extra_width = dimensions % subspace_count;
+        size_t node_offset = (
+            (size_t) node->node_id * ball_count * dimensions
+        );
+        size_t radius_offset = (
+            (size_t) node->node_id * subspace_count * ball_count
+        );
+        float subspace_sum = 0.0f;
+        size_t subspace;
+        size_t start = 0;
+
+        for (subspace = 0; subspace < subspace_count; subspace++)
+        {
+            size_t width = base_width + (subspace < extra_width ? 1U : 0U);
+            float best = INFINITY;
+            size_t ball;
+
+            for (ball = 0; ball < ball_count; ball++)
+            {
+                const uint8_t *codes = (
+                    segment->hivf_cover_codes +
+                    ((node_offset + ball_count * start + ball * width) *
+                        code_width)
+                );
+                float radius = segment->hivf_cover_radii[
+                    radius_offset + subspace * ball_count + ball
+                ];
+                float cover_sum = 0.0f;
+                float cover_lower;
+                size_t dim;
+
+                if (!isfinite(radius) || radius < 0.0f)
+                {
+                    fprintf(stderr, "hIVF cover-ball radius is invalid\n");
+                    exit(2);
+                }
+                for (dim = 0; dim < width; dim++)
+                {
+                    size_t full_dim = start + dim;
+                    uint32_t code;
+                    float center;
+                    float diff;
+
+                    if (code_width == 1)
+                    {
+                        code = codes[dim];
+                    }
+                    else
+                    {
+                        const uint8_t *raw = codes + dim * 2U;
+
+                        code = (
+                            (uint32_t) raw[0] |
+                            ((uint32_t) raw[1] << 8)
+                        );
+                    }
+                    center = (
+                        segment->hivf_cover_mins[full_dim] +
+                        ((float) code * segment->hivf_cover_steps[full_dim])
+                    );
+                    diff = center - query[full_dim];
+                    cover_sum += diff * diff;
+                }
+                cover_lower = sqrtf(cover_sum) - radius;
+                if (cover_lower < 0.0f)
+                {
+                    cover_lower = 0.0f;
+                }
+                if (cover_lower < best)
+                {
+                    best = cover_lower;
+                }
+                if (best <= 0.0f)
+                {
+                    break;
+                }
+            }
+            subspace_sum += best * best;
+            start += width;
+        }
+        distance = sqrtf(subspace_sum);
+        if (distance > lower_bound)
+        {
+            lower_bound = distance;
         }
     }
     return lower_bound > 0.0f ? lower_bound : 0.0f;
@@ -3099,6 +3260,8 @@ main(int argc, char **argv)
     query_plan_view query_plan;
     score_table_view score_table;
     const char *scan_mode = "full";
+    const char *cover_max_depth_text = NULL;
+    size_t cover_max_depth = 0;
 
     if (argc < 3)
     {
@@ -3133,6 +3296,23 @@ main(int argc, char **argv)
 
     segment_data = read_entire_file(argv[1], &segment_size);
     segment = parse_segment(segment_data, segment_size);
+    cover_max_depth_text = getenv("BM25V_HIVF_COVER_MAX_DEPTH");
+    if (
+        cover_max_depth_text != NULL &&
+        cover_max_depth_text[0] != '\0' &&
+        strcmp(cover_max_depth_text, "-") != 0
+    )
+    {
+        if (
+            !parse_size_arg(cover_max_depth_text, &cover_max_depth) ||
+            cover_max_depth > (size_t) UINT32_MAX
+        )
+        {
+            fprintf(stderr, "invalid BM25V_HIVF_COVER_MAX_DEPTH\n");
+            return 2;
+        }
+        segment.hivf_cover_max_depth = (uint32_t) cover_max_depth;
+    }
     scan_records = (size_t) segment.header.base_records;
     if (argc > 6 && strcmp(argv[6], "-") != 0)
     {
@@ -3243,7 +3423,11 @@ main(int argc, char **argv)
         "\"hivf_pivot_ranges\":%s,\"hivf_pivot_count\":%u,"
         "\"hivf_vector_cover_balls\":%s,"
         "\"hivf_vector_cover_ball_count\":%u,"
-        "\"hivf_vector_cover_ball_bits\":%u,\"k\":%llu,"
+        "\"hivf_vector_cover_ball_bits\":%u,"
+        "\"hivf_vector_subspace_cover_balls\":%s,"
+        "\"hivf_vector_subspace_cover_ball_count\":%u,"
+        "\"hivf_vector_subspace_cover_count\":%u,"
+        "\"hivf_cover_max_depth\":%u,\"k\":%llu,"
         "\"warmup\":%llu,\"repeats\":%llu,",
         (unsigned long long) segment.header.generation_id,
         (unsigned long long) segment.header.base_records,
@@ -3269,6 +3453,10 @@ main(int argc, char **argv)
         segment.hivf_has_vector_cover_balls ? "true" : "false",
         segment.hivf_vector_cover_ball_count,
         segment.hivf_vector_cover_ball_bits,
+        segment.hivf_has_vector_subspace_cover_balls ? "true" : "false",
+        segment.hivf_vector_subspace_cover_ball_count,
+        segment.hivf_vector_subspace_cover_count,
+        segment.hivf_cover_max_depth,
         (unsigned long long) k,
         (unsigned long long) warmup,
         (unsigned long long) repeats

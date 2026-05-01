@@ -1621,6 +1621,25 @@ certificate source.
   step is not more balls; it is subspace/PQ cover bounds, SIMD distance
   kernels for cover centers, or a two-tier policy that applies cover balls only
   to promising shallow nodes.
+- Add subspace cover-ball and shallow-cover probes, but do not promote either
+  as the next default. The hIVF metadata can now encode an exact-safe subspace
+  cover-ball section: each node stores a shared vector quantization codebook,
+  per-subspace cover centers, and per-subspace inflated radii; the native C
+  scanner combines the per-subspace lower bounds with
+  `sqrt(sum(subspace_lower^2))`. This is exact-safe and matches the Python
+  reference, but GIST 5k shows the cost/pruning tradeoff is still not good
+  enough. With `16` subspaces and `2` balls/subspace, NEON latency is about
+  `3.12ms` and opens `3666.2` rows, versus the centroid baseline's `2.00ms`
+  and `3894.2` rows. More balls prune harder (`16x4` opens `3155.8` rows) but
+  raise NEON latency to about `4.29ms`. A two-tier full-cover probe that only
+  applies cover balls to nodes at depth `<= 1` is safer operationally but also
+  not a breakthrough: `8` balls is effectively centroid-like (`2.05ms`,
+  `3887.0` rows), while `32` balls reaches `2.49ms` and `3767.0` rows. The
+  conclusion is stronger than before: node cover certificates are useful
+  research scaffolding, but the next meaningful win should move to a
+  source-aware scheduler, PQ/asymmetric-distance shortlist, or field/term-aware
+  physical layout instead of spending more effort on standalone hIVF bound
+  variants.
 - Validate planner behavior.
 
 ## Open Questions

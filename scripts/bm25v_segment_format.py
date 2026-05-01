@@ -33,6 +33,7 @@ HIVF_METADATA_FLAG_LEAF_CONTIGUOUS = 1
 HIVF_METADATA_FLAG_QUANTIZED_BOXES = 2
 HIVF_METADATA_FLAG_PIVOT_RANGES = 4
 HIVF_METADATA_FLAG_VECTOR_COVER_BALLS = 8
+HIVF_METADATA_FLAG_VECTOR_SUBSPACE_COVER_BALLS = 16
 HIVF_NODE_FLAG_LEAF = 1
 HIVF_NODE_FLAG_LEAF_RANGE = 2
 SHARD_FOREST_MAGIC = b'BM25VF1\0'
@@ -141,6 +142,12 @@ class HivfMetadataHeader:
         return (self.flags & HIVF_METADATA_FLAG_VECTOR_COVER_BALLS) != 0
 
     @property
+    def has_vector_subspace_cover_balls(self) -> bool:
+        return (
+            self.flags & HIVF_METADATA_FLAG_VECTOR_SUBSPACE_COVER_BALLS
+        ) != 0
+
+    @property
     def vector_cover_ball_count(self) -> int:
         if len(self.reserved) < 12:
             return 0
@@ -152,7 +159,23 @@ class HivfMetadataHeader:
             return 0
         return struct.unpack('<I', self.reserved[12:16])[0]
 
+    @property
+    def vector_subspace_cover_ball_count(self) -> int:
+        if len(self.reserved) < 20:
+            return 0
+        return struct.unpack('<I', self.reserved[16:20])[0]
+
+    @property
+    def vector_subspace_cover_count(self) -> int:
+        if len(self.reserved) < 24:
+            return 0
+        return struct.unpack('<I', self.reserved[20:24])[0]
+
     def to_dict(self) -> dict[str, int | str | bool]:
+        has_cover = (
+            self.has_vector_cover_balls or
+            self.has_vector_subspace_cover_balls
+        )
         centroid_bytes = self.node_count * self.dimensions * 4
         qbox_bytes = (
             (self.node_count * self.dimensions * 2) +
@@ -167,27 +190,41 @@ class HivfMetadataHeader:
         )
         cover_codebook_offset = pivot_offset + pivot_bytes + pivot_range_bytes
         cover_codebook_bytes = (
-            self.dimensions * 8 if self.has_vector_cover_balls else 0
+            self.dimensions * 8 if has_cover else 0
         )
         cover_code_width = (
             self.vector_cover_ball_bits // 8
-            if self.has_vector_cover_balls else 0
+            if has_cover else 0
         )
         cover_codes_offset = cover_codebook_offset + cover_codebook_bytes
-        cover_codes_bytes = (
-            self.node_count *
-            self.vector_cover_ball_count *
-            self.dimensions *
-            cover_code_width
-            if self.has_vector_cover_balls else 0
-        )
+        if self.has_vector_cover_balls:
+            cover_codes_bytes = (
+                self.node_count *
+                self.vector_cover_ball_count *
+                self.dimensions *
+                cover_code_width
+            )
+        elif self.has_vector_subspace_cover_balls:
+            cover_codes_bytes = (
+                self.node_count *
+                self.vector_subspace_cover_ball_count *
+                self.dimensions *
+                cover_code_width
+            )
+        else:
+            cover_codes_bytes = 0
         cover_radii_offset = cover_codes_offset + cover_codes_bytes
-        cover_radii_bytes = (
-            self.node_count *
-            self.vector_cover_ball_count *
-            4
-            if self.has_vector_cover_balls else 0
-        )
+        if self.has_vector_cover_balls:
+            cover_radii_bytes = self.node_count * self.vector_cover_ball_count * 4
+        elif self.has_vector_subspace_cover_balls:
+            cover_radii_bytes = (
+                self.node_count *
+                self.vector_subspace_cover_count *
+                self.vector_subspace_cover_ball_count *
+                4
+            )
+        else:
+            cover_radii_bytes = 0
         return {
             'format': 'bm25v_hivf_metadata_v1',
             'version': self.version,
@@ -196,9 +233,16 @@ class HivfMetadataHeader:
             'has_quantized_boxes': self.has_quantized_boxes,
             'has_pivot_ranges': self.has_pivot_ranges,
             'has_vector_cover_balls': self.has_vector_cover_balls,
+            'has_vector_subspace_cover_balls': (
+                self.has_vector_subspace_cover_balls
+            ),
             'pivot_count': self.pivot_count,
             'vector_cover_ball_count': self.vector_cover_ball_count,
             'vector_cover_ball_bits': self.vector_cover_ball_bits,
+            'vector_subspace_cover_ball_count': (
+                self.vector_subspace_cover_ball_count
+            ),
+            'vector_subspace_cover_count': self.vector_subspace_cover_count,
             'header_bytes': self.header_bytes,
             'node_bytes': self.node_bytes,
             'node_count': self.node_count,
@@ -1119,6 +1163,76 @@ def pack_vector_cover_balls(
     return codebook, bytes(center_codes), pack_float32(radii)
 
 
+def split_subspace_ranges(
+    dimensions: int,
+    subspace_count: int,
+) -> list[tuple[int, int]]:
+    if subspace_count <= 0:
+        raise ValueError('vector subspace cover count must be positive')
+    if subspace_count > dimensions:
+        raise ValueError('vector subspace cover count exceeds dimensions')
+
+    ranges: list[tuple[int, int]] = []
+    base = dimensions // subspace_count
+    extra = dimensions % subspace_count
+    start = 0
+    for index in range(subspace_count):
+        width = base + (1 if index < extra else 0)
+        end = start + width
+        ranges.append((start, end))
+        start = end
+    return ranges
+
+
+def pack_vector_subspace_cover_balls(
+    hivf_index: Any,
+    nodes: list[Any],
+    dimensions: int,
+    ball_count: int,
+    subspace_count: int,
+    bits: int,
+) -> tuple[bytes, bytes, bytes]:
+    min_values, steps = vector_cover_quantization_params(
+        hivf_index.vectors,
+        bits,
+    )
+    subspaces = split_subspace_ranges(dimensions, subspace_count)
+    codebook = pack_float32([float(value) for value in min_values])
+    codebook += pack_float32([float(value) for value in steps])
+    center_codes = bytearray()
+    radii: list[float] = []
+    levels = float((1 << bits) - 1)
+    code_dtype = np.uint8 if bits == 8 else np.dtype('<u2')
+
+    for node in nodes:
+        node_vectors = np.asarray(
+            hivf_index.vectors[node.doc_indices],
+            dtype=np.float32,
+        )
+        if node_vectors.shape[1] != dimensions:
+            raise ValueError('vector subspace cover ball dimension mismatch')
+        for start, end in subspaces:
+            sub_vectors = node_vectors[:, start:end]
+            centers, raw_radii = vector_cover_balls_for_node(
+                sub_vectors,
+                ball_count,
+            )
+            sub_min_values = min_values[start:end]
+            sub_steps = steps[start:end]
+            codes = np.rint((centers - sub_min_values) / sub_steps)
+            codes = np.clip(codes, 0.0, levels).astype(code_dtype)
+            decoded = (
+                sub_min_values +
+                codes.astype(np.float32) * sub_steps
+            ).astype(np.float32)
+            errors = decoded - centers
+            center_errors = np.sqrt(np.einsum('ij,ij->i', errors, errors))
+            inflated = raw_radii + center_errors.astype(np.float32)
+            center_codes.extend(codes.tobytes())
+            radii.extend(float(value) for value in inflated)
+    return codebook, bytes(center_codes), pack_float32(radii)
+
+
 def pack_hivf_metadata(
     hivf_index: Any,
     dimensions: int,
@@ -1129,6 +1243,9 @@ def pack_hivf_metadata(
     pivot_vectors: list[list[float]] | None = None,
     vector_cover_ball_count: int = 0,
     vector_cover_ball_bits: int = 8,
+    vector_subspace_cover_ball_count: int = 0,
+    vector_subspace_cover_count: int = 0,
+    vector_subspace_cover_bits: int = 8,
 ) -> bytes:
     nodes = flatten_hivf_nodes(hivf_index.root)
     child_ids: list[int] = []
@@ -1144,11 +1261,15 @@ def pack_hivf_metadata(
     vector_cover_codebook = b''
     vector_cover_codes = b''
     vector_cover_radii = b''
+    vector_subspace_cover_codebook = b''
+    vector_subspace_cover_codes = b''
+    vector_subspace_cover_radii = b''
     reserved = bytearray(24)
     include_qbox = quantized_index is not None
     pivots = pivot_vectors or []
     include_pivots = len(pivots) > 0
     include_vector_cover = vector_cover_ball_count > 0
+    include_vector_subspace_cover = vector_subspace_cover_ball_count > 0
 
     if leaf_contiguous:
         struct.pack_into(
@@ -1181,6 +1302,10 @@ def pack_hivf_metadata(
     if include_vector_cover:
         if vector_cover_ball_bits not in (8, 16):
             raise ValueError('vector cover ball bits must be 8 or 16')
+        if include_vector_subspace_cover:
+            raise ValueError(
+                'vector cover balls and subspace cover balls are exclusive',
+            )
         flags = struct.unpack('<I', reserved[:4])[0]
         struct.pack_into(
             '<I',
@@ -1190,6 +1315,20 @@ def pack_hivf_metadata(
         )
         struct.pack_into('<I', reserved, 8, vector_cover_ball_count)
         struct.pack_into('<I', reserved, 12, vector_cover_ball_bits)
+    if include_vector_subspace_cover:
+        if vector_subspace_cover_bits not in (8, 16):
+            raise ValueError('vector subspace cover ball bits must be 8 or 16')
+        split_subspace_ranges(dimensions, vector_subspace_cover_count)
+        flags = struct.unpack('<I', reserved[:4])[0]
+        struct.pack_into(
+            '<I',
+            reserved,
+            0,
+            flags | HIVF_METADATA_FLAG_VECTOR_SUBSPACE_COVER_BALLS,
+        )
+        struct.pack_into('<I', reserved, 12, vector_subspace_cover_bits)
+        struct.pack_into('<I', reserved, 16, vector_subspace_cover_ball_count)
+        struct.pack_into('<I', reserved, 20, vector_subspace_cover_count)
 
     for node in nodes:
         node_id = int(node.node_id)
@@ -1285,6 +1424,19 @@ def pack_hivf_metadata(
                 vector_cover_ball_bits,
             )
         )
+    if include_vector_subspace_cover:
+        (
+            vector_subspace_cover_codebook,
+            vector_subspace_cover_codes,
+            vector_subspace_cover_radii,
+        ) = pack_vector_subspace_cover_balls(
+            hivf_index,
+            nodes,
+            dimensions,
+            vector_subspace_cover_ball_count,
+            vector_subspace_cover_count,
+            vector_subspace_cover_bits,
+        )
 
     nodes_offset = HIVF_HEADER_BYTES
     child_ids_offset = nodes_offset + len(metadata_nodes) * HIVF_NODE_BYTES
@@ -1304,7 +1456,10 @@ def pack_hivf_metadata(
         len(pivot_max_distances) * 4 +
         len(vector_cover_codebook) +
         len(vector_cover_codes) +
-        len(vector_cover_radii)
+        len(vector_cover_radii) +
+        len(vector_subspace_cover_codebook) +
+        len(vector_subspace_cover_codes) +
+        len(vector_subspace_cover_radii)
     )
     header = HivfMetadataHeader(
         magic=HIVF_MAGIC,
@@ -1338,6 +1493,9 @@ def pack_hivf_metadata(
         vector_cover_codebook,
         vector_cover_codes,
         vector_cover_radii,
+        vector_subspace_cover_codebook,
+        vector_subspace_cover_codes,
+        vector_subspace_cover_radii,
     ))
 
 
@@ -1385,11 +1543,38 @@ def validate_hivf_metadata_blob(
             raise ValueError('hIVF vector cover balls require ball count')
         if header.vector_cover_ball_bits not in (8, 16):
             raise ValueError('hIVF vector cover ball bits must be 8 or 16')
+        if (
+            header.vector_subspace_cover_ball_count != 0 or
+            header.vector_subspace_cover_count != 0
+        ):
+            raise ValueError('hIVF vector cover metadata is ambiguous')
+    elif header.has_vector_subspace_cover_balls:
+        if header.vector_cover_ball_count != 0:
+            raise ValueError('hIVF subspace cover metadata is ambiguous')
+        if header.vector_cover_ball_bits not in (8, 16):
+            raise ValueError(
+                'hIVF vector subspace cover ball bits must be 8 or 16',
+            )
+        if header.vector_subspace_cover_ball_count <= 0:
+            raise ValueError(
+                'hIVF vector subspace cover balls require ball count',
+            )
+        split_subspace_ranges(
+            dimensions,
+            header.vector_subspace_cover_count,
+        )
     elif (
         header.vector_cover_ball_count != 0 or
-        header.vector_cover_ball_bits != 0
+        header.vector_cover_ball_bits != 0 or
+        header.vector_subspace_cover_ball_count != 0 or
+        header.vector_subspace_cover_count != 0
     ):
         raise ValueError('hIVF vector cover ball settings require metadata')
+    if (
+        header.has_vector_cover_balls and
+        header.has_vector_subspace_cover_balls
+    ):
+        raise ValueError('hIVF vector cover metadata modes are exclusive')
 
     expected_nodes_offset = HIVF_HEADER_BYTES
     expected_child_ids_offset = (
@@ -1419,31 +1604,55 @@ def validate_hivf_metadata_blob(
         expected_pivot_ranges_offset + expected_pivot_range_bytes
     )
     expected_cover_codebook_bytes = (
-        dimensions * 8 if header.has_vector_cover_balls else 0
+        dimensions * 8 if (
+            header.has_vector_cover_balls or
+            header.has_vector_subspace_cover_balls
+        ) else 0
     )
     expected_cover_codes_offset = (
         expected_cover_codebook_offset + expected_cover_codebook_bytes
     )
     cover_code_width = (
         header.vector_cover_ball_bits // 8
-        if header.has_vector_cover_balls else 0
+        if (
+            header.has_vector_cover_balls or
+            header.has_vector_subspace_cover_balls
+        ) else 0
     )
-    expected_cover_codes_bytes = (
-        header.node_count *
-        header.vector_cover_ball_count *
-        dimensions *
-        cover_code_width
-        if header.has_vector_cover_balls else 0
-    )
+    if header.has_vector_cover_balls:
+        expected_cover_codes_bytes = (
+            header.node_count *
+            header.vector_cover_ball_count *
+            dimensions *
+            cover_code_width
+        )
+    elif header.has_vector_subspace_cover_balls:
+        expected_cover_codes_bytes = (
+            header.node_count *
+            header.vector_subspace_cover_ball_count *
+            dimensions *
+            cover_code_width
+        )
+    else:
+        expected_cover_codes_bytes = 0
     expected_cover_radii_offset = (
         expected_cover_codes_offset + expected_cover_codes_bytes
     )
-    expected_cover_radii_bytes = (
-        header.node_count *
-        header.vector_cover_ball_count *
-        4
-        if header.has_vector_cover_balls else 0
-    )
+    if header.has_vector_cover_balls:
+        expected_cover_radii_bytes = (
+            header.node_count *
+            header.vector_cover_ball_count *
+            4
+        )
+    elif header.has_vector_subspace_cover_balls:
+        expected_cover_radii_bytes = (
+            header.node_count *
+            header.vector_subspace_cover_count *
+            header.vector_subspace_cover_ball_count *
+            4
+        )
+    else:
+        expected_cover_radii_bytes = 0
     expected_total = (
         expected_cover_radii_offset + expected_cover_radii_bytes
     )
@@ -2872,6 +3081,9 @@ def write_generation_segment(
     hivf_pivot_vectors: list[list[float]] | None = None,
     hivf_vector_cover_ball_count: int = 0,
     hivf_vector_cover_ball_bits: int = 8,
+    hivf_vector_subspace_cover_ball_count: int = 0,
+    hivf_vector_subspace_cover_count: int = 0,
+    hivf_vector_subspace_cover_bits: int = 8,
     record_order: list[int] | None = None,
     shard_forest_metadata: bytes = b'',
 ) -> SegmentHeader:
@@ -2912,6 +3124,11 @@ def write_generation_segment(
             pivot_vectors=hivf_pivot_vectors,
             vector_cover_ball_count=hivf_vector_cover_ball_count,
             vector_cover_ball_bits=hivf_vector_cover_ball_bits,
+            vector_subspace_cover_ball_count=(
+                hivf_vector_subspace_cover_ball_count
+            ),
+            vector_subspace_cover_count=hivf_vector_subspace_cover_count,
+            vector_subspace_cover_bits=hivf_vector_subspace_cover_bits,
         )
         if hivf_index is not None else b''
     )
