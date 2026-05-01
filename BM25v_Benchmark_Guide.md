@@ -1150,9 +1150,60 @@ Recommended deliverables:
 62. Contiguous-leaf vector batch scoring for lazy vector score sources: when
     a popped hIVF leaf maps to contiguous row ids, the executor reads the
     leaf's vector-code span once and scores from that query-local buffer. The
-    current 5k workload improves the vector-only owned diagnostic, while the
-    hybrid lexical-row-owned path remains governed by dense vector setup and
-    field/term layout quality (implemented)
+    current 5k workload improves the vector-only owned diagnostic
+    (implemented)
+63. Dense vector precompute threshold retune after leaf-batch scoring: the
+    previous forced-lazy experiment was negative because it predated
+    contiguous-leaf batch scoring. With leaf-batch active, forcing the 5k
+    SciFact+BGE-M3 fixture onto lazy/batch vector scoring improves workload
+    layout lexical-row owned from about `9.99ms` to `8.80ms` and score-query
+    layout from about `9.70ms` to `8.87ms`, with exact top-k parity. The
+    threshold is raised conservatively so 5k-class generations use lazy/batch
+    scoring while larger generations keep dense vector precompute until they
+    have separate evidence (implemented)
+64. Score-query and row-exact layout controls: score-query layout improves
+    query-label matched popped nodes only modestly (`20 / 288` to
+    `29 / 287`) and row-exact generic upper still remains vector-upper
+    dominated. This rules out simple query-label retention or perfect lexical
+    upper derivation as the next breakthrough. A C-side exact-safe
+    query-label-first scheduler was also tested by separating pop priority
+    from the global max-upper certificate; it preserved exactness but regressed
+    workload layout lexical-row owned to about `9.08ms`. The next scheduler
+    work should make source-specific vector/BM25 frontiers cooperate instead
+    of merely reordering the same scalar fused-upper frontier (measured)
+65. Vector upper-bound diagnostics: the 5k SciFact+BGE-M3 workload confirms
+    the fused frontier is dominated by loose vector upper bounds. Per-node
+    AABB metadata reduces scored docs from `4066.4` to `3495.3`; centroid
+    subvector balls barely move the result (`4056.1`). Node cover balls are
+    much stronger: `16` balls/node reaches `2381.4` scored docs, `32`
+    balls/node reaches `612.9`, and `64` balls/node matches the node-exact
+    oracle's `556.3` scored docs and `29.5` opened leaves while preserving
+    exact top-k. The next engineering path should prototype compact,
+    quantized per-node vector cover balls rather than another scalar scheduler
+    tweak (measured)
+66. Quantized cover-ball vector upper metadata: the same 5k workload now has
+    a production-shaped cover-ball diagnostic. Float32 `32` balls/node reaches
+    `612.9` scored docs and `31.1` opened leaves with about `30.6MB` estimated
+    vector upper metadata. Scalar-quantized 8-bit centers with inflated f32
+    radii reaches `619.2` scored docs and `31.4` opened leaves with about
+    `9.7MB` metadata, preserving exact top-k over a 30-query repeated run.
+    16-bit centers recover the float32 pruning shape but cost about `17.3MB`,
+    so the V1 engineering target should start with 8-bit generation-local
+    center quantization plus conservative radius inflation (measured)
+    A follow-up codebook-scope probe shows that global generation-local
+    min/step quantization is the better default shape for partitioned hybrid
+    layouts: tree-scoped 8-bit `32` balls/node uses about `9.7MB` metadata and
+    scores `619.2` docs, while a single global codebook uses about `7.7MB` and
+    scores `624.9` docs with the same exact top-k contract.
+67. Vector-only scale check on GIST20k: 8-bit cover balls remain exact-safe but
+    are not sufficient as the only vector-side production primitive on hard
+    high-dimensional vector-only data. Centroid/radius scans about `18516.1`
+    docs at `774.7ms`; 8-bit `32` balls/node scans about `14120.1` docs at
+    `604.6ms` with about `10.0MB` vector-upper metadata; 8-bit `64`
+    balls/node scans about `11866.3` docs at `526.2ms` with about `13.7MB`
+    metadata. This is a useful source-certificate improvement, but GIST still
+    needs the existing compressed-code gate/PQ-style path for a real
+    vector-only breakthrough (measured)
 
 The first benchmark should prove:
 

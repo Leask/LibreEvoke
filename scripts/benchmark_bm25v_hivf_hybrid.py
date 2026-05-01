@@ -35,6 +35,11 @@ class NodeMetadata:
     body_term_upper: dict[str, float]
     pivot_min_distances: hivf.np.ndarray | None = None
     pivot_max_distances: hivf.np.ndarray | None = None
+    vector_min_values: hivf.np.ndarray | None = None
+    vector_max_values: hivf.np.ndarray | None = None
+    subvector_radii: hivf.np.ndarray | None = None
+    vector_ball_centroids: hivf.np.ndarray | None = None
+    vector_ball_radii: hivf.np.ndarray | None = None
 
 
 @dataclass(frozen=True)
@@ -124,6 +129,54 @@ def parse_args() -> argparse.Namespace:
         '--hivf-bound-mode',
         choices=('centroid_radius', 'pivot_range'),
         default='centroid_radius',
+    )
+    parser.add_argument(
+        '--vector-upper-mode',
+        choices=(
+            'centroid-radius',
+            'aabb',
+            'subvector-balls',
+            'multi-balls',
+            'quantized-multi-balls',
+            'node-exact',
+        ),
+        default='centroid-radius',
+        help=(
+            'Vector upper-bound model for source-scheduler diagnostics. '
+            'aabb uses per-node vector min/max boxes. '
+            'subvector-balls uses one radius per centroid subvector. '
+            'multi-balls covers each node with several vector balls. '
+            'quantized-multi-balls stores decoded scalar-quantized ball '
+            'centers with inflated radii for exact-safe diagnostics. '
+            'node-exact scans every vector owned by the node to compute the '
+            'exact best vector score upper bound; it is an oracle control, '
+            'not a production implementation.'
+        ),
+    )
+    parser.add_argument(
+        '--vector-upper-subvectors',
+        type=int,
+        default=16,
+        help='Subvector count for --vector-upper-mode subvector-balls.',
+    )
+    parser.add_argument(
+        '--vector-upper-balls',
+        type=int,
+        default=4,
+        help='Covering ball count for --vector-upper-mode multi-balls.',
+    )
+    parser.add_argument(
+        '--vector-upper-quantization-bits',
+        type=int,
+        choices=(8, 16),
+        default=8,
+        help='Center quantization bits for quantized-multi-balls.',
+    )
+    parser.add_argument(
+        '--vector-upper-quantization-scope',
+        choices=('tree', 'global'),
+        default='tree',
+        help='Quantization codebook scope for quantized-multi-balls.',
     )
     parser.add_argument('--hivf-pivot-count', type=int, default=8)
     parser.add_argument(
@@ -332,12 +385,87 @@ def choose_pivot_vectors(
     return vectors[seed_indices].copy()
 
 
+def build_vector_covering_balls(
+    vectors: hivf.np.ndarray,
+    ball_count: int,
+) -> tuple[hivf.np.ndarray, hivf.np.ndarray]:
+    if ball_count <= 0:
+        raise ValueError('--vector-upper-balls must be positive')
+    target = min(ball_count, vectors.shape[0])
+    center_indices = [0]
+    min_distances = squared_l2_to_seed(vectors, vectors[0])
+    while len(center_indices) < target:
+        next_index = int(hivf.np.argmax(min_distances))
+        center_indices.append(next_index)
+        min_distances = hivf.np.minimum(
+            min_distances,
+            squared_l2_to_seed(vectors, vectors[next_index]),
+        )
+
+    centroids = vectors[center_indices].copy()
+    deltas = vectors[:, None, :] - centroids[None, :, :]
+    distances = hivf.np.sqrt(hivf.np.einsum('ijk,ijk->ij', deltas, deltas))
+    assignments = hivf.np.argmin(distances, axis=1)
+    radii = hivf.np.zeros(target, dtype=hivf.np.float32)
+    for ball in range(target):
+        mask = assignments == ball
+        if bool(mask.any()):
+            radii[ball] = float(distances[mask, ball].max())
+    return centroids.astype(hivf.np.float32), radii
+
+
+def vector_quantization_params(
+    vectors: hivf.np.ndarray,
+    bits: int,
+) -> tuple[hivf.np.ndarray, hivf.np.ndarray]:
+    levels = float((1 << bits) - 1)
+    min_values = vectors.min(axis=0).astype(hivf.np.float32)
+    max_values = vectors.max(axis=0).astype(hivf.np.float32)
+    steps = (max_values - min_values) / levels
+    safe_steps = hivf.np.where(steps > 0.0, steps, 1.0).astype(hivf.np.float32)
+    return min_values, safe_steps
+
+
+def quantize_vector_ball_centers(
+    centers: hivf.np.ndarray,
+    radii: hivf.np.ndarray,
+    min_values: hivf.np.ndarray,
+    steps: hivf.np.ndarray,
+    bits: int,
+) -> tuple[hivf.np.ndarray, hivf.np.ndarray]:
+    levels = float((1 << bits) - 1)
+    codes = hivf.np.rint((centers - min_values) / steps)
+    codes = hivf.np.clip(codes, 0.0, levels)
+    decoded = (min_values + codes * steps).astype(hivf.np.float32)
+    errors = decoded - centers
+    center_errors = hivf.np.sqrt(hivf.np.einsum('ij,ij->i', errors, errors))
+    inflated_radii = (radii + center_errors).astype(hivf.np.float32)
+    return decoded, inflated_radii
+
+
 def build_node_metadata(
     index: hivf.HivfIndex,
     stats: oracle.Bm25Stats,
     pivot_vectors: hivf.np.ndarray | None,
+    vector_upper_mode: str,
+    vector_upper_subvectors: int,
+    vector_upper_balls: int,
+    vector_upper_quantization_bits: int,
+    quantization_params: tuple[hivf.np.ndarray, hivf.np.ndarray] | None = None,
 ) -> dict[int, NodeMetadata]:
     metadata: dict[int, NodeMetadata] = {}
+    quantization_min_values = None
+    quantization_steps = None
+    if vector_upper_mode == 'quantized-multi-balls':
+        if quantization_params is not None:
+            quantization_min_values, quantization_steps = quantization_params
+        else:
+            quantization_min_values, quantization_steps = (
+                vector_quantization_params(
+                    index.vectors,
+                    vector_upper_quantization_bits,
+                )
+            )
     for node in flatten_hivf_nodes(index.root):
         title_upper: dict[str, float] = {}
         body_upper: dict[str, float] = {}
@@ -357,6 +485,12 @@ def build_node_metadata(
             )
         pivot_mins = None
         pivot_maxes = None
+        vector_min_values = None
+        vector_max_values = None
+        subvector_radii = None
+        vector_ball_centroids = None
+        vector_ball_radii = None
+        node_vectors = None
         if pivot_vectors is not None and pivot_vectors.shape[0] > 0:
             node_vectors = index.vectors[node.doc_indices]
             deltas = node_vectors[:, None, :] - pivot_vectors[None, :, :]
@@ -365,11 +499,68 @@ def build_node_metadata(
             )
             pivot_mins = distances.min(axis=0)
             pivot_maxes = distances.max(axis=0)
+        if vector_upper_mode == 'aabb':
+            if node_vectors is None:
+                node_vectors = index.vectors[node.doc_indices]
+            vector_min_values = node_vectors.min(axis=0)
+            vector_max_values = node_vectors.max(axis=0)
+        if vector_upper_mode == 'subvector-balls':
+            if vector_upper_subvectors <= 0:
+                raise ValueError('--vector-upper-subvectors must be positive')
+            if index.vectors.shape[1] % vector_upper_subvectors != 0:
+                raise ValueError(
+                    '--vector-upper-subvectors must divide vector dimensions'
+                )
+            if node_vectors is None:
+                node_vectors = index.vectors[node.doc_indices]
+            width = index.vectors.shape[1] // vector_upper_subvectors
+            radii = []
+            for part in range(vector_upper_subvectors):
+                start = part * width
+                end = start + width
+                deltas = (
+                    node_vectors[:, start:end] -
+                    node.centroid[start:end]
+                )
+                distances = hivf.np.sqrt(
+                    hivf.np.einsum('ij,ij->i', deltas, deltas),
+                )
+                radii.append(float(distances.max()))
+            subvector_radii = hivf.np.asarray(radii, dtype=hivf.np.float32)
+        if vector_upper_mode in ('multi-balls', 'quantized-multi-balls'):
+            if node_vectors is None:
+                node_vectors = index.vectors[node.doc_indices]
+            vector_ball_centroids, vector_ball_radii = (
+                build_vector_covering_balls(
+                    node_vectors,
+                    vector_upper_balls,
+                )
+            )
+            if vector_upper_mode == 'quantized-multi-balls':
+                if (
+                    quantization_min_values is None or
+                    quantization_steps is None
+                ):
+                    raise ValueError('vector quantization params are missing')
+                vector_ball_centroids, vector_ball_radii = (
+                    quantize_vector_ball_centers(
+                        vector_ball_centroids,
+                        vector_ball_radii,
+                        quantization_min_values,
+                        quantization_steps,
+                        vector_upper_quantization_bits,
+                    )
+                )
         metadata[int(node.node_id)] = NodeMetadata(
             title_term_upper=title_upper,
             body_term_upper=body_upper,
             pivot_min_distances=pivot_mins,
             pivot_max_distances=pivot_maxes,
+            vector_min_values=vector_min_values,
+            vector_max_values=vector_max_values,
+            subvector_radii=subvector_radii,
+            vector_ball_centroids=vector_ball_centroids,
+            vector_ball_radii=vector_ball_radii,
         )
     return metadata
 
@@ -1301,13 +1492,23 @@ def build_hybrid_tree(
     stats: oracle.Bm25Stats,
     config: hivf.HivfConfig,
     args: argparse.Namespace,
+    quantization_params: tuple[hivf.np.ndarray, hivf.np.ndarray] | None = None,
 ) -> HybridTree:
     index = hivf.build_hivf_index(docs, config, args.iterations)
     pivot_vectors = (
         choose_pivot_vectors(index.vectors, args.hivf_pivot_count)
         if args.hivf_bound_mode == 'pivot_range' else None
     )
-    metadata = build_node_metadata(index, stats, pivot_vectors)
+    metadata = build_node_metadata(
+        index,
+        stats,
+        pivot_vectors,
+        args.vector_upper_mode,
+        args.vector_upper_subvectors,
+        args.vector_upper_balls,
+        args.vector_upper_quantization_bits,
+        quantization_params,
+    )
     return HybridTree(
         label=label,
         index=index,
@@ -1405,8 +1606,28 @@ def build_hybrid_trees(
         partitions = partition_term_shards(docs, stats, args.term_shards)
     else:
         partitions = [('all', oracle.active_documents(docs))]
+    quantization_params = None
+    if (
+        args.vector_upper_mode == 'quantized-multi-balls' and
+        args.vector_upper_quantization_scope == 'global'
+    ):
+        active_vectors = hivf.np.asarray(
+            [doc.vector for doc in oracle.active_documents(docs)],
+            dtype=hivf.np.float32,
+        )
+        quantization_params = vector_quantization_params(
+            active_vectors,
+            args.vector_upper_quantization_bits,
+        )
     trees = [
-        build_hybrid_tree(label, shard_docs, stats, config, args)
+        build_hybrid_tree(
+            label,
+            shard_docs,
+            stats,
+            config,
+            args,
+            quantization_params,
+        )
         for label, shard_docs in partitions
     ]
     return trees, (time.perf_counter() - started) * 1000.0, layout_metadata
@@ -1500,11 +1721,62 @@ def pivot_lower_bound(
 def node_vector_lower_bound(
     node: Any,
     query_vector: hivf.np.ndarray,
+    vectors: hivf.np.ndarray,
     metadata: NodeMetadata,
     pivot_query_distances: hivf.np.ndarray | None,
+    vector_upper_mode: str,
 ) -> float:
-    lower_bound = hivf.node_lower_bound(node, query_vector)
-    return max(lower_bound, pivot_lower_bound(metadata, pivot_query_distances))
+    if vector_upper_mode == 'node-exact':
+        node_vectors = vectors[node.doc_indices]
+        deltas = node_vectors - query_vector
+        distances = hivf.np.sqrt(hivf.np.einsum('ij,ij->i', deltas, deltas))
+        return float(distances.min())
+    base_lower_bound = max(
+        hivf.node_lower_bound(node, query_vector),
+        pivot_lower_bound(metadata, pivot_query_distances),
+    )
+    if vector_upper_mode == 'aabb':
+        if (
+            metadata.vector_min_values is None or
+            metadata.vector_max_values is None
+        ):
+            raise ValueError('aabb vector upper metadata is missing')
+        below = hivf.np.maximum(metadata.vector_min_values - query_vector, 0.0)
+        above = hivf.np.maximum(query_vector - metadata.vector_max_values, 0.0)
+        deltas = hivf.np.maximum(below, above)
+        aabb_lower_bound = math.sqrt(float(hivf.np.dot(deltas, deltas)))
+        return max(base_lower_bound, aabb_lower_bound)
+    if vector_upper_mode == 'subvector-balls':
+        if metadata.subvector_radii is None:
+            raise ValueError('subvector vector upper metadata is missing')
+        subvector_count = int(metadata.subvector_radii.shape[0])
+        if query_vector.shape[0] % subvector_count != 0:
+            raise ValueError('subvector count must divide query dimensions')
+        width = query_vector.shape[0] // subvector_count
+        squared = 0.0
+        for part in range(subvector_count):
+            start = part * width
+            end = start + width
+            delta = query_vector[start:end] - node.centroid[start:end]
+            distance = math.sqrt(float(hivf.np.dot(delta, delta)))
+            slack = max(distance - float(metadata.subvector_radii[part]), 0.0)
+            squared += slack * slack
+        return max(base_lower_bound, math.sqrt(squared))
+    if vector_upper_mode in ('multi-balls', 'quantized-multi-balls'):
+        if (
+            metadata.vector_ball_centroids is None or
+            metadata.vector_ball_radii is None
+        ):
+            raise ValueError('cover-ball vector upper metadata is missing')
+        deltas = metadata.vector_ball_centroids - query_vector
+        distances = hivf.np.sqrt(hivf.np.einsum('ij,ij->i', deltas, deltas))
+        ball_lower_bounds = hivf.np.maximum(
+            distances - metadata.vector_ball_radii,
+            0.0,
+        )
+        multi_ball_lower_bound = float(ball_lower_bounds.min())
+        return max(base_lower_bound, multi_ball_lower_bound)
+    return base_lower_bound
 
 
 def node_bound_components(
@@ -1512,8 +1784,10 @@ def node_bound_components(
     metadata: NodeMetadata,
     query: oracle.QuerySpec,
     query_vector: hivf.np.ndarray,
+    vectors: hivf.np.ndarray,
     pivot_query_distances: hivf.np.ndarray | None,
     lexical_upper_options: LexicalUpperOptions,
+    vector_upper_mode: str,
 ) -> BoundComponents:
     bm25_upper = 0.0
     if oracle.has_lexical_component(query):
@@ -1531,8 +1805,10 @@ def node_bound_components(
             node_vector_lower_bound(
                 node,
                 query_vector,
+                vectors,
                 metadata,
                 pivot_query_distances,
+                vector_upper_mode,
             ),
             'l2',
         )
@@ -1618,6 +1894,7 @@ def query_hivf_hybrid(
     stats: oracle.Bm25Stats,
     scheduler_mode: str,
     lexical_upper_options: LexicalUpperOptions,
+    vector_upper_mode: str,
 ) -> HybridHivfResult:
     started = time.perf_counter()
     query_vector = hivf.np.asarray(query.query_vector, dtype=hivf.np.float32)
@@ -1649,8 +1926,10 @@ def query_hivf_hybrid(
             tree.metadata[int(root.node_id)],
             query,
             query_vector,
+            tree.index.vectors,
             pivot_distances_by_tree[tree_index],
             lexical_upper_options,
+            vector_upper_mode,
         )
         query_affinity = tree_query_affinity(
             tree.label,
@@ -1713,8 +1992,10 @@ def query_hivf_hybrid(
                     tree.metadata[int(child.node_id)],
                     query,
                     query_vector,
+                    tree.index.vectors,
                     pivot_distances_by_tree[tree_index],
                     lexical_upper_options,
+                    vector_upper_mode,
                 )
                 query_affinity = tree_query_affinity(
                     tree.label,
@@ -2426,6 +2707,107 @@ def lexical_upper_metadata_summary(
     }
 
 
+def vector_upper_metadata_summary(
+    trees: list[HybridTree],
+    args: argparse.Namespace,
+) -> dict[str, Any]:
+    node_count = 0
+    total_balls = 0
+    total_centers = 0
+    center_bytes = 0
+    radius_bytes = 0
+    box_bytes = 0
+    subvector_bytes = 0
+    codebook_bytes = 0
+    mode = args.vector_upper_mode
+
+    for tree in trees:
+        dimensions = int(tree.index.vectors.shape[1])
+        if (
+            mode == 'quantized-multi-balls' and
+            args.vector_upper_quantization_scope == 'tree'
+        ):
+            codebook_bytes += dimensions * 8
+        for metadata in tree.metadata.values():
+            node_count += 1
+            if (
+                metadata.vector_min_values is not None and
+                metadata.vector_max_values is not None
+            ):
+                box_bytes += dimensions * 2 * 4
+            if metadata.subvector_radii is not None:
+                subvector_bytes += int(metadata.subvector_radii.shape[0]) * 4
+            if (
+                metadata.vector_ball_centroids is not None and
+                metadata.vector_ball_radii is not None
+            ):
+                balls = int(metadata.vector_ball_centroids.shape[0])
+                total_balls += balls
+                total_centers += balls * dimensions
+                if mode == 'quantized-multi-balls':
+                    center_bytes += (
+                        balls *
+                        dimensions *
+                        (args.vector_upper_quantization_bits // 8)
+                    )
+                else:
+                    center_bytes += balls * dimensions * 4
+                radius_bytes += balls * 4
+
+    total_bytes = (
+        center_bytes +
+        radius_bytes +
+        box_bytes +
+        subvector_bytes +
+        codebook_bytes
+    )
+    if (
+        mode == 'quantized-multi-balls' and
+        args.vector_upper_quantization_scope == 'global' and
+        trees
+    ):
+        dimensions = int(trees[0].index.vectors.shape[1])
+        codebook_bytes = dimensions * 8
+        total_bytes = (
+            center_bytes +
+            radius_bytes +
+            box_bytes +
+            subvector_bytes +
+            codebook_bytes
+        )
+    return {
+        'mode': mode,
+        'nodes_total': node_count,
+        'total_balls': total_balls,
+        'mean_balls_per_node': (
+            total_balls / node_count if node_count else 0.0
+        ),
+        'total_center_values': total_centers,
+        'center_bytes': center_bytes,
+        'radius_bytes': radius_bytes,
+        'box_bytes': box_bytes,
+        'subvector_bytes': subvector_bytes,
+        'codebook_bytes': codebook_bytes,
+        'estimated_total_bytes': total_bytes,
+        'estimated_bytes_per_node': (
+            total_bytes / node_count if node_count else 0.0
+        ),
+        'quantization_bits': (
+            args.vector_upper_quantization_bits
+            if mode == 'quantized-multi-balls' else None
+        ),
+        'quantization_scope': (
+            args.vector_upper_quantization_scope
+            if mode == 'quantized-multi-balls' else None
+        ),
+        'encoding_model': (
+            'diagnostic estimate only; quantized-multi-balls stores one '
+            'generation-local min/step codebook per tree, scalar-quantized '
+            'ball centers, and f32 inflated radii'
+        ),
+    }
+
+
 def run_config(
     docs: list[oracle.Document],
     queries: list[oracle.QuerySpec],
@@ -2533,6 +2915,7 @@ def run_config(
             stats,
             args.source_scheduler_mode,
             query_lexical_upper_options,
+            args.vector_upper_mode,
         )
         candidate = result_candidate(result)
         metric = oracle.quality_metrics(exact_results[query.name], candidate)
@@ -2547,6 +2930,7 @@ def run_config(
                     stats,
                     args.source_scheduler_mode,
                     query_lexical_upper_options,
+                    args.vector_upper_mode,
                 ).elapsed_ms
             )
         query_payload[query.name] = {
@@ -2580,6 +2964,15 @@ def run_config(
             'label_tightness_weight': args.label_tightness_weight,
             'source_scheduler_mode': args.source_scheduler_mode,
             'lexical_upper_mode': args.lexical_upper_mode,
+            'vector_upper_mode': args.vector_upper_mode,
+            'vector_upper_subvectors': args.vector_upper_subvectors,
+            'vector_upper_balls': args.vector_upper_balls,
+            'vector_upper_quantization_bits': (
+                args.vector_upper_quantization_bits
+            ),
+            'vector_upper_quantization_scope': (
+                args.vector_upper_quantization_scope
+            ),
             'upper_family_buckets': args.upper_family_buckets,
             'upper_topn': args.upper_topn,
             'pivot_count': (
@@ -2613,6 +3006,10 @@ def run_config(
             'bm25_bound_source': args.lexical_upper_mode,
             'vector_bound_source': args.hivf_bound_mode,
             'lexical_upper_metadata': lexical_metadata_summary,
+            'vector_upper_metadata': vector_upper_metadata_summary(
+                trees,
+                args,
+            ),
         },
         'queries': query_payload,
     })

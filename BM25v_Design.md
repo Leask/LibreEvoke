@@ -1542,20 +1542,73 @@ certificate source.
   different locality from small score/posting reads. Vector-side caching needs
   a dedicated row-code page or batch-gather design rather than reuse of the
   current tiny payload cache.
-- Reject bluntly raising the dense-vector precompute threshold. Forcing the 5k
-  fixture onto lazy vector row-code lookup reduced score-source setup time, but
-  moved much more cost into per-candidate score lookup and made the fused path
-  substantially slower. The medium-size path should keep dense exact
-  precompute; future work should use adaptive batch-gathered vector scoring
-  rather than a static threshold increase.
+- Treat dense-vector precompute as a scale-sensitive choice, not an always-on
+  medium-generation default. Before leaf-batch scoring, forcing the 5k fixture
+  onto lazy vector row-code lookup reduced setup time but moved too much cost
+  into random candidate lookup. After contiguous-leaf batch scoring, the same
+  5k SciFact+BGE-M3 workload improves when it stays lazy: workload layout
+  lexical-row owned falls from about `9.99ms` to `8.80ms`, and score-query
+  layout falls from about `9.70ms` to `8.87ms`, while preserving exact top-k.
+  The dense precompute threshold is therefore raised conservatively to keep
+  5k-class generations on lazy/batch scoring and leave larger generations on
+  dense precompute until they have their own workload evidence.
 - Add exact-safe contiguous-leaf vector batch scoring for lazy vector score
   sources. When a popped hIVF leaf maps to a contiguous row-id range and the
   score source has not materialized dense vector scores, the executor reads the
   leaf's row-code span once and computes vector scores from that buffer. This
-  improves the vector-only owned diagnostic on the 5k workload, but hybrid
-  lexical-row-owned remains dominated by dense vector setup, so it is a
-  targeted lazy-vector improvement rather than the next broad hybrid
-  breakthrough.
+  improves the vector-only owned diagnostic on the 5k workload. Once the
+  dense-vector precompute threshold is raised, it also improves the hybrid
+  lexical-row-owned diagnostic for 5k-class generations by replacing a large
+  fixed setup cost with batched leaf-local score lookup. The remaining broad
+  breakthrough is still fused source scheduling: the frontier remains dominated
+  by vector upper bounds and still opens nearly every shard on the SciFact 5k
+  fixture.
+- Reject simple query-label-first scheduling in the PostgreSQL fused path.
+  Moving query-label matched shards ahead of other shards while preserving
+  exactness requires separating pop priority from the global max-upper
+  certificate. The prototype preserved top-k parity, but the 5k workload
+  lexical-row owned path regressed from about `8.80ms` to `9.08ms` and only
+  increased matched popped nodes from `20` to `22`. The next scheduler cannot
+  be another priority reshuffle over the same scalar frontier; it needs a
+  source-specific certificate or field/term-aware physical layout that lowers
+  vector-only frontier pressure.
+- Add compact node-level vector cover balls as the next source-certificate
+  direction. Python diagnostics now compare several exact-safe vector lower
+  bounds on the 5k SciFact+BGE-M3 workload. AABB helps but is only a moderate
+  win (`4066.4` to `3495.3` scored docs), while centroid subvector balls are
+  effectively noise (`4056.1`). Covering each hIVF node with multiple vector
+  balls is qualitatively stronger: `16` balls/node reaches `2381.4` scored
+  docs, `32` balls/node reaches `612.9`, and `64` balls/node matches the
+  node-exact oracle's `556.3` scored docs and `29.5` opened leaves. This keeps
+  the exact-safe certificate model: each node's documents are covered by a
+  union of balls, so `min(max(distance(query, center) - radius, 0))` is a valid
+  lower bound on query-to-node distance. The production question is storage and
+  CPU shape, not correctness: per-node centers must be quantized or shared
+  enough that the bound metadata does not dominate index size.
+- Use generation-local scalar quantization for the first compact cover-ball
+  path. The prototype quantizes ball centers with a per-tree min/step codebook
+  and inflates every radius by the L2 reconstruction error of that center.
+  This preserves the cover guarantee, because every document that was within
+  radius `r` of the original center is within `r + center_error` of the decoded
+  center. On the 5k SciFact+BGE-M3 workload, 8-bit `32` balls/node keeps
+  almost all of the float32 pruning effect (`619.2` vs `612.9` scored docs,
+  `31.4` vs `31.1` opened leaves) while reducing estimated vector-upper
+  metadata from about `30.6MB` to `9.7MB`. 16-bit centers recover the exact
+  float32 pruning shape but cost about `17.3MB`, so 8-bit centers are the
+  better first production target unless larger datasets show unacceptable
+  bound loosening. For partitioned hybrid layouts, prefer one generation-local
+  codebook over one codebook per shard/tree: the SciFact 5k probe reduces
+  estimated metadata from about `9.7MB` to `7.7MB` while only loosening scored
+  docs from `619.2` to `624.9`.
+- Keep cover balls as source certificates, not as the whole vector engine. A
+  GIST20k vector-only scale check confirms that 8-bit cover balls help but do
+  not solve hard high-dimensional vector search alone: centroid/radius scans
+  about `18516.1` docs, 8-bit `32` balls/node scans about `14120.1`, and 8-bit
+  `64` balls/node scans about `11866.3`, all with exact top-k. This means
+  cover balls are useful for lowering fused-frontier pressure and for hybrid
+  shard scheduling, while the vector-only breakthrough still needs the
+  compressed-code gate/PQ-style path that already exists elsewhere in the
+  BM25v harness.
 - Validate planner behavior.
 
 ## Open Questions
