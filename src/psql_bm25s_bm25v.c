@@ -456,6 +456,8 @@ typedef struct psql_bm25s_bm25v_source_union_result
     float final_bm25_multiplier;
     uint64_t vector_source_count;
     uint64_t bm25_source_count;
+    uint64_t vector_order_count;
+    uint64_t bm25_order_count;
     uint64_t vector_scanned_rows;
     uint64_t vector_scan_ranges;
     uint64_t vector_label_matched_ranges;
@@ -13801,6 +13803,8 @@ psql_bm25s_bm25v_index_query_source_union_result(
     result->final_bm25_multiplier = current_bm25_multiplier;
     result->vector_source_count = vector_source_count;
     result->bm25_source_count = bm25_source_count;
+    result->vector_order_count = vector_order_count;
+    result->bm25_order_count = bm25_order_count;
     result->vector_scanned_rows = vector_scanned_rows;
     result->vector_scan_ranges = vector_scan_ranges;
     result->vector_label_matched_ranges = vector_label_matched_ranges;
@@ -13992,8 +13996,8 @@ psql_bm25s_bm25v_index_query_source_union_explain(PG_FUNCTION_ARGS)
     state = funcctx->user_fctx;
     if (!state->returned)
     {
-        Datum values[22];
-        bool nulls[22] = {false};
+        Datum values[24];
+        bool nulls[24] = {false};
         HeapTuple tuple;
         psql_bm25s_bm25v_source_union_result *result = &state->result;
 
@@ -14026,41 +14030,49 @@ psql_bm25s_bm25v_index_query_source_union_explain(PG_FUNCTION_ARGS)
             "bm25_source_count"
         ));
         values[7] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->vector_order_count,
+            "vector_order_count"
+        ));
+        values[8] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->bm25_order_count,
+            "bm25_order_count"
+        ));
+        values[9] = Int64GetDatum(psql_bm25s_bm25v_i64(
             result->vector_scanned_rows,
             "vector_scanned_rows"
         ));
-        values[8] = Int64GetDatum(psql_bm25s_bm25v_i64(
+        values[10] = Int64GetDatum(psql_bm25s_bm25v_i64(
             result->vector_scan_ranges,
             "vector_scan_ranges"
         ));
-        values[9] = Int64GetDatum(psql_bm25s_bm25v_i64(
+        values[11] = Int64GetDatum(psql_bm25s_bm25v_i64(
             result->vector_label_matched_ranges,
             "vector_label_matched_ranges"
         ));
-        values[10] = Int64GetDatum(psql_bm25s_bm25v_i64(
+        values[12] = Int64GetDatum(psql_bm25s_bm25v_i64(
             result->bm25_touched_rows,
             "bm25_touched_rows"
         ));
-        values[11] = Int64GetDatum(psql_bm25s_bm25v_i64(
+        values[13] = Int64GetDatum(psql_bm25s_bm25v_i64(
             result->vector_candidate_count,
             "vector_candidate_count"
         ));
-        values[12] = Int64GetDatum(psql_bm25s_bm25v_i64(
+        values[14] = Int64GetDatum(psql_bm25s_bm25v_i64(
             result->bm25_candidate_count,
             "bm25_candidate_count"
         ));
-        values[13] = Int64GetDatum(psql_bm25s_bm25v_i64(
+        values[15] = Int64GetDatum(psql_bm25s_bm25v_i64(
             result->union_candidate_count,
             "union_candidate_count"
         ));
-        values[14] = Float4GetDatum(result->final_vector_multiplier);
-        values[15] = Float4GetDatum(result->final_bm25_multiplier);
-        values[16] = CStringGetTextDatum(result->stop_reason);
-        values[17] = Int32GetDatum((int32) state->payload_page_count);
-        values[18] = Float8GetDatum(result->vector_source_ms);
-        values[19] = Float8GetDatum(result->bm25_source_ms);
-        values[20] = Float8GetDatum(result->score_source_setup_ms);
-        values[21] = Float8GetDatum(result->adaptive_ms);
+        values[16] = Float4GetDatum(result->final_vector_multiplier);
+        values[17] = Float4GetDatum(result->final_bm25_multiplier);
+        values[18] = CStringGetTextDatum(result->stop_reason);
+        values[19] = Int32GetDatum((int32) state->payload_page_count);
+        values[20] = Float8GetDatum(result->vector_source_ms);
+        values[21] = Float8GetDatum(result->bm25_source_ms);
+        values[22] = Float8GetDatum(result->score_source_setup_ms);
+        values[23] = Float8GetDatum(result->adaptive_ms);
 
         state->returned = true;
         tuple = heap_form_tuple(funcctx->tuple_desc, values, nulls);

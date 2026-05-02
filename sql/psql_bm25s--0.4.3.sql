@@ -812,6 +812,8 @@ RETURNS TABLE(
     expansions int8,
     vector_source_count int8,
     bm25_source_count int8,
+    vector_order_count int8,
+    bm25_order_count int8,
     vector_scanned_rows int8,
     vector_scan_ranges int8,
     vector_label_matched_ranges int8,

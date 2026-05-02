@@ -1292,6 +1292,13 @@ Recommended deliverables:
     tiled SciFact 5k diagnostic keeps exact oracle parity with
     `vector_scanned_rows=1280`, `vector_scan_ranges=6`, `union_candidate_count`
     `20`, and `vector_source_ms` about `0.36ms` (implemented)
+71. Source-union materialization telemetry: explain output now reports
+    `vector_order_count` and `bm25_order_count` in addition to total source
+    counts and final candidate counts. On the local tiled SciFact 5k diagnostic
+    the bridge materializes `160 / 160` source-order rows, scans `1280` PQ
+    rows, touches `1310` BM25 rows, and consumes only `10 / 10` source
+    candidates in the stable final union. This is the concrete target for the
+    next streaming/lazy source scheduler (implemented)
 
 The first benchmark should prove:
 

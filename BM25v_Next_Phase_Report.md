@@ -324,6 +324,13 @@ Completed:
   SRFs stay `STABLE`, `STRICT`, `PARALLEL UNSAFE`, set-returning, and keep the
   expected default-argument shape. This keeps the diagnostic bridge explicit
   while it is still not a planner-native index scan path.
+- Expose source materialization depth in the source-union explain output.
+  `vector_order_count` and `bm25_order_count` now show how many source-order
+  rows were materialized before adaptive probing, separate from final
+  `vector_candidate_count` / `bm25_candidate_count`. On the tiled SciFact 5k
+  diagnostic the path materializes `160 / 160` source-order rows but only
+  consumes `10 / 10` candidates in the stable final union, making lazy or
+  streaming source scheduling the next measurable target.
 
 Next:
 

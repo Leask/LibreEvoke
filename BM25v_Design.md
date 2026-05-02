@@ -1839,6 +1839,11 @@ certificate source.
   SRFs remain stable, strict, parallel-unsafe, set-returning functions with the
   expected default-argument shape. This prevents accidental planner-contract
   drift before BM25v has a planner-native operator/index-scan surface.
+- Add source materialization telemetry for the next scheduler iteration. The
+  explain SRF now distinguishes total source population, materialized source
+  order rows, scanned vector rows, touched BM25 rows, and final consumed source
+  candidates. This makes over-materialization visible enough to guide a
+  streaming/lazy source scheduler instead of guessing from final top-k counts.
 
 ## Open Questions
 
