@@ -424,6 +424,7 @@ typedef struct psql_bm25s_bm25v_source_scan_range
     uint64_t row_count;
     bool has_lower;
     float lower;
+    bool query_label_match;
     uint64_t serial;
 } psql_bm25s_bm25v_source_scan_range;
 
@@ -3946,6 +3947,10 @@ psql_bm25s_bm25v_source_scan_range_cmp(
     {
         return a->has_lower ? -1 : 1;
     }
+    if (a->query_label_match != b->query_label_match)
+    {
+        return a->query_label_match ? -1 : 1;
+    }
     if (a->has_lower && b->has_lower)
     {
         if (a->lower < b->lower)
@@ -4056,6 +4061,8 @@ psql_bm25s_bm25v_build_vector_pq_scan_ranges(
     const psql_bm25s_bm25v_index_directory_page *directory,
     const psql_bm25s_bm25v_segment_view *segment,
     const float *query,
+    char **query_labels,
+    int query_label_count,
     uint64_t target_rows,
     uint64_t *range_count_out,
     uint64_t *selected_rows_out
@@ -4106,8 +4113,8 @@ psql_bm25s_bm25v_build_vector_pq_scan_ranges(
             segment,
             query,
             segment->dimensions,
-            NULL,
-            0,
+            query_labels,
+            query_label_count,
             &shard_ranges))
     {
         pfree(steps);
@@ -4166,6 +4173,7 @@ psql_bm25s_bm25v_build_vector_pq_scan_ranges(
                         .has_lower = true,
                         .lower = leaf->has_candidate_lower ?
                             leaf->candidate_lower : leaf->lower,
+                        .query_label_match = shard->query_label_match,
                         .serial = serial++,
                     }
                 );
@@ -4182,6 +4190,7 @@ psql_bm25s_bm25v_build_vector_pq_scan_ranges(
                 .row_count = shard->row_count,
                 .has_lower = shard->has_selector_lower,
                 .lower = shard->selector_lower,
+                .query_label_match = shard->query_label_match,
                 .serial = serial++,
             }
         );
@@ -7287,6 +7296,8 @@ psql_bm25s_bm25v_build_vector_pq_order(
     const psql_bm25s_bm25v_index_directory_page *directory,
     const psql_bm25s_bm25v_segment_view *segment,
     const float *query,
+    char **query_labels,
+    int query_label_count,
     const uint8_t *doc_ids,
     uint64_t max_items,
     uint64_t *source_count_out,
@@ -7338,6 +7349,8 @@ psql_bm25s_bm25v_build_vector_pq_order(
         directory,
         segment,
         query,
+        query_labels,
+        query_label_count,
         scan_budget,
         &scan_range_count,
         &selected_scan_rows
@@ -13155,9 +13168,11 @@ psql_bm25s_bm25v_index_query_source_union_result(
     float *query;
     char **query_terms;
     char **field_names;
+    char **query_labels;
     float *field_weights;
     int query_term_count = 0;
     int field_count = 0;
+    int query_label_count = 0;
     uint64_t doc_id_bytes;
     uint64_t seen_bytes;
     uint64_t score_seen_bytes;
@@ -13224,6 +13239,15 @@ psql_bm25s_bm25v_index_query_source_union_result(
         field_weights_array,
         (uint64_t) field_count,
         "field_weights"
+    );
+    query_labels = psql_bm25s_bm25v_build_field_term_query_labels(
+        query_terms,
+        query_term_count,
+        field_names,
+        field_weights,
+        field_count,
+        bm25_weight,
+        &query_label_count
     );
     if (!psql_bm25s_bm25v_mul_u64(
             segment.base_records,
@@ -13296,6 +13320,8 @@ psql_bm25s_bm25v_index_query_source_union_result(
             &directory,
             &segment,
             query,
+            query_labels,
+            query_label_count,
             doc_ids,
             max_source_prefix,
             &vector_source_count,
@@ -13471,6 +13497,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
     psql_bm25s_bm25v_score_source_finish(&score_source);
     psql_bm25s_bm25v_free_cstrings(query_terms, query_term_count);
     psql_bm25s_bm25v_free_cstrings(field_names, field_count);
+    psql_bm25s_bm25v_free_cstrings(query_labels, query_label_count);
     pfree(field_weights);
     pfree(query);
     index_close(indexRelation, AccessShareLock);

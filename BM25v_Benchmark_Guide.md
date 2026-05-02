@@ -313,11 +313,13 @@ Current implementation status:
   final multipliers, exact rerank work, phase timing, and whether the
   diagnostic top-k matched the exact fused oracle. With shard/hIVF metadata,
   the vector source uses a bounded nearest-range shortlist before PQ ADC; the
-  no-metadata fallback remains a full PQ scan. The lexical source records
-  touched rows while building dense `BM25VR2` scores, so source-order
-  generation does not scan untouched dense rows. Exactness is still enforced
-  by `scripts/benchmark_bm25v_source_union_contract.py`; this PostgreSQL
-  benchmark is used to track SQL/C bridge cost and telemetry;
+  no-metadata fallback remains a full PQ scan. For hybrid queries, source-union
+  passes `field:term` labels into shard loading so vector shortlist ordering
+  can prefer lexically matched shards. The lexical source records touched rows
+  while building dense `BM25VR2` scores, so source-order generation does not
+  scan untouched dense rows. Exactness is still enforced by
+  `scripts/benchmark_bm25v_source_union_contract.py`; this PostgreSQL benchmark
+  is used to track SQL/C bridge cost and telemetry;
 - `scripts/benchmark_bm25v_postgres_segment.py` can now run the same
   index-relation fused-frontier diagnostic with `--index-fused-diagnostic`.
   This flag does not change the default L2 benchmark path. It derives exact

@@ -1730,6 +1730,13 @@ certificate source.
   matters: lexical source-order generation is now proportional to query
   postings/touched rows rather than total generation rows whenever dense
   scores are available.
+- The vector shortlist is now source-aware. Source-union builds `field:term`
+  query labels and passes them into shard-range loading, then carries the
+  shard label-match bit into the vector PQ scan-range ordering. This keeps the
+  same bounded hIVF row-budget shape while preferring shards that are both
+  vector-near and lexically relevant. The 500 and 5k local fixtures keep exact
+  oracle parity; a 5-repeat SciFact+BGE-M3 5k run reports about `3.66ms` mean
+  source-union latency, with vector-source time around `1.24ms`.
 - Axis-aware adaptive source growth is a better operational policy than
   symmetric growth. Starting from `1k` vector and `1k` BM25 candidates, the
   harness expands the vector or lexical source independently and stops when

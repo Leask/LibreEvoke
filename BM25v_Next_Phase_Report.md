@@ -282,6 +282,13 @@ Completed:
   every dense row. On the same 5k fixture this keeps exact parity and trims the
   BM25 source phase from roughly `0.048ms` to roughly `0.038ms`; the important
   effect is removing an O(total rows) lexical-source pass for larger tables.
+- Make the vector shortlist source-aware by passing `field:term` query labels
+  into the shard reader and preserving the shard label-match bit in the vector
+  source range ordering. This keeps exact parity on the 500 and 5k fixtures and
+  lets vector PQ ADC spend its bounded row budget on shards that are both
+  vector-near and lexically relevant. A 5-repeat local SciFact+BGE-M3 5k run
+  reports about `3.66ms` mean source-union time, with the vector-source phase
+  around `1.24ms`.
 
 Next:
 
