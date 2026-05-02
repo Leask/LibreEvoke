@@ -294,6 +294,14 @@ def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
             results,
             ('source_summary', 'bm25_bound_skippable_score_evaluations'),
         ),
+        'mean_vector_discarded_probe_score_evaluations': metric_mean(
+            results,
+            ('source_summary', 'vector_discarded_probe_score_evaluations'),
+        ),
+        'mean_bm25_discarded_probe_score_evaluations': metric_mean(
+            results,
+            ('source_summary', 'bm25_discarded_probe_score_evaluations'),
+        ),
         'mean_probe_score_overhead': metric_mean(
             results,
             ('probe_score_overhead',),

@@ -2215,6 +2215,12 @@ def source_union_summary(
                 'payload_cache_misses': int(explain[decode_detail_offset + 6]),
             },
         }
+        summary['vector_discarded_probe_score_evaluations'] = (
+            int(explain[40]) if len(explain) >= 42 else 0
+        )
+        summary['bm25_discarded_probe_score_evaluations'] = (
+            int(explain[41]) if len(explain) >= 42 else 0
+        )
         return summary
     if len(explain) >= 24:
         vector_candidate_offset = 13

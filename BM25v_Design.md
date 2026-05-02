@@ -1914,6 +1914,17 @@ certificate source.
   but the diagnostic reports `0.0` skippable BM25 probes. This rejects the
   simple `lexical_upper + vector_weight` bound as an executor optimization for
   the current workload: it is safe, but too loose to reduce work.
+- Track discarded branch-probe scoring separately from total probe scoring. The
+  source-union executor now reports score evaluations spent on vector and BM25
+  branch probes that were not adopted into the final source budget. This keeps
+  future scheduler experiments honest: total probe overhead is useful, but
+  discarded probe work is the work a better scheduler could actually avoid
+  without changing final rerank semantics. On the SciFact+BGE-M3 5k full-vector
+  guard, mean probe overhead remains `20.6`; discarded vector probe work averages
+  `9.0` score evaluations and discarded BM25 probe work averages `11.9`. The
+  next useful scheduler direction is therefore not a larger candidate window,
+  but a way to avoid scoring both branch probes when only one branch can be
+  adopted.
 
 ## Open Questions
 

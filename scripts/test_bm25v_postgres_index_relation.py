@@ -1018,6 +1018,8 @@ def assert_index_fused_frontier_query(
             bm25_probe_score_evaluations,
             bm25_bound_skippable_probes,
             bm25_bound_skippable_score_evaluations,
+            vector_discarded_probe_score_evaluations,
+            bm25_discarded_probe_score_evaluations,
             expansions,
             vector_source_count,
             bm25_source_count,
@@ -1052,6 +1054,8 @@ def assert_index_fused_frontier_query(
         bm25_probe_score_evaluations,
         bm25_bound_skippable_probes,
         bm25_bound_skippable_score_evaluations,
+        vector_discarded_probe_score_evaluations,
+        bm25_discarded_probe_score_evaluations,
         expansions,
         vector_source_count,
         bm25_source_count,
@@ -1089,6 +1093,16 @@ def assert_index_fused_frontier_query(
     ):
         raise AssertionError(
             'unexpected BM25 bound diagnostics: '
+            f'{source_union_explain!r}'
+        )
+    if (
+        vector_discarded_probe_score_evaluations >
+        vector_probe_score_evaluations or
+        bm25_discarded_probe_score_evaluations >
+        bm25_probe_score_evaluations
+    ):
+        raise AssertionError(
+            'unexpected discarded probe diagnostics: '
             f'{source_union_explain!r}'
         )
 

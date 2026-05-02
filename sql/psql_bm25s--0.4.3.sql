@@ -844,7 +844,9 @@ RETURNS TABLE(
     score_source_lexical_decode_postings int8,
     score_source_lexical_decode_payload_bytes int8,
     score_source_payload_cache_hits int8,
-    score_source_payload_cache_misses int8
+    score_source_payload_cache_misses int8,
+    vector_discarded_probe_score_evaluations int8,
+    bm25_discarded_probe_score_evaluations int8
 )
 AS 'MODULE_PATHNAME',
    'psql_bm25s_bm25v_index_query_source_union_explain'

@@ -1425,6 +1425,17 @@ Recommended deliverables:
     pay substantially more exact scoring, so the next scheduler optimization
     should be a certified source-aware bound rather than a wider multiplier
     schedule (rejected)
+81. Source-union bound and discarded-probe telemetry: the C explain path now
+    reports `bm25_bound_skippable_probes` and
+    `bm25_bound_skippable_score_evaluations` for the simple safe bound
+    `bm25_weight * norm(raw_bm25) + vector_weight`. The SciFact+BGE-M3 `0-9`
+    full-vector guard still reports `10/10` exact and `10/10` full-oracle exact,
+    but the safe bound reports `0.0` skippable BM25 probes, so it is too loose
+    to promote into an executor skip. The same run now reports discarded branch
+    work: mean vector discarded probe score evaluations are about `9.0`, and
+    mean BM25 discarded probe score evaluations are about `11.9`. This confirms
+    the next target is a one-branch-at-a-time source scheduler or a stronger
+    source certificate, not broader source windows (diagnostic implemented)
 
 The first benchmark should prove:
 
