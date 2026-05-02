@@ -512,6 +512,8 @@ typedef struct psql_bm25s_bm25v_score_source
     int lexical_row_query_count;
     float *lexical_row_dense_scores;
     uint64_t lexical_row_dense_score_count;
+    uint32_t *lexical_row_touched_rows;
+    uint64_t lexical_row_touched_row_count;
     float bm25_weight;
     float bm25_pivot;
     uint8_t *cached_payload_pages[
@@ -7826,6 +7828,11 @@ psql_bm25s_bm25v_score_source_finish(
         pfree(source->lexical_row_dense_scores);
         source->lexical_row_dense_scores = NULL;
     }
+    if (source->lexical_row_touched_rows != NULL)
+    {
+        pfree(source->lexical_row_touched_rows);
+        source->lexical_row_touched_rows = NULL;
+    }
     if (source->lexical_row_queries != NULL)
     {
         for (int index = 0; index < source->lexical_row_query_count; index++)
@@ -8145,6 +8152,7 @@ psql_bm25s_bm25v_score_source_build_lexical_row_dense_scores(
 )
 {
     uint64_t score_bytes;
+    uint64_t touched_bytes;
 
     if (source->lexical_row_query_count == 0)
     {
@@ -8163,6 +8171,18 @@ psql_bm25s_bm25v_score_source_build_lexical_row_dense_scores(
         "lexical row dense scores"
     ));
     source->lexical_row_dense_score_count = source->score_count;
+    if (source->score_count <= PG_UINT32_MAX &&
+        psql_bm25s_bm25v_mul_u64(
+            source->score_count,
+            sizeof(uint32_t),
+            &touched_bytes))
+    {
+        source->lexical_row_touched_rows =
+            palloc(psql_bm25s_bm25v_alloc_size(
+                touched_bytes,
+                "lexical row touched rows"
+            ));
+    }
     for (int query_index = 0;
          query_index < source->lexical_row_query_count;
          query_index++)
@@ -8175,9 +8195,18 @@ psql_bm25s_bm25v_score_source_build_lexical_row_dense_scores(
              posting_index++)
         {
             uint32_t row_id = query->row_ids[posting_index];
-
-            source->lexical_row_dense_scores[row_id] +=
+            float weighted_score =
                 query->field_weight * query->scores[posting_index];
+
+            if (source->lexical_row_touched_rows != NULL &&
+                weighted_score > 0.0f &&
+                source->lexical_row_dense_scores[row_id] == 0.0f)
+            {
+                source->lexical_row_touched_rows[
+                    source->lexical_row_touched_row_count++
+                ] = row_id;
+            }
+            source->lexical_row_dense_scores[row_id] += weighted_score;
         }
         if (query->row_ids != NULL)
         {
@@ -8706,6 +8735,7 @@ psql_bm25s_bm25v_build_bm25_source_order(
     size_t order_count = 0;
     uint64_t order_limit;
     uint64_t order_bytes;
+    uint64_t row_scan_count;
 
     *source_count_out = 0;
     if (source->lexical_row_dense_scores == NULL)
@@ -8718,11 +8748,20 @@ psql_bm25s_bm25v_build_bm25_source_order(
             count_out
         );
     }
-    for (uint64_t row = 0; row < source->lexical_row_dense_score_count; row++)
+    if (source->lexical_row_touched_rows != NULL)
     {
-        if (source->lexical_row_dense_scores[row] > 0.0f)
+        count = source->lexical_row_touched_row_count;
+    }
+    else
+    {
+        for (uint64_t row = 0;
+            row < source->lexical_row_dense_score_count;
+            row++)
         {
-            count++;
+            if (source->lexical_row_dense_scores[row] > 0.0f)
+            {
+                count++;
+            }
         }
     }
     if (count == 0)
@@ -8748,8 +8787,13 @@ psql_bm25s_bm25v_build_bm25_source_order(
         order_bytes,
         "BM25v BM25 source order"
     ));
-    for (uint64_t row = 0; row < source->lexical_row_dense_score_count; row++)
+    row_scan_count = source->lexical_row_touched_rows != NULL ?
+        count : source->lexical_row_dense_score_count;
+    for (uint64_t index = 0; index < row_scan_count; index++)
     {
+        uint64_t row = source->lexical_row_touched_rows != NULL ?
+            source->lexical_row_touched_rows[index] : index;
+
         if (source->lexical_row_dense_scores[row] > 0.0f)
         {
             psql_bm25s_bm25v_source_heap_offer(

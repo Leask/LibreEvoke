@@ -1718,10 +1718,18 @@ certificate source.
   nearest shard/leaf row ranges and computes PQ ADC only inside that bounded
   shortlist; otherwise it falls back to the full PQ scan. On the local
   SciFact+BGE-M3 5k fixture, the source-union SQL diagnostic preserves exact
-  oracle parity while reducing mean query time from about `8.80ms` to about
-  the observed `4.13ms`-`5.15ms` range and vector-source time from about
+  oracle parity while reducing mean query time from about `8.80ms` to the
+  observed `4.13ms`-`5.15ms` range and vector-source time from about
   `4.59ms` to about `1.35ms`. This validates source shortlisting as the
   correct next layer, but the lexical source still needs the same treatment.
+- The lexical source now has the matching dense-cache shortlist primitive.
+  While building the dense `BM25VR2` row-score cache, the executor records the
+  unique touched rows and later builds source-union BM25 order from that row
+  list instead of scanning the whole dense array. On the 5k fixture the
+  measured phase is small (`0.048ms` to `0.038ms`), but the asymptotic change
+  matters: lexical source-order generation is now proportional to query
+  postings/touched rows rather than total generation rows whenever dense
+  scores are available.
 - Axis-aware adaptive source growth is a better operational policy than
   symmetric growth. Starting from `1k` vector and `1k` BM25 candidates, the
   harness expands the vector or lexical source independently and stops when

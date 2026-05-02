@@ -277,14 +277,16 @@ Completed:
   exact source-union parity and reduces source-union mean time from about
   `8.80ms` to the observed `4.13ms`-`5.15ms` range; the vector-source phase
   drops from about `4.59ms` to about `1.35ms`.
+- Track touched rows while building the dense `BM25VR2` row-score cache, then
+  build the source-union BM25 order from those touched rows instead of scanning
+  every dense row. On the same 5k fixture this keeps exact parity and trims the
+  BM25 source phase from roughly `0.048ms` to roughly `0.038ms`; the important
+  effect is removing an O(total rows) lexical-source pass for larger tables.
 
 Next:
 
 1. Use `scripts/benchmark_bm25v_source_union_contract.py` as the regression
    target for every C bridge iteration.
-2. Extend the same shortlist discipline to the lexical source, so BM25VR2
-   postings are not scored as a full row source when a small independent
-   lexical budget is enough.
-3. Move from independent shortlists to a source-aware scheduler that can grow
+2. Move from independent shortlists to a source-aware scheduler that can grow
    vector and lexical budgets based on exact-rerank stability, while keeping
    the source-union contract as the exactness oracle.
