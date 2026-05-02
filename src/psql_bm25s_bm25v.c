@@ -110,6 +110,12 @@ PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_source_union_explain);
 #define PSQL_BM25S_BM25V_VECTOR_PQ_HEADER_BYTES UINT32_C(112)
 #define PSQL_BM25S_BM25V_VECTOR_PQ_VERSION UINT32_C(1)
 #define PSQL_BM25S_BM25V_VECTOR_PQ_METRIC_L2 UINT32_C(1)
+#define PSQL_BM25S_BM25V_SOURCE_UNION_VECTOR_SHORTLIST_MIN_ROWS \
+    UINT64_C(1024)
+#define PSQL_BM25S_BM25V_SOURCE_UNION_VECTOR_SHORTLIST_MAX_ROWS \
+    UINT64_C(16384)
+#define PSQL_BM25S_BM25V_SOURCE_UNION_VECTOR_SHORTLIST_MULTIPLIER \
+    UINT64_C(8)
 
 #define PSQL_BM25S_BM25V_HIVF_MAGIC "BM25VH1"
 #define PSQL_BM25S_BM25V_HIVF_HEADER_BYTES UINT32_C(104)
@@ -411,6 +417,15 @@ typedef struct psql_bm25s_bm25v_source_order_item
     uint64_t doc_id;
     float value;
 } psql_bm25s_bm25v_source_order_item;
+
+typedef struct psql_bm25s_bm25v_source_scan_range
+{
+    uint64_t row_start;
+    uint64_t row_count;
+    bool has_lower;
+    float lower;
+    uint64_t serial;
+} psql_bm25s_bm25v_source_scan_range;
 
 typedef struct psql_bm25s_bm25v_source_union_probe
 {
@@ -3916,6 +3931,300 @@ psql_bm25s_bm25v_shard_scan_order_cmp(const void *left, const void *right)
     return 0;
 }
 
+static int
+psql_bm25s_bm25v_source_scan_range_cmp(
+    const void *left,
+    const void *right
+)
+{
+    const psql_bm25s_bm25v_source_scan_range *a = left;
+    const psql_bm25s_bm25v_source_scan_range *b = right;
+
+    if (a->has_lower != b->has_lower)
+    {
+        return a->has_lower ? -1 : 1;
+    }
+    if (a->has_lower && b->has_lower)
+    {
+        if (a->lower < b->lower)
+        {
+            return -1;
+        }
+        if (a->lower > b->lower)
+        {
+            return 1;
+        }
+    }
+    if (a->serial < b->serial)
+    {
+        return -1;
+    }
+    if (a->serial > b->serial)
+    {
+        return 1;
+    }
+    if (a->row_start < b->row_start)
+    {
+        return -1;
+    }
+    if (a->row_start > b->row_start)
+    {
+        return 1;
+    }
+    return 0;
+}
+
+static void
+psql_bm25s_bm25v_source_scan_range_append(
+    psql_bm25s_bm25v_source_scan_range **ranges,
+    uint64_t *count,
+    uint64_t *capacity,
+    psql_bm25s_bm25v_source_scan_range range
+)
+{
+    if (range.row_count == 0)
+    {
+        return;
+    }
+    if (*count == *capacity)
+    {
+        uint64_t new_capacity = *capacity == 0 ? 64 : *capacity * 2;
+        uint64_t bytes;
+
+        if (new_capacity < *capacity ||
+            !psql_bm25s_bm25v_mul_u64(
+                new_capacity,
+                sizeof(**ranges),
+                &bytes))
+        {
+            ereport(ERROR, (errmsg("BM25v source scan ranges overflow")));
+        }
+        if (*ranges == NULL)
+        {
+            *ranges = palloc(psql_bm25s_bm25v_alloc_size(
+                bytes,
+                "BM25v source scan ranges"
+            ));
+        }
+        else
+        {
+            *ranges = repalloc(
+                *ranges,
+                psql_bm25s_bm25v_alloc_size(
+                    bytes,
+                    "BM25v source scan ranges"
+                )
+            );
+        }
+        *capacity = new_capacity;
+    }
+    (*ranges)[*count] = range;
+    (*count)++;
+}
+
+static uint64_t
+psql_bm25s_bm25v_vector_pq_shortlist_budget(
+    uint64_t max_items,
+    uint64_t base_records
+)
+{
+    uint64_t budget;
+
+    if (!psql_bm25s_bm25v_mul_u64(
+            max_items,
+            PSQL_BM25S_BM25V_SOURCE_UNION_VECTOR_SHORTLIST_MULTIPLIER,
+            &budget))
+    {
+        budget = PSQL_BM25S_BM25V_SOURCE_UNION_VECTOR_SHORTLIST_MAX_ROWS;
+    }
+    budget = Max(
+        budget,
+        PSQL_BM25S_BM25V_SOURCE_UNION_VECTOR_SHORTLIST_MIN_ROWS
+    );
+    budget = Min(
+        budget,
+        PSQL_BM25S_BM25V_SOURCE_UNION_VECTOR_SHORTLIST_MAX_ROWS
+    );
+    return Min(budget, base_records);
+}
+
+static psql_bm25s_bm25v_source_scan_range *
+psql_bm25s_bm25v_build_vector_pq_scan_ranges(
+    Relation indexRelation,
+    const psql_bm25s_bm25v_index_directory_page *directory,
+    const psql_bm25s_bm25v_segment_view *segment,
+    const float *query,
+    uint64_t target_rows,
+    uint64_t *range_count_out,
+    uint64_t *selected_rows_out
+)
+{
+    psql_bm25s_bm25v_source_scan_range *scan_ranges = NULL;
+    psql_bm25s_bm25v_shard_ranges shard_ranges;
+    uint64_t scan_range_count = 0;
+    uint64_t scan_range_capacity = 0;
+    uint64_t selected_rows = 0;
+    uint64_t selected_count = 0;
+    uint64_t serial = 0;
+    uint64_t dim_bytes;
+    float *mins;
+    float *steps;
+
+    *range_count_out = 0;
+    *selected_rows_out = 0;
+    if (target_rows >= segment->base_records ||
+        !psql_bm25s_bm25v_has_shard_forest_metadata(segment))
+    {
+        return NULL;
+    }
+    if (!psql_bm25s_bm25v_mul_u64(
+            segment->dimensions,
+            sizeof(float),
+            &dim_bytes))
+    {
+        ereport(ERROR, (errmsg("BM25v dimension byte count overflows")));
+    }
+    mins = psql_bm25s_bm25v_read_index_range_alloc(
+        indexRelation,
+        directory,
+        segment->mins_offset,
+        dim_bytes,
+        "BM25v source-union mins"
+    );
+    steps = psql_bm25s_bm25v_read_index_range_alloc(
+        indexRelation,
+        directory,
+        segment->steps_offset,
+        dim_bytes,
+        "BM25v source-union steps"
+    );
+    if (!psql_bm25s_bm25v_read_index_shard_ranges(
+            indexRelation,
+            directory,
+            segment,
+            query,
+            segment->dimensions,
+            NULL,
+            0,
+            &shard_ranges))
+    {
+        pfree(steps);
+        pfree(mins);
+        return NULL;
+    }
+    for (uint64_t shard_index = 0; shard_index < shard_ranges.count;
+         shard_index++)
+    {
+        const psql_bm25s_bm25v_shard_range *shard =
+            &shard_ranges.ranges[shard_index];
+        psql_bm25s_bm25v_leaf_ranges leaf_ranges;
+        bool has_leaf_ranges = false;
+
+        if (shard->hivf_bytes > 0)
+        {
+            has_leaf_ranges =
+                psql_bm25s_bm25v_read_index_hivf_leaf_ranges(
+                    indexRelation,
+                    directory,
+                    segment,
+                    segment->shard_forest_metadata_offset,
+                    segment->shard_forest_metadata_bytes,
+                    shard,
+                    mins,
+                    steps,
+                    query,
+                    segment->dimensions,
+                    &leaf_ranges
+                );
+        }
+        if (has_leaf_ranges)
+        {
+            if (leaf_ranges.count > 1)
+            {
+                qsort(
+                    leaf_ranges.ranges,
+                    leaf_ranges.count,
+                    sizeof(*leaf_ranges.ranges),
+                    psql_bm25s_bm25v_leaf_candidate_lower_cmp
+                );
+            }
+            for (size_t leaf_index = 0; leaf_index < leaf_ranges.count;
+                leaf_index++)
+            {
+                psql_bm25s_bm25v_leaf_range *leaf =
+                    &leaf_ranges.ranges[leaf_index];
+
+                psql_bm25s_bm25v_source_scan_range_append(
+                    &scan_ranges,
+                    &scan_range_count,
+                    &scan_range_capacity,
+                    (psql_bm25s_bm25v_source_scan_range) {
+                        .row_start = leaf->row_start,
+                        .row_count = leaf->row_count,
+                        .has_lower = true,
+                        .lower = leaf->has_candidate_lower ?
+                            leaf->candidate_lower : leaf->lower,
+                        .serial = serial++,
+                    }
+                );
+            }
+            pfree(leaf_ranges.ranges);
+            continue;
+        }
+        psql_bm25s_bm25v_source_scan_range_append(
+            &scan_ranges,
+            &scan_range_count,
+            &scan_range_capacity,
+            (psql_bm25s_bm25v_source_scan_range) {
+                .row_start = shard->row_start,
+                .row_count = shard->row_count,
+                .has_lower = shard->has_selector_lower,
+                .lower = shard->selector_lower,
+                .serial = serial++,
+            }
+        );
+    }
+    pfree(shard_ranges.ranges);
+    pfree(steps);
+    pfree(mins);
+
+    if (scan_range_count == 0)
+    {
+        return NULL;
+    }
+    qsort(
+        scan_ranges,
+        (size_t) scan_range_count,
+        sizeof(*scan_ranges),
+        psql_bm25s_bm25v_source_scan_range_cmp
+    );
+    for (uint64_t range_index = 0; range_index < scan_range_count;
+        range_index++)
+    {
+        uint64_t remaining;
+
+        if (selected_rows >= target_rows)
+        {
+            break;
+        }
+        remaining = target_rows - selected_rows;
+        if (scan_ranges[range_index].row_count > remaining)
+        {
+            scan_ranges[range_index].row_count = remaining;
+        }
+        selected_rows += scan_ranges[range_index].row_count;
+        selected_count++;
+    }
+    if (selected_count == 0 || selected_rows == 0)
+    {
+        pfree(scan_ranges);
+        return NULL;
+    }
+    *range_count_out = selected_count;
+    *selected_rows_out = selected_rows;
+    return scan_ranges;
+}
+
 static psql_bm25s_bm25v_segment_view
 psql_bm25s_bm25v_read_index_visible_segment_header(
     Relation indexRelation,
@@ -6983,9 +7292,13 @@ psql_bm25s_bm25v_build_vector_pq_order(
 )
 {
     psql_bm25s_bm25v_vector_pq_source source;
+    psql_bm25s_bm25v_source_scan_range *scan_ranges = NULL;
     psql_bm25s_bm25v_source_order_item *order;
     uint64_t order_limit;
     uint64_t order_bytes;
+    uint64_t scan_range_count = 0;
+    uint64_t selected_scan_rows = 0;
+    uint64_t scan_budget;
     size_t order_count = 0;
 
     psql_bm25s_bm25v_vector_pq_source_init(
@@ -7014,25 +7327,85 @@ psql_bm25s_bm25v_build_vector_pq_order(
         order_bytes,
         "BM25v source-union vector order"
     ));
-    for (uint64_t row = 0; row < segment->base_records; row++)
+    scan_budget = psql_bm25s_bm25v_vector_pq_shortlist_budget(
+        order_limit,
+        segment->base_records
+    );
+    scan_ranges = psql_bm25s_bm25v_build_vector_pq_scan_ranges(
+        indexRelation,
+        directory,
+        segment,
+        query,
+        scan_budget,
+        &scan_range_count,
+        &selected_scan_rows
+    );
+    if (scan_ranges != NULL)
     {
-        psql_bm25s_bm25v_source_heap_offer(
-            order,
-            &order_count,
-            (size_t) order_limit,
-            (psql_bm25s_bm25v_source_order_item) {
-                .row = row,
-                .doc_id = psql_bm25s_bm25v_read_u64_le(
-                    doc_ids + row * sizeof(uint64_t)
-                ),
-                .value = psql_bm25s_bm25v_vector_pq_distance(
-                    &source,
-                    query,
-                    row
-                ),
-            },
-            true
-        );
+        for (uint64_t range_index = 0; range_index < scan_range_count;
+            range_index++)
+        {
+            uint64_t start = scan_ranges[range_index].row_start;
+            uint64_t end;
+
+            if (!psql_bm25s_bm25v_add_u64(
+                    start,
+                    scan_ranges[range_index].row_count,
+                    &end) ||
+                end > segment->base_records)
+            {
+                pfree(scan_ranges);
+                psql_bm25s_bm25v_vector_pq_source_finish(&source);
+                ereport(
+                    ERROR,
+                    (errmsg("BM25v source-union scan range is invalid"))
+                );
+            }
+            for (uint64_t row = start; row < end; row++)
+            {
+                psql_bm25s_bm25v_source_heap_offer(
+                    order,
+                    &order_count,
+                    (size_t) order_limit,
+                    (psql_bm25s_bm25v_source_order_item) {
+                        .row = row,
+                        .doc_id = psql_bm25s_bm25v_read_u64_le(
+                            doc_ids + row * sizeof(uint64_t)
+                        ),
+                        .value = psql_bm25s_bm25v_vector_pq_distance(
+                            &source,
+                            query,
+                            row
+                        ),
+                    },
+                    true
+                );
+            }
+        }
+        pfree(scan_ranges);
+    }
+    else
+    {
+        for (uint64_t row = 0; row < segment->base_records; row++)
+        {
+            psql_bm25s_bm25v_source_heap_offer(
+                order,
+                &order_count,
+                (size_t) order_limit,
+                (psql_bm25s_bm25v_source_order_item) {
+                    .row = row,
+                    .doc_id = psql_bm25s_bm25v_read_u64_le(
+                        doc_ids + row * sizeof(uint64_t)
+                    ),
+                    .value = psql_bm25s_bm25v_vector_pq_distance(
+                        &source,
+                        query,
+                        row
+                    ),
+                },
+                true
+            );
+        }
     }
     qsort(
         order,

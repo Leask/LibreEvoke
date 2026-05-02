@@ -1713,6 +1713,15 @@ certificate source.
   a universal default yet, but it strongly supports the source-union shape:
   use small independent vector and lexical candidate budgets first, then grow
   adaptively only when the exact rerank frontier is unstable.
+- The first PostgreSQL source-union vector shortlist is implemented in C. When
+  a generation has shard/hIVF metadata, the `BM25VP1` vector source selects
+  nearest shard/leaf row ranges and computes PQ ADC only inside that bounded
+  shortlist; otherwise it falls back to the full PQ scan. On the local
+  SciFact+BGE-M3 5k fixture, the source-union SQL diagnostic preserves exact
+  oracle parity while reducing mean query time from about `8.80ms` to about
+  the observed `4.13ms`-`5.15ms` range and vector-source time from about
+  `4.59ms` to about `1.35ms`. This validates source shortlisting as the
+  correct next layer, but the lexical source still needs the same treatment.
 - Axis-aware adaptive source growth is a better operational policy than
   symmetric growth. Starting from `1k` vector and `1k` BM25 candidates, the
   harness expands the vector or lexical source independently and stops when

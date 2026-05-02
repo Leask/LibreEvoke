@@ -244,10 +244,13 @@ Current implementation boundary after the `BM25VP1` work:
   the final union through the existing generation-owned score source.
 - The source-union C path no longer materializes and sorts a full source-order
   array for every source. It keeps only the bounded prefix implied by
-  `k * max_multiplier`, then sorts that prefix before adaptive probing. This
-  reduces memory and sort work while preserving the current SQL contract. It
-  still computes all PQ ADC distances and scans lexical source rows, so it is
-  a bounded-prefix bridge rather than the final streaming source scheduler.
+  `k * max_multiplier`, then sorts that prefix before adaptive probing. When
+  shard/hIVF metadata is available, the vector source now builds a bounded
+  shortlist from nearest shard/leaf row ranges and computes PQ ADC only inside
+  that shortlist. Indexes without that metadata still fall back to the previous
+  full PQ scan. The lexical source still scans its row-score source, so this is
+  the first source-shortlist bridge rather than the final two-sided streaming
+  scheduler.
 - This remains a BM25v engineering diagnostic, not a production replacement for
   `psql_bm25s_hybrid_fuse_candidates(...)`.
 
@@ -269,11 +272,19 @@ Completed:
   diagnostic.
 - Replace full source-order materialization with bounded source prefixes in
   the PostgreSQL source-union diagnostic.
+- Add a shard/hIVF-backed vector source shortlist for the PostgreSQL
+  source-union diagnostic. On the local SciFact+BGE-M3 5k fixture, this keeps
+  exact source-union parity and reduces source-union mean time from about
+  `8.80ms` to the observed `4.13ms`-`5.15ms` range; the vector-source phase
+  drops from about `4.59ms` to about `1.35ms`.
 
 Next:
 
 1. Use `scripts/benchmark_bm25v_source_union_contract.py` as the regression
    target for every C bridge iteration.
-2. Move from bounded prefixes to a true streaming/source-shortlist scheduler:
-   avoid scanning and scoring every vector PQ row when a small source budget is
-   enough, and keep the source-union contract as the exactness oracle.
+2. Extend the same shortlist discipline to the lexical source, so BM25VR2
+   postings are not scored as a full row source when a small independent
+   lexical budget is enough.
+3. Move from independent shortlists to a source-aware scheduler that can grow
+   vector and lexical budgets based on exact-rerank stability, while keeping
+   the source-union contract as the exactness oracle.
