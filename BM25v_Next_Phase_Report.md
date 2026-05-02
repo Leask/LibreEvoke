@@ -406,12 +406,17 @@ Completed:
   production source scheduler.
 - Add explicit adaptive probe overhead telemetry to the PostgreSQL source-union
   sweep. The aggregate report now includes `mean_probe_score_overhead`, defined
-  as `exact_score_evaluations - exact_rerank_count`. On a local SciFact+BGE-M3
-  5k query-index `0-4` sweep, exactness remains `5/5`, mean exact rerank count
-  is about `23.2`, mean exact score evaluations are about `46.0`, and mean
-  probe score overhead is about `22.8`. This confirms that the next real
-  scheduler win is not another top-k tie-break; it must reduce branch-probe
-  scoring or avoid rebuilding candidate unions that are not ultimately chosen.
+  as `exact_score_evaluations - exact_rerank_count`. The explain output also
+  splits probe scoring by axis through `vector_probe_score_evaluations` and
+  `bm25_probe_score_evaluations`. On a local SciFact+BGE-M3 5k query-index
+  `0-4` sweep, exactness remains `5/5`, mean exact rerank count is about
+  `23.2`, mean exact score evaluations are about `46.0`, mean vector probe
+  score evaluations are about `9.2`, mean BM25 probe score evaluations are
+  about `19.2`, and mean probe score overhead is about `22.8`. This confirms
+  that the next real scheduler win is not another top-k tie-break; it must
+  reduce branch-probe scoring or avoid rebuilding candidate unions that are
+  not ultimately chosen. The current cost is BM25-probe-heavy, so lexical-side
+  source scheduling should be examined first.
 - Run vector-only source scaling on GIST1M slices. With no lexical source, the
   source-union diagnostic deliberately falls back to exact generation-owned
   vector source construction rather than trusting PQ ADC as a certified vector

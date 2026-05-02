@@ -1387,12 +1387,19 @@ Recommended deliverables:
 78. Adaptive probe overhead telemetry: the PostgreSQL source-union sweep now
     reports `mean_probe_score_overhead`, computed as
     `exact_score_evaluations - exact_rerank_count`. This separates final-union
-    scoring from branch-probe scoring. On a local SciFact+BGE-M3 5k
+    scoring from branch-probe scoring. The explain output and sweep summary
+    also split probe scoring by axis through
+    `vector_probe_score_evaluations` and
+    `bm25_probe_score_evaluations`. These counters identify where probe
+    scoring happened; the exact wasted work metric remains
+    `exact_score_evaluations - exact_rerank_count` because a chosen branch
+    probe can become part of the final rerank. On a local SciFact+BGE-M3 5k
     query-index `0-4` sweep, exactness stays `5/5`; mean exact rerank count is
-    about `23.2`, mean exact score evaluations are about `46.0`, and mean
-    probe score overhead is about `22.8`. This is the next source scheduler
-    target: reduce branch-probe scoring without weakening the stable top-k
-    stop condition (implemented)
+    about `23.2`, mean exact score evaluations are about `46.0`, mean vector
+    probe score evaluations are about `9.2`, mean BM25 probe score evaluations
+    are about `19.2`, and mean probe score overhead is about `22.8`. This is
+    the next source scheduler target: reduce branch-probe scoring without
+    weakening the stable top-k stop condition (implemented)
 
 The first benchmark should prove:
 

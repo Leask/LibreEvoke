@@ -2137,6 +2137,60 @@ def source_union_summary(
 ) -> dict[str, Any] | None:
     if explain is None or len(explain) < 18:
         return None
+    if len(explain) >= 38:
+        vector_candidate_offset = 15
+        summary = {
+            'result_count': int(explain[1]),
+            'exact_rerank_count': int(explain[2]),
+            'exact_score_evaluations': int(explain[3]),
+            'vector_probe_score_evaluations': int(explain[4]),
+            'bm25_probe_score_evaluations': int(explain[5]),
+            'expansions': int(explain[6]),
+            'vector_source_count': int(explain[7]),
+            'bm25_source_count': int(explain[8]),
+            'vector_order_count': int(explain[9]),
+            'bm25_order_count': int(explain[10]),
+            'vector_scanned_rows': int(explain[11]),
+            'vector_scan_ranges': int(explain[12]),
+            'vector_label_matched_ranges': int(explain[13]),
+            'bm25_touched_rows': int(explain[14]),
+            'vector_candidate_count': int(explain[vector_candidate_offset]),
+            'bm25_candidate_count': int(explain[vector_candidate_offset + 1]),
+            'union_candidate_count': int(explain[vector_candidate_offset + 2]),
+            'final_vector_multiplier': float(
+                explain[vector_candidate_offset + 3]
+            ),
+            'final_bm25_multiplier': float(
+                explain[vector_candidate_offset + 4]
+            ),
+            'stop_reason': str(explain[vector_candidate_offset + 5]),
+            'payload_pages': int(explain[vector_candidate_offset + 6]),
+            'phase_timing_ms': {
+                'vector_source': float(explain[vector_candidate_offset + 7]),
+                'bm25_source': float(explain[vector_candidate_offset + 8]),
+                'score_source_setup': float(
+                    explain[vector_candidate_offset + 9]
+                ),
+                'adaptive': float(explain[vector_candidate_offset + 10]),
+            },
+            'score_source_setup_breakdown_ms': {
+                'vector_setup': float(explain[26]),
+                'lexical_metadata': float(explain[27]),
+                'lexical_lookup': float(explain[28]),
+                'lexical_decode': float(explain[29]),
+                'lexical_dense_build': float(explain[30]),
+            },
+            'score_source_lexical_decode_detail': {
+                'alloc_ms': float(explain[31]),
+                'payload_copy_ms': float(explain[32]),
+                'posting_lists': int(explain[33]),
+                'postings': int(explain[34]),
+                'payload_bytes': int(explain[35]),
+                'payload_cache_hits': int(explain[36]),
+                'payload_cache_misses': int(explain[37]),
+            },
+        }
+        return summary
     if len(explain) >= 24:
         vector_candidate_offset = 13
         summary = {

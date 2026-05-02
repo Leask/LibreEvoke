@@ -1014,6 +1014,8 @@ def assert_index_fused_frontier_query(
             result_count,
             exact_rerank_count,
             exact_score_evaluations,
+            vector_probe_score_evaluations,
+            bm25_probe_score_evaluations,
             expansions,
             vector_source_count,
             bm25_source_count,
@@ -1044,6 +1046,8 @@ def assert_index_fused_frontier_query(
         result_count,
         exact_rerank_count,
         exact_score_evaluations,
+        vector_probe_score_evaluations,
+        bm25_probe_score_evaluations,
         expansions,
         vector_source_count,
         bm25_source_count,
@@ -1058,6 +1062,8 @@ def assert_index_fused_frontier_query(
         result_count != k or
         exact_rerank_count != k or
         exact_score_evaluations != k * 2 or
+        vector_probe_score_evaluations != k or
+        bm25_probe_score_evaluations != 0 or
         expansions != 3 or
         vector_source_count != local_docs or
         bm25_source_count != local_docs or

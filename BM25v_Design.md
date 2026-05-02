@@ -1889,6 +1889,13 @@ certificate source.
   `3840` bytes per row for GIST `960`-dimensional vectors. For that reason
   `BM25VV1` is a validation/scoring-truth option, not the default production
   scheduler optimization.
+- Track source-union probe scoring by axis. The C diagnostic now reports both
+  `vector_probe_score_evaluations` and `bm25_probe_score_evaluations` in
+  addition to total exact score evaluations. This does not change query
+  semantics; it identifies which branch caused probe work before changing the
+  scheduler. The current SciFact+BGE-M3 5k sweep is BM25-probe-heavy, so the
+  next scheduler iteration should focus on lexical-side expansion and repeated
+  probe-union rebuilds before adding more vector-side tie-breaks.
 
 ## Open Questions
 

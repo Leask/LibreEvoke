@@ -809,6 +809,8 @@ RETURNS TABLE(
     result_count int8,
     exact_rerank_count int8,
     exact_score_evaluations int8,
+    vector_probe_score_evaluations int8,
+    bm25_probe_score_evaluations int8,
     expansions int8,
     vector_source_count int8,
     bm25_source_count int8,
