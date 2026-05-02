@@ -297,6 +297,13 @@ Completed:
   phase stays effectively zero (`score_source_setup_ms` about `0.002ms`) while
   the vector source scans a bounded PQ/hIVF row prefix. This removes a hidden
   O(total rows) setup cost from the large-table source-union diagnostic.
+- Add an exact vector source fallback for source-union queries with no usable
+  lexical row source. A PQ shortlist is a useful vector candidate source in
+  hybrid mode, but it is not a certified exact vector oracle when it is the
+  only source. The fallback scans exact vector scores to build the vector
+  source prefix only for vector-only or lexical-miss cases. On the local GIST1M
+  20k fixture this changes source-union from approximate PQ-only output to
+  exact oracle parity, with `vector_source_ms` about `20.0ms`.
 
 Next:
 

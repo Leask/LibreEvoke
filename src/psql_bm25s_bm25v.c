@@ -8624,6 +8624,70 @@ psql_bm25s_bm25v_score_source_lookup(
 }
 
 static psql_bm25s_bm25v_source_order_item *
+psql_bm25s_bm25v_build_exact_vector_source_order(
+    psql_bm25s_bm25v_score_source *source,
+    const uint8_t *doc_ids,
+    uint64_t max_items,
+    uint64_t *source_count_out,
+    uint64_t *count_out
+)
+{
+    psql_bm25s_bm25v_source_order_item *order;
+    uint64_t order_limit;
+    uint64_t order_bytes;
+    size_t order_count = 0;
+
+    *source_count_out = source->score_count;
+    order_limit = Min(max_items, source->score_count);
+    if (order_limit == 0)
+    {
+        *count_out = 0;
+        return NULL;
+    }
+    if (!psql_bm25s_bm25v_mul_u64(
+            order_limit,
+            sizeof(*order),
+            &order_bytes))
+    {
+        ereport(ERROR, (errmsg("BM25v exact vector source order overflows")));
+    }
+    order = palloc(psql_bm25s_bm25v_alloc_size(
+        order_bytes,
+        "BM25v exact vector source order"
+    ));
+    for (uint64_t row = 0; row < source->score_count; row++)
+    {
+        float score = psql_bm25s_bm25v_score_source_lookup(source, row);
+
+        if (!isfinite(score))
+        {
+            continue;
+        }
+        psql_bm25s_bm25v_source_heap_offer(
+            order,
+            &order_count,
+            (size_t) order_limit,
+            (psql_bm25s_bm25v_source_order_item) {
+                .row = row,
+                .doc_id = psql_bm25s_bm25v_read_u64_le(
+                    doc_ids + row * sizeof(uint64_t)
+                ),
+                .value = score,
+            },
+            false
+        );
+    }
+    qsort(
+        order,
+        order_count,
+        sizeof(*order),
+        psql_bm25s_bm25v_source_bm25_cmp
+    );
+    *count_out = order_count;
+    return order;
+}
+
+static psql_bm25s_bm25v_source_order_item *
 psql_bm25s_bm25v_build_bm25_source_order_sparse(
     psql_bm25s_bm25v_score_source *source,
     const uint8_t *doc_ids,
@@ -13222,6 +13286,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
     double bm25_source_ms = 0.0;
     double score_source_setup_ms = 0.0;
     double adaptive_ms = 0.0;
+    bool use_exact_vector_source;
     instr_time phase_start;
 
     if (k <= 0)
@@ -13341,27 +13406,46 @@ psql_bm25s_bm25v_index_query_source_union_result(
     );
     score_source_setup_ms = collect_timing ?
         psql_bm25s_bm25v_elapsed_ms(phase_start) : 0.0;
+    use_exact_vector_source =
+        score_source.lexical_row_query_count == 0 && vector_weight > 0.0f;
     if (vector_weight > 0.0f)
     {
         if (collect_timing)
         {
             INSTR_TIME_SET_CURRENT(phase_start);
         }
-        vector_order = psql_bm25s_bm25v_build_vector_pq_order(
-            indexRelation,
-            &directory,
-            &segment,
-            query,
-            query_labels,
-            query_label_count,
-            doc_ids,
-            max_source_prefix,
-            &vector_source_count,
-            &vector_order_count,
-            &vector_scanned_rows,
-            &vector_scan_ranges,
-            &vector_label_matched_ranges
-        );
+        if (use_exact_vector_source)
+        {
+            vector_order =
+                psql_bm25s_bm25v_build_exact_vector_source_order(
+                    &score_source,
+                    doc_ids,
+                    max_source_prefix,
+                    &vector_source_count,
+                    &vector_order_count
+                );
+            vector_scanned_rows = segment.base_records;
+            vector_scan_ranges = 0;
+            vector_label_matched_ranges = 0;
+        }
+        else
+        {
+            vector_order = psql_bm25s_bm25v_build_vector_pq_order(
+                indexRelation,
+                &directory,
+                &segment,
+                query,
+                query_labels,
+                query_label_count,
+                doc_ids,
+                max_source_prefix,
+                &vector_source_count,
+                &vector_order_count,
+                &vector_scanned_rows,
+                &vector_scan_ranges,
+                &vector_label_matched_ranges
+            );
+        }
         vector_source_ms = collect_timing ?
             psql_bm25s_bm25v_elapsed_ms(phase_start) : 0.0;
     }

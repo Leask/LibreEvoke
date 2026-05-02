@@ -1273,11 +1273,14 @@ Recommended deliverables:
     final-union scoring. Fused lexical-row paths may still materialize dense
     vector scores when their thresholds make that profitable, but source-union
     skips full precompute and computes exact vector scores only for rows in the
-    final candidate union. A local GIST1M 20k source-union diagnostic reports
-    `score_source_setup_ms` about `0.002ms`, `vector_scanned_rows=1280`, and
-    `exact_rerank_count=80`; this validates the intended large-generation
-    shape even though the pure-vector shortlist itself remains an approximate
-    source and does not claim exact GIST top-k recall (implemented)
+    final candidate union. Hybrid SciFact+BGE-M3 5k remains on the bounded
+    PQ/hIVF source path with `vector_scanned_rows=1280` and exact oracle parity.
+    Vector-only or lexical-miss queries now fall back to an exact vector source
+    scan because PQ shortlist alone is not a certified source. A local GIST1M
+    20k source-union diagnostic reports exact oracle parity with
+    `vector_scanned_rows=20000`, `vector_source_ms` about `20.0ms`, and
+    `exact_rerank_count=10`; this is slower but correct for the no-lexical
+    boundary (implemented)
 
 The first benchmark should prove:
 

@@ -1572,6 +1572,13 @@ certificate source.
   final rerank set. This preserves the intended source-union shape on large
   generations: source materialization may be approximate, but final scoring is
   restricted to the candidate union rather than total generation rows.
+- Treat a missing lexical source as a correctness boundary. If source-union
+  has no usable BM25 row postings for the query, the vector source is the only
+  source and a PQ shortlist cannot be treated as an exact oracle. The current
+  PostgreSQL diagnostic therefore falls back to an exact vector source scan for
+  vector-only or lexical-miss queries. Hybrid queries keep the bounded PQ/hIVF
+  source because the lexical source remains available and the source-union
+  contract can evaluate recall against the fused oracle.
 - Reject simple query-label-first scheduling in the PostgreSQL fused path.
   Moving query-label matched shards ahead of other shards while preserving
   exactness requires separating pop priority from the global max-upper
