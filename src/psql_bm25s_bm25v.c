@@ -449,6 +449,10 @@ typedef struct psql_bm25s_bm25v_source_union_result
     float final_bm25_multiplier;
     uint64_t vector_source_count;
     uint64_t bm25_source_count;
+    uint64_t vector_scanned_rows;
+    uint64_t vector_scan_ranges;
+    uint64_t vector_label_matched_ranges;
+    uint64_t bm25_touched_rows;
     uint64_t vector_candidate_count;
     uint64_t bm25_candidate_count;
     uint64_t union_candidate_count;
@@ -4065,7 +4069,8 @@ psql_bm25s_bm25v_build_vector_pq_scan_ranges(
     int query_label_count,
     uint64_t target_rows,
     uint64_t *range_count_out,
-    uint64_t *selected_rows_out
+    uint64_t *selected_rows_out,
+    uint64_t *label_matched_range_count_out
 )
 {
     psql_bm25s_bm25v_source_scan_range *scan_ranges = NULL;
@@ -4081,6 +4086,7 @@ psql_bm25s_bm25v_build_vector_pq_scan_ranges(
 
     *range_count_out = 0;
     *selected_rows_out = 0;
+    *label_matched_range_count_out = 0;
     if (target_rows >= segment->base_records ||
         !psql_bm25s_bm25v_has_shard_forest_metadata(segment))
     {
@@ -4224,6 +4230,10 @@ psql_bm25s_bm25v_build_vector_pq_scan_ranges(
             scan_ranges[range_index].row_count = remaining;
         }
         selected_rows += scan_ranges[range_index].row_count;
+        if (scan_ranges[range_index].query_label_match)
+        {
+            (*label_matched_range_count_out)++;
+        }
         selected_count++;
     }
     if (selected_count == 0 || selected_rows == 0)
@@ -7301,7 +7311,10 @@ psql_bm25s_bm25v_build_vector_pq_order(
     const uint8_t *doc_ids,
     uint64_t max_items,
     uint64_t *source_count_out,
-    uint64_t *count_out
+    uint64_t *count_out,
+    uint64_t *scanned_rows_out,
+    uint64_t *scan_ranges_out,
+    uint64_t *label_matched_ranges_out
 )
 {
     psql_bm25s_bm25v_vector_pq_source source;
@@ -7321,6 +7334,9 @@ psql_bm25s_bm25v_build_vector_pq_order(
         segment
     );
     *source_count_out = segment->base_records;
+    *scanned_rows_out = segment->base_records;
+    *scan_ranges_out = 0;
+    *label_matched_ranges_out = 0;
     order_limit = Min(max_items, segment->base_records);
     if (order_limit == 0)
     {
@@ -7333,6 +7349,9 @@ psql_bm25s_bm25v_build_vector_pq_order(
             sizeof(*order),
             &order_bytes))
     {
+        *scanned_rows_out = 0;
+        *scan_ranges_out = 0;
+        *label_matched_ranges_out = 0;
         psql_bm25s_bm25v_vector_pq_source_finish(&source);
         ereport(ERROR, (errmsg("BM25v source-union vector order overflows")));
     }
@@ -7353,10 +7372,13 @@ psql_bm25s_bm25v_build_vector_pq_order(
         query_label_count,
         scan_budget,
         &scan_range_count,
-        &selected_scan_rows
+        &selected_scan_rows,
+        label_matched_ranges_out
     );
     if (scan_ranges != NULL)
     {
+        *scanned_rows_out = selected_scan_rows;
+        *scan_ranges_out = scan_range_count;
         for (uint64_t range_index = 0; range_index < scan_range_count;
             range_index++)
         {
@@ -13179,8 +13201,12 @@ psql_bm25s_bm25v_index_query_source_union_result(
     uint64_t score_cache_bytes;
     uint64_t vector_source_count = 0;
     uint64_t vector_order_count = 0;
+    uint64_t vector_scanned_rows = 0;
+    uint64_t vector_scan_ranges = 0;
+    uint64_t vector_label_matched_ranges = 0;
     uint64_t bm25_source_count = 0;
     uint64_t bm25_order_count = 0;
+    uint64_t bm25_touched_rows = 0;
     uint64_t max_source_prefix;
     uint64_t score_evaluations = 0;
     uint64_t expansions = 0;
@@ -13325,7 +13351,10 @@ psql_bm25s_bm25v_index_query_source_union_result(
             doc_ids,
             max_source_prefix,
             &vector_source_count,
-            &vector_order_count
+            &vector_order_count,
+            &vector_scanned_rows,
+            &vector_scan_ranges,
+            &vector_label_matched_ranges
         );
         vector_source_ms = collect_timing ?
             psql_bm25s_bm25v_elapsed_ms(phase_start) : 0.0;
@@ -13343,6 +13372,8 @@ psql_bm25s_bm25v_index_query_source_union_result(
             &bm25_source_count,
             &bm25_order_count
         );
+        bm25_touched_rows = score_source.lexical_row_touched_rows != NULL ?
+            score_source.lexical_row_touched_row_count : bm25_source_count;
         bm25_source_ms = collect_timing ?
             psql_bm25s_bm25v_elapsed_ms(phase_start) : 0.0;
     }
@@ -13465,6 +13496,10 @@ psql_bm25s_bm25v_index_query_source_union_result(
     result->final_bm25_multiplier = current_bm25_multiplier;
     result->vector_source_count = vector_source_count;
     result->bm25_source_count = bm25_source_count;
+    result->vector_scanned_rows = vector_scanned_rows;
+    result->vector_scan_ranges = vector_scan_ranges;
+    result->vector_label_matched_ranges = vector_label_matched_ranges;
+    result->bm25_touched_rows = bm25_touched_rows;
     result->vector_candidate_count = final_probe->vector_candidate_count;
     result->bm25_candidate_count = final_probe->bm25_candidate_count;
     result->union_candidate_count = final_probe->union_candidate_count;
@@ -13652,8 +13687,8 @@ psql_bm25s_bm25v_index_query_source_union_explain(PG_FUNCTION_ARGS)
     state = funcctx->user_fctx;
     if (!state->returned)
     {
-        Datum values[18];
-        bool nulls[18] = {false};
+        Datum values[22];
+        bool nulls[22] = {false};
         HeapTuple tuple;
         psql_bm25s_bm25v_source_union_result *result = &state->result;
 
@@ -13686,25 +13721,41 @@ psql_bm25s_bm25v_index_query_source_union_explain(PG_FUNCTION_ARGS)
             "bm25_source_count"
         ));
         values[7] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->vector_scanned_rows,
+            "vector_scanned_rows"
+        ));
+        values[8] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->vector_scan_ranges,
+            "vector_scan_ranges"
+        ));
+        values[9] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->vector_label_matched_ranges,
+            "vector_label_matched_ranges"
+        ));
+        values[10] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->bm25_touched_rows,
+            "bm25_touched_rows"
+        ));
+        values[11] = Int64GetDatum(psql_bm25s_bm25v_i64(
             result->vector_candidate_count,
             "vector_candidate_count"
         ));
-        values[8] = Int64GetDatum(psql_bm25s_bm25v_i64(
+        values[12] = Int64GetDatum(psql_bm25s_bm25v_i64(
             result->bm25_candidate_count,
             "bm25_candidate_count"
         ));
-        values[9] = Int64GetDatum(psql_bm25s_bm25v_i64(
+        values[13] = Int64GetDatum(psql_bm25s_bm25v_i64(
             result->union_candidate_count,
             "union_candidate_count"
         ));
-        values[10] = Float4GetDatum(result->final_vector_multiplier);
-        values[11] = Float4GetDatum(result->final_bm25_multiplier);
-        values[12] = CStringGetTextDatum(result->stop_reason);
-        values[13] = Int32GetDatum((int32) state->payload_page_count);
-        values[14] = Float8GetDatum(result->vector_source_ms);
-        values[15] = Float8GetDatum(result->bm25_source_ms);
-        values[16] = Float8GetDatum(result->score_source_setup_ms);
-        values[17] = Float8GetDatum(result->adaptive_ms);
+        values[14] = Float4GetDatum(result->final_vector_multiplier);
+        values[15] = Float4GetDatum(result->final_bm25_multiplier);
+        values[16] = CStringGetTextDatum(result->stop_reason);
+        values[17] = Int32GetDatum((int32) state->payload_page_count);
+        values[18] = Float8GetDatum(result->vector_source_ms);
+        values[19] = Float8GetDatum(result->bm25_source_ms);
+        values[20] = Float8GetDatum(result->score_source_setup_ms);
+        values[21] = Float8GetDatum(result->adaptive_ms);
 
         state->returned = true;
         tuple = heap_form_tuple(funcctx->tuple_desc, values, nulls);

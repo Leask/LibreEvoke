@@ -319,7 +319,10 @@ Current implementation status:
   while building dense `BM25VR2` scores, so source-order generation does not
   scan untouched dense rows. Exactness is still enforced by
   `scripts/benchmark_bm25v_source_union_contract.py`; this PostgreSQL benchmark
-  is used to track SQL/C bridge cost and telemetry;
+  is used to track SQL/C bridge cost and telemetry. The source-union explain
+  output includes shortlist counters such as vector scanned rows, vector scan
+  ranges, label-matched vector ranges, and BM25 touched rows so scheduler
+  changes can be evaluated without guessing;
 - `scripts/benchmark_bm25v_postgres_segment.py` can now run the same
   index-relation fused-frontier diagnostic with `--index-fused-diagnostic`.
   This flag does not change the default L2 benchmark path. It derives exact
