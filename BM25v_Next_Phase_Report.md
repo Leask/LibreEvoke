@@ -357,6 +357,17 @@ Completed:
   they actually touch. A 10-query SciFact 5k sweep preserves exact parity and
   reduces `lexical_metadata_ms` from about `0.188` to `0.052`; aggregate
   `score_source_setup_ms` falls from about `0.437` to `0.303`.
+- Add finer lexical posting-decode telemetry and replace per-posting cached
+  reads with contiguous per-posting-list payload copies. Telemetry showed the
+  hot path was not page misses or cross-page fallback: the 10-query SciFact 5k
+  sweep averaged about `14.8k` decoded postings and `29.7k` cached-reader hits
+  per query. The decoder now copies each selected posting list through the same
+  payload-page cache and then decodes varints and `float4` scores from a local
+  contiguous buffer. A 10-query / 10-repeat SciFact 5k sweep keeps
+  `all_exact=true`; mean source-union latency is about `2.475ms`,
+  `score_source_setup_ms` falls to about `0.163ms`, `lexical_decode_ms` falls
+  to about `0.073ms`, `payload_cache_misses` remains about `24.9`, and
+  cached-reader hits are reduced to near zero.
 
 Next:
 

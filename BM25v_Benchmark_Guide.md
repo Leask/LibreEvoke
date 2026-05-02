@@ -1331,6 +1331,17 @@ Recommended deliverables:
     10-query sweep, exact parity stays true, `lexical_metadata_ms` drops from
     about `0.188` to `0.052`, and `score_source_setup_ms` drops from about
     `0.437` to `0.303` (implemented)
+75. Contiguous BM25VR2 posting-list decode: source-union explain output now
+    includes selected posting-list count, decoded posting count, decoded
+    payload bytes, allocation time, payload-copy time, and payload page-cache
+    hit/miss counters. The first telemetry sweep showed
+    that decode cost came from per-posting cached-reader calls rather than
+    page misses. The decoder now copies each selected posting list once through
+    the payload-page cache and decodes from a local contiguous buffer. On the
+    local 10-query SciFact 5k sweep with 10 timed repeats per query, exact
+    parity stays true, mean source-union latency is about `2.475ms`,
+    `score_source_setup_ms` is about `0.163ms`, and `lexical_decode_ms` is
+    about `0.073ms` (implemented)
 
 The first benchmark should prove:
 

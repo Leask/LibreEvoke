@@ -477,6 +477,13 @@ typedef struct psql_bm25s_bm25v_source_union_result
     double score_source_lexical_lookup_ms;
     double score_source_lexical_decode_ms;
     double score_source_lexical_dense_build_ms;
+    double score_source_lexical_decode_alloc_ms;
+    double score_source_lexical_decode_payload_copy_ms;
+    uint64_t score_source_lexical_decode_posting_lists;
+    uint64_t score_source_lexical_decode_postings;
+    uint64_t score_source_lexical_decode_payload_bytes;
+    uint64_t score_source_payload_cache_hits;
+    uint64_t score_source_payload_cache_misses;
     const char *stop_reason;
 } psql_bm25s_bm25v_source_union_result;
 
@@ -552,6 +559,14 @@ typedef struct psql_bm25s_bm25v_score_source
     double lexical_lookup_ms;
     double lexical_decode_ms;
     double lexical_dense_build_ms;
+    double lexical_decode_alloc_ms;
+    double lexical_decode_payload_copy_ms;
+    uint64_t lexical_decode_posting_lists;
+    uint64_t lexical_decode_postings;
+    uint64_t lexical_decode_payload_bytes;
+    uint64_t payload_cache_hits;
+    uint64_t payload_cache_misses;
+    bool collect_decode_telemetry;
 } psql_bm25s_bm25v_score_source;
 
 static void
@@ -2149,7 +2164,8 @@ psql_bm25s_bm25v_lexical_upper_find_label(
     uint64_t labels_bytes,
     const char *label,
     uint64_t *posting_offset_out,
-    uint64_t *posting_count_out
+    uint64_t *posting_count_out,
+    uint64_t *record_index_out
 )
 {
     uint64_t low = 0;
@@ -2185,6 +2201,10 @@ psql_bm25s_bm25v_lexical_upper_find_label(
             *posting_count_out = psql_bm25s_bm25v_read_u64_le(
                 metadata + record_offset + 24
             );
+            if (record_index_out != NULL)
+            {
+                *record_index_out = mid;
+            }
             return true;
         }
         if (cmp < 0)
@@ -6925,7 +6945,8 @@ psql_bm25s_bm25v_apply_lexical_upper_label(
             labels_bytes,
             label,
             &posting_offset,
-            &posting_count))
+            &posting_count,
+            NULL))
     {
         return;
     }
@@ -7699,6 +7720,7 @@ static void
 psql_bm25s_bm25v_score_source_decode_lexical_row_postings(
     psql_bm25s_bm25v_score_source *source,
     uint64_t posting_offset,
+    uint64_t posting_end_offset,
     uint64_t posting_count,
     float field_weight,
     psql_bm25s_bm25v_lexical_row_query_posting *query
@@ -7758,6 +7780,7 @@ psql_bm25s_bm25v_score_source_init_lexical_row_vector(
     source->kind = PSQL_BM25S_BM25V_SCORE_SOURCE_LEXICAL_ROW_VECTOR;
     source->bm25_weight = bm25_weight;
     source->bm25_pivot = bm25_pivot;
+    source->collect_decode_telemetry = collect_timing;
 
     if (build_vector_dense_scores)
     {
@@ -7861,7 +7884,9 @@ psql_bm25s_bm25v_score_source_init_lexical_row_vector(
         for (int field_index = 0; field_index < field_count; field_index++)
         {
             uint64_t posting_offset;
+            uint64_t posting_end_offset;
             uint64_t posting_count_for_term;
+            uint64_t record_index;
             char *label;
 
             if (field_weights[field_index] == 0.0f)
@@ -7881,7 +7906,8 @@ psql_bm25s_bm25v_score_source_init_lexical_row_vector(
                     source->lexical_row_labels_bytes,
                     label,
                     &posting_offset,
-                    &posting_count_for_term))
+                    &posting_count_for_term,
+                    &record_index))
             {
                 bool merged_query = false;
 
@@ -7918,9 +7944,28 @@ psql_bm25s_bm25v_score_source_init_lexical_row_vector(
                 {
                     INSTR_TIME_SET_CURRENT(phase_start);
                 }
+                if (record_index + 1 < field_term_count)
+                {
+                    uint64_t next_record_offset =
+                        PSQL_BM25S_BM25V_LEXICAL_ROW_HEADER_BYTES +
+                        (record_index + 1) *
+                        PSQL_BM25S_BM25V_LEXICAL_ROW_FIELD_TERM_BYTES;
+
+                    posting_end_offset = psql_bm25s_bm25v_read_u64_le(
+                        source->lexical_row_metadata +
+                            next_record_offset + 16
+                    );
+                }
+                else
+                {
+                    posting_end_offset =
+                        source->lexical_row_postings_global_end -
+                        source->lexical_row_postings_global_offset;
+                }
                 psql_bm25s_bm25v_score_source_decode_lexical_row_postings(
                     source,
                     posting_offset,
+                    posting_end_offset,
                     posting_count_for_term,
                     field_weights[field_index],
                     source->lexical_row_queries +
@@ -8090,29 +8135,35 @@ psql_bm25s_bm25v_score_source_get_payload_page(
     if (!source->has_cached_pages[cache_slot] ||
         source->cached_page_indexes[cache_slot] != page_index)
     {
+        if (source->collect_decode_telemetry)
+        {
+            source->payload_cache_misses++;
+        }
         psql_bm25s_bm25v_score_source_load_payload_page(
             source,
             page_index,
             cache_slot
         );
     }
+    else if (source->collect_decode_telemetry)
+    {
+        source->payload_cache_hits++;
+    }
     *used_bytes_out = source->cached_page_used_bytes[cache_slot];
     return source->cached_payload_pages[cache_slot];
 }
 
-static void
-psql_bm25s_bm25v_score_source_read_cached(
+static uint8_t *
+psql_bm25s_bm25v_score_source_read_cached_alloc(
     psql_bm25s_bm25v_score_source *source,
     uint64_t offset,
     uint64_t length,
-    void *dest
+    const char *label
 )
 {
     Size payload_capacity = psql_bm25s_bm25v_payload_capacity();
-    uint64_t page_index;
-    uint64_t page_offset;
-    uint64_t page_used_bytes;
-    const uint8_t *payload_page;
+    uint8_t *data;
+    uint64_t copied = 0;
 
     if (!psql_bm25s_bm25v_range_valid(
             source->directory->segment_total_bytes,
@@ -8121,83 +8172,44 @@ psql_bm25s_bm25v_score_source_read_cached(
     {
         ereport(ERROR, (errmsg("BM25v score source range is outside segment")));
     }
-    if (length == 0)
+    data = palloc(psql_bm25s_bm25v_alloc_size(length, label));
+    while (copied < length)
     {
-        return;
-    }
-    page_index = offset / payload_capacity;
-    page_offset = offset % payload_capacity;
-    if (page_offset + length > payload_capacity)
-    {
-        psql_bm25s_bm25v_read_index_range(
-            source->indexRelation,
-            source->directory,
-            offset,
-            length,
-            dest
-        );
-        return;
-    }
-    payload_page = psql_bm25s_bm25v_score_source_get_payload_page(
-        source,
-        page_index,
-        &page_used_bytes
-    );
-    if (page_offset + length > page_used_bytes)
-    {
-        ereport(ERROR, (errmsg("BM25v score source range exceeds page")));
-    }
-    memcpy(dest, payload_page + page_offset, length);
-}
-
-static uint64_t
-psql_bm25s_bm25v_score_source_read_uvarint(
-    psql_bm25s_bm25v_score_source *source,
-    uint64_t *offset_inout,
-    uint64_t limit
-)
-{
-    uint64_t value = 0;
-    int shift = 0;
-
-    for (;;)
-    {
-        uint8_t byte;
+        uint64_t current_offset = offset + copied;
+        uint64_t page_index = current_offset / payload_capacity;
+        uint64_t page_offset = current_offset % payload_capacity;
+        uint64_t page_used_bytes;
+        uint64_t available;
+        uint64_t remaining = length - copied;
         uint64_t chunk;
+        const uint8_t *payload_page =
+            psql_bm25s_bm25v_score_source_get_payload_page(
+                source,
+                page_index,
+                &page_used_bytes
+            );
 
-        if (*offset_inout >= limit)
+        if (page_offset >= page_used_bytes)
         {
-            ereport(ERROR, (errmsg("truncated BM25v lexical row varint")));
+            ereport(ERROR, (errmsg("BM25v score source range exceeds page")));
         }
-        psql_bm25s_bm25v_score_source_read_cached(
-            source,
-            *offset_inout,
-            sizeof(byte),
-            &byte
-        );
-        *offset_inout += sizeof(byte);
-        chunk = (uint64_t) (byte & UINT8_C(0x7f));
-        if (shift == 63 && chunk > 1)
+        available = page_used_bytes - page_offset;
+        chunk = Min(remaining, available);
+        if (chunk == 0)
         {
-            ereport(ERROR, (errmsg("BM25v lexical row varint is too large")));
+            ereport(ERROR, (errmsg("BM25v score source range is empty")));
         }
-        value |= chunk << shift;
-        if ((byte & UINT8_C(0x80)) == 0)
-        {
-            return value;
-        }
-        shift += 7;
-        if (shift >= 64)
-        {
-            ereport(ERROR, (errmsg("BM25v lexical row varint is too large")));
-        }
+        memcpy(data + copied, payload_page + page_offset, chunk);
+        copied += chunk;
     }
+    return data;
 }
 
 static void
 psql_bm25s_bm25v_score_source_decode_lexical_row_postings(
     psql_bm25s_bm25v_score_source *source,
     uint64_t posting_offset,
+    uint64_t posting_end_offset,
     uint64_t posting_count,
     float field_weight,
     psql_bm25s_bm25v_lexical_row_query_posting *query
@@ -8205,9 +8217,13 @@ psql_bm25s_bm25v_score_source_decode_lexical_row_postings(
 {
     uint64_t row_bytes;
     uint64_t score_bytes;
-    uint64_t payload_offset;
+    uint64_t payload_global_offset;
+    uint64_t posting_bytes;
+    uint64_t payload_pos = 0;
     uint64_t previous_row_id = 0;
     bool have_previous_row = false;
+    uint8_t *payload;
+    instr_time phase_start;
 
     query->posting_offset = posting_offset;
     query->posting_count = posting_count;
@@ -8224,13 +8240,28 @@ psql_bm25s_bm25v_score_source_decode_lexical_row_postings(
         !psql_bm25s_bm25v_add_u64(
             source->lexical_row_postings_global_offset,
             posting_offset,
-            &payload_offset))
+            &payload_global_offset))
     {
         ereport(ERROR, (errmsg("BM25v lexical row range overflows")));
     }
-    if (payload_offset > source->lexical_row_postings_global_end)
+    if (posting_end_offset < posting_offset ||
+        !psql_bm25s_bm25v_add_u64(
+            source->lexical_row_postings_global_offset,
+            posting_end_offset,
+            &posting_bytes) ||
+        posting_bytes > source->lexical_row_postings_global_end ||
+        payload_global_offset > source->lexical_row_postings_global_end)
     {
         ereport(ERROR, (errmsg("BM25v lexical row range is invalid")));
+    }
+    posting_bytes -= payload_global_offset;
+    if (posting_bytes == 0)
+    {
+        ereport(ERROR, (errmsg("BM25v lexical row payload is empty")));
+    }
+    if (source->collect_decode_telemetry)
+    {
+        INSTR_TIME_SET_CURRENT(phase_start);
     }
     query->row_ids = palloc(psql_bm25s_bm25v_alloc_size(
         row_bytes,
@@ -8240,22 +8271,42 @@ psql_bm25s_bm25v_score_source_decode_lexical_row_postings(
         score_bytes,
         "lexical row scores"
     ));
+    if (source->collect_decode_telemetry)
+    {
+        source->lexical_decode_alloc_ms +=
+            psql_bm25s_bm25v_elapsed_ms(phase_start);
+    }
+    if (source->collect_decode_telemetry)
+    {
+        INSTR_TIME_SET_CURRENT(phase_start);
+    }
+    payload = psql_bm25s_bm25v_score_source_read_cached_alloc(
+        source,
+        payload_global_offset,
+        posting_bytes,
+        "BM25v lexical row posting payload"
+    );
+    if (source->collect_decode_telemetry)
+    {
+        source->lexical_decode_payload_copy_ms +=
+            psql_bm25s_bm25v_elapsed_ms(phase_start);
+    }
 
     for (uint64_t index = 0; index < posting_count; index++)
     {
         uint64_t delta;
         uint64_t row_id;
-        uint8_t score_bytes_local[sizeof(float)];
         float contribution;
 
-        delta = psql_bm25s_bm25v_score_source_read_uvarint(
-            source,
-            &payload_offset,
-            source->lexical_row_postings_global_end
+        payload_pos = psql_bm25s_bm25v_read_uvarint_blob(
+            payload,
+            payload_pos,
+            posting_bytes,
+            &delta
         );
         if (!psql_bm25s_bm25v_range_valid(
-                source->lexical_row_postings_global_end,
-                payload_offset,
+                posting_bytes,
+                payload_pos,
                 sizeof(float)))
         {
             ereport(
@@ -8263,14 +8314,8 @@ psql_bm25s_bm25v_score_source_decode_lexical_row_postings(
                 (errmsg("BM25v lexical row contribution is truncated"))
             );
         }
-        psql_bm25s_bm25v_score_source_read_cached(
-            source,
-            payload_offset,
-            sizeof(float),
-            score_bytes_local
-        );
-        payload_offset += sizeof(float);
-        contribution = psql_bm25s_bm25v_read_f32_le(score_bytes_local);
+        contribution = psql_bm25s_bm25v_read_f32_le(payload + payload_pos);
+        payload_pos += sizeof(float);
         if (have_previous_row)
         {
             if (!psql_bm25s_bm25v_add_u64(previous_row_id, delta, &row_id))
@@ -8299,6 +8344,17 @@ psql_bm25s_bm25v_score_source_decode_lexical_row_postings(
         previous_row_id = row_id;
         have_previous_row = true;
     }
+    if (source->collect_decode_telemetry)
+    {
+        source->lexical_decode_posting_lists++;
+        source->lexical_decode_postings += posting_count;
+        source->lexical_decode_payload_bytes += payload_pos;
+    }
+    if (payload_pos != posting_bytes)
+    {
+        ereport(ERROR, (errmsg("BM25v lexical row payload has trailing data")));
+    }
+    pfree(payload);
 }
 
 static void
@@ -13892,6 +13948,19 @@ psql_bm25s_bm25v_index_query_source_union_result(
     result->score_source_lexical_decode_ms = score_source.lexical_decode_ms;
     result->score_source_lexical_dense_build_ms =
         score_source.lexical_dense_build_ms;
+    result->score_source_lexical_decode_alloc_ms =
+        score_source.lexical_decode_alloc_ms;
+    result->score_source_lexical_decode_payload_copy_ms =
+        score_source.lexical_decode_payload_copy_ms;
+    result->score_source_lexical_decode_posting_lists =
+        score_source.lexical_decode_posting_lists;
+    result->score_source_lexical_decode_postings =
+        score_source.lexical_decode_postings;
+    result->score_source_lexical_decode_payload_bytes =
+        score_source.lexical_decode_payload_bytes;
+    result->score_source_payload_cache_hits = score_source.payload_cache_hits;
+    result->score_source_payload_cache_misses =
+        score_source.payload_cache_misses;
     result->stop_reason = stop_reason;
     final_probe->candidates = NULL;
     psql_bm25s_bm25v_source_union_probe_free(final_probe);
@@ -14069,8 +14138,8 @@ psql_bm25s_bm25v_index_query_source_union_explain(PG_FUNCTION_ARGS)
     state = funcctx->user_fctx;
     if (!state->returned)
     {
-        Datum values[29];
-        bool nulls[29] = {false};
+        Datum values[36];
+        bool nulls[36] = {false};
         HeapTuple tuple;
         psql_bm25s_bm25v_source_union_result *result = &state->result;
 
@@ -14155,6 +14224,32 @@ psql_bm25s_bm25v_index_query_source_union_explain(PG_FUNCTION_ARGS)
         values[28] = Float8GetDatum(
             result->score_source_lexical_dense_build_ms
         );
+        values[29] = Float8GetDatum(
+            result->score_source_lexical_decode_alloc_ms
+        );
+        values[30] = Float8GetDatum(
+            result->score_source_lexical_decode_payload_copy_ms
+        );
+        values[31] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->score_source_lexical_decode_posting_lists,
+            "score_source_lexical_decode_posting_lists"
+        ));
+        values[32] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->score_source_lexical_decode_postings,
+            "score_source_lexical_decode_postings"
+        ));
+        values[33] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->score_source_lexical_decode_payload_bytes,
+            "score_source_lexical_decode_payload_bytes"
+        ));
+        values[34] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->score_source_payload_cache_hits,
+            "score_source_payload_cache_hits"
+        ));
+        values[35] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->score_source_payload_cache_misses,
+            "score_source_payload_cache_misses"
+        ));
 
         state->returned = true;
         tuple = heap_form_tuple(funcctx->tuple_desc, values, nulls);

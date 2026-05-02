@@ -2113,6 +2113,16 @@ def source_union_summary(
                 'lexical_decode': float(explain[27]),
                 'lexical_dense_build': float(explain[28]),
             }
+        if len(explain) >= 36:
+            summary['score_source_lexical_decode_detail'] = {
+                'alloc_ms': float(explain[29]),
+                'payload_copy_ms': float(explain[30]),
+                'posting_lists': int(explain[31]),
+                'postings': int(explain[32]),
+                'payload_bytes': int(explain[33]),
+                'payload_cache_hits': int(explain[34]),
+                'payload_cache_misses': int(explain[35]),
+            }
         return summary
     if len(explain) >= 22:
         vector_candidate_offset = 11

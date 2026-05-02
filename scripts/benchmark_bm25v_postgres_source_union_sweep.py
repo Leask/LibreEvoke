@@ -166,6 +166,41 @@ def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
             ('source_summary', 'score_source_setup_breakdown_ms',
              'lexical_dense_build'),
         ),
+        'mean_score_source_lexical_decode_alloc_ms': metric_mean(
+            results,
+            ('source_summary', 'score_source_lexical_decode_detail',
+             'alloc_ms'),
+        ),
+        'mean_score_source_lexical_decode_payload_copy_ms': metric_mean(
+            results,
+            ('source_summary', 'score_source_lexical_decode_detail',
+             'payload_copy_ms'),
+        ),
+        'mean_score_source_lexical_decode_posting_lists': metric_mean(
+            results,
+            ('source_summary', 'score_source_lexical_decode_detail',
+             'posting_lists'),
+        ),
+        'mean_score_source_lexical_decode_postings': metric_mean(
+            results,
+            ('source_summary', 'score_source_lexical_decode_detail',
+             'postings'),
+        ),
+        'mean_score_source_lexical_decode_payload_bytes': metric_mean(
+            results,
+            ('source_summary', 'score_source_lexical_decode_detail',
+             'payload_bytes'),
+        ),
+        'mean_score_source_payload_cache_hits': metric_mean(
+            results,
+            ('source_summary', 'score_source_lexical_decode_detail',
+             'payload_cache_hits'),
+        ),
+        'mean_score_source_payload_cache_misses': metric_mean(
+            results,
+            ('source_summary', 'score_source_lexical_decode_detail',
+             'payload_cache_misses'),
+        ),
         'mean_vector_scanned_rows': metric_mean(
             results,
             ('source_summary', 'vector_scanned_rows'),

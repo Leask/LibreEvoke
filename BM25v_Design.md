@@ -1857,6 +1857,13 @@ certificate source.
   dense-build timing. Query execution treats the immutable generation-owned
   lexical row directory as trusted after header and section bounds checks, and
   validates only the labels and posting ranges it actually touches.
+- Decode selected BM25VR2 posting lists as contiguous payload slices. The
+  source-union decoder still validates row-id monotonicity and score ranges,
+  but it no longer calls the payload cache once per varint byte and once per
+  score. It resolves the selected field-term record, computes the next posting
+  offset from the immutable directory, copies that posting payload through the
+  page cache, and then decodes locally. This preserves exact BM25 row scores
+  while reducing executor overhead for query-local lexical candidates.
 
 ## Open Questions
 

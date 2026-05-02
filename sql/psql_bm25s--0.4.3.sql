@@ -833,7 +833,14 @@ RETURNS TABLE(
     score_source_lexical_metadata_ms float8,
     score_source_lexical_lookup_ms float8,
     score_source_lexical_decode_ms float8,
-    score_source_lexical_dense_build_ms float8
+    score_source_lexical_dense_build_ms float8,
+    score_source_lexical_decode_alloc_ms float8,
+    score_source_lexical_decode_payload_copy_ms float8,
+    score_source_lexical_decode_posting_lists int8,
+    score_source_lexical_decode_postings int8,
+    score_source_lexical_decode_payload_bytes int8,
+    score_source_payload_cache_hits int8,
+    score_source_payload_cache_misses int8
 )
 AS 'MODULE_PATHNAME',
    'psql_bm25s_bm25v_index_query_source_union_explain'
