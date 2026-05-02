@@ -1563,6 +1563,10 @@ certificate source.
   breakthrough is still fused source scheduling: the frontier remains dominated
   by vector upper bounds and still opens nearly every shard on the SciFact 5k
   fixture.
+- Use the same exact-L2 scoring primitive everywhere, with an ARM NEON fast path
+  when available and scalar fallback elsewhere. This keeps exact vector fallback
+  and lazy vector row-code scoring semantically identical while removing most of
+  the exact-scan cost on Apple Silicon and other ARM NEON hosts.
 - Keep source-union scoring final-union-only. The source-union executor uses
   PQ/hIVF vector prefixes and lexical posting prefixes to build a small
   candidate union, then exact-reranks only that union. It must therefore not

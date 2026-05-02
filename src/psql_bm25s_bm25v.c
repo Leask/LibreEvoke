@@ -5,6 +5,13 @@
 #include <stdint.h>
 #include <string.h>
 
+#if defined(__ARM_NEON) || defined(__ARM_NEON__)
+#include <arm_neon.h>
+#define PSQL_BM25S_BM25V_HAS_NEON 1
+#else
+#define PSQL_BM25S_BM25V_HAS_NEON 0
+#endif
+
 #include "access/amapi.h"
 #include "access/genam.h"
 #include "access/htup_details.h"
@@ -4866,6 +4873,77 @@ psql_bm25s_bm25v_label_matches(
     return false;
 }
 
+#if PSQL_BM25S_BM25V_HAS_NEON
+static float
+psql_bm25s_bm25v_horizontal_sum_f32x4(float32x4_t values)
+{
+    float32x2_t pair = vadd_f32(
+        vget_low_f32(values),
+        vget_high_f32(values)
+    );
+
+    pair = vpadd_f32(pair, pair);
+    return vget_lane_f32(pair, 0);
+}
+
+static float
+psql_bm25s_bm25v_l2_code_neon(
+    const uint8_t *code,
+    const float *mins,
+    const float *steps,
+    const float *query,
+    size_t dimensions
+)
+{
+    size_t i = 0;
+    float32x4_t acc0 = vdupq_n_f32(0.0f);
+    float32x4_t acc1 = vdupq_n_f32(0.0f);
+    float sum;
+
+    for (; i + 8 <= dimensions; i += 8)
+    {
+        uint8x8_t packed = vld1_u8(code + i);
+        uint16x8_t widened16 = vmovl_u8(packed);
+        uint32x4_t low32 = vmovl_u16(vget_low_u16(widened16));
+        uint32x4_t high32 = vmovl_u16(vget_high_u16(widened16));
+        float32x4_t low_codes = vcvtq_f32_u32(low32);
+        float32x4_t high_codes = vcvtq_f32_u32(high32);
+        float32x4_t low_rebuilt = vmlaq_f32(
+            vld1q_f32(mins + i),
+            low_codes,
+            vld1q_f32(steps + i)
+        );
+        float32x4_t high_rebuilt = vmlaq_f32(
+            vld1q_f32(mins + i + 4),
+            high_codes,
+            vld1q_f32(steps + i + 4)
+        );
+        float32x4_t low_diff = vsubq_f32(
+            low_rebuilt,
+            vld1q_f32(query + i)
+        );
+        float32x4_t high_diff = vsubq_f32(
+            high_rebuilt,
+            vld1q_f32(query + i + 4)
+        );
+
+        acc0 = vmlaq_f32(acc0, low_diff, low_diff);
+        acc1 = vmlaq_f32(acc1, high_diff, high_diff);
+    }
+
+    sum = psql_bm25s_bm25v_horizontal_sum_f32x4(vaddq_f32(acc0, acc1));
+    for (; i < dimensions; i++)
+    {
+        float rebuilt = mins[i] + ((float) code[i] * steps[i]);
+        float diff = rebuilt - query[i];
+
+        sum += diff * diff;
+    }
+
+    return sqrtf(sum);
+}
+#endif
+
 static float
 psql_bm25s_bm25v_l2_code(
     const uint8_t *code,
@@ -4875,6 +4953,15 @@ psql_bm25s_bm25v_l2_code(
     size_t dimensions
 )
 {
+#if PSQL_BM25S_BM25V_HAS_NEON
+    return psql_bm25s_bm25v_l2_code_neon(
+        code,
+        mins,
+        steps,
+        query,
+        dimensions
+    );
+#else
     size_t i;
     float sum = 0.0f;
 
@@ -4887,6 +4974,7 @@ psql_bm25s_bm25v_l2_code(
     }
 
     return sqrtf(sum);
+#endif
 }
 
 static void

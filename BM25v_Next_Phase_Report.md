@@ -306,6 +306,12 @@ Completed:
   exact oracle parity. Batched code-span reads reduce the fallback from about
   `25.3ms` mean / `20.0ms` vector-source time to about `21.8ms` mean /
   `17.6ms` vector-source time.
+- Move BM25v exact L2 code scoring onto an ARM NEON path when available, with
+  scalar fallback elsewhere. On the same GIST1M 20k vector-only source-union
+  diagnostic, the exact fallback drops to about `7.6ms` mean and `3.9ms`
+  vector-source time while preserving exact oracle parity. The SciFact+BGE-M3
+  5k hybrid source-union guard remains exact and keeps the bounded PQ/hIVF
+  source path (`vector_scanned_rows=1280`).
 
 Next:
 
