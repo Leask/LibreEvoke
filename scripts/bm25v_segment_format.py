@@ -66,6 +66,13 @@ VECTOR_PQ_METRIC_NAMES = {VECTOR_PQ_METRIC_L2: 'l2'}
 VECTOR_PQ_METRIC_CODES = {'l2': VECTOR_PQ_METRIC_L2}
 VECTOR_PQ_HEADER_FORMAT = '<8sIIIIIIIIQQQQQQ24s'
 VECTOR_PQ_HEADER_BYTES = struct.calcsize(VECTOR_PQ_HEADER_FORMAT)
+FULL_VECTOR_MAGIC = b'BM25VV1\0'
+FULL_VECTOR_VERSION = 1
+FULL_VECTOR_DTYPE_FLOAT32 = 4
+FULL_VECTOR_METRIC_L2 = 1
+FULL_VECTOR_METRIC_NAMES = {FULL_VECTOR_METRIC_L2: 'l2'}
+FULL_VECTOR_HEADER_FORMAT = '<8sIIIIIIQQQQ24s'
+FULL_VECTOR_HEADER_BYTES = struct.calcsize(FULL_VECTOR_HEADER_FORMAT)
 SECTION_DIRECTORY_MAGIC = b'BM25VD1\0'
 SECTION_DIRECTORY_VERSION = 1
 SECTION_DIRECTORY_HEADER_FORMAT = '<8sIIIIQQ24s'
@@ -664,6 +671,53 @@ class VectorPqHeader:
             'codebook_bytes': self.codebook_bytes,
             'codes_offset': self.codes_offset,
             'codes_bytes': self.codes_bytes,
+            'total_bytes': self.total_bytes,
+        }
+
+
+@dataclass(frozen=True)
+class FullVectorHeader:
+    magic: bytes
+    version: int
+    header_bytes: int
+    dimensions: int
+    dtype_bytes: int
+    metric: int
+    reserved32: int
+    row_count: int
+    vectors_offset: int
+    vectors_bytes: int
+    total_bytes: int
+    reserved: bytes = b'\0' * 24
+
+    def pack(self) -> bytes:
+        return struct.pack(
+            FULL_VECTOR_HEADER_FORMAT,
+            self.magic,
+            self.version,
+            self.header_bytes,
+            self.dimensions,
+            self.dtype_bytes,
+            self.metric,
+            self.reserved32,
+            self.row_count,
+            self.vectors_offset,
+            self.vectors_bytes,
+            self.total_bytes,
+            self.reserved,
+        )
+
+    def to_dict(self) -> dict[str, int | str]:
+        return {
+            'format': 'bm25v_full_vector_payload_v1',
+            'version': self.version,
+            'header_bytes': self.header_bytes,
+            'dimensions': self.dimensions,
+            'dtype_bytes': self.dtype_bytes,
+            'metric': FULL_VECTOR_METRIC_NAMES.get(self.metric, 'unknown'),
+            'row_count': self.row_count,
+            'vectors_offset': self.vectors_offset,
+            'vectors_bytes': self.vectors_bytes,
             'total_bytes': self.total_bytes,
         }
 
@@ -2322,6 +2376,134 @@ def validate_vector_pq_metadata_blob(
     return header
 
 
+def pack_full_vector_metadata(
+    vectors: Any,
+    metric: str = 'l2',
+) -> bytes:
+    if metric != 'l2':
+        raise ValueError('unsupported full-vector metric')
+    array = np.asarray(vectors, dtype=np.float32)
+    if array.ndim != 2:
+        raise ValueError('full-vector payload must be two-dimensional')
+    row_count = int(array.shape[0])
+    dimensions = int(array.shape[1])
+    if row_count <= 0 or dimensions <= 0:
+        raise ValueError('full-vector payload shape must be positive')
+
+    canonical = np.ascontiguousarray(array)
+    vectors_payload = canonical.tobytes()
+    vectors_offset = FULL_VECTOR_HEADER_BYTES
+    total_bytes = vectors_offset + len(vectors_payload)
+    header = FullVectorHeader(
+        magic=FULL_VECTOR_MAGIC,
+        version=FULL_VECTOR_VERSION,
+        header_bytes=FULL_VECTOR_HEADER_BYTES,
+        dimensions=dimensions,
+        dtype_bytes=FULL_VECTOR_DTYPE_FLOAT32,
+        metric=FULL_VECTOR_METRIC_L2,
+        reserved32=0,
+        row_count=row_count,
+        vectors_offset=vectors_offset,
+        vectors_bytes=len(vectors_payload),
+        total_bytes=total_bytes,
+    )
+    payload = header.pack() + vectors_payload
+    validate_full_vector_metadata_blob(payload, 0, len(payload), row_count)
+    return payload
+
+
+def unpack_full_vector_header(data: bytes, offset: int) -> FullVectorHeader:
+    if not range_is_valid(len(data), offset, FULL_VECTOR_HEADER_BYTES):
+        raise ValueError('full-vector metadata header is outside segment')
+    return FullVectorHeader(*struct.unpack(
+        FULL_VECTOR_HEADER_FORMAT,
+        data[offset:offset + FULL_VECTOR_HEADER_BYTES],
+    ))
+
+
+def validate_full_vector_metadata_blob(
+    data: bytes,
+    offset: int,
+    byte_size: int,
+    base_records: int,
+) -> FullVectorHeader:
+    header = unpack_full_vector_header(data, offset)
+    if header.magic != FULL_VECTOR_MAGIC:
+        raise ValueError('invalid full-vector metadata magic')
+    if (
+        header.version != FULL_VECTOR_VERSION or
+        header.header_bytes != FULL_VECTOR_HEADER_BYTES
+    ):
+        raise ValueError('unsupported full-vector metadata version/header')
+    if header.dtype_bytes != FULL_VECTOR_DTYPE_FLOAT32:
+        raise ValueError('full-vector metadata must use float32 payloads')
+    if header.metric not in FULL_VECTOR_METRIC_NAMES:
+        raise ValueError('unsupported full-vector metric')
+    if header.row_count != base_records:
+        raise ValueError('full-vector row count must match base records')
+    if header.dimensions <= 0:
+        raise ValueError('full-vector dimensions must be positive')
+    if header.vectors_offset != FULL_VECTOR_HEADER_BYTES:
+        raise ValueError('full-vector offsets are not canonical')
+    if header.total_bytes != byte_size:
+        raise ValueError('full-vector metadata size mismatch')
+    if header.vectors_bytes != (
+        header.row_count * header.dimensions * FULL_VECTOR_DTYPE_FLOAT32
+    ):
+        raise ValueError('full-vector payload size mismatch')
+    if header.vectors_offset + header.vectors_bytes != header.total_bytes:
+        raise ValueError('full-vector payload is not contiguous')
+    if not range_is_valid(
+        byte_size,
+        header.vectors_offset,
+        header.vectors_bytes,
+    ):
+        raise ValueError('full-vector metadata contains invalid offsets')
+    return header
+
+
+def read_full_vector_metadata_summary_from_blob(
+    data: bytes,
+    offset: int,
+    byte_size: int,
+    base_records: int,
+) -> dict[str, Any]:
+    header = validate_full_vector_metadata_blob(
+        data,
+        offset,
+        byte_size,
+        base_records,
+    )
+    payload = header.to_dict()
+    payload['offset'] = offset
+    payload['bytes'] = byte_size
+    payload['bytes_per_record'] = (
+        header.dimensions * header.dtype_bytes
+    )
+    return payload
+
+
+def read_full_vector_metadata_arrays_from_blob(
+    data: bytes,
+    offset: int,
+    byte_size: int,
+    base_records: int,
+) -> tuple[FullVectorHeader, np.ndarray]:
+    header = validate_full_vector_metadata_blob(
+        data,
+        offset,
+        byte_size,
+        base_records,
+    )
+    vectors_start = offset + header.vectors_offset
+    vectors_end = vectors_start + header.vectors_bytes
+    vectors = np.frombuffer(
+        data[vectors_start:vectors_end],
+        dtype='<f4',
+    ).reshape((header.row_count, header.dimensions))
+    return header, vectors
+
+
 def pack_score_table_metadata(
     row_scores: tuple[float, ...] | list[float],
 ) -> bytes:
@@ -2772,6 +2954,7 @@ def validate_shard_forest_metadata_extension(
     offset: int,
     header: ShardForestHeader,
     byte_size: int,
+    dimensions: int,
     base_records: int,
 ) -> tuple[int, int]:
     extension_offset = header.metadata_extension_offset
@@ -2795,6 +2978,18 @@ def validate_shard_forest_metadata_extension(
             header.total_bytes - extension_offset,
             base_records,
         )
+        return 0, 0
+    if magic == FULL_VECTOR_MAGIC:
+        full_vector_header = validate_full_vector_metadata_blob(
+            data,
+            offset + extension_offset,
+            header.total_bytes - extension_offset,
+            base_records,
+        )
+        if full_vector_header.dimensions != dimensions:
+            raise ValueError(
+                'full-vector dimensions must match segment dimensions'
+            )
         return 0, 0
 
     if magic != SECTION_DIRECTORY_MAGIC:
@@ -2848,6 +3043,17 @@ def validate_shard_forest_metadata_extension(
                 record.section_bytes,
                 base_records,
             )
+        elif record.tag == FULL_VECTOR_MAGIC:
+            full_vector_header = validate_full_vector_metadata_blob(
+                data,
+                section_offset,
+                record.section_bytes,
+                base_records,
+            )
+            if full_vector_header.dimensions != dimensions:
+                raise ValueError(
+                    'full-vector dimensions must match segment dimensions'
+                )
         else:
             raise ValueError('unsupported shard forest section tag')
 
@@ -3001,6 +3207,7 @@ def validate_shard_forest_metadata_blob(
             offset,
             header,
             byte_size,
+            dimensions,
             base_records,
         )
     elif hivf_end != header.total_bytes:
@@ -3016,6 +3223,7 @@ def pack_shard_forest_metadata(
     lexical_row_metadata: bytes = b'',
     score_table_metadata: bytes = b'',
     vector_pq_metadata: bytes = b'',
+    full_vector_metadata: bytes = b'',
 ) -> bytes:
     labels = bytearray()
     layout_metadata_payload = (
@@ -3070,9 +3278,21 @@ def pack_shard_forest_metadata(
             len(vector_pq_metadata),
             base_records,
         )
+    if full_vector_metadata:
+        validate_full_vector_metadata_blob(
+            full_vector_metadata,
+            0,
+            len(full_vector_metadata),
+            base_records,
+        )
     if (
         lexical_upper_metadata and
-        (score_table_metadata or lexical_row_metadata or vector_pq_metadata)
+        (
+            score_table_metadata or
+            lexical_row_metadata or
+            vector_pq_metadata or
+            full_vector_metadata
+        )
     ):
         metadata_extension_offset = hivf_blobs_offset + len(hivf_blobs)
         sections = [(LEXICAL_UPPER_MAGIC, lexical_upper_metadata)]
@@ -3082,6 +3302,8 @@ def pack_shard_forest_metadata(
             sections.append((SCORE_TABLE_MAGIC, score_table_metadata))
         if vector_pq_metadata:
             sections.append((VECTOR_PQ_MAGIC, vector_pq_metadata))
+        if full_vector_metadata:
+            sections.append((FULL_VECTOR_MAGIC, full_vector_metadata))
         extension_payload = pack_section_directory(
             sections,
             metadata_extension_offset,
@@ -3091,8 +3313,17 @@ def pack_shard_forest_metadata(
         extension_payload = lexical_upper_metadata
     elif vector_pq_metadata:
         metadata_extension_offset = hivf_blobs_offset + len(hivf_blobs)
+        sections = [(VECTOR_PQ_MAGIC, vector_pq_metadata)]
+        if full_vector_metadata:
+            sections.append((FULL_VECTOR_MAGIC, full_vector_metadata))
         extension_payload = pack_section_directory(
-            [(VECTOR_PQ_MAGIC, vector_pq_metadata)],
+            sections,
+            metadata_extension_offset,
+        )
+    elif full_vector_metadata:
+        metadata_extension_offset = hivf_blobs_offset + len(hivf_blobs)
+        extension_payload = pack_section_directory(
+            [(FULL_VECTOR_MAGIC, full_vector_metadata)],
             metadata_extension_offset,
         )
     total_bytes = (
@@ -3336,6 +3567,22 @@ def read_shard_forest_metadata_summary_from_path(
         metadata_start, metadata_bytes = vector_pq_section
         payload['vector_pq_metadata'] = (
             read_vector_pq_metadata_summary_from_blob(
+                data,
+                metadata_start,
+                metadata_bytes,
+                header.base_records,
+            )
+        )
+    full_vector_section = find_shard_forest_section(
+        data,
+        header.shard_forest_metadata_offset,
+        header.shard_forest_metadata_bytes,
+        FULL_VECTOR_MAGIC,
+    )
+    if full_vector_section is not None:
+        metadata_start, metadata_bytes = full_vector_section
+        payload['full_vector_metadata'] = (
+            read_full_vector_metadata_summary_from_blob(
                 data,
                 metadata_start,
                 metadata_bytes,

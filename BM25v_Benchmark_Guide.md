@@ -283,9 +283,11 @@ Current implementation status:
   per-posting-list binary-search fallback;
 - `scripts/test_bm25v_source_union_segment.py` is the segment-owned Python
   source-union oracle smoke. It writes `BM25VP1` PQ codebooks/codes and
-  `BM25VR2` lexical row postings into a segment, decodes both sections, and
-  verifies that decoded PQ ADC order, decoded BM25 posting order, and final
-  source-union top-k match the in-memory benchmark sources;
+  `BM25VR2` lexical row postings into a segment. It can also attach optional
+  `BM25VV1` row-major `float4` vectors. The smoke decodes these sections and
+  verifies that decoded PQ ADC order, decoded BM25 posting order, optional
+  full-vector payload, and final source-union top-k match the in-memory
+  benchmark sources;
 - `scripts/test_bm25v_vector_pq_diag.py` is the C reader parity smoke for
   `BM25VP1`. It compiles `scripts/bm25v_vector_pq_diag.c`, runs it against the
   same segment-owned metadata, and asserts that C PQ ADC top-k rows, doc ids,
@@ -325,7 +327,11 @@ Current implementation status:
   is used to track SQL/C bridge cost and telemetry. The source-union explain
   output includes shortlist counters such as vector scanned rows, vector scan
   ranges, label-matched vector ranges, and BM25 touched rows so scheduler
-  changes can be evaluated without guessing;
+  changes can be evaluated without guessing. Add
+  `--index-source-union-full-vector-rerank` when the benchmark must store
+  `BM25VV1` and compare C scoring against original fixture vectors instead of
+  generation-owned quantized vector codes. This option is intentionally not the
+  default because it stores `dimensions * 4` extra bytes per row;
 - `scripts/benchmark_bm25v_postgres_segment.py` can now run the same
   index-relation fused-frontier diagnostic with `--index-fused-diagnostic`.
   This flag does not change the default L2 benchmark path. It derives exact
@@ -1313,7 +1319,11 @@ Recommended deliverables:
     `scripts/benchmark_bm25v_postgres_source_union_sweep.py` to run the
     single-query PostgreSQL segment benchmark across multiple query indices and
     aggregate source-union exactness, mean latency, phase timings, materialized
-    source order counts, scan ranges, and score evaluations. A local
+    source order counts, scan ranges, score evaluations, and probe score
+    overhead. `mean_probe_score_overhead` is
+    `exact_score_evaluations - exact_rerank_count`; it measures exact scores
+    paid only for adaptive branch probes and not retained in the final union.
+    A local
     two-query SciFact 5k smoke reports `all_exact=true`,
     `mean_ms=2.31`, `mean_vector_source_ms=0.285`,
     `mean_score_source_setup_ms=0.267`, `mean_vector_scanned_rows=1024`, and
@@ -1356,6 +1366,33 @@ Recommended deliverables:
     5k/20k scaling confirms the no-lexical fallback scans all rows and should
     stay a correctness fallback, not the future vector-only accelerator
     (implemented)
+77. Optional source-union full-vector payload: `BM25VV1` stores row-major
+    `float4` vectors in segment row order and lets the PostgreSQL/C bridge use
+    original vectors for source-union scoring truth. Enable it with
+    `--index-source-union-full-vector-rerank` together with
+    `--index-source-union-diagnostic`. A 500-document BEIR+BGE-M3 full-window
+    sweep over query indices `0-9` reports `10/10` full-oracle exact matches on
+    SciFact, FiQA, SciDocs, and Quora. The local GIST fixture currently has
+    `5000` documents; a GIST 5k query-index `0-4` sweep reports `5/5`
+    full-oracle exact matches with mean latency about `7.99ms`, mean vector
+    source time about `5.81ms`, and `5000` scanned vector rows. A clustered
+    synthetic 20k zero-vector query now also reports full-oracle parity after
+    fixing the PostgreSQL segment diagnostic oracle to treat all-zero vectors
+    as valid L2 queries.
+    The storage cost is explicit: `512` bytes per row for the 128-dimensional
+    synthetic smoke, `3840` bytes per row for GIST 960-dimensional vectors, and
+    `4096` bytes per row for BGE-M3 1024-dimensional vectors. This mode is a
+    scoring-truth guardrail, not the default production source scheduler
+    (implemented)
+78. Adaptive probe overhead telemetry: the PostgreSQL source-union sweep now
+    reports `mean_probe_score_overhead`, computed as
+    `exact_score_evaluations - exact_rerank_count`. This separates final-union
+    scoring from branch-probe scoring. On a local SciFact+BGE-M3 5k
+    query-index `0-4` sweep, exactness stays `5/5`; mean exact rerank count is
+    about `23.2`, mean exact score evaluations are about `46.0`, and mean
+    probe score overhead is about `22.8`. This is the next source scheduler
+    target: reduce branch-probe scoring without weakening the stable top-k
+    stop condition (implemented)
 
 The first benchmark should prove:
 

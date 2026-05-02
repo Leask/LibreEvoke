@@ -1878,6 +1878,17 @@ certificate source.
   fallback still scans all rows, so the next vector-side decision is whether to
   store a certified full-vector rerank payload or keep vector-only acceleration
   outside the source-union bridge.
+- Add an optional full-vector scoring payload for source-union truth checks.
+  `BM25VV1` stores row-major `float4` vectors in the physical segment row
+  order. When present, source-union vector scoring and vector-only exact source
+  ordering can use original vectors instead of the generation-owned quantized
+  codes. This makes the PostgreSQL/C bridge comparable to the Python full
+  vector oracle while preserving the existing quantized path when the payload
+  is absent. The cost is explicit and large: storage is `dimensions * 4` bytes
+  per row, or `4096` bytes per row for BGE-M3 `1024`-dimensional vectors and
+  `3840` bytes per row for GIST `960`-dimensional vectors. For that reason
+  `BM25VV1` is a validation/scoring-truth option, not the default production
+  scheduler optimization.
 
 ## Open Questions
 

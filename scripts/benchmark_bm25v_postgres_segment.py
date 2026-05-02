@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import platform
 import struct
@@ -253,6 +254,14 @@ def parse_args() -> argparse.Namespace:
         type=int,
         default=2,
         help='Lloyd iterations for BM25VP1 diagnostic metadata.',
+    )
+    parser.add_argument(
+        '--index-source-union-full-vector-rerank',
+        action='store_true',
+        help=(
+            'Attach BM25VV1 original float32 vectors and let source-union '
+            'final scoring use full-vector L2 when the C bridge supports it.'
+        ),
     )
     parser.add_argument(
         '--index-source-union-initial-multiplier',
@@ -570,6 +579,16 @@ def pack_vector_pq_for_records(
     return payload, pq_index.build_ms
 
 
+def pack_full_vector_for_records(
+    records: list[oracle.QuantizedVectorRecord],
+) -> bytes:
+    vectors = np.asarray(
+        [record.doc.vector for record in records],
+        dtype=np.float32,
+    )
+    return segment_format.pack_full_vector_metadata(vectors)
+
+
 def optional_shard_forest_metadata(
     generation: oracle.QuantizedVectorGeneration,
     args: argparse.Namespace,
@@ -710,6 +729,7 @@ def build_shard_forest_from_partitions(
     lexical_row_metadata = b''
     score_table_metadata = b''
     vector_pq_metadata = b''
+    full_vector_metadata = b''
     if needs_generation_fusion_metadata(args):
         ordered_records = [records[index] for index in record_order]
         stats = oracle.build_bm25_stats(
@@ -747,6 +767,16 @@ def build_shard_forest_from_partitions(
             layout_payload['vector_pq_centroid_count'] = (
                 args.index_source_union_pq_centroids
             )
+            if args.index_source_union_full_vector_rerank:
+                full_vector_metadata = pack_full_vector_for_records(
+                    ordered_records,
+                )
+                layout_payload['full_vector_metadata_bytes'] = len(
+                    full_vector_metadata
+                )
+                layout_payload['full_vector_bytes_per_record'] = (
+                    dimensions * 4
+                )
         if score_query is not None:
             score_table_metadata = segment_format.pack_score_table_metadata(
                 fused_row_scores_for_query(generation, score_query, record_order)[
@@ -764,6 +794,7 @@ def build_shard_forest_from_partitions(
         lexical_row_metadata=lexical_row_metadata,
         score_table_metadata=score_table_metadata,
         vector_pq_metadata=vector_pq_metadata,
+        full_vector_metadata=full_vector_metadata,
     )
     return ShardForestPayload(
         metadata,
@@ -878,6 +909,7 @@ def build_vector_hivf_shard_forest(
     lexical_row_metadata = b''
     score_table_metadata = b''
     vector_pq_metadata = b''
+    full_vector_metadata = b''
     if needs_generation_fusion_metadata(args):
         ordered_records = [records[index] for index in record_order]
         stats = oracle.build_bm25_stats(
@@ -915,6 +947,16 @@ def build_vector_hivf_shard_forest(
             layout_metadata['vector_pq_centroid_count'] = (
                 args.index_source_union_pq_centroids
             )
+            if args.index_source_union_full_vector_rerank:
+                full_vector_metadata = pack_full_vector_for_records(
+                    ordered_records,
+                )
+                layout_metadata['full_vector_metadata_bytes'] = len(
+                    full_vector_metadata
+                )
+                layout_metadata['full_vector_bytes_per_record'] = (
+                    dimensions * 4
+                )
         if score_query is not None:
             score_table_metadata = segment_format.pack_score_table_metadata(
                 fused_row_scores_for_query(generation, score_query, record_order)[
@@ -932,6 +974,7 @@ def build_vector_hivf_shard_forest(
         lexical_row_metadata=lexical_row_metadata,
         score_table_metadata=score_table_metadata,
         vector_pq_metadata=vector_pq_metadata,
+        full_vector_metadata=full_vector_metadata,
     )
     return ShardForestPayload(
         metadata,
@@ -1602,7 +1645,13 @@ def fused_row_scores_for_query(
     records = ordered_generation_records(generation, record_order)
     stats = oracle.build_bm25_stats([record.doc for record in records])
     lexical_enabled = oracle.has_lexical_component(query)
-    vector_enabled = oracle.has_vector_component(query)
+    # SQL vector queries treat an all-zero vector as a valid L2 query. The
+    # generic Python oracle keeps all-zero vectors as a lexical-only sentinel,
+    # so the PostgreSQL segment diagnostic uses this narrower rule.
+    vector_enabled = (
+        not math.isclose(query.vector_weight, 0.0, abs_tol=1e-12) and
+        bool(query.query_vector)
+    )
     row_scores: list[float] = []
     bm25_upper_by_row: list[float] = []
     ranked: list[tuple[float, int]] = []
@@ -3219,6 +3268,14 @@ def main() -> int:
             '--shard-forest-metadata'
         )
     if (
+        args.index_source_union_full_vector_rerank and
+        not args.index_source_union_diagnostic
+    ):
+        raise ValueError(
+            '--index-source-union-full-vector-rerank requires '
+            '--index-source-union-diagnostic'
+        )
+    if (
         args.index_source_union_diagnostic and
         args.shard_forest_source == 'diagnostic-halves'
     ):
@@ -3340,6 +3397,9 @@ def main() -> int:
             ),
             'index_source_union_pq_iterations': (
                 args.index_source_union_pq_iterations
+            ),
+            'index_source_union_full_vector_rerank': (
+                args.index_source_union_full_vector_rerank
             ),
             'index_source_union_initial_multiplier': (
                 args.index_source_union_initial_multiplier

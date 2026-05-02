@@ -1,6 +1,6 @@
 # BM25v Next-Phase Engineering Report
 
-Status: source-union contract established; PostgreSQL/C bridge gap isolated
+Status: optional full-vector source-union scoring bridge implemented
 
 Branch: `bm25v`
 
@@ -9,7 +9,7 @@ Branch: `bm25v`
 This report advances the four immediate BM25v goals:
 
 1. fix the benchmark contract for the current winning source-union path;
-2. move the winning path toward the PostgreSQL/C diagnostic bridge;
+2. close the PostgreSQL/C scoring-truth gap for the winning path;
 3. define the minimal generation metadata needed by that path;
 4. compare BM25v against the existing late-fusion hybrid helper.
 
@@ -97,11 +97,17 @@ Result summary:
 - index-relation mean latency: about `0.261ms`;
 - lexical-row-owned fused mean latency: about `0.149ms`.
 
-The winning Python source-union path is not yet fully represented in C because
-the generation format does not yet carry a PQ ADC vector candidate source and
-a first-class source-union scheduler contract.
+The winning Python source-union path now has two explicit PostgreSQL/C scoring
+contracts:
 
-The next C diagnostic should therefore be deliberately narrow:
+- generation-owned scoring, which uses `BM25VR2` lexical postings and stored
+  quantized vector codes;
+- optional full-vector scoring, which adds `BM25VV1` row-major `float4`
+  vectors so the C bridge can score against original vectors.
+
+This keeps the production-sized quantized path intact while giving the
+benchmark harness a direct scoring-truth mode for scheduler experiments. The
+diagnostic C bridge remains deliberately narrow:
 
 ```text
 psql_bm25s_bm25v_index_query_source_union(...)
@@ -387,6 +393,25 @@ Completed:
   when the source union covers all 500 rows. This rules out source-window
   early stopping as the cause and points to the current generation-owned
   quantized vector scoring contract instead.
+- Add optional `BM25VV1` full-vector scoring truth to the source-union
+  diagnostic. `--index-source-union-full-vector-rerank` stores original
+  row-major `float4` vectors beside `BM25VP1` and `BM25VR2`. When present, the
+  score source and vector-only exact source order use those vectors instead of
+  quantized row codes. Four 500-document BEIR+BGE-M3 full-window sweeps over
+  query indices `0-9` now keep full-oracle parity at `10/10` for SciFact,
+  FiQA, SciDocs, and Quora. The local GIST fixture has `5000` documents; a
+  query-index `0-4` GIST 5k sweep keeps `5/5` full-oracle parity with mean
+  latency about `7.99ms` and vector-source time about `5.81ms`. This is a
+  correctness/scoring-truth mode with explicit storage cost, not the default
+  production source scheduler.
+- Add explicit adaptive probe overhead telemetry to the PostgreSQL source-union
+  sweep. The aggregate report now includes `mean_probe_score_overhead`, defined
+  as `exact_score_evaluations - exact_rerank_count`. On a local SciFact+BGE-M3
+  5k query-index `0-4` sweep, exactness remains `5/5`, mean exact rerank count
+  is about `23.2`, mean exact score evaluations are about `46.0`, and mean
+  probe score overhead is about `22.8`. This confirms that the next real
+  scheduler win is not another top-k tie-break; it must reduce branch-probe
+  scoring or avoid rebuilding candidate unions that are not ultimately chosen.
 - Run vector-only source scaling on GIST1M slices. With no lexical source, the
   source-union diagnostic deliberately falls back to exact generation-owned
   vector source construction rather than trusting PQ ADC as a certified vector
@@ -402,8 +427,8 @@ Next:
 
 1. Use `scripts/benchmark_bm25v_source_union_contract.py` as the regression
    target for every C bridge iteration.
-2. Decide whether the next generation format should store a full-vector rerank
-   payload for source-union final scoring, or explicitly keep the current
-   quantized-generation scoring contract and report full-oracle drift.
+2. Use the optional `BM25VV1` full-vector payload when evaluating source
+   scheduler misses, so scoring drift is not confused with missing candidates.
 3. Move from independent shortlists to a source-aware scheduler that can grow
-   vector and lexical budgets based on generation-owned exact-rerank stability.
+   vector and lexical budgets based on full-vector or generation-owned
+   exact-rerank stability.

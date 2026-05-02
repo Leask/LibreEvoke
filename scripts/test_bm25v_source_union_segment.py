@@ -129,6 +129,9 @@ def write_segment_with_source_metadata(
         [subspace.centroids for subspace in index.subspaces],
         index.codes,
     )
+    full_vector = segment_format.pack_full_vector_metadata(
+        np.asarray([doc.vector for doc in docs], dtype=np.float32),
+    )
     shard_forest = segment_format.pack_shard_forest_metadata(
         [
             {
@@ -145,6 +148,7 @@ def write_segment_with_source_metadata(
         lexical_upper_metadata=lexical_upper,
         lexical_row_metadata=lexical_row,
         vector_pq_metadata=vector_pq,
+        full_vector_metadata=full_vector,
     )
     return segment_format.write_generation_segment(
         generation,
@@ -222,6 +226,24 @@ def main() -> None:
     assert_true(
         np.allclose(original_distances, decoded_distances),
         'decoded BM25VP1 ADC distances must match in-memory PQ index',
+    )
+
+    full_vector_offset, full_vector_bytes = read_section(
+        data,
+        header,
+        segment_format.FULL_VECTOR_MAGIC,
+    )
+    _, full_vectors = (
+        segment_format.read_full_vector_metadata_arrays_from_blob(
+            data,
+            full_vector_offset,
+            full_vector_bytes,
+            len(index.docs),
+        )
+    )
+    assert_true(
+        np.allclose(full_vectors, np.asarray([doc.vector for doc in docs])),
+        'decoded BM25VV1 vectors must match original float32 vectors',
     )
 
     lexical_offset, lexical_bytes = read_section(

@@ -69,6 +69,18 @@ def load_source_union(result_path: Path) -> dict[str, Any]:
     )
     if not isinstance(source_union, dict):
         raise ValueError(f'{result_path} has no source-union diagnostic')
+    source_summary = source_union.get('source_summary') or {}
+    score_evaluations = source_summary.get('exact_score_evaluations')
+    exact_rerank_count = source_summary.get('exact_rerank_count')
+    probe_score_overhead = None
+    if isinstance(score_evaluations, int | float) and isinstance(
+        exact_rerank_count,
+        int | float,
+    ):
+        probe_score_overhead = max(
+            float(score_evaluations) - float(exact_rerank_count),
+            0.0,
+        )
     return {
         'path': str(result_path),
         'success': bool(payload.get('success')),
@@ -82,7 +94,8 @@ def load_source_union(result_path: Path) -> dict[str, Any]:
             source_union.get('generation_owned_exact_match')
         ),
         'mean_ms': source_union.get('mean_ms'),
-        'source_summary': source_union.get('source_summary') or {},
+        'probe_score_overhead': probe_score_overhead,
+        'source_summary': source_summary,
         'timing_stats': source_union.get('timing_stats') or {},
     }
 
@@ -244,6 +257,10 @@ def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
         'mean_exact_score_evaluations': metric_mean(
             results,
             ('source_summary', 'exact_score_evaluations'),
+        ),
+        'mean_probe_score_overhead': metric_mean(
+            results,
+            ('probe_score_overhead',),
         ),
         'mean_expansions': metric_mean(
             results,

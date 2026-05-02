@@ -117,6 +117,11 @@ PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_source_union_explain);
 #define PSQL_BM25S_BM25V_VECTOR_PQ_HEADER_BYTES UINT32_C(112)
 #define PSQL_BM25S_BM25V_VECTOR_PQ_VERSION UINT32_C(1)
 #define PSQL_BM25S_BM25V_VECTOR_PQ_METRIC_L2 UINT32_C(1)
+#define PSQL_BM25S_BM25V_FULL_VECTOR_MAGIC "BM25VV1"
+#define PSQL_BM25S_BM25V_FULL_VECTOR_HEADER_BYTES UINT32_C(88)
+#define PSQL_BM25S_BM25V_FULL_VECTOR_VERSION UINT32_C(1)
+#define PSQL_BM25S_BM25V_FULL_VECTOR_DTYPE_FLOAT32 UINT32_C(4)
+#define PSQL_BM25S_BM25V_FULL_VECTOR_METRIC_L2 UINT32_C(1)
 #define PSQL_BM25S_BM25V_SOURCE_UNION_VECTOR_SHORTLIST_MIN_ROWS \
     UINT64_C(1024)
 #define PSQL_BM25S_BM25V_SOURCE_UNION_VECTOR_SHORTLIST_MAX_ROWS \
@@ -518,8 +523,12 @@ typedef struct psql_bm25s_bm25v_score_source
     uint64_t score_count;
     uint64_t scores_global_offset;
     uint64_t codes_offset;
+    uint64_t full_vector_global_offset;
+    uint64_t full_vector_bytes;
+    uint64_t full_vector_bytes_per_record;
     uint32_t dimensions;
     uint32_t code_bytes_per_record;
+    bool has_full_vectors;
     float vector_weight;
     const float *query;
     float *vector_dense_scores;
@@ -527,6 +536,7 @@ typedef struct psql_bm25s_bm25v_score_source
     float *mins;
     float *steps;
     uint8_t *row_code;
+    uint8_t *full_vector_row;
     uint8_t *lexical_row_metadata;
     uint64_t lexical_row_metadata_bytes;
     uint64_t lexical_row_field_term_count;
@@ -6652,6 +6662,45 @@ psql_bm25s_bm25v_source_signature_equal(
     return true;
 }
 
+static double
+psql_bm25s_bm25v_source_probe_utility(
+    const psql_bm25s_bm25v_source_union_probe *current,
+    const psql_bm25s_bm25v_source_union_probe *probe
+)
+{
+    double gain = 0.0;
+    double cost = 1.0;
+    uint64_t delta;
+
+    if (current == NULL || probe == NULL)
+    {
+        return -INFINITY;
+    }
+    if (isfinite(probe->threshold))
+    {
+        if (isfinite(current->threshold))
+        {
+            gain = Max(0.0, (double) probe->threshold -
+                (double) current->threshold);
+        }
+        else
+        {
+            gain = Max(1.0, fabs((double) probe->threshold));
+        }
+    }
+    if (!psql_bm25s_bm25v_source_signature_equal(current, probe))
+    {
+        gain += 0.000001;
+    }
+    delta = (
+        probe->exact_rerank_count > current->exact_rerank_count ?
+        probe->exact_rerank_count - current->exact_rerank_count :
+        1
+    );
+    cost = (double) Max(delta, UINT64_C(1));
+    return gain / cost;
+}
+
 static uint64_t
 psql_bm25s_bm25v_source_prefix_count(
     int32 k,
@@ -7645,6 +7694,103 @@ psql_bm25s_bm25v_score_source_init_index_table(
     source->score_count = score_count;
 }
 
+static bool
+psql_bm25s_bm25v_score_source_try_init_full_vectors(
+    psql_bm25s_bm25v_score_source *source,
+    Relation indexRelation,
+    const psql_bm25s_bm25v_index_directory_page *directory,
+    const psql_bm25s_bm25v_segment_view *segment
+)
+{
+    uint64_t section_global_offset;
+    uint64_t section_bytes;
+    uint64_t vector_bytes_per_record;
+    uint64_t vector_bytes;
+    uint64_t vectors_offset;
+    uint64_t vectors_bytes;
+    uint64_t vectors_end;
+    uint64_t total_bytes;
+    uint64_t vectors_global_offset;
+    uint8_t header[PSQL_BM25S_BM25V_FULL_VECTOR_HEADER_BYTES];
+
+    if (!psql_bm25s_bm25v_locate_index_shard_forest_section(
+            indexRelation,
+            directory,
+            segment,
+            PSQL_BM25S_BM25V_FULL_VECTOR_MAGIC,
+            &section_global_offset,
+            &section_bytes))
+    {
+        return false;
+    }
+    if (section_bytes < PSQL_BM25S_BM25V_FULL_VECTOR_HEADER_BYTES)
+    {
+        ereport(ERROR, (errmsg("BM25VV1 full-vector section is too small")));
+    }
+    psql_bm25s_bm25v_read_index_range(
+        indexRelation,
+        directory,
+        section_global_offset,
+        PSQL_BM25S_BM25V_FULL_VECTOR_HEADER_BYTES,
+        header
+    );
+    if (memcmp(header, PSQL_BM25S_BM25V_FULL_VECTOR_MAGIC, 8) != 0 ||
+        psql_bm25s_bm25v_read_u32_le(header + 8) !=
+            PSQL_BM25S_BM25V_FULL_VECTOR_VERSION ||
+        psql_bm25s_bm25v_read_u32_le(header + 12) !=
+            PSQL_BM25S_BM25V_FULL_VECTOR_HEADER_BYTES ||
+        psql_bm25s_bm25v_read_u32_le(header + 16) != segment->dimensions ||
+        psql_bm25s_bm25v_read_u32_le(header + 20) !=
+            PSQL_BM25S_BM25V_FULL_VECTOR_DTYPE_FLOAT32 ||
+        psql_bm25s_bm25v_read_u32_le(header + 24) !=
+            PSQL_BM25S_BM25V_FULL_VECTOR_METRIC_L2 ||
+        psql_bm25s_bm25v_read_u32_le(header + 28) != 0 ||
+        psql_bm25s_bm25v_read_u64_le(header + 32) != segment->base_records)
+    {
+        ereport(ERROR, (errmsg("unsupported BM25VV1 full-vector header")));
+    }
+    vectors_offset = psql_bm25s_bm25v_read_u64_le(header + 40);
+    vectors_bytes = psql_bm25s_bm25v_read_u64_le(header + 48);
+    total_bytes = psql_bm25s_bm25v_read_u64_le(header + 56);
+    if (!psql_bm25s_bm25v_mul_u64(
+            segment->dimensions,
+            sizeof(float),
+            &vector_bytes_per_record) ||
+        !psql_bm25s_bm25v_mul_u64(
+            segment->base_records,
+            vector_bytes_per_record,
+            &vector_bytes) ||
+        !psql_bm25s_bm25v_add_u64(
+            section_global_offset,
+            vectors_offset,
+            &vectors_global_offset) ||
+        !psql_bm25s_bm25v_add_u64(
+            vectors_offset,
+            vectors_bytes,
+            &vectors_end))
+    {
+        ereport(ERROR, (errmsg("BM25VV1 full-vector layout overflows")));
+    }
+    if (vectors_offset != PSQL_BM25S_BM25V_FULL_VECTOR_HEADER_BYTES ||
+        vectors_bytes != vector_bytes ||
+        total_bytes != section_bytes ||
+        vectors_end != total_bytes ||
+        !psql_bm25s_bm25v_range_valid(section_bytes, vectors_offset,
+            vectors_bytes))
+    {
+        ereport(ERROR, (errmsg("non-canonical BM25VV1 full-vector layout")));
+    }
+    source->full_vector_global_offset = vectors_global_offset;
+    source->full_vector_bytes = vectors_bytes;
+    source->full_vector_bytes_per_record = vector_bytes_per_record;
+    source->full_vector_row = palloc(psql_bm25s_bm25v_alloc_size(
+        vector_bytes_per_record,
+        "BM25v full-vector row"
+    ));
+    source->has_full_vectors = true;
+    return true;
+}
+
 static void
 psql_bm25s_bm25v_score_source_init_vector_l2(
     psql_bm25s_bm25v_score_source *source,
@@ -7652,7 +7798,8 @@ psql_bm25s_bm25v_score_source_init_vector_l2(
     const psql_bm25s_bm25v_index_directory_page *directory,
     const psql_bm25s_bm25v_segment_view *segment,
     const float *query,
-    float vector_weight
+    float vector_weight,
+    bool prefer_full_vectors
 )
 {
     uint64_t axis_bytes;
@@ -7714,6 +7861,15 @@ psql_bm25s_bm25v_score_source_init_vector_l2(
     source->code_bytes_per_record = segment->code_bytes_per_record;
     source->vector_weight = vector_weight;
     source->query = query;
+    if (prefer_full_vectors && vector_weight > 0.0f)
+    {
+        (void) psql_bm25s_bm25v_score_source_try_init_full_vectors(
+            source,
+            indexRelation,
+            directory,
+            segment
+        );
+    }
 }
 
 static void
@@ -7752,6 +7908,7 @@ psql_bm25s_bm25v_score_source_init_lexical_row_vector(
     float vector_weight,
     float bm25_pivot,
     bool build_vector_dense_scores,
+    bool prefer_full_vectors,
     bool collect_timing
 )
 {
@@ -7773,7 +7930,8 @@ psql_bm25s_bm25v_score_source_init_lexical_row_vector(
         directory,
         segment,
         query,
-        vector_weight
+        vector_weight,
+        prefer_full_vectors
     );
     source->vector_setup_ms = collect_timing ?
         psql_bm25s_bm25v_elapsed_ms(phase_start) : 0.0;
@@ -8012,6 +8170,11 @@ psql_bm25s_bm25v_score_source_finish(
     {
         pfree(source->row_code);
         source->row_code = NULL;
+    }
+    if (source->full_vector_row != NULL)
+    {
+        pfree(source->full_vector_row);
+        source->full_vector_row = NULL;
     }
     if (source->vector_dense_scores != NULL)
     {
@@ -8446,6 +8609,10 @@ psql_bm25s_bm25v_score_source_build_vector_dense_scores(
     {
         return;
     }
+    if (source->has_full_vectors)
+    {
+        return;
+    }
     if (source->score_count < PSQL_BM25S_BM25V_VECTOR_DENSE_MIN_RECORDS)
     {
         return;
@@ -8497,6 +8664,72 @@ psql_bm25s_bm25v_score_source_build_vector_dense_scores(
 }
 
 static float
+psql_bm25s_bm25v_score_source_lookup_full_vector_l2(
+    psql_bm25s_bm25v_score_source *source,
+    uint64_t row
+)
+{
+    uint64_t row_bytes;
+    uint64_t vector_offset;
+    double squared = 0.0;
+
+    if (!source->has_full_vectors)
+    {
+        ereport(ERROR, (errmsg("BM25v full-vector source is unavailable")));
+    }
+    if (!psql_bm25s_bm25v_mul_u64(
+            row,
+            source->full_vector_bytes_per_record,
+            &row_bytes) ||
+        !psql_bm25s_bm25v_add_u64(
+            source->full_vector_global_offset,
+            row_bytes,
+            &vector_offset))
+    {
+        ereport(ERROR, (errmsg("BM25v full-vector range overflows")));
+    }
+    psql_bm25s_bm25v_read_index_range(
+        source->indexRelation,
+        source->directory,
+        vector_offset,
+        source->full_vector_bytes_per_record,
+        source->full_vector_row
+    );
+    for (uint32_t dim = 0; dim < source->dimensions; dim++)
+    {
+        float value = psql_bm25s_bm25v_read_f32_le(
+            source->full_vector_row + (uint64_t) dim * sizeof(float)
+        );
+        double delta = (double) value - (double) source->query[dim];
+
+        squared += delta * delta;
+    }
+    return source->vector_weight *
+        psql_bm25s_bm25v_fixed_vector_norm_l2(sqrt(squared));
+}
+
+static float
+psql_bm25s_bm25v_full_vector_l2(
+    const uint8_t *vector,
+    const float *query,
+    uint32_t dimensions
+)
+{
+    double squared = 0.0;
+
+    for (uint32_t dim = 0; dim < dimensions; dim++)
+    {
+        float value = psql_bm25s_bm25v_read_f32_le(
+            vector + (uint64_t) dim * sizeof(float)
+        );
+        double delta = (double) value - (double) query[dim];
+
+        squared += delta * delta;
+    }
+    return (float) sqrt(squared);
+}
+
+static float
 psql_bm25s_bm25v_score_source_lookup_vector_l2(
     psql_bm25s_bm25v_score_source *source,
     uint64_t row
@@ -8509,6 +8742,13 @@ psql_bm25s_bm25v_score_source_lookup_vector_l2(
     if (source->vector_weight == 0.0f)
     {
         return 0.0f;
+    }
+    if (source->has_full_vectors)
+    {
+        return psql_bm25s_bm25v_score_source_lookup_full_vector_l2(
+            source,
+            row
+        );
     }
     if (source->vector_dense_scores != NULL)
     {
@@ -8563,7 +8803,8 @@ psql_bm25s_bm25v_score_source_try_batch_vector_leaf(
 
     if (row_count == 0 ||
         source->vector_weight == 0.0f ||
-        source->vector_dense_scores != NULL)
+        source->vector_dense_scores != NULL ||
+        source->has_full_vectors)
     {
         return NULL;
     }
@@ -8809,7 +9050,9 @@ psql_bm25s_bm25v_build_exact_vector_source_order(
     uint64_t order_bytes;
     uint64_t max_chunk_rows;
     uint64_t max_chunk_bytes;
-    uint8_t *codes;
+    uint64_t source_stride;
+    uint64_t source_offset;
+    uint8_t *source_rows;
     size_t order_count = 0;
 
     if (source->kind != PSQL_BM25S_BM25V_SCORE_SOURCE_VECTOR_L2 &&
@@ -8817,7 +9060,11 @@ psql_bm25s_bm25v_build_exact_vector_source_order(
     {
         ereport(ERROR, (errmsg("BM25v exact vector source requires vectors")));
     }
-    if (source->code_bytes_per_record == 0)
+    source_stride = source->has_full_vectors ?
+        source->full_vector_bytes_per_record : source->code_bytes_per_record;
+    source_offset = source->has_full_vectors ?
+        source->full_vector_global_offset : source->codes_offset;
+    if (source_stride == 0)
     {
         ereport(ERROR, (errmsg("BM25v exact vector source stride is invalid")));
     }
@@ -8840,21 +9087,21 @@ psql_bm25s_bm25v_build_exact_vector_source_order(
         "BM25v exact vector source order"
     ));
     max_chunk_rows = PSQL_BM25S_BM25V_VECTOR_LEAF_BATCH_MAX_CODE_BYTES /
-        source->code_bytes_per_record;
+        source_stride;
     if (max_chunk_rows == 0)
     {
         max_chunk_rows = 1;
     }
     if (!psql_bm25s_bm25v_mul_u64(
             max_chunk_rows,
-            source->code_bytes_per_record,
+            source_stride,
             &max_chunk_bytes))
     {
         ereport(ERROR, (errmsg("BM25v exact vector source chunk overflows")));
     }
-    codes = palloc(psql_bm25s_bm25v_alloc_size(
+    source_rows = palloc(psql_bm25s_bm25v_alloc_size(
         max_chunk_bytes,
-        "BM25v exact vector source codes"
+        "BM25v exact vector source rows"
     ));
     for (uint64_t first_row = 0; first_row < source->score_count;)
     {
@@ -8868,15 +9115,15 @@ psql_bm25s_bm25v_build_exact_vector_source_order(
 
         if (!psql_bm25s_bm25v_mul_u64(
                 first_row,
-                source->code_bytes_per_record,
+                source_stride,
                 &row_bytes) ||
             !psql_bm25s_bm25v_add_u64(
-                source->codes_offset,
+                source_offset,
                 row_bytes,
                 &code_offset) ||
             !psql_bm25s_bm25v_mul_u64(
                 row_count,
-                source->code_bytes_per_record,
+                source_stride,
                 &code_bytes))
         {
             ereport(ERROR, (errmsg("BM25v exact vector source range overflows")));
@@ -8886,20 +9133,25 @@ psql_bm25s_bm25v_build_exact_vector_source_order(
             source->directory,
             code_offset,
             code_bytes,
-            codes
+            source_rows
         );
         for (uint64_t index = 0; index < row_count; index++)
         {
             uint64_t row = first_row + index;
-            const uint8_t *row_code =
-                codes + index * source->code_bytes_per_record;
-            float distance = psql_bm25s_bm25v_l2_code(
-                row_code,
-                source->mins,
-                source->steps,
-                source->query,
-                source->dimensions
-            );
+            const uint8_t *row_payload = source_rows + index * source_stride;
+            float distance = source->has_full_vectors ?
+                psql_bm25s_bm25v_full_vector_l2(
+                    row_payload,
+                    source->query,
+                    source->dimensions
+                ) :
+                psql_bm25s_bm25v_l2_code(
+                    row_payload,
+                    source->mins,
+                    source->steps,
+                    source->query,
+                    source->dimensions
+                );
             float score = source->vector_weight *
                 psql_bm25s_bm25v_fixed_vector_norm_l2(distance);
 
@@ -8923,7 +9175,7 @@ psql_bm25s_bm25v_build_exact_vector_source_order(
         }
         first_row += row_count;
     }
-    pfree(codes);
+    pfree(source_rows);
     qsort(
         order,
         order_count,
@@ -9370,6 +9622,25 @@ psql_bm25s_bm25v_choose_source_axis(
     if (vector_probe == NULL || bm25_probe == NULL)
     {
         return vector_changed ? "vector" : "bm25";
+    }
+    {
+        double vector_utility = psql_bm25s_bm25v_source_probe_utility(
+            current,
+            vector_probe
+        );
+        double bm25_utility = psql_bm25s_bm25v_source_probe_utility(
+            current,
+            bm25_probe
+        );
+
+        if (bm25_utility > vector_utility)
+        {
+            return "bm25";
+        }
+        if (vector_utility > bm25_utility)
+        {
+            return "vector";
+        }
     }
     if (bm25_probe->threshold > vector_probe->threshold)
     {
@@ -13316,6 +13587,7 @@ psql_bm25s_bm25v_index_query_fused_lexical_result(
             vector_weight,
             bm25_pivot,
             true,
+            false,
             collect_timing
         );
     }
@@ -13442,7 +13714,8 @@ psql_bm25s_bm25v_index_query_fused_vector_result(
         &directory,
         &segment,
         query,
-        vector_weight
+        vector_weight,
+        false
     );
     score_source_setup_ms = collect_timing ?
         psql_bm25s_bm25v_elapsed_ms(phase_start) : 0.0;
@@ -13652,6 +13925,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
         vector_weight,
         bm25_pivot,
         false,
+        true,
         collect_timing
     );
     score_source_setup_ms = collect_timing ?
