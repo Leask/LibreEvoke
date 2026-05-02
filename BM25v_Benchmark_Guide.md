@@ -1416,6 +1416,15 @@ Recommended deliverables:
     exactness should therefore run with the optional `BM25VV1` payload enabled;
     the default quantized path should be evaluated as the generation-owned
     production scoring contract (implemented)
+80. Source-union multiplier sweep: on the SciFact+BGE-M3 `0-9` full-vector
+    guard, the default `initial_multiplier=1.0` and `growth=2.0` remains the
+    best tested scheduler setting. Raising `initial_multiplier` to `2.0`,
+    `growth` to `4.0`, or both preserves `10/10` full-oracle exactness but
+    increases mean probe score overhead from about `20.6` to about `34.6`,
+    `76.2`, and `97.9` respectively. Larger source windows reduce little and
+    pay substantially more exact scoring, so the next scheduler optimization
+    should be a certified source-aware bound rather than a wider multiplier
+    schedule (rejected)
 
 The first benchmark should prove:
 

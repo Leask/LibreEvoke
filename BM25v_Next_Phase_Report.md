@@ -426,6 +426,13 @@ Completed:
   `10/10` full-oracle exact. The next scheduler work should use `BM25VV1` when
   testing full-oracle exactness, and should treat the no-full-vector mode as
   the generation-owned quantized production scoring contract.
+- Sweep simple source-union multiplier schedules under the `0-9` full-vector
+  guard. Larger initial windows and more aggressive growth all preserve
+  exactness, but increase mean probe score overhead: default is about `20.6`,
+  `initial_multiplier=2.0` is about `34.6`, `growth=4.0` is about `76.2`, and
+  both together are about `97.9`. This rejects wider-window tuning as the next
+  path; the remaining useful direction is a source-aware bound that can avoid
+  some branch probe scoring without expanding the candidate window.
 - Run vector-only source scaling on GIST1M slices. With no lexical source, the
   source-union diagnostic deliberately falls back to exact generation-owned
   vector source construction rather than trusting PQ ADC as a certified vector
