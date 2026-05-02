@@ -8635,8 +8635,20 @@ psql_bm25s_bm25v_build_exact_vector_source_order(
     psql_bm25s_bm25v_source_order_item *order;
     uint64_t order_limit;
     uint64_t order_bytes;
+    uint64_t max_chunk_rows;
+    uint64_t max_chunk_bytes;
+    uint8_t *codes;
     size_t order_count = 0;
 
+    if (source->kind != PSQL_BM25S_BM25V_SCORE_SOURCE_VECTOR_L2 &&
+        source->kind != PSQL_BM25S_BM25V_SCORE_SOURCE_LEXICAL_ROW_VECTOR)
+    {
+        ereport(ERROR, (errmsg("BM25v exact vector source requires vectors")));
+    }
+    if (source->code_bytes_per_record == 0)
+    {
+        ereport(ERROR, (errmsg("BM25v exact vector source stride is invalid")));
+    }
     *source_count_out = source->score_count;
     order_limit = Min(max_items, source->score_count);
     if (order_limit == 0)
@@ -8655,28 +8667,91 @@ psql_bm25s_bm25v_build_exact_vector_source_order(
         order_bytes,
         "BM25v exact vector source order"
     ));
-    for (uint64_t row = 0; row < source->score_count; row++)
+    max_chunk_rows = PSQL_BM25S_BM25V_VECTOR_LEAF_BATCH_MAX_CODE_BYTES /
+        source->code_bytes_per_record;
+    if (max_chunk_rows == 0)
     {
-        float score = psql_bm25s_bm25v_score_source_lookup(source, row);
-
-        if (!isfinite(score))
-        {
-            continue;
-        }
-        psql_bm25s_bm25v_source_heap_offer(
-            order,
-            &order_count,
-            (size_t) order_limit,
-            (psql_bm25s_bm25v_source_order_item) {
-                .row = row,
-                .doc_id = psql_bm25s_bm25v_read_u64_le(
-                    doc_ids + row * sizeof(uint64_t)
-                ),
-                .value = score,
-            },
-            false
-        );
+        max_chunk_rows = 1;
     }
+    if (!psql_bm25s_bm25v_mul_u64(
+            max_chunk_rows,
+            source->code_bytes_per_record,
+            &max_chunk_bytes))
+    {
+        ereport(ERROR, (errmsg("BM25v exact vector source chunk overflows")));
+    }
+    codes = palloc(psql_bm25s_bm25v_alloc_size(
+        max_chunk_bytes,
+        "BM25v exact vector source codes"
+    ));
+    for (uint64_t first_row = 0; first_row < source->score_count;)
+    {
+        uint64_t row_count = Min(
+            max_chunk_rows,
+            source->score_count - first_row
+        );
+        uint64_t row_bytes;
+        uint64_t code_offset;
+        uint64_t code_bytes;
+
+        if (!psql_bm25s_bm25v_mul_u64(
+                first_row,
+                source->code_bytes_per_record,
+                &row_bytes) ||
+            !psql_bm25s_bm25v_add_u64(
+                source->codes_offset,
+                row_bytes,
+                &code_offset) ||
+            !psql_bm25s_bm25v_mul_u64(
+                row_count,
+                source->code_bytes_per_record,
+                &code_bytes))
+        {
+            ereport(ERROR, (errmsg("BM25v exact vector source range overflows")));
+        }
+        psql_bm25s_bm25v_read_index_range(
+            source->indexRelation,
+            source->directory,
+            code_offset,
+            code_bytes,
+            codes
+        );
+        for (uint64_t index = 0; index < row_count; index++)
+        {
+            uint64_t row = first_row + index;
+            const uint8_t *row_code =
+                codes + index * source->code_bytes_per_record;
+            float distance = psql_bm25s_bm25v_l2_code(
+                row_code,
+                source->mins,
+                source->steps,
+                source->query,
+                source->dimensions
+            );
+            float score = source->vector_weight *
+                psql_bm25s_bm25v_fixed_vector_norm_l2(distance);
+
+            if (!isfinite(score))
+            {
+                continue;
+            }
+            psql_bm25s_bm25v_source_heap_offer(
+                order,
+                &order_count,
+                (size_t) order_limit,
+                (psql_bm25s_bm25v_source_order_item) {
+                    .row = row,
+                    .doc_id = psql_bm25s_bm25v_read_u64_le(
+                        doc_ids + row * sizeof(uint64_t)
+                    ),
+                    .value = score,
+                },
+                false
+            );
+        }
+        first_row += row_count;
+    }
+    pfree(codes);
     qsort(
         order,
         order_count,

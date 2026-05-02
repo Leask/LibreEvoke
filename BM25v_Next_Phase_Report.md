@@ -303,7 +303,9 @@ Completed:
   only source. The fallback scans exact vector scores to build the vector
   source prefix only for vector-only or lexical-miss cases. On the local GIST1M
   20k fixture this changes source-union from approximate PQ-only output to
-  exact oracle parity, with `vector_source_ms` about `20.0ms`.
+  exact oracle parity. Batched code-span reads reduce the fallback from about
+  `25.3ms` mean / `20.0ms` vector-source time to about `21.8ms` mean /
+  `17.6ms` vector-source time.
 
 Next:
 

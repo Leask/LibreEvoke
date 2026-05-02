@@ -1278,9 +1278,10 @@ Recommended deliverables:
     Vector-only or lexical-miss queries now fall back to an exact vector source
     scan because PQ shortlist alone is not a certified source. A local GIST1M
     20k source-union diagnostic reports exact oracle parity with
-    `vector_scanned_rows=20000`, `vector_source_ms` about `20.0ms`, and
-    `exact_rerank_count=10`; this is slower but correct for the no-lexical
-    boundary (implemented)
+    `vector_scanned_rows=20000`, `vector_source_ms` about `17.6ms`, and
+    `exact_rerank_count=10` after batched code-span reads; this is slower than
+    approximate PQ shortlist but correct for the no-lexical boundary
+    (implemented)
 
 The first benchmark should prove:
 
