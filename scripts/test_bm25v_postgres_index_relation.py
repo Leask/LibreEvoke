@@ -82,6 +82,57 @@ def create_index_storage(cur: psycopg.Cursor[Any]) -> None:
     )
 
 
+def assert_source_union_api_contract(cur: psycopg.Cursor[Any]) -> None:
+    cur.execute(
+        """
+        SELECT
+            proname,
+            provolatile,
+            proisstrict,
+            proparallel,
+            proretset,
+            pronargs,
+            pronargdefaults
+        FROM pg_proc
+        WHERE proname IN (
+            'psql_bm25s_bm25v_index_query_source_union',
+            'psql_bm25s_bm25v_index_query_source_union_explain'
+        )
+        ORDER BY proname
+        """
+    )
+    rows = cur.fetchall()
+    expected = {
+        'psql_bm25s_bm25v_index_query_source_union': (
+            's',
+            True,
+            'u',
+            True,
+            12,
+            7,
+        ),
+        'psql_bm25s_bm25v_index_query_source_union_explain': (
+            's',
+            True,
+            'u',
+            True,
+            12,
+            7,
+        ),
+    }
+    if len(rows) != len(expected):
+        raise AssertionError(f'missing source-union API functions: {rows!r}')
+    for row in rows:
+        name = row[0]
+        contract = tuple(row[1:])
+
+        if expected.get(name) != contract:
+            raise AssertionError(
+                'unexpected source-union API planner contract: '
+                f'{row!r}'
+            )
+
+
 def build_prunable_segment_bytes(root: Path) -> tuple[bytes, tuple[float, ...]]:
     documents: list[oracle.Document] = []
     dimensions = 4
@@ -1051,6 +1102,7 @@ def run_index_relation_check(
     with psycopg.connect(target) as setup:
         with setup.cursor() as cur:
             create_index_storage(cur)
+            assert_source_union_api_contract(cur)
         setup.commit()
 
     with psycopg.connect(target) as conn:

@@ -1834,7 +1834,11 @@ certificate source.
   to selected scan ranges and removes per-row centroid scans. The remaining
   bottleneck has shifted back to planner/API validation and stronger
   source-aware scheduling, not raw PQ distance materialization.
-- Validate planner behavior.
+- Validate planner/API behavior for the current diagnostic bridge. The
+  PostgreSQL index-relation smoke now asserts that source-union query/explain
+  SRFs remain stable, strict, parallel-unsafe, set-returning functions with the
+  expected default-argument shape. This prevents accidental planner-contract
+  drift before BM25v has a planner-native operator/index-scan surface.
 
 ## Open Questions
 

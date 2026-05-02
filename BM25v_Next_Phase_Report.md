@@ -319,6 +319,11 @@ Completed:
   local diagnostic keeps exact oracle parity with
   `vector_scanned_rows=1280`, `vector_scan_ranges=6`, and lowers vector-source
   time to about `0.36ms`.
+- Add a PostgreSQL API/planner contract guard for the source-union SQL
+  entrypoints. The index-relation smoke now verifies both query and explain
+  SRFs stay `STABLE`, `STRICT`, `PARALLEL UNSAFE`, set-returning, and keep the
+  expected default-argument shape. This keeps the diagnostic bridge explicit
+  while it is still not a planner-native index scan path.
 
 Next:
 
