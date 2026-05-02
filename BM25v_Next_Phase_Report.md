@@ -244,7 +244,8 @@ Current implementation boundary after the `BM25VP1` work:
   the final union through the existing generation-owned score source.
 - The source-union C path no longer materializes and sorts a full source-order
   array for every source. It keeps only the bounded prefix implied by
-  `k * max_multiplier`, then sorts that prefix before adaptive probing. When
+  the next adaptive probe, then grows the materialized prefix only if the
+  scheduler actually expands that source. When
   shard/hIVF metadata is available, the vector source now builds a bounded
   shortlist from nearest shard/leaf row ranges and computes PQ ADC only inside
   that shortlist. Indexes without that metadata still fall back to the previous
@@ -331,6 +332,17 @@ Completed:
   diagnostic the path materializes `160 / 160` source-order rows but only
   consumes `10 / 10` candidates in the stable final union, making lazy or
   streaming source scheduling the next measurable target.
+- Lazily materialize source-order prefixes in the PostgreSQL source-union
+  diagnostic. The first materialized prefix now covers only the next adaptive
+  probe instead of the whole `k * max_multiplier` ceiling; if the scheduler
+  later needs a larger vector or BM25 budget, that source order is rebuilt to
+  the required prefix. On the same tiled SciFact 5k diagnostic, exact parity is
+  preserved while `vector_order_count` and `bm25_order_count` fall from
+  `160 / 160` to `20 / 20`; vector scanned rows fall from `1280` to `1024`,
+  and phase timing moves from about `0.36ms` vector source / `0.05ms` BM25
+  source to about `0.29ms` vector source / `0.006ms` BM25 source. End-to-end
+  mean latency is still noisy at this scale, so the phase counters are the
+  primary signal.
 
 Next:
 

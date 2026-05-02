@@ -13493,7 +13493,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
     uint64_t bm25_source_count = 0;
     uint64_t bm25_order_count = 0;
     uint64_t bm25_touched_rows = 0;
-    uint64_t max_source_prefix;
+    uint64_t materialized_source_prefix;
     uint64_t score_evaluations = 0;
     uint64_t expansions = 0;
     float current_vector_multiplier;
@@ -13505,6 +13505,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
     double adaptive_ms = 0.0;
     bool use_exact_vector_source;
     instr_time phase_start;
+    instr_time source_start;
 
     if (k <= 0)
     {
@@ -13523,9 +13524,9 @@ psql_bm25s_bm25v_index_query_source_union_result(
     current_bm25_multiplier = current_vector_multiplier;
     max_multiplier = Max(max_multiplier, current_vector_multiplier);
     growth = Max(growth, 1.01f);
-    max_source_prefix = psql_bm25s_bm25v_source_prefix_count(
+    materialized_source_prefix = psql_bm25s_bm25v_source_prefix_count(
         k,
-        max_multiplier,
+        Min(current_vector_multiplier * growth, max_multiplier),
         UINT64_MAX
     );
 
@@ -13637,7 +13638,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
                 psql_bm25s_bm25v_build_exact_vector_source_order(
                     &score_source,
                     doc_ids,
-                    max_source_prefix,
+                    materialized_source_prefix,
                     &vector_source_count,
                     &vector_order_count
                 );
@@ -13655,7 +13656,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
                 query_labels,
                 query_label_count,
                 doc_ids,
-                max_source_prefix,
+                materialized_source_prefix,
                 &vector_source_count,
                 &vector_order_count,
                 &vector_scanned_rows,
@@ -13675,7 +13676,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
         bm25_order = psql_bm25s_bm25v_build_bm25_source_order(
             &score_source,
             doc_ids,
-            max_source_prefix,
+            materialized_source_prefix,
             &bm25_source_count,
             &bm25_order_count
         );
@@ -13721,6 +13722,61 @@ psql_bm25s_bm25v_index_query_source_union_result(
 
         if (next_vector_multiplier > current_vector_multiplier)
         {
+            uint64_t required_prefix =
+                psql_bm25s_bm25v_source_prefix_count(
+                    k,
+                    next_vector_multiplier,
+                    UINT64_MAX
+                );
+
+            if (vector_weight > 0.0f &&
+                vector_order_count < vector_source_count &&
+                required_prefix > vector_order_count)
+            {
+                if (vector_order != NULL)
+                {
+                    pfree(vector_order);
+                    vector_order = NULL;
+                }
+                if (collect_timing)
+                {
+                    INSTR_TIME_SET_CURRENT(source_start);
+                }
+                if (use_exact_vector_source)
+                {
+                    vector_order =
+                        psql_bm25s_bm25v_build_exact_vector_source_order(
+                            &score_source,
+                            doc_ids,
+                            required_prefix,
+                            &vector_source_count,
+                            &vector_order_count
+                        );
+                    vector_scanned_rows = segment.base_records;
+                    vector_scan_ranges = 0;
+                    vector_label_matched_ranges = 0;
+                }
+                else
+                {
+                    vector_order = psql_bm25s_bm25v_build_vector_pq_order(
+                        indexRelation,
+                        &directory,
+                        &segment,
+                        query,
+                        query_labels,
+                        query_label_count,
+                        doc_ids,
+                        required_prefix,
+                        &vector_source_count,
+                        &vector_order_count,
+                        &vector_scanned_rows,
+                        &vector_scan_ranges,
+                        &vector_label_matched_ranges
+                    );
+                }
+                vector_source_ms += collect_timing ?
+                    psql_bm25s_bm25v_elapsed_ms(source_start) : 0.0;
+            }
             vector_probe = psql_bm25s_bm25v_source_union_probe_run(
                 vector_order,
                 vector_order_count,
@@ -13740,6 +13796,40 @@ psql_bm25s_bm25v_index_query_source_union_result(
         }
         if (next_bm25_multiplier > current_bm25_multiplier)
         {
+            uint64_t required_prefix =
+                psql_bm25s_bm25v_source_prefix_count(
+                    k,
+                    next_bm25_multiplier,
+                    UINT64_MAX
+                );
+
+            if (bm25_weight > 0.0f &&
+                bm25_order_count < bm25_source_count &&
+                required_prefix > bm25_order_count)
+            {
+                if (bm25_order != NULL)
+                {
+                    pfree(bm25_order);
+                    bm25_order = NULL;
+                }
+                if (collect_timing)
+                {
+                    INSTR_TIME_SET_CURRENT(source_start);
+                }
+                bm25_order = psql_bm25s_bm25v_build_bm25_source_order(
+                    &score_source,
+                    doc_ids,
+                    required_prefix,
+                    &bm25_source_count,
+                    &bm25_order_count
+                );
+                bm25_touched_rows =
+                    score_source.lexical_row_touched_rows != NULL ?
+                    score_source.lexical_row_touched_row_count :
+                    bm25_source_count;
+                bm25_source_ms += collect_timing ?
+                    psql_bm25s_bm25v_elapsed_ms(source_start) : 0.0;
+            }
             bm25_probe = psql_bm25s_bm25v_source_union_probe_run(
                 vector_order,
                 vector_order_count,

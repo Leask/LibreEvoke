@@ -1299,6 +1299,16 @@ Recommended deliverables:
     rows, touches `1310` BM25 rows, and consumes only `10 / 10` source
     candidates in the stable final union. This is the concrete target for the
     next streaming/lazy source scheduler (implemented)
+72. Lazy source-order prefixes: the PostgreSQL source-union diagnostic now
+    materializes only the source prefix needed by the next adaptive probe, then
+    rebuilds a larger source order only if the scheduler actually expands that
+    source. On the same tiled SciFact 5k diagnostic, exact oracle parity is
+    preserved while source materialization falls from `160 / 160` to
+    `20 / 20`, vector scanned rows fall from `1280` to `1024`, and the phase
+    counters improve from about `0.36ms` vector source / `0.05ms` BM25 source
+    to about `0.29ms` vector source / `0.006ms` BM25 source. End-to-end mean
+    latency remains noisy at this dataset scale, so phase counters and exact
+    parity are the acceptance signals for this iteration (implemented)
 
 The first benchmark should prove:
 

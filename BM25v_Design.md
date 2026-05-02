@@ -1844,6 +1844,13 @@ certificate source.
   order rows, scanned vector rows, touched BM25 rows, and final consumed source
   candidates. This makes over-materialization visible enough to guide a
   streaming/lazy source scheduler instead of guessing from final top-k counts.
+- Add lazy source-prefix materialization for the PostgreSQL source-union
+  diagnostic. Initial source orders now cover only the next adaptive probe
+  budget instead of the whole `k * max_multiplier` ceiling. If the scheduler
+  later accepts a larger vector or BM25 multiplier, the corresponding source is
+  rebuilt to the required prefix. This keeps final rerank exactness unchanged
+  while removing stable-query over-materialization from the current diagnostic
+  path.
 
 ## Open Questions
 
