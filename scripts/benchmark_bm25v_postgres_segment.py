@@ -2138,22 +2138,45 @@ def source_union_summary(
     if explain is None or len(explain) < 18:
         return None
     if len(explain) >= 38:
-        vector_candidate_offset = 15
+        has_bound_diagnostics = len(explain) >= 40
+        vector_candidate_offset = 17 if has_bound_diagnostics else 15
+        setup_breakdown_offset = 28 if has_bound_diagnostics else 26
+        decode_detail_offset = 33 if has_bound_diagnostics else 31
         summary = {
             'result_count': int(explain[1]),
             'exact_rerank_count': int(explain[2]),
             'exact_score_evaluations': int(explain[3]),
             'vector_probe_score_evaluations': int(explain[4]),
             'bm25_probe_score_evaluations': int(explain[5]),
-            'expansions': int(explain[6]),
-            'vector_source_count': int(explain[7]),
-            'bm25_source_count': int(explain[8]),
-            'vector_order_count': int(explain[9]),
-            'bm25_order_count': int(explain[10]),
-            'vector_scanned_rows': int(explain[11]),
-            'vector_scan_ranges': int(explain[12]),
-            'vector_label_matched_ranges': int(explain[13]),
-            'bm25_touched_rows': int(explain[14]),
+            'bm25_bound_skippable_probes': int(explain[6])
+            if has_bound_diagnostics else 0,
+            'bm25_bound_skippable_score_evaluations': int(explain[7])
+            if has_bound_diagnostics else 0,
+            'expansions': int(explain[8] if has_bound_diagnostics else explain[6]),
+            'vector_source_count': int(
+                explain[9] if has_bound_diagnostics else explain[7]
+            ),
+            'bm25_source_count': int(
+                explain[10] if has_bound_diagnostics else explain[8]
+            ),
+            'vector_order_count': int(
+                explain[11] if has_bound_diagnostics else explain[9]
+            ),
+            'bm25_order_count': int(
+                explain[12] if has_bound_diagnostics else explain[10]
+            ),
+            'vector_scanned_rows': int(
+                explain[13] if has_bound_diagnostics else explain[11]
+            ),
+            'vector_scan_ranges': int(
+                explain[14] if has_bound_diagnostics else explain[12]
+            ),
+            'vector_label_matched_ranges': int(
+                explain[15] if has_bound_diagnostics else explain[13]
+            ),
+            'bm25_touched_rows': int(
+                explain[16] if has_bound_diagnostics else explain[14]
+            ),
             'vector_candidate_count': int(explain[vector_candidate_offset]),
             'bm25_candidate_count': int(explain[vector_candidate_offset + 1]),
             'union_candidate_count': int(explain[vector_candidate_offset + 2]),
@@ -2174,20 +2197,22 @@ def source_union_summary(
                 'adaptive': float(explain[vector_candidate_offset + 10]),
             },
             'score_source_setup_breakdown_ms': {
-                'vector_setup': float(explain[26]),
-                'lexical_metadata': float(explain[27]),
-                'lexical_lookup': float(explain[28]),
-                'lexical_decode': float(explain[29]),
-                'lexical_dense_build': float(explain[30]),
+                'vector_setup': float(explain[setup_breakdown_offset]),
+                'lexical_metadata': float(explain[setup_breakdown_offset + 1]),
+                'lexical_lookup': float(explain[setup_breakdown_offset + 2]),
+                'lexical_decode': float(explain[setup_breakdown_offset + 3]),
+                'lexical_dense_build': float(
+                    explain[setup_breakdown_offset + 4]
+                ),
             },
             'score_source_lexical_decode_detail': {
-                'alloc_ms': float(explain[31]),
-                'payload_copy_ms': float(explain[32]),
-                'posting_lists': int(explain[33]),
-                'postings': int(explain[34]),
-                'payload_bytes': int(explain[35]),
-                'payload_cache_hits': int(explain[36]),
-                'payload_cache_misses': int(explain[37]),
+                'alloc_ms': float(explain[decode_detail_offset]),
+                'payload_copy_ms': float(explain[decode_detail_offset + 1]),
+                'posting_lists': int(explain[decode_detail_offset + 2]),
+                'postings': int(explain[decode_detail_offset + 3]),
+                'payload_bytes': int(explain[decode_detail_offset + 4]),
+                'payload_cache_hits': int(explain[decode_detail_offset + 5]),
+                'payload_cache_misses': int(explain[decode_detail_offset + 6]),
             },
         }
         return summary

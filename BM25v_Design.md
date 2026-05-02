@@ -1904,6 +1904,16 @@ certificate source.
   exactness. This keeps the contracts separate: the default source-union path
   is the generation-owned quantized production scorer, while `BM25VV1` is the
   oracle mode for validating scheduler changes against original vectors.
+- Add a diagnostic-only BM25 source-aware upper-bound probe. For a candidate
+  newly introduced by BM25 source expansion, the lexical contribution is bounded
+  by `bm25_weight * norm(raw_bm25)` and the vector contribution is bounded by
+  `vector_weight`. The C explain path now reports how many BM25 probes and score
+  evaluations would have been safe to skip under that bound, without changing
+  executor behavior yet. The SciFact+BGE-M3 5k full-vector guard still passes
+  `10/10` exact and `10/10` full-oracle exact, with mean latency around `1.93ms`,
+  but the diagnostic reports `0.0` skippable BM25 probes. This rejects the
+  simple `lexical_upper + vector_weight` bound as an executor optimization for
+  the current workload: it is safe, but too loose to reduce work.
 
 ## Open Questions
 

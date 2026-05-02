@@ -1016,6 +1016,8 @@ def assert_index_fused_frontier_query(
             exact_score_evaluations,
             vector_probe_score_evaluations,
             bm25_probe_score_evaluations,
+            bm25_bound_skippable_probes,
+            bm25_bound_skippable_score_evaluations,
             expansions,
             vector_source_count,
             bm25_source_count,
@@ -1048,6 +1050,8 @@ def assert_index_fused_frontier_query(
         exact_score_evaluations,
         vector_probe_score_evaluations,
         bm25_probe_score_evaluations,
+        bm25_bound_skippable_probes,
+        bm25_bound_skippable_score_evaluations,
         expansions,
         vector_source_count,
         bm25_source_count,
@@ -1076,6 +1080,15 @@ def assert_index_fused_frontier_query(
     ):
         raise AssertionError(
             'unexpected source-union explain: '
+            f'{source_union_explain!r}'
+        )
+    if (
+        bm25_bound_skippable_probes > expansions or
+        bm25_bound_skippable_score_evaluations >
+        bm25_probe_score_evaluations
+    ):
+        raise AssertionError(
+            'unexpected BM25 bound diagnostics: '
             f'{source_union_explain!r}'
         )
 
