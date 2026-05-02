@@ -7649,7 +7649,8 @@ psql_bm25s_bm25v_score_source_init_lexical_row_vector(
     int field_count,
     float bm25_weight,
     float vector_weight,
-    float bm25_pivot
+    float bm25_pivot,
+    bool build_vector_dense_scores
 )
 {
     uint64_t section_global_offset;
@@ -7671,7 +7672,10 @@ psql_bm25s_bm25v_score_source_init_lexical_row_vector(
     source->bm25_weight = bm25_weight;
     source->bm25_pivot = bm25_pivot;
 
-    psql_bm25s_bm25v_score_source_build_vector_dense_scores(source);
+    if (build_vector_dense_scores)
+    {
+        psql_bm25s_bm25v_score_source_build_vector_dense_scores(source);
+    }
 
     if (!isfinite(bm25_weight))
     {
@@ -12999,7 +13003,8 @@ psql_bm25s_bm25v_index_query_fused_lexical_result(
             field_count,
             bm25_weight,
             vector_weight,
-            bm25_pivot
+            bm25_pivot,
+            true
         );
     }
     else
@@ -13331,7 +13336,8 @@ psql_bm25s_bm25v_index_query_source_union_result(
         field_count,
         bm25_weight,
         vector_weight,
-        bm25_pivot
+        bm25_pivot,
+        false
     );
     score_source_setup_ms = collect_timing ?
         psql_bm25s_bm25v_elapsed_ms(phase_start) : 0.0;

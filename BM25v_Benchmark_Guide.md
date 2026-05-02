@@ -317,7 +317,10 @@ Current implementation status:
   passes `field:term` labels into shard loading so vector shortlist ordering
   can prefer lexically matched shards. The lexical source records touched rows
   while building dense `BM25VR2` scores, so source-order generation does not
-  scan untouched dense rows. Exactness is still enforced by
+  scan untouched dense rows. Source-union final rerank intentionally skips
+  full dense vector score precompute and scores only the final candidate union,
+  so large generations do not pay an O(total rows) setup cost before adaptive
+  source expansion. Exactness is still enforced by
   `scripts/benchmark_bm25v_source_union_contract.py`; this PostgreSQL benchmark
   is used to track SQL/C bridge cost and telemetry. The source-union explain
   output includes shortlist counters such as vector scanned rows, vector scan
@@ -1265,6 +1268,16 @@ Recommended deliverables:
     rows. This confirms the metadata format and exactness, but production
     should not enable full-dimensional cover-ball bounds by default without
     SIMD/subspace/PQ-style bound acceleration (implemented, not default)
+69. Source-union sparse rerank setup: the PostgreSQL source-union diagnostic
+    now separates fused-frontier dense vector precompute from source-union
+    final-union scoring. Fused lexical-row paths may still materialize dense
+    vector scores when their thresholds make that profitable, but source-union
+    skips full precompute and computes exact vector scores only for rows in the
+    final candidate union. A local GIST1M 20k source-union diagnostic reports
+    `score_source_setup_ms` about `0.002ms`, `vector_scanned_rows=1280`, and
+    `exact_rerank_count=80`; this validates the intended large-generation
+    shape even though the pure-vector shortlist itself remains an approximate
+    source and does not claim exact GIST top-k recall (implemented)
 
 The first benchmark should prove:
 

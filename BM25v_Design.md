@@ -1563,6 +1563,15 @@ certificate source.
   breakthrough is still fused source scheduling: the frontier remains dominated
   by vector upper bounds and still opens nearly every shard on the SciFact 5k
   fixture.
+- Keep source-union scoring final-union-only. The source-union executor uses
+  PQ/hIVF vector prefixes and lexical posting prefixes to build a small
+  candidate union, then exact-reranks only that union. It must therefore not
+  pay the lexical-row fused frontier's dense vector precompute cost up front.
+  The score-source initializer now lets fused frontier paths keep the dense
+  cache when useful, while source-union uses sparse row-code lookup for the
+  final rerank set. This preserves the intended source-union shape on large
+  generations: source materialization may be approximate, but final scoring is
+  restricted to the candidate union rather than total generation rows.
 - Reject simple query-label-first scheduling in the PostgreSQL fused path.
   Moving query-label matched shards ahead of other shards while preserving
   exactness requires separating pop priority from the global max-upper

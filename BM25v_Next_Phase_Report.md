@@ -289,6 +289,14 @@ Completed:
   vector-near and lexically relevant. A 5-repeat local SciFact+BGE-M3 5k run
   reports about `3.66ms` mean source-union time, with the vector-source phase
   around `1.24ms`.
+- Keep source-union exact rerank sparse by skipping full dense vector score
+  precompute for the source-union score source. The older lexical-row fused
+  frontier still may precompute vector scores when its scale thresholds say the
+  dense cache is worthwhile, but source-union only scores the final candidate
+  union. On the local GIST1M 20k vector-only fixture, the source-union setup
+  phase stays effectively zero (`score_source_setup_ms` about `0.002ms`) while
+  the vector source scans a bounded PQ/hIVF row prefix. This removes a hidden
+  O(total rows) setup cost from the large-table source-union diagnostic.
 
 Next:
 
