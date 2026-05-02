@@ -305,6 +305,15 @@ Current implementation status:
   with `BM25VP1` and `BM25VR2`, verifies
   `psql_bm25s_bm25v_index_query_source_union(...)` top-k rows, and checks that
   `_explain` reports stable axis-adaptive source expansion telemetry;
+- `scripts/benchmark_bm25v_postgres_segment.py` can run the PostgreSQL
+  source-union diagnostic with `--index-source-union-diagnostic`. This is an
+  opt-in bridge benchmark: it attaches `BM25VP1` vector PQ metadata and
+  `BM25VR2` lexical row metadata, runs
+  `psql_bm25s_bm25v_index_query_source_union(...)`, and records source counts,
+  final multipliers, exact rerank work, phase timing, and whether the
+  diagnostic top-k matched the exact fused oracle. Exactness is still enforced
+  by `scripts/benchmark_bm25v_source_union_contract.py`; this PostgreSQL
+  benchmark is used to track SQL/C bridge cost and telemetry;
 - `scripts/benchmark_bm25v_postgres_segment.py` can now run the same
   index-relation fused-frontier diagnostic with `--index-fused-diagnostic`.
   This flag does not change the default L2 benchmark path. It derives exact

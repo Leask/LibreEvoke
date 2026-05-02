@@ -242,6 +242,12 @@ Current implementation boundary after the `BM25VP1` work:
   generation-owned `BM25VP1` vector PQ candidates and `BM25VR2` lexical row
   candidates, run the cached axis-adaptive source expansion, and exact-rerank
   the final union through the existing generation-owned score source.
+- The source-union C path no longer materializes and sorts a full source-order
+  array for every source. It keeps only the bounded prefix implied by
+  `k * max_multiplier`, then sorts that prefix before adaptive probing. This
+  reduces memory and sort work while preserving the current SQL contract. It
+  still computes all PQ ADC distances and scans lexical source rows, so it is
+  a bounded-prefix bridge rather than the final streaming source scheduler.
 - This remains a BM25v engineering diagnostic, not a production replacement for
   `psql_bm25s_hybrid_fuse_candidates(...)`.
 
@@ -257,10 +263,17 @@ Completed:
 - Add a JSON C/Python parity contract for that lexical reader.
 - Add the first PostgreSQL source-union query/explain diagnostic over
   generation-owned `BM25VP1` and `BM25VR2`.
+- Add `--index-source-union-diagnostic` to the PostgreSQL segment benchmark
+  harness. This attaches `BM25VP1`, runs the source-union SQL API, and records
+  timing/explain telemetry without enabling the older fused-frontier
+  diagnostic.
+- Replace full source-order materialization with bounded source prefixes in
+  the PostgreSQL source-union diagnostic.
 
 Next:
 
 1. Use `scripts/benchmark_bm25v_source_union_contract.py` as the regression
    target for every C bridge iteration.
-2. Move the current all-source sorting implementation toward streaming source
-   prefixes once the SQL contract is stable.
+2. Move from bounded prefixes to a true streaming/source-shortlist scheduler:
+   avoid scanning and scoring every vector PQ row when a small source budget is
+   enough, and keep the source-union contract as the exactness oracle.

@@ -19,7 +19,9 @@ from typing import Any
 import benchmark_bm25v_hivf_gate as hivf
 import benchmark_bm25v_hivf_hybrid as hybrid
 import benchmark_bm25v_oracle as oracle
+import benchmark_bm25v_pq_gate as pq
 import bm25v_segment_format as segment_format
+import numpy as np
 import test_bm25v_postgres_diagnostic as pgdiag
 import psycopg
 
@@ -223,6 +225,34 @@ def parse_args() -> argparse.Namespace:
             'node upper bounds; this is a storage-path bridge, not the final '
             'BM25v product API.'
         ),
+    )
+    parser.add_argument(
+        '--index-source-union-diagnostic',
+        action='store_true',
+        help=(
+            'Run the PostgreSQL index-relation source-union diagnostic over '
+            'generation-owned BM25VR2 lexical rows and BM25VP1 vector PQ '
+            'metadata. This is the current BM25v bridge benchmark, not the '
+            'default L2 path.'
+        ),
+    )
+    parser.add_argument(
+        '--index-source-union-pq-subvectors',
+        type=int,
+        default=16,
+        help='Subvector count for BM25VP1 source-union diagnostic metadata.',
+    )
+    parser.add_argument(
+        '--index-source-union-pq-centroids',
+        type=int,
+        default=64,
+        help='Centroids per subvector for BM25VP1 diagnostic metadata.',
+    )
+    parser.add_argument(
+        '--index-source-union-pq-iterations',
+        type=int,
+        default=2,
+        help='Lloyd iterations for BM25VP1 diagnostic metadata.',
     )
     parser.add_argument(
         '--index-fused-upper-mode',
@@ -498,6 +528,30 @@ def build_compacted_generation(
     return oracle.compact_quantized_vector_generation(generation)
 
 
+def needs_generation_fusion_metadata(args: argparse.Namespace) -> bool:
+    return bool(
+        args.index_fused_diagnostic or args.index_source_union_diagnostic
+    )
+
+
+def pack_vector_pq_for_records(
+    records: list[oracle.QuantizedVectorRecord],
+    args: argparse.Namespace,
+) -> tuple[bytes, float]:
+    pq_index = pq.build_pq_index(
+        [record.doc for record in records],
+        subvector_count=args.index_source_union_pq_subvectors,
+        centroid_count=args.index_source_union_pq_centroids,
+        iterations=args.index_source_union_pq_iterations,
+        seed=args.seed,
+    )
+    payload = segment_format.pack_vector_pq_metadata(
+        [subspace.centroids for subspace in pq_index.subspaces],
+        np.ascontiguousarray(pq_index.codes),
+    )
+    return payload, pq_index.build_ms
+
+
 def optional_shard_forest_metadata(
     generation: oracle.QuantizedVectorGeneration,
     args: argparse.Namespace,
@@ -637,7 +691,8 @@ def build_shard_forest_from_partitions(
     lexical_upper_metadata = b''
     lexical_row_metadata = b''
     score_table_metadata = b''
-    if args.index_fused_diagnostic:
+    vector_pq_metadata = b''
+    if needs_generation_fusion_metadata(args):
         ordered_records = [records[index] for index in record_order]
         stats = oracle.build_bm25_stats(
             [record.doc for record in ordered_records]
@@ -659,6 +714,21 @@ def build_shard_forest_from_partitions(
         layout_payload['lexical_row_metadata_bytes'] = len(
             lexical_row_metadata
         )
+        if args.index_source_union_diagnostic:
+            vector_pq_metadata, vector_pq_build_ms = pack_vector_pq_for_records(
+                ordered_records,
+                args,
+            )
+            layout_payload['vector_pq_metadata_bytes'] = len(
+                vector_pq_metadata
+            )
+            layout_payload['vector_pq_build_ms'] = vector_pq_build_ms
+            layout_payload['vector_pq_subvector_count'] = (
+                args.index_source_union_pq_subvectors
+            )
+            layout_payload['vector_pq_centroid_count'] = (
+                args.index_source_union_pq_centroids
+            )
         if score_query is not None:
             score_table_metadata = segment_format.pack_score_table_metadata(
                 fused_row_scores_for_query(generation, score_query, record_order)[
@@ -675,6 +745,7 @@ def build_shard_forest_from_partitions(
         lexical_upper_metadata=lexical_upper_metadata,
         lexical_row_metadata=lexical_row_metadata,
         score_table_metadata=score_table_metadata,
+        vector_pq_metadata=vector_pq_metadata,
     )
     return ShardForestPayload(
         metadata,
@@ -788,7 +859,8 @@ def build_vector_hivf_shard_forest(
     lexical_upper_metadata = b''
     lexical_row_metadata = b''
     score_table_metadata = b''
-    if args.index_fused_diagnostic:
+    vector_pq_metadata = b''
+    if needs_generation_fusion_metadata(args):
         ordered_records = [records[index] for index in record_order]
         stats = oracle.build_bm25_stats(
             [record.doc for record in ordered_records]
@@ -810,6 +882,21 @@ def build_vector_hivf_shard_forest(
         layout_metadata['lexical_row_metadata_bytes'] = len(
             lexical_row_metadata
         )
+        if args.index_source_union_diagnostic:
+            vector_pq_metadata, vector_pq_build_ms = pack_vector_pq_for_records(
+                ordered_records,
+                args,
+            )
+            layout_metadata['vector_pq_metadata_bytes'] = len(
+                vector_pq_metadata
+            )
+            layout_metadata['vector_pq_build_ms'] = vector_pq_build_ms
+            layout_metadata['vector_pq_subvector_count'] = (
+                args.index_source_union_pq_subvectors
+            )
+            layout_metadata['vector_pq_centroid_count'] = (
+                args.index_source_union_pq_centroids
+            )
         if score_query is not None:
             score_table_metadata = segment_format.pack_score_table_metadata(
                 fused_row_scores_for_query(generation, score_query, record_order)[
@@ -826,6 +913,7 @@ def build_vector_hivf_shard_forest(
         lexical_upper_metadata=lexical_upper_metadata,
         lexical_row_metadata=lexical_row_metadata,
         score_table_metadata=score_table_metadata,
+        vector_pq_metadata=vector_pq_metadata,
     )
     return ShardForestPayload(
         metadata,
@@ -1646,7 +1734,7 @@ def write_synthetic_segment_and_query(
     shard_forest = optional_shard_forest_metadata(
         generation,
         args,
-        score_query=fused_query if args.index_fused_diagnostic else None,
+        score_query=fused_query if needs_generation_fusion_metadata(args) else None,
     )
 
     segment_format.write_generation_segment(
@@ -1666,7 +1754,7 @@ def write_synthetic_segment_and_query(
             [],
             args,
         )
-        if args.index_fused_diagnostic and args.shard_forest_metadata
+        if needs_generation_fusion_metadata(args) and args.shard_forest_metadata
         else None
     )
     return segment_path, query_path, query, {
@@ -1712,7 +1800,7 @@ def write_clustered_synthetic_segment_and_query(
     shard_forest = optional_shard_forest_metadata(
         generation,
         args,
-        score_query=fused_query if args.index_fused_diagnostic else None,
+        score_query=fused_query if needs_generation_fusion_metadata(args) else None,
     )
 
     segment_format.write_generation_segment(
@@ -1732,7 +1820,7 @@ def write_clustered_synthetic_segment_and_query(
             [],
             args,
         )
-        if args.index_fused_diagnostic and args.shard_forest_metadata
+        if needs_generation_fusion_metadata(args) and args.shard_forest_metadata
         else None
     )
     return segment_path, query_path, query, {
@@ -1787,7 +1875,7 @@ def write_fixture_segment_and_query(
         generation,
         args,
         queries,
-        query_spec if args.index_fused_diagnostic else None,
+        query_spec if needs_generation_fusion_metadata(args) else None,
     )
     segment_format.write_generation_segment(
         generation,
@@ -1806,7 +1894,7 @@ def write_fixture_segment_and_query(
             queries,
             args,
         )
-        if args.index_fused_diagnostic and args.shard_forest_metadata
+        if needs_generation_fusion_metadata(args) and args.shard_forest_metadata
         else None
     )
     return segment_path, query_path, query_spec.query_vector, {
@@ -1977,6 +2065,34 @@ def fused_source_summary(
     return summary
 
 
+def source_union_summary(
+    explain: list[Any] | tuple[Any, ...] | None,
+) -> dict[str, Any] | None:
+    if explain is None or len(explain) < 18:
+        return None
+    return {
+        'result_count': int(explain[1]),
+        'exact_rerank_count': int(explain[2]),
+        'exact_score_evaluations': int(explain[3]),
+        'expansions': int(explain[4]),
+        'vector_source_count': int(explain[5]),
+        'bm25_source_count': int(explain[6]),
+        'vector_candidate_count': int(explain[7]),
+        'bm25_candidate_count': int(explain[8]),
+        'union_candidate_count': int(explain[9]),
+        'final_vector_multiplier': float(explain[10]),
+        'final_bm25_multiplier': float(explain[11]),
+        'stop_reason': str(explain[12]),
+        'payload_pages': int(explain[13]),
+        'phase_timing_ms': {
+            'vector_source': float(explain[14]),
+            'bm25_source': float(explain[15]),
+            'score_source_setup': float(explain[16]),
+            'adaptive': float(explain[17]),
+        },
+    }
+
+
 def selector_quality_summary(sql_result: dict[str, Any]) -> dict[str, Any]:
     file_explain = sql_result['file']['explain']
     bytea_explain = sql_result['bytea']['explain']
@@ -2053,6 +2169,7 @@ def run_sql(
     fused_owned_timings: list[float] = []
     fused_lexical_row_owned_timings: list[float] = []
     fused_vector_owned_timings: list[float] = []
+    source_union_timings: list[float] = []
     last_rows: list[tuple[Any, ...]] = []
     last_bytea_rows: list[tuple[Any, ...]] = []
     last_index_rows: list[tuple[Any, ...]] = []
@@ -2061,12 +2178,14 @@ def run_sql(
     last_fused_owned_rows: list[tuple[Any, ...]] = []
     last_fused_lexical_row_owned_rows: list[tuple[Any, ...]] = []
     last_fused_vector_owned_rows: list[tuple[Any, ...]] = []
+    last_source_union_rows: list[tuple[Any, ...]] = []
     segment_bytes = segment_path.read_bytes()
     fused_explain: tuple[Any, ...] | None = None
     fused_lexical_explain: tuple[Any, ...] | None = None
     fused_owned_explain: tuple[Any, ...] | None = None
     fused_lexical_row_owned_explain: tuple[Any, ...] | None = None
     fused_vector_owned_explain: tuple[Any, ...] | None = None
+    source_union_explain: tuple[Any, ...] | None = None
     segment_summary = segment_format.segment_file_summary(segment_path)
     has_owned_score_table = (
         fused_diagnostic is not None and
@@ -2251,7 +2370,7 @@ def run_sql(
                     (time.perf_counter() - started) * 1000.0
                 )
 
-            if fused_diagnostic is not None:
+            if args.index_fused_diagnostic and fused_diagnostic is not None:
                 for _ in range(args.repeats):
                     started = time.perf_counter()
                     cur.execute(
@@ -2409,6 +2528,80 @@ def run_sql(
                         (time.perf_counter() - started) * 1000.0
                     )
 
+                if args.index_source_union_diagnostic:
+                    for _ in range(args.repeats):
+                        started = time.perf_counter()
+                        cur.execute(
+                            """
+                            SELECT doc_id, rank, score, generation_id
+                            FROM psql_bm25s_bm25v_index_query_source_union(
+                                'bm25v_index_storage_idx'::regclass,
+                                %s::real[],
+                                %s::text[],
+                                %s::text[],
+                                %s::real[],
+                                %s::real,
+                                %s::real,
+                                %s::real,
+                                %s::int4
+                            )
+                            ORDER BY rank
+                            """,
+                            (
+                                list(query),
+                                list(fused_diagnostic.query_terms),
+                                list(fused_diagnostic.field_names),
+                                list(fused_diagnostic.field_weights),
+                                fused_diagnostic.bm25_weight,
+                                fused_diagnostic.vector_weight,
+                                oracle.DEFAULT_BM25_FIXED_PIVOT,
+                                args.k,
+                            ),
+                        )
+                        last_source_union_rows = cur.fetchall()
+                        source_union_timings.append(
+                            (time.perf_counter() - started) * 1000.0
+                        )
+
+            if (
+                args.index_source_union_diagnostic and
+                not args.index_fused_diagnostic and
+                fused_diagnostic is not None
+            ):
+                for _ in range(args.repeats):
+                    started = time.perf_counter()
+                    cur.execute(
+                        """
+                        SELECT doc_id, rank, score, generation_id
+                        FROM psql_bm25s_bm25v_index_query_source_union(
+                            'bm25v_index_storage_idx'::regclass,
+                            %s::real[],
+                            %s::text[],
+                            %s::text[],
+                            %s::real[],
+                            %s::real,
+                            %s::real,
+                            %s::real,
+                            %s::int4
+                        )
+                        ORDER BY rank
+                        """,
+                        (
+                            list(query),
+                            list(fused_diagnostic.query_terms),
+                            list(fused_diagnostic.field_names),
+                            list(fused_diagnostic.field_weights),
+                            fused_diagnostic.bm25_weight,
+                            fused_diagnostic.vector_weight,
+                            oracle.DEFAULT_BM25_FIXED_PIVOT,
+                            args.k,
+                        ),
+                    )
+                    last_source_union_rows = cur.fetchall()
+                    source_union_timings.append(
+                        (time.perf_counter() - started) * 1000.0
+                    )
+
             cur.execute(
                 """
                 SELECT *
@@ -2462,7 +2655,7 @@ def run_sql(
                     (list(query), args.k),
                 )
             index_explain = cur.fetchone()
-            if fused_diagnostic is not None:
+            if args.index_fused_diagnostic and fused_diagnostic is not None:
                 cur.execute(
                     """
                     SELECT *
@@ -2585,9 +2778,93 @@ def run_sql(
                     ),
                 )
                 fused_vector_owned_explain = cur.fetchone()
+                if args.index_source_union_diagnostic:
+                    cur.execute(
+                        """
+                        SELECT *
+                        FROM psql_bm25s_bm25v_index_query_source_union_explain(
+                            'bm25v_index_storage_idx'::regclass,
+                            %s::real[],
+                            %s::text[],
+                            %s::text[],
+                            %s::real[],
+                            %s::real,
+                            %s::real,
+                            %s::real,
+                            %s::int4
+                        )
+                        """,
+                        (
+                            list(query),
+                            list(fused_diagnostic.query_terms),
+                            list(fused_diagnostic.field_names),
+                            list(fused_diagnostic.field_weights),
+                            fused_diagnostic.bm25_weight,
+                            fused_diagnostic.vector_weight,
+                            oracle.DEFAULT_BM25_FIXED_PIVOT,
+                            args.k,
+                        ),
+                    )
+                    source_union_explain = cur.fetchone()
+            if (
+                args.index_source_union_diagnostic and
+                not args.index_fused_diagnostic and
+                fused_diagnostic is not None
+            ):
+                cur.execute(
+                    """
+                    SELECT *
+                    FROM psql_bm25s_bm25v_index_query_source_union_explain(
+                        'bm25v_index_storage_idx'::regclass,
+                        %s::real[],
+                        %s::text[],
+                        %s::text[],
+                        %s::real[],
+                        %s::real,
+                        %s::real,
+                        %s::real,
+                        %s::int4
+                    )
+                    """,
+                    (
+                        list(query),
+                        list(fused_diagnostic.query_terms),
+                        list(fused_diagnostic.field_names),
+                        list(fused_diagnostic.field_weights),
+                        fused_diagnostic.bm25_weight,
+                        fused_diagnostic.vector_weight,
+                        oracle.DEFAULT_BM25_FIXED_PIVOT,
+                        args.k,
+                    ),
+                )
+                source_union_explain = cur.fetchone()
 
     fused_result = None
-    if fused_diagnostic is not None:
+    source_union_result = None
+    if args.index_source_union_diagnostic and fused_diagnostic is not None:
+        source_union_doc_ids = tuple(
+            int(row[0]) for row in last_source_union_rows
+        )
+        source_union_result = {
+            'candidate_count': len(last_source_union_rows),
+            'doc_ids': list(source_union_doc_ids),
+            'expected_doc_ids': list(fused_diagnostic.expected_doc_ids),
+            'exact_match': (
+                source_union_doc_ids == fused_diagnostic.expected_doc_ids
+            ),
+            'explain': (
+                list(source_union_explain)
+                if source_union_explain else None
+            ),
+            'source_summary': source_union_summary(source_union_explain),
+            'mean_ms': (
+                sum(source_union_timings) / len(source_union_timings)
+                if source_union_timings else 0.0
+            ),
+            'timing_stats': timing_stats(source_union_timings),
+            'timings_ms': source_union_timings,
+        }
+    if args.index_fused_diagnostic and fused_diagnostic is not None:
         fused_doc_ids = tuple(int(row[0]) for row in last_fused_rows)
         fused_lexical_doc_ids = tuple(
             int(row[0]) for row in last_fused_lexical_rows
@@ -2769,6 +3046,7 @@ def run_sql(
             'timings_ms': index_timings,
         },
         'index_fused_diagnostic': fused_result,
+        'index_source_union_diagnostic': source_union_result,
         'repeats': args.repeats,
     }
 
@@ -2791,6 +3069,19 @@ def main() -> int:
         raise ValueError('--index-fused-family-buckets must be positive')
     if args.index_fused_topn <= 0:
         raise ValueError('--index-fused-topn must be positive')
+    if args.index_source_union_diagnostic and not args.shard_forest_metadata:
+        raise ValueError(
+            '--index-source-union-diagnostic requires '
+            '--shard-forest-metadata'
+        )
+    if (
+        args.index_source_union_diagnostic and
+        args.shard_forest_source == 'diagnostic-halves'
+    ):
+        raise ValueError(
+            '--index-source-union-diagnostic currently requires '
+            '--shard-forest-source=vector-hivf or field-term-family-hivf'
+        )
     target = pgdiag.target_dsn(args.admin_dsn, args.database)
     binary = compile_native(args, args.build_dir)
     pgdiag.create_database(args.admin_dsn, args.database)
@@ -2828,6 +3119,7 @@ def main() -> int:
     sql_index_doc_ids = sql_result['index_relation']['doc_ids']
     native_candidates = native['scalar']['mean_candidates']
     fused_result = sql_result.get('index_fused_diagnostic')
+    source_union_result = sql_result.get('index_source_union_diagnostic')
     owned_success = (
         fused_result is None or
         not fused_result.get('owned_explain') or (
@@ -2850,12 +3142,20 @@ def main() -> int:
             ) == 0
         )
     )
+    source_union_success = (
+        not args.index_source_union_diagnostic or (
+            source_union_result is not None and
+            int(source_union_result.get('candidate_count', 0)) > 0 and
+            source_union_result.get('source_summary') is not None
+        )
+    )
     success = (
         sql_file_doc_ids == expected_doc_ids and
         sql_bytea_doc_ids == expected_doc_ids and
         sql_index_doc_ids == expected_doc_ids and
         abs(native_candidates - float(len(expected))) < 0.0001 and
-        fused_success
+        fused_success and
+        source_union_success
     )
     payload = {
         'run_id': str(uuid.uuid4()),
@@ -2885,6 +3185,18 @@ def main() -> int:
             'shard_hivf_qbox': args.shard_hivf_qbox,
             'index_query_label_scheduler': args.index_query_label_scheduler,
             'index_fused_diagnostic': args.index_fused_diagnostic,
+            'index_source_union_diagnostic': (
+                args.index_source_union_diagnostic
+            ),
+            'index_source_union_pq_subvectors': (
+                args.index_source_union_pq_subvectors
+            ),
+            'index_source_union_pq_centroids': (
+                args.index_source_union_pq_centroids
+            ),
+            'index_source_union_pq_iterations': (
+                args.index_source_union_pq_iterations
+            ),
             'index_fused_upper_mode': args.index_fused_upper_mode,
             'index_fused_family_buckets': args.index_fused_family_buckets,
             'index_fused_topn': args.index_fused_topn,

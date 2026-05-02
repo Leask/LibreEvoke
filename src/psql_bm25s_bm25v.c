@@ -6088,6 +6088,174 @@ psql_bm25s_bm25v_source_row_cmp(const void *left, const void *right)
 }
 
 static bool
+psql_bm25s_bm25v_source_item_better(
+    const psql_bm25s_bm25v_source_order_item *left,
+    const psql_bm25s_bm25v_source_order_item *right,
+    bool lower_value_better
+)
+{
+    if (lower_value_better)
+    {
+        if (left->value < right->value)
+        {
+            return true;
+        }
+        if (left->value > right->value)
+        {
+            return false;
+        }
+    }
+    else
+    {
+        if (left->value > right->value)
+        {
+            return true;
+        }
+        if (left->value < right->value)
+        {
+            return false;
+        }
+    }
+    if (left->doc_id < right->doc_id)
+    {
+        return true;
+    }
+    if (left->doc_id > right->doc_id)
+    {
+        return false;
+    }
+    return left->row < right->row;
+}
+
+static bool
+psql_bm25s_bm25v_source_item_worse(
+    const psql_bm25s_bm25v_source_order_item *left,
+    const psql_bm25s_bm25v_source_order_item *right,
+    bool lower_value_better
+)
+{
+    return psql_bm25s_bm25v_source_item_better(
+        right,
+        left,
+        lower_value_better
+    );
+}
+
+static void
+psql_bm25s_bm25v_source_item_swap(
+    psql_bm25s_bm25v_source_order_item *left,
+    psql_bm25s_bm25v_source_order_item *right
+)
+{
+    psql_bm25s_bm25v_source_order_item temp = *left;
+
+    *left = *right;
+    *right = temp;
+}
+
+static void
+psql_bm25s_bm25v_source_heap_sift_up(
+    psql_bm25s_bm25v_source_order_item *heap,
+    size_t index,
+    bool lower_value_better
+)
+{
+    while (index > 0)
+    {
+        size_t parent = (index - 1) / 2;
+
+        if (!psql_bm25s_bm25v_source_item_worse(
+                heap + index,
+                heap + parent,
+                lower_value_better))
+        {
+            break;
+        }
+        psql_bm25s_bm25v_source_item_swap(heap + index, heap + parent);
+        index = parent;
+    }
+}
+
+static void
+psql_bm25s_bm25v_source_heap_sift_down(
+    psql_bm25s_bm25v_source_order_item *heap,
+    size_t count,
+    size_t index,
+    bool lower_value_better
+)
+{
+    for (;;)
+    {
+        size_t left = index * 2 + 1;
+        size_t right = left + 1;
+        size_t worst = index;
+
+        if (left < count &&
+            psql_bm25s_bm25v_source_item_worse(
+                heap + left,
+                heap + worst,
+                lower_value_better))
+        {
+            worst = left;
+        }
+        if (right < count &&
+            psql_bm25s_bm25v_source_item_worse(
+                heap + right,
+                heap + worst,
+                lower_value_better))
+        {
+            worst = right;
+        }
+        if (worst == index)
+        {
+            break;
+        }
+        psql_bm25s_bm25v_source_item_swap(heap + index, heap + worst);
+        index = worst;
+    }
+}
+
+static void
+psql_bm25s_bm25v_source_heap_offer(
+    psql_bm25s_bm25v_source_order_item *heap,
+    size_t *count,
+    size_t capacity,
+    psql_bm25s_bm25v_source_order_item item,
+    bool lower_value_better
+)
+{
+    if (capacity == 0)
+    {
+        return;
+    }
+    if (*count < capacity)
+    {
+        heap[*count] = item;
+        psql_bm25s_bm25v_source_heap_sift_up(
+            heap,
+            *count,
+            lower_value_better
+        );
+        (*count)++;
+        return;
+    }
+    if (!psql_bm25s_bm25v_source_item_better(
+            &item,
+            heap,
+            lower_value_better))
+    {
+        return;
+    }
+    heap[0] = item;
+    psql_bm25s_bm25v_source_heap_sift_down(
+        heap,
+        *count,
+        0,
+        lower_value_better
+    );
+}
+
+static bool
 psql_bm25s_bm25v_source_signature_equal(
     const psql_bm25s_bm25v_source_union_probe *left,
     const psql_bm25s_bm25v_source_union_probe *right
@@ -6809,12 +6977,16 @@ psql_bm25s_bm25v_build_vector_pq_order(
     const psql_bm25s_bm25v_segment_view *segment,
     const float *query,
     const uint8_t *doc_ids,
+    uint64_t max_items,
+    uint64_t *source_count_out,
     uint64_t *count_out
 )
 {
     psql_bm25s_bm25v_vector_pq_source source;
     psql_bm25s_bm25v_source_order_item *order;
+    uint64_t order_limit;
     uint64_t order_bytes;
+    size_t order_count = 0;
 
     psql_bm25s_bm25v_vector_pq_source_init(
         &source,
@@ -6822,8 +6994,16 @@ psql_bm25s_bm25v_build_vector_pq_order(
         directory,
         segment
     );
+    *source_count_out = segment->base_records;
+    order_limit = Min(max_items, segment->base_records);
+    if (order_limit == 0)
+    {
+        *count_out = 0;
+        psql_bm25s_bm25v_vector_pq_source_finish(&source);
+        return NULL;
+    }
     if (!psql_bm25s_bm25v_mul_u64(
-            segment->base_records,
+            order_limit,
             sizeof(*order),
             &order_bytes))
     {
@@ -6836,23 +7016,31 @@ psql_bm25s_bm25v_build_vector_pq_order(
     ));
     for (uint64_t row = 0; row < segment->base_records; row++)
     {
-        order[row].row = row;
-        order[row].doc_id = psql_bm25s_bm25v_read_u64_le(
-            doc_ids + row * sizeof(uint64_t)
-        );
-        order[row].value = psql_bm25s_bm25v_vector_pq_distance(
-            &source,
-            query,
-            row
+        psql_bm25s_bm25v_source_heap_offer(
+            order,
+            &order_count,
+            (size_t) order_limit,
+            (psql_bm25s_bm25v_source_order_item) {
+                .row = row,
+                .doc_id = psql_bm25s_bm25v_read_u64_le(
+                    doc_ids + row * sizeof(uint64_t)
+                ),
+                .value = psql_bm25s_bm25v_vector_pq_distance(
+                    &source,
+                    query,
+                    row
+                ),
+            },
+            true
         );
     }
     qsort(
         order,
-        segment->base_records,
+        order_count,
         sizeof(*order),
         psql_bm25s_bm25v_source_vector_cmp
     );
-    *count_out = segment->base_records;
+    *count_out = order_count;
     psql_bm25s_bm25v_vector_pq_source_finish(&source);
     return order;
 }
@@ -7998,6 +8186,8 @@ static psql_bm25s_bm25v_source_order_item *
 psql_bm25s_bm25v_build_bm25_source_order_sparse(
     psql_bm25s_bm25v_score_source *source,
     const uint8_t *doc_ids,
+    uint64_t max_items,
+    uint64_t *source_count_out,
     uint64_t *count_out
 )
 {
@@ -8005,9 +8195,12 @@ psql_bm25s_bm25v_build_bm25_source_order_sparse(
     psql_bm25s_bm25v_source_order_item *order;
     uint64_t total_postings = 0;
     uint64_t item_count = 0;
-    uint64_t order_count = 0;
+    size_t order_count = 0;
     uint64_t item_bytes;
+    uint64_t order_limit;
+    uint64_t order_bytes;
 
+    *source_count_out = 0;
     for (int query_index = 0;
          query_index < source->lexical_row_query_count;
          query_index++)
@@ -8062,8 +8255,23 @@ psql_bm25s_bm25v_build_bm25_source_order_sparse(
         sizeof(*items),
         psql_bm25s_bm25v_source_row_cmp
     );
+    order_limit = Min(max_items, total_postings);
+    if (order_limit == 0)
+    {
+        pfree(items);
+        *count_out = 0;
+        return NULL;
+    }
+    if (!psql_bm25s_bm25v_mul_u64(
+            order_limit,
+            sizeof(*order),
+            &order_bytes))
+    {
+        pfree(items);
+        ereport(ERROR, (errmsg("BM25v BM25 source order overflows")));
+    }
     order = palloc(psql_bm25s_bm25v_alloc_size(
-        item_bytes,
+        order_bytes,
         "BM25v BM25 source order"
     ));
     for (uint64_t index = 0; index < item_count; index++)
@@ -8080,11 +8288,18 @@ psql_bm25s_bm25v_build_bm25_source_order_sparse(
         index--;
         if (score > 0.0f)
         {
-            order[order_count++] = (psql_bm25s_bm25v_source_order_item) {
-                .row = row,
-                .doc_id = doc_id,
-                .value = score,
-            };
+            (*source_count_out)++;
+            psql_bm25s_bm25v_source_heap_offer(
+                order,
+                &order_count,
+                (size_t) order_limit,
+                (psql_bm25s_bm25v_source_order_item) {
+                    .row = row,
+                    .doc_id = doc_id,
+                    .value = score,
+                },
+                false
+            );
         }
     }
     pfree(items);
@@ -8108,18 +8323,25 @@ static psql_bm25s_bm25v_source_order_item *
 psql_bm25s_bm25v_build_bm25_source_order(
     psql_bm25s_bm25v_score_source *source,
     const uint8_t *doc_ids,
+    uint64_t max_items,
+    uint64_t *source_count_out,
     uint64_t *count_out
 )
 {
     psql_bm25s_bm25v_source_order_item *order;
     uint64_t count = 0;
+    size_t order_count = 0;
+    uint64_t order_limit;
     uint64_t order_bytes;
 
+    *source_count_out = 0;
     if (source->lexical_row_dense_scores == NULL)
     {
         return psql_bm25s_bm25v_build_bm25_source_order_sparse(
             source,
             doc_ids,
+            max_items,
+            source_count_out,
             count_out
         );
     }
@@ -8135,7 +8357,17 @@ psql_bm25s_bm25v_build_bm25_source_order(
         *count_out = 0;
         return NULL;
     }
-    if (!psql_bm25s_bm25v_mul_u64(count, sizeof(*order), &order_bytes))
+    *source_count_out = count;
+    order_limit = Min(max_items, count);
+    if (order_limit == 0)
+    {
+        *count_out = 0;
+        return NULL;
+    }
+    if (!psql_bm25s_bm25v_mul_u64(
+            order_limit,
+            sizeof(*order),
+            &order_bytes))
     {
         ereport(ERROR, (errmsg("BM25v BM25 source order overflows")));
     }
@@ -8143,27 +8375,32 @@ psql_bm25s_bm25v_build_bm25_source_order(
         order_bytes,
         "BM25v BM25 source order"
     ));
-    count = 0;
     for (uint64_t row = 0; row < source->lexical_row_dense_score_count; row++)
     {
         if (source->lexical_row_dense_scores[row] > 0.0f)
         {
-            order[count++] = (psql_bm25s_bm25v_source_order_item) {
-                .row = row,
-                .doc_id = psql_bm25s_bm25v_read_u64_le(
-                    doc_ids + row * sizeof(uint64_t)
-                ),
-                .value = source->lexical_row_dense_scores[row],
-            };
+            psql_bm25s_bm25v_source_heap_offer(
+                order,
+                &order_count,
+                (size_t) order_limit,
+                (psql_bm25s_bm25v_source_order_item) {
+                    .row = row,
+                    .doc_id = psql_bm25s_bm25v_read_u64_le(
+                        doc_ids + row * sizeof(uint64_t)
+                    ),
+                    .value = source->lexical_row_dense_scores[row],
+                },
+                false
+            );
         }
     }
     qsort(
         order,
-        count,
+        order_count,
         sizeof(*order),
         psql_bm25s_bm25v_source_bm25_cmp
     );
-    *count_out = count;
+    *count_out = order_count;
     return order;
 }
 
@@ -12509,7 +12746,10 @@ psql_bm25s_bm25v_index_query_source_union_result(
     uint64_t score_seen_bytes;
     uint64_t score_cache_bytes;
     uint64_t vector_source_count = 0;
+    uint64_t vector_order_count = 0;
     uint64_t bm25_source_count = 0;
+    uint64_t bm25_order_count = 0;
+    uint64_t max_source_prefix;
     uint64_t score_evaluations = 0;
     uint64_t expansions = 0;
     float current_vector_multiplier;
@@ -12538,6 +12778,11 @@ psql_bm25s_bm25v_index_query_source_union_result(
     current_bm25_multiplier = current_vector_multiplier;
     max_multiplier = Max(max_multiplier, current_vector_multiplier);
     growth = Max(growth, 1.01f);
+    max_source_prefix = psql_bm25s_bm25v_source_prefix_count(
+        k,
+        max_multiplier,
+        UINT64_MAX
+    );
 
     indexRelation = index_open(index_oid, AccessShareLock);
     psql_bm25s_bm25v_require_index_relation(indexRelation);
@@ -12635,7 +12880,9 @@ psql_bm25s_bm25v_index_query_source_union_result(
             &segment,
             query,
             doc_ids,
-            &vector_source_count
+            max_source_prefix,
+            &vector_source_count,
+            &vector_order_count
         );
         vector_source_ms = collect_timing ?
             psql_bm25s_bm25v_elapsed_ms(phase_start) : 0.0;
@@ -12649,7 +12896,9 @@ psql_bm25s_bm25v_index_query_source_union_result(
         bm25_order = psql_bm25s_bm25v_build_bm25_source_order(
             &score_source,
             doc_ids,
-            &bm25_source_count
+            max_source_prefix,
+            &bm25_source_count,
+            &bm25_order_count
         );
         bm25_source_ms = collect_timing ?
             psql_bm25s_bm25v_elapsed_ms(phase_start) : 0.0;
@@ -12660,9 +12909,9 @@ psql_bm25s_bm25v_index_query_source_union_result(
     }
     final_probe = psql_bm25s_bm25v_source_union_probe_run(
         vector_order,
-        vector_source_count,
+        vector_order_count,
         bm25_order,
-        bm25_source_count,
+        bm25_order_count,
         &score_source,
         doc_ids,
         seen,
@@ -12693,9 +12942,9 @@ psql_bm25s_bm25v_index_query_source_union_result(
         {
             vector_probe = psql_bm25s_bm25v_source_union_probe_run(
                 vector_order,
-                vector_source_count,
+                vector_order_count,
                 bm25_order,
-                bm25_source_count,
+                bm25_order_count,
                 &score_source,
                 doc_ids,
                 seen,
@@ -12712,9 +12961,9 @@ psql_bm25s_bm25v_index_query_source_union_result(
         {
             bm25_probe = psql_bm25s_bm25v_source_union_probe_run(
                 vector_order,
-                vector_source_count,
+                vector_order_count,
                 bm25_order,
-                bm25_source_count,
+                bm25_order_count,
                 &score_source,
                 doc_ids,
                 seen,
