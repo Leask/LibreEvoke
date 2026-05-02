@@ -1769,6 +1769,10 @@ certificate source.
 - Record a C/Python parity artifact for `BM25VP1` on 1,024 synthetic documents
   and five queries. The current contract has zero top-k mismatches and max
   distance error around `1.6e-8`.
+- Add the first C `BM25VR2` diagnostic reader. It reconstructs lexical
+  candidate scores from segment-owned `(field, term)` row postings, applies
+  query-time field weights, and matches the Python decoded-posting oracle on
+  the same 1,024-document, five-query smoke with zero top-k mismatches.
 - Validate planner behavior.
 
 ## Open Questions

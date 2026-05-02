@@ -293,6 +293,13 @@ Current implementation status:
 - `scripts/benchmark_bm25v_vector_pq_diag.py` is the JSON-producing C/Python
   parity contract. The current artifact is
   `docs/performance/data/diagnostics/bm25v-vector-pq-c-diag-current.json`;
+- `scripts/test_bm25v_lexical_row_diag.py` is the C reader parity smoke for
+  `BM25VR2`. It compiles `scripts/bm25v_lexical_row_diag.c`, runs it against
+  segment-owned lexical metadata, and asserts that C BM25 candidate rows,
+  doc ids, and scores match the Python decoded-posting oracle;
+- `scripts/benchmark_bm25v_lexical_row_diag.py` is the JSON-producing
+  C/Python parity contract for the lexical source. The current artifact is
+  `docs/performance/data/diagnostics/bm25v-lexical-row-c-diag-current.json`;
 - `scripts/benchmark_bm25v_postgres_segment.py` can now run the same
   index-relation fused-frontier diagnostic with `--index-fused-diagnostic`.
   This flag does not change the default L2 benchmark path. It derives exact

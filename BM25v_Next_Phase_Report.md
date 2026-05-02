@@ -169,6 +169,14 @@ Current `BM25VP1` status:
   The current 1,024-document smoke covers five synthetic queries with
   `mismatch_count=0` and max distance error about `1.6e-8`. Its C timing is a
   process-level diagnostic timing, not an in-process PostgreSQL latency target.
+- `scripts/bm25v_lexical_row_diag.c` is the first C diagnostic reader for
+  `BM25VR2`. It reads a segment file, locates lexical row postings, applies
+  query-time field weights, and emits BM25 candidate top-k JSON.
+- `scripts/benchmark_bm25v_lexical_row_diag.py` records the C/Python parity
+  contract in
+  `docs/performance/data/diagnostics/bm25v-lexical-row-c-diag-current.json`.
+  The current 1,024-document smoke covers five synthetic queries with
+  `mismatch_count=0` and max score error about `7.5e-7`.
 
 The minimal V1 source-union generation should therefore contain:
 
@@ -227,9 +235,10 @@ Current implementation boundary after the `BM25VP1` work:
   separate BM25 and vector indexes.
 - BM25v now owns the vector candidate source in the segment format and has a
   C diagnostic reader for PQ ADC candidates.
-- BM25v does not yet have a C `BM25VR2` candidate-source reader or a
-  PostgreSQL source-union SRF. Until those exist, BM25v is still an engineering
-  harness path, not a replacement for `psql_bm25s_hybrid_fuse_candidates(...)`.
+- BM25v now also has a C diagnostic reader for `BM25VR2` lexical candidates.
+- BM25v does not yet have a PostgreSQL source-union SRF. Until that exists,
+  BM25v is still an engineering harness path, not a replacement for
+  `psql_bm25s_hybrid_fuse_candidates(...)`.
 
 ## Recommended Next Work
 
@@ -239,11 +248,12 @@ Completed:
 - Add Python decoders for `BM25VP1` and `BM25VR2`.
 - Add a small C reader for `BM25VP1` that emits PQ ADC vector candidates.
 - Add a JSON C/Python parity contract for that C reader.
+- Add a small C reader for `BM25VR2` that emits BM25 posting candidates.
+- Add a JSON C/Python parity contract for that lexical reader.
 
 Next:
 
-1. Reuse `BM25VR2` to emit BM25 posting candidates in C.
-2. Implement `psql_bm25s_bm25v_index_query_source_union_explain(...)` before
+1. Implement `psql_bm25s_bm25v_index_query_source_union_explain(...)` before
    the non-explain API so telemetry is available from day one.
-3. Use `scripts/benchmark_bm25v_source_union_contract.py` as the regression
+2. Use `scripts/benchmark_bm25v_source_union_contract.py` as the regression
    target for every C bridge iteration.
