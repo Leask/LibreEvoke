@@ -1309,6 +1309,17 @@ Recommended deliverables:
     to about `0.29ms` vector source / `0.006ms` BM25 source. End-to-end mean
     latency remains noisy at this dataset scale, so phase counters and exact
     parity are the acceptance signals for this iteration (implemented)
+73. PostgreSQL source-union sweep harness: use
+    `scripts/benchmark_bm25v_postgres_source_union_sweep.py` to run the
+    single-query PostgreSQL segment benchmark across multiple query indices and
+    aggregate source-union exactness, mean latency, phase timings, materialized
+    source order counts, scan ranges, and score evaluations. A local
+    two-query SciFact 5k smoke reports `all_exact=true`,
+    `mean_ms=2.31`, `mean_vector_source_ms=0.285`,
+    `mean_score_source_setup_ms=0.267`, `mean_vector_scanned_rows=1024`, and
+    `mean_exact_score_evaluations=40`. This becomes the preferred guard before
+    accepting source-scheduler micro-optimizations because one-query timings
+    are too noisy (implemented)
 
 The first benchmark should prove:
 

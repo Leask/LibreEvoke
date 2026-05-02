@@ -343,6 +343,13 @@ Completed:
   source to about `0.29ms` vector source / `0.006ms` BM25 source. End-to-end
   mean latency is still noisy at this scale, so the phase counters are the
   primary signal.
+- Add a PostgreSQL source-union sweep harness for multi-query guardrails:
+  `scripts/benchmark_bm25v_postgres_source_union_sweep.py` runs the existing
+  segment benchmark across query indices and aggregates exactness, latency,
+  phase timings, source-order depth, scan ranges, and score evaluations. This
+  makes the next scheduler iterations less dependent on one-query noise. A
+  two-query SciFact 5k smoke keeps `all_exact=true` with mean source-union time
+  about `2.31ms`.
 
 Next:
 

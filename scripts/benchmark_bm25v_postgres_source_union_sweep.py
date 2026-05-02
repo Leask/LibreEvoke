@@ -1,0 +1,238 @@
+#!/usr/bin/env python3
+"""Run a multi-query BM25v PostgreSQL source-union benchmark sweep."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import statistics
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from typing import Any
+
+
+def parse_query_indices(spec: str) -> list[int]:
+    indices: list[int] = []
+    seen: set[int] = set()
+    for raw_part in spec.split(','):
+        part = raw_part.strip()
+        if not part:
+            continue
+        if '-' in part:
+            raw_start, raw_end = part.split('-', 1)
+            start = int(raw_start)
+            end = int(raw_end)
+            if end < start:
+                raise ValueError(f'invalid query-index range: {part}')
+            values = range(start, end + 1)
+        else:
+            values = (int(part),)
+        for value in values:
+            if value < 0:
+                raise ValueError('query indices must be non-negative')
+            if value not in seen:
+                seen.add(value)
+                indices.append(value)
+    if not indices:
+        raise ValueError('at least one query index is required')
+    return indices
+
+
+def mean(values: list[float]) -> float | None:
+    if not values:
+        return None
+    return float(statistics.fmean(values))
+
+
+def metric_mean(results: list[dict[str, Any]], path: tuple[str, ...]) -> float | None:
+    values: list[float] = []
+    for result in results:
+        current: Any = result
+        for key in path:
+            if not isinstance(current, dict) or key not in current:
+                current = None
+                break
+            current = current[key]
+        if isinstance(current, int | float):
+            values.append(float(current))
+    return mean(values)
+
+
+def load_source_union(result_path: Path) -> dict[str, Any]:
+    with result_path.open('r', encoding='utf-8') as file:
+        payload = json.load(file)
+    source_union = (
+        payload.get('sql', {})
+        .get('index_source_union_diagnostic')
+    )
+    if not isinstance(source_union, dict):
+        raise ValueError(f'{result_path} has no source-union diagnostic')
+    return {
+        'path': str(result_path),
+        'success': bool(payload.get('success')),
+        'query_index': payload.get('parameters', {}).get('query_index'),
+        'query_name': payload.get('dataset', {}).get('query_name'),
+        'exact_match': bool(source_union.get('exact_match')),
+        'mean_ms': source_union.get('mean_ms'),
+        'source_summary': source_union.get('source_summary') or {},
+        'timing_stats': source_union.get('timing_stats') or {},
+    }
+
+
+def run_query(
+    benchmark_script: Path,
+    output_dir: Path,
+    query_index: int,
+    passthrough_args: list[str],
+) -> dict[str, Any]:
+    output_path = output_dir / f'source-union-query-{query_index}.json'
+    command = [
+        sys.executable,
+        str(benchmark_script),
+        *passthrough_args,
+        '--query-index',
+        str(query_index),
+        '--index-source-union-diagnostic',
+        '--output',
+        str(output_path),
+    ]
+    completed = subprocess.run(
+        command,
+        cwd=benchmark_script.parent.parent,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if completed.returncode != 0:
+        sys.stderr.write(completed.stdout)
+        sys.stderr.write(completed.stderr)
+        raise RuntimeError(
+            f'query-index {query_index} failed with '
+            f'exit code {completed.returncode}'
+        )
+    return load_source_union(output_path)
+
+
+def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
+    exact_count = sum(1 for item in results if item.get('exact_match'))
+    success_count = sum(1 for item in results if item.get('success'))
+    return {
+        'query_count': len(results),
+        'success_count': success_count,
+        'exact_match_count': exact_count,
+        'all_success': success_count == len(results),
+        'all_exact': exact_count == len(results),
+        'mean_ms': metric_mean(results, ('mean_ms',)),
+        'mean_vector_source_ms': metric_mean(
+            results,
+            ('source_summary', 'phase_timing_ms', 'vector_source'),
+        ),
+        'mean_bm25_source_ms': metric_mean(
+            results,
+            ('source_summary', 'phase_timing_ms', 'bm25_source'),
+        ),
+        'mean_score_source_setup_ms': metric_mean(
+            results,
+            ('source_summary', 'phase_timing_ms', 'score_source_setup'),
+        ),
+        'mean_adaptive_ms': metric_mean(
+            results,
+            ('source_summary', 'phase_timing_ms', 'adaptive'),
+        ),
+        'mean_vector_scanned_rows': metric_mean(
+            results,
+            ('source_summary', 'vector_scanned_rows'),
+        ),
+        'mean_vector_scan_ranges': metric_mean(
+            results,
+            ('source_summary', 'vector_scan_ranges'),
+        ),
+        'mean_vector_order_count': metric_mean(
+            results,
+            ('source_summary', 'vector_order_count'),
+        ),
+        'mean_bm25_order_count': metric_mean(
+            results,
+            ('source_summary', 'bm25_order_count'),
+        ),
+        'mean_exact_score_evaluations': metric_mean(
+            results,
+            ('source_summary', 'exact_score_evaluations'),
+        ),
+        'mean_expansions': metric_mean(
+            results,
+            ('source_summary', 'expansions'),
+        ),
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        allow_abbrev=False,
+        description=(
+            'Run benchmark_bm25v_postgres_segment.py for multiple query '
+            'indices and aggregate source-union diagnostics.'
+        )
+    )
+    parser.add_argument(
+        '--benchmark-script',
+        type=Path,
+        default=Path('scripts/benchmark_bm25v_postgres_segment.py'),
+    )
+    parser.add_argument('--query-indices', default='0-4')
+    parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument(
+        '--keep-query-outputs',
+        action='store_true',
+        help='Keep per-query JSON files beside the aggregate output.',
+    )
+    args, passthrough_args = parser.parse_known_args()
+    benchmark_script = args.benchmark_script.resolve()
+    if not benchmark_script.exists():
+        raise SystemExit(f'benchmark script not found: {benchmark_script}')
+    query_indices = parse_query_indices(args.query_indices)
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+
+    if args.keep_query_outputs:
+        query_output_dir = args.output.with_suffix('').parent / (
+            args.output.stem + '-queries'
+        )
+        query_output_dir.mkdir(parents=True, exist_ok=True)
+        results = [
+            run_query(
+                benchmark_script,
+                query_output_dir,
+                query_index,
+                passthrough_args,
+            )
+            for query_index in query_indices
+        ]
+    else:
+        with tempfile.TemporaryDirectory(prefix='bm25v-source-union-sweep-') as tmp:
+            query_output_dir = Path(tmp)
+            results = [
+                run_query(
+                    benchmark_script,
+                    query_output_dir,
+                    query_index,
+                    passthrough_args,
+                )
+                for query_index in query_indices
+            ]
+
+    payload = {
+        'query_indices': query_indices,
+        'summary': summarize(results),
+        'queries': results,
+    }
+    with args.output.open('w', encoding='utf-8') as file:
+        json.dump(payload, file, indent=2, sort_keys=True)
+        file.write('\n')
+    print(json.dumps(payload['summary'], indent=2, sort_keys=True))
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
