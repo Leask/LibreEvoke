@@ -1400,6 +1400,15 @@ Recommended deliverables:
     are about `19.2`, and mean probe score overhead is about `22.8`. This is
     the next source scheduler target: reduce branch-probe scoring without
     weakening the stable top-k stop condition (implemented)
+79. Rejected sequential single-axis probe: a conservative-looking experiment
+    probed only one source axis first and skipped the other axis when the first
+    probe changed top-k. A local SciFact+BGE-M3 5k query-index `0-4` sweep kept
+    `5/5` exactness, but the broader query-index `0-9` guard dropped to `9/10`
+    exact and `9/10` full-oracle exact. This means the current two-axis probe
+    is not just wasted work; it is part of the greedy exactness guard. The next
+    scheduler optimization must use a certified source-aware bound or a safer
+    candidate-union reuse strategy, not unchecked single-axis short-circuiting
+    (rejected)
 
 The first benchmark should prove:
 

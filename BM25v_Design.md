@@ -1896,6 +1896,12 @@ certificate source.
   scheduler. The current SciFact+BGE-M3 5k sweep is BM25-probe-heavy, so the
   next scheduler iteration should focus on lexical-side expansion and repeated
   probe-union rebuilds before adding more vector-side tie-breaks.
+- Do not replace the two-axis source-union guard with naive sequential probing.
+  A single-axis short-circuit keeps the small `0-4` smoke exact but fails the
+  broader `0-9` SciFact+BGE-M3 guard at `9/10` exact. The two-axis probe is
+  currently part of the greedy stability proof. Any future reduction in probe
+  work needs either a certified bound for the skipped axis or a way to reuse
+  candidate unions without changing the axis-selection semantics.
 
 ## Open Questions
 

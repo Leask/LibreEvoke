@@ -417,6 +417,13 @@ Completed:
   reduce branch-probe scoring or avoid rebuilding candidate unions that are
   not ultimately chosen. The current cost is BM25-probe-heavy, so lexical-side
   source scheduling should be examined first.
+- Reject naive sequential single-axis probing. A local SciFact+BGE-M3 5k
+  query-index `0-4` sweep stayed exact, but the query-index `0-9` guard dropped
+  to `9/10` exact and `9/10` full-oracle exact. The failure happened because
+  probing one changed axis and skipping the other can alter the greedy path
+  before both sides have been certified stable. The next scheduler iteration
+  therefore needs a real source-aware bound or candidate-union reuse, not a
+  simple short-circuit of the existing two-axis guard.
 - Run vector-only source scaling on GIST1M slices. With no lexical source, the
   source-union diagnostic deliberately falls back to exact generation-owned
   vector source construction rather than trusting PQ ADC as a certified vector
