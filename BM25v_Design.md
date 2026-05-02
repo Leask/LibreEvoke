@@ -1830,9 +1830,10 @@ certificate source.
 - Bound PostgreSQL source-union source materialization to the maximum prefix
   the adaptive loop can consume. This keeps the current diagnostic contract
   intact while avoiding full source-order arrays and full source-order sorts.
-  The remaining bottleneck is not ranking logic; it is that vector PQ source
-  construction still computes every row distance before selecting the bounded
-  prefix.
+  The follow-up ADC lookup-table path keeps vector source construction bounded
+  to selected scan ranges and removes per-row centroid scans. The remaining
+  bottleneck has shifted back to planner/API validation and stronger
+  source-aware scheduling, not raw PQ distance materialization.
 - Validate planner behavior.
 
 ## Open Questions
