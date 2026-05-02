@@ -350,6 +350,13 @@ Completed:
   makes the next scheduler iterations less dependent on one-query noise. A
   two-query SciFact 5k smoke keeps `all_exact=true` with mean source-union time
   about `2.31ms`.
+- Split source-union score-source setup telemetry and remove full BM25VR2
+  directory validation from the query hot path. The hot path now trusts
+  immutable generation-owned lexical row metadata after header/section bounds
+  checks, while the term lookup and postings decoder still validate the ranges
+  they actually touch. A 10-query SciFact 5k sweep preserves exact parity and
+  reduces `lexical_metadata_ms` from about `0.188` to `0.052`; aggregate
+  `score_source_setup_ms` falls from about `0.437` to `0.303`.
 
 Next:
 

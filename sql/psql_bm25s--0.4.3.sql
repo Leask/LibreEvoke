@@ -828,7 +828,12 @@ RETURNS TABLE(
     vector_source_ms float8,
     bm25_source_ms float8,
     score_source_setup_ms float8,
-    adaptive_ms float8
+    adaptive_ms float8,
+    score_source_vector_setup_ms float8,
+    score_source_lexical_metadata_ms float8,
+    score_source_lexical_lookup_ms float8,
+    score_source_lexical_decode_ms float8,
+    score_source_lexical_dense_build_ms float8
 )
 AS 'MODULE_PATHNAME',
    'psql_bm25s_bm25v_index_query_source_union_explain'

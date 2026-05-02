@@ -141,6 +141,31 @@ def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
             results,
             ('source_summary', 'phase_timing_ms', 'adaptive'),
         ),
+        'mean_score_source_vector_setup_ms': metric_mean(
+            results,
+            ('source_summary', 'score_source_setup_breakdown_ms',
+             'vector_setup'),
+        ),
+        'mean_score_source_lexical_metadata_ms': metric_mean(
+            results,
+            ('source_summary', 'score_source_setup_breakdown_ms',
+             'lexical_metadata'),
+        ),
+        'mean_score_source_lexical_lookup_ms': metric_mean(
+            results,
+            ('source_summary', 'score_source_setup_breakdown_ms',
+             'lexical_lookup'),
+        ),
+        'mean_score_source_lexical_decode_ms': metric_mean(
+            results,
+            ('source_summary', 'score_source_setup_breakdown_ms',
+             'lexical_decode'),
+        ),
+        'mean_score_source_lexical_dense_build_ms': metric_mean(
+            results,
+            ('source_summary', 'score_source_setup_breakdown_ms',
+             'lexical_dense_build'),
+        ),
         'mean_vector_scanned_rows': metric_mean(
             results,
             ('source_summary', 'vector_scanned_rows'),

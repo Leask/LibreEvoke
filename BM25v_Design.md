@@ -1851,6 +1851,12 @@ certificate source.
   rebuilt to the required prefix. This keeps final rerank exactness unchanged
   while removing stable-query over-materialization from the current diagnostic
   path.
+- Add source setup breakdown telemetry and move BM25VR2 full directory
+  validation out of the query hot path. Source-union explain output now shows
+  vector setup, lexical metadata load, lexical lookup, posting decode, and
+  dense-build timing. Query execution treats the immutable generation-owned
+  lexical row directory as trusted after header and section bounds checks, and
+  validates only the labels and posting ranges it actually touches.
 
 ## Open Questions
 

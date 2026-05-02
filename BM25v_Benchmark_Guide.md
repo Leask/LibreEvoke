@@ -1320,6 +1320,17 @@ Recommended deliverables:
     `mean_exact_score_evaluations=40`. This becomes the preferred guard before
     accepting source-scheduler micro-optimizations because one-query timings
     are too noisy (implemented)
+74. Source setup breakdown and trusted lexical-row directory reads:
+    source-union explain output now appends vector setup, lexical metadata,
+    lexical lookup, lexical posting decode, and lexical dense-build timings.
+    The first 10-query SciFact 5k sweep identified lexical metadata load and
+    posting decode as the main setup costs. The hot read path now treats BM25VR2
+    as immutable generation-owned metadata: it keeps header and section bounds
+    checks, and validates only probed labels/posting ranges during lookup
+    instead of revalidating all field-term records on every query. On the same
+    10-query sweep, exact parity stays true, `lexical_metadata_ms` drops from
+    about `0.188` to `0.052`, and `score_source_setup_ms` drops from about
+    `0.437` to `0.303` (implemented)
 
 The first benchmark should prove:
 

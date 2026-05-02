@@ -2072,7 +2072,7 @@ def source_union_summary(
         return None
     if len(explain) >= 24:
         vector_candidate_offset = 13
-        return {
+        summary = {
             'result_count': int(explain[1]),
             'exact_rerank_count': int(explain[2]),
             'exact_score_evaluations': int(explain[3]),
@@ -2105,6 +2105,15 @@ def source_union_summary(
                 'adaptive': float(explain[vector_candidate_offset + 10]),
             },
         }
+        if len(explain) >= 29:
+            summary['score_source_setup_breakdown_ms'] = {
+                'vector_setup': float(explain[24]),
+                'lexical_metadata': float(explain[25]),
+                'lexical_lookup': float(explain[26]),
+                'lexical_decode': float(explain[27]),
+                'lexical_dense_build': float(explain[28]),
+            }
+        return summary
     if len(explain) >= 22:
         vector_candidate_offset = 11
         return {
