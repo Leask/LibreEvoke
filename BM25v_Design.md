@@ -1773,6 +1773,11 @@ certificate source.
   candidate scores from segment-owned `(field, term)` row postings, applies
   query-time field weights, and matches the Python decoded-posting oracle on
   the same 1,024-document, five-query smoke with zero top-k mismatches.
+- Add the first PostgreSQL source-union diagnostic path. It reads
+  generation-owned `BM25VP1` vector PQ candidates and `BM25VR2` lexical row
+  candidates, grows each source with the cached axis-adaptive policy, and
+  reranks the final candidate union through the existing generation-owned
+  lexical-row/vector score source.
 - Validate planner behavior.
 
 ## Open Questions

@@ -236,8 +236,13 @@ Current implementation boundary after the `BM25VP1` work:
 - BM25v now owns the vector candidate source in the segment format and has a
   C diagnostic reader for PQ ADC candidates.
 - BM25v now also has a C diagnostic reader for `BM25VR2` lexical candidates.
-- BM25v does not yet have a PostgreSQL source-union SRF. Until that exists,
-  BM25v is still an engineering harness path, not a replacement for
+- BM25v now has the first PostgreSQL source-union diagnostic entrypoints:
+  `psql_bm25s_bm25v_index_query_source_union(...)` and
+  `psql_bm25s_bm25v_index_query_source_union_explain(...)`. They read
+  generation-owned `BM25VP1` vector PQ candidates and `BM25VR2` lexical row
+  candidates, run the cached axis-adaptive source expansion, and exact-rerank
+  the final union through the existing generation-owned score source.
+- This remains a BM25v engineering diagnostic, not a production replacement for
   `psql_bm25s_hybrid_fuse_candidates(...)`.
 
 ## Recommended Next Work
@@ -250,10 +255,12 @@ Completed:
 - Add a JSON C/Python parity contract for that C reader.
 - Add a small C reader for `BM25VR2` that emits BM25 posting candidates.
 - Add a JSON C/Python parity contract for that lexical reader.
+- Add the first PostgreSQL source-union query/explain diagnostic over
+  generation-owned `BM25VP1` and `BM25VR2`.
 
 Next:
 
-1. Implement `psql_bm25s_bm25v_index_query_source_union_explain(...)` before
-   the non-explain API so telemetry is available from day one.
-2. Use `scripts/benchmark_bm25v_source_union_contract.py` as the regression
+1. Use `scripts/benchmark_bm25v_source_union_contract.py` as the regression
    target for every C bridge iteration.
+2. Move the current all-source sorting implementation toward streaming source
+   prefixes once the SQL contract is stable.

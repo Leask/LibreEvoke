@@ -11,6 +11,7 @@ from typing import Any
 import benchmark_bm25v_oracle as oracle
 import benchmark_bm25v_hivf_gate as hivf
 import bm25v_segment_format as segment_format
+import numpy as np
 import psycopg
 
 import test_bm25v_postgres_diagnostic as pgdiag
@@ -224,6 +225,10 @@ def build_prunable_shard_forest_segment_bytes(
     score_table_metadata = segment_format.pack_score_table_metadata(
         prunable_shard_fused_scores(local_docs)
     )
+    vector_pq_metadata = segment_format.pack_vector_pq_metadata(
+        [np.zeros((1, dimensions), dtype=np.float32)],
+        np.zeros((local_docs, 1), dtype=np.uint8),
+    )
     forest_metadata = segment_format.pack_shard_forest_metadata(
         [
             {
@@ -254,6 +259,7 @@ def build_prunable_shard_forest_segment_bytes(
         lexical_upper_metadata=lexical_upper_metadata,
         lexical_row_metadata=lexical_row_metadata,
         score_table_metadata=score_table_metadata,
+        vector_pq_metadata=vector_pq_metadata,
     )
     segment_path = root / (
         f'prunable-shard-forest-generation-{generation_id}.bm25vseg'
@@ -923,6 +929,97 @@ def assert_index_fused_frontier_query(
         raise AssertionError(
             'unexpected lexical-row-owned fused explain: '
             f'{lexical_row_explain!r}'
+        )
+
+    cur.execute(
+        """
+        SELECT doc_id, rank, score
+        FROM psql_bm25s_bm25v_index_query_source_union(
+            'bm25v_index_storage_idx'::regclass,
+            %s::real[],
+            ARRAY['alpha']::text[],
+            ARRAY['title']::text[],
+            ARRAY[1.0]::real[],
+            1.0,
+            1.0,
+            8.0,
+            %s
+        )
+        ORDER BY rank
+        """,
+        (list(query), k),
+    )
+    source_union_rows = cur.fetchall()
+    source_union_doc_ids = [int(row[0]) for row in source_union_rows]
+    if source_union_doc_ids != expected_vector_doc_ids:
+        raise AssertionError(
+            'source-union top-k differs from expected docs: '
+            f'{source_union_doc_ids!r} != {expected_vector_doc_ids!r}'
+        )
+
+    cur.execute(
+        """
+        SELECT
+            result_count,
+            exact_rerank_count,
+            exact_score_evaluations,
+            expansions,
+            vector_source_count,
+            bm25_source_count,
+            vector_candidate_count,
+            bm25_candidate_count,
+            union_candidate_count,
+            final_vector_multiplier,
+            final_bm25_multiplier,
+            stop_reason
+        FROM psql_bm25s_bm25v_index_query_source_union_explain(
+            'bm25v_index_storage_idx'::regclass,
+            %s::real[],
+            ARRAY['alpha']::text[],
+            ARRAY['title']::text[],
+            ARRAY[1.0]::real[],
+            1.0,
+            1.0,
+            8.0,
+            %s
+        )
+        """,
+        (list(query), k),
+    )
+    source_union_explain = cur.fetchone()
+    if source_union_explain is None:
+        raise AssertionError('source-union explain returned no row')
+    (
+        result_count,
+        exact_rerank_count,
+        exact_score_evaluations,
+        expansions,
+        vector_source_count,
+        bm25_source_count,
+        vector_candidate_count,
+        bm25_candidate_count,
+        union_candidate_count,
+        final_vector_multiplier,
+        final_bm25_multiplier,
+        stop_reason,
+    ) = source_union_explain
+    if (
+        result_count != k or
+        exact_rerank_count != k or
+        exact_score_evaluations != k * 2 or
+        expansions != 3 or
+        vector_source_count != local_docs or
+        bm25_source_count != local_docs or
+        vector_candidate_count != k or
+        bm25_candidate_count != k or
+        union_candidate_count != k or
+        float(final_vector_multiplier) != 1.0 or
+        float(final_bm25_multiplier) != 1.0 or
+        stop_reason != 'adaptive_source_axis_stable'
+    ):
+        raise AssertionError(
+            'unexpected source-union explain: '
+            f'{source_union_explain!r}'
         )
 
 

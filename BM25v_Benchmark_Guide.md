@@ -300,6 +300,11 @@ Current implementation status:
 - `scripts/benchmark_bm25v_lexical_row_diag.py` is the JSON-producing
   C/Python parity contract for the lexical source. The current artifact is
   `docs/performance/data/diagnostics/bm25v-lexical-row-c-diag-current.json`;
+- `scripts/test_bm25v_postgres_index_relation.py` now covers the first
+  PostgreSQL source-union diagnostic API. The smoke publishes a generation
+  with `BM25VP1` and `BM25VR2`, verifies
+  `psql_bm25s_bm25v_index_query_source_union(...)` top-k rows, and checks that
+  `_explain` reports stable axis-adaptive source expansion telemetry;
 - `scripts/benchmark_bm25v_postgres_segment.py` can now run the same
   index-relation fused-frontier diagnostic with `--index-fused-diagnostic`.
   This flag does not change the default L2 benchmark path. It derives exact
