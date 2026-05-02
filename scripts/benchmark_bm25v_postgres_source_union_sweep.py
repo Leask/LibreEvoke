@@ -75,6 +75,12 @@ def load_source_union(result_path: Path) -> dict[str, Any]:
         'query_index': payload.get('parameters', {}).get('query_index'),
         'query_name': payload.get('dataset', {}).get('query_name'),
         'exact_match': bool(source_union.get('exact_match')),
+        'full_oracle_exact_match': bool(
+            source_union.get('full_oracle_exact_match')
+        ),
+        'generation_owned_exact_match': (
+            source_union.get('generation_owned_exact_match')
+        ),
         'mean_ms': source_union.get('mean_ms'),
         'source_summary': source_union.get('source_summary') or {},
         'timing_stats': source_union.get('timing_stats') or {},
@@ -117,13 +123,31 @@ def run_query(
 
 def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
     exact_count = sum(1 for item in results if item.get('exact_match'))
+    full_oracle_exact_count = sum(
+        1 for item in results if item.get('full_oracle_exact_match')
+    )
+    generation_owned_items = [
+        item for item in results
+        if item.get('generation_owned_exact_match') is not None
+    ]
+    generation_owned_exact_count = sum(
+        1 for item in generation_owned_items
+        if item.get('generation_owned_exact_match')
+    )
     success_count = sum(1 for item in results if item.get('success'))
     return {
         'query_count': len(results),
         'success_count': success_count,
         'exact_match_count': exact_count,
+        'full_oracle_exact_match_count': full_oracle_exact_count,
+        'generation_owned_exact_match_count': generation_owned_exact_count,
         'all_success': success_count == len(results),
         'all_exact': exact_count == len(results),
+        'all_full_oracle_exact': full_oracle_exact_count == len(results),
+        'all_generation_owned_exact': (
+            generation_owned_exact_count == len(generation_owned_items)
+            if generation_owned_items else None
+        ),
         'mean_ms': metric_mean(results, ('mean_ms',)),
         'mean_vector_source_ms': metric_mean(
             results,

@@ -1864,6 +1864,20 @@ certificate source.
   offset from the immutable directory, copies that posting payload through the
   page cache, and then decodes locally. This preserves exact BM25 row scores
   while reducing executor overhead for query-local lexical candidates.
+- Split the source-union benchmark contract into generation-owned parity and
+  full-vector oracle parity. This is a correction to the evaluation surface,
+  not a scheduler change. The current C bridge final-reranks with
+  generation-owned `BM25VR2` lexical scores plus stored quantized vector codes;
+  the Python full oracle uses original fixture vectors. A full-window
+  `initial=max=50` diagnostic still misses the same SciFact/FiQA tail cases
+  against the full oracle, proving the miss is a scoring-contract difference
+  rather than candidate-window early stopping. The four 500-document
+  BEIR+BGE-M3 source-union sweeps now report `10/10` generation-owned parity on
+  SciFact, FiQA, SciDocs, and Quora; full-vector parity remains a separate
+  quality signal. GIST1M 5k/20k vector-only scaling shows the no-lexical
+  fallback still scans all rows, so the next vector-side decision is whether to
+  store a certified full-vector rerank payload or keep vector-only acceleration
+  outside the source-union bridge.
 
 ## Open Questions
 

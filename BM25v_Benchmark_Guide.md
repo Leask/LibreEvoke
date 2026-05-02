@@ -1342,6 +1342,20 @@ Recommended deliverables:
     parity stays true, mean source-union latency is about `2.475ms`,
     `score_source_setup_ms` is about `0.163ms`, and `lexical_decode_ms` is
     about `0.073ms` (implemented)
+76. Source-union contract split: the PostgreSQL segment benchmark now accepts
+    `--index-source-union-initial-multiplier`,
+    `--index-source-union-max-multiplier`, and
+    `--index-source-union-growth` so source-window questions can be tested
+    without recompiling the extension. The source-union sweep now reports both
+    `full_oracle_exact_match` and `generation_owned_exact_match`. The latter is
+    the scheduler/candidate contract for the current C bridge; the former is a
+    quality signal against original fixture vectors. A local 500-document BEIR
+    cross-workload sweep over query indices `0-9` keeps generation-owned parity
+    at `10/10` on SciFact, FiQA, SciDocs, and Quora, while full-oracle parity
+    is `9/10`, `9/10`, `10/10`, and `10/10` respectively. GIST1M vector-only
+    5k/20k scaling confirms the no-lexical fallback scans all rows and should
+    stay a correctness fallback, not the future vector-only accelerator
+    (implemented)
 
 The first benchmark should prove:
 

@@ -255,6 +255,24 @@ def parse_args() -> argparse.Namespace:
         help='Lloyd iterations for BM25VP1 diagnostic metadata.',
     )
     parser.add_argument(
+        '--index-source-union-initial-multiplier',
+        type=float,
+        default=1.0,
+        help='Initial k multiplier for source-union source budgets.',
+    )
+    parser.add_argument(
+        '--index-source-union-max-multiplier',
+        type=float,
+        default=16.0,
+        help='Maximum k multiplier for source-union source budgets.',
+    )
+    parser.add_argument(
+        '--index-source-union-growth',
+        type=float,
+        default=2.0,
+        help='Growth factor for adaptive source-union source budgets.',
+    )
+    parser.add_argument(
         '--index-fused-upper-mode',
         choices=(
             'row-exact',
@@ -2630,7 +2648,10 @@ def run_sql(
                                 %s::real,
                                 %s::real,
                                 %s::real,
-                                %s::int4
+                                %s::int4,
+                                %s::real,
+                                %s::real,
+                                %s::real
                             )
                             ORDER BY rank
                             """,
@@ -2643,6 +2664,9 @@ def run_sql(
                                 fused_diagnostic.vector_weight,
                                 oracle.DEFAULT_BM25_FIXED_PIVOT,
                                 args.k,
+                                args.index_source_union_initial_multiplier,
+                                args.index_source_union_max_multiplier,
+                                args.index_source_union_growth,
                             ),
                         )
                         last_source_union_rows = cur.fetchall()
@@ -2669,7 +2693,10 @@ def run_sql(
                             %s::real,
                             %s::real,
                             %s::real,
-                            %s::int4
+                            %s::int4,
+                            %s::real,
+                            %s::real,
+                            %s::real
                         )
                         ORDER BY rank
                         """,
@@ -2682,6 +2709,9 @@ def run_sql(
                             fused_diagnostic.vector_weight,
                             oracle.DEFAULT_BM25_FIXED_PIVOT,
                             args.k,
+                            args.index_source_union_initial_multiplier,
+                            args.index_source_union_max_multiplier,
+                            args.index_source_union_growth,
                         ),
                     )
                     last_source_union_rows = cur.fetchall()
@@ -2878,7 +2908,10 @@ def run_sql(
                             %s::real,
                             %s::real,
                             %s::real,
-                            %s::int4
+                            %s::int4,
+                            %s::real,
+                            %s::real,
+                            %s::real
                         )
                         """,
                         (
@@ -2890,6 +2923,9 @@ def run_sql(
                             fused_diagnostic.vector_weight,
                             oracle.DEFAULT_BM25_FIXED_PIVOT,
                             args.k,
+                            args.index_source_union_initial_multiplier,
+                            args.index_source_union_max_multiplier,
+                            args.index_source_union_growth,
                         ),
                     )
                     source_union_explain = cur.fetchone()
@@ -2910,7 +2946,10 @@ def run_sql(
                         %s::real,
                         %s::real,
                         %s::real,
-                        %s::int4
+                        %s::int4,
+                        %s::real,
+                        %s::real,
+                        %s::real
                     )
                     """,
                     (
@@ -2922,6 +2961,9 @@ def run_sql(
                         fused_diagnostic.vector_weight,
                         oracle.DEFAULT_BM25_FIXED_PIVOT,
                         args.k,
+                        args.index_source_union_initial_multiplier,
+                        args.index_source_union_max_multiplier,
+                        args.index_source_union_growth,
                     ),
                 )
                 source_union_explain = cur.fetchone()
@@ -2932,12 +2974,27 @@ def run_sql(
         source_union_doc_ids = tuple(
             int(row[0]) for row in last_source_union_rows
         )
+        generation_owned_doc_ids = tuple(
+            int(row[0]) for row in last_fused_lexical_row_owned_rows
+        )
         source_union_result = {
             'candidate_count': len(last_source_union_rows),
             'doc_ids': list(source_union_doc_ids),
             'expected_doc_ids': list(fused_diagnostic.expected_doc_ids),
             'exact_match': (
                 source_union_doc_ids == fused_diagnostic.expected_doc_ids
+            ),
+            'full_oracle_doc_ids': list(fused_diagnostic.expected_doc_ids),
+            'full_oracle_exact_match': (
+                source_union_doc_ids == fused_diagnostic.expected_doc_ids
+            ),
+            'generation_owned_reference_doc_ids': (
+                list(generation_owned_doc_ids)
+                if generation_owned_doc_ids else None
+            ),
+            'generation_owned_exact_match': (
+                source_union_doc_ids == generation_owned_doc_ids
+                if generation_owned_doc_ids else None
             ),
             'explain': (
                 list(source_union_explain)
@@ -3284,6 +3341,13 @@ def main() -> int:
             'index_source_union_pq_iterations': (
                 args.index_source_union_pq_iterations
             ),
+            'index_source_union_initial_multiplier': (
+                args.index_source_union_initial_multiplier
+            ),
+            'index_source_union_max_multiplier': (
+                args.index_source_union_max_multiplier
+            ),
+            'index_source_union_growth': args.index_source_union_growth,
             'index_fused_upper_mode': args.index_fused_upper_mode,
             'index_fused_family_buckets': args.index_fused_family_buckets,
             'index_fused_topn': args.index_fused_topn,

@@ -368,11 +368,42 @@ Completed:
   `score_source_setup_ms` falls to about `0.163ms`, `lexical_decode_ms` falls
   to about `0.073ms`, `payload_cache_misses` remains about `24.9`, and
   cached-reader hits are reduced to near zero.
+- Separate source-union scheduler parity from full-vector oracle parity in the
+  PostgreSQL sweep harness. The C bridge now reports both
+  `full_oracle_exact_match` and `generation_owned_exact_match`. This
+  distinction matters because the current generation-owned score source uses
+  stored quantized vector codes, while the Python full oracle scores original
+  fixture vectors. A four-workload 500-document BEIR+BGE-M3 sweep over query
+  indices `0-9` keeps `generation_owned_exact_match=10/10` for SciFact, FiQA,
+  SciDocs, and Quora. Full-vector oracle parity is `9/10` on SciFact and FiQA,
+  and `10/10` on SciDocs and Quora. This proves the current C scheduler is
+  exact for the generation it searches, while preserving a quality signal for
+  the future full-vector-payload decision.
+- Add source-union multiplier controls to the PostgreSQL segment benchmark:
+  `--index-source-union-initial-multiplier`,
+  `--index-source-union-max-multiplier`, and
+  `--index-source-union-growth`. A full-window diagnostic with
+  `initial=max=50` showed that the SciFact/FiQA tail mismatches persist even
+  when the source union covers all 500 rows. This rules out source-window
+  early stopping as the cause and points to the current generation-owned
+  quantized vector scoring contract instead.
+- Run vector-only source scaling on GIST1M slices. With no lexical source, the
+  source-union diagnostic deliberately falls back to exact generation-owned
+  vector source construction rather than trusting PQ ADC as a certified vector
+  oracle. The GIST1M 5k and 20k slices both scan all rows for the vector
+  source: `5000` rows at about `2.65ms` mean query time and `1.05ms`
+  vector-source time, and `20000` rows at about `7.32ms` mean query time and
+  `6.50ms` vector-source time. This is acceptable as a correctness fallback,
+  but it confirms that vector-only acceleration should use the regular vector
+  path or a future certified full-vector rerank payload, not the hybrid
+  source-union bridge as currently shaped.
 
 Next:
 
 1. Use `scripts/benchmark_bm25v_source_union_contract.py` as the regression
    target for every C bridge iteration.
-2. Move from independent shortlists to a source-aware scheduler that can grow
-   vector and lexical budgets based on exact-rerank stability, while keeping
-   the source-union contract as the exactness oracle.
+2. Decide whether the next generation format should store a full-vector rerank
+   payload for source-union final scoring, or explicitly keep the current
+   quantized-generation scoring contract and report full-oracle drift.
+3. Move from independent shortlists to a source-aware scheduler that can grow
+   vector and lexical budgets based on generation-owned exact-rerank stability.
