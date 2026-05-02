@@ -1925,6 +1925,13 @@ certificate source.
   next useful scheduler direction is therefore not a larger candidate window,
   but a way to avoid scoring both branch probes when only one branch can be
   adopted.
+- Reject small source-growth as a universal default. On SciFact+BGE-M3, reducing
+  source-union growth to `1.1` cuts mean probe overhead from about `20.6` to
+  about `3.2` while preserving `10/10` full-oracle exactness. The same setting
+  is not broadly safe: FiQA and Quora both expose inexact queries, and Quora
+  only returns to exactness at `growth=2.0` in the current 5-query guard. This
+  makes small growth a workload tuning knob, not a replacement for a real source
+  certificate.
 
 ## Open Questions
 

@@ -1436,6 +1436,16 @@ Recommended deliverables:
     mean BM25 discarded probe score evaluations are about `11.9`. This confirms
     the next target is a one-branch-at-a-time source scheduler or a stronger
     source certificate, not broader source windows (diagnostic implemented)
+82. Source-union small-growth sweep: smaller growth can reduce discarded probe
+    work, but it is not a safe global default. On SciFact+BGE-M3 `0-9`,
+    `growth=1.1` preserves `10/10` full-oracle exactness and drops mean probe
+    overhead from about `20.6` to about `3.2`. On a 5-query guard, SciDocs also
+    passes at `1.1`, and FiQA passes at `1.25`. However FiQA fails at `1.1`,
+    Quora fails at `1.1`, `1.25`, and `1.5`, and Quora only returns to `5/5`
+    full-oracle exactness at `2.0`. Therefore small growth is a workload knob,
+    not a universal scheduler fix. The default should stay conservative until a
+    stronger source certificate can prove that smaller increments are safe
+    (rejected as default)
 
 The first benchmark should prove:
 
