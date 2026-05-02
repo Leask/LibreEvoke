@@ -1567,6 +1567,11 @@ certificate source.
   when available and scalar fallback elsewhere. This keeps exact vector fallback
   and lazy vector row-code scoring semantically identical while removing most of
   the exact-scan cost on Apple Silicon and other ARM NEON hosts.
+- Build a query-time ADC lookup table for `BM25VP1` PQ vector source
+  materialization. The source scheduler only needs a monotonic vector-source
+  order, so it can rank PQ candidates by squared ADC distance without
+  recomputing every centroid dimension or taking per-row square roots. Exact
+  fused scoring remains in the final rerank path.
 - Keep source-union scoring final-union-only. The source-union executor uses
   PQ/hIVF vector prefixes and lexical posting prefixes to build a small
   candidate union, then exact-reranks only that union. It must therefore not

@@ -312,6 +312,13 @@ Completed:
   vector-source time while preserving exact oracle parity. The SciFact+BGE-M3
   5k hybrid source-union guard remains exact and keeps the bounded PQ/hIVF
   source path (`vector_scanned_rows=1280`).
+- Replace per-row PQ centroid scans in the source-union vector source with a
+  query-time ADC lookup table and squared-distance ordering. Final ranking is
+  still exact-reranked through the generation score source; the LUT only
+  accelerates approximate vector source materialization. A tiled SciFact 5k
+  local diagnostic keeps exact oracle parity with
+  `vector_scanned_rows=1280`, `vector_scan_ranges=6`, and lowers vector-source
+  time to about `0.36ms`.
 
 Next:
 

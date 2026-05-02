@@ -1284,6 +1284,14 @@ Recommended deliverables:
     correctness contract through the batched scalar fallback; this is slower
     than approximate PQ shortlist but correct for the no-lexical boundary
     (implemented)
+70. Source-union PQ ADC lookup table: the PostgreSQL source-union diagnostic
+    now precomputes query-to-centroid squared distances once per query and
+    orders PQ vector candidates by summed squared ADC distance. Final fused
+    ranking still goes through exact rerank, so this is a source
+    materialization optimization, not a scoring approximation change. A local
+    tiled SciFact 5k diagnostic keeps exact oracle parity with
+    `vector_scanned_rows=1280`, `vector_scan_ranges=6`, `union_candidate_count`
+    `20`, and `vector_source_ms` about `0.36ms` (implemented)
 
 The first benchmark should prove:
 

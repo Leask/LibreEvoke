@@ -7343,13 +7343,12 @@ psql_bm25s_bm25v_vector_pq_source_init(
 }
 
 static float
-psql_bm25s_bm25v_vector_pq_distance(
+psql_bm25s_bm25v_vector_pq_lut_squared_distance(
     const psql_bm25s_bm25v_vector_pq_source *source,
-    const float *query,
+    const float *query_lut,
     uint64_t row
 )
 {
-    uint32_t subvector_width = source->dimensions / source->subvector_count;
     uint64_t row_code_offset = source->codes_offset +
         row * source->subvector_count * source->code_dtype_bytes;
     double squared = 0.0;
@@ -7364,28 +7363,71 @@ psql_bm25s_bm25v_vector_pq_distance(
             code_ptr,
             source->code_dtype_bytes
         );
-        uint64_t centroid_offset;
 
         if (code >= source->centroid_count)
         {
             ereport(ERROR, (errmsg("BM25VP1 code references missing centroid")));
         }
-        centroid_offset = source->codebook_offset +
-            (((uint64_t) subspace * source->centroid_count + code) *
-             subvector_width * sizeof(float));
-        for (uint32_t dim = 0; dim < subvector_width; dim++)
-        {
-            uint32_t query_dim = subspace * subvector_width + dim;
-            float centroid = psql_bm25s_bm25v_read_f32_le(
-                source->section + centroid_offset +
-                (uint64_t) dim * sizeof(float)
-            );
-            double delta = (double) centroid - (double) query[query_dim];
+        squared += query_lut[
+            (uint64_t) subspace * source->centroid_count + code
+        ];
+    }
+    return (float) squared;
+}
 
-            squared += delta * delta;
+static float *
+psql_bm25s_bm25v_vector_pq_build_query_lut(
+    const psql_bm25s_bm25v_vector_pq_source *source,
+    const float *query
+)
+{
+    uint32_t subvector_width = source->dimensions / source->subvector_count;
+    uint64_t lut_count;
+    uint64_t lut_bytes;
+    float *query_lut;
+
+    if (!psql_bm25s_bm25v_mul_u64(
+            source->subvector_count,
+            source->centroid_count,
+            &lut_count) ||
+        !psql_bm25s_bm25v_mul_u64(lut_count, sizeof(float), &lut_bytes))
+    {
+        ereport(ERROR, (errmsg("BM25VP1 query lookup table overflows")));
+    }
+    query_lut = palloc(psql_bm25s_bm25v_alloc_size(
+        lut_bytes,
+        "BM25v vector PQ query lookup table"
+    ));
+    for (uint32_t subspace = 0;
+         subspace < source->subvector_count;
+         subspace++)
+    {
+        for (uint32_t centroid_id = 0;
+             centroid_id < source->centroid_count;
+             centroid_id++)
+        {
+            uint64_t centroid_offset = source->codebook_offset +
+                (((uint64_t) subspace * source->centroid_count +
+                  centroid_id) * subvector_width * sizeof(float));
+            double squared = 0.0;
+
+            for (uint32_t dim = 0; dim < subvector_width; dim++)
+            {
+                uint32_t query_dim = subspace * subvector_width + dim;
+                float centroid = psql_bm25s_bm25v_read_f32_le(
+                    source->section + centroid_offset +
+                    (uint64_t) dim * sizeof(float)
+                );
+                double delta = (double) centroid - (double) query[query_dim];
+
+                squared += delta * delta;
+            }
+            query_lut[
+                (uint64_t) subspace * source->centroid_count + centroid_id
+            ] = (float) squared;
         }
     }
-    return (float) sqrt(squared);
+    return query_lut;
 }
 
 static psql_bm25s_bm25v_source_order_item *
@@ -7408,6 +7450,7 @@ psql_bm25s_bm25v_build_vector_pq_order(
     psql_bm25s_bm25v_vector_pq_source source;
     psql_bm25s_bm25v_source_scan_range *scan_ranges = NULL;
     psql_bm25s_bm25v_source_order_item *order;
+    float *query_lut;
     uint64_t order_limit;
     uint64_t order_bytes;
     uint64_t scan_range_count = 0;
@@ -7447,6 +7490,7 @@ psql_bm25s_bm25v_build_vector_pq_order(
         order_bytes,
         "BM25v source-union vector order"
     ));
+    query_lut = psql_bm25s_bm25v_vector_pq_build_query_lut(&source, query);
     scan_budget = psql_bm25s_bm25v_vector_pq_shortlist_budget(
         order_limit,
         segment->base_records
@@ -7480,6 +7524,7 @@ psql_bm25s_bm25v_build_vector_pq_order(
                 end > segment->base_records)
             {
                 pfree(scan_ranges);
+                pfree(query_lut);
                 psql_bm25s_bm25v_vector_pq_source_finish(&source);
                 ereport(
                     ERROR,
@@ -7488,6 +7533,13 @@ psql_bm25s_bm25v_build_vector_pq_order(
             }
             for (uint64_t row = start; row < end; row++)
             {
+                float squared_distance =
+                    psql_bm25s_bm25v_vector_pq_lut_squared_distance(
+                        &source,
+                        query_lut,
+                        row
+                    );
+
                 psql_bm25s_bm25v_source_heap_offer(
                     order,
                     &order_count,
@@ -7497,11 +7549,7 @@ psql_bm25s_bm25v_build_vector_pq_order(
                         .doc_id = psql_bm25s_bm25v_read_u64_le(
                             doc_ids + row * sizeof(uint64_t)
                         ),
-                        .value = psql_bm25s_bm25v_vector_pq_distance(
-                            &source,
-                            query,
-                            row
-                        ),
+                        .value = squared_distance,
                     },
                     true
                 );
@@ -7513,6 +7561,13 @@ psql_bm25s_bm25v_build_vector_pq_order(
     {
         for (uint64_t row = 0; row < segment->base_records; row++)
         {
+            float squared_distance =
+                psql_bm25s_bm25v_vector_pq_lut_squared_distance(
+                    &source,
+                    query_lut,
+                    row
+                );
+
             psql_bm25s_bm25v_source_heap_offer(
                 order,
                 &order_count,
@@ -7522,11 +7577,7 @@ psql_bm25s_bm25v_build_vector_pq_order(
                     .doc_id = psql_bm25s_bm25v_read_u64_le(
                         doc_ids + row * sizeof(uint64_t)
                     ),
-                    .value = psql_bm25s_bm25v_vector_pq_distance(
-                        &source,
-                        query,
-                        row
-                    ),
+                    .value = squared_distance,
                 },
                 true
             );
@@ -7539,6 +7590,7 @@ psql_bm25s_bm25v_build_vector_pq_order(
         psql_bm25s_bm25v_source_vector_cmp
     );
     *count_out = order_count;
+    pfree(query_lut);
     psql_bm25s_bm25v_vector_pq_source_finish(&source);
     return order;
 }
