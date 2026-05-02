@@ -86,6 +86,14 @@ def load_source_union(result_path: Path) -> dict[str, Any]:
         'success': bool(payload.get('success')),
         'query_index': payload.get('parameters', {}).get('query_index'),
         'query_name': payload.get('dataset', {}).get('query_name'),
+        'candidate_count': source_union.get('candidate_count'),
+        'rows': source_union.get('rows'),
+        'doc_ids': source_union.get('doc_ids'),
+        'expected_doc_ids': source_union.get('expected_doc_ids'),
+        'full_oracle_doc_ids': source_union.get('full_oracle_doc_ids'),
+        'generation_owned_reference_doc_ids': (
+            source_union.get('generation_owned_reference_doc_ids')
+        ),
         'exact_match': bool(source_union.get('exact_match')),
         'full_oracle_exact_match': bool(
             source_union.get('full_oracle_exact_match')
@@ -139,6 +147,14 @@ def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
     full_oracle_exact_count = sum(
         1 for item in results if item.get('full_oracle_exact_match')
     )
+    inexact_query_indices = [
+        item.get('query_index') for item in results
+        if not item.get('exact_match')
+    ]
+    full_oracle_inexact_query_indices = [
+        item.get('query_index') for item in results
+        if not item.get('full_oracle_exact_match')
+    ]
     generation_owned_items = [
         item for item in results
         if item.get('generation_owned_exact_match') is not None
@@ -154,6 +170,10 @@ def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
         'exact_match_count': exact_count,
         'full_oracle_exact_match_count': full_oracle_exact_count,
         'generation_owned_exact_match_count': generation_owned_exact_count,
+        'inexact_query_indices': inexact_query_indices,
+        'full_oracle_inexact_query_indices': (
+            full_oracle_inexact_query_indices
+        ),
         'all_success': success_count == len(results),
         'all_exact': exact_count == len(results),
         'all_full_oracle_exact': full_oracle_exact_count == len(results),
@@ -297,6 +317,11 @@ def main() -> int:
         action='store_true',
         help='Keep per-query JSON files beside the aggregate output.',
     )
+    parser.add_argument(
+        '--fail-on-inexact',
+        action='store_true',
+        help='Exit with status 2 when any source-union exactness guard fails.',
+    )
     args, passthrough_args = parser.parse_known_args()
     benchmark_script = args.benchmark_script.resolve()
     if not benchmark_script.exists():
@@ -304,11 +329,13 @@ def main() -> int:
     query_indices = parse_query_indices(args.query_indices)
     args.output.parent.mkdir(parents=True, exist_ok=True)
 
+    query_output_dir_for_payload: str | None = None
     if args.keep_query_outputs:
         query_output_dir = args.output.with_suffix('').parent / (
             args.output.stem + '-queries'
         )
         query_output_dir.mkdir(parents=True, exist_ok=True)
+        query_output_dir_for_payload = str(query_output_dir)
         results = [
             run_query(
                 benchmark_script,
@@ -331,15 +358,23 @@ def main() -> int:
                 for query_index in query_indices
             ]
 
+    summary = summarize(results)
     payload = {
         'query_indices': query_indices,
-        'summary': summarize(results),
+        'query_output_dir': query_output_dir_for_payload,
+        'summary': summary,
         'queries': results,
     }
     with args.output.open('w', encoding='utf-8') as file:
         json.dump(payload, file, indent=2, sort_keys=True)
         file.write('\n')
     print(json.dumps(payload['summary'], indent=2, sort_keys=True))
+    if args.fail_on_inexact and (
+        not summary['all_success'] or
+        not summary['all_exact'] or
+        not summary['all_full_oracle_exact']
+    ):
+        return 2
     return 0
 
 

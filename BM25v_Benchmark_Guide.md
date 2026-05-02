@@ -1323,6 +1323,11 @@ Recommended deliverables:
     overhead. `mean_probe_score_overhead` is
     `exact_score_evaluations - exact_rerank_count`; it measures exact scores
     paid only for adaptive branch probes and not retained in the final union.
+    The aggregate output records `inexact_query_indices`,
+    `full_oracle_inexact_query_indices`, each query's actual and expected doc
+    ids, and the source-union rowset with scores. Use `--keep-query-outputs`
+    to retain the per-query benchmark JSON files, and `--fail-on-inexact` when
+    the sweep is acting as an automated source-scheduler guard.
     A local
     two-query SciFact 5k smoke reports `all_exact=true`,
     `mean_ms=2.31`, `mean_vector_source_ms=0.285`,
@@ -1400,15 +1405,17 @@ Recommended deliverables:
     are about `19.2`, and mean probe score overhead is about `22.8`. This is
     the next source scheduler target: reduce branch-probe scoring without
     weakening the stable top-k stop condition (implemented)
-79. Rejected sequential single-axis probe: a conservative-looking experiment
-    probed only one source axis first and skipped the other axis when the first
-    probe changed top-k. A local SciFact+BGE-M3 5k query-index `0-4` sweep kept
-    `5/5` exactness, but the broader query-index `0-9` guard dropped to `9/10`
-    exact and `9/10` full-oracle exact. This means the current two-axis probe
-    is not just wasted work; it is part of the greedy exactness guard. The next
-    scheduler optimization must use a certified source-aware bound or a safer
-    candidate-union reuse strategy, not unchecked single-axis short-circuiting
-    (rejected)
+79. Expanded exactness guard for source-scheduler work: a broader
+    SciFact+BGE-M3 query-index `0-9` sweep exposed that the default
+    generation-owned quantized vector scoring path can differ from the
+    full-vector oracle in the tail. Query index `8` returns doc `119` before
+    `73` with scores `0.75124013` and `0.7512295`, while the full-vector oracle
+    expects `73` before `119`. Re-running the same `0-9` guard with
+    `--index-source-union-full-vector-rerank` restores `10/10` exact and
+    `10/10` full-oracle exact. Scheduler experiments that claim full-oracle
+    exactness should therefore run with the optional `BM25VV1` payload enabled;
+    the default quantized path should be evaluated as the generation-owned
+    production scoring contract (implemented)
 
 The first benchmark should prove:
 

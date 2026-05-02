@@ -1896,12 +1896,14 @@ certificate source.
   scheduler. The current SciFact+BGE-M3 5k sweep is BM25-probe-heavy, so the
   next scheduler iteration should focus on lexical-side expansion and repeated
   probe-union rebuilds before adding more vector-side tie-breaks.
-- Do not replace the two-axis source-union guard with naive sequential probing.
-  A single-axis short-circuit keeps the small `0-4` smoke exact but fails the
-  broader `0-9` SciFact+BGE-M3 guard at `9/10` exact. The two-axis probe is
-  currently part of the greedy stability proof. Any future reduction in probe
-  work needs either a certified bound for the skipped axis or a way to reuse
-  candidate unions without changing the axis-selection semantics.
+- Use the optional full-vector payload for full-oracle scheduler claims. The
+  wider SciFact+BGE-M3 `0-9` guard shows one default quantized tail mismatch:
+  query index `8` ranks doc `119` ahead of `73` by about `1e-5`, while the
+  full-vector oracle expects the reverse. Enabling `BM25VV1` with
+  `--index-source-union-full-vector-rerank` restores `10/10` full-oracle
+  exactness. This keeps the contracts separate: the default source-union path
+  is the generation-owned quantized production scorer, while `BM25VV1` is the
+  oracle mode for validating scheduler changes against original vectors.
 
 ## Open Questions
 

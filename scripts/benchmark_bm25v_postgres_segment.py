@@ -3077,11 +3077,21 @@ def run_sql(
         source_union_doc_ids = tuple(
             int(row[0]) for row in last_source_union_rows
         )
+        source_union_rows = [
+            {
+                'doc_id': int(row[0]),
+                'rank': int(row[1]),
+                'score': float(row[2]),
+                'generation_id': int(row[3]),
+            }
+            for row in last_source_union_rows
+        ]
         generation_owned_doc_ids = tuple(
             int(row[0]) for row in last_fused_lexical_row_owned_rows
         )
         source_union_result = {
             'candidate_count': len(last_source_union_rows),
+            'rows': source_union_rows,
             'doc_ids': list(source_union_doc_ids),
             'expected_doc_ids': list(fused_diagnostic.expected_doc_ids),
             'exact_match': (
