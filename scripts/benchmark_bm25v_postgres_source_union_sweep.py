@@ -6,10 +6,12 @@ from __future__ import annotations
 import argparse
 import collections
 import json
+import os
 import statistics
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -161,6 +163,121 @@ def load_source_union(result_path: Path) -> dict[str, Any]:
         'source_coverage': source_union.get('source_coverage'),
         'timing_stats': source_union.get('timing_stats') or {},
     }
+
+
+def system_load1() -> float | None:
+    try:
+        return float(os.getloadavg()[0])
+    except (AttributeError, OSError):
+        return None
+
+
+def linux_memory_free_percent() -> float | None:
+    meminfo_path = Path('/proc/meminfo')
+    if not meminfo_path.exists():
+        return None
+    values: dict[str, float] = {}
+    for line in meminfo_path.read_text(encoding='utf-8').splitlines():
+        if ':' not in line:
+            continue
+        key, raw_value = line.split(':', 1)
+        parts = raw_value.strip().split()
+        if not parts:
+            continue
+        try:
+            values[key] = float(parts[0])
+        except ValueError:
+            continue
+    total = values.get('MemTotal')
+    available = values.get('MemAvailable')
+    if not total or available is None:
+        return None
+    return available * 100.0 / total
+
+
+def macos_memory_free_percent() -> float | None:
+    try:
+        completed = subprocess.run(
+            ['memory_pressure'],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if completed.returncode != 0:
+        return None
+    marker = 'System-wide memory free percentage:'
+    for line in completed.stdout.splitlines():
+        if marker not in line:
+            continue
+        raw_value = line.split(marker, 1)[1].strip().rstrip('%')
+        try:
+            return float(raw_value)
+        except ValueError:
+            return None
+    return None
+
+
+def system_memory_free_percent() -> float | None:
+    return linux_memory_free_percent() or macos_memory_free_percent()
+
+
+def resource_gate_satisfied(args: argparse.Namespace) -> tuple[bool, str]:
+    parts: list[str] = []
+    ok = True
+    if args.max_load1 > 0.0:
+        load1 = system_load1()
+        if load1 is None:
+            parts.append('load1=unknown')
+        else:
+            parts.append(f'load1={load1:.2f}/{args.max_load1:.2f}')
+            if load1 > args.max_load1:
+                ok = False
+    if args.min_memory_free_percent > 0.0:
+        free_percent = system_memory_free_percent()
+        if free_percent is None:
+            parts.append('memory_free=unknown')
+        else:
+            parts.append(
+                'memory_free='
+                f'{free_percent:.1f}%/{args.min_memory_free_percent:.1f}%'
+            )
+            if free_percent < args.min_memory_free_percent:
+                ok = False
+    return ok, ', '.join(parts)
+
+
+def wait_for_resource_gate(args: argparse.Namespace, query_index: int) -> None:
+    if args.max_load1 <= 0.0 and args.min_memory_free_percent <= 0.0:
+        return
+
+    deadline = (
+        time.monotonic() + args.resource_check_timeout_seconds
+        if args.resource_check_timeout_seconds > 0.0 else None
+    )
+    while True:
+        ok, status = resource_gate_satisfied(args)
+        if ok:
+            if status:
+                print(
+                    f'query-index {query_index}: resource gate ok ({status})',
+                    file=sys.stderr,
+                    flush=True,
+                )
+            return
+        if deadline is not None and time.monotonic() >= deadline:
+            raise RuntimeError(
+                f'query-index {query_index}: resource gate timed out '
+                f'({status})'
+            )
+        print(
+            f'query-index {query_index}: waiting for resource gate ({status})',
+            file=sys.stderr,
+            flush=True,
+        )
+        time.sleep(args.resource_check_sleep_seconds)
 
 
 def run_query(
@@ -427,6 +544,33 @@ def main() -> int:
         action='store_true',
         help='Exit with status 2 when any source-union exactness guard fails.',
     )
+    parser.add_argument(
+        '--max-load1',
+        type=float,
+        default=0.0,
+        help='Wait before each query while 1-minute load is above this value.',
+    )
+    parser.add_argument(
+        '--min-memory-free-percent',
+        type=float,
+        default=0.0,
+        help=(
+            'Wait before each query while available/free memory is below this '
+            'percentage. 0 disables the gate.'
+        ),
+    )
+    parser.add_argument(
+        '--resource-check-sleep-seconds',
+        type=float,
+        default=30.0,
+        help='Seconds to sleep between resource-gate checks.',
+    )
+    parser.add_argument(
+        '--resource-check-timeout-seconds',
+        type=float,
+        default=0.0,
+        help='Abort after this many seconds waiting for the resource gate.',
+    )
     args, passthrough_args = parser.parse_known_args()
     benchmark_script = args.benchmark_script.resolve()
     if not benchmark_script.exists():
@@ -441,32 +585,42 @@ def main() -> int:
         )
         query_output_dir.mkdir(parents=True, exist_ok=True)
         query_output_dir_for_payload = str(query_output_dir)
-        results = [
-            run_query(
+        results = []
+        for query_index in query_indices:
+            wait_for_resource_gate(args, query_index)
+            results.append(run_query(
                 benchmark_script,
                 query_output_dir,
                 query_index,
                 passthrough_args,
-            )
-            for query_index in query_indices
-        ]
+            ))
     else:
         with tempfile.TemporaryDirectory(prefix='bm25v-source-union-sweep-') as tmp:
             query_output_dir = Path(tmp)
-            results = [
-                run_query(
+            results = []
+            for query_index in query_indices:
+                wait_for_resource_gate(args, query_index)
+                results.append(run_query(
                     benchmark_script,
                     query_output_dir,
                     query_index,
                     passthrough_args,
-                )
-                for query_index in query_indices
-            ]
+                ))
 
     summary = summarize(results)
     payload = {
         'query_indices': query_indices,
         'query_output_dir': query_output_dir_for_payload,
+        'resource_gate': {
+            'max_load1': args.max_load1,
+            'min_memory_free_percent': args.min_memory_free_percent,
+            'resource_check_sleep_seconds': (
+                args.resource_check_sleep_seconds
+            ),
+            'resource_check_timeout_seconds': (
+                args.resource_check_timeout_seconds
+            ),
+        },
         'summary': summary,
         'queries': results,
     }

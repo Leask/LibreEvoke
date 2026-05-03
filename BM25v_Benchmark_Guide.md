@@ -1337,6 +1337,11 @@ Recommended deliverables:
     ids, and the source-union rowset with scores. Use `--keep-query-outputs`
     to retain the per-query benchmark JSON files, and `--fail-on-inexact` when
     the sweep is acting as an automated source-scheduler guard.
+    For unattended local sweeps, add `--max-load1` and
+    `--min-memory-free-percent` to wait before launching each per-query child
+    benchmark when the development machine is busy. The gates are off by
+    default and only affect child launch timing; they do not change scoring or
+    interrupt a query that is already running.
     A local
     two-query SciFact 5k smoke reports `all_exact=true`,
     `mean_ms=2.31`, `mean_vector_source_ms=0.285`,
