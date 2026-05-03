@@ -1967,11 +1967,11 @@ certificate source.
   accepts the BM25-heavy result without entering the symmetric adaptive loop;
   otherwise it adopts the verified vector prefix and falls back to the stable
   adaptive scheduler. This is deliberately not the default path: the default
-  remains `adaptive_stable`. On local 5k BEIR+BGE-M3 `0-9` guards with
-  full-vector rerank, the new scheduler preserves `10/10` exact and
+  remains `adaptive_stable`. On local 5k BEIR+BGE-M3 `0-24` guards with
+  full-vector rerank, the new scheduler preserves `25/25` exact and
   full-oracle exact results on SciFact, FiQA, SciDocs, and Quora. It reduces
   actual source-prefix sum from the default `40` to about `30`, reduces probe
-  score overhead to about `13.5-15.7`, and keeps source-order
+  score overhead to about `13.2-14.9`, and keeps source-order
   materialization bounded to about `30` BM25 rows plus `20` vector verification
   rows. Latency is still workload- and noise-sensitive at 5k scale, so this is
   a promising scheduler diagnostic rather than a production default.

@@ -468,10 +468,10 @@ Completed:
   verifies it with a bounded vector prefix, and accepts the BM25-heavy result
   only when the verification keeps the fused top-k signature unchanged. If the
   signature changes, it adopts the vector verification prefix and falls back to
-  the stable adaptive loop. On local 5k BEIR+BGE-M3 `0-9` guards with
-  full-vector rerank, SciFact, FiQA, SciDocs, and Quora all remain `10/10`
+  the stable adaptive loop. On local 5k BEIR+BGE-M3 `0-24` guards with
+  full-vector rerank, SciFact, FiQA, SciDocs, and Quora all remain `25/25`
   exact against the full-vector oracle. Mean actual source-prefix sum drops
-  from `40` to about `30`; mean probe score overhead is about `13.5-15.7`;
+  from `40` to about `30`; mean probe score overhead is about `13.2-14.9`;
   BM25 source-order materialization is now bounded to the
   actual BM25 budget instead of the adaptive growth lookahead.
 
@@ -481,7 +481,7 @@ Next:
    target for every C bridge iteration.
 2. Use the optional `BM25VV1` full-vector payload when evaluating source
    scheduler misses, so scoring drift is not confused with missing candidates.
-3. Expand the lexical-biased guard beyond four BEIR 5k `0-9` fixtures to
+3. Expand the lexical-biased guard beyond four BEIR 5k `0-24` fixtures to
    larger local slices before treating it as anything more than a diagnostic
    scheduler.
 4. Use the source-budget oracle to design a true adaptive source classifier so

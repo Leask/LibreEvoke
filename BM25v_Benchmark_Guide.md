@@ -1498,11 +1498,11 @@ Recommended deliverables:
     verification keeps the top-k signature unchanged, it accepts the
     BM25-heavy result without entering the symmetric adaptive loop; otherwise
     it adopts the vector verification prefix and continues through the stable
-    adaptive scheduler. On local 5k BEIR+BGE-M3 `0-9` guards with
+    adaptive scheduler. On local 5k BEIR+BGE-M3 `0-24` guards with
     `--index-source-union-full-vector-rerank`, SciFact, FiQA, SciDocs, and
     Quora all report `all_exact=true` and `all_full_oracle_exact=true`. The
     diagnostic lowers actual source-prefix sum from the default `40` to about
-    `30` and lowers mean probe score overhead to about `13.5-15.7`. It is
+    `30` and lowers mean probe score overhead to about `13.2-14.9`. It is
     still an opt-in scheduler diagnostic, not the production
     default, because the 5k latency signal is mixed and needs larger-query
     and larger-fixture confirmation before promotion.
