@@ -1948,6 +1948,18 @@ certificate source.
   one-branch prefill was not enough: the real win is source-aware budget
   selection that can stop over-reading the weak source for lexical-dominant
   queries without weakening the stability guard.
+- Add source-policy simulation on top of the coverage oracle. The sweep now
+  evaluates fixed asymmetric source-prefix policies such as `bm25_2k`,
+  `bm25_3k`, `balanced_k`, and lexical-biased mixes against the exact oracle
+  docs without changing the SQL/C executor. Across SciFact, FiQA, SciDocs, and
+  Quora 5k `0-4` guards, `bm25_2k` covers all oracle docs for SciFact, FiQA,
+  and SciDocs but misses one Quora query; `bm25_3k` covers all four 5-query
+  guards with a source prefix sum near `30`, versus the current stable-window
+  executor's `40`. This is a stronger candidate direction than symmetric
+  tuning, but it is still an oracle coverage result, not a correctness
+  certificate. The next C experiment should therefore use lexical-biased
+  candidate generation plus an explicit verification step, rather than simply
+  replacing the stable-window guard with `bm25_3k`.
 
 ## Open Questions
 

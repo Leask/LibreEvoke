@@ -60,6 +60,47 @@ def metric_mean(results: list[dict[str, Any]], path: tuple[str, ...]) -> float |
     return mean(values)
 
 
+def source_policy_summary(results: list[dict[str, Any]]) -> dict[str, Any]:
+    policy_names: set[str] = set()
+    for result in results:
+        policies = (
+            (result.get('source_coverage') or {})
+            .get('policy_source_covers') or {}
+        )
+        if isinstance(policies, dict):
+            policy_names.update(policies.keys())
+
+    summary = {}
+    for name in sorted(policy_names):
+        uncovered_counts: list[float] = []
+        prefix_sums: list[float] = []
+        exact_count = 0
+        observed_count = 0
+        for result in results:
+            policy = (
+                (result.get('source_coverage') or {})
+                .get('policy_source_covers') or {}
+            ).get(name)
+            if not isinstance(policy, dict):
+                continue
+            uncovered = policy.get('uncovered_expected_count')
+            prefix_sum = policy.get('prefix_sum')
+            if isinstance(uncovered, int | float):
+                uncovered_counts.append(float(uncovered))
+                observed_count += 1
+                if uncovered == 0:
+                    exact_count += 1
+            if isinstance(prefix_sum, int | float):
+                prefix_sums.append(float(prefix_sum))
+        summary[name] = {
+            'exact_cover_count': exact_count,
+            'observed_count': observed_count,
+            'mean_uncovered_expected_docs': mean(uncovered_counts),
+            'mean_prefix_sum': mean(prefix_sums),
+        }
+    return summary
+
+
 def load_source_union(result_path: Path) -> dict[str, Any]:
     with result_path.open('r', encoding='utf-8') as file:
         payload = json.load(file)
@@ -343,6 +384,7 @@ def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
             results,
             ('source_coverage', 'source_prefix_overread_ratio'),
         ),
+        'source_policy_coverage': source_policy_summary(results),
     }
 
 

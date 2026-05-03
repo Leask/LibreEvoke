@@ -453,6 +453,14 @@ Completed:
   `40.0` while the oracle cover needs about `15.2`. A C-side pre-stable
   single-axis fill was rejected after local testing because it kept exactness
   but did not reduce total probe overhead and increased source-order cost.
+- Add source-policy simulation for asymmetric budget planning. The policy
+  matrix compares fixed source prefixes against the exact oracle docs. On the
+  current 5k BEIR+BGE-M3 `0-4` guards, `bm25_2k` covers all oracle docs for
+  SciFact, FiQA, and SciDocs, but misses one Quora query; `bm25_3k` covers all
+  four workloads with a smaller prefix sum than `balanced_2k`. Vector-only
+  policies fail consistently. This suggests the next scheduler prototype
+  should test lexical-biased candidate generation with a verification phase,
+  not raw vector-first or symmetric source growth.
 
 Next:
 
@@ -463,3 +471,6 @@ Next:
 3. Use the source-budget oracle to design a source-aware scheduler that can
    grow lexical and vector budgets asymmetrically instead of overreading both
    sources to the same stability floor.
+4. Prototype a lexical-biased C diagnostic path that starts from a BM25-heavy
+   source budget, then verifies vector-side risk explicitly before accepting
+   the result.

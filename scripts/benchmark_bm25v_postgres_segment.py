@@ -1739,6 +1739,67 @@ def minimal_source_cover_prefixes(
     return best
 
 
+def source_policy_prefixes(
+    k: int,
+    vector_source_count: int,
+    bm25_source_count: int,
+) -> dict[str, tuple[int, int]]:
+    half_k = max(1, (k + 1) // 2)
+    policies = {
+        'bm25_k': (0, k),
+        'bm25_2k': (0, k * 2),
+        'bm25_3k': (0, k * 3),
+        'vector_k': (k, 0),
+        'vector_2k': (k * 2, 0),
+        'balanced_k': (k, k),
+        'balanced_2k': (k * 2, k * 2),
+        'lexical_2k_vector_half_k': (half_k, k * 2),
+        'lexical_2k_vector_k': (k, k * 2),
+        'vector_2k_bm25_k': (k * 2, k),
+    }
+    return {
+        name: (
+            min(vector_prefix, vector_source_count),
+            min(bm25_prefix, bm25_source_count),
+        )
+        for name, (vector_prefix, bm25_prefix) in policies.items()
+    }
+
+
+def source_policy_coverages(
+    expected: list[dict[str, Any]],
+    vector_source_count: int,
+    bm25_source_count: int,
+) -> dict[str, dict[str, Any]]:
+    policies = source_policy_prefixes(
+        len(expected),
+        vector_source_count,
+        bm25_source_count,
+    )
+    results = {}
+    for name, (vector_prefix, bm25_prefix) in policies.items():
+        uncovered = []
+        for item in expected:
+            vector_covered = rank_at_or_below(
+                item.get('vector_rank'),
+                vector_prefix,
+            )
+            bm25_covered = rank_at_or_below(
+                item.get('bm25_rank'),
+                bm25_prefix,
+            )
+            if not (vector_covered or bm25_covered):
+                uncovered.append(item['doc_id'])
+        results[name] = {
+            'vector_prefix': vector_prefix,
+            'bm25_prefix': bm25_prefix,
+            'prefix_sum': vector_prefix + bm25_prefix,
+            'uncovered_expected_count': len(uncovered),
+            'uncovered_doc_ids': uncovered,
+        }
+    return results
+
+
 def source_coverage_for_query(
     records: list[oracle.QuantizedVectorRecord],
     query: oracle.QuerySpec,
@@ -1811,6 +1872,11 @@ def source_coverage_for_query(
         'required_bm25_prefix_for_all_expected': bm25_required,
         'required_best_source_prefix_for_all_expected': best_required,
         'minimal_source_cover': minimal_source_cover_prefixes(expected),
+        'policy_source_covers': source_policy_coverages(
+            expected,
+            len(vector_doc_ids),
+            len(bm25_doc_ids),
+        ),
         'pq_build_ms': pq_index.build_ms,
         'bm25_posting_build_ms': posting_index.build_ms,
     }
@@ -2525,6 +2591,7 @@ def source_union_coverage_summary(
             coverage.get('required_best_source_prefix_for_all_expected')
         ),
         'minimal_source_cover': minimal_cover,
+        'policy_source_covers': coverage.get('policy_source_covers'),
         'oracle_min_cover_prefix_sum': (
             minimal_cover.get('prefix_sum')
             if isinstance(minimal_cover, dict) else None

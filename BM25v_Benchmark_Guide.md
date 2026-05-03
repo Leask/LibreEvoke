@@ -1478,6 +1478,18 @@ Recommended deliverables:
     The next scheduler should use this oracle signal to design source-aware
     budget selection rather than simply probing one branch at a time
     (diagnostic implemented)
+85. Source-policy simulation: the source-union benchmark now evaluates fixed
+    source-prefix policies against the source-coverage oracle. This is not
+    executor behavior; it asks which asymmetric source budgets would have
+    covered the exact top-k docs. On 5k BEIR+BGE-M3 `0-4` guards with
+    full-vector rerank, `bm25_2k` covers `5/5` SciFact, `5/5` FiQA, and `5/5`
+    SciDocs, but only `4/5` Quora. `bm25_3k` covers `5/5` on all four tested
+    workloads with mean prefix sums around `30`, while `balanced_2k` also
+    covers all but uses prefix sum `40`. Vector-only policies fail every tested
+    workload. This strengthens the evidence that the current benchmark slices
+    are lexical-dominant and that the next C-side candidate should be a
+    lexical-biased budget followed by explicit verification, not another
+    symmetric growth schedule (diagnostic implemented)
 
 The first benchmark should prove:
 
