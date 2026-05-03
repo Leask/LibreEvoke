@@ -191,6 +191,15 @@ def parse_args() -> argparse.Namespace:
         help='Sleep this many seconds after each embedding batch.',
     )
     parser.add_argument(
+        '--max-text-chars',
+        type=int,
+        default=0,
+        help=(
+            'Optional character cap before embedding BEIR document/query text. '
+            '0 keeps the full text.'
+        ),
+    )
+    parser.add_argument(
         '--progress-every-batches',
         type=int,
         default=DEFAULT_PROGRESS_EVERY_BATCHES,
@@ -300,6 +309,12 @@ def maybe_sleep_after_batch(args: argparse.Namespace) -> None:
         raise ValueError('--batch-sleep-seconds must be non-negative')
     if args.batch_sleep_seconds > 0:
         time.sleep(args.batch_sleep_seconds)
+
+
+def maybe_truncate_text(text: str, max_chars: int) -> str:
+    if max_chars <= 0 or len(text) <= max_chars:
+        return text
+    return text[:max_chars].rstrip()
 
 
 def report_batch_progress(
@@ -508,7 +523,10 @@ def prepare_beir_fixture(
             combined_rows: list[tuple[dict[str, Any], str, str]] = []
             for row in batch:
                 title, body = oracle.combine_beir_text(row)
-                texts.append(f'{title}\n{body}'.strip())
+                texts.append(maybe_truncate_text(
+                    f'{title}\n{body}'.strip(),
+                    args.max_text_chars,
+                ))
                 combined_rows.append((row, title, body))
             vectors = encode_texts(model, texts, args.batch_size)
             for inner_index, (row, title, body) in enumerate(combined_rows):
@@ -542,7 +560,13 @@ def prepare_beir_fixture(
     with queries_tmp_path.open('w', encoding='utf-8') as queries_handle:
         query_batches = 0
         for offset, batch in batched_rows(query_rows, args.batch_size):
-            texts = [str(row.get('text') or '').strip() for row in batch]
+            texts = [
+                maybe_truncate_text(
+                    str(row.get('text') or '').strip(),
+                    args.max_text_chars,
+                )
+                for row in batch
+            ]
             vectors = encode_texts(model, texts, args.batch_size)
             for inner_index, row in enumerate(batch):
                 vector = vectors[inner_index]
@@ -578,6 +602,7 @@ def prepare_beir_fixture(
         'prepared_at_source': str(dataset_dir),
         'embedding_model': args.embedding_model,
         'embedding_device': str(model.device),
+        'max_text_chars': args.max_text_chars,
         'documents': documents,
         'queries': queries,
         'vector_dim': vector_dim,

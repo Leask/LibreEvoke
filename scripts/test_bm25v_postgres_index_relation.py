@@ -1177,10 +1177,13 @@ def assert_index_fused_frontier_query(
     if (
         result_count != k or
         exact_score_evaluations < exact_rerank_count or
-        expansions != 2 or
-        float(final_vector_multiplier) != 0.0 or
+        expansions < 2 or
+        float(final_vector_multiplier) < 0.0 or
         float(final_bm25_multiplier) < 3.0 or
-        stop_reason != 'lexical_biased_vector_verified'
+        stop_reason not in {
+            'adaptive_source_axis_stable',
+            'lexical_biased_vector_bm25_bound_verified',
+        }
     ):
         raise AssertionError(
             'unexpected lexical-biased source-union explain: '

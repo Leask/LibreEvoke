@@ -14323,11 +14323,85 @@ psql_bm25s_bm25v_index_query_source_union_result(
                 final_probe,
                 vector_probe))
         {
-            stop_reason = "lexical_biased_vector_verified";
-            vector_discarded_probe_score_evaluations +=
-                vector_probe_score_delta;
-            psql_bm25s_bm25v_source_union_probe_free(vector_probe);
-            skip_adaptive_loop = true;
+            float verify_bm25_multiplier = Min(
+                current_bm25_multiplier * growth,
+                max_multiplier
+            );
+            uint64_t verify_bm25_prefix = final_probe->bm25_candidate_count;
+            bool bm25_tail_skippable = true;
+
+            if (verify_bm25_multiplier > current_bm25_multiplier &&
+                bm25_weight > 0.0f)
+            {
+                uint64_t required_bm25_prefix =
+                    psql_bm25s_bm25v_source_prefix_count(
+                        k,
+                        verify_bm25_multiplier,
+                        UINT64_MAX
+                    );
+
+                if (bm25_order_count < bm25_source_count &&
+                    required_bm25_prefix > bm25_order_count)
+                {
+                    if (bm25_order != NULL)
+                    {
+                        pfree(bm25_order);
+                        bm25_order = NULL;
+                    }
+                    if (collect_timing)
+                    {
+                        INSTR_TIME_SET_CURRENT(source_start);
+                    }
+                    bm25_order = psql_bm25s_bm25v_build_bm25_source_order(
+                        &score_source,
+                        doc_ids,
+                        required_bm25_prefix,
+                        &bm25_source_count,
+                        &bm25_order_count
+                    );
+                    bm25_touched_rows =
+                        score_source.lexical_row_touched_rows != NULL ?
+                        score_source.lexical_row_touched_row_count :
+                        bm25_source_count;
+                    bm25_source_ms += collect_timing ?
+                        psql_bm25s_bm25v_elapsed_ms(source_start) : 0.0;
+                }
+                verify_bm25_prefix =
+                    psql_bm25s_bm25v_source_prefix_count(
+                        k,
+                        verify_bm25_multiplier,
+                        bm25_order_count
+                    );
+                bm25_tail_skippable =
+                    verify_bm25_prefix <= final_probe->bm25_candidate_count ||
+                    psql_bm25s_bm25v_source_union_bm25_bound_skippable(
+                        &score_source,
+                        bm25_order,
+                        final_probe->bm25_candidate_count,
+                        verify_bm25_prefix,
+                        final_probe->threshold
+                    );
+            }
+            if (bm25_tail_skippable)
+            {
+                if (verify_bm25_prefix > final_probe->bm25_candidate_count)
+                {
+                    bm25_bound_skippable_probes++;
+                }
+                stop_reason =
+                    "lexical_biased_vector_bm25_bound_verified";
+                vector_discarded_probe_score_evaluations +=
+                    vector_probe_score_delta;
+                psql_bm25s_bm25v_source_union_probe_free(vector_probe);
+                skip_adaptive_loop = true;
+            }
+            else
+            {
+                current_vector_multiplier =
+                    PSQL_BM25S_BM25V_SOURCE_UNION_LEXICAL_BIASED_VERIFY_VECTOR_MULTIPLIER;
+                psql_bm25s_bm25v_source_union_probe_free(final_probe);
+                final_probe = vector_probe;
+            }
         }
         else
         {

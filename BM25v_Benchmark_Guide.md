@@ -82,7 +82,9 @@ Current implementation status:
   fixtures locally. On Apple Silicon, use `--embedding-device mps`, or leave
   the default `auto`, to run SentenceTransformers through PyTorch MPS instead
   of CPU. A local SciDocs smoke measured BGE-M3 encode at about `29 docs/s` on
-  MPS versus about `5.4 docs/s` on CPU for the same 256-text batch;
+  MPS versus about `5.4 docs/s` on CPU for the same 256-text batch. For
+  larger local fixture preparation, `--max-text-chars` can cap long BEIR texts
+  before embedding so a few very long rows do not dominate MPS batch latency;
 - the same preparation script can now materialize vector-only fixtures from
   BigANN-style binary sources (`.fbin`, `.u8bin`, `.i8bin`) and optional
   HDF5 inputs;
@@ -1501,18 +1503,17 @@ Recommended deliverables:
     source-union API and benchmark harness now accept
     `--index-source-union-scheduler lexical_biased_verify`. The default remains
     `adaptive_stable`. The lexical-biased mode starts from a BM25-heavy source
-    budget, then verifies the result with a bounded vector prefix. If the
-    verification keeps the top-k signature unchanged, it accepts the
-    BM25-heavy result without entering the symmetric adaptive loop; otherwise
-    it adopts the vector verification prefix and continues through the stable
-    adaptive scheduler. On local 5k BEIR+BGE-M3 `0-24` guards with
-    `--index-source-union-full-vector-rerank`, SciFact, FiQA, SciDocs, and
-    Quora all report `all_exact=true` and `all_full_oracle_exact=true`. The
-    diagnostic lowers actual source-prefix sum from the default `40` to about
-    `30` and lowers mean probe score overhead to about `13.2-14.9`. It is
-    still an opt-in scheduler diagnostic, not the production
-    default, because the 5k latency signal is mixed and needs larger-query
-    and larger-fixture confirmation before promotion.
+    budget, then verifies the result with a bounded vector prefix and a BM25
+    tail upper-bound guard. It only accepts the fast BM25-heavy result when both
+    checks are safe; otherwise it adopts the verified vector prefix and
+    continues through the stable adaptive scheduler. On local 5k BEIR+BGE-M3
+    `0-24` guards with `--index-source-union-full-vector-rerank`, SciFact,
+    FiQA, SciDocs, and Quora all report `all_exact=true` and
+    `all_full_oracle_exact=true`. The first 10k truncated SciDocs guard found a
+    BM25-tail miss at query 11 when only vector verification was used; the guard
+    now falls back to adaptive on that case and restores `25/25` exact coverage
+    across q0-24. It is still an opt-in scheduler diagnostic, not the production
+    default, because larger-fixture correctness can require extra adaptive work.
 
 The first benchmark should prove:
 

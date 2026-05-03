@@ -465,14 +465,15 @@ Completed:
   PostgreSQL benchmark harness now accept `scheduler => 'lexical_biased_verify'`
   / `--index-source-union-scheduler lexical_biased_verify`; the default remains
   `adaptive_stable`. The new scheduler starts with a BM25-heavy source budget,
-  verifies it with a bounded vector prefix, and accepts the BM25-heavy result
-  only when the verification keeps the fused top-k signature unchanged. If the
-  signature changes, it adopts the vector verification prefix and falls back to
-  the stable adaptive loop. On local 5k BEIR+BGE-M3 `0-24` guards with
-  full-vector rerank, SciFact, FiQA, SciDocs, and Quora all remain `25/25`
-  exact against the full-vector oracle. Mean actual source-prefix sum drops
-  from `40` to about `30`; mean probe score overhead is about `13.2-14.9`;
-  BM25 source-order materialization is now bounded to the
+  verifies it with a bounded vector prefix, and now also checks the next BM25
+  tail through the existing upper-bound guard before accepting the BM25-heavy
+  fast stop. If either check is unsafe, it adopts the vector verification prefix
+  and falls back to the stable adaptive loop. On local 5k BEIR+BGE-M3 `0-24`
+  guards with full-vector rerank, SciFact, FiQA, SciDocs, and Quora all remain
+  `25/25` exact against the full-vector oracle. A larger 10k truncated SciDocs
+  guard exposed one BM25-tail miss with vector-only verification; the bound
+  guard restores `25/25` exact coverage by falling back to adaptive on that
+  query. BM25 source-order materialization remains bounded by the
   actual BM25 budget instead of the adaptive growth lookahead.
 
 Next:
