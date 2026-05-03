@@ -1994,15 +1994,16 @@ certificate source.
   fixes that by combining the cheap lexical-plus-max-vector upper bound with a
   bounded exact score lookup for only the tail rows whose cheap upper bound can
   still threaten the current top-k threshold. On the currently available local
-  q0-24 guards, SciFact 5k, FiQA 500, SciDocs 500, Quora 500, and SciDocs 10k
+  q0-24 guards, SciFact 5k, FiQA 5k, SciDocs 5k, Quora 5k, and SciDocs 10k
   truncated all preserve `25/25` exact and full-oracle exact results. The
-  aggregate stop split is `115/125`
-  `source_aware_vector_bm25_bound_verified` and `10/125`
-  `adaptive_source_axis_stable`. The next design step is no longer another
-  fixed seed or classifier; it is to reduce the bounded exact tail-check cost
-  by replacing the loose `vector_weight` max-vector bound with a row-specific
-  safe vector upper. FiQA/SciDocs/Quora 5k fixtures still need to be prepared
-  before this can be called a full 5k cross-BEIR sweep.
+  aggregate stop split is `109/125`
+  `source_aware_vector_bm25_bound_verified` and `16/125`
+  `adaptive_source_axis_stable`. Quora 5k is the current pressure workload:
+  it has the fewest fast stops (`19/25`) and the largest mean source-prefix
+  sum (`26.4`). The next design step is no longer another fixed seed or
+  classifier; it is to reduce the bounded exact tail-check cost by replacing
+  the loose `vector_weight` max-vector bound with a row-specific safe vector
+  upper.
 
 ## Open Questions
 

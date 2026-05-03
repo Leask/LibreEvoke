@@ -17,6 +17,13 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 SWEEP = REPO_ROOT / 'scripts' / 'benchmark_bm25v_postgres_source_union_sweep.py'
 DEFAULT_FIXTURE_ROOT = Path('/Volumes/Betty/Tmp/psql_bm25s_dataset_cache')
 DEFAULT_WORK_DIR = Path('/tmp/bm25v-source-aware-guard')
+DEFAULT_CASE_NAMES = (
+    'scifact5k',
+    'fiqa5k',
+    'scidocs5k',
+    'quora5k',
+    'scidocs10k-trunc1536',
+)
 
 
 @dataclass(frozen=True)
@@ -61,8 +68,9 @@ def parse_args() -> argparse.Namespace:
         default='all',
         help=(
             'Comma-separated case names, or all. Available cases: '
-            'scifact5k, fiqa500, scidocs500, quora500, '
-            'scidocs10k-trunc1536.'
+            'scifact5k, fiqa5k, scidocs5k, quora5k, '
+            'scidocs10k-trunc1536, plus fiqa500, scidocs500, '
+            'quora500 for smoke runs.'
         ),
     )
     parser.add_argument('--query-indices', default='0-24')
@@ -99,6 +107,30 @@ def default_cases(root: Path) -> dict[str, GuardCase]:
             fixture_dir=root / 'bm25v_standard_5k' / 'beir-scifact-bge-m3',
             docs=5000,
         ),
+        'fiqa5k': GuardCase(
+            name='fiqa5k',
+            fixture_dir=root / 'bm25v_standard_5k' / 'beir-fiqa-bge-m3',
+            docs=5000,
+        ),
+        'scidocs5k': GuardCase(
+            name='scidocs5k',
+            fixture_dir=root / 'bm25v_standard_5k' / 'beir-scidocs-bge-m3',
+            docs=5000,
+        ),
+        'quora5k': GuardCase(
+            name='quora5k',
+            fixture_dir=root / 'bm25v_standard_5k' / 'beir-quora-bge-m3',
+            docs=5000,
+        ),
+        'scidocs10k-trunc1536': GuardCase(
+            name='scidocs10k-trunc1536',
+            fixture_dir=(
+                root /
+                'bm25v_standard_10k_trunc1536' /
+                'beir-scidocs-bge-m3'
+            ),
+            docs=10000,
+        ),
         'fiqa500': GuardCase(
             name='fiqa500',
             fixture_dir=root / 'bm25v_standard' / 'beir-fiqa-bge-m3',
@@ -114,22 +146,13 @@ def default_cases(root: Path) -> dict[str, GuardCase]:
             fixture_dir=root / 'bm25v_standard' / 'beir-quora-bge-m3',
             docs=500,
         ),
-        'scidocs10k-trunc1536': GuardCase(
-            name='scidocs10k-trunc1536',
-            fixture_dir=(
-                root /
-                'bm25v_standard_10k_trunc1536' /
-                'beir-scidocs-bge-m3'
-            ),
-            docs=10000,
-        ),
     }
 
 
 def selected_cases(args: argparse.Namespace) -> list[GuardCase]:
     cases = default_cases(args.fixture_root)
     if args.cases == 'all':
-        return list(cases.values())
+        return [cases[name] for name in DEFAULT_CASE_NAMES]
     cases['scidocs10k_trunc1536'] = cases['scidocs10k-trunc1536']
     selected: list[GuardCase] = []
     for raw_name in args.cases.split(','):

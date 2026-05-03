@@ -487,27 +487,36 @@ Completed:
   SciDocs q0-24 guard it preserves `25/25` exact coverage, matches
   `adaptive_stable` materialization, and reduces exact score evaluations and
   probe overhead versus `adaptive_stable`.
-- Expand `source_aware_verify` across the currently available local
-  BEIR+BGE-M3 guards. The available fixtures are SciFact 5k, FiQA 500,
-  SciDocs 500, Quora 500, and SciDocs 10k truncated to 1536 text chars; FiQA,
-  SciDocs, and Quora 5k fixtures are not present yet and should not be implied
-  by the current results. All five available q0-24 guards preserve `25/25`
-  exact and full-oracle exact coverage. The stop split is `115/125`
-  `source_aware_vector_bm25_bound_verified` and `10/125`
+- Prepare the missing FiQA, SciDocs, and Quora 5k BEIR+BGE-M3 fixtures under
+  `/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_standard_5k`. The first
+  FiQA attempt used full text with MPS batch size `24`, dropped memory free
+  below the safety target, and was stopped before publishing partial files.
+  The successful path uses `--embedding-device mps`, `--batch-size 8`,
+  `--batch-sleep-seconds 0.1`, and `--max-text-chars 1536`, producing
+  `5000` docs and `100` queries for each missing workload.
+- Expand `source_aware_verify` across the true local 5k BEIR+BGE-M3 guard plus
+  the SciDocs 10k truncated tail guard. SciFact 5k, FiQA 5k, SciDocs 5k,
+  Quora 5k, and SciDocs 10k truncated q0-24 all preserve `25/25` exact and
+  full-oracle exact coverage. The aggregate stop split is `109/125`
+  `source_aware_vector_bm25_bound_verified` and `16/125`
   `adaptive_source_axis_stable`, which confirms that the bounded exact tail
-  certificate generalizes beyond the first SciFact/FiQA spot checks.
+  certificate generalizes to the full 5k cross-BEIR set. Quora 5k is the
+  hardest current workload, with `19/25` fast stops and mean source-prefix sum
+  `26.4`.
 - Tighten that certificate with a bounded exact tail check. The guard still
   skips obvious tail rows with the cheap lexical-plus-max-vector upper bound,
   but exact-scores only tail rows whose upper bound can threaten the current
   threshold. On SciFact+BGE-M3 5k q0-24, `source_aware_verify` now keeps
   `25/25` exact/full-oracle exact, reaches `22/25` fast stops, and lowers mean
-  actual source prefix to `23.2`. On FiQA+BGE-M3 500 q0-24, it reaches `24/25`
-  fast stops with mean actual source prefix `20.8` and mean exact score
-  evaluations `54.52`. On SciDocs 10k truncated q0-24, it reaches `22/25`
-  fast stops with mean actual source prefix `24.0` and mean exact score
-  evaluations `62.36`. This makes the `2x` source-aware seed the best current
-  diagnostic again, with the next optimization target narrowed to reducing the
-  bounded tail exact-check cost.
+  actual source prefix to `23.2`. On FiQA+BGE-M3 5k q0-24, it reaches `22/25`
+  fast stops with mean actual source prefix `23.2` and mean exact score
+  evaluations `60.6`. On SciDocs 5k q0-24, it reaches `24/25` fast stops with
+  mean actual source prefix `21.2` and mean exact score evaluations `56.44`.
+  On SciDocs 10k truncated q0-24, it reaches `22/25` fast stops with mean
+  actual source prefix `24.0` and mean exact score evaluations `62.36`. This
+  makes the `2x` source-aware seed the best current diagnostic again, with the
+  next optimization target narrowed to reducing the bounded tail exact-check
+  cost.
 - Add `scripts/test_bm25v_source_aware_guard.py` as the reusable regression
   wrapper for this path. It runs the PostgreSQL source-union sweep with
   `source_aware_verify`, `BM25VV1` full-vector rerank, vector-hIVF shard
@@ -523,10 +532,11 @@ Next:
 
 1. Use `scripts/test_bm25v_source_aware_guard.py` as the regression target for
    every C source-union scheduler iteration.
-2. Prepare missing FiQA, SciDocs, and Quora 5k BEIR+BGE-M3 fixtures before
-   describing the cross-BEIR result as a true 5k sweep.
-3. Reduce the exact tail-check cost with a row-specific safe vector upper
+2. Reduce the exact tail-check cost with a row-specific safe vector upper
    bound. The current certificate is correct and much tighter in source rows,
-   but still spends about `16`-`21` extra exact score evaluations on
+   but still spends about `19`-`21` extra exact score evaluations on
    source-aware q0-24 guards because `vector_weight` is the only safe vector
    upper bound for BM25 tail rows.
+3. Use Quora 5k as the pressure workload when validating the next scheduler
+   change, because it has the lowest fast-stop count and highest source-prefix
+   sum in the current guard set.

@@ -1555,9 +1555,9 @@ Recommended deliverables:
     exact/full-oracle exact fast stops with mean actual source prefix `30.0`,
     while `source_aware_verify` reaches `25/25` exact/full-oracle exact with
     `22/25` fast stops, mean actual source prefix `23.2`, and mean exact score
-    evaluations `60.0`. On FiQA+BGE-M3 500 q0-24, `source_aware_verify`
-    reaches `24/25` fast stops with mean actual source prefix `20.8` and mean
-    exact score evaluations `54.52`. This makes the smaller `2x`
+    evaluations `60.0`. On FiQA+BGE-M3 5k q0-24, `source_aware_verify`
+    reaches `22/25` fast stops with mean actual source prefix `23.2` and mean
+    exact score evaluations `60.6`. This makes the smaller `2x`
     `source_aware_verify` path the better current diagnostic. The remaining
     cost is the bounded tail exact check itself, which averaged about `20`
     tail-score evaluations on these two source-aware guards.
@@ -1566,14 +1566,23 @@ Recommended deliverables:
     source-aware PostgreSQL source-union correctness guard. The wrapper uses
     `source_aware_verify`, `BM25VV1` full-vector rerank, vector-hIVF shard
     metadata, and exact/full-oracle exact assertions. The current available
-    local fixture set is SciFact 5k, FiQA 500, SciDocs 500, Quora 500, and
+    local fixture set is now SciFact 5k, FiQA 5k, SciDocs 5k, Quora 5k, and
     SciDocs 10k truncated to 1536 chars. The latest q0-24 run is exact on all
-    five cases, with `115/125` fast stops and `10/125` adaptive fallbacks.
-    FiQA/SciDocs/Quora 5k fixtures are still missing, so do not describe this
-    as a full 5k cross-BEIR sweep yet. A cheap monotonic early-break inside the
-    BM25-tail guard is implemented, but FiQA 500 q0-24 still reports `17.56`
-    tail score evaluations before and after; the remaining cost is caused by
-    the loose max-vector upper bound and needs a row-specific safe vector upper.
+    five cases, with `109/125` fast stops and `16/125` adaptive fallbacks.
+    Quora 5k is the hardest current workload: it has `19/25` fast stops, mean
+    source-prefix sum `26.4`, and mean exact score evaluations `63.72`. A cheap
+    monotonic early-break inside the BM25-tail guard is implemented, but FiQA
+    500 q0-24 still reports `17.56` tail score evaluations before and after;
+    the remaining cost is caused by the loose max-vector upper bound and needs
+    a row-specific safe vector upper.
+91. Missing 5k BEIR fixture preparation: FiQA, SciDocs, and Quora 5k fixtures
+    were prepared under `bm25v_standard_5k` using BGE-M3 on Apple MPS with
+    `--batch-size 8`, `--batch-sleep-seconds 0.1`, and
+    `--max-text-chars 1536`. A first full-text FiQA attempt with batch size
+    `24` pushed memory free below the safety target and was stopped before
+    publishing partial files. The throttled/truncated path produced `5000`
+    docs and `100` queries for each workload and is the recommended local
+    preparation profile for similar BEIR+BGE-M3 medium fixtures.
 
 The first benchmark should prove:
 
