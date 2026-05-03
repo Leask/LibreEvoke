@@ -1937,6 +1937,17 @@ certificate source.
   passes at `growth=1.1`. This does not make small growth a universal default;
   it makes it a safer workload knob by replacing the earlier
   local-stability-only stop with a concrete coverage floor.
+- Add an oracle source-budget diagnostic for the next scheduler step. The
+  coverage harness now computes the minimum vector/BM25 source prefixes that
+  would cover the exact oracle top-k if the executor knew the answer. This is
+  not executable query logic; it is a target signal. On SciFact+BGE-M3 `0-9`,
+  the current stable-window executor reads an average source-prefix sum of
+  `40.0`, while the oracle cover needs only about `10.6`, mostly from BM25.
+  On Quora+BGE-M3 `0-4` at `growth=1.1`, the executor also reads `40.0`,
+  while the oracle cover needs about `15.2`. This explains why naive
+  one-branch prefill was not enough: the real win is source-aware budget
+  selection that can stop over-reading the weak source for lexical-dominant
+  queries without weakening the stability guard.
 
 ## Open Questions
 

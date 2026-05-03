@@ -1688,6 +1688,57 @@ def source_rank_map(doc_ids: list[int]) -> dict[int, int]:
     return {doc_id: index + 1 for index, doc_id in enumerate(doc_ids)}
 
 
+def rank_at_or_below(rank: Any, prefix: int) -> bool:
+    return isinstance(rank, int) and rank <= prefix
+
+
+def minimal_source_cover_prefixes(
+    expected: list[dict[str, Any]],
+) -> dict[str, Any] | None:
+    vector_choices = {0}
+    for item in expected:
+        vector_rank = item.get('vector_rank')
+        if isinstance(vector_rank, int):
+            vector_choices.add(vector_rank)
+
+    best: dict[str, Any] | None = None
+    for vector_prefix in sorted(vector_choices):
+        bm25_prefix = 0
+        possible = True
+        for item in expected:
+            if rank_at_or_below(item.get('vector_rank'), vector_prefix):
+                continue
+            bm25_rank = item.get('bm25_rank')
+            if not isinstance(bm25_rank, int):
+                possible = False
+                break
+            bm25_prefix = max(bm25_prefix, bm25_rank)
+        if not possible:
+            continue
+        candidate = {
+            'vector_prefix': vector_prefix,
+            'bm25_prefix': bm25_prefix,
+            'prefix_sum': vector_prefix + bm25_prefix,
+            'max_prefix': max(vector_prefix, bm25_prefix),
+        }
+        if best is None:
+            best = candidate
+            continue
+        if (
+            candidate['prefix_sum'],
+            candidate['max_prefix'],
+            candidate['vector_prefix'],
+            candidate['bm25_prefix'],
+        ) < (
+            best['prefix_sum'],
+            best['max_prefix'],
+            best['vector_prefix'],
+            best['bm25_prefix'],
+        ):
+            best = candidate
+    return best
+
+
 def source_coverage_for_query(
     records: list[oracle.QuantizedVectorRecord],
     query: oracle.QuerySpec,
@@ -1730,18 +1781,27 @@ def source_coverage_for_query(
     expected = []
     vector_required = 0
     bm25_required = 0
+    best_required = 0
     for doc_id in expected_doc_ids:
         vector_rank = vector_ranks.get(doc_id)
         bm25_rank = bm25_ranks.get(doc_id)
+        source_ranks = [
+            rank for rank in (vector_rank, bm25_rank)
+            if rank is not None
+        ]
+        best_source_rank = min(source_ranks) if source_ranks else None
 
         if vector_rank is not None:
             vector_required = max(vector_required, vector_rank)
         if bm25_rank is not None:
             bm25_required = max(bm25_required, bm25_rank)
+        if best_source_rank is not None:
+            best_required = max(best_required, best_source_rank)
         expected.append({
             'doc_id': doc_id,
             'vector_rank': vector_rank,
             'bm25_rank': bm25_rank,
+            'best_source_rank': best_source_rank,
         })
     return {
         'expected': expected,
@@ -1749,6 +1809,8 @@ def source_coverage_for_query(
         'bm25_source_count': len(bm25_doc_ids),
         'required_vector_prefix_for_all_expected': vector_required,
         'required_bm25_prefix_for_all_expected': bm25_required,
+        'required_best_source_prefix_for_all_expected': best_required,
+        'minimal_source_cover': minimal_source_cover_prefixes(expected),
         'pq_build_ms': pq_index.build_ms,
         'bm25_posting_build_ms': posting_index.build_ms,
     }
@@ -2421,10 +2483,13 @@ def source_union_coverage_summary(
     bm25_prefix = int(source_summary.get('bm25_candidate_count') or 0)
     expected = []
     uncovered = []
+    actual_prefix_sum = vector_prefix + bm25_prefix
+    minimal_cover = coverage.get('minimal_source_cover')
     for item in coverage.get('expected', []):
         doc_id = int(item['doc_id'])
         vector_rank = item.get('vector_rank')
         bm25_rank = item.get('bm25_rank')
+        best_source_rank = item.get('best_source_rank')
         vector_covered = (
             isinstance(vector_rank, int) and vector_rank <= vector_prefix
         )
@@ -2435,6 +2500,7 @@ def source_union_coverage_summary(
             'doc_id': doc_id,
             'vector_rank': vector_rank,
             'bm25_rank': bm25_rank,
+            'best_source_rank': best_source_rank,
             'vector_covered': vector_covered,
             'bm25_covered': bm25_covered,
             'covered_by_any_source': vector_covered or bm25_covered,
@@ -2445,6 +2511,7 @@ def source_union_coverage_summary(
     return {
         'vector_prefix': vector_prefix,
         'bm25_prefix': bm25_prefix,
+        'actual_source_prefix_sum': actual_prefix_sum,
         'expected': expected,
         'uncovered_expected': uncovered,
         'uncovered_expected_count': len(uncovered),
@@ -2453,6 +2520,25 @@ def source_union_coverage_summary(
         ),
         'required_bm25_prefix_for_all_expected': (
             coverage.get('required_bm25_prefix_for_all_expected')
+        ),
+        'required_best_source_prefix_for_all_expected': (
+            coverage.get('required_best_source_prefix_for_all_expected')
+        ),
+        'minimal_source_cover': minimal_cover,
+        'oracle_min_cover_prefix_sum': (
+            minimal_cover.get('prefix_sum')
+            if isinstance(minimal_cover, dict) else None
+        ),
+        'source_prefix_overread': (
+            actual_prefix_sum - minimal_cover['prefix_sum']
+            if isinstance(minimal_cover, dict) else None
+        ),
+        'source_prefix_overread_ratio': (
+            actual_prefix_sum / minimal_cover['prefix_sum']
+            if (
+                isinstance(minimal_cover, dict) and
+                minimal_cover['prefix_sum'] > 0
+            ) else None
         ),
         'vector_source_count': coverage.get('vector_source_count'),
         'bm25_source_count': coverage.get('bm25_source_count'),

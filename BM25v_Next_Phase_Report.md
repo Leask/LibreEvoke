@@ -443,6 +443,16 @@ Completed:
   but it confirms that vector-only acceleration should use the regular vector
   path or a future certified full-vector rerank payload, not the hybrid
   source-union bridge as currently shaped.
+- Add source-coverage and source-budget oracle telemetry for scheduler design.
+  The sweep now records source ranks for exact oracle docs, uncovered oracle
+  docs, the minimal vector/BM25 prefix pair that would cover the oracle top-k,
+  and the current executor's source-prefix overread. This showed that the
+  current stable-window executor is often exact but overreads both sources:
+  SciFact+BGE-M3 `0-9` reads an actual prefix sum of `40.0` while the oracle
+  cover needs about `10.6`, and Quora+BGE-M3 `0-4` with `growth=1.1` reads
+  `40.0` while the oracle cover needs about `15.2`. A C-side pre-stable
+  single-axis fill was rejected after local testing because it kept exactness
+  but did not reduce total probe overhead and increased source-order cost.
 
 Next:
 
@@ -450,6 +460,6 @@ Next:
    target for every C bridge iteration.
 2. Use the optional `BM25VV1` full-vector payload when evaluating source
    scheduler misses, so scoring drift is not confused with missing candidates.
-3. Move from independent shortlists to a source-aware scheduler that can grow
-   vector and lexical budgets based on full-vector or generation-owned
-   exact-rerank stability.
+3. Use the source-budget oracle to design a source-aware scheduler that can
+   grow lexical and vector budgets asymmetrically instead of overreading both
+   sources to the same stability floor.

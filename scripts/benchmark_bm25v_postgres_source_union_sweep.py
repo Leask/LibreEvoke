@@ -323,6 +323,26 @@ def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
             results,
             ('source_coverage', 'required_bm25_prefix_for_all_expected'),
         ),
+        'mean_required_best_source_prefix_for_all_expected': metric_mean(
+            results,
+            ('source_coverage', 'required_best_source_prefix_for_all_expected'),
+        ),
+        'mean_oracle_min_cover_prefix_sum': metric_mean(
+            results,
+            ('source_coverage', 'oracle_min_cover_prefix_sum'),
+        ),
+        'mean_actual_source_prefix_sum': metric_mean(
+            results,
+            ('source_coverage', 'actual_source_prefix_sum'),
+        ),
+        'mean_source_prefix_overread': metric_mean(
+            results,
+            ('source_coverage', 'source_prefix_overread'),
+        ),
+        'mean_source_prefix_overread_ratio': metric_mean(
+            results,
+            ('source_coverage', 'source_prefix_overread_ratio'),
+        ),
     }
 
 

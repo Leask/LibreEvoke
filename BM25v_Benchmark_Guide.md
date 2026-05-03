@@ -1463,6 +1463,21 @@ Recommended deliverables:
     window to prove local stability, its mean probe score overhead is about
     `34.6` in this run. The next optimization target is therefore still source
     scheduling, not lowering the stability floor (implemented)
+84. Oracle source-budget coverage: the source-union benchmark now reports a
+    minimal source-cover budget for the exact oracle docs. For each query, it
+    records the smallest vector/BM25 prefix pair that would cover every exact
+    top-k doc by at least one source. It also reports actual prefix sum,
+    oracle minimum prefix sum, overread, and overread ratio. On
+    SciFact+BGE-M3 `0-9` with default growth, actual source prefix sum is
+    `40.0`, but the oracle minimum is about `10.6`; six of ten queries are
+    covered by BM25 prefix `10` and vector prefix `0`. On Quora+BGE-M3 `0-4`
+    with `growth=1.1`, actual source prefix sum is also `40.0`, while the
+    oracle minimum is about `15.2`. A C-side pre-stable single-axis fill was
+    tested and reverted because it preserved exactness but did not reduce total
+    probe overhead and made latency worse through repeated source-order work.
+    The next scheduler should use this oracle signal to design source-aware
+    budget selection rather than simply probing one branch at a time
+    (diagnostic implemented)
 
 The first benchmark should prove:
 
