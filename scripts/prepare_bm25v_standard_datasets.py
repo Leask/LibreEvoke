@@ -158,6 +158,15 @@ def parse_args() -> argparse.Namespace:
         help='SentenceTransformers model used for dense query/document vectors.',
     )
     parser.add_argument(
+        '--embedding-device',
+        default='auto',
+        choices=('auto', 'cpu', 'cuda', 'mps'),
+        help=(
+            'Torch device for SentenceTransformers embedding. auto prefers '
+            'CUDA, then Apple MPS, then CPU.'
+        ),
+    )
+    parser.add_argument(
         '--docs-limit',
         type=int,
         default=DEFAULT_DOCS_LIMIT,
@@ -242,14 +251,28 @@ def profile_output_dir(root: Path, profile: DatasetProfile) -> Path:
     return root / profile.name
 
 
-def load_sentence_transformer(model_name: str) -> Any:
+def resolve_embedding_device(device: str) -> str:
+    if device != 'auto':
+        return device
+    try:
+        import torch
+    except ImportError:
+        return 'cpu'
+    if torch.cuda.is_available():
+        return 'cuda'
+    if torch.backends.mps.is_available():
+        return 'mps'
+    return 'cpu'
+
+
+def load_sentence_transformer(model_name: str, device: str) -> Any:
     try:
         from sentence_transformers import SentenceTransformer
     except ImportError as exc:
         raise RuntimeError(
             'Preparing BGE-M3 fixtures requires sentence-transformers.'
         ) from exc
-    return SentenceTransformer(model_name)
+    return SentenceTransformer(model_name, device=device)
 
 
 def configure_torch_threads(threads: int | None) -> None:
@@ -473,7 +496,8 @@ def prepare_beir_fixture(
     queries_tmp_path = queries_path.with_suffix(queries_path.suffix + '.tmp')
     metadata_tmp_path = metadata_path.with_suffix(metadata_path.suffix + '.tmp')
     configure_torch_threads(args.torch_threads)
-    model = load_sentence_transformer(args.embedding_model)
+    embedding_device = resolve_embedding_device(args.embedding_device)
+    model = load_sentence_transformer(args.embedding_model, embedding_device)
     documents = 0
     queries = 0
     vector_dim = 0
@@ -553,6 +577,7 @@ def prepare_beir_fixture(
         'profile': asdict(profile),
         'prepared_at_source': str(dataset_dir),
         'embedding_model': args.embedding_model,
+        'embedding_device': str(model.device),
         'documents': documents,
         'queries': queries,
         'vector_dim': vector_dim,

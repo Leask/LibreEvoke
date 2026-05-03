@@ -79,7 +79,10 @@ Current implementation status:
 - prepared JSONL fixture mode is now implemented for the BM25v benchmark
   scripts;
 - `scripts/prepare_bm25v_standard_datasets.py` can materialize BEIR+BGE-M3
-  fixtures locally;
+  fixtures locally. On Apple Silicon, use `--embedding-device mps`, or leave
+  the default `auto`, to run SentenceTransformers through PyTorch MPS instead
+  of CPU. A local SciDocs smoke measured BGE-M3 encode at about `29 docs/s` on
+  MPS versus about `5.4 docs/s` on CPU for the same 256-text batch;
 - the same preparation script can now materialize vector-only fixtures from
   BigANN-style binary sources (`.fbin`, `.u8bin`, `.i8bin`) and optional
   HDF5 inputs;
