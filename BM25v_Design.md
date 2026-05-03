@@ -1972,9 +1972,13 @@ certificate source.
   rerank, the scheduler preserves `25/25` exact and full-oracle exact results
   on SciFact, FiQA, SciDocs, and Quora. A 10k truncated SciDocs guard exposed
   the vector-only verification gap at query 11; the BM25-tail guard restores
-  `25/25` exact coverage by falling back to adaptive for that case. Latency is
-  still workload- and noise-sensitive, so this is a correctness-preserving
-  scheduler diagnostic rather than a production default.
+  `25/25` exact coverage by falling back to adaptive for that case. The fallback
+  takes one incremental BM25 step before geometric growth so an unsafe `3x`
+  lexical seed does not immediately overshoot to `6x`. On the 10k truncated
+  SciDocs q0-24 guard this preserves exact coverage with mean source prefix
+  about `50.4` and mean exact score evaluations about `77`. Latency is still
+  workload- and noise-sensitive, so this is a correctness-preserving scheduler
+  diagnostic rather than a production default.
 
 ## Open Questions
 

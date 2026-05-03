@@ -473,8 +473,10 @@ Completed:
   `25/25` exact against the full-vector oracle. A larger 10k truncated SciDocs
   guard exposed one BM25-tail miss with vector-only verification; the bound
   guard restores `25/25` exact coverage by falling back to adaptive on that
-  query. BM25 source-order materialization remains bounded by the
-  actual BM25 budget instead of the adaptive growth lookahead.
+  query. The fallback now uses one incremental BM25 probe before geometric
+  growth, which keeps the q11 tail case at source-prefix sum `60` instead of
+  overshooting to `80`. On the 10k truncated SciDocs q0-24 guard, exact score
+  evaluations average about `77` and probe overhead averages about `29.4`.
 
 Next:
 

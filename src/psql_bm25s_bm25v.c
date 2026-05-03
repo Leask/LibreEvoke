@@ -14021,6 +14021,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
     uint64_t expansions = 0;
     float current_vector_multiplier;
     float current_bm25_multiplier;
+    float next_bm25_multiplier_override = 0.0f;
     const char *stop_reason = "adaptive_source_axis_max_budget";
     double vector_source_ms = 0.0;
     double bm25_source_ms = 0.0;
@@ -14399,6 +14400,10 @@ psql_bm25s_bm25v_index_query_source_union_result(
             {
                 current_vector_multiplier =
                     PSQL_BM25S_BM25V_SOURCE_UNION_LEXICAL_BIASED_VERIFY_VECTOR_MULTIPLIER;
+                next_bm25_multiplier_override = Min(
+                    current_bm25_multiplier + 1.0f,
+                    max_multiplier
+                );
                 psql_bm25s_bm25v_source_union_probe_free(final_probe);
                 final_probe = vector_probe;
             }
@@ -14420,7 +14425,9 @@ psql_bm25s_bm25v_index_query_source_union_result(
             max_multiplier
         );
         float next_bm25_multiplier = Min(
-            current_bm25_multiplier * growth,
+            next_bm25_multiplier_override > current_bm25_multiplier ?
+                next_bm25_multiplier_override :
+                current_bm25_multiplier * growth,
             max_multiplier
         );
         psql_bm25s_bm25v_source_union_probe *vector_probe = NULL;
@@ -14428,6 +14435,8 @@ psql_bm25s_bm25v_index_query_source_union_result(
         uint64_t vector_probe_score_delta = 0;
         uint64_t bm25_probe_score_delta = 0;
         const char *chosen;
+
+        next_bm25_multiplier_override = 0.0f;
 
         if (next_vector_multiplier > current_vector_multiplier)
         {

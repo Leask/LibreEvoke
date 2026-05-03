@@ -1516,9 +1516,14 @@ Recommended deliverables:
     FiQA, SciDocs, and Quora all report `all_exact=true` and
     `all_full_oracle_exact=true`. The first 10k truncated SciDocs guard found a
     BM25-tail miss at query 11 when only vector verification was used; the guard
-    now falls back to adaptive on that case and restores `25/25` exact coverage
-    across q0-24. It is still an opt-in scheduler diagnostic, not the production
-    default, because larger-fixture correctness can require extra adaptive work.
+    now falls back to adaptive on that case and restores `25/25` exact coverage.
+    The fallback uses one incremental BM25 probe before returning to geometric
+    growth so unsafe tails do not jump from `3x` directly to `6x`. On the 10k
+    truncated SciDocs q0-24 guard this keeps exact coverage with mean actual
+    source prefix about `50.4`, mean exact score evaluations about `77`, and
+    mean probe overhead about `29.4`. It is still an opt-in scheduler
+    diagnostic, not the production default, because larger-fixture correctness
+    can require extra adaptive work.
 
 The first benchmark should prove:
 
