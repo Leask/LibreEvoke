@@ -1987,15 +1987,21 @@ certificate source.
   vector verification, BM25 tail guard, and incremental fallback machinery, but
   uses a smaller `2x` lexical seed. On the 10k truncated SciDocs q0-24 guard it
   preserves exact coverage, matches `adaptive_stable` source materialization,
-  and reduces exact score evaluations and probe overhead. The broader 5k BEIR
-  q0-24 guard is less favorable: SciFact, FiQA, SciDocs, and Quora remain
-  exact, but the scheduler always falls back through
-  `adaptive_source_axis_stable`. A current guarded `3x`
-  `lexical_biased_verify` spot check has the same fallback behavior with more
-  source materialization. The design pivot is therefore certificate quality,
-  not another fixed seed: the BM25-tail/source-set certificate must become
-  tight enough to accept oracle-covered small-prefix cases before query-weight
-  classifiers can make useful routing decisions.
+  and reduces exact score evaluations and probe overhead. The first broader 5k
+  BEIR q0-24 guard showed that the previous BM25-tail certificate was too loose:
+  SciFact, FiQA, SciDocs, and Quora were exact, but the scheduler usually fell
+  back through `adaptive_source_axis_stable`. The current guard fixes that by
+  combining the cheap lexical-plus-max-vector upper bound with a bounded exact
+  score lookup for only the tail rows whose cheap upper bound can still threaten
+  the current top-k threshold. On SciFact 5k q0-24, `source_aware_verify`
+  preserves `25/25` exact and full-oracle exact results, accepts the fast
+  `source_aware_vector_bm25_bound_verified` stop on `22/25` queries, and reduces
+  mean source-prefix sum to `23.6` with mean exact score evaluations `61.4`. On
+  FiQA 5k q0-24 it preserves `25/25` exact coverage, accepts the fast stop on
+  `24/25` queries, and reduces mean source-prefix sum to `20.8` with mean exact
+  score evaluations `54.72`. The next design step is no longer another fixed
+  seed or classifier; it is to reduce the bounded exact tail-check cost and
+  validate this certificate across the remaining 5k BEIR guards.
 
 ## Open Questions
 

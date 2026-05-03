@@ -498,6 +498,16 @@ Completed:
   classification or a different fixed seed; it is that the current BM25-tail
   certificate is too conservative to accept source sets that the oracle says
   are already covered by small BM25 prefixes.
+- Tighten that certificate with a bounded exact tail check. The guard still
+  skips obvious tail rows with the cheap lexical-plus-max-vector upper bound,
+  but exact-scores only tail rows whose upper bound can threaten the current
+  threshold. On SciFact+BGE-M3 5k q0-24, `source_aware_verify` now keeps
+  `25/25` exact/full-oracle exact, reaches `22/25` fast stops, and lowers mean
+  actual source prefix to `23.6`. On FiQA+BGE-M3 5k q0-24, it reaches `24/25`
+  fast stops with mean actual source prefix `20.8` and mean exact score
+  evaluations `54.72`. This makes the `2x` source-aware seed the best current
+  diagnostic again, with the next optimization target narrowed to reducing the
+  bounded tail exact-check cost.
 
 Next:
 
@@ -505,10 +515,8 @@ Next:
    target for every C bridge iteration.
 2. Use the optional `BM25VV1` full-vector payload when evaluating source
    scheduler misses, so scoring drift is not confused with missing candidates.
-3. Keep `source_aware_verify` as the safest current scheduler diagnostic: it is
-   exact, avoids the stale unsafe fast-stop path, and uses less source
-   materialization than the guarded `3x` lexical-biased path.
-4. Design a tighter BM25-tail certificate or a source-set coverage certificate
-   before adding more classifier modes. The classifier should only come after
-   the certificate can distinguish truly unsafe BM25 tails from oracle-covered
-   small-prefix cases.
+3. Expand the bounded exact tail-check guard across the remaining 5k BEIR
+   workloads and the 10k truncated SciDocs guard before changing defaults.
+4. Reduce the exact tail-check cost. The current certificate is correct and
+   much tighter in source rows, but still spends about `20` extra exact score
+   evaluations on source-aware q0-24 guards.

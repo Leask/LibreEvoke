@@ -9592,11 +9592,14 @@ psql_bm25s_bm25v_source_union_probe_free(
 
 static bool
 psql_bm25s_bm25v_source_union_bm25_bound_skippable(
-    const psql_bm25s_bm25v_score_source *score_source,
+    psql_bm25s_bm25v_score_source *score_source,
     const psql_bm25s_bm25v_source_order_item *bm25_order,
     uint64_t old_count,
     uint64_t new_count,
-    float threshold
+    float threshold,
+    bool *score_seen,
+    float *score_cache,
+    uint64_t *score_evaluations
 )
 {
     float vector_upper;
@@ -9628,7 +9631,28 @@ psql_bm25s_bm25v_source_union_bm25_bound_skippable(
 
         if (!isfinite(fused_upper) || fused_upper >= threshold)
         {
-            return false;
+            uint64_t row = bm25_order[index].row;
+            float exact_score;
+
+            if (score_seen == NULL || score_cache == NULL ||
+                score_evaluations == NULL || row >= score_source->score_count)
+            {
+                return false;
+            }
+            if (!score_seen[row])
+            {
+                score_cache[row] = psql_bm25s_bm25v_score_source_lookup(
+                    score_source,
+                    row
+                );
+                score_seen[row] = true;
+                (*score_evaluations)++;
+            }
+            exact_score = score_cache[row];
+            if (!isfinite(exact_score) || exact_score >= threshold)
+            {
+                return false;
+            }
         }
     }
     return true;
@@ -14357,6 +14381,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
                         verify_bm25_multiplier,
                         UINT64_MAX
                     );
+                uint64_t before_bound_score_evaluations;
 
                 if (bm25_order_count < bm25_source_count &&
                     required_bm25_prefix > bm25_order_count)
@@ -14390,6 +14415,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
                         verify_bm25_multiplier,
                         bm25_order_count
                     );
+                before_bound_score_evaluations = score_evaluations;
                 bm25_tail_skippable =
                     verify_bm25_prefix <= final_probe->bm25_candidate_count ||
                     psql_bm25s_bm25v_source_union_bm25_bound_skippable(
@@ -14397,8 +14423,16 @@ psql_bm25s_bm25v_index_query_source_union_result(
                         bm25_order,
                         final_probe->bm25_candidate_count,
                         verify_bm25_prefix,
-                        final_probe->threshold
+                        final_probe->threshold,
+                        score_seen,
+                        score_cache,
+                        &score_evaluations
                     );
+                if (bm25_tail_skippable)
+                {
+                    bm25_bound_skippable_score_evaluations +=
+                        score_evaluations - before_bound_score_evaluations;
+                }
             }
             if (bm25_tail_skippable)
             {
@@ -14584,32 +14618,40 @@ psql_bm25s_bm25v_index_query_source_union_result(
                         next_bm25_multiplier,
                         bm25_order_count
                     ),
-                    final_probe->threshold
+                    final_probe->threshold,
+                    score_seen,
+                    score_cache,
+                    &score_evaluations
                 );
-
-            bm25_probe = psql_bm25s_bm25v_source_union_probe_run(
-                vector_order,
-                vector_order_count,
-                bm25_order,
-                bm25_order_count,
-                &score_source,
-                doc_ids,
-                seen,
-                score_seen,
-                score_cache,
-                &score_evaluations,
-                current_vector_multiplier,
-                next_bm25_multiplier,
-                k
-            );
-            bm25_probe_score_delta =
-                score_evaluations - before_probe_score_evaluations;
-            bm25_probe_score_evaluations += bm25_probe_score_delta;
             if (bm25_bound_skippable)
             {
+                bm25_probe_score_delta =
+                    score_evaluations - before_probe_score_evaluations;
+                bm25_probe_score_evaluations += bm25_probe_score_delta;
                 bm25_bound_skippable_probes++;
                 bm25_bound_skippable_score_evaluations +=
                     bm25_probe_score_delta;
+            }
+            else
+            {
+                bm25_probe = psql_bm25s_bm25v_source_union_probe_run(
+                    vector_order,
+                    vector_order_count,
+                    bm25_order,
+                    bm25_order_count,
+                    &score_source,
+                    doc_ids,
+                    seen,
+                    score_seen,
+                    score_cache,
+                    &score_evaluations,
+                    current_vector_multiplier,
+                    next_bm25_multiplier,
+                    k
+                );
+                bm25_probe_score_delta =
+                    score_evaluations - before_probe_score_evaluations;
+                bm25_probe_score_evaluations += bm25_probe_score_delta;
             }
             expansions++;
         }

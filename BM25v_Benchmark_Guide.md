@@ -1547,6 +1547,20 @@ Recommended deliverables:
     small BM25 prefixes cover these queries, so the next scheduler step should
     tighten the BM25-tail/source-set certificate instead of adding another
     fixed multiplier or weight-only classifier.
+89. Bounded exact BM25-tail certificate: the guard now keeps the cheap
+    lexical-plus-max-vector upper bound as the first filter, but exact-scores
+    only tail rows that can still threaten the current threshold. If no checked
+    tail row reaches the threshold, the scheduler can safely skip the BM25 tail.
+    On SciFact+BGE-M3 5k q0-24, `lexical_biased_verify` restores `25/25`
+    exact/full-oracle exact fast stops with mean actual source prefix `30.0`,
+    while `source_aware_verify` reaches `25/25` exact/full-oracle exact with
+    `22/25` fast stops, mean actual source prefix `23.6`, and mean exact score
+    evaluations `61.4`. On FiQA+BGE-M3 5k q0-24, `source_aware_verify` reaches
+    `24/25` fast stops with mean actual source prefix `20.8` and mean exact
+    score evaluations `54.72`. This makes the smaller `2x`
+    `source_aware_verify` path the better current diagnostic. The remaining
+    cost is the bounded tail exact check itself, which averaged about `20`
+    tail-score evaluations on these two source-aware guards.
 
 The first benchmark should prove:
 
