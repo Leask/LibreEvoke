@@ -1521,9 +1521,12 @@ Recommended deliverables:
     growth so unsafe tails do not jump from `3x` directly to `6x`. On the 10k
     truncated SciDocs q0-24 guard this keeps exact coverage with mean actual
     source prefix about `50.4`, mean exact score evaluations about `77`, and
-    mean probe overhead about `29.4`. It is still an opt-in scheduler
-    diagnostic, not the production default, because larger-fixture correctness
-    can require extra adaptive work.
+    mean probe overhead about `29.4`. Compared with `adaptive_stable` on the
+    same q0-24 guard, this is about `0.76x` mean latency and `0.74x` probe
+    overhead, but about `1.36x` BM25 source-order materialization. It is still
+    an opt-in scheduler diagnostic, not the production default, because the
+    next target is to keep the lower probe overhead while reducing the extra
+    BM25 materialization.
 
 The first benchmark should prove:
 

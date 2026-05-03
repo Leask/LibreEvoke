@@ -1976,9 +1976,13 @@ certificate source.
   takes one incremental BM25 step before geometric growth so an unsafe `3x`
   lexical seed does not immediately overshoot to `6x`. On the 10k truncated
   SciDocs q0-24 guard this preserves exact coverage with mean source prefix
-  about `50.4` and mean exact score evaluations about `77`. Latency is still
-  workload- and noise-sensitive, so this is a correctness-preserving scheduler
-  diagnostic rather than a production default.
+  about `50.4` and mean exact score evaluations about `77`. The q0-24
+  comparison against `adaptive_stable` shows the current trade-off: lower mean
+  latency and probe overhead, but higher BM25 source-order materialization. The
+  next design step is a source-aware scheduler that keeps the lower probe count
+  without always paying the BM25-heavy seed. Latency is still workload- and
+  noise-sensitive, so this remains a correctness-preserving scheduler diagnostic
+  rather than a production default.
 
 ## Open Questions
 

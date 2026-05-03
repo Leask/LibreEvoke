@@ -477,6 +477,10 @@ Completed:
   growth, which keeps the q11 tail case at source-prefix sum `60` instead of
   overshooting to `80`. On the 10k truncated SciDocs q0-24 guard, exact score
   evaluations average about `77` and probe overhead averages about `29.4`.
+  Against `adaptive_stable` on the same q0-24 guard, the lexical-biased
+  diagnostic has lower mean latency and probe overhead, but materializes more
+  BM25 source-order rows. The next scheduler step should therefore make the
+  BM25-heavy seed conditional on source-tail risk rather than unconditional.
 
 Next:
 
