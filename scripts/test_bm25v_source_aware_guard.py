@@ -1,0 +1,290 @@
+#!/usr/bin/env python3
+"""Run BM25v source-aware source-union correctness guards."""
+
+from __future__ import annotations
+
+import argparse
+import collections
+import json
+import subprocess
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+SWEEP = REPO_ROOT / 'scripts' / 'benchmark_bm25v_postgres_source_union_sweep.py'
+DEFAULT_FIXTURE_ROOT = Path('/Volumes/Betty/Tmp/psql_bm25s_dataset_cache')
+DEFAULT_WORK_DIR = Path('/tmp/bm25v-source-aware-guard')
+
+
+@dataclass(frozen=True)
+class GuardCase:
+    name: str
+    fixture_dir: Path
+    docs: int
+
+    @property
+    def docs_path(self) -> Path:
+        return self.fixture_dir / 'docs.jsonl'
+
+    @property
+    def queries_path(self) -> Path:
+        return self.fixture_dir / 'queries.jsonl'
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description=(
+            'Run the BM25v source-aware PostgreSQL source-union guard. '
+            'The guard requires exact and full-oracle exact results.'
+        ),
+    )
+    parser.add_argument(
+        '--fixture-root',
+        type=Path,
+        default=DEFAULT_FIXTURE_ROOT,
+    )
+    parser.add_argument(
+        '--work-dir',
+        type=Path,
+        default=DEFAULT_WORK_DIR,
+    )
+    parser.add_argument(
+        '--output',
+        type=Path,
+        default=DEFAULT_WORK_DIR / 'summary.json',
+    )
+    parser.add_argument(
+        '--cases',
+        default='all',
+        help=(
+            'Comma-separated case names, or all. Available cases: '
+            'scifact5k, fiqa500, scidocs500, quora500, '
+            'scidocs10k-trunc1536.'
+        ),
+    )
+    parser.add_argument('--query-indices', default='0-24')
+    parser.add_argument('--query-limit', type=int, default=25)
+    parser.add_argument('--max-load1', type=float, default=32.0)
+    parser.add_argument('--min-memory-free-percent', type=float, default=25.0)
+    parser.add_argument(
+        '--resource-check-sleep-seconds',
+        type=float,
+        default=20.0,
+    )
+    parser.add_argument(
+        '--resource-check-timeout-seconds',
+        type=float,
+        default=7200.0,
+    )
+    parser.add_argument(
+        '--reuse-existing',
+        action='store_true',
+        help='Reuse per-case output JSON when present.',
+    )
+    parser.add_argument(
+        '--keep-query-outputs',
+        action='store_true',
+        help='Keep per-query benchmark JSON beside each case output.',
+    )
+    return parser.parse_args()
+
+
+def default_cases(root: Path) -> dict[str, GuardCase]:
+    return {
+        'scifact5k': GuardCase(
+            name='scifact5k',
+            fixture_dir=root / 'bm25v_standard_5k' / 'beir-scifact-bge-m3',
+            docs=5000,
+        ),
+        'fiqa500': GuardCase(
+            name='fiqa500',
+            fixture_dir=root / 'bm25v_standard' / 'beir-fiqa-bge-m3',
+            docs=500,
+        ),
+        'scidocs500': GuardCase(
+            name='scidocs500',
+            fixture_dir=root / 'bm25v_standard' / 'beir-scidocs-bge-m3',
+            docs=500,
+        ),
+        'quora500': GuardCase(
+            name='quora500',
+            fixture_dir=root / 'bm25v_standard' / 'beir-quora-bge-m3',
+            docs=500,
+        ),
+        'scidocs10k-trunc1536': GuardCase(
+            name='scidocs10k-trunc1536',
+            fixture_dir=(
+                root /
+                'bm25v_standard_10k_trunc1536' /
+                'beir-scidocs-bge-m3'
+            ),
+            docs=10000,
+        ),
+    }
+
+
+def selected_cases(args: argparse.Namespace) -> list[GuardCase]:
+    cases = default_cases(args.fixture_root)
+    if args.cases == 'all':
+        return list(cases.values())
+    cases['scidocs10k_trunc1536'] = cases['scidocs10k-trunc1536']
+    selected: list[GuardCase] = []
+    for raw_name in args.cases.split(','):
+        name = raw_name.strip()
+        if not name:
+            continue
+        if name not in cases:
+            raise ValueError(f'unknown guard case: {name}')
+        selected.append(cases[name])
+    if not selected:
+        raise ValueError('at least one guard case is required')
+    return selected
+
+
+def ensure_case_available(case: GuardCase) -> None:
+    missing = [
+        str(path)
+        for path in (case.docs_path, case.queries_path)
+        if not path.exists()
+    ]
+    if missing:
+        raise FileNotFoundError(
+            f'missing fixture files for {case.name}: {", ".join(missing)}'
+        )
+
+
+def case_output_path(args: argparse.Namespace, case: GuardCase) -> Path:
+    label = args.query_indices.replace(',', '_')
+    return args.work_dir / f'{case.name}-source-aware-q{label}.json'
+
+
+def run_case(
+    args: argparse.Namespace,
+    case: GuardCase,
+) -> dict[str, Any]:
+    ensure_case_available(case)
+    args.work_dir.mkdir(parents=True, exist_ok=True)
+    output_path = case_output_path(args, case)
+    if not args.reuse_existing or not output_path.exists():
+        command = [
+            sys.executable,
+            str(SWEEP),
+            '--query-indices',
+            args.query_indices,
+            '--output',
+            str(output_path),
+            '--fail-on-inexact',
+            '--max-load1',
+            str(args.max_load1),
+            '--min-memory-free-percent',
+            str(args.min_memory_free_percent),
+            '--resource-check-sleep-seconds',
+            str(args.resource_check_sleep_seconds),
+            '--resource-check-timeout-seconds',
+            str(args.resource_check_timeout_seconds),
+            '--dataset-mode',
+            'fixture-jsonl',
+            '--query-limit',
+            str(args.query_limit),
+            '--shard-forest-metadata',
+            '--shard-forest-source',
+            'vector-hivf',
+            '--shard-selector-config',
+            '32x3x8',
+            '--shard-hivf-config',
+            '32x3x512',
+            '--index-source-union-full-vector-rerank',
+            '--index-source-union-scheduler',
+            'source_aware_verify',
+            '--fixture-docs',
+            str(case.docs_path),
+            '--fixture-queries',
+            str(case.queries_path),
+            '--docs',
+            str(case.docs),
+        ]
+        if args.keep_query_outputs:
+            command.append('--keep-query-outputs')
+        subprocess.run(command, cwd=REPO_ROOT, check=True)
+    with output_path.open('r', encoding='utf-8') as handle:
+        payload = json.load(handle)
+    return {
+        'name': case.name,
+        'docs': case.docs,
+        'output': str(output_path),
+        'summary': payload['summary'],
+    }
+
+
+def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
+    stop_reasons: collections.Counter[str] = collections.Counter()
+    for result in results:
+        stop_reasons.update(result['summary'].get('stop_reasons') or {})
+    return {
+        'case_count': len(results),
+        'all_success': all(
+            result['summary'].get('all_success') for result in results
+        ),
+        'all_exact': all(
+            result['summary'].get('all_exact') for result in results
+        ),
+        'all_full_oracle_exact': all(
+            result['summary'].get('all_full_oracle_exact')
+            for result in results
+        ),
+        'stop_reasons': dict(sorted(stop_reasons.items())),
+        'cases': {
+            result['name']: {
+                'docs': result['docs'],
+                'all_exact': result['summary'].get('all_exact'),
+                'all_full_oracle_exact': (
+                    result['summary'].get('all_full_oracle_exact')
+                ),
+                'stop_reasons': result['summary'].get('stop_reasons'),
+                'mean_actual_source_prefix_sum': (
+                    result['summary'].get('mean_actual_source_prefix_sum')
+                ),
+                'mean_bm25_bound_skippable_score_evaluations': (
+                    result['summary'].get(
+                        'mean_bm25_bound_skippable_score_evaluations'
+                    )
+                ),
+                'mean_exact_score_evaluations': (
+                    result['summary'].get('mean_exact_score_evaluations')
+                ),
+                'output': result['output'],
+            }
+            for result in results
+        },
+    }
+
+
+def main() -> int:
+    args = parse_args()
+    results = [run_case(args, case) for case in selected_cases(args)]
+    summary = summarize(results)
+    payload = {
+        'query_indices': args.query_indices,
+        'query_limit': args.query_limit,
+        'summary': summary,
+        'results': results,
+    }
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    with args.output.open('w', encoding='utf-8') as handle:
+        json.dump(payload, handle, indent=2, sort_keys=True)
+        handle.write('\n')
+    print(json.dumps(summary, indent=2, sort_keys=True))
+    if (
+        not summary['all_success'] or
+        not summary['all_exact'] or
+        not summary['all_full_oracle_exact']
+    ):
+        return 2
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

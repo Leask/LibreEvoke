@@ -9629,7 +9629,20 @@ psql_bm25s_bm25v_source_union_bm25_bound_skippable(
             );
         float fused_upper = lexical_upper + vector_upper;
 
-        if (!isfinite(fused_upper) || fused_upper >= threshold)
+        if (!isfinite(fused_upper))
+        {
+            return false;
+        }
+        if (fused_upper < threshold)
+        {
+            /*
+             * BM25 order is descending and fixed_bm25_norm() is monotonic for
+             * positive values, so the rest of this lexical tail cannot beat
+             * the same threshold under the same max-vector upper bound.
+             */
+            return true;
+        }
+        if (fused_upper >= threshold)
         {
             uint64_t row = bm25_order[index].row;
             float exact_score;

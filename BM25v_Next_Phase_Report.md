@@ -487,36 +487,46 @@ Completed:
   SciDocs q0-24 guard it preserves `25/25` exact coverage, matches
   `adaptive_stable` materialization, and reduces exact score evaluations and
   probe overhead versus `adaptive_stable`.
-- Expand `source_aware_verify` back across the four local 5k BEIR+BGE-M3
-  q0-24 guards. SciFact, FiQA, SciDocs, and Quora all preserve `25/25` exact
-  and full-oracle exact coverage, but all queries stop through
-  `adaptive_source_axis_stable`. The smaller `2x` lexical seed is therefore
-  safe but too conservative to trigger the verified fast stop on these
-  workloads. A current `lexical_biased_verify` spot check after the BM25-tail
-  guard shows the same fallback pattern with larger source materialization
-  (`50` prefix rows on SciFact q0-4). The next issue is therefore not weight
-  classification or a different fixed seed; it is that the current BM25-tail
-  certificate is too conservative to accept source sets that the oracle says
-  are already covered by small BM25 prefixes.
+- Expand `source_aware_verify` across the currently available local
+  BEIR+BGE-M3 guards. The available fixtures are SciFact 5k, FiQA 500,
+  SciDocs 500, Quora 500, and SciDocs 10k truncated to 1536 text chars; FiQA,
+  SciDocs, and Quora 5k fixtures are not present yet and should not be implied
+  by the current results. All five available q0-24 guards preserve `25/25`
+  exact and full-oracle exact coverage. The stop split is `115/125`
+  `source_aware_vector_bm25_bound_verified` and `10/125`
+  `adaptive_source_axis_stable`, which confirms that the bounded exact tail
+  certificate generalizes beyond the first SciFact/FiQA spot checks.
 - Tighten that certificate with a bounded exact tail check. The guard still
   skips obvious tail rows with the cheap lexical-plus-max-vector upper bound,
   but exact-scores only tail rows whose upper bound can threaten the current
   threshold. On SciFact+BGE-M3 5k q0-24, `source_aware_verify` now keeps
   `25/25` exact/full-oracle exact, reaches `22/25` fast stops, and lowers mean
-  actual source prefix to `23.6`. On FiQA+BGE-M3 5k q0-24, it reaches `24/25`
+  actual source prefix to `23.2`. On FiQA+BGE-M3 500 q0-24, it reaches `24/25`
   fast stops with mean actual source prefix `20.8` and mean exact score
-  evaluations `54.72`. This makes the `2x` source-aware seed the best current
+  evaluations `54.52`. On SciDocs 10k truncated q0-24, it reaches `22/25`
+  fast stops with mean actual source prefix `24.0` and mean exact score
+  evaluations `62.36`. This makes the `2x` source-aware seed the best current
   diagnostic again, with the next optimization target narrowed to reducing the
   bounded tail exact-check cost.
+- Add `scripts/test_bm25v_source_aware_guard.py` as the reusable regression
+  wrapper for this path. It runs the PostgreSQL source-union sweep with
+  `source_aware_verify`, `BM25VV1` full-vector rerank, vector-hIVF shard
+  metadata, and exact/full-oracle exact assertions. It can reuse existing JSON
+  artifacts for report collation or rerun selected cases directly.
+- Try a cheap early-break optimization inside the BM25-tail guard. This is
+  correct because BM25 source order is descending and `fixed_bm25_norm()` is
+  monotonic for positive values, but the FiQA 500 q0-24 measurement is
+  unchanged (`17.56` tail score evaluations before and after). The cost is
+  therefore not loop overhead; it comes from the loose max-vector upper bound.
 
 Next:
 
-1. Use `scripts/benchmark_bm25v_source_union_contract.py` as the regression
-   target for every C bridge iteration.
-2. Use the optional `BM25VV1` full-vector payload when evaluating source
-   scheduler misses, so scoring drift is not confused with missing candidates.
-3. Expand the bounded exact tail-check guard across the remaining 5k BEIR
-   workloads and the 10k truncated SciDocs guard before changing defaults.
-4. Reduce the exact tail-check cost. The current certificate is correct and
-   much tighter in source rows, but still spends about `20` extra exact score
-   evaluations on source-aware q0-24 guards.
+1. Use `scripts/test_bm25v_source_aware_guard.py` as the regression target for
+   every C source-union scheduler iteration.
+2. Prepare missing FiQA, SciDocs, and Quora 5k BEIR+BGE-M3 fixtures before
+   describing the cross-BEIR result as a true 5k sweep.
+3. Reduce the exact tail-check cost with a row-specific safe vector upper
+   bound. The current certificate is correct and much tighter in source rows,
+   but still spends about `16`-`21` extra exact score evaluations on
+   source-aware q0-24 guards because `vector_weight` is the only safe vector
+   upper bound for BM25 tail rows.

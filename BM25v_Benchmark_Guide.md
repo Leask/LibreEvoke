@@ -1554,13 +1554,26 @@ Recommended deliverables:
     On SciFact+BGE-M3 5k q0-24, `lexical_biased_verify` restores `25/25`
     exact/full-oracle exact fast stops with mean actual source prefix `30.0`,
     while `source_aware_verify` reaches `25/25` exact/full-oracle exact with
-    `22/25` fast stops, mean actual source prefix `23.6`, and mean exact score
-    evaluations `61.4`. On FiQA+BGE-M3 5k q0-24, `source_aware_verify` reaches
-    `24/25` fast stops with mean actual source prefix `20.8` and mean exact
-    score evaluations `54.72`. This makes the smaller `2x`
+    `22/25` fast stops, mean actual source prefix `23.2`, and mean exact score
+    evaluations `60.0`. On FiQA+BGE-M3 500 q0-24, `source_aware_verify`
+    reaches `24/25` fast stops with mean actual source prefix `20.8` and mean
+    exact score evaluations `54.52`. This makes the smaller `2x`
     `source_aware_verify` path the better current diagnostic. The remaining
     cost is the bounded tail exact check itself, which averaged about `20`
     tail-score evaluations on these two source-aware guards.
+90. Source-aware guard regression wrapper: use
+    `scripts/test_bm25v_source_aware_guard.py` to run or collate the current
+    source-aware PostgreSQL source-union correctness guard. The wrapper uses
+    `source_aware_verify`, `BM25VV1` full-vector rerank, vector-hIVF shard
+    metadata, and exact/full-oracle exact assertions. The current available
+    local fixture set is SciFact 5k, FiQA 500, SciDocs 500, Quora 500, and
+    SciDocs 10k truncated to 1536 chars. The latest q0-24 run is exact on all
+    five cases, with `115/125` fast stops and `10/125` adaptive fallbacks.
+    FiQA/SciDocs/Quora 5k fixtures are still missing, so do not describe this
+    as a full 5k cross-BEIR sweep yet. A cheap monotonic early-break inside the
+    BM25-tail guard is implemented, but FiQA 500 q0-24 still reports `17.56`
+    tail score evaluations before and after; the remaining cost is caused by
+    the loose max-vector upper bound and needs a row-specific safe vector upper.
 
 The first benchmark should prove:
 
