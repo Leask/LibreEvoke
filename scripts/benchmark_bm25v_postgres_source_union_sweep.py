@@ -104,6 +104,7 @@ def load_source_union(result_path: Path) -> dict[str, Any]:
         'mean_ms': source_union.get('mean_ms'),
         'probe_score_overhead': probe_score_overhead,
         'source_summary': source_summary,
+        'source_coverage': source_union.get('source_coverage'),
         'timing_stats': source_union.get('timing_stats') or {},
     }
 
@@ -309,6 +310,18 @@ def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
         'mean_expansions': metric_mean(
             results,
             ('source_summary', 'expansions'),
+        ),
+        'mean_uncovered_expected_docs': metric_mean(
+            results,
+            ('source_coverage', 'uncovered_expected_count'),
+        ),
+        'mean_required_vector_prefix_for_all_expected': metric_mean(
+            results,
+            ('source_coverage', 'required_vector_prefix_for_all_expected'),
+        ),
+        'mean_required_bm25_prefix_for_all_expected': metric_mean(
+            results,
+            ('source_coverage', 'required_bm25_prefix_for_all_expected'),
         ),
     }
 

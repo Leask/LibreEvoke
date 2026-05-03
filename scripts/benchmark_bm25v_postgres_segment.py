@@ -61,6 +61,7 @@ class FusedDiagnosticPayload:
     vector_weight: float
     expected_doc_ids: tuple[int, ...]
     upper_model: dict[str, Any]
+    source_coverage: dict[str, Any] | None
 
 
 @dataclass(frozen=True)
@@ -1683,6 +1684,76 @@ def fused_row_scores_for_query(
     return row_scores, bm25_upper_by_row, ranked
 
 
+def source_rank_map(doc_ids: list[int]) -> dict[int, int]:
+    return {doc_id: index + 1 for index, doc_id in enumerate(doc_ids)}
+
+
+def source_coverage_for_query(
+    records: list[oracle.QuantizedVectorRecord],
+    query: oracle.QuerySpec,
+    stats: oracle.Bm25Stats,
+    expected_doc_ids: tuple[int, ...],
+    args: argparse.Namespace,
+) -> dict[str, Any] | None:
+    if not args.index_source_union_diagnostic:
+        return None
+    pq_index = pq.build_pq_index(
+        [record.doc for record in records],
+        subvector_count=args.index_source_union_pq_subvectors,
+        centroid_count=args.index_source_union_pq_centroids,
+        iterations=args.index_source_union_pq_iterations,
+        seed=args.seed,
+    )
+    posting_index = pq.build_bm25_posting_index(pq_index)
+    distances = pq.pq_adc_distances(pq_index, query.query_vector)
+    vector_doc_ids = [
+        int(pq_index.docs[row].doc_id)
+        for row in sorted(
+            range(len(pq_index.docs)),
+            key=lambda row: (
+                float(distances[row]),
+                int(pq_index.docs[row].doc_id),
+            ),
+        )
+    ]
+    bm25_doc_ids = [
+        int(pq_index.docs[row].doc_id)
+        for _, row in pq.bm25_postings_ranked_candidates(
+            pq_index,
+            posting_index,
+            query,
+            stats,
+        )
+    ]
+    vector_ranks = source_rank_map(vector_doc_ids)
+    bm25_ranks = source_rank_map(bm25_doc_ids)
+    expected = []
+    vector_required = 0
+    bm25_required = 0
+    for doc_id in expected_doc_ids:
+        vector_rank = vector_ranks.get(doc_id)
+        bm25_rank = bm25_ranks.get(doc_id)
+
+        if vector_rank is not None:
+            vector_required = max(vector_required, vector_rank)
+        if bm25_rank is not None:
+            bm25_required = max(bm25_required, bm25_rank)
+        expected.append({
+            'doc_id': doc_id,
+            'vector_rank': vector_rank,
+            'bm25_rank': bm25_rank,
+        })
+    return {
+        'expected': expected,
+        'vector_source_count': len(vector_doc_ids),
+        'bm25_source_count': len(bm25_doc_ids),
+        'required_vector_prefix_for_all_expected': vector_required,
+        'required_bm25_prefix_for_all_expected': bm25_required,
+        'pq_build_ms': pq_index.build_ms,
+        'bm25_posting_build_ms': posting_index.build_ms,
+    }
+
+
 def build_fused_diagnostic_payload(
     segment_path: Path,
     generation: oracle.QuantizedVectorGeneration,
@@ -1747,6 +1818,13 @@ def build_fused_diagnostic_payload(
             :query.k
         ]
     )
+    source_coverage = source_coverage_for_query(
+        records,
+        query,
+        stats,
+        expected_doc_ids,
+        args,
+    )
     return FusedDiagnosticPayload(
         node_bm25_upper=node_bm25_upper,
         row_scores=tuple(row_scores),
@@ -1771,6 +1849,7 @@ def build_fused_diagnostic_payload(
         vector_weight=float(query.vector_weight),
         expected_doc_ids=expected_doc_ids,
         upper_model=upper_model,
+        source_coverage=source_coverage,
     )
 
 
@@ -2329,6 +2408,54 @@ def source_union_summary(
             'score_source_setup': float(explain[16]),
             'adaptive': float(explain[17]),
         },
+    }
+
+
+def source_union_coverage_summary(
+    coverage: dict[str, Any] | None,
+    source_summary: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    if coverage is None or source_summary is None:
+        return None
+    vector_prefix = int(source_summary.get('vector_candidate_count') or 0)
+    bm25_prefix = int(source_summary.get('bm25_candidate_count') or 0)
+    expected = []
+    uncovered = []
+    for item in coverage.get('expected', []):
+        doc_id = int(item['doc_id'])
+        vector_rank = item.get('vector_rank')
+        bm25_rank = item.get('bm25_rank')
+        vector_covered = (
+            isinstance(vector_rank, int) and vector_rank <= vector_prefix
+        )
+        bm25_covered = (
+            isinstance(bm25_rank, int) and bm25_rank <= bm25_prefix
+        )
+        payload = {
+            'doc_id': doc_id,
+            'vector_rank': vector_rank,
+            'bm25_rank': bm25_rank,
+            'vector_covered': vector_covered,
+            'bm25_covered': bm25_covered,
+            'covered_by_any_source': vector_covered or bm25_covered,
+        }
+        expected.append(payload)
+        if not payload['covered_by_any_source']:
+            uncovered.append(payload)
+    return {
+        'vector_prefix': vector_prefix,
+        'bm25_prefix': bm25_prefix,
+        'expected': expected,
+        'uncovered_expected': uncovered,
+        'uncovered_expected_count': len(uncovered),
+        'required_vector_prefix_for_all_expected': (
+            coverage.get('required_vector_prefix_for_all_expected')
+        ),
+        'required_bm25_prefix_for_all_expected': (
+            coverage.get('required_bm25_prefix_for_all_expected')
+        ),
+        'vector_source_count': coverage.get('vector_source_count'),
+        'bm25_source_count': coverage.get('bm25_source_count'),
     }
 
 
@@ -3108,6 +3235,7 @@ def run_sql(
         source_union_doc_ids = tuple(
             int(row[0]) for row in last_source_union_rows
         )
+        source_summary = source_union_summary(source_union_explain)
         source_union_rows = [
             {
                 'doc_id': int(row[0]),
@@ -3144,7 +3272,11 @@ def run_sql(
                 list(source_union_explain)
                 if source_union_explain else None
             ),
-            'source_summary': source_union_summary(source_union_explain),
+            'source_summary': source_summary,
+            'source_coverage': source_union_coverage_summary(
+                fused_diagnostic.source_coverage,
+                source_summary,
+            ),
             'mean_ms': (
                 sum(source_union_timings) / len(source_union_timings)
                 if source_union_timings else 0.0

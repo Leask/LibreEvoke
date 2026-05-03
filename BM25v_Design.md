@@ -1925,13 +1925,18 @@ certificate source.
   next useful scheduler direction is therefore not a larger candidate window,
   but a way to avoid scoring both branch probes when only one branch can be
   adopted.
-- Reject small source-growth as a universal default. On SciFact+BGE-M3, reducing
-  source-union growth to `1.1` cuts mean probe overhead from about `20.6` to
-  about `3.2` while preserving `10/10` full-oracle exactness. The same setting
-  is not broadly safe: FiQA and Quora both expose inexact queries, and Quora
-  only returns to exactness at `growth=2.0` in the current 5-query guard. This
-  makes small growth a workload tuning knob, not a replacement for a real source
-  certificate.
+- Treat small source-growth as a tuning knob that still needs a minimum
+  evidence window. The first small-growth sweep showed the failure mode:
+  Quora could stop at a local stable `k/k` source prefix even though an oracle
+  doc was just outside that prefix. The benchmark harness now records
+  source-coverage ranks for the exact oracle docs, and the C source-union
+  executor refuses to stop on local top-k stability until the adopted source
+  prefixes have reached at least `2*k` rows, when that many source rows exist.
+  With this guard, Quora+BGE-M3 `0-4` passes at both `growth=1.25` and
+  `growth=1.1` with zero uncovered oracle docs, and FiQA+BGE-M3 `0-4` also
+  passes at `growth=1.1`. This does not make small growth a universal default;
+  it makes it a safer workload knob by replacing the earlier
+  local-stability-only stop with a concrete coverage floor.
 
 ## Open Questions
 

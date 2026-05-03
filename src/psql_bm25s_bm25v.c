@@ -128,6 +128,7 @@ PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_source_union_explain);
     UINT64_C(16384)
 #define PSQL_BM25S_BM25V_SOURCE_UNION_VECTOR_SHORTLIST_MULTIPLIER \
     UINT64_C(8)
+#define PSQL_BM25S_BM25V_SOURCE_UNION_STABLE_MIN_MULTIPLIER 2.0f
 
 #define PSQL_BM25S_BM25V_HIVF_MAGIC "BM25VH1"
 #define PSQL_BM25S_BM25V_HIVF_HEADER_BYTES UINT32_C(104)
@@ -6730,6 +6731,102 @@ psql_bm25s_bm25v_source_prefix_count(
         return source_count;
     }
     return (uint64_t) count;
+}
+
+static uint64_t
+psql_bm25s_bm25v_source_stable_prefix_target(
+    int32 k,
+    uint64_t source_count
+)
+{
+    return psql_bm25s_bm25v_source_prefix_count(
+        k,
+        PSQL_BM25S_BM25V_SOURCE_UNION_STABLE_MIN_MULTIPLIER,
+        source_count
+    );
+}
+
+static bool
+psql_bm25s_bm25v_source_probe_expands_vector(
+    const psql_bm25s_bm25v_source_union_probe *current,
+    const psql_bm25s_bm25v_source_union_probe *probe
+)
+{
+    return probe != NULL &&
+        probe->vector_candidate_count > current->vector_candidate_count;
+}
+
+static bool
+psql_bm25s_bm25v_source_probe_expands_bm25(
+    const psql_bm25s_bm25v_source_union_probe *current,
+    const psql_bm25s_bm25v_source_union_probe *probe
+)
+{
+    return probe != NULL &&
+        probe->bm25_candidate_count > current->bm25_candidate_count;
+}
+
+static const char *
+psql_bm25s_bm25v_choose_stable_window_axis(
+    const psql_bm25s_bm25v_source_union_probe *current,
+    const psql_bm25s_bm25v_source_union_probe *vector_probe,
+    const psql_bm25s_bm25v_source_union_probe *bm25_probe,
+    int32 k,
+    uint64_t vector_source_count,
+    uint64_t bm25_source_count
+)
+{
+    uint64_t vector_target =
+        psql_bm25s_bm25v_source_stable_prefix_target(
+            k,
+            vector_source_count
+        );
+    uint64_t bm25_target =
+        psql_bm25s_bm25v_source_stable_prefix_target(k, bm25_source_count);
+    bool need_vector = current->vector_candidate_count < vector_target &&
+        psql_bm25s_bm25v_source_probe_expands_vector(
+            current,
+            vector_probe
+        );
+    bool need_bm25 = current->bm25_candidate_count < bm25_target &&
+        psql_bm25s_bm25v_source_probe_expands_bm25(current, bm25_probe);
+
+    if (!need_vector && !need_bm25)
+    {
+        return NULL;
+    }
+    if (need_vector && !need_bm25)
+    {
+        return "vector";
+    }
+    if (need_bm25 && !need_vector)
+    {
+        return "bm25";
+    }
+    {
+        double vector_coverage = vector_target > 0 ?
+            (double) current->vector_candidate_count /
+                (double) vector_target :
+            1.0;
+        double bm25_coverage = bm25_target > 0 ?
+            (double) current->bm25_candidate_count /
+                (double) bm25_target :
+            1.0;
+
+        if (vector_coverage < bm25_coverage)
+        {
+            return "vector";
+        }
+        if (bm25_coverage < vector_coverage)
+        {
+            return "bm25";
+        }
+    }
+    return (
+        bm25_probe->exact_rerank_count <= vector_probe->exact_rerank_count ?
+        "bm25" :
+        "vector"
+    );
 }
 
 static bool
@@ -14246,6 +14343,17 @@ psql_bm25s_bm25v_index_query_source_union_result(
             vector_probe,
             bm25_probe
         );
+        if (chosen == NULL)
+        {
+            chosen = psql_bm25s_bm25v_choose_stable_window_axis(
+                final_probe,
+                vector_probe,
+                bm25_probe,
+                k,
+                vector_source_count,
+                bm25_source_count
+            );
+        }
         if (chosen == NULL)
         {
             stop_reason = "adaptive_source_axis_stable";

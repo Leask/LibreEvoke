@@ -1446,6 +1446,23 @@ Recommended deliverables:
     not a universal scheduler fix. The default should stay conservative until a
     stronger source certificate can prove that smaller increments are safe
     (rejected as default)
+83. Source-coverage oracle and stable-window stop: the source-union benchmark
+    now records the vector-source and BM25-source ranks of every exact oracle
+    doc, then reports whether the SQL/C source prefixes covered those docs.
+    This exposed the Quora small-growth failure precisely: one expected doc was
+    rank `19` in the BM25 source, while the executor had stopped at a local
+    stable `10/10` prefix. The C source-union path now requires a stable
+    evidence floor of `2*k` per available source before accepting
+    `adaptive_source_axis_stable`. On Quora+BGE-M3 `0-4` with full-vector
+    rerank, `growth=1.25` now reports `5/5` exact, `0.0` mean uncovered
+    expected docs, and about `8.6` mean probe score overhead. The more
+    aggressive `growth=1.1` also reports `5/5` exact and about `3.4` mean
+    probe score overhead on both Quora+BGE-M3 and FiQA+BGE-M3 `0-4`. The
+    default SciFact+BGE-M3 `0-9` full-vector guard remains `10/10` exact with
+    zero uncovered expected docs; because it must still probe the next source
+    window to prove local stability, its mean probe score overhead is about
+    `34.6` in this run. The next optimization target is therefore still source
+    scheduling, not lowering the stability floor (implemented)
 
 The first benchmark should prove:
 
