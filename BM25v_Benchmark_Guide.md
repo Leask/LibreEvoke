@@ -1323,6 +1323,10 @@ Recommended deliverables:
     overhead. `mean_probe_score_overhead` is
     `exact_score_evaluations - exact_rerank_count`; it measures exact scores
     paid only for adaptive branch probes and not retained in the final union.
+    The aggregate summary also includes `stop_reasons`, so scheduler
+    experiments can distinguish direct lexical-biased verification, stable
+    adaptive stops, and fallback behavior without inspecting every per-query
+    JSON file.
     The aggregate output records `inexact_query_indices`,
     `full_oracle_inexact_query_indices`, each query's actual and expected doc
     ids, and the source-union rowset with scores. Use `--keep-query-outputs`

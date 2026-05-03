@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import collections
 import json
 import statistics
 import subprocess
@@ -99,6 +100,18 @@ def source_policy_summary(results: list[dict[str, Any]]) -> dict[str, Any]:
             'mean_prefix_sum': mean(prefix_sums),
         }
     return summary
+
+
+def stop_reason_summary(results: list[dict[str, Any]]) -> dict[str, int]:
+    counts: collections.Counter[str] = collections.Counter()
+    for result in results:
+        stop_reason = (
+            (result.get('source_summary') or {})
+            .get('stop_reason')
+        )
+        if isinstance(stop_reason, str):
+            counts[stop_reason] += 1
+    return dict(sorted(counts.items()))
 
 
 def load_source_union(result_path: Path) -> dict[str, Any]:
@@ -384,6 +397,7 @@ def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
             results,
             ('source_coverage', 'source_prefix_overread_ratio'),
         ),
+        'stop_reasons': stop_reason_summary(results),
         'source_policy_coverage': source_policy_summary(results),
     }
 
