@@ -492,11 +492,12 @@ Completed:
   and full-oracle exact coverage, but all queries stop through
   `adaptive_source_axis_stable`. The smaller `2x` lexical seed is therefore
   safe but too conservative to trigger the verified fast stop on these
-  workloads. The older `lexical_biased_verify` `3x` seed remains the faster
-  tested diagnostic on this guard because it reaches the verified stop with
-  about `30` actual source-prefix rows and `43-45` exact score evaluations,
-  while `source_aware_verify` falls back to roughly `40-41` prefix rows and
-  `61-70` exact score evaluations.
+  workloads. A current `lexical_biased_verify` spot check after the BM25-tail
+  guard shows the same fallback pattern with larger source materialization
+  (`50` prefix rows on SciFact q0-4). The next issue is therefore not weight
+  classification or a different fixed seed; it is that the current BM25-tail
+  certificate is too conservative to accept source sets that the oracle says
+  are already covered by small BM25 prefixes.
 
 Next:
 
@@ -504,10 +505,10 @@ Next:
    target for every C bridge iteration.
 2. Use the optional `BM25VV1` full-vector payload when evaluating source
    scheduler misses, so scoring drift is not confused with missing candidates.
-3. Treat `source_aware_verify` as a negative/control scheduler until it can
-   produce fast stops. The next useful experiment is not another smaller
-   lexical seed; it is a conditional scheduler that decides when to pay the
-   `3x` lexical seed and when to stay on the stable adaptive path.
-4. Use the source-budget oracle to design that source classifier so
-   vector-dominant or weak-lexical queries can avoid the BM25-heavy prefill
-   without falling back to symmetric overread.
+3. Keep `source_aware_verify` as the safest current scheduler diagnostic: it is
+   exact, avoids the stale unsafe fast-stop path, and uses less source
+   materialization than the guarded `3x` lexical-biased path.
+4. Design a tighter BM25-tail certificate or a source-set coverage certificate
+   before adding more classifier modes. The classifier should only come after
+   the certificate can distinguish truly unsafe BM25 tails from oracle-covered
+   small-prefix cases.

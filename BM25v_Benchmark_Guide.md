@@ -1540,14 +1540,13 @@ Recommended deliverables:
 88. Expanded 5k BEIR source-aware guard: rerunning `source_aware_verify` on
     SciFact, FiQA, SciDocs, and Quora q0-24 preserves `25/25` exact and
     full-oracle exact coverage on all four workloads, but every query stops via
-    `adaptive_source_axis_stable`. The smaller seed is therefore a safe
-    negative/control diagnostic, not the current winning scheduler. On the same
-    four guards, the older `lexical_biased_verify` `3x` seed reaches verified
-    stops with about `30` actual source-prefix rows and `43-45` exact score
-    evaluations, while `source_aware_verify` falls back to about `40-41` prefix
-    rows and `61-70` exact score evaluations. The next scheduler step should
-    be a conditional source classifier that decides when the `3x` lexical seed
-    is worth paying, not another unconditional smaller lexical seed.
+    `adaptive_source_axis_stable`. The smaller seed is safe but does not yet
+    trigger verified fast stops. A current `lexical_biased_verify` spot check
+    after the BM25-tail guard also falls back, with larger materialization
+    (`50` prefix rows on SciFact q0-4). The source-budget oracle still says
+    small BM25 prefixes cover these queries, so the next scheduler step should
+    tighten the BM25-tail/source-set certificate instead of adding another
+    fixed multiplier or weight-only classifier.
 
 The first benchmark should prove:
 
