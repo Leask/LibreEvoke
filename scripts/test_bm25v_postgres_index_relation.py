@@ -108,16 +108,16 @@ def assert_source_union_api_contract(cur: psycopg.Cursor[Any]) -> None:
             True,
             'u',
             True,
-            12,
-            7,
+            13,
+            8,
         ),
         'psql_bm25s_bm25v_index_query_source_union_explain': (
             's',
             True,
             'u',
             True,
-            12,
-            7,
+            13,
+            8,
         ),
     }
     if len(rows) != len(expected):
@@ -1103,6 +1103,88 @@ def assert_index_fused_frontier_query(
         raise AssertionError(
             'unexpected discarded probe diagnostics: '
             f'{source_union_explain!r}'
+        )
+
+    cur.execute(
+        """
+        SELECT doc_id, rank, score
+        FROM psql_bm25s_bm25v_index_query_source_union(
+            'bm25v_index_storage_idx'::regclass,
+            %s::real[],
+            ARRAY['alpha']::text[],
+            ARRAY['title']::text[],
+            ARRAY[1.0]::real[],
+            1.0,
+            1.0,
+            8.0,
+            %s,
+            1.0,
+            16.0,
+            2.0,
+            'lexical_biased_verify'
+        )
+        ORDER BY rank
+        """,
+        (list(query), k),
+    )
+    lexical_biased_rows = cur.fetchall()
+    if lexical_biased_rows != source_union_rows:
+        raise AssertionError(
+            'lexical-biased source-union changed top-k rows: '
+            f'{lexical_biased_rows!r} != {source_union_rows!r}'
+        )
+
+    cur.execute(
+        """
+        SELECT
+            result_count,
+            exact_rerank_count,
+            exact_score_evaluations,
+            expansions,
+            final_vector_multiplier,
+            final_bm25_multiplier,
+            stop_reason
+        FROM psql_bm25s_bm25v_index_query_source_union_explain(
+            'bm25v_index_storage_idx'::regclass,
+            %s::real[],
+            ARRAY['alpha']::text[],
+            ARRAY['title']::text[],
+            ARRAY[1.0]::real[],
+            1.0,
+            1.0,
+            8.0,
+            %s,
+            1.0,
+            16.0,
+            2.0,
+            'lexical_biased_verify'
+        )
+        """,
+        (list(query), k),
+    )
+    lexical_biased_explain = cur.fetchone()
+    if lexical_biased_explain is None:
+        raise AssertionError('lexical-biased source-union explain returned no row')
+    (
+        result_count,
+        exact_rerank_count,
+        exact_score_evaluations,
+        expansions,
+        final_vector_multiplier,
+        final_bm25_multiplier,
+        stop_reason,
+    ) = lexical_biased_explain
+    if (
+        result_count != k or
+        exact_score_evaluations < exact_rerank_count or
+        expansions != 2 or
+        float(final_vector_multiplier) != 0.0 or
+        float(final_bm25_multiplier) < 3.0 or
+        stop_reason != 'lexical_biased_vector_verified'
+    ):
+        raise AssertionError(
+            'unexpected lexical-biased source-union explain: '
+            f'{lexical_biased_explain!r}'
         )
 
 

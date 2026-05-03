@@ -779,7 +779,8 @@ CREATE FUNCTION psql_bm25s_bm25v_index_query_source_union(
     k int4 DEFAULT 10,
     initial_multiplier real DEFAULT 1.0,
     max_multiplier real DEFAULT 16.0,
-    growth real DEFAULT 2.0
+    growth real DEFAULT 2.0,
+    scheduler text DEFAULT 'adaptive_stable'
 )
 RETURNS TABLE(
     doc_id int8,
@@ -802,7 +803,8 @@ CREATE FUNCTION psql_bm25s_bm25v_index_query_source_union_explain(
     k int4 DEFAULT 10,
     initial_multiplier real DEFAULT 1.0,
     max_multiplier real DEFAULT 16.0,
-    growth real DEFAULT 2.0
+    growth real DEFAULT 2.0,
+    scheduler text DEFAULT 'adaptive_stable'
 )
 RETURNS TABLE(
     generation_id int8,

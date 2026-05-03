@@ -129,6 +129,10 @@ PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_source_union_explain);
 #define PSQL_BM25S_BM25V_SOURCE_UNION_VECTOR_SHORTLIST_MULTIPLIER \
     UINT64_C(8)
 #define PSQL_BM25S_BM25V_SOURCE_UNION_STABLE_MIN_MULTIPLIER 2.0f
+#define PSQL_BM25S_BM25V_SOURCE_UNION_LEXICAL_BIASED_BM25_MULTIPLIER \
+    3.0f
+#define PSQL_BM25S_BM25V_SOURCE_UNION_LEXICAL_BIASED_VERIFY_VECTOR_MULTIPLIER \
+    2.0f
 
 #define PSQL_BM25S_BM25V_HIVF_MAGIC "BM25VH1"
 #define PSQL_BM25S_BM25V_HIVF_HEADER_BYTES UINT32_C(104)
@@ -499,6 +503,12 @@ typedef struct psql_bm25s_bm25v_source_union_result
     const char *stop_reason;
 } psql_bm25s_bm25v_source_union_result;
 
+typedef enum psql_bm25s_bm25v_source_union_scheduler
+{
+    PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_ADAPTIVE_STABLE,
+    PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_LEXICAL_BIASED_VERIFY,
+} psql_bm25s_bm25v_source_union_scheduler;
+
 typedef struct psql_bm25s_bm25v_source_union_state
 {
     bool returned;
@@ -645,6 +655,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
     float initial_multiplier,
     float max_multiplier,
     float growth,
+    psql_bm25s_bm25v_source_union_scheduler scheduler,
     bool collect_timing,
     uint32 *payload_page_count_out
 );
@@ -6733,6 +6744,33 @@ psql_bm25s_bm25v_source_prefix_count(
     return (uint64_t) count;
 }
 
+static psql_bm25s_bm25v_source_union_scheduler
+psql_bm25s_bm25v_source_union_scheduler_parse(const char *name)
+{
+    if (name == NULL ||
+        pg_strcasecmp(name, "adaptive_stable") == 0)
+    {
+        return PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_ADAPTIVE_STABLE;
+    }
+    if (pg_strcasecmp(name, "lexical_biased_verify") == 0)
+    {
+        return (
+            PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_LEXICAL_BIASED_VERIFY
+        );
+    }
+    ereport(
+        ERROR,
+        (
+            errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+            errmsg("unknown BM25v source-union scheduler: %s", name),
+            errhint(
+                "Use adaptive_stable or lexical_biased_verify."
+            )
+        )
+    );
+    return PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_ADAPTIVE_STABLE;
+}
+
 static uint64_t
 psql_bm25s_bm25v_source_stable_prefix_target(
     int32 k,
@@ -9587,26 +9625,22 @@ psql_bm25s_bm25v_source_union_bm25_bound_skippable(
 }
 
 static psql_bm25s_bm25v_source_union_probe *
-psql_bm25s_bm25v_source_union_probe_run(
+psql_bm25s_bm25v_source_union_probe_run_counts(
     const psql_bm25s_bm25v_source_order_item *vector_order,
-    uint64_t vector_source_count,
+    uint64_t vector_count,
     const psql_bm25s_bm25v_source_order_item *bm25_order,
-    uint64_t bm25_source_count,
+    uint64_t bm25_count,
     psql_bm25s_bm25v_score_source *score_source,
     const uint8_t *doc_ids,
     uint8_t *seen,
     bool *score_seen,
     float *score_cache,
     uint64_t *score_evaluations,
-    float vector_multiplier,
-    float bm25_multiplier,
     int32 k
 )
 {
     psql_bm25s_bm25v_score_heap_item *topk;
     psql_bm25s_bm25v_source_union_probe *probe;
-    uint64_t vector_count;
-    uint64_t bm25_count;
     uint64_t max_union_count;
     uint64_t row_count = 0;
     uint64_t *rows;
@@ -9619,16 +9653,6 @@ psql_bm25s_bm25v_source_union_probe_run(
     {
         ereport(ERROR, (errmsg("k must be positive")));
     }
-    vector_count = psql_bm25s_bm25v_source_prefix_count(
-        k,
-        vector_multiplier,
-        vector_source_count
-    );
-    bm25_count = psql_bm25s_bm25v_source_prefix_count(
-        k,
-        bm25_multiplier,
-        bm25_source_count
-    );
     if (!psql_bm25s_bm25v_add_u64(
             vector_count,
             bm25_count,
@@ -9740,6 +9764,46 @@ psql_bm25s_bm25v_source_union_probe_run(
     pfree(rows);
     pfree(topk);
     return probe;
+}
+
+static psql_bm25s_bm25v_source_union_probe *
+psql_bm25s_bm25v_source_union_probe_run(
+    const psql_bm25s_bm25v_source_order_item *vector_order,
+    uint64_t vector_source_count,
+    const psql_bm25s_bm25v_source_order_item *bm25_order,
+    uint64_t bm25_source_count,
+    psql_bm25s_bm25v_score_source *score_source,
+    const uint8_t *doc_ids,
+    uint8_t *seen,
+    bool *score_seen,
+    float *score_cache,
+    uint64_t *score_evaluations,
+    float vector_multiplier,
+    float bm25_multiplier,
+    int32 k
+)
+{
+    return psql_bm25s_bm25v_source_union_probe_run_counts(
+        vector_order,
+        psql_bm25s_bm25v_source_prefix_count(
+            k,
+            vector_multiplier,
+            vector_source_count
+        ),
+        bm25_order,
+        psql_bm25s_bm25v_source_prefix_count(
+            k,
+            bm25_multiplier,
+            bm25_source_count
+        ),
+        score_source,
+        doc_ids,
+        seen,
+        score_seen,
+        score_cache,
+        score_evaluations,
+        k
+    );
 }
 
 static const char *
@@ -13908,6 +13972,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
     float initial_multiplier,
     float max_multiplier,
     float growth,
+    psql_bm25s_bm25v_source_union_scheduler scheduler,
     bool collect_timing,
     uint32 *payload_page_count_out
 )
@@ -13944,7 +14009,8 @@ psql_bm25s_bm25v_index_query_source_union_result(
     uint64_t bm25_source_count = 0;
     uint64_t bm25_order_count = 0;
     uint64_t bm25_touched_rows = 0;
-    uint64_t materialized_source_prefix;
+    uint64_t vector_materialized_source_prefix;
+    uint64_t bm25_materialized_source_prefix;
     uint64_t score_evaluations = 0;
     uint64_t vector_probe_score_evaluations = 0;
     uint64_t bm25_probe_score_evaluations = 0;
@@ -13961,6 +14027,8 @@ psql_bm25s_bm25v_index_query_source_union_result(
     double score_source_setup_ms = 0.0;
     double adaptive_ms = 0.0;
     bool use_exact_vector_source;
+    bool lexical_biased_scheduler = false;
+    bool skip_adaptive_loop = false;
     instr_time phase_start;
     instr_time source_start;
 
@@ -13981,11 +14049,6 @@ psql_bm25s_bm25v_index_query_source_union_result(
     current_bm25_multiplier = current_vector_multiplier;
     max_multiplier = Max(max_multiplier, current_vector_multiplier);
     growth = Max(growth, 1.01f);
-    materialized_source_prefix = psql_bm25s_bm25v_source_prefix_count(
-        k,
-        Min(current_vector_multiplier * growth, max_multiplier),
-        UINT64_MAX
-    );
 
     indexRelation = index_open(index_oid, AccessShareLock);
     psql_bm25s_bm25v_require_index_relation(indexRelation);
@@ -14019,6 +14082,35 @@ psql_bm25s_bm25v_index_query_source_union_result(
         field_count,
         bm25_weight,
         &query_label_count
+    );
+    lexical_biased_scheduler =
+        scheduler ==
+        PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_LEXICAL_BIASED_VERIFY &&
+        bm25_weight > 0.0f &&
+        vector_weight > 0.0f &&
+        query_term_count > 0;
+    if (lexical_biased_scheduler)
+    {
+        current_vector_multiplier = 0.0f;
+        current_bm25_multiplier = Max(
+            initial_multiplier,
+            PSQL_BM25S_BM25V_SOURCE_UNION_LEXICAL_BIASED_BM25_MULTIPLIER
+        );
+        max_multiplier = Max(max_multiplier, current_bm25_multiplier);
+    }
+    vector_materialized_source_prefix = lexical_biased_scheduler ?
+        0 :
+        psql_bm25s_bm25v_source_prefix_count(
+            k,
+            Min(current_vector_multiplier * growth, max_multiplier),
+            UINT64_MAX
+        );
+    bm25_materialized_source_prefix = psql_bm25s_bm25v_source_prefix_count(
+        k,
+        lexical_biased_scheduler ?
+            current_bm25_multiplier :
+            Min(current_bm25_multiplier * growth, max_multiplier),
+        UINT64_MAX
     );
     if (!psql_bm25s_bm25v_mul_u64(
             segment.base_records,
@@ -14085,7 +14177,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
         psql_bm25s_bm25v_elapsed_ms(phase_start) : 0.0;
     use_exact_vector_source =
         score_source.lexical_row_query_count == 0 && vector_weight > 0.0f;
-    if (vector_weight > 0.0f)
+    if (vector_weight > 0.0f && vector_materialized_source_prefix > 0)
     {
         if (collect_timing)
         {
@@ -14097,7 +14189,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
                 psql_bm25s_bm25v_build_exact_vector_source_order(
                     &score_source,
                     doc_ids,
-                    materialized_source_prefix,
+                    vector_materialized_source_prefix,
                     &vector_source_count,
                     &vector_order_count
                 );
@@ -14115,7 +14207,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
                 query_labels,
                 query_label_count,
                 doc_ids,
-                materialized_source_prefix,
+                vector_materialized_source_prefix,
                 &vector_source_count,
                 &vector_order_count,
                 &vector_scanned_rows,
@@ -14135,7 +14227,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
         bm25_order = psql_bm25s_bm25v_build_bm25_source_order(
             &score_source,
             doc_ids,
-            materialized_source_prefix,
+            bm25_materialized_source_prefix,
             &bm25_source_count,
             &bm25_order_count
         );
@@ -14164,8 +14256,90 @@ psql_bm25s_bm25v_index_query_source_union_result(
         k
     );
     expansions = 1;
-    while (current_vector_multiplier < max_multiplier ||
-           current_bm25_multiplier < max_multiplier)
+    if (lexical_biased_scheduler)
+    {
+        uint64_t required_prefix = psql_bm25s_bm25v_source_prefix_count(
+            k,
+            PSQL_BM25S_BM25V_SOURCE_UNION_LEXICAL_BIASED_VERIFY_VECTOR_MULTIPLIER,
+            UINT64_MAX
+        );
+        uint64_t vector_probe_score_delta;
+        uint64_t before_probe_score_evaluations;
+        psql_bm25s_bm25v_source_union_probe *vector_probe;
+
+        if (vector_order_count < vector_source_count ||
+            required_prefix > vector_order_count)
+        {
+            if (vector_order != NULL)
+            {
+                pfree(vector_order);
+                vector_order = NULL;
+            }
+            if (collect_timing)
+            {
+                INSTR_TIME_SET_CURRENT(source_start);
+            }
+            vector_order = psql_bm25s_bm25v_build_vector_pq_order(
+                indexRelation,
+                &directory,
+                &segment,
+                query,
+                query_labels,
+                query_label_count,
+                doc_ids,
+                required_prefix,
+                &vector_source_count,
+                &vector_order_count,
+                &vector_scanned_rows,
+                &vector_scan_ranges,
+                &vector_label_matched_ranges
+            );
+            vector_source_ms += collect_timing ?
+                psql_bm25s_bm25v_elapsed_ms(source_start) : 0.0;
+        }
+        before_probe_score_evaluations = score_evaluations;
+        vector_probe = psql_bm25s_bm25v_source_union_probe_run_counts(
+            vector_order,
+            psql_bm25s_bm25v_source_prefix_count(
+                k,
+                PSQL_BM25S_BM25V_SOURCE_UNION_LEXICAL_BIASED_VERIFY_VECTOR_MULTIPLIER,
+                vector_order_count
+            ),
+            bm25_order,
+            final_probe->bm25_candidate_count,
+            &score_source,
+            doc_ids,
+            seen,
+            score_seen,
+            score_cache,
+            &score_evaluations,
+            k
+        );
+        vector_probe_score_delta =
+            score_evaluations - before_probe_score_evaluations;
+        vector_probe_score_evaluations += vector_probe_score_delta;
+        expansions++;
+        if (psql_bm25s_bm25v_source_signature_equal(
+                final_probe,
+                vector_probe))
+        {
+            stop_reason = "lexical_biased_vector_verified";
+            vector_discarded_probe_score_evaluations +=
+                vector_probe_score_delta;
+            psql_bm25s_bm25v_source_union_probe_free(vector_probe);
+            skip_adaptive_loop = true;
+        }
+        else
+        {
+            current_vector_multiplier =
+                PSQL_BM25S_BM25V_SOURCE_UNION_LEXICAL_BIASED_VERIFY_VECTOR_MULTIPLIER;
+            psql_bm25s_bm25v_source_union_probe_free(final_probe);
+            final_probe = vector_probe;
+        }
+    }
+    while (!skip_adaptive_loop &&
+           (current_vector_multiplier < max_multiplier ||
+            current_bm25_multiplier < max_multiplier))
     {
         float next_vector_multiplier = Min(
             current_vector_multiplier * growth,
@@ -14502,6 +14676,11 @@ psql_bm25s_bm25v_index_query_source_union(PG_FUNCTION_ARGS)
         float4 initial_multiplier = PG_GETARG_FLOAT4(9);
         float4 max_multiplier = PG_GETARG_FLOAT4(10);
         float4 growth = PG_GETARG_FLOAT4(11);
+        const char *scheduler_name = (
+            PG_NARGS() > 12 && !PG_ARGISNULL(12) ?
+            text_to_cstring(PG_GETARG_TEXT_PP(12)) :
+            "adaptive_stable"
+        );
 
         funcctx = SRF_FIRSTCALL_INIT();
         oldcontext = MemoryContextSwitchTo(funcctx->multi_call_memory_ctx);
@@ -14518,6 +14697,7 @@ psql_bm25s_bm25v_index_query_source_union(PG_FUNCTION_ARGS)
             initial_multiplier,
             max_multiplier,
             growth,
+            psql_bm25s_bm25v_source_union_scheduler_parse(scheduler_name),
             false,
             NULL
         );
@@ -14589,6 +14769,11 @@ psql_bm25s_bm25v_index_query_source_union_explain(PG_FUNCTION_ARGS)
         float4 initial_multiplier = PG_GETARG_FLOAT4(9);
         float4 max_multiplier = PG_GETARG_FLOAT4(10);
         float4 growth = PG_GETARG_FLOAT4(11);
+        const char *scheduler_name = (
+            PG_NARGS() > 12 && !PG_ARGISNULL(12) ?
+            text_to_cstring(PG_GETARG_TEXT_PP(12)) :
+            "adaptive_stable"
+        );
         uint32 payload_page_count = 0;
         psql_bm25s_bm25v_source_union_result *result;
 
@@ -14607,6 +14792,7 @@ psql_bm25s_bm25v_index_query_source_union_explain(PG_FUNCTION_ARGS)
             initial_multiplier,
             max_multiplier,
             growth,
+            psql_bm25s_bm25v_source_union_scheduler_parse(scheduler_name),
             true,
             &payload_page_count
         );

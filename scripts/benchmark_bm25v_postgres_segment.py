@@ -283,6 +283,16 @@ def parse_args() -> argparse.Namespace:
         help='Growth factor for adaptive source-union source budgets.',
     )
     parser.add_argument(
+        '--index-source-union-scheduler',
+        choices=('adaptive_stable', 'lexical_biased_verify'),
+        default='adaptive_stable',
+        help=(
+            'Source-union scheduler diagnostic mode. adaptive_stable is the '
+            'default stable-window path; lexical_biased_verify is an opt-in '
+            'BM25-heavy prototype with vector verification.'
+        ),
+    )
+    parser.add_argument(
         '--index-fused-upper-mode',
         choices=(
             'row-exact',
@@ -3065,7 +3075,8 @@ def run_sql(
                                 %s::int4,
                                 %s::real,
                                 %s::real,
-                                %s::real
+                                %s::real,
+                                %s::text
                             )
                             ORDER BY rank
                             """,
@@ -3081,6 +3092,7 @@ def run_sql(
                                 args.index_source_union_initial_multiplier,
                                 args.index_source_union_max_multiplier,
                                 args.index_source_union_growth,
+                                args.index_source_union_scheduler,
                             ),
                         )
                         last_source_union_rows = cur.fetchall()
@@ -3110,7 +3122,8 @@ def run_sql(
                             %s::int4,
                             %s::real,
                             %s::real,
-                            %s::real
+                            %s::real,
+                            %s::text
                         )
                         ORDER BY rank
                         """,
@@ -3126,6 +3139,7 @@ def run_sql(
                             args.index_source_union_initial_multiplier,
                             args.index_source_union_max_multiplier,
                             args.index_source_union_growth,
+                            args.index_source_union_scheduler,
                         ),
                     )
                     last_source_union_rows = cur.fetchall()
@@ -3325,7 +3339,8 @@ def run_sql(
                             %s::int4,
                             %s::real,
                             %s::real,
-                            %s::real
+                            %s::real,
+                            %s::text
                         )
                         """,
                         (
@@ -3340,6 +3355,7 @@ def run_sql(
                             args.index_source_union_initial_multiplier,
                             args.index_source_union_max_multiplier,
                             args.index_source_union_growth,
+                            args.index_source_union_scheduler,
                         ),
                     )
                     source_union_explain = cur.fetchone()
@@ -3363,7 +3379,8 @@ def run_sql(
                         %s::int4,
                         %s::real,
                         %s::real,
-                        %s::real
+                        %s::real,
+                        %s::text
                     )
                     """,
                     (
@@ -3378,6 +3395,7 @@ def run_sql(
                         args.index_source_union_initial_multiplier,
                         args.index_source_union_max_multiplier,
                         args.index_source_union_growth,
+                        args.index_source_union_scheduler,
                     ),
                 )
                 source_union_explain = cur.fetchone()
@@ -3788,6 +3806,9 @@ def main() -> int:
                 args.index_source_union_max_multiplier
             ),
             'index_source_union_growth': args.index_source_union_growth,
+            'index_source_union_scheduler': (
+                args.index_source_union_scheduler
+            ),
             'index_fused_upper_mode': args.index_fused_upper_mode,
             'index_fused_family_buckets': args.index_fused_family_buckets,
             'index_fused_topn': args.index_fused_topn,

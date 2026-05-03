@@ -1490,6 +1490,22 @@ Recommended deliverables:
     are lexical-dominant and that the next C-side candidate should be a
     lexical-biased budget followed by explicit verification, not another
     symmetric growth schedule (diagnostic implemented)
+86. Lexical-biased source-union scheduler diagnostic: the PostgreSQL
+    source-union API and benchmark harness now accept
+    `--index-source-union-scheduler lexical_biased_verify`. The default remains
+    `adaptive_stable`. The lexical-biased mode starts from a BM25-heavy source
+    budget, then verifies the result with a bounded vector prefix. If the
+    verification keeps the top-k signature unchanged, it accepts the
+    BM25-heavy result without entering the symmetric adaptive loop; otherwise
+    it adopts the vector verification prefix and continues through the stable
+    adaptive scheduler. On local 5k BEIR+BGE-M3 `0-9` guards with
+    `--index-source-union-full-vector-rerank`, SciFact, FiQA, SciDocs, and
+    Quora all report `all_exact=true` and `all_full_oracle_exact=true`. The
+    diagnostic lowers actual source-prefix sum from the default `40` to about
+    `30` and lowers mean probe score overhead to about `13.5-15.7`. It is
+    still an opt-in scheduler diagnostic, not the production
+    default, because the 5k latency signal is mixed and needs larger-query
+    and larger-fixture confirmation before promotion.
 
 The first benchmark should prove:
 

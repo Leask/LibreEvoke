@@ -1,6 +1,6 @@
 # BM25v Next-Phase Engineering Report
 
-Status: optional full-vector source-union scoring bridge implemented
+Status: lexical-biased source-union scheduler diagnostic implemented
 
 Branch: `bm25v`
 
@@ -461,6 +461,19 @@ Completed:
   policies fail consistently. This suggests the next scheduler prototype
   should test lexical-biased candidate generation with a verification phase,
   not raw vector-first or symmetric source growth.
+- Add that lexical-biased C scheduler as an opt-in diagnostic. The SQL API and
+  PostgreSQL benchmark harness now accept `scheduler => 'lexical_biased_verify'`
+  / `--index-source-union-scheduler lexical_biased_verify`; the default remains
+  `adaptive_stable`. The new scheduler starts with a BM25-heavy source budget,
+  verifies it with a bounded vector prefix, and accepts the BM25-heavy result
+  only when the verification keeps the fused top-k signature unchanged. If the
+  signature changes, it adopts the vector verification prefix and falls back to
+  the stable adaptive loop. On local 5k BEIR+BGE-M3 `0-9` guards with
+  full-vector rerank, SciFact, FiQA, SciDocs, and Quora all remain `10/10`
+  exact against the full-vector oracle. Mean actual source-prefix sum drops
+  from `40` to about `30`; mean probe score overhead is about `13.5-15.7`;
+  BM25 source-order materialization is now bounded to the
+  actual BM25 budget instead of the adaptive growth lookahead.
 
 Next:
 
@@ -468,9 +481,9 @@ Next:
    target for every C bridge iteration.
 2. Use the optional `BM25VV1` full-vector payload when evaluating source
    scheduler misses, so scoring drift is not confused with missing candidates.
-3. Use the source-budget oracle to design a source-aware scheduler that can
-   grow lexical and vector budgets asymmetrically instead of overreading both
-   sources to the same stability floor.
-4. Prototype a lexical-biased C diagnostic path that starts from a BM25-heavy
-   source budget, then verifies vector-side risk explicitly before accepting
-   the result.
+3. Expand the lexical-biased guard beyond four BEIR 5k `0-9` fixtures to
+   larger local slices before treating it as anything more than a diagnostic
+   scheduler.
+4. Use the source-budget oracle to design a true adaptive source classifier so
+   vector-dominant queries can avoid the BM25-heavy prefill without falling
+   back to symmetric overread.
