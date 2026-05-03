@@ -1536,10 +1536,18 @@ Recommended deliverables:
     materialization (`42.4` mean actual source prefix and `44.8` mean BM25
     source-order rows), and lowers exact score evaluations to about `0.90x`
     adaptive and probe overhead to about `0.80x` adaptive. Mean latency is about
-    `0.92x` adaptive on this noisy local run. This is the current best
-    scheduler diagnostic because it removes most of the unconditional
-    BM25-heavy materialization cost while preserving the lower probe count
-    direction.
+    `0.92x` adaptive on this noisy local run.
+88. Expanded 5k BEIR source-aware guard: rerunning `source_aware_verify` on
+    SciFact, FiQA, SciDocs, and Quora q0-24 preserves `25/25` exact and
+    full-oracle exact coverage on all four workloads, but every query stops via
+    `adaptive_source_axis_stable`. The smaller seed is therefore a safe
+    negative/control diagnostic, not the current winning scheduler. On the same
+    four guards, the older `lexical_biased_verify` `3x` seed reaches verified
+    stops with about `30` actual source-prefix rows and `43-45` exact score
+    evaluations, while `source_aware_verify` falls back to about `40-41` prefix
+    rows and `61-70` exact score evaluations. The next scheduler step should
+    be a conditional source classifier that decides when the `3x` lexical seed
+    is worth paying, not another unconditional smaller lexical seed.
 
 The first benchmark should prove:
 

@@ -1,6 +1,6 @@
 # BM25v Next-Phase Engineering Report
 
-Status: lexical-biased source-union scheduler diagnostic implemented
+Status: source-union scheduler diagnostics implemented and under comparison
 
 Branch: `bm25v`
 
@@ -487,6 +487,16 @@ Completed:
   SciDocs q0-24 guard it preserves `25/25` exact coverage, matches
   `adaptive_stable` materialization, and reduces exact score evaluations and
   probe overhead versus `adaptive_stable`.
+- Expand `source_aware_verify` back across the four local 5k BEIR+BGE-M3
+  q0-24 guards. SciFact, FiQA, SciDocs, and Quora all preserve `25/25` exact
+  and full-oracle exact coverage, but all queries stop through
+  `adaptive_source_axis_stable`. The smaller `2x` lexical seed is therefore
+  safe but too conservative to trigger the verified fast stop on these
+  workloads. The older `lexical_biased_verify` `3x` seed remains the faster
+  tested diagnostic on this guard because it reaches the verified stop with
+  about `30` actual source-prefix rows and `43-45` exact score evaluations,
+  while `source_aware_verify` falls back to roughly `40-41` prefix rows and
+  `61-70` exact score evaluations.
 
 Next:
 
@@ -494,9 +504,10 @@ Next:
    target for every C bridge iteration.
 2. Use the optional `BM25VV1` full-vector payload when evaluating source
    scheduler misses, so scoring drift is not confused with missing candidates.
-3. Expand the lexical-biased guard beyond four BEIR 5k `0-24` fixtures to
-   larger local slices before treating it as anything more than a diagnostic
-   scheduler.
-4. Use the source-budget oracle to design a true adaptive source classifier so
-   vector-dominant queries can avoid the BM25-heavy prefill without falling
-   back to symmetric overread.
+3. Treat `source_aware_verify` as a negative/control scheduler until it can
+   produce fast stops. The next useful experiment is not another smaller
+   lexical seed; it is a conditional scheduler that decides when to pay the
+   `3x` lexical seed and when to stay on the stable adaptive path.
+4. Use the source-budget oracle to design that source classifier so
+   vector-dominant or weak-lexical queries can avoid the BM25-heavy prefill
+   without falling back to symmetric overread.

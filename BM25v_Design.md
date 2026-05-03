@@ -1987,9 +1987,14 @@ certificate source.
   vector verification, BM25 tail guard, and incremental fallback machinery, but
   uses a smaller `2x` lexical seed. On the 10k truncated SciDocs q0-24 guard it
   preserves exact coverage, matches `adaptive_stable` source materialization,
-  and reduces exact score evaluations and probe overhead. This makes
-  source-aware verification the better next branch for scheduler work than the
-  unconditional `3x` lexical-biased seed.
+  and reduces exact score evaluations and probe overhead. The broader 5k BEIR
+  q0-24 guard is less favorable: SciFact, FiQA, SciDocs, and Quora remain
+  exact, but the scheduler always falls back through
+  `adaptive_source_axis_stable`, while the older `3x`
+  `lexical_biased_verify` path reaches the verified stop with fewer source rows
+  and fewer score evaluations. The next scheduler should therefore be
+  conditional: use the `3x` lexical seed when the source-budget oracle suggests
+  lexical dominance, otherwise stay on the conservative adaptive path.
 
 ## Open Questions
 
