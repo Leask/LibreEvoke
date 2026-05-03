@@ -131,6 +131,8 @@ PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_source_union_explain);
 #define PSQL_BM25S_BM25V_SOURCE_UNION_STABLE_MIN_MULTIPLIER 2.0f
 #define PSQL_BM25S_BM25V_SOURCE_UNION_LEXICAL_BIASED_BM25_MULTIPLIER \
     3.0f
+#define PSQL_BM25S_BM25V_SOURCE_UNION_SOURCE_AWARE_BM25_MULTIPLIER \
+    2.0f
 #define PSQL_BM25S_BM25V_SOURCE_UNION_LEXICAL_BIASED_VERIFY_VECTOR_MULTIPLIER \
     2.0f
 
@@ -507,6 +509,7 @@ typedef enum psql_bm25s_bm25v_source_union_scheduler
 {
     PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_ADAPTIVE_STABLE,
     PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_LEXICAL_BIASED_VERIFY,
+    PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_VERIFY,
 } psql_bm25s_bm25v_source_union_scheduler;
 
 typedef struct psql_bm25s_bm25v_source_union_state
@@ -6758,13 +6761,20 @@ psql_bm25s_bm25v_source_union_scheduler_parse(const char *name)
             PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_LEXICAL_BIASED_VERIFY
         );
     }
+    if (pg_strcasecmp(name, "source_aware_verify") == 0)
+    {
+        return (
+            PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_VERIFY
+        );
+    }
     ereport(
         ERROR,
         (
             errcode(ERRCODE_INVALID_PARAMETER_VALUE),
             errmsg("unknown BM25v source-union scheduler: %s", name),
             errhint(
-                "Use adaptive_stable or lexical_biased_verify."
+                "Use adaptive_stable, lexical_biased_verify, "
+                "or source_aware_verify."
             )
         )
     );
@@ -14028,7 +14038,8 @@ psql_bm25s_bm25v_index_query_source_union_result(
     double score_source_setup_ms = 0.0;
     double adaptive_ms = 0.0;
     bool use_exact_vector_source;
-    bool lexical_biased_scheduler = false;
+    bool verified_seed_scheduler = false;
+    bool source_aware_scheduler = false;
     bool skip_adaptive_loop = false;
     instr_time phase_start;
     instr_time source_start;
@@ -14084,22 +14095,28 @@ psql_bm25s_bm25v_index_query_source_union_result(
         bm25_weight,
         &query_label_count
     );
-    lexical_biased_scheduler =
+    source_aware_scheduler =
         scheduler ==
-        PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_LEXICAL_BIASED_VERIFY &&
+        PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_VERIFY;
+    verified_seed_scheduler = (
+        scheduler ==
+        PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_LEXICAL_BIASED_VERIFY ||
+        source_aware_scheduler) &&
         bm25_weight > 0.0f &&
         vector_weight > 0.0f &&
         query_term_count > 0;
-    if (lexical_biased_scheduler)
+    if (verified_seed_scheduler)
     {
         current_vector_multiplier = 0.0f;
         current_bm25_multiplier = Max(
             initial_multiplier,
-            PSQL_BM25S_BM25V_SOURCE_UNION_LEXICAL_BIASED_BM25_MULTIPLIER
+            source_aware_scheduler ?
+                PSQL_BM25S_BM25V_SOURCE_UNION_SOURCE_AWARE_BM25_MULTIPLIER :
+                PSQL_BM25S_BM25V_SOURCE_UNION_LEXICAL_BIASED_BM25_MULTIPLIER
         );
         max_multiplier = Max(max_multiplier, current_bm25_multiplier);
     }
-    vector_materialized_source_prefix = lexical_biased_scheduler ?
+    vector_materialized_source_prefix = verified_seed_scheduler ?
         0 :
         psql_bm25s_bm25v_source_prefix_count(
             k,
@@ -14108,7 +14125,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
         );
     bm25_materialized_source_prefix = psql_bm25s_bm25v_source_prefix_count(
         k,
-        lexical_biased_scheduler ?
+        verified_seed_scheduler ?
             current_bm25_multiplier :
             Min(current_bm25_multiplier * growth, max_multiplier),
         UINT64_MAX
@@ -14257,7 +14274,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
         k
     );
     expansions = 1;
-    if (lexical_biased_scheduler)
+    if (verified_seed_scheduler)
     {
         uint64_t required_prefix = psql_bm25s_bm25v_source_prefix_count(
             k,
@@ -14389,7 +14406,8 @@ psql_bm25s_bm25v_index_query_source_union_result(
                 {
                     bm25_bound_skippable_probes++;
                 }
-                stop_reason =
+                stop_reason = source_aware_scheduler ?
+                    "source_aware_vector_bm25_bound_verified" :
                     "lexical_biased_vector_bm25_bound_verified";
                 vector_discarded_probe_score_evaluations +=
                     vector_probe_score_delta;

@@ -1190,6 +1190,91 @@ def assert_index_fused_frontier_query(
             f'{lexical_biased_explain!r}'
         )
 
+    cur.execute(
+        """
+        SELECT doc_id, rank, score
+        FROM psql_bm25s_bm25v_index_query_source_union(
+            'bm25v_index_storage_idx'::regclass,
+            %s::real[],
+            ARRAY['alpha']::text[],
+            ARRAY['title']::text[],
+            ARRAY[1.0]::real[],
+            1.0,
+            1.0,
+            8.0,
+            %s,
+            1.0,
+            16.0,
+            2.0,
+            'source_aware_verify'
+        )
+        ORDER BY rank
+        """,
+        (list(query), k),
+    )
+    source_aware_rows = cur.fetchall()
+    if source_aware_rows != source_union_rows:
+        raise AssertionError(
+            'source-aware source-union changed top-k rows: '
+            f'{source_aware_rows!r} != {source_union_rows!r}'
+        )
+
+    cur.execute(
+        """
+        SELECT
+            result_count,
+            exact_rerank_count,
+            exact_score_evaluations,
+            expansions,
+            final_vector_multiplier,
+            final_bm25_multiplier,
+            stop_reason
+        FROM psql_bm25s_bm25v_index_query_source_union_explain(
+            'bm25v_index_storage_idx'::regclass,
+            %s::real[],
+            ARRAY['alpha']::text[],
+            ARRAY['title']::text[],
+            ARRAY[1.0]::real[],
+            1.0,
+            1.0,
+            8.0,
+            %s,
+            1.0,
+            16.0,
+            2.0,
+            'source_aware_verify'
+        )
+        """,
+        (list(query), k),
+    )
+    source_aware_explain = cur.fetchone()
+    if source_aware_explain is None:
+        raise AssertionError('source-aware source-union explain returned no row')
+    (
+        result_count,
+        exact_rerank_count,
+        exact_score_evaluations,
+        expansions,
+        final_vector_multiplier,
+        final_bm25_multiplier,
+        stop_reason,
+    ) = source_aware_explain
+    if (
+        result_count != k or
+        exact_score_evaluations < exact_rerank_count or
+        expansions < 2 or
+        float(final_vector_multiplier) < 0.0 or
+        float(final_bm25_multiplier) < 2.0 or
+        stop_reason not in {
+            'adaptive_source_axis_stable',
+            'source_aware_vector_bm25_bound_verified',
+        }
+    ):
+        raise AssertionError(
+            'unexpected source-aware source-union explain: '
+            f'{source_aware_explain!r}'
+        )
+
 
 def inspect_pages(cur: psycopg.Cursor[Any]) -> int:
     cur.execute(

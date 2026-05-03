@@ -481,6 +481,12 @@ Completed:
   diagnostic has lower mean latency and probe overhead, but materializes more
   BM25 source-order rows. The next scheduler step should therefore make the
   BM25-heavy seed conditional on source-tail risk rather than unconditional.
+- Add `source_aware_verify`, a smaller-seed source-aware variant of the same
+  verified scheduler family. It uses a `2x` lexical seed, keeps the BM25 tail
+  guard and incremental fallback, and remains opt-in. On the 10k truncated
+  SciDocs q0-24 guard it preserves `25/25` exact coverage, matches
+  `adaptive_stable` materialization, and reduces exact score evaluations and
+  probe overhead versus `adaptive_stable`.
 
 Next:
 

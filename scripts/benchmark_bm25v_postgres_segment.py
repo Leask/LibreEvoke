@@ -284,12 +284,18 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         '--index-source-union-scheduler',
-        choices=('adaptive_stable', 'lexical_biased_verify'),
+        choices=(
+            'adaptive_stable',
+            'lexical_biased_verify',
+            'source_aware_verify',
+        ),
         default='adaptive_stable',
         help=(
             'Source-union scheduler diagnostic mode. adaptive_stable is the '
             'default stable-window path; lexical_biased_verify is an opt-in '
-            'BM25-heavy prototype with vector verification.'
+            'BM25-heavy prototype with vector verification; '
+            'source_aware_verify uses a smaller lexical seed before the same '
+            'verification and adaptive fallback path.'
         ),
     )
     parser.add_argument(

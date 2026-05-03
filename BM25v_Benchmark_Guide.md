@@ -1527,6 +1527,19 @@ Recommended deliverables:
     an opt-in scheduler diagnostic, not the production default, because the
     next target is to keep the lower probe overhead while reducing the extra
     BM25 materialization.
+87. Source-aware verification scheduler diagnostic: the PostgreSQL source-union
+    API and harness now accept `--index-source-union-scheduler
+    source_aware_verify`. This mode uses the same verification and fallback
+    rules as `lexical_biased_verify`, but starts from a smaller `2x` lexical
+    seed. On the same 10k truncated SciDocs q0-24 guard it preserves `25/25`
+    exact and full-oracle exact coverage, matches `adaptive_stable` source
+    materialization (`42.4` mean actual source prefix and `44.8` mean BM25
+    source-order rows), and lowers exact score evaluations to about `0.90x`
+    adaptive and probe overhead to about `0.80x` adaptive. Mean latency is about
+    `0.92x` adaptive on this noisy local run. This is the current best
+    scheduler diagnostic because it removes most of the unconditional
+    BM25-heavy materialization cost while preserving the lower probe count
+    direction.
 
 The first benchmark should prove:
 

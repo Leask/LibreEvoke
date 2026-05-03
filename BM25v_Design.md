@@ -1983,6 +1983,13 @@ certificate source.
   without always paying the BM25-heavy seed. Latency is still workload- and
   noise-sensitive, so this remains a correctness-preserving scheduler diagnostic
   rather than a production default.
+- Add `source_aware_verify` as the first source-aware variant. It keeps the same
+  vector verification, BM25 tail guard, and incremental fallback machinery, but
+  uses a smaller `2x` lexical seed. On the 10k truncated SciDocs q0-24 guard it
+  preserves exact coverage, matches `adaptive_stable` source materialization,
+  and reduces exact score evaluations and probe overhead. This makes
+  source-aware verification the better next branch for scheduler work than the
+  unconditional `3x` lexical-biased seed.
 
 ## Open Questions
 
