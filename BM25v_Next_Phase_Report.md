@@ -647,6 +647,34 @@ Completed:
   is now `0/125` on this guard. The targeted 5-query pressure guard is also
   `25/25` exact/full-oracle exact and uses direct/promoted/half/ladder stops
   `16/7/1/1`.
+- Run a focused 10x stability check for the two newly introduced certificates.
+  Quora 5k q22, the small-vector-cover case, used
+  `source_aware_half_vector_bm25_bound_verified` in all `10/10` runs with
+  `0` adaptive fallbacks; mean latency was `2.467ms` (`2.077ms` to `3.231ms`),
+  exact score evaluations were fixed at `40`, and source-prefix sum was fixed
+  at `25`. SciDocs10k-trunc1536 q11, the long lexical-tail case, used
+  `source_aware_ladder_vector_bm25_bound_verified` in all `10/10` runs with
+  `0` adaptive fallbacks; mean latency was `4.053ms` (`3.074ms` to `5.931ms`),
+  exact score evaluations were fixed at `59`, and source-prefix sum was fixed
+  at `40`. A broader two-fixture q0-24 x10 run was intentionally stopped after
+  it became clear that the wrapper rebuilds per-query work and would take hours;
+  the focused 10x run is the right regression slice for these two certificates.
+- Refactor repeated BM25 source-order materialization into
+  `psql_bm25s_bm25v_ensure_bm25_source_order_prefix()`. This keeps the
+  `source_aware_verify` behavior unchanged but removes duplicated free/rebuild
+  and timing logic from the seed, half-vector, promoted, ladder, and adaptive
+  paths. Post-refactor smoke plus Quora q22 and SciDocs10k q11 guards confirmed
+  the same exact/full-oracle exact results and the same half-vector/ladder stop
+  reasons.
+- Run a post-refactor targeted guard across all current local fixtures
+  (`scifact5k`, `fiqa5k`, `scidocs5k`, `quora5k`, and
+  `scidocs10k-trunc1536`) for q4/q11/q17/q20/q22. The run stayed `25/25`
+  exact and full-oracle exact. Stop reasons were `16`
+  `source_aware_vector_bm25_bound_verified`, `7`
+  `source_aware_promoted_vector_bm25_bound_verified`, `1`
+  `source_aware_half_vector_bm25_bound_verified`, and `1`
+  `source_aware_ladder_vector_bm25_bound_verified`, so the refactor preserved
+  the newly added certificate coverage.
 
 Next:
 

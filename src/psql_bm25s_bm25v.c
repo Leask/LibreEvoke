@@ -9844,6 +9844,50 @@ psql_bm25s_bm25v_build_bm25_source_order(
 }
 
 static void
+psql_bm25s_bm25v_ensure_bm25_source_order_prefix(
+    psql_bm25s_bm25v_score_source *source,
+    const uint8_t *doc_ids,
+    uint64_t required_prefix,
+    psql_bm25s_bm25v_source_order_item **bm25_order,
+    uint64_t *bm25_source_count,
+    uint64_t *bm25_order_count,
+    uint64_t *bm25_touched_rows,
+    double *bm25_source_ms,
+    bool collect_timing
+)
+{
+    instr_time source_start;
+
+    if (*bm25_order_count >= *bm25_source_count ||
+        required_prefix <= *bm25_order_count)
+    {
+        return;
+    }
+    if (*bm25_order != NULL)
+    {
+        pfree(*bm25_order);
+        *bm25_order = NULL;
+    }
+    if (collect_timing)
+    {
+        INSTR_TIME_SET_CURRENT(source_start);
+    }
+    *bm25_order = psql_bm25s_bm25v_build_bm25_source_order(
+        source,
+        doc_ids,
+        required_prefix,
+        bm25_source_count,
+        bm25_order_count
+    );
+    *bm25_touched_rows = source->lexical_row_touched_rows != NULL ?
+        source->lexical_row_touched_row_count : *bm25_source_count;
+    if (collect_timing)
+    {
+        *bm25_source_ms += psql_bm25s_bm25v_elapsed_ms(source_start);
+    }
+}
+
+static void
 psql_bm25s_bm25v_source_union_probe_free(
     psql_bm25s_bm25v_source_union_probe *probe
 )
@@ -14777,32 +14821,17 @@ psql_bm25s_bm25v_index_query_source_union_result(
                     );
                 uint64_t before_bound_score_evaluations;
 
-                if (bm25_order_count < bm25_source_count &&
-                    required_bm25_prefix > bm25_order_count)
-                {
-                    if (bm25_order != NULL)
-                    {
-                        pfree(bm25_order);
-                        bm25_order = NULL;
-                    }
-                    if (collect_timing)
-                    {
-                        INSTR_TIME_SET_CURRENT(source_start);
-                    }
-                    bm25_order = psql_bm25s_bm25v_build_bm25_source_order(
-                        &score_source,
-                        doc_ids,
-                        required_bm25_prefix,
-                        &bm25_source_count,
-                        &bm25_order_count
-                    );
-                    bm25_touched_rows =
-                        score_source.lexical_row_touched_rows != NULL ?
-                        score_source.lexical_row_touched_row_count :
-                        bm25_source_count;
-                    bm25_source_ms += collect_timing ?
-                        psql_bm25s_bm25v_elapsed_ms(source_start) : 0.0;
-                }
+                psql_bm25s_bm25v_ensure_bm25_source_order_prefix(
+                    &score_source,
+                    doc_ids,
+                    required_bm25_prefix,
+                    &bm25_order,
+                    &bm25_source_count,
+                    &bm25_order_count,
+                    &bm25_touched_rows,
+                    &bm25_source_ms,
+                    collect_timing
+                );
                 verify_bm25_prefix =
                     psql_bm25s_bm25v_source_prefix_count(
                         k,
@@ -14902,34 +14931,17 @@ psql_bm25s_bm25v_index_query_source_union_result(
                             );
                         uint64_t before_bound_score_evaluations;
 
-                        if (bm25_order_count < bm25_source_count &&
-                            required_bm25_prefix > bm25_order_count)
-                        {
-                            if (bm25_order != NULL)
-                            {
-                                pfree(bm25_order);
-                                bm25_order = NULL;
-                            }
-                            if (collect_timing)
-                            {
-                                INSTR_TIME_SET_CURRENT(source_start);
-                            }
-                            bm25_order =
-                                psql_bm25s_bm25v_build_bm25_source_order(
-                                    &score_source,
-                                    doc_ids,
-                                    required_bm25_prefix,
-                                    &bm25_source_count,
-                                    &bm25_order_count
-                                );
-                            bm25_touched_rows =
-                                score_source.lexical_row_touched_rows != NULL ?
-                                score_source.lexical_row_touched_row_count :
-                                bm25_source_count;
-                            bm25_source_ms += collect_timing ?
-                                psql_bm25s_bm25v_elapsed_ms(source_start) :
-                                0.0;
-                        }
+                        psql_bm25s_bm25v_ensure_bm25_source_order_prefix(
+                            &score_source,
+                            doc_ids,
+                            required_bm25_prefix,
+                            &bm25_order,
+                            &bm25_source_count,
+                            &bm25_order_count,
+                            &bm25_touched_rows,
+                            &bm25_source_ms,
+                            collect_timing
+                        );
                         verify_bm25_prefix =
                             psql_bm25s_bm25v_source_prefix_count(
                                 k,
@@ -15049,33 +15061,17 @@ psql_bm25s_bm25v_index_query_source_union_result(
                     psql_bm25s_bm25v_source_union_probe *promoted_final_probe;
                     psql_bm25s_bm25v_source_union_probe *promoted_vector_probe;
 
-                    if (bm25_order_count < bm25_source_count &&
-                        promoted_bm25_prefix > bm25_order_count)
-                    {
-                        if (bm25_order != NULL)
-                        {
-                            pfree(bm25_order);
-                            bm25_order = NULL;
-                        }
-                        if (collect_timing)
-                        {
-                            INSTR_TIME_SET_CURRENT(source_start);
-                        }
-                        bm25_order =
-                            psql_bm25s_bm25v_build_bm25_source_order(
-                                &score_source,
-                                doc_ids,
-                                promoted_bm25_prefix,
-                                &bm25_source_count,
-                                &bm25_order_count
-                            );
-                        bm25_touched_rows =
-                            score_source.lexical_row_touched_rows != NULL ?
-                            score_source.lexical_row_touched_row_count :
-                            bm25_source_count;
-                        bm25_source_ms += collect_timing ?
-                            psql_bm25s_bm25v_elapsed_ms(source_start) : 0.0;
-                    }
+                    psql_bm25s_bm25v_ensure_bm25_source_order_prefix(
+                        &score_source,
+                        doc_ids,
+                        promoted_bm25_prefix,
+                        &bm25_order,
+                        &bm25_source_count,
+                        &bm25_order_count,
+                        &bm25_touched_rows,
+                        &bm25_source_ms,
+                        collect_timing
+                    );
                     promoted_bm25_prefix =
                         psql_bm25s_bm25v_source_prefix_count(
                             k,
@@ -15143,34 +15139,17 @@ psql_bm25s_bm25v_index_query_source_union_result(
                             );
                         uint64_t before_bound_score_evaluations;
 
-                        if (bm25_order_count < bm25_source_count &&
-                            required_bm25_prefix > bm25_order_count)
-                        {
-                            if (bm25_order != NULL)
-                            {
-                                pfree(bm25_order);
-                                bm25_order = NULL;
-                            }
-                            if (collect_timing)
-                            {
-                                INSTR_TIME_SET_CURRENT(source_start);
-                            }
-                            bm25_order =
-                                psql_bm25s_bm25v_build_bm25_source_order(
-                                    &score_source,
-                                    doc_ids,
-                                    required_bm25_prefix,
-                                    &bm25_source_count,
-                                    &bm25_order_count
-                                );
-                            bm25_touched_rows =
-                                score_source.lexical_row_touched_rows != NULL ?
-                                score_source.lexical_row_touched_row_count :
-                                bm25_source_count;
-                            bm25_source_ms += collect_timing ?
-                                psql_bm25s_bm25v_elapsed_ms(source_start) :
-                                0.0;
-                        }
+                        psql_bm25s_bm25v_ensure_bm25_source_order_prefix(
+                            &score_source,
+                            doc_ids,
+                            required_bm25_prefix,
+                            &bm25_order,
+                            &bm25_source_count,
+                            &bm25_order_count,
+                            &bm25_touched_rows,
+                            &bm25_source_ms,
+                            collect_timing
+                        );
                         verify_bm25_prefix =
                             psql_bm25s_bm25v_source_prefix_count(
                                 k,
@@ -15257,35 +15236,17 @@ psql_bm25s_bm25v_index_query_source_union_result(
                                 *ladder_vector_probe;
                             bool ladder_tail_skippable;
 
-                            if (bm25_order_count < bm25_source_count &&
-                                ladder_bm25_prefix > bm25_order_count)
-                            {
-                                if (bm25_order != NULL)
-                                {
-                                    pfree(bm25_order);
-                                    bm25_order = NULL;
-                                }
-                                if (collect_timing)
-                                {
-                                    INSTR_TIME_SET_CURRENT(source_start);
-                                }
-                                bm25_order =
-                                    psql_bm25s_bm25v_build_bm25_source_order(
-                                        &score_source,
-                                        doc_ids,
-                                        ladder_bm25_prefix,
-                                        &bm25_source_count,
-                                        &bm25_order_count
-                                    );
-                                bm25_touched_rows =
-                                    score_source.lexical_row_touched_rows !=
-                                    NULL ?
-                                    score_source.lexical_row_touched_row_count :
-                                    bm25_source_count;
-                                bm25_source_ms += collect_timing ?
-                                    psql_bm25s_bm25v_elapsed_ms(source_start) :
-                                    0.0;
-                            }
+                            psql_bm25s_bm25v_ensure_bm25_source_order_prefix(
+                                &score_source,
+                                doc_ids,
+                                ladder_bm25_prefix,
+                                &bm25_order,
+                                &bm25_source_count,
+                                &bm25_order_count,
+                                &bm25_touched_rows,
+                                &bm25_source_ms,
+                                collect_timing
+                            );
                             ladder_bm25_prefix =
                                 psql_bm25s_bm25v_source_prefix_count(
                                     k,
@@ -15358,37 +15319,17 @@ psql_bm25s_bm25v_index_query_source_union_result(
                                     );
                                 uint64_t before_bound_score_evaluations;
 
-                                if (bm25_order_count < bm25_source_count &&
-                                    required_bm25_prefix > bm25_order_count)
-                                {
-                                    if (bm25_order != NULL)
-                                    {
-                                        pfree(bm25_order);
-                                        bm25_order = NULL;
-                                    }
-                                    if (collect_timing)
-                                    {
-                                        INSTR_TIME_SET_CURRENT(source_start);
-                                    }
-                                    bm25_order =
-                                        psql_bm25s_bm25v_build_bm25_source_order(
-                                            &score_source,
-                                            doc_ids,
-                                            required_bm25_prefix,
-                                            &bm25_source_count,
-                                            &bm25_order_count
-                                        );
-                                    bm25_touched_rows =
-                                        score_source.lexical_row_touched_rows !=
-                                        NULL ?
-                                        score_source.lexical_row_touched_row_count :
-                                        bm25_source_count;
-                                    bm25_source_ms += collect_timing ?
-                                        psql_bm25s_bm25v_elapsed_ms(
-                                            source_start
-                                        ) :
-                                        0.0;
-                                }
+                                psql_bm25s_bm25v_ensure_bm25_source_order_prefix(
+                                    &score_source,
+                                    doc_ids,
+                                    required_bm25_prefix,
+                                    &bm25_order,
+                                    &bm25_source_count,
+                                    &bm25_order_count,
+                                    &bm25_touched_rows,
+                                    &bm25_source_ms,
+                                    collect_timing
+                                );
                                 ladder_verify_prefix =
                                     psql_bm25s_bm25v_source_prefix_count(
                                         k,
@@ -15654,32 +15595,19 @@ psql_bm25s_bm25v_index_query_source_union_result(
             uint64_t before_probe_score_evaluations;
             bool bm25_bound_skippable;
 
-            if (bm25_weight > 0.0f &&
-                bm25_order_count < bm25_source_count &&
-                required_prefix > bm25_order_count)
+            if (bm25_weight > 0.0f)
             {
-                if (bm25_order != NULL)
-                {
-                    pfree(bm25_order);
-                    bm25_order = NULL;
-                }
-                if (collect_timing)
-                {
-                    INSTR_TIME_SET_CURRENT(source_start);
-                }
-                bm25_order = psql_bm25s_bm25v_build_bm25_source_order(
+                psql_bm25s_bm25v_ensure_bm25_source_order_prefix(
                     &score_source,
                     doc_ids,
                     required_prefix,
+                    &bm25_order,
                     &bm25_source_count,
-                    &bm25_order_count
+                    &bm25_order_count,
+                    &bm25_touched_rows,
+                    &bm25_source_ms,
+                    collect_timing
                 );
-                bm25_touched_rows =
-                    score_source.lexical_row_touched_rows != NULL ?
-                    score_source.lexical_row_touched_row_count :
-                    bm25_source_count;
-                bm25_source_ms += collect_timing ?
-                    psql_bm25s_bm25v_elapsed_ms(source_start) : 0.0;
             }
             before_probe_score_evaluations = score_evaluations;
             bm25_bound_skippable =
