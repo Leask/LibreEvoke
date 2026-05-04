@@ -483,6 +483,12 @@ typedef struct psql_bm25s_bm25v_source_union_result
     uint64_t bm25_probe_score_evaluations;
     uint64_t bm25_bound_skippable_probes;
     uint64_t bm25_bound_skippable_score_evaluations;
+    uint64_t bm25_bound_tail_rows;
+    uint64_t bm25_bound_cheap_safe_rows;
+    uint64_t bm25_bound_cheap_threat_rows;
+    uint64_t bm25_bound_vector_safe_rows;
+    uint64_t bm25_bound_exact_safe_rows;
+    uint64_t bm25_bound_exact_threat_rows;
     uint64_t vector_discarded_probe_score_evaluations;
     uint64_t bm25_discarded_probe_score_evaluations;
     uint64_t expansions;
@@ -543,6 +549,7 @@ typedef struct psql_bm25s_bm25v_score_source
     uint64_t score_count;
     uint64_t scores_global_offset;
     uint64_t codes_offset;
+    uint64_t errors_offset;
     uint64_t full_vector_global_offset;
     uint64_t full_vector_bytes;
     uint64_t full_vector_bytes_per_record;
@@ -8008,6 +8015,7 @@ psql_bm25s_bm25v_score_source_init_vector_l2(
     source->directory = directory;
     source->score_count = segment->base_records;
     source->codes_offset = segment->codes_offset;
+    source->errors_offset = segment->errors_offset;
     source->dimensions = segment->dimensions;
     source->code_bytes_per_record = segment->code_bytes_per_record;
     source->vector_weight = vector_weight;
@@ -8938,6 +8946,82 @@ psql_bm25s_bm25v_score_source_lookup_vector_l2(
         psql_bm25s_bm25v_fixed_vector_norm_l2(distance);
 }
 
+static float
+psql_bm25s_bm25v_score_source_vector_upper_l2(
+    psql_bm25s_bm25v_score_source *source,
+    uint64_t row
+)
+{
+    uint64_t row_bytes;
+    uint64_t code_offset;
+    uint64_t error_bytes_offset;
+    uint8_t error_bytes[sizeof(float)];
+    float error;
+    float approx;
+    float lower;
+
+    if (source->vector_weight == 0.0f)
+    {
+        return 0.0f;
+    }
+    if (source->kind != PSQL_BM25S_BM25V_SCORE_SOURCE_VECTOR_L2 &&
+        source->kind != PSQL_BM25S_BM25V_SCORE_SOURCE_LEXICAL_ROW_VECTOR)
+    {
+        return source->vector_weight;
+    }
+    if (row >= source->score_count)
+    {
+        ereport(ERROR, (errmsg("BM25v vector upper row is out of range")));
+    }
+    if (!psql_bm25s_bm25v_mul_u64(
+            row,
+            source->code_bytes_per_record,
+            &row_bytes) ||
+        !psql_bm25s_bm25v_add_u64(source->codes_offset, row_bytes,
+            &code_offset) ||
+        !psql_bm25s_bm25v_mul_u64(row, sizeof(float), &error_bytes_offset) ||
+        !psql_bm25s_bm25v_add_u64(
+            source->errors_offset,
+            error_bytes_offset,
+            &error_bytes_offset))
+    {
+        ereport(ERROR, (errmsg("BM25v vector upper range overflows")));
+    }
+    psql_bm25s_bm25v_read_index_range(
+        source->indexRelation,
+        source->directory,
+        error_bytes_offset,
+        sizeof(error_bytes),
+        error_bytes
+    );
+    error = psql_bm25s_bm25v_read_f32_le(error_bytes);
+    if (!isfinite(error) || error < 0.0f)
+    {
+        ereport(ERROR, (errmsg("BM25v vector upper error is invalid")));
+    }
+    psql_bm25s_bm25v_read_index_range(
+        source->indexRelation,
+        source->directory,
+        code_offset,
+        source->code_bytes_per_record,
+        source->row_code
+    );
+    approx = psql_bm25s_bm25v_l2_code(
+        source->row_code,
+        source->mins,
+        source->steps,
+        source->query,
+        source->dimensions
+    );
+    lower = approx - error;
+    if (lower < 0.0f)
+    {
+        lower = 0.0f;
+    }
+    return source->vector_weight *
+        psql_bm25s_bm25v_fixed_vector_norm_l2(lower);
+}
+
 static float *
 psql_bm25s_bm25v_score_source_try_batch_vector_leaf(
     psql_bm25s_bm25v_score_source *source,
@@ -9599,7 +9683,13 @@ psql_bm25s_bm25v_source_union_bm25_bound_skippable(
     float threshold,
     bool *score_seen,
     float *score_cache,
-    uint64_t *score_evaluations
+    uint64_t *score_evaluations,
+    uint64_t *tail_rows,
+    uint64_t *cheap_safe_rows,
+    uint64_t *cheap_threat_rows,
+    uint64_t *vector_safe_rows,
+    uint64_t *exact_safe_rows,
+    uint64_t *exact_threat_rows
 )
 {
     float vector_upper;
@@ -9622,6 +9712,7 @@ psql_bm25s_bm25v_source_union_bm25_bound_skippable(
 
     for (uint64_t index = old_count; index < new_count; index++)
     {
+        uint64_t remaining_tail_rows = new_count - index;
         float lexical_upper = score_source->bm25_weight *
             psql_bm25s_bm25v_fixed_bm25_norm(
                 bm25_order[index].value,
@@ -9640,31 +9731,88 @@ psql_bm25s_bm25v_source_union_bm25_bound_skippable(
              * positive values, so the rest of this lexical tail cannot beat
              * the same threshold under the same max-vector upper bound.
              */
+            if (tail_rows != NULL)
+            {
+                *tail_rows += remaining_tail_rows;
+            }
+            if (cheap_safe_rows != NULL)
+            {
+                *cheap_safe_rows += remaining_tail_rows;
+            }
             return true;
         }
         if (fused_upper >= threshold)
         {
             uint64_t row = bm25_order[index].row;
+            float row_vector_upper;
             float exact_score;
 
+            if (cheap_threat_rows != NULL)
+            {
+                (*cheap_threat_rows)++;
+            }
+            if (tail_rows != NULL)
+            {
+                (*tail_rows)++;
+            }
             if (score_seen == NULL || score_cache == NULL ||
                 score_evaluations == NULL || row >= score_source->score_count)
             {
                 return false;
             }
-            if (!score_seen[row])
+            if (score_seen[row])
             {
-                score_cache[row] = psql_bm25s_bm25v_score_source_lookup(
+                exact_score = score_cache[row];
+                if (!isfinite(exact_score) || exact_score >= threshold)
+                {
+                    if (exact_threat_rows != NULL)
+                    {
+                        (*exact_threat_rows)++;
+                    }
+                    return false;
+                }
+                if (exact_safe_rows != NULL)
+                {
+                    (*exact_safe_rows)++;
+                }
+                continue;
+            }
+            row_vector_upper =
+                psql_bm25s_bm25v_score_source_vector_upper_l2(
                     score_source,
                     row
                 );
-                score_seen[row] = true;
-                (*score_evaluations)++;
+            fused_upper = lexical_upper + row_vector_upper;
+            if (!isfinite(fused_upper))
+            {
+                return false;
             }
+            if (fused_upper < threshold)
+            {
+                if (vector_safe_rows != NULL)
+                {
+                    (*vector_safe_rows)++;
+                }
+                continue;
+            }
+            score_cache[row] = psql_bm25s_bm25v_score_source_lookup(
+                score_source,
+                row
+            );
+            score_seen[row] = true;
+            (*score_evaluations)++;
             exact_score = score_cache[row];
             if (!isfinite(exact_score) || exact_score >= threshold)
             {
+                if (exact_threat_rows != NULL)
+                {
+                    (*exact_threat_rows)++;
+                }
                 return false;
+            }
+            if (exact_safe_rows != NULL)
+            {
+                (*exact_safe_rows)++;
             }
         }
     }
@@ -14063,6 +14211,12 @@ psql_bm25s_bm25v_index_query_source_union_result(
     uint64_t bm25_probe_score_evaluations = 0;
     uint64_t bm25_bound_skippable_probes = 0;
     uint64_t bm25_bound_skippable_score_evaluations = 0;
+    uint64_t bm25_bound_tail_rows = 0;
+    uint64_t bm25_bound_cheap_safe_rows = 0;
+    uint64_t bm25_bound_cheap_threat_rows = 0;
+    uint64_t bm25_bound_vector_safe_rows = 0;
+    uint64_t bm25_bound_exact_safe_rows = 0;
+    uint64_t bm25_bound_exact_threat_rows = 0;
     uint64_t vector_discarded_probe_score_evaluations = 0;
     uint64_t bm25_discarded_probe_score_evaluations = 0;
     uint64_t expansions = 0;
@@ -14439,7 +14593,13 @@ psql_bm25s_bm25v_index_query_source_union_result(
                         final_probe->threshold,
                         score_seen,
                         score_cache,
-                        &score_evaluations
+                        &score_evaluations,
+                        &bm25_bound_tail_rows,
+                        &bm25_bound_cheap_safe_rows,
+                        &bm25_bound_cheap_threat_rows,
+                        &bm25_bound_vector_safe_rows,
+                        &bm25_bound_exact_safe_rows,
+                        &bm25_bound_exact_threat_rows
                     );
                 if (bm25_tail_skippable)
                 {
@@ -14634,7 +14794,13 @@ psql_bm25s_bm25v_index_query_source_union_result(
                     final_probe->threshold,
                     score_seen,
                     score_cache,
-                    &score_evaluations
+                    &score_evaluations,
+                    &bm25_bound_tail_rows,
+                    &bm25_bound_cheap_safe_rows,
+                    &bm25_bound_cheap_threat_rows,
+                    &bm25_bound_vector_safe_rows,
+                    &bm25_bound_exact_safe_rows,
+                    &bm25_bound_exact_threat_rows
                 );
             if (bm25_bound_skippable)
             {
@@ -14753,6 +14919,12 @@ psql_bm25s_bm25v_index_query_source_union_result(
     result->bm25_bound_skippable_probes = bm25_bound_skippable_probes;
     result->bm25_bound_skippable_score_evaluations =
         bm25_bound_skippable_score_evaluations;
+    result->bm25_bound_tail_rows = bm25_bound_tail_rows;
+    result->bm25_bound_cheap_safe_rows = bm25_bound_cheap_safe_rows;
+    result->bm25_bound_cheap_threat_rows = bm25_bound_cheap_threat_rows;
+    result->bm25_bound_vector_safe_rows = bm25_bound_vector_safe_rows;
+    result->bm25_bound_exact_safe_rows = bm25_bound_exact_safe_rows;
+    result->bm25_bound_exact_threat_rows = bm25_bound_exact_threat_rows;
     result->vector_discarded_probe_score_evaluations =
         vector_discarded_probe_score_evaluations;
     result->bm25_discarded_probe_score_evaluations =
@@ -14971,8 +15143,8 @@ psql_bm25s_bm25v_index_query_source_union_explain(PG_FUNCTION_ARGS)
     state = funcctx->user_fctx;
     if (!state->returned)
     {
-        Datum values[42];
-        bool nulls[42] = {false};
+        Datum values[48];
+        bool nulls[48] = {false};
         HeapTuple tuple;
         psql_bm25s_bm25v_source_union_result *result = &state->result;
 
@@ -15106,6 +15278,30 @@ psql_bm25s_bm25v_index_query_source_union_explain(PG_FUNCTION_ARGS)
         values[41] = Int64GetDatum(psql_bm25s_bm25v_i64(
             result->bm25_discarded_probe_score_evaluations,
             "bm25_discarded_probe_score_evaluations"
+        ));
+        values[42] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->bm25_bound_tail_rows,
+            "bm25_bound_tail_rows"
+        ));
+        values[43] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->bm25_bound_cheap_safe_rows,
+            "bm25_bound_cheap_safe_rows"
+        ));
+        values[44] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->bm25_bound_cheap_threat_rows,
+            "bm25_bound_cheap_threat_rows"
+        ));
+        values[45] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->bm25_bound_vector_safe_rows,
+            "bm25_bound_vector_safe_rows"
+        ));
+        values[46] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->bm25_bound_exact_safe_rows,
+            "bm25_bound_exact_safe_rows"
+        ));
+        values[47] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->bm25_bound_exact_threat_rows,
+            "bm25_bound_exact_threat_rows"
         ));
 
         state->returned = true;

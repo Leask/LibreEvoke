@@ -1583,6 +1583,26 @@ Recommended deliverables:
     publishing partial files. The throttled/truncated path produced `5000`
     docs and `100` queries for each workload and is the recommended local
     preparation profile for similar BEIR+BGE-M3 medium fixtures.
+92. BM25-tail guard diagnostics: the source-union explain path now reports
+    `bm25_bound_tail_rows`, `bm25_bound_cheap_safe_rows`,
+    `bm25_bound_cheap_threat_rows`, `bm25_bound_vector_safe_rows`,
+    `bm25_bound_exact_safe_rows`, and `bm25_bound_exact_threat_rows`. The first
+    diagnostic run on Quora+BGE-M3 5k q0-24 showed that the cheap max-vector
+    upper was too loose: mean tail rows `22.04`, cheap-safe rows `0.0`,
+    cheap-threat rows `22.04`, exact-safe rows `21.68`, and exact-threat rows
+    `0.36`.
+93. Row-specific vector upper guard: the BM25-tail guard now uses the existing
+    scalar quantized code plus each row's stored vector error to compute a safe
+    upper bound on that row's vector score before falling back to full exact
+    scoring. This does not use approximate PQ source order as a correctness
+    certificate. On Quora+BGE-M3 5k q0-24, the result remains `25/25`
+    exact/full-oracle exact with the same stop split (`19/25` fast stops and
+    `6/25` adaptive fallbacks), while mean exact score evaluations drop from
+    `63.72` to `43.96`. The new diagnostic split is mean tail rows `22.04`,
+    vector-safe rows `20.64`, exact-safe rows `1.04`, and exact-threat rows
+    `0.36`. The local cached 5k mean latency is still noisy and not a clean win
+    yet, so the next benchmark target is reducing row-upper read overhead with
+    batching, coalescing, or a small cache.
 
 The first benchmark should prove:
 

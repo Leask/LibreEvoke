@@ -527,16 +527,38 @@ Completed:
   monotonic for positive values, but the FiQA 500 q0-24 measurement is
   unchanged (`17.56` tail score evaluations before and after). The cost is
   therefore not loop overhead; it comes from the loose max-vector upper bound.
+- Add explicit BM25-tail guard diagnostics to the source-union explain path.
+  This does not change scheduler behavior; it only reports how many BM25-tail
+  rows were ruled out by the cheap lexical-plus-max-vector upper, how many
+  still required exact scoring, and how many exact scores actually threatened
+  the current threshold. On Quora+BGE-M3 5k q0-24, the guard remains
+  `25/25` exact and full-oracle exact. The new counters show mean tail rows
+  `22.04`, cheap-safe rows `0.0`, cheap-threat rows `22.04`, exact-safe rows
+  `21.68`, and exact-threat rows `0.36`. This confirms the current bottleneck:
+  the max-vector upper is safe but too loose, so almost every checked BM25 tail
+  row reaches exact scoring and almost all of those exact checks prove safe.
+- Add a safe row-specific vector upper between the cheap max-vector bound and
+  the full exact score lookup. The implementation uses existing scalar
+  quantized code plus the per-row vector error bound to compute a conservative
+  lower bound on the row's true vector distance, then converts that lower
+  distance into an upper bound on the normalized vector score. It does not use
+  approximate PQ source order as a certificate. On Quora+BGE-M3 5k q0-24, this
+  keeps `25/25` exact and full-oracle exact coverage, preserves the same stop
+  split (`19/25` fast stops, `6/25` adaptive), and reduces mean exact score
+  evaluations from `63.72` to `43.96`. The guard now proves about `20.64`
+  tail rows per query safe through row-specific vector uppers, leaving only
+  about `1.04` exact-safe rows and `0.36` exact-threat rows. The local mean
+  latency is still noisy and not yet a win on this 5k cached workload, so the
+  next optimization target is batching or caching row-upper code/error reads.
 
 Next:
 
 1. Use `scripts/test_bm25v_source_aware_guard.py` as the regression target for
    every C source-union scheduler iteration.
-2. Reduce the exact tail-check cost with a row-specific safe vector upper
-   bound. The current certificate is correct and much tighter in source rows,
-   but still spends about `19`-`21` extra exact score evaluations on
-   source-aware q0-24 guards because `vector_weight` is the only safe vector
-   upper bound for BM25 tail rows.
+2. Reduce the row-upper overhead. The current row-specific upper is correct and
+   lowers exact score evaluations, but it performs small random code/error
+   reads. The next implementation should batch, coalesce, or cache those reads
+   before promoting the path as a latency optimization.
 3. Use Quora 5k as the pressure workload when validating the next scheduler
    change, because it has the lowest fast-stop count and highest source-prefix
    sum in the current guard set.

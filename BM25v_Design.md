@@ -2003,7 +2003,18 @@ certificate source.
   sum (`26.4`). The next design step is no longer another fixed seed or
   classifier; it is to reduce the bounded exact tail-check cost by replacing
   the loose `vector_weight` max-vector bound with a row-specific safe vector
-  upper.
+  upper. A follow-up Quora 5k diagnostic confirmed the shape of the problem:
+  the BM25-tail guard saw mean tail rows `22.04`, cheap-safe rows `0.0`,
+  cheap-threat rows `22.04`, exact-safe rows `21.68`, and exact-threat rows
+  `0.36`. Existing PQ/LUT vector source order is approximate, so it cannot be
+  reused as a safe row-level upper. The first safe row-specific upper now uses
+  existing scalar quantized code plus the stored per-row vector error bound to
+  derive a conservative vector-score upper before full exact scoring. On Quora
+  5k q0-24 this keeps exact/full-oracle exact coverage, reduces mean exact
+  score evaluations from `63.72` to `43.96`, and proves about `20.64` tail rows
+  per query safe through the row-vector upper. The remaining engineering issue
+  is read overhead: the current implementation does small code/error reads, so
+  batching or caching that upper path is the next latency-focused step.
 
 ## Open Questions
 

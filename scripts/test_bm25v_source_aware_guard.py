@@ -275,6 +275,20 @@ def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
                         'mean_bm25_bound_skippable_score_evaluations'
                     )
                 ),
+                'mean_bm25_bound_cheap_threat_rows': (
+                    result['summary'].get(
+                        'mean_bm25_bound_cheap_threat_rows'
+                    )
+                ),
+                'mean_bm25_bound_vector_safe_rows': (
+                    result['summary'].get('mean_bm25_bound_vector_safe_rows')
+                ),
+                'mean_bm25_bound_exact_safe_rows': (
+                    result['summary'].get('mean_bm25_bound_exact_safe_rows')
+                ),
+                'mean_bm25_bound_exact_threat_rows': (
+                    result['summary'].get('mean_bm25_bound_exact_threat_rows')
+                ),
                 'mean_exact_score_evaluations': (
                     result['summary'].get('mean_exact_score_evaluations')
                 ),

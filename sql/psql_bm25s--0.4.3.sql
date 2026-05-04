@@ -848,7 +848,13 @@ RETURNS TABLE(
     score_source_payload_cache_hits int8,
     score_source_payload_cache_misses int8,
     vector_discarded_probe_score_evaluations int8,
-    bm25_discarded_probe_score_evaluations int8
+    bm25_discarded_probe_score_evaluations int8,
+    bm25_bound_tail_rows int8,
+    bm25_bound_cheap_safe_rows int8,
+    bm25_bound_cheap_threat_rows int8,
+    bm25_bound_vector_safe_rows int8,
+    bm25_bound_exact_safe_rows int8,
+    bm25_bound_exact_threat_rows int8
 )
 AS 'MODULE_PATHNAME',
    'psql_bm25s_bm25v_index_query_source_union_explain'

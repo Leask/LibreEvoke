@@ -2444,6 +2444,13 @@ def source_union_summary(
         summary['bm25_discarded_probe_score_evaluations'] = (
             int(explain[41]) if len(explain) >= 42 else 0
         )
+        if len(explain) >= 48:
+            summary['bm25_bound_tail_rows'] = int(explain[42])
+            summary['bm25_bound_cheap_safe_rows'] = int(explain[43])
+            summary['bm25_bound_cheap_threat_rows'] = int(explain[44])
+            summary['bm25_bound_vector_safe_rows'] = int(explain[45])
+            summary['bm25_bound_exact_safe_rows'] = int(explain[46])
+            summary['bm25_bound_exact_threat_rows'] = int(explain[47])
         return summary
     if len(explain) >= 24:
         vector_candidate_offset = 13
