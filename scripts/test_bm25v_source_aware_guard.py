@@ -378,6 +378,42 @@ def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
                         'read_ratio'
                     )
                 ),
+                'mean_bm25_bound_vector_upper_prefetch_field_term_proto_block_rows': (
+                    result['summary'].get(
+                        'mean_bm25_bound_vector_upper_prefetch_field_term_'
+                        'proto_block_rows'
+                    )
+                ),
+                'mean_bm25_bound_vector_upper_prefetch_field_term_proto_payload_blocks': (
+                    result['summary'].get(
+                        'mean_bm25_bound_vector_upper_prefetch_field_term_'
+                        'proto_payload_blocks'
+                    )
+                ),
+                'mean_bm25_bound_vector_upper_prefetch_field_term_proto_label_blocks': (
+                    result['summary'].get(
+                        'mean_bm25_bound_vector_upper_prefetch_field_term_'
+                        'proto_label_blocks'
+                    )
+                ),
+                'mean_bm25_bound_vector_upper_prefetch_field_term_proto_read_estimate': (
+                    result['summary'].get(
+                        'mean_bm25_bound_vector_upper_prefetch_field_term_'
+                        'proto_read_estimate'
+                    )
+                ),
+                'mean_bm25_bound_vector_upper_prefetch_field_term_proto_read_gain': (
+                    result['summary'].get(
+                        'mean_bm25_bound_vector_upper_prefetch_field_term_'
+                        'proto_read_gain'
+                    )
+                ),
+                'mean_bm25_bound_vector_upper_prefetch_field_term_proto_storage_ratio': (
+                    result['summary'].get(
+                        'mean_bm25_bound_vector_upper_prefetch_field_term_'
+                        'proto_storage_ratio'
+                    )
+                ),
                 'mean_field_term_compact_layout_coverage_ratio': (
                     result['summary'].get(
                         'mean_field_term_compact_layout_coverage_ratio'

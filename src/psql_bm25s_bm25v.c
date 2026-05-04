@@ -139,6 +139,16 @@ PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_source_union_explain);
     0.5f
 #define PSQL_BM25S_BM25V_ROW_UPPER_PREFETCH_BATCH UINT64_C(64)
 #define PSQL_BM25S_BM25V_ROW_UPPER_PREFETCH_MAX_SPAN_FACTOR UINT64_C(4)
+#define PSQL_BM25S_BM25V_FIELD_TERM_COMPACT_OPTION_COUNT 4
+#define PSQL_BM25S_BM25V_FIELD_TERM_COMPACT_MAX_STORAGE_RATIO 3.0
+#define PSQL_BM25S_BM25V_FIELD_TERM_COMPACT_MAX_OVERREAD_RATIO 1.0
+#define PSQL_BM25S_BM25V_FIELD_TERM_ROW_UPPER_PAYLOAD_BYTES UINT64_C(16)
+#define PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_REF_BYTES UINT64_C(4)
+#define PSQL_BM25S_BM25V_FIELD_TERM_LABEL_HEADER_BYTES UINT64_C(16)
+
+static const uint64_t psql_bm25s_bm25v_field_term_compact_block_rows[
+    PSQL_BM25S_BM25V_FIELD_TERM_COMPACT_OPTION_COUNT
+] = {UINT64_C(8), UINT64_C(16), UINT64_C(32), UINT64_C(64)};
 
 #define PSQL_BM25S_BM25V_HIVF_MAGIC "BM25VH1"
 #define PSQL_BM25S_BM25V_HIVF_HEADER_BYTES UINT32_C(104)
@@ -511,6 +521,12 @@ typedef struct psql_bm25s_bm25v_source_union_result
     uint64_t bm25_bound_vector_upper_prefetch_field_term_multi_rows;
     uint64_t bm25_bound_vector_upper_prefetch_field_term_label_hits;
     uint64_t bm25_bound_vector_upper_prefetch_field_term_distinct_labels;
+    uint64_t bm25_bound_vector_upper_prefetch_field_term_proto_block_rows;
+    uint64_t bm25_bound_vector_upper_prefetch_field_term_proto_payload_blocks;
+    uint64_t bm25_bound_vector_upper_prefetch_field_term_proto_label_blocks;
+    uint64_t bm25_bound_vector_upper_prefetch_field_term_proto_read_estimate;
+    double bm25_bound_vector_upper_prefetch_field_term_proto_read_gain;
+    double bm25_bound_vector_upper_prefetch_field_term_proto_storage_ratio;
     uint64_t vector_discarded_probe_score_evaluations;
     uint64_t bm25_discarded_probe_score_evaluations;
     uint64_t expansions;
@@ -662,6 +678,12 @@ typedef struct psql_bm25s_bm25v_row_upper_prefetch_stats
     uint64_t field_term_multi_rows;
     uint64_t field_term_label_hits;
     uint64_t field_term_label_mask;
+    uint64_t field_term_compact_payload_blocks[
+        PSQL_BM25S_BM25V_FIELD_TERM_COMPACT_OPTION_COUNT
+    ];
+    uint64_t field_term_compact_label_block_refs[
+        PSQL_BM25S_BM25V_FIELD_TERM_COMPACT_OPTION_COUNT
+    ];
     double elapsed_ms;
 } psql_bm25s_bm25v_row_upper_prefetch_stats;
 
@@ -9284,6 +9306,52 @@ psql_bm25s_bm25v_collect_row_upper_field_term_stats(
         stats->field_term_unknown_rows += row_count;
         return;
     }
+    for (uint64_t option = 0;
+         option < PSQL_BM25S_BM25V_FIELD_TERM_COMPACT_OPTION_COUNT;
+         option++)
+    {
+        uint64_t block_rows =
+            psql_bm25s_bm25v_field_term_compact_block_rows[option];
+        uint64_t covered_position = 0;
+        uint64_t current_block = UINT64_MAX;
+        uint64_t current_mask = 0;
+
+        for (uint64_t index = 0; index < row_count; index++)
+        {
+            uint64_t row = rows[index];
+            uint64_t mask;
+            uint64_t block;
+
+            if (row >= source->lexical_row_query_mask_count)
+            {
+                continue;
+            }
+            mask = source->lexical_row_query_mask[row];
+            if (mask == 0)
+            {
+                continue;
+            }
+            block = covered_position / block_rows;
+            if (block != current_block)
+            {
+                if (current_mask != 0)
+                {
+                    stats->field_term_compact_label_block_refs[option] +=
+                        psql_bm25s_bm25v_popcount_u64(current_mask);
+                }
+                stats->field_term_compact_payload_blocks[option]++;
+                current_block = block;
+                current_mask = 0;
+            }
+            current_mask |= mask;
+            covered_position++;
+        }
+        if (current_mask != 0)
+        {
+            stats->field_term_compact_label_block_refs[option] +=
+                psql_bm25s_bm25v_popcount_u64(current_mask);
+        }
+    }
     for (uint64_t index = 0; index < row_count; index++)
     {
         uint64_t row = rows[index];
@@ -9310,6 +9378,96 @@ psql_bm25s_bm25v_collect_row_upper_field_term_stats(
             stats->field_term_multi_rows++;
         }
     }
+}
+
+static void
+psql_bm25s_bm25v_select_field_term_compact_proto(
+    const psql_bm25s_bm25v_row_upper_prefetch_stats *stats,
+    uint64_t distinct_labels,
+    uint64_t *block_rows_out,
+    uint64_t *payload_blocks_out,
+    uint64_t *label_block_refs_out,
+    uint64_t *read_estimate_out,
+    double *read_gain_out,
+    double *storage_ratio_out
+)
+{
+    uint64_t best_option = UINT64_MAX;
+    double best_read_gain = 0.0;
+    double best_storage_ratio = 0.0;
+
+    if (stats == NULL || stats->field_term_rows == 0)
+    {
+        return;
+    }
+    for (uint64_t option = 0;
+         option < PSQL_BM25S_BM25V_FIELD_TERM_COMPACT_OPTION_COUNT;
+         option++)
+    {
+        uint64_t block_rows =
+            psql_bm25s_bm25v_field_term_compact_block_rows[option];
+        uint64_t payload_blocks =
+            stats->field_term_compact_payload_blocks[option];
+        uint64_t label_block_refs =
+            stats->field_term_compact_label_block_refs[option];
+        uint64_t bitmap_bytes =
+            psql_bm25s_bm25v_div_ceil_u64(block_rows, UINT64_C(8));
+        uint64_t block_ref_bytes =
+            PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_REF_BYTES + bitmap_bytes;
+        uint64_t read_estimate = distinct_labels + payload_blocks;
+        double storage_bytes;
+        double base_storage_bytes;
+        double read_gain;
+        double storage_ratio;
+        double overread_ratio;
+
+        if (payload_blocks == 0 || read_estimate == 0)
+        {
+            continue;
+        }
+        base_storage_bytes = (double) stats->field_term_rows *
+            (double) PSQL_BM25S_BM25V_FIELD_TERM_ROW_UPPER_PAYLOAD_BYTES;
+        storage_bytes = base_storage_bytes +
+            (double) label_block_refs * (double) block_ref_bytes +
+            (double) distinct_labels *
+                (double) PSQL_BM25S_BM25V_FIELD_TERM_LABEL_HEADER_BYTES;
+        storage_ratio = storage_bytes / base_storage_bytes;
+        overread_ratio = (
+            (double) payload_blocks * (double) block_rows -
+            (double) stats->field_term_rows
+        ) / (double) stats->field_term_rows;
+        if (storage_ratio >
+                PSQL_BM25S_BM25V_FIELD_TERM_COMPACT_MAX_STORAGE_RATIO ||
+            overread_ratio >
+                PSQL_BM25S_BM25V_FIELD_TERM_COMPACT_MAX_OVERREAD_RATIO)
+        {
+            continue;
+        }
+        read_gain = stats->range_reads > 0 ?
+            (double) stats->range_reads / (double) read_estimate : 0.0;
+        if (best_option == UINT64_MAX ||
+            read_gain > best_read_gain ||
+            (read_gain == best_read_gain &&
+             storage_ratio < best_storage_ratio))
+        {
+            best_option = option;
+            best_read_gain = read_gain;
+            best_storage_ratio = storage_ratio;
+        }
+    }
+    if (best_option == UINT64_MAX)
+    {
+        return;
+    }
+    *block_rows_out =
+        psql_bm25s_bm25v_field_term_compact_block_rows[best_option];
+    *payload_blocks_out =
+        stats->field_term_compact_payload_blocks[best_option];
+    *label_block_refs_out =
+        stats->field_term_compact_label_block_refs[best_option];
+    *read_estimate_out = distinct_labels + *payload_blocks_out;
+    *read_gain_out = best_read_gain;
+    *storage_ratio_out = best_storage_ratio;
 }
 
 static void
@@ -16380,6 +16538,16 @@ psql_bm25s_bm25v_index_query_source_union_result(
         psql_bm25s_bm25v_popcount_u64(
             vector_upper_prefetch_stats.field_term_label_mask
         );
+    psql_bm25s_bm25v_select_field_term_compact_proto(
+        &vector_upper_prefetch_stats,
+        result->bm25_bound_vector_upper_prefetch_field_term_distinct_labels,
+        &result->bm25_bound_vector_upper_prefetch_field_term_proto_block_rows,
+        &result->bm25_bound_vector_upper_prefetch_field_term_proto_payload_blocks,
+        &result->bm25_bound_vector_upper_prefetch_field_term_proto_label_blocks,
+        &result->bm25_bound_vector_upper_prefetch_field_term_proto_read_estimate,
+        &result->bm25_bound_vector_upper_prefetch_field_term_proto_read_gain,
+        &result->bm25_bound_vector_upper_prefetch_field_term_proto_storage_ratio
+    );
     result->bm25_bound_vector_upper_prefetch_ms =
         vector_upper_prefetch_stats.elapsed_ms;
     result->vector_discarded_probe_score_evaluations =
@@ -16601,8 +16769,8 @@ psql_bm25s_bm25v_index_query_source_union_explain(PG_FUNCTION_ARGS)
     state = funcctx->user_fctx;
     if (!state->returned)
     {
-        Datum values[67];
-        bool nulls[67] = {false};
+        Datum values[73];
+        bool nulls[73] = {false};
         HeapTuple tuple;
         psql_bm25s_bm25v_source_union_result *result = &state->result;
 
@@ -16833,7 +17001,29 @@ psql_bm25s_bm25v_index_query_source_union_explain(PG_FUNCTION_ARGS)
             result->bm25_bound_vector_upper_prefetch_field_term_distinct_labels,
             "bm25_bound_vector_upper_prefetch_field_term_distinct_labels"
         ));
-        values[66] = Float8GetDatum(
+        values[66] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->bm25_bound_vector_upper_prefetch_field_term_proto_block_rows,
+            "bm25_bound_vector_upper_prefetch_field_term_proto_block_rows"
+        ));
+        values[67] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->bm25_bound_vector_upper_prefetch_field_term_proto_payload_blocks,
+            "bm25_bound_vector_upper_prefetch_field_term_proto_payload_blocks"
+        ));
+        values[68] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->bm25_bound_vector_upper_prefetch_field_term_proto_label_blocks,
+            "bm25_bound_vector_upper_prefetch_field_term_proto_label_blocks"
+        ));
+        values[69] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->bm25_bound_vector_upper_prefetch_field_term_proto_read_estimate,
+            "bm25_bound_vector_upper_prefetch_field_term_proto_read_estimate"
+        ));
+        values[70] = Float8GetDatum(
+            result->bm25_bound_vector_upper_prefetch_field_term_proto_read_gain
+        );
+        values[71] = Float8GetDatum(
+            result->bm25_bound_vector_upper_prefetch_field_term_proto_storage_ratio
+        );
+        values[72] = Float8GetDatum(
             result->bm25_bound_vector_upper_prefetch_ms
         );
 

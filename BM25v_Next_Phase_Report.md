@@ -734,14 +734,30 @@ Completed:
   gain, and `2.16x` storage. This keeps the direction alive, but the next
   prototype still needs a real metadata layout before it can be treated as a
   runtime speedup claim.
+- Promote the compact field/term row-upper idea from estimate-only to an
+  explain-only block-directory prototype. The C diagnostic now uses the
+  existing per-row query-label mask to simulate compact row-upper payload
+  blocks and label-to-block references for `8/16/32/64` rows per block. This
+  tests the actual label/block distribution seen by the source-union tail
+  guard, instead of deriving storage from only aggregate label-hit counts. On
+  the same Quora 5k and SciDocs10k-trunc1536 q11/q22 pressure guard,
+  exact/full-oracle exact coverage stayed `4/4`. Quora reports a best mean
+  prototype of `32` rows per block, `1` payload block, `11` label-block refs,
+  `12` read units, `1.63x` read gain, and `1.85x` storage. SciDocs10k reports
+  mean best block size `48` because the two queries select different candidate
+  block sizes, with `1` payload block, `13` label-block refs, `14` read units,
+  `1.84x` read gain, and `1.70x` storage. This is materially better than the
+  row-pointer estimate and suggests that a block-ref plus row-bitmap directory
+  is the next concrete physical-layout candidate.
 
 Next:
 
 1. Use `scripts/test_bm25v_source_aware_guard.py` as the regression target for
    every C source-union scheduler iteration.
-2. Turn the best compact estimator into a benchmark-only metadata prototype:
-   emit a compact label-local directory over row-upper payload blocks, then
-   measure actual decode/read behavior rather than estimate-only read counts.
+2. Turn the explain-only block-directory prototype into a real benchmark
+   metadata section. The next artifact should encode label-block references
+   and row bitmaps, decode them through the source-union diagnostic, and
+   compare actual metadata bytes and read counts against the simulated values.
 3. Use Quora 5k and SciDocs10k-trunc1536 as pressure workloads when validating
    the next scheduler change: Quora exercises small-vector-cover mismatches,
    while SciDocs10k catches long lexical tails.

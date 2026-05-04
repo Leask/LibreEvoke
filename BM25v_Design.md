@@ -2066,8 +2066,14 @@ certificate source.
   `15.5`, while staying well below naive storage fanout. A constrained
   block-size and pointer-width sweep improves the best estimate to `12.0`
   reads / `2.11x` storage on Quora and `14.0` reads / `2.16x` storage on
-  SciDocs10k. The tradeoff is still estimate-only, so the next step is a
-  benchmark-only metadata prototype before any C hot-path implementation.
+  SciDocs10k. The C explain path now goes one step further and simulates the
+  actual label/block distribution from the per-row query-label mask. This
+  block-directory prototype stores label-to-block references with row bitmaps
+  instead of row pointers. On the same Quora/SciDocs10k q11/q22 guard it keeps
+  exact/full-oracle exact coverage at `4/4`, preserves the read estimates, and
+  lowers projected storage to `1.85x` on Quora and `1.70x` on SciDocs10k. The
+  next step is to encode this as a benchmark metadata section and measure real
+  decode/read behavior before any C hot-path implementation.
 
 ## Open Questions
 

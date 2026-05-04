@@ -2512,7 +2512,38 @@ def source_union_summary(
             summary[
                 'bm25_bound_vector_upper_prefetch_field_term_distinct_labels'
             ] = int(explain[65])
-            summary['bm25_bound_vector_upper_prefetch_ms'] = float(explain[66])
+            if len(explain) >= 73:
+                summary[
+                    'bm25_bound_vector_upper_prefetch_field_term_'
+                    'proto_block_rows'
+                ] = int(explain[66])
+                summary[
+                    'bm25_bound_vector_upper_prefetch_field_term_'
+                    'proto_payload_blocks'
+                ] = int(explain[67])
+                summary[
+                    'bm25_bound_vector_upper_prefetch_field_term_'
+                    'proto_label_blocks'
+                ] = int(explain[68])
+                summary[
+                    'bm25_bound_vector_upper_prefetch_field_term_'
+                    'proto_read_estimate'
+                ] = int(explain[69])
+                summary[
+                    'bm25_bound_vector_upper_prefetch_field_term_'
+                    'proto_read_gain'
+                ] = float(explain[70])
+                summary[
+                    'bm25_bound_vector_upper_prefetch_field_term_'
+                    'proto_storage_ratio'
+                ] = float(explain[71])
+                summary['bm25_bound_vector_upper_prefetch_ms'] = float(
+                    explain[72]
+                )
+            else:
+                summary['bm25_bound_vector_upper_prefetch_ms'] = float(
+                    explain[66]
+                )
             rows = summary[
                 'bm25_bound_vector_upper_prefetch_field_term_rows'
             ]

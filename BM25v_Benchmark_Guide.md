@@ -1689,6 +1689,20 @@ Recommended deliverables:
     overread cap. The best constrained estimates improve to `12.0` reads /
     `1.63x` gain / `2.11x` storage on Quora and `14.0` reads / `1.84x` gain /
     `2.16x` storage on SciDocs10k.
+101. Compact field/term block-directory prototype: the source-union explain
+    path now simulates the actual compact block directory from the per-row
+    query-label mask. It tests `8/16/32/64` row-upper rows per payload block
+    and stores label-to-block references plus a row bitmap, so storage is based
+    on the observed label/block distribution rather than aggregate label-hit
+    counts. The same Quora 5k and SciDocs10k-trunc1536 q11/q22 guard remains
+    `4/4` exact/full-oracle exact. Quora reports a mean best prototype of
+    `32` rows per block, `1` payload block, `11` label-block refs, `12` read
+    units, `1.63x` read gain, and `1.85x` storage. SciDocs10k reports mean
+    best block size `48` across the two queries, `1` payload block, `13`
+    label-block refs, `14` read units, `1.84x` read gain, and `1.70x` storage.
+    This is still diagnostic-only, but it is a stronger signal than the
+    estimate-only model and identifies block-ref plus bitmap metadata as the
+    next concrete encoding to prototype.
 
 The first benchmark should prove:
 
