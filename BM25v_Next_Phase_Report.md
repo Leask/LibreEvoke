@@ -592,6 +592,28 @@ Completed:
   generic geometric certificate; it is either a source scheduler with a real
   safe vector frontier or a field/term-aware physical layout that avoids
   scattered row-upper reads by design.
+- Re-check unconditional lexical over-seeding after the row-upper diagnostics.
+  On the same local Quora+BGE-M3 5k q0-9 pressure slice,
+  `source_aware_verify` and `lexical_biased_verify` both preserved exact and
+  full-oracle exact results. The `3x` lexical-biased seed increased mean actual
+  source-prefix sum from `23.0` to `30.0`, exact score evaluations from `39.7`
+  to `46.2`, BM25 tail rows from `21.2` to `30.0`, and row-upper cache misses
+  from `20.0` to `28.4`. This rejects simply raising the BM25 seed as the next
+  default path. The useful scheduler direction is conditional source budgeting
+  or a physical layout that makes the tail certificate cheaper.
+- Add conditional lexical promotion to `source_aware_verify`. The scheduler now
+  keeps the `2x` lexical seed as the default fast path, but when the `2x` BM25
+  tail bound finds an exact threat it retries a `3x` lexical prefix before
+  entering the full adaptive loop. After restarting the local PG18 postmaster
+  because `psql_bm25s` is loaded through `shared_preload_libraries`, the
+  Quora+BGE-M3 5k q0-24 pressure guard stayed `25/25` exact and full-oracle
+  exact. Stop reasons moved to `19` direct source-aware verifies, `4`
+  promoted verifies, and `2` adaptive fallbacks. Mean exact score evaluations
+  are now `40.88` on that guard, down from the previous `43.96` q0-24
+  row-upper-cache baseline. The sensitive SciDocs 10k truncated q11 tail guard
+  also remains exact/full-oracle exact, but still needs adaptive fallback; this
+  confirms promotion is a narrow source-budget win, not a replacement for a
+  stronger tail certificate.
 
 Next:
 

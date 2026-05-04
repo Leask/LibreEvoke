@@ -14817,6 +14817,216 @@ psql_bm25s_bm25v_index_query_source_union_result(
                 psql_bm25s_bm25v_source_union_probe_free(vector_probe);
                 skip_adaptive_loop = true;
             }
+            else if (source_aware_scheduler)
+            {
+                /*
+                 * Keep the cheap 2x lexical seed for ordinary queries, but
+                 * retry with the 3x lexical-biased budget when the 2x BM25 tail
+                 * produces an exact threat. This handles the common
+                 * "almost lexical" tail without forcing every query to
+                 * over-materialize BM25 source rows.
+                 */
+                float promoted_bm25_multiplier = Min(
+                    Max(
+                        current_bm25_multiplier + 1.0f,
+                        PSQL_BM25S_BM25V_SOURCE_UNION_LEXICAL_BIASED_BM25_MULTIPLIER
+                    ),
+                    max_multiplier
+                );
+
+                if (promoted_bm25_multiplier > current_bm25_multiplier)
+                {
+                    uint64_t promoted_bm25_prefix =
+                        psql_bm25s_bm25v_source_prefix_count(
+                            k,
+                            promoted_bm25_multiplier,
+                            UINT64_MAX
+                        );
+                    uint64_t promoted_vector_prefix =
+                        psql_bm25s_bm25v_source_prefix_count(
+                            k,
+                            PSQL_BM25S_BM25V_SOURCE_UNION_LEXICAL_BIASED_VERIFY_VECTOR_MULTIPLIER,
+                            vector_order_count
+                        );
+                    uint64_t before_promoted_score_evaluations;
+                    psql_bm25s_bm25v_source_union_probe *promoted_probe;
+
+                    if (bm25_order_count < bm25_source_count &&
+                        promoted_bm25_prefix > bm25_order_count)
+                    {
+                        if (bm25_order != NULL)
+                        {
+                            pfree(bm25_order);
+                            bm25_order = NULL;
+                        }
+                        if (collect_timing)
+                        {
+                            INSTR_TIME_SET_CURRENT(source_start);
+                        }
+                        bm25_order =
+                            psql_bm25s_bm25v_build_bm25_source_order(
+                                &score_source,
+                                doc_ids,
+                                promoted_bm25_prefix,
+                                &bm25_source_count,
+                                &bm25_order_count
+                            );
+                        bm25_touched_rows =
+                            score_source.lexical_row_touched_rows != NULL ?
+                            score_source.lexical_row_touched_row_count :
+                            bm25_source_count;
+                        bm25_source_ms += collect_timing ?
+                            psql_bm25s_bm25v_elapsed_ms(source_start) : 0.0;
+                    }
+                    promoted_bm25_prefix =
+                        psql_bm25s_bm25v_source_prefix_count(
+                            k,
+                            promoted_bm25_multiplier,
+                            bm25_order_count
+                        );
+                    before_promoted_score_evaluations = score_evaluations;
+                    promoted_probe =
+                        psql_bm25s_bm25v_source_union_probe_run_counts(
+                            vector_order,
+                            promoted_vector_prefix,
+                            bm25_order,
+                            promoted_bm25_prefix,
+                            &score_source,
+                            doc_ids,
+                            seen,
+                            score_seen,
+                            score_cache,
+                            &score_evaluations,
+                            k
+                        );
+                    bm25_probe_score_evaluations +=
+                        score_evaluations - before_promoted_score_evaluations;
+                    expansions++;
+
+                    verify_bm25_multiplier = Min(
+                        promoted_bm25_multiplier * growth,
+                        max_multiplier
+                    );
+                    verify_bm25_prefix =
+                        promoted_probe->bm25_candidate_count;
+                    bm25_tail_skippable = true;
+                    if (verify_bm25_multiplier > promoted_bm25_multiplier)
+                    {
+                        uint64_t required_bm25_prefix =
+                            psql_bm25s_bm25v_source_prefix_count(
+                                k,
+                                verify_bm25_multiplier,
+                                UINT64_MAX
+                            );
+                        uint64_t before_bound_score_evaluations;
+
+                        if (bm25_order_count < bm25_source_count &&
+                            required_bm25_prefix > bm25_order_count)
+                        {
+                            if (bm25_order != NULL)
+                            {
+                                pfree(bm25_order);
+                                bm25_order = NULL;
+                            }
+                            if (collect_timing)
+                            {
+                                INSTR_TIME_SET_CURRENT(source_start);
+                            }
+                            bm25_order =
+                                psql_bm25s_bm25v_build_bm25_source_order(
+                                    &score_source,
+                                    doc_ids,
+                                    required_bm25_prefix,
+                                    &bm25_source_count,
+                                    &bm25_order_count
+                                );
+                            bm25_touched_rows =
+                                score_source.lexical_row_touched_rows != NULL ?
+                                score_source.lexical_row_touched_row_count :
+                                bm25_source_count;
+                            bm25_source_ms += collect_timing ?
+                                psql_bm25s_bm25v_elapsed_ms(source_start) :
+                                0.0;
+                        }
+                        verify_bm25_prefix =
+                            psql_bm25s_bm25v_source_prefix_count(
+                                k,
+                                verify_bm25_multiplier,
+                                bm25_order_count
+                            );
+                        before_bound_score_evaluations = score_evaluations;
+                        bm25_tail_skippable =
+                            verify_bm25_prefix <=
+                                promoted_probe->bm25_candidate_count ||
+                            psql_bm25s_bm25v_source_union_bm25_bound_skippable(
+                                &score_source,
+                                bm25_order,
+                                promoted_probe->bm25_candidate_count,
+                                verify_bm25_prefix,
+                                promoted_probe->threshold,
+                                score_seen,
+                                score_cache,
+                                &score_evaluations,
+                                &bm25_bound_tail_rows,
+                                &bm25_bound_cheap_safe_rows,
+                                &bm25_bound_cheap_threat_rows,
+                                &bm25_bound_vector_safe_rows,
+                                &vector_upper_cache,
+                                &bm25_bound_vector_upper_cache_hits,
+                                &bm25_bound_vector_upper_cache_misses,
+                                &bm25_bound_exact_safe_rows,
+                                &bm25_bound_exact_threat_rows
+                            );
+                        if (bm25_tail_skippable)
+                        {
+                            bm25_bound_skippable_score_evaluations +=
+                                score_evaluations -
+                                before_bound_score_evaluations;
+                        }
+                    }
+                    if (bm25_tail_skippable)
+                    {
+                        if (verify_bm25_prefix >
+                            promoted_probe->bm25_candidate_count)
+                        {
+                            bm25_bound_skippable_probes++;
+                        }
+                        stop_reason =
+                            "source_aware_promoted_vector_bm25_bound_verified";
+                        psql_bm25s_bm25v_source_union_probe_free(final_probe);
+                        psql_bm25s_bm25v_source_union_probe_free(vector_probe);
+                        final_probe = promoted_probe;
+                        current_bm25_multiplier = promoted_bm25_multiplier;
+                        current_vector_multiplier =
+                            PSQL_BM25S_BM25V_SOURCE_UNION_LEXICAL_BIASED_VERIFY_VECTOR_MULTIPLIER;
+                        skip_adaptive_loop = true;
+                    }
+                    else
+                    {
+                        current_bm25_multiplier = promoted_bm25_multiplier;
+                        current_vector_multiplier =
+                            PSQL_BM25S_BM25V_SOURCE_UNION_LEXICAL_BIASED_VERIFY_VECTOR_MULTIPLIER;
+                        next_bm25_multiplier_override = Min(
+                            current_bm25_multiplier + 1.0f,
+                            max_multiplier
+                        );
+                        psql_bm25s_bm25v_source_union_probe_free(final_probe);
+                        psql_bm25s_bm25v_source_union_probe_free(vector_probe);
+                        final_probe = promoted_probe;
+                    }
+                }
+                else
+                {
+                    current_vector_multiplier =
+                        PSQL_BM25S_BM25V_SOURCE_UNION_LEXICAL_BIASED_VERIFY_VECTOR_MULTIPLIER;
+                    next_bm25_multiplier_override = Min(
+                        current_bm25_multiplier + 1.0f,
+                        max_multiplier
+                    );
+                    psql_bm25s_bm25v_source_union_probe_free(final_probe);
+                    final_probe = vector_probe;
+                }
+            }
             else
             {
                 current_vector_multiplier =
