@@ -604,16 +604,19 @@ Completed:
 - Add conditional lexical promotion to `source_aware_verify`. The scheduler now
   keeps the `2x` lexical seed as the default fast path, but when the `2x` BM25
   tail bound finds an exact threat it retries a `3x` lexical prefix before
-  entering the full adaptive loop. After restarting the local PG18 postmaster
-  because `psql_bm25s` is loaded through `shared_preload_libraries`, the
-  Quora+BGE-M3 5k q0-24 pressure guard stayed `25/25` exact and full-oracle
-  exact. Stop reasons moved to `19` direct source-aware verifies, `4`
-  promoted verifies, and `2` adaptive fallbacks. Mean exact score evaluations
-  are now `40.88` on that guard, down from the previous `43.96` q0-24
-  row-upper-cache baseline. The sensitive SciDocs 10k truncated q11 tail guard
-  also remains exact/full-oracle exact, but still needs adaptive fallback; this
-  confirms promotion is a narrow source-budget win, not a replacement for a
-  stronger tail certificate.
+  entering the full adaptive loop. The promoted path verifies the `3x` BM25-only
+  result against a `3x BM25 + 2x vector` probe and keeps the BM25-only result
+  when signatures match, so successful promotions do not carry an unnecessary
+  vector source prefix. After restarting the local PG18 postmaster because
+  `psql_bm25s` is loaded through `shared_preload_libraries`, the Quora+BGE-M3
+  5k q0-24 pressure guard stayed `25/25` exact and full-oracle exact. Stop
+  reasons moved to `19` direct source-aware verifies, `4` promoted verifies,
+  and `2` adaptive fallbacks. Mean actual source-prefix sum is now `23.2`, down
+  from the previous `26.4` q0-24 row-upper-cache baseline, and mean exact score
+  evaluations are now `40.88`, down from `43.96`. The sensitive SciDocs 10k
+  truncated q11 tail guard also remains exact/full-oracle exact, but still
+  needs adaptive fallback; this confirms promotion is a narrow source-budget
+  win, not a replacement for a stronger tail certificate.
 
 Next:
 

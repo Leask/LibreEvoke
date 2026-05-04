@@ -14849,7 +14849,9 @@ psql_bm25s_bm25v_index_query_source_union_result(
                             vector_order_count
                         );
                     uint64_t before_promoted_score_evaluations;
-                    psql_bm25s_bm25v_source_union_probe *promoted_probe;
+                    uint64_t promoted_vector_score_delta = 0;
+                    psql_bm25s_bm25v_source_union_probe *promoted_final_probe;
+                    psql_bm25s_bm25v_source_union_probe *promoted_vector_probe;
 
                     if (bm25_order_count < bm25_source_count &&
                         promoted_bm25_prefix > bm25_order_count)
@@ -14885,10 +14887,10 @@ psql_bm25s_bm25v_index_query_source_union_result(
                             bm25_order_count
                         );
                     before_promoted_score_evaluations = score_evaluations;
-                    promoted_probe =
+                    promoted_final_probe =
                         psql_bm25s_bm25v_source_union_probe_run_counts(
-                            vector_order,
-                            promoted_vector_prefix,
+                            NULL,
+                            0,
                             bm25_order,
                             promoted_bm25_prefix,
                             &score_source,
@@ -14902,15 +14904,40 @@ psql_bm25s_bm25v_index_query_source_union_result(
                     bm25_probe_score_evaluations +=
                         score_evaluations - before_promoted_score_evaluations;
                     expansions++;
+                    before_promoted_score_evaluations = score_evaluations;
+                    promoted_vector_probe =
+                        psql_bm25s_bm25v_source_union_probe_run_counts(
+                            vector_order,
+                            promoted_vector_prefix,
+                            bm25_order,
+                            promoted_bm25_prefix,
+                            &score_source,
+                            doc_ids,
+                            seen,
+                            score_seen,
+                            score_cache,
+                            &score_evaluations,
+                            k
+                        );
+                    promoted_vector_score_delta =
+                        score_evaluations - before_promoted_score_evaluations;
+                    vector_probe_score_evaluations +=
+                        promoted_vector_score_delta;
+                    expansions++;
 
                     verify_bm25_multiplier = Min(
                         promoted_bm25_multiplier * growth,
                         max_multiplier
                     );
                     verify_bm25_prefix =
-                        promoted_probe->bm25_candidate_count;
-                    bm25_tail_skippable = true;
-                    if (verify_bm25_multiplier > promoted_bm25_multiplier)
+                        promoted_final_probe->bm25_candidate_count;
+                    bm25_tail_skippable =
+                        psql_bm25s_bm25v_source_signature_equal(
+                            promoted_final_probe,
+                            promoted_vector_probe
+                        );
+                    if (bm25_tail_skippable &&
+                        verify_bm25_multiplier > promoted_bm25_multiplier)
                     {
                         uint64_t required_bm25_prefix =
                             psql_bm25s_bm25v_source_prefix_count(
@@ -14957,13 +14984,13 @@ psql_bm25s_bm25v_index_query_source_union_result(
                         before_bound_score_evaluations = score_evaluations;
                         bm25_tail_skippable =
                             verify_bm25_prefix <=
-                                promoted_probe->bm25_candidate_count ||
+                                promoted_final_probe->bm25_candidate_count ||
                             psql_bm25s_bm25v_source_union_bm25_bound_skippable(
                                 &score_source,
                                 bm25_order,
-                                promoted_probe->bm25_candidate_count,
+                                promoted_final_probe->bm25_candidate_count,
                                 verify_bm25_prefix,
-                                promoted_probe->threshold,
+                                promoted_final_probe->threshold,
                                 score_seen,
                                 score_cache,
                                 &score_evaluations,
@@ -14987,18 +15014,23 @@ psql_bm25s_bm25v_index_query_source_union_result(
                     if (bm25_tail_skippable)
                     {
                         if (verify_bm25_prefix >
-                            promoted_probe->bm25_candidate_count)
+                            promoted_final_probe->bm25_candidate_count)
                         {
                             bm25_bound_skippable_probes++;
                         }
                         stop_reason =
                             "source_aware_promoted_vector_bm25_bound_verified";
+                        vector_discarded_probe_score_evaluations +=
+                            vector_probe_score_delta +
+                            promoted_vector_score_delta;
                         psql_bm25s_bm25v_source_union_probe_free(final_probe);
                         psql_bm25s_bm25v_source_union_probe_free(vector_probe);
-                        final_probe = promoted_probe;
+                        psql_bm25s_bm25v_source_union_probe_free(
+                            promoted_vector_probe
+                        );
+                        final_probe = promoted_final_probe;
                         current_bm25_multiplier = promoted_bm25_multiplier;
-                        current_vector_multiplier =
-                            PSQL_BM25S_BM25V_SOURCE_UNION_LEXICAL_BIASED_VERIFY_VECTOR_MULTIPLIER;
+                        current_vector_multiplier = 0.0f;
                         skip_adaptive_loop = true;
                     }
                     else
@@ -15012,7 +15044,10 @@ psql_bm25s_bm25v_index_query_source_union_result(
                         );
                         psql_bm25s_bm25v_source_union_probe_free(final_probe);
                         psql_bm25s_bm25v_source_union_probe_free(vector_probe);
-                        final_probe = promoted_probe;
+                        psql_bm25s_bm25v_source_union_probe_free(
+                            promoted_final_probe
+                        );
+                        final_probe = promoted_vector_probe;
                     }
                 }
                 else
