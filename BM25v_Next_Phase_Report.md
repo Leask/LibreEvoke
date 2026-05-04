@@ -712,14 +712,36 @@ Completed:
   list. It should test a compact per-label directory or block-local indirection
   that lowers scattered row-upper reads without multiplying storage by the
   label-hit fanout.
+- Add benchmark-only compact field/term row-upper layout estimates to the
+  PostgreSQL source-union harness. The estimator is deliberately diagnostic:
+  it does not change ranking, scheduler behavior, or the C hot path. It models
+  two designs from the same explain telemetry. The negative-control design is
+  naive per-label payload duplication, which minimizes reads but stores one
+  vector-upper payload per label hit. The candidate design is a compact
+  block-local directory with shared row-upper payload blocks, small
+  label-to-row pointers, and compact label headers. On the targeted Quora 5k
+  and SciDocs10k-trunc1536 q11/q22 pressure guard, exact/full-oracle exact
+  coverage stayed `4/4`. With the fixed `16`-row-block / `4`-byte-pointer
+  reference model, Quora estimates current row-upper prefetch range reads at
+  `19.0`, compact reads at `13.0` (`1.50x` read gain) with about `2.66x`
+  storage, while naive per-label duplication reads `11.0` but costs `4.37x`
+  storage. SciDocs10k estimates current reads at `25.0`, compact reads at
+  `15.5` (`1.66x` gain) with about `2.88x` storage, while naive duplication
+  reads `13.0` but costs `5.80x` storage. A constrained sweep over block sizes
+  and pointer widths, capped at `3x` storage and `1x` block overread, improves
+  the planning signal: Quora's best estimate is `12.0` reads, `1.63x` gain,
+  and `2.11x` storage; SciDocs10k's best estimate is `14.0` reads, `1.84x`
+  gain, and `2.16x` storage. This keeps the direction alive, but the next
+  prototype still needs a real metadata layout before it can be treated as a
+  runtime speedup claim.
 
 Next:
 
 1. Use `scripts/test_bm25v_source_aware_guard.py` as the regression target for
    every C source-union scheduler iteration.
-2. Prototype a benchmark-only compact field/term row-upper directory. The
-   acceptance signal is fewer row-upper range reads or fewer unique row-upper
-   probes without storage fanout close to `label_hits / field_term_rows`.
+2. Turn the best compact estimator into a benchmark-only metadata prototype:
+   emit a compact label-local directory over row-upper payload blocks, then
+   measure actual decode/read behavior rather than estimate-only read counts.
 3. Use Quora 5k and SciDocs10k-trunc1536 as pressure workloads when validating
    the next scheduler change: Quora exercises small-vector-cover mismatches,
    while SciDocs10k catches long lexical tails.

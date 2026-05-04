@@ -2056,7 +2056,18 @@ certificate source.
   `29.8` prefetched rows. The next design step should therefore move away from
   generic vector-only certificates and toward a compact field/term physical
   layout that reduces scattered row-upper reads without naively duplicating
-  vector-upper payload in every posting.
+  vector-upper payload in every posting. The benchmark harness now includes a
+  first compact-layout estimator over the same explain telemetry. It treats
+  naive per-label vector-upper duplication as a negative control and compares
+  it with a compact block-local directory using small label-to-row pointers.
+  On the targeted Quora 5k and SciDocs10k-trunc1536 q11/q22 pressure guard,
+  exact/full-oracle exact coverage remains `4/4`. The compact estimate reduces
+  Quora range reads from `19.0` to `13.0` and SciDocs10k reads from `25.0` to
+  `15.5`, while staying well below naive storage fanout. A constrained
+  block-size and pointer-width sweep improves the best estimate to `12.0`
+  reads / `2.11x` storage on Quora and `14.0` reads / `2.16x` storage on
+  SciDocs10k. The tradeoff is still estimate-only, so the next step is a
+  benchmark-only metadata prototype before any C hot-path implementation.
 
 ## Open Questions
 

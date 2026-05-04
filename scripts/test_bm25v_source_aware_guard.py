@@ -378,6 +378,71 @@ def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
                         'read_ratio'
                     )
                 ),
+                'mean_field_term_compact_layout_coverage_ratio': (
+                    result['summary'].get(
+                        'mean_field_term_compact_layout_coverage_ratio'
+                    )
+                ),
+                'mean_field_term_compact_layout_read_estimate': (
+                    result['summary'].get(
+                        'mean_field_term_compact_layout_read_estimate'
+                    )
+                ),
+                'mean_field_term_compact_layout_read_gain': (
+                    result['summary'].get(
+                        'mean_field_term_compact_layout_read_gain'
+                    )
+                ),
+                'mean_field_term_compact_layout_storage_ratio': (
+                    result['summary'].get(
+                        'mean_field_term_compact_layout_storage_ratio'
+                    )
+                ),
+                'mean_field_term_naive_label_layout_read_estimate': (
+                    result['summary'].get(
+                        'mean_field_term_naive_label_layout_read_estimate'
+                    )
+                ),
+                'mean_field_term_naive_label_layout_read_gain': (
+                    result['summary'].get(
+                        'mean_field_term_naive_label_layout_read_gain'
+                    )
+                ),
+                'mean_field_term_naive_label_layout_storage_ratio': (
+                    result['summary'].get(
+                        'mean_field_term_naive_label_layout_storage_ratio'
+                    )
+                ),
+                'mean_field_term_compact_layout_best_block_rows': (
+                    result['summary'].get(
+                        'mean_field_term_compact_layout_best_block_rows'
+                    )
+                ),
+                'mean_field_term_compact_layout_best_pointer_bytes': (
+                    result['summary'].get(
+                        'mean_field_term_compact_layout_best_pointer_bytes'
+                    )
+                ),
+                'mean_field_term_compact_layout_best_read_estimate': (
+                    result['summary'].get(
+                        'mean_field_term_compact_layout_best_read_estimate'
+                    )
+                ),
+                'mean_field_term_compact_layout_best_read_gain': (
+                    result['summary'].get(
+                        'mean_field_term_compact_layout_best_read_gain'
+                    )
+                ),
+                'mean_field_term_compact_layout_best_overread_ratio': (
+                    result['summary'].get(
+                        'mean_field_term_compact_layout_best_overread_ratio'
+                    )
+                ),
+                'mean_field_term_compact_layout_best_storage_ratio': (
+                    result['summary'].get(
+                        'mean_field_term_compact_layout_best_storage_ratio'
+                    )
+                ),
                 'mean_exact_score_evaluations': (
                     result['summary'].get('mean_exact_score_evaluations')
                 ),

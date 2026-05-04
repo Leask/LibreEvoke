@@ -624,6 +624,70 @@ def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
                 ),
             )
         ),
+        'mean_field_term_compact_layout_coverage_ratio': metric_mean(
+            results,
+            ('source_summary', 'field_term_compact_layout_coverage_ratio'),
+        ),
+        'mean_field_term_compact_layout_read_estimate': metric_mean(
+            results,
+            ('source_summary', 'field_term_compact_layout_read_estimate'),
+        ),
+        'mean_field_term_compact_layout_read_gain': metric_mean(
+            results,
+            ('source_summary', 'field_term_compact_layout_read_gain'),
+        ),
+        'mean_field_term_compact_layout_storage_ratio': metric_mean(
+            results,
+            ('source_summary', 'field_term_compact_layout_storage_ratio'),
+        ),
+        'mean_field_term_naive_label_layout_read_estimate': metric_mean(
+            results,
+            ('source_summary', 'field_term_naive_label_layout_read_estimate'),
+        ),
+        'mean_field_term_naive_label_layout_read_gain': metric_mean(
+            results,
+            ('source_summary', 'field_term_naive_label_layout_read_gain'),
+        ),
+        'mean_field_term_naive_label_layout_storage_ratio': metric_mean(
+            results,
+            (
+                'source_summary',
+                'field_term_naive_label_layout_storage_ratio',
+            ),
+        ),
+        'mean_field_term_compact_layout_best_block_rows': metric_mean(
+            results,
+            ('source_summary', 'field_term_compact_layout_best_block_rows'),
+        ),
+        'mean_field_term_compact_layout_best_pointer_bytes': metric_mean(
+            results,
+            (
+                'source_summary',
+                'field_term_compact_layout_best_pointer_bytes',
+            ),
+        ),
+        'mean_field_term_compact_layout_best_read_estimate': metric_mean(
+            results,
+            ('source_summary', 'field_term_compact_layout_best_read_estimate'),
+        ),
+        'mean_field_term_compact_layout_best_read_gain': metric_mean(
+            results,
+            ('source_summary', 'field_term_compact_layout_best_read_gain'),
+        ),
+        'mean_field_term_compact_layout_best_overread_ratio': metric_mean(
+            results,
+            (
+                'source_summary',
+                'field_term_compact_layout_best_overread_ratio',
+            ),
+        ),
+        'mean_field_term_compact_layout_best_storage_ratio': metric_mean(
+            results,
+            (
+                'source_summary',
+                'field_term_compact_layout_best_storage_ratio',
+            ),
+        ),
         'mean_bm25_bound_vector_upper_prefetch_ms': metric_mean(
             results,
             ('source_summary', 'bm25_bound_vector_upper_prefetch_ms'),

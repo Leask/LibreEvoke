@@ -36,6 +36,14 @@ DEFAULT_OUTPUT = Path(
 DEFAULT_BUILD_DIR = Path('/tmp/psql_bm25s_bm25v_postgres_segment')
 DEFAULT_ADMIN_DSN = os.environ.get('PSQL_BM25S_BENCH_DSN', 'dbname=postgres')
 DEFAULT_DATABASE = 'psql_bm25s_bm25v_segment_bench'
+FIELD_TERM_COMPACT_BLOCK_ROWS = 16
+FIELD_TERM_COMPACT_BLOCK_ROW_OPTIONS = (8, 16, 32, 64)
+FIELD_TERM_COMPACT_POINTER_BYTE_OPTIONS = (2, 4, 8)
+FIELD_TERM_COMPACT_MAX_STORAGE_RATIO = 3.0
+FIELD_TERM_COMPACT_MAX_OVERREAD_RATIO = 1.0
+FIELD_TERM_ROW_UPPER_PAYLOAD_BYTES = 16
+FIELD_TERM_ROW_POINTER_BYTES = 4
+FIELD_TERM_LABEL_HEADER_BYTES = 16
 
 
 @dataclass(frozen=True)
@@ -2523,6 +2531,7 @@ def source_union_summary(
             summary[
                 'bm25_bound_vector_upper_prefetch_field_term_read_ratio'
             ] = distinct_labels / range_reads if range_reads else None
+            summary.update(field_term_row_upper_layout_estimate(summary))
         return summary
     if len(explain) >= 24:
         vector_candidate_offset = 13
@@ -2632,6 +2641,171 @@ def source_union_summary(
             'adaptive': float(explain[17]),
         },
     }
+
+
+def field_term_row_upper_layout_estimate(
+    summary: dict[str, Any],
+) -> dict[str, int | float | None]:
+    rows = int(
+        summary.get('bm25_bound_vector_upper_prefetch_field_term_rows') or 0
+    )
+    if rows <= 0:
+        return {
+            'field_term_compact_layout_block_rows': (
+                FIELD_TERM_COMPACT_BLOCK_ROWS
+            ),
+            'field_term_compact_layout_coverage_ratio': None,
+            'field_term_compact_layout_read_estimate': None,
+            'field_term_compact_layout_read_gain': None,
+            'field_term_compact_layout_storage_ratio': None,
+            'field_term_naive_label_layout_read_estimate': None,
+            'field_term_naive_label_layout_read_gain': None,
+            'field_term_naive_label_layout_storage_ratio': None,
+            'field_term_compact_layout_best_block_rows': None,
+            'field_term_compact_layout_best_pointer_bytes': None,
+            'field_term_compact_layout_best_read_estimate': None,
+            'field_term_compact_layout_best_read_gain': None,
+            'field_term_compact_layout_best_overread_ratio': None,
+            'field_term_compact_layout_best_storage_ratio': None,
+        }
+
+    unknown_rows = int(
+        summary.get(
+            'bm25_bound_vector_upper_prefetch_field_term_unknown_rows'
+        ) or 0
+    )
+    unmatched_rows = int(
+        summary.get(
+            'bm25_bound_vector_upper_prefetch_field_term_unmatched_rows'
+        ) or 0
+    )
+    label_hits = int(
+        summary.get(
+            'bm25_bound_vector_upper_prefetch_field_term_label_hits'
+        ) or 0
+    )
+    distinct_labels = int(
+        summary.get(
+            'bm25_bound_vector_upper_prefetch_field_term_distinct_labels'
+        ) or 0
+    )
+    range_reads = int(
+        summary.get('bm25_bound_vector_upper_prefetch_range_reads') or 0
+    )
+    covered_rows = max(0, rows - unknown_rows - unmatched_rows)
+    payload_bytes = FIELD_TERM_ROW_UPPER_PAYLOAD_BYTES
+    pointer_bytes = FIELD_TERM_ROW_POINTER_BYTES
+    label_header_bytes = FIELD_TERM_LABEL_HEADER_BYTES
+    base_storage_bytes = rows * payload_bytes
+    naive_read_estimate = distinct_labels if distinct_labels > 0 else None
+    naive_storage_bytes = label_hits * payload_bytes
+    compact_payload_blocks = math.ceil(
+        rows / FIELD_TERM_COMPACT_BLOCK_ROWS
+    )
+    compact_read_estimate = distinct_labels + compact_payload_blocks
+    compact_storage_bytes = (
+        base_storage_bytes
+        + label_hits * pointer_bytes
+        + distinct_labels * label_header_bytes
+    )
+    best_candidate = field_term_compact_best_candidate(
+        rows=rows,
+        label_hits=label_hits,
+        distinct_labels=distinct_labels,
+        range_reads=range_reads,
+        base_storage_bytes=base_storage_bytes,
+    )
+    return {
+        'field_term_compact_layout_block_rows': (
+            FIELD_TERM_COMPACT_BLOCK_ROWS
+        ),
+        'field_term_compact_layout_coverage_ratio': covered_rows / rows,
+        'field_term_compact_layout_read_estimate': compact_read_estimate,
+        'field_term_compact_layout_read_gain': (
+            range_reads / compact_read_estimate
+            if compact_read_estimate and range_reads
+            else None
+        ),
+        'field_term_compact_layout_storage_ratio': (
+            compact_storage_bytes / base_storage_bytes
+            if base_storage_bytes
+            else None
+        ),
+        'field_term_naive_label_layout_read_estimate': naive_read_estimate,
+        'field_term_naive_label_layout_read_gain': (
+            range_reads / naive_read_estimate
+            if naive_read_estimate and range_reads
+            else None
+        ),
+        'field_term_naive_label_layout_storage_ratio': (
+            naive_storage_bytes / base_storage_bytes
+            if base_storage_bytes
+            else None
+        ),
+        'field_term_compact_layout_best_block_rows': (
+            best_candidate['block_rows'] if best_candidate else None
+        ),
+        'field_term_compact_layout_best_pointer_bytes': (
+            best_candidate['pointer_bytes'] if best_candidate else None
+        ),
+        'field_term_compact_layout_best_read_estimate': (
+            best_candidate['read_estimate'] if best_candidate else None
+        ),
+        'field_term_compact_layout_best_read_gain': (
+            best_candidate['read_gain'] if best_candidate else None
+        ),
+        'field_term_compact_layout_best_overread_ratio': (
+            best_candidate['overread_ratio'] if best_candidate else None
+        ),
+        'field_term_compact_layout_best_storage_ratio': (
+            best_candidate['storage_ratio'] if best_candidate else None
+        ),
+    }
+
+
+def field_term_compact_best_candidate(
+    *,
+    rows: int,
+    label_hits: int,
+    distinct_labels: int,
+    range_reads: int,
+    base_storage_bytes: int,
+) -> dict[str, int | float] | None:
+    best_candidate: dict[str, int | float] | None = None
+    for block_rows in FIELD_TERM_COMPACT_BLOCK_ROW_OPTIONS:
+        payload_blocks = math.ceil(rows / block_rows)
+        read_estimate = distinct_labels + payload_blocks
+        read_row_estimate = payload_blocks * block_rows
+        overread_ratio = (read_row_estimate - rows) / rows
+        for pointer_bytes in FIELD_TERM_COMPACT_POINTER_BYTE_OPTIONS:
+            storage_bytes = (
+                base_storage_bytes
+                + label_hits * pointer_bytes
+                + distinct_labels * FIELD_TERM_LABEL_HEADER_BYTES
+            )
+            storage_ratio = storage_bytes / base_storage_bytes
+            if storage_ratio > FIELD_TERM_COMPACT_MAX_STORAGE_RATIO:
+                continue
+            if overread_ratio > FIELD_TERM_COMPACT_MAX_OVERREAD_RATIO:
+                continue
+            candidate = {
+                'block_rows': block_rows,
+                'pointer_bytes': pointer_bytes,
+                'read_estimate': read_estimate,
+                'read_gain': (
+                    range_reads / read_estimate
+                    if read_estimate and range_reads
+                    else 0.0
+                ),
+                'overread_ratio': overread_ratio,
+                'storage_ratio': storage_ratio,
+            }
+            if best_candidate is None:
+                best_candidate = candidate
+                continue
+            if candidate['read_gain'] > best_candidate['read_gain']:
+                best_candidate = candidate
+    return best_candidate
 
 
 def source_union_coverage_summary(

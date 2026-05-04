@@ -1670,6 +1670,25 @@ Recommended deliverables:
     prefetched rows are multi-label, and label-hit fanout is high. The useful
     next experiment is a compact label-local row-upper directory or indirection
     that reduces scattered reads while keeping storage fanout bounded.
+100. Compact field/term row-upper layout estimator: the PostgreSQL
+    source-union harness now computes benchmark-only estimates for two
+    candidate physical layouts without changing the executor. The naive
+    per-label layout estimates the lower read bound if vector-upper payloads
+    were copied into every posting list; it is a useful negative control
+    because storage tracks `label_hits / field_term_rows`. The compact
+    block-local directory estimate uses a shared row-upper payload block plus
+    small label-to-row pointers. On the Quora 5k and SciDocs10k-trunc1536
+    q11/q22 pressure guard, exact/full-oracle exact coverage remains `4/4`.
+    Quora estimates `19.0` current range reads versus `13.0` compact reads
+    (`1.50x` read gain) and `2.66x` storage, while naive duplication estimates
+    `11.0` reads and `4.37x` storage. SciDocs10k estimates `25.0` current
+    reads versus `15.5` compact reads (`1.66x` gain) and `2.88x` storage,
+    while naive duplication estimates `13.0` reads and `5.80x` storage. This
+    is a planning signal, not a runtime speedup claim. The estimator also
+    sweeps block sizes and pointer widths under a `3x` storage cap and `1x`
+    overread cap. The best constrained estimates improve to `12.0` reads /
+    `1.63x` gain / `2.11x` storage on Quora and `14.0` reads / `1.84x` gain /
+    `2.16x` storage on SciDocs10k.
 
 The first benchmark should prove:
 
