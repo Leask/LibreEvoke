@@ -617,6 +617,20 @@ Completed:
   truncated q11 tail guard also remains exact/full-oracle exact, but still
   needs adaptive fallback; this confirms promotion is a narrow source-budget
   win, not a replacement for a stronger tail certificate.
+- Extend conditional lexical promotion to 2x seed signature mismatches. The
+  first promotion only ran after the 2x seed signatures matched and the BM25
+  tail bound found an exact threat. The updated path also tries the same
+  `3x BM25-only` versus `3x BM25 + 2x vector` verification when the initial
+  `2x BM25-only` and `2x BM25 + 2x vector` signatures disagree. On the full
+  5-case guard (`scifact5k`, `fiqa5k`, `scidocs5k`, `quora5k`, and
+  `scidocs10k-trunc1536`, q0-24), exact and full-oracle exact coverage remains
+  `125/125`. Aggregate stop reasons move from `109/11/5`
+  direct/promoted/adaptive to `109/14/2`. The remaining adaptive cases are
+  Quora q22, whose oracle cover needs a small vector prefix
+  (`BM25 13 + vector 4`), and SciDocs10k q11, whose oracle cover needs deeper
+  lexical prefix (`BM25 34`). This narrows the next useful work to a
+  half-vector verification path for small-vector-cover cases and a deeper
+  lexical ladder for rare long BM25 tails.
 
 Next:
 

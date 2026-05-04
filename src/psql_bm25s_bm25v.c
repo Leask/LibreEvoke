@@ -14721,18 +14721,21 @@ psql_bm25s_bm25v_index_query_source_union_result(
             score_evaluations - before_probe_score_evaluations;
         vector_probe_score_evaluations += vector_probe_score_delta;
         expansions++;
-        if (psql_bm25s_bm25v_source_signature_equal(
-                final_probe,
-                vector_probe))
         {
+            bool seed_signature_verified =
+                psql_bm25s_bm25v_source_signature_equal(
+                    final_probe,
+                    vector_probe
+                );
             float verify_bm25_multiplier = Min(
                 current_bm25_multiplier * growth,
                 max_multiplier
             );
             uint64_t verify_bm25_prefix = final_probe->bm25_candidate_count;
-            bool bm25_tail_skippable = true;
+            bool bm25_tail_skippable = seed_signature_verified;
 
-            if (verify_bm25_multiplier > current_bm25_multiplier &&
+            if (seed_signature_verified &&
+                verify_bm25_multiplier > current_bm25_multiplier &&
                 bm25_weight > 0.0f)
             {
                 uint64_t required_bm25_prefix =
@@ -15073,13 +15076,6 @@ psql_bm25s_bm25v_index_query_source_union_result(
                 psql_bm25s_bm25v_source_union_probe_free(final_probe);
                 final_probe = vector_probe;
             }
-        }
-        else
-        {
-            current_vector_multiplier =
-                PSQL_BM25S_BM25V_SOURCE_UNION_LEXICAL_BIASED_VERIFY_VECTOR_MULTIPLIER;
-            psql_bm25s_bm25v_source_union_probe_free(final_probe);
-            final_probe = vector_probe;
         }
     }
     while (!skip_adaptive_loop &&
