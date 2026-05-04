@@ -2458,6 +2458,24 @@ def source_union_summary(
             summary['bm25_bound_vector_upper_contiguous_ranges'] = int(
                 explain[50]
             )
+        if len(explain) >= 58:
+            summary['bm25_bound_vector_upper_prefetch_batches'] = int(
+                explain[51]
+            )
+            summary['bm25_bound_vector_upper_prefetch_rows'] = int(explain[52])
+            summary['bm25_bound_vector_upper_prefetch_unique_rows'] = int(
+                explain[53]
+            )
+            summary['bm25_bound_vector_upper_prefetch_duplicate_rows'] = int(
+                explain[54]
+            )
+            summary[
+                'bm25_bound_vector_upper_prefetch_contiguous_ranges'
+            ] = int(explain[55])
+            summary['bm25_bound_vector_upper_prefetch_span_rows'] = int(
+                explain[56]
+            )
+            summary['bm25_bound_vector_upper_prefetch_ms'] = float(explain[57])
         return summary
     if len(explain) >= 24:
         vector_candidate_offset = 13

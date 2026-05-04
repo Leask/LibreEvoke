@@ -502,6 +502,40 @@ def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
             results,
             ('source_summary', 'bm25_bound_vector_upper_contiguous_ranges'),
         ),
+        'mean_bm25_bound_vector_upper_prefetch_batches': metric_mean(
+            results,
+            ('source_summary', 'bm25_bound_vector_upper_prefetch_batches'),
+        ),
+        'mean_bm25_bound_vector_upper_prefetch_rows': metric_mean(
+            results,
+            ('source_summary', 'bm25_bound_vector_upper_prefetch_rows'),
+        ),
+        'mean_bm25_bound_vector_upper_prefetch_unique_rows': metric_mean(
+            results,
+            ('source_summary', 'bm25_bound_vector_upper_prefetch_unique_rows'),
+        ),
+        'mean_bm25_bound_vector_upper_prefetch_duplicate_rows': metric_mean(
+            results,
+            (
+                'source_summary',
+                'bm25_bound_vector_upper_prefetch_duplicate_rows',
+            ),
+        ),
+        'mean_bm25_bound_vector_upper_prefetch_contiguous_ranges': metric_mean(
+            results,
+            (
+                'source_summary',
+                'bm25_bound_vector_upper_prefetch_contiguous_ranges',
+            ),
+        ),
+        'mean_bm25_bound_vector_upper_prefetch_span_rows': metric_mean(
+            results,
+            ('source_summary', 'bm25_bound_vector_upper_prefetch_span_rows'),
+        ),
+        'mean_bm25_bound_vector_upper_prefetch_ms': metric_mean(
+            results,
+            ('source_summary', 'bm25_bound_vector_upper_prefetch_ms'),
+        ),
         'mean_vector_discarded_probe_score_evaluations': metric_mean(
             results,
             ('source_summary', 'vector_discarded_probe_score_evaluations'),

@@ -2030,10 +2030,21 @@ certificate source.
   `0/540`. A simulated exact vector prefix boundary would be useful, but the
   current PQ/hIVF source prefix is approximate and cannot certify correctness.
   A C trial using hIVF unselected-range frontier bounds preserved exactness but
-  did not reduce row-upper cache misses, so it was reverted. The next design
-  step should therefore move away from generic vector-only certificates and
-  toward a source scheduler with a true safe vector frontier or a field/term
-  physical layout that removes scattered row-upper reads by construction.
+  did not reduce row-upper cache misses, so it was reverted. The current C path
+  now adds a bounded ordered row-upper prefetch step: before evaluating a
+  BM25-tail guard, it gathers the next row-specific vector-upper rows, sorts
+  and de-duplicates them, fills the sparse cache, and then evaluates in BM25
+  order. This preserves the guard semantics while limiting false-case overread
+  to one small batch. It also exposes prefetch rows, unique rows, duplicate
+  rows, contiguous ranges, span rows, batch count, and timing in the
+  source-union explain output. The latest 5-fixture q4/q11/q17/q20/q22 guard is
+  still `25/25` exact/full-oracle exact, but the prefetch profile confirms that
+  most row-upper rows remain sparse: Quora 5k averages nearly one range per
+  unique prefetch row, and SciDocs10k spans more than ten thousand rows for
+  roughly thirty upper checks. The next design step should therefore move away
+  from generic vector-only certificates and toward a source scheduler with a
+  true safe vector frontier or a field/term physical layout that removes
+  scattered row-upper reads by construction.
 
 ## Open Questions
 

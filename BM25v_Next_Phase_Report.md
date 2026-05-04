@@ -675,17 +675,31 @@ Completed:
   `source_aware_half_vector_bm25_bound_verified`, and `1`
   `source_aware_ladder_vector_bm25_bound_verified`, so the refactor preserved
   the newly added certificate coverage.
+- Add ordered row-upper prefetch for the BM25-tail vector-upper guard. The
+  guard now gathers a bounded batch of row-specific vector-upper rows, sorts
+  and de-duplicates them, fills the sparse upper cache, then evaluates the tail
+  in the original BM25 order. This limits false-case overread to one bounded
+  batch while giving successful guards better read locality. The explain output
+  now reports prefetch batches, rows, unique rows, duplicate rows, contiguous
+  ranges, span rows, and prefetch timing. Local smoke passed, and the
+  5-fixture q4/q11/q17/q20/q22 source-aware guard stayed `25/25`
+  exact/full-oracle exact with the same stop split as before:
+  `16` direct source-aware verifies, `7` promoted verifies, `1` half-vector
+  verify, and `1` ladder verify. The new profile confirms why a larger
+  physical-layout change may still be needed: Quora 5k averages `20.8` unique
+  prefetch rows with `20.8` contiguous ranges and a row span around `4437`;
+  SciDocs10k-trunc1536 averages `29.8` unique rows with `29.4` ranges and span
+  above `10000`.
 
 Next:
 
 1. Use `scripts/test_bm25v_source_aware_guard.py` as the regression target for
    every C source-union scheduler iteration.
-2. Reduce the row-upper overhead. The current row-specific upper is correct and
-   lowers exact score evaluations, but sparse cache, locality, prefix, anchor,
-   codebook, and hIVF-frontier diagnostics all show that generic geometric
-   shortcuts do not remove the scattered row-upper reads on Quora 5k. The next
-   implementation should change scheduling or field/term physical layout rather
-   than adding another loose vector-only certificate.
+2. Decide whether the next change should be a scheduler-locality change or a
+   field/term-aware physical layout. Ordered prefetch makes row-upper access
+   safer and easier to measure, but the current profiles still show almost one
+   range per unique row. The next large win must reduce the number of
+   row-specific upper probes or store a cheaper safe upper layout.
 3. Use Quora 5k and SciDocs10k-trunc1536 as pressure workloads when validating
    the next scheduler change: Quora exercises small-vector-cover mismatches,
    while SciDocs10k catches long lexical tails.

@@ -1642,6 +1642,22 @@ Recommended deliverables:
     reverted. Future work should focus on source scheduling with a real safe
     vector frontier or field/term-aware layout, not generic vector-only
     certificates.
+98. Ordered row-upper prefetch: the BM25-tail guard now gathers the next
+    bounded batch of row-specific vector-upper probes, sorts and de-duplicates
+    them by row id, and fills the sparse cache before evaluating the tail in
+    BM25 order. This keeps the same correctness semantics while turning the
+    immediate row-upper reads into a more locality-friendly access pattern. The
+    source-union explain output now reports prefetch batches, rows, unique
+    rows, duplicate rows, contiguous ranges, span rows, and prefetch timing.
+    The full 5-fixture q4/q11/q17/q20/q22 guard remains `25/25`
+    exact/full-oracle exact with the same direct/promoted/half/ladder stop
+    split `16/7/1/1`. The profile still shows sparse locality: Quora 5k
+    averages `20.8` unique prefetch rows and `20.8` contiguous ranges with a
+    span of about `4437` rows, while SciDocs10k-trunc1536 averages `29.8`
+    unique rows and `29.4` contiguous ranges with a span above `10000` rows.
+    This confirms that ordered prefetch is a safe low-risk improvement and
+    diagnostic foundation, but a larger win still needs a scheduler or physical
+    layout that reduces scattered row-upper probes by design.
 
 The first benchmark should prove:
 
