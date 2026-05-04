@@ -331,6 +331,53 @@ def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
                         'overread_rows'
                     )
                 ),
+                'mean_bm25_bound_vector_upper_prefetch_field_term_rows': (
+                    result['summary'].get(
+                        'mean_bm25_bound_vector_upper_prefetch_field_term_rows'
+                    )
+                ),
+                'mean_bm25_bound_vector_upper_prefetch_field_term_unknown_rows': (
+                    result['summary'].get(
+                        'mean_bm25_bound_vector_upper_prefetch_field_term_'
+                        'unknown_rows'
+                    )
+                ),
+                'mean_bm25_bound_vector_upper_prefetch_field_term_unmatched_rows': (
+                    result['summary'].get(
+                        'mean_bm25_bound_vector_upper_prefetch_field_term_'
+                        'unmatched_rows'
+                    )
+                ),
+                'mean_bm25_bound_vector_upper_prefetch_field_term_multi_rows': (
+                    result['summary'].get(
+                        'mean_bm25_bound_vector_upper_prefetch_field_term_'
+                        'multi_rows'
+                    )
+                ),
+                'mean_bm25_bound_vector_upper_prefetch_field_term_label_hits': (
+                    result['summary'].get(
+                        'mean_bm25_bound_vector_upper_prefetch_field_term_'
+                        'label_hits'
+                    )
+                ),
+                'mean_bm25_bound_vector_upper_prefetch_field_term_distinct_labels': (
+                    result['summary'].get(
+                        'mean_bm25_bound_vector_upper_prefetch_field_term_'
+                        'distinct_labels'
+                    )
+                ),
+                'mean_bm25_bound_vector_upper_prefetch_field_term_label_fanout_ratio': (
+                    result['summary'].get(
+                        'mean_bm25_bound_vector_upper_prefetch_field_term_'
+                        'label_fanout_ratio'
+                    )
+                ),
+                'mean_bm25_bound_vector_upper_prefetch_field_term_read_ratio': (
+                    result['summary'].get(
+                        'mean_bm25_bound_vector_upper_prefetch_field_term_'
+                        'read_ratio'
+                    )
+                ),
                 'mean_exact_score_evaluations': (
                     result['summary'].get('mean_exact_score_evaluations')
                 ),

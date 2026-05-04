@@ -2044,10 +2044,19 @@ certificate source.
   exact/full-oracle exact. The profile confirms that most row-upper rows remain
   sparse, but read amplification is now bounded to small values: Quora 5k
   averages `3.4` overread rows and SciDocs10k-trunc1536 averages `9.2`. The
-  next design step should therefore move away from generic vector-only
-  certificates and toward a source scheduler with a true safe vector frontier
-  or a field/term physical layout that removes scattered row-upper reads by
-  construction.
+  latest field/term locality telemetry adds the missing design signal. On the
+  full 5-fixture q4/q11/q17/q20/q22 guard, every row-upper prefetch row is
+  associated with active query `field:term` posting lists and zero rows are
+  unknown or unmatched. Distinct effective labels touched are often lower than
+  current range reads
+  (`7.4` versus `19.8` on Quora, `15.4` versus `24.6` on SciDocs10k), which
+  supports testing a field/term-aware row-upper layout. The caution is that the
+  same rows are heavily multi-label: Quora reports `75.0` label hits for
+  `20.8` prefetched rows, while SciDocs10k reports `189.2` label hits for
+  `29.8` prefetched rows. The next design step should therefore move away from
+  generic vector-only certificates and toward a compact field/term physical
+  layout that reduces scattered row-upper reads without naively duplicating
+  vector-upper payload in every posting.
 
 ## Open Questions
 

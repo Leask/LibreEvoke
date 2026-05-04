@@ -867,6 +867,12 @@ RETURNS TABLE(
     bm25_bound_vector_upper_prefetch_range_reads int8,
     bm25_bound_vector_upper_prefetch_range_read_rows int8,
     bm25_bound_vector_upper_prefetch_range_overread_rows int8,
+    bm25_bound_vector_upper_prefetch_field_term_rows int8,
+    bm25_bound_vector_upper_prefetch_field_term_unknown_rows int8,
+    bm25_bound_vector_upper_prefetch_field_term_unmatched_rows int8,
+    bm25_bound_vector_upper_prefetch_field_term_multi_rows int8,
+    bm25_bound_vector_upper_prefetch_field_term_label_hits int8,
+    bm25_bound_vector_upper_prefetch_field_term_distinct_labels int8,
     bm25_bound_vector_upper_prefetch_ms float8
 )
 AS 'MODULE_PATHNAME',

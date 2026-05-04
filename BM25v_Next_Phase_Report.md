@@ -692,16 +692,34 @@ Completed:
   `20.8` unique prefetch rows, `19.8` range reads, and `3.4` overread rows;
   SciDocs10k-trunc1536 averages `29.8` unique rows, `24.6` range reads, and
   `9.2` overread rows.
+- Add field/term locality telemetry to the same row-upper prefetch path. The
+  source-union explain output now reports how many unique prefetch rows can be
+  associated with active query `field:term` posting lists, how many are unknown
+  or unmatched, how many match multiple lists, the total hit count, and the
+  number of distinct effective labels touched. This is a diagnostic-only
+  change: ordinary ranking behavior is unchanged, and the query-label bitmask
+  is only retained for explain/telemetry paths. The full 5-fixture
+  q4/q11/q17/q20/q22 guard
+  stayed `25/25` exact/full-oracle exact with the same stop split
+  `16/7/1/1`. The diagnostic shows a mixed signal for a field/term-aware
+  physical layout. On Quora, row-upper prefetch averages `20.8` unique rows,
+  `19.8` range reads, but only `7.4` distinct query labels; on SciDocs10k it
+  averages `29.8` unique rows, `24.6` range reads, but `15.4` distinct labels.
+  However, the rows are heavily multi-label: Quora reports `19.6/20.8`
+  multi-label rows with `75.0` label hits, and SciDocs10k reports `29.8/29.8`
+  multi-label rows with `189.2` label hits. The next layout prototype
+  therefore should not naively duplicate vector-upper payload in every posting
+  list. It should test a compact per-label directory or block-local indirection
+  that lowers scattered row-upper reads without multiplying storage by the
+  label-hit fanout.
 
 Next:
 
 1. Use `scripts/test_bm25v_source_aware_guard.py` as the regression target for
    every C source-union scheduler iteration.
-2. Decide whether the next change should be a scheduler-locality change or a
-   field/term-aware physical layout. Ordered prefetch makes row-upper access
-   safer and easier to measure, but the current profiles still show almost one
-   range per unique row. The next large win must reduce the number of
-   row-specific upper probes or store a cheaper safe upper layout.
+2. Prototype a benchmark-only compact field/term row-upper directory. The
+   acceptance signal is fewer row-upper range reads or fewer unique row-upper
+   probes without storage fanout close to `label_hits / field_term_rows`.
 3. Use Quora 5k and SciDocs10k-trunc1536 as pressure workloads when validating
    the next scheduler change: Quora exercises small-vector-cover mismatches,
    while SciDocs10k catches long lexical tails.

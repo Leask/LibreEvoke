@@ -1659,6 +1659,17 @@ Recommended deliverables:
     This confirms that capped ordered prefetch is a safe low-risk improvement
     and diagnostic foundation, but a larger win still needs a scheduler or
     physical layout that reduces scattered row-upper probes by design.
+99. Field/term prefetch locality telemetry: the source-union explain path now
+    measures whether row-upper prefetch rows are covered by active effective
+    query `field:term` posting lists. The diagnostic reports covered rows,
+    unknown rows, unmatched rows, multi-label rows, total label hits, and
+    distinct effective labels touched. On the current 5-fixture
+    q4/q11/q17/q20/q22
+    targeted guard, exact/full-oracle exact coverage remains `25/25`.
+    The useful signal is not "copy vector uppers into every posting": all
+    prefetched rows are multi-label, and label-hit fanout is high. The useful
+    next experiment is a compact label-local row-upper directory or indirection
+    that reduces scattered reads while keeping storage fanout bounded.
 
 The first benchmark should prove:
 

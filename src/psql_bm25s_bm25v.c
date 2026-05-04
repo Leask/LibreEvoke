@@ -505,6 +505,12 @@ typedef struct psql_bm25s_bm25v_source_union_result
     uint64_t bm25_bound_vector_upper_prefetch_range_reads;
     uint64_t bm25_bound_vector_upper_prefetch_range_read_rows;
     uint64_t bm25_bound_vector_upper_prefetch_range_overread_rows;
+    uint64_t bm25_bound_vector_upper_prefetch_field_term_rows;
+    uint64_t bm25_bound_vector_upper_prefetch_field_term_unknown_rows;
+    uint64_t bm25_bound_vector_upper_prefetch_field_term_unmatched_rows;
+    uint64_t bm25_bound_vector_upper_prefetch_field_term_multi_rows;
+    uint64_t bm25_bound_vector_upper_prefetch_field_term_label_hits;
+    uint64_t bm25_bound_vector_upper_prefetch_field_term_distinct_labels;
     uint64_t vector_discarded_probe_score_evaluations;
     uint64_t bm25_discarded_probe_score_evaluations;
     uint64_t expansions;
@@ -594,6 +600,9 @@ typedef struct psql_bm25s_bm25v_score_source
     uint64_t lexical_row_dense_score_count;
     uint32_t *lexical_row_touched_rows;
     uint64_t lexical_row_touched_row_count;
+    uint64_t *lexical_row_query_mask;
+    uint64_t lexical_row_query_mask_count;
+    bool lexical_row_query_mask_complete;
     float bm25_weight;
     float bm25_pivot;
     uint8_t *cached_payload_pages[
@@ -647,6 +656,12 @@ typedef struct psql_bm25s_bm25v_row_upper_prefetch_stats
     uint64_t range_reads;
     uint64_t range_read_rows;
     uint64_t range_overread_rows;
+    uint64_t field_term_rows;
+    uint64_t field_term_unknown_rows;
+    uint64_t field_term_unmatched_rows;
+    uint64_t field_term_multi_rows;
+    uint64_t field_term_label_hits;
+    uint64_t field_term_label_mask;
     double elapsed_ms;
 } psql_bm25s_bm25v_row_upper_prefetch_stats;
 
@@ -8428,6 +8443,13 @@ psql_bm25s_bm25v_score_source_finish(
         pfree(source->lexical_row_touched_rows);
         source->lexical_row_touched_rows = NULL;
     }
+    if (source->lexical_row_query_mask != NULL)
+    {
+        pfree(source->lexical_row_query_mask);
+        source->lexical_row_query_mask = NULL;
+        source->lexical_row_query_mask_count = 0;
+        source->lexical_row_query_mask_complete = false;
+    }
     if (source->lexical_row_queries != NULL)
     {
         for (int index = 0; index < source->lexical_row_query_count; index++)
@@ -8789,6 +8811,34 @@ psql_bm25s_bm25v_score_source_build_lexical_row_dense_scores(
                 "lexical row touched rows"
             ));
     }
+    if (source->collect_decode_telemetry &&
+        source->lexical_row_query_count > 0 &&
+        source->lexical_row_query_count <= 64)
+    {
+        uint64_t mask_bytes;
+
+        /*
+         * This is an explain-only diagnostic.  It tracks effective decoded
+         * field/term posting lists after identical posting payloads have been
+         * merged by query setup, which is the useful unit for a compact
+         * label-local row-upper directory.
+         */
+        if (psql_bm25s_bm25v_mul_u64(
+                source->score_count,
+                sizeof(uint64_t),
+                &mask_bytes) &&
+            mask_bytes <= PSQL_BM25S_BM25V_LEXICAL_ROW_DENSE_MAX_BYTES)
+        {
+            source->lexical_row_query_mask = palloc0(
+                psql_bm25s_bm25v_alloc_size(
+                    mask_bytes,
+                    "lexical row query mask"
+                )
+            );
+            source->lexical_row_query_mask_count = source->score_count;
+            source->lexical_row_query_mask_complete = true;
+        }
+    }
     for (int query_index = 0;
          query_index < source->lexical_row_query_count;
          query_index++)
@@ -8811,6 +8861,12 @@ psql_bm25s_bm25v_score_source_build_lexical_row_dense_scores(
                 source->lexical_row_touched_rows[
                     source->lexical_row_touched_row_count++
                 ] = row_id;
+            }
+            if (source->lexical_row_query_mask != NULL &&
+                query_index < 64)
+            {
+                source->lexical_row_query_mask[row_id] |=
+                    UINT64_C(1) << (uint64_t) query_index;
             }
             source->lexical_row_dense_scores[row_id] += weighted_score;
         }
@@ -9175,6 +9231,19 @@ psql_bm25s_bm25v_u64_cmp(const void *left, const void *right)
 }
 
 static uint64_t
+psql_bm25s_bm25v_popcount_u64(uint64_t value)
+{
+    uint64_t count = 0;
+
+    while (value != 0)
+    {
+        value &= value - 1;
+        count++;
+    }
+    return count;
+}
+
+static uint64_t
 psql_bm25s_bm25v_sorted_u64_contiguous_ranges(
     const uint64_t *rows,
     uint64_t row_count
@@ -9194,6 +9263,53 @@ psql_bm25s_bm25v_sorted_u64_contiguous_ranges(
         previous_row = row;
     }
     return ranges;
+}
+
+static void
+psql_bm25s_bm25v_collect_row_upper_field_term_stats(
+    const psql_bm25s_bm25v_score_source *source,
+    const uint64_t *rows,
+    uint64_t row_count,
+    psql_bm25s_bm25v_row_upper_prefetch_stats *stats
+)
+{
+    if (stats == NULL || rows == NULL || row_count == 0)
+    {
+        return;
+    }
+    if (source == NULL ||
+        source->lexical_row_query_mask == NULL ||
+        !source->lexical_row_query_mask_complete)
+    {
+        stats->field_term_unknown_rows += row_count;
+        return;
+    }
+    for (uint64_t index = 0; index < row_count; index++)
+    {
+        uint64_t row = rows[index];
+        uint64_t mask;
+        uint64_t label_hits;
+
+        if (row >= source->lexical_row_query_mask_count)
+        {
+            stats->field_term_unknown_rows++;
+            continue;
+        }
+        mask = source->lexical_row_query_mask[row];
+        if (mask == 0)
+        {
+            stats->field_term_unmatched_rows++;
+            continue;
+        }
+        label_hits = psql_bm25s_bm25v_popcount_u64(mask);
+        stats->field_term_rows++;
+        stats->field_term_label_hits += label_hits;
+        stats->field_term_label_mask |= mask;
+        if (label_hits > 1)
+        {
+            stats->field_term_multi_rows++;
+        }
+    }
 }
 
 static void
@@ -9558,6 +9674,12 @@ psql_bm25s_bm25v_prefetch_vector_upper_rows(
                 unique_count
             );
         stats->span_rows += span_rows;
+        psql_bm25s_bm25v_collect_row_upper_field_term_stats(
+            score_source,
+            rows,
+            unique_count,
+            stats
+        );
     }
     for (uint64_t index = 0; index < unique_count; index++)
     {
@@ -16244,6 +16366,20 @@ psql_bm25s_bm25v_index_query_source_union_result(
         vector_upper_prefetch_stats.range_read_rows;
     result->bm25_bound_vector_upper_prefetch_range_overread_rows =
         vector_upper_prefetch_stats.range_overread_rows;
+    result->bm25_bound_vector_upper_prefetch_field_term_rows =
+        vector_upper_prefetch_stats.field_term_rows;
+    result->bm25_bound_vector_upper_prefetch_field_term_unknown_rows =
+        vector_upper_prefetch_stats.field_term_unknown_rows;
+    result->bm25_bound_vector_upper_prefetch_field_term_unmatched_rows =
+        vector_upper_prefetch_stats.field_term_unmatched_rows;
+    result->bm25_bound_vector_upper_prefetch_field_term_multi_rows =
+        vector_upper_prefetch_stats.field_term_multi_rows;
+    result->bm25_bound_vector_upper_prefetch_field_term_label_hits =
+        vector_upper_prefetch_stats.field_term_label_hits;
+    result->bm25_bound_vector_upper_prefetch_field_term_distinct_labels =
+        psql_bm25s_bm25v_popcount_u64(
+            vector_upper_prefetch_stats.field_term_label_mask
+        );
     result->bm25_bound_vector_upper_prefetch_ms =
         vector_upper_prefetch_stats.elapsed_ms;
     result->vector_discarded_probe_score_evaluations =
@@ -16465,8 +16601,8 @@ psql_bm25s_bm25v_index_query_source_union_explain(PG_FUNCTION_ARGS)
     state = funcctx->user_fctx;
     if (!state->returned)
     {
-        Datum values[61];
-        bool nulls[61] = {false};
+        Datum values[67];
+        bool nulls[67] = {false};
         HeapTuple tuple;
         psql_bm25s_bm25v_source_union_result *result = &state->result;
 
@@ -16673,7 +16809,31 @@ psql_bm25s_bm25v_index_query_source_union_explain(PG_FUNCTION_ARGS)
             result->bm25_bound_vector_upper_prefetch_range_overread_rows,
             "bm25_bound_vector_upper_prefetch_range_overread_rows"
         ));
-        values[60] = Float8GetDatum(
+        values[60] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->bm25_bound_vector_upper_prefetch_field_term_rows,
+            "bm25_bound_vector_upper_prefetch_field_term_rows"
+        ));
+        values[61] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->bm25_bound_vector_upper_prefetch_field_term_unknown_rows,
+            "bm25_bound_vector_upper_prefetch_field_term_unknown_rows"
+        ));
+        values[62] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->bm25_bound_vector_upper_prefetch_field_term_unmatched_rows,
+            "bm25_bound_vector_upper_prefetch_field_term_unmatched_rows"
+        ));
+        values[63] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->bm25_bound_vector_upper_prefetch_field_term_multi_rows,
+            "bm25_bound_vector_upper_prefetch_field_term_multi_rows"
+        ));
+        values[64] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->bm25_bound_vector_upper_prefetch_field_term_label_hits,
+            "bm25_bound_vector_upper_prefetch_field_term_label_hits"
+        ));
+        values[65] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->bm25_bound_vector_upper_prefetch_field_term_distinct_labels,
+            "bm25_bound_vector_upper_prefetch_field_term_distinct_labels"
+        ));
+        values[66] = Float8GetDatum(
             result->bm25_bound_vector_upper_prefetch_ms
         );
 

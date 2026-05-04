@@ -2485,6 +2485,44 @@ def source_union_summary(
                 'bm25_bound_vector_upper_prefetch_range_overread_rows'
             ] = int(explain[59])
             summary['bm25_bound_vector_upper_prefetch_ms'] = float(explain[60])
+        if len(explain) >= 67:
+            summary[
+                'bm25_bound_vector_upper_prefetch_field_term_rows'
+            ] = int(explain[60])
+            summary[
+                'bm25_bound_vector_upper_prefetch_field_term_unknown_rows'
+            ] = int(explain[61])
+            summary[
+                'bm25_bound_vector_upper_prefetch_field_term_unmatched_rows'
+            ] = int(explain[62])
+            summary[
+                'bm25_bound_vector_upper_prefetch_field_term_multi_rows'
+            ] = int(explain[63])
+            summary[
+                'bm25_bound_vector_upper_prefetch_field_term_label_hits'
+            ] = int(explain[64])
+            summary[
+                'bm25_bound_vector_upper_prefetch_field_term_distinct_labels'
+            ] = int(explain[65])
+            summary['bm25_bound_vector_upper_prefetch_ms'] = float(explain[66])
+            rows = summary[
+                'bm25_bound_vector_upper_prefetch_field_term_rows'
+            ]
+            label_hits = summary[
+                'bm25_bound_vector_upper_prefetch_field_term_label_hits'
+            ]
+            distinct_labels = summary[
+                'bm25_bound_vector_upper_prefetch_field_term_distinct_labels'
+            ]
+            range_reads = summary[
+                'bm25_bound_vector_upper_prefetch_range_reads'
+            ]
+            summary[
+                'bm25_bound_vector_upper_prefetch_field_term_label_fanout_ratio'
+            ] = label_hits / rows if rows else None
+            summary[
+                'bm25_bound_vector_upper_prefetch_field_term_read_ratio'
+            ] = distinct_labels / range_reads if range_reads else None
         return summary
     if len(explain) >= 24:
         vector_candidate_offset = 13

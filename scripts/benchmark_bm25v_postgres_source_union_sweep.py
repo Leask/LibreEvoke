@@ -552,6 +552,78 @@ def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
                 ),
             )
         ),
+        'mean_bm25_bound_vector_upper_prefetch_field_term_rows': (
+            metric_mean(
+                results,
+                (
+                    'source_summary',
+                    'bm25_bound_vector_upper_prefetch_field_term_rows',
+                ),
+            )
+        ),
+        'mean_bm25_bound_vector_upper_prefetch_field_term_unknown_rows': (
+            metric_mean(
+                results,
+                (
+                    'source_summary',
+                    'bm25_bound_vector_upper_prefetch_field_term_unknown_rows',
+                ),
+            )
+        ),
+        'mean_bm25_bound_vector_upper_prefetch_field_term_unmatched_rows': (
+            metric_mean(
+                results,
+                (
+                    'source_summary',
+                    'bm25_bound_vector_upper_prefetch_field_term_unmatched_rows',
+                ),
+            )
+        ),
+        'mean_bm25_bound_vector_upper_prefetch_field_term_multi_rows': (
+            metric_mean(
+                results,
+                (
+                    'source_summary',
+                    'bm25_bound_vector_upper_prefetch_field_term_multi_rows',
+                ),
+            )
+        ),
+        'mean_bm25_bound_vector_upper_prefetch_field_term_label_hits': (
+            metric_mean(
+                results,
+                (
+                    'source_summary',
+                    'bm25_bound_vector_upper_prefetch_field_term_label_hits',
+                ),
+            )
+        ),
+        'mean_bm25_bound_vector_upper_prefetch_field_term_distinct_labels': (
+            metric_mean(
+                results,
+                (
+                    'source_summary',
+                    'bm25_bound_vector_upper_prefetch_field_term_distinct_labels',
+                ),
+            )
+        ),
+        'mean_bm25_bound_vector_upper_prefetch_field_term_label_fanout_ratio': (
+            metric_mean(
+                results,
+                (
+                    'source_summary',
+                    'bm25_bound_vector_upper_prefetch_field_term_label_fanout_ratio',
+                ),
+            )
+        ),
+        'mean_bm25_bound_vector_upper_prefetch_field_term_read_ratio': (
+            metric_mean(
+                results,
+                (
+                    'source_summary',
+                    'bm25_bound_vector_upper_prefetch_field_term_read_ratio',
+                ),
+            )
+        ),
         'mean_bm25_bound_vector_upper_prefetch_ms': metric_mean(
             results,
             ('source_summary', 'bm25_bound_vector_upper_prefetch_ms'),
