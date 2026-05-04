@@ -299,6 +299,11 @@ def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
                         'mean_bm25_bound_vector_upper_cache_misses'
                     )
                 ),
+                'mean_bm25_bound_vector_upper_contiguous_ranges': (
+                    result['summary'].get(
+                        'mean_bm25_bound_vector_upper_contiguous_ranges'
+                    )
+                ),
                 'mean_exact_score_evaluations': (
                     result['summary'].get('mean_exact_score_evaluations')
                 ),

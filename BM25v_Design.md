@@ -2016,8 +2016,10 @@ certificate source.
   is read overhead: the current implementation does small code/error reads. A
   per-query sparse row-upper cache was added as the first low-risk mitigation,
   but Quora 5k q0-24 shows only `0.36` mean cache hits versus `20.44` misses per
-  query. The next latency-focused step should therefore batch or coalesce
-  row-upper reads, or make the upper-bound physical layout cheaper to read.
+  query. A follow-up locality diagnostic shows mean contiguous ranges `19.44`,
+  almost matching the miss count, so the tail rows are scattered. The next
+  latency-focused step should therefore make the upper-bound physical layout
+  cheaper to read rather than relying on ordinary contiguous coalescing.
 
 ## Open Questions
 

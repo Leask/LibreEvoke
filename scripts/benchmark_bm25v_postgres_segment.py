@@ -2454,6 +2454,10 @@ def source_union_summary(
         if len(explain) >= 50:
             summary['bm25_bound_vector_upper_cache_hits'] = int(explain[48])
             summary['bm25_bound_vector_upper_cache_misses'] = int(explain[49])
+        if len(explain) >= 51:
+            summary['bm25_bound_vector_upper_contiguous_ranges'] = int(
+                explain[50]
+            )
         return summary
     if len(explain) >= 24:
         vector_candidate_offset = 13

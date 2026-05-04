@@ -560,15 +560,24 @@ Completed:
   `2.774ms` in this local run, but the small hit rate means this should be
   treated as a safe instrumentation/cleanup step, not the main performance
   breakthrough.
+- Add row-upper locality diagnostics. A temporary page-cache read experiment
+  preserved exactness but regressed the Quora 5k q0-24 mean latency to about
+  `3.31ms`, so that path was rejected. The committed diagnostic now reports
+  contiguous row ranges among the sparse row-upper cache entries. On
+  Quora+BGE-M3 5k q0-24, mean cache misses are `20.44` while mean contiguous
+  ranges are `19.44`. The checked rows are therefore almost fully scattered,
+  which means ordinary contiguous batch/coalescing is unlikely to pay off.
 
 Next:
 
 1. Use `scripts/test_bm25v_source_aware_guard.py` as the regression target for
    every C source-union scheduler iteration.
 2. Reduce the row-upper overhead. The current row-specific upper is correct and
-   lowers exact score evaluations, but the sparse cache shows little row reuse.
-   The next implementation should batch or coalesce code/error reads, or change
-   the upper-bound physical layout so row-upper checks become cheaper.
+   lowers exact score evaluations, but the sparse cache and locality diagnostics
+   show little row reuse and little row contiguity. The next implementation
+   should change the upper-bound physical layout so row-upper checks become
+   cheaper, rather than relying on contiguous batch reads over the current
+   codes/errors layout.
 3. Use Quora 5k as the pressure workload when validating the next scheduler
    change, because it has the lowest fast-stop count and highest source-prefix
    sum in the current guard set.

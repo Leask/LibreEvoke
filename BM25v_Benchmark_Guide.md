@@ -1613,6 +1613,15 @@ Recommended deliverables:
     moved from `2.867ms` to `2.774ms`, but the hit rate says the next meaningful
     latency work is batch/coalesced row-upper reads or a cheaper physical
     upper-bound layout, not a larger cache.
+95. Row-upper locality diagnostic: the source-union explain path now reports
+    `bm25_bound_vector_upper_contiguous_ranges`, computed from the unique
+    row-specific upper rows touched by the sparse cache. A page-cache read
+    experiment was rejected because it preserved exactness but regressed Quora
+    5k q0-24 mean latency to about `3.31ms`. The committed locality run remains
+    `25/25` exact/full-oracle exact and reports mean misses `20.44` versus mean
+    contiguous ranges `19.44`, so the row-upper checks are nearly one scattered
+    range per row. Plain contiguous coalescing over the current code/error
+    layout is not the right next optimization.
 
 The first benchmark should prove:
 

@@ -491,6 +491,7 @@ typedef struct psql_bm25s_bm25v_source_union_result
     uint64_t bm25_bound_exact_threat_rows;
     uint64_t bm25_bound_vector_upper_cache_hits;
     uint64_t bm25_bound_vector_upper_cache_misses;
+    uint64_t bm25_bound_vector_upper_contiguous_ranges;
     uint64_t vector_discarded_probe_score_evaluations;
     uint64_t bm25_discarded_probe_score_evaluations;
     uint64_t expansions;
@@ -9051,6 +9052,54 @@ psql_bm25s_bm25v_row_float_cache_finish(
     }
 }
 
+static int
+psql_bm25s_bm25v_row_float_cache_entry_cmp(const void *left, const void *right)
+{
+    const psql_bm25s_bm25v_row_float_cache_entry *left_entry = left;
+    const psql_bm25s_bm25v_row_float_cache_entry *right_entry = right;
+
+    if (left_entry->row < right_entry->row)
+    {
+        return -1;
+    }
+    if (left_entry->row > right_entry->row)
+    {
+        return 1;
+    }
+    return 0;
+}
+
+static uint64_t
+psql_bm25s_bm25v_row_float_cache_contiguous_ranges(
+    psql_bm25s_bm25v_row_float_cache *cache
+)
+{
+    uint64_t ranges = 0;
+    uint64_t previous_row = 0;
+
+    if (cache == NULL || cache->count == 0)
+    {
+        return 0;
+    }
+    qsort(
+        cache->entries,
+        cache->count,
+        sizeof(*cache->entries),
+        psql_bm25s_bm25v_row_float_cache_entry_cmp
+    );
+    for (uint64_t index = 0; index < cache->count; index++)
+    {
+        uint64_t row = cache->entries[index].row;
+
+        if (index == 0 || row != previous_row + 1)
+        {
+            ranges++;
+        }
+        previous_row = row;
+    }
+    return ranges;
+}
+
 static float
 psql_bm25s_bm25v_score_source_vector_upper_l2(
     psql_bm25s_bm25v_score_source *source,
@@ -15079,6 +15128,10 @@ psql_bm25s_bm25v_index_query_source_union_result(
         bm25_bound_vector_upper_cache_hits;
     result->bm25_bound_vector_upper_cache_misses =
         bm25_bound_vector_upper_cache_misses;
+    result->bm25_bound_vector_upper_contiguous_ranges =
+        psql_bm25s_bm25v_row_float_cache_contiguous_ranges(
+            &vector_upper_cache
+        );
     result->vector_discarded_probe_score_evaluations =
         vector_discarded_probe_score_evaluations;
     result->bm25_discarded_probe_score_evaluations =
@@ -15298,8 +15351,8 @@ psql_bm25s_bm25v_index_query_source_union_explain(PG_FUNCTION_ARGS)
     state = funcctx->user_fctx;
     if (!state->returned)
     {
-        Datum values[50];
-        bool nulls[50] = {false};
+        Datum values[51];
+        bool nulls[51] = {false};
         HeapTuple tuple;
         psql_bm25s_bm25v_source_union_result *result = &state->result;
 
@@ -15465,6 +15518,10 @@ psql_bm25s_bm25v_index_query_source_union_explain(PG_FUNCTION_ARGS)
         values[49] = Int64GetDatum(psql_bm25s_bm25v_i64(
             result->bm25_bound_vector_upper_cache_misses,
             "bm25_bound_vector_upper_cache_misses"
+        ));
+        values[50] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->bm25_bound_vector_upper_contiguous_ranges,
+            "bm25_bound_vector_upper_contiguous_ranges"
         ));
 
         state->returned = true;

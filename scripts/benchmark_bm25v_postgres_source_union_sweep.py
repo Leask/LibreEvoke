@@ -498,6 +498,10 @@ def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
             results,
             ('source_summary', 'bm25_bound_vector_upper_cache_misses'),
         ),
+        'mean_bm25_bound_vector_upper_contiguous_ranges': metric_mean(
+            results,
+            ('source_summary', 'bm25_bound_vector_upper_contiguous_ranges'),
+        ),
         'mean_vector_discarded_probe_score_evaluations': metric_mean(
             results,
             ('source_summary', 'vector_discarded_probe_score_evaluations'),
