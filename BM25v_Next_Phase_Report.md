@@ -631,6 +631,22 @@ Completed:
   lexical prefix (`BM25 34`). This narrows the next useful work to a
   half-vector verification path for small-vector-cover cases and a deeper
   lexical ladder for rare long BM25 tails.
+- Add those two targeted source-aware certificates. For seed mismatches,
+  `source_aware_verify` now first checks whether `2x BM25 + 0.5x vector` has
+  the same top-k signature as the full `2x BM25 + 2x vector` verifier; when it
+  does, the smaller vector prefix can be accepted after the existing bounded
+  BM25-tail check. For rare long lexical tails, a failed `3x` promotion now has
+  one `4x` lexical ladder attempt before entering the adaptive loop. The full
+  5-case guard (`scifact5k`, `fiqa5k`, `scidocs5k`, `quora5k`, and
+  `scidocs10k-trunc1536`, q0-24) remains `125/125` exact and full-oracle exact.
+  Aggregate stop reasons are now `109/125`
+  `source_aware_vector_bm25_bound_verified`, `14/125`
+  `source_aware_promoted_vector_bm25_bound_verified`, `1/125`
+  `source_aware_half_vector_bm25_bound_verified`, and `1/125`
+  `source_aware_ladder_vector_bm25_bound_verified`; `adaptive_source_axis_stable`
+  is now `0/125` on this guard. The targeted 5-query pressure guard is also
+  `25/25` exact/full-oracle exact and uses direct/promoted/half/ladder stops
+  `16/7/1/1`.
 
 Next:
 
@@ -642,6 +658,6 @@ Next:
    shortcuts do not remove the scattered row-upper reads on Quora 5k. The next
    implementation should change scheduling or field/term physical layout rather
    than adding another loose vector-only certificate.
-3. Use Quora 5k as the pressure workload when validating the next scheduler
-   change, because it has the lowest fast-stop count and highest source-prefix
-   sum in the current guard set.
+3. Use Quora 5k and SciDocs10k-trunc1536 as pressure workloads when validating
+   the next scheduler change: Quora exercises small-vector-cover mismatches,
+   while SciDocs10k catches long lexical tails.

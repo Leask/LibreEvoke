@@ -1267,6 +1267,8 @@ def assert_index_fused_frontier_query(
         float(final_bm25_multiplier) < 2.0 or
         stop_reason not in {
             'adaptive_source_axis_stable',
+            'source_aware_half_vector_bm25_bound_verified',
+            'source_aware_ladder_vector_bm25_bound_verified',
             'source_aware_promoted_vector_bm25_bound_verified',
             'source_aware_vector_bm25_bound_verified',
         }
