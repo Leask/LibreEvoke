@@ -567,6 +567,13 @@ Completed:
   Quora+BGE-M3 5k q0-24, mean cache misses are `20.44` while mean contiguous
   ranges are `19.44`. The checked rows are therefore almost fully scattered,
   which means ordinary contiguous batch/coalescing is unlikely to pay off.
+- Reject a scalar-code prefix upper experiment. The trial used the first `64`
+  scalar-quantized dimensions plus the full vector error bound as a safe
+  partial-distance upper before reading the full row code. It preserved
+  `25/25` exact and full-oracle exact coverage, but on Quora+BGE-M3 5k q0-24
+  it produced mean prefix-safe rows `0.0` and prefix-threat rows `20.8`. The
+  prefix was therefore too loose to avoid any full row-upper reads, so the
+  implementation was reverted.
 
 Next:
 

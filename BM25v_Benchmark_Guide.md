@@ -1622,6 +1622,13 @@ Recommended deliverables:
     contiguous ranges `19.44`, so the row-upper checks are nearly one scattered
     range per row. Plain contiguous coalescing over the current code/error
     layout is not the right next optimization.
+96. Rejected prefix row-upper experiment: reading only the first `64`
+    scalar-quantized dimensions plus the full vector error bound before the
+    full row-upper read stayed exact on Quora+BGE-M3 5k q0-24, but it reported
+    mean prefix-safe rows `0.0` and prefix-threat rows `20.8`. The prefix upper
+    was too loose to avoid full row reads, so the code was reverted. This
+    points away from ad-hoc dimension prefixes and toward a purpose-built
+    compact upper-bound layout.
 
 The first benchmark should prove:
 

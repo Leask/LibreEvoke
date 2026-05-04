@@ -2019,7 +2019,10 @@ certificate source.
   query. A follow-up locality diagnostic shows mean contiguous ranges `19.44`,
   almost matching the miss count, so the tail rows are scattered. The next
   latency-focused step should therefore make the upper-bound physical layout
-  cheaper to read rather than relying on ordinary contiguous coalescing.
+  cheaper to read rather than relying on ordinary contiguous coalescing. A
+  first partial-prefix experiment using `64` scalar-code dimensions was also
+  rejected: it stayed exact, but filtered `0.0` tail rows per query on Quora 5k
+  q0-24, so ad-hoc dimension prefixes are too loose for this guard.
 
 ## Open Questions
 
