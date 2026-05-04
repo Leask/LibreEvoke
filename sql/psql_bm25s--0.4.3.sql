@@ -864,6 +864,9 @@ RETURNS TABLE(
     bm25_bound_vector_upper_prefetch_duplicate_rows int8,
     bm25_bound_vector_upper_prefetch_contiguous_ranges int8,
     bm25_bound_vector_upper_prefetch_span_rows int8,
+    bm25_bound_vector_upper_prefetch_range_reads int8,
+    bm25_bound_vector_upper_prefetch_range_read_rows int8,
+    bm25_bound_vector_upper_prefetch_range_overread_rows int8,
     bm25_bound_vector_upper_prefetch_ms float8
 )
 AS 'MODULE_PATHNAME',

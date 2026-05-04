@@ -1645,19 +1645,20 @@ Recommended deliverables:
 98. Ordered row-upper prefetch: the BM25-tail guard now gathers the next
     bounded batch of row-specific vector-upper probes, sorts and de-duplicates
     them by row id, and fills the sparse cache before evaluating the tail in
-    BM25 order. This keeps the same correctness semantics while turning the
-    immediate row-upper reads into a more locality-friendly access pattern. The
-    source-union explain output now reports prefetch batches, rows, unique
-    rows, duplicate rows, contiguous ranges, span rows, and prefetch timing.
-    The full 5-fixture q4/q11/q17/q20/q22 guard remains `25/25`
-    exact/full-oracle exact with the same direct/promoted/half/ladder stop
-    split `16/7/1/1`. The profile still shows sparse locality: Quora 5k
-    averages `20.8` unique prefetch rows and `20.8` contiguous ranges with a
-    span of about `4437` rows, while SciDocs10k-trunc1536 averages `29.8`
-    unique rows and `29.4` contiguous ranges with a span above `10000` rows.
-    This confirms that ordered prefetch is a safe low-risk improvement and
-    diagnostic foundation, but a larger win still needs a scheduler or physical
-    layout that reduces scattered row-upper probes by design.
+    BM25 order. Missing rows are read through bounded code/error range reads
+    only when the row span stays within a small span/useful-row ratio; this
+    avoids the earlier rejected 1MB span read amplification. The source-union
+    explain output reports prefetch batches, rows, unique rows, duplicate rows,
+    contiguous ranges, span rows, range reads, range-read rows, range-overread
+    rows, and timing. The full 5-fixture q4/q11/q17/q20/q22 guard remains
+    `25/25` exact/full-oracle exact with the same direct/promoted/half/ladder
+    stop split `16/7/1/1`. The profile still shows sparse locality, but read
+    amplification is controlled: Quora 5k averages `20.8` unique prefetch rows,
+    `19.8` range reads, and `3.4` range-overread rows; SciDocs10k-trunc1536
+    averages `29.8` unique rows, `24.6` range reads, and `9.2` overread rows.
+    This confirms that capped ordered prefetch is a safe low-risk improvement
+    and diagnostic foundation, but a larger win still needs a scheduler or
+    physical layout that reduces scattered row-upper probes by design.
 
 The first benchmark should prove:
 

@@ -138,6 +138,7 @@ PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_source_union_explain);
 #define PSQL_BM25S_BM25V_SOURCE_UNION_SOURCE_AWARE_HALF_VECTOR_MULTIPLIER \
     0.5f
 #define PSQL_BM25S_BM25V_ROW_UPPER_PREFETCH_BATCH UINT64_C(64)
+#define PSQL_BM25S_BM25V_ROW_UPPER_PREFETCH_MAX_SPAN_FACTOR UINT64_C(4)
 
 #define PSQL_BM25S_BM25V_HIVF_MAGIC "BM25VH1"
 #define PSQL_BM25S_BM25V_HIVF_HEADER_BYTES UINT32_C(104)
@@ -501,6 +502,9 @@ typedef struct psql_bm25s_bm25v_source_union_result
     uint64_t bm25_bound_vector_upper_prefetch_duplicate_rows;
     uint64_t bm25_bound_vector_upper_prefetch_contiguous_ranges;
     uint64_t bm25_bound_vector_upper_prefetch_span_rows;
+    uint64_t bm25_bound_vector_upper_prefetch_range_reads;
+    uint64_t bm25_bound_vector_upper_prefetch_range_read_rows;
+    uint64_t bm25_bound_vector_upper_prefetch_range_overread_rows;
     uint64_t vector_discarded_probe_score_evaluations;
     uint64_t bm25_discarded_probe_score_evaluations;
     uint64_t expansions;
@@ -640,6 +644,9 @@ typedef struct psql_bm25s_bm25v_row_upper_prefetch_stats
     uint64_t duplicate_rows;
     uint64_t contiguous_ranges;
     uint64_t span_rows;
+    uint64_t range_reads;
+    uint64_t range_read_rows;
+    uint64_t range_overread_rows;
     double elapsed_ms;
 } psql_bm25s_bm25v_row_upper_prefetch_stats;
 
@@ -9303,6 +9310,205 @@ psql_bm25s_bm25v_score_source_vector_upper_l2(
 }
 
 static void
+psql_bm25s_bm25v_store_vector_upper_range_l2(
+    psql_bm25s_bm25v_score_source *source,
+    const uint64_t *rows,
+    uint64_t row_count,
+    psql_bm25s_bm25v_row_float_cache *vector_upper_cache,
+    uint64_t *vector_upper_cache_misses,
+    psql_bm25s_bm25v_row_upper_prefetch_stats *stats
+)
+{
+    uint64_t first_row;
+    uint64_t last_row;
+    uint64_t span_rows;
+    uint64_t row_bytes;
+    uint64_t code_offset;
+    uint64_t code_bytes;
+    uint64_t error_offset;
+    uint64_t error_bytes;
+    uint8_t *codes;
+    uint8_t *errors;
+
+    if (row_count == 0)
+    {
+        return;
+    }
+    first_row = rows[0];
+    last_row = rows[row_count - 1];
+    if (last_row < first_row)
+    {
+        ereport(ERROR, (errmsg("BM25v row upper range is invalid")));
+    }
+    span_rows = last_row - first_row + 1;
+    if (!psql_bm25s_bm25v_range_valid(
+            source->score_count,
+            first_row,
+            span_rows))
+    {
+        ereport(ERROR, (errmsg("BM25v row upper range is out of bounds")));
+    }
+    if (!psql_bm25s_bm25v_mul_u64(
+            first_row,
+            source->code_bytes_per_record,
+            &row_bytes) ||
+        !psql_bm25s_bm25v_add_u64(source->codes_offset, row_bytes,
+            &code_offset) ||
+        !psql_bm25s_bm25v_mul_u64(
+            span_rows,
+            source->code_bytes_per_record,
+            &code_bytes) ||
+        !psql_bm25s_bm25v_mul_u64(first_row, sizeof(float), &error_offset) ||
+        !psql_bm25s_bm25v_add_u64(source->errors_offset, error_offset,
+            &error_offset) ||
+        !psql_bm25s_bm25v_mul_u64(span_rows, sizeof(float), &error_bytes))
+    {
+        ereport(ERROR, (errmsg("BM25v row upper range overflows")));
+    }
+    codes = palloc(psql_bm25s_bm25v_alloc_size(
+        code_bytes,
+        "BM25v row upper code range"
+    ));
+    errors = palloc(psql_bm25s_bm25v_alloc_size(
+        error_bytes,
+        "BM25v row upper error range"
+    ));
+    psql_bm25s_bm25v_read_index_range(
+        source->indexRelation,
+        source->directory,
+        code_offset,
+        code_bytes,
+        codes
+    );
+    psql_bm25s_bm25v_read_index_range(
+        source->indexRelation,
+        source->directory,
+        error_offset,
+        error_bytes,
+        errors
+    );
+    if (stats != NULL)
+    {
+        stats->range_reads++;
+        stats->range_read_rows += span_rows;
+        stats->range_overread_rows += span_rows - row_count;
+    }
+    for (uint64_t index = 0; index < row_count; index++)
+    {
+        uint64_t row = rows[index];
+        uint64_t offset_row = row - first_row;
+        const uint8_t *row_code =
+            codes + (offset_row * source->code_bytes_per_record);
+        const uint8_t *row_error = errors + (offset_row * sizeof(float));
+        float error = psql_bm25s_bm25v_read_f32_le(row_error);
+        float approx;
+        float lower;
+        float row_vector_upper;
+
+        if (!isfinite(error) || error < 0.0f)
+        {
+            ereport(ERROR, (errmsg("BM25v vector upper error is invalid")));
+        }
+        approx = psql_bm25s_bm25v_l2_code(
+            row_code,
+            source->mins,
+            source->steps,
+            source->query,
+            source->dimensions
+        );
+        lower = approx - error;
+        if (lower < 0.0f)
+        {
+            lower = 0.0f;
+        }
+        row_vector_upper = source->vector_weight *
+            psql_bm25s_bm25v_fixed_vector_norm_l2(lower);
+        psql_bm25s_bm25v_row_float_cache_store(
+            vector_upper_cache,
+            row,
+            row_vector_upper
+        );
+        if (vector_upper_cache_misses != NULL)
+        {
+            (*vector_upper_cache_misses)++;
+        }
+    }
+    pfree(errors);
+    pfree(codes);
+}
+
+static void
+psql_bm25s_bm25v_store_vector_upper_rows(
+    psql_bm25s_bm25v_score_source *source,
+    const uint64_t *rows,
+    uint64_t row_count,
+    psql_bm25s_bm25v_row_float_cache *vector_upper_cache,
+    uint64_t *vector_upper_cache_misses,
+    psql_bm25s_bm25v_row_upper_prefetch_stats *stats
+)
+{
+    uint64_t start = 0;
+
+    if (row_count == 0)
+    {
+        return;
+    }
+    if (source->kind != PSQL_BM25S_BM25V_SCORE_SOURCE_VECTOR_L2 &&
+        source->kind != PSQL_BM25S_BM25V_SCORE_SOURCE_LEXICAL_ROW_VECTOR)
+    {
+        for (uint64_t index = 0; index < row_count; index++)
+        {
+            psql_bm25s_bm25v_row_float_cache_store(
+                vector_upper_cache,
+                rows[index],
+                source->vector_weight
+            );
+            if (vector_upper_cache_misses != NULL)
+            {
+                (*vector_upper_cache_misses)++;
+            }
+        }
+        return;
+    }
+    while (start < row_count)
+    {
+        uint64_t end = start + 1;
+        uint64_t code_bytes;
+
+        while (end < row_count)
+        {
+            uint64_t span_rows = rows[end] - rows[start] + 1;
+            uint64_t useful_rows = end - start + 1;
+            uint64_t max_span_rows;
+
+            if (!psql_bm25s_bm25v_mul_u64(
+                    useful_rows,
+                    PSQL_BM25S_BM25V_ROW_UPPER_PREFETCH_MAX_SPAN_FACTOR,
+                    &max_span_rows) ||
+                span_rows > max_span_rows ||
+                !psql_bm25s_bm25v_mul_u64(
+                    span_rows,
+                    source->code_bytes_per_record,
+                    &code_bytes) ||
+                code_bytes > PSQL_BM25S_BM25V_VECTOR_LEAF_BATCH_MAX_CODE_BYTES)
+            {
+                break;
+            }
+            end++;
+        }
+        psql_bm25s_bm25v_store_vector_upper_range_l2(
+            source,
+            rows + start,
+            end - start,
+            vector_upper_cache,
+            vector_upper_cache_misses,
+            stats
+        );
+        start = end;
+    }
+}
+
+static void
 psql_bm25s_bm25v_prefetch_vector_upper_rows(
     psql_bm25s_bm25v_score_source *score_source,
     uint64_t *rows,
@@ -9315,6 +9521,7 @@ psql_bm25s_bm25v_prefetch_vector_upper_rows(
 )
 {
     uint64_t unique_count = 0;
+    uint64_t missing_count = 0;
     instr_time phase_start;
 
     if (row_count == 0 || vector_upper_cache == NULL || rows == NULL)
@@ -9368,20 +9575,16 @@ psql_bm25s_bm25v_prefetch_vector_upper_rows(
             }
             continue;
         }
-        row_vector_upper = psql_bm25s_bm25v_score_source_vector_upper_l2(
-            score_source,
-            row
-        );
-        psql_bm25s_bm25v_row_float_cache_store(
-            vector_upper_cache,
-            row,
-            row_vector_upper
-        );
-        if (vector_upper_cache_misses != NULL)
-        {
-            (*vector_upper_cache_misses)++;
-        }
+        rows[missing_count++] = row;
     }
+    psql_bm25s_bm25v_store_vector_upper_rows(
+        score_source,
+        rows,
+        missing_count,
+        vector_upper_cache,
+        vector_upper_cache_misses,
+        stats
+    );
     if (stats != NULL && collect_timing)
     {
         stats->elapsed_ms += psql_bm25s_bm25v_elapsed_ms(phase_start);
@@ -16035,6 +16238,12 @@ psql_bm25s_bm25v_index_query_source_union_result(
         vector_upper_prefetch_stats.contiguous_ranges;
     result->bm25_bound_vector_upper_prefetch_span_rows =
         vector_upper_prefetch_stats.span_rows;
+    result->bm25_bound_vector_upper_prefetch_range_reads =
+        vector_upper_prefetch_stats.range_reads;
+    result->bm25_bound_vector_upper_prefetch_range_read_rows =
+        vector_upper_prefetch_stats.range_read_rows;
+    result->bm25_bound_vector_upper_prefetch_range_overread_rows =
+        vector_upper_prefetch_stats.range_overread_rows;
     result->bm25_bound_vector_upper_prefetch_ms =
         vector_upper_prefetch_stats.elapsed_ms;
     result->vector_discarded_probe_score_evaluations =
@@ -16256,8 +16465,8 @@ psql_bm25s_bm25v_index_query_source_union_explain(PG_FUNCTION_ARGS)
     state = funcctx->user_fctx;
     if (!state->returned)
     {
-        Datum values[58];
-        bool nulls[58] = {false};
+        Datum values[61];
+        bool nulls[61] = {false};
         HeapTuple tuple;
         psql_bm25s_bm25v_source_union_result *result = &state->result;
 
@@ -16452,7 +16661,19 @@ psql_bm25s_bm25v_index_query_source_union_explain(PG_FUNCTION_ARGS)
             result->bm25_bound_vector_upper_prefetch_span_rows,
             "bm25_bound_vector_upper_prefetch_span_rows"
         ));
-        values[57] = Float8GetDatum(
+        values[57] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->bm25_bound_vector_upper_prefetch_range_reads,
+            "bm25_bound_vector_upper_prefetch_range_reads"
+        ));
+        values[58] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->bm25_bound_vector_upper_prefetch_range_read_rows,
+            "bm25_bound_vector_upper_prefetch_range_read_rows"
+        ));
+        values[59] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->bm25_bound_vector_upper_prefetch_range_overread_rows,
+            "bm25_bound_vector_upper_prefetch_range_overread_rows"
+        ));
+        values[60] = Float8GetDatum(
             result->bm25_bound_vector_upper_prefetch_ms
         );
 

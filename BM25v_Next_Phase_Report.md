@@ -677,19 +677,21 @@ Completed:
   the newly added certificate coverage.
 - Add ordered row-upper prefetch for the BM25-tail vector-upper guard. The
   guard now gathers a bounded batch of row-specific vector-upper rows, sorts
-  and de-duplicates them, fills the sparse upper cache, then evaluates the tail
-  in the original BM25 order. This limits false-case overread to one bounded
-  batch while giving successful guards better read locality. The explain output
-  now reports prefetch batches, rows, unique rows, duplicate rows, contiguous
-  ranges, span rows, and prefetch timing. Local smoke passed, and the
-  5-fixture q4/q11/q17/q20/q22 source-aware guard stayed `25/25`
-  exact/full-oracle exact with the same stop split as before:
-  `16` direct source-aware verifies, `7` promoted verifies, `1` half-vector
-  verify, and `1` ladder verify. The new profile confirms why a larger
-  physical-layout change may still be needed: Quora 5k averages `20.8` unique
-  prefetch rows with `20.8` contiguous ranges and a row span around `4437`;
-  SciDocs10k-trunc1536 averages `29.8` unique rows with `29.4` ranges and span
-  above `10000`.
+  and de-duplicates them, fills the sparse upper cache through capped code/error
+  range reads, then evaluates the tail in the original BM25 order. The
+  coalescer only merges rows when the range span stays close to the number of
+  useful rows; an initial 1MB span-only prototype was exact but overread
+  thousands of rows and was tightened before commit. The explain output now
+  reports prefetch batches, rows, unique rows, duplicate rows, contiguous
+  ranges, span rows, range reads, range-read rows, range-overread rows, and
+  prefetch timing. Local smoke passed, and the 5-fixture q4/q11/q17/q20/q22
+  source-aware guard stayed `25/25` exact/full-oracle exact with the same stop
+  split as before: `16` direct source-aware verifies, `7` promoted verifies,
+  `1` half-vector verify, and `1` ladder verify. The final profile confirms a
+  safe low-risk locality win without large read amplification: Quora 5k averages
+  `20.8` unique prefetch rows, `19.8` range reads, and `3.4` overread rows;
+  SciDocs10k-trunc1536 averages `29.8` unique rows, `24.6` range reads, and
+  `9.2` overread rows.
 
 Next:
 

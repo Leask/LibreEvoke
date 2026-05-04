@@ -320,6 +320,17 @@ def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
                         'mean_bm25_bound_vector_upper_prefetch_ms'
                     )
                 ),
+                'mean_bm25_bound_vector_upper_prefetch_range_reads': (
+                    result['summary'].get(
+                        'mean_bm25_bound_vector_upper_prefetch_range_reads'
+                    )
+                ),
+                'mean_bm25_bound_vector_upper_prefetch_range_overread_rows': (
+                    result['summary'].get(
+                        'mean_bm25_bound_vector_upper_prefetch_range_'
+                        'overread_rows'
+                    )
+                ),
                 'mean_exact_score_evaluations': (
                     result['summary'].get('mean_exact_score_evaluations')
                 ),

@@ -532,6 +532,26 @@ def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
             results,
             ('source_summary', 'bm25_bound_vector_upper_prefetch_span_rows'),
         ),
+        'mean_bm25_bound_vector_upper_prefetch_range_reads': metric_mean(
+            results,
+            ('source_summary', 'bm25_bound_vector_upper_prefetch_range_reads'),
+        ),
+        'mean_bm25_bound_vector_upper_prefetch_range_read_rows': metric_mean(
+            results,
+            (
+                'source_summary',
+                'bm25_bound_vector_upper_prefetch_range_read_rows',
+            ),
+        ),
+        'mean_bm25_bound_vector_upper_prefetch_range_overread_rows': (
+            metric_mean(
+                results,
+                (
+                    'source_summary',
+                    'bm25_bound_vector_upper_prefetch_range_overread_rows',
+                ),
+            )
+        ),
         'mean_bm25_bound_vector_upper_prefetch_ms': metric_mean(
             results,
             ('source_summary', 'bm25_bound_vector_upper_prefetch_ms'),
