@@ -489,6 +489,8 @@ typedef struct psql_bm25s_bm25v_source_union_result
     uint64_t bm25_bound_vector_safe_rows;
     uint64_t bm25_bound_exact_safe_rows;
     uint64_t bm25_bound_exact_threat_rows;
+    uint64_t bm25_bound_vector_upper_cache_hits;
+    uint64_t bm25_bound_vector_upper_cache_misses;
     uint64_t vector_discarded_probe_score_evaluations;
     uint64_t bm25_discarded_probe_score_evaluations;
     uint64_t expansions;
@@ -605,6 +607,19 @@ typedef struct psql_bm25s_bm25v_score_source
     uint64_t payload_cache_misses;
     bool collect_decode_telemetry;
 } psql_bm25s_bm25v_score_source;
+
+typedef struct psql_bm25s_bm25v_row_float_cache_entry
+{
+    uint64_t row;
+    float value;
+} psql_bm25s_bm25v_row_float_cache_entry;
+
+typedef struct psql_bm25s_bm25v_row_float_cache
+{
+    psql_bm25s_bm25v_row_float_cache_entry *entries;
+    uint64_t count;
+    uint64_t capacity;
+} psql_bm25s_bm25v_row_float_cache;
 
 static void
 psql_bm25s_bm25v_read_index_range(
@@ -8946,6 +8961,96 @@ psql_bm25s_bm25v_score_source_lookup_vector_l2(
         psql_bm25s_bm25v_fixed_vector_norm_l2(distance);
 }
 
+static bool
+psql_bm25s_bm25v_row_float_cache_lookup(
+    psql_bm25s_bm25v_row_float_cache *cache,
+    uint64_t row,
+    float *value_out
+)
+{
+    if (cache == NULL)
+    {
+        return false;
+    }
+    for (uint64_t index = 0; index < cache->count; index++)
+    {
+        if (cache->entries[index].row == row)
+        {
+            *value_out = cache->entries[index].value;
+            return true;
+        }
+    }
+    return false;
+}
+
+static void
+psql_bm25s_bm25v_row_float_cache_store(
+    psql_bm25s_bm25v_row_float_cache *cache,
+    uint64_t row,
+    float value
+)
+{
+    uint64_t entry_bytes;
+
+    if (cache == NULL)
+    {
+        return;
+    }
+    for (uint64_t index = 0; index < cache->count; index++)
+    {
+        if (cache->entries[index].row == row)
+        {
+            cache->entries[index].value = value;
+            return;
+        }
+    }
+    if (cache->count == cache->capacity)
+    {
+        uint64_t new_capacity = cache->capacity == 0 ?
+            UINT64_C(32) : cache->capacity * 2;
+
+        if (new_capacity < cache->capacity ||
+            !psql_bm25s_bm25v_mul_u64(
+                new_capacity,
+                sizeof(*cache->entries),
+                &entry_bytes))
+        {
+            ereport(ERROR, (errmsg("BM25v row float cache overflows")));
+        }
+        cache->entries = cache->entries == NULL ?
+            palloc(psql_bm25s_bm25v_alloc_size(
+                entry_bytes,
+                "BM25v row float cache"
+            )) :
+            repalloc(
+                cache->entries,
+                psql_bm25s_bm25v_alloc_size(
+                    entry_bytes,
+                    "BM25v row float cache"
+                )
+            );
+        cache->capacity = new_capacity;
+    }
+    cache->entries[cache->count++] = (psql_bm25s_bm25v_row_float_cache_entry) {
+        .row = row,
+        .value = value,
+    };
+}
+
+static void
+psql_bm25s_bm25v_row_float_cache_finish(
+    psql_bm25s_bm25v_row_float_cache *cache
+)
+{
+    if (cache != NULL && cache->entries != NULL)
+    {
+        pfree(cache->entries);
+        cache->entries = NULL;
+        cache->count = 0;
+        cache->capacity = 0;
+    }
+}
+
 static float
 psql_bm25s_bm25v_score_source_vector_upper_l2(
     psql_bm25s_bm25v_score_source *source,
@@ -9688,6 +9793,9 @@ psql_bm25s_bm25v_source_union_bm25_bound_skippable(
     uint64_t *cheap_safe_rows,
     uint64_t *cheap_threat_rows,
     uint64_t *vector_safe_rows,
+    psql_bm25s_bm25v_row_float_cache *vector_upper_cache,
+    uint64_t *vector_upper_cache_hits,
+    uint64_t *vector_upper_cache_misses,
     uint64_t *exact_safe_rows,
     uint64_t *exact_threat_rows
 )
@@ -9777,11 +9885,44 @@ psql_bm25s_bm25v_source_union_bm25_bound_skippable(
                 }
                 continue;
             }
-            row_vector_upper =
-                psql_bm25s_bm25v_score_source_vector_upper_l2(
-                    score_source,
-                    row
-                );
+            if (vector_upper_cache != NULL)
+            {
+                if (psql_bm25s_bm25v_row_float_cache_lookup(
+                        vector_upper_cache,
+                        row,
+                        &row_vector_upper))
+                {
+                    if (vector_upper_cache_hits != NULL)
+                    {
+                        (*vector_upper_cache_hits)++;
+                    }
+                }
+                else
+                {
+                    row_vector_upper =
+                        psql_bm25s_bm25v_score_source_vector_upper_l2(
+                            score_source,
+                            row
+                        );
+                    psql_bm25s_bm25v_row_float_cache_store(
+                        vector_upper_cache,
+                        row,
+                        row_vector_upper
+                    );
+                    if (vector_upper_cache_misses != NULL)
+                    {
+                        (*vector_upper_cache_misses)++;
+                    }
+                }
+            }
+            else
+            {
+                row_vector_upper =
+                    psql_bm25s_bm25v_score_source_vector_upper_l2(
+                        score_source,
+                        row
+                    );
+            }
             fused_upper = lexical_upper + row_vector_upper;
             if (!isfinite(fused_upper))
             {
@@ -14180,6 +14321,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
     psql_bm25s_bm25v_source_union_probe *final_probe;
     psql_bm25s_bm25v_source_order_item *vector_order = NULL;
     psql_bm25s_bm25v_source_order_item *bm25_order = NULL;
+    psql_bm25s_bm25v_row_float_cache vector_upper_cache = {0};
     uint8_t *doc_ids;
     uint8_t *seen;
     bool *score_seen;
@@ -14217,6 +14359,8 @@ psql_bm25s_bm25v_index_query_source_union_result(
     uint64_t bm25_bound_vector_safe_rows = 0;
     uint64_t bm25_bound_exact_safe_rows = 0;
     uint64_t bm25_bound_exact_threat_rows = 0;
+    uint64_t bm25_bound_vector_upper_cache_hits = 0;
+    uint64_t bm25_bound_vector_upper_cache_misses = 0;
     uint64_t vector_discarded_probe_score_evaluations = 0;
     uint64_t bm25_discarded_probe_score_evaluations = 0;
     uint64_t expansions = 0;
@@ -14598,6 +14742,9 @@ psql_bm25s_bm25v_index_query_source_union_result(
                         &bm25_bound_cheap_safe_rows,
                         &bm25_bound_cheap_threat_rows,
                         &bm25_bound_vector_safe_rows,
+                        &vector_upper_cache,
+                        &bm25_bound_vector_upper_cache_hits,
+                        &bm25_bound_vector_upper_cache_misses,
                         &bm25_bound_exact_safe_rows,
                         &bm25_bound_exact_threat_rows
                     );
@@ -14799,6 +14946,9 @@ psql_bm25s_bm25v_index_query_source_union_result(
                     &bm25_bound_cheap_safe_rows,
                     &bm25_bound_cheap_threat_rows,
                     &bm25_bound_vector_safe_rows,
+                    &vector_upper_cache,
+                    &bm25_bound_vector_upper_cache_hits,
+                    &bm25_bound_vector_upper_cache_misses,
                     &bm25_bound_exact_safe_rows,
                     &bm25_bound_exact_threat_rows
                 );
@@ -14925,6 +15075,10 @@ psql_bm25s_bm25v_index_query_source_union_result(
     result->bm25_bound_vector_safe_rows = bm25_bound_vector_safe_rows;
     result->bm25_bound_exact_safe_rows = bm25_bound_exact_safe_rows;
     result->bm25_bound_exact_threat_rows = bm25_bound_exact_threat_rows;
+    result->bm25_bound_vector_upper_cache_hits =
+        bm25_bound_vector_upper_cache_hits;
+    result->bm25_bound_vector_upper_cache_misses =
+        bm25_bound_vector_upper_cache_misses;
     result->vector_discarded_probe_score_evaluations =
         vector_discarded_probe_score_evaluations;
     result->bm25_discarded_probe_score_evaluations =
@@ -14973,6 +15127,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
     pfree(score_seen);
     pfree(seen);
     pfree(doc_ids);
+    psql_bm25s_bm25v_row_float_cache_finish(&vector_upper_cache);
     psql_bm25s_bm25v_score_source_finish(&score_source);
     psql_bm25s_bm25v_free_cstrings(query_terms, query_term_count);
     psql_bm25s_bm25v_free_cstrings(field_names, field_count);
@@ -15143,8 +15298,8 @@ psql_bm25s_bm25v_index_query_source_union_explain(PG_FUNCTION_ARGS)
     state = funcctx->user_fctx;
     if (!state->returned)
     {
-        Datum values[48];
-        bool nulls[48] = {false};
+        Datum values[50];
+        bool nulls[50] = {false};
         HeapTuple tuple;
         psql_bm25s_bm25v_source_union_result *result = &state->result;
 
@@ -15302,6 +15457,14 @@ psql_bm25s_bm25v_index_query_source_union_explain(PG_FUNCTION_ARGS)
         values[47] = Int64GetDatum(psql_bm25s_bm25v_i64(
             result->bm25_bound_exact_threat_rows,
             "bm25_bound_exact_threat_rows"
+        ));
+        values[48] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->bm25_bound_vector_upper_cache_hits,
+            "bm25_bound_vector_upper_cache_hits"
+        ));
+        values[49] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->bm25_bound_vector_upper_cache_misses,
+            "bm25_bound_vector_upper_cache_misses"
         ));
 
         state->returned = true;

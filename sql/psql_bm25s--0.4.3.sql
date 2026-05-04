@@ -854,7 +854,9 @@ RETURNS TABLE(
     bm25_bound_cheap_threat_rows int8,
     bm25_bound_vector_safe_rows int8,
     bm25_bound_exact_safe_rows int8,
-    bm25_bound_exact_threat_rows int8
+    bm25_bound_exact_threat_rows int8,
+    bm25_bound_vector_upper_cache_hits int8,
+    bm25_bound_vector_upper_cache_misses int8
 )
 AS 'MODULE_PATHNAME',
    'psql_bm25s_bm25v_index_query_source_union_explain'

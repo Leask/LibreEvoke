@@ -289,6 +289,16 @@ def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
                 'mean_bm25_bound_exact_threat_rows': (
                     result['summary'].get('mean_bm25_bound_exact_threat_rows')
                 ),
+                'mean_bm25_bound_vector_upper_cache_hits': (
+                    result['summary'].get(
+                        'mean_bm25_bound_vector_upper_cache_hits'
+                    )
+                ),
+                'mean_bm25_bound_vector_upper_cache_misses': (
+                    result['summary'].get(
+                        'mean_bm25_bound_vector_upper_cache_misses'
+                    )
+                ),
                 'mean_exact_score_evaluations': (
                     result['summary'].get('mean_exact_score_evaluations')
                 ),

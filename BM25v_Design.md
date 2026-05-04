@@ -2013,8 +2013,11 @@ certificate source.
   5k q0-24 this keeps exact/full-oracle exact coverage, reduces mean exact
   score evaluations from `63.72` to `43.96`, and proves about `20.64` tail rows
   per query safe through the row-vector upper. The remaining engineering issue
-  is read overhead: the current implementation does small code/error reads, so
-  batching or caching that upper path is the next latency-focused step.
+  is read overhead: the current implementation does small code/error reads. A
+  per-query sparse row-upper cache was added as the first low-risk mitigation,
+  but Quora 5k q0-24 shows only `0.36` mean cache hits versus `20.44` misses per
+  query. The next latency-focused step should therefore batch or coalesce
+  row-upper reads, or make the upper-bound physical layout cheaper to read.
 
 ## Open Questions
 

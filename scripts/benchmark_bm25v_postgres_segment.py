@@ -2451,6 +2451,9 @@ def source_union_summary(
             summary['bm25_bound_vector_safe_rows'] = int(explain[45])
             summary['bm25_bound_exact_safe_rows'] = int(explain[46])
             summary['bm25_bound_exact_threat_rows'] = int(explain[47])
+        if len(explain) >= 50:
+            summary['bm25_bound_vector_upper_cache_hits'] = int(explain[48])
+            summary['bm25_bound_vector_upper_cache_misses'] = int(explain[49])
         return summary
     if len(explain) >= 24:
         vector_candidate_offset = 13

@@ -550,15 +550,25 @@ Completed:
   about `1.04` exact-safe rows and `0.36` exact-threat rows. The local mean
   latency is still noisy and not yet a win on this 5k cached workload, so the
   next optimization target is batching or caching row-upper code/error reads.
+- Add a sparse row-upper cache inside the source-union query. The cache is
+  deliberately per-query and sparse, so it avoids per-row arrays on large
+  databases and only reuses row-specific vector uppers when the same tail row
+  is revisited by multiple BM25-tail checks. On Quora+BGE-M3 5k q0-24, it
+  preserves `25/25` exact and full-oracle exact coverage and keeps mean exact
+  score evaluations at `43.96`. The measured reuse is low: mean cache hits
+  `0.36` and misses `20.44` per query. Mean latency moved from `2.867ms` to
+  `2.774ms` in this local run, but the small hit rate means this should be
+  treated as a safe instrumentation/cleanup step, not the main performance
+  breakthrough.
 
 Next:
 
 1. Use `scripts/test_bm25v_source_aware_guard.py` as the regression target for
    every C source-union scheduler iteration.
 2. Reduce the row-upper overhead. The current row-specific upper is correct and
-   lowers exact score evaluations, but it performs small random code/error
-   reads. The next implementation should batch, coalesce, or cache those reads
-   before promoting the path as a latency optimization.
+   lowers exact score evaluations, but the sparse cache shows little row reuse.
+   The next implementation should batch or coalesce code/error reads, or change
+   the upper-bound physical layout so row-upper checks become cheaper.
 3. Use Quora 5k as the pressure workload when validating the next scheduler
    change, because it has the lowest fast-stop count and highest source-prefix
    sum in the current guard set.

@@ -1603,6 +1603,16 @@ Recommended deliverables:
     `0.36`. The local cached 5k mean latency is still noisy and not a clean win
     yet, so the next benchmark target is reducing row-upper read overhead with
     batching, coalescing, or a small cache.
+94. Sparse row-upper cache: the source-union query now keeps a per-query sparse
+    cache for row-specific vector uppers checked by the BM25-tail guard. This
+    avoids large per-row arrays while preventing repeated code/error reads when
+    adaptive phases revisit the same tail row. On Quora+BGE-M3 5k q0-24, the
+    result remains `25/25` exact/full-oracle exact with mean exact score
+    evaluations unchanged at `43.96`. The cache shows low reuse on this
+    workload: mean hits `0.36` and misses `20.44` per query. Local mean latency
+    moved from `2.867ms` to `2.774ms`, but the hit rate says the next meaningful
+    latency work is batch/coalesced row-upper reads or a cheaper physical
+    upper-bound layout, not a larger cache.
 
 The first benchmark should prove:
 

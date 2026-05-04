@@ -490,6 +490,14 @@ def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
             results,
             ('source_summary', 'bm25_bound_exact_threat_rows'),
         ),
+        'mean_bm25_bound_vector_upper_cache_hits': metric_mean(
+            results,
+            ('source_summary', 'bm25_bound_vector_upper_cache_hits'),
+        ),
+        'mean_bm25_bound_vector_upper_cache_misses': metric_mean(
+            results,
+            ('source_summary', 'bm25_bound_vector_upper_cache_misses'),
+        ),
         'mean_vector_discarded_probe_score_evaluations': metric_mean(
             results,
             ('source_summary', 'vector_discarded_probe_score_evaluations'),
