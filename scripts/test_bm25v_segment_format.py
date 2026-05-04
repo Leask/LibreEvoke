@@ -39,6 +39,8 @@ def small_shard_forest_blob(
     layout_metadata: dict[str, object] | None = None,
     lexical_upper_metadata: bytes = b'',
     lexical_row_metadata: bytes = b'',
+    field_term_block_metadata: bytes = b'',
+    field_term_block_stream_metadata: bytes = b'',
     score_table_metadata: bytes = b'',
     vector_pq_metadata: bytes = b'',
 ) -> bytes:
@@ -85,6 +87,8 @@ def small_shard_forest_blob(
         layout_metadata=layout_metadata,
         lexical_upper_metadata=lexical_upper_metadata,
         lexical_row_metadata=lexical_row_metadata,
+        field_term_block_metadata=field_term_block_metadata,
+        field_term_block_stream_metadata=field_term_block_stream_metadata,
         score_table_metadata=score_table_metadata,
         vector_pq_metadata=vector_pq_metadata,
     )
@@ -104,6 +108,28 @@ def small_lexical_row_blob() -> bytes:
             'title:test': [(0, 1.0), (1, 0.75)],
         },
         base_records=3,
+    )
+
+
+def small_field_term_block_blob() -> bytes:
+    return segment_format.pack_field_term_block_metadata(
+        {
+            'body:test': [(0, 2.0), (2, 1.25)],
+            'title:test': [(0, 1.0), (1, 0.75)],
+        },
+        base_records=3,
+        block_rows_options=(4, 8),
+    )
+
+
+def small_field_term_block_stream_blob() -> bytes:
+    return segment_format.pack_field_term_block_stream_metadata(
+        {
+            'body:test': [(0, 2.0), (2, 1.25)],
+            'title:test': [(0, 1.0), (1, 0.75)],
+        },
+        base_records=3,
+        block_rows=4,
     )
 
 
@@ -505,6 +531,84 @@ def test_segment_header_roundtrip_with_lexical_row_metadata() -> None:
         )
 
 
+def test_segment_header_roundtrip_with_field_term_block_metadata() -> None:
+    generation = small_generation()
+    forest = small_shard_forest_blob(
+        generation,
+        lexical_upper_metadata=small_lexical_upper_blob(),
+        lexical_row_metadata=small_lexical_row_blob(),
+        field_term_block_metadata=small_field_term_block_blob(),
+    )
+    with tempfile.TemporaryDirectory() as temp_dir:
+        path = Path(temp_dir) / 'generation.bm25vseg'
+        segment_format.write_generation_segment(
+            generation,
+            path,
+            record_order=[0, 1, 2],
+            shard_forest_metadata=forest,
+        )
+        summary = segment_format.segment_file_summary(path)
+        forest_summary = summary['shard_forest_metadata']
+        directory = forest_summary['section_directory']
+        block = forest_summary['field_term_block_metadata']
+
+        assert_true(
+            [section['tag'] for section in directory['sections']] ==
+            ['BM25VB1', 'BM25VL1', 'BM25VR2'],
+            'section directory should include field-term block metadata',
+        )
+        assert_true(
+            block['format'] == 'bm25v_field_term_block_directory_v1',
+            'field-term block format',
+        )
+        assert_true(block['layout_count'] == 2, 'block layout count')
+        assert_true(block['label_record_count'] == 4, 'label record count')
+        assert_true(block['block_ref_count'] == 4, 'block ref count')
+        assert_true(
+            [layout['block_rows'] for layout in block['layouts']] == [4, 8],
+            'block row layouts',
+        )
+
+
+def test_segment_header_roundtrip_with_field_term_block_stream() -> None:
+    generation = small_generation()
+    forest = small_shard_forest_blob(
+        generation,
+        lexical_upper_metadata=small_lexical_upper_blob(),
+        lexical_row_metadata=small_lexical_row_blob(),
+        field_term_block_stream_metadata=small_field_term_block_stream_blob(),
+    )
+    with tempfile.TemporaryDirectory() as temp_dir:
+        path = Path(temp_dir) / 'generation.bm25vseg'
+        segment_format.write_generation_segment(
+            generation,
+            path,
+            record_order=[0, 1, 2],
+            shard_forest_metadata=forest,
+        )
+        summary = segment_format.segment_file_summary(path)
+        forest_summary = summary['shard_forest_metadata']
+        directory = forest_summary['section_directory']
+        stream = forest_summary['field_term_block_stream_metadata']
+
+        assert_true(
+            [section['tag'] for section in directory['sections']] ==
+            ['BM25VC1', 'BM25VL1', 'BM25VR2'],
+            'section directory should include stream metadata',
+        )
+        assert_true(
+            stream['format'] == 'bm25v_field_term_block_stream_v1',
+            'field-term stream format',
+        )
+        assert_true(stream['block_rows'] == 4, 'stream block rows')
+        assert_true(stream['label_count'] == 2, 'stream label count')
+        assert_true(stream['block_ref_count'] == 2, 'stream ref count')
+        assert_true(
+            stream['streams_bytes'] < stream['fixed_block_ref_bytes_equivalent'],
+            'stream refs should be smaller than fixed refs',
+        )
+
+
 def test_segment_header_roundtrip_with_section_directory() -> None:
     generation = small_generation()
     forest = small_shard_forest_blob(
@@ -611,6 +715,57 @@ def test_lexical_row_metadata_postings_decode() -> None:
     title = postings['title:test']
     assert_true([row for row, _ in title] == [0, 1], 'title row ids')
     assert_true(abs(title[1][1] - 0.75) < 1e-6, 'title contribution')
+
+
+def test_field_term_block_metadata_rejects_bad_bitmap() -> None:
+    payload = bytearray(small_field_term_block_blob())
+    header = segment_format.unpack_field_term_block_header(payload, 0)
+    ref = segment_format.FieldTermBlockRef(block_id=0, row_bitmap=1 << 3)
+    offset = header.block_refs_offset
+    payload[offset:offset + segment_format.FIELD_TERM_BLOCK_REF_BYTES] = (
+        ref.pack()
+    )
+
+    try:
+        segment_format.validate_field_term_block_metadata_blob(
+            bytes(payload),
+            0,
+            len(payload),
+            base_records=3,
+        )
+    except ValueError as exc:
+        assert_true(
+            'row bitmap' in str(exc),
+            'bad field-term row bitmap should be rejected',
+        )
+    else:
+        raise AssertionError('bad row bitmap should raise ValueError')
+
+
+def test_field_term_block_stream_rejects_bad_bitmap() -> None:
+    payload = bytearray(small_field_term_block_stream_blob())
+    header = segment_format.unpack_field_term_block_stream_header(payload, 0)
+    record = segment_format.unpack_field_term_block_stream_label_record(
+        payload,
+        header.label_records_offset,
+    )
+    stream_offset = header.streams_offset + record.stream_offset
+    payload[stream_offset + 1] = 1 << 3
+
+    try:
+        segment_format.validate_field_term_block_stream_metadata_blob(
+            bytes(payload),
+            0,
+            len(payload),
+            base_records=3,
+        )
+    except ValueError as exc:
+        assert_true(
+            'bitmap' in str(exc),
+            'bad field-term stream bitmap should be rejected',
+        )
+    else:
+        raise AssertionError('bad stream bitmap should raise ValueError')
 
 
 def test_vector_pq_metadata_arrays_decode() -> None:
@@ -756,9 +911,14 @@ def main() -> None:
     test_segment_header_roundtrip_with_pivot_range_hivf()
     test_segment_header_roundtrip_with_shard_forest()
     test_segment_header_roundtrip_with_lexical_upper_metadata()
+    test_segment_header_roundtrip_with_lexical_row_metadata()
+    test_segment_header_roundtrip_with_field_term_block_metadata()
+    test_segment_header_roundtrip_with_field_term_block_stream()
     test_segment_header_roundtrip_with_section_directory()
     test_segment_header_roundtrip_with_vector_pq_metadata()
     test_lexical_row_metadata_postings_decode()
+    test_field_term_block_metadata_rejects_bad_bitmap()
+    test_field_term_block_stream_rejects_bad_bitmap()
     test_vector_pq_metadata_arrays_decode()
     test_vector_pq_metadata_rejects_bad_row_count()
     test_segment_header_roundtrip_with_shard_forest_without_layout()

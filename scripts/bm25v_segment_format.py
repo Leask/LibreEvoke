@@ -59,6 +59,33 @@ LEXICAL_ROW_FIELD_TERM_FORMAT = LEXICAL_UPPER_FIELD_TERM_FORMAT
 LEXICAL_ROW_HEADER_BYTES = LEXICAL_UPPER_HEADER_BYTES
 LEXICAL_ROW_FIELD_TERM_BYTES = LEXICAL_UPPER_FIELD_TERM_BYTES
 LEXICAL_ROW_POSTING_BYTES = 0
+FIELD_TERM_BLOCK_MAGIC = b'BM25VB1\0'
+FIELD_TERM_BLOCK_VERSION = 1
+FIELD_TERM_BLOCK_HEADER_FORMAT = '<8sIIIIIQQQQQQQQQ24s'
+FIELD_TERM_BLOCK_LAYOUT_FORMAT = '<QQQQ'
+FIELD_TERM_BLOCK_LABEL_FORMAT = '<QQQQ'
+FIELD_TERM_BLOCK_REF_FORMAT = '<IQ'
+FIELD_TERM_BLOCK_HEADER_BYTES = struct.calcsize(
+    FIELD_TERM_BLOCK_HEADER_FORMAT
+)
+FIELD_TERM_BLOCK_LAYOUT_BYTES = struct.calcsize(
+    FIELD_TERM_BLOCK_LAYOUT_FORMAT
+)
+FIELD_TERM_BLOCK_LABEL_BYTES = struct.calcsize(
+    FIELD_TERM_BLOCK_LABEL_FORMAT
+)
+FIELD_TERM_BLOCK_REF_BYTES = struct.calcsize(FIELD_TERM_BLOCK_REF_FORMAT)
+FIELD_TERM_BLOCK_STREAM_MAGIC = b'BM25VC1\0'
+FIELD_TERM_BLOCK_STREAM_VERSION = 1
+FIELD_TERM_BLOCK_STREAM_HEADER_FORMAT = '<8sIIIIQQQQQQQQ24s'
+FIELD_TERM_BLOCK_STREAM_LABEL_FORMAT = '<QQQQQ'
+FIELD_TERM_BLOCK_STREAM_HEADER_BYTES = struct.calcsize(
+    FIELD_TERM_BLOCK_STREAM_HEADER_FORMAT
+)
+FIELD_TERM_BLOCK_STREAM_LABEL_BYTES = struct.calcsize(
+    FIELD_TERM_BLOCK_STREAM_LABEL_FORMAT
+)
+FIELD_TERM_BLOCK_STREAM_DEFAULT_ROWS = 32
 VECTOR_PQ_MAGIC = b'BM25VP1\0'
 VECTOR_PQ_VERSION = 1
 VECTOR_PQ_METRIC_L2 = 1
@@ -613,6 +640,204 @@ class LexicalRowHeader:
             'labels_bytes': self.labels_bytes,
             'postings_offset': self.postings_offset,
             'total_bytes': self.total_bytes,
+        }
+
+
+@dataclass(frozen=True)
+class FieldTermBlockHeader:
+    magic: bytes
+    version: int
+    header_bytes: int
+    layout_record_bytes: int
+    label_record_bytes: int
+    block_ref_bytes: int
+    layout_count: int
+    label_record_count: int
+    block_ref_count: int
+    layout_records_offset: int
+    label_records_offset: int
+    labels_offset: int
+    labels_bytes: int
+    block_refs_offset: int
+    total_bytes: int
+    reserved: bytes = b'\0' * 24
+
+    def pack(self) -> bytes:
+        return struct.pack(
+            FIELD_TERM_BLOCK_HEADER_FORMAT,
+            self.magic,
+            self.version,
+            self.header_bytes,
+            self.layout_record_bytes,
+            self.label_record_bytes,
+            self.block_ref_bytes,
+            self.layout_count,
+            self.label_record_count,
+            self.block_ref_count,
+            self.layout_records_offset,
+            self.label_records_offset,
+            self.labels_offset,
+            self.labels_bytes,
+            self.block_refs_offset,
+            self.total_bytes,
+            self.reserved,
+        )
+
+    def to_dict(self) -> dict[str, int | str]:
+        return {
+            'format': 'bm25v_field_term_block_directory_v1',
+            'version': self.version,
+            'header_bytes': self.header_bytes,
+            'layout_record_bytes': self.layout_record_bytes,
+            'label_record_bytes': self.label_record_bytes,
+            'block_ref_bytes': self.block_ref_bytes,
+            'layout_count': self.layout_count,
+            'label_record_count': self.label_record_count,
+            'block_ref_count': self.block_ref_count,
+            'layout_records_offset': self.layout_records_offset,
+            'label_records_offset': self.label_records_offset,
+            'labels_offset': self.labels_offset,
+            'labels_bytes': self.labels_bytes,
+            'block_refs_offset': self.block_refs_offset,
+            'total_bytes': self.total_bytes,
+        }
+
+
+@dataclass(frozen=True)
+class FieldTermBlockLayoutRecord:
+    block_rows: int
+    label_record_offset: int
+    label_record_count: int
+    block_ref_count: int
+
+    def pack(self) -> bytes:
+        return struct.pack(
+            FIELD_TERM_BLOCK_LAYOUT_FORMAT,
+            self.block_rows,
+            self.label_record_offset,
+            self.label_record_count,
+            self.block_ref_count,
+        )
+
+    def to_dict(self) -> dict[str, int]:
+        return {
+            'block_rows': self.block_rows,
+            'label_record_offset': self.label_record_offset,
+            'label_record_count': self.label_record_count,
+            'block_ref_count': self.block_ref_count,
+        }
+
+
+@dataclass(frozen=True)
+class FieldTermBlockLabelRecord:
+    label_offset: int
+    label_bytes: int
+    block_ref_offset: int
+    block_ref_count: int
+
+    def pack(self) -> bytes:
+        return struct.pack(
+            FIELD_TERM_BLOCK_LABEL_FORMAT,
+            self.label_offset,
+            self.label_bytes,
+            self.block_ref_offset,
+            self.block_ref_count,
+        )
+
+
+@dataclass(frozen=True)
+class FieldTermBlockRef:
+    block_id: int
+    row_bitmap: int
+
+    def pack(self) -> bytes:
+        return struct.pack(
+            FIELD_TERM_BLOCK_REF_FORMAT,
+            self.block_id,
+            self.row_bitmap,
+        )
+
+
+@dataclass(frozen=True)
+class FieldTermBlockStreamHeader:
+    magic: bytes
+    version: int
+    header_bytes: int
+    label_record_bytes: int
+    block_rows: int
+    label_count: int
+    block_ref_count: int
+    label_records_offset: int
+    labels_offset: int
+    labels_bytes: int
+    streams_offset: int
+    streams_bytes: int
+    total_bytes: int
+    reserved: bytes = b'\0' * 24
+
+    def pack(self) -> bytes:
+        return struct.pack(
+            FIELD_TERM_BLOCK_STREAM_HEADER_FORMAT,
+            self.magic,
+            self.version,
+            self.header_bytes,
+            self.label_record_bytes,
+            self.block_rows,
+            self.label_count,
+            self.block_ref_count,
+            self.label_records_offset,
+            self.labels_offset,
+            self.labels_bytes,
+            self.streams_offset,
+            self.streams_bytes,
+            self.total_bytes,
+            self.reserved,
+        )
+
+    def to_dict(self) -> dict[str, int | str]:
+        return {
+            'format': 'bm25v_field_term_block_stream_v1',
+            'version': self.version,
+            'header_bytes': self.header_bytes,
+            'label_record_bytes': self.label_record_bytes,
+            'block_rows': self.block_rows,
+            'label_count': self.label_count,
+            'block_ref_count': self.block_ref_count,
+            'label_records_offset': self.label_records_offset,
+            'labels_offset': self.labels_offset,
+            'labels_bytes': self.labels_bytes,
+            'streams_offset': self.streams_offset,
+            'streams_bytes': self.streams_bytes,
+            'total_bytes': self.total_bytes,
+        }
+
+
+@dataclass(frozen=True)
+class FieldTermBlockStreamLabelRecord:
+    label_offset: int
+    label_bytes: int
+    stream_offset: int
+    stream_bytes: int
+    block_ref_count: int
+
+    def pack(self) -> bytes:
+        return struct.pack(
+            FIELD_TERM_BLOCK_STREAM_LABEL_FORMAT,
+            self.label_offset,
+            self.label_bytes,
+            self.stream_offset,
+            self.stream_bytes,
+            self.block_ref_count,
+        )
+
+    def to_dict(self, label: str) -> dict[str, int | str]:
+        return {
+            'label': label,
+            'label_offset': self.label_offset,
+            'label_bytes': self.label_bytes,
+            'stream_offset': self.stream_offset,
+            'stream_bytes': self.stream_bytes,
+            'block_ref_count': self.block_ref_count,
         }
 
 
@@ -2116,6 +2341,210 @@ def pack_lexical_row_metadata(
     return payload
 
 
+def pack_field_term_block_metadata(
+    field_term_postings: dict[str, list[tuple[int, float]]],
+    base_records: int,
+    block_rows_options: tuple[int, ...] = (8, 16, 32, 64),
+) -> bytes:
+    if base_records < 0:
+        raise ValueError('base_records must be non-negative')
+    if not block_rows_options:
+        raise ValueError('at least one block_rows option is required')
+    canonical_block_rows_options = tuple(
+        sorted({int(block_rows) for block_rows in block_rows_options})
+    )
+    if canonical_block_rows_options != tuple(block_rows_options):
+        raise ValueError('block_rows options must be sorted and unique')
+
+    labels = bytearray()
+    label_offsets: dict[str, tuple[int, int]] = {}
+    for label in sorted(field_term_postings):
+        label_bytes = label.encode('utf-8')
+        label_offsets[label] = (len(labels), len(label_bytes))
+        labels.extend(label_bytes)
+
+    layout_records: list[FieldTermBlockLayoutRecord] = []
+    label_records: list[FieldTermBlockLabelRecord] = []
+    block_refs = bytearray()
+    total_block_ref_count = 0
+    for block_rows in canonical_block_rows_options:
+        if block_rows <= 0 or block_rows > 64:
+            raise ValueError('block_rows options must be in [1, 64]')
+        label_record_offset = len(label_records) * FIELD_TERM_BLOCK_LABEL_BYTES
+        layout_block_ref_count = 0
+        for label in sorted(field_term_postings):
+            offset, byte_count = label_offsets[label]
+            refs_by_block: dict[int, int] = {}
+            previous_row = -1
+            for row_id, _ in sorted(field_term_postings[label]):
+                row = int(row_id)
+                if row <= previous_row:
+                    raise ValueError('field-term rows must sort by row id')
+                if row < 0 or row >= base_records:
+                    raise ValueError('field-term row id is out of range')
+                block_id = row // block_rows
+                bit = row % block_rows
+                refs_by_block[block_id] = (
+                    refs_by_block.get(block_id, 0) | (1 << bit)
+                )
+                previous_row = row
+            block_ref_offset = len(block_refs)
+            for block_id in sorted(refs_by_block):
+                block_refs.extend(FieldTermBlockRef(
+                    block_id=block_id,
+                    row_bitmap=refs_by_block[block_id],
+                ).pack())
+            block_ref_count = len(refs_by_block)
+            label_records.append(FieldTermBlockLabelRecord(
+                label_offset=offset,
+                label_bytes=byte_count,
+                block_ref_offset=block_ref_offset,
+                block_ref_count=block_ref_count,
+            ))
+            layout_block_ref_count += block_ref_count
+        layout_records.append(FieldTermBlockLayoutRecord(
+            block_rows=block_rows,
+            label_record_offset=label_record_offset,
+            label_record_count=len(field_term_postings),
+            block_ref_count=layout_block_ref_count,
+        ))
+        total_block_ref_count += layout_block_ref_count
+
+    layout_records_offset = FIELD_TERM_BLOCK_HEADER_BYTES
+    label_records_offset = (
+        layout_records_offset +
+        len(layout_records) * FIELD_TERM_BLOCK_LAYOUT_BYTES
+    )
+    labels_offset = (
+        label_records_offset +
+        len(label_records) * FIELD_TERM_BLOCK_LABEL_BYTES
+    )
+    block_refs_offset = labels_offset + len(labels)
+    total_bytes = block_refs_offset + len(block_refs)
+    header = FieldTermBlockHeader(
+        magic=FIELD_TERM_BLOCK_MAGIC,
+        version=FIELD_TERM_BLOCK_VERSION,
+        header_bytes=FIELD_TERM_BLOCK_HEADER_BYTES,
+        layout_record_bytes=FIELD_TERM_BLOCK_LAYOUT_BYTES,
+        label_record_bytes=FIELD_TERM_BLOCK_LABEL_BYTES,
+        block_ref_bytes=FIELD_TERM_BLOCK_REF_BYTES,
+        layout_count=len(layout_records),
+        label_record_count=len(label_records),
+        block_ref_count=total_block_ref_count,
+        layout_records_offset=layout_records_offset,
+        label_records_offset=label_records_offset,
+        labels_offset=labels_offset,
+        labels_bytes=len(labels),
+        block_refs_offset=block_refs_offset,
+        total_bytes=total_bytes,
+    )
+    payload = b''.join((
+        header.pack(),
+        b''.join(record.pack() for record in layout_records),
+        b''.join(record.pack() for record in label_records),
+        bytes(labels),
+        bytes(block_refs),
+    ))
+    validate_field_term_block_metadata_blob(
+        payload,
+        0,
+        len(payload),
+        base_records,
+    )
+    return payload
+
+
+def pack_field_term_block_stream_metadata(
+    field_term_postings: dict[str, list[tuple[int, float]]],
+    base_records: int,
+    block_rows: int = FIELD_TERM_BLOCK_STREAM_DEFAULT_ROWS,
+) -> bytes:
+    if base_records < 0:
+        raise ValueError('base_records must be non-negative')
+    if block_rows <= 0 or block_rows > 64:
+        raise ValueError('block_rows must be in [1, 64]')
+
+    labels = bytearray()
+    label_records: list[FieldTermBlockStreamLabelRecord] = []
+    streams = bytearray()
+    total_block_ref_count = 0
+
+    for label in sorted(field_term_postings):
+        label_bytes = label.encode('utf-8')
+        label_offset = len(labels)
+        labels.extend(label_bytes)
+
+        refs_by_block: dict[int, int] = {}
+        previous_row = -1
+        for row_id, _ in sorted(field_term_postings[label]):
+            row = int(row_id)
+            if row <= previous_row:
+                raise ValueError('field-term rows must sort by row id')
+            if row < 0 or row >= base_records:
+                raise ValueError('field-term row id is out of range')
+            block_id = row // block_rows
+            bit = row % block_rows
+            refs_by_block[block_id] = (
+                refs_by_block.get(block_id, 0) | (1 << bit)
+            )
+            previous_row = row
+
+        stream_offset = len(streams)
+        previous_block = -1
+        for block_id in sorted(refs_by_block):
+            delta = block_id - previous_block
+            if delta <= 0:
+                raise ValueError('field-term block ids must be increasing')
+            streams.extend(encode_uvarint(delta))
+            streams.extend(encode_uvarint(refs_by_block[block_id]))
+            previous_block = block_id
+        block_ref_count = len(refs_by_block)
+        total_block_ref_count += block_ref_count
+        label_records.append(FieldTermBlockStreamLabelRecord(
+            label_offset=label_offset,
+            label_bytes=len(label_bytes),
+            stream_offset=stream_offset,
+            stream_bytes=len(streams) - stream_offset,
+            block_ref_count=block_ref_count,
+        ))
+
+    label_records_offset = FIELD_TERM_BLOCK_STREAM_HEADER_BYTES
+    labels_offset = (
+        label_records_offset +
+        len(label_records) * FIELD_TERM_BLOCK_STREAM_LABEL_BYTES
+    )
+    streams_offset = labels_offset + len(labels)
+    total_bytes = streams_offset + len(streams)
+    header = FieldTermBlockStreamHeader(
+        magic=FIELD_TERM_BLOCK_STREAM_MAGIC,
+        version=FIELD_TERM_BLOCK_STREAM_VERSION,
+        header_bytes=FIELD_TERM_BLOCK_STREAM_HEADER_BYTES,
+        label_record_bytes=FIELD_TERM_BLOCK_STREAM_LABEL_BYTES,
+        block_rows=block_rows,
+        label_count=len(label_records),
+        block_ref_count=total_block_ref_count,
+        label_records_offset=label_records_offset,
+        labels_offset=labels_offset,
+        labels_bytes=len(labels),
+        streams_offset=streams_offset,
+        streams_bytes=len(streams),
+        total_bytes=total_bytes,
+    )
+    payload = b''.join((
+        header.pack(),
+        b''.join(record.pack() for record in label_records),
+        bytes(labels),
+        bytes(streams),
+    ))
+    validate_field_term_block_stream_metadata_blob(
+        payload,
+        0,
+        len(payload),
+        base_records,
+    )
+    return payload
+
+
 def unpack_lexical_row_header(data: bytes, offset: int) -> LexicalRowHeader:
     if not range_is_valid(len(data), offset, LEXICAL_ROW_HEADER_BYTES):
         raise ValueError('lexical row metadata header is outside segment')
@@ -2230,6 +2659,404 @@ def validate_lexical_row_metadata_blob(
         raise ValueError('lexical row posting count mismatch')
     if previous_posting_end != header.total_bytes - header.postings_offset:
         raise ValueError('lexical row postings must be fully referenced')
+    return header
+
+
+def unpack_field_term_block_header(
+    data: bytes,
+    offset: int,
+) -> FieldTermBlockHeader:
+    if not range_is_valid(len(data), offset, FIELD_TERM_BLOCK_HEADER_BYTES):
+        raise ValueError('field-term block header is outside segment')
+    return FieldTermBlockHeader(*struct.unpack(
+        FIELD_TERM_BLOCK_HEADER_FORMAT,
+        data[offset:offset + FIELD_TERM_BLOCK_HEADER_BYTES],
+    ))
+
+
+def unpack_field_term_block_layout_record(
+    data: bytes,
+    offset: int,
+) -> FieldTermBlockLayoutRecord:
+    if not range_is_valid(
+        len(data),
+        offset,
+        FIELD_TERM_BLOCK_LAYOUT_BYTES,
+    ):
+        raise ValueError('field-term block layout is outside segment')
+    return FieldTermBlockLayoutRecord(*struct.unpack(
+        FIELD_TERM_BLOCK_LAYOUT_FORMAT,
+        data[offset:offset + FIELD_TERM_BLOCK_LAYOUT_BYTES],
+    ))
+
+
+def unpack_field_term_block_label_record(
+    data: bytes,
+    offset: int,
+) -> FieldTermBlockLabelRecord:
+    if not range_is_valid(
+        len(data),
+        offset,
+        FIELD_TERM_BLOCK_LABEL_BYTES,
+    ):
+        raise ValueError('field-term block label is outside segment')
+    return FieldTermBlockLabelRecord(*struct.unpack(
+        FIELD_TERM_BLOCK_LABEL_FORMAT,
+        data[offset:offset + FIELD_TERM_BLOCK_LABEL_BYTES],
+    ))
+
+
+def unpack_field_term_block_ref(
+    data: bytes,
+    offset: int,
+) -> FieldTermBlockRef:
+    if not range_is_valid(len(data), offset, FIELD_TERM_BLOCK_REF_BYTES):
+        raise ValueError('field-term block ref is outside segment')
+    return FieldTermBlockRef(*struct.unpack(
+        FIELD_TERM_BLOCK_REF_FORMAT,
+        data[offset:offset + FIELD_TERM_BLOCK_REF_BYTES],
+    ))
+
+
+def validate_field_term_block_metadata_blob(
+    data: bytes,
+    offset: int,
+    byte_size: int,
+    base_records: int,
+) -> FieldTermBlockHeader:
+    header = unpack_field_term_block_header(data, offset)
+    if header.magic != FIELD_TERM_BLOCK_MAGIC:
+        raise ValueError('invalid field-term block metadata magic')
+    if (
+        header.version != FIELD_TERM_BLOCK_VERSION or
+        header.header_bytes != FIELD_TERM_BLOCK_HEADER_BYTES or
+        header.layout_record_bytes != FIELD_TERM_BLOCK_LAYOUT_BYTES or
+        header.label_record_bytes != FIELD_TERM_BLOCK_LABEL_BYTES or
+        header.block_ref_bytes != FIELD_TERM_BLOCK_REF_BYTES
+    ):
+        raise ValueError(
+            'unsupported field-term block metadata version/header'
+        )
+    if header.total_bytes != byte_size:
+        raise ValueError('field-term block metadata size mismatch')
+
+    expected_layout_records_offset = FIELD_TERM_BLOCK_HEADER_BYTES
+    expected_label_records_offset = (
+        expected_layout_records_offset +
+        header.layout_count * FIELD_TERM_BLOCK_LAYOUT_BYTES
+    )
+    expected_labels_offset = (
+        expected_label_records_offset +
+        header.label_record_count * FIELD_TERM_BLOCK_LABEL_BYTES
+    )
+    expected_block_refs_offset = (
+        expected_labels_offset + header.labels_bytes
+    )
+    expected_total_bytes = (
+        expected_block_refs_offset +
+        header.block_ref_count * FIELD_TERM_BLOCK_REF_BYTES
+    )
+    if (
+        header.layout_records_offset != expected_layout_records_offset or
+        header.label_records_offset != expected_label_records_offset or
+        header.labels_offset != expected_labels_offset or
+        header.block_refs_offset != expected_block_refs_offset or
+        header.total_bytes != expected_total_bytes
+    ):
+        raise ValueError('field-term block offsets are not canonical')
+
+    ranges = [
+        (
+            header.layout_records_offset,
+            header.layout_count * FIELD_TERM_BLOCK_LAYOUT_BYTES,
+        ),
+        (
+            header.label_records_offset,
+            header.label_record_count * FIELD_TERM_BLOCK_LABEL_BYTES,
+        ),
+        (header.labels_offset, header.labels_bytes),
+        (
+            header.block_refs_offset,
+            header.block_ref_count * FIELD_TERM_BLOCK_REF_BYTES,
+        ),
+    ]
+    for local_offset, length in ranges:
+        if not range_is_valid(byte_size, local_offset, length):
+            raise ValueError(
+                'field-term block metadata contains invalid offsets'
+            )
+
+    labels_start = offset + header.labels_offset
+    label_records_start = offset + header.label_records_offset
+    block_refs_start = offset + header.block_refs_offset
+    expected_label_record_offset = 0
+    expected_block_ref_offset = 0
+    previous_layout_block_rows = 0
+    expected_labels: tuple[str, ...] | None = None
+
+    for layout_index in range(header.layout_count):
+        layout_offset = (
+            offset + header.layout_records_offset +
+            layout_index * FIELD_TERM_BLOCK_LAYOUT_BYTES
+        )
+        layout = unpack_field_term_block_layout_record(data, layout_offset)
+        if layout.block_rows <= 0 or layout.block_rows > 64:
+            raise ValueError('field-term block_rows must be in [1, 64]')
+        if layout.block_rows <= previous_layout_block_rows:
+            raise ValueError('field-term block layouts must be sorted')
+        previous_layout_block_rows = layout.block_rows
+        if layout.label_record_offset != expected_label_record_offset:
+            raise ValueError('field-term block label records must be contiguous')
+        if not range_is_valid(
+            header.label_record_count * FIELD_TERM_BLOCK_LABEL_BYTES,
+            layout.label_record_offset,
+            layout.label_record_count * FIELD_TERM_BLOCK_LABEL_BYTES,
+        ):
+            raise ValueError('field-term block label record range is invalid')
+
+        previous_label: str | None = None
+        layout_labels: list[str] = []
+        layout_block_ref_count = 0
+        for label_index in range(layout.label_record_count):
+            record_offset = (
+                label_records_start +
+                layout.label_record_offset +
+                label_index * FIELD_TERM_BLOCK_LABEL_BYTES
+            )
+            record = unpack_field_term_block_label_record(data, record_offset)
+            if not range_is_valid(
+                header.labels_bytes,
+                record.label_offset,
+                record.label_bytes,
+            ):
+                raise ValueError('field-term block label range is invalid')
+            label_start = labels_start + record.label_offset
+            label = data[label_start:label_start + record.label_bytes].decode(
+                'utf-8'
+            )
+            if previous_label is not None and label <= previous_label:
+                raise ValueError(
+                    'field-term block labels must be sorted and unique'
+                )
+            previous_label = label
+            layout_labels.append(label)
+            if record.block_ref_offset != expected_block_ref_offset:
+                raise ValueError(
+                    'field-term block refs must be contiguous'
+                )
+            if not range_is_valid(
+                header.block_ref_count * FIELD_TERM_BLOCK_REF_BYTES,
+                record.block_ref_offset,
+                record.block_ref_count * FIELD_TERM_BLOCK_REF_BYTES,
+            ):
+                raise ValueError('field-term block ref range is invalid')
+            previous_block_id = -1
+            for ref_index in range(record.block_ref_count):
+                ref_offset = (
+                    block_refs_start +
+                    record.block_ref_offset +
+                    ref_index * FIELD_TERM_BLOCK_REF_BYTES
+                )
+                ref = unpack_field_term_block_ref(data, ref_offset)
+                if ref.block_id <= previous_block_id:
+                    raise ValueError(
+                        'field-term block ids must be sorted and unique'
+                    )
+                if ref.row_bitmap == 0:
+                    raise ValueError('field-term row bitmap must be non-zero')
+                block_start = ref.block_id * layout.block_rows
+                if block_start >= base_records:
+                    raise ValueError('field-term block id is out of range')
+                valid_bits = min(layout.block_rows, base_records - block_start)
+                if valid_bits < 64 and ref.row_bitmap >> valid_bits:
+                    raise ValueError('field-term row bitmap is out of range')
+                previous_block_id = ref.block_id
+            expected_block_ref_offset += (
+                record.block_ref_count * FIELD_TERM_BLOCK_REF_BYTES
+            )
+            layout_block_ref_count += record.block_ref_count
+
+        if layout.block_ref_count != layout_block_ref_count:
+            raise ValueError('field-term layout block ref count mismatch')
+        if expected_labels is None:
+            expected_labels = tuple(layout_labels)
+        elif expected_labels != tuple(layout_labels):
+            raise ValueError('field-term layouts must share the same labels')
+        expected_label_record_offset += (
+            layout.label_record_count * FIELD_TERM_BLOCK_LABEL_BYTES
+        )
+
+    if expected_label_record_offset != (
+        header.label_record_count * FIELD_TERM_BLOCK_LABEL_BYTES
+    ):
+        raise ValueError('field-term label records must be fully referenced')
+    if expected_block_ref_offset != (
+            header.block_ref_count * FIELD_TERM_BLOCK_REF_BYTES
+    ):
+        raise ValueError('field-term block refs must be fully referenced')
+    return header
+
+
+def unpack_field_term_block_stream_header(
+    data: bytes,
+    offset: int,
+) -> FieldTermBlockStreamHeader:
+    if not range_is_valid(
+        len(data),
+        offset,
+        FIELD_TERM_BLOCK_STREAM_HEADER_BYTES,
+    ):
+        raise ValueError('field-term block stream header is outside segment')
+    return FieldTermBlockStreamHeader(*struct.unpack(
+        FIELD_TERM_BLOCK_STREAM_HEADER_FORMAT,
+        data[offset:offset + FIELD_TERM_BLOCK_STREAM_HEADER_BYTES],
+    ))
+
+
+def unpack_field_term_block_stream_label_record(
+    data: bytes,
+    offset: int,
+) -> FieldTermBlockStreamLabelRecord:
+    if not range_is_valid(
+        len(data),
+        offset,
+        FIELD_TERM_BLOCK_STREAM_LABEL_BYTES,
+    ):
+        raise ValueError('field-term block stream label is outside segment')
+    return FieldTermBlockStreamLabelRecord(*struct.unpack(
+        FIELD_TERM_BLOCK_STREAM_LABEL_FORMAT,
+        data[offset:offset + FIELD_TERM_BLOCK_STREAM_LABEL_BYTES],
+    ))
+
+
+def validate_field_term_block_stream_metadata_blob(
+    data: bytes,
+    offset: int,
+    byte_size: int,
+    base_records: int,
+) -> FieldTermBlockStreamHeader:
+    header = unpack_field_term_block_stream_header(data, offset)
+    if header.magic != FIELD_TERM_BLOCK_STREAM_MAGIC:
+        raise ValueError('invalid field-term block stream metadata magic')
+    if (
+        header.version != FIELD_TERM_BLOCK_STREAM_VERSION or
+        header.header_bytes != FIELD_TERM_BLOCK_STREAM_HEADER_BYTES or
+        header.label_record_bytes != FIELD_TERM_BLOCK_STREAM_LABEL_BYTES
+    ):
+        raise ValueError(
+            'unsupported field-term block stream metadata version/header'
+        )
+    if header.block_rows <= 0 or header.block_rows > 64:
+        raise ValueError('field-term block stream rows must be in [1, 64]')
+    if header.total_bytes != byte_size:
+        raise ValueError('field-term block stream metadata size mismatch')
+
+    expected_label_records_offset = FIELD_TERM_BLOCK_STREAM_HEADER_BYTES
+    expected_labels_offset = (
+        expected_label_records_offset +
+        header.label_count * FIELD_TERM_BLOCK_STREAM_LABEL_BYTES
+    )
+    expected_streams_offset = expected_labels_offset + header.labels_bytes
+    expected_total_bytes = expected_streams_offset + header.streams_bytes
+    if (
+        header.label_records_offset != expected_label_records_offset or
+        header.labels_offset != expected_labels_offset or
+        header.streams_offset != expected_streams_offset or
+        header.total_bytes != expected_total_bytes
+    ):
+        raise ValueError('field-term block stream offsets are not canonical')
+
+    ranges = [
+        (
+            header.label_records_offset,
+            header.label_count * FIELD_TERM_BLOCK_STREAM_LABEL_BYTES,
+        ),
+        (header.labels_offset, header.labels_bytes),
+        (header.streams_offset, header.streams_bytes),
+    ]
+    for local_offset, length in ranges:
+        if not range_is_valid(byte_size, local_offset, length):
+            raise ValueError(
+                'field-term block stream metadata contains invalid offsets'
+            )
+
+    labels_start = offset + header.labels_offset
+    label_records_start = offset + header.label_records_offset
+    streams_start = offset + header.streams_offset
+    previous_label: str | None = None
+    expected_stream_offset = 0
+    decoded_block_ref_count = 0
+
+    for label_index in range(header.label_count):
+        record_offset = (
+            label_records_start +
+            label_index * FIELD_TERM_BLOCK_STREAM_LABEL_BYTES
+        )
+        record = unpack_field_term_block_stream_label_record(
+            data,
+            record_offset,
+        )
+        if not range_is_valid(
+            header.labels_bytes,
+            record.label_offset,
+            record.label_bytes,
+        ):
+            raise ValueError('field-term block stream label range is invalid')
+        label_start = labels_start + record.label_offset
+        label = data[label_start:label_start + record.label_bytes].decode(
+            'utf-8'
+        )
+        if previous_label is not None and label <= previous_label:
+            raise ValueError(
+                'field-term block stream labels must be sorted and unique'
+            )
+        previous_label = label
+        if record.stream_offset != expected_stream_offset:
+            raise ValueError(
+                'field-term block stream payloads must be contiguous'
+            )
+        if not range_is_valid(
+            header.streams_bytes,
+            record.stream_offset,
+            record.stream_bytes,
+        ):
+            raise ValueError('field-term block stream range is invalid')
+
+        pos = streams_start + record.stream_offset
+        limit = pos + record.stream_bytes
+        previous_block = -1
+        for _ in range(record.block_ref_count):
+            delta, pos = decode_uvarint(data, pos, limit)
+            if delta <= 0:
+                raise ValueError(
+                    'field-term block stream deltas must be positive'
+                )
+            row_bitmap, pos = decode_uvarint(data, pos, limit)
+            block_id = previous_block + delta
+            block_start = block_id * header.block_rows
+            if block_start >= base_records:
+                raise ValueError(
+                    'field-term block stream id is out of range'
+                )
+            if row_bitmap == 0:
+                raise ValueError(
+                    'field-term block stream bitmap must be non-zero'
+                )
+            valid_bits = min(header.block_rows, base_records - block_start)
+            if valid_bits < 64 and row_bitmap >> valid_bits:
+                raise ValueError(
+                    'field-term block stream bitmap is out of range'
+                )
+            previous_block = block_id
+        if pos != limit:
+            raise ValueError('field-term block stream has trailing bytes')
+        expected_stream_offset += record.stream_bytes
+        decoded_block_ref_count += record.block_ref_count
+
+    if expected_stream_offset != header.streams_bytes:
+        raise ValueError('field-term block streams must be fully referenced')
+    if decoded_block_ref_count != header.block_ref_count:
+        raise ValueError('field-term block stream ref count mismatch')
     return header
 
 
@@ -2668,6 +3495,117 @@ def read_lexical_row_metadata_postings_from_blob(
     return postings_by_label
 
 
+def read_field_term_block_metadata_summary_from_blob(
+    data: bytes,
+    offset: int,
+    byte_size: int,
+    base_records: int,
+) -> dict[str, Any]:
+    header = validate_field_term_block_metadata_blob(
+        data,
+        offset,
+        byte_size,
+        base_records,
+    )
+    layout_summaries: list[dict[str, int | float]] = []
+    for index in range(header.layout_count):
+        layout_offset = (
+            offset + header.layout_records_offset +
+            index * FIELD_TERM_BLOCK_LAYOUT_BYTES
+        )
+        layout = unpack_field_term_block_layout_record(data, layout_offset)
+        label_record_bytes = (
+            layout.label_record_count * FIELD_TERM_BLOCK_LABEL_BYTES
+        )
+        block_ref_bytes = layout.block_ref_count * FIELD_TERM_BLOCK_REF_BYTES
+        single_layout_total_bytes = (
+            FIELD_TERM_BLOCK_HEADER_BYTES +
+            FIELD_TERM_BLOCK_LAYOUT_BYTES +
+            label_record_bytes +
+            header.labels_bytes +
+            block_ref_bytes
+        )
+        layout_summaries.append({
+            'block_rows': layout.block_rows,
+            'label_record_count': layout.label_record_count,
+            'label_record_bytes': label_record_bytes,
+            'block_ref_count': layout.block_ref_count,
+            'block_ref_bytes': block_ref_bytes,
+            'single_layout_total_bytes': single_layout_total_bytes,
+            'mean_block_refs_per_label': (
+                layout.block_ref_count / layout.label_record_count
+                if layout.label_record_count else 0.0
+            ),
+        })
+
+    payload = header.to_dict()
+    payload['offset'] = offset
+    payload['bytes'] = byte_size
+    payload['layout_records_bytes'] = (
+        header.layout_count * FIELD_TERM_BLOCK_LAYOUT_BYTES
+    )
+    payload['label_records_bytes'] = (
+        header.label_record_count * FIELD_TERM_BLOCK_LABEL_BYTES
+    )
+    payload['block_refs_bytes'] = (
+        header.block_ref_count * FIELD_TERM_BLOCK_REF_BYTES
+    )
+    payload['layouts'] = layout_summaries
+    if layout_summaries:
+        best = min(
+            layout_summaries,
+            key=lambda item: item['single_layout_total_bytes'],
+        )
+        payload['best_single_layout_block_rows'] = best['block_rows']
+        payload['best_single_layout_bytes'] = best[
+            'single_layout_total_bytes'
+        ]
+        payload['best_single_layout_block_refs'] = best['block_ref_count']
+        payload['best_single_layout_block_ref_bytes'] = best['block_ref_bytes']
+    return payload
+
+
+def read_field_term_block_stream_metadata_summary_from_blob(
+    data: bytes,
+    offset: int,
+    byte_size: int,
+    base_records: int,
+) -> dict[str, Any]:
+    header = validate_field_term_block_stream_metadata_blob(
+        data,
+        offset,
+        byte_size,
+        base_records,
+    )
+    payload = header.to_dict()
+    payload['offset'] = offset
+    payload['bytes'] = byte_size
+    payload['label_records_bytes'] = (
+        header.label_count * FIELD_TERM_BLOCK_STREAM_LABEL_BYTES
+    )
+    payload['fixed_block_ref_bytes_equivalent'] = (
+        header.block_ref_count * FIELD_TERM_BLOCK_REF_BYTES
+    )
+    payload['stream_to_fixed_ref_ratio'] = (
+        header.streams_bytes /
+        (header.block_ref_count * FIELD_TERM_BLOCK_REF_BYTES)
+        if header.block_ref_count else 0.0
+    )
+    payload['bytes_per_block_ref'] = (
+        byte_size / header.block_ref_count
+        if header.block_ref_count else 0.0
+    )
+    payload['mean_stream_bytes_per_label'] = (
+        header.streams_bytes / header.label_count
+        if header.label_count else 0.0
+    )
+    payload['mean_block_refs_per_label'] = (
+        header.block_ref_count / header.label_count
+        if header.label_count else 0.0
+    )
+    return payload
+
+
 def read_vector_pq_metadata_summary_from_blob(
     data: bytes,
     offset: int,
@@ -3036,6 +3974,20 @@ def validate_shard_forest_metadata_extension(
                 record.section_bytes,
                 base_records,
             )
+        elif record.tag == FIELD_TERM_BLOCK_MAGIC:
+            validate_field_term_block_metadata_blob(
+                data,
+                section_offset,
+                record.section_bytes,
+                base_records,
+            )
+        elif record.tag == FIELD_TERM_BLOCK_STREAM_MAGIC:
+            validate_field_term_block_stream_metadata_blob(
+                data,
+                section_offset,
+                record.section_bytes,
+                base_records,
+            )
         elif record.tag == VECTOR_PQ_MAGIC:
             validate_vector_pq_metadata_blob(
                 data,
@@ -3061,6 +4013,13 @@ def validate_shard_forest_metadata_extension(
         raise ValueError('score table extension requires lexical upper metadata')
     if LEXICAL_ROW_MAGIC in seen_tags and LEXICAL_UPPER_MAGIC not in seen_tags:
         raise ValueError('lexical row extension requires lexical upper metadata')
+    if (
+        FIELD_TERM_BLOCK_MAGIC in seen_tags and
+        LEXICAL_ROW_MAGIC not in seen_tags
+    ):
+        raise ValueError(
+            'field-term block extension requires lexical row metadata'
+        )
     return lexical_field_term_count, lexical_posting_count
 
 
@@ -3221,6 +4180,8 @@ def pack_shard_forest_metadata(
     layout_metadata: dict[str, Any] | None = None,
     lexical_upper_metadata: bytes = b'',
     lexical_row_metadata: bytes = b'',
+    field_term_block_metadata: bytes = b'',
+    field_term_block_stream_metadata: bytes = b'',
     score_table_metadata: bytes = b'',
     vector_pq_metadata: bytes = b'',
     full_vector_metadata: bytes = b'',
@@ -3271,6 +4232,28 @@ def pack_shard_forest_metadata(
         raise ValueError('score table metadata requires lexical upper metadata')
     if lexical_row_metadata and not lexical_upper_metadata:
         raise ValueError('lexical row metadata requires lexical upper metadata')
+    if field_term_block_metadata and not lexical_row_metadata:
+        raise ValueError(
+            'field-term block metadata requires lexical row metadata'
+        )
+    if field_term_block_stream_metadata and not lexical_row_metadata:
+        raise ValueError(
+            'field-term block stream metadata requires lexical row metadata'
+        )
+    if field_term_block_metadata:
+        validate_field_term_block_metadata_blob(
+            field_term_block_metadata,
+            0,
+            len(field_term_block_metadata),
+            base_records,
+        )
+    if field_term_block_stream_metadata:
+        validate_field_term_block_stream_metadata_blob(
+            field_term_block_stream_metadata,
+            0,
+            len(field_term_block_stream_metadata),
+            base_records,
+        )
     if vector_pq_metadata:
         validate_vector_pq_metadata_blob(
             vector_pq_metadata,
@@ -3290,6 +4273,8 @@ def pack_shard_forest_metadata(
         (
             score_table_metadata or
             lexical_row_metadata or
+            field_term_block_metadata or
+            field_term_block_stream_metadata or
             vector_pq_metadata or
             full_vector_metadata
         )
@@ -3298,6 +4283,13 @@ def pack_shard_forest_metadata(
         sections = [(LEXICAL_UPPER_MAGIC, lexical_upper_metadata)]
         if lexical_row_metadata:
             sections.append((LEXICAL_ROW_MAGIC, lexical_row_metadata))
+        if field_term_block_metadata:
+            sections.append((FIELD_TERM_BLOCK_MAGIC, field_term_block_metadata))
+        if field_term_block_stream_metadata:
+            sections.append((
+                FIELD_TERM_BLOCK_STREAM_MAGIC,
+                field_term_block_stream_metadata,
+            ))
         if score_table_metadata:
             sections.append((SCORE_TABLE_MAGIC, score_table_metadata))
         if vector_pq_metadata:
@@ -3536,6 +4528,38 @@ def read_shard_forest_metadata_summary_from_path(
         metadata_start, metadata_bytes = lexical_row_section
         payload['lexical_row_metadata'] = (
             read_lexical_row_metadata_summary_from_blob(
+                data,
+                metadata_start,
+                metadata_bytes,
+                header.base_records,
+            )
+        )
+    field_term_block_section = find_shard_forest_section(
+        data,
+        header.shard_forest_metadata_offset,
+        header.shard_forest_metadata_bytes,
+        FIELD_TERM_BLOCK_MAGIC,
+    )
+    if field_term_block_section is not None:
+        metadata_start, metadata_bytes = field_term_block_section
+        payload['field_term_block_metadata'] = (
+            read_field_term_block_metadata_summary_from_blob(
+                data,
+                metadata_start,
+                metadata_bytes,
+                header.base_records,
+            )
+        )
+    field_term_block_stream_section = find_shard_forest_section(
+        data,
+        header.shard_forest_metadata_offset,
+        header.shard_forest_metadata_bytes,
+        FIELD_TERM_BLOCK_STREAM_MAGIC,
+    )
+    if field_term_block_stream_section is not None:
+        metadata_start, metadata_bytes = field_term_block_stream_section
+        payload['field_term_block_stream_metadata'] = (
+            read_field_term_block_stream_metadata_summary_from_blob(
                 data,
                 metadata_start,
                 metadata_bytes,

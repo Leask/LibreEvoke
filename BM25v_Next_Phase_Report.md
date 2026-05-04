@@ -749,15 +749,102 @@ Completed:
   `1.84x` read gain, and `1.70x` storage. This is materially better than the
   row-pointer estimate and suggests that a block-ref plus row-bitmap directory
   is the next concrete physical-layout candidate.
+- Turn the block-directory prototype into a real benchmark metadata section.
+  The Python segment format now writes `BM25VB1` under the existing `BM25VD1`
+  section directory. `BM25VB1` stores global field/term label records and
+  label-to-block references with row bitmaps for `8/16/32/64` row blocks. The
+  packer, strict validator, and summary reader reject non-canonical offsets,
+  out-of-range blocks, invalid row bitmaps, unsorted labels, and incomplete
+  payload references. The source-union benchmark output now carries actual
+  decoded metadata bytes and ref counts beside the explain-only prototype
+  estimates. The same Quora 5k and SciDocs10k-trunc1536 q11/q22 pressure guard
+  remains `4/4` exact/full-oracle exact. Quora writes about `2.45MB` of
+  `BM25VB1` metadata with `120,760` block refs; SciDocs10k writes about
+  `38.06MB` with `2,494,167` block refs. This is intentionally more realistic
+  than the query-local simulated storage ratio: it measures a global physical
+  directory, not only the labels touched by one query. Runtime scoring still
+  uses the existing `BM25VR2` source path; `BM25VB1` is now a benchmark
+  artifact for sizing and decode validation before C hot-path integration.
+- Compare the global section with a query-label-pruned projection. The
+  benchmark harness now builds a second `BM25VB1` summary that contains only
+  the field/term labels used by the current query. This does not change the
+  stored segment or C query path; it quantifies the upper bound for a selective
+  physical layout. The same pressure guard remains `4/4` exact/full-oracle
+  exact. On Quora 5k, query-label metadata averages about `77.6KB` and
+  `6,284` block refs, or `3.17%` of the global section bytes. On
+  SciDocs10k-trunc1536, it averages about `184.3KB` and `15,164` block refs,
+  or `0.48%` of global bytes. If the layout stores only one chosen block size
+  instead of all `8/16/32/64` options, the projection drops further: about
+  `7.8KB` on Quora and `17.3KB` on SciDocs10k, or `0.32%` and `0.045%` of the
+  global section bytes. This changes the conclusion: a fully global per-label
+  block directory is too heavy, but a query-label-selective single-layout
+  directory remains a credible physical direction.
+- Add the first compressed field/term block stream section, `BM25VC1`.
+  `BM25VC1` keeps one block layout, delta-varint encodes sorted block ids, and
+  varint encodes row bitmaps. It lives under the same `BM25VD1` section
+  directory as `BM25VB1`, has strict pack/validate/summary coverage, and is
+  now reported by the source-union sweep harness. A Quora 5k q22 source-aware
+  smoke remained exact and full-oracle exact. In that run the global
+  `BM25VC1` section is about `483KB` and `27,703` block refs, compared with
+  `2.45MB` and `120,760` refs for the four-layout `BM25VB1`; its stream payload
+  is about `34%` of equivalent fixed block-ref bytes. The active-query stream
+  projection is about `6.9KB`, or `1.43%` of the compressed global section.
+  The SciDocs10k-trunc1536 q11 long-tail smoke also remained exact/full-oracle
+  exact: global `BM25VC1` is about `5.41MB` and `561,323` refs, compared with
+  `38.06MB` and `2,494,167` refs for `BM25VB1`; its best active-query stream
+  projection is about `19.5KB`. This makes the next hot-path target narrower:
+  keep a global compressed label stream source, but decode only streams for
+  query-active labels.
+- Add a C diagnostic decoder for the compressed `BM25VC1` stream. The
+  source-union explain path now locates the global section, matches only
+  query-active labels, validates the varint block streams, and reports matched
+  labels, decoded block refs, decoded bytes, and decode time. This is still a
+  telemetry bridge, not a ranking change: source-union scheduling and scoring
+  continue to use the existing row-score source while the C decoder proves the
+  compressed label-stream layout can be consumed safely inside PostgreSQL.
+  The local Quora500 single-query source-aware guard remained exact and
+  full-oracle exact after this change, with `6` matched stream labels, `69`
+  decoded block refs, and `357` decoded stream bytes.
+- Consume `BM25VC1` as the first scheduler-side prewarm source. The
+  source-aware scheduler now decodes query-active compressed streams, expands
+  their row bitmaps into a bounded unique row list, and prefetches row-specific
+  vector upper bounds before the BM25-tail guard runs. If the stream source is
+  unavailable, if vector weight is zero, or if the query-active row list exceeds
+  the conservative `4,096` row cap, the scheduler falls back to the existing
+  tail-driven row-upper prefetch path. This keeps ranking semantics unchanged:
+  final candidates are still exact-reranked through the existing score-source
+  interface. The local Quora500 single-query source-aware guard remains
+  `all_exact=true` and `all_full_oracle_exact=true`; the new guard also asserts
+  that stream prewarm is active. That run decoded `6` matched labels, `69`
+  block refs, and `357` stream bytes, then prefetched `302` unique vector-upper
+  rows in one range read. `cache_misses=302` in this run means prefetch
+  materialized `302` missing row uppers; it is not a post-prefetch fallback
+  count.
+- The first pressure guard after this change also remains clean. Quora5k and
+  SciDocs10k-trunc1536 q11/q22 both report `all_exact=true`,
+  `all_full_oracle_exact=true`, and `all_stream_prefetch_active=true`.
+  Quora5k averages `1,049.5` decoded stream refs and `3,591.5` unique
+  vector-upper prefetch rows, staying under the `4,096` row cap. SciDocs10k
+  averages `2,420` decoded stream refs, but only `29.5` unique prefetch rows
+  for these long-tail queries. This is the first evidence that the cap is
+  conservative enough for the current pressure pair while still exercising the
+  stream source.
+
+Validation note:
+
+- Local development instances that preload `psql_bm25s` through
+  `shared_preload_libraries` must be restarted after installing a new dylib.
+  Otherwise PostgreSQL may use a new SQL signature with an old preloaded C
+  function body, which makes explain-only diagnostics look like corrupt data.
 
 Next:
 
 1. Use `scripts/test_bm25v_source_aware_guard.py` as the regression target for
-   every C source-union scheduler iteration.
-2. Turn the explain-only block-directory prototype into a real benchmark
-   metadata section. The next artifact should encode label-block references
-   and row bitmaps, decode them through the source-union diagnostic, and
-   compare actual metadata bytes and read counts against the simulated values.
-3. Use Quora 5k and SciDocs10k-trunc1536 as pressure workloads when validating
+   every C source-union scheduler iteration. It now fails if exactness regresses
+   or if the `BM25VC1` stream prewarm is not exercised.
+2. Use Quora 5k and SciDocs10k-trunc1536 as pressure workloads when validating
    the next scheduler change: Quora exercises small-vector-cover mismatches,
    while SciDocs10k catches long lexical tails.
+3. Compare stream-prewarm against the old scattered tail-prefetch behavior on
+   the 5k/10k guards and tune the row cap only after exactness and source
+   prefix stability stay unchanged.

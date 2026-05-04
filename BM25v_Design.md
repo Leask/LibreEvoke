@@ -2072,8 +2072,43 @@ certificate source.
   instead of row pointers. On the same Quora/SciDocs10k q11/q22 guard it keeps
   exact/full-oracle exact coverage at `4/4`, preserves the read estimates, and
   lowers projected storage to `1.85x` on Quora and `1.70x` on SciDocs10k. The
-  next step is to encode this as a benchmark metadata section and measure real
-  decode/read behavior before any C hot-path implementation.
+  next step is to compare that query-local projection with a real global
+  metadata section.
+- The segment format now has that first global section: `BM25VB1`. It stores
+  field/term label records and label-to-block refs with row bitmaps under the
+  existing `BM25VD1` section directory. This makes the physical sizing problem
+  concrete: the same guard remains exact, but global metadata is about
+  `2.45MB` on Quora 5k and `38.06MB` on SciDocs10k-trunc1536. The section is
+  valuable as a decode-validated benchmark artifact, but it also shows that a
+  production layout should not blindly materialize every label/block
+  combination without compression, label pruning, or a more selective
+  field/term physical layout.
+- The query-label-pruned projection strengthens that selective-layout thesis.
+  When the same `BM25VB1` shape is built only for the labels used by the active
+  query, Quora drops to about `77.6KB` and SciDocs10k drops to about
+  `184.3KB`. That is only `3.17%` and `0.48%` of the global section bytes. The
+  best single-block-size projection is even smaller: about `7.8KB` on Quora
+  and `17.3KB` on SciDocs10k. The next BM25v layout should therefore make the
+  global structure a label lookup and compressed block-ref source, not a fully
+  eager label/block materialized table.
+- `BM25VC1` is the first compressed version of that direction. It stores one
+  block layout, delta-varint block ids, and varint row bitmaps, while `BM25VB1`
+  remains the richer four-layout sizing artifact. On Quora 5k q22 the compressed
+  global stream is about `483KB`, roughly one fifth of the `BM25VB1` global
+  directory, and the active-query stream projection is about `6.9KB`. On the
+  SciDocs10k q11 long-tail guard the same shape is about `5.41MB` versus
+  `38.06MB` for `BM25VB1`, with a best active-query stream projection near
+  `19.5KB`. This supports the current physical-layout direction: global
+  metadata should be a compact label-to-stream source, and the C hot path
+  should decode only query-active label streams.
+- The first C consumer for `BM25VC1` started as an explain-only decoder and is
+  now used by the source-aware scheduler as a conservative prewarm source. The
+  hot path decodes only query-active label streams, validates block ids and row
+  bitmaps, expands matched rows into a bounded unique row list, and uses those
+  rows to prefetch vector upper bounds before the BM25-tail guard runs. This is
+  not a scoring shortcut: final ranking still uses the existing exact
+  score-source path, and the scheduler falls back to the older tail prefetch
+  behavior when the stream source is missing or exceeds the current safety cap.
 
 ## Open Questions
 

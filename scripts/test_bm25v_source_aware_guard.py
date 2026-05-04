@@ -73,7 +73,11 @@ def parse_args() -> argparse.Namespace:
             'quora500 for smoke runs.'
         ),
     )
-    parser.add_argument('--query-indices', default='0-24')
+    parser.add_argument(
+        '--query-indices',
+        default=None,
+        help='Query indices to run. Defaults to 0-(query-limit - 1).',
+    )
     parser.add_argument('--query-limit', type=int, default=25)
     parser.add_argument('--max-load1', type=float, default=32.0)
     parser.add_argument('--min-memory-free-percent', type=float, default=25.0)
@@ -97,7 +101,14 @@ def parse_args() -> argparse.Namespace:
         action='store_true',
         help='Keep per-query benchmark JSON beside each case output.',
     )
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.query_limit <= 0:
+        raise ValueError('--query-limit must be positive')
+    if args.query_indices is None:
+        args.query_indices = (
+            '0' if args.query_limit == 1 else f'0-{args.query_limit - 1}'
+        )
+    return args
 
 
 def default_cases(root: Path) -> dict[str, GuardCase]:
@@ -246,6 +257,21 @@ def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
     stop_reasons: collections.Counter[str] = collections.Counter()
     for result in results:
         stop_reasons.update(result['summary'].get('stop_reasons') or {})
+    stream_prefetch_count = sum(
+        1 for result in results
+        if (
+            (
+                result['summary'].get(
+                    'mean_field_term_block_stream_c_decoded_refs'
+                ) or 0
+            ) > 0 and
+            (
+                result['summary'].get(
+                    'mean_bm25_bound_vector_upper_prefetch_unique_rows'
+                ) or 0
+            ) > 0
+        )
+    )
     return {
         'case_count': len(results),
         'all_success': all(
@@ -258,6 +284,8 @@ def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
             result['summary'].get('all_full_oracle_exact')
             for result in results
         ),
+        'all_stream_prefetch_active': stream_prefetch_count == len(results),
+        'stream_prefetch_case_count': stream_prefetch_count,
         'stop_reasons': dict(sorted(stop_reasons.items())),
         'cases': {
             result['name']: {
@@ -414,6 +442,96 @@ def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
                         'proto_storage_ratio'
                     )
                 ),
+                'mean_field_term_block_metadata_bytes': (
+                    result['summary'].get(
+                        'mean_field_term_block_metadata_bytes'
+                    )
+                ),
+                'mean_field_term_block_metadata_block_refs': (
+                    result['summary'].get(
+                        'mean_field_term_block_metadata_block_refs'
+                    )
+                ),
+                'mean_field_term_block_metadata_block_ref_bytes': (
+                    result['summary'].get(
+                        'mean_field_term_block_metadata_block_ref_bytes'
+                    )
+                ),
+                'mean_field_term_block_query_metadata_bytes': (
+                    result['summary'].get(
+                        'mean_field_term_block_query_metadata_bytes'
+                    )
+                ),
+                'mean_field_term_block_query_metadata_block_refs': (
+                    result['summary'].get(
+                        'mean_field_term_block_query_metadata_block_refs'
+                    )
+                ),
+                'mean_field_term_block_query_metadata_bytes_to_global_ratio': (
+                    result['summary'].get(
+                        'mean_field_term_block_query_metadata_bytes_to_global_'
+                        'ratio'
+                    )
+                ),
+                'mean_field_term_block_query_metadata_best_single_layout_bytes': (
+                    result['summary'].get(
+                        'mean_field_term_block_query_metadata_best_single_'
+                        'layout_bytes'
+                    )
+                ),
+                'mean_field_term_block_query_metadata_best_single_layout_ratio': (
+                    result['summary'].get(
+                        'mean_field_term_block_query_metadata_best_single_'
+                        'layout_ratio'
+                    )
+                ),
+                'mean_field_term_block_stream_metadata_bytes': (
+                    result['summary'].get(
+                        'mean_field_term_block_stream_metadata_bytes'
+                    )
+                ),
+                'mean_field_term_block_stream_metadata_block_refs': (
+                    result['summary'].get(
+                        'mean_field_term_block_stream_metadata_block_refs'
+                    )
+                ),
+                'mean_field_term_block_stream_metadata_stream_to_fixed_ref_ratio': (
+                    result['summary'].get(
+                        'mean_field_term_block_stream_metadata_stream_to_'
+                        'fixed_ref_ratio'
+                    )
+                ),
+                'mean_field_term_block_stream_query_metadata_bytes': (
+                    result['summary'].get(
+                        'mean_field_term_block_stream_query_metadata_bytes'
+                    )
+                ),
+                'mean_field_term_block_stream_query_metadata_best_bytes': (
+                    result['summary'].get(
+                        'mean_field_term_block_stream_query_metadata_best_bytes'
+                    )
+                ),
+                'mean_field_term_block_stream_query_metadata_best_global_ratio': (
+                    result['summary'].get(
+                        'mean_field_term_block_stream_query_metadata_best_'
+                        'global_ratio'
+                    )
+                ),
+                'mean_field_term_block_stream_c_matched_labels': (
+                    result['summary'].get(
+                        'mean_field_term_block_stream_c_matched_labels'
+                    )
+                ),
+                'mean_field_term_block_stream_c_decoded_refs': (
+                    result['summary'].get(
+                        'mean_field_term_block_stream_c_decoded_refs'
+                    )
+                ),
+                'mean_field_term_block_stream_c_decoded_bytes': (
+                    result['summary'].get(
+                        'mean_field_term_block_stream_c_decoded_bytes'
+                    )
+                ),
                 'mean_field_term_compact_layout_coverage_ratio': (
                     result['summary'].get(
                         'mean_field_term_compact_layout_coverage_ratio'
@@ -507,7 +625,8 @@ def main() -> int:
     if (
         not summary['all_success'] or
         not summary['all_exact'] or
-        not summary['all_full_oracle_exact']
+        not summary['all_full_oracle_exact'] or
+        not summary['all_stream_prefetch_active']
     ):
         return 2
     return 0

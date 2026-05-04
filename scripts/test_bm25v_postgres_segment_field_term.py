@@ -55,6 +55,9 @@ def run_benchmark(output: Path) -> dict[str, Any]:
             '4x2x16',
             '--term-shards',
             '64',
+            '--index-source-union-diagnostic',
+            '--index-source-union-scheduler',
+            'source_aware_verify',
             '--k',
             '10',
             '--warmup',
@@ -80,6 +83,38 @@ def main() -> None:
 
     quality = payload['selector_quality']
     shard_layout = quality['shard_layout']
+    source_union = payload['sql'].get('index_source_union_diagnostic') or {}
+    source_summary = source_union.get('source_summary') or {}
+    stream_query_labels = source_summary.get(
+        'bm25_bound_vector_upper_prefetch_field_term_'
+        'stream_query_labels',
+        0,
+    )
+    stream_section_labels = source_summary.get(
+        'bm25_bound_vector_upper_prefetch_field_term_'
+        'stream_section_labels',
+        0,
+    )
+    stream_matched_labels = source_summary.get(
+        'bm25_bound_vector_upper_prefetch_field_term_'
+        'stream_matched_labels',
+        0,
+    )
+    stream_block_refs = source_summary.get(
+        'bm25_bound_vector_upper_prefetch_field_term_'
+        'stream_block_refs',
+        0,
+    )
+    stream_decoded_refs = source_summary.get(
+        'bm25_bound_vector_upper_prefetch_field_term_'
+        'stream_decoded_refs',
+        0,
+    )
+    stream_decoded_bytes = source_summary.get(
+        'bm25_bound_vector_upper_prefetch_field_term_'
+        'stream_decoded_bytes',
+        0,
+    )
 
     assert_true(payload['success'], 'field/term layout must preserve parity')
     assert_true(
@@ -102,6 +137,30 @@ def main() -> None:
         quality['compressed_bytes_index_relation'] <
         quality['compressed_bytes_file'],
         'field/term selector should reduce compressed bytes',
+    )
+    assert_true(
+        stream_query_labels == len(payload['dataset']['query_labels']),
+        'BM25VC1 C decoder should report the query label count',
+    )
+    assert_true(
+        stream_section_labels >= stream_matched_labels,
+        'BM25VC1 section label count should cover matched labels',
+    )
+    assert_true(
+        stream_matched_labels > 0,
+        'BM25VC1 C decoder should match query-active labels',
+    )
+    assert_true(
+        stream_block_refs > 0,
+        'BM25VC1 C decoder should see matched block refs',
+    )
+    assert_true(
+        stream_decoded_refs == stream_block_refs,
+        'BM25VC1 C decoder should decode every matched block ref',
+    )
+    assert_true(
+        stream_decoded_bytes > 0,
+        'BM25VC1 C decoder should read matched stream bytes',
     )
     print('BM25v PostgreSQL field/term selector smoke passed')
 

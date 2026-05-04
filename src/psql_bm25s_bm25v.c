@@ -117,6 +117,14 @@ PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_source_union_explain);
 #define PSQL_BM25S_BM25V_VECTOR_PQ_HEADER_BYTES UINT32_C(112)
 #define PSQL_BM25S_BM25V_VECTOR_PQ_VERSION UINT32_C(1)
 #define PSQL_BM25S_BM25V_VECTOR_PQ_METRIC_L2 UINT32_C(1)
+#define PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_STREAM_MAGIC "BM25VC1"
+#define PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_STREAM_HEADER_BYTES UINT32_C(112)
+#define PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_STREAM_LABEL_BYTES UINT32_C(40)
+#define PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_STREAM_VERSION UINT32_C(1)
+#define PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_STREAM_PREFETCH_MAX_ROWS \
+    UINT64_C(4096)
+#define PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_STREAM_PREFETCH_SEEN_SLOTS \
+    UINT64_C(8192)
 #define PSQL_BM25S_BM25V_FULL_VECTOR_MAGIC "BM25VV1"
 #define PSQL_BM25S_BM25V_FULL_VECTOR_HEADER_BYTES UINT32_C(88)
 #define PSQL_BM25S_BM25V_FULL_VECTOR_VERSION UINT32_C(1)
@@ -527,6 +535,13 @@ typedef struct psql_bm25s_bm25v_source_union_result
     uint64_t bm25_bound_vector_upper_prefetch_field_term_proto_read_estimate;
     double bm25_bound_vector_upper_prefetch_field_term_proto_read_gain;
     double bm25_bound_vector_upper_prefetch_field_term_proto_storage_ratio;
+    uint64_t bm25_bound_vector_upper_prefetch_field_term_stream_query_labels;
+    uint64_t bm25_bound_vector_upper_prefetch_field_term_stream_section_labels;
+    uint64_t bm25_bound_vector_upper_prefetch_field_term_stream_matched_labels;
+    uint64_t bm25_bound_vector_upper_prefetch_field_term_stream_block_refs;
+    uint64_t bm25_bound_vector_upper_prefetch_field_term_stream_decoded_refs;
+    uint64_t bm25_bound_vector_upper_prefetch_field_term_stream_decoded_bytes;
+    double bm25_bound_vector_upper_prefetch_field_term_stream_decode_ms;
     uint64_t vector_discarded_probe_score_evaluations;
     uint64_t bm25_discarded_probe_score_evaluations;
     uint64_t expansions;
@@ -686,6 +701,46 @@ typedef struct psql_bm25s_bm25v_row_upper_prefetch_stats
     ];
     double elapsed_ms;
 } psql_bm25s_bm25v_row_upper_prefetch_stats;
+
+typedef struct psql_bm25s_bm25v_field_term_block_stream_stats
+{
+    uint64_t query_label_count;
+    uint64_t section_label_count;
+    uint64_t matched_label_count;
+    uint64_t block_ref_count;
+    uint64_t decoded_block_ref_count;
+    uint64_t decoded_stream_bytes;
+    double decode_ms;
+} psql_bm25s_bm25v_field_term_block_stream_stats;
+
+static void
+psql_bm25s_bm25v_row_list_append(
+    uint64_t **rows,
+    uint64_t *row_count,
+    uint64_t *row_capacity,
+    uint64_t row
+);
+
+static bool
+psql_bm25s_bm25v_row_set_seen_or_insert(
+    uint64_t *slots,
+    uint64_t slot_count,
+    uint64_t row,
+    bool allow_insert,
+    bool *seen_out
+);
+
+static void
+psql_bm25s_bm25v_prefetch_vector_upper_rows(
+    psql_bm25s_bm25v_score_source *score_source,
+    uint64_t *rows,
+    uint64_t row_count,
+    psql_bm25s_bm25v_row_float_cache *vector_upper_cache,
+    uint64_t *vector_upper_cache_hits,
+    uint64_t *vector_upper_cache_misses,
+    psql_bm25s_bm25v_row_upper_prefetch_stats *stats,
+    bool collect_timing
+);
 
 static void
 psql_bm25s_bm25v_read_index_range(
@@ -7480,6 +7535,440 @@ psql_bm25s_bm25v_locate_index_shard_forest_section(
     return false;
 }
 
+static bool
+psql_bm25s_bm25v_decode_field_term_block_stream_query_stats(
+    Relation indexRelation,
+    const psql_bm25s_bm25v_index_directory_page *directory,
+    const psql_bm25s_bm25v_segment_view *segment,
+    char **query_labels,
+    int query_label_count,
+    psql_bm25s_bm25v_field_term_block_stream_stats *stats,
+    psql_bm25s_bm25v_score_source *score_source,
+    psql_bm25s_bm25v_row_float_cache *vector_upper_cache,
+    uint64_t *vector_upper_cache_hits,
+    uint64_t *vector_upper_cache_misses,
+    psql_bm25s_bm25v_row_upper_prefetch_stats *vector_upper_prefetch_stats,
+    bool prefetch_vector_upper,
+    bool collect_timing
+)
+{
+    uint64_t section_global_offset;
+    uint64_t section_bytes;
+    uint8_t header[PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_STREAM_HEADER_BYTES];
+    uint32_t block_rows;
+    uint64_t label_count;
+    uint64_t block_ref_count;
+    uint64_t label_records_offset;
+    uint64_t labels_offset;
+    uint64_t labels_bytes;
+    uint64_t streams_offset;
+    uint64_t streams_bytes;
+    uint64_t total_bytes;
+    uint64_t label_records_bytes;
+    uint64_t expected_labels_offset;
+    uint64_t expected_streams_offset;
+    uint64_t expected_total_bytes;
+    uint64_t *prefetch_rows = NULL;
+    uint64_t prefetch_row_count = 0;
+    uint64_t prefetch_row_capacity = 0;
+    uint64_t *prefetch_row_seen = NULL;
+    bool prefetch_rows_enabled = prefetch_vector_upper;
+    bool stream_prefetched = false;
+    instr_time phase_start;
+
+    memset(stats, 0, sizeof(*stats));
+    stats->query_label_count = query_label_count > 0 ?
+        (uint64_t) query_label_count : 0;
+    if (query_label_count <= 0)
+    {
+        return false;
+    }
+    if (!psql_bm25s_bm25v_locate_index_shard_forest_section(
+            indexRelation,
+            directory,
+            segment,
+            PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_STREAM_MAGIC,
+            &section_global_offset,
+            &section_bytes))
+    {
+        return false;
+    }
+    if (prefetch_rows_enabled &&
+        (score_source == NULL ||
+         vector_upper_cache == NULL ||
+         score_source->vector_weight <= 0.0f))
+    {
+        prefetch_rows_enabled = false;
+    }
+    if (prefetch_rows_enabled)
+    {
+        uint64_t slot_bytes;
+
+        if (!psql_bm25s_bm25v_mul_u64(
+                PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_STREAM_PREFETCH_SEEN_SLOTS,
+                sizeof(*prefetch_row_seen),
+                &slot_bytes))
+        {
+            ereport(ERROR, (errmsg("BM25VC1 prefetch row set overflows")));
+        }
+        prefetch_row_seen = palloc(psql_bm25s_bm25v_alloc_size(
+            slot_bytes,
+            "BM25VC1 prefetch row set"
+        ));
+        for (uint64_t slot = 0;
+             slot < PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_STREAM_PREFETCH_SEEN_SLOTS;
+             slot++)
+        {
+            prefetch_row_seen[slot] = UINT64_MAX;
+        }
+    }
+    if (collect_timing)
+    {
+        INSTR_TIME_SET_CURRENT(phase_start);
+    }
+    if (section_bytes <
+        PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_STREAM_HEADER_BYTES)
+    {
+        ereport(ERROR, (errmsg("BM25VC1 section is too small")));
+    }
+    psql_bm25s_bm25v_read_index_range(
+        indexRelation,
+        directory,
+        section_global_offset,
+        PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_STREAM_HEADER_BYTES,
+        header
+    );
+    if (memcmp(
+            header,
+            PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_STREAM_MAGIC,
+            8) != 0 ||
+        psql_bm25s_bm25v_read_u32_le(header + 8) !=
+            PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_STREAM_VERSION ||
+        psql_bm25s_bm25v_read_u32_le(header + 12) !=
+            PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_STREAM_HEADER_BYTES ||
+        psql_bm25s_bm25v_read_u32_le(header + 16) !=
+            PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_STREAM_LABEL_BYTES)
+    {
+        ereport(ERROR, (errmsg("unsupported BM25VC1 section header")));
+    }
+    block_rows = psql_bm25s_bm25v_read_u32_le(header + 20);
+    label_count = psql_bm25s_bm25v_read_u64_le(header + 24);
+    block_ref_count = psql_bm25s_bm25v_read_u64_le(header + 32);
+    label_records_offset = psql_bm25s_bm25v_read_u64_le(header + 40);
+    labels_offset = psql_bm25s_bm25v_read_u64_le(header + 48);
+    labels_bytes = psql_bm25s_bm25v_read_u64_le(header + 56);
+    streams_offset = psql_bm25s_bm25v_read_u64_le(header + 64);
+    streams_bytes = psql_bm25s_bm25v_read_u64_le(header + 72);
+    total_bytes = psql_bm25s_bm25v_read_u64_le(header + 80);
+
+    if (block_rows == 0 || block_rows > 64 || total_bytes != section_bytes)
+    {
+        ereport(ERROR, (errmsg("BM25VC1 section layout is invalid")));
+    }
+    if (!psql_bm25s_bm25v_mul_u64(
+            label_count,
+            PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_STREAM_LABEL_BYTES,
+            &label_records_bytes) ||
+        !psql_bm25s_bm25v_add_u64(
+            PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_STREAM_HEADER_BYTES,
+            label_records_bytes,
+            &expected_labels_offset) ||
+        !psql_bm25s_bm25v_add_u64(
+            expected_labels_offset,
+            labels_bytes,
+            &expected_streams_offset) ||
+        !psql_bm25s_bm25v_add_u64(
+            expected_streams_offset,
+            streams_bytes,
+            &expected_total_bytes))
+    {
+        ereport(ERROR, (errmsg("BM25VC1 section layout overflows")));
+    }
+    if (label_records_offset !=
+            PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_STREAM_HEADER_BYTES ||
+        labels_offset != expected_labels_offset ||
+        streams_offset != expected_streams_offset ||
+        expected_total_bytes != total_bytes ||
+        !psql_bm25s_bm25v_range_valid(
+            section_bytes,
+            label_records_offset,
+            label_records_bytes) ||
+        !psql_bm25s_bm25v_range_valid(
+            section_bytes,
+            labels_offset,
+            labels_bytes) ||
+        !psql_bm25s_bm25v_range_valid(
+            section_bytes,
+            streams_offset,
+            streams_bytes))
+    {
+        ereport(ERROR, (errmsg("BM25VC1 section offsets are invalid")));
+    }
+
+    stats->section_label_count = label_count;
+    for (uint64_t index = 0; index < label_count; index++)
+    {
+        uint8_t record[
+            PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_STREAM_LABEL_BYTES
+        ];
+        uint64_t record_offset;
+        uint64_t label_offset;
+        uint64_t label_bytes;
+        uint64_t label_local_offset;
+        uint64_t stream_offset;
+        uint64_t stream_bytes;
+        uint64_t stream_local_offset;
+        uint64_t record_block_ref_count;
+        uint64_t label_global_offset;
+        uint64_t label_alloc_bytes;
+        char *label;
+        bool matched;
+
+        if (!psql_bm25s_bm25v_mul_u64(
+                index,
+                PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_STREAM_LABEL_BYTES,
+                &record_offset) ||
+            !psql_bm25s_bm25v_add_u64(
+                label_records_offset,
+                record_offset,
+                &record_offset) ||
+            !psql_bm25s_bm25v_add_u64(
+                section_global_offset,
+                record_offset,
+                &record_offset))
+        {
+            ereport(ERROR, (errmsg("BM25VC1 label record overflows")));
+        }
+        psql_bm25s_bm25v_read_index_range(
+            indexRelation,
+            directory,
+            record_offset,
+            PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_STREAM_LABEL_BYTES,
+            record
+        );
+        label_offset = psql_bm25s_bm25v_read_u64_le(record);
+        label_bytes = psql_bm25s_bm25v_read_u64_le(record + 8);
+        stream_offset = psql_bm25s_bm25v_read_u64_le(record + 16);
+        stream_bytes = psql_bm25s_bm25v_read_u64_le(record + 24);
+        record_block_ref_count = psql_bm25s_bm25v_read_u64_le(record + 32);
+
+        if (!psql_bm25s_bm25v_range_valid(
+                labels_bytes,
+                label_offset,
+                label_bytes) ||
+            !psql_bm25s_bm25v_range_valid(
+                streams_bytes,
+                stream_offset,
+                stream_bytes) ||
+            !psql_bm25s_bm25v_add_u64(
+                labels_offset,
+                label_offset,
+                &label_local_offset) ||
+            !psql_bm25s_bm25v_add_u64(
+                section_global_offset,
+                label_local_offset,
+                &label_global_offset) ||
+            !psql_bm25s_bm25v_add_u64(
+                label_bytes,
+                UINT64_C(1),
+                &label_alloc_bytes))
+        {
+            ereport(ERROR, (errmsg("BM25VC1 label range is invalid")));
+        }
+        label = palloc(psql_bm25s_bm25v_alloc_size(
+            label_alloc_bytes,
+            "BM25VC1 label"
+        ));
+        psql_bm25s_bm25v_read_index_range(
+            indexRelation,
+            directory,
+            label_global_offset,
+            label_bytes,
+            label
+        );
+        label[label_bytes] = '\0';
+        matched = psql_bm25s_bm25v_label_matches(
+            label,
+            (size_t) label_bytes,
+            query_labels,
+            query_label_count
+        );
+        pfree(label);
+        if (!matched)
+        {
+            continue;
+        }
+
+        stats->matched_label_count++;
+        stats->block_ref_count += record_block_ref_count;
+        stats->decoded_stream_bytes += stream_bytes;
+        if (stream_bytes > 0)
+        {
+            uint64_t stream_global_offset;
+            uint64_t pos = 0;
+            uint64_t previous_block = UINT64_MAX;
+            uint8_t *stream = NULL;
+
+            if (!psql_bm25s_bm25v_add_u64(
+                    streams_offset,
+                    stream_offset,
+                    &stream_local_offset) ||
+                !psql_bm25s_bm25v_add_u64(
+                    section_global_offset,
+                    stream_local_offset,
+                    &stream_global_offset))
+            {
+                ereport(ERROR, (errmsg("BM25VC1 stream range overflows")));
+            }
+            stream = psql_bm25s_bm25v_read_index_range_alloc(
+                indexRelation,
+                directory,
+                stream_global_offset,
+                stream_bytes,
+                "BM25VC1 query label stream"
+            );
+            for (uint64_t ref_index = 0;
+                 ref_index < record_block_ref_count;
+                 ref_index++)
+            {
+                uint64_t delta;
+                uint64_t bitmap;
+                uint64_t block_id;
+                uint64_t block_start;
+                uint64_t valid_bits;
+
+                pos = psql_bm25s_bm25v_read_uvarint_blob(
+                    stream,
+                    pos,
+                    stream_bytes,
+                    &delta
+                );
+                pos = psql_bm25s_bm25v_read_uvarint_blob(
+                    stream,
+                    pos,
+                    stream_bytes,
+                    &bitmap
+                );
+                if (delta == 0 || bitmap == 0)
+                {
+                    ereport(ERROR, (errmsg("BM25VC1 stream record invalid")));
+                }
+                if (previous_block == UINT64_MAX)
+                {
+                    block_id = delta - 1;
+                }
+                else if (!psql_bm25s_bm25v_add_u64(
+                            previous_block,
+                            delta,
+                            &block_id))
+                {
+                    ereport(ERROR, (errmsg("BM25VC1 block id overflows")));
+                }
+                if (block_id > UINT64_MAX / block_rows)
+                {
+                    ereport(ERROR, (errmsg("BM25VC1 block range overflows")));
+                }
+                block_start = block_id * block_rows;
+                if (block_start >= segment->base_records)
+                {
+                    ereport(ERROR, (errmsg("BM25VC1 block id is invalid")));
+                }
+                valid_bits = Min(
+                    (uint64_t) block_rows,
+                    segment->base_records - block_start
+                );
+                if (valid_bits < 64 && (bitmap >> valid_bits) != 0)
+                {
+                    ereport(ERROR, (errmsg("BM25VC1 bitmap is invalid")));
+                }
+                if (prefetch_rows_enabled)
+                {
+                    for (uint64_t bit = 0; bit < valid_bits; bit++)
+                    {
+                        uint64_t row;
+                        bool row_seen;
+
+                        if ((bitmap & (UINT64_C(1) << bit)) == 0)
+                        {
+                            continue;
+                        }
+                        row = block_start + bit;
+                        if (!psql_bm25s_bm25v_row_set_seen_or_insert(
+                                prefetch_row_seen,
+                                PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_STREAM_PREFETCH_SEEN_SLOTS,
+                                row,
+                                prefetch_row_count <
+                                    PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_STREAM_PREFETCH_MAX_ROWS,
+                                &row_seen) ||
+                            (!row_seen &&
+                             prefetch_row_count >=
+                                PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_STREAM_PREFETCH_MAX_ROWS))
+                        {
+                            prefetch_rows_enabled = false;
+                            if (prefetch_rows != NULL)
+                            {
+                                pfree(prefetch_rows);
+                                prefetch_rows = NULL;
+                            }
+                            prefetch_row_count = 0;
+                            prefetch_row_capacity = 0;
+                            break;
+                        }
+                        if (row_seen)
+                        {
+                            continue;
+                        }
+                        psql_bm25s_bm25v_row_list_append(
+                            &prefetch_rows,
+                            &prefetch_row_count,
+                            &prefetch_row_capacity,
+                            row
+                        );
+                    }
+                }
+                previous_block = block_id;
+                stats->decoded_block_ref_count++;
+            }
+            if (pos != stream_bytes)
+            {
+                ereport(ERROR, (errmsg("BM25VC1 stream has trailing data")));
+            }
+            pfree(stream);
+        }
+    }
+    if (stats->decoded_block_ref_count > block_ref_count)
+    {
+        ereport(ERROR, (errmsg("BM25VC1 decoded refs exceed section refs")));
+    }
+    if (collect_timing)
+    {
+        stats->decode_ms = psql_bm25s_bm25v_elapsed_ms(phase_start);
+    }
+    if (prefetch_rows_enabled && prefetch_row_count > 0)
+    {
+        psql_bm25s_bm25v_prefetch_vector_upper_rows(
+            score_source,
+            prefetch_rows,
+            prefetch_row_count,
+            vector_upper_cache,
+            vector_upper_cache_hits,
+            vector_upper_cache_misses,
+            vector_upper_prefetch_stats,
+            collect_timing
+        );
+        stream_prefetched = true;
+    }
+    if (prefetch_rows != NULL)
+    {
+        pfree(prefetch_rows);
+    }
+    if (prefetch_row_seen != NULL)
+    {
+        pfree(prefetch_row_seen);
+    }
+    return stream_prefetched;
+}
+
 static uint32_t
 psql_bm25s_bm25v_vector_pq_read_code(
     const uint8_t *ptr,
@@ -9287,6 +9776,57 @@ psql_bm25s_bm25v_sorted_u64_contiguous_ranges(
     return ranges;
 }
 
+static uint64_t
+psql_bm25s_bm25v_hash_u64(uint64_t value)
+{
+    value ^= value >> 33;
+    value *= UINT64_C(0xff51afd7ed558ccd);
+    value ^= value >> 33;
+    value *= UINT64_C(0xc4ceb9fe1a85ec53);
+    value ^= value >> 33;
+    return value;
+}
+
+static bool
+psql_bm25s_bm25v_row_set_seen_or_insert(
+    uint64_t *slots,
+    uint64_t slot_count,
+    uint64_t row,
+    bool allow_insert,
+    bool *seen_out
+)
+{
+    uint64_t mask;
+    uint64_t slot;
+
+    if (slots == NULL || slot_count == 0 || seen_out == NULL ||
+        (slot_count & (slot_count - 1)) != 0 || row == UINT64_MAX)
+    {
+        return false;
+    }
+    mask = slot_count - 1;
+    slot = psql_bm25s_bm25v_hash_u64(row) & mask;
+    for (uint64_t probe = 0; probe < slot_count; probe++)
+    {
+        if (slots[slot] == row)
+        {
+            *seen_out = true;
+            return true;
+        }
+        if (slots[slot] == UINT64_MAX)
+        {
+            *seen_out = false;
+            if (allow_insert)
+            {
+                slots[slot] = row;
+            }
+            return true;
+        }
+        slot = (slot + 1) & mask;
+    }
+    return false;
+}
+
 static void
 psql_bm25s_bm25v_collect_row_upper_field_term_stats(
     const psql_bm25s_bm25v_score_source *source,
@@ -10586,6 +11126,7 @@ psql_bm25s_bm25v_source_union_bm25_bound_skippable(
     uint64_t *vector_upper_cache_misses,
     psql_bm25s_bm25v_row_upper_prefetch_stats *vector_upper_prefetch_stats,
     bool collect_timing,
+    bool skip_vector_upper_prefetch,
     uint64_t *exact_safe_rows,
     uint64_t *exact_threat_rows
 )
@@ -10611,7 +11152,9 @@ psql_bm25s_bm25v_source_union_bm25_bound_skippable(
     vector_upper = score_source->vector_weight > 0.0f ?
         score_source->vector_weight : 0.0f;
 
-    if (vector_upper_cache != NULL && vector_upper > 0.0f)
+    if (!skip_vector_upper_prefetch &&
+        vector_upper_cache != NULL &&
+        vector_upper > 0.0f)
     {
         for (uint64_t index = old_count;
              index < new_count &&
@@ -15177,6 +15720,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
     psql_bm25s_bm25v_row_float_cache vector_upper_cache = {0};
     psql_bm25s_bm25v_row_upper_prefetch_stats vector_upper_prefetch_stats =
         {0};
+    psql_bm25s_bm25v_field_term_block_stream_stats block_stream_stats = {0};
     uint8_t *doc_ids;
     uint8_t *seen;
     bool *score_seen;
@@ -15231,6 +15775,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
     bool verified_seed_scheduler = false;
     bool source_aware_scheduler = false;
     bool skip_adaptive_loop = false;
+    bool vector_upper_stream_prefetched = false;
     instr_time phase_start;
     instr_time source_start;
 
@@ -15383,6 +15928,25 @@ psql_bm25s_bm25v_index_query_source_union_result(
     );
     score_source_setup_ms = collect_timing ?
         psql_bm25s_bm25v_elapsed_ms(phase_start) : 0.0;
+    if (source_aware_scheduler)
+    {
+        vector_upper_stream_prefetched =
+            psql_bm25s_bm25v_decode_field_term_block_stream_query_stats(
+                indexRelation,
+                &directory,
+                &segment,
+                query_labels,
+                query_label_count,
+                &block_stream_stats,
+                &score_source,
+                &vector_upper_cache,
+                &bm25_bound_vector_upper_cache_hits,
+                &bm25_bound_vector_upper_cache_misses,
+                &vector_upper_prefetch_stats,
+                true,
+                collect_timing
+            );
+    }
     use_exact_vector_source =
         score_source.lexical_row_query_count == 0 && vector_weight > 0.0f;
     if (vector_weight > 0.0f && vector_materialized_source_prefix > 0)
@@ -15590,6 +16154,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
                         &bm25_bound_vector_upper_cache_misses,
                         &vector_upper_prefetch_stats,
                         collect_timing,
+                        vector_upper_stream_prefetched,
                         &bm25_bound_exact_safe_rows,
                         &bm25_bound_exact_threat_rows
                     );
@@ -15703,6 +16268,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
                                 &bm25_bound_vector_upper_cache_misses,
                                 &vector_upper_prefetch_stats,
                                 collect_timing,
+                                vector_upper_stream_prefetched,
                                 &bm25_bound_exact_safe_rows,
                                 &bm25_bound_exact_threat_rows
                             );
@@ -15913,6 +16479,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
                                 &bm25_bound_vector_upper_cache_misses,
                                 &vector_upper_prefetch_stats,
                                 collect_timing,
+                                vector_upper_stream_prefetched,
                                 &bm25_bound_exact_safe_rows,
                                 &bm25_bound_exact_threat_rows
                             );
@@ -16097,6 +16664,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
                                         &bm25_bound_vector_upper_cache_misses,
                                         &vector_upper_prefetch_stats,
                                         collect_timing,
+                                        vector_upper_stream_prefetched,
                                         &bm25_bound_exact_safe_rows,
                                         &bm25_bound_exact_threat_rows
                                     );
@@ -16372,6 +16940,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
                     &bm25_bound_vector_upper_cache_misses,
                     &vector_upper_prefetch_stats,
                     collect_timing,
+                    vector_upper_stream_prefetched,
                     &bm25_bound_exact_safe_rows,
                     &bm25_bound_exact_threat_rows
                 );
@@ -16548,6 +17117,20 @@ psql_bm25s_bm25v_index_query_source_union_result(
         &result->bm25_bound_vector_upper_prefetch_field_term_proto_read_gain,
         &result->bm25_bound_vector_upper_prefetch_field_term_proto_storage_ratio
     );
+    result->bm25_bound_vector_upper_prefetch_field_term_stream_query_labels =
+        block_stream_stats.query_label_count;
+    result->bm25_bound_vector_upper_prefetch_field_term_stream_section_labels =
+        block_stream_stats.section_label_count;
+    result->bm25_bound_vector_upper_prefetch_field_term_stream_matched_labels =
+        block_stream_stats.matched_label_count;
+    result->bm25_bound_vector_upper_prefetch_field_term_stream_block_refs =
+        block_stream_stats.block_ref_count;
+    result->bm25_bound_vector_upper_prefetch_field_term_stream_decoded_refs =
+        block_stream_stats.decoded_block_ref_count;
+    result->bm25_bound_vector_upper_prefetch_field_term_stream_decoded_bytes =
+        block_stream_stats.decoded_stream_bytes;
+    result->bm25_bound_vector_upper_prefetch_field_term_stream_decode_ms =
+        block_stream_stats.decode_ms;
     result->bm25_bound_vector_upper_prefetch_ms =
         vector_upper_prefetch_stats.elapsed_ms;
     result->vector_discarded_probe_score_evaluations =
@@ -16769,8 +17352,8 @@ psql_bm25s_bm25v_index_query_source_union_explain(PG_FUNCTION_ARGS)
     state = funcctx->user_fctx;
     if (!state->returned)
     {
-        Datum values[73];
-        bool nulls[73] = {false};
+        Datum values[80];
+        bool nulls[80] = {false};
         HeapTuple tuple;
         psql_bm25s_bm25v_source_union_result *result = &state->result;
 
@@ -17023,7 +17606,34 @@ psql_bm25s_bm25v_index_query_source_union_explain(PG_FUNCTION_ARGS)
         values[71] = Float8GetDatum(
             result->bm25_bound_vector_upper_prefetch_field_term_proto_storage_ratio
         );
-        values[72] = Float8GetDatum(
+        values[72] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->bm25_bound_vector_upper_prefetch_field_term_stream_query_labels,
+            "bm25_bound_vector_upper_prefetch_field_term_stream_query_labels"
+        ));
+        values[73] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->bm25_bound_vector_upper_prefetch_field_term_stream_section_labels,
+            "bm25_bound_vector_upper_prefetch_field_term_stream_section_labels"
+        ));
+        values[74] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->bm25_bound_vector_upper_prefetch_field_term_stream_matched_labels,
+            "bm25_bound_vector_upper_prefetch_field_term_stream_matched_labels"
+        ));
+        values[75] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->bm25_bound_vector_upper_prefetch_field_term_stream_block_refs,
+            "bm25_bound_vector_upper_prefetch_field_term_stream_block_refs"
+        ));
+        values[76] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->bm25_bound_vector_upper_prefetch_field_term_stream_decoded_refs,
+            "bm25_bound_vector_upper_prefetch_field_term_stream_decoded_refs"
+        ));
+        values[77] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->bm25_bound_vector_upper_prefetch_field_term_stream_decoded_bytes,
+            "bm25_bound_vector_upper_prefetch_field_term_stream_decoded_bytes"
+        ));
+        values[78] = Float8GetDatum(
+            result->bm25_bound_vector_upper_prefetch_field_term_stream_decode_ms
+        );
+        values[79] = Float8GetDatum(
             result->bm25_bound_vector_upper_prefetch_ms
         );
 

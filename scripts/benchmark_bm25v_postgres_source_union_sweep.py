@@ -161,6 +161,18 @@ def load_source_union(result_path: Path) -> dict[str, Any]:
         'probe_score_overhead': probe_score_overhead,
         'source_summary': source_summary,
         'source_coverage': source_union.get('source_coverage'),
+        'field_term_block_metadata': (
+            source_union.get('field_term_block_metadata') or {}
+        ),
+        'field_term_block_query_metadata': (
+            source_union.get('field_term_block_query_metadata') or {}
+        ),
+        'field_term_block_stream_metadata': (
+            source_union.get('field_term_block_stream_metadata') or {}
+        ),
+        'field_term_block_stream_query_metadata': (
+            source_union.get('field_term_block_stream_query_metadata') or {}
+        ),
         'timing_stats': source_union.get('timing_stats') or {},
     }
 
@@ -683,6 +695,134 @@ def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
                     'proto_storage_ratio',
                 ),
             )
+        ),
+        'mean_field_term_block_metadata_bytes': metric_mean(
+            results,
+            ('field_term_block_metadata', 'bytes'),
+        ),
+        'mean_field_term_block_metadata_label_records': metric_mean(
+            results,
+            ('field_term_block_metadata', 'label_record_count'),
+        ),
+        'mean_field_term_block_metadata_block_refs': metric_mean(
+            results,
+            ('field_term_block_metadata', 'block_ref_count'),
+        ),
+        'mean_field_term_block_metadata_block_ref_bytes': metric_mean(
+            results,
+            ('field_term_block_metadata', 'block_refs_bytes'),
+        ),
+        'mean_field_term_block_query_metadata_bytes': metric_mean(
+            results,
+            ('field_term_block_query_metadata', 'bytes'),
+        ),
+        'mean_field_term_block_query_metadata_block_refs': metric_mean(
+            results,
+            ('field_term_block_query_metadata', 'block_ref_count'),
+        ),
+        'mean_field_term_block_query_metadata_bytes_to_global_ratio': (
+            metric_mean(
+                results,
+                ('field_term_block_query_metadata', 'bytes_to_global_ratio'),
+            )
+        ),
+        'mean_field_term_block_query_metadata_refs_to_global_ratio': (
+            metric_mean(
+                results,
+                (
+                    'field_term_block_query_metadata',
+                    'block_refs_to_global_ratio',
+                ),
+            )
+        ),
+        'mean_field_term_block_query_metadata_best_single_layout_bytes': (
+            metric_mean(
+                results,
+                (
+                    'field_term_block_query_metadata',
+                    'best_single_layout_bytes',
+                ),
+            )
+        ),
+        'mean_field_term_block_query_metadata_best_single_layout_refs': (
+            metric_mean(
+                results,
+                (
+                    'field_term_block_query_metadata',
+                    'best_single_layout_block_refs',
+                ),
+            )
+        ),
+        'mean_field_term_block_query_metadata_best_single_layout_ratio': (
+            metric_mean(
+                results,
+                (
+                    'field_term_block_query_metadata',
+                    'best_single_layout_bytes_to_global_ratio',
+                ),
+            )
+        ),
+        'mean_field_term_block_stream_metadata_bytes': metric_mean(
+            results,
+            ('field_term_block_stream_metadata', 'bytes'),
+        ),
+        'mean_field_term_block_stream_metadata_block_refs': metric_mean(
+            results,
+            ('field_term_block_stream_metadata', 'block_ref_count'),
+        ),
+        'mean_field_term_block_stream_metadata_streams_bytes': metric_mean(
+            results,
+            ('field_term_block_stream_metadata', 'streams_bytes'),
+        ),
+        'mean_field_term_block_stream_metadata_stream_to_fixed_ref_ratio': (
+            metric_mean(
+                results,
+                (
+                    'field_term_block_stream_metadata',
+                    'stream_to_fixed_ref_ratio',
+                ),
+            )
+        ),
+        'mean_field_term_block_stream_query_metadata_bytes': metric_mean(
+            results,
+            ('field_term_block_stream_query_metadata', 'bytes'),
+        ),
+        'mean_field_term_block_stream_query_metadata_best_bytes': metric_mean(
+            results,
+            ('field_term_block_stream_query_metadata', 'best_bytes'),
+        ),
+        'mean_field_term_block_stream_query_metadata_best_global_ratio': (
+            metric_mean(
+                results,
+                (
+                    'field_term_block_stream_query_metadata',
+                    'best_bytes_to_global_ratio',
+                ),
+            )
+        ),
+        'mean_field_term_block_stream_c_matched_labels': metric_mean(
+            results,
+            (
+                'source_summary',
+                'bm25_bound_vector_upper_prefetch_field_term_'
+                'stream_matched_labels',
+            ),
+        ),
+        'mean_field_term_block_stream_c_decoded_refs': metric_mean(
+            results,
+            (
+                'source_summary',
+                'bm25_bound_vector_upper_prefetch_field_term_'
+                'stream_decoded_refs',
+            ),
+        ),
+        'mean_field_term_block_stream_c_decoded_bytes': metric_mean(
+            results,
+            (
+                'source_summary',
+                'bm25_bound_vector_upper_prefetch_field_term_'
+                'stream_decoded_bytes',
+            ),
         ),
         'mean_field_term_compact_layout_coverage_ratio': metric_mean(
             results,

@@ -752,6 +752,8 @@ def build_shard_forest_from_partitions(
         )
     lexical_upper_metadata = b''
     lexical_row_metadata = b''
+    field_term_block_metadata = b''
+    field_term_block_stream_metadata = b''
     score_table_metadata = b''
     vector_pq_metadata = b''
     full_vector_metadata = b''
@@ -773,11 +775,66 @@ def build_shard_forest_from_partitions(
         layout_payload['lexical_upper_metadata_bytes'] = len(
             lexical_upper_metadata
         )
-        lexical_row_metadata = pack_lexical_row_scores(ordered_records, stats)
+        field_term_postings = field_term_row_postings(ordered_records, stats)
+        lexical_row_metadata = segment_format.pack_lexical_row_metadata(
+            field_term_postings,
+            len(ordered_records),
+        )
         layout_payload['lexical_row_metadata_bytes'] = len(
             lexical_row_metadata
         )
         if args.index_source_union_diagnostic:
+            field_term_block_metadata = (
+                segment_format.pack_field_term_block_metadata(
+                    field_term_postings,
+                    len(ordered_records),
+                )
+            )
+            field_term_block_summary = (
+                segment_format.read_field_term_block_metadata_summary_from_blob(
+                    field_term_block_metadata,
+                    0,
+                    len(field_term_block_metadata),
+                    len(ordered_records),
+                )
+            )
+            layout_payload['field_term_block_metadata_bytes'] = (
+                field_term_block_summary['bytes']
+            )
+            field_term_block_stream_metadata = (
+                segment_format.pack_field_term_block_stream_metadata(
+                    field_term_postings,
+                    len(ordered_records),
+                )
+            )
+            field_term_block_stream_summary = (
+                segment_format.read_field_term_block_stream_metadata_summary_from_blob(
+                    field_term_block_stream_metadata,
+                    0,
+                    len(field_term_block_stream_metadata),
+                    len(ordered_records),
+                )
+            )
+            layout_payload['field_term_block_stream_metadata_bytes'] = (
+                field_term_block_stream_summary['bytes']
+            )
+            if score_query is not None:
+                layout_payload['field_term_block_query_metadata'] = (
+                    field_term_block_query_metadata_summary(
+                        field_term_postings,
+                        len(ordered_records),
+                        score_query,
+                        field_term_block_summary,
+                    )
+                )
+                layout_payload['field_term_block_stream_query_metadata'] = (
+                    field_term_block_stream_query_metadata_summary(
+                        field_term_postings,
+                        len(ordered_records),
+                        score_query,
+                        field_term_block_stream_summary,
+                    )
+                )
             vector_pq_metadata, vector_pq_build_ms = pack_vector_pq_for_records(
                 ordered_records,
                 args,
@@ -817,6 +874,8 @@ def build_shard_forest_from_partitions(
         layout_metadata=layout_payload,
         lexical_upper_metadata=lexical_upper_metadata,
         lexical_row_metadata=lexical_row_metadata,
+        field_term_block_metadata=field_term_block_metadata,
+        field_term_block_stream_metadata=field_term_block_stream_metadata,
         score_table_metadata=score_table_metadata,
         vector_pq_metadata=vector_pq_metadata,
         full_vector_metadata=full_vector_metadata,
@@ -932,6 +991,8 @@ def build_vector_hivf_shard_forest(
     }
     lexical_upper_metadata = b''
     lexical_row_metadata = b''
+    field_term_block_metadata = b''
+    field_term_block_stream_metadata = b''
     score_table_metadata = b''
     vector_pq_metadata = b''
     full_vector_metadata = b''
@@ -953,11 +1014,66 @@ def build_vector_hivf_shard_forest(
         layout_metadata['lexical_upper_metadata_bytes'] = len(
             lexical_upper_metadata
         )
-        lexical_row_metadata = pack_lexical_row_scores(ordered_records, stats)
+        field_term_postings = field_term_row_postings(ordered_records, stats)
+        lexical_row_metadata = segment_format.pack_lexical_row_metadata(
+            field_term_postings,
+            len(ordered_records),
+        )
         layout_metadata['lexical_row_metadata_bytes'] = len(
             lexical_row_metadata
         )
         if args.index_source_union_diagnostic:
+            field_term_block_metadata = (
+                segment_format.pack_field_term_block_metadata(
+                    field_term_postings,
+                    len(ordered_records),
+                )
+            )
+            field_term_block_summary = (
+                segment_format.read_field_term_block_metadata_summary_from_blob(
+                    field_term_block_metadata,
+                    0,
+                    len(field_term_block_metadata),
+                    len(ordered_records),
+                )
+            )
+            layout_metadata['field_term_block_metadata_bytes'] = (
+                field_term_block_summary['bytes']
+            )
+            field_term_block_stream_metadata = (
+                segment_format.pack_field_term_block_stream_metadata(
+                    field_term_postings,
+                    len(ordered_records),
+                )
+            )
+            field_term_block_stream_summary = (
+                segment_format.read_field_term_block_stream_metadata_summary_from_blob(
+                    field_term_block_stream_metadata,
+                    0,
+                    len(field_term_block_stream_metadata),
+                    len(ordered_records),
+                )
+            )
+            layout_metadata['field_term_block_stream_metadata_bytes'] = (
+                field_term_block_stream_summary['bytes']
+            )
+            if score_query is not None:
+                layout_metadata['field_term_block_query_metadata'] = (
+                    field_term_block_query_metadata_summary(
+                        field_term_postings,
+                        len(ordered_records),
+                        score_query,
+                        field_term_block_summary,
+                    )
+                )
+                layout_metadata['field_term_block_stream_query_metadata'] = (
+                    field_term_block_stream_query_metadata_summary(
+                        field_term_postings,
+                        len(ordered_records),
+                        score_query,
+                        field_term_block_stream_summary,
+                    )
+                )
             vector_pq_metadata, vector_pq_build_ms = pack_vector_pq_for_records(
                 ordered_records,
                 args,
@@ -997,6 +1113,8 @@ def build_vector_hivf_shard_forest(
         layout_metadata=layout_metadata,
         lexical_upper_metadata=lexical_upper_metadata,
         lexical_row_metadata=lexical_row_metadata,
+        field_term_block_metadata=field_term_block_metadata,
+        field_term_block_stream_metadata=field_term_block_stream_metadata,
         score_table_metadata=score_table_metadata,
         vector_pq_metadata=vector_pq_metadata,
         full_vector_metadata=full_vector_metadata,
@@ -1366,10 +1484,10 @@ def pack_lexical_upper_for_node_rows(
     return segment_format.pack_lexical_upper_metadata(field_term_postings)
 
 
-def pack_lexical_row_scores(
+def field_term_row_postings(
     records: list[Any],
     stats: oracle.Bm25Stats,
-) -> bytes:
+) -> dict[str, list[tuple[int, float]]]:
     field_term_postings: dict[str, list[tuple[int, float]]] = {}
     for row, record in enumerate(records):
         for field_name in ('title', 'body'):
@@ -1397,10 +1515,199 @@ def pack_lexical_row_scores(
                         f'{field_name}:{token}',
                         [],
                     ).append((row, float(contribution)))
+    return field_term_postings
+
+
+def pack_lexical_row_scores(
+    records: list[Any],
+    stats: oracle.Bm25Stats,
+) -> bytes:
     return segment_format.pack_lexical_row_metadata(
-        field_term_postings,
+        field_term_row_postings(records, stats),
         len(records),
     )
+
+
+def pack_field_term_block_directory(
+    records: list[Any],
+    stats: oracle.Bm25Stats,
+) -> bytes:
+    return segment_format.pack_field_term_block_metadata(
+        field_term_row_postings(records, stats),
+        len(records),
+    )
+
+
+def pack_field_term_block_stream_directory(
+    records: list[Any],
+    stats: oracle.Bm25Stats,
+) -> bytes:
+    return segment_format.pack_field_term_block_stream_metadata(
+        field_term_row_postings(records, stats),
+        len(records),
+    )
+
+
+def field_term_block_query_metadata_summary(
+    field_term_postings: dict[str, list[tuple[int, float]]],
+    base_records: int,
+    query: oracle.QuerySpec,
+    global_metadata_summary: dict[str, Any],
+) -> dict[str, Any]:
+    query_labels = set(field_term_query_labels(query))
+    matched_postings = {
+        label: field_term_postings[label]
+        for label in sorted(query_labels)
+        if label in field_term_postings
+    }
+    payload: dict[str, Any] = {
+        'format': 'bm25v_field_term_block_query_label_projection_v1',
+        'query_label_count': len(query_labels),
+        'matched_label_count': len(matched_postings),
+        'missing_label_count': len(query_labels) - len(matched_postings),
+        'global_metadata_bytes': global_metadata_summary.get('bytes', 0),
+        'global_block_ref_count': global_metadata_summary.get(
+            'block_ref_count',
+            0,
+        ),
+    }
+    if not matched_postings:
+        payload.update({
+            'bytes': 0,
+            'block_ref_count': 0,
+            'block_refs_bytes': 0,
+            'bytes_to_global_ratio': 0.0,
+        })
+        return payload
+
+    metadata = segment_format.pack_field_term_block_metadata(
+        matched_postings,
+        base_records,
+    )
+    summary = segment_format.read_field_term_block_metadata_summary_from_blob(
+        metadata,
+        0,
+        len(metadata),
+        base_records,
+    )
+    payload.update({
+        'bytes': summary['bytes'],
+        'label_record_count': summary['label_record_count'],
+        'block_ref_count': summary['block_ref_count'],
+        'block_refs_bytes': summary['block_refs_bytes'],
+        'best_single_layout_block_rows': (
+            summary.get('best_single_layout_block_rows')
+        ),
+        'best_single_layout_bytes': (
+            summary.get('best_single_layout_bytes')
+        ),
+        'best_single_layout_block_refs': (
+            summary.get('best_single_layout_block_refs')
+        ),
+        'bytes_to_global_ratio': (
+            summary['bytes'] / global_metadata_summary['bytes']
+            if global_metadata_summary.get('bytes') else 0.0
+        ),
+        'best_single_layout_bytes_to_global_ratio': (
+            summary['best_single_layout_bytes'] /
+            global_metadata_summary['bytes']
+            if global_metadata_summary.get('bytes') and
+            summary.get('best_single_layout_bytes') else 0.0
+        ),
+        'block_refs_to_global_ratio': (
+            summary['block_ref_count'] /
+            max(1, int(global_metadata_summary.get('block_ref_count', 0)))
+        ),
+        'layouts': summary['layouts'],
+    })
+    return payload
+
+
+def field_term_block_stream_query_metadata_summary(
+    field_term_postings: dict[str, list[tuple[int, float]]],
+    base_records: int,
+    query: oracle.QuerySpec,
+    global_metadata_summary: dict[str, Any],
+) -> dict[str, Any]:
+    query_labels = set(field_term_query_labels(query))
+    matched_postings = {
+        label: field_term_postings[label]
+        for label in sorted(query_labels)
+        if label in field_term_postings
+    }
+    payload: dict[str, Any] = {
+        'format': 'bm25v_field_term_block_stream_query_projection_v1',
+        'query_label_count': len(query_labels),
+        'matched_label_count': len(matched_postings),
+        'missing_label_count': len(query_labels) - len(matched_postings),
+        'global_metadata_bytes': global_metadata_summary.get('bytes', 0),
+        'global_block_ref_count': global_metadata_summary.get(
+            'block_ref_count',
+            0,
+        ),
+    }
+    if not matched_postings:
+        payload.update({
+            'bytes': 0,
+            'block_ref_count': 0,
+            'streams_bytes': 0,
+            'bytes_to_global_ratio': 0.0,
+            'block_refs_to_global_ratio': 0.0,
+        })
+        return payload
+
+    summaries: list[dict[str, Any]] = []
+    for block_rows in (8, 16, 32, 64):
+        metadata = segment_format.pack_field_term_block_stream_metadata(
+            matched_postings,
+            base_records,
+            block_rows=block_rows,
+        )
+        summaries.append(
+            segment_format.read_field_term_block_stream_metadata_summary_from_blob(
+                metadata,
+                0,
+                len(metadata),
+                base_records,
+            )
+        )
+    default_summary = next(
+        (
+            item for item in summaries
+            if item['block_rows'] ==
+            segment_format.FIELD_TERM_BLOCK_STREAM_DEFAULT_ROWS
+        ),
+        summaries[0],
+    )
+    best_summary = min(summaries, key=lambda item: item['bytes'])
+    payload.update({
+        'block_rows': default_summary['block_rows'],
+        'bytes': default_summary['bytes'],
+        'label_count': default_summary['label_count'],
+        'block_ref_count': default_summary['block_ref_count'],
+        'streams_bytes': default_summary['streams_bytes'],
+        'stream_to_fixed_ref_ratio': (
+            default_summary['stream_to_fixed_ref_ratio']
+        ),
+        'bytes_to_global_ratio': (
+            default_summary['bytes'] / global_metadata_summary['bytes']
+            if global_metadata_summary.get('bytes') else 0.0
+        ),
+        'block_refs_to_global_ratio': (
+            default_summary['block_ref_count'] /
+            max(1, int(global_metadata_summary.get('block_ref_count', 0)))
+        ),
+        'best_block_rows': best_summary['block_rows'],
+        'best_bytes': best_summary['bytes'],
+        'best_block_ref_count': best_summary['block_ref_count'],
+        'best_streams_bytes': best_summary['streams_bytes'],
+        'best_bytes_to_global_ratio': (
+            best_summary['bytes'] / global_metadata_summary['bytes']
+            if global_metadata_summary.get('bytes') else 0.0
+        ),
+        'layouts': summaries,
+    })
+    return payload
 
 
 def node_raw_bm25_upper(
@@ -2537,9 +2844,42 @@ def source_union_summary(
                     'bm25_bound_vector_upper_prefetch_field_term_'
                     'proto_storage_ratio'
                 ] = float(explain[71])
-                summary['bm25_bound_vector_upper_prefetch_ms'] = float(
-                    explain[72]
-                )
+                if len(explain) >= 80:
+                    summary[
+                        'bm25_bound_vector_upper_prefetch_field_term_'
+                        'stream_query_labels'
+                    ] = int(explain[72])
+                    summary[
+                        'bm25_bound_vector_upper_prefetch_field_term_'
+                        'stream_section_labels'
+                    ] = int(explain[73])
+                    summary[
+                        'bm25_bound_vector_upper_prefetch_field_term_'
+                        'stream_matched_labels'
+                    ] = int(explain[74])
+                    summary[
+                        'bm25_bound_vector_upper_prefetch_field_term_'
+                        'stream_block_refs'
+                    ] = int(explain[75])
+                    summary[
+                        'bm25_bound_vector_upper_prefetch_field_term_'
+                        'stream_decoded_refs'
+                    ] = int(explain[76])
+                    summary[
+                        'bm25_bound_vector_upper_prefetch_field_term_'
+                        'stream_decoded_bytes'
+                    ] = int(explain[77])
+                    summary[
+                        'bm25_bound_vector_upper_prefetch_field_term_'
+                        'stream_decode_ms'
+                    ] = float(explain[78])
+                    summary['bm25_bound_vector_upper_prefetch_ms'] = float(
+                        explain[79]
+                    )
+                else:
+                    summary['bm25_bound_vector_upper_prefetch_ms'] = float(
+                        explain[72]
+                    )
             else:
                 summary['bm25_bound_vector_upper_prefetch_ms'] = float(
                     explain[66]
@@ -3006,11 +3346,26 @@ def run_sql(
     fused_vector_owned_explain: tuple[Any, ...] | None = None
     source_union_explain: tuple[Any, ...] | None = None
     segment_summary = segment_format.segment_file_summary(segment_path)
+    shard_forest_summary = segment_summary.get('shard_forest_metadata', {})
+    field_term_block_summary = shard_forest_summary.get(
+        'field_term_block_metadata'
+    )
+    field_term_block_stream_summary = shard_forest_summary.get(
+        'field_term_block_stream_metadata'
+    )
+    field_term_block_query_summary = (
+        (shard_forest_summary.get('layout_metadata') or {}).get(
+            'field_term_block_query_metadata'
+        )
+    )
+    field_term_block_stream_query_summary = (
+        (shard_forest_summary.get('layout_metadata') or {}).get(
+            'field_term_block_stream_query_metadata'
+        )
+    )
     has_owned_score_table = (
         fused_diagnostic is not None and
-        segment_summary.get('shard_forest_metadata', {}).get(
-            'score_table_metadata'
-        ) is not None
+        shard_forest_summary.get('score_table_metadata') is not None
     )
 
     with psycopg.connect(target) as conn:
@@ -3734,6 +4089,14 @@ def run_sql(
                 if source_union_explain else None
             ),
             'source_summary': source_summary,
+            'field_term_block_metadata': field_term_block_summary,
+            'field_term_block_query_metadata': field_term_block_query_summary,
+            'field_term_block_stream_metadata': (
+                field_term_block_stream_summary
+            ),
+            'field_term_block_stream_query_metadata': (
+                field_term_block_stream_query_summary
+            ),
             'source_coverage': source_union_coverage_summary(
                 fused_diagnostic.source_coverage,
                 source_summary,
@@ -3928,6 +4291,7 @@ def run_sql(
         },
         'index_fused_diagnostic': fused_result,
         'index_source_union_diagnostic': source_union_result,
+        'segment_summary': segment_summary,
         'repeats': args.repeats,
     }
 
