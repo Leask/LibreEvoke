@@ -574,17 +574,35 @@ Completed:
   it produced mean prefix-safe rows `0.0` and prefix-threat rows `20.8`. The
   prefix was therefore too loose to avoid any full row-upper reads, so the
   implementation was reverted.
+- Reject compact geometric row-upper certificates for the current BGE-M3 tail
+  workload. Offline Quora+BGE-M3 5k q0-24 diagnostics showed that farthest-first
+  anchor certificates with `4/8/16/32/64` anchors safely resolved only
+  `0/0/1/2/3` of `540` BM25-tail rows, while an exact row-vector upper would
+  resolve `539/540`. A single semantic-codebook centroid id plus per-row
+  residual was also too loose (`0/540` safe for `16`, `32`, `64`, and `128`
+  centroids, `2/540` for `256`). Product/subvector codebooks from `8x16` through
+  `32x32` centroids likewise resolved `0/540`; their mean lower bound was only
+  about `0.10` to `0.21` against mean exact L2 distance `1.04`. An exact vector
+  prefix boundary would be powerful in oracle simulation (`k=10` resolves
+  `494/540`, `k=20` resolves `527/540`, `k=40` resolves `539/540`), but the
+  current PQ/hIVF source prefix is approximate and cannot be used as a
+  correctness certificate. A C trial using hIVF unselected-range frontier bounds
+  preserved exactness but left `bm25_bound_vector_upper_cache_misses` unchanged
+  at `20.44`, so it was reverted. The next useful direction is not another
+  generic geometric certificate; it is either a source scheduler with a real
+  safe vector frontier or a field/term-aware physical layout that avoids
+  scattered row-upper reads by design.
 
 Next:
 
 1. Use `scripts/test_bm25v_source_aware_guard.py` as the regression target for
    every C source-union scheduler iteration.
 2. Reduce the row-upper overhead. The current row-specific upper is correct and
-   lowers exact score evaluations, but the sparse cache and locality diagnostics
-   show little row reuse and little row contiguity. The next implementation
-   should change the upper-bound physical layout so row-upper checks become
-   cheaper, rather than relying on contiguous batch reads over the current
-   codes/errors layout.
+   lowers exact score evaluations, but sparse cache, locality, prefix, anchor,
+   codebook, and hIVF-frontier diagnostics all show that generic geometric
+   shortcuts do not remove the scattered row-upper reads on Quora 5k. The next
+   implementation should change scheduling or field/term physical layout rather
+   than adding another loose vector-only certificate.
 3. Use Quora 5k as the pressure workload when validating the next scheduler
    change, because it has the lowest fast-stop count and highest source-prefix
    sum in the current guard set.

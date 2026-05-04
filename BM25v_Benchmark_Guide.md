@@ -1629,6 +1629,19 @@ Recommended deliverables:
     was too loose to avoid full row reads, so the code was reverted. This
     points away from ad-hoc dimension prefixes and toward a purpose-built
     compact upper-bound layout.
+97. Rejected compact geometric vector certificates: offline Quora+BGE-M3 5k
+    q0-24 probes tested three compact safe L2 lower-bound families before any
+    C path was kept. Farthest-first anchors with up to `64` anchors resolved
+    only `3/540` BM25-tail rows, single semantic-codebook centroid/residual
+    certificates resolved at most `2/540`, and product/subvector codebooks from
+    `8x16` through `32x32` resolved `0/540`. A simulated exact vector-prefix
+    boundary was strong (`k=20` resolved `527/540`), but the current PQ/hIVF
+    source prefix is approximate and cannot certify correctness. A C trial
+    using hIVF unselected-range frontier bounds kept `25/25` exact/full-oracle
+    exact but left mean row-upper cache misses unchanged at `20.44`, so it was
+    reverted. Future work should focus on source scheduling with a real safe
+    vector frontier or field/term-aware layout, not generic vector-only
+    certificates.
 
 The first benchmark should prove:
 

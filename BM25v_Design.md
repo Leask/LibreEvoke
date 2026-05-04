@@ -2022,7 +2022,18 @@ certificate source.
   cheaper to read rather than relying on ordinary contiguous coalescing. A
   first partial-prefix experiment using `64` scalar-code dimensions was also
   rejected: it stayed exact, but filtered `0.0` tail rows per query on Quora 5k
-  q0-24, so ad-hoc dimension prefixes are too loose for this guard.
+  q0-24, so ad-hoc dimension prefixes are too loose for this guard. Later
+  compact vector-certificate probes reached the same conclusion. Farthest-first
+  anchors with up to `64` anchors resolved only `3/540` Quora 5k BM25-tail rows,
+  single semantic-codebook centroid/residual certificates resolved at most
+  `2/540`, and product/subvector codebooks through `32x32` centroids resolved
+  `0/540`. A simulated exact vector prefix boundary would be useful, but the
+  current PQ/hIVF source prefix is approximate and cannot certify correctness.
+  A C trial using hIVF unselected-range frontier bounds preserved exactness but
+  did not reduce row-upper cache misses, so it was reverted. The next design
+  step should therefore move away from generic vector-only certificates and
+  toward a source scheduler with a true safe vector frontier or a field/term
+  physical layout that removes scattered row-upper reads by construction.
 
 ## Open Questions
 
@@ -2033,8 +2044,9 @@ certificate source.
 - Should default fusion be RRF, percentile score fusion, or confidence-gated
   score fusion?
 - What upper bounds are safe for each supported vector backend?
-- Which semantic codebook design gives useful scheduling value without
-  inflating postings too much?
+- Can a semantic codebook become useful only when it is tied to source
+  scheduling or field/term layout, rather than used as a generic row-level L2
+  certificate?
 - How much exactness should realtime mode promise?
 - Can PostgreSQL filters be pushed into segment pruning early enough to matter?
 - How should BM25v expose per-field score explanations without slowing the hot
