@@ -821,10 +821,12 @@ Completed:
   correctly falls back to tail prefetch (`stream_prefetched=0`). Quora500
   q0-q9 remains exact/full-oracle exact and exercises true stream prefetch on
   a subset of queries
-  (`mean_field_term_block_stream_c_prefetched=0.4`). Quora5k and
-  SciDocs10k-trunc1536 q11/q22 remain exact/full-oracle exact and decode
-  compressed streams, but fall back to tail prefetch because the query-active
-  streams are broad for these pressure queries.
+  (`mean_field_term_block_stream_c_prefetched=0.4`), with a `256` row cap,
+  `208.8` mean expanded stream rows, and `0.6` mean over-cap fallback rate.
+  Quora5k and SciDocs10k-trunc1536 q11/q22 remain exact/full-oracle exact and
+  decode compressed streams, but fall back to tail prefetch because the
+  query-active streams are broad for these pressure queries (`stream_rows=256`,
+  `stream_over_cap=1.0`).
 - Add `source_aware_verify_tail_prefetch` as an A/B scheduler hook. It keeps
   the source-aware seed, verification, and fallback behavior but disables
   `BM25VC1` stream prewarm, so the old tail-prefetch behavior can be compared
@@ -846,6 +848,7 @@ Next:
 2. Use Quora 5k and SciDocs10k-trunc1536 as pressure workloads when validating
    the next scheduler change: Quora exercises small-vector-cover mismatches,
    while SciDocs10k catches long lexical tails.
-3. Compare stream-prewarm against the old scattered tail-prefetch behavior on
-   the 5k/10k guards and tune the row cap only after exactness and source
-   prefix stability stay unchanged.
+3. Sweep the dynamic stream row cap on Quora500 q0-q9 plus the 5k/10k pressure
+   guards. The current `256` cap is safe and selective, but the next evidence
+   step should compare `128`, `256`, `512`, and `1024` before turning stream
+   prefetch into a default scheduler win rather than only a guarded option.

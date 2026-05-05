@@ -832,6 +832,27 @@ def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
                 'stream_prefetched',
             ),
         ),
+        'mean_field_term_block_stream_c_row_cap': metric_mean(
+            results,
+            (
+                'source_summary',
+                'bm25_bound_vector_upper_prefetch_field_term_stream_row_cap',
+            ),
+        ),
+        'mean_field_term_block_stream_c_rows': metric_mean(
+            results,
+            (
+                'source_summary',
+                'bm25_bound_vector_upper_prefetch_field_term_stream_rows',
+            ),
+        ),
+        'mean_field_term_block_stream_c_over_cap': metric_mean(
+            results,
+            (
+                'source_summary',
+                'bm25_bound_vector_upper_prefetch_field_term_stream_over_cap',
+            ),
+        ),
         'mean_field_term_compact_layout_coverage_ratio': metric_mean(
             results,
             ('source_summary', 'field_term_compact_layout_coverage_ratio'),

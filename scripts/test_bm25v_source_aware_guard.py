@@ -384,6 +384,21 @@ def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
                         'mean_field_term_block_stream_c_prefetched'
                     )
                 ),
+                'mean_field_term_block_stream_c_row_cap': (
+                    result['summary'].get(
+                        'mean_field_term_block_stream_c_row_cap'
+                    )
+                ),
+                'mean_field_term_block_stream_c_rows': (
+                    result['summary'].get(
+                        'mean_field_term_block_stream_c_rows'
+                    )
+                ),
+                'mean_field_term_block_stream_c_over_cap': (
+                    result['summary'].get(
+                        'mean_field_term_block_stream_c_over_cap'
+                    )
+                ),
                 'mean_bm25_bound_vector_upper_prefetch_range_reads': (
                     result['summary'].get(
                         'mean_bm25_bound_vector_upper_prefetch_range_reads'

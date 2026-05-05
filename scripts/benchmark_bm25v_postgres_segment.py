@@ -2884,6 +2884,19 @@ def source_union_summary(
                             'bm25_bound_vector_upper_prefetch_field_term_'
                             'stream_prefetched'
                         ] = int(explain[80])
+                    if len(explain) >= 84:
+                        summary[
+                            'bm25_bound_vector_upper_prefetch_field_term_'
+                            'stream_row_cap'
+                        ] = int(explain[81])
+                        summary[
+                            'bm25_bound_vector_upper_prefetch_field_term_'
+                            'stream_rows'
+                        ] = int(explain[82])
+                        summary[
+                            'bm25_bound_vector_upper_prefetch_field_term_'
+                            'stream_over_cap'
+                        ] = int(explain[83])
                 else:
                     summary['bm25_bound_vector_upper_prefetch_ms'] = float(
                         explain[72]

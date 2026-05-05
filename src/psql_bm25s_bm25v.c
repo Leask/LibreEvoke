@@ -543,6 +543,9 @@ typedef struct psql_bm25s_bm25v_source_union_result
     uint64_t bm25_bound_vector_upper_prefetch_field_term_stream_decoded_bytes;
     double bm25_bound_vector_upper_prefetch_field_term_stream_decode_ms;
     uint64_t bm25_bound_vector_upper_prefetch_field_term_stream_prefetched;
+    uint64_t bm25_bound_vector_upper_prefetch_field_term_stream_row_cap;
+    uint64_t bm25_bound_vector_upper_prefetch_field_term_stream_rows;
+    uint64_t bm25_bound_vector_upper_prefetch_field_term_stream_over_cap;
     uint64_t vector_discarded_probe_score_evaluations;
     uint64_t bm25_discarded_probe_score_evaluations;
     uint64_t expansions;
@@ -712,6 +715,9 @@ typedef struct psql_bm25s_bm25v_field_term_block_stream_stats
     uint64_t block_ref_count;
     uint64_t decoded_block_ref_count;
     uint64_t decoded_stream_bytes;
+    uint64_t prefetch_row_cap;
+    uint64_t prefetch_row_count;
+    uint64_t prefetch_over_cap;
     double decode_ms;
 } psql_bm25s_bm25v_field_term_block_stream_stats;
 
@@ -7616,6 +7622,7 @@ psql_bm25s_bm25v_decode_field_term_block_stream_query_stats(
         prefetch_max_rows =
             PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_STREAM_PREFETCH_MAX_ROWS;
     }
+    stats->prefetch_row_cap = prefetch_rows_enabled ? prefetch_max_rows : 0;
     if (prefetch_rows_enabled)
     {
         uint64_t slot_bytes;
@@ -7919,6 +7926,8 @@ psql_bm25s_bm25v_decode_field_term_block_stream_query_stats(
                             (!row_seen &&
                              prefetch_row_count >= prefetch_max_rows))
                         {
+                            stats->prefetch_over_cap = 1;
+                            stats->prefetch_row_count = prefetch_row_count;
                             prefetch_rows_enabled = false;
                             if (prefetch_rows != NULL)
                             {
@@ -7939,6 +7948,7 @@ psql_bm25s_bm25v_decode_field_term_block_stream_query_stats(
                             &prefetch_row_capacity,
                             row
                         );
+                        stats->prefetch_row_count = prefetch_row_count;
                     }
                 }
                 previous_block = block_id;
@@ -17173,6 +17183,12 @@ psql_bm25s_bm25v_index_query_source_union_result(
         block_stream_stats.decode_ms;
     result->bm25_bound_vector_upper_prefetch_field_term_stream_prefetched =
         vector_upper_stream_prefetched ? 1 : 0;
+    result->bm25_bound_vector_upper_prefetch_field_term_stream_row_cap =
+        block_stream_stats.prefetch_row_cap;
+    result->bm25_bound_vector_upper_prefetch_field_term_stream_rows =
+        block_stream_stats.prefetch_row_count;
+    result->bm25_bound_vector_upper_prefetch_field_term_stream_over_cap =
+        block_stream_stats.prefetch_over_cap;
     result->bm25_bound_vector_upper_prefetch_ms =
         vector_upper_prefetch_stats.elapsed_ms;
     result->vector_discarded_probe_score_evaluations =
@@ -17394,8 +17410,8 @@ psql_bm25s_bm25v_index_query_source_union_explain(PG_FUNCTION_ARGS)
     state = funcctx->user_fctx;
     if (!state->returned)
     {
-        Datum values[81];
-        bool nulls[81] = {false};
+        Datum values[84];
+        bool nulls[84] = {false};
         HeapTuple tuple;
         psql_bm25s_bm25v_source_union_result *result = &state->result;
 
@@ -17681,6 +17697,18 @@ psql_bm25s_bm25v_index_query_source_union_explain(PG_FUNCTION_ARGS)
         values[80] = Int64GetDatum(psql_bm25s_bm25v_i64(
             result->bm25_bound_vector_upper_prefetch_field_term_stream_prefetched,
             "bm25_bound_vector_upper_prefetch_field_term_stream_prefetched"
+        ));
+        values[81] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->bm25_bound_vector_upper_prefetch_field_term_stream_row_cap,
+            "bm25_bound_vector_upper_prefetch_field_term_stream_row_cap"
+        ));
+        values[82] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->bm25_bound_vector_upper_prefetch_field_term_stream_rows,
+            "bm25_bound_vector_upper_prefetch_field_term_stream_rows"
+        ));
+        values[83] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->bm25_bound_vector_upper_prefetch_field_term_stream_over_cap,
+            "bm25_bound_vector_upper_prefetch_field_term_stream_over_cap"
         ));
 
         state->returned = true;

@@ -1762,11 +1762,12 @@ Recommended deliverables:
      tail prefetch (`stream_prefetched=0`) instead of over-prefetching `302`
      vector-upper rows. Quora500 q0-q9 remains exact/full-oracle exact and
      shows opportunistic stream prefetch on a subset of queries
-     (`mean_field_term_block_stream_c_prefetched=0.4`). The Quora5k and
-     SciDocs10k-trunc1536 q11/q22 pressure guard also remains
+     (`mean_field_term_block_stream_c_prefetched=0.4`), with a `256` row cap,
+     `208.8` mean expanded stream rows, and `0.6` mean over-cap fallback rate.
+     The Quora5k and SciDocs10k-trunc1536 q11/q22 pressure guard also remains
      exact/full-oracle exact; both pressure cases decode the stream but fall
      back to tail prefetch because the query-active stream is broad for these
-     queries.
+     queries (`stream_rows=256`, `stream_over_cap=1.0`).
 107. Scheduler A/B hook: `source_aware_verify_tail_prefetch` keeps the same
      source-aware seed, verification, and adaptive fallback logic, but disables
      the `BM25VC1` stream prewarm and forces the older tail-driven
