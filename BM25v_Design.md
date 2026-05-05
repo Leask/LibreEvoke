@@ -2129,6 +2129,16 @@ certificate source.
   opportunistic: narrow query-active streams can help the source-aware
   scheduler, but broad streams fall back to the existing tail prefetch path
   before materializing thousands of candidate rows.
+- Wider local coverage confirms that the three-factor gate should remain
+  conservative. Quora5k and SciDocs10k-trunc1536 q0-q24 both stay exact and
+  full-oracle exact under the default dynamic cap, but true materialized stream
+  prefetch is zero on those pressure workloads because every query exceeds the
+  decoded block-ref budget. A targeted cap sweep shows why this is intentional:
+  Quora5k representative queries gain no stable latency benefit at caps
+  `512`-`2048`, while cap `4096` makes broad materialization expensive; the
+  SciDocs10k representatives still do not materialize at caps `512` or `1024`.
+  The next design direction is therefore a more selective stream/layout source,
+  not a broader row cap.
 
 ## Open Questions
 

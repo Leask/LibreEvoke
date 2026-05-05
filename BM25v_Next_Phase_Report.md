@@ -874,6 +874,22 @@ Completed:
   (`prefetched=0.4`, `over_cap=0.6`), while Quora5k and
   SciDocs10k-trunc1536 q11 both decode their streams but skip materialization
   (`stream_rows=0`, `over_cap=1.0`).
+- Validate the three-factor stream budget on broader pressure coverage. A
+  local Mac q0-q24 run over Quora5k and SciDocs10k-trunc1536 kept both
+  workloads exact and full-oracle exact under the default dynamic cap. Quora5k
+  averaged about `5.48ms`, `38.92` exact score evaluations, `741.84` decoded
+  stream refs, `3745.76` decoded stream bytes, and `9.48` matched labels;
+  SciDocs10k averaged about `14.53ms`, `39.52` exact score evaluations,
+  `2558.32` decoded refs, `12908.76` decoded bytes, and `18.44` matched
+  labels. Every query exceeded the decoded-ref budget, so true materialized
+  stream prefetch was zero on both pressure workloads.
+- Run representative cap A/B pressure checks. Quora5k q0/q2/q10/q18 stayed
+  exact and full-oracle exact at caps `0`, `512`, `1024`, `2048`, and `4096`.
+  Caps `512`-`2048` did not produce a stable latency win; cap `4096` slowed
+  mean latency from about `4.56ms` to `7.95ms` by materializing about `1791.5`
+  prefetch rows. SciDocs10k q10/q18 stayed exact at caps `0`, `512`, and
+  `1024`, but still did not reach true materialized stream prefetch. This
+  rejects further default-cap widening as the next optimization.
 
 Validation note:
 
@@ -891,8 +907,10 @@ Next:
 2. Use Quora 5k and SciDocs10k-trunc1536 as pressure workloads when validating
    the next scheduler change: Quora exercises small-vector-cover mismatches,
    while SciDocs10k catches long lexical tails.
-3. Tune the budget model with wider coverage. The current row-cap-derived
-   budgets are safe on the existing Quora500 and q11 pressure smoke, but the
-   next useful evidence is a broader q0-q24 pass over Quora5k and
-   SciDocs10k-trunc1536. That should identify whether the bytes/label budgets
-   can be relaxed without reintroducing broad materialization.
+3. Do not continue tuning by widening the default `BM25VC1` row cap. The
+   broader q0-q24 pass and representative cap sweep both show that pressure
+   workloads are ref/byte broad, and large caps shift work into expensive
+   materialization. The next scheduler/layout step should make stream prewarm
+   more selective before materialization, for example by decoding only labels
+   tied to the current threatened tail rows or by adding a field/term-aware
+   source that can provide a tighter row shortlist.

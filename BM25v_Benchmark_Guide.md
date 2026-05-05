@@ -1807,6 +1807,23 @@ Recommended deliverables:
      (`prefetched=0.4`, `over_cap=0.6`), and kept Quora5k plus
      SciDocs10k-trunc1536 q11 exact/full-oracle exact while skipping broad
      materialization (`stream_rows=0`, `over_cap=1.0`).
+111. Wider stream-budget validation: a broader local Mac q0-q24 pass over
+     Quora5k and SciDocs10k-trunc1536 kept both workloads exact and
+     full-oracle exact under the default dynamic cap. Quora5k averaged about
+     `5.48ms`, `38.92` exact score evaluations, `741.84` decoded stream refs,
+     `3745.76` decoded stream bytes, and `9.48` matched stream labels; every
+     query exceeded the block-ref budget, so materialized stream prefetch was
+     zero. SciDocs10k averaged about `14.53ms`, `39.52` exact score
+     evaluations, `2558.32` decoded refs, `12908.76` decoded bytes, and
+     `18.44` matched labels; again every query exceeded the ref and byte
+     budgets. A representative cap sweep reinforces the negative result:
+     Quora5k q0/q2/q10/q18 stayed exact at caps `0`, `512`, `1024`, `2048`,
+     and `4096`, but cap `4096` slowed mean latency from about `4.56ms` to
+     `7.95ms` by materializing about `1791.5` prefetch rows. SciDocs10k
+     q10/q18 stayed exact at caps `0`, `512`, and `1024`, but still never
+     reached true materialized stream prefetch. This means the next useful
+     optimization is a more selective source-aware stream/layout design, not
+     relaxing the default cap.
 
 The first benchmark should prove:
 
