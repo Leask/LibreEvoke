@@ -2139,6 +2139,15 @@ certificate source.
   SciDocs10k representatives still do not materialize at caps `512` or `1024`.
   The next design direction is therefore a more selective stream/layout source,
   not a broader row cap.
+- The first selectivity improvement is to stop scanning every `BM25VC1` label
+  record at query time. `BM25VC1` labels are sorted, so the C hot path now does
+  one binary search per distinct query label and decodes only matching label
+  streams. This preserves the same decoded refs/bytes/labels and final
+  exactness, but removes the O(section labels) scan cost. On local Quora5k
+  q0-q24, mean stream decode time drops from about `1.97ms` to `0.075ms`, and
+  mean end-to-end source-aware latency drops from about `5.48ms` to `2.62ms`.
+  On SciDocs10k representatives, q10/q18 stream decode drops from about
+  `8-10ms` to below `0.16ms`.
 
 ## Open Questions
 

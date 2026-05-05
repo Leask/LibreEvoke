@@ -731,6 +731,15 @@ typedef struct psql_bm25s_bm25v_field_term_block_stream_stats
     double decode_ms;
 } psql_bm25s_bm25v_field_term_block_stream_stats;
 
+typedef struct psql_bm25s_bm25v_field_term_block_stream_label_record
+{
+    uint64_t label_offset;
+    uint64_t label_bytes;
+    uint64_t stream_offset;
+    uint64_t stream_bytes;
+    uint64_t block_ref_count;
+} psql_bm25s_bm25v_field_term_block_stream_label_record;
+
 static bool
 psql_bm25s_bm25v_stream_dynamic_budget_exceeded(
     const psql_bm25s_bm25v_field_term_block_stream_stats *stats,
@@ -7592,6 +7601,206 @@ psql_bm25s_bm25v_locate_index_shard_forest_section(
 }
 
 static bool
+psql_bm25s_bm25v_query_label_seen_before(
+    char **query_labels,
+    int query_label_index
+)
+{
+    const char *label = query_labels[query_label_index];
+    size_t label_len;
+
+    if (label == NULL)
+    {
+        return true;
+    }
+    label_len = strlen(label);
+    for (int index = 0; index < query_label_index; index++)
+    {
+        if (query_labels[index] != NULL &&
+            strlen(query_labels[index]) == label_len &&
+            memcmp(query_labels[index], label, label_len) == 0)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void
+psql_bm25s_bm25v_read_block_stream_label_record(
+    Relation indexRelation,
+    const psql_bm25s_bm25v_index_directory_page *directory,
+    uint64_t section_global_offset,
+    uint64_t label_records_offset,
+    uint64_t label_index,
+    psql_bm25s_bm25v_field_term_block_stream_label_record *record
+)
+{
+    uint8_t raw[PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_STREAM_LABEL_BYTES];
+    uint64_t record_offset;
+
+    if (!psql_bm25s_bm25v_mul_u64(
+            label_index,
+            PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_STREAM_LABEL_BYTES,
+            &record_offset) ||
+        !psql_bm25s_bm25v_add_u64(
+            label_records_offset,
+            record_offset,
+            &record_offset) ||
+        !psql_bm25s_bm25v_add_u64(
+            section_global_offset,
+            record_offset,
+            &record_offset))
+    {
+        ereport(ERROR, (errmsg("BM25VC1 label record overflows")));
+    }
+    psql_bm25s_bm25v_read_index_range(
+        indexRelation,
+        directory,
+        record_offset,
+        PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_STREAM_LABEL_BYTES,
+        raw
+    );
+    record->label_offset = psql_bm25s_bm25v_read_u64_le(raw);
+    record->label_bytes = psql_bm25s_bm25v_read_u64_le(raw + 8);
+    record->stream_offset = psql_bm25s_bm25v_read_u64_le(raw + 16);
+    record->stream_bytes = psql_bm25s_bm25v_read_u64_le(raw + 24);
+    record->block_ref_count = psql_bm25s_bm25v_read_u64_le(raw + 32);
+}
+
+static int
+psql_bm25s_bm25v_compare_block_stream_label(
+    Relation indexRelation,
+    const psql_bm25s_bm25v_index_directory_page *directory,
+    uint64_t section_global_offset,
+    uint64_t labels_offset,
+    uint64_t labels_bytes,
+    const psql_bm25s_bm25v_field_term_block_stream_label_record *record,
+    const char *target,
+    size_t target_len
+)
+{
+    uint64_t label_local_offset;
+    uint64_t label_global_offset;
+    char *label;
+    size_t label_len;
+    size_t common;
+    int cmp;
+
+    if (record->label_bytes > (uint64_t) SIZE_MAX ||
+        !psql_bm25s_bm25v_range_valid(
+            labels_bytes,
+            record->label_offset,
+            record->label_bytes) ||
+        !psql_bm25s_bm25v_add_u64(
+            labels_offset,
+            record->label_offset,
+            &label_local_offset) ||
+        !psql_bm25s_bm25v_add_u64(
+            section_global_offset,
+            label_local_offset,
+            &label_global_offset))
+    {
+        ereport(ERROR, (errmsg("BM25VC1 label range is invalid")));
+    }
+
+    label_len = (size_t) record->label_bytes;
+    label = palloc(psql_bm25s_bm25v_alloc_size(
+        record->label_bytes,
+        "BM25VC1 label compare"
+    ));
+    psql_bm25s_bm25v_read_index_range(
+        indexRelation,
+        directory,
+        label_global_offset,
+        record->label_bytes,
+        label
+    );
+    common = Min(label_len, target_len);
+    cmp = common > 0 ? memcmp(label, target, common) : 0;
+    pfree(label);
+    if (cmp != 0)
+    {
+        return cmp;
+    }
+    if (label_len < target_len)
+    {
+        return -1;
+    }
+    if (label_len > target_len)
+    {
+        return 1;
+    }
+    return 0;
+}
+
+static bool
+psql_bm25s_bm25v_find_block_stream_label(
+    Relation indexRelation,
+    const psql_bm25s_bm25v_index_directory_page *directory,
+    uint64_t section_global_offset,
+    uint64_t label_records_offset,
+    uint64_t labels_offset,
+    uint64_t labels_bytes,
+    uint64_t streams_bytes,
+    uint64_t label_count,
+    const char *target,
+    size_t target_len,
+    psql_bm25s_bm25v_field_term_block_stream_label_record *found
+)
+{
+    uint64_t left = 0;
+    uint64_t right = label_count;
+
+    while (left < right)
+    {
+        uint64_t mid = left + ((right - left) / 2);
+        psql_bm25s_bm25v_field_term_block_stream_label_record record;
+        int cmp;
+
+        psql_bm25s_bm25v_read_block_stream_label_record(
+            indexRelation,
+            directory,
+            section_global_offset,
+            label_records_offset,
+            mid,
+            &record
+        );
+        cmp = psql_bm25s_bm25v_compare_block_stream_label(
+            indexRelation,
+            directory,
+            section_global_offset,
+            labels_offset,
+            labels_bytes,
+            &record,
+            target,
+            target_len
+        );
+        if (cmp == 0)
+        {
+            if (!psql_bm25s_bm25v_range_valid(
+                    streams_bytes,
+                    record.stream_offset,
+                    record.stream_bytes))
+            {
+                ereport(ERROR, (errmsg("BM25VC1 stream range is invalid")));
+            }
+            *found = record;
+            return true;
+        }
+        if (cmp < 0)
+        {
+            left = mid + 1;
+        }
+        else
+        {
+            right = mid;
+        }
+    }
+    return false;
+}
+
+static bool
 psql_bm25s_bm25v_decode_field_term_block_stream_query_stats(
     Relation indexRelation,
     const psql_bm25s_bm25v_index_directory_page *directory,
@@ -7637,7 +7846,7 @@ psql_bm25s_bm25v_decode_field_term_block_stream_query_stats(
     memset(stats, 0, sizeof(*stats));
     stats->query_label_count = query_label_count > 0 ?
         (uint64_t) query_label_count : 0;
-    if (query_label_count <= 0)
+    if (query_labels == NULL || query_label_count <= 0)
     {
         return false;
     }
@@ -7772,102 +7981,39 @@ psql_bm25s_bm25v_decode_field_term_block_stream_query_stats(
     }
 
     stats->section_label_count = label_count;
-    for (uint64_t index = 0; index < label_count; index++)
+    for (int label_index = 0; label_index < query_label_count; label_index++)
     {
-        uint8_t record[
-            PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_STREAM_LABEL_BYTES
-        ];
-        uint64_t record_offset;
-        uint64_t label_offset;
-        uint64_t label_bytes;
-        uint64_t label_local_offset;
-        uint64_t stream_offset;
-        uint64_t stream_bytes;
-        uint64_t stream_local_offset;
-        uint64_t record_block_ref_count;
-        uint64_t label_global_offset;
-        uint64_t label_alloc_bytes;
-        char *label;
-        bool matched;
+        psql_bm25s_bm25v_field_term_block_stream_label_record record;
+        const char *query_label;
+        size_t query_label_len;
 
-        if (!psql_bm25s_bm25v_mul_u64(
-                index,
-                PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_STREAM_LABEL_BYTES,
-                &record_offset) ||
-            !psql_bm25s_bm25v_add_u64(
+        if (psql_bm25s_bm25v_query_label_seen_before(
+                query_labels,
+                label_index))
+        {
+            continue;
+        }
+        query_label = query_labels[label_index];
+        query_label_len = strlen(query_label);
+        if (!psql_bm25s_bm25v_find_block_stream_label(
+                indexRelation,
+                directory,
+                section_global_offset,
                 label_records_offset,
-                record_offset,
-                &record_offset) ||
-            !psql_bm25s_bm25v_add_u64(
-                section_global_offset,
-                record_offset,
-                &record_offset))
-        {
-            ereport(ERROR, (errmsg("BM25VC1 label record overflows")));
-        }
-        psql_bm25s_bm25v_read_index_range(
-            indexRelation,
-            directory,
-            record_offset,
-            PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_STREAM_LABEL_BYTES,
-            record
-        );
-        label_offset = psql_bm25s_bm25v_read_u64_le(record);
-        label_bytes = psql_bm25s_bm25v_read_u64_le(record + 8);
-        stream_offset = psql_bm25s_bm25v_read_u64_le(record + 16);
-        stream_bytes = psql_bm25s_bm25v_read_u64_le(record + 24);
-        record_block_ref_count = psql_bm25s_bm25v_read_u64_le(record + 32);
-
-        if (!psql_bm25s_bm25v_range_valid(
-                labels_bytes,
-                label_offset,
-                label_bytes) ||
-            !psql_bm25s_bm25v_range_valid(
-                streams_bytes,
-                stream_offset,
-                stream_bytes) ||
-            !psql_bm25s_bm25v_add_u64(
                 labels_offset,
-                label_offset,
-                &label_local_offset) ||
-            !psql_bm25s_bm25v_add_u64(
-                section_global_offset,
-                label_local_offset,
-                &label_global_offset) ||
-            !psql_bm25s_bm25v_add_u64(
-                label_bytes,
-                UINT64_C(1),
-                &label_alloc_bytes))
-        {
-            ereport(ERROR, (errmsg("BM25VC1 label range is invalid")));
-        }
-        label = palloc(psql_bm25s_bm25v_alloc_size(
-            label_alloc_bytes,
-            "BM25VC1 label"
-        ));
-        psql_bm25s_bm25v_read_index_range(
-            indexRelation,
-            directory,
-            label_global_offset,
-            label_bytes,
-            label
-        );
-        label[label_bytes] = '\0';
-        matched = psql_bm25s_bm25v_label_matches(
-            label,
-            (size_t) label_bytes,
-            query_labels,
-            query_label_count
-        );
-        pfree(label);
-        if (!matched)
+                labels_bytes,
+                streams_bytes,
+                label_count,
+                query_label,
+                query_label_len,
+                &record))
         {
             continue;
         }
 
         stats->matched_label_count++;
-        stats->block_ref_count += record_block_ref_count;
-        stats->decoded_stream_bytes += stream_bytes;
+        stats->block_ref_count += record.block_ref_count;
+        stats->decoded_stream_bytes += record.stream_bytes;
         if (prefetch_rows_enabled && !force_prefetch_cap)
         {
             if (psql_bm25s_bm25v_stream_dynamic_budget_exceeded(
@@ -7886,16 +8032,17 @@ psql_bm25s_bm25v_decode_field_term_block_stream_query_stats(
                 prefetch_row_capacity = 0;
             }
         }
-        if (stream_bytes > 0)
+        if (record.stream_bytes > 0)
         {
             uint64_t stream_global_offset;
+            uint64_t stream_local_offset;
             uint64_t pos = 0;
             uint64_t previous_block = UINT64_MAX;
             uint8_t *stream = NULL;
 
             if (!psql_bm25s_bm25v_add_u64(
                     streams_offset,
-                    stream_offset,
+                    record.stream_offset,
                     &stream_local_offset) ||
                 !psql_bm25s_bm25v_add_u64(
                     section_global_offset,
@@ -7908,11 +8055,11 @@ psql_bm25s_bm25v_decode_field_term_block_stream_query_stats(
                 indexRelation,
                 directory,
                 stream_global_offset,
-                stream_bytes,
+                record.stream_bytes,
                 "BM25VC1 query label stream"
             );
             for (uint64_t ref_index = 0;
-                 ref_index < record_block_ref_count;
+                 ref_index < record.block_ref_count;
                  ref_index++)
             {
                 uint64_t delta;
@@ -7924,13 +8071,13 @@ psql_bm25s_bm25v_decode_field_term_block_stream_query_stats(
                 pos = psql_bm25s_bm25v_read_uvarint_blob(
                     stream,
                     pos,
-                    stream_bytes,
+                    record.stream_bytes,
                     &delta
                 );
                 pos = psql_bm25s_bm25v_read_uvarint_blob(
                     stream,
                     pos,
-                    stream_bytes,
+                    record.stream_bytes,
                     &bitmap
                 );
                 if (delta == 0 || bitmap == 0)
@@ -8015,7 +8162,7 @@ psql_bm25s_bm25v_decode_field_term_block_stream_query_stats(
                 previous_block = block_id;
                 stats->decoded_block_ref_count++;
             }
-            if (pos != stream_bytes)
+            if (pos != record.stream_bytes)
             {
                 ereport(ERROR, (errmsg("BM25VC1 stream has trailing data")));
             }

@@ -1824,6 +1824,16 @@ Recommended deliverables:
      reached true materialized stream prefetch. This means the next useful
      optimization is a more selective source-aware stream/layout design, not
      relaxing the default cap.
+112. `BM25VC1` binary label lookup: the compressed stream decoder no longer
+     scans every section label for every query. Since `BM25VC1` labels are
+     sorted, the C path performs a binary search for each distinct query label
+     and decodes only matching streams. Local validation kept Quora5k q0-q24
+     exact/full-oracle exact with identical decoded stream refs, bytes, and
+     labels, while mean stream decode time fell from about `1.97ms` to
+     `0.075ms` and mean source-aware latency fell from about `5.48ms` to
+     `2.62ms`. SciDocs10k q10/q18 stayed exact/full-oracle exact and reduced
+     stream decode from about `8-10ms` to `0.07-0.16ms`; a four-query SciDocs
+     subset averaged about `0.146ms` stream decode.
 
 The first benchmark should prove:
 

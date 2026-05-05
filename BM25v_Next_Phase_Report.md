@@ -890,6 +890,14 @@ Completed:
   prefetch rows. SciDocs10k q10/q18 stayed exact at caps `0`, `512`, and
   `1024`, but still did not reach true materialized stream prefetch. This
   rejects further default-cap widening as the next optimization.
+- Replace the `BM25VC1` query-time label scan with binary label lookup. The
+  decoder now relies on the sorted section label table and performs one binary
+  search per distinct query label. This keeps decoded refs/bytes/labels and
+  exactness unchanged, but removes the O(section labels) scan from the
+  source-aware hot path. Quora5k q0-q24 remains `25/25` exact/full-oracle
+  exact and drops mean stream decode from about `1.97ms` to `0.075ms`; mean
+  latency drops from about `5.48ms` to `2.62ms`. SciDocs10k q10/q18 keeps
+  exactness and drops stream decode from about `8-10ms` to below `0.16ms`.
 
 Validation note:
 
@@ -914,3 +922,7 @@ Next:
    more selective before materialization, for example by decoding only labels
    tied to the current threatened tail rows or by adding a field/term-aware
    source that can provide a tighter row shortlist.
+4. After binary label lookup, rerun the broader SciDocs10k q0-q24 pass when the
+   machine is idle. The hot-path subset shows the intended decode win, but the
+   full harness still has high per-query setup overhead and was stopped to
+   avoid wasting local resources during this iteration.

@@ -108,16 +108,16 @@ def assert_source_union_api_contract(cur: psycopg.Cursor[Any]) -> None:
             True,
             'u',
             True,
-            13,
-            8,
+            14,
+            9,
         ),
         'psql_bm25s_bm25v_index_query_source_union_explain': (
             's',
             True,
             'u',
             True,
-            13,
-            8,
+            14,
+            9,
         ),
     }
     if len(rows) != len(expected):
