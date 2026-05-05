@@ -969,6 +969,18 @@ Completed:
   SciDocs exact-eval-heavy win repeats, but Quora latency is noisy enough that
   this scheduler should remain opt-in until another quiet repeat or another
   pressure dataset confirms the threshold.
+- Add a third-dataset FiQA5k A/B check. The baseline `source_aware_verify`
+  run stayed exact/full-oracle exact with mean latency about `2.42ms` and
+  stream decode about `0.077ms`. The `source_aware_verify_exact_eval` run also
+  stayed exact/full-oracle exact with the same stop-reason distribution,
+  expansion count, and exact score evaluation count, but reported mean latency
+  about `2.64ms` and stream decode about `0.075ms`. A targeted q22 rerun showed
+  the apparent regression was dominated by one noisy outlier: q22 measured
+  about `2.43ms` on baseline and about `2.35ms` on the exact-eval scheduler,
+  with identical refs, labels, exact score evaluations, expansions, and stop
+  reason. The classifier did not trigger on FiQA because these queries remained
+  ordinary pressure, so this dataset supports correctness and non-interference
+  rather than proving a new win.
 
 Validation note:
 
@@ -1007,3 +1019,9 @@ Next:
    review. It is green on Quora5k and SciDocs10k q0-q24, including one noisy
    repeated run, but should stay opt-in until the threshold is checked across
    another pressure dataset or at least one quieter repeat.
+7. The FiQA5k A/B suggests the exact-eval classifier is narrow enough not to
+   perturb ordinary queries semantically, but it also confirms that this
+   prototype only helps when exact-eval-heavy stream telemetry is present. The
+   next code change should either fold the classifier into `source_aware_verify`
+   behind the same narrow predicate, or attack the remaining exact score
+   evaluation count directly for the SciDocs exact-eval-heavy targets.

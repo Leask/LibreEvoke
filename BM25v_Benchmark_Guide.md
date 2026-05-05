@@ -1897,6 +1897,17 @@ Recommended deliverables:
      repeatable, but it is still not enough evidence to make the prototype the
      default scheduler without another quiet repeat or another pressure
      dataset.
+119. Third-dataset FiQA5k A/B: FiQA5k q0-q24 remained exact/full-oracle exact
+     on both `source_aware_verify` and `source_aware_verify_exact_eval`.
+     Baseline mean latency was about `2.42ms` with stream decode about
+     `0.077ms`; exact-eval mean latency was about `2.64ms` with stream decode
+     about `0.075ms`. The two runs had the same stop-reason distribution,
+     expansions, and exact score evaluations, showing the exact-eval classifier
+     did not trigger on ordinary FiQA pressure. A q22 targeted rerun confirmed
+     the full-run latency gap was dominated by one noisy outlier: q22 was about
+     `2.43ms` on baseline and about `2.35ms` on exact-eval, with identical
+     telemetry. Use FiQA as a non-interference check, not as evidence that the
+     exact-eval scheduler is broadly faster.
 
 The first benchmark should prove:
 
