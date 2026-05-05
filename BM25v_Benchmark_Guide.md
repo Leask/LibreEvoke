@@ -1859,6 +1859,17 @@ Recommended deliverables:
      highest exact score evaluations. This separation is important: the next
      optimization should be query-class/source aware, not a single wider
      stream materialization cap.
+116. Query-class baseline targets: the pressure analyzer now emits
+     `query_classes`, `representative_targets`, and copy-pasteable target guard
+     commands. The current full q0-q24 pressure output selects
+     `scidocs10k-trunc1536` q5/q11/q14 as the representative target set for
+     latency-heavy, exact-evaluation-heavy, and stream-pressure-heavy coverage.
+     A local targeted guard over q5/q11/q14 remains exact and full-oracle exact
+     with mean latency about `5.22ms`, mean stream decode about `0.45ms`,
+     `3492.67` decoded stream refs, `17977.00` decoded stream bytes, `22.67`
+     matched labels, and no materialized stream prefetch. The run took about
+     `393s` wall time, so it is a scheduler-change guard rather than an inner
+     development loop.
 
 The first benchmark should prove:
 

@@ -923,6 +923,18 @@ Completed:
   q5 is slowest, SciDocs q14 is stream-pressure-heavy, and SciDocs q11 has the
   most exact score evaluations. This points the next design toward
   query-class/source-aware scheduling rather than a single stream cap.
+- Promote that analyzer into a query-class baseline tool. It now writes
+  `query_classes`, `representative_targets`, and concrete target guard
+  commands into the JSON/Markdown output, so the next C scheduler work can
+  measure the same latency-heavy, stream-pressure-heavy, and
+  exact-evaluation-heavy queries before and after each change. The current
+  full q0-q24 baseline selects SciDocs q5/q11/q14 as the representative target
+  set. A local target run over those three queries preserved exact and
+  full-oracle exact results, with mean source-aware latency about `5.22ms`,
+  mean stream decode about `0.45ms`, and no materialized stream prefetch
+  (`stream_prefetched=0`, `stream_over_cap=1`). The runner wall time was about
+  `393s`, confirming again that this harness is setup-heavy and should be used
+  as a targeted guard rather than a tight inner loop.
 
 Validation note:
 
@@ -953,5 +965,7 @@ Next:
    query-active stream sources.
 5. Use the pressure analyzer before changing the C scheduler. Optimize against
    the separate query classes it exposes: latency-heavy, stream-pressure-heavy,
-   and exact-evaluation-heavy. Do not promote broad partial stream
-   materialization unless it wins on all three classes.
+   and exact-evaluation-heavy. The default target guard is now the analyzer's
+   representative set, currently SciDocs q5/q11/q14. Do not promote broad
+   partial stream materialization unless it wins on all three classes and the
+   full q0-q24 pressure wrapper remains exact.

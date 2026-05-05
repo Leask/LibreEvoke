@@ -13,6 +13,26 @@ from typing import Any
 
 DEFAULT_OUTPUT = Path('/tmp/bm25v-pressure-analysis/summary.json')
 DEFAULT_REPORT = Path('/tmp/bm25v-pressure-analysis/summary.md')
+CLASS_KEYS = (
+    (
+        'latency_heavy',
+        'Latency-heavy',
+        'mean_ms',
+        'High end-to-end latency.',
+    ),
+    (
+        'stream_pressure_heavy',
+        'Stream-pressure-heavy',
+        'stream_pressure_score',
+        'High query-active stream refs, bytes, or label count.',
+    ),
+    (
+        'exact_eval_heavy',
+        'Exact-eval-heavy',
+        'exact_score_evaluations',
+        'High bounded-tail exact score evaluation count.',
+    ),
+)
 
 
 def parse_args() -> argparse.Namespace:
@@ -205,6 +225,89 @@ def top_rows(
     )[:top_n]
 
 
+def row_identity(row: dict[str, Any]) -> tuple[str, Any]:
+    return (str(row.get('case')), row.get('query_index'))
+
+
+def build_query_classes(
+    rows: list[dict[str, Any]],
+    top_n: int,
+) -> dict[str, list[dict[str, Any]]]:
+    classes: dict[str, list[dict[str, Any]]] = {}
+    row_class_map: dict[tuple[str, Any], list[str]] = collections.defaultdict(
+        list,
+    )
+    for class_name, _title, metric_key, reason in CLASS_KEYS:
+        class_rows: list[dict[str, Any]] = []
+        for rank, row in enumerate(top_rows(rows, metric_key, top_n), start=1):
+            entry = {
+                key: row.get(key)
+                for key in (
+                    'case',
+                    'query_index',
+                    'query_name',
+                    'mean_ms',
+                    'stream_refs',
+                    'stream_bytes',
+                    'stream_labels',
+                    'stream_pressure_score',
+                    'stream_decode_ms',
+                    'stream_prefetched',
+                    'stream_over_cap',
+                    'exact_score_evaluations',
+                    'stop_reason',
+                )
+            }
+            entry.update({
+                'rank': rank,
+                'metric': metric_key,
+                'metric_value': row.get(metric_key),
+                'reason': reason,
+            })
+            class_rows.append(entry)
+            row_class_map[row_identity(row)].append(class_name)
+        classes[class_name] = class_rows
+
+    for row in rows:
+        row['query_classes'] = row_class_map.get(row_identity(row), [])
+
+    return classes
+
+
+def representative_targets(
+    classes: dict[str, list[dict[str, Any]]],
+) -> dict[str, list[int]]:
+    targets: dict[str, set[int]] = collections.defaultdict(set)
+    for class_rows in classes.values():
+        if not class_rows:
+            continue
+        row = class_rows[0]
+        query_index = row.get('query_index')
+        if isinstance(query_index, int):
+            targets[str(row['case'])].add(query_index)
+    return {
+        case: sorted(query_indices)
+        for case, query_indices in sorted(targets.items())
+    }
+
+
+def target_commands(targets: dict[str, list[int]]) -> list[str]:
+    commands: list[str] = []
+    for case, query_indices in targets.items():
+        indices = ','.join(str(query_index) for query_index in query_indices)
+        commands.append(
+            'python3 scripts/benchmark_bm25v_source_aware_pressure.py '
+            f'--cases {case} '
+            f'--query-indices {indices} '
+            '--query-limit 25 '
+            '--scheduler source_aware_verify '
+            '--stream-row-cap 0 '
+            '--max-load1 64 '
+            '--resource-check-sleep-seconds 1'
+        )
+    return commands
+
+
 def fmt(value: Any, digits: int = 3) -> str:
     if value is None:
         return '-'
@@ -239,6 +342,38 @@ def render_top_table(title: str, rows: list[dict[str, Any]]) -> list[str]:
                 decode=fmt(row.get('stream_decode_ms')),
                 prefetch=fmt(row.get('stream_prefetched'), 1),
                 over_cap=fmt(row.get('stream_over_cap'), 1),
+                evals=fmt(row.get('exact_score_evaluations'), 1),
+                stop=row.get('stop_reason') or '-',
+            )
+        )
+    lines.append('')
+    return lines
+
+
+def render_class_table(
+    title: str,
+    rows: list[dict[str, Any]],
+) -> list[str]:
+    lines = [
+        f'### {title}',
+        '',
+        '| Rank | Case | Query | Driver | ms | Stream refs | Stream bytes | '
+        'Labels | Exact evals | Stop reason |',
+        '| ---: | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | '
+        '--- |',
+    ]
+    for row in rows:
+        lines.append(
+            '| {rank} | {case} | {query} | {driver} | {ms} | {refs} | '
+            '{bytes_} | {labels} | {evals} | {stop} |'.format(
+                rank=fmt(row.get('rank')),
+                case=row['case'],
+                query=fmt(row.get('query_index')),
+                driver=row.get('metric') or '-',
+                ms=fmt(row.get('mean_ms')),
+                refs=fmt(row.get('stream_refs'), 1),
+                bytes_=fmt(row.get('stream_bytes'), 1),
+                labels=fmt(row.get('stream_labels'), 1),
                 evals=fmt(row.get('exact_score_evaluations'), 1),
                 stop=row.get('stop_reason') or '-',
             )
@@ -287,6 +422,31 @@ def render_report(payload: dict[str, Any]) -> str:
             payload['top_n'],
         )))
     lines.extend([
+        '## Query-Class Baseline',
+        '',
+        'These classes are diagnostic targets for scheduler/layout work. They '
+        'are selected from the current pressure outputs and do not change query '
+        'semantics.',
+        '',
+    ])
+    for class_name, title, _metric_key, reason in CLASS_KEYS:
+        lines.append(f'- `{class_name}`: {reason}')
+    lines.append('')
+    for class_name, title, _metric_key, _reason in CLASS_KEYS:
+        lines.extend(render_class_table(
+            title,
+            payload['query_classes'][class_name],
+        ))
+    lines.extend([
+        '## Representative Target Commands',
+        '',
+        'Run these short guards before and after scheduler changes. They cover '
+        'one top-ranked query from each pressure class.',
+        '',
+    ])
+    for command in payload['target_commands']:
+        lines.extend(['```bash', command, '```', ''])
+    lines.extend([
         '## Interpretation',
         '',
         '- `stream_over_cap=1` with `stream_prefetched=0` means the broad '
@@ -313,10 +473,15 @@ def main() -> int:
         for case_payload in case_payloads
         for row in case_payload['queries']
     ]
+    query_classes = build_query_classes(queries, args.top_n)
+    targets = representative_targets(query_classes)
     payload = {
         'top_n': args.top_n,
         'cases': [compact_case(case) for case in case_payloads],
         'queries': queries,
+        'query_classes': query_classes,
+        'representative_targets': targets,
+        'target_commands': target_commands(targets),
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open('w', encoding='utf-8') as handle:
