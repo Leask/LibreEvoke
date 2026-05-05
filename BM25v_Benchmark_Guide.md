@@ -1932,6 +1932,24 @@ Recommended deliverables:
      gives an adjusted SciDocs mean of about `3.29ms` with median about
      `2.98ms`, consistent with the earlier exact-eval alias runs and still
      materially better than the old source-aware baseline around `5.06ms`.
+122. Exact-eval preverify guard: instead of immediately materializing the
+     exact-eval-heavy classifier's `4x` BM25 candidate set, the primary
+     `source_aware_verify` path now starts from the existing `2x` BM25 seed and
+     uses the BM25 tail bound to verify the deeper `4x` tail. On the local
+     SciDocs10k-trunc1536 q0/q8/q11/q20/q23 pressure guard this remained
+     exact/full-oracle exact and reduced the first 5-query mean from the
+     previous fold-in artifact's about `3.30ms` to about `2.99ms`. q0/q8/q23 now stop at
+     `source_aware_exact_eval_preverify_bm25_bound_verified`, with exact score
+     evaluations dropping from `60/54/60` to `40/35/40`. q11 could not certify
+     the `2x` seed and fell back to the ladder path with the same `59` exact
+     evaluations as before. q20 fell back to the promoted path, reducing exact
+     evaluations from `59` to `49` but with noisy latency. A formal guard rerun
+     under higher machine load stayed exact/full-oracle exact with the same stop
+     split and `44.6` mean exact score evaluations, but latency widened to about
+     `3.88ms`; treat score-evaluation count as the stable signal for this
+     iteration. FiQA5k q22 stayed exact/full-oracle exact on the ordinary
+     source-aware path with about `2.08ms` mean latency and `39` exact score
+     evaluations.
 
 The first benchmark should prove:
 

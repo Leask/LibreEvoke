@@ -2148,6 +2148,15 @@ certificate source.
   mean end-to-end source-aware latency drops from about `5.48ms` to `2.62ms`.
   On SciDocs10k representatives, q10/q18 stream decode drops from about
   `8-10ms` to below `0.16ms`.
+- The exact-eval-heavy classifier now uses a certificate-first preverify path.
+  Broad over-cap stream telemetry no longer expands the first BM25 probe to
+  `4x` immediately. The scheduler keeps the normal `2x` source-aware seed,
+  verifies the deeper `4x` BM25 tail with row-vector upper bounds, and accepts
+  the smaller candidate set only when that bound proves no deeper lexical row
+  can enter the top-k. This preserves exact/full-oracle exactness while cutting
+  exact score evaluations on SciDocs10k queries where the `2x` lexical seed is
+  already sufficient; unsafe cases still fall back to promoted/ladder/adaptive
+  paths.
 
 ## Open Questions
 

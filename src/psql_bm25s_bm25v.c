@@ -16020,9 +16020,10 @@ psql_bm25s_bm25v_index_query_source_union_result(
     bool source_aware_scheduler = false;
     bool source_aware_stream_prewarm = false;
     bool exact_eval_scheduler = false;
-    bool exact_eval_direct_bm25 = false;
+    bool exact_eval_preverify_bm25 = false;
     bool skip_adaptive_loop = false;
     bool vector_upper_stream_prefetched = false;
+    float exact_eval_verify_bm25_multiplier = 0.0f;
     uint64_t stream_prefetch_row_cap = 0;
     instr_time phase_start;
     instr_time source_start;
@@ -16239,17 +16240,12 @@ psql_bm25s_bm25v_index_query_source_union_result(
         current_bm25_multiplier <
             PSQL_BM25S_BM25V_SOURCE_UNION_EXACT_EVAL_BM25_MULTIPLIER)
     {
-        current_bm25_multiplier = Min(
+        exact_eval_verify_bm25_multiplier = Min(
             PSQL_BM25S_BM25V_SOURCE_UNION_EXACT_EVAL_BM25_MULTIPLIER,
             max_multiplier
         );
-        bm25_materialized_source_prefix =
-            psql_bm25s_bm25v_source_prefix_count(
-                k,
-                current_bm25_multiplier,
-                UINT64_MAX
-            );
-        exact_eval_direct_bm25 = true;
+        exact_eval_preverify_bm25 =
+            exact_eval_verify_bm25_multiplier > current_bm25_multiplier;
     }
     use_exact_vector_source =
         score_source.lexical_row_query_count == 0 && vector_weight > 0.0f;
@@ -16401,10 +16397,9 @@ psql_bm25s_bm25v_index_query_source_union_result(
                     final_probe,
                     vector_probe
                 );
-            float verify_bm25_multiplier = Min(
-                current_bm25_multiplier * growth,
-                max_multiplier
-            );
+            float verify_bm25_multiplier = exact_eval_preverify_bm25 ?
+                exact_eval_verify_bm25_multiplier :
+                Min(current_bm25_multiplier * growth, max_multiplier);
             uint64_t verify_bm25_prefix = final_probe->bm25_candidate_count;
             bool bm25_tail_skippable = seed_signature_verified;
 
@@ -16622,8 +16617,8 @@ psql_bm25s_bm25v_index_query_source_union_result(
                 {
                     bm25_bound_skippable_probes++;
                 }
-                stop_reason = exact_eval_direct_bm25 ?
-                    "source_aware_exact_eval_bm25_bound_verified" :
+                stop_reason = exact_eval_preverify_bm25 ?
+                    "source_aware_exact_eval_preverify_bm25_bound_verified" :
                     source_aware_scheduler ?
                         "source_aware_vector_bm25_bound_verified" :
                         "lexical_biased_vector_bm25_bound_verified";

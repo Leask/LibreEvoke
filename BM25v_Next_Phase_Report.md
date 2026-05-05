@@ -1050,3 +1050,16 @@ Next:
    Attack the exact score evaluation count directly for SciDocs exact-eval-heavy
    targets, or add a more selective field/term-aware source that tightens the
    threatened BM25 tail before exact scoring.
+8. The first direct attack on exact score evaluation count is a preverify
+   certificate. The exact-eval-heavy predicate no longer forces the initial
+   BM25 probe to `4x`; it keeps the normal `2x` source-aware seed and verifies
+   the `4x` BM25 tail using the existing row-vector upper bound. On
+   SciDocs10k-trunc1536 q0/q8/q11/q20/q23, this stayed exact/full-oracle exact
+   and cut q0/q8/q23 exact score evaluations from `60/54/60` to `40/35/40`.
+   q11 and q20 correctly fell back when the `2x` seed was not enough. The
+   targeted 5-query mean improved from the previous fold-in artifact's about
+   `3.30ms` to about `2.99ms`. A formal guard rerun under higher load kept the
+   same exactness and stop split with `44.6` mean exact score evaluations, but
+   latency widened to about `3.88ms`, so this iteration should be judged mainly
+   by the reduced score-evaluation count. FiQA5k q22 remained on the ordinary
+   source-aware path and stayed exact/full-oracle exact.
