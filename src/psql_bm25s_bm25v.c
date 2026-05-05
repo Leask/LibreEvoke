@@ -16088,7 +16088,9 @@ psql_bm25s_bm25v_index_query_source_union_result(
     );
     exact_eval_scheduler =
         scheduler ==
-        PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_EXACT_EVAL;
+            PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_VERIFY ||
+        scheduler ==
+            PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_EXACT_EVAL;
     source_aware_stream_prewarm =
         scheduler ==
             PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_VERIFY ||

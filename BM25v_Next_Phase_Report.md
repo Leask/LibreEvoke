@@ -981,6 +981,20 @@ Completed:
   reason. The classifier did not trigger on FiQA because these queries remained
   ordinary pressure, so this dataset supports correctness and non-interference
   rather than proving a new win.
+- Fold the exact-eval-heavy classifier into the primary `source_aware_verify`
+  scheduler. The old `source_aware_verify_exact_eval` name remains accepted as
+  an A/B alias, but the narrow predicate now belongs to the main
+  source-aware verifier. The predicate itself is unchanged: it only fires for
+  broad over-cap stream telemetry with enough labels and decoded block refs,
+  so ordinary FiQA-style queries continue through the original source-aware
+  path.
+- Validate the folded primary scheduler. A SciDocs10k-trunc1536 q0/q14/q23
+  guard using `source_aware_verify` stayed exact/full-oracle exact, averaged
+  about `2.91ms`, and produced two
+  `source_aware_exact_eval_bm25_bound_verified` stops plus one ordinary
+  source-aware stop. A FiQA5k q22 non-interference guard stayed
+  exact/full-oracle exact, averaged about `2.60ms`, and kept the ordinary
+  `source_aware_vector_bm25_bound_verified` stop reason.
 
 Validation note:
 
@@ -1015,13 +1029,11 @@ Next:
    representative set, currently SciDocs q5/q11/q14. Do not promote broad
    partial stream materialization unless it wins on all three classes and the
    full q0-q24 pressure wrapper remains exact.
-6. Treat `source_aware_verify_exact_eval` as the next candidate scheduler to
-   review. It is green on Quora5k and SciDocs10k q0-q24, including one noisy
-   repeated run, but should stay opt-in until the threshold is checked across
-   another pressure dataset or at least one quieter repeat.
-7. The FiQA5k A/B suggests the exact-eval classifier is narrow enough not to
-   perturb ordinary queries semantically, but it also confirms that this
-   prototype only helps when exact-eval-heavy stream telemetry is present. The
-   next code change should either fold the classifier into `source_aware_verify`
-   behind the same narrow predicate, or attack the remaining exact score
-   evaluation count directly for the SciDocs exact-eval-heavy targets.
+6. The primary `source_aware_verify` fold-in is now locally validated on the
+   targeted SciDocs exact-eval-heavy guard plus FiQA q22 non-interference
+   smoke. The next broad guard should be full q0-q24 on Quora5k and
+   SciDocs10k-trunc1536 using `source_aware_verify` directly, not the alias.
+7. The remaining performance work is no longer broad stream materialization.
+   Attack the exact score evaluation count directly for SciDocs exact-eval-heavy
+   targets, or add a more selective field/term-aware source that tightens the
+   threatened BM25 tail before exact scoring.

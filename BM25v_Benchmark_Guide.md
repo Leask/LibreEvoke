@@ -1873,17 +1873,18 @@ Recommended deliverables:
 117. Exact-eval-heavy scheduler prototype: `source_aware_verify_exact_eval`
      uses the same source-aware stream telemetry but, for broad over-cap
      queries that materialize no stream rows, jumps directly to the BM25 ladder
-     budget instead of first running the promoted intermediate probe. This is
-     an opt-in scheduler for A/B testing; the default `source_aware_verify`
-     behavior is unchanged. On the SciDocs10k q5/q11/q14 target guard it
+     budget instead of first running the promoted intermediate probe. It was
+     first validated as an opt-in A/B scheduler and then folded into the
+     primary `source_aware_verify` path behind the same narrow predicate; the
+     explicit `source_aware_verify_exact_eval` name remains useful as a
+     historical A/B alias. On the SciDocs10k q5/q11/q14 target guard it
      remains exact/full-oracle exact, reduces q11 expansions from `7` to `2`,
      and moves the target mean from about `5.22ms` to `5.05ms`. On full q0-q24
      pressure guards it remains exact/full-oracle exact on both Quora5k and
      SciDocs10k-trunc1536. Quora5k mean latency is about `2.45ms` versus the
      previous `2.62ms` baseline; SciDocs10k mean latency is about `3.53ms`
      versus the previous `5.06ms` baseline. The result is a positive scheduler
-     prototype, but it should remain opt-in until the classifier threshold is
-     tested across another dataset or repeated under lower system noise.
+     prototype before it was folded into the primary scheduler.
 118. Exact-eval-heavy repeat guard: a second full q0-q24 pressure pass used
      `source_aware_verify_exact_eval`, `stream_row_cap=0`, and `max_load1=24`
      on the local 24-core Mac. Quora5k remained exact/full-oracle exact with
@@ -1908,6 +1909,18 @@ Recommended deliverables:
      `2.43ms` on baseline and about `2.35ms` on exact-eval, with identical
      telemetry. Use FiQA as a non-interference check, not as evidence that the
      exact-eval scheduler is broadly faster.
+120. Primary scheduler fold-in: the exact-eval classifier now runs in
+     `source_aware_verify` itself. The threshold is unchanged and still only
+     fires for broad over-cap stream telemetry with enough matched labels and
+     decoded block refs. `source_aware_verify_exact_eval` is retained as an
+     alias for old A/B commands and artifact labels, not as a separate behavior
+     target. The primary scheduler targeted guard stayed exact/full-oracle
+     exact on SciDocs10k q0/q14/q23 with two exact-eval stop reasons and one
+     ordinary source-aware stop, averaging about `2.91ms`. FiQA5k q22 stayed
+     exact/full-oracle exact with the ordinary source-aware stop reason,
+     averaging about `2.60ms`. The next broad validation should run full q0-q24
+     on Quora5k and SciDocs10k-trunc1536 using `source_aware_verify` directly,
+     not the alias.
 
 The first benchmark should prove:
 
