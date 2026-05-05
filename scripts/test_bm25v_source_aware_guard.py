@@ -93,6 +93,7 @@ def parse_args() -> argparse.Namespace:
         choices=(
             'source_aware_verify',
             'source_aware_verify_tail_prefetch',
+            'source_aware_verify_exact_eval',
         ),
         default='source_aware_verify',
         help='Source-aware scheduler variant to run.',
@@ -109,7 +110,7 @@ def parse_args() -> argparse.Namespace:
         default=None,
         help=(
             'Require BM25VC1 stream decode telemetry. Defaults to true for '
-            'source_aware_verify and false for tail-prefetch A/B runs.'
+            'stream-aware schedulers and false for tail-prefetch A/B runs.'
         ),
     )
     parser.add_argument('--max-load1', type=float, default=32.0)
@@ -144,7 +145,10 @@ def parse_args() -> argparse.Namespace:
             '0' if args.query_limit == 1 else f'0-{args.query_limit - 1}'
         )
     if args.require_stream_decode is None:
-        args.require_stream_decode = args.scheduler == 'source_aware_verify'
+        args.require_stream_decode = args.scheduler in (
+            'source_aware_verify',
+            'source_aware_verify_exact_eval',
+        )
     return args
 
 

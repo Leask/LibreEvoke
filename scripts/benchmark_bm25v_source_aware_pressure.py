@@ -33,6 +33,7 @@ def parse_args() -> argparse.Namespace:
         choices=(
             'source_aware_verify',
             'source_aware_verify_tail_prefetch',
+            'source_aware_verify_exact_eval',
         ),
         default='source_aware_verify',
     )
@@ -183,6 +184,7 @@ def compact_case_output(path: Path) -> dict[str, Any]:
         'min_stream_decode_ms': min(decode_values) if decode_values else None,
         'max_stream_decode_ms': max(decode_values) if decode_values else None,
         'stop_reasons': summary.get('stop_reasons'),
+        'pressure_classes': summary.get('pressure_classes'),
         'output': str(path),
     }
 

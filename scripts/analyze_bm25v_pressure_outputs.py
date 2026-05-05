@@ -50,6 +50,11 @@ def parse_args() -> argparse.Namespace:
         help='Per-case output JSON from a source-aware guard run.',
     )
     parser.add_argument('--top-n', type=int, default=5)
+    parser.add_argument(
+        '--target-scheduler',
+        default='source_aware_verify',
+        help='Scheduler name to use in generated target guard commands.',
+    )
     parser.add_argument('--output', type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument('--report', type=Path, default=DEFAULT_REPORT)
     args = parser.parse_args()
@@ -98,6 +103,7 @@ def load_case(case: str, path: Path) -> dict[str, Any]:
             'full_oracle_exact': query.get('full_oracle_exact_match'),
             'mean_ms': metric(query, 'mean_ms'),
             'stop_reason': source.get('stop_reason'),
+            'pressure_class': source.get('pressure_class'),
             'exact_score_evaluations': (
                 metric(source, 'exact_score_evaluations')
             ),
@@ -255,6 +261,7 @@ def build_query_classes(
                     'stream_prefetched',
                     'stream_over_cap',
                     'exact_score_evaluations',
+                    'pressure_class',
                     'stop_reason',
                 )
             }
@@ -291,7 +298,10 @@ def representative_targets(
     }
 
 
-def target_commands(targets: dict[str, list[int]]) -> list[str]:
+def target_commands(
+    targets: dict[str, list[int]],
+    scheduler: str,
+) -> list[str]:
     commands: list[str] = []
     for case, query_indices in targets.items():
         indices = ','.join(str(query_index) for query_index in query_indices)
@@ -300,7 +310,7 @@ def target_commands(targets: dict[str, list[int]]) -> list[str]:
             f'--cases {case} '
             f'--query-indices {indices} '
             '--query-limit 25 '
-            '--scheduler source_aware_verify '
+            f'--scheduler {scheduler} '
             '--stream-row-cap 0 '
             '--max-load1 64 '
             '--resource-check-sleep-seconds 1'
@@ -481,7 +491,7 @@ def main() -> int:
         'queries': queries,
         'query_classes': query_classes,
         'representative_targets': targets,
-        'target_commands': target_commands(targets),
+        'target_commands': target_commands(targets, args.target_scheduler),
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open('w', encoding='utf-8') as handle:

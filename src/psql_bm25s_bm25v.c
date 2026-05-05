@@ -151,6 +151,8 @@ PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_source_union_explain);
     3.0f
 #define PSQL_BM25S_BM25V_SOURCE_UNION_SOURCE_AWARE_BM25_MULTIPLIER \
     2.0f
+#define PSQL_BM25S_BM25V_SOURCE_UNION_EXACT_EVAL_BM25_MULTIPLIER \
+    4.0f
 #define PSQL_BM25S_BM25V_SOURCE_UNION_LEXICAL_BIASED_VERIFY_VECTOR_MULTIPLIER \
     2.0f
 #define PSQL_BM25S_BM25V_SOURCE_UNION_SOURCE_AWARE_HALF_VECTOR_MULTIPLIER \
@@ -585,6 +587,7 @@ typedef enum psql_bm25s_bm25v_source_union_scheduler
     PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_LEXICAL_BIASED_VERIFY,
     PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_VERIFY,
     PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_TAIL_PREFETCH,
+    PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_EXACT_EVAL,
 } psql_bm25s_bm25v_source_union_scheduler;
 
 typedef struct psql_bm25s_bm25v_source_union_state
@@ -7004,6 +7007,12 @@ psql_bm25s_bm25v_source_union_scheduler_parse(const char *name)
             PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_TAIL_PREFETCH
         );
     }
+    if (pg_strcasecmp(name, "source_aware_verify_exact_eval") == 0)
+    {
+        return (
+            PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_EXACT_EVAL
+        );
+    }
     ereport(
         ERROR,
         (
@@ -7011,7 +7020,8 @@ psql_bm25s_bm25v_source_union_scheduler_parse(const char *name)
             errmsg("unknown BM25v source-union scheduler: %s", name),
             errhint(
                 "Use adaptive_stable, lexical_biased_verify, "
-                "source_aware_verify, or source_aware_verify_tail_prefetch."
+                "source_aware_verify, source_aware_verify_tail_prefetch, "
+                "or source_aware_verify_exact_eval."
             )
         )
     );
@@ -16009,6 +16019,8 @@ psql_bm25s_bm25v_index_query_source_union_result(
     bool verified_seed_scheduler = false;
     bool source_aware_scheduler = false;
     bool source_aware_stream_prewarm = false;
+    bool exact_eval_scheduler = false;
+    bool exact_eval_direct_bm25 = false;
     bool skip_adaptive_loop = false;
     bool vector_upper_stream_prefetched = false;
     uint64_t stream_prefetch_row_cap = 0;
@@ -16070,11 +16082,17 @@ psql_bm25s_bm25v_index_query_source_union_result(
         scheduler ==
             PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_VERIFY ||
         scheduler ==
-            PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_TAIL_PREFETCH
+            PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_TAIL_PREFETCH ||
+        scheduler ==
+            PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_EXACT_EVAL
     );
+    exact_eval_scheduler =
+        scheduler ==
+        PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_EXACT_EVAL;
     source_aware_stream_prewarm =
         scheduler ==
-        PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_VERIFY;
+            PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_VERIFY ||
+        exact_eval_scheduler;
     verified_seed_scheduler = (
         scheduler ==
         PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_LEXICAL_BIASED_VERIFY ||
@@ -16210,6 +16228,26 @@ psql_bm25s_bm25v_index_query_source_union_result(
                 stream_prefetch_row_cap_override > 0,
                 collect_timing
             );
+    }
+    if (exact_eval_scheduler &&
+        block_stream_stats.prefetch_over_cap > 0 &&
+        block_stream_stats.prefetch_row_count == 0 &&
+        block_stream_stats.matched_label_count >= 16 &&
+        block_stream_stats.decoded_block_ref_count >= 3000 &&
+        current_bm25_multiplier <
+            PSQL_BM25S_BM25V_SOURCE_UNION_EXACT_EVAL_BM25_MULTIPLIER)
+    {
+        current_bm25_multiplier = Min(
+            PSQL_BM25S_BM25V_SOURCE_UNION_EXACT_EVAL_BM25_MULTIPLIER,
+            max_multiplier
+        );
+        bm25_materialized_source_prefix =
+            psql_bm25s_bm25v_source_prefix_count(
+                k,
+                current_bm25_multiplier,
+                UINT64_MAX
+            );
+        exact_eval_direct_bm25 = true;
     }
     use_exact_vector_source =
         score_source.lexical_row_query_count == 0 && vector_weight > 0.0f;
@@ -16582,9 +16620,11 @@ psql_bm25s_bm25v_index_query_source_union_result(
                 {
                     bm25_bound_skippable_probes++;
                 }
-                stop_reason = source_aware_scheduler ?
-                    "source_aware_vector_bm25_bound_verified" :
-                    "lexical_biased_vector_bm25_bound_verified";
+                stop_reason = exact_eval_direct_bm25 ?
+                    "source_aware_exact_eval_bm25_bound_verified" :
+                    source_aware_scheduler ?
+                        "source_aware_vector_bm25_bound_verified" :
+                        "lexical_biased_vector_bm25_bound_verified";
                 vector_discarded_probe_score_evaluations +=
                     vector_probe_score_delta;
                 psql_bm25s_bm25v_source_union_probe_free(vector_probe);

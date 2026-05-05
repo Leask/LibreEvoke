@@ -116,6 +116,18 @@ def stop_reason_summary(results: list[dict[str, Any]]) -> dict[str, int]:
     return dict(sorted(counts.items()))
 
 
+def pressure_class_summary(results: list[dict[str, Any]]) -> dict[str, int]:
+    counts: collections.Counter[str] = collections.Counter()
+    for result in results:
+        pressure_class = (
+            (result.get('source_summary') or {})
+            .get('pressure_class')
+        )
+        if isinstance(pressure_class, str):
+            counts[pressure_class] += 1
+    return dict(sorted(counts.items()))
+
+
 def load_source_union(result_path: Path) -> dict[str, Any]:
     with result_path.open('r', encoding='utf-8') as file:
         payload = json.load(file)
@@ -970,6 +982,7 @@ def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
             ('source_coverage', 'source_prefix_overread_ratio'),
         ),
         'stop_reasons': stop_reason_summary(results),
+        'pressure_classes': pressure_class_summary(results),
         'source_policy_coverage': source_policy_summary(results),
     }
 

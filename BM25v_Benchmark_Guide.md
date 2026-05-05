@@ -1870,6 +1870,20 @@ Recommended deliverables:
      matched labels, and no materialized stream prefetch. The run took about
      `393s` wall time, so it is a scheduler-change guard rather than an inner
      development loop.
+117. Exact-eval-heavy scheduler prototype: `source_aware_verify_exact_eval`
+     uses the same source-aware stream telemetry but, for broad over-cap
+     queries that materialize no stream rows, jumps directly to the BM25 ladder
+     budget instead of first running the promoted intermediate probe. This is
+     an opt-in scheduler for A/B testing; the default `source_aware_verify`
+     behavior is unchanged. On the SciDocs10k q5/q11/q14 target guard it
+     remains exact/full-oracle exact, reduces q11 expansions from `7` to `2`,
+     and moves the target mean from about `5.22ms` to `5.05ms`. On full q0-q24
+     pressure guards it remains exact/full-oracle exact on both Quora5k and
+     SciDocs10k-trunc1536. Quora5k mean latency is about `2.45ms` versus the
+     previous `2.62ms` baseline; SciDocs10k mean latency is about `3.53ms`
+     versus the previous `5.06ms` baseline. The result is a positive scheduler
+     prototype, but it should remain opt-in until the classifier threshold is
+     tested across another dataset or repeated under lower system noise.
 
 The first benchmark should prove:
 

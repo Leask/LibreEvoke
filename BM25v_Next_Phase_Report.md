@@ -935,6 +935,27 @@ Completed:
   (`stream_prefetched=0`, `stream_over_cap=1`). The runner wall time was about
   `393s`, confirming again that this harness is setup-heavy and should be used
   as a targeted guard rather than a tight inner loop.
+- Add the first exact-evaluation-heavy scheduler prototype,
+  `source_aware_verify_exact_eval`. It keeps the existing `source_aware_verify`
+  path unchanged, but when the decoded stream telemetry shows a broad
+  over-cap query with no materialized stream rows, it tries the already-needed
+  BM25 ladder budget directly instead of first walking through the promoted
+  intermediate probe. This does not reduce the final exact score count for
+  q11 (`59` exact evaluations are still required by the certificate), but it
+  reduces q11's expansion count from `7` to `2` and changes the stop reason to
+  `source_aware_exact_eval_bm25_bound_verified`. A local q5/q11/q14 target
+  guard stayed exact and full-oracle exact, with mean latency moving from about
+  `5.22ms` to `5.05ms`.
+- Expand the prototype to full q0-q24 pressure guards. Quora5k remains exact
+  and full-oracle exact with mean latency about `2.45ms`, compared with the
+  current `source_aware_verify` baseline around `2.62ms`. SciDocs10k-trunc1536
+  remains exact and full-oracle exact with mean latency about `3.53ms`,
+  compared with the current baseline around `5.06ms`. The improvement is
+  strongest on SciDocs because the prototype short-circuits several broad
+  exact-eval-heavy queries into the direct BM25 ladder certificate. This is now
+  a positive prototype, not a default replacement yet; the next review should
+  confirm the classifier threshold on more datasets before folding it into the
+  primary scheduler.
 
 Validation note:
 
@@ -969,3 +990,7 @@ Next:
    representative set, currently SciDocs q5/q11/q14. Do not promote broad
    partial stream materialization unless it wins on all three classes and the
    full q0-q24 pressure wrapper remains exact.
+6. Treat `source_aware_verify_exact_eval` as the next candidate scheduler to
+   review. It is green on Quora5k and SciDocs10k q0-q24, but should stay opt-in
+   until the threshold is checked across another pressure dataset or a noisier
+   repeated run.

@@ -297,6 +297,7 @@ def parse_args() -> argparse.Namespace:
             'lexical_biased_verify',
             'source_aware_verify',
             'source_aware_verify_tail_prefetch',
+            'source_aware_verify_exact_eval',
         ),
         default='adaptive_stable',
         help=(
@@ -305,6 +306,8 @@ def parse_args() -> argparse.Namespace:
             'BM25-heavy prototype with vector verification; '
             'source_aware_verify uses a smaller lexical seed before the same '
             'verification and adaptive fallback path; '
+            'source_aware_verify_exact_eval tests an exact-eval-heavy direct '
+            'BM25 ladder prototype; '
             'source_aware_verify_tail_prefetch disables BM25VC1 stream '
             'prewarm for A/B comparison.'
         ),
@@ -2682,6 +2685,61 @@ def fused_source_summary(
     return summary
 
 
+def bm25v_source_union_pressure_class(
+    summary: dict[str, Any],
+) -> str:
+    stop_reason = str(summary.get('stop_reason') or '')
+    exact_evaluations = int(summary.get('exact_score_evaluations') or 0)
+    stream_refs = int(
+        summary.get(
+            'bm25_bound_vector_upper_prefetch_field_term_stream_decoded_refs',
+        ) or 0
+    )
+    stream_bytes = int(
+        summary.get(
+            'bm25_bound_vector_upper_prefetch_field_term_stream_decoded_bytes',
+        ) or 0
+    )
+    stream_labels = int(
+        summary.get(
+            'bm25_bound_vector_upper_prefetch_field_term_stream_matched_labels',
+        ) or 0
+    )
+
+    if exact_evaluations >= 50 or 'ladder' in stop_reason:
+        return 'exact_eval_heavy'
+    if stream_refs >= 4000 or stream_bytes >= 20000 or stream_labels >= 32:
+        return 'stream_pressure_heavy'
+    return 'ordinary'
+
+
+def annotate_bm25v_source_union_pressure_class(
+    summary: dict[str, Any],
+) -> dict[str, Any]:
+    stream_refs = int(
+        summary.get(
+            'bm25_bound_vector_upper_prefetch_field_term_stream_decoded_refs',
+        ) or 0
+    )
+    stream_bytes = int(
+        summary.get(
+            'bm25_bound_vector_upper_prefetch_field_term_stream_decoded_bytes',
+        ) or 0
+    )
+    stream_labels = int(
+        summary.get(
+            'bm25_bound_vector_upper_prefetch_field_term_stream_matched_labels',
+        ) or 0
+    )
+    summary['pressure_class'] = bm25v_source_union_pressure_class(summary)
+    summary['stream_pressure_score'] = (
+        float(stream_refs) +
+        (float(stream_bytes) / 16.0) +
+        (float(stream_labels) * 16.0)
+    )
+    return summary
+
+
 def source_union_summary(
     explain: list[Any] | tuple[Any, ...] | None,
 ) -> dict[str, Any] | None:
@@ -2933,7 +2991,7 @@ def source_union_summary(
                 'bm25_bound_vector_upper_prefetch_field_term_read_ratio'
             ] = distinct_labels / range_reads if range_reads else None
             summary.update(field_term_row_upper_layout_estimate(summary))
-        return summary
+        return annotate_bm25v_source_union_pressure_class(summary)
     if len(explain) >= 24:
         vector_candidate_offset = 13
         summary = {
@@ -2987,10 +3045,10 @@ def source_union_summary(
                 'payload_cache_hits': int(explain[34]),
                 'payload_cache_misses': int(explain[35]),
             }
-        return summary
+        return annotate_bm25v_source_union_pressure_class(summary)
     if len(explain) >= 22:
         vector_candidate_offset = 11
-        return {
+        return annotate_bm25v_source_union_pressure_class({
             'result_count': int(explain[1]),
             'exact_rerank_count': int(explain[2]),
             'exact_score_evaluations': int(explain[3]),
@@ -3020,8 +3078,8 @@ def source_union_summary(
                 ),
                 'adaptive': float(explain[vector_candidate_offset + 10]),
             },
-        }
-    return {
+        })
+    return annotate_bm25v_source_union_pressure_class({
         'result_count': int(explain[1]),
         'exact_rerank_count': int(explain[2]),
         'exact_score_evaluations': int(explain[3]),
@@ -3041,7 +3099,7 @@ def source_union_summary(
             'score_source_setup': float(explain[16]),
             'adaptive': float(explain[17]),
         },
-    }
+    })
 
 
 def field_term_row_upper_layout_estimate(
