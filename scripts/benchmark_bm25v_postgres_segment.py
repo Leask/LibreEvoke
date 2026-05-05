@@ -296,6 +296,7 @@ def parse_args() -> argparse.Namespace:
             'adaptive_stable',
             'lexical_biased_verify',
             'source_aware_verify',
+            'source_aware_verify_tail_prefetch',
         ),
         default='adaptive_stable',
         help=(
@@ -303,7 +304,9 @@ def parse_args() -> argparse.Namespace:
             'default stable-window path; lexical_biased_verify is an opt-in '
             'BM25-heavy prototype with vector verification; '
             'source_aware_verify uses a smaller lexical seed before the same '
-            'verification and adaptive fallback path.'
+            'verification and adaptive fallback path; '
+            'source_aware_verify_tail_prefetch disables BM25VC1 stream '
+            'prewarm for A/B comparison.'
         ),
     )
     parser.add_argument(
@@ -2876,6 +2879,11 @@ def source_union_summary(
                     summary['bm25_bound_vector_upper_prefetch_ms'] = float(
                         explain[79]
                     )
+                    if len(explain) >= 81:
+                        summary[
+                            'bm25_bound_vector_upper_prefetch_field_term_'
+                            'stream_prefetched'
+                        ] = int(explain[80])
                 else:
                     summary['bm25_bound_vector_upper_prefetch_ms'] = float(
                         explain[72]

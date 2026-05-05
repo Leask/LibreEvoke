@@ -79,6 +79,30 @@ def parse_args() -> argparse.Namespace:
         help='Query indices to run. Defaults to 0-(query-limit - 1).',
     )
     parser.add_argument('--query-limit', type=int, default=25)
+    parser.add_argument(
+        '--scheduler',
+        choices=(
+            'source_aware_verify',
+            'source_aware_verify_tail_prefetch',
+        ),
+        default='source_aware_verify',
+        help='Source-aware scheduler variant to run.',
+    )
+    parser.add_argument(
+        '--require-stream-prefetch',
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help='Require BM25VC1 stream prewarm telemetry to be active.',
+    )
+    parser.add_argument(
+        '--require-stream-decode',
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help=(
+            'Require BM25VC1 stream decode telemetry. Defaults to true for '
+            'source_aware_verify and false for tail-prefetch A/B runs.'
+        ),
+    )
     parser.add_argument('--max-load1', type=float, default=32.0)
     parser.add_argument('--min-memory-free-percent', type=float, default=25.0)
     parser.add_argument(
@@ -108,6 +132,8 @@ def parse_args() -> argparse.Namespace:
         args.query_indices = (
             '0' if args.query_limit == 1 else f'0-{args.query_limit - 1}'
         )
+    if args.require_stream_decode is None:
+        args.require_stream_decode = args.scheduler == 'source_aware_verify'
     return args
 
 
@@ -232,7 +258,7 @@ def run_case(
             '32x3x512',
             '--index-source-union-full-vector-rerank',
             '--index-source-union-scheduler',
-            'source_aware_verify',
+            args.scheduler,
             '--fixture-docs',
             str(case.docs_path),
             '--fixture-queries',
@@ -262,15 +288,18 @@ def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
         if (
             (
                 result['summary'].get(
-                    'mean_field_term_block_stream_c_decoded_refs'
-                ) or 0
-            ) > 0 and
-            (
-                result['summary'].get(
-                    'mean_bm25_bound_vector_upper_prefetch_unique_rows'
+                    'mean_field_term_block_stream_c_prefetched'
                 ) or 0
             ) > 0
         )
+    )
+    stream_decode_count = sum(
+        1 for result in results
+        if (
+            result['summary'].get(
+                'mean_field_term_block_stream_c_decoded_refs'
+            ) or 0
+        ) > 0
     )
     return {
         'case_count': len(results),
@@ -284,7 +313,9 @@ def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
             result['summary'].get('all_full_oracle_exact')
             for result in results
         ),
+        'all_stream_decode_active': stream_decode_count == len(results),
         'all_stream_prefetch_active': stream_prefetch_count == len(results),
+        'stream_decode_case_count': stream_decode_count,
         'stream_prefetch_case_count': stream_prefetch_count,
         'stop_reasons': dict(sorted(stop_reasons.items())),
         'cases': {
@@ -346,6 +377,11 @@ def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
                 'mean_bm25_bound_vector_upper_prefetch_ms': (
                     result['summary'].get(
                         'mean_bm25_bound_vector_upper_prefetch_ms'
+                    )
+                ),
+                'mean_field_term_block_stream_c_prefetched': (
+                    result['summary'].get(
+                        'mean_field_term_block_stream_c_prefetched'
                     )
                 ),
                 'mean_bm25_bound_vector_upper_prefetch_range_reads': (
@@ -614,6 +650,9 @@ def main() -> int:
     payload = {
         'query_indices': args.query_indices,
         'query_limit': args.query_limit,
+        'scheduler': args.scheduler,
+        'require_stream_decode': args.require_stream_decode,
+        'require_stream_prefetch': args.require_stream_prefetch,
         'summary': summary,
         'results': results,
     }
@@ -626,7 +665,14 @@ def main() -> int:
         not summary['all_success'] or
         not summary['all_exact'] or
         not summary['all_full_oracle_exact'] or
-        not summary['all_stream_prefetch_active']
+        (
+            args.require_stream_decode and
+            not summary['all_stream_decode_active']
+        ) or
+        (
+            args.require_stream_prefetch and
+            not summary['all_stream_prefetch_active']
+        )
     ):
         return 2
     return 0

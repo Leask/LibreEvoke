@@ -824,6 +824,14 @@ def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
                 'stream_decoded_bytes',
             ),
         ),
+        'mean_field_term_block_stream_c_prefetched': metric_mean(
+            results,
+            (
+                'source_summary',
+                'bm25_bound_vector_upper_prefetch_field_term_'
+                'stream_prefetched',
+            ),
+        ),
         'mean_field_term_compact_layout_coverage_ratio': metric_mean(
             results,
             ('source_summary', 'field_term_compact_layout_coverage_ratio'),

@@ -806,29 +806,29 @@ Completed:
   full-oracle exact after this change, with `6` matched stream labels, `69`
   decoded block refs, and `357` decoded stream bytes.
 - Consume `BM25VC1` as the first scheduler-side prewarm source. The
-  source-aware scheduler now decodes query-active compressed streams, expands
-  their row bitmaps into a bounded unique row list, and prefetches row-specific
-  vector upper bounds before the BM25-tail guard runs. If the stream source is
-  unavailable, if vector weight is zero, or if the query-active row list exceeds
-  the conservative `4,096` row cap, the scheduler falls back to the existing
-  tail-driven row-upper prefetch path. This keeps ranking semantics unchanged:
-  final candidates are still exact-reranked through the existing score-source
-  interface. The local Quora500 single-query source-aware guard remains
-  `all_exact=true` and `all_full_oracle_exact=true`; the new guard also asserts
-  that stream prewarm is active. That run decoded `6` matched labels, `69`
-  block refs, and `357` stream bytes, then prefetched `302` unique vector-upper
-  rows in one range read. `cache_misses=302` in this run means prefetch
-  materialized `302` missing row uppers; it is not a post-prefetch fallback
-  count.
-- The first pressure guard after this change also remains clean. Quora5k and
-  SciDocs10k-trunc1536 q11/q22 both report `all_exact=true`,
-  `all_full_oracle_exact=true`, and `all_stream_prefetch_active=true`.
-  Quora5k averages `1,049.5` decoded stream refs and `3,591.5` unique
-  vector-upper prefetch rows, staying under the `4,096` row cap. SciDocs10k
-  averages `2,420` decoded stream refs, but only `29.5` unique prefetch rows
-  for these long-tail queries. This is the first evidence that the cap is
-  conservative enough for the current pressure pair while still exercising the
-  stream source.
+  source-aware scheduler now decodes query-active compressed streams and
+  opportunistically uses them as bounded vector-upper prefetch input. If the
+  stream source is unavailable, if vector weight is zero, or if the expanded
+  query-active row list exceeds the dynamic cap derived from the current BM25
+  source prefix, the scheduler falls back to the existing tail-driven row-upper
+  prefetch path. This keeps ranking semantics unchanged: final candidates are
+  still exact-reranked through the existing score-source interface.
+- The explain path now reports stream decode separately from actual stream
+  materialized prefetch. This fixed an earlier guard ambiguity where decoded
+  streams plus tail fallback could be reported as "stream prefetch active".
+  Quora500 q0 remains `all_exact=true` and `all_full_oracle_exact=true`,
+  decodes `6` matched labels, `69` block refs, and `357` stream bytes, but
+  correctly falls back to tail prefetch (`stream_prefetched=0`). Quora500
+  q0-q9 remains exact/full-oracle exact and exercises true stream prefetch on
+  a subset of queries
+  (`mean_field_term_block_stream_c_prefetched=0.4`). Quora5k and
+  SciDocs10k-trunc1536 q11/q22 remain exact/full-oracle exact and decode
+  compressed streams, but fall back to tail prefetch because the query-active
+  streams are broad for these pressure queries.
+- Add `source_aware_verify_tail_prefetch` as an A/B scheduler hook. It keeps
+  the source-aware seed, verification, and fallback behavior but disables
+  `BM25VC1` stream prewarm, so the old tail-prefetch behavior can be compared
+  in the same build without checking out an older commit.
 
 Validation note:
 
@@ -840,8 +840,9 @@ Validation note:
 Next:
 
 1. Use `scripts/test_bm25v_source_aware_guard.py` as the regression target for
-   every C source-union scheduler iteration. It now fails if exactness regresses
-   or if the `BM25VC1` stream prewarm is not exercised.
+   every C source-union scheduler iteration. It now fails if exactness or
+   full-oracle exactness regresses, and can optionally require stream decode or
+   true stream materialized prefetch telemetry for focused experiments.
 2. Use Quora 5k and SciDocs10k-trunc1536 as pressure workloads when validating
    the next scheduler change: Quora exercises small-vector-cover mismatches,
    while SciDocs10k catches long lexical tails.

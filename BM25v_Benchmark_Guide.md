@@ -1750,20 +1750,29 @@ Recommended deliverables:
     field/term selector smoke asserts that the C decoder sees the expected
     query-active labels and decodes every matched block ref. This is a
     diagnostic bridge only; the source-union ranking path is unchanged.
-106. `BM25VC1` source-aware stream prewarm: the source-aware scheduler now uses
-     the compressed query-active stream as a bounded vector-upper prefetch
-     source. The scheduler expands matched row bitmaps into a unique row list,
-     caps the stream-driven prewarm at `4,096` rows, and falls back to the
-     older BM25-tail prefetch path when the stream source is unavailable or too
-     broad. The local Quora500 q0 guard remains exact/full-oracle exact and
-     now asserts that stream prewarm is active. The recorded run decoded `6`
-     matched labels, `69` block refs, and `357` stream bytes, then prefetched
-     `302` unique vector-upper rows through one range read without changing the
-     exact rerank path. The larger Quora5k and SciDocs10k-trunc1536 q11/q22
-     pressure guard also remains exact/full-oracle exact with stream prewarm
-     active. Quora5k averages `3,591.5` unique prefetch rows, still under the
-     `4,096` row cap; SciDocs10k averages only `29.5` unique prefetch rows for
-     the same q11/q22 pressure pair.
+106. `BM25VC1` source-aware stream prewarm: the source-aware scheduler now
+     decodes the compressed query-active stream and opportunistically uses it
+     as a bounded vector-upper prefetch source. The scheduler expands matched
+     row bitmaps into a unique row list, applies a dynamic cap derived from the
+     current BM25 source prefix, and falls back to the older BM25-tail prefetch
+     path when the stream source is unavailable or too broad. The explain path
+     now distinguishes stream decode from actual stream materialized prefetch.
+     Quora500 q0 remains exact/full-oracle exact, decodes `6` matched labels,
+     `69` block refs, and `357` stream bytes, but now correctly falls back to
+     tail prefetch (`stream_prefetched=0`) instead of over-prefetching `302`
+     vector-upper rows. Quora500 q0-q9 remains exact/full-oracle exact and
+     shows opportunistic stream prefetch on a subset of queries
+     (`mean_field_term_block_stream_c_prefetched=0.4`). The Quora5k and
+     SciDocs10k-trunc1536 q11/q22 pressure guard also remains
+     exact/full-oracle exact; both pressure cases decode the stream but fall
+     back to tail prefetch because the query-active stream is broad for these
+     queries.
+107. Scheduler A/B hook: `source_aware_verify_tail_prefetch` keeps the same
+     source-aware seed, verification, and adaptive fallback logic, but disables
+     the `BM25VC1` stream prewarm and forces the older tail-driven
+     vector-upper prefetch path. This is a diagnostic scheduler variant for
+     apples-to-apples stream-prewarm comparison in the same installed build,
+     not a separate product path.
 
 The first benchmark should prove:
 

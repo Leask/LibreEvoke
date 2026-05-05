@@ -542,6 +542,7 @@ typedef struct psql_bm25s_bm25v_source_union_result
     uint64_t bm25_bound_vector_upper_prefetch_field_term_stream_decoded_refs;
     uint64_t bm25_bound_vector_upper_prefetch_field_term_stream_decoded_bytes;
     double bm25_bound_vector_upper_prefetch_field_term_stream_decode_ms;
+    uint64_t bm25_bound_vector_upper_prefetch_field_term_stream_prefetched;
     uint64_t vector_discarded_probe_score_evaluations;
     uint64_t bm25_discarded_probe_score_evaluations;
     uint64_t expansions;
@@ -570,6 +571,7 @@ typedef enum psql_bm25s_bm25v_source_union_scheduler
     PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_ADAPTIVE_STABLE,
     PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_LEXICAL_BIASED_VERIFY,
     PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_VERIFY,
+    PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_TAIL_PREFETCH,
 } psql_bm25s_bm25v_source_union_scheduler;
 
 typedef struct psql_bm25s_bm25v_source_union_state
@@ -6939,6 +6941,12 @@ psql_bm25s_bm25v_source_union_scheduler_parse(const char *name)
             PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_VERIFY
         );
     }
+    if (pg_strcasecmp(name, "source_aware_verify_tail_prefetch") == 0)
+    {
+        return (
+            PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_TAIL_PREFETCH
+        );
+    }
     ereport(
         ERROR,
         (
@@ -6946,7 +6954,7 @@ psql_bm25s_bm25v_source_union_scheduler_parse(const char *name)
             errmsg("unknown BM25v source-union scheduler: %s", name),
             errhint(
                 "Use adaptive_stable, lexical_biased_verify, "
-                "or source_aware_verify."
+                "source_aware_verify, or source_aware_verify_tail_prefetch."
             )
         )
     );
@@ -7548,6 +7556,7 @@ psql_bm25s_bm25v_decode_field_term_block_stream_query_stats(
     uint64_t *vector_upper_cache_hits,
     uint64_t *vector_upper_cache_misses,
     psql_bm25s_bm25v_row_upper_prefetch_stats *vector_upper_prefetch_stats,
+    uint64_t prefetch_max_rows,
     bool prefetch_vector_upper,
     bool collect_timing
 )
@@ -7596,9 +7605,16 @@ psql_bm25s_bm25v_decode_field_term_block_stream_query_stats(
     if (prefetch_rows_enabled &&
         (score_source == NULL ||
          vector_upper_cache == NULL ||
+         prefetch_max_rows == 0 ||
          score_source->vector_weight <= 0.0f))
     {
         prefetch_rows_enabled = false;
+    }
+    if (prefetch_max_rows >
+        PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_STREAM_PREFETCH_MAX_ROWS)
+    {
+        prefetch_max_rows =
+            PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_STREAM_PREFETCH_MAX_ROWS;
     }
     if (prefetch_rows_enabled)
     {
@@ -7898,11 +7914,10 @@ psql_bm25s_bm25v_decode_field_term_block_stream_query_stats(
                                 PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_STREAM_PREFETCH_SEEN_SLOTS,
                                 row,
                                 prefetch_row_count <
-                                    PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_STREAM_PREFETCH_MAX_ROWS,
+                                    prefetch_max_rows,
                                 &row_seen) ||
                             (!row_seen &&
-                             prefetch_row_count >=
-                                PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_STREAM_PREFETCH_MAX_ROWS))
+                             prefetch_row_count >= prefetch_max_rows))
                         {
                             prefetch_rows_enabled = false;
                             if (prefetch_rows != NULL)
@@ -15774,8 +15789,10 @@ psql_bm25s_bm25v_index_query_source_union_result(
     bool use_exact_vector_source;
     bool verified_seed_scheduler = false;
     bool source_aware_scheduler = false;
+    bool source_aware_stream_prewarm = false;
     bool skip_adaptive_loop = false;
     bool vector_upper_stream_prefetched = false;
+    uint64_t stream_prefetch_row_cap = 0;
     instr_time phase_start;
     instr_time source_start;
 
@@ -15830,7 +15847,13 @@ psql_bm25s_bm25v_index_query_source_union_result(
         bm25_weight,
         &query_label_count
     );
-    source_aware_scheduler =
+    source_aware_scheduler = (
+        scheduler ==
+            PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_VERIFY ||
+        scheduler ==
+            PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_TAIL_PREFETCH
+    );
+    source_aware_stream_prewarm =
         scheduler ==
         PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_VERIFY;
     verified_seed_scheduler = (
@@ -15865,6 +15888,22 @@ psql_bm25s_bm25v_index_query_source_union_result(
             Min(current_bm25_multiplier * growth, max_multiplier),
         UINT64_MAX
     );
+    if (source_aware_stream_prewarm)
+    {
+        if (bm25_materialized_source_prefix >
+            PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_STREAM_PREFETCH_MAX_ROWS / 4)
+        {
+            stream_prefetch_row_cap =
+                PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_STREAM_PREFETCH_MAX_ROWS;
+        }
+        else
+        {
+            stream_prefetch_row_cap = Max(
+                UINT64_C(256),
+                bm25_materialized_source_prefix * 8
+            );
+        }
+    }
     if (!psql_bm25s_bm25v_mul_u64(
             segment.base_records,
             sizeof(uint64_t),
@@ -15928,7 +15967,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
     );
     score_source_setup_ms = collect_timing ?
         psql_bm25s_bm25v_elapsed_ms(phase_start) : 0.0;
-    if (source_aware_scheduler)
+    if (source_aware_stream_prewarm)
     {
         vector_upper_stream_prefetched =
             psql_bm25s_bm25v_decode_field_term_block_stream_query_stats(
@@ -15943,6 +15982,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
                 &bm25_bound_vector_upper_cache_hits,
                 &bm25_bound_vector_upper_cache_misses,
                 &vector_upper_prefetch_stats,
+                stream_prefetch_row_cap,
                 true,
                 collect_timing
             );
@@ -17131,6 +17171,8 @@ psql_bm25s_bm25v_index_query_source_union_result(
         block_stream_stats.decoded_stream_bytes;
     result->bm25_bound_vector_upper_prefetch_field_term_stream_decode_ms =
         block_stream_stats.decode_ms;
+    result->bm25_bound_vector_upper_prefetch_field_term_stream_prefetched =
+        vector_upper_stream_prefetched ? 1 : 0;
     result->bm25_bound_vector_upper_prefetch_ms =
         vector_upper_prefetch_stats.elapsed_ms;
     result->vector_discarded_probe_score_evaluations =
@@ -17352,8 +17394,8 @@ psql_bm25s_bm25v_index_query_source_union_explain(PG_FUNCTION_ARGS)
     state = funcctx->user_fctx;
     if (!state->returned)
     {
-        Datum values[80];
-        bool nulls[80] = {false};
+        Datum values[81];
+        bool nulls[81] = {false};
         HeapTuple tuple;
         psql_bm25s_bm25v_source_union_result *result = &state->result;
 
@@ -17636,6 +17678,10 @@ psql_bm25s_bm25v_index_query_source_union_explain(PG_FUNCTION_ARGS)
         values[79] = Float8GetDatum(
             result->bm25_bound_vector_upper_prefetch_ms
         );
+        values[80] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->bm25_bound_vector_upper_prefetch_field_term_stream_prefetched,
+            "bm25_bound_vector_upper_prefetch_field_term_stream_prefetched"
+        ));
 
         state->returned = true;
         tuple = heap_form_tuple(funcctx->tuple_desc, values, nulls);

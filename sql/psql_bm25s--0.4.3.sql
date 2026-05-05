@@ -886,7 +886,8 @@ RETURNS TABLE(
     bm25_bound_vector_upper_prefetch_field_term_stream_decoded_refs int8,
     bm25_bound_vector_upper_prefetch_field_term_stream_decoded_bytes int8,
     bm25_bound_vector_upper_prefetch_field_term_stream_decode_ms float8,
-    bm25_bound_vector_upper_prefetch_ms float8
+    bm25_bound_vector_upper_prefetch_ms float8,
+    bm25_bound_vector_upper_prefetch_field_term_stream_prefetched int8
 )
 AS 'MODULE_PATHNAME',
    'psql_bm25s_bm25v_index_query_source_union_explain'
