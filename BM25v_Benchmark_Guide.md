@@ -1834,6 +1834,22 @@ Recommended deliverables:
      `2.62ms`. SciDocs10k q10/q18 stayed exact/full-oracle exact and reduced
      stream decode from about `8-10ms` to `0.07-0.16ms`; a four-query SciDocs
      subset averaged about `0.146ms` stream decode.
+113. Full pressure automation pass: the broader local Mac q0-q24 pass now
+     completed on both pressure workloads after binary label lookup. Quora5k
+     stays `25/25` exact/full-oracle exact with mean latency `2.62ms` and mean
+     stream decode `0.075ms`. SciDocs10k-trunc1536 stays `25/25`
+     exact/full-oracle exact with mean latency `5.06ms` and mean stream decode
+     `0.162ms`; the full SciDocs run took about `46.4` minutes wall-clock
+     because the resource gate waited during high local load. Compared with
+     the pre-binary-lookup q0-q24 pressure baseline, mean latency improved by
+     about `52%` on Quora5k and `65%` on SciDocs10k, while stream decode
+     improved by about `96%` and `98%`.
+114. Source-aware pressure wrapper: `scripts/benchmark_bm25v_source_aware_pressure.py`
+     now runs the source-aware guard case-by-case, applies the same resource
+     gates, and emits both JSON and Markdown summaries. It can also summarize
+     existing per-case outputs via `--case-output CASE=PATH`, which makes long
+     runs and report generation separate steps. This is now the preferred
+     wrapper for full q0-q24 pressure checks and baseline-delta reports.
 
 The first benchmark should prove:
 

@@ -1,0 +1,420 @@
+#!/usr/bin/env python3
+"""Run and summarize BM25v source-aware pressure guards."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import statistics
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+GUARD = REPO_ROOT / 'scripts' / 'test_bm25v_source_aware_guard.py'
+DEFAULT_WORK_DIR = Path('/tmp/bm25v-source-aware-pressure')
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description=(
+            'Run BM25v source-aware pressure guards case-by-case and emit '
+            'machine-readable plus Markdown efficiency summaries.'
+        ),
+    )
+    parser.add_argument('--cases', default='quora5k,scidocs10k-trunc1536')
+    parser.add_argument('--query-limit', type=int, default=25)
+    parser.add_argument('--query-indices', default=None)
+    parser.add_argument(
+        '--scheduler',
+        choices=(
+            'source_aware_verify',
+            'source_aware_verify_tail_prefetch',
+        ),
+        default='source_aware_verify',
+    )
+    parser.add_argument('--stream-row-cap', type=int, default=0)
+    parser.add_argument('--fixture-root', type=Path, default=None)
+    parser.add_argument('--work-dir', type=Path, default=DEFAULT_WORK_DIR)
+    parser.add_argument(
+        '--output',
+        type=Path,
+        default=DEFAULT_WORK_DIR / 'summary.json',
+    )
+    parser.add_argument(
+        '--report',
+        type=Path,
+        default=DEFAULT_WORK_DIR / 'summary.md',
+    )
+    parser.add_argument('--max-load1', type=float, default=28.0)
+    parser.add_argument('--min-memory-free-percent', type=float, default=25.0)
+    parser.add_argument('--resource-check-sleep-seconds', type=float, default=15.0)
+    parser.add_argument(
+        '--resource-check-timeout-seconds',
+        type=float,
+        default=7200.0,
+    )
+    parser.add_argument('--reuse-existing', action='store_true')
+    parser.add_argument('--keep-query-outputs', action='store_true')
+    parser.add_argument(
+        '--require-stream-decode',
+        action=argparse.BooleanOptionalAction,
+        default=True,
+    )
+    parser.add_argument(
+        '--require-stream-prefetch',
+        action=argparse.BooleanOptionalAction,
+        default=False,
+    )
+    parser.add_argument(
+        '--verbose-guard-output',
+        action='store_true',
+        help='Print child guard output even when the case succeeds.',
+    )
+    parser.add_argument(
+        '--baseline-case-output',
+        action='append',
+        default=[],
+        metavar='CASE=PATH',
+        help=(
+            'Optional baseline per-case output JSON. May be repeated. '
+            'Example: scidocs10k-trunc1536=/tmp/old.json'
+        ),
+    )
+    parser.add_argument(
+        '--case-output',
+        action='append',
+        default=[],
+        metavar='CASE=PATH',
+        help=(
+            'Summarize an existing per-case output JSON instead of running '
+            'that case. May be repeated.'
+        ),
+    )
+    args = parser.parse_args()
+    if args.query_limit <= 0:
+        raise ValueError('--query-limit must be positive')
+    if args.stream_row_cap < 0:
+        raise ValueError('--stream-row-cap must be non-negative')
+    return args
+
+
+def split_cases(raw_cases: str) -> list[str]:
+    cases: list[str] = []
+    seen: set[str] = set()
+    for raw_case in raw_cases.split(','):
+        case = raw_case.strip()
+        if case and case not in seen:
+            seen.add(case)
+            cases.append(case)
+    if not cases:
+        raise ValueError('at least one case is required')
+    return cases
+
+
+def parse_path_map(raw_items: list[str], flag: str) -> dict[str, Path]:
+    paths: dict[str, Path] = {}
+    for item in raw_items:
+        if '=' not in item:
+            raise ValueError(f'{flag} must use CASE=PATH syntax')
+        case, raw_path = item.split('=', 1)
+        case = case.strip()
+        if not case:
+            raise ValueError(f'{flag} case name must not be empty')
+        paths[case] = Path(raw_path).expanduser()
+    return paths
+
+
+def load_case_output(path: Path) -> dict[str, Any]:
+    with path.open('r', encoding='utf-8') as handle:
+        return json.load(handle)
+
+
+def compact_case_output(path: Path) -> dict[str, Any]:
+    payload = load_case_output(path)
+    summary = payload['summary']
+    queries = payload.get('queries') or []
+    decode_metric = (
+        'bm25_bound_vector_upper_prefetch_field_term_stream_decode_ms'
+    )
+    decode_values = [
+        float((query.get('source_summary') or {}).get(decode_metric))
+        for query in queries
+        if isinstance(
+            (query.get('source_summary') or {}).get(decode_metric),
+            (int, float),
+        )
+    ]
+    return {
+        'query_count': summary.get('query_count'),
+        'all_exact': summary.get('all_exact'),
+        'all_full_oracle_exact': summary.get('all_full_oracle_exact'),
+        'mean_ms': summary.get('mean_ms'),
+        'mean_exact_score_evaluations': (
+            summary.get('mean_exact_score_evaluations')
+        ),
+        'mean_actual_source_prefix_sum': (
+            summary.get('mean_actual_source_prefix_sum')
+        ),
+        'mean_stream_decoded_refs': (
+            summary.get('mean_field_term_block_stream_c_decoded_refs')
+        ),
+        'mean_stream_decoded_bytes': (
+            summary.get('mean_field_term_block_stream_c_decoded_bytes')
+        ),
+        'mean_stream_matched_labels': (
+            summary.get('mean_field_term_block_stream_c_matched_labels')
+        ),
+        'mean_stream_prefetched': (
+            summary.get('mean_field_term_block_stream_c_prefetched')
+        ),
+        'mean_stream_over_cap': (
+            summary.get('mean_field_term_block_stream_c_over_cap')
+        ),
+        'mean_stream_rows': (
+            summary.get('mean_field_term_block_stream_c_rows')
+        ),
+        'mean_stream_decode_ms': (
+            statistics.fmean(decode_values) if decode_values else None
+        ),
+        'min_stream_decode_ms': min(decode_values) if decode_values else None,
+        'max_stream_decode_ms': max(decode_values) if decode_values else None,
+        'stop_reasons': summary.get('stop_reasons'),
+        'output': str(path),
+    }
+
+
+def summarize_existing_case(case: str, path: Path) -> dict[str, Any]:
+    compact = compact_case_output(path)
+    compact['case'] = case
+    compact['wall_seconds'] = None
+    compact['guard_output'] = None
+    compact['summarized_existing_output'] = True
+    return compact
+
+
+def percent_delta(current: float | None, baseline: float | None) -> float | None:
+    if current is None or baseline is None or baseline == 0:
+        return None
+    return ((current - baseline) / baseline) * 100.0
+
+
+def run_case(args: argparse.Namespace, case: str) -> dict[str, Any]:
+    case_dir = args.work_dir / case
+    case_dir.mkdir(parents=True, exist_ok=True)
+    output = case_dir / 'summary.json'
+    guard_log = case_dir / 'guard.log'
+    command = [
+        sys.executable,
+        str(GUARD),
+        '--cases',
+        case,
+        '--query-limit',
+        str(args.query_limit),
+        '--scheduler',
+        args.scheduler,
+        '--stream-row-cap',
+        str(args.stream_row_cap),
+        '--max-load1',
+        str(args.max_load1),
+        '--min-memory-free-percent',
+        str(args.min_memory_free_percent),
+        '--resource-check-sleep-seconds',
+        str(args.resource_check_sleep_seconds),
+        '--resource-check-timeout-seconds',
+        str(args.resource_check_timeout_seconds),
+        '--work-dir',
+        str(case_dir),
+        '--output',
+        str(output),
+    ]
+    if args.query_indices is not None:
+        command.extend(['--query-indices', args.query_indices])
+    if args.fixture_root is not None:
+        command.extend(['--fixture-root', str(args.fixture_root)])
+    if args.reuse_existing:
+        command.append('--reuse-existing')
+    if args.keep_query_outputs:
+        command.append('--keep-query-outputs')
+    if args.require_stream_decode:
+        command.append('--require-stream-decode')
+    else:
+        command.append('--no-require-stream-decode')
+    if args.require_stream_prefetch:
+        command.append('--require-stream-prefetch')
+
+    start = time.perf_counter()
+    result = subprocess.run(
+        command,
+        cwd=REPO_ROOT,
+        stderr=subprocess.STDOUT,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    elapsed = time.perf_counter() - start
+    guard_log.write_text(result.stdout, encoding='utf-8')
+    if args.verbose_guard_output or result.returncode != 0:
+        print(result.stdout, file=sys.stderr)
+    if result.returncode != 0:
+        raise subprocess.CalledProcessError(result.returncode, command)
+    payload = load_case_output(output)
+    case_summary = payload['summary']['cases'][case]
+    case_output = Path(case_summary['output'])
+    compact = compact_case_output(case_output)
+    compact['case'] = case
+    compact['wall_seconds'] = elapsed
+    compact['guard_output'] = str(output)
+    compact['guard_log'] = str(guard_log)
+    return compact
+
+
+def add_baseline_deltas(
+    rows: list[dict[str, Any]],
+    baselines: dict[str, Path],
+) -> None:
+    for row in rows:
+        case = row['case']
+        baseline_path = baselines.get(case)
+        if baseline_path is None:
+            continue
+        baseline = compact_case_output(baseline_path)
+        row['baseline_output'] = str(baseline_path)
+        row['baseline_mean_ms'] = baseline.get('mean_ms')
+        row['baseline_mean_stream_decode_ms'] = (
+            baseline.get('mean_stream_decode_ms')
+        )
+        row['mean_ms_delta_percent'] = percent_delta(
+            row.get('mean_ms'),
+            baseline.get('mean_ms'),
+        )
+        row['stream_decode_ms_delta_percent'] = percent_delta(
+            row.get('mean_stream_decode_ms'),
+            baseline.get('mean_stream_decode_ms'),
+        )
+
+
+def fmt(value: Any, digits: int = 3) -> str:
+    if value is None:
+        return '-'
+    if isinstance(value, bool):
+        return 'yes' if value else 'no'
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        return f'{value:.{digits}f}'
+    return str(value)
+
+
+def render_report(payload: dict[str, Any]) -> str:
+    rows = payload['cases']
+    lines = [
+        '# BM25v Source-Aware Pressure Summary',
+        '',
+        f'- Scheduler: `{payload["scheduler"]}`',
+        f'- Stream row cap: `{payload["stream_row_cap"]}`',
+        f'- Query limit: `{payload["query_limit"]}`',
+        f'- Query indices: `{payload["query_indices"] or "0..limit-1"}`',
+        f'- Runner wall time: `{fmt(payload["total_wall_seconds"])}s`',
+    ]
+    if any(row.get('summarized_existing_output') for row in rows):
+        lines.append('- Mode: summarized existing per-case outputs')
+    lines.extend([
+        '',
+        '| Case | Exact | Full oracle | Mean ms | Decode ms | '
+        'Refs | Bytes | Labels | Prefetch | Over cap | Wall s |',
+        '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | '
+        '---: | ---: | ---: |',
+    ])
+    for row in rows:
+        lines.append(
+            '| {case} | {exact} | {full} | {mean_ms} | {decode_ms} | '
+            '{refs} | {bytes_} | {labels} | {prefetch} | {over_cap} | '
+            '{wall} |'.format(
+                case=row['case'],
+                exact=fmt(row.get('all_exact')),
+                full=fmt(row.get('all_full_oracle_exact')),
+                mean_ms=fmt(row.get('mean_ms')),
+                decode_ms=fmt(row.get('mean_stream_decode_ms')),
+                refs=fmt(row.get('mean_stream_decoded_refs'), 2),
+                bytes_=fmt(row.get('mean_stream_decoded_bytes'), 2),
+                labels=fmt(row.get('mean_stream_matched_labels'), 2),
+                prefetch=fmt(row.get('mean_stream_prefetched'), 2),
+                over_cap=fmt(row.get('mean_stream_over_cap'), 2),
+                wall=fmt(row.get('wall_seconds'), 1),
+            )
+        )
+    baseline_rows = [
+        row for row in rows
+        if 'mean_ms_delta_percent' in row or
+        'stream_decode_ms_delta_percent' in row
+    ]
+    if baseline_rows:
+        lines.extend([
+            '',
+            '## Baseline Deltas',
+            '',
+            '| Case | Mean ms delta | Decode ms delta | Baseline |',
+            '| --- | ---: | ---: | --- |',
+        ])
+        for row in baseline_rows:
+            lines.append(
+                '| {case} | {mean_delta} | {decode_delta} | `{base}` |'.format(
+                    case=row['case'],
+                    mean_delta=fmt(row.get('mean_ms_delta_percent')),
+                    decode_delta=fmt(
+                        row.get('stream_decode_ms_delta_percent')
+                    ),
+                    base=row.get('baseline_output', '-'),
+                )
+            )
+    lines.append('')
+    return '\n'.join(lines)
+
+
+def main() -> int:
+    args = parse_args()
+    cases = split_cases(args.cases)
+    baselines = parse_path_map(
+        args.baseline_case_output,
+        '--baseline-case-output',
+    )
+    case_outputs = parse_path_map(args.case_output, '--case-output')
+    args.work_dir.mkdir(parents=True, exist_ok=True)
+    start = time.perf_counter()
+    rows = []
+    for case in cases:
+        existing_output = case_outputs.get(case)
+        if existing_output is not None:
+            rows.append(summarize_existing_case(case, existing_output))
+        else:
+            rows.append(run_case(args, case))
+    total_wall_seconds = time.perf_counter() - start
+    add_baseline_deltas(rows, baselines)
+    payload = {
+        'cases': rows,
+        'query_indices': args.query_indices,
+        'query_limit': args.query_limit,
+        'scheduler': args.scheduler,
+        'stream_row_cap': args.stream_row_cap,
+        'total_wall_seconds': total_wall_seconds,
+    }
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    with args.output.open('w', encoding='utf-8') as handle:
+        json.dump(payload, handle, indent=2, sort_keys=True)
+        handle.write('\n')
+    report = render_report(payload)
+    args.report.parent.mkdir(parents=True, exist_ok=True)
+    args.report.write_text(report, encoding='utf-8')
+    print(report)
+    if not all(row.get('all_exact') for row in rows):
+        return 2
+    if not all(row.get('all_full_oracle_exact') for row in rows):
+        return 2
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

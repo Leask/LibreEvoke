@@ -898,6 +898,18 @@ Completed:
   exact and drops mean stream decode from about `1.97ms` to `0.075ms`; mean
   latency drops from about `5.48ms` to `2.62ms`. SciDocs10k q10/q18 keeps
   exactness and drops stream decode from about `8-10ms` to below `0.16ms`.
+- Complete the full post-lookup pressure pass on the local Mac. SciDocs10k
+  q0-q24 now remains `25/25` exact/full-oracle exact, with mean latency about
+  `5.06ms` and mean stream decode about `0.162ms`. The run took about `46.4`
+  minutes wall-clock because the resource gate paused under high local load,
+  but the hot-path result is clear: compared with the earlier pressure
+  baseline, SciDocs10k mean latency improves by about `65%` and stream decode
+  by about `98%`.
+- Add `scripts/benchmark_bm25v_source_aware_pressure.py` as the repeatable
+  pressure-run wrapper. It runs the guard case-by-case, writes JSON/Markdown
+  summaries, computes baseline deltas, and can summarize existing per-case
+  outputs with `--case-output CASE=PATH` so report generation does not require
+  rerunning long SciDocs jobs.
 
 Validation note:
 
@@ -922,7 +934,7 @@ Next:
    more selective before materialization, for example by decoding only labels
    tied to the current threatened tail rows or by adding a field/term-aware
    source that can provide a tighter row shortlist.
-4. After binary label lookup, rerun the broader SciDocs10k q0-q24 pass when the
-   machine is idle. The hot-path subset shows the intended decode win, but the
-   full harness still has high per-query setup overhead and was stopped to
-   avoid wasting local resources during this iteration.
+4. Use the new pressure wrapper for the next scheduler/layout iteration. The
+   full SciDocs10k q0-q24 pass is now green; the next automation target is to
+   keep this pressure report reproducible while testing more selective
+   query-active stream sources.
