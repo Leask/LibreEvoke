@@ -831,6 +831,26 @@ Completed:
   the source-aware seed, verification, and fallback behavior but disables
   `BM25VC1` stream prewarm, so the old tail-prefetch behavior can be compared
   in the same build without checking out an older commit.
+- Add an explicit diagnostic stream cap override and a reusable cap-sweep
+  helper. The source-union SQL functions now accept
+  `stream_prefetch_row_cap`; `0` keeps the built-in dynamic cap, while positive
+  values force a bounded `BM25VC1` materialized prefetch cap for experiments.
+  `scripts/benchmark_bm25v_stream_cap_sweep.py` runs the source-aware guard
+  across a cap list and records exactness, full-oracle exactness, stream decode
+  activity, true materialized prefetch activity, over-cap fallback rate, row
+  counts, and phase timings.
+- The local Mac cap sweep rejects a simple global cap increase. Quora500 q0-q9
+  remains exact/full-oracle exact at both `128` and `512`; `128` only
+  materializes streams for a small subset of queries (`prefetched=0.2`,
+  `over_cap=0.8`), while `512` materializes all ten (`prefetched=1.0`,
+  `over_cap=0.0`, about `249` mean stream rows). On the pressure guard,
+  Quora5k and SciDocs10k-trunc1536 q11/q22 remain exact/full-oracle exact at
+  `512`, but both still fall back because the streams are too broad. Raising
+  to `4096` makes Quora5k materialize (`prefetched=1.0`, about `3592` mean
+  rows, about `3.6ms` prefetch phase), which is too expensive for a default
+  path; SciDocs10k still exceeds the cap. The practical conclusion is to keep
+  the default dynamic cap conservative and make the next scheduler step
+  selectivity-aware, not simply wider.
 
 Validation note:
 
@@ -848,7 +868,10 @@ Next:
 2. Use Quora 5k and SciDocs10k-trunc1536 as pressure workloads when validating
    the next scheduler change: Quora exercises small-vector-cover mismatches,
    while SciDocs10k catches long lexical tails.
-3. Sweep the dynamic stream row cap on Quora500 q0-q9 plus the 5k/10k pressure
-   guards. The current `256` cap is safe and selective, but the next evidence
-   step should compare `128`, `256`, `512`, and `1024` before turning stream
-   prefetch into a default scheduler win rather than only a guarded option.
+3. Prototype selectivity-aware stream prewarm. The scheduler should estimate
+   whether decoded query-active streams are narrow enough before materializing
+   large row lists, using decoded ref count, distinct label count, expected
+   unique rows, and projected prefetch range reads. The current evidence says
+   small Quora500 queries can benefit, while broad 5k/10k pressure queries
+   should stay on tail-driven prefetch until a more selective physical layout
+   or source scheduler exists.

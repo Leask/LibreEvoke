@@ -310,6 +310,15 @@ def parse_args() -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        '--index-source-union-stream-prefetch-row-cap',
+        type=int,
+        default=0,
+        help=(
+            'Optional BM25VC1 stream prefetch row cap override for '
+            'source_aware_verify. Use 0 for the built-in dynamic cap.'
+        ),
+    )
+    parser.add_argument(
         '--index-fused-upper-mode',
         choices=(
             'row-exact',
@@ -3742,7 +3751,8 @@ def run_sql(
                                 %s::real,
                                 %s::real,
                                 %s::real,
-                                %s::text
+                                %s::text,
+                                %s::int8
                             )
                             ORDER BY rank
                             """,
@@ -3759,6 +3769,7 @@ def run_sql(
                                 args.index_source_union_max_multiplier,
                                 args.index_source_union_growth,
                                 args.index_source_union_scheduler,
+                                args.index_source_union_stream_prefetch_row_cap,
                             ),
                         )
                         last_source_union_rows = cur.fetchall()
@@ -3789,7 +3800,8 @@ def run_sql(
                             %s::real,
                             %s::real,
                             %s::real,
-                            %s::text
+                            %s::text,
+                            %s::int8
                         )
                         ORDER BY rank
                         """,
@@ -3806,6 +3818,7 @@ def run_sql(
                             args.index_source_union_max_multiplier,
                             args.index_source_union_growth,
                             args.index_source_union_scheduler,
+                            args.index_source_union_stream_prefetch_row_cap,
                         ),
                     )
                     last_source_union_rows = cur.fetchall()
@@ -4006,7 +4019,8 @@ def run_sql(
                             %s::real,
                             %s::real,
                             %s::real,
-                            %s::text
+                            %s::text,
+                            %s::int8
                         )
                         """,
                         (
@@ -4022,6 +4036,7 @@ def run_sql(
                             args.index_source_union_max_multiplier,
                             args.index_source_union_growth,
                             args.index_source_union_scheduler,
+                            args.index_source_union_stream_prefetch_row_cap,
                         ),
                     )
                     source_union_explain = cur.fetchone()
@@ -4046,7 +4061,8 @@ def run_sql(
                         %s::real,
                         %s::real,
                         %s::real,
-                        %s::text
+                        %s::text,
+                        %s::int8
                     )
                     """,
                     (
@@ -4062,6 +4078,7 @@ def run_sql(
                         args.index_source_union_max_multiplier,
                         args.index_source_union_growth,
                         args.index_source_union_scheduler,
+                        args.index_source_union_stream_prefetch_row_cap,
                     ),
                 )
                 source_union_explain = cur.fetchone()
@@ -4335,6 +4352,11 @@ def main() -> int:
         raise ValueError('--index-fused-family-buckets must be positive')
     if args.index_fused_topn <= 0:
         raise ValueError('--index-fused-topn must be positive')
+    if args.index_source_union_stream_prefetch_row_cap < 0:
+        raise ValueError(
+            '--index-source-union-stream-prefetch-row-cap must be '
+            'non-negative'
+        )
     if args.index_source_union_diagnostic and not args.shard_forest_metadata:
         raise ValueError(
             '--index-source-union-diagnostic requires '
@@ -4483,6 +4505,9 @@ def main() -> int:
             'index_source_union_growth': args.index_source_union_growth,
             'index_source_union_scheduler': (
                 args.index_source_union_scheduler
+            ),
+            'index_source_union_stream_prefetch_row_cap': (
+                args.index_source_union_stream_prefetch_row_cap
             ),
             'index_fused_upper_mode': args.index_fused_upper_mode,
             'index_fused_family_buckets': args.index_fused_family_buckets,

@@ -2109,6 +2109,14 @@ certificate source.
   not a scoring shortcut: final ranking still uses the existing exact
   score-source path, and the scheduler falls back to the older tail prefetch
   behavior when the stream source is missing or exceeds the current safety cap.
+- The cap sweep shows that `BM25VC1` should stay opportunistic. Quora500 can
+  use a moderate cap to materialize all query-active stream rows, but the
+  Quora5k and SciDocs10k pressure queries often expand to thousands of rows.
+  A larger global cap can make some pressure queries prefetch, but it also
+  shifts work into broad materialization and range prefetch. The next design
+  step is therefore not "raise the cap"; it is a selectivity-aware stream
+  scheduler that only materializes compressed streams when decoded label/ref
+  telemetry predicts a small, locality-friendly row set.
 
 ## Open Questions
 

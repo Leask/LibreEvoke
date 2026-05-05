@@ -80,6 +80,15 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument('--query-limit', type=int, default=25)
     parser.add_argument(
+        '--stream-row-cap',
+        type=int,
+        default=0,
+        help=(
+            'Optional BM25VC1 stream prefetch row cap override. Use 0 for '
+            'the built-in dynamic cap.'
+        ),
+    )
+    parser.add_argument(
         '--scheduler',
         choices=(
             'source_aware_verify',
@@ -128,6 +137,8 @@ def parse_args() -> argparse.Namespace:
     args = parser.parse_args()
     if args.query_limit <= 0:
         raise ValueError('--query-limit must be positive')
+    if args.stream_row_cap < 0:
+        raise ValueError('--stream-row-cap must be non-negative')
     if args.query_indices is None:
         args.query_indices = (
             '0' if args.query_limit == 1 else f'0-{args.query_limit - 1}'
@@ -259,6 +270,8 @@ def run_case(
             '--index-source-union-full-vector-rerank',
             '--index-source-union-scheduler',
             args.scheduler,
+            '--index-source-union-stream-prefetch-row-cap',
+            str(args.stream_row_cap),
             '--fixture-docs',
             str(case.docs_path),
             '--fixture-queries',
@@ -326,6 +339,15 @@ def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
                     result['summary'].get('all_full_oracle_exact')
                 ),
                 'stop_reasons': result['summary'].get('stop_reasons'),
+                'mean_ms': result['summary'].get('mean_ms'),
+                'mean_score_source_setup_ms': (
+                    result['summary'].get('mean_score_source_setup_ms')
+                ),
+                'mean_score_source_lexical_decode_ms': (
+                    result['summary'].get(
+                        'mean_score_source_lexical_decode_ms'
+                    )
+                ),
                 'mean_actual_source_prefix_sum': (
                     result['summary'].get('mean_actual_source_prefix_sum')
                 ),
@@ -666,6 +688,7 @@ def main() -> int:
         'query_indices': args.query_indices,
         'query_limit': args.query_limit,
         'scheduler': args.scheduler,
+        'stream_row_cap': args.stream_row_cap,
         'require_stream_decode': args.require_stream_decode,
         'require_stream_prefetch': args.require_stream_prefetch,
         'summary': summary,

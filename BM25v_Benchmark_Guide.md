@@ -1774,6 +1774,19 @@ Recommended deliverables:
      vector-upper prefetch path. This is a diagnostic scheduler variant for
      apples-to-apples stream-prewarm comparison in the same installed build,
      not a separate product path.
+108. `BM25VC1` stream cap sweep: the source-union SQL API and benchmark harness
+     now expose `stream_prefetch_row_cap` for diagnostic cap sweeps. Use `0`
+     for the built-in dynamic cap, or pass a positive row cap through
+     `scripts/benchmark_bm25v_stream_cap_sweep.py`. On the local Mac smoke,
+     Quora500 q0-q9 remained exact/full-oracle exact at cap `128` and `512`;
+     cap `512` enabled true stream materialized prefetch for all ten queries
+     with no over-cap fallback. The pressure guard is the important negative
+     result: Quora5k and SciDocs10k-trunc1536 q11/q22 stayed exact at cap
+     `512`, but both were still over-cap. Cap `4096` made Quora5k prefetch,
+     but with about `3592` mean materialized rows and about `3.6ms` prefetch
+     time, while SciDocs10k still stayed over-cap. This rejects a simple wider
+     default cap and points the next scheduler step toward selectivity-aware
+     stream prewarm.
 
 The first benchmark should prove:
 

@@ -780,7 +780,8 @@ CREATE FUNCTION psql_bm25s_bm25v_index_query_source_union(
     initial_multiplier real DEFAULT 1.0,
     max_multiplier real DEFAULT 16.0,
     growth real DEFAULT 2.0,
-    scheduler text DEFAULT 'adaptive_stable'
+    scheduler text DEFAULT 'adaptive_stable',
+    stream_prefetch_row_cap int8 DEFAULT 0
 )
 RETURNS TABLE(
     doc_id int8,
@@ -804,7 +805,8 @@ CREATE FUNCTION psql_bm25s_bm25v_index_query_source_union_explain(
     initial_multiplier real DEFAULT 1.0,
     max_multiplier real DEFAULT 16.0,
     growth real DEFAULT 2.0,
-    scheduler text DEFAULT 'adaptive_stable'
+    scheduler text DEFAULT 'adaptive_stable',
+    stream_prefetch_row_cap int8 DEFAULT 0
 )
 RETURNS TABLE(
     generation_id int8,

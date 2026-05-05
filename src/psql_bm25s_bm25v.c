@@ -810,6 +810,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
     float max_multiplier,
     float growth,
     psql_bm25s_bm25v_source_union_scheduler scheduler,
+    uint64_t stream_prefetch_row_cap_override,
     bool collect_timing,
     uint32 *payload_page_count_out
 );
@@ -15730,6 +15731,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
     float max_multiplier,
     float growth,
     psql_bm25s_bm25v_source_union_scheduler scheduler,
+    uint64_t stream_prefetch_row_cap_override,
     bool collect_timing,
     uint32 *payload_page_count_out
 )
@@ -15900,7 +15902,11 @@ psql_bm25s_bm25v_index_query_source_union_result(
     );
     if (source_aware_stream_prewarm)
     {
-        if (bm25_materialized_source_prefix >
+        if (stream_prefetch_row_cap_override > 0)
+        {
+            stream_prefetch_row_cap = stream_prefetch_row_cap_override;
+        }
+        else if (bm25_materialized_source_prefix >
             PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_STREAM_PREFETCH_MAX_ROWS / 4)
         {
             stream_prefetch_row_cap =
@@ -17271,12 +17277,24 @@ psql_bm25s_bm25v_index_query_source_union(PG_FUNCTION_ARGS)
         float4 initial_multiplier = PG_GETARG_FLOAT4(9);
         float4 max_multiplier = PG_GETARG_FLOAT4(10);
         float4 growth = PG_GETARG_FLOAT4(11);
+        int64 stream_prefetch_row_cap_arg = (
+            PG_NARGS() > 13 && !PG_ARGISNULL(13) ?
+            PG_GETARG_INT64(13) :
+            0
+        );
         const char *scheduler_name = (
             PG_NARGS() > 12 && !PG_ARGISNULL(12) ?
             text_to_cstring(PG_GETARG_TEXT_PP(12)) :
             "adaptive_stable"
         );
 
+        if (stream_prefetch_row_cap_arg < 0)
+        {
+            ereport(
+                ERROR,
+                (errmsg("stream_prefetch_row_cap must be non-negative"))
+            );
+        }
         funcctx = SRF_FIRSTCALL_INIT();
         oldcontext = MemoryContextSwitchTo(funcctx->multi_call_memory_ctx);
         result = psql_bm25s_bm25v_index_query_source_union_result(
@@ -17293,6 +17311,7 @@ psql_bm25s_bm25v_index_query_source_union(PG_FUNCTION_ARGS)
             max_multiplier,
             growth,
             psql_bm25s_bm25v_source_union_scheduler_parse(scheduler_name),
+            (uint64_t) stream_prefetch_row_cap_arg,
             false,
             NULL
         );
@@ -17364,6 +17383,11 @@ psql_bm25s_bm25v_index_query_source_union_explain(PG_FUNCTION_ARGS)
         float4 initial_multiplier = PG_GETARG_FLOAT4(9);
         float4 max_multiplier = PG_GETARG_FLOAT4(10);
         float4 growth = PG_GETARG_FLOAT4(11);
+        int64 stream_prefetch_row_cap_arg = (
+            PG_NARGS() > 13 && !PG_ARGISNULL(13) ?
+            PG_GETARG_INT64(13) :
+            0
+        );
         const char *scheduler_name = (
             PG_NARGS() > 12 && !PG_ARGISNULL(12) ?
             text_to_cstring(PG_GETARG_TEXT_PP(12)) :
@@ -17372,6 +17396,13 @@ psql_bm25s_bm25v_index_query_source_union_explain(PG_FUNCTION_ARGS)
         uint32 payload_page_count = 0;
         psql_bm25s_bm25v_source_union_result *result;
 
+        if (stream_prefetch_row_cap_arg < 0)
+        {
+            ereport(
+                ERROR,
+                (errmsg("stream_prefetch_row_cap must be non-negative"))
+            );
+        }
         funcctx = SRF_FIRSTCALL_INIT();
         oldcontext = MemoryContextSwitchTo(funcctx->multi_call_memory_ctx);
         result = psql_bm25s_bm25v_index_query_source_union_result(
@@ -17388,6 +17419,7 @@ psql_bm25s_bm25v_index_query_source_union_explain(PG_FUNCTION_ARGS)
             max_multiplier,
             growth,
             psql_bm25s_bm25v_source_union_scheduler_parse(scheduler_name),
+            (uint64_t) stream_prefetch_row_cap_arg,
             true,
             &payload_page_count
         );
