@@ -7565,6 +7565,7 @@ psql_bm25s_bm25v_decode_field_term_block_stream_query_stats(
     psql_bm25s_bm25v_row_upper_prefetch_stats *vector_upper_prefetch_stats,
     uint64_t prefetch_max_rows,
     bool prefetch_vector_upper,
+    bool force_prefetch_cap,
     bool collect_timing
 )
 {
@@ -7826,6 +7827,27 @@ psql_bm25s_bm25v_decode_field_term_block_stream_query_stats(
         stats->matched_label_count++;
         stats->block_ref_count += record_block_ref_count;
         stats->decoded_stream_bytes += stream_bytes;
+        if (prefetch_rows_enabled && !force_prefetch_cap)
+        {
+            uint64_t block_ref_cap = Max(
+                UINT64_C(64),
+                prefetch_max_rows / 2
+            );
+
+            if (stats->block_ref_count > block_ref_cap)
+            {
+                stats->prefetch_over_cap = 1;
+                stats->prefetch_row_count = prefetch_row_count;
+                prefetch_rows_enabled = false;
+                if (prefetch_rows != NULL)
+                {
+                    pfree(prefetch_rows);
+                    prefetch_rows = NULL;
+                }
+                prefetch_row_count = 0;
+                prefetch_row_capacity = 0;
+            }
+        }
         if (stream_bytes > 0)
         {
             uint64_t stream_global_offset;
@@ -16000,6 +16022,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
                 &vector_upper_prefetch_stats,
                 stream_prefetch_row_cap,
                 true,
+                stream_prefetch_row_cap_override > 0,
                 collect_timing
             );
     }

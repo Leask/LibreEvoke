@@ -851,6 +851,19 @@ Completed:
   path; SciDocs10k still exceeds the cap. The practical conclusion is to keep
   the default dynamic cap conservative and make the next scheduler step
   selectivity-aware, not simply wider.
+- Add the first selectivity-aware stream gate for the built-in dynamic cap.
+  The gate uses decoded block-ref breadth as an early signal: when the
+  query-active stream is already broad relative to the current dynamic row
+  cap, it marks the stream path over-cap, skips materializing the row list, and
+  falls back to the tail-driven prefetch path. Explicit
+  `stream_prefetch_row_cap > 0` remains a force override for diagnostics. Local
+  pressure smoke on Quora5k and SciDocs10k-trunc1536 q11 stayed
+  exact/full-oracle exact with the default cap, decoded the streams, but kept
+  `stream_rows=0` for the broad stream path; Quora500 q0-q9 stayed
+  exact/full-oracle exact and still exercises opportunistic stream prefetch
+  (`prefetched=0.4`, `over_cap=0.6`, `row_cap=256`). A forced cap `4096`
+  Quora5k q11 smoke still materializes the broad stream, proving the override
+  remains useful for experiments.
 
 Validation note:
 
@@ -868,10 +881,9 @@ Next:
 2. Use Quora 5k and SciDocs10k-trunc1536 as pressure workloads when validating
    the next scheduler change: Quora exercises small-vector-cover mismatches,
    while SciDocs10k catches long lexical tails.
-3. Prototype selectivity-aware stream prewarm. The scheduler should estimate
-   whether decoded query-active streams are narrow enough before materializing
-   large row lists, using decoded ref count, distinct label count, expected
-   unique rows, and projected prefetch range reads. The current evidence says
-   small Quora500 queries can benefit, while broad 5k/10k pressure queries
-   should stay on tail-driven prefetch until a more selective physical layout
-   or source scheduler exists.
+3. Refine the selectivity gate with a real cost model. The current first-pass
+   block-ref breadth gate protects broad streams, but it is intentionally
+   conservative. The next useful step is to compare decoded refs, distinct
+   labels, projected unique rows, and projected range reads against measured
+   prefetch time, then choose a gate that keeps Quora500-like wins while
+   avoiding broad 5k/10k materialization.

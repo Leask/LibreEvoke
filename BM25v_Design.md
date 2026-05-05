@@ -2117,6 +2117,11 @@ certificate source.
   step is therefore not "raise the cap"; it is a selectivity-aware stream
   scheduler that only materializes compressed streams when decoded label/ref
   telemetry predicts a small, locality-friendly row set.
+- The first selectivity gate now implements that direction for the built-in
+  dynamic cap. It uses decoded block-ref breadth as a conservative early
+  signal and skips row-list materialization when the stream is broad. Explicit
+  cap overrides remain forceful diagnostics. This keeps the safe default path
+  narrow while preserving the ability to measure broad stream prefetch costs.
 
 ## Open Questions
 

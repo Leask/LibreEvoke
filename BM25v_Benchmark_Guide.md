@@ -1787,6 +1787,17 @@ Recommended deliverables:
      time, while SciDocs10k still stayed over-cap. This rejects a simple wider
      default cap and points the next scheduler step toward selectivity-aware
      stream prewarm.
+109. Selectivity-aware dynamic stream gate: the built-in dynamic cap now uses
+     decoded block-ref breadth as an early over-cap signal before it
+     materializes a large row list. Explicit `stream_prefetch_row_cap > 0`
+     still forces materialized prefetch for diagnostics. Local default-cap
+     pressure smoke on Quora5k and SciDocs10k-trunc1536 q11 stayed
+     exact/full-oracle exact, decoded the streams, but skipped broad stream
+     materialization (`stream_rows=0`, `stream_over_cap=1.0`). Quora500 q0-q9
+     stayed exact/full-oracle exact and still exercises opportunistic stream
+     prefetch (`prefetched=0.4`, `over_cap=0.6`). A forced Quora5k q11 cap
+     `4096` run still materialized about `3514` stream rows, confirming the
+     diagnostic override is preserved.
 
 The first benchmark should prove:
 
