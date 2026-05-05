@@ -956,6 +956,19 @@ Completed:
   a positive prototype, not a default replacement yet; the next review should
   confirm the classifier threshold on more datasets before folding it into the
   primary scheduler.
+- Repeat the full q0-q24 pressure guard under a load-gated local Mac run. The
+  rerun used `source_aware_verify_exact_eval`, `stream_row_cap=0`, and
+  `max_load1=24` on a 24-core machine. Quora5k stayed exact/full-oracle exact
+  with mean latency about `2.83ms` and mean stream decode about `0.063ms`.
+  SciDocs10k-trunc1536 stayed exact/full-oracle exact with mean latency about
+  `3.31ms` and mean stream decode about `0.142ms`. Against the current
+  `source_aware_verify` baseline JSONs, this repeat is about `7.9%` slower on
+  Quora latency but about `15.6%` faster on Quora stream decode; it is about
+  `34.4%` faster on SciDocs latency and about `12.7%` faster on SciDocs stream
+  decode. The useful conclusion is narrow: correctness is stable and the
+  SciDocs exact-eval-heavy win repeats, but Quora latency is noisy enough that
+  this scheduler should remain opt-in until another quiet repeat or another
+  pressure dataset confirms the threshold.
 
 Validation note:
 
@@ -991,6 +1004,6 @@ Next:
    partial stream materialization unless it wins on all three classes and the
    full q0-q24 pressure wrapper remains exact.
 6. Treat `source_aware_verify_exact_eval` as the next candidate scheduler to
-   review. It is green on Quora5k and SciDocs10k q0-q24, but should stay opt-in
-   until the threshold is checked across another pressure dataset or a noisier
-   repeated run.
+   review. It is green on Quora5k and SciDocs10k q0-q24, including one noisy
+   repeated run, but should stay opt-in until the threshold is checked across
+   another pressure dataset or at least one quieter repeat.

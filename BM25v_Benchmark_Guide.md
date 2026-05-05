@@ -1884,6 +1884,19 @@ Recommended deliverables:
      versus the previous `5.06ms` baseline. The result is a positive scheduler
      prototype, but it should remain opt-in until the classifier threshold is
      tested across another dataset or repeated under lower system noise.
+118. Exact-eval-heavy repeat guard: a second full q0-q24 pressure pass used
+     `source_aware_verify_exact_eval`, `stream_row_cap=0`, and `max_load1=24`
+     on the local 24-core Mac. Quora5k remained exact/full-oracle exact with
+     mean latency about `2.83ms` and stream decode about `0.063ms`; this is
+     about `7.9%` slower than the current baseline latency but about `15.6%`
+     faster on stream decode, so treat Quora latency as noisy in this run.
+     SciDocs10k-trunc1536 remained exact/full-oracle exact with mean latency
+     about `3.31ms` and stream decode about `0.142ms`; this is about `34.4%`
+     faster than the current baseline latency and about `12.7%` faster on
+     stream decode. This confirms the SciDocs exact-eval-heavy gain is
+     repeatable, but it is still not enough evidence to make the prototype the
+     default scheduler without another quiet repeat or another pressure
+     dataset.
 
 The first benchmark should prove:
 
