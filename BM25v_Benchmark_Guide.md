@@ -1798,6 +1798,15 @@ Recommended deliverables:
      prefetch (`prefetched=0.4`, `over_cap=0.6`). A forced Quora5k q11 cap
      `4096` run still materialized about `3514` stream rows, confirming the
      diagnostic override is preserved.
+110. Three-factor dynamic stream budget: the gate is now expressed as a small
+     cost model over decoded block refs, compressed stream bytes, and matched
+     query labels. The budgets derive from the active dynamic row cap, so the
+     default path can stay conservative while explicit cap overrides remain
+     forceful. Local Mac validation kept Quora500 q0-q9 exact/full-oracle exact
+     with opportunistic materialized prefetch still active
+     (`prefetched=0.4`, `over_cap=0.6`), and kept Quora5k plus
+     SciDocs10k-trunc1536 q11 exact/full-oracle exact while skipping broad
+     materialization (`stream_rows=0`, `over_cap=1.0`).
 
 The first benchmark should prove:
 

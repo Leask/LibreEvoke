@@ -864,6 +864,16 @@ Completed:
   (`prefetched=0.4`, `over_cap=0.6`, `row_cap=256`). A forced cap `4096`
   Quora5k q11 smoke still materializes the broad stream, proving the override
   remains useful for experiments.
+- Refine the selectivity gate into an explicit three-factor budget model. The
+  dynamic path now treats a compressed stream as too broad when any of decoded
+  block refs, compressed stream bytes, or matched label count exceeds a budget
+  derived from the dynamic row cap. This keeps the rule explainable: block refs
+  estimate decode/range work, bytes estimate compressed payload traffic, and
+  matched labels estimate fanout. Local Mac smoke stayed exact/full-oracle
+  exact: Quora500 q0-q9 still materializes opportunistic streams
+  (`prefetched=0.4`, `over_cap=0.6`), while Quora5k and
+  SciDocs10k-trunc1536 q11 both decode their streams but skip materialization
+  (`stream_rows=0`, `over_cap=1.0`).
 
 Validation note:
 
@@ -881,9 +891,8 @@ Next:
 2. Use Quora 5k and SciDocs10k-trunc1536 as pressure workloads when validating
    the next scheduler change: Quora exercises small-vector-cover mismatches,
    while SciDocs10k catches long lexical tails.
-3. Refine the selectivity gate with a real cost model. The current first-pass
-   block-ref breadth gate protects broad streams, but it is intentionally
-   conservative. The next useful step is to compare decoded refs, distinct
-   labels, projected unique rows, and projected range reads against measured
-   prefetch time, then choose a gate that keeps Quora500-like wins while
-   avoiding broad 5k/10k materialization.
+3. Tune the budget model with wider coverage. The current row-cap-derived
+   budgets are safe on the existing Quora500 and q11 pressure smoke, but the
+   next useful evidence is a broader q0-q24 pass over Quora5k and
+   SciDocs10k-trunc1536. That should identify whether the bytes/label budgets
+   can be relaxed without reintroducing broad materialization.

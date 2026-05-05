@@ -125,6 +125,16 @@ PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_source_union_explain);
     UINT64_C(4096)
 #define PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_STREAM_PREFETCH_SEEN_SLOTS \
     UINT64_C(8192)
+#define PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_STREAM_DYNAMIC_MIN_BLOCK_REFS \
+    UINT64_C(64)
+#define PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_STREAM_DYNAMIC_ROW_BYTES \
+    UINT64_C(8)
+#define PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_STREAM_DYNAMIC_MIN_BYTES \
+    UINT64_C(2048)
+#define PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_STREAM_DYNAMIC_MIN_LABELS \
+    UINT64_C(16)
+#define PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_STREAM_DYNAMIC_ROWS_PER_LABEL \
+    UINT64_C(16)
 #define PSQL_BM25S_BM25V_FULL_VECTOR_MAGIC "BM25VV1"
 #define PSQL_BM25S_BM25V_FULL_VECTOR_HEADER_BYTES UINT32_C(88)
 #define PSQL_BM25S_BM25V_FULL_VECTOR_VERSION UINT32_C(1)
@@ -720,6 +730,37 @@ typedef struct psql_bm25s_bm25v_field_term_block_stream_stats
     uint64_t prefetch_over_cap;
     double decode_ms;
 } psql_bm25s_bm25v_field_term_block_stream_stats;
+
+static bool
+psql_bm25s_bm25v_stream_dynamic_budget_exceeded(
+    const psql_bm25s_bm25v_field_term_block_stream_stats *stats,
+    uint64_t prefetch_max_rows
+)
+{
+    uint64_t block_ref_cap;
+    uint64_t byte_cap;
+    uint64_t label_cap;
+
+    block_ref_cap = Max(
+        PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_STREAM_DYNAMIC_MIN_BLOCK_REFS,
+        prefetch_max_rows / 2
+    );
+    byte_cap = Max(
+        PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_STREAM_DYNAMIC_MIN_BYTES,
+        prefetch_max_rows *
+            PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_STREAM_DYNAMIC_ROW_BYTES
+    );
+    label_cap = Max(
+        PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_STREAM_DYNAMIC_MIN_LABELS,
+        prefetch_max_rows /
+            PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_STREAM_DYNAMIC_ROWS_PER_LABEL
+    );
+
+    return
+        stats->block_ref_count > block_ref_cap ||
+        stats->decoded_stream_bytes > byte_cap ||
+        stats->matched_label_count > label_cap;
+}
 
 static void
 psql_bm25s_bm25v_row_list_append(
@@ -7829,12 +7870,9 @@ psql_bm25s_bm25v_decode_field_term_block_stream_query_stats(
         stats->decoded_stream_bytes += stream_bytes;
         if (prefetch_rows_enabled && !force_prefetch_cap)
         {
-            uint64_t block_ref_cap = Max(
-                UINT64_C(64),
-                prefetch_max_rows / 2
-            );
-
-            if (stats->block_ref_count > block_ref_cap)
+            if (psql_bm25s_bm25v_stream_dynamic_budget_exceeded(
+                    stats,
+                    prefetch_max_rows))
             {
                 stats->prefetch_over_cap = 1;
                 stats->prefetch_row_count = prefetch_row_count;

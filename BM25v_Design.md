@@ -2122,6 +2122,13 @@ certificate source.
   signal and skips row-list materialization when the stream is broad. Explicit
   cap overrides remain forceful diagnostics. This keeps the safe default path
   narrow while preserving the ability to measure broad stream prefetch costs.
+- The gate is now a three-factor budget rather than a single magic threshold.
+  Decoded block refs estimate downstream range/read work, compressed stream
+  bytes estimate payload traffic, and matched labels estimate fanout. All three
+  budgets derive from the active dynamic row cap. This keeps BM25VC1 prewarm
+  opportunistic: narrow query-active streams can help the source-aware
+  scheduler, but broad streams fall back to the existing tail prefetch path
+  before materializing thousands of candidate rows.
 
 ## Open Questions
 
