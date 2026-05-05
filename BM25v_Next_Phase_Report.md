@@ -995,6 +995,18 @@ Completed:
   source-aware stop. A FiQA5k q22 non-interference guard stayed
   exact/full-oracle exact, averaged about `2.60ms`, and kept the ordinary
   `source_aware_vector_bm25_bound_verified` stop reason.
+- Run the folded primary scheduler through the full q0-q24 pressure guard.
+  With `source_aware_verify` directly, Quora5k stayed exact/full-oracle exact
+  with mean latency about `2.37ms`, and all queries remained ordinary
+  source-aware stops, so the classifier did not perturb Quora. SciDocs10k-
+  trunc1536 also stayed exact/full-oracle exact with the expected five
+  `source_aware_exact_eval_bm25_bound_verified` stops. The raw SciDocs mean was
+  about `4.41ms`, but that was dominated by one q12 outlier at about `31.17ms`;
+  a targeted q12 rerun measured about `3.12ms` with identical exactness. Using
+  the q12 rerun value, the adjusted full SciDocs mean is about `3.29ms`
+  (`2.98ms` median), which is consistent with the previous exact-eval alias
+  runs and remains materially faster than the old `source_aware_verify`
+  baseline around `5.06ms`.
 
 Validation note:
 
@@ -1030,9 +1042,10 @@ Next:
    partial stream materialization unless it wins on all three classes and the
    full q0-q24 pressure wrapper remains exact.
 6. The primary `source_aware_verify` fold-in is now locally validated on the
-   targeted SciDocs exact-eval-heavy guard plus FiQA q22 non-interference
-   smoke. The next broad guard should be full q0-q24 on Quora5k and
-   SciDocs10k-trunc1536 using `source_aware_verify` directly, not the alias.
+   targeted SciDocs exact-eval-heavy guard, FiQA q22 non-interference smoke,
+   and full q0-q24 Quora/SciDocs pressure guard. The next broad comparison
+   should use another quiet repeat or a larger pressure fixture, not the
+   `source_aware_verify_exact_eval` alias.
 7. The remaining performance work is no longer broad stream materialization.
    Attack the exact score evaluation count directly for SciDocs exact-eval-heavy
    targets, or add a more selective field/term-aware source that tightens the

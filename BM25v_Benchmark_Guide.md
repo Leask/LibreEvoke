@@ -1921,6 +1921,17 @@ Recommended deliverables:
      averaging about `2.60ms`. The next broad validation should run full q0-q24
      on Quora5k and SciDocs10k-trunc1536 using `source_aware_verify` directly,
      not the alias.
+121. Primary scheduler full pressure guard: `source_aware_verify` q0-q24 now
+     passes exact/full-oracle exact on both Quora5k and SciDocs10k-trunc1536
+     after the fold-in. Quora5k averages about `2.37ms` and keeps all queries
+     on ordinary source-aware stop reasons, so the classifier does not perturb
+     that workload. SciDocs10k-trunc1536 reports the expected five exact-eval
+     stop reasons. Its raw mean was about `4.41ms`, but one q12 outlier at
+     about `31.17ms` dominated the mean; a targeted q12 rerun measured about
+     `3.12ms` with the same exactness and telemetry. Replacing that outlier
+     gives an adjusted SciDocs mean of about `3.29ms` with median about
+     `2.98ms`, consistent with the earlier exact-eval alias runs and still
+     materially better than the old source-aware baseline around `5.06ms`.
 
 The first benchmark should prove:
 
