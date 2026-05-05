@@ -910,6 +910,19 @@ Completed:
   summaries, computes baseline deltas, and can summarize existing per-case
   outputs with `--case-output CASE=PATH` so report generation does not require
   rerunning long SciDocs jobs.
+- Test a bounded partial-stream materialization idea and reject it as the next
+  default direction. A diagnostic variant that kept partial `BM25VC1` rows
+  after over-cap remained exact on small smoke, but Quora5k q0/q2/q10/q18 was
+  slower than the clean source-aware path (`2.71ms` versus `2.58ms`), and
+  SciDocs10k q2 spent more than a minute in the representative harness before
+  the run was stopped. The useful conclusion is to keep broad streams as
+  telemetry/fallback signals, not to partially materialize them blindly.
+- Add `scripts/analyze_bm25v_pressure_outputs.py` to rank pressure outputs by
+  slowest query, stream-pressure score, and exact score evaluations. The
+  current q0-q24 artefacts show different worst cases for each axis: SciDocs
+  q5 is slowest, SciDocs q14 is stream-pressure-heavy, and SciDocs q11 has the
+  most exact score evaluations. This points the next design toward
+  query-class/source-aware scheduling rather than a single stream cap.
 
 Validation note:
 
@@ -938,3 +951,7 @@ Next:
    full SciDocs10k q0-q24 pass is now green; the next automation target is to
    keep this pressure report reproducible while testing more selective
    query-active stream sources.
+5. Use the pressure analyzer before changing the C scheduler. Optimize against
+   the separate query classes it exposes: latency-heavy, stream-pressure-heavy,
+   and exact-evaluation-heavy. Do not promote broad partial stream
+   materialization unless it wins on all three classes.

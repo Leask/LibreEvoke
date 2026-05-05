@@ -1850,6 +1850,15 @@ Recommended deliverables:
      existing per-case outputs via `--case-output CASE=PATH`, which makes long
      runs and report generation separate steps. This is now the preferred
      wrapper for full q0-q24 pressure checks and baseline-delta reports.
+115. Pressure-output analyzer:
+     `scripts/analyze_bm25v_pressure_outputs.py` summarizes existing per-query
+     pressure outputs and ranks the slowest queries, highest stream-pressure
+     queries, and highest exact-score-evaluation queries. On the current
+     Quora5k plus SciDocs10k q0-q24 run, SciDocs q5 is the slowest query,
+     SciDocs q14 has the highest stream refs/bytes, and SciDocs q11 has the
+     highest exact score evaluations. This separation is important: the next
+     optimization should be query-class/source aware, not a single wider
+     stream materialization cap.
 
 The first benchmark should prove:
 
