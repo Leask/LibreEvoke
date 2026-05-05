@@ -157,6 +157,8 @@ PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_source_union_explain);
     UINT64_C(20)
 #define PSQL_BM25S_BM25V_SOURCE_UNION_LEXICAL_BIASED_VERIFY_VECTOR_MULTIPLIER \
     2.0f
+#define PSQL_BM25S_BM25V_SOURCE_UNION_SOURCE_AWARE_VERIFY_VECTOR_MULTIPLIER \
+    1.0f
 #define PSQL_BM25S_BM25V_SOURCE_UNION_SOURCE_AWARE_HALF_VECTOR_MULTIPLIER \
     0.5f
 #define PSQL_BM25S_BM25V_ROW_UPPER_PREFETCH_BATCH UINT64_C(64)
@@ -16011,6 +16013,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
     uint64_t expansions = 0;
     float current_vector_multiplier;
     float current_bm25_multiplier;
+    float verify_vector_multiplier;
     float next_bm25_multiplier_override = 0.0f;
     const char *stop_reason = "adaptive_source_axis_max_budget";
     double vector_source_ms = 0.0;
@@ -16099,6 +16102,9 @@ psql_bm25s_bm25v_index_query_source_union_result(
         scheduler ==
             PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_VERIFY ||
         exact_eval_scheduler;
+    verify_vector_multiplier = source_aware_scheduler ?
+        PSQL_BM25S_BM25V_SOURCE_UNION_SOURCE_AWARE_VERIFY_VECTOR_MULTIPLIER :
+        PSQL_BM25S_BM25V_SOURCE_UNION_LEXICAL_BIASED_VERIFY_VECTOR_MULTIPLIER;
     verified_seed_scheduler = (
         scheduler ==
         PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_LEXICAL_BIASED_VERIFY ||
@@ -16339,7 +16345,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
     {
         uint64_t required_prefix = psql_bm25s_bm25v_source_prefix_count(
             k,
-            PSQL_BM25S_BM25V_SOURCE_UNION_LEXICAL_BIASED_VERIFY_VECTOR_MULTIPLIER,
+            verify_vector_multiplier,
             UINT64_MAX
         );
         uint64_t vector_probe_score_delta;
@@ -16381,7 +16387,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
             vector_order,
             psql_bm25s_bm25v_source_prefix_count(
                 k,
-                PSQL_BM25S_BM25V_SOURCE_UNION_LEXICAL_BIASED_VERIFY_VECTOR_MULTIPLIER,
+                verify_vector_multiplier,
                 vector_order_count
             ),
             bm25_order,
@@ -16664,7 +16670,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
                     uint64_t promoted_vector_prefix =
                         psql_bm25s_bm25v_source_prefix_count(
                             k,
-                            PSQL_BM25S_BM25V_SOURCE_UNION_LEXICAL_BIASED_VERIFY_VECTOR_MULTIPLIER,
+                            verify_vector_multiplier,
                             vector_order_count
                         );
                     uint64_t before_promoted_score_evaluations;
@@ -17026,7 +17032,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
                                 current_bm25_multiplier =
                                     ladder_bm25_multiplier;
                                 current_vector_multiplier =
-                                    PSQL_BM25S_BM25V_SOURCE_UNION_LEXICAL_BIASED_VERIFY_VECTOR_MULTIPLIER;
+                                    verify_vector_multiplier;
                                 next_bm25_multiplier_override = Min(
                                     current_bm25_multiplier + 1.0f,
                                     max_multiplier
@@ -17058,7 +17064,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
                             current_bm25_multiplier =
                                 promoted_bm25_multiplier;
                             current_vector_multiplier =
-                                PSQL_BM25S_BM25V_SOURCE_UNION_LEXICAL_BIASED_VERIFY_VECTOR_MULTIPLIER;
+                                verify_vector_multiplier;
                             next_bm25_multiplier_override = Min(
                                 current_bm25_multiplier + 1.0f,
                                 max_multiplier
@@ -17079,7 +17085,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
                 else
                 {
                     current_vector_multiplier =
-                        PSQL_BM25S_BM25V_SOURCE_UNION_LEXICAL_BIASED_VERIFY_VECTOR_MULTIPLIER;
+                        verify_vector_multiplier;
                     next_bm25_multiplier_override = Min(
                         current_bm25_multiplier + 1.0f,
                         max_multiplier
@@ -17091,7 +17097,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
             else
             {
                 current_vector_multiplier =
-                    PSQL_BM25S_BM25V_SOURCE_UNION_LEXICAL_BIASED_VERIFY_VECTOR_MULTIPLIER;
+                    verify_vector_multiplier;
                 next_bm25_multiplier_override = Min(
                     current_bm25_multiplier + 1.0f,
                     max_multiplier

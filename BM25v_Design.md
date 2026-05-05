@@ -2164,6 +2164,13 @@ certificate source.
   some queries converge there with fewer exact score evaluations. The split
   uses only stream telemetry available before scoring, so it does not add a new
   scoring dependency or rely on post-hoc benchmark annotations.
+- Source-aware verification uses a smaller vector prefix than the historical
+  lexical-biased verifier. Lexical-biased verification keeps the conservative
+  `2x` vector prefix, while the primary source-aware path uses `1x` because
+  the BM25 tail certificate now carries the correctness burden for deeper
+  lexical rows. This reduces fixed exact-score pressure on ordinary
+  source-aware queries without changing the final exact rerank semantics; broad
+  guard results remain exact/full-oracle exact.
 
 ## Open Questions
 

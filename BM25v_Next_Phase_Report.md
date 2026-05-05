@@ -1075,3 +1075,12 @@ Next:
    SciDocs10k-trunc1536 q0-q24 guard stayed exact/full-oracle exact. Quora did
    not enter the exact-eval fallback; SciDocs mean exact score evaluations fell
    from the previous fold-in artifact's `42.28` to `39.52`.
+10. Trim source-aware vector verification from `2x` to `1x`, while leaving the
+    lexical-biased verifier at `2x`. This attacks the fixed verification cost
+    that every source-aware seed paid after the exact-eval work. The targeted
+    Quora q21 rerun and SciDocs q11/q14/q20 guard stayed exact/full-oracle
+    exact. The full Quora5k + SciDocs10k q0-q24 guard also stayed
+    exact/full-oracle exact. Mean exact score evaluations dropped to `29.52` on
+    Quora5k and `30.40` on SciDocs10k. The broad wall-clock latency remained
+    noisy, so this is best described as a scoring-pressure reduction rather
+    than a proven latency win.

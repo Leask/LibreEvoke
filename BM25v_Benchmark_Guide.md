@@ -1966,6 +1966,20 @@ Recommended deliverables:
      reasons. SciDocs10k reported `3` preverify stops, `1` exact-eval fallback,
      `2` promoted stops, and `19` ordinary source-aware stops; mean exact score
      evaluations fell from the previous fold-in artifact's `42.28` to `39.52`.
+124. Source-aware vector verification trim: the primary source-aware verifier
+     now uses a `1x` vector verification prefix while keeping the older `2x`
+     vector verifier for the historical lexical-biased path. This is an exact
+     score-pressure optimization, not a broad stream materialization change.
+     A targeted Quora5k q21 rerun stayed exact/full-oracle exact and reduced
+     exact score evaluations from `38` to `29`. SciDocs10k-trunc1536 q11/q14/q20
+     also stayed exact/full-oracle exact, reducing exact evaluations to
+     `50/28/39` from the previous `59/38/49` shape. The full Quora5k +
+     SciDocs10k-trunc1536 q0-q24 guard stayed exact/full-oracle exact on both
+     cases. Mean exact score evaluations dropped from `38.92` to `29.52` on
+     Quora5k and from `39.52` to `30.40` on SciDocs10k. End-to-end latency in
+     the broad run remained noisy and should not be used as the primary signal
+     for this change; internal phase timing stayed broadly similar while the
+     exact scoring pressure decreased.
 
 The first benchmark should prove:
 
