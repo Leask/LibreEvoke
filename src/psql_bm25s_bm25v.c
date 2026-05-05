@@ -153,6 +153,8 @@ PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_source_union_explain);
     2.0f
 #define PSQL_BM25S_BM25V_SOURCE_UNION_EXACT_EVAL_BM25_MULTIPLIER \
     4.0f
+#define PSQL_BM25S_BM25V_SOURCE_UNION_EXACT_EVAL_DIRECT_FALLBACK_MAX_LABELS \
+    UINT64_C(20)
 #define PSQL_BM25S_BM25V_SOURCE_UNION_LEXICAL_BIASED_VERIFY_VECTOR_MULTIPLIER \
     2.0f
 #define PSQL_BM25S_BM25V_SOURCE_UNION_SOURCE_AWARE_HALF_VECTOR_MULTIPLIER \
@@ -16021,6 +16023,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
     bool source_aware_stream_prewarm = false;
     bool exact_eval_scheduler = false;
     bool exact_eval_preverify_bm25 = false;
+    bool exact_eval_direct_fallback_bm25 = false;
     bool skip_adaptive_loop = false;
     bool vector_upper_stream_prefetched = false;
     float exact_eval_verify_bm25_multiplier = 0.0f;
@@ -16246,6 +16249,10 @@ psql_bm25s_bm25v_index_query_source_union_result(
         );
         exact_eval_preverify_bm25 =
             exact_eval_verify_bm25_multiplier > current_bm25_multiplier;
+        exact_eval_direct_fallback_bm25 =
+            exact_eval_preverify_bm25 &&
+            block_stream_stats.matched_label_count <=
+                PSQL_BM25S_BM25V_SOURCE_UNION_EXACT_EVAL_DIRECT_FALLBACK_MAX_LABELS;
     }
     use_exact_vector_source =
         score_source.lexical_row_query_count == 0 && vector_weight > 0.0f;
@@ -16638,7 +16645,9 @@ psql_bm25s_bm25v_index_query_source_union_result(
                  */
                 float promoted_bm25_multiplier = Min(
                     Max(
-                        current_bm25_multiplier + 1.0f,
+                        exact_eval_direct_fallback_bm25 ?
+                            exact_eval_verify_bm25_multiplier :
+                            current_bm25_multiplier + 1.0f,
                         PSQL_BM25S_BM25V_SOURCE_UNION_LEXICAL_BIASED_BM25_MULTIPLIER
                     ),
                     max_multiplier
@@ -16798,7 +16807,8 @@ psql_bm25s_bm25v_index_query_source_union_result(
                         {
                             bm25_bound_skippable_probes++;
                         }
-                        stop_reason =
+                        stop_reason = exact_eval_direct_fallback_bm25 ?
+                            "source_aware_exact_eval_fallback_bm25_bound_verified" :
                             "source_aware_promoted_vector_bm25_bound_verified";
                         vector_discarded_probe_score_evaluations +=
                             vector_probe_score_delta +

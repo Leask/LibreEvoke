@@ -2157,6 +2157,13 @@ certificate source.
   exact score evaluations on SciDocs10k queries where the `2x` lexical seed is
   already sufficient; unsafe cases still fall back to promoted/ladder/adaptive
   paths.
+- Preverify fallback is intentionally split. If the preverify seed fails on a
+  narrow exact-eval stream, the scheduler jumps directly to the `4x` fallback
+  certificate instead of paying for both a `3x` promoted probe and a later `4x`
+  ladder probe. Wider failures still try the `3x` promoted path first because
+  some queries converge there with fewer exact score evaluations. The split
+  uses only stream telemetry available before scoring, so it does not add a new
+  scoring dependency or rely on post-hoc benchmark annotations.
 
 ## Open Questions
 

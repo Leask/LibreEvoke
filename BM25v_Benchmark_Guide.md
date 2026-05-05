@@ -1950,6 +1950,22 @@ Recommended deliverables:
      iteration. FiQA5k q22 stayed exact/full-oracle exact on the ordinary
      source-aware path with about `2.08ms` mean latency and `39` exact score
      evaluations.
+123. Exact-eval fallback split: preverify failures now distinguish narrow
+     broad-stream tails from wider ordinary promoted cases using the matched
+     label telemetry available before scoring. Narrow exact-eval failures jump
+     directly to the `4x` fallback certificate, while wider failures still try
+     the cheaper `3x` promoted path. On SciDocs10k-trunc1536 q11/q20 this keeps
+     q20 on the promoted path (`49` exact evaluations) while moving q11 from
+     the ladder path to
+     `source_aware_exact_eval_fallback_bm25_bound_verified` (`59` exact
+     evaluations, fewer expansions). The 5-query q0/q8/q11/q20/q23 guard stayed
+     exact/full-oracle exact with mean latency about `3.07ms`; q0/q8/q23 kept
+     the preverify stop reason. A broader Quora5k plus SciDocs10k-trunc1536
+     q0-q24 guard also stayed exact/full-oracle exact. Quora5k did not trigger
+     the exact-eval fallback and stayed on ordinary/promoted/half-vector stop
+     reasons. SciDocs10k reported `3` preverify stops, `1` exact-eval fallback,
+     `2` promoted stops, and `19` ordinary source-aware stops; mean exact score
+     evaluations fell from the previous fold-in artifact's `42.28` to `39.52`.
 
 The first benchmark should prove:
 

@@ -1063,3 +1063,15 @@ Next:
    latency widened to about `3.88ms`, so this iteration should be judged mainly
    by the reduced score-evaluation count. FiQA5k q22 remained on the ordinary
    source-aware path and stayed exact/full-oracle exact.
+9. Split preverify fallback by available stream-label telemetry. The compact
+   proto signal was not reliable at classifier time because it is populated by
+   later tail-bound prefetch work. The working fallback gate uses the matched
+   label count that is already decoded by the stream classifier: narrow
+   exact-eval failures jump to the `4x` fallback certificate, while wider
+   failures still try the cheaper `3x` promoted path. This fixes the q11/q20
+   tradeoff: q11 now avoids the ladder path and stops at
+   `source_aware_exact_eval_fallback_bm25_bound_verified`; q20 keeps the
+   promoted path and `49` exact evaluations. The broader Quora5k +
+   SciDocs10k-trunc1536 q0-q24 guard stayed exact/full-oracle exact. Quora did
+   not enter the exact-eval fallback; SciDocs mean exact score evaluations fell
+   from the previous fold-in artifact's `42.28` to `39.52`.
