@@ -1,6 +1,6 @@
 # BM25v Tail-Compact Automation Plan
 
-Status: active plan, Stage 2 broad-projection rejected
+Status: active plan, Stage 2 tail-window reconstruction complete
 
 Branch: `bm25v`
 
@@ -32,8 +32,9 @@ stages to reach a clear engineering decision:
    reject it with benchmark evidence and keep `BM25VT1` diagnostic-only.
 
 Stage 2 is the main go/no-go point. Full query-label projection is now proven
-too broad, so the phase must not enter scheduler work until a tail-window
-filter or explicit tail-row export exists.
+too broad, while reconstructed BM25 prefix windows show that the needed rows
+are present inside that broad projection. The phase must not enter scheduler
+work until a tail-window filter or explicit tail-row export exists.
 
 ## Current Baseline
 
@@ -128,14 +129,17 @@ Current result:
 - q11 projects `9942` rows for `45` tail rows;
 - q14 projects `9913` rows for `20` tail rows;
 - q20 projects `9676` rows for `32` tail rows;
+- reconstructed BM25 prefix windows have full recall inside the projection:
+  q11 `40/40`, q14 `20/20`, and q20 `30/30`;
 - the source remains exact/full-oracle exact, but this projection shape cannot
-  be used as a scheduler source.
+  be used as a scheduler source because the extra rows still cover nearly the
+  full corpus.
 
 Revised next action:
 
-- add a diagnostic way to export or reconstruct the actual threatened BM25 tail
-  row set;
-- compare `BM25VT1` only against that row set;
+- add a diagnostic way to filter or export the actual threatened BM25 tail row
+  set from the scheduler rather than reconstructing it only in Python;
+- compare `BM25VT1` only against that filtered row set;
 - continue to Stage 3 only if the tail-window-filtered projection is selective.
 
 ## Stage 3: Guarded Scheduler Prototype

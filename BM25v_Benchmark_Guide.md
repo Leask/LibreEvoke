@@ -2099,6 +2099,14 @@ Recommended deliverables:
      shape into the scheduler. The next benchmarkable unit is a
      tail-window-filtered projection that uses exported or reconstructed
      threatened BM25 tail rows.
+137. Reconstructed tail-window projection check: the projection analyzer now
+     has an optional fixture reconstruction mode. On SciDocs10k-trunc1536
+     q11/q14/q20 it rebuilt the query segment order and compared full-label
+     `BM25VT1` projection with the reconstructed BM25 prefix window. Projection
+     tail recall was `1.0` for all three queries: q11 `40/40`, q14 `20/20`,
+     and q20 `30/30`. This keeps `BM25VT1` alive as a filtered helper
+     candidate, but still rejects broad projection because extras remained
+     near-corpus-sized.
 
 The first benchmark should prove:
 

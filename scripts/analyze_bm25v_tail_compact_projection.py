@@ -7,12 +7,19 @@ import argparse
 import json
 import statistics
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS_DIR = REPO_ROOT / 'scripts'
 DEFAULT_BUILD_DIR = Path('/tmp/psql_bm25s_bm25v_tail_compact_diag')
+
+sys.path.insert(0, str(SCRIPTS_DIR))
+
+import benchmark_bm25v_oracle as oracle  # noqa: E402
+import benchmark_bm25v_postgres_segment as pgseg  # noqa: E402
 
 
 def parse_args() -> argparse.Namespace:
@@ -25,6 +32,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--source-output', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--report', type=Path, required=True)
+    parser.add_argument('--fixture-docs', type=Path, default=None)
+    parser.add_argument('--fixture-queries', type=Path, default=None)
     parser.add_argument('--cc', default='cc')
     parser.add_argument(
         '--cflags',
@@ -76,6 +85,133 @@ def compile_diag(args: argparse.Namespace) -> Path:
             f'stderr:\n{completed.stderr}'
         )
     return binary
+
+
+def namespace_from_parameters(
+    parameters: dict[str, Any],
+) -> argparse.Namespace:
+    required_defaults = {
+        'dataset_mode': 'fixture-jsonl',
+        'docs': 10000,
+        'query_limit': 25,
+        'k': 10,
+        'levels': oracle.DEFAULT_QUANTIZED_VECTOR_LEVELS,
+        'generation_delta_docs': 0,
+        'segment_block_size': 256,
+        'segment_partition_mode': 'sequential',
+        'shard_forest_metadata': True,
+        'shard_forest_source': 'vector-hivf',
+        'shard_selector_config': '32x3x8',
+        'shard_hivf_config': '32x3x512',
+        'shard_forest_iterations': 1,
+        'shard_hivf_qbox': False,
+        'index_fused_diagnostic': False,
+        'index_source_union_diagnostic': True,
+        'index_source_union_pq_subvectors': 16,
+        'index_source_union_pq_centroids': 256,
+        'index_source_union_pq_iterations': 5,
+        'index_source_union_full_vector_rerank': True,
+        'index_query_label_scheduler': False,
+        'field_term_layout_mode': 'global',
+        'term_shards': 256,
+        'term_family_buckets': 32,
+        'query_label_boost': 1.0,
+        'label_value_weight': 1.0,
+        'label_query_weight': 1.0,
+        'label_tightness_weight': 1.0,
+    }
+    payload = dict(required_defaults)
+    payload.update(parameters)
+    if isinstance(payload.get('shard_selector_config'), str):
+        payload['shard_selector_config'] = pgseg.hivf.parse_config(
+            payload['shard_selector_config'],
+        )
+    if isinstance(payload.get('shard_hivf_config'), str):
+        payload['shard_hivf_config'] = pgseg.hivf.parse_config(
+            payload['shard_hivf_config'],
+        )
+    return argparse.Namespace(**payload)
+
+
+def load_reconstruction_context(
+    query_payload: dict[str, Any],
+    fixture_docs: Path | None,
+    fixture_queries: Path | None,
+) -> dict[str, Any] | None:
+    if fixture_docs is None or fixture_queries is None:
+        return None
+    parameters = query_payload.get('parameters') or {}
+    if not isinstance(parameters, dict):
+        return None
+    args = namespace_from_parameters(parameters)
+    documents, queries, _dataset_name = oracle.load_fixture_jsonl(
+        fixture_docs,
+        fixture_queries,
+        int(args.docs),
+        int(args.query_limit),
+        int(args.k),
+    )
+    query_index = int(parameters.get('query_index') or 0)
+    query_spec = queries[query_index]
+    partitioned = pgseg.partition_documents(documents, args)
+    generation = pgseg.build_compacted_generation(partitioned, args)
+    records = list(generation.base_index.records)
+    shard_forest = pgseg.optional_shard_forest_metadata(
+        generation,
+        args,
+        queries,
+        query_spec,
+    )
+    ordered_records = [records[index] for index in shard_forest.record_order]
+    stats = oracle.build_bm25_stats([record.doc for record in ordered_records])
+    return {
+        'query': query_spec,
+        'records': ordered_records,
+        'stats': stats,
+    }
+
+
+def reconstruct_bm25_tail_window(
+    context: dict[str, Any] | None,
+    source_summary: dict[str, Any],
+) -> dict[str, Any] | None:
+    if context is None:
+        return None
+    old_count = metric(source_summary, 'bm25_candidate_count')
+    new_count = metric(source_summary, 'bm25_order_count')
+    if not isinstance(old_count, int | float) or not isinstance(
+        new_count,
+        int | float,
+    ):
+        return None
+    old_count = int(old_count)
+    new_count = int(new_count)
+    if new_count <= old_count:
+        return {
+            'old_count': old_count,
+            'new_count': new_count,
+            'rows': [],
+            'row_count': 0,
+        }
+    query = context['query']
+    stats = context['stats']
+    rows: list[tuple[float, int, int]] = []
+    for row, record in enumerate(context['records']):
+        bm25_score, _title, _body = oracle.bm25_components(
+            record.doc,
+            query,
+            stats,
+        )
+        if bm25_score > 0.0:
+            rows.append((bm25_score, record.doc.doc_id, row))
+    rows.sort(key=lambda item: (-item[0], item[1]))
+    tail_rows = [row for _score, _doc_id, row in rows[old_count:new_count]]
+    return {
+        'old_count': old_count,
+        'new_count': new_count,
+        'rows': tail_rows,
+        'row_count': len(tail_rows),
+    }
 
 
 def run_projection(
@@ -142,6 +278,8 @@ def load_query_payload(row: dict[str, Any]) -> dict[str, Any]:
 def analyze_query(
     binary: Path,
     row: dict[str, Any],
+    fixture_docs: Path | None,
+    fixture_queries: Path | None,
 ) -> dict[str, Any]:
     query_payload = load_query_payload(row)
     dataset = query_payload.get('dataset') or {}
@@ -183,6 +321,23 @@ def analyze_query(
         source_summary,
         'bm25_bound_vector_upper_prefetch_field_term_rows',
     )
+    reconstruction_context = load_reconstruction_context(
+        query_payload,
+        fixture_docs,
+        fixture_queries,
+    )
+    tail_window = reconstruct_bm25_tail_window(
+        reconstruction_context,
+        source_summary,
+    )
+    projection_row_set = {int(row) for row in rows}
+    tail_row_set = (
+        set(int(row) for row in tail_window['rows'])
+        if tail_window is not None else set()
+    )
+    tail_overlap = len(projection_row_set & tail_row_set)
+    tail_missing = len(tail_row_set - projection_row_set)
+    tail_extra = len(projection_row_set - tail_row_set)
 
     return {
         'query_index': dataset.get('query_index', row.get('query_index')),
@@ -214,6 +369,22 @@ def analyze_query(
         'projection_to_prefetch_ratio': ratio(projected_rows, prefetch_rows),
         'projection_to_range_read_ratio': ratio(projected_rows, range_reads),
         'projection_to_field_term_ratio': ratio(projected_rows, field_term_rows),
+        'reconstructed_tail_window': (
+            {
+                'old_count': tail_window['old_count'],
+                'new_count': tail_window['new_count'],
+                'row_count': tail_window['row_count'],
+                'row_sample': tail_window['rows'][:16],
+                'projection_overlap': tail_overlap,
+                'projection_missing': tail_missing,
+                'projection_extra': tail_extra,
+                'projection_tail_recall': ratio(
+                    tail_overlap,
+                    tail_window['row_count'],
+                ),
+            }
+            if tail_window is not None else None
+        ),
         'segment_path': str(segment_path),
     }
 
@@ -278,19 +449,21 @@ def write_report(path: Path, payload: dict[str, Any]) -> None:
         f"- Decision: `{payload['summary']['decision']}`",
         '',
         '| Query | Exact | Tail rows | Projection rows | Projection/tail | '
-        'Projection/prefetch | Stop reason |',
-        '| ---: | ---: | ---: | ---: | ---: | ---: | --- |',
+        'Projection/prefetch | Tail recall | Stop reason |',
+        '| ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |',
     ]
     for row in payload['queries']:
+        tail_window = row.get('reconstructed_tail_window') or {}
         lines.append(
             '| {query} | {exact} | {tail} | {projection} | {tail_ratio} | '
-            '{prefetch_ratio} | `{stop}` |'.format(
+            '{prefetch_ratio} | {tail_recall} | `{stop}` |'.format(
                 query=row.get('query_index'),
                 exact='yes' if row.get('exact_match') else 'no',
                 tail=fmt(row.get('tail_rows')),
                 projection=fmt(row.get('projection_rows')),
                 tail_ratio=fmt(row.get('projection_to_tail_ratio')),
                 prefetch_ratio=fmt(row.get('projection_to_prefetch_ratio')),
+                tail_recall=fmt(tail_window.get('projection_tail_recall')),
                 stop=row.get('stop_reason') or 'n/a',
             )
         )
@@ -313,7 +486,15 @@ def main() -> int:
     if not isinstance(query_rows, list) or not query_rows:
         raise ValueError('--source-output does not contain query rows')
     binary = compile_diag(args)
-    rows = [analyze_query(binary, row) for row in query_rows]
+    rows = [
+        analyze_query(
+            binary,
+            row,
+            args.fixture_docs,
+            args.fixture_queries,
+        )
+        for row in query_rows
+    ]
     payload = {
         'source_output': str(args.source_output),
         'queries': rows,

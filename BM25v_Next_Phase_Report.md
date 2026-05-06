@@ -1217,3 +1217,13 @@ Next:
     useful if it is filtered by the actual threatened BM25 tail window. The
     next automatable step is tail-row export or reconstruction, not scheduler
     integration.
+27. Complete the first reconstructed tail-window oracle. The projection
+    analyzer can now rebuild the same fixture segment order and compare the C
+    `BM25VT1` projection with a reconstructed BM25 prefix window. On
+    SciDocs10k-trunc1536 q11/q14/q20, projection recall for the reconstructed
+    window was `1.0`: q11 covered `40/40`, q14 covered `20/20`, and q20
+    covered `30/30`. This proves the label/block section contains the needed
+    rows, but the full-label projection still has too many extras (`9902`,
+    `9893`, and `9646`). The next step is therefore a tail-window-filtered
+    diagnostic or scheduler-side tail-row export, not a broad source-union
+    integration.

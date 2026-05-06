@@ -159,6 +159,12 @@ either. The first C projection analyzer shows that full-label projection is
 still too broad on SciDocs10k q11/q14/q20, projecting almost the whole corpus
 while the actual BM25 tail under proof is only tens of rows.
 
+The reconstructed BM25 prefix-window oracle is still useful: q11, q14, and
+q20 all had `1.0` recall of the reconstructed tail-window rows inside the
+`BM25VT1` projection. The problem is not missing rows. The problem is that
+full-label projection has thousands of extra rows, so it cannot reduce work
+unless it is explicitly filtered to the threatened tail window.
+
 Proceed only with a tail-window-filtered diagnostic: the scheduler or analyzer
 must expose the actual threatened BM25 tail row set first, then `BM25VT1` can
 be tested as a compact way to batch or prioritize that specific set.
