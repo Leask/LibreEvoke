@@ -61,6 +61,15 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--reuse-existing', action='store_true')
     parser.add_argument('--keep-query-outputs', action='store_true')
     parser.add_argument(
+        '--repeat',
+        type=int,
+        default=1,
+        help=(
+            'Run each case multiple times in isolated repeat directories and '
+            'aggregate mean/median metrics. Use this on noisy developer hosts.'
+        ),
+    )
+    parser.add_argument(
         '--require-stream-decode',
         action=argparse.BooleanOptionalAction,
         default=True,
@@ -100,6 +109,8 @@ def parse_args() -> argparse.Namespace:
         raise ValueError('--query-limit must be positive')
     if args.stream_row_cap < 0:
         raise ValueError('--stream-row-cap must be non-negative')
+    if args.repeat <= 0:
+        raise ValueError('--repeat must be positive')
     return args
 
 
@@ -204,8 +215,11 @@ def percent_delta(current: float | None, baseline: float | None) -> float | None
     return ((current - baseline) / baseline) * 100.0
 
 
-def run_case(args: argparse.Namespace, case: str) -> dict[str, Any]:
-    case_dir = args.work_dir / case
+def run_case_once(
+    args: argparse.Namespace,
+    case: str,
+    case_dir: Path,
+) -> dict[str, Any]:
     case_dir.mkdir(parents=True, exist_ok=True)
     output = case_dir / 'summary.json'
     guard_log = case_dir / 'guard.log'
@@ -273,6 +287,68 @@ def run_case(args: argparse.Namespace, case: str) -> dict[str, Any]:
     return compact
 
 
+def numeric_values(rows: list[dict[str, Any]], key: str) -> list[float]:
+    values: list[float] = []
+    for row in rows:
+        value = row.get(key)
+        if isinstance(value, int | float):
+            values.append(float(value))
+    return values
+
+
+def summarize_repeat_values(
+    rows: list[dict[str, Any]],
+    key: str,
+    prefix: str,
+) -> dict[str, float | None]:
+    values = numeric_values(rows, key)
+    if not values:
+        return {
+            f'{prefix}_mean': None,
+            f'{prefix}_median': None,
+            f'{prefix}_min': None,
+            f'{prefix}_max': None,
+        }
+    return {
+        f'{prefix}_mean': statistics.fmean(values),
+        f'{prefix}_median': statistics.median(values),
+        f'{prefix}_min': min(values),
+        f'{prefix}_max': max(values),
+    }
+
+
+def run_case(args: argparse.Namespace, case: str) -> dict[str, Any]:
+    if args.repeat == 1:
+        return run_case_once(args, case, args.work_dir / case)
+
+    repeat_rows = [
+        run_case_once(args, case, args.work_dir / case / f'repeat-{index}')
+        for index in range(1, args.repeat + 1)
+    ]
+    first = repeat_rows[0].copy()
+    first['repeat_count'] = args.repeat
+    first['repeat_rows'] = repeat_rows
+    first['wall_seconds'] = sum(
+        row.get('wall_seconds') or 0.0 for row in repeat_rows
+    )
+    first['all_exact'] = all(row.get('all_exact') for row in repeat_rows)
+    first['all_full_oracle_exact'] = all(
+        row.get('all_full_oracle_exact') for row in repeat_rows
+    )
+    metric_map = {
+        'mean_ms': 'mean_ms',
+        'mean_stream_decode_ms': 'stream_decode_ms',
+        'mean_exact_score_evaluations': 'exact_score_evaluations',
+        'mean_actual_source_prefix_sum': 'actual_source_prefix_sum',
+    }
+    for key, prefix in metric_map.items():
+        summary = summarize_repeat_values(repeat_rows, key, prefix)
+        first.update(summary)
+        if key in first and summary[f'{prefix}_mean'] is not None:
+            first[key] = summary[f'{prefix}_mean']
+    return first
+
+
 def add_baseline_deltas(
     rows: list[dict[str, Any]],
     baselines: dict[str, Path],
@@ -320,6 +396,7 @@ def render_report(payload: dict[str, Any]) -> str:
         f'- Query limit: `{payload["query_limit"]}`',
         f'- Query indices: `{payload["query_indices"] or "0..limit-1"}`',
         f'- Runner wall time: `{fmt(payload["total_wall_seconds"])}s`',
+        f'- Repeat: `{payload["repeat"]}`',
     ]
     if any(row.get('summarized_existing_output') for row in rows):
         lines.append('- Mode: summarized existing per-case outputs')
@@ -372,6 +449,32 @@ def render_report(payload: dict[str, Any]) -> str:
                     base=row.get('baseline_output', '-'),
                 )
             )
+    repeated_rows = [row for row in rows if row.get('repeat_count')]
+    if repeated_rows:
+        lines.extend([
+            '',
+            '## Repeat Stability',
+            '',
+            '| Case | Runs | Mean ms | Median ms | Min ms | Max ms | '
+            'Mean exact evals | Median exact evals |',
+            '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
+        ])
+        for row in repeated_rows:
+            lines.append(
+                '| {case} | {runs} | {mean_ms} | {median_ms} | {min_ms} | '
+                '{max_ms} | {mean_eval} | {median_eval} |'.format(
+                    case=row['case'],
+                    runs=fmt(row.get('repeat_count')),
+                    mean_ms=fmt(row.get('mean_ms_mean')),
+                    median_ms=fmt(row.get('mean_ms_median')),
+                    min_ms=fmt(row.get('mean_ms_min')),
+                    max_ms=fmt(row.get('mean_ms_max')),
+                    mean_eval=fmt(row.get('exact_score_evaluations_mean')),
+                    median_eval=fmt(
+                        row.get('exact_score_evaluations_median')
+                    ),
+                )
+            )
     lines.append('')
     return '\n'.join(lines)
 
@@ -401,6 +504,7 @@ def main() -> int:
         'query_limit': args.query_limit,
         'scheduler': args.scheduler,
         'stream_row_cap': args.stream_row_cap,
+        'repeat': args.repeat,
         'total_wall_seconds': total_wall_seconds,
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)

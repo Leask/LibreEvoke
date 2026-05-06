@@ -1980,6 +1980,24 @@ Recommended deliverables:
      the broad run remained noisy and should not be used as the primary signal
      for this change; internal phase timing stayed broadly similar while the
      exact scoring pressure decreased.
+125. Repeat-stable pressure exploration: the source-aware pressure wrapper now
+     supports `--repeat N`, running each case in isolated repeat directories
+     and reporting mean, median, min, and max metrics. This is the default way
+     to judge medium local experiments on a noisy development Mac. A 3-repeat
+     Quora5k q15/q21/q24 guard stayed exact/full-oracle exact with mean
+     latency about `2.33ms`, median about `2.32ms`, and stable mean/median
+     exact score evaluations of `36`. A 3-repeat SciDocs10k-trunc1536
+     q11/q14/q20 guard stayed exact/full-oracle exact with mean latency about
+     `3.43ms`, median about `3.31ms`, and stable mean/median exact score
+     evaluations of `39`. Two negative tuning checks were also resolved. First,
+     reducing the primary source-aware vector verifier from `1x` to `0.5x`
+     kept targeted exactness but did not reduce exact score evaluations on the
+     pressure queries, so it was reverted to avoid unnecessary recall risk.
+     Second, forced stream caps `128` and `512` on SciDocs10k q11/q20 both
+     stayed exact/full-oracle exact but kept the same `44.5` exact-evaluation
+     mean; cap `512` was slower than cap `128`. The next useful optimization is
+     therefore not a smaller vector verifier or wider stream materialization,
+     but a more selective source/layout that tightens threatened lexical tails.
 
 The first benchmark should prove:
 

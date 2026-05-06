@@ -1084,3 +1084,22 @@ Next:
     Quora5k and `30.40` on SciDocs10k. The broad wall-clock latency remained
     noisy, so this is best described as a scoring-pressure reduction rather
     than a proven latency win.
+11. Use repeated medium guards for noisy local scheduler exploration. The
+    pressure wrapper now accepts `--repeat N` and aggregates mean, median,
+    min, and max metrics. The current medium checks are green:
+    Quora5k q15/q21/q24 repeated three times with exact/full-oracle exact
+    results, `2.33ms` mean latency, `2.32ms` median latency, and stable
+    mean/median exact evaluations of `36`; SciDocs10k-trunc1536 q11/q14/q20
+    repeated three times with exact/full-oracle exact results, `3.43ms` mean
+    latency, `3.31ms` median latency, and stable mean/median exact evaluations
+    of `39`. This should be the engineering harness for medium local changes
+    before spending time on full q0-q24 pressure sweeps.
+12. Stop two low-yield tuning branches. Lowering the primary source-aware
+    vector verification prefix from `1x` to `0.5x` kept targeted exactness but
+    did not reduce exact score evaluations on the pressure queries, so it was
+    reverted. Forced stream caps `128` and `512` on SciDocs10k q11/q20 both
+    stayed exact/full-oracle exact but kept the same `44.5` mean exact
+    evaluations, while cap `512` was slower. The next optimization should not
+    widen stream materialization or shrink vector verification further; it
+    should make the source/layout more selective around threatened lexical
+    tails.
