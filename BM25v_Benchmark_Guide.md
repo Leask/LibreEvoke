@@ -2078,6 +2078,27 @@ Recommended deliverables:
      passed with source-union exact match and visible `tail_compact_metadata`
      in the segment summary. This confirms the diagnostic path can build and
      inspect the new section before scheduler integration.
+134. Tail-compact medium guard: SciDocs10k-trunc1536 q11/q14/q20 repeated
+     three times with `source_aware_verify`, stream row cap `0`, and diagnostic
+     `BM25VT1` segment emission. All runs were exact and full-oracle exact.
+     Mean latency was about `3.469ms`, median latency about `3.595ms`, and
+     mean/median exact score evaluations stayed `39`. This is the Stage 1
+     guard for `BM25v_Tail_Compact_Automation_Plan.md`.
+135. Tail-compact projection analyzer: kept source-union query outputs now
+     retain per-query segment artifacts, and
+     `scripts/analyze_bm25v_tail_compact_projection.py` uses the C
+     `BM25VT1` reader to measure selected-label projection fanout. Use this
+     before scheduler work to decide whether full-label projection is already
+     selective enough or whether the next step needs explicit tail-window
+     filtering.
+136. Full-label `BM25VT1` projection rejection: the analyzer was run on
+     SciDocs10k-trunc1536 q11/q14/q20. Exactness and full-oracle exactness
+     remained true, but projection fanout was too broad: q11 projected `9942`
+     rows for `45` tail rows, q14 projected `9913` rows for `20` tail rows,
+     and q20 projected `9676` rows for `32` tail rows. Do not promote this
+     shape into the scheduler. The next benchmarkable unit is a
+     tail-window-filtered projection that uses exported or reconstructed
+     threatened BM25 tail rows.
 
 The first benchmark should prove:
 

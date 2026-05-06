@@ -312,6 +312,7 @@ def run_query(
     output_dir: Path,
     query_index: int,
     passthrough_args: list[str],
+    keep_segment_outputs: bool,
 ) -> dict[str, Any]:
     output_path = output_dir / f'source-union-query-{query_index}.json'
     command = [
@@ -324,6 +325,11 @@ def run_query(
         '--output',
         str(output_path),
     ]
+    if keep_segment_outputs:
+        command.extend([
+            '--keep-segment-dir',
+            str(output_dir / f'segment-query-{query_index}'),
+        ])
     completed = subprocess.run(
         command,
         cwd=benchmark_script.parent.parent,
@@ -1080,6 +1086,7 @@ def main() -> int:
                 query_output_dir,
                 query_index,
                 passthrough_args,
+                True,
             ))
     else:
         with tempfile.TemporaryDirectory(prefix='bm25v-source-union-sweep-') as tmp:
@@ -1092,6 +1099,7 @@ def main() -> int:
                     query_output_dir,
                     query_index,
                     passthrough_args,
+                    False,
                 ))
 
     summary = summarize(results)

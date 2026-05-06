@@ -1194,3 +1194,26 @@ Next:
     `tail_compact_metadata` byte/ref/row metrics. The source-union segment
     oracle test now verifies that the generated fixture has non-empty
     tail-compact labels and row refs.
+24. Record the first medium guard after `BM25VT1` diagnostic wiring. A
+    SciDocs10k-trunc1536 q11/q14/q20 repeat-3 run stayed exact and
+    full-oracle exact on every query. Mean latency was about `3.469ms`, median
+    latency about `3.595ms`, and mean/median exact score evaluations stayed
+    `39`. This validates Stage 1 of
+    `BM25v_Tail_Compact_Automation_Plan.md`: emitting the tail-compact section
+    in diagnostic source-union segments does not disturb the current
+    `source_aware_verify` path.
+25. Start Stage 2 tail-compact projection analysis. The source-union sweep now
+    keeps per-query segment artifacts when `--keep-query-outputs` is enabled,
+    and `scripts/analyze_bm25v_tail_compact_projection.py` compiles the C
+    `BM25VT1` reader, projects query labels from the kept segment, and compares
+    projection fanout with existing source-summary tail and prefetch telemetry.
+    This remains diagnostic-only and is the go/no-go step before any scheduler
+    integration.
+26. Reject full query-label `BM25VT1` projection as a scheduler source. The
+    analyzer stayed exact/full-oracle exact but projected almost the whole
+    SciDocs10k corpus: q11 projected `9942` rows for `45` tail rows, q14
+    projected `9913` rows for `20` tail rows, and q20 projected `9676` rows
+    for `32` tail rows. This confirms the design constraint: `BM25VT1` is only
+    useful if it is filtered by the actual threatened BM25 tail window. The
+    next automatable step is tail-row export or reconstruction, not scheduler
+    integration.

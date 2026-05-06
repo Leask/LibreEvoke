@@ -154,12 +154,22 @@ The first implementation target is diagnostic, not production default.
 
 Do not integrate broad `BM25VC1` stream prefetch into the scheduler.
 
-Proceed to a `BM25VT1`-style tail-compact diagnostic prototype if the next
-development stage continues BM25v physical-source work.
+Do not integrate full query-label `BM25VT1` projection into the scheduler
+either. The first C projection analyzer shows that full-label projection is
+still too broad on SciDocs10k q11/q14/q20, projecting almost the whole corpus
+while the actual BM25 tail under proof is only tens of rows.
+
+Proceed only with a tail-window-filtered diagnostic: the scheduler or analyzer
+must expose the actual threatened BM25 tail row set first, then `BM25VT1` can
+be tested as a compact way to batch or prioritize that specific set.
 
 ## Next Work
 
+The execution plan is tracked in
+`BM25v_Tail_Compact_Automation_Plan.md`.
+
 1. Compare C-decoded compact projections against threatened tail windows.
 2. Use the diagnostic reader only in exact/full-oracle guard runs.
-3. Promote to scheduler integration only if q11/q20 tail proof read work falls
+3. Add tail-row export or reconstruction before scheduler integration.
+4. Promote to scheduler integration only if q11/q20 tail proof read work falls
    without increasing exact score evaluations or changing exact results.

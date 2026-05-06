@@ -456,6 +456,15 @@ def parse_args() -> argparse.Namespace:
         action='store_true',
         help='Leave the isolated database in place after the run.',
     )
+    parser.add_argument(
+        '--keep-segment-dir',
+        type=Path,
+        default=None,
+        help=(
+            'Write segment artifacts into this directory and keep them after '
+            'the run. This is intended for diagnostic analyzers.'
+        ),
+    )
     return parser.parse_args()
 
 
@@ -4475,15 +4484,29 @@ def main() -> int:
     binary = compile_native(args, args.build_dir)
     pgdiag.create_database(args.admin_dsn, args.database)
 
+    segment_artifacts = None
+    temp_dir_context = None
     try:
-        with tempfile.TemporaryDirectory() as temp_dir:
+        if args.keep_segment_dir is not None:
+            segment_work_dir = args.keep_segment_dir
+            segment_work_dir.mkdir(parents=True, exist_ok=True)
+        else:
+            temp_dir_context = tempfile.TemporaryDirectory()
+            segment_work_dir = Path(temp_dir_context.name)
+        try:
             (
                 segment_path,
                 query_path,
                 query,
                 dataset,
                 fused_diagnostic,
-            ) = write_segment_and_query(Path(temp_dir), args)
+            ) = write_segment_and_query(segment_work_dir, args)
+            if args.keep_segment_dir is not None:
+                segment_artifacts = {
+                    'work_dir': str(segment_work_dir),
+                    'segment_path': str(segment_path),
+                    'query_path': str(query_path),
+                }
             expected, gate = pgdiag.expected_candidates(
                 segment_path,
                 query,
@@ -4498,6 +4521,9 @@ def main() -> int:
                 fused_diagnostic,
                 args,
             )
+        finally:
+            if temp_dir_context is not None:
+                temp_dir_context.cleanup()
     finally:
         if not args.keep_database:
             pgdiag.cleanup_database(args.admin_dsn, args.database)
@@ -4615,6 +4641,7 @@ def main() -> int:
             'warmup': args.warmup,
         },
         'dataset': dataset,
+        'segment_artifacts': segment_artifacts,
         'platform': {
             'machine': platform.machine(),
             'processor': platform.processor(),
