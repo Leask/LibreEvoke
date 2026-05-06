@@ -1157,3 +1157,12 @@ Next:
     `50/28/39`. q11 also regressed from direct fallback to the ladder stop
     reason. This rejects direct integration of the current broad stream and
     points to a new tail-aware field/term source contract instead.
+19. Refine the field/term source direction into a tail-compact physical
+    candidate. The updated selectivity analyzer now reports compact tail-row
+    telemetry in addition to broad stream fanout. q11 shows compact read
+    estimate `21` with about `2.24x` read gain, and q20 shows compact read
+    estimate `23` with about `1.57x` read gain. q14 has no compact read-gain
+    signal. The resulting design candidate is documented in
+    `BM25v_Tail_Compact_Source_Design.md`: do not replace the global BM25
+    order; instead, use a `BM25VT1`-style section to compactly prove or batch
+    the already-identified threatened BM25 tail window.

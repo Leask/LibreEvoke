@@ -2042,6 +2042,15 @@ Recommended deliverables:
      BM25VC1 stream as a scheduler source. The next source must be tail-aware
      and ordered or bounded by per-label lexical upper rather than merely
      query-label-active.
+129. Tail-compact physical-source candidate: the selectivity analyzer now also
+     reports actual tail-row compact telemetry. This exposed a useful
+     distinction: broad `BM25VC1` stream prefetch is too wide, but compact
+     telemetry on the already-known BM25 tail has read-gain signal on q11 and
+     q20. The candidate design is recorded in
+     `BM25v_Tail_Compact_Source_Design.md`. The important benchmark rule is
+     that this source must help prove or batch a known threatened tail window;
+     it must not replace global BM25 order or introduce approximate early
+     stops in exact/full-oracle guard runs.
 
 The first benchmark should prove:
 

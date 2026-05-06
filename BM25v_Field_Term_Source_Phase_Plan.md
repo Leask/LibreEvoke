@@ -166,6 +166,10 @@ Decision:
 - It does not reduce exact score evaluations.
 - q11 becomes worse because the forced path changes the stop reason back to
   the ladder path.
+- Actual tail-row compact telemetry is still useful: q11 reports a compact
+  read estimate of `21` with `2.24x` read gain, and q20 reports a compact read
+  estimate of `23` with `1.57x` read gain. This points to a tail-compact
+  physical section rather than direct broad-stream scheduler integration.
 
 Next development direction:
 
@@ -175,4 +179,5 @@ Next development direction:
 - candidate rows should be ordered or bounded by per-label lexical upper, and
   should target the currently threatened BM25 tail rows;
 - if this requires a new physical section, define it before modifying the C
-  scheduler.
+  scheduler. The current candidate design is
+  `BM25v_Tail_Compact_Source_Design.md`.

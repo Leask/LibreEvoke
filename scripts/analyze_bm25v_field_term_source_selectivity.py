@@ -137,6 +137,63 @@ def rows_by_query(payload: dict[str, Any]) -> dict[int, dict[str, Any]]:
                 source,
                 f'{stream_prefix}over_cap',
             ),
+            'tail_prefetch_rows': source_metric(
+                source,
+                'bm25_bound_vector_upper_prefetch_rows',
+            ),
+            'tail_prefetch_unique_rows': source_metric(
+                source,
+                'bm25_bound_vector_upper_prefetch_unique_rows',
+            ),
+            'tail_prefetch_range_reads': source_metric(
+                source,
+                'bm25_bound_vector_upper_prefetch_range_reads',
+            ),
+            'tail_prefetch_range_read_rows': source_metric(
+                source,
+                'bm25_bound_vector_upper_prefetch_range_read_rows',
+            ),
+            'tail_field_term_rows': source_metric(
+                source,
+                'bm25_bound_vector_upper_prefetch_field_term_rows',
+            ),
+            'tail_field_term_distinct_labels': source_metric(
+                source,
+                'bm25_bound_vector_upper_prefetch_field_term_distinct_labels',
+            ),
+            'tail_field_term_read_ratio': source_metric(
+                source,
+                'bm25_bound_vector_upper_prefetch_field_term_read_ratio',
+            ),
+            'tail_compact_block_rows': source_metric(
+                source,
+                'bm25_bound_vector_upper_prefetch_field_term_'
+                'proto_block_rows',
+            ),
+            'tail_compact_payload_blocks': source_metric(
+                source,
+                'bm25_bound_vector_upper_prefetch_field_term_'
+                'proto_payload_blocks',
+            ),
+            'tail_compact_label_blocks': source_metric(
+                source,
+                'bm25_bound_vector_upper_prefetch_field_term_'
+                'proto_label_blocks',
+            ),
+            'tail_compact_read_estimate': source_metric(
+                source,
+                'bm25_bound_vector_upper_prefetch_field_term_'
+                'proto_read_estimate',
+            ),
+            'tail_compact_read_gain': source_metric(
+                source,
+                'bm25_bound_vector_upper_prefetch_field_term_proto_read_gain',
+            ),
+            'tail_compact_storage_ratio': source_metric(
+                source,
+                'bm25_bound_vector_upper_prefetch_field_term_'
+                'proto_storage_ratio',
+            ),
         }
     return rows
 
@@ -201,6 +258,12 @@ def recommendation(rows: list[dict[str, Any]]) -> dict[str, Any]:
             'decision': 'reject_forced_source',
             'reason': f'Forced diagnostic is not exact for queries {inexact}.',
         }
+    compact_gains = [
+        row['baseline'].get('tail_compact_read_gain')
+        for row in rows
+        if row['baseline'].get('tail_compact_read_gain') is not None and
+        row['baseline'].get('tail_compact_read_gain') > 1.0
+    ]
     eval_deltas = [
         row['delta'].get('exact_score_evaluations')
         for row in forced_rows
@@ -238,6 +301,19 @@ def recommendation(rows: list[dict[str, Any]]) -> dict[str, Any]:
             'median_stream_rows_to_tail_ratio': median_ratio,
             'median_stream_refs_to_tail_ratio': median_ref_ratio,
         }
+    if compact_gains:
+        return {
+            'decision': 'prototype_tail_compact_section',
+            'reason': (
+                'Broad BM25VC1 stream prefetch is too wide, but actual '
+                'tail-row field/term compact proto telemetry shows a '
+                'read-gain signal. Prototype a tail-aware compact section '
+                'instead of integrating the broad stream.'
+            ),
+            'median_stream_rows_to_tail_ratio': median_ratio,
+            'median_stream_refs_to_tail_ratio': median_ref_ratio,
+            'max_tail_compact_read_gain': max(compact_gains),
+        }
     return {
         'decision': 'defer_physical_source',
         'reason': (
@@ -270,10 +346,10 @@ def write_report(
         f'- Reason: {decision["reason"]}',
         '',
         '| Query | Base ms | Base evals | Base tail | Base stop | '
-        'Forced ms | Forced evals | Stream rows | Rows/tail | Refs/tail | '
-        'Forced stop |',
+        'Tail compact read | Tail compact gain | Forced ms | Forced evals | '
+        'Stream rows | Rows/tail | Refs/tail | Forced stop |',
         '| ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: | '
-        '---: | --- |',
+        '---: | ---: | ---: | --- |',
     ]
     for row in rows:
         base = row['baseline']
@@ -281,13 +357,20 @@ def write_report(
         delta = row.get('delta') or {}
         lines.append(
             '| {query} | {base_ms} | {base_evals} | {base_tail} | {base_stop} | '
-            '{forced_ms} | {forced_evals} | {stream_rows} | {ratio_value} | '
+            '{tail_compact_read} | {tail_compact_gain} | {forced_ms} | '
+            '{forced_evals} | {stream_rows} | {ratio_value} | '
             '{ref_ratio_value} | {forced_stop} |'.format(
                 query=row['query_index'],
                 base_ms=fmt(base.get('mean_ms')),
                 base_evals=fmt(base.get('exact_score_evaluations')),
                 base_tail=fmt(base.get('bm25_bound_tail_rows')),
                 base_stop=base.get('stop_reason') or 'n/a',
+                tail_compact_read=fmt(
+                    base.get('tail_compact_read_estimate'),
+                ),
+                tail_compact_gain=fmt(
+                    base.get('tail_compact_read_gain'),
+                ),
                 forced_ms=fmt(forced.get('mean_ms')),
                 forced_evals=fmt(forced.get('exact_score_evaluations')),
                 stream_rows=fmt(forced.get('stream_rows')),
