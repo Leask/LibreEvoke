@@ -2122,6 +2122,17 @@ Recommended deliverables:
      than scalar code prefetch), but the ordering signal is mixed: q11
      Spearman `0.600`, q14 `0.203`, q20 `0.560`. Treat this as a possible
      ordering-only scheduler experiment, never as a skip/certification path.
+140. Tail-PQ q0-q24 Go/No-Go: the expanded validation used Quora5k and
+     SciDocs10k-trunc1536 q0-q24. The analyzer now reports offline
+     prioritizer metrics for BM25 tail order, pure PQ ADC order, and rank-sum
+     hybrid order. Both datasets remained `mixed_tail_pq_signal`. Quora5k had
+     mean Spearman `0.702`, mean top-quarter recall `0.632`, and mean best
+     exact-vector rank `10.84 / 4.40 / 6.40` for BM25/PQ/Hybrid. SciDocs10k
+     had mean Spearman `0.631`, mean top-quarter recall `0.545`, and mean best
+     exact-vector rank `15.00 / 5.60 / 9.48`. This is useful evidence for a
+     future large-tail workload, but it is not enough to add a C scheduler hot
+     path now because PQ can only reorder exact checks; it cannot skip or
+     certify rows.
 
 The first benchmark should prove:
 

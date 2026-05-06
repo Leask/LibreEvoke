@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import statistics
 import subprocess
@@ -33,6 +34,15 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument('--fixture-docs', type=Path, required=True)
     parser.add_argument('--fixture-queries', type=Path, required=True)
+    parser.add_argument(
+        '--fallback-query-payload',
+        type=Path,
+        default=None,
+        help=(
+            'Use this kept per-query payload as a segment/parameter template '
+            'when --source-output rows no longer point to live kept files.'
+        ),
+    )
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--report', type=Path, required=True)
     parser.add_argument('--k', type=int, default=10)
@@ -159,25 +169,117 @@ def mean_abs_rank_delta(
 
 def top_fraction_recall(
     exact_rank: dict[int, int],
-    pq_rank: dict[int, int],
+    order_rank: dict[int, int],
     fraction: float,
 ) -> float | None:
     if not exact_rank:
         return None
     limit = max(1, int(round(len(exact_rank) * fraction)))
     exact_top = {row for row, rank in exact_rank.items() if rank <= limit}
-    pq_top = {row for row, rank in pq_rank.items() if rank <= limit}
-    return len(exact_top & pq_top) / len(exact_top)
+    order_top = {row for row, rank in order_rank.items() if rank <= limit}
+    return len(exact_top & order_top) / len(exact_top)
 
 
-def first_exact_rank_in_pq(
+def top_fraction_recall_at_prefix(
     exact_rank: dict[int, int],
-    pq_rank: dict[int, int],
+    order_rank: dict[int, int],
+    exact_fraction: float,
+    prefix_fraction: float,
+) -> float | None:
+    if not exact_rank:
+        return None
+    exact_limit = max(1, int(round(len(exact_rank) * exact_fraction)))
+    prefix_limit = max(1, int(round(len(exact_rank) * prefix_fraction)))
+    exact_top = {row for row, rank in exact_rank.items() if rank <= exact_limit}
+    order_top = {
+        row for row, rank in order_rank.items() if rank <= prefix_limit
+    }
+    return len(exact_top & order_top) / len(exact_top)
+
+
+def first_exact_rank_in_order(
+    exact_rank: dict[int, int],
+    order_rank: dict[int, int],
     exact_limit: int,
 ) -> int | None:
     rows = [row for row, rank in exact_rank.items() if rank <= exact_limit]
-    ranks = [pq_rank[row] for row in rows if row in pq_rank]
+    ranks = [order_rank[row] for row in rows if row in order_rank]
     return min(ranks) if ranks else None
+
+
+def mean_exact_rank_in_order(
+    exact_rank: dict[int, int],
+    order_rank: dict[int, int],
+    exact_limit: int,
+) -> float | None:
+    rows = [row for row, rank in exact_rank.items() if rank <= exact_limit]
+    ranks = [order_rank[row] for row in rows if row in order_rank]
+    return statistics.fmean(ranks) if ranks else None
+
+
+def order_rank_map(rows: list[int]) -> dict[int, int]:
+    return {row: index + 1 for index, row in enumerate(rows)}
+
+
+def hybrid_rank_map(
+    bm25_order_rank: dict[int, int],
+    pq_order_rank: dict[int, int],
+) -> dict[int, int]:
+    scored_rows = [
+        (
+            row,
+            pq_order_rank[row] + bm25_order_rank[row],
+            pq_order_rank[row],
+            bm25_order_rank[row],
+        )
+        for row in sorted(set(bm25_order_rank) & set(pq_order_rank))
+    ]
+    ordered = sorted(scored_rows, key=lambda item: (item[1], item[2], item[3]))
+    return {row: index + 1 for index, (row, *_rest) in enumerate(ordered)}
+
+
+def order_metrics(
+    exact_rank: dict[int, int],
+    order_rank: dict[int, int],
+) -> dict[str, int | float | None]:
+    exact_quarter_limit = max(1, int(round(len(exact_rank) * 0.25)))
+    return {
+        'best_exact_vector_rank': first_exact_rank_in_order(
+            exact_rank,
+            order_rank,
+            1,
+        ),
+        'top_quarter_best_rank': first_exact_rank_in_order(
+            exact_rank,
+            order_rank,
+            exact_quarter_limit,
+        ),
+        'top_quarter_mean_rank': mean_exact_rank_in_order(
+            exact_rank,
+            order_rank,
+            exact_quarter_limit,
+        ),
+        'top_quarter_recall_at_25_percent_prefix': (
+            top_fraction_recall_at_prefix(exact_rank, order_rank, 0.25, 0.25)
+        ),
+        'top_quarter_recall_at_50_percent_prefix': (
+            top_fraction_recall_at_prefix(exact_rank, order_rank, 0.25, 0.5)
+        ),
+    }
+
+
+def prefix_key(order_name: str, metric_name: str) -> str:
+    return f'{metric_name}_in_{order_name}'
+
+
+def flatten_order_metrics(
+    order_name: str,
+    metrics: dict[str, int | float | None],
+) -> dict[str, int | float | None]:
+    return {
+        prefix_key(order_name, key): value
+        for key, value in metrics.items()
+    }
 
 
 def numeric(value: Any) -> int | float | None:
@@ -199,16 +301,120 @@ def segment_summary(query_payload: dict[str, Any]) -> dict[str, Any]:
     return summary
 
 
+def load_probe_query_payload(
+    row: dict[str, Any],
+    fallback_query_payload: Path | None,
+) -> dict[str, Any]:
+    path_value = row.get('path')
+    if isinstance(path_value, str) and Path(path_value).exists():
+        return tail.load_query_payload(row)
+    if fallback_query_payload is None:
+        return tail.load_query_payload(row)
+    base = read_json(fallback_query_payload)
+    payload = copy.deepcopy(base)
+    query_index = int(row.get('query_index') or 0)
+    parameters = payload.setdefault('parameters', {})
+    if not isinstance(parameters, dict):
+        raise ValueError('fallback payload parameters must be an object')
+    parameters['query_index'] = query_index
+    sql = payload.setdefault('sql', {})
+    if not isinstance(sql, dict):
+        raise ValueError('fallback payload sql must be an object')
+    source = sql.setdefault('index_source_union_diagnostic', {})
+    if not isinstance(source, dict):
+        raise ValueError('fallback source diagnostic must be an object')
+    source['source_summary'] = row.get('source_summary') or {}
+    source['exact_match'] = bool(row.get('exact_match'))
+    source['full_oracle_exact_match'] = bool(row.get(
+        'full_oracle_exact_match',
+    ))
+    payload['query_index'] = query_index
+    payload['query_name'] = row.get('query_name')
+    return payload
+
+
+def cacheable_context_key(query_payload: dict[str, Any]) -> str | None:
+    parameters = query_payload.get('parameters') or {}
+    if not isinstance(parameters, dict):
+        return None
+    if parameters.get('shard_forest_source') != 'vector-hivf':
+        return None
+    stable_parameters = {
+        key: value
+        for key, value in parameters.items()
+        if key != 'query_index'
+    }
+    return json.dumps(stable_parameters, sort_keys=True, default=str)
+
+
+def load_cached_reconstruction_context(
+    query_payload: dict[str, Any],
+    fixture_docs: Path,
+    fixture_queries: Path,
+    cache: dict[str, dict[str, Any]],
+) -> dict[str, Any] | None:
+    key = cacheable_context_key(query_payload)
+    if key is None:
+        return tail.load_reconstruction_context(
+            query_payload,
+            fixture_docs,
+            fixture_queries,
+        )
+    if key not in cache:
+        parameters = query_payload.get('parameters') or {}
+        args = tail.namespace_from_parameters(parameters)
+        documents, queries, _dataset_name = oracle.load_fixture_jsonl(
+            fixture_docs,
+            fixture_queries,
+            int(args.docs),
+            int(args.query_limit),
+            int(args.k),
+        )
+        partitioned = tail.pgseg.partition_documents(documents, args)
+        generation = tail.pgseg.build_compacted_generation(partitioned, args)
+        records = list(generation.base_index.records)
+        shard_forest = tail.pgseg.optional_shard_forest_metadata(
+            generation,
+            args,
+            queries,
+            None,
+        )
+        ordered_records = [
+            records[index] for index in shard_forest.record_order
+        ]
+        stats = oracle.build_bm25_stats(
+            [record.doc for record in ordered_records]
+        )
+        cache[key] = {
+            'queries': queries,
+            'records': ordered_records,
+            'stats': stats,
+        }
+    parameters = query_payload.get('parameters') or {}
+    query_index = int(parameters.get('query_index') or 0)
+    cached = cache[key]
+    return {
+        'query': cached['queries'][query_index],
+        'records': cached['records'],
+        'stats': cached['stats'],
+    }
+
+
 def analyze_query(
     binary: Path,
     row: dict[str, Any],
     args: argparse.Namespace,
+    context_cache: dict[str, dict[str, Any]],
 ) -> dict[str, Any]:
-    query_payload = tail.load_query_payload(row)
-    context = tail.load_reconstruction_context(
+    query_payload = load_probe_query_payload(
+        row,
+        args.fallback_query_payload,
+    )
+    context = load_cached_reconstruction_context(
         query_payload,
         args.fixture_docs,
         args.fixture_queries,
+        context_cache,
     )
     source = (
         (query_payload.get('sql') or {})
@@ -254,6 +460,16 @@ def analyze_query(
         ))
     exact_rank = rank_map(exact_rows)
     pq_rank = rank_map(pq_rows)
+    bm25_order_rank = order_rank_map(rows)
+    pq_order_rows = [
+        row_id
+        for row_id, _distance, _doc_id in sorted(
+            pq_rows,
+            key=lambda item: (item[1], item[2]),
+        )
+    ]
+    pq_order_rank = order_rank_map(pq_order_rows)
+    hybrid_order_rank = hybrid_rank_map(bm25_order_rank, pq_order_rank)
     summary = segment_summary(query_payload)
     pq_meta = (
         (summary.get('shard_forest_metadata') or {})
@@ -272,6 +488,11 @@ def analyze_query(
     pq_tail_bytes = len(rows) * codes_per_row if codes_per_row else None
     top_quarter_recall = top_fraction_recall(exact_rank, pq_rank, 0.25)
     top_half_recall = top_fraction_recall(exact_rank, pq_rank, 0.5)
+    order_comparison = {
+        'bm25_tail_order': order_metrics(exact_rank, bm25_order_rank),
+        'pq_adc_order': order_metrics(exact_rank, pq_order_rank),
+        'rank_sum_hybrid_order': order_metrics(exact_rank, hybrid_order_rank),
+    }
     return {
         'query_index': row.get('query_index'),
         'query_name': row.get('query_name'),
@@ -304,22 +525,24 @@ def analyze_query(
         'mean_abs_rank_delta': mean_abs_rank_delta(exact_rank, pq_rank),
         'top_quarter_exact_vector_recall_by_pq': top_quarter_recall,
         'top_half_exact_vector_recall_by_pq': top_half_recall,
-        'best_exact_vector_row_rank_in_pq': first_exact_rank_in_pq(
-            exact_rank,
-            pq_rank,
-            1,
-        ),
-        'top_quarter_best_rank_in_pq': first_exact_rank_in_pq(
-            exact_rank,
-            pq_rank,
-            max(1, int(round(len(rows) * 0.25))),
-        ),
+        'order_comparison': order_comparison,
+        **flatten_order_metrics('bm25_tail_order', order_comparison[
+            'bm25_tail_order'
+        ]),
+        **flatten_order_metrics('pq_adc_order', order_comparison[
+            'pq_adc_order'
+        ]),
+        **flatten_order_metrics('rank_sum_hybrid_order', order_comparison[
+            'rank_sum_hybrid_order'
+        ]),
+        'best_exact_vector_row_rank_in_pq': order_comparison[
+            'pq_adc_order'
+        ]['best_exact_vector_rank'],
+        'top_quarter_best_rank_in_pq': order_comparison[
+            'pq_adc_order'
+        ]['top_quarter_best_rank'],
         'pq_top_rows_sample': [
-            row_id
-            for row_id, _distance, _doc_id in sorted(
-                pq_rows,
-                key=lambda item: (item[1], item[2]),
-            )[:16]
+            row_id for row_id in pq_order_rows[:16]
         ],
         'exact_vector_top_rows_sample': [
             row_id
@@ -347,11 +570,38 @@ def mean(rows: list[dict[str, Any]], key: str) -> float | None:
 def decision(rows: list[dict[str, Any]]) -> str:
     spearman = values(rows, 'spearman_exact_vector_vs_pq_adc')
     top_quarter = values(rows, 'top_quarter_exact_vector_recall_by_pq')
+    bm25_best = mean(rows, 'best_exact_vector_rank_in_bm25_tail_order')
+    pq_best = mean(rows, 'best_exact_vector_rank_in_pq_adc_order')
+    hybrid_best = mean(rows, 'best_exact_vector_rank_in_rank_sum_hybrid_order')
+    bm25_quarter = mean(rows, 'top_quarter_mean_rank_in_bm25_tail_order')
+    pq_quarter = mean(rows, 'top_quarter_mean_rank_in_pq_adc_order')
+    hybrid_quarter = mean(rows, 'top_quarter_mean_rank_in_rank_sum_hybrid_order')
     if not spearman or not top_quarter:
         return 'insufficient_tail_pq_signal'
-    if min(spearman) >= 0.6 and min(top_quarter) >= 0.5:
+    if (
+        bm25_best
+        and pq_best
+        and hybrid_best
+        and bm25_quarter
+        and pq_quarter
+        and hybrid_quarter
+        and hybrid_best <= bm25_best
+        and hybrid_best <= pq_best
+        and hybrid_quarter <= bm25_quarter
+        and hybrid_quarter <= pq_quarter
+        and min(top_quarter) >= 0.5
+    ):
         return 'candidate_for_pq_tail_prioritization'
-    if statistics.fmean(spearman) >= 0.35 and statistics.fmean(top_quarter) >= 0.4:
+    if (
+        bm25_best
+        and pq_best
+        and bm25_quarter
+        and pq_quarter
+        and pq_best <= bm25_best
+        and pq_quarter <= bm25_quarter
+        and statistics.fmean(spearman) >= 0.35
+        and statistics.fmean(top_quarter) >= 0.4
+    ):
         return 'mixed_tail_pq_signal'
     return 'reject_pq_tail_prioritization'
 
@@ -371,18 +621,29 @@ def write_report(path: Path, payload: dict[str, Any]) -> None:
         f"- Decision: `{payload['summary']['decision']}`",
         '',
         '| Query | Tail rows | Spearman | Top 25% recall | '
-        'Best exact rank in PQ | PQ bytes | Byte reduction | Stop reason |',
-        '| ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |',
+        'Best exact rank BM25/PQ/Hybrid | Top 25% mean rank BM25/PQ/Hybrid | '
+        'PQ bytes | Byte reduction | Stop reason |',
+        '| ---: | ---: | ---: | ---: | --- | --- | ---: | ---: | --- |',
     ]
     for row in payload['queries']:
         lines.append(
             '| {query} | {tail} | {spearman} | {recall} | {best_rank} | '
-            '{pq_bytes} | {byte_reduction} | `{stop}` |'.format(
+            '{quarter_rank} | {pq_bytes} | {byte_reduction} | `{stop}` |'
+            .format(
                 query=row.get('query_index'),
                 tail=fmt(row.get('tail_row_count')),
                 spearman=fmt(row.get('spearman_exact_vector_vs_pq_adc')),
                 recall=fmt(row.get('top_quarter_exact_vector_recall_by_pq')),
-                best_rank=fmt(row.get('best_exact_vector_row_rank_in_pq')),
+                best_rank=(
+                    f"{fmt(row.get('best_exact_vector_rank_in_bm25_tail_order'))}/"
+                    f"{fmt(row.get('best_exact_vector_rank_in_pq_adc_order'))}/"
+                    f"{fmt(row.get('best_exact_vector_rank_in_rank_sum_hybrid_order'))}"
+                ),
+                quarter_rank=(
+                    f"{fmt(row.get('top_quarter_mean_rank_in_bm25_tail_order'))}/"
+                    f"{fmt(row.get('top_quarter_mean_rank_in_pq_adc_order'))}/"
+                    f"{fmt(row.get('top_quarter_mean_rank_in_rank_sum_hybrid_order'))}"
+                ),
                 pq_bytes=fmt(row.get('pq_tail_code_bytes')),
                 byte_reduction=fmt(
                     row.get('byte_reduction_vs_scalar_prefetch')
@@ -405,8 +666,9 @@ def write_report(path: Path, payload: dict[str, Any]) -> None:
 def main() -> int:
     args = parse_args()
     binary = compile_diag(args)
+    context_cache: dict[str, dict[str, Any]] = {}
     rows = [
-        analyze_query(binary, row, args)
+        analyze_query(binary, row, args, context_cache)
         for row in load_query_rows(args.source_output)
     ]
     payload = {
@@ -425,6 +687,30 @@ def main() -> int:
             'mean_top_quarter_exact_vector_recall_by_pq': mean(
                 rows,
                 'top_quarter_exact_vector_recall_by_pq',
+            ),
+            'mean_best_exact_vector_rank_in_bm25_tail_order': mean(
+                rows,
+                'best_exact_vector_rank_in_bm25_tail_order',
+            ),
+            'mean_best_exact_vector_rank_in_pq_adc_order': mean(
+                rows,
+                'best_exact_vector_rank_in_pq_adc_order',
+            ),
+            'mean_best_exact_vector_rank_in_rank_sum_hybrid_order': mean(
+                rows,
+                'best_exact_vector_rank_in_rank_sum_hybrid_order',
+            ),
+            'mean_top_quarter_rank_in_bm25_tail_order': mean(
+                rows,
+                'top_quarter_mean_rank_in_bm25_tail_order',
+            ),
+            'mean_top_quarter_rank_in_pq_adc_order': mean(
+                rows,
+                'top_quarter_mean_rank_in_pq_adc_order',
+            ),
+            'mean_top_quarter_rank_in_rank_sum_hybrid_order': mean(
+                rows,
+                'top_quarter_mean_rank_in_rank_sum_hybrid_order',
             ),
             'mean_byte_reduction_vs_scalar_prefetch': mean(
                 rows,

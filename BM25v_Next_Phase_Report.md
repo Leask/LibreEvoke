@@ -1248,3 +1248,16 @@ Next:
     recall only `0.250`; q14 has weak Spearman `0.203`. This keeps PQ ADC alive
     only as a possible opt-in exact-check prioritizer. It must not be used as
     a skip condition or fused-score certificate.
+30. Close the tail-PQ scheduler phase as No-Go after q0-q24 medium validation.
+    The analyzer now measures offline prioritizer quality across BM25 tail
+    order, pure PQ ADC order, and rank-sum hybrid order, and can reuse one kept
+    query payload as a segment template for older aggregate sweeps. Quora5k
+    q0-q24 and SciDocs10k-trunc1536 q0-q24 both stayed exact/full-oracle exact,
+    but both remained `mixed_tail_pq_signal`. Pure PQ order improved the mean
+    best exact-vector tail rank from `10.84` to `4.40` on Quora5k and from
+    `15.00` to `5.60` on SciDocs10k, while rank-sum hybrid was weaker than
+    pure PQ on both sets. Because the current source-aware scheduler already
+    keeps threatened tails small and PQ cannot skip or certify rows, the C
+    `source_aware_verify_pq_tail_order` prototype is intentionally not
+    implemented in this phase. Revisit only when a large-tail workload proves
+    exact check order is a real bottleneck.
