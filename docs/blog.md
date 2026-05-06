@@ -108,48 +108,44 @@ Those ideas are reflected throughout the documentation:
 
 For AI knowledge bases, plain single-field lexical search is rarely the
 whole query shape. A production search request often has titles,
-abstracts, body text, metadata filters, vector candidates, and a final
-reranking stage. The mainline extension therefore exposes BM25 in a way
-that can be fused instead of sealed inside one opaque search box.
+abstracts, body text, metadata filters, semantic vector matches, and a
+final reranking stage. The mainline extension is designed so BM25 can
+participate in that shape instead of being sealed inside one opaque
+single-field search box.
 
-There are three stable patterns.
+There are two related capabilities.
 
-First, a multicolumn fusion index can treat several homogeneous
-`text[]`, `varchar[]`, `text`, or `varchar` columns as one BM25
-document:
+Fusion is about combining lexical signals. A document can be spread
+across several homogeneous text-like columns and still be indexed as one
+BM25 document. When the application needs column identity, the
+field-aware path preserves field-scoped evidence so that title, abstract,
+body, or other document regions can contribute differently. Applications
+can also keep separate BM25 indexes for separate fields and combine
+their ranked evidence explicitly. The common design goal is the same:
+keep BM25 exact, keep field structure visible, and let PostgreSQL return
+one ordered lexical candidate set.
 
-```sql
-CREATE INDEX docs_fused_bm25_idx
-    ON docs USING psql_bm25s (title, abstract);
-```
-
-That is useful when the application has one logical document spread
-across several text columns and wants one BM25 index object. When field
-identity matters, `field_aware = true` keeps field-scoped internal
-tokens and lets query-time field weights express shapes such as
-`title^3 + abstract^1`.
-
-Second, applications can keep separate field indexes and fuse their
-scores explicitly with helper functions such as
-`psql_bm25s_fusion_query(...)` and
-`psql_bm25s_fusion_query_fields(...)`. This keeps field weighting
-visible in SQL instead of hiding it inside planner behavior.
-
-Third, the BM25 result surface composes naturally with vector retrieval.
-`psql_bm25s` does not implement dense vector indexing itself; systems
-can pair it with pgvector, VectorChord, or another vector index. The
-important part is that BM25 candidates return SQL-visible identifiers
-and scores, so an application can build a single SQL request that:
-
-- applies ordinary relational filters
-- retrieves lexical candidates through `psql_bm25s`
-- retrieves semantic candidates through a vector index
-- normalizes or gates both signals
-- orders by one fused score before any later AI reranker
+Hybrid retrieval is about combining different retrieval types inside the
+database. In that model, `psql_bm25s` owns the lexical candidate path and
+the candidate-fusion layer, while a vector extension such as pgvector or
+VectorChord owns dense-vector indexing. PostgreSQL can then build BM25
+candidates, vector candidates, and ordinary filtered candidate sets in
+one query plan, normalize or rank those source-local signals, de-duplicate
+documents, and return one database-side top-k result for later AI
+reranking or direct use.
 
 This is the retrieval shape we care about for RAG: vector search can
-carry semantic recall, while BM25 keeps exact lexical and field-aware
-signals available in the same database request.
+carry semantic recall, BM25 can preserve exact lexical and field-aware
+evidence, and the database can do the first-stage aggregation before
+the application spends model time on reranking.
+
+See the detailed docs for the individual surfaces:
+
+- [Multicolumn Fusion Indexes](multicolumn-fusion-indexes.md)
+- [Multi-Field Search](multi-field-search.md)
+- [Field-Aware Indexes](field-aware-indexes.md)
+- [Hybrid Vector/BM25 Search](hybrid-search.md)
+- [Hybrid Fusion Engine](hybrid-fusion-engine.md)
 
 ## The Engineering Harness
 
