@@ -1236,3 +1236,15 @@ Next:
     rows. This closes the current tail-compact layout as diagnostic-only. A
     future version would need a different physical layout, likely organized by
     threatened tail-window row order or per-row compact proof payloads.
+29. Complete the `BM25VP1` tail-PQ diagnostic pass. The plan and results are
+    recorded in `BM25v_Tail_PQ_Automation_Plan.md`. The vector-PQ C diagnostic
+    now supports an optional row-distance probe, and
+    `scripts/analyze_bm25v_tail_pq_probe.py` compares PQ ADC ordering with
+    exact L2 vector ordering inside reconstructed SciDocs10k q11/q14/q20 BM25
+    tails. The result is mixed: byte reduction is strong because PQ reads
+    `16B` per row instead of scalar prefetching `1024B` codes, but ordering
+    quality is not stable enough for pruning. q11 has Spearman `0.600` and
+    top-quarter recall `0.500`; q20 has Spearman `0.560` but top-quarter
+    recall only `0.250`; q14 has weak Spearman `0.203`. This keeps PQ ADC alive
+    only as a possible opt-in exact-check prioritizer. It must not be used as
+    a skip condition or fused-score certificate.

@@ -105,6 +105,13 @@ typedef struct bm25v_hit
     float distance;
 } bm25v_hit;
 
+typedef struct bm25v_u64_list
+{
+    uint64_t *items;
+    size_t count;
+    size_t capacity;
+} bm25v_u64_list;
+
 _Static_assert(
     sizeof(bm25v_segment_header) == BM25V_SEGMENT_HEADER_BYTES,
     "BM25v segment header must stay 128 bytes"
@@ -227,6 +234,74 @@ parse_query(const char *text, uint32_t dimensions)
     }
     free(copy);
     return query;
+}
+
+static void
+u64_list_push(bm25v_u64_list *list, uint64_t value)
+{
+    if (list->count == list->capacity)
+    {
+        size_t next_capacity = list->capacity == 0 ? 16 : list->capacity * 2;
+        uint64_t *next = realloc(
+            list->items,
+            next_capacity * sizeof(*list->items)
+        );
+
+        if (next == NULL)
+        {
+            fprintf(stderr, "out of memory\n");
+            exit(2);
+        }
+        list->items = next;
+        list->capacity = next_capacity;
+    }
+    list->items[list->count++] = value;
+}
+
+static bm25v_u64_list
+parse_u64_list(const char *text)
+{
+    bm25v_u64_list list = {0};
+    char *copy = strdup(text);
+    char *cursor = copy;
+
+    if (copy == NULL)
+    {
+        fprintf(stderr, "out of memory\n");
+        exit(2);
+    }
+    if (*text == '\0')
+    {
+        free(copy);
+        return list;
+    }
+    for (;;)
+    {
+        char *next = strchr(cursor, ',');
+        char *end = NULL;
+        unsigned long long value;
+
+        if (next != NULL)
+        {
+            *next = '\0';
+            next++;
+        }
+        errno = 0;
+        value = strtoull(cursor, &end, 10);
+        if (errno != 0 || end == cursor || *end != '\0')
+        {
+            fprintf(stderr, "invalid uint64 list item: %s\n", cursor);
+            exit(2);
+        }
+        u64_list_push(&list, (uint64_t) value);
+        if (next == NULL)
+        {
+            break;
+        }
+        cursor = next;
+    }
+    free(copy);
+    return list;
 }
 
 static const bm25v_vector_pq_header *
@@ -516,12 +591,13 @@ main(int argc, char **argv)
     const bm25v_vector_pq_header *pq;
     const uint8_t *pq_section;
     const uint64_t *doc_ids;
+    bm25v_u64_list requested_rows = {0};
     uint64_t pq_offset = 0;
     uint64_t pq_bytes = 0;
 
-    if (argc != 4)
+    if (argc != 4 && argc != 5)
     {
-        fprintf(stderr, "usage: %s segment query_csv k\n", argv[0]);
+        fprintf(stderr, "usage: %s segment query_csv k [rows_csv]\n", argv[0]);
         return 2;
     }
     k = (size_t) strtoull(argv[3], NULL, 10);
@@ -529,6 +605,10 @@ main(int argc, char **argv)
     {
         fprintf(stderr, "k must be positive\n");
         return 2;
+    }
+    if (argc == 5)
+    {
+        requested_rows = parse_u64_list(argv[4]);
     }
     data = read_entire_file(argv[1], &file_size);
     if (!range_valid(file_size, 0, sizeof(*segment)))
@@ -596,8 +676,32 @@ main(int argc, char **argv)
             (double) hits[index].distance
         );
     }
-    printf("]}\n");
+    printf("]");
+    if (requested_rows.count > 0)
+    {
+        printf(",\"row_distances\":[");
+        for (size_t index = 0; index < requested_rows.count; index++)
+        {
+            uint64_t row = requested_rows.items[index];
+
+            if (row >= pq->row_count)
+            {
+                fprintf(stderr, "requested row is outside BM25VP1\n");
+                return 2;
+            }
+            printf(
+                "%s{\"row\":%llu,\"doc_id\":%llu,\"distance\":%.9g}",
+                index == 0 ? "" : ",",
+                (unsigned long long) row,
+                (unsigned long long) doc_ids[row],
+                (double) pq_adc_distance(pq_section, pq, query, row)
+            );
+        }
+        printf("]");
+    }
+    printf("}\n");
     free(hits);
+    free(requested_rows.items);
     free(query);
     free(data);
     return 0;

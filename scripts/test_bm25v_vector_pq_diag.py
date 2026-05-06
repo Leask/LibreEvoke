@@ -81,7 +81,14 @@ def main() -> None:
             capture_output=True,
             check=True,
         )
+        row_probe = subprocess.run(
+            [str(binary), str(segment_path), query_csv, str(query.k), '0,7'],
+            text=True,
+            capture_output=True,
+            check=True,
+        )
     payload = json.loads(completed.stdout)
+    row_payload = json.loads(row_probe.stdout)
     actual = [
         (
             int(row['row']),
@@ -105,6 +112,21 @@ def main() -> None:
     assert_true(payload['row_count'] == len(index.docs), 'row count')
     assert_true(payload['dimensions'] == 3, 'dimensions')
     assert_true(payload['subvector_count'] == 1, 'subvector count')
+    distances = pq.pq_adc_distances(index, query.query_vector)
+    row_distances = row_payload['row_distances']
+    assert_true(
+        [(int(row['row']), int(row['doc_id'])) for row in row_distances] ==
+        [(0, int(index.docs[0].doc_id)), (7, int(index.docs[7].doc_id))],
+        'row-distance probe rows/doc ids',
+    )
+    assert_true(
+        abs(float(row_distances[0]['distance']) - float(distances[0])) < 1e-5,
+        'row-distance probe row 0',
+    )
+    assert_true(
+        abs(float(row_distances[1]['distance']) - float(distances[7])) < 1e-5,
+        'row-distance probe row 7',
+    )
     print('bm25v vector PQ C diagnostic tests passed')
 
 

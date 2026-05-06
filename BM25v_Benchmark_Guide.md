@@ -2115,6 +2115,13 @@ Recommended deliverables:
      is about `6.7x`, `9.45x`, and `6.63x` the reconstructed tail-window row
      counts, so this layout would likely replace one proof cost with another
      broad label-block scan.
+139. Tail-PQ ordering probe: `scripts/analyze_bm25v_tail_pq_probe.py` uses
+     the C `BM25VP1` row-distance probe to compare ADC ordering with exact L2
+     vector ordering inside reconstructed SciDocs10k-trunc1536 q11/q14/q20
+     BM25 tails. The byte signal is strong (`64x` to `106.7x` less row payload
+     than scalar code prefetch), but the ordering signal is mixed: q11
+     Spearman `0.600`, q14 `0.203`, q20 `0.560`. Treat this as a possible
+     ordering-only scheduler experiment, never as a skip/certification path.
 
 The first benchmark should prove:
 
