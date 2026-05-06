@@ -125,5 +125,8 @@ segment-format prototype while keeping the scheduler unchanged.
 
 That segment-format prototype is now recorded in
 [docs/performance/reports/bm25v-tail-aware-proof-segment-20260506.md](docs/performance/reports/bm25v-tail-aware-proof-segment-20260506.md).
-The next V1-compatible step is medium read-work validation with the standalone
-C reader, still with no scheduler dependency.
+The medium read-work validation is now recorded in
+[docs/performance/reports/bm25v-tail-aware-proof-read-work-20260506.md](docs/performance/reports/bm25v-tail-aware-proof-read-work-20260506.md).
+It preserved exact/full-oracle exactness and showed enough direct-row proof
+read-work signal to justify a guarded scheduler probe. The scheduler remains
+unchanged until that probe can fall back cleanly on every unsupported case.

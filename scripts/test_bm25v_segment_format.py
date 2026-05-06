@@ -944,10 +944,10 @@ def test_tail_aware_proof_rows_decode() -> None:
 
     assert_true(projection['requested_rows'] == [0, 2], 'requested rows')
     assert_true(projection['block_ids'] == [0, 1], 'proof block ids')
-    assert_true(projection['proof_row_count'] == 3, 'decoded proof rows')
+    assert_true(projection['proof_row_count'] == 2, 'decoded proof rows')
     assert_true(
-        [row['row_id'] for row in projection['rows']] == [0, 1, 2],
-        'proof rows include block overread',
+        [row['row_id'] for row in projection['rows']] == [0, 2],
+        'proof rows use direct row projection',
     )
 
 

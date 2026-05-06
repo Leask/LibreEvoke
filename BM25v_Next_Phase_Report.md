@@ -36,6 +36,13 @@ Latest `BM25VU1` segment prototype:
 The prototype adds immutable section packing, validation, summary reporting,
 and a standalone C reader. It still does not touch the scheduler.
 
+Latest `BM25VU1` medium read-work validation:
+[docs/performance/reports/bm25v-tail-aware-proof-read-work-20260506.md](docs/performance/reports/bm25v-tail-aware-proof-read-work-20260506.md).
+The analyzer uses kept source-union query artifacts and the C reader to
+measure real proof rows/bytes. It returned
+`candidate_medium_read_work_pass` with exact/full-oracle exactness preserved.
+This is the first acceptable evidence for a guarded scheduler probe.
+
 ## 1. Benchmark Contract
 
 The source-union benchmark contract is now executable through:

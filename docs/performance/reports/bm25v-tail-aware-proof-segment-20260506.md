@@ -25,6 +25,8 @@ Format:
 - proof rows: fixed 16-byte records containing row id, lexical upper, and
   flags;
 - padding rows: explicit invalid rows so each proof block is fixed-width;
+- projection: direct fixed-offset proof-row reads for requested row ids, with
+  block ids reported separately for batching diagnostics;
 - section placement: shard-forest section directory, independent of
   `BM25VR2` lexical-row metadata.
 
@@ -68,5 +70,5 @@ This checkpoint only validates the physical section and diagnostic reader.
 
 It does not prove that `BM25VU1` improves production query latency. The next
 stage must materialize this section from medium pressure artifacts and compare
-actual C reader block reads with the current row-upper proof telemetry under
+actual C reader proof reads with the current row-upper proof telemetry under
 the same exact/full-oracle guard boundary.

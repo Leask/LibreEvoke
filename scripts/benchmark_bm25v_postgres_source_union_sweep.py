@@ -185,6 +185,9 @@ def load_source_union(result_path: Path) -> dict[str, Any]:
         'tail_compact_metadata': (
             source_union.get('tail_compact_metadata') or {}
         ),
+        'tail_aware_proof_metadata': (
+            source_union.get('tail_aware_proof_metadata') or {}
+        ),
         'field_term_block_stream_query_metadata': (
             source_union.get('field_term_block_stream_query_metadata') or {}
         ),

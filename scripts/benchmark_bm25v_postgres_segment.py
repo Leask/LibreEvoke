@@ -779,6 +779,7 @@ def build_shard_forest_from_partitions(
     field_term_block_metadata = b''
     field_term_block_stream_metadata = b''
     tail_compact_metadata = b''
+    tail_aware_proof_metadata = b''
     score_table_metadata = b''
     vector_pq_metadata = b''
     full_vector_metadata = b''
@@ -858,6 +859,26 @@ def build_shard_forest_from_partitions(
             layout_payload['tail_compact_metadata_bytes'] = (
                 tail_compact_summary['bytes']
             )
+            tail_aware_proof_metadata = (
+                segment_format.pack_tail_aware_proof_metadata(
+                    len(ordered_records),
+                    lexical_upper_by_row=tail_aware_upper_by_row(
+                        field_term_postings,
+                        len(ordered_records),
+                    ),
+                )
+            )
+            tail_aware_summary = (
+                segment_format.read_tail_aware_proof_metadata_summary_from_blob(
+                    tail_aware_proof_metadata,
+                    0,
+                    len(tail_aware_proof_metadata),
+                    len(ordered_records),
+                )
+            )
+            layout_payload['tail_aware_proof_metadata_bytes'] = (
+                tail_aware_summary['bytes']
+            )
             if score_query is not None:
                 layout_payload['field_term_block_query_metadata'] = (
                     field_term_block_query_metadata_summary(
@@ -917,6 +938,7 @@ def build_shard_forest_from_partitions(
         field_term_block_metadata=field_term_block_metadata,
         field_term_block_stream_metadata=field_term_block_stream_metadata,
         tail_compact_metadata=tail_compact_metadata,
+        tail_aware_proof_metadata=tail_aware_proof_metadata,
         score_table_metadata=score_table_metadata,
         vector_pq_metadata=vector_pq_metadata,
         full_vector_metadata=full_vector_metadata,
@@ -1034,6 +1056,8 @@ def build_vector_hivf_shard_forest(
     lexical_row_metadata = b''
     field_term_block_metadata = b''
     field_term_block_stream_metadata = b''
+    tail_compact_metadata = b''
+    tail_aware_proof_metadata = b''
     score_table_metadata = b''
     vector_pq_metadata = b''
     full_vector_metadata = b''
@@ -1113,6 +1137,26 @@ def build_vector_hivf_shard_forest(
             layout_metadata['tail_compact_metadata_bytes'] = (
                 tail_compact_summary['bytes']
             )
+            tail_aware_proof_metadata = (
+                segment_format.pack_tail_aware_proof_metadata(
+                    len(ordered_records),
+                    lexical_upper_by_row=tail_aware_upper_by_row(
+                        field_term_postings,
+                        len(ordered_records),
+                    ),
+                )
+            )
+            tail_aware_summary = (
+                segment_format.read_tail_aware_proof_metadata_summary_from_blob(
+                    tail_aware_proof_metadata,
+                    0,
+                    len(tail_aware_proof_metadata),
+                    len(ordered_records),
+                )
+            )
+            layout_metadata['tail_aware_proof_metadata_bytes'] = (
+                tail_aware_summary['bytes']
+            )
             if score_query is not None:
                 layout_metadata['field_term_block_query_metadata'] = (
                     field_term_block_query_metadata_summary(
@@ -1172,6 +1216,7 @@ def build_vector_hivf_shard_forest(
         field_term_block_metadata=field_term_block_metadata,
         field_term_block_stream_metadata=field_term_block_stream_metadata,
         tail_compact_metadata=tail_compact_metadata,
+        tail_aware_proof_metadata=tail_aware_proof_metadata,
         score_table_metadata=score_table_metadata,
         vector_pq_metadata=vector_pq_metadata,
         full_vector_metadata=full_vector_metadata,
@@ -1573,6 +1618,20 @@ def field_term_row_postings(
                         [],
                     ).append((row, float(contribution)))
     return field_term_postings
+
+
+def tail_aware_upper_by_row(
+    field_term_postings: dict[str, list[tuple[int, float]]],
+    base_records: int,
+) -> list[float]:
+    row_uppers = [0.0] * base_records
+    for postings in field_term_postings.values():
+        for row_id, contribution in postings:
+            row = int(row_id)
+            if row < 0 or row >= base_records:
+                raise ValueError('tail-aware upper row is outside records')
+            row_uppers[row] += float(contribution)
+    return row_uppers
 
 
 def pack_lexical_row_scores(
@@ -3484,6 +3543,9 @@ def run_sql(
         'field_term_block_stream_metadata'
     )
     tail_compact_summary = shard_forest_summary.get('tail_compact_metadata')
+    tail_aware_proof_summary = shard_forest_summary.get(
+        'tail_aware_proof_metadata'
+    )
     field_term_block_query_summary = (
         (shard_forest_summary.get('layout_metadata') or {}).get(
             'field_term_block_query_metadata'
@@ -4234,6 +4296,7 @@ def run_sql(
                 field_term_block_stream_summary
             ),
             'tail_compact_metadata': tail_compact_summary,
+            'tail_aware_proof_metadata': tail_aware_proof_summary,
             'field_term_block_stream_query_metadata': (
                 field_term_block_stream_query_summary
             ),

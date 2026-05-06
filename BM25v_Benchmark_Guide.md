@@ -2166,8 +2166,21 @@ Recommended deliverables:
      `docs/performance/reports/bm25v-tail-aware-proof-segment-20260506.md`.
      The reader emits summary and row-window proof-block projections. This
      remains diagnostic-only; the next benchmark must materialize a medium
-     artifact and compare actual C reader block reads against current
+     artifact and compare actual C reader proof reads against current
      row-upper proof telemetry before any scheduler integration.
+144. `BM25VU1` medium read-work checkpoint: source-aware guards were rerun
+     with kept query outputs for SciDocs10k-trunc1536 q5/q11/q14 and Quora5k
+     q5/q11/q14. The guard stayed exact and full-oracle exact on all six
+     queries. `scripts/analyze_bm25v_tail_aware_proof_read_work.py` then read
+     the real `BM25VU1` sections through `scripts/bm25v_tail_aware_proof_diag.c`.
+     The current report is recorded in
+     `docs/performance/reports/bm25v-tail-aware-proof-read-work-20260506.md`.
+     The first block-overread projection was rejected, then the reader was
+     corrected to direct fixed-offset row proof reads. The final decision is
+     `candidate_medium_read_work_pass`, with mean row-read gain `1.438x`,
+     mean proof payload `373.333` bytes, and estimated payload byte gain
+     `92.359x`. This permits a guarded scheduler probe, not unconditional
+     hot-path integration.
 
 The first benchmark should prove:
 

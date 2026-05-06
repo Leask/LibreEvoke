@@ -1,7 +1,7 @@
 # BM25v Tail-Aware Physical Source Plan
 
-Status: `BM25VU1` segment-format and diagnostic reader prototype complete;
-medium artifact read-work validation is the next target
+Status: `BM25VU1` segment-format, diagnostic reader, and medium artifact
+read-work validation complete; guarded scheduler probe is the next target
 
 Branch: `bm25v`
 
@@ -10,6 +10,9 @@ Latest estimator:
 
 Latest segment prototype checkpoint:
 [docs/performance/reports/bm25v-tail-aware-proof-segment-20260506.md](docs/performance/reports/bm25v-tail-aware-proof-segment-20260506.md).
+
+Latest medium read-work checkpoint:
+[docs/performance/reports/bm25v-tail-aware-proof-read-work-20260506.md](docs/performance/reports/bm25v-tail-aware-proof-read-work-20260506.md).
 
 ## Problem
 
@@ -92,7 +95,7 @@ The prototype is intentionally narrow and immutable:
 | --- | --- | --- |
 | 1. Format contract | Python section constants, header/block/row structs, packer, validator, and summary helpers in `scripts/bm25v_segment_format.py`. | Roundtrip validates canonical offsets, dense row coverage, padding rows, block upper summaries, and malformed row rejection. |
 | 2. Section wiring | `BM25VU1` can live under the shard-forest section directory without requiring lexical-row metadata. | `segment_file_summary()` reports `tail_aware_proof_metadata` and section tag `BM25VU1`. |
-| 3. Reader | Standalone C reader `scripts/bm25v_tail_aware_proof_diag.c`. | Reader emits section summary and row-window proof-block projection. |
+| 3. Reader | Standalone C reader `scripts/bm25v_tail_aware_proof_diag.c`. | Reader emits section summary and direct row-window proof projection while retaining proof-block refs for batching diagnostics. |
 | 4. Parity tests | Python/C smoke tests. | `scripts/test_bm25v_segment_format.py` and `scripts/test_bm25v_tail_aware_proof_diag.py` pass. |
 | 5. Boundary docs | Update this plan and benchmark guide. | Docs state this is diagnostic-only and not a scheduler shortcut. |
 
@@ -105,6 +108,8 @@ V1 format:
   row_count u64, lexical_upper_max f32, flags u32)`;
 - block rows: configurable, default `32`;
 - padding rows: explicit invalid rows so full-block reads remain canonical;
+- projection semantics: direct fixed-offset row reads for requested row ids,
+  with block ids reported as a batching/prioritization diagnostic;
 - correctness role: batching/proof material only, never a standalone absence
   certificate.
 
@@ -229,7 +234,38 @@ The prototype proves that a generation-owned immutable row-window proof-block
 section can be packed, validated, summarized, and read from C without touching
 the scheduler.
 
-The next stage should use real pressure artifacts to materialize a medium
-`BM25VU1` section and compare actual C reader block reads against the current
-row-upper proof telemetry. Do not add a scheduler mode until that read-work
-comparison passes.
+## Medium Read-Work Checkpoint, 2026-05-06
+
+The medium artifact validation is now recorded in:
+
+- analyzer:
+  `scripts/analyze_bm25v_tail_aware_proof_read_work.py`;
+- JSON artifact:
+  `docs/performance/data/diagnostics/bm25v-tail-aware-proof-read-work-20260506-current.json`;
+- report:
+  `docs/performance/reports/bm25v-tail-aware-proof-read-work-20260506.md`.
+
+The checkpoint reran source-aware guards with kept query outputs for:
+
+- SciDocs10k-trunc1536 q5/q11/q14;
+- Quora5k q5/q11/q14.
+
+The source-union guard stayed exact and full-oracle exact on all six queries.
+The analyzer then read the real kept `BM25VU1` sections through the C reader
+and returned `candidate_medium_read_work_pass`.
+
+| Dataset | Queries | Mean tail rows | Mean proof bytes | Mean row-read gain | Mean payload byte gain |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Combined | 6 | 23.333 | 373.333 | 1.438 | 92.359 |
+
+Important interpretation:
+
+- The original block-overread projection was rejected during this checkpoint
+  because `block_rows=32` made proof-row overread larger than the existing
+  row-upper telemetry.
+- The accepted V1 reader semantics use direct fixed-offset row proof reads.
+  Proof-block records remain useful for batching and prioritization, but the
+  row payload does not need to be read by whole block.
+- This is still diagnostic-only. The next step may be a guarded scheduler
+  probe that uses `BM25VU1` only when it can prove all reconstructed tail rows
+  and falls back to the current source-aware path otherwise.

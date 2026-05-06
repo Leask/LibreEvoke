@@ -595,9 +595,7 @@ print_projection(
         rows.count,
         blocks.count,
         header->block_rows,
-        (unsigned long long) (
-            blocks.count * header->block_rows * header->proof_payload_bytes
-        )
+        (unsigned long long) (rows.count * header->proof_payload_bytes)
     );
     for (size_t index = 0; index < rows.count; index++)
     {
@@ -613,30 +611,29 @@ print_projection(
         printf("%llu", (unsigned long long) blocks.items[index]);
     }
     printf("],\"rows\":[");
-    for (size_t block_index = 0; block_index < blocks.count; block_index++)
+    for (size_t index = 0; index < rows.count; index++)
     {
-        uint64_t block_id = blocks.items[block_index];
-
-        for (uint32_t local = 0; local < header->block_rows; local++)
-        {
-            uint64_t proof_index = block_id * header->block_rows + local;
-            const bm25v_tail_aware_proof_row *row =
-                (const bm25v_tail_aware_proof_row *) (
-                    section + header->proof_payload_offset +
-                    proof_index * header->proof_payload_bytes
-                );
-
-            if ((row->flags & BM25V_TAIL_AWARE_PROOF_ROW_VALID) == 0)
-                continue;
-            if (printed > 0)
-                putchar(',');
-            printf(
-                "{\"row_id\":%llu,\"lexical_upper\":%.9g}",
-                (unsigned long long) row->row_id,
-                (double) row->lexical_upper
+        uint64_t row_id = rows.items[index];
+        const bm25v_tail_aware_proof_row *row =
+            (const bm25v_tail_aware_proof_row *) (
+                section + header->proof_payload_offset +
+                row_id * header->proof_payload_bytes
             );
-            printed++;
+
+        if ((row->flags & BM25V_TAIL_AWARE_PROOF_ROW_VALID) == 0 ||
+            row->row_id != row_id)
+        {
+            fprintf(stderr, "requested BM25VU1 proof row is invalid\n");
+            exit(2);
         }
+        if (printed > 0)
+            putchar(',');
+        printf(
+            "{\"row_id\":%llu,\"lexical_upper\":%.9g}",
+            (unsigned long long) row->row_id,
+            (double) row->lexical_upper
+        );
+        printed++;
     }
     printf("],\"proof_row_count\":%zu}}\n", printed);
     free(rows.items);

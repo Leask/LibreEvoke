@@ -4514,16 +4514,15 @@ def read_tail_aware_proof_rows_from_blob(
     block_ids = sorted({row_id // header.block_rows for row_id in requested_rows})
     proof_rows_start = offset + header.proof_payload_offset
     proof_rows: list[dict[str, int | float]] = []
-    for block_id in block_ids:
-        for local_row in range(header.block_rows):
-            proof_index = block_id * header.block_rows + local_row
-            row_offset = (
-                proof_rows_start +
-                proof_index * TAIL_AWARE_PROOF_ROW_BYTES
-            )
-            row = unpack_tail_aware_proof_row(data, row_offset)
-            if row.flags & TAIL_AWARE_PROOF_ROW_VALID:
-                proof_rows.append(row.to_dict())
+    for row_id in requested_rows:
+        row_offset = proof_rows_start + row_id * TAIL_AWARE_PROOF_ROW_BYTES
+        row = unpack_tail_aware_proof_row(data, row_offset)
+        if (
+            row.row_id != row_id or
+            not row.flags & TAIL_AWARE_PROOF_ROW_VALID
+        ):
+            raise ValueError('requested tail-aware proof row is invalid')
+        proof_rows.append(row.to_dict())
 
     return {
         'format': 'bm25v_tail_aware_proof_projection_v1',
@@ -4534,7 +4533,7 @@ def read_tail_aware_proof_rows_from_blob(
         'block_rows': header.block_rows,
         'proof_row_count': len(proof_rows),
         'proof_payload_bytes': (
-            len(block_ids) * header.block_rows * TAIL_AWARE_PROOF_ROW_BYTES
+            len(proof_rows) * TAIL_AWARE_PROOF_ROW_BYTES
         ),
         'rows': proof_rows,
     }
