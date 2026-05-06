@@ -93,6 +93,53 @@ Those ideas are reflected throughout the documentation:
 - [Index Policy](index-policy.md)
 - [Technical Report](technical-report.md)
 
+## Fusion and Hybrid Retrieval
+
+For AI knowledge bases, plain single-field lexical search is rarely the
+whole query shape. A production search request often has titles,
+abstracts, body text, metadata filters, vector candidates, and a final
+reranking stage. The mainline extension therefore exposes BM25 in a way
+that can be fused instead of sealed inside one opaque search box.
+
+There are three stable patterns.
+
+First, a multicolumn fusion index can treat several homogeneous
+`text[]`, `varchar[]`, `text`, or `varchar` columns as one BM25
+document:
+
+```sql
+CREATE INDEX docs_fused_bm25_idx
+    ON docs USING psql_bm25s (title, abstract);
+```
+
+That is useful when the application has one logical document spread
+across several text columns and wants one BM25 index object. When field
+identity matters, `field_aware = true` keeps field-scoped internal
+tokens and lets query-time field weights express shapes such as
+`title^3 + abstract^1`.
+
+Second, applications can keep separate field indexes and fuse their
+scores explicitly with helper functions such as
+`psql_bm25s_fusion_query(...)` and
+`psql_bm25s_fusion_query_fields(...)`. This keeps field weighting
+visible in SQL instead of hiding it inside planner behavior.
+
+Third, the BM25 result surface composes naturally with vector retrieval.
+`psql_bm25s` does not implement dense vector indexing itself; systems
+can pair it with pgvector, VectorChord, or another vector index. The
+important part is that BM25 candidates return SQL-visible identifiers
+and scores, so an application can build a single SQL request that:
+
+- applies ordinary relational filters
+- retrieves lexical candidates through `psql_bm25s`
+- retrieves semantic candidates through a vector index
+- normalizes or gates both signals
+- orders by one fused score before any later AI reranker
+
+This is the retrieval shape we care about for RAG: vector search can
+carry semantic recall, while BM25 keeps exact lexical and field-aware
+signals available in the same database request.
+
 ## The Engineering Harness
 
 This project became much more interesting in the middle and late
@@ -132,40 +179,28 @@ That work now lives in the public documentation and raw-data archive:
 - [Performance and Benchmarks](performance/README.md)
 - [Performance data index](performance/data/README.md)
 
-## Learning from Competitors Instead of Hand-Waving at Them
+## Learning from Existing Search Systems
 
-One of the most useful shifts in the project was to treat competitor
-analysis as an engineering input, not a marketing exercise.
+One of the most useful shifts in the project was to treat existing
+search systems as engineering input, not as marketing targets.
 
-We read code and documentation from nearby systems, asked what they
-were actually doing well, and then forced ourselves to separate three
-different outcomes:
+We read code and documentation from strong nearby systems, asked what
+they were actually doing well, and then translated the useful parts
+into our own PostgreSQL-native constraints.
 
-1. ideas worth adopting
-2. ideas worth studying but not copying
-3. ideas that looked attractive but were wrong for this architecture
-
-That analysis is archived here:
-
-- [Competitive Analysis index](analysis/README.md)
-- [VectorChord-BM25](analysis/reports/Competitive_Analysis_VectorChord_BM25.md)
-- [ParadeDB](analysis/reports/Competitive_Analysis_ParadeDB.md)
-- [ParadeDB Tantivy fork](analysis/reports/Competitive_Analysis_ParadeDB_Tantivy.md)
-
-The Tantivy/ParadeDB line was especially important. It pushed us to
-look much harder at:
+That work pushed us to look much harder at:
 
 - bounded collectors
 - candidate narrowing
 - top-k specialization
 - phrase and verified-query pruning
 - execution-path specialization instead of generic elegance
+- SQL-level composition for lexical, field-aware, and vector-assisted
+  retrieval
 
-But the important part is not that we "copied Tantivy." We did not. The
-important part is that we converted competitor strengths into a
-structured experimental program inside our own extension.
-
-We repeatedly asked:
+The important part is that we converted outside lessons into a
+structured experimental program inside our own extension. We repeatedly
+asked:
 
 - does this idea fit a PostgreSQL-native BM25 extension?
 - does it preserve our exactness contract?
@@ -256,18 +291,14 @@ At the time of writing, the published PG18 matrix shows:
 That is the public result. But the more interesting internal result was
 how we got there.
 
-During the competitor-inspired optimization campaign, we ran a long
-sequence of local branch comparisons and then refreshed the cloud
-matrix. The closeout showed two things:
+During the research-driven optimization campaign, we studied mature
+search systems, ran a long sequence of local branch comparisons, and
+then refreshed the cloud matrix. The closeout showed two things:
 
 1. some optimizations were clearly worth keeping
 2. many plausible-sounding ideas were not
 
-The final branch-level closeout is documented here:
-
-- [ParadeDB Tantivy analysis](analysis/reports/Competitive_Analysis_ParadeDB_Tantivy.md)
-
-That write-up includes both:
+The analysis notes include both:
 
 - the local `main` vs optimization-branch results
 - the later cloud rerun that refreshed the published `psql_bm25s`
@@ -325,15 +356,16 @@ If you want the practical API surface:
 - [Query Semantics](query-semantics.md)
 - [Multi-Field Search](multi-field-search.md)
 - [Multicolumn Fusion Indexes](multicolumn-fusion-indexes.md)
+- [Field-Aware Indexes](field-aware-indexes.md)
 
 If you want the benchmark and raw-data trail:
 
 - [Performance and Benchmarks](performance/README.md)
 - [Performance data index](performance/data/README.md)
 
-If you want the competitor-learning story:
+If you want the research notes behind some of the engineering choices:
 
-- [Competitive Analysis](analysis/README.md)
+- [Analysis Notes](analysis/README.md)
 
 And if you want the short version of this whole post, it is this:
 
