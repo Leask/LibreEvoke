@@ -2030,6 +2030,18 @@ Recommended deliverables:
      no longer coarse scheduler knobs; it is a more selective query-active
      field/term-aware source or physical layout that can reduce the threatened
      BM25 tail before exact scoring.
+128. Field/term source selectivity diagnostic: the first analyzer for this
+     phase is `scripts/analyze_bm25v_field_term_source_selectivity.py`. It
+     compares normal source-union output with a forced BM25VC1 stream-prefetch
+     output and reports tail rows, forced stream rows, decoded refs, exact
+     score evaluations, and stop-reason changes. On SciDocs10k-trunc1536
+     q11/q14/q20, forced stream prefetch with cap `4096` stayed exact but hit
+     the cap for all three queries. The stream rows were about `91x`, `205x`,
+     and `128x` larger than the baseline BM25 tail rows, while exact
+     evaluations stayed `50/28/39`. This rejects using the existing broad
+     BM25VC1 stream as a scheduler source. The next source must be tail-aware
+     and ordered or bounded by per-label lexical upper rather than merely
+     query-label-active.
 
 The first benchmark should prove:
 

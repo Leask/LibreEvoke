@@ -1145,3 +1145,15 @@ Next:
     field/term-aware source or physical layout that can tighten the threatened
     BM25 tail before exact scoring. The working automation plan is recorded in
     `BM25v_Automation_Phase_Plan.md`.
+18. Complete the first field/term-aware source diagnostic pass. The plan and
+    results are recorded in `BM25v_Field_Term_Source_Phase_Plan.md`, and the
+    reusable analyzer is
+    `scripts/analyze_bm25v_field_term_source_selectivity.py`. Existing
+    `BM25VC1` stream metadata is query-active and readable, but it is too broad
+    to become the next scheduler source directly. On SciDocs10k-trunc1536
+    q11/q14/q20, forced stream prefetch with cap `4096` stayed exact but hit
+    the cap for every query. The stream-row-to-tail ratios were about `91x`,
+    `205x`, and `128x`, while exact score evaluations stayed unchanged at
+    `50/28/39`. q11 also regressed from direct fallback to the ladder stop
+    reason. This rejects direct integration of the current broad stream and
+    points to a new tail-aware field/term source contract instead.
