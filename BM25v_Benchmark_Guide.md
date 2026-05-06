@@ -2072,6 +2072,12 @@ Recommended deliverables:
      benchmark: compare projected rows for query-active labels with the
      scheduler's threatened tail rows, and only integrate if the projection is
      smaller without exactness or exact-evaluation regressions.
+133. Source-union segment wiring: `--index-source-union-diagnostic` now emits
+     `BM25VT1` alongside `BM25VB1`, `BM25VC1`, `BM25VR2`, `BM25VP1`, and
+     optional full-vector metadata. A 256-document local PostgreSQL smoke
+     passed with source-union exact match and visible `tail_compact_metadata`
+     in the segment summary. This confirms the diagnostic path can build and
+     inspect the new section before scheduler integration.
 
 The first benchmark should prove:
 

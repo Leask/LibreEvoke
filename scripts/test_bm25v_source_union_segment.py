@@ -38,10 +38,10 @@ class SingleLeafHivfIndex:
         self.root = SingleLeafHivfNode(self.vectors)
 
 
-def pack_lexical_row_scores(
+def field_term_row_postings(
     docs: list[oracle.Document],
     stats: oracle.Bm25Stats,
-) -> bytes:
+) -> dict[str, list[tuple[int, float]]]:
     field_term_postings: dict[str, list[tuple[int, float]]] = {}
     for row, doc in enumerate(docs):
         for field_name, tokens in (
@@ -62,8 +62,15 @@ def pack_lexical_row_scores(
                         f'{field_name}:{token}',
                         [],
                     ).append((row, float(contribution)))
+    return field_term_postings
+
+
+def pack_lexical_row_scores(
+    docs: list[oracle.Document],
+    stats: oracle.Bm25Stats,
+) -> bytes:
     return segment_format.pack_lexical_row_metadata(
-        field_term_postings,
+        field_term_row_postings(docs, stats),
         len(docs),
     )
 
@@ -124,7 +131,15 @@ def write_segment_with_source_metadata(
     lexical_upper = segment_format.pack_lexical_upper_metadata({
         'title:alpha': [(0, 1.0)],
     })
-    lexical_row = pack_lexical_row_scores(docs, stats)
+    field_term_postings = field_term_row_postings(docs, stats)
+    lexical_row = segment_format.pack_lexical_row_metadata(
+        field_term_postings,
+        len(docs),
+    )
+    tail_compact = segment_format.pack_tail_compact_metadata(
+        field_term_postings,
+        len(docs),
+    )
     vector_pq = segment_format.pack_vector_pq_metadata(
         [subspace.centroids for subspace in index.subspaces],
         index.codes,
@@ -147,6 +162,7 @@ def write_segment_with_source_metadata(
         len(docs),
         lexical_upper_metadata=lexical_upper,
         lexical_row_metadata=lexical_row,
+        tail_compact_metadata=tail_compact,
         vector_pq_metadata=vector_pq,
         full_vector_metadata=full_vector,
     )
@@ -257,6 +273,19 @@ def main() -> None:
         lexical_bytes,
         len(index.docs),
     )
+    tail_offset, tail_bytes = read_section(
+        data,
+        header,
+        segment_format.TAIL_COMPACT_MAGIC,
+    )
+    tail = segment_format.read_tail_compact_metadata_summary_from_blob(
+        data,
+        tail_offset,
+        tail_bytes,
+        len(index.docs),
+    )
+    assert_true(tail['label_count'] > 0, 'tail compact label count')
+    assert_true(tail['row_ref_count'] > 0, 'tail compact row ref count')
     original_bm25 = pq.bm25_postings_ranked_candidates(
         index,
         posting_index,

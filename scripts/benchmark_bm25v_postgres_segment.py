@@ -769,6 +769,7 @@ def build_shard_forest_from_partitions(
     lexical_row_metadata = b''
     field_term_block_metadata = b''
     field_term_block_stream_metadata = b''
+    tail_compact_metadata = b''
     score_table_metadata = b''
     vector_pq_metadata = b''
     full_vector_metadata = b''
@@ -833,6 +834,21 @@ def build_shard_forest_from_partitions(
             layout_payload['field_term_block_stream_metadata_bytes'] = (
                 field_term_block_stream_summary['bytes']
             )
+            tail_compact_metadata = segment_format.pack_tail_compact_metadata(
+                field_term_postings,
+                len(ordered_records),
+            )
+            tail_compact_summary = (
+                segment_format.read_tail_compact_metadata_summary_from_blob(
+                    tail_compact_metadata,
+                    0,
+                    len(tail_compact_metadata),
+                    len(ordered_records),
+                )
+            )
+            layout_payload['tail_compact_metadata_bytes'] = (
+                tail_compact_summary['bytes']
+            )
             if score_query is not None:
                 layout_payload['field_term_block_query_metadata'] = (
                     field_term_block_query_metadata_summary(
@@ -891,6 +907,7 @@ def build_shard_forest_from_partitions(
         lexical_row_metadata=lexical_row_metadata,
         field_term_block_metadata=field_term_block_metadata,
         field_term_block_stream_metadata=field_term_block_stream_metadata,
+        tail_compact_metadata=tail_compact_metadata,
         score_table_metadata=score_table_metadata,
         vector_pq_metadata=vector_pq_metadata,
         full_vector_metadata=full_vector_metadata,
@@ -1072,6 +1089,21 @@ def build_vector_hivf_shard_forest(
             layout_metadata['field_term_block_stream_metadata_bytes'] = (
                 field_term_block_stream_summary['bytes']
             )
+            tail_compact_metadata = segment_format.pack_tail_compact_metadata(
+                field_term_postings,
+                len(ordered_records),
+            )
+            tail_compact_summary = (
+                segment_format.read_tail_compact_metadata_summary_from_blob(
+                    tail_compact_metadata,
+                    0,
+                    len(tail_compact_metadata),
+                    len(ordered_records),
+                )
+            )
+            layout_metadata['tail_compact_metadata_bytes'] = (
+                tail_compact_summary['bytes']
+            )
             if score_query is not None:
                 layout_metadata['field_term_block_query_metadata'] = (
                     field_term_block_query_metadata_summary(
@@ -1130,6 +1162,7 @@ def build_vector_hivf_shard_forest(
         lexical_row_metadata=lexical_row_metadata,
         field_term_block_metadata=field_term_block_metadata,
         field_term_block_stream_metadata=field_term_block_stream_metadata,
+        tail_compact_metadata=tail_compact_metadata,
         score_table_metadata=score_table_metadata,
         vector_pq_metadata=vector_pq_metadata,
         full_vector_metadata=full_vector_metadata,
@@ -3441,6 +3474,7 @@ def run_sql(
     field_term_block_stream_summary = shard_forest_summary.get(
         'field_term_block_stream_metadata'
     )
+    tail_compact_summary = shard_forest_summary.get('tail_compact_metadata')
     field_term_block_query_summary = (
         (shard_forest_summary.get('layout_metadata') or {}).get(
             'field_term_block_query_metadata'
@@ -4190,6 +4224,7 @@ def run_sql(
             'field_term_block_stream_metadata': (
                 field_term_block_stream_summary
             ),
+            'tail_compact_metadata': tail_compact_summary,
             'field_term_block_stream_query_metadata': (
                 field_term_block_stream_query_summary
             ),

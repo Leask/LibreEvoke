@@ -182,6 +182,9 @@ def load_source_union(result_path: Path) -> dict[str, Any]:
         'field_term_block_stream_metadata': (
             source_union.get('field_term_block_stream_metadata') or {}
         ),
+        'tail_compact_metadata': (
+            source_union.get('tail_compact_metadata') or {}
+        ),
         'field_term_block_stream_query_metadata': (
             source_union.get('field_term_block_stream_query_metadata') or {}
         ),
@@ -794,6 +797,22 @@ def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
                     'stream_to_fixed_ref_ratio',
                 ),
             )
+        ),
+        'mean_tail_compact_metadata_bytes': metric_mean(
+            results,
+            ('tail_compact_metadata', 'bytes'),
+        ),
+        'mean_tail_compact_metadata_block_refs': metric_mean(
+            results,
+            ('tail_compact_metadata', 'block_ref_count'),
+        ),
+        'mean_tail_compact_metadata_row_refs': metric_mean(
+            results,
+            ('tail_compact_metadata', 'row_ref_count'),
+        ),
+        'mean_tail_compact_metadata_bytes_per_block_ref': metric_mean(
+            results,
+            ('tail_compact_metadata', 'bytes_per_block_ref'),
         ),
         'mean_field_term_block_stream_query_metadata_bytes': metric_mean(
             results,

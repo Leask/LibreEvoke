@@ -1187,3 +1187,10 @@ Next:
     the small fixture projects `body:test,title:test` to rows `[0, 1, 2]`.
     This is the last diagnostic interface needed before comparing compact
     projections with real threatened-tail windows.
+23. Wire `BM25VT1` into the source-union diagnostic segment path. The
+    PostgreSQL segment benchmark now builds tail-compact metadata whenever
+    `--index-source-union-diagnostic` builds the existing field/term block and
+    stream metadata. The source-union sweep loader also records aggregate
+    `tail_compact_metadata` byte/ref/row metrics. The source-union segment
+    oracle test now verifies that the generated fixture has non-empty
+    tail-compact labels and row refs.
