@@ -42,6 +42,7 @@ def small_shard_forest_blob(
     field_term_block_metadata: bytes = b'',
     field_term_block_stream_metadata: bytes = b'',
     tail_compact_metadata: bytes = b'',
+    tail_aware_proof_metadata: bytes = b'',
     score_table_metadata: bytes = b'',
     vector_pq_metadata: bytes = b'',
 ) -> bytes:
@@ -91,6 +92,7 @@ def small_shard_forest_blob(
         field_term_block_metadata=field_term_block_metadata,
         field_term_block_stream_metadata=field_term_block_stream_metadata,
         tail_compact_metadata=tail_compact_metadata,
+        tail_aware_proof_metadata=tail_aware_proof_metadata,
         score_table_metadata=score_table_metadata,
         vector_pq_metadata=vector_pq_metadata,
     )
@@ -143,6 +145,18 @@ def small_tail_compact_blob() -> bytes:
         },
         base_records=3,
         block_rows=4,
+    )
+
+
+def small_tail_aware_proof_blob() -> bytes:
+    return segment_format.pack_tail_aware_proof_metadata(
+        base_records=3,
+        lexical_upper_by_row={
+            0: 2.0,
+            1: 0.75,
+            2: 1.25,
+        },
+        block_rows=2,
     )
 
 
@@ -662,6 +676,45 @@ def test_segment_header_roundtrip_with_tail_compact_metadata() -> None:
         )
 
 
+def test_segment_header_roundtrip_with_tail_aware_proof_metadata() -> None:
+    generation = small_generation()
+    forest = small_shard_forest_blob(
+        generation,
+        tail_aware_proof_metadata=small_tail_aware_proof_blob(),
+    )
+    with tempfile.TemporaryDirectory() as temp_dir:
+        path = Path(temp_dir) / 'generation.bm25vseg'
+        segment_format.write_generation_segment(
+            generation,
+            path,
+            record_order=[0, 1, 2],
+            shard_forest_metadata=forest,
+        )
+        summary = segment_format.segment_file_summary(path)
+        forest_summary = summary['shard_forest_metadata']
+        directory = forest_summary['section_directory']
+        proof = forest_summary['tail_aware_proof_metadata']
+
+        assert_true(
+            [section['tag'] for section in directory['sections']] ==
+            ['BM25VU1'],
+            'section directory should include tail-aware proof metadata',
+        )
+        assert_true(
+            proof['format'] == 'bm25v_tail_aware_proof_source_v1',
+            'tail-aware proof format',
+        )
+        assert_true(proof['block_rows'] == 2, 'proof block rows')
+        assert_true(proof['row_count'] == 3, 'proof row count')
+        assert_true(proof['proof_row_count'] == 4, 'proof padded rows')
+        assert_true(proof['block_count'] == 2, 'proof block count')
+        assert_true(proof['padded_row_count'] == 1, 'proof padding')
+        assert_true(
+            proof['bytes_per_proof_block'] == 32,
+            'proof bytes per block',
+        )
+
+
 def test_segment_header_roundtrip_with_section_directory() -> None:
     generation = small_generation()
     forest = small_shard_forest_blob(
@@ -850,6 +903,54 @@ def test_tail_compact_metadata_rejects_bad_bitmap() -> None:
         raise AssertionError('bad tail-compact bitmap should raise ValueError')
 
 
+def test_tail_aware_proof_metadata_rejects_bad_row_id() -> None:
+    payload = bytearray(small_tail_aware_proof_blob())
+    header = segment_format.unpack_tail_aware_proof_header(payload, 0)
+    bad_row = segment_format.TailAwareProofRow(
+        row_id=99,
+        lexical_upper=1.0,
+        flags=segment_format.TAIL_AWARE_PROOF_ROW_VALID,
+    )
+    offset = header.proof_payload_offset
+    payload[offset:offset + segment_format.TAIL_AWARE_PROOF_ROW_BYTES] = (
+        bad_row.pack()
+    )
+
+    try:
+        segment_format.validate_tail_aware_proof_metadata_blob(
+            bytes(payload),
+            0,
+            len(payload),
+            base_records=3,
+        )
+    except ValueError as exc:
+        assert_true(
+            'row id' in str(exc),
+            'bad proof row id should be rejected',
+        )
+    else:
+        raise AssertionError('bad proof row should raise ValueError')
+
+
+def test_tail_aware_proof_rows_decode() -> None:
+    payload = small_tail_aware_proof_blob()
+    projection = segment_format.read_tail_aware_proof_rows_from_blob(
+        payload,
+        0,
+        len(payload),
+        base_records=3,
+        row_ids=[0, 2],
+    )
+
+    assert_true(projection['requested_rows'] == [0, 2], 'requested rows')
+    assert_true(projection['block_ids'] == [0, 1], 'proof block ids')
+    assert_true(projection['proof_row_count'] == 3, 'decoded proof rows')
+    assert_true(
+        [row['row_id'] for row in projection['rows']] == [0, 1, 2],
+        'proof rows include block overread',
+    )
+
+
 def test_vector_pq_metadata_arrays_decode() -> None:
     payload = small_vector_pq_blob()
     header, centroids, codes = (
@@ -997,12 +1098,15 @@ def main() -> None:
     test_segment_header_roundtrip_with_field_term_block_metadata()
     test_segment_header_roundtrip_with_field_term_block_stream()
     test_segment_header_roundtrip_with_tail_compact_metadata()
+    test_segment_header_roundtrip_with_tail_aware_proof_metadata()
     test_segment_header_roundtrip_with_section_directory()
     test_segment_header_roundtrip_with_vector_pq_metadata()
     test_lexical_row_metadata_postings_decode()
     test_field_term_block_metadata_rejects_bad_bitmap()
     test_field_term_block_stream_rejects_bad_bitmap()
     test_tail_compact_metadata_rejects_bad_bitmap()
+    test_tail_aware_proof_metadata_rejects_bad_row_id()
+    test_tail_aware_proof_rows_decode()
     test_vector_pq_metadata_arrays_decode()
     test_vector_pq_metadata_rejects_bad_row_count()
     test_segment_header_roundtrip_with_shard_forest_without_layout()

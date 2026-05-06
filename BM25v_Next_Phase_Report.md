@@ -1,6 +1,6 @@
 # BM25v Next-Phase Engineering Report
 
-Status: source-union scheduler diagnostics implemented and under comparison
+Status: V1 source-union baseline frozen; next phase is tail-aware physical source
 
 Branch: `bm25v`
 
@@ -12,6 +12,29 @@ This report advances the four immediate BM25v goals:
 2. close the PostgreSQL/C scoring-truth gap for the winning path;
 3. define the minimal generation metadata needed by that path;
 4. compare BM25v against the existing late-fusion hybrid helper.
+
+The current V1 state is now separately summarized in
+[BM25v_V1_Status.md](BM25v_V1_Status.md). The next design target is recorded
+in
+[BM25v_Tail_Aware_Physical_Source_Plan.md](BM25v_Tail_Aware_Physical_Source_Plan.md).
+
+Latest V1 repeat regression:
+[docs/performance/reports/bm25v-v1-regression-20260506.md](docs/performance/reports/bm25v-v1-regression-20260506.md).
+The checkpoint kept exact/full-oracle exactness on SciDocs10k-trunc1536
+q5/q11/q14 and Quora5k q15/q21/q24 with repeat `3`. Mean/median exact score
+evaluations stayed at `36.0` for both cases.
+
+Latest tail-aware physical-source estimate:
+[docs/performance/reports/bm25v-tail-aware-source-20260506.md](docs/performance/reports/bm25v-tail-aware-source-20260506.md).
+The estimator kept the same exact/full-oracle exact input boundary and returned
+`prototype_estimator_next`. This is evidence for a real `BM25VU1`
+row-window proof-block segment prototype, not permission to add another
+scheduler shortcut.
+
+Latest `BM25VU1` segment prototype:
+[docs/performance/reports/bm25v-tail-aware-proof-segment-20260506.md](docs/performance/reports/bm25v-tail-aware-proof-segment-20260506.md).
+The prototype adds immutable section packing, validation, summary reporting,
+and a standalone C reader. It still does not touch the scheduler.
 
 ## 1. Benchmark Contract
 

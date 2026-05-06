@@ -95,6 +95,21 @@ TAIL_COMPACT_HEADER_BYTES = struct.calcsize(TAIL_COMPACT_HEADER_FORMAT)
 TAIL_COMPACT_LABEL_BYTES = struct.calcsize(TAIL_COMPACT_LABEL_FORMAT)
 TAIL_COMPACT_BLOCK_REF_BYTES = struct.calcsize(TAIL_COMPACT_BLOCK_REF_FORMAT)
 TAIL_COMPACT_DEFAULT_ROWS = 32
+TAIL_AWARE_PROOF_MAGIC = b'BM25VU1\0'
+TAIL_AWARE_PROOF_VERSION = 1
+TAIL_AWARE_PROOF_HEADER_FORMAT = '<8sIIIIIIQQQQQQ24s'
+TAIL_AWARE_PROOF_BLOCK_FORMAT = '<QQQfI'
+TAIL_AWARE_PROOF_ROW_FORMAT = '<QfI'
+TAIL_AWARE_PROOF_HEADER_BYTES = struct.calcsize(
+    TAIL_AWARE_PROOF_HEADER_FORMAT
+)
+TAIL_AWARE_PROOF_BLOCK_BYTES = struct.calcsize(
+    TAIL_AWARE_PROOF_BLOCK_FORMAT
+)
+TAIL_AWARE_PROOF_ROW_BYTES = struct.calcsize(TAIL_AWARE_PROOF_ROW_FORMAT)
+TAIL_AWARE_PROOF_DEFAULT_ROWS = 32
+TAIL_AWARE_PROOF_ROW_VALID = 1
+TAIL_AWARE_PROOF_PADDING_ROW = (1 << 64) - 1
 VECTOR_PQ_MAGIC = b'BM25VP1\0'
 VECTOR_PQ_VERSION = 1
 VECTOR_PQ_METRIC_L2 = 1
@@ -951,6 +966,110 @@ class TailCompactBlockRef:
             self.lexical_upper_max,
             self.reserved32,
         )
+
+
+@dataclass(frozen=True)
+class TailAwareProofHeader:
+    magic: bytes
+    version: int
+    header_bytes: int
+    block_record_bytes: int
+    proof_payload_bytes: int
+    block_rows: int
+    reserved32: int
+    row_count: int
+    proof_row_count: int
+    block_count: int
+    block_records_offset: int
+    proof_payload_offset: int
+    total_bytes: int
+    reserved: bytes = b'\0' * 24
+
+    def pack(self) -> bytes:
+        return struct.pack(
+            TAIL_AWARE_PROOF_HEADER_FORMAT,
+            self.magic,
+            self.version,
+            self.header_bytes,
+            self.block_record_bytes,
+            self.proof_payload_bytes,
+            self.block_rows,
+            self.reserved32,
+            self.row_count,
+            self.proof_row_count,
+            self.block_count,
+            self.block_records_offset,
+            self.proof_payload_offset,
+            self.total_bytes,
+            self.reserved,
+        )
+
+    def to_dict(self) -> dict[str, int | str]:
+        return {
+            'format': 'bm25v_tail_aware_proof_source_v1',
+            'version': self.version,
+            'header_bytes': self.header_bytes,
+            'block_record_bytes': self.block_record_bytes,
+            'proof_payload_bytes': self.proof_payload_bytes,
+            'block_rows': self.block_rows,
+            'reserved32': self.reserved32,
+            'row_count': self.row_count,
+            'proof_row_count': self.proof_row_count,
+            'block_count': self.block_count,
+            'block_records_offset': self.block_records_offset,
+            'proof_payload_offset': self.proof_payload_offset,
+            'total_bytes': self.total_bytes,
+        }
+
+
+@dataclass(frozen=True)
+class TailAwareProofBlockRecord:
+    block_id: int
+    row_start: int
+    row_count: int
+    lexical_upper_max: float
+    flags: int = 0
+
+    def pack(self) -> bytes:
+        return struct.pack(
+            TAIL_AWARE_PROOF_BLOCK_FORMAT,
+            self.block_id,
+            self.row_start,
+            self.row_count,
+            self.lexical_upper_max,
+            self.flags,
+        )
+
+    def to_dict(self) -> dict[str, int | float]:
+        return {
+            'block_id': self.block_id,
+            'row_start': self.row_start,
+            'row_count': self.row_count,
+            'lexical_upper_max': self.lexical_upper_max,
+            'flags': self.flags,
+        }
+
+
+@dataclass(frozen=True)
+class TailAwareProofRow:
+    row_id: int
+    lexical_upper: float
+    flags: int
+
+    def pack(self) -> bytes:
+        return struct.pack(
+            TAIL_AWARE_PROOF_ROW_FORMAT,
+            self.row_id,
+            self.lexical_upper,
+            self.flags,
+        )
+
+    def to_dict(self) -> dict[str, int | float]:
+        return {
+            'row_id': self.row_id,
+            'lexical_upper': self.lexical_upper,
+            'flags': self.flags,
+        }
 
 
 @dataclass(frozen=True)
@@ -2750,6 +2869,130 @@ def pack_tail_compact_metadata(
     return payload
 
 
+def normalize_tail_aware_upper_by_row(
+    lexical_upper_by_row: (
+        dict[int, float] |
+        list[float] |
+        tuple[float, ...] |
+        None
+    ),
+    base_records: int,
+) -> list[float]:
+    if lexical_upper_by_row is None:
+        return [0.0] * base_records
+    if isinstance(lexical_upper_by_row, dict):
+        values = [0.0] * base_records
+        for row_id, lexical_upper in lexical_upper_by_row.items():
+            row = int(row_id)
+            value = float(lexical_upper)
+            if row < 0 or row >= base_records:
+                raise ValueError('tail-aware proof row id is out of range')
+            if not math.isfinite(value) or value < 0.0:
+                raise ValueError(
+                    'tail-aware proof lexical upper must be finite',
+                )
+            values[row] = value
+        return values
+    values = [float(value) for value in lexical_upper_by_row]
+    if len(values) != base_records:
+        raise ValueError('tail-aware proof values must match base_records')
+    for value in values:
+        if not math.isfinite(value) or value < 0.0:
+            raise ValueError('tail-aware proof lexical upper must be finite')
+    return values
+
+
+def pack_tail_aware_proof_metadata(
+    base_records: int,
+    lexical_upper_by_row: (
+        dict[int, float] |
+        list[float] |
+        tuple[float, ...] |
+        None
+    ) = None,
+    block_rows: int = TAIL_AWARE_PROOF_DEFAULT_ROWS,
+) -> bytes:
+    if base_records < 0:
+        raise ValueError('base_records must be non-negative')
+    if block_rows <= 0 or block_rows > 4096:
+        raise ValueError('tail-aware proof block rows must be in [1, 4096]')
+
+    lexical_uppers = normalize_tail_aware_upper_by_row(
+        lexical_upper_by_row,
+        base_records,
+    )
+    block_count = (
+        (base_records + block_rows - 1) // block_rows
+        if base_records > 0 else 0
+    )
+    proof_row_count = block_count * block_rows
+    block_records: list[TailAwareProofBlockRecord] = []
+    proof_rows: list[TailAwareProofRow] = []
+
+    for block_id in range(block_count):
+        row_start = block_id * block_rows
+        row_count = min(block_rows, base_records - row_start)
+        block_uppers = lexical_uppers[row_start:row_start + row_count]
+        lexical_upper_max = max(block_uppers) if block_uppers else 0.0
+        block_records.append(TailAwareProofBlockRecord(
+            block_id=block_id,
+            row_start=row_start,
+            row_count=row_count,
+            lexical_upper_max=lexical_upper_max,
+        ))
+        for local_row in range(block_rows):
+            row_id = row_start + local_row
+            if local_row < row_count:
+                proof_rows.append(TailAwareProofRow(
+                    row_id=row_id,
+                    lexical_upper=lexical_uppers[row_id],
+                    flags=TAIL_AWARE_PROOF_ROW_VALID,
+                ))
+            else:
+                proof_rows.append(TailAwareProofRow(
+                    row_id=TAIL_AWARE_PROOF_PADDING_ROW,
+                    lexical_upper=0.0,
+                    flags=0,
+                ))
+
+    block_records_offset = TAIL_AWARE_PROOF_HEADER_BYTES
+    proof_payload_offset = (
+        block_records_offset +
+        block_count * TAIL_AWARE_PROOF_BLOCK_BYTES
+    )
+    total_bytes = (
+        proof_payload_offset +
+        proof_row_count * TAIL_AWARE_PROOF_ROW_BYTES
+    )
+    header = TailAwareProofHeader(
+        magic=TAIL_AWARE_PROOF_MAGIC,
+        version=TAIL_AWARE_PROOF_VERSION,
+        header_bytes=TAIL_AWARE_PROOF_HEADER_BYTES,
+        block_record_bytes=TAIL_AWARE_PROOF_BLOCK_BYTES,
+        proof_payload_bytes=TAIL_AWARE_PROOF_ROW_BYTES,
+        block_rows=block_rows,
+        reserved32=0,
+        row_count=base_records,
+        proof_row_count=proof_row_count,
+        block_count=block_count,
+        block_records_offset=block_records_offset,
+        proof_payload_offset=proof_payload_offset,
+        total_bytes=total_bytes,
+    )
+    payload = b''.join((
+        header.pack(),
+        b''.join(record.pack() for record in block_records),
+        b''.join(row.pack() for row in proof_rows),
+    ))
+    validate_tail_aware_proof_metadata_blob(
+        payload,
+        0,
+        len(payload),
+        base_records,
+    )
+    return payload
+
+
 def unpack_lexical_row_header(data: bytes, offset: int) -> LexicalRowHeader:
     if not range_is_valid(len(data), offset, LEXICAL_ROW_HEADER_BYTES):
         raise ValueError('lexical row metadata header is outside segment')
@@ -3440,6 +3683,169 @@ def validate_tail_compact_metadata_blob(
     return header
 
 
+def unpack_tail_aware_proof_header(
+    data: bytes,
+    offset: int,
+) -> TailAwareProofHeader:
+    if not range_is_valid(len(data), offset, TAIL_AWARE_PROOF_HEADER_BYTES):
+        raise ValueError('tail-aware proof header is outside segment')
+    return TailAwareProofHeader(*struct.unpack(
+        TAIL_AWARE_PROOF_HEADER_FORMAT,
+        data[offset:offset + TAIL_AWARE_PROOF_HEADER_BYTES],
+    ))
+
+
+def unpack_tail_aware_proof_block_record(
+    data: bytes,
+    offset: int,
+) -> TailAwareProofBlockRecord:
+    if not range_is_valid(len(data), offset, TAIL_AWARE_PROOF_BLOCK_BYTES):
+        raise ValueError('tail-aware proof block is outside segment')
+    return TailAwareProofBlockRecord(*struct.unpack(
+        TAIL_AWARE_PROOF_BLOCK_FORMAT,
+        data[offset:offset + TAIL_AWARE_PROOF_BLOCK_BYTES],
+    ))
+
+
+def unpack_tail_aware_proof_row(
+    data: bytes,
+    offset: int,
+) -> TailAwareProofRow:
+    if not range_is_valid(len(data), offset, TAIL_AWARE_PROOF_ROW_BYTES):
+        raise ValueError('tail-aware proof row is outside segment')
+    return TailAwareProofRow(*struct.unpack(
+        TAIL_AWARE_PROOF_ROW_FORMAT,
+        data[offset:offset + TAIL_AWARE_PROOF_ROW_BYTES],
+    ))
+
+
+def validate_tail_aware_proof_metadata_blob(
+    data: bytes,
+    offset: int,
+    byte_size: int,
+    base_records: int,
+) -> TailAwareProofHeader:
+    header = unpack_tail_aware_proof_header(data, offset)
+    if header.magic != TAIL_AWARE_PROOF_MAGIC:
+        raise ValueError('invalid tail-aware proof metadata magic')
+    if (
+        header.version != TAIL_AWARE_PROOF_VERSION or
+        header.header_bytes != TAIL_AWARE_PROOF_HEADER_BYTES or
+        header.block_record_bytes != TAIL_AWARE_PROOF_BLOCK_BYTES or
+        header.proof_payload_bytes != TAIL_AWARE_PROOF_ROW_BYTES
+    ):
+        raise ValueError(
+            'unsupported tail-aware proof metadata version/header',
+        )
+    if header.block_rows <= 0 or header.block_rows > 4096:
+        raise ValueError('tail-aware proof block rows must be in [1, 4096]')
+    if header.reserved32 != 0:
+        raise ValueError('tail-aware proof reserved field must be zero')
+    if header.row_count != base_records:
+        raise ValueError('tail-aware proof row count must match base records')
+    expected_block_count = (
+        (base_records + header.block_rows - 1) // header.block_rows
+        if base_records > 0 else 0
+    )
+    expected_proof_row_count = expected_block_count * header.block_rows
+    if header.block_count != expected_block_count:
+        raise ValueError('tail-aware proof block count mismatch')
+    if header.proof_row_count != expected_proof_row_count:
+        raise ValueError('tail-aware proof row count mismatch')
+    if header.total_bytes != byte_size:
+        raise ValueError('tail-aware proof metadata size mismatch')
+
+    expected_block_records_offset = TAIL_AWARE_PROOF_HEADER_BYTES
+    expected_payload_offset = (
+        expected_block_records_offset +
+        header.block_count * TAIL_AWARE_PROOF_BLOCK_BYTES
+    )
+    expected_total_bytes = (
+        expected_payload_offset +
+        header.proof_row_count * TAIL_AWARE_PROOF_ROW_BYTES
+    )
+    if (
+        header.block_records_offset != expected_block_records_offset or
+        header.proof_payload_offset != expected_payload_offset or
+        header.total_bytes != expected_total_bytes
+    ):
+        raise ValueError('tail-aware proof offsets are not canonical')
+    for local_offset, length in (
+        (
+            header.block_records_offset,
+            header.block_count * TAIL_AWARE_PROOF_BLOCK_BYTES,
+        ),
+        (
+            header.proof_payload_offset,
+            header.proof_row_count * TAIL_AWARE_PROOF_ROW_BYTES,
+        ),
+    ):
+        if not range_is_valid(byte_size, local_offset, length):
+            raise ValueError(
+                'tail-aware proof metadata contains invalid offsets',
+            )
+
+    block_records_start = offset + header.block_records_offset
+    proof_rows_start = offset + header.proof_payload_offset
+    decoded_rows = 0
+    for block_index in range(header.block_count):
+        block_offset = (
+            block_records_start +
+            block_index * TAIL_AWARE_PROOF_BLOCK_BYTES
+        )
+        block = unpack_tail_aware_proof_block_record(data, block_offset)
+        expected_row_start = block_index * header.block_rows
+        expected_row_count = min(
+            header.block_rows,
+            max(base_records - expected_row_start, 0),
+        )
+        if block.block_id != block_index:
+            raise ValueError('tail-aware proof block ids must be canonical')
+        if block.row_start != expected_row_start:
+            raise ValueError('tail-aware proof block row start mismatch')
+        if block.row_count != expected_row_count:
+            raise ValueError('tail-aware proof block row count mismatch')
+        if block.flags != 0:
+            raise ValueError('tail-aware proof block flags must be zero')
+        if (
+            not math.isfinite(block.lexical_upper_max) or
+            block.lexical_upper_max < 0.0
+        ):
+            raise ValueError('tail-aware proof block upper is invalid')
+
+        max_seen = 0.0
+        for local_row in range(header.block_rows):
+            proof_index = block_index * header.block_rows + local_row
+            row_offset = (
+                proof_rows_start +
+                proof_index * TAIL_AWARE_PROOF_ROW_BYTES
+            )
+            row = unpack_tail_aware_proof_row(data, row_offset)
+            expected_row = expected_row_start + local_row
+            if local_row < expected_row_count:
+                if row.row_id != expected_row:
+                    raise ValueError('tail-aware proof row id mismatch')
+                if row.flags != TAIL_AWARE_PROOF_ROW_VALID:
+                    raise ValueError('tail-aware proof row flags are invalid')
+                if (
+                    not math.isfinite(row.lexical_upper) or
+                    row.lexical_upper < 0.0
+                ):
+                    raise ValueError('tail-aware proof row upper is invalid')
+                max_seen = max(max_seen, row.lexical_upper)
+                decoded_rows += 1
+            else:
+                if row.row_id != TAIL_AWARE_PROOF_PADDING_ROW:
+                    raise ValueError('tail-aware proof padding row mismatch')
+                if row.flags != 0 or row.lexical_upper != 0.0:
+                    raise ValueError('tail-aware proof padding is invalid')
+        if max_seen > block.lexical_upper_max + 1e-6:
+            raise ValueError('tail-aware proof block upper is too small')
+    if decoded_rows != base_records:
+        raise ValueError('tail-aware proof decoded row count mismatch')
+    return header
+
+
 def vector_pq_code_dtype(code_dtype_bytes: int) -> np.dtype[Any]:
     if code_dtype_bytes == 1:
         return np.dtype(np.uint8)
@@ -4041,6 +4447,99 @@ def read_tail_compact_metadata_summary_from_blob(
     return payload
 
 
+def read_tail_aware_proof_metadata_summary_from_blob(
+    data: bytes,
+    offset: int,
+    byte_size: int,
+    base_records: int,
+) -> dict[str, Any]:
+    header = validate_tail_aware_proof_metadata_blob(
+        data,
+        offset,
+        byte_size,
+        base_records,
+    )
+    block_records_start = offset + header.block_records_offset
+    blocks_sample: list[dict[str, int | float]] = []
+    for block_index in range(min(header.block_count, 16)):
+        block_offset = (
+            block_records_start +
+            block_index * TAIL_AWARE_PROOF_BLOCK_BYTES
+        )
+        block = unpack_tail_aware_proof_block_record(data, block_offset)
+        blocks_sample.append(block.to_dict())
+
+    payload = header.to_dict()
+    payload['offset'] = offset
+    payload['bytes'] = byte_size
+    payload['block_records_bytes'] = (
+        header.block_count * TAIL_AWARE_PROOF_BLOCK_BYTES
+    )
+    payload['proof_payload_bytes_total'] = (
+        header.proof_row_count * TAIL_AWARE_PROOF_ROW_BYTES
+    )
+    payload['padded_row_count'] = header.proof_row_count - header.row_count
+    payload['overread_ratio'] = (
+        (header.proof_row_count - header.row_count) / header.row_count
+        if header.row_count else 0.0
+    )
+    payload['bytes_per_real_row'] = (
+        byte_size / header.row_count if header.row_count else 0.0
+    )
+    payload['bytes_per_proof_block'] = (
+        header.block_rows * TAIL_AWARE_PROOF_ROW_BYTES
+    )
+    payload['blocks_sample'] = blocks_sample
+    return payload
+
+
+def read_tail_aware_proof_rows_from_blob(
+    data: bytes,
+    offset: int,
+    byte_size: int,
+    base_records: int,
+    row_ids: list[int] | tuple[int, ...],
+) -> dict[str, Any]:
+    header = validate_tail_aware_proof_metadata_blob(
+        data,
+        offset,
+        byte_size,
+        base_records,
+    )
+    requested_rows = sorted({int(row_id) for row_id in row_ids})
+    for row_id in requested_rows:
+        if row_id < 0 or row_id >= base_records:
+            raise ValueError('tail-aware proof requested row is out of range')
+
+    block_ids = sorted({row_id // header.block_rows for row_id in requested_rows})
+    proof_rows_start = offset + header.proof_payload_offset
+    proof_rows: list[dict[str, int | float]] = []
+    for block_id in block_ids:
+        for local_row in range(header.block_rows):
+            proof_index = block_id * header.block_rows + local_row
+            row_offset = (
+                proof_rows_start +
+                proof_index * TAIL_AWARE_PROOF_ROW_BYTES
+            )
+            row = unpack_tail_aware_proof_row(data, row_offset)
+            if row.flags & TAIL_AWARE_PROOF_ROW_VALID:
+                proof_rows.append(row.to_dict())
+
+    return {
+        'format': 'bm25v_tail_aware_proof_projection_v1',
+        'requested_rows': requested_rows,
+        'requested_row_count': len(requested_rows),
+        'block_ids': block_ids,
+        'block_count': len(block_ids),
+        'block_rows': header.block_rows,
+        'proof_row_count': len(proof_rows),
+        'proof_payload_bytes': (
+            len(block_ids) * header.block_rows * TAIL_AWARE_PROOF_ROW_BYTES
+        ),
+        'rows': proof_rows,
+    }
+
+
 def read_vector_pq_metadata_summary_from_blob(
     data: bytes,
     offset: int,
@@ -4364,6 +4863,14 @@ def validate_shard_forest_metadata_extension(
                 'full-vector dimensions must match segment dimensions'
             )
         return 0, 0
+    if magic == TAIL_AWARE_PROOF_MAGIC:
+        validate_tail_aware_proof_metadata_blob(
+            data,
+            offset + extension_offset,
+            header.total_bytes - extension_offset,
+            base_records,
+        )
+        return 0, 0
 
     if magic != SECTION_DIRECTORY_MAGIC:
         raise ValueError('unsupported shard forest metadata extension magic')
@@ -4425,6 +4932,13 @@ def validate_shard_forest_metadata_extension(
             )
         elif record.tag == TAIL_COMPACT_MAGIC:
             validate_tail_compact_metadata_blob(
+                data,
+                section_offset,
+                record.section_bytes,
+                base_records,
+            )
+        elif record.tag == TAIL_AWARE_PROOF_MAGIC:
+            validate_tail_aware_proof_metadata_blob(
                 data,
                 section_offset,
                 record.section_bytes,
@@ -4636,6 +5150,7 @@ def pack_shard_forest_metadata(
     field_term_block_metadata: bytes = b'',
     field_term_block_stream_metadata: bytes = b'',
     tail_compact_metadata: bytes = b'',
+    tail_aware_proof_metadata: bytes = b'',
     score_table_metadata: bytes = b'',
     vector_pq_metadata: bytes = b'',
     full_vector_metadata: bytes = b'',
@@ -4698,6 +5213,13 @@ def pack_shard_forest_metadata(
         raise ValueError(
             'tail-compact metadata requires lexical row metadata'
         )
+    if tail_aware_proof_metadata:
+        validate_tail_aware_proof_metadata_blob(
+            tail_aware_proof_metadata,
+            0,
+            len(tail_aware_proof_metadata),
+            base_records,
+        )
     if field_term_block_metadata:
         validate_field_term_block_metadata_blob(
             field_term_block_metadata,
@@ -4741,6 +5263,7 @@ def pack_shard_forest_metadata(
             field_term_block_metadata or
             field_term_block_stream_metadata or
             tail_compact_metadata or
+            tail_aware_proof_metadata or
             vector_pq_metadata or
             full_vector_metadata
         )
@@ -4758,6 +5281,11 @@ def pack_shard_forest_metadata(
             ))
         if tail_compact_metadata:
             sections.append((TAIL_COMPACT_MAGIC, tail_compact_metadata))
+        if tail_aware_proof_metadata:
+            sections.append((
+                TAIL_AWARE_PROOF_MAGIC,
+                tail_aware_proof_metadata,
+            ))
         if score_table_metadata:
             sections.append((SCORE_TABLE_MAGIC, score_table_metadata))
         if vector_pq_metadata:
@@ -4771,19 +5299,20 @@ def pack_shard_forest_metadata(
     elif lexical_upper_metadata:
         metadata_extension_offset = hivf_blobs_offset + len(hivf_blobs)
         extension_payload = lexical_upper_metadata
-    elif vector_pq_metadata:
+    elif vector_pq_metadata or full_vector_metadata or tail_aware_proof_metadata:
         metadata_extension_offset = hivf_blobs_offset + len(hivf_blobs)
-        sections = [(VECTOR_PQ_MAGIC, vector_pq_metadata)]
+        sections = []
+        if vector_pq_metadata:
+            sections.append((VECTOR_PQ_MAGIC, vector_pq_metadata))
         if full_vector_metadata:
             sections.append((FULL_VECTOR_MAGIC, full_vector_metadata))
+        if tail_aware_proof_metadata:
+            sections.append((
+                TAIL_AWARE_PROOF_MAGIC,
+                tail_aware_proof_metadata,
+            ))
         extension_payload = pack_section_directory(
             sections,
-            metadata_extension_offset,
-        )
-    elif full_vector_metadata:
-        metadata_extension_offset = hivf_blobs_offset + len(hivf_blobs)
-        extension_payload = pack_section_directory(
-            [(FULL_VECTOR_MAGIC, full_vector_metadata)],
             metadata_extension_offset,
         )
     total_bytes = (
@@ -5044,6 +5573,22 @@ def read_shard_forest_metadata_summary_from_path(
         metadata_start, metadata_bytes = tail_compact_section
         payload['tail_compact_metadata'] = (
             read_tail_compact_metadata_summary_from_blob(
+                data,
+                metadata_start,
+                metadata_bytes,
+                header.base_records,
+            )
+        )
+    tail_aware_section = find_shard_forest_section(
+        data,
+        header.shard_forest_metadata_offset,
+        header.shard_forest_metadata_bytes,
+        TAIL_AWARE_PROOF_MAGIC,
+    )
+    if tail_aware_section is not None:
+        metadata_start, metadata_bytes = tail_aware_section
+        payload['tail_aware_proof_metadata'] = (
+            read_tail_aware_proof_metadata_summary_from_blob(
                 data,
                 metadata_start,
                 metadata_bytes,

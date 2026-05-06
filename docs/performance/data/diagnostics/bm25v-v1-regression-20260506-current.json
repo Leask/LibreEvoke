@@ -1,0 +1,307 @@
+{
+  "artifact": "bm25v-v1-regression-20260506-current",
+  "branch": "bm25v",
+  "scheduler": "source_aware_verify",
+  "stream_row_cap": 0,
+  "repeat": 3,
+  "cases": {
+    "scidocs10k_trunc1536_q5_11_14": {
+      "cases": [
+        {
+          "actual_source_prefix_sum_max": 26.666666666666668,
+          "actual_source_prefix_sum_mean": 26.666666666666668,
+          "actual_source_prefix_sum_median": 26.666666666666668,
+          "actual_source_prefix_sum_min": 26.666666666666668,
+          "all_exact": true,
+          "all_full_oracle_exact": true,
+          "case": "scidocs10k-trunc1536",
+          "exact_score_evaluations_max": 36.0,
+          "exact_score_evaluations_mean": 36.0,
+          "exact_score_evaluations_median": 36.0,
+          "exact_score_evaluations_min": 36.0,
+          "guard_log": "/tmp/bm25v-v1-regression-20260506/scidocs10k-q5_11_14/scidocs10k-trunc1536/repeat-1/guard.log",
+          "guard_output": "/tmp/bm25v-v1-regression-20260506/scidocs10k-q5_11_14/scidocs10k-trunc1536/repeat-1/summary.json",
+          "max_stream_decode_ms": 0.223041,
+          "mean_actual_source_prefix_sum": 26.666666666666668,
+          "mean_exact_score_evaluations": 36.0,
+          "mean_ms": 3.7166167791130853,
+          "mean_ms_max": 4.585075133945793,
+          "mean_ms_mean": 3.7166167791130853,
+          "mean_ms_median": 3.4598473362469426,
+          "mean_ms_min": 3.1049278671465195,
+          "mean_stream_decode_ms": 0.15677300000000002,
+          "mean_stream_decoded_bytes": 17977.0,
+          "mean_stream_decoded_refs": 3492.6666666666665,
+          "mean_stream_matched_labels": 22.666666666666668,
+          "mean_stream_over_cap": 1.0,
+          "mean_stream_prefetched": 0.0,
+          "mean_stream_rows": 87.33333333333333,
+          "min_stream_decode_ms": 0.095917,
+          "output": "/tmp/bm25v-v1-regression-20260506/scidocs10k-q5_11_14/scidocs10k-trunc1536/repeat-1/scidocs10k-trunc1536-source-aware-q5_11_14.json",
+          "pressure_classes": {
+            "exact_eval_heavy": 1,
+            "ordinary": 1,
+            "stream_pressure_heavy": 1
+          },
+          "query_count": 3,
+          "repeat_count": 3,
+          "repeat_rows": [
+            {
+              "all_exact": true,
+              "all_full_oracle_exact": true,
+              "case": "scidocs10k-trunc1536",
+              "guard_log": "/tmp/bm25v-v1-regression-20260506/scidocs10k-q5_11_14/scidocs10k-trunc1536/repeat-1/guard.log",
+              "guard_output": "/tmp/bm25v-v1-regression-20260506/scidocs10k-q5_11_14/scidocs10k-trunc1536/repeat-1/summary.json",
+              "max_stream_decode_ms": 0.223041,
+              "mean_actual_source_prefix_sum": 26.666666666666668,
+              "mean_exact_score_evaluations": 36.0,
+              "mean_ms": 3.1049278671465195,
+              "mean_stream_decode_ms": 0.15641633333333335,
+              "mean_stream_decoded_bytes": 17977.0,
+              "mean_stream_decoded_refs": 3492.6666666666665,
+              "mean_stream_matched_labels": 22.666666666666668,
+              "mean_stream_over_cap": 1.0,
+              "mean_stream_prefetched": 0.0,
+              "mean_stream_rows": 87.33333333333333,
+              "min_stream_decode_ms": 0.095917,
+              "output": "/tmp/bm25v-v1-regression-20260506/scidocs10k-q5_11_14/scidocs10k-trunc1536/repeat-1/scidocs10k-trunc1536-source-aware-q5_11_14.json",
+              "pressure_classes": {
+                "exact_eval_heavy": 1,
+                "ordinary": 1,
+                "stream_pressure_heavy": 1
+              },
+              "query_count": 3,
+              "stop_reasons": {
+                "source_aware_exact_eval_fallback_bm25_bound_verified": 1,
+                "source_aware_vector_bm25_bound_verified": 2
+              },
+              "wall_seconds": 430.98696437499893
+            },
+            {
+              "all_exact": true,
+              "all_full_oracle_exact": true,
+              "case": "scidocs10k-trunc1536",
+              "guard_log": "/tmp/bm25v-v1-regression-20260506/scidocs10k-q5_11_14/scidocs10k-trunc1536/repeat-2/guard.log",
+              "guard_output": "/tmp/bm25v-v1-regression-20260506/scidocs10k-q5_11_14/scidocs10k-trunc1536/repeat-2/summary.json",
+              "max_stream_decode_ms": 0.229291,
+              "mean_actual_source_prefix_sum": 26.666666666666668,
+              "mean_exact_score_evaluations": 36.0,
+              "mean_ms": 3.4598473362469426,
+              "mean_stream_decode_ms": 0.15136066666666667,
+              "mean_stream_decoded_bytes": 17977.0,
+              "mean_stream_decoded_refs": 3492.6666666666665,
+              "mean_stream_matched_labels": 22.666666666666668,
+              "mean_stream_over_cap": 1.0,
+              "mean_stream_prefetched": 0.0,
+              "mean_stream_rows": 87.33333333333333,
+              "min_stream_decode_ms": 0.08475,
+              "output": "/tmp/bm25v-v1-regression-20260506/scidocs10k-q5_11_14/scidocs10k-trunc1536/repeat-2/scidocs10k-trunc1536-source-aware-q5_11_14.json",
+              "pressure_classes": {
+                "exact_eval_heavy": 1,
+                "ordinary": 1,
+                "stream_pressure_heavy": 1
+              },
+              "query_count": 3,
+              "stop_reasons": {
+                "source_aware_exact_eval_fallback_bm25_bound_verified": 1,
+                "source_aware_vector_bm25_bound_verified": 2
+              },
+              "wall_seconds": 363.62216812500264
+            },
+            {
+              "all_exact": true,
+              "all_full_oracle_exact": true,
+              "case": "scidocs10k-trunc1536",
+              "guard_log": "/tmp/bm25v-v1-regression-20260506/scidocs10k-q5_11_14/scidocs10k-trunc1536/repeat-3/guard.log",
+              "guard_output": "/tmp/bm25v-v1-regression-20260506/scidocs10k-q5_11_14/scidocs10k-trunc1536/repeat-3/summary.json",
+              "max_stream_decode_ms": 0.249292,
+              "mean_actual_source_prefix_sum": 26.666666666666668,
+              "mean_exact_score_evaluations": 36.0,
+              "mean_ms": 4.585075133945793,
+              "mean_stream_decode_ms": 0.162542,
+              "mean_stream_decoded_bytes": 17977.0,
+              "mean_stream_decoded_refs": 3492.6666666666665,
+              "mean_stream_matched_labels": 22.666666666666668,
+              "mean_stream_over_cap": 1.0,
+              "mean_stream_prefetched": 0.0,
+              "mean_stream_rows": 87.33333333333333,
+              "min_stream_decode_ms": 0.088792,
+              "output": "/tmp/bm25v-v1-regression-20260506/scidocs10k-q5_11_14/scidocs10k-trunc1536/repeat-3/scidocs10k-trunc1536-source-aware-q5_11_14.json",
+              "pressure_classes": {
+                "exact_eval_heavy": 1,
+                "ordinary": 1,
+                "stream_pressure_heavy": 1
+              },
+              "query_count": 3,
+              "stop_reasons": {
+                "source_aware_exact_eval_fallback_bm25_bound_verified": 1,
+                "source_aware_vector_bm25_bound_verified": 2
+              },
+              "wall_seconds": 413.6341053750075
+            }
+          ],
+          "stop_reasons": {
+            "source_aware_exact_eval_fallback_bm25_bound_verified": 1,
+            "source_aware_vector_bm25_bound_verified": 2
+          },
+          "stream_decode_ms_max": 0.162542,
+          "stream_decode_ms_mean": 0.15677300000000002,
+          "stream_decode_ms_median": 0.15641633333333335,
+          "stream_decode_ms_min": 0.15136066666666667,
+          "wall_seconds": 1208.243237875009
+        }
+      ],
+      "query_indices": "5,11,14",
+      "query_limit": 25,
+      "repeat": 3,
+      "scheduler": "source_aware_verify",
+      "stream_row_cap": 0,
+      "total_wall_seconds": 1208.2484345830017
+    },
+    "quora5k_q15_21_24": {
+      "cases": [
+        {
+          "actual_source_prefix_sum_max": 26.666666666666668,
+          "actual_source_prefix_sum_mean": 26.666666666666668,
+          "actual_source_prefix_sum_median": 26.666666666666668,
+          "actual_source_prefix_sum_min": 26.666666666666668,
+          "all_exact": true,
+          "all_full_oracle_exact": true,
+          "case": "quora5k",
+          "exact_score_evaluations_max": 36.0,
+          "exact_score_evaluations_mean": 36.0,
+          "exact_score_evaluations_median": 36.0,
+          "exact_score_evaluations_min": 36.0,
+          "guard_log": "/tmp/bm25v-v1-regression-20260506/quora5k-q15_21_24/quora5k/repeat-1/guard.log",
+          "guard_output": "/tmp/bm25v-v1-regression-20260506/quora5k-q15_21_24/quora5k/repeat-1/summary.json",
+          "max_stream_decode_ms": 0.112334,
+          "mean_actual_source_prefix_sum": 26.666666666666668,
+          "mean_exact_score_evaluations": 36.0,
+          "mean_ms": 3.7601120003576702,
+          "mean_ms_max": 4.526599934130597,
+          "mean_ms_mean": 3.7601120003576702,
+          "mean_ms_median": 3.812505533763518,
+          "mean_ms_min": 2.9412305331788957,
+          "mean_stream_decode_ms": 0.076588,
+          "mean_stream_decoded_bytes": 3350.6666666666665,
+          "mean_stream_decoded_refs": 678.6666666666666,
+          "mean_stream_matched_labels": 7.666666666666667,
+          "mean_stream_over_cap": 1.0,
+          "mean_stream_prefetched": 0.0,
+          "mean_stream_rows": 31.666666666666668,
+          "min_stream_decode_ms": 0.053667,
+          "output": "/tmp/bm25v-v1-regression-20260506/quora5k-q15_21_24/quora5k/repeat-1/quora5k-source-aware-q15_21_24.json",
+          "pressure_classes": {
+            "ordinary": 3
+          },
+          "query_count": 3,
+          "repeat_count": 3,
+          "repeat_rows": [
+            {
+              "all_exact": true,
+              "all_full_oracle_exact": true,
+              "case": "quora5k",
+              "guard_log": "/tmp/bm25v-v1-regression-20260506/quora5k-q15_21_24/quora5k/repeat-1/guard.log",
+              "guard_output": "/tmp/bm25v-v1-regression-20260506/quora5k-q15_21_24/quora5k/repeat-1/summary.json",
+              "max_stream_decode_ms": 0.112334,
+              "mean_actual_source_prefix_sum": 26.666666666666668,
+              "mean_exact_score_evaluations": 36.0,
+              "mean_ms": 4.526599934130597,
+              "mean_stream_decode_ms": 0.07609733333333334,
+              "mean_stream_decoded_bytes": 3350.6666666666665,
+              "mean_stream_decoded_refs": 678.6666666666666,
+              "mean_stream_matched_labels": 7.666666666666667,
+              "mean_stream_over_cap": 1.0,
+              "mean_stream_prefetched": 0.0,
+              "mean_stream_rows": 31.666666666666668,
+              "min_stream_decode_ms": 0.053667,
+              "output": "/tmp/bm25v-v1-regression-20260506/quora5k-q15_21_24/quora5k/repeat-1/quora5k-source-aware-q15_21_24.json",
+              "pressure_classes": {
+                "ordinary": 3
+              },
+              "query_count": 3,
+              "stop_reasons": {
+                "source_aware_promoted_vector_bm25_bound_verified": 2,
+                "source_aware_vector_bm25_bound_verified": 1
+              },
+              "wall_seconds": 52.14072874998965
+            },
+            {
+              "all_exact": true,
+              "all_full_oracle_exact": true,
+              "case": "quora5k",
+              "guard_log": "/tmp/bm25v-v1-regression-20260506/quora5k-q15_21_24/quora5k/repeat-2/guard.log",
+              "guard_output": "/tmp/bm25v-v1-regression-20260506/quora5k-q15_21_24/quora5k/repeat-2/summary.json",
+              "max_stream_decode_ms": 0.169833,
+              "mean_actual_source_prefix_sum": 26.666666666666668,
+              "mean_exact_score_evaluations": 36.0,
+              "mean_ms": 3.812505533763518,
+              "mean_stream_decode_ms": 0.08611100000000001,
+              "mean_stream_decoded_bytes": 3350.6666666666665,
+              "mean_stream_decoded_refs": 678.6666666666666,
+              "mean_stream_matched_labels": 7.666666666666667,
+              "mean_stream_over_cap": 1.0,
+              "mean_stream_prefetched": 0.0,
+              "mean_stream_rows": 31.666666666666668,
+              "min_stream_decode_ms": 0.03775,
+              "output": "/tmp/bm25v-v1-regression-20260506/quora5k-q15_21_24/quora5k/repeat-2/quora5k-source-aware-q15_21_24.json",
+              "pressure_classes": {
+                "ordinary": 3
+              },
+              "query_count": 3,
+              "stop_reasons": {
+                "source_aware_promoted_vector_bm25_bound_verified": 2,
+                "source_aware_vector_bm25_bound_verified": 1
+              },
+              "wall_seconds": 50.20240670899511
+            },
+            {
+              "all_exact": true,
+              "all_full_oracle_exact": true,
+              "case": "quora5k",
+              "guard_log": "/tmp/bm25v-v1-regression-20260506/quora5k-q15_21_24/quora5k/repeat-3/guard.log",
+              "guard_output": "/tmp/bm25v-v1-regression-20260506/quora5k-q15_21_24/quora5k/repeat-3/summary.json",
+              "max_stream_decode_ms": 0.114958,
+              "mean_actual_source_prefix_sum": 26.666666666666668,
+              "mean_exact_score_evaluations": 36.0,
+              "mean_ms": 2.9412305331788957,
+              "mean_stream_decode_ms": 0.06755566666666667,
+              "mean_stream_decoded_bytes": 3350.6666666666665,
+              "mean_stream_decoded_refs": 678.6666666666666,
+              "mean_stream_matched_labels": 7.666666666666667,
+              "mean_stream_over_cap": 1.0,
+              "mean_stream_prefetched": 0.0,
+              "mean_stream_rows": 31.666666666666668,
+              "min_stream_decode_ms": 0.043292,
+              "output": "/tmp/bm25v-v1-regression-20260506/quora5k-q15_21_24/quora5k/repeat-3/quora5k-source-aware-q15_21_24.json",
+              "pressure_classes": {
+                "ordinary": 3
+              },
+              "query_count": 3,
+              "stop_reasons": {
+                "source_aware_promoted_vector_bm25_bound_verified": 2,
+                "source_aware_vector_bm25_bound_verified": 1
+              },
+              "wall_seconds": 49.38031762499304
+            }
+          ],
+          "stop_reasons": {
+            "source_aware_promoted_vector_bm25_bound_verified": 2,
+            "source_aware_vector_bm25_bound_verified": 1
+          },
+          "stream_decode_ms_max": 0.08611100000000001,
+          "stream_decode_ms_mean": 0.076588,
+          "stream_decode_ms_median": 0.07609733333333334,
+          "stream_decode_ms_min": 0.06755566666666667,
+          "wall_seconds": 151.7234530839778
+        }
+      ],
+      "query_indices": "15,21,24",
+      "query_limit": 25,
+      "repeat": 3,
+      "scheduler": "source_aware_verify",
+      "stream_row_cap": 0,
+      "total_wall_seconds": 151.72777891698934
+    }
+  }
+}

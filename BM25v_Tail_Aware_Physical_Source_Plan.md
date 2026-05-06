@@ -1,0 +1,235 @@
+# BM25v Tail-Aware Physical Source Plan
+
+Status: `BM25VU1` segment-format and diagnostic reader prototype complete;
+medium artifact read-work validation is the next target
+
+Branch: `bm25v`
+
+Latest estimator:
+[docs/performance/reports/bm25v-tail-aware-source-20260506.md](docs/performance/reports/bm25v-tail-aware-source-20260506.md).
+
+Latest segment prototype checkpoint:
+[docs/performance/reports/bm25v-tail-aware-proof-segment-20260506.md](docs/performance/reports/bm25v-tail-aware-proof-segment-20260506.md).
+
+## Problem
+
+The current `source_aware_verify` scheduler is exact and stable, but pressure
+queries still spend work proving threatened BM25 tail rows.
+
+The existing alternatives are not good enough:
+
+- broad `BM25VC1` query-label streams are query-active but not selective;
+- current `BM25VT1` label/block projection covers the needed rows but still
+  touches too many label/block refs;
+- Tail-PQ has useful ordering signal but cannot skip or certify rows;
+- coarse scheduler constants reduce little and risk shifting work into other
+  stop reasons.
+
+The remaining work is a physical-source problem, not another fixed multiplier
+problem.
+
+## Design Goal
+
+Build a source that is tail-aware before it is field/term-aware.
+
+The scheduler already knows the threatened BM25 tail window that needs proof.
+The next source should use that window as the primary input, then use
+field/term metadata only to batch, order, or tighten proof work for those rows.
+
+It must not start from every active query label and then materialize a broad
+corpus-sized stream.
+
+## Correctness Boundary
+
+The new source may be incomplete.
+
+It can propose a smaller or better-ordered proof set, but it must not be the
+only correctness certificate unless a conservative upper bound proves safety.
+
+Allowed:
+
+- batch vector-upper reads for known threatened rows;
+- order known tail rows so exact checks raise the threshold earlier;
+- group row-upper payloads into fewer physical reads;
+- fall back to the current source-aware proof path when metadata is missing,
+  incomplete, or too broad.
+
+Not allowed:
+
+- dropping a threatened BM25 tail row because a compact source did not return
+  it;
+- using PQ ADC as a fused-score bound;
+- accepting approximate early stops in exact/full-oracle guard runs;
+- changing final score semantics.
+
+## Candidate Physical Shape
+
+The next section should not be another broad label-to-block directory.
+
+A better V1 candidate is a row-proof source, tentatively named `BM25VU1`:
+
+| Part | Purpose |
+| --- | --- |
+| Row-to-proof-block directory | Map source row ids to compact proof blocks without scanning all active labels. |
+| Proof blocks | Store compact safe vector-upper inputs or row-upper payloads for rows likely to appear in BM25 tail windows. |
+| Optional label hints | Attach query-active labels to proof blocks as a filter or priority signal, not as the primary expansion key. |
+| Local lexical upper summary | Store a conservative per-block lexical upper to prioritize or reject blocks when safe. |
+| Fallback marker | Make missing rows explicit so the executor can fall back to the existing row-upper path. |
+
+The storage may duplicate a compact proof payload for rows that are expensive
+to prove, but it should not duplicate full vectors or full posting payloads.
+
+The first benchmark prototype is diagnostic-only. It materializes `BM25VU1`
+proof blocks and reads them with a standalone C diagnostic reader, then the
+next stage compares read-work against the current row-upper proof path before
+any C scheduler integration.
+
+## Segment Prototype Plan
+
+The prototype is intentionally narrow and immutable:
+
+| Stage | Deliverable | Acceptance |
+| --- | --- | --- |
+| 1. Format contract | Python section constants, header/block/row structs, packer, validator, and summary helpers in `scripts/bm25v_segment_format.py`. | Roundtrip validates canonical offsets, dense row coverage, padding rows, block upper summaries, and malformed row rejection. |
+| 2. Section wiring | `BM25VU1` can live under the shard-forest section directory without requiring lexical-row metadata. | `segment_file_summary()` reports `tail_aware_proof_metadata` and section tag `BM25VU1`. |
+| 3. Reader | Standalone C reader `scripts/bm25v_tail_aware_proof_diag.c`. | Reader emits section summary and row-window proof-block projection. |
+| 4. Parity tests | Python/C smoke tests. | `scripts/test_bm25v_segment_format.py` and `scripts/test_bm25v_tail_aware_proof_diag.py` pass. |
+| 5. Boundary docs | Update this plan and benchmark guide. | Docs state this is diagnostic-only and not a scheduler shortcut. |
+
+V1 format:
+
+- section magic: `BM25VU1`;
+- row proof payload: fixed 16-byte record `(row_id u64, lexical_upper f32,
+  flags u32)`;
+- block record: fixed 32-byte record `(block_id u64, row_start u64,
+  row_count u64, lexical_upper_max f32, flags u32)`;
+- block rows: configurable, default `32`;
+- padding rows: explicit invalid rows so full-block reads remain canonical;
+- correctness role: batching/proof material only, never a standalone absence
+  certificate.
+
+## Query Flow
+
+1. Run the current `source_aware_verify` seed.
+2. If BM25 tail proof is needed, capture the threatened BM25 tail window.
+3. Query `BM25VU1` by row window first, not by active label stream first.
+4. Use field/term labels only to filter or order proof blocks inside that row
+   window.
+5. Batch row-upper or vector-upper reads from the returned proof blocks.
+6. Verify exactness with the existing BM25 tail bound.
+7. Fall back to the current source-aware path for missing or over-broad cases.
+
+## First Diagnostic Questions
+
+The next automated stage should answer these before changing the scheduler:
+
+1. For SciDocs10k q5/q11/q14 and Quora5k q15/q21/q24, how many unique
+   threatened tail rows need row-specific vector upper checks?
+2. How many physical reads would a row-to-proof-block layout need at block
+   sizes `8`, `16`, `32`, and `64`?
+3. How much compact proof payload would be duplicated versus the current
+   scalar-code/error layout?
+4. Can query-active label hints reduce proof-block reads without losing
+   threatened rows?
+5. Does the diagnostic reduce stable counters, not just noisy latency?
+
+## Acceptance Gate
+
+A `BM25VU1` prototype can move toward C scheduler integration only if it shows:
+
+- exact/full-oracle exact guard results;
+- no increase in exact score evaluations;
+- fewer row-upper read units or fewer tail proof phase costs on SciDocs10k
+  q11/q20-style pressure;
+- no Quora non-interference regression;
+- storage overhead that is clearly bounded and explainable.
+
+Reject if:
+
+- the source only shifts work from scattered row reads into broad label scans;
+- the storage overhead approaches full-vector duplication;
+- wins appear only in single-run wall-clock timing;
+- exactness depends on approximate PQ or incomplete label coverage.
+
+## Benchmark Plan
+
+Use the current V1 baseline first:
+
+- SciDocs10k-trunc1536 q5/q11/q14, repeat 3;
+- Quora5k q15/q21/q24, repeat 3;
+- `source_aware_verify`;
+- `stream_row_cap=0`;
+- full-vector guard enabled through the existing harness.
+
+Then add diagnostic-only `BM25VU1` estimators:
+
+1. row-window proof-block estimator;
+2. label-hinted proof-block estimator;
+3. compact payload byte estimator;
+4. repeat-stable before/after pressure reports.
+
+Do not add a new hot-path scheduler mode until the estimator shows stable
+read-work reduction.
+
+## Estimator Checkpoint, 2026-05-06
+
+This phase implemented the diagnostic-only row-window proof-block estimator:
+
+- analyzer:
+  `scripts/analyze_bm25v_tail_aware_physical_source.py`;
+- regression test:
+  `scripts/test_bm25v_tail_aware_physical_source.py`;
+- JSON artifact:
+  `docs/performance/data/diagnostics/bm25v-tail-aware-source-20260506-current.json`;
+- report:
+  `docs/performance/reports/bm25v-tail-aware-source-20260506.md`.
+
+The estimator consumed the repeat-3 V1 pressure summaries for:
+
+- SciDocs10k-trunc1536 q5/q11/q14;
+- Quora5k q15/q21/q24.
+
+It preserved the inherited exact/full-oracle exact guard status from those
+inputs and reported `prototype_estimator_next`.
+
+The stable signal is read-work, not single-run latency:
+
+| Case | Repeated queries | Mean tail rows | Mean current reads | Mean estimated read gain | Mean payload byte gain |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| SciDocs10k-trunc1536 | 9 | 28.333 | 28.333 | 28.333 | 67.931 |
+| Quora5k | 9 | 28.667 | 29.667 | 29.667 | 45.176 |
+
+Interpretation:
+
+- A row-window proof-block source is worth prototyping because it targets the
+  exact remaining source-aware pressure point: proving threatened BM25 tail
+  rows.
+- The current result is still an estimator. It assumes a future storage layout
+  can pack threatened rows in proof order.
+- This does not justify scheduler integration yet. The next acceptable unit is
+  a real `BM25VU1` segment-format prototype plus diagnostic reader that
+  measures actual block lookup and decode work.
+
+## Segment Prototype Checkpoint, 2026-05-06
+
+The `BM25VU1` segment-format prototype and reader are now implemented:
+
+- Python format:
+  `scripts/bm25v_segment_format.py`;
+- Python segment tests:
+  `scripts/test_bm25v_segment_format.py`;
+- C diagnostic reader:
+  `scripts/bm25v_tail_aware_proof_diag.c`;
+- Python/C parity smoke:
+  `scripts/test_bm25v_tail_aware_proof_diag.py`;
+- checkpoint report:
+  `docs/performance/reports/bm25v-tail-aware-proof-segment-20260506.md`.
+
+The prototype proves that a generation-owned immutable row-window proof-block
+section can be packed, validated, summarized, and read from C without touching
+the scheduler.
+
+The next stage should use real pressure artifacts to materialize a medium
+`BM25VU1` section and compare actual C reader block reads against the current
+row-upper proof telemetry. Do not add a scheduler mode until that read-work
+comparison passes.

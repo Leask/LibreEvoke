@@ -2133,6 +2133,41 @@ Recommended deliverables:
      future large-tail workload, but it is not enough to add a C scheduler hot
      path now because PQ can only reorder exact checks; it cannot skip or
      certify rows.
+141. V1 source-aware regression checkpoint: the current V1 baseline is recorded
+     in
+     `docs/performance/reports/bm25v-v1-regression-20260506.md`.
+     The checkpoint ran repeat-3 guards on SciDocs10k-trunc1536 q5/q11/q14
+     and Quora5k q15/q21/q24 with `source_aware_verify`, stream row cap `0`,
+     full-vector guard semantics, and load gating. Both cases stayed exact and
+     full-oracle exact. SciDocs10k reported mean `3.717ms`, median `3.460ms`,
+     and stable `36.0` mean/median exact score evaluations. Quora5k reported
+     mean `3.760ms`, median `3.813ms`, and the same stable `36.0`
+     mean/median exact score evaluations. This freezes the current scheduler
+     baseline before the next tail-aware physical-source phase.
+142. Tail-aware physical-source estimator checkpoint:
+     `scripts/analyze_bm25v_tail_aware_physical_source.py` now estimates a
+     `BM25VU1` row-window proof-block source from existing repeat-stable
+     source-aware outputs. The current report is recorded in
+     `docs/performance/reports/bm25v-tail-aware-source-20260506.md`.
+     It consumed the repeat-3 SciDocs10k-trunc1536 q5/q11/q14 and Quora5k
+     q15/q21/q24 V1 pressure summaries, preserved exact/full-oracle exact
+     input status, and returned `prototype_estimator_next`. Mean estimated
+     read gain was `28.333x` for SciDocs10k and `29.667x` for Quora5k, with
+     mean compact-payload byte gain `67.931x` and `45.176x`. This is still
+     diagnostic-only evidence. The next benchmarkable unit is a real
+     `BM25VU1` segment prototype plus reader, not a scheduler hot path.
+143. `BM25VU1` segment-format prototype checkpoint: the row-window
+     proof-block source now has a Python segment-format contract in
+     `scripts/bm25v_segment_format.py`, roundtrip/corruption coverage in
+     `scripts/test_bm25v_segment_format.py`, a standalone C diagnostic reader
+     in `scripts/bm25v_tail_aware_proof_diag.c`, and Python/C parity coverage
+     in `scripts/test_bm25v_tail_aware_proof_diag.py`. The checkpoint report
+     is recorded in
+     `docs/performance/reports/bm25v-tail-aware-proof-segment-20260506.md`.
+     The reader emits summary and row-window proof-block projections. This
+     remains diagnostic-only; the next benchmark must materialize a medium
+     artifact and compare actual C reader block reads against current
+     row-upper proof telemetry before any scheduler integration.
 
 The first benchmark should prove:
 
