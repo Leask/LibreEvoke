@@ -49,7 +49,8 @@ Current mainline capabilities:
 - token-stream and raw-text highlight and snippet helpers
 - automatic mutable-workload maintenance:
   - exact `INSERT` / `UPDATE`
-  - exact `DELETE + VACUUM`
+  - exact delete cleanup through PostgreSQL heap cleanup and index
+    maintenance
   - bounded deferred overlays for lower write cost
 - maintenance introspection and recommendation helpers
 - PostgreSQL-native durability and physical replication compatibility
@@ -336,8 +337,9 @@ The public maintenance switch is `consistency`:
   externally scheduled maintenance
 
 The implementation records maintenance debt on the index, batches repeated
-writes, supports bounded overlays where appropriate, uses VACUUM-driven delete
-cleanup, and exposes inspection plus maintenance helpers for operators.
+writes, supports bounded overlays where appropriate, follows PostgreSQL's
+normal delete-cleanup lifecycle, and exposes automatic worker plus explicit
+maintenance helpers for operators.
 
 For details:
 
@@ -396,13 +398,11 @@ Check these links for detailed documentation:
 - [Online Maintenance Future Plan](docs/online-maintenance-future-plan.md)
 - [Performance and Benchmarks](docs/performance/README.md)
 - [Testing and Validation](docs/testing-and-validation.md)
-- [Competitive Analysis](docs/analysis/README.md)
 
 ## Future Work
 
-The current branch-local Tantivy-inspired fast-path work is effectively
-closed out. The remaining roadmap is broader project work rather than
-one more round of local collector tweaks:
+The remaining roadmap is broader project work rather than another round of
+local collector tweaks:
 
 See also:
 

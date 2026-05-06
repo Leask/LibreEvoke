@@ -655,9 +655,9 @@ restart or replication with the rest of the relation.
 
 ### 6.4 Threshold-bounded deferred maintenance
 
-The mainline index can run in either manual-refresh mode or automatic
-maintenance mode. In automatic mode, maintenance can be bounded by
-reloptions such as:
+The mainline index can run in either the manual consistency policy or
+automatic maintenance policies. In automatic policies, maintenance can
+be bounded by reloptions such as:
 
 - `auto_rebuild_threshold`
 - `auto_rebuild_delta_bytes`
@@ -676,7 +676,17 @@ configured with an opt-in query-first eventual policy:
 
 This policy keeps foreground queries from triggering unbounded rebuild work.
 Queries use bounded overlays when cheap and otherwise return base-index
-results until explicit maintenance converges the index.
+results until automatic or explicit maintenance converges the index.
+
+The recommended automatic deployment path loads `psql_bm25s` through
+`shared_preload_libraries`. In that mode, a timer-based generic catch-up
+supervisor wakes bounded workers, each worker maintains at most one due
+index, and advisory locks prevent duplicate work on the same index.
+Deployments without shared preload can still use lightweight touch
+wakeups or explicit maintenance helpers. PostgreSQL `VACUUM` remains
+part of the normal delete-cleanup lifecycle, but corpus-statistics
+convergence is owned by the maintenance path rather than by manual
+VACUUM as a synchronization mechanism.
 
 The concrete `CREATE INDEX ... WITH (...)` parameters are documented in
 [Index Parameters](index-parameters.md).
@@ -693,7 +703,7 @@ overlays for:
 
 - inserted rows
 - updated rows
-- vacuum-materialized delete tombstones
+- delete tombstone state from PostgreSQL heap-cleanup paths
 
 Canonical reads remain exact by combining:
 
@@ -1084,8 +1094,11 @@ The present design still has boundaries.
   APIs. SQL convenience layers are broader but not always equally cheap.
 - `<=>` only matches the exact BM25 ordering when PostgreSQL is
   executing a real `psql_bm25s` index scan.
-- Post-delete exact corpus-statistics synchronization still relies on
-  PostgreSQL `VACUUM`.
+- Post-delete cleanup still follows PostgreSQL's heap lifecycle, but
+  exact corpus-statistics convergence is handled by automatic or
+  explicit index maintenance. Operators should keep autovacuum and the
+  `psql_bm25s` maintenance worker path healthy rather than treating
+  manual `VACUUM` as the synchronization primitive.
 - The current text processing stack is practical and configurable, but
   it is not intended to replace a full external search-text ecosystem.
 - Hybrid BM25/vector retrieval is a SQL composition pattern. Dense
@@ -1114,12 +1127,12 @@ It is a database-oriented system design that preserves the BM25
 contract while adding the storage, maintenance, and operational
 properties that a PostgreSQL extension must have.
 
-## 11. Engineering References and Research Notes
+## 11. Other Engineering Research
 
-The detailed research notes are maintained separately from this report
-so that the main technical narrative stays focused on the project's
+This report keeps the main technical narrative focused on the project's
 retrieval model, storage design, maintenance strategy, fusion surfaces,
-and measured benchmark position.
+and measured benchmark position. The implementation was still informed
+by careful reading of other strong open-source systems.
 
 We are grateful to the maintainers and contributors of these open-source
 projects. Their public designs, implementations, benchmarks, and
@@ -1128,9 +1141,14 @@ substantial practical inspiration for many details in API design,
 execution-path shaping, maintenance visibility, hybrid retrieval
 composition, and performance optimization.
 
-The research index is here:
-
-- [`docs/analysis/README.md`](analysis/README.md)
+In particular, the project studied
+[VectorChord-BM25](https://github.com/tensorchord/VectorChord-bm25),
+[ParadeDB](https://github.com/paradedb/paradedb), and
+[ParadeDB's Tantivy fork](https://github.com/paradedb/tantivy). The
+useful outcome was not a feature-by-feature comparison table; it was a
+set of engineering lessons around bounded collectors, candidate
+narrowing, mutable-index maintenance, SQL ergonomics, and hybrid
+retrieval composition.
 
 ## 12. References
 
@@ -1140,9 +1158,3 @@ The research index is here:
   <https://github.com/xhluca/bm25s>
 - `psql_bm25s` project repository:
   <https://github.com/Intelligent-Internet/psql_bm25s>
-- VectorChord-BM25 repository:
-  <https://github.com/tensorchord/VectorChord-bm25>
-- ParadeDB repository:
-  <https://github.com/paradedb/paradedb>
-- ParadeDB Tantivy fork:
-  <https://github.com/paradedb/tantivy>

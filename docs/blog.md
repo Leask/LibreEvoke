@@ -86,6 +86,17 @@ That design pressure produced the mainline shape of the extension:
 - mutable index maintenance that does not collapse under row churn
 - crash recovery and physical replication compatibility
 
+The current mainline maintenance model is not a "wait for manual
+VACUUM" design. PostgreSQL's normal cleanup lifecycle still provides
+the delete signal where the heap makes that necessary, but index
+convergence is handled by the maintenance machinery: automatic policies
+record durable debt, the shared-preload deployment path runs a
+timer-based catch-up supervisor, and deployments without preload can use
+lightweight touch wakeups or explicit maintenance helpers. The important
+operational point is that expensive rebuild work is kept out of normal
+foreground reads and writes whenever the chosen consistency policy
+allows it.
+
 Those ideas are reflected throughout the documentation:
 
 - [Architecture and Design](architecture-and-design.md)
@@ -184,9 +195,13 @@ That work now lives in the public documentation and raw-data archive:
 One of the most useful shifts in the project was to treat existing
 search systems as engineering input, not as marketing targets.
 
-We read code and documentation from strong nearby systems, asked what
-they were actually doing well, and then translated the useful parts
-into our own PostgreSQL-native constraints.
+We read code and documentation from strong nearby systems such as
+[VectorChord-BM25](https://github.com/tensorchord/VectorChord-bm25),
+[ParadeDB](https://github.com/paradedb/paradedb), and
+[ParadeDB's Tantivy fork](https://github.com/paradedb/tantivy). The
+goal was not comparison marketing; it was to understand what good
+systems did well and translate the useful parts into our own
+PostgreSQL-native constraints.
 
 That work pushed us to look much harder at:
 
@@ -362,10 +377,6 @@ If you want the benchmark and raw-data trail:
 
 - [Performance and Benchmarks](performance/README.md)
 - [Performance data index](performance/data/README.md)
-
-If you want the research notes behind some of the engineering choices:
-
-- [Analysis Notes](analysis/README.md)
 
 And if you want the short version of this whole post, it is this:
 
