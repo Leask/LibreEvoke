@@ -2051,6 +2051,14 @@ Recommended deliverables:
      that this source must help prove or batch a known threatened tail window;
      it must not replace global BM25 order or introduce approximate early
      stops in exact/full-oracle guard runs.
+130. Tail-compact segment-format prototype: `BM25VT1` now has a Python
+     pack/validate/summary contract in `scripts/bm25v_segment_format.py` and
+     roundtrip/corruption tests in `scripts/test_bm25v_segment_format.py`.
+     This is a format checkpoint only. It should be benchmarked next through a
+     C diagnostic reader before any scheduler integration. The performance gate
+     stays the same: exact/full-oracle exact results, no exact-evaluation
+     increase, q11/q20 tail-proof read-work reduction, and q14/Quora
+     non-interference.
 
 The first benchmark should prove:
 

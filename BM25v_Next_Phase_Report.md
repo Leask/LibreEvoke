@@ -1166,3 +1166,11 @@ Next:
     `BM25v_Tail_Compact_Source_Design.md`: do not replace the global BM25
     order; instead, use a `BM25VT1`-style section to compactly prove or batch
     the already-identified threatened BM25 tail window.
+20. Prototype the `BM25VT1` immutable segment section before touching the C
+    scheduler. `scripts/bm25v_segment_format.py` now defines the section magic,
+    header, label records, compact block refs, packer, validator, and summary
+    reader. `scripts/test_bm25v_segment_format.py` covers shard-forest
+    roundtrip integration and bad-bitmap rejection. This keeps the next
+    scheduler phase bounded: the remaining work is a C diagnostic reader and
+    an exact/full-oracle guarded proof-path experiment, not an undefined
+    storage rewrite.

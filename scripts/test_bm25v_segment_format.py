@@ -41,6 +41,7 @@ def small_shard_forest_blob(
     lexical_row_metadata: bytes = b'',
     field_term_block_metadata: bytes = b'',
     field_term_block_stream_metadata: bytes = b'',
+    tail_compact_metadata: bytes = b'',
     score_table_metadata: bytes = b'',
     vector_pq_metadata: bytes = b'',
 ) -> bytes:
@@ -89,6 +90,7 @@ def small_shard_forest_blob(
         lexical_row_metadata=lexical_row_metadata,
         field_term_block_metadata=field_term_block_metadata,
         field_term_block_stream_metadata=field_term_block_stream_metadata,
+        tail_compact_metadata=tail_compact_metadata,
         score_table_metadata=score_table_metadata,
         vector_pq_metadata=vector_pq_metadata,
     )
@@ -124,6 +126,17 @@ def small_field_term_block_blob() -> bytes:
 
 def small_field_term_block_stream_blob() -> bytes:
     return segment_format.pack_field_term_block_stream_metadata(
+        {
+            'body:test': [(0, 2.0), (2, 1.25)],
+            'title:test': [(0, 1.0), (1, 0.75)],
+        },
+        base_records=3,
+        block_rows=4,
+    )
+
+
+def small_tail_compact_blob() -> bytes:
+    return segment_format.pack_tail_compact_metadata(
         {
             'body:test': [(0, 2.0), (2, 1.25)],
             'title:test': [(0, 1.0), (1, 0.75)],
@@ -609,6 +622,46 @@ def test_segment_header_roundtrip_with_field_term_block_stream() -> None:
         )
 
 
+def test_segment_header_roundtrip_with_tail_compact_metadata() -> None:
+    generation = small_generation()
+    forest = small_shard_forest_blob(
+        generation,
+        lexical_upper_metadata=small_lexical_upper_blob(),
+        lexical_row_metadata=small_lexical_row_blob(),
+        tail_compact_metadata=small_tail_compact_blob(),
+    )
+    with tempfile.TemporaryDirectory() as temp_dir:
+        path = Path(temp_dir) / 'generation.bm25vseg'
+        segment_format.write_generation_segment(
+            generation,
+            path,
+            record_order=[0, 1, 2],
+            shard_forest_metadata=forest,
+        )
+        summary = segment_format.segment_file_summary(path)
+        forest_summary = summary['shard_forest_metadata']
+        directory = forest_summary['section_directory']
+        tail = forest_summary['tail_compact_metadata']
+
+        assert_true(
+            [section['tag'] for section in directory['sections']] ==
+            ['BM25VL1', 'BM25VR2', 'BM25VT1'],
+            'section directory should include tail-compact metadata',
+        )
+        assert_true(
+            tail['format'] == 'bm25v_tail_compact_source_v1',
+            'tail-compact format',
+        )
+        assert_true(tail['block_rows'] == 4, 'tail-compact block rows')
+        assert_true(tail['label_count'] == 2, 'tail-compact label count')
+        assert_true(tail['block_ref_count'] == 2, 'tail block ref count')
+        assert_true(tail['row_ref_count'] == 4, 'tail row ref count')
+        assert_true(
+            tail['row_refs_per_block_ref'] == 2.0,
+            'tail row refs per block ref',
+        )
+
+
 def test_segment_header_roundtrip_with_section_directory() -> None:
     generation = small_generation()
     forest = small_shard_forest_blob(
@@ -768,6 +821,35 @@ def test_field_term_block_stream_rejects_bad_bitmap() -> None:
         raise AssertionError('bad stream bitmap should raise ValueError')
 
 
+def test_tail_compact_metadata_rejects_bad_bitmap() -> None:
+    payload = bytearray(small_tail_compact_blob())
+    header = segment_format.unpack_tail_compact_header(payload, 0)
+    ref = segment_format.TailCompactBlockRef(
+        block_id=0,
+        row_bitmap=1 << 3,
+        lexical_upper_max=1.0,
+    )
+    offset = header.block_refs_offset
+    payload[offset:offset + segment_format.TAIL_COMPACT_BLOCK_REF_BYTES] = (
+        ref.pack()
+    )
+
+    try:
+        segment_format.validate_tail_compact_metadata_blob(
+            bytes(payload),
+            0,
+            len(payload),
+            base_records=3,
+        )
+    except ValueError as exc:
+        assert_true(
+            'bitmap' in str(exc),
+            'bad tail-compact bitmap should be rejected',
+        )
+    else:
+        raise AssertionError('bad tail-compact bitmap should raise ValueError')
+
+
 def test_vector_pq_metadata_arrays_decode() -> None:
     payload = small_vector_pq_blob()
     header, centroids, codes = (
@@ -914,11 +996,13 @@ def main() -> None:
     test_segment_header_roundtrip_with_lexical_row_metadata()
     test_segment_header_roundtrip_with_field_term_block_metadata()
     test_segment_header_roundtrip_with_field_term_block_stream()
+    test_segment_header_roundtrip_with_tail_compact_metadata()
     test_segment_header_roundtrip_with_section_directory()
     test_segment_header_roundtrip_with_vector_pq_metadata()
     test_lexical_row_metadata_postings_decode()
     test_field_term_block_metadata_rejects_bad_bitmap()
     test_field_term_block_stream_rejects_bad_bitmap()
+    test_tail_compact_metadata_rejects_bad_bitmap()
     test_vector_pq_metadata_arrays_decode()
     test_vector_pq_metadata_rejects_bad_row_count()
     test_segment_header_roundtrip_with_shard_forest_without_layout()

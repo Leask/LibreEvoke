@@ -86,6 +86,15 @@ FIELD_TERM_BLOCK_STREAM_LABEL_BYTES = struct.calcsize(
     FIELD_TERM_BLOCK_STREAM_LABEL_FORMAT
 )
 FIELD_TERM_BLOCK_STREAM_DEFAULT_ROWS = 32
+TAIL_COMPACT_MAGIC = b'BM25VT1\0'
+TAIL_COMPACT_VERSION = 1
+TAIL_COMPACT_HEADER_FORMAT = '<8sIIIIIQQQQQQQQ24s'
+TAIL_COMPACT_LABEL_FORMAT = '<QQQQ'
+TAIL_COMPACT_BLOCK_REF_FORMAT = '<IQf'
+TAIL_COMPACT_HEADER_BYTES = struct.calcsize(TAIL_COMPACT_HEADER_FORMAT)
+TAIL_COMPACT_LABEL_BYTES = struct.calcsize(TAIL_COMPACT_LABEL_FORMAT)
+TAIL_COMPACT_BLOCK_REF_BYTES = struct.calcsize(TAIL_COMPACT_BLOCK_REF_FORMAT)
+TAIL_COMPACT_DEFAULT_ROWS = 32
 VECTOR_PQ_MAGIC = b'BM25VP1\0'
 VECTOR_PQ_VERSION = 1
 VECTOR_PQ_METRIC_L2 = 1
@@ -839,6 +848,104 @@ class FieldTermBlockStreamLabelRecord:
             'stream_bytes': self.stream_bytes,
             'block_ref_count': self.block_ref_count,
         }
+
+
+@dataclass(frozen=True)
+class TailCompactHeader:
+    magic: bytes
+    version: int
+    header_bytes: int
+    label_record_bytes: int
+    block_ref_bytes: int
+    block_rows: int
+    label_count: int
+    block_ref_count: int
+    row_ref_count: int
+    label_records_offset: int
+    labels_offset: int
+    labels_bytes: int
+    block_refs_offset: int
+    total_bytes: int
+    reserved: bytes = b'\0' * 24
+
+    def pack(self) -> bytes:
+        return struct.pack(
+            TAIL_COMPACT_HEADER_FORMAT,
+            self.magic,
+            self.version,
+            self.header_bytes,
+            self.label_record_bytes,
+            self.block_ref_bytes,
+            self.block_rows,
+            self.label_count,
+            self.block_ref_count,
+            self.row_ref_count,
+            self.label_records_offset,
+            self.labels_offset,
+            self.labels_bytes,
+            self.block_refs_offset,
+            self.total_bytes,
+            self.reserved,
+        )
+
+    def to_dict(self) -> dict[str, int | str]:
+        return {
+            'format': 'bm25v_tail_compact_source_v1',
+            'version': self.version,
+            'header_bytes': self.header_bytes,
+            'label_record_bytes': self.label_record_bytes,
+            'block_ref_bytes': self.block_ref_bytes,
+            'block_rows': self.block_rows,
+            'label_count': self.label_count,
+            'block_ref_count': self.block_ref_count,
+            'row_ref_count': self.row_ref_count,
+            'label_records_offset': self.label_records_offset,
+            'labels_offset': self.labels_offset,
+            'labels_bytes': self.labels_bytes,
+            'block_refs_offset': self.block_refs_offset,
+            'total_bytes': self.total_bytes,
+        }
+
+
+@dataclass(frozen=True)
+class TailCompactLabelRecord:
+    label_offset: int
+    label_bytes: int
+    block_ref_offset: int
+    block_ref_count: int
+
+    def pack(self) -> bytes:
+        return struct.pack(
+            TAIL_COMPACT_LABEL_FORMAT,
+            self.label_offset,
+            self.label_bytes,
+            self.block_ref_offset,
+            self.block_ref_count,
+        )
+
+    def to_dict(self, label: str) -> dict[str, int | str]:
+        return {
+            'label': label,
+            'label_offset': self.label_offset,
+            'label_bytes': self.label_bytes,
+            'block_ref_offset': self.block_ref_offset,
+            'block_ref_count': self.block_ref_count,
+        }
+
+
+@dataclass(frozen=True)
+class TailCompactBlockRef:
+    block_id: int
+    row_bitmap: int
+    lexical_upper_max: float
+
+    def pack(self) -> bytes:
+        return struct.pack(
+            TAIL_COMPACT_BLOCK_REF_FORMAT,
+            self.block_id,
+            self.row_bitmap,
+            self.lexical_upper_max,
+        )
 
 
 @dataclass(frozen=True)
@@ -2545,6 +2652,98 @@ def pack_field_term_block_stream_metadata(
     return payload
 
 
+def pack_tail_compact_metadata(
+    field_term_postings: dict[str, list[tuple[int, float]]],
+    base_records: int,
+    block_rows: int = TAIL_COMPACT_DEFAULT_ROWS,
+) -> bytes:
+    if base_records < 0:
+        raise ValueError('base_records must be non-negative')
+    if block_rows <= 0 or block_rows > 64:
+        raise ValueError('block_rows must be in [1, 64]')
+
+    labels = bytearray()
+    label_records: list[TailCompactLabelRecord] = []
+    block_refs = bytearray()
+    total_block_ref_count = 0
+    total_row_ref_count = 0
+
+    for label in sorted(field_term_postings):
+        label_bytes = label.encode('utf-8')
+        label_offset = len(labels)
+        labels.extend(label_bytes)
+
+        refs_by_block: dict[int, tuple[int, float]] = {}
+        previous_row = -1
+        for row_id, score in sorted(field_term_postings[label]):
+            row = int(row_id)
+            lexical_upper = float(score)
+            if row <= previous_row:
+                raise ValueError('tail-compact rows must sort by row id')
+            if row < 0 or row >= base_records:
+                raise ValueError('tail-compact row id is out of range')
+            if not math.isfinite(lexical_upper) or lexical_upper < 0.0:
+                raise ValueError('tail-compact lexical upper must be finite')
+            block_id = row // block_rows
+            bit = row % block_rows
+            bitmap, upper_max = refs_by_block.get(block_id, (0, 0.0))
+            refs_by_block[block_id] = (
+                bitmap | (1 << bit),
+                max(upper_max, lexical_upper),
+            )
+            previous_row = row
+            total_row_ref_count += 1
+
+        block_ref_offset = len(block_refs)
+        for block_id in sorted(refs_by_block):
+            row_bitmap, lexical_upper_max = refs_by_block[block_id]
+            block_refs.extend(TailCompactBlockRef(
+                block_id=block_id,
+                row_bitmap=row_bitmap,
+                lexical_upper_max=lexical_upper_max,
+            ).pack())
+        block_ref_count = len(refs_by_block)
+        total_block_ref_count += block_ref_count
+        label_records.append(TailCompactLabelRecord(
+            label_offset=label_offset,
+            label_bytes=len(label_bytes),
+            block_ref_offset=block_ref_offset,
+            block_ref_count=block_ref_count,
+        ))
+
+    label_records_offset = TAIL_COMPACT_HEADER_BYTES
+    labels_offset = (
+        label_records_offset +
+        len(label_records) * TAIL_COMPACT_LABEL_BYTES
+    )
+    block_refs_offset = labels_offset + len(labels)
+    total_bytes = block_refs_offset + len(block_refs)
+    header = TailCompactHeader(
+        magic=TAIL_COMPACT_MAGIC,
+        version=TAIL_COMPACT_VERSION,
+        header_bytes=TAIL_COMPACT_HEADER_BYTES,
+        label_record_bytes=TAIL_COMPACT_LABEL_BYTES,
+        block_ref_bytes=TAIL_COMPACT_BLOCK_REF_BYTES,
+        block_rows=block_rows,
+        label_count=len(label_records),
+        block_ref_count=total_block_ref_count,
+        row_ref_count=total_row_ref_count,
+        label_records_offset=label_records_offset,
+        labels_offset=labels_offset,
+        labels_bytes=len(labels),
+        block_refs_offset=block_refs_offset,
+        total_bytes=total_bytes,
+    )
+    payload = b''.join((
+        header.pack(),
+        b''.join(record.pack() for record in label_records),
+        bytes(labels),
+        bytes(block_refs),
+    ))
+    validate_tail_compact_metadata_blob(payload, 0, len(payload), base_records)
+    return payload
+
+
 def unpack_lexical_row_header(data: bytes, offset: int) -> LexicalRowHeader:
     if not range_is_valid(len(data), offset, LEXICAL_ROW_HEADER_BYTES):
         raise ValueError('lexical row metadata header is outside segment')
@@ -3057,6 +3256,177 @@ def validate_field_term_block_stream_metadata_blob(
         raise ValueError('field-term block streams must be fully referenced')
     if decoded_block_ref_count != header.block_ref_count:
         raise ValueError('field-term block stream ref count mismatch')
+    return header
+
+
+def unpack_tail_compact_header(
+    data: bytes,
+    offset: int,
+) -> TailCompactHeader:
+    if not range_is_valid(len(data), offset, TAIL_COMPACT_HEADER_BYTES):
+        raise ValueError('tail-compact header is outside segment')
+    return TailCompactHeader(*struct.unpack(
+        TAIL_COMPACT_HEADER_FORMAT,
+        data[offset:offset + TAIL_COMPACT_HEADER_BYTES],
+    ))
+
+
+def unpack_tail_compact_label_record(
+    data: bytes,
+    offset: int,
+) -> TailCompactLabelRecord:
+    if not range_is_valid(len(data), offset, TAIL_COMPACT_LABEL_BYTES):
+        raise ValueError('tail-compact label is outside segment')
+    return TailCompactLabelRecord(*struct.unpack(
+        TAIL_COMPACT_LABEL_FORMAT,
+        data[offset:offset + TAIL_COMPACT_LABEL_BYTES],
+    ))
+
+
+def unpack_tail_compact_block_ref(
+    data: bytes,
+    offset: int,
+) -> TailCompactBlockRef:
+    if not range_is_valid(len(data), offset, TAIL_COMPACT_BLOCK_REF_BYTES):
+        raise ValueError('tail-compact block ref is outside segment')
+    return TailCompactBlockRef(*struct.unpack(
+        TAIL_COMPACT_BLOCK_REF_FORMAT,
+        data[offset:offset + TAIL_COMPACT_BLOCK_REF_BYTES],
+    ))
+
+
+def validate_tail_compact_metadata_blob(
+    data: bytes,
+    offset: int,
+    byte_size: int,
+    base_records: int,
+) -> TailCompactHeader:
+    header = unpack_tail_compact_header(data, offset)
+    if header.magic != TAIL_COMPACT_MAGIC:
+        raise ValueError('invalid tail-compact metadata magic')
+    if (
+        header.version != TAIL_COMPACT_VERSION or
+        header.header_bytes != TAIL_COMPACT_HEADER_BYTES or
+        header.label_record_bytes != TAIL_COMPACT_LABEL_BYTES or
+        header.block_ref_bytes != TAIL_COMPACT_BLOCK_REF_BYTES
+    ):
+        raise ValueError('unsupported tail-compact metadata version/header')
+    if header.block_rows <= 0 or header.block_rows > 64:
+        raise ValueError('tail-compact block rows must be in [1, 64]')
+    if header.total_bytes != byte_size:
+        raise ValueError('tail-compact metadata size mismatch')
+
+    expected_label_records_offset = TAIL_COMPACT_HEADER_BYTES
+    expected_labels_offset = (
+        expected_label_records_offset +
+        header.label_count * TAIL_COMPACT_LABEL_BYTES
+    )
+    expected_block_refs_offset = expected_labels_offset + header.labels_bytes
+    expected_total_bytes = (
+        expected_block_refs_offset +
+        header.block_ref_count * TAIL_COMPACT_BLOCK_REF_BYTES
+    )
+    if (
+        header.label_records_offset != expected_label_records_offset or
+        header.labels_offset != expected_labels_offset or
+        header.block_refs_offset != expected_block_refs_offset or
+        header.total_bytes != expected_total_bytes
+    ):
+        raise ValueError('tail-compact offsets are not canonical')
+
+    ranges = [
+        (
+            header.label_records_offset,
+            header.label_count * TAIL_COMPACT_LABEL_BYTES,
+        ),
+        (header.labels_offset, header.labels_bytes),
+        (
+            header.block_refs_offset,
+            header.block_ref_count * TAIL_COMPACT_BLOCK_REF_BYTES,
+        ),
+    ]
+    for local_offset, length in ranges:
+        if not range_is_valid(byte_size, local_offset, length):
+            raise ValueError(
+                'tail-compact metadata contains invalid offsets'
+            )
+
+    labels_start = offset + header.labels_offset
+    label_records_start = offset + header.label_records_offset
+    block_refs_start = offset + header.block_refs_offset
+    previous_label: str | None = None
+    expected_block_ref_offset = 0
+    decoded_block_ref_count = 0
+    decoded_row_ref_count = 0
+
+    for label_index in range(header.label_count):
+        record_offset = (
+            label_records_start +
+            label_index * TAIL_COMPACT_LABEL_BYTES
+        )
+        record = unpack_tail_compact_label_record(data, record_offset)
+        if not range_is_valid(
+            header.labels_bytes,
+            record.label_offset,
+            record.label_bytes,
+        ):
+            raise ValueError('tail-compact label range is invalid')
+        label_start = labels_start + record.label_offset
+        label = data[label_start:label_start + record.label_bytes].decode(
+            'utf-8'
+        )
+        if previous_label is not None and label <= previous_label:
+            raise ValueError('tail-compact labels must be sorted and unique')
+        previous_label = label
+        if record.block_ref_offset != expected_block_ref_offset:
+            raise ValueError('tail-compact block refs must be contiguous')
+        if not range_is_valid(
+            header.block_ref_count * TAIL_COMPACT_BLOCK_REF_BYTES,
+            record.block_ref_offset,
+            record.block_ref_count * TAIL_COMPACT_BLOCK_REF_BYTES,
+        ):
+            raise ValueError('tail-compact block ref range is invalid')
+
+        previous_block = -1
+        for ref_index in range(record.block_ref_count):
+            ref_offset = (
+                block_refs_start +
+                record.block_ref_offset +
+                ref_index * TAIL_COMPACT_BLOCK_REF_BYTES
+            )
+            ref = unpack_tail_compact_block_ref(data, ref_offset)
+            if ref.block_id <= previous_block:
+                raise ValueError(
+                    'tail-compact block ids must be strictly increasing'
+                )
+            block_start = ref.block_id * header.block_rows
+            if block_start >= base_records:
+                raise ValueError('tail-compact block id is out of range')
+            if ref.row_bitmap == 0:
+                raise ValueError('tail-compact bitmap must be non-zero')
+            valid_bits = min(header.block_rows, base_records - block_start)
+            if valid_bits < 64 and ref.row_bitmap >> valid_bits:
+                raise ValueError('tail-compact bitmap is out of range')
+            if (
+                not math.isfinite(ref.lexical_upper_max) or
+                ref.lexical_upper_max < 0.0
+            ):
+                raise ValueError('tail-compact lexical upper is invalid')
+            previous_block = ref.block_id
+            decoded_row_ref_count += int(ref.row_bitmap).bit_count()
+        expected_block_ref_offset += (
+            record.block_ref_count * TAIL_COMPACT_BLOCK_REF_BYTES
+        )
+        decoded_block_ref_count += record.block_ref_count
+
+    if expected_block_ref_offset != (
+        header.block_ref_count * TAIL_COMPACT_BLOCK_REF_BYTES
+    ):
+        raise ValueError('tail-compact block refs must be fully referenced')
+    if decoded_block_ref_count != header.block_ref_count:
+        raise ValueError('tail-compact block ref count mismatch')
+    if decoded_row_ref_count != header.row_ref_count:
+        raise ValueError('tail-compact row ref count mismatch')
     return header
 
 
@@ -3606,6 +3976,61 @@ def read_field_term_block_stream_metadata_summary_from_blob(
     return payload
 
 
+def read_tail_compact_metadata_summary_from_blob(
+    data: bytes,
+    offset: int,
+    byte_size: int,
+    base_records: int,
+) -> dict[str, Any]:
+    header = validate_tail_compact_metadata_blob(
+        data,
+        offset,
+        byte_size,
+        base_records,
+    )
+    labels_start = offset + header.labels_offset
+    label_records_start = offset + header.label_records_offset
+    label_summaries: list[dict[str, int | str]] = []
+    for label_index in range(min(header.label_count, 16)):
+        record_offset = (
+            label_records_start +
+            label_index * TAIL_COMPACT_LABEL_BYTES
+        )
+        record = unpack_tail_compact_label_record(data, record_offset)
+        label_start = labels_start + record.label_offset
+        label = data[label_start:label_start + record.label_bytes].decode(
+            'utf-8'
+        )
+        label_summaries.append(record.to_dict(label))
+
+    payload = header.to_dict()
+    payload['offset'] = offset
+    payload['bytes'] = byte_size
+    payload['label_records_bytes'] = (
+        header.label_count * TAIL_COMPACT_LABEL_BYTES
+    )
+    payload['block_refs_bytes'] = (
+        header.block_ref_count * TAIL_COMPACT_BLOCK_REF_BYTES
+    )
+    payload['fixed_block_ref_bytes_equivalent'] = (
+        header.block_ref_count * FIELD_TERM_BLOCK_REF_BYTES
+    )
+    payload['bytes_per_block_ref'] = (
+        byte_size / header.block_ref_count
+        if header.block_ref_count else 0.0
+    )
+    payload['mean_block_refs_per_label'] = (
+        header.block_ref_count / header.label_count
+        if header.label_count else 0.0
+    )
+    payload['row_refs_per_block_ref'] = (
+        header.row_ref_count / header.block_ref_count
+        if header.block_ref_count else 0.0
+    )
+    payload['labels_sample'] = label_summaries
+    return payload
+
+
 def read_vector_pq_metadata_summary_from_blob(
     data: bytes,
     offset: int,
@@ -3988,6 +4413,13 @@ def validate_shard_forest_metadata_extension(
                 record.section_bytes,
                 base_records,
             )
+        elif record.tag == TAIL_COMPACT_MAGIC:
+            validate_tail_compact_metadata_blob(
+                data,
+                section_offset,
+                record.section_bytes,
+                base_records,
+            )
         elif record.tag == VECTOR_PQ_MAGIC:
             validate_vector_pq_metadata_blob(
                 data,
@@ -4019,6 +4451,17 @@ def validate_shard_forest_metadata_extension(
     ):
         raise ValueError(
             'field-term block extension requires lexical row metadata'
+        )
+    if (
+        FIELD_TERM_BLOCK_STREAM_MAGIC in seen_tags and
+        LEXICAL_ROW_MAGIC not in seen_tags
+    ):
+        raise ValueError(
+            'field-term block stream extension requires lexical row metadata'
+        )
+    if TAIL_COMPACT_MAGIC in seen_tags and LEXICAL_ROW_MAGIC not in seen_tags:
+        raise ValueError(
+            'tail-compact extension requires lexical row metadata'
         )
     return lexical_field_term_count, lexical_posting_count
 
@@ -4182,6 +4625,7 @@ def pack_shard_forest_metadata(
     lexical_row_metadata: bytes = b'',
     field_term_block_metadata: bytes = b'',
     field_term_block_stream_metadata: bytes = b'',
+    tail_compact_metadata: bytes = b'',
     score_table_metadata: bytes = b'',
     vector_pq_metadata: bytes = b'',
     full_vector_metadata: bytes = b'',
@@ -4240,6 +4684,10 @@ def pack_shard_forest_metadata(
         raise ValueError(
             'field-term block stream metadata requires lexical row metadata'
         )
+    if tail_compact_metadata and not lexical_row_metadata:
+        raise ValueError(
+            'tail-compact metadata requires lexical row metadata'
+        )
     if field_term_block_metadata:
         validate_field_term_block_metadata_blob(
             field_term_block_metadata,
@@ -4252,6 +4700,13 @@ def pack_shard_forest_metadata(
             field_term_block_stream_metadata,
             0,
             len(field_term_block_stream_metadata),
+            base_records,
+        )
+    if tail_compact_metadata:
+        validate_tail_compact_metadata_blob(
+            tail_compact_metadata,
+            0,
+            len(tail_compact_metadata),
             base_records,
         )
     if vector_pq_metadata:
@@ -4275,6 +4730,7 @@ def pack_shard_forest_metadata(
             lexical_row_metadata or
             field_term_block_metadata or
             field_term_block_stream_metadata or
+            tail_compact_metadata or
             vector_pq_metadata or
             full_vector_metadata
         )
@@ -4290,6 +4746,8 @@ def pack_shard_forest_metadata(
                 FIELD_TERM_BLOCK_STREAM_MAGIC,
                 field_term_block_stream_metadata,
             ))
+        if tail_compact_metadata:
+            sections.append((TAIL_COMPACT_MAGIC, tail_compact_metadata))
         if score_table_metadata:
             sections.append((SCORE_TABLE_MAGIC, score_table_metadata))
         if vector_pq_metadata:
@@ -4560,6 +5018,22 @@ def read_shard_forest_metadata_summary_from_path(
         metadata_start, metadata_bytes = field_term_block_stream_section
         payload['field_term_block_stream_metadata'] = (
             read_field_term_block_stream_metadata_summary_from_blob(
+                data,
+                metadata_start,
+                metadata_bytes,
+                header.base_records,
+            )
+        )
+    tail_compact_section = find_shard_forest_section(
+        data,
+        header.shard_forest_metadata_offset,
+        header.shard_forest_metadata_bytes,
+        TAIL_COMPACT_MAGIC,
+    )
+    if tail_compact_section is not None:
+        metadata_start, metadata_bytes = tail_compact_section
+        payload['tail_compact_metadata'] = (
+            read_tail_compact_metadata_summary_from_blob(
                 data,
                 metadata_start,
                 metadata_bytes,

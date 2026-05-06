@@ -65,6 +65,41 @@ label set to compact row payload reads:
 The first version should not store query-specific scores. It should only store
 query-independent metadata needed to reduce reads and bound checks.
 
+## Current Format Prototype
+
+The Python segment format now defines a first `BM25VT1` section contract.
+
+Current layout:
+
+- section magic: `BM25VT1`;
+- version: `1`;
+- fixed block row width, currently defaulting to `32` rows and capped at
+  `64` rows so row membership fits in a `uint64` bitmap;
+- sorted UTF-8 field/term labels;
+- one label record per field/term label;
+- one compact block reference per label/block pair;
+- each compact block reference stores:
+  - `block_id`;
+  - `row_bitmap`;
+  - `lexical_upper_max`, the maximum query-independent lexical contribution
+    upper stored for that label inside the block.
+
+The section is stored under the existing shard-forest section directory and
+depends on `BM25VR2` lexical-row metadata. The validator enforces canonical
+offsets, sorted unique labels, contiguous block-ref ranges, strictly
+increasing block ids per label, valid row bitmaps, finite non-negative lexical
+upper values, and exact block/row reference counts.
+
+Implemented entry points:
+
+- `pack_tail_compact_metadata(...)`;
+- `validate_tail_compact_metadata_blob(...)`;
+- `read_tail_compact_metadata_summary_from_blob(...)`;
+- shard-forest summary discovery under `tail_compact_metadata`.
+
+This phase only fixes the immutable on-disk/segment contract. It does not yet
+change the C scheduler or make `BM25VT1` a production query source.
+
 ## Candidate Query Flow
 
 1. Run the current source-aware seed.
@@ -110,3 +145,11 @@ Do not integrate broad `BM25VC1` stream prefetch into the scheduler.
 
 Proceed to a `BM25VT1`-style tail-compact diagnostic prototype if the next
 development stage continues BM25v physical-source work.
+
+## Next Work
+
+1. Add a small C diagnostic reader for `BM25VT1`.
+2. Compare C-decoded compact projections against Python summaries.
+3. Use the diagnostic reader only in exact/full-oracle guard runs.
+4. Promote to scheduler integration only if q11/q20 tail proof read work falls
+   without increasing exact score evaluations or changing exact results.
