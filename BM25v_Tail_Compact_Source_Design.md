@@ -165,17 +165,24 @@ q20 all had `1.0` recall of the reconstructed tail-window rows inside the
 full-label projection has thousands of extra rows, so it cannot reduce work
 unless it is explicitly filtered to the threatened tail window.
 
-Proceed only with a tail-window-filtered diagnostic: the scheduler or analyzer
-must expose the actual threatened BM25 tail row set first, then `BM25VT1` can
-be tested as a compact way to batch or prioritize that specific set.
+The C tail-filtered diagnostic adds the stricter check. It can intersect the
+query-label projection with a row filter and count touched label-block refs.
+That result is also negative for the current layout: q11 needs `268`
+label-block refs for `40` filtered rows, q14 needs `189` refs for `20` rows,
+and q20 needs `199` refs for `30` rows. This is not a convincing scheduler
+win.
+
+Keep `BM25VT1` diagnostic-only. A future retry should redesign the physical
+layout around threatened tail-window row order or per-row compact proofs,
+rather than broad field/term label-block refs.
 
 ## Next Work
 
 The execution plan is tracked in
 `BM25v_Tail_Compact_Automation_Plan.md`.
 
-1. Compare C-decoded compact projections against threatened tail windows.
-2. Use the diagnostic reader only in exact/full-oracle guard runs.
-3. Add tail-row export or reconstruction before scheduler integration.
-4. Promote to scheduler integration only if q11/q20 tail proof read work falls
-   without increasing exact score evaluations or changing exact results.
+1. Keep the current diagnostic reader and filtered-projection analyzer as
+   evidence for the rejected layout.
+2. Do not add a scheduler mode for this `BM25VT1` layout.
+3. Revisit only if a new layout can reduce label-block refs on q11/q20 without
+   increasing exact score evaluations or changing exact results.

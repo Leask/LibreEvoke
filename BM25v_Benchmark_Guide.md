@@ -2107,6 +2107,14 @@ Recommended deliverables:
      and q20 `30/30`. This keeps `BM25VT1` alive as a filtered helper
      candidate, but still rejects broad projection because extras remained
      near-corpus-sized.
+138. C filtered-projection check: the diagnostic reader now accepts a row
+     filter and reports filtered row/block/block-ref counts. This closes the
+     current `BM25VT1` physical layout as not worth scheduler integration. On
+     SciDocs10k-trunc1536 q11/q14/q20, filtered rows stayed covered, but the
+     touched label-block refs were `268`, `189`, and `199`, respectively. That
+     is about `6.7x`, `9.45x`, and `6.63x` the reconstructed tail-window row
+     counts, so this layout would likely replace one proof cost with another
+     broad label-block scan.
 
 The first benchmark should prove:
 

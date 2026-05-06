@@ -1,6 +1,6 @@
 # BM25v Tail-Compact Automation Plan
 
-Status: active plan, Stage 2 tail-window reconstruction complete
+Status: active plan, Stage 2 current-layout filtered probe rejected
 
 Branch: `bm25v`
 
@@ -33,8 +33,10 @@ stages to reach a clear engineering decision:
 
 Stage 2 is the main go/no-go point. Full query-label projection is now proven
 too broad, while reconstructed BM25 prefix windows show that the needed rows
-are present inside that broad projection. The phase must not enter scheduler
-work until a tail-window filter or explicit tail-row export exists.
+are present inside that broad projection. A C filtered probe also shows that
+the current label/block layout needs too many label-block refs for those tail
+windows, so this layout must stay diagnostic-only unless the physical layout is
+redesigned.
 
 ## Current Baseline
 
@@ -134,13 +136,20 @@ Current result:
 - the source remains exact/full-oracle exact, but this projection shape cannot
   be used as a scheduler source because the extra rows still cover nearly the
   full corpus.
+- C filtered projection confirms that filtering by the reconstructed tail rows
+  does not make the current layout cheap enough: q11 needs `268` label-block
+  refs for `40` filtered rows, q14 needs `189` refs for `20` rows, and q20
+  needs `199` refs for `30` rows.
 
 Revised next action:
 
-- add a diagnostic way to filter or export the actual threatened BM25 tail row
-  set from the scheduler rather than reconstructing it only in Python;
-- compare `BM25VT1` only against that filtered row set;
-- continue to Stage 3 only if the tail-window-filtered projection is selective.
+- do not implement the Stage 3 scheduler probe for the current `BM25VT1`
+  label/block layout;
+- keep the C filtered projection diagnostic for future physical-layout
+  experiments;
+- if this direction is revisited, redesign the physical layout around
+  tail-window row order or per-row compact proofs rather than broad
+  field/term label-block refs.
 
 ## Stage 3: Guarded Scheduler Prototype
 

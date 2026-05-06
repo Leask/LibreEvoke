@@ -74,6 +74,17 @@ def main() -> None:
             capture_output=True,
             check=True,
         )
+        filtered = subprocess.run(
+            [
+                str(binary),
+                str(segment_path),
+                'body:test,title:test',
+                '0,2',
+            ],
+            text=True,
+            capture_output=True,
+            check=True,
+        )
 
     payload = json.loads(completed.stdout)
     assert_true(
@@ -105,6 +116,23 @@ def main() -> None:
     assert_true(projection['matched_label_count'] == 2, 'matched labels')
     assert_true(projection['row_count'] == 3, 'projected row count')
     assert_true(projection['rows'] == [0, 1, 2], 'projected rows')
+    filtered_projection = json.loads(filtered.stdout)['projection']
+    assert_true(
+        filtered_projection['filtered_projection']['row_count'] == 2,
+        'filtered row count',
+    )
+    assert_true(
+        filtered_projection['filtered_projection']['block_ref_count'] == 2,
+        'filtered block-ref count',
+    )
+    assert_true(
+        filtered_projection['filtered_projection']['block_count'] == 1,
+        'filtered block count',
+    )
+    assert_true(
+        filtered_projection['filtered_projection']['rows'] == [0, 2],
+        'filtered rows',
+    )
     print('bm25v tail compact C diagnostic tests passed')
 
 

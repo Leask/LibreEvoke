@@ -1227,3 +1227,12 @@ Next:
     `9893`, and `9646`). The next step is therefore a tail-window-filtered
     diagnostic or scheduler-side tail-row export, not a broad source-union
     integration.
+28. Reject the current `BM25VT1` label/block layout after the C
+    tail-filtered probe. The C diagnostic now accepts a row-filter CSV and
+    reports filtered rows, unique row blocks, and touched label-block refs.
+    The filtered rows stay exact, but the ref count is too high for a useful
+    scheduler source: q11 needs `268` label-block refs for `40` filtered rows,
+    q14 needs `189` refs for `20` rows, and q20 needs `199` refs for `30`
+    rows. This closes the current tail-compact layout as diagnostic-only. A
+    future version would need a different physical layout, likely organized by
+    threatened tail-window row order or per-row compact proof payloads.

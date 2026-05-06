@@ -129,6 +129,9 @@ typedef struct bm25v_u64_list
     size_t capacity;
 } bm25v_u64_list;
 
+static void u64_list_push(bm25v_u64_list *list, uint64_t value);
+static size_t sort_unique_rows(bm25v_u64_list *rows);
+
 _Static_assert(
     sizeof(bm25v_segment_header) == BM25V_SEGMENT_HEADER_BYTES,
     "BM25v segment header must stay 128 bytes"
@@ -281,6 +284,53 @@ parse_text_list(const char *text)
         cursor = next;
     }
     free(copy);
+    return list;
+}
+
+static bm25v_u64_list
+parse_u64_list(const char *text)
+{
+    bm25v_u64_list list = {0};
+    char *copy = strdup(text);
+    char *cursor = copy;
+
+    if (copy == NULL)
+    {
+        fprintf(stderr, "out of memory\n");
+        exit(2);
+    }
+    if (*text == '\0')
+    {
+        free(copy);
+        return list;
+    }
+    for (;;)
+    {
+        char *next = strchr(cursor, ',');
+        char *end = NULL;
+        unsigned long long value;
+
+        if (next != NULL)
+        {
+            *next = '\0';
+            next++;
+        }
+        errno = 0;
+        value = strtoull(cursor, &end, 10);
+        if (errno != 0 || end == cursor || *end != '\0')
+        {
+            fprintf(stderr, "invalid uint64 list item: %s\n", cursor);
+            exit(2);
+        }
+        u64_list_push(&list, (uint64_t) value);
+        if (next == NULL)
+        {
+            break;
+        }
+        cursor = next;
+    }
+    free(copy);
+    sort_unique_rows(&list);
     return list;
 }
 
@@ -660,15 +710,47 @@ label_selected(
     return false;
 }
 
+static bool
+u64_list_contains(const bm25v_u64_list *list, uint64_t value)
+{
+    size_t left = 0;
+    size_t right = list->count;
+
+    while (left < right)
+    {
+        size_t mid = left + (right - left) / 2;
+        uint64_t item = list->items[mid];
+
+        if (item == value)
+        {
+            return true;
+        }
+        if (item < value)
+        {
+            left = mid + 1;
+        }
+        else
+        {
+            right = mid;
+        }
+    }
+    return false;
+}
+
 static size_t
 append_projection_rows(
     const uint8_t *section,
     const bm25v_tail_compact_header *header,
     const bm25v_text_list *filters,
-    bm25v_u64_list *rows
+    const bm25v_u64_list *row_filter,
+    bm25v_u64_list *rows,
+    bm25v_u64_list *filtered_rows,
+    bm25v_u64_list *filtered_blocks,
+    size_t *filtered_block_ref_count
 )
 {
     size_t matched_labels = 0;
+    bool have_row_filter = row_filter != NULL && row_filter->count > 0;
 
     for (uint64_t label_index = 0; label_index < header->label_count;
          label_index++)
@@ -689,20 +771,30 @@ append_projection_rows(
         {
             const bm25v_tail_compact_block_ref *ref =
                 (const bm25v_tail_compact_block_ref *) (
-                    section + header->block_refs_offset +
-                    label->block_ref_offset +
-                    ref_index * sizeof(*ref)
-                );
+                section + header->block_refs_offset +
+                label->block_ref_offset +
+                ref_index * sizeof(*ref)
+            );
+            bool ref_matched_filter = false;
 
             for (uint32_t bit = 0; bit < header->block_rows; bit++)
             {
                 if ((ref->row_bitmap & (UINT64_C(1) << bit)) != 0)
                 {
-                    u64_list_push(
-                        rows,
-                        ref->block_id * header->block_rows + bit
-                    );
+                    uint64_t row = ref->block_id * header->block_rows + bit;
+
+                    u64_list_push(rows, row);
+                    if (have_row_filter && u64_list_contains(row_filter, row))
+                    {
+                        u64_list_push(filtered_rows, row);
+                        u64_list_push(filtered_blocks, ref->block_id);
+                        ref_matched_filter = true;
+                    }
                 }
+            }
+            if (ref_matched_filter)
+            {
+                (*filtered_block_ref_count)++;
             }
         }
     }
@@ -735,18 +827,28 @@ static void
 print_projection(
     const uint8_t *section,
     const bm25v_tail_compact_header *tail,
-    const bm25v_text_list *filters
+    const bm25v_text_list *filters,
+    const bm25v_u64_list *row_filter
 )
 {
     bm25v_u64_list rows = {0};
+    bm25v_u64_list filtered_rows = {0};
+    bm25v_u64_list filtered_blocks = {0};
+    size_t filtered_block_ref_count = 0;
     size_t matched_labels = append_projection_rows(
         section,
         tail,
         filters,
-        &rows
+        row_filter,
+        &rows,
+        &filtered_rows,
+        &filtered_blocks,
+        &filtered_block_ref_count
     );
 
     sort_unique_rows(&rows);
+    sort_unique_rows(&filtered_rows);
+    sort_unique_rows(&filtered_blocks);
     printf(
         ",\"projection\":{\"requested_label_count\":%zu,"
         "\"matched_label_count\":%zu,\"row_count\":%zu,\"rows\":[",
@@ -762,8 +864,32 @@ print_projection(
         }
         printf("%llu", (unsigned long long) rows.items[index]);
     }
-    printf("]}");
+    printf("]");
+    if (row_filter != NULL && row_filter->count > 0)
+    {
+        printf(
+            ",\"filtered_projection\":{\"filter_row_count\":%zu,"
+            "\"row_count\":%zu,\"block_ref_count\":%zu,"
+            "\"block_count\":%zu,\"rows\":[",
+            row_filter->count,
+            filtered_rows.count,
+            filtered_block_ref_count,
+            filtered_blocks.count
+        );
+        for (size_t index = 0; index < filtered_rows.count; index++)
+        {
+            if (index > 0)
+            {
+                putchar(',');
+            }
+            printf("%llu", (unsigned long long) filtered_rows.items[index]);
+        }
+        printf("]}");
+    }
+    printf("}");
     free(rows.items);
+    free(filtered_rows.items);
+    free(filtered_blocks.items);
 }
 
 int
@@ -775,17 +901,27 @@ main(int argc, char **argv)
     const uint8_t *section;
     const bm25v_tail_compact_header *tail;
     bm25v_text_list projection_labels = {0};
+    bm25v_u64_list projection_row_filter = {0};
     uint64_t section_bytes = 0;
     uint64_t label_limit;
 
-    if (argc != 2 && argc != 3)
+    if (argc != 2 && argc != 3 && argc != 4)
     {
-        fprintf(stderr, "usage: %s SEGMENT [LABELS_CSV]\n", argv[0]);
+        fprintf(
+            stderr,
+            "usage: %s SEGMENT [LABELS_CSV] [ROWS_CSV]\n",
+            argv[0]
+        );
         return 2;
     }
     if (argc == 3)
     {
         projection_labels = parse_text_list(argv[2]);
+    }
+    if (argc == 4)
+    {
+        projection_labels = parse_text_list(argv[2]);
+        projection_row_filter = parse_u64_list(argv[3]);
     }
     data = read_entire_file(argv[1], &file_size);
     if (!range_valid(file_size, 0, sizeof(*segment)))
@@ -834,10 +970,16 @@ main(int argc, char **argv)
     printf("]");
     if (projection_labels.count > 0)
     {
-        print_projection(section, tail, &projection_labels);
+        print_projection(
+            section,
+            tail,
+            &projection_labels,
+            &projection_row_filter
+        );
     }
     printf("}\n");
     free_text_list(&projection_labels);
+    free(projection_row_filter.items);
     free(data);
     return 0;
 }

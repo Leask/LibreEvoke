@@ -218,6 +218,7 @@ def run_projection(
     binary: Path,
     segment_path: Path,
     query_labels: list[str],
+    tail_rows: list[int] | None = None,
 ) -> dict[str, Any]:
     if not query_labels:
         return {
@@ -227,8 +228,11 @@ def run_projection(
             'rows': [],
         }
     label_csv = ','.join(query_labels)
+    command = [str(binary), str(segment_path), label_csv]
+    if tail_rows is not None:
+        command.append(','.join(str(row) for row in tail_rows))
     completed = subprocess.run(
-        [str(binary), str(segment_path), label_csv],
+        command,
         cwd=REPO_ROOT,
         text=True,
         capture_output=True,
@@ -244,6 +248,8 @@ def run_projection(
     projection = payload.get('projection')
     if not isinstance(projection, dict):
         raise ValueError('diagnostic output does not contain projection')
+    projection['_segment_block_rows'] = payload.get('block_rows')
+    projection['_segment_row_count'] = payload.get('row_count')
     return projection
 
 
@@ -301,13 +307,6 @@ def analyze_query(
     if not segment_path.exists():
         raise FileNotFoundError(segment_path)
 
-    projection = run_projection(
-        binary,
-        segment_path,
-        [str(x) for x in query_labels],
-    )
-    rows = projection.get('rows') or []
-    projected_rows = int(projection.get('row_count') or 0)
     tail_rows = metric(source_summary, 'bm25_bound_tail_rows')
     prefetch_rows = metric(
         source_summary,
@@ -330,6 +329,18 @@ def analyze_query(
         reconstruction_context,
         source_summary,
     )
+    projection = run_projection(
+        binary,
+        segment_path,
+        [str(x) for x in query_labels],
+        (
+            [int(row) for row in tail_window['rows']]
+            if tail_window is not None else None
+        ),
+    )
+    rows = projection.get('rows') or []
+    projected_rows = int(projection.get('row_count') or 0)
+    filtered_projection = projection.get('filtered_projection') or {}
     projection_row_set = {int(row) for row in rows}
     tail_row_set = (
         set(int(row) for row in tail_window['rows'])
@@ -338,6 +349,10 @@ def analyze_query(
     tail_overlap = len(projection_row_set & tail_row_set)
     tail_missing = len(tail_row_set - projection_row_set)
     tail_extra = len(projection_row_set - tail_row_set)
+    filtered_rows = metric(filtered_projection, 'row_count')
+    filtered_blocks = metric(filtered_projection, 'block_count')
+    filtered_block_refs = metric(filtered_projection, 'block_ref_count')
+    block_rows = projection.get('_segment_block_rows')
 
     return {
         'query_index': dataset.get('query_index', row.get('query_index')),
@@ -378,6 +393,22 @@ def analyze_query(
                 'projection_overlap': tail_overlap,
                 'projection_missing': tail_missing,
                 'projection_extra': tail_extra,
+                'filtered_projection_rows': filtered_rows,
+                'filtered_projection_blocks': filtered_blocks,
+                'filtered_projection_block_refs': filtered_block_refs,
+                'filtered_projection_block_rows': block_rows,
+                'filtered_projection_to_tail_ratio': ratio(
+                    filtered_rows,
+                    tail_window['row_count'],
+                ),
+                'filtered_block_to_tail_ratio': ratio(
+                    filtered_blocks,
+                    tail_window['row_count'],
+                ),
+                'filtered_block_ref_to_tail_ratio': ratio(
+                    filtered_block_refs,
+                    tail_window['row_count'],
+                ),
                 'projection_tail_recall': ratio(
                     tail_overlap,
                     tail_window['row_count'],
@@ -449,14 +480,14 @@ def write_report(path: Path, payload: dict[str, Any]) -> None:
         f"- Decision: `{payload['summary']['decision']}`",
         '',
         '| Query | Exact | Tail rows | Projection rows | Projection/tail | '
-        'Projection/prefetch | Tail recall | Stop reason |',
-        '| ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |',
+        'Projection/prefetch | Tail recall | Filtered refs | Stop reason |',
+        '| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |',
     ]
     for row in payload['queries']:
         tail_window = row.get('reconstructed_tail_window') or {}
         lines.append(
             '| {query} | {exact} | {tail} | {projection} | {tail_ratio} | '
-            '{prefetch_ratio} | {tail_recall} | `{stop}` |'.format(
+            '{prefetch_ratio} | {tail_recall} | {blocks} | `{stop}` |'.format(
                 query=row.get('query_index'),
                 exact='yes' if row.get('exact_match') else 'no',
                 tail=fmt(row.get('tail_rows')),
@@ -464,6 +495,9 @@ def write_report(path: Path, payload: dict[str, Any]) -> None:
                 tail_ratio=fmt(row.get('projection_to_tail_ratio')),
                 prefetch_ratio=fmt(row.get('projection_to_prefetch_ratio')),
                 tail_recall=fmt(tail_window.get('projection_tail_recall')),
+                blocks=fmt(
+                    tail_window.get('filtered_projection_block_refs')
+                ),
                 stop=row.get('stop_reason') or 'n/a',
             )
         )
