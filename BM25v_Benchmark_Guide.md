@@ -2059,6 +2059,13 @@ Recommended deliverables:
      stays the same: exact/full-oracle exact results, no exact-evaluation
      increase, q11/q20 tail-proof read-work reduction, and q14/Quora
      non-interference.
+131. Tail-compact C diagnostic checkpoint: `scripts/bm25v_tail_compact_diag.c`
+     now validates and summarizes `BM25VT1` from a segment file, with
+     `scripts/test_bm25v_tail_compact_diag.py` covering Python/C parity on the
+     small segment fixture. This remains diagnostic-only. The next benchmark
+     should use the C reader to materialize selected label/block projections
+     for threatened tails, then compare read work against the current global
+     BM25 tail proof.
 
 The first benchmark should prove:
 

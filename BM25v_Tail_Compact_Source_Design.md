@@ -82,7 +82,8 @@ Current layout:
   - `block_id`;
   - `row_bitmap`;
   - `lexical_upper_max`, the maximum query-independent lexical contribution
-    upper stored for that label inside the block.
+    upper stored for that label inside the block;
+  - reserved bytes for naturally aligned Python/C decoding.
 
 The section is stored under the existing shard-forest section directory and
 depends on `BM25VR2` lexical-row metadata. The validator enforces canonical
@@ -96,9 +97,14 @@ Implemented entry points:
 - `validate_tail_compact_metadata_blob(...)`;
 - `read_tail_compact_metadata_summary_from_blob(...)`;
 - shard-forest summary discovery under `tail_compact_metadata`.
+- `scripts/bm25v_tail_compact_diag.c`, a small C diagnostic reader that
+  validates and summarizes the section from an actual segment file.
+- `scripts/test_bm25v_tail_compact_diag.py`, the Python/C parity smoke for the
+  diagnostic reader.
 
-This phase only fixes the immutable on-disk/segment contract. It does not yet
-change the C scheduler or make `BM25VT1` a production query source.
+This phase fixes the immutable on-disk/segment contract and proves that C can
+decode it without packed structs. It does not yet change the C scheduler or
+make `BM25VT1` a production query source.
 
 ## Candidate Query Flow
 
@@ -148,8 +154,8 @@ development stage continues BM25v physical-source work.
 
 ## Next Work
 
-1. Add a small C diagnostic reader for `BM25VT1`.
-2. Compare C-decoded compact projections against Python summaries.
+1. Add a row-projection diagnostic mode to the C reader for selected labels.
+2. Compare C-decoded compact projections against threatened tail windows.
 3. Use the diagnostic reader only in exact/full-oracle guard runs.
 4. Promote to scheduler integration only if q11/q20 tail proof read work falls
    without increasing exact score evaluations or changing exact results.

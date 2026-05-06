@@ -1174,3 +1174,10 @@ Next:
     scheduler phase bounded: the remaining work is a C diagnostic reader and
     an exact/full-oracle guarded proof-path experiment, not an undefined
     storage rewrite.
+21. Add the first C `BM25VT1` diagnostic reader. The format now uses naturally
+    aligned Python/C structures: a `120` byte header and `24` byte block refs,
+    avoiding compiler-specific packed structs. `scripts/bm25v_tail_compact_diag.c`
+    locates `BM25VT1` through the shard-forest section directory, validates
+    canonical offsets, label ranges, block-ref ranges, bitmaps, counts, and
+    lexical upper values, then emits JSON summary telemetry. The parity smoke
+    is `scripts/test_bm25v_tail_compact_diag.py`.

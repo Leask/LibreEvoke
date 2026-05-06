@@ -88,9 +88,9 @@ FIELD_TERM_BLOCK_STREAM_LABEL_BYTES = struct.calcsize(
 FIELD_TERM_BLOCK_STREAM_DEFAULT_ROWS = 32
 TAIL_COMPACT_MAGIC = b'BM25VT1\0'
 TAIL_COMPACT_VERSION = 1
-TAIL_COMPACT_HEADER_FORMAT = '<8sIIIIIQQQQQQQQ24s'
+TAIL_COMPACT_HEADER_FORMAT = '<8sIIIIIIQQQQQQQQ24s'
 TAIL_COMPACT_LABEL_FORMAT = '<QQQQ'
-TAIL_COMPACT_BLOCK_REF_FORMAT = '<IQf'
+TAIL_COMPACT_BLOCK_REF_FORMAT = '<QQfI'
 TAIL_COMPACT_HEADER_BYTES = struct.calcsize(TAIL_COMPACT_HEADER_FORMAT)
 TAIL_COMPACT_LABEL_BYTES = struct.calcsize(TAIL_COMPACT_LABEL_FORMAT)
 TAIL_COMPACT_BLOCK_REF_BYTES = struct.calcsize(TAIL_COMPACT_BLOCK_REF_FORMAT)
@@ -858,6 +858,7 @@ class TailCompactHeader:
     label_record_bytes: int
     block_ref_bytes: int
     block_rows: int
+    reserved32: int
     label_count: int
     block_ref_count: int
     row_ref_count: int
@@ -877,6 +878,7 @@ class TailCompactHeader:
             self.label_record_bytes,
             self.block_ref_bytes,
             self.block_rows,
+            self.reserved32,
             self.label_count,
             self.block_ref_count,
             self.row_ref_count,
@@ -896,6 +898,7 @@ class TailCompactHeader:
             'label_record_bytes': self.label_record_bytes,
             'block_ref_bytes': self.block_ref_bytes,
             'block_rows': self.block_rows,
+            'reserved32': self.reserved32,
             'label_count': self.label_count,
             'block_ref_count': self.block_ref_count,
             'row_ref_count': self.row_ref_count,
@@ -938,6 +941,7 @@ class TailCompactBlockRef:
     block_id: int
     row_bitmap: int
     lexical_upper_max: float
+    reserved32: int = 0
 
     def pack(self) -> bytes:
         return struct.pack(
@@ -945,6 +949,7 @@ class TailCompactBlockRef:
             self.block_id,
             self.row_bitmap,
             self.lexical_upper_max,
+            self.reserved32,
         )
 
 
@@ -2725,6 +2730,7 @@ def pack_tail_compact_metadata(
         label_record_bytes=TAIL_COMPACT_LABEL_BYTES,
         block_ref_bytes=TAIL_COMPACT_BLOCK_REF_BYTES,
         block_rows=block_rows,
+        reserved32=0,
         label_count=len(label_records),
         block_ref_count=total_block_ref_count,
         row_ref_count=total_row_ref_count,
@@ -3313,6 +3319,8 @@ def validate_tail_compact_metadata_blob(
         raise ValueError('unsupported tail-compact metadata version/header')
     if header.block_rows <= 0 or header.block_rows > 64:
         raise ValueError('tail-compact block rows must be in [1, 64]')
+    if header.reserved32 != 0:
+        raise ValueError('tail-compact reserved field must be zero')
     if header.total_bytes != byte_size:
         raise ValueError('tail-compact metadata size mismatch')
 
@@ -3412,6 +3420,8 @@ def validate_tail_compact_metadata_blob(
                 ref.lexical_upper_max < 0.0
             ):
                 raise ValueError('tail-compact lexical upper is invalid')
+            if ref.reserved32 != 0:
+                raise ValueError('tail-compact block ref reserved is invalid')
             previous_block = ref.block_id
             decoded_row_ref_count += int(ref.row_bitmap).bit_count()
         expected_block_ref_offset += (
