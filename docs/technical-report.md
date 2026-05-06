@@ -1145,7 +1145,7 @@ In particular, the project studied
 [VectorChord-BM25](https://github.com/tensorchord/VectorChord-bm25),
 [ParadeDB](https://github.com/paradedb/paradedb), and
 [ParadeDB's Tantivy fork](https://github.com/paradedb/tantivy). The
-useful outcome was not a feature-by-feature comparison table; it was a
+useful outcome was not a feature-by-feature comparison table. It was a
 set of engineering lessons around bounded collectors, candidate
 narrowing, mutable-index maintenance, SQL ergonomics, and hybrid
 retrieval composition.
