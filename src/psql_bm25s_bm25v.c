@@ -16260,6 +16260,20 @@ psql_bm25s_bm25v_index_query_source_union_result(
             block_stream_stats.matched_label_count <=
                 PSQL_BM25S_BM25V_SOURCE_UNION_EXACT_EVAL_DIRECT_FALLBACK_MAX_LABELS;
     }
+    if (exact_eval_preverify_bm25 && bm25_weight > 0.0f)
+    {
+        uint64_t exact_eval_bm25_prefix =
+            psql_bm25s_bm25v_source_prefix_count(
+                k,
+                exact_eval_verify_bm25_multiplier,
+                UINT64_MAX
+            );
+
+        if (exact_eval_bm25_prefix > bm25_materialized_source_prefix)
+        {
+            bm25_materialized_source_prefix = exact_eval_bm25_prefix;
+        }
+    }
     use_exact_vector_source =
         score_source.lexical_row_query_count == 0 && vector_weight > 0.0f;
     if (vector_weight > 0.0f && vector_materialized_source_prefix > 0)

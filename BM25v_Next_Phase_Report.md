@@ -1103,3 +1103,17 @@ Next:
     widen stream materialization or shrink vector verification further; it
     should make the source/layout more selective around threatened lexical
     tails.
+13. Remove one repeated source-order rebuild from exact-eval-heavy queries.
+    When the exact-eval classifier fires, the query already needs the deeper
+    `4x` BM25 prefix for the preverify/fallback certificate. The scheduler now
+    materializes that prefix before the initial BM25 probe, while still running
+    the initial probe at the existing `2x` semantic budget. The ranked result
+    and bound checks are unchanged; only redundant BM25 source-order rebuilds
+    are avoided. A 3-repeat SciDocs10k-trunc1536 q11/q14/q20 guard stayed
+    exact/full-oracle exact with stable `39` mean/median exact evaluations.
+    q11 improved from about `3.82ms` mean / `3.77ms` median to about `3.16ms`
+    mean / `3.20ms` median, and its BM25 source phase fell from about
+    `0.101ms` to `0.074ms`. The full 3-query mean was noisy because q14 had one
+    outlier, but the median improved and Quora5k q15/q21/q24 stayed
+    exact/full-oracle exact with the same stop-reason split, so this is a safe
+    local cleanup of the current exact-eval-heavy path.

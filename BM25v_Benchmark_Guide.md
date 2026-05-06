@@ -1998,6 +1998,22 @@ Recommended deliverables:
      mean; cap `512` was slower than cap `128`. The next useful optimization is
      therefore not a smaller vector verifier or wider stream materialization,
      but a more selective source/layout that tightens threatened lexical tails.
+126. Exact-eval BM25 prefix prebuild: exact-eval-heavy source-aware queries
+     already need the deeper `4x` BM25 prefix for the preverify/fallback
+     certificate. The scheduler now materializes that prefix before the first
+     BM25 probe when the exact-eval classifier fires, so later certificate
+     checks do not rebuild BM25 source order from the initial `2x` prefix. This
+     does not change the accepted candidate set or any bound; it only removes
+     repeated source-order work from the same query. A 3-repeat
+     SciDocs10k-trunc1536 q11/q14/q20 guard stayed exact/full-oracle exact with
+     stable mean/median exact score evaluations of `39`. q11, the direct
+     exact-eval fallback case, improved from about `3.82ms` mean / `3.77ms`
+     median to about `3.16ms` mean / `3.20ms` median, while its BM25 source
+     phase fell from about `0.101ms` to `0.074ms`. The aggregate 3-query mean
+     was noisy (`3.66ms` versus the previous `3.43ms`) because q14 had one
+     outlier, but aggregate median improved to about `3.14ms`. A 3-repeat
+     Quora5k q15/q21/q24 non-interference guard stayed exact/full-oracle exact
+     with the same stop-reason split and stable exact evaluations of `36`.
 
 The first benchmark should prove:
 
