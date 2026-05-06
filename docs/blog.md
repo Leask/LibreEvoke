@@ -86,12 +86,66 @@ That design pressure produced the mainline shape of the extension:
 - mutable index maintenance that does not collapse under row churn
 - crash recovery and physical replication compatibility
 
+The current mainline maintenance model is not a "wait for manual
+VACUUM" design. PostgreSQL's normal cleanup lifecycle still provides
+the delete signal where the heap makes that necessary, but index
+convergence is handled by the maintenance machinery: automatic policies
+record durable debt, the shared-preload deployment path runs a
+timer-based catch-up supervisor, and deployments without preload can use
+lightweight touch wakeups or explicit maintenance helpers. The important
+operational point is that expensive rebuild work is kept out of normal
+foreground reads and writes whenever the chosen consistency policy
+allows it.
+
 Those ideas are reflected throughout the documentation:
 
 - [Architecture and Design](architecture-and-design.md)
 - [API Reference](api-reference.md)
 - [Index Policy](index-policy.md)
 - [Technical Report](technical-report.md)
+
+## Fusion and Hybrid Retrieval
+
+For AI knowledge bases, plain single-field lexical search is rarely the
+whole query shape. A production search request often has titles,
+abstracts, body text, metadata filters, semantic vector matches, and a
+final reranking stage. The mainline extension is designed so BM25 can
+participate in that shape instead of being sealed inside one opaque
+single-field search box.
+
+There are two related capabilities.
+
+Fusion is about combining lexical signals. A document can be spread
+across several homogeneous text-like columns and still be indexed as one
+BM25 document. When the application needs column identity, the
+field-aware path preserves field-scoped evidence so that title, abstract,
+body, or other document regions can contribute differently. Applications
+can also keep separate BM25 indexes for separate fields and combine
+their ranked evidence explicitly. The common design goal is the same:
+keep BM25 exact, keep field structure visible, and let PostgreSQL return
+one ordered lexical candidate set.
+
+Hybrid retrieval is about combining different retrieval types inside the
+database. In that model, `psql_bm25s` owns the lexical candidate path and
+the candidate-fusion layer, while a vector extension such as pgvector or
+VectorChord owns dense-vector indexing. PostgreSQL can then build BM25
+candidates, vector candidates, and ordinary filtered candidate sets in
+one query plan, normalize or rank those source-local signals, de-duplicate
+documents, and return one database-side top-k result for later AI
+reranking or direct use.
+
+This is the retrieval shape we care about for RAG: vector search can
+carry semantic recall, BM25 can preserve exact lexical and field-aware
+evidence, and the database can do the first-stage aggregation before
+the application spends model time on reranking.
+
+See the detailed docs for the individual surfaces:
+
+- [Multicolumn Fusion Indexes](multicolumn-fusion-indexes.md)
+- [Multi-Field Search](multi-field-search.md)
+- [Field-Aware Indexes](field-aware-indexes.md)
+- [Hybrid Vector/BM25 Search](hybrid-search.md)
+- [Hybrid Fusion Engine](hybrid-fusion-engine.md)
 
 ## The Engineering Harness
 
@@ -132,40 +186,32 @@ That work now lives in the public documentation and raw-data archive:
 - [Performance and Benchmarks](performance/README.md)
 - [Performance data index](performance/data/README.md)
 
-## Learning from Competitors Instead of Hand-Waving at Them
+## Learning from Existing Search Systems
 
-One of the most useful shifts in the project was to treat competitor
-analysis as an engineering input, not a marketing exercise.
+One of the most useful shifts in the project was to treat existing
+search systems as engineering input, not as marketing targets.
 
-We read code and documentation from nearby systems, asked what they
-were actually doing well, and then forced ourselves to separate three
-different outcomes:
+We read code and documentation from strong nearby systems such as
+[VectorChord-BM25](https://github.com/tensorchord/VectorChord-bm25),
+[ParadeDB](https://github.com/paradedb/paradedb), and
+[ParadeDB's Tantivy fork](https://github.com/paradedb/tantivy). The
+goal was not comparison marketing; it was to understand what good
+systems did well and translate the useful parts into our own
+PostgreSQL-native constraints.
 
-1. ideas worth adopting
-2. ideas worth studying but not copying
-3. ideas that looked attractive but were wrong for this architecture
-
-That analysis is archived here:
-
-- [Competitive Analysis index](analysis/README.md)
-- [VectorChord-BM25](analysis/reports/Competitive_Analysis_VectorChord_BM25.md)
-- [ParadeDB](analysis/reports/Competitive_Analysis_ParadeDB.md)
-- [ParadeDB Tantivy fork](analysis/reports/Competitive_Analysis_ParadeDB_Tantivy.md)
-
-The Tantivy/ParadeDB line was especially important. It pushed us to
-look much harder at:
+That work pushed us to look much harder at:
 
 - bounded collectors
 - candidate narrowing
 - top-k specialization
 - phrase and verified-query pruning
 - execution-path specialization instead of generic elegance
+- SQL-level composition for lexical, field-aware, and vector-assisted
+  retrieval
 
-But the important part is not that we "copied Tantivy." We did not. The
-important part is that we converted competitor strengths into a
-structured experimental program inside our own extension.
-
-We repeatedly asked:
+The important part is that we converted outside lessons into a
+structured experimental program inside our own extension. We repeatedly
+asked:
 
 - does this idea fit a PostgreSQL-native BM25 extension?
 - does it preserve our exactness contract?
@@ -256,18 +302,14 @@ At the time of writing, the published PG18 matrix shows:
 That is the public result. But the more interesting internal result was
 how we got there.
 
-During the competitor-inspired optimization campaign, we ran a long
-sequence of local branch comparisons and then refreshed the cloud
-matrix. The closeout showed two things:
+During the research-driven optimization campaign, we studied mature
+search systems, ran a long sequence of local branch comparisons, and
+then refreshed the cloud matrix. The closeout showed two things:
 
 1. some optimizations were clearly worth keeping
 2. many plausible-sounding ideas were not
 
-The final branch-level closeout is documented here:
-
-- [ParadeDB Tantivy analysis](analysis/reports/Competitive_Analysis_ParadeDB_Tantivy.md)
-
-That write-up includes both:
+The analysis notes include both:
 
 - the local `main` vs optimization-branch results
 - the later cloud rerun that refreshed the published `psql_bm25s`
@@ -325,15 +367,12 @@ If you want the practical API surface:
 - [Query Semantics](query-semantics.md)
 - [Multi-Field Search](multi-field-search.md)
 - [Multicolumn Fusion Indexes](multicolumn-fusion-indexes.md)
+- [Field-Aware Indexes](field-aware-indexes.md)
 
 If you want the benchmark and raw-data trail:
 
 - [Performance and Benchmarks](performance/README.md)
 - [Performance data index](performance/data/README.md)
-
-If you want the competitor-learning story:
-
-- [Competitive Analysis](analysis/README.md)
 
 And if you want the short version of this whole post, it is this:
 

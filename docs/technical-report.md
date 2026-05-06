@@ -17,7 +17,11 @@ mechanisms for mutable workloads. This draft describes the algorithmic
 foundation inherited from `bm25s`, the PostgreSQL-specific design
 choices in `psql_bm25s`, and the main architectural enhancement over
 the original static-corpus model: a more maintainable storage and
-maintenance design for frequent `INSERT`, `UPDATE`, and `DELETE`.
+maintenance design for frequent `INSERT`, `UPDATE`, and `DELETE`. It
+also describes the mainline fusion surfaces used by production search
+systems: multicolumn BM25 indexes, explicit multi-index score fusion,
+field-aware query surfaces, and SQL-level composition with external
+vector indexes.
 
 ## 1. Introduction
 
@@ -416,6 +420,7 @@ Responsibilities:
 - predicate scans through `@@`
 - candidate-set planning for boolean, verified, and phrase queries
 - candidate-restricted ranking and deferred ranking for large subsets
+- multicolumn fusion and field-aware query helpers
 - phrase and grouped-query pruning before heap verification
 - mutable-workload maintenance
 - maintenance introspection and recommendation
@@ -467,7 +472,7 @@ still lowers the source column to the same internal token-stream model.
 Raw-text search helpers exist for ergonomics, but the ranking core
 remains token- and corpus-statistics-driven.
 
-This separation was reinforced by the ParadeDB comparisons: richer
+This separation was reinforced by the broader research notes: richer
 operator surfaces are useful, but the system still needs one explicit
 canonical retrieval contract.
 
@@ -487,11 +492,60 @@ These surfaces are designed so that convenience features do not replace
 the exact canonical path as the semantic center of the system.
 
 The emphasis on SQL-visible ranked scans and operator ergonomics was
-strengthened by the ParadeDB studies. The project kept those ideas, but
-attached them to the native access-method path instead of a SQL- or
-planner-heavy retrieval core.
+strengthened by studying mature PostgreSQL search systems. The project
+kept those ideas, but attached them to the native access-method path
+instead of a SQL- or planner-heavy retrieval core.
 
-### 5.4 Canonical query complexity inside PostgreSQL
+### 5.4 Fusion and hybrid SQL composition
+
+The mainline extension supports two BM25 fusion patterns.
+
+The first pattern is a multicolumn fusion index. A homogeneous
+multicolumn index over `text[]`, `varchar[]`, `text`, or `varchar`
+columns can be treated as one BM25 document. The indexed columns are
+fused in index-definition order, scalar text columns are tokenized with
+the index text options, and the resulting token stream enters the same
+BM25 build path as a single-column document. This is a storage and
+query-surface convenience; it does not change the BM25 scoring formula.
+
+The second pattern is explicit score fusion across separate indexes.
+Functions such as `psql_bm25s_fusion_query(...)` and
+`psql_bm25s_fusion_query_fields(...)` let an application retrieve
+field-specific candidates from independent BM25 indexes, apply
+query-time weights, and return one ranked result set. This keeps
+field weighting visible in SQL and preserves the canonical retrieval
+contract inside each participating index.
+
+For `field_aware = true` multicolumn indexes, one BM25 payload preserves
+field-scoped internal terms and can be queried with query-time field
+weights. This is still a PostgreSQL-native BM25 index, not a separate
+BM25F engine and not multiple hidden sub-indexes.
+
+These lexical fusion surfaces also make BM25 usable in hybrid
+BM25/vector retrieval systems. `psql_bm25s` does not implement dense
+vector indexing; that role belongs to pgvector, VectorChord, or another
+vector access method. The extension's contribution is that BM25
+retrieval returns ordinary SQL-visible candidate rows and scores. A
+single SQL statement can therefore combine:
+
+- relational filters
+- BM25 candidates from `psql_bm25s`
+- semantic candidates from a vector index
+- SQL-side normalization, gating, or weighted score fusion
+- a final ordered candidate set for application-level or AI reranking
+
+This is especially important for AI and RAG workloads. Vector search
+often supplies semantic recall, while BM25 supplies exact lexical and
+field-aware evidence. Keeping both signals composable in SQL lets the
+database perform candidate construction before later model-based
+reranking.
+
+The detailed user-facing behavior is documented in
+[Multi-Column Fusion Indexes](multicolumn-fusion-indexes.md),
+[Multi-Field Search](multi-field-search.md), and
+[Field-Aware Indexes](field-aware-indexes.md).
+
+### 5.5 Canonical query complexity inside PostgreSQL
 
 The PostgreSQL embedding preserves the same native sparse scoring core,
 but adds database-specific fixed costs:
@@ -514,7 +568,7 @@ $$
 plus PostgreSQL-specific constant factors for executor interaction and
 result materialization.
 
-### 5.5 Execution specialization without semantic drift
+### 5.6 Execution specialization without semantic drift
 
 The formulas above define the retrieval contract. The current project
 does not change those formulas in order to get speedups. The newer
@@ -548,10 +602,10 @@ So the design rule is:
 This is the main execution-design refinement that emerged after the
 initial mainline implementation.
 
-This was also the clearest practical lesson absorbed from the
-ParadeDB and Tantivy comparisons: the largest wins came from bounded
-collectors, earlier candidate narrowing, and query-shape-aware
-execution, not from changing the BM25 formulas themselves.
+This was also the clearest practical lesson absorbed from studying
+mature search systems: the largest wins came from bounded collectors,
+earlier candidate narrowing, and query-shape-aware execution, not from
+changing the BM25 formulas themselves.
 
 This distinction explains a recurring benchmark pattern: the extension
 remains strong on larger or heavier workloads, while fixed database
@@ -601,9 +655,9 @@ restart or replication with the rest of the relation.
 
 ### 6.4 Threshold-bounded deferred maintenance
 
-The mainline index can run in either manual-refresh mode or automatic
-maintenance mode. In automatic mode, maintenance can be bounded by
-reloptions such as:
+The mainline index can run in either the manual consistency policy or
+automatic maintenance policies. In automatic policies, maintenance can
+be bounded by reloptions such as:
 
 - `auto_rebuild_threshold`
 - `auto_rebuild_delta_bytes`
@@ -622,15 +676,25 @@ configured with an opt-in query-first eventual policy:
 
 This policy keeps foreground queries from triggering unbounded rebuild work.
 Queries use bounded overlays when cheap and otherwise return base-index
-results until explicit maintenance converges the index.
+results until automatic or explicit maintenance converges the index.
+
+The recommended automatic deployment path loads `psql_bm25s` through
+`shared_preload_libraries`. In that mode, a timer-based generic catch-up
+supervisor wakes bounded workers, each worker maintains at most one due
+index, and advisory locks prevent duplicate work on the same index.
+Deployments without shared preload can still use lightweight touch
+wakeups or explicit maintenance helpers. PostgreSQL `VACUUM` remains
+part of the normal delete-cleanup lifecycle, but corpus-statistics
+convergence is owned by the maintenance path rather than by manual
+VACUUM as a synchronization mechanism.
 
 The concrete `CREATE INDEX ... WITH (...)` parameters are documented in
 [Index Parameters](index-parameters.md).
 
 The broader decision to make mutable behavior policy-bounded and
-explicitly database-facing was strengthened by the VectorChord-BM25 and
-ParadeDB comparisons, both of which highlighted that maintenance
-strategy and read performance cannot be treated as independent concerns.
+explicitly database-facing was strengthened by the research notes,
+which highlighted that maintenance strategy and read performance cannot
+be treated as independent concerns.
 
 ### 6.5 Exact base-plus-delta overlays
 
@@ -639,7 +703,7 @@ overlays for:
 
 - inserted rows
 - updated rows
-- vacuum-materialized delete tombstones
+- delete tombstone state from PostgreSQL heap-cleanup paths
 
 Canonical reads remain exact by combining:
 
@@ -672,10 +736,9 @@ carried forward after the swap. Non-tail-compatible metapage changes still
 discard the staged payload. This keeps the long heap scan and BM25 build out of
 foreground query and write paths while preserving a valid previous base index.
 
-That operational emphasis was reinforced by the VectorChord-BM25 and
-ParadeDB studies, which both showed that mutable search indexes need
-clear maintenance-state visibility rather than opaque background
-behavior.
+That operational emphasis was reinforced by studying mutable search
+indexes, which showed that operational systems need clear
+maintenance-state visibility rather than opaque background behavior.
 
 ### 6.7 Exactness of the mutable overlay design
 
@@ -1031,10 +1094,16 @@ The present design still has boundaries.
   APIs. SQL convenience layers are broader but not always equally cheap.
 - `<=>` only matches the exact BM25 ordering when PostgreSQL is
   executing a real `psql_bm25s` index scan.
-- Post-delete exact corpus-statistics synchronization still relies on
-  PostgreSQL `VACUUM`.
+- Post-delete cleanup still follows PostgreSQL's heap lifecycle, but
+  exact corpus-statistics convergence is handled by automatic or
+  explicit index maintenance. Operators should keep autovacuum and the
+  `psql_bm25s` maintenance worker path healthy rather than treating
+  manual `VACUUM` as the synchronization primitive.
 - The current text processing stack is practical and configurable, but
   it is not intended to replace a full external search-text ecosystem.
+- Hybrid BM25/vector retrieval is a SQL composition pattern. Dense
+  vector indexing is intentionally delegated to vector extensions such
+  as pgvector or VectorChord.
 - Large-query-set upstream runs can dominate total benchmark wall-clock
   even after the PostgreSQL engines have already completed.
 
@@ -1058,29 +1127,28 @@ It is a database-oriented system design that preserves the BM25
 contract while adding the storage, maintenance, and operational
 properties that a PostgreSQL extension must have.
 
-## 11. Competitive Analysis
+## 11. Other Engineering Research
 
-The detailed competitor-review material is maintained separately from
-this report so that the main technical narrative stays focused on the
-project's retrieval model, storage design, maintenance strategy, and
-measured benchmark position.
+This report keeps the main technical narrative focused on the project's
+retrieval model, storage design, maintenance strategy, fusion surfaces,
+and measured benchmark position. The implementation was still informed
+by careful reading of other strong open-source systems.
 
 We are grateful to the maintainers and contributors of these open-source
 projects. Their public designs, implementations, benchmarks, and
 documentation helped sharpen this project's thinking, and they provided
 substantial practical inspiration for many details in API design,
-execution-path shaping, maintenance visibility, and performance
-optimization.
+execution-path shaping, maintenance visibility, hybrid retrieval
+composition, and performance optimization.
 
-The analysis index is here:
-
-- [`docs/analysis/README.md`](analysis/README.md)
-
-Detailed reports:
-
-- [`Competitive_Analysis_VectorChord_BM25.md`](analysis/reports/Competitive_Analysis_VectorChord_BM25.md)
-- [`Competitive_Analysis_ParadeDB.md`](analysis/reports/Competitive_Analysis_ParadeDB.md)
-- [`Competitive_Analysis_ParadeDB_Tantivy.md`](analysis/reports/Competitive_Analysis_ParadeDB_Tantivy.md)
+In particular, the project studied
+[VectorChord-BM25](https://github.com/tensorchord/VectorChord-bm25),
+[ParadeDB](https://github.com/paradedb/paradedb), and
+[ParadeDB's Tantivy fork](https://github.com/paradedb/tantivy). The
+useful outcome was not a feature-by-feature comparison table. It was a
+set of engineering lessons around bounded collectors, candidate
+narrowing, mutable-index maintenance, SQL ergonomics, and hybrid
+retrieval composition.
 
 ## 12. References
 
@@ -1090,9 +1158,3 @@ Detailed reports:
   <https://github.com/xhluca/bm25s>
 - `psql_bm25s` project repository:
   <https://github.com/Intelligent-Internet/psql_bm25s>
-- VectorChord-BM25 repository:
-  <https://github.com/tensorchord/VectorChord-bm25>
-- ParadeDB repository:
-  <https://github.com/paradedb/paradedb>
-- ParadeDB Tantivy fork:
-  <https://github.com/paradedb/tantivy>
