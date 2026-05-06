@@ -1,7 +1,8 @@
 # BM25v Tail-Aware Physical Source Plan
 
-Status: `BM25VU1` segment-format, diagnostic reader, and medium artifact
-read-work validation complete; guarded scheduler probe is the next target
+Status: `BM25VU1` segment-format, diagnostic reader, medium artifact
+read-work validation, and diagnostic guarded-probe simulation complete;
+vector-upper payload design is the next target
 
 Branch: `bm25v`
 
@@ -13,6 +14,9 @@ Latest segment prototype checkpoint:
 
 Latest medium read-work checkpoint:
 [docs/performance/reports/bm25v-tail-aware-proof-read-work-20260506.md](docs/performance/reports/bm25v-tail-aware-proof-read-work-20260506.md).
+
+Latest projection-guard checkpoint:
+[docs/performance/reports/bm25v-tail-aware-guarded-probe-20260506.md](docs/performance/reports/bm25v-tail-aware-guarded-probe-20260506.md).
 
 ## Problem
 
@@ -269,3 +273,42 @@ Important interpretation:
 - This is still diagnostic-only. The next step may be a guarded scheduler
   probe that uses `BM25VU1` only when it can prove all reconstructed tail rows
   and falls back to the current source-aware path otherwise.
+
+## Projection-Guard Checkpoint, 2026-05-06
+
+The diagnostic projection-guard simulation is now recorded in:
+
+- analyzer:
+  `scripts/analyze_bm25v_tail_aware_guarded_probe.py`;
+- smoke test:
+  `scripts/test_bm25v_tail_aware_guarded_probe.py`;
+- JSON artifact:
+  `docs/performance/data/diagnostics/bm25v-tail-aware-guarded-probe-20260506-current.json`;
+- report:
+  `docs/performance/reports/bm25v-tail-aware-guarded-probe-20260506.md`.
+
+The guard consumes the medium read-work rows and decides, per query, whether
+the current `BM25VU1` row projection covers the reconstructed tail window or
+would need to fall back.
+
+Required conditions:
+
+- source-union and full-oracle results are exact;
+- `BM25VU1` is present in the kept segment artifact;
+- reconstructed BM25 tail rows match projected proof rows exactly;
+- no projected tail row is missing;
+- row-read and payload-byte gains pass configured thresholds.
+
+Current medium result:
+
+| Queries | Projection pass | Fallback | Total row-read gain | Total payload-byte gain |
+| ---: | ---: | ---: | ---: | ---: |
+| 6 | 6 | 0 | 1.593 | 102.341 |
+
+This is not yet enough to replace the C scheduler proof path. The current
+`BM25VU1` payload stores row lexical-upper values, while the remaining runtime
+cost comes from query-dependent vector-upper proof work in
+`psql_bm25s_bm25v_score_source_vector_upper_l2()`. The next design step is a
+scheduler-ready payload that stores or derives the vector-upper inputs for the
+same guarded tail rows. Only after that payload exists should a C scheduler
+probe be added.

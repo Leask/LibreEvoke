@@ -2181,6 +2181,23 @@ Recommended deliverables:
      mean proof payload `373.333` bytes, and estimated payload byte gain
      `92.359x`. This permits a guarded scheduler probe, not unconditional
      hot-path integration.
+145. `BM25VU1` projection-guard checkpoint:
+     `scripts/analyze_bm25v_tail_aware_guarded_probe.py` now turns the
+     read-work evidence into a per-query use/fallback decision. The current
+     report is recorded in
+     `docs/performance/reports/bm25v-tail-aware-guarded-probe-20260506.md`.
+     On the six-query medium checkpoint, all six queries pass the guard, so
+     the simulation reports
+     `projection_guard_ready_needs_vector_upper_payload`, total projection
+     row-read gain `1.593x`, and estimated compact payload-byte gain
+     `102.341x`. The guard requires exact source-union/full-oracle status, a
+     present `BM25VU1` section, complete tail-row projection, and positive
+     read-work gains. Any failed condition remains an immediate fallback to
+     `source_aware_verify`. This is not yet a scheduler replacement because
+     `BM25VU1` currently stores lexical-upper payloads, while the hot proof
+     path needs query-dependent vector-upper code/error inputs. The next
+     implementation step is vector-upper payload design for the same tail-row
+     guard.
 
 The first benchmark should prove:
 

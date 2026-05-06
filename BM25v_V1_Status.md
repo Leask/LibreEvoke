@@ -128,5 +128,13 @@ That segment-format prototype is now recorded in
 The medium read-work validation is now recorded in
 [docs/performance/reports/bm25v-tail-aware-proof-read-work-20260506.md](docs/performance/reports/bm25v-tail-aware-proof-read-work-20260506.md).
 It preserved exact/full-oracle exactness and showed enough direct-row proof
-read-work signal to justify a guarded scheduler probe. The scheduler remains
-unchanged until that probe can fall back cleanly on every unsupported case.
+read-work signal to justify a guarded scheduler probe.
+
+The projection-guard simulation is now recorded in
+[docs/performance/reports/bm25v-tail-aware-guarded-probe-20260506.md](docs/performance/reports/bm25v-tail-aware-guarded-probe-20260506.md).
+It proves that the current `BM25VU1` section can cover the reconstructed tail
+rows with a compact direct-row projection. It does not yet replace the C
+proof path, because that path needs query-dependent vector-upper code/error
+inputs and the current `BM25VU1` payload stores lexical upper values. The
+scheduler remains unchanged until a scheduler-ready vector-upper payload is
+designed and validated against the same medium guard.

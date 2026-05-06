@@ -43,6 +43,15 @@ measure real proof rows/bytes. It returned
 `candidate_medium_read_work_pass` with exact/full-oracle exactness preserved.
 This is the first acceptable evidence for a guarded scheduler probe.
 
+Latest `BM25VU1` projection-guard simulation:
+[docs/performance/reports/bm25v-tail-aware-guarded-probe-20260506.md](docs/performance/reports/bm25v-tail-aware-guarded-probe-20260506.md).
+The guard checks exactness, section presence, complete tail-row projection,
+and positive read-work gains. The medium checkpoint passed all six queries
+with no fallback. This is still a projection/layout checkpoint: current
+`BM25VU1` stores lexical-upper payloads, while the C hot proof path needs
+query-dependent vector-upper code/error inputs. The next engineering step is
+to design that scheduler-ready payload for the same guarded tail rows.
+
 ## 1. Benchmark Contract
 
 The source-union benchmark contract is now executable through:
