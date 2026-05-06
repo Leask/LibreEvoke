@@ -2014,6 +2014,22 @@ Recommended deliverables:
      outlier, but aggregate median improved to about `3.14ms`. A 3-repeat
      Quora5k q15/q21/q24 non-interference guard stayed exact/full-oracle exact
      with the same stop-reason split and stable exact evaluations of `36`.
+127. Automation-phase scheduler sweep: the bounded automation pass used
+     SciDocs10k-trunc1536 q5/q11/q14 and Quora5k q15/q21/q24 as the medium
+     repeat guards. The current baseline stayed exact/full-oracle exact on
+     both, with stable `36` mean/median exact score evaluations; SciDocs
+     measured `3.525ms` mean / `3.644ms` median, and Quora measured `2.306ms`
+     mean / `2.333ms` median. Tail-row upper prefetch batch `128` and `32`
+     were both rejected: they preserved exactness but slowed the SciDocs guard
+     to `4.321ms` and `4.642ms` medians without reducing exact evaluations.
+     Direct-fallback label thresholds `16`, `24`, and `32` were also rejected.
+     `16` moved q11 back to the ladder path, while `24` and `32` moved q20 to
+     heavier direct fallback and raised q11/q20 exact evaluations from the
+     baseline `44.5` to about `49.5`. Keep the current `64` prefetch batch and
+     `20` direct-fallback label threshold. The next useful benchmark target is
+     no longer coarse scheduler knobs; it is a more selective query-active
+     field/term-aware source or physical layout that can reduce the threatened
+     BM25 tail before exact scoring.
 
 The first benchmark should prove:
 

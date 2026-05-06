@@ -1117,3 +1117,31 @@ Next:
     outlier, but the median improved and Quora5k q15/q21/q24 stayed
     exact/full-oracle exact with the same stop-reason split, so this is a safe
     local cleanup of the current exact-eval-heavy path.
+14. Run a bounded automation phase over the remaining low-risk scheduler
+    knobs before moving to a larger field/term-aware layout project. The
+    baseline guard is now recorded as SciDocs10k-trunc1536 q5/q11/q14 repeated
+    three times with exact/full-oracle exact results, `3.525ms` mean latency,
+    `3.644ms` median latency, and stable `36` mean/median exact evaluations.
+    Quora5k q15/q21/q24 repeated three times also stayed exact/full-oracle
+    exact with `2.306ms` mean latency, `2.333ms` median latency, and stable
+    `36` mean/median exact evaluations.
+15. Reject tail-row upper prefetch batch tuning as low yield. Batch `128`
+    stayed exact but slowed the SciDocs q5/q11/q14 repeat-2 guard to
+    `4.321ms` median with no exact-evaluation improvement. Batch `32` also
+    stayed exact but slowed the same guard to `4.642ms` median. The current
+    batch `64` is the right local default for this scheduler shape.
+16. Reject direct-fallback label-threshold tuning around the current value.
+    Threshold `16` kept q20 on the promoted path but made q11 use the ladder
+    path instead of direct fallback, with no exact-evaluation win and slower
+    latency. Thresholds `24` and `32` pushed q20 into the heavier direct
+    fallback path, raising q11/q20 mean exact evaluations from the baseline
+    `44.5` to about `49.5`. The current threshold `20` remains the best
+    measured split: q11 gets direct fallback and q20 avoids it.
+17. Defer classifier-threshold changes until a more selective source exists.
+    The pressure analyzer still identifies q11 as exact-eval-heavy and q14 as
+    stream-pressure-heavy. Changing only the coarse classifier thresholds is
+    likely to move work between stop reasons rather than reduce source
+    pressure. The next meaningful development direction is a query-active
+    field/term-aware source or physical layout that can tighten the threatened
+    BM25 tail before exact scoring. The working automation plan is recorded in
+    `BM25v_Automation_Phase_Plan.md`.
