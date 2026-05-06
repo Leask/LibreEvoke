@@ -116,6 +116,19 @@ typedef struct bm25v_tail_compact_block_ref
     uint32_t reserved32;
 } bm25v_tail_compact_block_ref;
 
+typedef struct bm25v_text_list
+{
+    char **items;
+    size_t count;
+} bm25v_text_list;
+
+typedef struct bm25v_u64_list
+{
+    uint64_t *items;
+    size_t count;
+    size_t capacity;
+} bm25v_u64_list;
+
 _Static_assert(
     sizeof(bm25v_segment_header) == BM25V_SEGMENT_HEADER_BYTES,
     "BM25v segment header must stay 128 bytes"
@@ -214,6 +227,110 @@ read_entire_file(const char *path, size_t *size_out)
     fclose(file);
     *size_out = (size_t) size;
     return data;
+}
+
+static bm25v_text_list
+parse_text_list(const char *text)
+{
+    bm25v_text_list list = {0};
+    char *copy = strdup(text);
+    char *cursor = copy;
+
+    if (copy == NULL)
+    {
+        fprintf(stderr, "out of memory\n");
+        exit(2);
+    }
+    if (*text == '\0')
+    {
+        free(copy);
+        return list;
+    }
+    for (const char *ptr = text; ; ptr++)
+    {
+        if (*ptr == ',' || *ptr == '\0')
+        {
+            list.count++;
+        }
+        if (*ptr == '\0')
+        {
+            break;
+        }
+    }
+    list.items = calloc(list.count, sizeof(*list.items));
+    if (list.items == NULL)
+    {
+        fprintf(stderr, "out of memory\n");
+        exit(2);
+    }
+    for (size_t index = 0; index < list.count; index++)
+    {
+        char *next = strchr(cursor, ',');
+
+        if (next != NULL)
+        {
+            *next = '\0';
+            next++;
+        }
+        list.items[index] = strdup(cursor);
+        if (list.items[index] == NULL || list.items[index][0] == '\0')
+        {
+            fprintf(stderr, "empty text-list item\n");
+            exit(2);
+        }
+        cursor = next;
+    }
+    free(copy);
+    return list;
+}
+
+static void
+free_text_list(bm25v_text_list *list)
+{
+    for (size_t index = 0; index < list->count; index++)
+    {
+        free(list->items[index]);
+    }
+    free(list->items);
+}
+
+static void
+u64_list_push(bm25v_u64_list *list, uint64_t value)
+{
+    if (list->count == list->capacity)
+    {
+        size_t next_capacity = list->capacity == 0 ? 64 : list->capacity * 2;
+        uint64_t *next = realloc(
+            list->items,
+            next_capacity * sizeof(*list->items)
+        );
+
+        if (next == NULL)
+        {
+            fprintf(stderr, "out of memory\n");
+            exit(2);
+        }
+        list->items = next;
+        list->capacity = next_capacity;
+    }
+    list->items[list->count++] = value;
+}
+
+static int
+u64_compare(const void *left_ptr, const void *right_ptr)
+{
+    uint64_t left = *(const uint64_t *) left_ptr;
+    uint64_t right = *(const uint64_t *) right_ptr;
+
+    if (left < right)
+    {
+        return -1;
+    }
+    if (left > right)
+    {
+        return 1;
+    }
+    return 0;
 }
 
 static const uint8_t *
@@ -519,6 +636,136 @@ print_label_summary(
     );
 }
 
+static bool
+label_selected(
+    const uint8_t *section,
+    const bm25v_tail_compact_header *header,
+    const bm25v_tail_compact_label_record *label,
+    const bm25v_text_list *filters
+)
+{
+    const uint8_t *label_text = section + header->labels_offset +
+        label->label_offset;
+
+    for (size_t index = 0; index < filters->count; index++)
+    {
+        const char *filter = filters->items[index];
+
+        if (strlen(filter) == label->label_bytes &&
+            memcmp(label_text, filter, label->label_bytes) == 0)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+static size_t
+append_projection_rows(
+    const uint8_t *section,
+    const bm25v_tail_compact_header *header,
+    const bm25v_text_list *filters,
+    bm25v_u64_list *rows
+)
+{
+    size_t matched_labels = 0;
+
+    for (uint64_t label_index = 0; label_index < header->label_count;
+         label_index++)
+    {
+        const bm25v_tail_compact_label_record *label =
+            (const bm25v_tail_compact_label_record *) (
+                section + header->label_records_offset +
+                label_index * sizeof(*label)
+            );
+
+        if (!label_selected(section, header, label, filters))
+        {
+            continue;
+        }
+        matched_labels++;
+        for (uint64_t ref_index = 0; ref_index < label->block_ref_count;
+             ref_index++)
+        {
+            const bm25v_tail_compact_block_ref *ref =
+                (const bm25v_tail_compact_block_ref *) (
+                    section + header->block_refs_offset +
+                    label->block_ref_offset +
+                    ref_index * sizeof(*ref)
+                );
+
+            for (uint32_t bit = 0; bit < header->block_rows; bit++)
+            {
+                if ((ref->row_bitmap & (UINT64_C(1) << bit)) != 0)
+                {
+                    u64_list_push(
+                        rows,
+                        ref->block_id * header->block_rows + bit
+                    );
+                }
+            }
+        }
+    }
+    return matched_labels;
+}
+
+static size_t
+sort_unique_rows(bm25v_u64_list *rows)
+{
+    size_t write_index = 0;
+
+    if (rows->count == 0)
+    {
+        return 0;
+    }
+    qsort(rows->items, rows->count, sizeof(*rows->items), u64_compare);
+    for (size_t read_index = 0; read_index < rows->count; read_index++)
+    {
+        if (write_index == 0 ||
+            rows->items[read_index] != rows->items[write_index - 1])
+        {
+            rows->items[write_index++] = rows->items[read_index];
+        }
+    }
+    rows->count = write_index;
+    return write_index;
+}
+
+static void
+print_projection(
+    const uint8_t *section,
+    const bm25v_tail_compact_header *tail,
+    const bm25v_text_list *filters
+)
+{
+    bm25v_u64_list rows = {0};
+    size_t matched_labels = append_projection_rows(
+        section,
+        tail,
+        filters,
+        &rows
+    );
+
+    sort_unique_rows(&rows);
+    printf(
+        ",\"projection\":{\"requested_label_count\":%zu,"
+        "\"matched_label_count\":%zu,\"row_count\":%zu,\"rows\":[",
+        filters->count,
+        matched_labels,
+        rows.count
+    );
+    for (size_t index = 0; index < rows.count; index++)
+    {
+        if (index > 0)
+        {
+            putchar(',');
+        }
+        printf("%llu", (unsigned long long) rows.items[index]);
+    }
+    printf("]}");
+    free(rows.items);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -527,13 +774,18 @@ main(int argc, char **argv)
     const bm25v_segment_header *segment;
     const uint8_t *section;
     const bm25v_tail_compact_header *tail;
+    bm25v_text_list projection_labels = {0};
     uint64_t section_bytes = 0;
     uint64_t label_limit;
 
-    if (argc != 2)
+    if (argc != 2 && argc != 3)
     {
-        fprintf(stderr, "usage: %s SEGMENT\n", argv[0]);
+        fprintf(stderr, "usage: %s SEGMENT [LABELS_CSV]\n", argv[0]);
         return 2;
+    }
+    if (argc == 3)
+    {
+        projection_labels = parse_text_list(argv[2]);
     }
     data = read_entire_file(argv[1], &file_size);
     if (!range_valid(file_size, 0, sizeof(*segment)))
@@ -579,7 +831,13 @@ main(int argc, char **argv)
         }
         print_label_summary(section, tail, label_index);
     }
-    printf("]}\n");
+    printf("]");
+    if (projection_labels.count > 0)
+    {
+        print_projection(section, tail, &projection_labels);
+    }
+    printf("}\n");
+    free_text_list(&projection_labels);
     free(data);
     return 0;
 }

@@ -2066,6 +2066,12 @@ Recommended deliverables:
      should use the C reader to materialize selected label/block projections
      for threatened tails, then compare read work against the current global
      BM25 tail proof.
+132. Tail-compact projection diagnostic: the same C reader now accepts an
+     optional label CSV and emits sorted unique projected rows. This is still
+     not a scheduler path. It is the controlled measurement hook for the next
+     benchmark: compare projected rows for query-active labels with the
+     scheduler's threatened tail rows, and only integrate if the projection is
+     smaller without exactness or exact-evaluation regressions.
 
 The first benchmark should prove:
 

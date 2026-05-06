@@ -102,9 +102,14 @@ Implemented entry points:
 - `scripts/test_bm25v_tail_compact_diag.py`, the Python/C parity smoke for the
   diagnostic reader.
 
+The C reader also accepts an optional label CSV and emits the de-duplicated row
+projection for those labels. This gives the next exactness harness a concrete
+way to compare compact label/block projections against the currently
+threatened BM25 tail window.
+
 This phase fixes the immutable on-disk/segment contract and proves that C can
-decode it without packed structs. It does not yet change the C scheduler or
-make `BM25VT1` a production query source.
+decode and project it without packed structs. It does not yet change the C
+scheduler or make `BM25VT1` a production query source.
 
 ## Candidate Query Flow
 
@@ -154,8 +159,7 @@ development stage continues BM25v physical-source work.
 
 ## Next Work
 
-1. Add a row-projection diagnostic mode to the C reader for selected labels.
-2. Compare C-decoded compact projections against threatened tail windows.
-3. Use the diagnostic reader only in exact/full-oracle guard runs.
-4. Promote to scheduler integration only if q11/q20 tail proof read work falls
+1. Compare C-decoded compact projections against threatened tail windows.
+2. Use the diagnostic reader only in exact/full-oracle guard runs.
+3. Promote to scheduler integration only if q11/q20 tail proof read work falls
    without increasing exact score evaluations or changing exact results.

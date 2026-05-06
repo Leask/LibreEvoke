@@ -1181,3 +1181,9 @@ Next:
     canonical offsets, label ranges, block-ref ranges, bitmaps, counts, and
     lexical upper values, then emits JSON summary telemetry. The parity smoke
     is `scripts/test_bm25v_tail_compact_diag.py`.
+22. Extend the C diagnostic reader with selected-label row projection.
+    `bm25v_tail_compact_diag SEGMENT body:foo,title:bar` now emits a
+    de-duplicated sorted `projection.rows` list. The smoke test verifies that
+    the small fixture projects `body:test,title:test` to rows `[0, 1, 2]`.
+    This is the last diagnostic interface needed before comparing compact
+    projections with real threatened-tail windows.

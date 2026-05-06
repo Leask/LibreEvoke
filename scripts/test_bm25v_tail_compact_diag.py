@@ -68,6 +68,12 @@ def main() -> None:
             capture_output=True,
             check=True,
         )
+        projected = subprocess.run(
+            [str(binary), str(segment_path), 'body:test,title:test'],
+            text=True,
+            capture_output=True,
+            check=True,
+        )
 
     payload = json.loads(completed.stdout)
     assert_true(
@@ -94,6 +100,11 @@ def main() -> None:
         abs(float(labels['title:test']['max_lexical_upper']) - 1.0) < 1e-6,
         'title max lexical upper',
     )
+    projection = json.loads(projected.stdout)['projection']
+    assert_true(projection['requested_label_count'] == 2, 'requested labels')
+    assert_true(projection['matched_label_count'] == 2, 'matched labels')
+    assert_true(projection['row_count'] == 3, 'projected row count')
+    assert_true(projection['rows'] == [0, 1, 2], 'projected rows')
     print('bm25v tail compact C diagnostic tests passed')
 
 
