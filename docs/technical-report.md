@@ -976,11 +976,10 @@ Scalar `text` and `varchar` source-column support is part of the
 extension design, but it is not the basis of the current cross-engine
 headline table.
 
-The rolled-up current matrix was checked against the paired raw archives
+The rolled-up current matrix was checked against the retained raw cells
 in:
 
-- `docs/performance/data/raw/pg18-beir-extension-matrix-2026-03-31/`
-- `docs/performance/data/raw/pg18-beir-psql-only-tantivy-2026-04-02/`
+- `docs/performance/data/raw/pg18-beir-current-matrix-2026-04-02/`
 
 The refreshed matrix keeps `45/75` upstream / `pg_search` /
 `vchord_bm25` cells from the stable `2026-03-31` PG18 run and replaces
@@ -993,9 +992,7 @@ dataset-engine cells matched exactly on:
 - `query.qps`
 
 This matrix is now the project's authoritative database-engine
-comparison. Older same-machine localhost engine-comparison raw files
-were removed from the working tree once this PG18 matrix became the
-default reference.
+comparison.
 
 ### 8.2 Current PG18 cross-engine matrix
 

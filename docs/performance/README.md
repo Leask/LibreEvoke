@@ -38,24 +38,19 @@ Raw data used by this page:
 - `pg18-beir-extension-matrix-current-2026-04-02.json`
 - `pg18-beir-quality-matrix-current-2026-05-06.json`
 
-Feature-specific local checks:
+Raw per-dataset result cells:
 
-- [Hybrid Fusion Benchmark](reports/hybrid-fusion-benchmark.md)
-
-Full raw per-task archives:
-
-- `data/raw/pg18-beir-extension-matrix-2026-03-31/`
-- `data/raw/pg18-beir-psql-only-tantivy-2026-04-02/`
+- `data/raw/pg18-beir-current-matrix-2026-04-02/results/<dataset>/<engine>.json`
 
 Validation status:
 
 - `75/75` dataset-engine cells in the rolled-up current matrix were
-  checked against the backing raw archives
+  checked against the backing raw cells
 - `30/75` refreshed `psql_bm25s` cells come from the
   `2026-04-02` Google Cloud rerun
 - `45/75` carried-forward upstream / `pg_search` / `vchord_bm25` cells
   remain pinned to the stable `2026-03-31` PG18 matrix
-- the current matrix and the raw archives match exactly on:
+- the current matrix and the raw cells match exactly on:
   - `stats`
   - `build_ms`
   - `query.count`
@@ -63,22 +58,9 @@ Validation status:
 
 ## How To Read This Section
 
-This page is intentionally based on the latest like-for-like PG18 matrix,
-not the older localhost desktop run.
-
-That distinction matters:
-
-- the older 2026-03-21 "current" files were a localhost M2 Ultra study
-- the 2026-03-31 files established the stable GCP PG18 `15 x 5` matrix
-- the 2026-04-02 refresh reran only `psql_bm25s ids` and
-  `psql_bm25s text[]` on the same GCP shape
-- the refreshed 2026-04-02 matrix is the right source for current
-  cross-engine comparisons
-
-The published BM25S paper QPS table is still useful as historical
-background, but it is not the headline comparison here. The current
-official cache uses larger query sets on several datasets, so the
-current ship criterion is the new same-shape matrix itself.
+This page is intentionally limited to the current public PG18 matrix and
+the raw data needed to verify it. No other benchmark artifacts are part
+of this public performance reference.
 
 ## Scope
 
@@ -116,30 +98,6 @@ exact path:
 - `b = 0.75`
 - `delta = 0.5`
 - `consistency = 'manual'`
-
-## SIMD Microbenchmark
-
-For direct AVX2-vs-fallback measurement of the core scoring path, use
-the local microbenchmark target:
-
-```bash
-cmake -S . -B build_tmp -DCMAKE_BUILD_TYPE=Release
-cmake --build build_tmp -j
-PSQL_BM25S_SIMD_MODE=scalar ./build_tmp/psql_bm25s_simd_bench
-PSQL_BM25S_SIMD_MODE=avx2 ./build_tmp/psql_bm25s_simd_bench
-```
-
-Notes:
-
-- `PSQL_BM25S_SIMD_MODE=auto` is the default.
-- The benchmark prints both `simd_env` and `simd_active`.
-- If `simd_env=avx2` but hardware support is unavailable, the active
-  path remains `scalar`.
-- Building on machines without AVX2 support is allowed. The build emits
-  a warning, and the resulting extension uses the scalar path on that
-  machine unless AVX2-capable hardware is available at runtime.
-- Optional positional args are:
-  `./build_tmp/psql_bm25s_simd_bench [num_docs] [timed_iters] [warmup_iters]`
 
 ## Query Summary
 
@@ -226,7 +184,7 @@ expensive is it to get to that state?".
 
 Build-time trend highlights:
 
-- `psql_bm25s ids` is the clear build-time winner. It is faster than
+- `psql_bm25s ids` has the lowest total build time. It is faster than
   upstream on `15/15` datasets and has the lowest median build ratio at
   `0.34x` of upstream.
 - `psql_bm25s text[]` is also consistently cheaper than upstream. It is
@@ -238,7 +196,7 @@ Build-time trend highlights:
   `7/15` datasets, but its median build ratio is just above parity and
   it climbs sharply on several larger datasets.
 - The two `psql_bm25s` paths remain the cleanest overall trade-off:
-  both query faster than the competing PostgreSQL plugins, and both
+  both query faster than the comparison PostgreSQL paths, and both
   build cheaper than upstream across the full suite.
 
 ## Index Size Matrix
@@ -405,22 +363,17 @@ Quality readout:
 
 ## Practical Conclusion
 
-- The current ship reference is the refreshed PG18 `15 x 5` matrix, not
-  the older localhost study.
+- The current public reference is the refreshed PG18 `15 x 5` matrix.
 - If throughput is the priority today, the recommended path is still
   `int4[]` plus `psql_bm25s_query_ids(...)`.
 - `text[]` remains a strong, exact, and practical alternative when the
   token-array path is not desirable.
 - The published cross-engine matrix is still anchored to the
   pretokenized `int4[]` and `text[]` paths.
-- The current matrix supports a simple ranking:
+- The current matrix supports this throughput ordering by suite median:
   - `psql_bm25s ids` first
   - `psql_bm25s text[]` second
   - `vchord_bm25` third
   - `pg_search` fourth
 - The PG18 matrix is the project-wide authority for current
   cross-engine comparisons.
-- A small retained historical localhost comparison set for the
-  `pg_bm25s` study still exists because that comparison was not
-  superseded by a newer like-for-like rerun. Those files are historical
-  supporting evidence, not the default benchmark reference.

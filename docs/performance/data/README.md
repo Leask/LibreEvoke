@@ -1,141 +1,58 @@
 # Benchmark Data Layout
 
-This directory is organized around the current benchmark authority and
-its raw backing archive.
+This directory contains only the current public PG18 benchmark matrix
+and the raw data needed to verify it.
 
-Quick links:
+## Canonical
 
-- [canonical/](canonical/)
-- [diagnostics/](diagnostics/)
-- [raw/](raw/)
+Canonical `psql_bm25s` result files:
 
-## `canonical/`
+- `canonical/official-beir-ids-current-2026-04-02.json`
+- `canonical/official-beir-text-current-2026-04-02.json`
 
-These are the benchmark raw data files that should be treated as the
-current project reference:
+These are the current PG18 BEIR runs for the two published
+high-throughput paths:
 
-- `official-beir-ids-current-2026-04-02.json`
-  Current PG18 BEIR run for the `ids` path using the refreshed
-  `2026-04-02` Google Cloud rerun.
-- `official-beir-text-current-2026-04-02.json`
-  Current PG18 BEIR run for the `text[]` path using the refreshed
-  `2026-04-02` Google Cloud rerun.
+- `psql_bm25s ids`
+- `psql_bm25s text[]`
 
-## `diagnostics/`
+## Diagnostics
 
-These files contain the broader comparison matrices, supporting
-diagnostics, and historical side studies that sit next to the canonical
-per-path raw data:
+Current public rollups:
 
-- `official-beir-upstream-current-2026-04-02.json`
-  Current upstream `bm25s` slice carried forward into the refreshed
-  `2026-04-02` PG18 matrix bundle.
-- `official-beir-pg18-comparison-current-2026-04-02.json`
-  Refreshed PG18 comparison file combining upstream `bm25s`,
-  `psql_bm25s ids`, and `psql_bm25s text[]`.
-- `pg18-beir-extension-matrix-current-2026-04-02.json`
-  Refreshed `15 x 5` PG18 matrix combining upstream `bm25s`,
-  `psql_bm25s ids`, `psql_bm25s text[]`, `pg_search`, and
-  `vchord_bm25`.
-- `official-beir-local-upstream-current-2026-03-21.json`
-  Historical localhost upstream rerun retained because the later
-  `pg_bm25s` study still depends on that same-machine reference.
-- `official-beir-local-machine-comparison-current-2026-03-21.json`
-  Historical merged localhost comparison retained for the same reason.
-- `pg-bm25s-focused-comparison-2026-03-21.json`
-  Historical same-machine `pg_bm25s` comparison subset.
-- `pg-extension-focused-comparison-current-2026-03-21.json`
-  Historical merged comparison file combining local upstream,
-  `psql_bm25s`, and `pg_bm25s` on the completed localhost subset.
-- `native-orderby-focus-topk1000-2026-03-21.json`
-  Focused localhost benchmark comparing the native `<=>` ordered-scan
-  path with the existing `rowset` APIs at `top_k = 1000`.
-- `native-orderby-focus-topk10-2026-03-21.json`
-  Focused localhost benchmark comparing the same paths at `top_k = 10`
-  to show how the ordered-scan overhead behaves at smaller limits.
-- `scifact-ids-spotcheck-2026-03-21.json`
-- `scifact-text-spotcheck-2026-03-21.json`
-- `scifact-upstream-spotcheck-2026-03-21.json`
+- `diagnostics/official-beir-upstream-current-2026-04-02.json`
+- `diagnostics/official-beir-pg18-comparison-current-2026-04-02.json`
+- `diagnostics/pg18-beir-extension-matrix-current-2026-04-02.json`
+- `diagnostics/pg18-beir-quality-matrix-current-2026-05-06.json`
 
-The refreshed `2026-04-02` PG18 matrix files are now the preferred
-reference when the question is "what is the current cross-engine
-benchmark status?".
+The main public comparison is
+`pg18-beir-extension-matrix-current-2026-04-02.json`, a PG18 `15 x 5`
+BEIR matrix over:
 
-That refresh only replaced the two `psql_bm25s` columns:
+- upstream Python `bm25s`
+- `psql_bm25s ids`
+- `psql_bm25s text[]`
+- ParadeDB `pg_search`
+- TensorChord `vchord_bm25`
 
-- `30` new raw cells from the `2026-04-02` Google Cloud rerun supply
-  `psql_bm25s ids` and `psql_bm25s text[]`
-- the other `45` raw cells (`upstream bm25s`, `pg_search`,
-  `vchord_bm25`) are intentionally carried forward from the stable
-  `2026-03-31` PG18 matrix
+## Raw Cells
 
-Most older same-machine engine-comparison raw files were removed from
-the working tree once the PG18 matrix became the project-wide
-authority. The retained `2026-03-21` localhost comparison files remain
-because the `pg_bm25s` historical study still depends on them and they
-have not been replaced by a newer like-for-like rerun.
+The raw per-dataset result cells behind the current public matrix are
+stored under:
 
-The current rolled-up matrix has been checked against the backing raw
-archives cell by cell:
+- `raw/pg18-beir-current-matrix-2026-04-02/results/<dataset>/<engine>.json`
 
-- `75/75` dataset-engine cells matched
-- matching fields:
-  - `stats`
-  - `build_ms`
-  - `query.count`
-  - `query.qps`
+That directory contains `75` result cells:
 
-## `raw/`
+- `15` datasets
+- `5` engines per dataset
 
-These directories contain the raw per-task benchmark artifacts that sit
-behind the current rollups.
+The rolled-up current matrix was checked against these raw cells on:
 
-- `pg18-beir-extension-matrix-2026-03-31/`
-  Full raw archive for the final `15 x 5` PG18 extension matrix,
-  including:
-  - `results/<dataset>/<engine>.json`
-  - `manifest.json`
-  - `launch.json`
-  - `summary.json`
-  - `status-matrix.json`
-  - `status-matrix.md`
-- `pg18-beir-psql-hardening-partial-2026-03-31/`
-  Partial raw archive for the
-  `chore/bm25s-simd-pg-common-hardening` branch rerun using the same
-  PG18/GCP setup as the current matrix authority, including:
-  - `results/<dataset>/<engine>.json`
-  - `manifest.json`
-  - `launch.json`
-  - `summary.json`
-  - `status-matrix.json`
-  - `status-matrix.md`
-  - `comparison-current.json`
-  - `comparison-so-far.md`
-  This branch-evaluation rerun was stopped early and is retained for
-  PR review and follow-up analysis. It does not replace the
-  `2026-03-31` full matrix as the current project-wide authority.
-- `pg18-beir-psql-only-tantivy-2026-04-02/`
-  Raw archive for the follow-up Google Cloud rerun that refreshed only
-  the `psql_bm25s ids` and `psql_bm25s text[]` columns, including:
-  - `results/<dataset>/psql_bm25s_ids.json`
-  - `results/<dataset>/psql_bm25s_text.json`
-  - `manifest.json`
-  - `launch.json`
-  - `summary.json`
-  - `status-matrix.json`
-  - `status-matrix.md`
-  - `comparison-vs-doc-baseline.json`
-  - `comparison-vs-doc-baseline.md`
-- `tantivy-followup-local-main-vs-branch-2026-04-02/`
-  Full local `main` vs `codex/tantivy-followup-planning` comparison
-  used to close out the Tantivy-inspired optimization study, including:
-  - `main.json`
-  - `branch.json`
-  - `summary.json`
-  - `summary.md`
-  - `README.md`
+- `stats`
+- `build_ms`
+- `query.count`
+- `query.qps`
 
-No separate general historical raw engine-comparison archive is kept in
-the working tree. The retained 2026-03-21 localhost comparison JSONs
-listed above are the exception because they still back the `pg_bm25s`
-historical study.
+No other benchmark artifacts are retained in this public performance
+data directory.

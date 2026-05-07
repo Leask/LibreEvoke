@@ -216,10 +216,6 @@ This benchmark compares eager exact maintenance with query-first eventual
 maintenance while a non-indexed text column is backfilled and concurrent
 queries hit the indexed title-token column.
 
-Recent query-first eventual background-maintenance validation:
-
-- [`performance/reports/query-first-eventual-background-maintenance.md`](performance/reports/query-first-eventual-background-maintenance.md)
-
 ## Filtered Ranked SQL Validation Gate
 
 For SQL-surface changes that affect filtered/ranked query composition,
@@ -266,11 +262,6 @@ Current benchmark summary:
 
 - all helper variants matched the explicit baseline exactly
 - all variants stayed sub-millisecond on the focused synthetic slice
-
-Report and raw data:
-
-- [`performance/reports/sql-field-helpers-benchmark.md`](performance/reports/sql-field-helpers-benchmark.md)
-- [`performance/data/diagnostics/sql-field-helpers-2026-03-26.json`](performance/data/diagnostics/sql-field-helpers-2026-03-26.json)
 
 ## Practical Rule
 

@@ -365,10 +365,8 @@ SQL.
 - Prefer `psql_bm25s_index_try_maintain(...)` in unattended jobs because it is
   retryable and avoids waiting on busy locks.
 
-Representative benchmark summaries are collected in
-[Mutable Maintenance Benchmarks](performance/mutable-maintenance-benchmarks.md).
-The archived detailed checkpoint report is stored in
-[Index Maintenance Benchmark](performance/reports/index-maintenance-benchmark.md).
+Maintenance-path validation guidance is collected in
+[Testing and Validation](testing-and-validation.md#benchmark-validation).
 For the larger storage-format direction behind a more PostgreSQL-concurrent
 maintenance design, see
 [Online Maintenance Future Plan](online-maintenance-future-plan.md).

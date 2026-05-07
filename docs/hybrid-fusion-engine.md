@@ -177,18 +177,14 @@ before candidate generation.
 
 ## Performance Boundary
 
-The C fast path makes candidate pools in the low thousands practical for
-database-internal weighted top-k. The current local benchmark validates
-candidate counts up to `5000` and shows a large improvement over the SQL
-reference implementation.
+The C fast path is designed for candidate pools in the low thousands for
+database-internal weighted top-k. Validation covers equivalence against the
+SQL reference implementation.
 
 The feature is still late fusion over a materialized candidate array. If a
 future workload needs very high QPS with candidate pools far above `5000` per
 source, the next likely optimization is a streaming or table-source API that
 avoids building one large composite array before fusion.
-
-See [Hybrid Fusion Benchmark](performance/reports/hybrid-fusion-benchmark.md)
-for measured results.
 
 ## Operational Guidance
 
@@ -219,7 +215,6 @@ Current validation covers:
 - C fast path versus SQL reference comparison
 - schema-qualified extension usage
 - upgrade from `0.2.0` to the current extension version
-- local C-versus-SQL benchmark results
 
 See also:
 
@@ -227,4 +222,3 @@ See also:
 - [API Reference](api-reference.md#hybrid-vectorbm25-fusion)
 - [Query Semantics](query-semantics.md#hybrid-vectorbm25-fusion)
 - [Testing and Validation](testing-and-validation.md)
-- [Hybrid Fusion Benchmark](performance/reports/hybrid-fusion-benchmark.md)
