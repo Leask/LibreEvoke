@@ -1,8 +1,9 @@
 # BM25v Tail-Aware Physical Source Plan
 
 Status: `BM25VU1` row projection and `BM25VU2` vector-upper input projection
-are implemented as diagnostic segment sources; medium guarded probe shows
-`BM25VU2` is useful only behind a per-query fallback guard
+are implemented as diagnostic segment sources. PostgreSQL now has an opt-in
+`source_aware_verify_tail_vector_upper` scheduler that consumes `BM25VU2`
+behind a conservative per-query guard.
 
 Branch: `bm25v`
 
@@ -20,6 +21,9 @@ Latest projection-guard checkpoint:
 
 Latest vector-upper payload checkpoint:
 [docs/performance/reports/bm25v-tail-vector-upper-probe-20260506.md](docs/performance/reports/bm25v-tail-vector-upper-probe-20260506.md).
+
+Latest PostgreSQL hot-path checkpoint:
+[docs/performance/reports/bm25v-tail-vector-upper-hotpath-20260506.md](docs/performance/reports/bm25v-tail-vector-upper-hotpath-20260506.md).
 
 ## Problem
 
@@ -182,6 +186,29 @@ duplicates code/error payload for every row. The next production design should
 either make the C scheduler consume this source behind the guard or reduce the
 storage overhead with an offset/gather layout before making it a default
 section.
+
+## PostgreSQL Hot-Path Checkpoint, 2026-05-06
+
+The first guarded PostgreSQL scheduler is implemented as
+`source_aware_verify_tail_vector_upper`.
+
+- Existing schedulers do not initialize or validate `BM25VU2`, so the default
+  source-union path does not pay the section lookup cost.
+- The scheduler validates `BM25VU2` only when selected.
+- The guard accepts direct rows only when the BM25 tail has fewer direct rows
+  and fewer estimated payload bytes than the legacy grouped code/error reads.
+- Otherwise it falls back to the existing `source_aware_verify` vector-upper
+  path.
+
+Medium SciDocs10k q5/q11/q14 A/B:
+
+| Scheduler | Exact | Full-oracle exact | Mean ms | Read rows | Overread rows | Read calls |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `source_aware_verify` | 3/3 | 3/3 | 1.970 | 29.33 | 10.33 | 14.67 |
+| `source_aware_verify_tail_vector_upper` | 3/3 | 3/3 | 1.826 | 19.00 | 0.00 | 19.00 |
+
+Report:
+`docs/performance/reports/bm25v-tail-vector-upper-hotpath-20260506.md`.
 
 ## Query Flow
 

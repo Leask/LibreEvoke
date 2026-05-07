@@ -2213,6 +2213,17 @@ Recommended deliverables:
      total payload-byte gain `1.574x`. This proves a guarded scheduler probe
      is worth implementing, but also proves the source must stay optional:
      unconditional use would regress at least the contiguous-tail case.
+147. Guarded `BM25VU2` PostgreSQL hot path:
+     `source_aware_verify_tail_vector_upper` is now an opt-in source-union
+     scheduler. Existing schedulers do not initialize BM25VU2, so the stable
+     path avoids the section lookup cost. On SciDocs10k q5/q11/q14 with
+     repeat `5`, the scheduler stayed `3/3` exact and full-oracle exact,
+     reduced vector-upper read rows from `29.33` to `19.00`, and removed
+     overread rows from `10.33` to `0.00`. Mean latency was `1.826ms` versus
+     `1.970ms` for `source_aware_verify` in the same local run. The caveat is
+     that direct row reads increased read calls from `14.67` to `19.00`, so
+     the path remains experimental until a batched/gather BM25VU2 layout closes
+     that gap.
 
 The first benchmark should prove:
 

@@ -280,6 +280,11 @@ def build_prunable_shard_forest_segment_bytes(
         [np.zeros((1, dimensions), dtype=np.float32)],
         np.zeros((local_docs, 1), dtype=np.uint8),
     )
+    tail_vector_upper_metadata = (
+        segment_format.pack_tail_vector_upper_metadata(
+            generation.base_index.records,
+        )
+    )
     forest_metadata = segment_format.pack_shard_forest_metadata(
         [
             {
@@ -311,6 +316,7 @@ def build_prunable_shard_forest_segment_bytes(
         lexical_row_metadata=lexical_row_metadata,
         score_table_metadata=score_table_metadata,
         vector_pq_metadata=vector_pq_metadata,
+        tail_vector_upper_metadata=tail_vector_upper_metadata,
     )
     segment_path = root / (
         f'prunable-shard-forest-generation-{generation_id}.bm25vseg'
@@ -1276,6 +1282,35 @@ def assert_index_fused_frontier_query(
         raise AssertionError(
             'unexpected source-aware source-union explain: '
             f'{source_aware_explain!r}'
+        )
+
+    cur.execute(
+        """
+        SELECT doc_id, rank, score
+        FROM psql_bm25s_bm25v_index_query_source_union(
+            'bm25v_index_storage_idx'::regclass,
+            %s::real[],
+            ARRAY['alpha']::text[],
+            ARRAY['title']::text[],
+            ARRAY[1.0]::real[],
+            1.0,
+            1.0,
+            8.0,
+            %s,
+            1.0,
+            16.0,
+            2.0,
+            'source_aware_verify_tail_vector_upper'
+        )
+        ORDER BY rank
+        """,
+        (list(query), k),
+    )
+    tail_vector_upper_rows = cur.fetchall()
+    if tail_vector_upper_rows != source_union_rows:
+        raise AssertionError(
+            'BM25VU2 source-union scheduler changed top-k rows: '
+            f'{tail_vector_upper_rows!r} != {source_union_rows!r}'
         )
 
 

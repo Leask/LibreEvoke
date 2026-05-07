@@ -61,6 +61,17 @@ covered all reconstructed tail rows. It accepted 5 of 6 queries and fell back
 on one contiguous-tail query where payload bytes would be slightly worse. This
 supports a guarded C scheduler experiment, not unconditional replacement.
 
+Latest guarded PostgreSQL hot-path checkpoint:
+[docs/performance/reports/bm25v-tail-vector-upper-hotpath-20260506.md](docs/performance/reports/bm25v-tail-vector-upper-hotpath-20260506.md).
+The opt-in `source_aware_verify_tail_vector_upper` scheduler validates and
+uses `BM25VU2` only when a per-query row/payload guard beats the legacy
+code/error range-read path. On SciDocs10k q5/q11/q14 it stayed exact and
+full-oracle exact, removed vector-upper overread (`10.33` rows to `0`), and
+kept mean latency within noise (`1.970ms` baseline vs `1.826ms` guarded
+BM25VU2). The remaining limitation is read-call shape: direct rows reduce
+payload work but can increase individual read calls until a batched/gather
+layout is implemented.
+
 ## 1. Benchmark Contract
 
 The source-union benchmark contract is now executable through:

@@ -298,6 +298,7 @@ def parse_args() -> argparse.Namespace:
             'source_aware_verify',
             'source_aware_verify_tail_prefetch',
             'source_aware_verify_exact_eval',
+            'source_aware_verify_tail_vector_upper',
         ),
         default='adaptive_stable',
         help=(
@@ -309,7 +310,9 @@ def parse_args() -> argparse.Namespace:
             'source_aware_verify_exact_eval tests an exact-eval-heavy direct '
             'BM25 ladder prototype; '
             'source_aware_verify_tail_prefetch disables BM25VC1 stream '
-            'prewarm for A/B comparison.'
+            'prewarm for A/B comparison; '
+            'source_aware_verify_tail_vector_upper consumes BM25VU2 direct '
+            'vector-upper rows only when its guard beats legacy range reads.'
         ),
     )
     parser.add_argument(

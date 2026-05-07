@@ -117,6 +117,11 @@ PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_source_union_explain);
 #define PSQL_BM25S_BM25V_VECTOR_PQ_HEADER_BYTES UINT32_C(112)
 #define PSQL_BM25S_BM25V_VECTOR_PQ_VERSION UINT32_C(1)
 #define PSQL_BM25S_BM25V_VECTOR_PQ_METRIC_L2 UINT32_C(1)
+#define PSQL_BM25S_BM25V_TAIL_VECTOR_UPPER_MAGIC "BM25VU2"
+#define PSQL_BM25S_BM25V_TAIL_VECTOR_UPPER_HEADER_BYTES UINT32_C(92)
+#define PSQL_BM25S_BM25V_TAIL_VECTOR_UPPER_ROW_HEADER_BYTES UINT32_C(16)
+#define PSQL_BM25S_BM25V_TAIL_VECTOR_UPPER_VERSION UINT32_C(1)
+#define PSQL_BM25S_BM25V_TAIL_VECTOR_UPPER_ROW_VALID UINT32_C(1)
 #define PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_STREAM_MAGIC "BM25VC1"
 #define PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_STREAM_HEADER_BYTES UINT32_C(112)
 #define PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_STREAM_LABEL_BYTES UINT32_C(40)
@@ -592,6 +597,7 @@ typedef enum psql_bm25s_bm25v_source_union_scheduler
     PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_VERIFY,
     PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_TAIL_PREFETCH,
     PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_EXACT_EVAL,
+    PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_TAIL_VECTOR_UPPER,
 } psql_bm25s_bm25v_source_union_scheduler;
 
 typedef struct psql_bm25s_bm25v_source_union_state
@@ -629,9 +635,12 @@ typedef struct psql_bm25s_bm25v_score_source
     uint64_t full_vector_global_offset;
     uint64_t full_vector_bytes;
     uint64_t full_vector_bytes_per_record;
+    uint64_t tail_vector_upper_records_global_offset;
     uint32_t dimensions;
     uint32_t code_bytes_per_record;
+    uint32_t tail_vector_upper_row_record_bytes;
     bool has_full_vectors;
+    bool has_tail_vector_upper;
     float vector_weight;
     const float *query;
     float *vector_dense_scores;
@@ -804,7 +813,8 @@ psql_bm25s_bm25v_prefetch_vector_upper_rows(
     uint64_t *vector_upper_cache_hits,
     uint64_t *vector_upper_cache_misses,
     psql_bm25s_bm25v_row_upper_prefetch_stats *stats,
-    bool collect_timing
+    bool collect_timing,
+    bool use_tail_vector_upper_prefetch
 );
 
 static void
@@ -7017,6 +7027,12 @@ psql_bm25s_bm25v_source_union_scheduler_parse(const char *name)
             PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_EXACT_EVAL
         );
     }
+    if (pg_strcasecmp(name, "source_aware_verify_tail_vector_upper") == 0)
+    {
+        return (
+            PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_TAIL_VECTOR_UPPER
+        );
+    }
     ereport(
         ERROR,
         (
@@ -7025,7 +7041,8 @@ psql_bm25s_bm25v_source_union_scheduler_parse(const char *name)
             errhint(
                 "Use adaptive_stable, lexical_biased_verify, "
                 "source_aware_verify, source_aware_verify_tail_prefetch, "
-                "or source_aware_verify_exact_eval."
+                "source_aware_verify_exact_eval, or "
+                "source_aware_verify_tail_vector_upper."
             )
         )
     );
@@ -8201,7 +8218,8 @@ psql_bm25s_bm25v_decode_field_term_block_stream_query_stats(
             vector_upper_cache_hits,
             vector_upper_cache_misses,
             vector_upper_prefetch_stats,
-            collect_timing
+            collect_timing,
+            false
         );
         stream_prefetched = true;
     }
@@ -8792,6 +8810,89 @@ psql_bm25s_bm25v_score_source_try_init_full_vectors(
         "BM25v full-vector row"
     ));
     source->has_full_vectors = true;
+    return true;
+}
+
+static bool
+psql_bm25s_bm25v_score_source_try_init_tail_vector_upper(
+    psql_bm25s_bm25v_score_source *source,
+    Relation indexRelation,
+    const psql_bm25s_bm25v_index_directory_page *directory,
+    const psql_bm25s_bm25v_segment_view *segment
+)
+{
+    uint64_t section_global_offset;
+    uint64_t section_bytes;
+    uint64_t record_count;
+    uint64_t records_offset;
+    uint64_t total_bytes;
+    uint64_t record_bytes;
+    uint64_t records_bytes;
+    uint64_t records_end;
+    uint8_t header[PSQL_BM25S_BM25V_TAIL_VECTOR_UPPER_HEADER_BYTES];
+
+    if (!psql_bm25s_bm25v_locate_index_shard_forest_section(
+            indexRelation,
+            directory,
+            segment,
+            PSQL_BM25S_BM25V_TAIL_VECTOR_UPPER_MAGIC,
+            &section_global_offset,
+            &section_bytes))
+    {
+        return false;
+    }
+    if (section_bytes < PSQL_BM25S_BM25V_TAIL_VECTOR_UPPER_HEADER_BYTES)
+    {
+        ereport(ERROR, (errmsg("BM25VU2 vector-upper section is too small")));
+    }
+    psql_bm25s_bm25v_read_index_range(
+        indexRelation,
+        directory,
+        section_global_offset,
+        PSQL_BM25S_BM25V_TAIL_VECTOR_UPPER_HEADER_BYTES,
+        header
+    );
+    record_bytes = (uint64_t) psql_bm25s_bm25v_read_u32_le(header + 16);
+    record_count = psql_bm25s_bm25v_read_u64_le(header + 44);
+    records_offset = psql_bm25s_bm25v_read_u64_le(header + 52);
+    total_bytes = psql_bm25s_bm25v_read_u64_le(header + 60);
+    if (memcmp(header, PSQL_BM25S_BM25V_TAIL_VECTOR_UPPER_MAGIC, 8) != 0 ||
+        psql_bm25s_bm25v_read_u32_le(header + 8) !=
+            PSQL_BM25S_BM25V_TAIL_VECTOR_UPPER_VERSION ||
+        psql_bm25s_bm25v_read_u32_le(header + 12) !=
+            PSQL_BM25S_BM25V_TAIL_VECTOR_UPPER_HEADER_BYTES ||
+        psql_bm25s_bm25v_read_u32_le(header + 20) !=
+            PSQL_BM25S_BM25V_TAIL_VECTOR_UPPER_ROW_HEADER_BYTES ||
+        psql_bm25s_bm25v_read_u32_le(header + 24) !=
+            segment->code_bytes_per_record ||
+        psql_bm25s_bm25v_read_u32_le(header + 28) != segment->dimensions ||
+        psql_bm25s_bm25v_read_u32_le(header + 32) != 0 ||
+        psql_bm25s_bm25v_read_u64_le(header + 36) != segment->base_records ||
+        record_count != segment->base_records)
+    {
+        ereport(ERROR, (errmsg("unsupported BM25VU2 vector-upper header")));
+    }
+    if (record_bytes !=
+            (uint64_t) PSQL_BM25S_BM25V_TAIL_VECTOR_UPPER_ROW_HEADER_BYTES +
+            segment->code_bytes_per_record ||
+        records_offset != PSQL_BM25S_BM25V_TAIL_VECTOR_UPPER_HEADER_BYTES ||
+        total_bytes != section_bytes ||
+        !psql_bm25s_bm25v_mul_u64(record_count, record_bytes,
+            &records_bytes) ||
+        !psql_bm25s_bm25v_add_u64(records_offset, records_bytes,
+            &records_end) ||
+        records_end != total_bytes ||
+        !psql_bm25s_bm25v_range_valid(section_bytes, records_offset,
+            records_bytes) ||
+        !psql_bm25s_bm25v_add_u64(
+            section_global_offset,
+            records_offset,
+            &source->tail_vector_upper_records_global_offset))
+    {
+        ereport(ERROR, (errmsg("non-canonical BM25VU2 vector-upper layout")));
+    }
+    source->tail_vector_upper_row_record_bytes = (uint32_t) record_bytes;
+    source->has_tail_vector_upper = true;
     return true;
 }
 
@@ -10569,6 +10670,209 @@ psql_bm25s_bm25v_store_vector_upper_rows(
     }
 }
 
+static bool
+psql_bm25s_bm25v_predict_vector_upper_legacy_read_rows(
+    const psql_bm25s_bm25v_score_source *source,
+    const uint64_t *rows,
+    uint64_t row_count,
+    uint64_t *read_rows_out
+)
+{
+    uint64_t start = 0;
+    uint64_t read_rows = 0;
+
+    if (source->kind != PSQL_BM25S_BM25V_SCORE_SOURCE_VECTOR_L2 &&
+        source->kind != PSQL_BM25S_BM25V_SCORE_SOURCE_LEXICAL_ROW_VECTOR)
+    {
+        return false;
+    }
+    while (start < row_count)
+    {
+        uint64_t end = start + 1;
+
+        while (end < row_count)
+        {
+            uint64_t span_rows = rows[end] - rows[start] + 1;
+            uint64_t useful_rows = end - start + 1;
+            uint64_t max_span_rows;
+            uint64_t code_bytes;
+
+            if (!psql_bm25s_bm25v_mul_u64(
+                    useful_rows,
+                    PSQL_BM25S_BM25V_ROW_UPPER_PREFETCH_MAX_SPAN_FACTOR,
+                    &max_span_rows) ||
+                span_rows > max_span_rows ||
+                !psql_bm25s_bm25v_mul_u64(
+                    span_rows,
+                    source->code_bytes_per_record,
+                    &code_bytes) ||
+                code_bytes > PSQL_BM25S_BM25V_VECTOR_LEAF_BATCH_MAX_CODE_BYTES)
+            {
+                break;
+            }
+            end++;
+        }
+        if (!psql_bm25s_bm25v_add_u64(
+                read_rows,
+                rows[end - 1] - rows[start] + 1,
+                &read_rows))
+        {
+            return false;
+        }
+        start = end;
+    }
+    *read_rows_out = read_rows;
+    return true;
+}
+
+static bool
+psql_bm25s_bm25v_should_use_tail_vector_upper_prefetch(
+    const psql_bm25s_bm25v_score_source *source,
+    const uint64_t *rows,
+    uint64_t row_count
+)
+{
+    uint64_t legacy_read_rows;
+    uint64_t legacy_row_bytes;
+    uint64_t legacy_payload_bytes;
+    uint64_t tail_payload_bytes;
+
+    if (row_count == 0 || !source->has_tail_vector_upper)
+    {
+        return false;
+    }
+    if (!psql_bm25s_bm25v_predict_vector_upper_legacy_read_rows(
+            source,
+            rows,
+            row_count,
+            &legacy_read_rows))
+    {
+        return false;
+    }
+    if (row_count >= legacy_read_rows)
+    {
+        return false;
+    }
+    /*
+     * BM25VU2 carries a per-row header, so fewer rows alone is not enough.
+     * Keep the existing range reader when the direct projection would move
+     * more payload bytes.
+     */
+    if (!psql_bm25s_bm25v_add_u64(
+            source->code_bytes_per_record,
+            sizeof(float),
+            &legacy_row_bytes) ||
+        !psql_bm25s_bm25v_mul_u64(
+            legacy_read_rows,
+            legacy_row_bytes,
+            &legacy_payload_bytes) ||
+        !psql_bm25s_bm25v_mul_u64(
+            row_count,
+            source->tail_vector_upper_row_record_bytes,
+            &tail_payload_bytes))
+    {
+        return false;
+    }
+    return tail_payload_bytes < legacy_payload_bytes;
+}
+
+static void
+psql_bm25s_bm25v_store_tail_vector_upper_rows(
+    psql_bm25s_bm25v_score_source *source,
+    const uint64_t *rows,
+    uint64_t row_count,
+    psql_bm25s_bm25v_row_float_cache *vector_upper_cache,
+    uint64_t *vector_upper_cache_misses,
+    psql_bm25s_bm25v_row_upper_prefetch_stats *stats
+)
+{
+    uint8_t *record;
+
+    if (row_count == 0)
+    {
+        return;
+    }
+    if (!source->has_tail_vector_upper)
+    {
+        ereport(ERROR, (errmsg("BM25VU2 vector-upper section is unavailable")));
+    }
+    record = palloc(psql_bm25s_bm25v_alloc_size(
+        source->tail_vector_upper_row_record_bytes,
+        "BM25VU2 vector-upper row"
+    ));
+    for (uint64_t index = 0; index < row_count; index++)
+    {
+        uint64_t row = rows[index];
+        uint64_t row_bytes;
+        uint64_t row_offset;
+        uint64_t row_id;
+        uint32_t flags;
+        float error;
+        float approx;
+        float lower;
+        float row_vector_upper;
+
+        if (row >= source->score_count ||
+            !psql_bm25s_bm25v_mul_u64(
+                row,
+                source->tail_vector_upper_row_record_bytes,
+                &row_bytes) ||
+            !psql_bm25s_bm25v_add_u64(
+                source->tail_vector_upper_records_global_offset,
+                row_bytes,
+                &row_offset))
+        {
+            ereport(ERROR, (errmsg("BM25VU2 vector-upper row is invalid")));
+        }
+        psql_bm25s_bm25v_read_index_range(
+            source->indexRelation,
+            source->directory,
+            row_offset,
+            source->tail_vector_upper_row_record_bytes,
+            record
+        );
+        row_id = psql_bm25s_bm25v_read_u64_le(record);
+        error = psql_bm25s_bm25v_read_f32_le(record + 8);
+        flags = psql_bm25s_bm25v_read_u32_le(record + 12);
+        if (row_id != row ||
+            flags != PSQL_BM25S_BM25V_TAIL_VECTOR_UPPER_ROW_VALID ||
+            !isfinite(error) ||
+            error < 0.0f)
+        {
+            ereport(ERROR, (errmsg("BM25VU2 vector-upper row is corrupt")));
+        }
+        approx = psql_bm25s_bm25v_l2_code(
+            record + PSQL_BM25S_BM25V_TAIL_VECTOR_UPPER_ROW_HEADER_BYTES,
+            source->mins,
+            source->steps,
+            source->query,
+            source->dimensions
+        );
+        lower = approx - error;
+        if (lower < 0.0f)
+        {
+            lower = 0.0f;
+        }
+        row_vector_upper = source->vector_weight *
+            psql_bm25s_bm25v_fixed_vector_norm_l2(lower);
+        psql_bm25s_bm25v_row_float_cache_store(
+            vector_upper_cache,
+            row,
+            row_vector_upper
+        );
+        if (vector_upper_cache_misses != NULL)
+        {
+            (*vector_upper_cache_misses)++;
+        }
+    }
+    if (stats != NULL)
+    {
+        stats->range_reads += row_count;
+        stats->range_read_rows += row_count;
+    }
+    pfree(record);
+}
+
 static void
 psql_bm25s_bm25v_prefetch_vector_upper_rows(
     psql_bm25s_bm25v_score_source *score_source,
@@ -10578,7 +10882,8 @@ psql_bm25s_bm25v_prefetch_vector_upper_rows(
     uint64_t *vector_upper_cache_hits,
     uint64_t *vector_upper_cache_misses,
     psql_bm25s_bm25v_row_upper_prefetch_stats *stats,
-    bool collect_timing
+    bool collect_timing,
+    bool use_tail_vector_upper_prefetch
 )
 {
     uint64_t unique_count = 0;
@@ -10644,14 +10949,32 @@ psql_bm25s_bm25v_prefetch_vector_upper_rows(
         }
         rows[missing_count++] = row;
     }
-    psql_bm25s_bm25v_store_vector_upper_rows(
-        score_source,
-        rows,
-        missing_count,
-        vector_upper_cache,
-        vector_upper_cache_misses,
-        stats
-    );
+    if (use_tail_vector_upper_prefetch &&
+        psql_bm25s_bm25v_should_use_tail_vector_upper_prefetch(
+            score_source,
+            rows,
+            missing_count))
+    {
+        psql_bm25s_bm25v_store_tail_vector_upper_rows(
+            score_source,
+            rows,
+            missing_count,
+            vector_upper_cache,
+            vector_upper_cache_misses,
+            stats
+        );
+    }
+    else
+    {
+        psql_bm25s_bm25v_store_vector_upper_rows(
+            score_source,
+            rows,
+            missing_count,
+            vector_upper_cache,
+            vector_upper_cache_misses,
+            stats
+        );
+    }
     if (stats != NULL && collect_timing)
     {
         stats->elapsed_ms += psql_bm25s_bm25v_elapsed_ms(phase_start);
@@ -11374,6 +11697,7 @@ psql_bm25s_bm25v_source_union_bm25_bound_skippable(
     psql_bm25s_bm25v_row_upper_prefetch_stats *vector_upper_prefetch_stats,
     bool collect_timing,
     bool skip_vector_upper_prefetch,
+    bool use_tail_vector_upper_prefetch,
     uint64_t *exact_safe_rows,
     uint64_t *exact_threat_rows
 )
@@ -11456,7 +11780,8 @@ psql_bm25s_bm25v_source_union_bm25_bound_skippable(
             vector_upper_cache_hits,
             vector_upper_cache_misses,
             vector_upper_prefetch_stats,
-            collect_timing
+            collect_timing,
+            use_tail_vector_upper_prefetch
         );
         if (prefetch_rows != NULL)
         {
@@ -16027,6 +16352,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
     bool exact_eval_scheduler = false;
     bool exact_eval_preverify_bm25 = false;
     bool exact_eval_direct_fallback_bm25 = false;
+    bool use_tail_vector_upper_prefetch = false;
     bool skip_adaptive_loop = false;
     bool vector_upper_stream_prefetched = false;
     float exact_eval_verify_bm25_multiplier = 0.0f;
@@ -16091,17 +16417,25 @@ psql_bm25s_bm25v_index_query_source_union_result(
         scheduler ==
             PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_TAIL_PREFETCH ||
         scheduler ==
-            PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_EXACT_EVAL
+            PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_EXACT_EVAL ||
+        scheduler ==
+            PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_TAIL_VECTOR_UPPER
     );
     exact_eval_scheduler =
         scheduler ==
             PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_VERIFY ||
         scheduler ==
-            PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_EXACT_EVAL;
+            PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_EXACT_EVAL ||
+        scheduler ==
+            PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_TAIL_VECTOR_UPPER;
+    use_tail_vector_upper_prefetch =
+        scheduler ==
+            PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_TAIL_VECTOR_UPPER;
     source_aware_stream_prewarm =
         scheduler ==
             PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_VERIFY ||
-        exact_eval_scheduler;
+        scheduler ==
+            PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_EXACT_EVAL;
     verify_vector_multiplier = source_aware_scheduler ?
         PSQL_BM25S_BM25V_SOURCE_UNION_SOURCE_AWARE_VERIFY_VECTOR_MULTIPLIER :
         PSQL_BM25S_BM25V_SOURCE_UNION_LEXICAL_BIASED_VERIFY_VECTOR_MULTIPLIER;
@@ -16218,6 +16552,15 @@ psql_bm25s_bm25v_index_query_source_union_result(
         true,
         collect_timing
     );
+    if (use_tail_vector_upper_prefetch)
+    {
+        (void) psql_bm25s_bm25v_score_source_try_init_tail_vector_upper(
+            &score_source,
+            indexRelation,
+            &directory,
+            &segment
+        );
+    }
     score_source_setup_ms = collect_timing ?
         psql_bm25s_bm25v_elapsed_ms(phase_start) : 0.0;
     if (source_aware_stream_prewarm)
@@ -16481,6 +16824,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
                         &vector_upper_prefetch_stats,
                         collect_timing,
                         vector_upper_stream_prefetched,
+                        use_tail_vector_upper_prefetch,
                         &bm25_bound_exact_safe_rows,
                         &bm25_bound_exact_threat_rows
                     );
@@ -16595,6 +16939,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
                                 &vector_upper_prefetch_stats,
                                 collect_timing,
                                 vector_upper_stream_prefetched,
+                                use_tail_vector_upper_prefetch,
                                 &bm25_bound_exact_safe_rows,
                                 &bm25_bound_exact_threat_rows
                             );
@@ -16810,6 +17155,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
                                 &vector_upper_prefetch_stats,
                                 collect_timing,
                                 vector_upper_stream_prefetched,
+                                use_tail_vector_upper_prefetch,
                                 &bm25_bound_exact_safe_rows,
                                 &bm25_bound_exact_threat_rows
                             );
@@ -16996,6 +17342,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
                                         &vector_upper_prefetch_stats,
                                         collect_timing,
                                         vector_upper_stream_prefetched,
+                                        use_tail_vector_upper_prefetch,
                                         &bm25_bound_exact_safe_rows,
                                         &bm25_bound_exact_threat_rows
                                     );
@@ -17272,6 +17619,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
                     &vector_upper_prefetch_stats,
                     collect_timing,
                     vector_upper_stream_prefetched,
+                    use_tail_vector_upper_prefetch,
                     &bm25_bound_exact_safe_rows,
                     &bm25_bound_exact_threat_rows
                 );
