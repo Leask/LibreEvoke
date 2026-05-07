@@ -681,6 +681,34 @@ def field_term_query_labels(query: oracle.QuerySpec) -> list[str]:
     return labels
 
 
+def field_term_query_active_rows(
+    field_term_postings: dict[str, list[tuple[int, float]]],
+    query: oracle.QuerySpec,
+) -> set[int]:
+    active_rows: set[int] = set()
+    for label in set(field_term_query_labels(query)):
+        for row_id, contribution in field_term_postings.get(label, ()):
+            if contribution > 0.0:
+                active_rows.add(int(row_id))
+    return active_rows
+
+
+def tail_vector_upper_scores_for_query(
+    records: list[oracle.QuantizedVectorRecord],
+    query: oracle.QuerySpec,
+) -> list[float]:
+    scores: list[float] = []
+    for record in records:
+        lower, _upper = oracle.quantized_l2_bounds(
+            record,
+            query.query_vector,
+        )
+        scores.append(
+            query.vector_weight * oracle.fixed_vector_norm(lower, 'l2')
+        )
+    return scores
+
+
 def build_shard_forest_from_partitions(
     generation: oracle.QuantizedVectorGeneration,
     partitions: list[tuple[str, list[oracle.Document]]],
@@ -785,6 +813,7 @@ def build_shard_forest_from_partitions(
     tail_aware_proof_metadata = b''
     tail_vector_upper_metadata = b''
     tail_vector_upper_gather_metadata = b''
+    tail_vector_upper_active_gather_metadata = b''
     score_table_metadata = b''
     vector_pq_metadata = b''
     full_vector_metadata = b''
@@ -934,6 +963,46 @@ def build_shard_forest_from_partitions(
                 layout_payload[
                     'tail_vector_upper_gather_row_record_bytes'
                 ] = tail_vector_upper_gather_summary['row_record_bytes']
+                active_rows = field_term_query_active_rows(
+                    field_term_postings,
+                    score_query,
+                )
+                if active_rows:
+                    tail_vector_upper_active_gather_metadata = (
+                        segment_format.pack_tail_vector_upper_active_gather_metadata(
+                            ordered_records,
+                            tail_vector_upper_gather_order(
+                                ordered_records,
+                                fused_scores_for_storage[1],
+                            ),
+                            active_rows,
+                            tail_vector_upper_scores_for_query(
+                                ordered_records,
+                                score_query,
+                            ),
+                        )
+                    )
+                    active_gather_summary = (
+                        segment_format.read_tail_vector_upper_active_gather_metadata_summary_from_blob(
+                            tail_vector_upper_active_gather_metadata,
+                            0,
+                            len(tail_vector_upper_active_gather_metadata),
+                            len(ordered_records),
+                            dimensions,
+                        )
+                    )
+                    layout_payload[
+                        'tail_vector_upper_active_gather_metadata_bytes'
+                    ] = active_gather_summary['bytes']
+                    layout_payload[
+                        'tail_vector_upper_active_gather_row_record_bytes'
+                    ] = active_gather_summary['row_record_bytes']
+                    layout_payload[
+                        'tail_vector_upper_active_gather_record_count'
+                    ] = active_gather_summary['record_count']
+                    layout_payload[
+                        'tail_vector_upper_active_gather_active_row_ratio'
+                    ] = active_gather_summary['active_row_ratio']
                 layout_payload['field_term_block_query_metadata'] = (
                     field_term_block_query_metadata_summary(
                         field_term_postings,
@@ -994,6 +1063,9 @@ def build_shard_forest_from_partitions(
         tail_aware_proof_metadata=tail_aware_proof_metadata,
         tail_vector_upper_metadata=tail_vector_upper_metadata,
         tail_vector_upper_gather_metadata=tail_vector_upper_gather_metadata,
+        tail_vector_upper_active_gather_metadata=(
+            tail_vector_upper_active_gather_metadata
+        ),
         score_table_metadata=score_table_metadata,
         vector_pq_metadata=vector_pq_metadata,
         full_vector_metadata=full_vector_metadata,
@@ -1115,6 +1187,7 @@ def build_vector_hivf_shard_forest(
     tail_aware_proof_metadata = b''
     tail_vector_upper_metadata = b''
     tail_vector_upper_gather_metadata = b''
+    tail_vector_upper_active_gather_metadata = b''
     score_table_metadata = b''
     vector_pq_metadata = b''
     full_vector_metadata = b''
@@ -1264,6 +1337,46 @@ def build_vector_hivf_shard_forest(
                 layout_metadata[
                     'tail_vector_upper_gather_row_record_bytes'
                 ] = tail_vector_upper_gather_summary['row_record_bytes']
+                active_rows = field_term_query_active_rows(
+                    field_term_postings,
+                    score_query,
+                )
+                if active_rows:
+                    tail_vector_upper_active_gather_metadata = (
+                        segment_format.pack_tail_vector_upper_active_gather_metadata(
+                            ordered_records,
+                            tail_vector_upper_gather_order(
+                                ordered_records,
+                                fused_scores_for_storage[1],
+                            ),
+                            active_rows,
+                            tail_vector_upper_scores_for_query(
+                                ordered_records,
+                                score_query,
+                            ),
+                        )
+                    )
+                    active_gather_summary = (
+                        segment_format.read_tail_vector_upper_active_gather_metadata_summary_from_blob(
+                            tail_vector_upper_active_gather_metadata,
+                            0,
+                            len(tail_vector_upper_active_gather_metadata),
+                            len(ordered_records),
+                            dimensions,
+                        )
+                    )
+                    layout_metadata[
+                        'tail_vector_upper_active_gather_metadata_bytes'
+                    ] = active_gather_summary['bytes']
+                    layout_metadata[
+                        'tail_vector_upper_active_gather_row_record_bytes'
+                    ] = active_gather_summary['row_record_bytes']
+                    layout_metadata[
+                        'tail_vector_upper_active_gather_record_count'
+                    ] = active_gather_summary['record_count']
+                    layout_metadata[
+                        'tail_vector_upper_active_gather_active_row_ratio'
+                    ] = active_gather_summary['active_row_ratio']
                 layout_metadata['field_term_block_query_metadata'] = (
                     field_term_block_query_metadata_summary(
                         field_term_postings,
@@ -1324,6 +1437,9 @@ def build_vector_hivf_shard_forest(
         tail_aware_proof_metadata=tail_aware_proof_metadata,
         tail_vector_upper_metadata=tail_vector_upper_metadata,
         tail_vector_upper_gather_metadata=tail_vector_upper_gather_metadata,
+        tail_vector_upper_active_gather_metadata=(
+            tail_vector_upper_active_gather_metadata
+        ),
         score_table_metadata=score_table_metadata,
         vector_pq_metadata=vector_pq_metadata,
         full_vector_metadata=full_vector_metadata,

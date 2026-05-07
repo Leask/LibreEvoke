@@ -45,6 +45,7 @@ def small_shard_forest_blob(
     tail_aware_proof_metadata: bytes = b'',
     tail_vector_upper_metadata: bytes = b'',
     tail_vector_upper_gather_metadata: bytes = b'',
+    tail_vector_upper_active_gather_metadata: bytes = b'',
     score_table_metadata: bytes = b'',
     vector_pq_metadata: bytes = b'',
 ) -> bytes:
@@ -97,6 +98,9 @@ def small_shard_forest_blob(
         tail_aware_proof_metadata=tail_aware_proof_metadata,
         tail_vector_upper_metadata=tail_vector_upper_metadata,
         tail_vector_upper_gather_metadata=tail_vector_upper_gather_metadata,
+        tail_vector_upper_active_gather_metadata=(
+            tail_vector_upper_active_gather_metadata
+        ),
         score_table_metadata=score_table_metadata,
         vector_pq_metadata=vector_pq_metadata,
     )
@@ -174,6 +178,15 @@ def small_tail_vector_upper_gather_blob() -> bytes:
     return segment_format.pack_tail_vector_upper_gather_metadata(
         small_generation().base_index.records,
         row_order=[2, 0, 1],
+    )
+
+
+def small_tail_vector_upper_active_gather_blob() -> bytes:
+    return segment_format.pack_tail_vector_upper_active_gather_metadata(
+        small_generation().base_index.records,
+        row_order=[2, 0, 1],
+        active_rows={0, 2},
+        vector_upper_by_row=[0.5, 0.25, 0.75],
     )
 
 
@@ -818,6 +831,60 @@ def test_segment_header_roundtrip_with_tail_vector_upper_gather_metadata(
             [row['row_id'] for row in vector_upper['rows_sample']] ==
             [2, 0, 1],
             'gather physical row order',
+        )
+
+
+def test_segment_header_roundtrip_with_active_gather_metadata() -> None:
+    generation = small_generation()
+    forest = small_shard_forest_blob(
+        generation,
+        tail_vector_upper_active_gather_metadata=(
+            small_tail_vector_upper_active_gather_blob()
+        ),
+    )
+    with tempfile.TemporaryDirectory() as temp_dir:
+        path = Path(temp_dir) / 'generation.bm25vseg'
+        segment_format.write_generation_segment(
+            generation,
+            path,
+            record_order=[0, 1, 2],
+            shard_forest_metadata=forest,
+        )
+        summary = segment_format.segment_file_summary(path)
+        forest_summary = summary['shard_forest_metadata']
+        directory = forest_summary['section_directory']
+        vector_upper = (
+            forest_summary['tail_vector_upper_active_gather_metadata']
+        )
+
+        assert_true(
+            [section['tag'] for section in directory['sections']] ==
+            ['BM25VU4'],
+            'section directory should include active gather metadata',
+        )
+        assert_true(
+            vector_upper['format'] ==
+            'bm25v_tail_vector_upper_active_gather_v1',
+            'tail vector-upper active gather format',
+        )
+        assert_true(vector_upper['row_count'] == 3, 'active base row count')
+        assert_true(vector_upper['record_count'] == 2, 'active record count')
+        assert_true(
+            vector_upper['row_record_bytes'] == 16,
+            'active compact row record bytes',
+        )
+        assert_true(
+            0.66 < vector_upper['active_row_ratio'] < 0.67,
+            'active row ratio',
+        )
+        assert_true(
+            [row['row_id'] for row in vector_upper['rows_sample']] == [2, 0],
+            'active gather physical row order',
+        )
+        assert_true(
+            [row['vector_upper'] for row in vector_upper['rows_sample']] ==
+            [0.75, 0.5],
+            'active gather vector-upper values',
         )
 
 

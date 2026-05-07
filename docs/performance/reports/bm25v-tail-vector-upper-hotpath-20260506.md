@@ -277,3 +277,53 @@ cache behavior, but it is not the next major BM25v storage direction. The next
 real fanout reduction should be a field/term-aware proof section or compact
 proof physical section that stores only likely proof rows, instead of full
 BM25-order VU3 records.
+
+## BM25VU4 Query-Active Compact Proof
+
+The next prototype changes the physical section, not just the reader strategy.
+An intermediate active-row stream that still stored full VU3-style PQ records
+was rejected: it reduced the candidate record set, but each proof row was still
+large enough that the sparse BM25-order tail continued to fan out across many
+record pages.
+
+`BM25VU4` is the first true compact proof section in this line. It stores only
+the query-active BM25 tail proof rows, and each record is a 16-byte tuple:
+
+- `row_id u64`
+- `vector_upper f32`
+- `flags u32`
+
+The C reader prefers `BM25VU4` when the section is present and the lexical query
+mask is complete. It reads the compact proof rows directly into the
+vector-upper cache and falls back to VU3, then VU2, then the legacy code/error
+reader when the section is absent or invalid.
+
+Artifacts:
+
+- `docs/performance/data/diagnostics/bm25v-active-gather-scidocs-q5-q11-q14.json`
+- `docs/performance/data/diagnostics/bm25v-active-gather-scidocs-q0-q24.json`
+- `docs/performance/data/diagnostics/bm25v-active-gather-quora-q0-q24.json`
+
+| Dataset / scheduler | Exact | Full-oracle exact | Mean ms | Compact proof pages | Rows decoded | Prefetch ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| SciDocs q5/q11/q14 / tail-vector-upper | 3/3 | 3/3 | 1.823 | 1.00 | 19.00 | 0.002 |
+| SciDocs q0-q24 / tail-vector-upper | 25/25 | 25/25 | 2.002 | 1.04 | 19.72 | 0.003 |
+| Quora q0-q24 / tail-vector-upper | 25/25 | 25/25 | 2.128 | 1.00 | 19.12 | 0.003 |
+
+Compared with the previous VU3 direct-slot validation, the same q0-q24 sweeps
+drop record page reads from `7.96` to `1.04` on SciDocs and from `9.36` to
+`1.00` on Quora while preserving exactness and full-oracle exactness. This
+confirms that row-to-slot mapping was no longer the bottleneck; full
+BM25-order record page fanout was.
+
+The important limitation is that this is still a query-local proof prototype.
+It proves the physical direction and the reader mechanics, but it is not yet a
+production query-independent section. The next production design should turn
+this result into a durable field/term-aware proof layout, or a
+gather-oriented section whose compact upper-bound payload can be reused across
+queries without rebuilding a query-specific proof stream.
+
+The SciDocs latency numbers in this final rerun were load-gated on a busy
+development machine and should be treated as secondary. The structural proof is
+the stable signal: exactness stayed at `100%`, map reads stayed at `0`, and
+record page reads collapsed to about one page per query batch.
