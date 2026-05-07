@@ -1,0 +1,475 @@
+# SAE over Dense Embeddings Implementation Plan
+
+Date: 2026-05-06
+
+## Goal
+
+Build a practical SAE-over-dense-embeddings prototype before changing the
+PostgreSQL extension. The goal is to answer one question with evidence:
+
+> Can sparse latent activations derived from our existing dense embeddings
+> become a useful third retrieval signal beside BM25 and dense vector search?
+
+The first implementation should be offline and reproducible. Native index work
+starts only after the offline and SQL-sidecar prototypes pass quality gates.
+
+## Non-Goals
+
+- Do not put ML training or model inference inside PostgreSQL.
+- Do not make the database layer SAE-specific.
+- Do not replace BM25 or VectorChord in the first phase.
+- Do not promise user-facing latent feature explanations in the first phase.
+- Do not start with approximate sparse indexing before exact retrieval is
+  correct and measured.
+
+## Target Architecture
+
+```text
+document text
+  -> current dense embedding model
+  -> dense embedding
+  -> SAE encoder
+  -> top-k sparse latent activations
+  -> sparse latent postings
+
+query text
+  -> same dense embedding model
+  -> dense embedding
+  -> same SAE encoder
+  -> top-k sparse latent activations
+  -> sparse latent top-k retrieval
+
+BM25 candidates
+  + dense vector candidates
+  + SAE sparse latent candidates
+  -> SQL-visible hybrid fusion
+  -> optional AI reranker
+```
+
+## Key Design Choice
+
+Use SAE-first for the model experiment, but design all storage and retrieval
+interfaces as generic weighted sparse vectors:
+
+```text
+dimensions: int32[]
+weights: float32[]
+model_id: text
+encoder_version: text
+norm: float32
+```
+
+This keeps the path open for SPLADE, BGE-M3 sparse weights, and future sparse
+models.
+
+## Stage 1: Data Inventory and Export
+
+### Objective
+
+Determine exactly what dense vectors we can use and export a clean research
+dataset.
+
+### Tasks
+
+1. Inspect available dense vector columns for arxiv, pubmed, policy docs, and
+   policy chunks.
+2. Record vector type, dimension, quantization state, null rate, row count, and
+   source embedding model.
+3. Decide whether to use existing stored vectors, dequantized vectors, or
+   recomputed original embeddings.
+4. Export train/validation/test splits with stable ids.
+5. Export a query set with known or approximate relevance signals.
+
+### Preferred Input
+
+Use original dense embeddings if available. If only `rabitq8` vectors are
+stored, dequantized vectors are acceptable for a first prototype, but the
+report must record that this may hurt SAE training quality.
+
+### Deliverables
+
+- `research/sae/data_inventory.json`
+- `research/sae/datasets/{corpus}/documents.parquet`
+- `research/sae/datasets/{corpus}/queries.parquet`
+- `research/sae/datasets/{corpus}/qrels.parquet` where labels exist
+
+### Script Sketch
+
+```text
+scripts/research_sae_export_embeddings.py
+```
+
+Required options:
+
+- `--corpus arxiv|pubmed|policy_ca|policy_tx|policy_wa|policy_chunks`
+- `--sample-size`
+- `--output-dir`
+- `--include-text-preview`
+- `--source-vector-column`
+
+## Stage 2: SAE Training Prototype
+
+### Objective
+
+Train a small sparse autoencoder over dense embeddings and produce sparse
+latent activations.
+
+### Recommended First Model
+
+Start with a TopK SAE:
+
+```text
+x dense embedding
+  -> encoder linear layer
+  -> activation
+  -> keep top-k positive activations
+  -> decoder reconstruction
+```
+
+TopK is preferred because it gives a hard active-dimension budget, which maps
+directly to inverted-index cost.
+
+### Initial Config Grid
+
+Embedding normalization:
+
+- raw dense vector
+- L2-normalized dense vector
+
+Latent dimension count:
+
+- 4096
+- 8192
+- 16384
+
+Active dimensions:
+
+- 16
+- 32
+- 64
+- 128
+
+Loss:
+
+- reconstruction loss
+- reconstruction plus light activation regularization
+
+### Deliverables
+
+- `research/sae/models/{run_id}/config.json`
+- `research/sae/models/{run_id}/sae.pt`
+- `research/sae/models/{run_id}/training_metrics.json`
+- `research/sae/models/{run_id}/feature_stats.parquet`
+
+### Script Sketch
+
+```text
+scripts/research_sae_train.py
+```
+
+Required options:
+
+- `--input documents.parquet`
+- `--latent-dims`
+- `--active-dims`
+- `--normalize l2|none`
+- `--epochs`
+- `--batch-size`
+- `--output-dir`
+
+## Stage 3: Sparse Latent Encoding
+
+### Objective
+
+Encode documents and queries into deterministic sparse latent vectors.
+
+### Tasks
+
+1. Load the trained SAE.
+2. Encode document embeddings.
+3. Encode query embeddings.
+4. Keep top-k non-zero positive activations.
+5. Sort dimensions by id for deterministic storage.
+6. Compute per-dimension document frequency and IDF.
+7. Compute vector norms and density statistics.
+
+### Deliverables
+
+- `research/sae/runs/{run_id}/doc_latents.parquet`
+- `research/sae/runs/{run_id}/query_latents.parquet`
+- `research/sae/runs/{run_id}/latent_stats.parquet`
+- `research/sae/runs/{run_id}/density_report.json`
+
+### Script Sketch
+
+```text
+scripts/research_sae_encode.py
+```
+
+Required options:
+
+- `--model-dir`
+- `--documents`
+- `--queries`
+- `--doc-active-dims`
+- `--query-active-dims`
+- `--output-dir`
+
+## Stage 4: Offline Retrieval Evaluation
+
+### Objective
+
+Measure whether SAE latent sparse retrieval is useful before involving
+PostgreSQL.
+
+### Candidate Scoring Functions
+
+Plain dot product:
+
+```text
+score(d, q) = sum(q_w[i] * d_w[i])
+```
+
+IDF-weighted dot product:
+
+```text
+score(d, q) = sum(q_w[i] * d_w[i] * idf[i])
+```
+
+Normalized IDF dot product:
+
+```text
+score(d, q) = sum(q_w[i] * d_w[i] * idf[i]) / doc_norm
+```
+
+### Baselines
+
+- Current BM25 top-k.
+- Current dense vector top-k.
+- Existing BM25/vector hybrid top-k.
+- Optional learned sparse text baseline: SPLADE or BGE-M3 sparse weights.
+
+### Metrics
+
+- Recall@20, Recall@100, Recall@1000.
+- nDCG@10 where labels exist.
+- Candidate overlap with BM25 and vector.
+- Unique useful candidate rate.
+- Reranker input hit rate.
+- Query latency for exact Python sparse retrieval.
+- Estimated posting count and index size.
+
+### Deliverables
+
+- `research/sae/runs/{run_id}/retrieval_metrics.json`
+- `research/sae/runs/{run_id}/per_query_examples.jsonl`
+- `research/sae/runs/{run_id}/candidate_overlap.json`
+- `research/sae/runs/{run_id}/summary.md`
+
+### Script Sketch
+
+```text
+scripts/research_sae_retrieve.py
+scripts/research_sae_report.py
+```
+
+## Stage 5: SQL Sidecar Prototype
+
+### Objective
+
+Validate that the sparse latent retrieval shape can work in PostgreSQL before
+writing native C index code.
+
+### Prototype Tables
+
+```sql
+CREATE TABLE sae_sparse_latent_postings (
+    run_id text NOT NULL,
+    dim_id integer NOT NULL,
+    document_id text NOT NULL,
+    weight real NOT NULL,
+    PRIMARY KEY (run_id, dim_id, document_id)
+);
+
+CREATE TABLE sae_sparse_latent_stats (
+    run_id text NOT NULL,
+    dim_id integer NOT NULL,
+    doc_freq integer NOT NULL,
+    idf real NOT NULL,
+    PRIMARY KEY (run_id, dim_id)
+);
+```
+
+### Query Shape
+
+```sql
+WITH query_dims AS (
+    SELECT *
+    FROM unnest(
+        %s::integer[],
+        %s::real[]
+    ) AS q(dim_id, query_weight)
+),
+candidate_scores AS (
+    SELECT
+        p.document_id,
+        SUM(q.query_weight * p.weight * s.idf)::real AS sparse_score
+    FROM query_dims AS q
+    JOIN sae_sparse_latent_postings AS p
+      ON p.run_id = %s
+     AND p.dim_id = q.dim_id
+    JOIN sae_sparse_latent_stats AS s
+      ON s.run_id = p.run_id
+     AND s.dim_id = p.dim_id
+    GROUP BY p.document_id
+)
+SELECT document_id, sparse_score
+FROM candidate_scores
+ORDER BY sparse_score DESC, document_id
+LIMIT %s;
+```
+
+### Deliverables
+
+- `research/sae/sql/sidecar_schema.sql`
+- `scripts/research_sae_load_sidecar.py`
+- `scripts/research_sae_sql_benchmark.py`
+- SQL latency and result-parity report
+
+## Stage 6: Hybrid Fusion Integration Experiment
+
+### Objective
+
+Treat SAE latent sparse retrieval as a third candidate source in the existing
+hybrid fusion model.
+
+### Candidate Source Shape
+
+```text
+source_name = 'sae_latent'
+ctid/document_id = document id
+raw_value = sparse_score
+source_rank = rank within SAE candidates
+normalizer = minmax or source-max
+direction = higher-is-better
+```
+
+### Experiment
+
+Compare:
+
+- BM25 only
+- vector only
+- BM25 + vector
+- BM25 + SAE
+- vector + SAE
+- BM25 + vector + SAE
+
+### Deliverables
+
+- fusion metrics report;
+- per-query examples where SAE helps;
+- per-query examples where SAE hurts;
+- recommended candidate count and source weight.
+
+## Stage 7: Native Index Decision
+
+Only start native C index work if the evidence is strong.
+
+### Continue Criteria
+
+- SAE sparse retrieval keeps at least 80% of dense vector Recall@1000 at a
+  practical active-dimension budget.
+- SAE adds useful candidates not already found by BM25/vector.
+- SQL sidecar latency is promising enough to justify native indexing.
+- Index-size estimate is acceptable.
+- Score normalization is stable across at least two corpora.
+
+### Stop Criteria
+
+- SAE mostly duplicates dense vector candidates.
+- SAE loses too much recall under top-k pruning.
+- BGE-M3 or SPLADE sparse baselines dominate SAE with acceptable operational
+  cost.
+- Latent scores are unstable and cannot be fused reliably.
+
+## Native Index Sketch
+
+If the gates pass, build a new generic weighted sparse index family.
+
+### First Native API
+
+```sql
+psql_bm25s_sparse_query(
+    index_name regclass,
+    dimensions integer[],
+    weights real[],
+    k integer
+)
+```
+
+### Hybrid Helper
+
+```sql
+psql_bm25s_hybrid_sparse_candidates(
+    source_name text,
+    index_name regclass,
+    dimensions integer[],
+    weights real[],
+    weight double precision,
+    candidate_k integer,
+    normalizer text
+)
+```
+
+### Initial Implementation
+
+- Exact inverted-list accumulation.
+- Non-negative weights only.
+- Impact-sorted lists later.
+- WAND/block-max pruning later.
+- Eventual maintenance compatible with current psql_bm25s worker design.
+
+## Immediate Next Work
+
+1. Inspect commons dense vector availability and export feasibility.
+2. Build the offline data export script.
+3. Train a tiny TopK SAE on one corpus sample.
+4. Encode documents and queries to sparse latent vectors.
+5. Run exact sparse retrieval in Python.
+6. Compare against BM25/vector candidates.
+7. Write a first empirical report before touching PostgreSQL internals.
+
+## Recommended First Corpus
+
+Start with arxiv.
+
+Reasons:
+
+- document-level semantics are natural;
+- current hybrid vector/BM25 behavior is already well understood;
+- query examples are easier to inspect manually;
+- failure cases are easier to classify than policy shell documents.
+
+After arxiv, run pubmed. Policy should be third because policy documents have
+more corpus-specific cleanup and chunk/document granularity complications.
+
+## Recommended First Success Report
+
+The first empirical report should answer:
+
+1. What active-dimension budget works?
+2. How much dense vector recall is retained?
+3. Which candidates are unique to SAE?
+4. Does SAE help reranker input quality?
+5. How large would the index be?
+6. Does IDF help or hurt latent sparse scoring?
+7. Is SAE promising enough to justify a SQL sidecar prototype?
+
+## Working Assumption
+
+SAE over dense embeddings is likely the fastest research path because it
+reuses our existing embedding model. The production database feature, however,
+should be a generic weighted sparse retrieval primitive. This separation keeps
+the first experiment focused without creating a model-specific database dead
+end.
