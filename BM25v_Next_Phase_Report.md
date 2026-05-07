@@ -71,11 +71,13 @@ kept mean latency within noise (`1.970ms` baseline vs `1.826ms` guarded
 BM25VU2). The remaining limitation is read-call shape: direct rows reduce
 payload work but can increase individual read calls until a batched/gather
 layout is implemented.
-The cheap batched-run follow-up is now implemented. It preserves exactness on
-SciDocs10k q5/q11/q14 and reduces read calls only slightly (`19.00` to
-`18.67`) because the tail rows are sparse. This closes the contiguous-run
-batching option and leaves offset/gather layout or physical row-order changes
-as the next real optimization lever.
+The cheap batching follow-up is now implemented. Contiguous-only batching
+preserved exactness on SciDocs10k q5/q11/q14 and reduced read calls only
+slightly (`19.00` to `18.67`) because the tail rows are sparse. Bounded-span
+batching keeps the same exactness and moves read calls to `16.33`, with
+`22.00` rows read and `3.00` overread rows. This is the best current BM25VU2
+row-format path, but it still does not beat legacy read-call count, leaving
+offset/gather layout or physical row-order changes as the next real lever.
 
 ## 1. Benchmark Contract
 

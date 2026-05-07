@@ -210,11 +210,12 @@ Medium SciDocs10k q5/q11/q14 A/B:
 Report:
 `docs/performance/reports/bm25v-tail-vector-upper-hotpath-20260506.md`.
 
-Follow-up: BM25VU2 direct row reads now batch contiguous row runs. The same
-SciDocs10k q5/q11/q14 guard stayed exact and full-oracle exact, but read-call
-count only moved from `19.00` to `18.67` because this tail is sparse. That
-closes the cheap batching step and points the next step at offset/gather layout
-or physical row-order changes.
+Follow-up: BM25VU2 direct row reads now use bounded-span batching. The same
+SciDocs10k q5/q11/q14 guard stayed exact and full-oracle exact. Contiguous-only
+batching moved read calls from `19.00` to `18.67`; bounded spans moved them to
+`16.33` with `22.00` rows read and `3.00` overread rows. That is useful, but
+still above the legacy `14.67` read calls, so the next step remains an
+offset/gather layout or physical row-order changes.
 
 ## Query Flow
 

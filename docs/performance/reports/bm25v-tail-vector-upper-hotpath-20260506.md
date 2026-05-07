@@ -68,3 +68,28 @@ load-gated on a busy local machine. The useful conclusion is that simple
 contiguous-run batching is correct but not enough for sparse BM25 tails. The
 next production path should move to an offset/gather layout, or change physical
 row order so threatened BM25 tails become more contiguous.
+
+## Bounded-Span Follow-up
+
+The next follow-up allows small guarded span reads over BM25VU2 rows. This
+trades a little overread for fewer read calls while preserving the payload guard
+against the legacy code/error range reader.
+
+Artifact:
+
+- `docs/performance/data/diagnostics/bm25v-tail-vector-upper-hotpath-20260507-scidocs-tail-vector-upper-bounded-span.json`
+
+SciDocs10k q5/q11/q14 stayed exact and full-oracle exact:
+
+| Path | Vector-upper rows read | Vector-upper overread rows | Vector-upper read calls |
+| --- | ---: | ---: | ---: |
+| Legacy code/error range reads | 29.33 | 10.33 | 14.67 |
+| Direct-row BM25VU2 | 19.00 | 0.00 | 19.00 |
+| Contiguous-run BM25VU2 | 19.00 | 0.00 | 18.67 |
+| Bounded-span BM25VU2 | 22.00 | 3.00 | 16.33 |
+
+This is the best version of the current BM25VU2 row format so far: it keeps
+payload work below the legacy path and recovers part of the read-call gap.
+It still does not beat legacy read-call count, so the next real optimization is
+a gather-oriented section or a physical layout that clusters likely BM25 tail
+proof rows more tightly.

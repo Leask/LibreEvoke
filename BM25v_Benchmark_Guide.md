@@ -2224,15 +2224,15 @@ Recommended deliverables:
      that direct row reads increased read calls from `14.67` to `19.00`, so
      the path remains experimental until a batched/gather BM25VU2 layout closes
      that gap.
-148. BM25VU2 contiguous-run batching:
-     the direct row reader now groups adjacent BM25VU2 row records into one
+148. BM25VU2 row batching:
+     the direct row reader first grouped adjacent BM25VU2 row records into one
      read. On the same SciDocs10k q5/q11/q14 guard, exactness and full-oracle
-     exactness stayed `3/3`; vector-upper read rows stayed `19.00`, overread
-     stayed `0.00`, and read calls moved from `19.00` to `18.67`. The latency
-     in this follow-up run is not comparable because the local machine was
-     load-gated under heavy background work. The structural result is enough:
-     contiguous batching is correct but the pressure tail is sparse, so the
-     next useful step is an offset/gather layout or physical row-order change.
+     exactness stayed `3/3`; read rows stayed `19.00`, overread stayed `0.00`,
+     and read calls moved from `19.00` to `18.67`. A bounded-span follow-up
+     allows small guarded overread and improves read calls to `16.33`, with
+     `22.00` rows read and `3.00` overread rows. This is better than direct
+     rows but still above the legacy `14.67` read calls. The next useful step
+     is an offset/gather layout or physical row-order change.
 
 The first benchmark should prove:
 
