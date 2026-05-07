@@ -914,6 +914,7 @@ def build_shard_forest_from_partitions(
                     segment_format.pack_tail_vector_upper_gather_metadata(
                         ordered_records,
                         tail_vector_upper_gather_order(
+                            ordered_records,
                             fused_scores_for_storage[1]
                         ),
                     )
@@ -1243,6 +1244,7 @@ def build_vector_hivf_shard_forest(
                     segment_format.pack_tail_vector_upper_gather_metadata(
                         ordered_records,
                         tail_vector_upper_gather_order(
+                            ordered_records,
                             fused_scores_for_storage[1]
                         ),
                     )
@@ -2236,12 +2238,18 @@ def fused_row_scores_for_query(
     return row_scores, bm25_upper_by_row, ranked
 
 
-def tail_vector_upper_gather_order(bm25_upper_by_row: list[float]) -> list[int]:
+def tail_vector_upper_gather_order(
+    records: list[Any],
+    bm25_upper_by_row: list[float],
+) -> list[int]:
     return [
         row
         for row, _score in sorted(
             enumerate(bm25_upper_by_row),
-            key=lambda item: (-float(item[1]), int(item[0])),
+            key=lambda item: (
+                -float(item[1]),
+                int(records[int(item[0])].doc.doc_id),
+            ),
         )
     ]
 

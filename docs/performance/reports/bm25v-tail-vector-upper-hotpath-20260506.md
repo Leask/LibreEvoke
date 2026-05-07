@@ -233,3 +233,47 @@ structural payload page reads move from `9.00` to `7.00` while preserving the
 same exactness and record-gather shape. The remaining VU3 work should focus on
 generic row-lookup fallback cases and larger datasets, not on this BM25-order
 prefetch path.
+
+## Expanded Direct-Slot Validation
+
+The expanded validation found one important correctness boundary before it was
+promoted further. SciDocs q0-q24 stayed exact with the original VU3 direct-slot
+prototype, but Quora q0 immediately exposed a tie-break mismatch: the Python
+section writer sorted equal BM25 upper-bound rows by row id, while the C BM25
+source comparator sorts equal scores by `doc_id`. The VU3 writer now uses the
+same `doc_id` tie-break as the C comparator.
+
+Artifacts after the fix:
+
+- `docs/performance/data/diagnostics/bm25v-tail-vector-upper-hotpath-20260507-scidocs-q0-q24-pagefill-docid-tie.json`
+- `docs/performance/data/diagnostics/bm25v-tail-vector-upper-hotpath-20260507-quora-q0-q24-direct-slot-docid-tie.json`
+- `docs/performance/data/diagnostics/bm25v-tail-vector-upper-hotpath-20260507-scidocs-source-aware-regression-after-vu3-pagefill.json`
+
+| Dataset / scheduler | Exact | Full-oracle exact | Mean ms | VU3 map pages | VU3 record pages | Rows decoded | Overread rows |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| SciDocs q0-q24 / tail-vector-upper | 25/25 | 25/25 | 1.909 | 0.00 | 7.96 | 23.60 | 4.00 |
+| Quora q0-q24 / tail-vector-upper | 25/25 | 25/25 | 1.808 | 0.00 | 9.36 | 29.32 | 10.20 |
+| SciDocs q5/q11/q14 / source-aware baseline | 3/3 | 3/3 | 1.924 | 0.00 | 0.00 | 29.33 | 10.33 |
+
+The source-aware baseline row verifies that non-tail schedulers still avoid the
+VU3 gather path. The direct-slot path is now correct across a second corpus
+with non-row-id document ids.
+
+## Page-Local Opportunistic Fill
+
+The latest C reader opportunistically decodes other complete VU3 records on a
+payload page that it already had to read, storing them into the vector-upper
+cache without counting them as requested cache misses. This is a conservative
+cache-local optimization: it does not change the physical format, does not read
+additional pages, and does not alter scoring semantics.
+
+The measured benefit is limited. On SciDocs q0-q24 it reduced record page reads
+from roughly `8.00` to `7.96` by helping the rare multi-batch case, while adding
+`4.00` overread rows on average. On Quora q0-q24 it preserved exactness but did
+not solve record page fanout (`9.36` record pages for `19.12` requested rows).
+
+Conclusion: page-local fill is safe and cheap enough to keep as an auxiliary
+cache behavior, but it is not the next major BM25v storage direction. The next
+real fanout reduction should be a field/term-aware proof section or compact
+proof physical section that stores only likely proof rows, instead of full
+BM25-order VU3 records.

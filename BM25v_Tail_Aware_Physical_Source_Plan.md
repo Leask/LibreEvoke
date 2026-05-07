@@ -240,6 +240,15 @@ and full-oracle exact while total vector-upper page reads moved from `9.00` to
 page fanout was the real bottleneck, and the current BM25-tail proof path no
 longer pays row-to-slot map cost.
 
+Fifth follow-up: wider validation showed that the direct slot assumption also
+requires the writer and C reader to agree on tie-breaks. The writer now uses
+`doc_id`, matching the C BM25 source comparator. SciDocs q0-q24 and Quora
+q0-q24 both remained exact and full-oracle exact after the fix. A page-local
+cache-fill reader decodes extra records from already-read VU3 pages; it is safe
+but only marginally reduces page fanout. The remaining storage target is a
+field/term-aware or compact proof section that avoids full BM25-order record
+fanout.
+
 ## Query Flow
 
 1. Run the current `source_aware_verify` seed.

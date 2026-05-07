@@ -2269,6 +2269,27 @@ Recommended deliverables:
      stayed exact/full-oracle exact in all sweeps. Total vector-upper page
      reads dropped from `9.00` to `7.00`: `0.00` map pages plus `7.00` record
      pages, with `19.00` requested rows and `0.00` overread rows.
+153. BM25VU3 direct-slot tie-break hardening:
+     wider validation exposed that direct slots are only safe when the VU3
+     writer and the C BM25 source comparator use the same total order. SciDocs
+     q0-q24 passed before this was visible, but Quora q0 caught the mismatch:
+     equal BM25 upper-bound rows were sorted by row id in Python and by
+     `doc_id` in C. The writer now uses `doc_id` as the tie-break. After the
+     fix, Quora q0-q24 stayed `25/25` exact and full-oracle exact.
+154. VU3 page-local opportunistic fill:
+     the VU3 record reader now decodes other complete records from a payload
+     page it already had to read and stores them in the vector-upper cache.
+     This preserves semantics and reads no extra pages. The measured structural
+     win is small: SciDocs q0-q24 record page reads moved from about `8.00` to
+     `7.96`, with `4.00` overread rows. Quora q0-q24 stayed exact but still
+     needed `9.36` record pages. This confirms page-local fill is an auxiliary
+     cache behavior, not the next main physical layout.
+155. Current post-VU3 fanout direction:
+     row-to-slot map cost is closed on the BM25-tail hot path, and direct-slot
+     correctness now holds across SciDocs and Quora. The remaining bottleneck
+     is record page fanout. The next useful design should be field/term-aware
+     or compact proof physical storage that avoids storing full BM25-order VU3
+     records for rows that are unlikely to be requested.
 
 The first benchmark should prove:
 

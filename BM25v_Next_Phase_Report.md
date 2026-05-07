@@ -98,6 +98,14 @@ The 3-sweep SciDocs10k q5/q11/q14 repeat stayed exact/full-oracle exact and
 reduced total vector-upper page reads from `9.00` to `7.00` by removing the
 `2.00` map page reads. Record page reads remain `7.00`, rows remain `19.00`,
 and overread remains `0.00`.
+Expanded validation then found and fixed a direct-slot ordering edge: VU3 must
+use the same `doc_id` tie-break as the C BM25 source comparator. With that fix,
+SciDocs q0-q24 and Quora q0-q24 both stayed `25/25` exact and full-oracle
+exact. A page-local VU3 cache-fill follow-up is safe but only marginally helps
+record fanout: SciDocs q0-q24 moved record pages from about `8.00` to `7.96`,
+while Quora still needed `9.36` record pages. This means the next real storage
+step is no longer row-to-slot mapping; it is a compact proof or field/term-aware
+physical section that reduces full-record page fanout.
 
 ## 1. Benchmark Contract
 
