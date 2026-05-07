@@ -240,6 +240,34 @@ Build-time trend highlights:
   both query faster than the competing PostgreSQL plugins, and both
   build cheaper than upstream across the full suite.
 
+## Index Size Matrix
+
+The matrix also records PostgreSQL index relation size as `build_bytes`.
+The upstream Python `bm25s` path is omitted here because it is not a
+PostgreSQL index relation and does not report an equivalent byte count.
+
+| Dataset | Docs | `psql_bm25s ids` size | `psql_bm25s text[]` size | `pg_search` size | `vchord_bm25` size |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `nfcorpus` | 3,633 | 4.60 MiB | 4.80 MiB | 4.98 MiB | 165.37 MiB |
+| `scifact` | 5,183 | 6.09 MiB | 6.35 MiB | 5.70 MiB | 227.52 MiB |
+| `arguana` | 8,674 | 8.51 MiB | 8.73 MiB | 6.43 MiB | 205.01 MiB |
+| `scidocs` | 25,657 | 24.81 MiB | 25.43 MiB | 19.67 MiB | 510.23 MiB |
+| `fiqa` | 57,638 | 42.96 MiB | 43.62 MiB | 25.55 MiB | 533.44 MiB |
+| `trec-covid` | 171,332 | 151.95 MiB | 153.91 MiB | 77.53 MiB | 1.49 GiB |
+| `webis-touche2020` | 382,545 | 484.02 MiB | 488.45 MiB | 290.91 MiB | 3.02 GiB |
+| `cqadupstack` | 457,199 | 323.90 MiB | 334.80 MiB | 204.12 MiB | 6.92 GiB |
+| `quora` | 522,931 | 52.29 MiB | 52.95 MiB | 28.55 MiB | 602.66 MiB |
+| `nq` | 2,681,468 | 1.34 GiB | 1.35 GiB | 725.37 MiB | 7.75 GiB |
+| `dbpedia-entity` | 4,635,922 | 1.50 GiB | 1.54 GiB | 1022.44 MiB | 22.13 GiB |
+| `hotpotqa` | 5,233,329 | 1.56 GiB | 1.59 GiB | 1.11 GiB | 20.70 GiB |
+| `fever` | 5,416,568 | 2.66 GiB | 2.69 GiB | 1.70 GiB | 25.47 GiB |
+| `climate-fever` | 5,416,593 | 2.66 GiB | 2.69 GiB | 1.70 GiB | 25.47 GiB |
+| `msmarco` | 8,841,823 | 2.98 GiB | 3.00 GiB | 1.65 GiB | 12.59 GiB |
+
+## Index Size Trend
+
+![Index size vs dataset scale](reports/pg18-index-size-vs-dataset-scale-2026-04-02.svg)
+
 ## Readout
 
 - `psql_bm25s ids` is the strongest current PostgreSQL path. It beats
