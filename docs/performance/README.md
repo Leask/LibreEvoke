@@ -282,7 +282,13 @@ The local machine had all five comparison engines available for this
 relevance run: upstream Python `bm25s`, `psql_bm25s ids`,
 `psql_bm25s text[]`, `pg_search`, and `vchord_bm25`.
 
-![Quality metrics vs dataset scale](reports/pg18-quality-vs-dataset-scale-2026-05-06.svg)
+The primary chart is a delta heatmap rather than a dataset-scale line
+chart. Each cell is `engine metric - upstream Python bm25s`, which makes
+small correctness differences and per-dataset outliers easier to inspect
+without implying that relevance should move monotonically with corpus
+size.
+
+![Quality delta heatmap](reports/pg18-quality-delta-heatmap-2026-05-06.svg)
 
 | Dataset | Docs | Eval queries | Engine | NDCG@10 | MAP@100 | Recall@100 | Precision@10 |
 | --- | ---: | ---: | --- | ---: | ---: | ---: | ---: |
