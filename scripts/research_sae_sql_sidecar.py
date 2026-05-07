@@ -32,6 +32,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--qrels', type=Path)
     parser.add_argument('--output-dir', type=Path, required=True)
     parser.add_argument('--top-k', type=int, default=100)
+    parser.add_argument('--score-mode', default='idf_dot')
     parser.add_argument('--reset', action='store_true')
     return parser.parse_args()
 
@@ -88,16 +89,28 @@ def load_records(
     schema: str,
     run_id: str,
     doc_latents_path: Path,
+    score_mode: str,
 ) -> dict[str, Any]:
+    if score_mode not in {
+        'dot',
+        'idf_dot',
+        'normalized_dot',
+        'normalized_idf_dot',
+    }:
+        raise ValueError(f'Unsupported score mode: {score_mode}')
     docs = load_latent_records(doc_latents_path)
     idf = compute_idf(docs)
     doc_freq: dict[int, int] = {}
     posting_rows: list[tuple[str, int, str, float]] = []
     for doc in docs:
+        norm = doc.norm or 1.0
         for dim in set(doc.dimensions):
             doc_freq[dim] = doc_freq.get(dim, 0) + 1
         for dim, weight in zip(doc.dimensions, doc.weights):
-            posting_rows.append((run_id, dim, doc.record_id, weight))
+            adjusted = weight
+            if score_mode in {'normalized_dot', 'normalized_idf_dot'}:
+                adjusted = adjusted / norm
+            posting_rows.append((run_id, dim, doc.record_id, adjusted))
 
     cur.execute(
         sql.SQL(
@@ -138,6 +151,7 @@ def load_records(
         'documents': len(docs),
         'postings': len(posting_rows),
         'dimensions': len(idf),
+        'score_mode': score_mode,
     }
 
 
@@ -148,7 +162,15 @@ def query_sql_rankings(
     run_id: str,
     query_latents_path: Path,
     top_k: int,
+    score_mode: str,
 ) -> dict[str, list[tuple[str, float]]]:
+    if score_mode in {'idf_dot', 'normalized_idf_dot'}:
+        idf_expr = sql.SQL('s.idf')
+    elif score_mode in {'dot', 'normalized_dot'}:
+        idf_expr = sql.SQL('1.0::real')
+    else:
+        raise ValueError(f'Unsupported score mode: {score_mode}')
+
     query = sql.SQL(
         """
         WITH query_dims AS (
@@ -161,7 +183,7 @@ def query_sql_rankings(
         candidate_scores AS (
             SELECT
                 p.document_id,
-                SUM(q.query_weight * p.weight * s.idf)::real AS score
+                SUM(q.query_weight * p.weight * {})::real AS score
             FROM query_dims AS q
             JOIN {}.sparse_latent_postings AS p
               ON p.run_id = %s
@@ -176,7 +198,7 @@ def query_sql_rankings(
         ORDER BY score DESC, document_id
         LIMIT %s
         """
-    ).format(sql.Identifier(schema), sql.Identifier(schema))
+    ).format(idf_expr, sql.Identifier(schema), sql.Identifier(schema))
 
     rankings: dict[str, list[tuple[str, float]]] = {}
     for latent in load_latent_records(query_latents_path):
@@ -202,6 +224,7 @@ def main() -> None:
                 schema=args.schema,
                 run_id=args.run_id,
                 doc_latents_path=args.doc_latents,
+                score_mode=args.score_mode,
             )
             rankings = query_sql_rankings(
                 cur,
@@ -209,6 +232,7 @@ def main() -> None:
                 run_id=args.run_id,
                 query_latents_path=args.query_latents,
                 top_k=args.top_k,
+                score_mode=args.score_mode,
             )
             conn.commit()
 

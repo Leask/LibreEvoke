@@ -670,3 +670,50 @@ Conclusion: SAE is not strong enough as a standalone retriever yet, but it is
 non-duplicative enough to justify the next hybrid-contribution experiment. Do
 not start native index work until the hybrid experiment shows unique relevant
 candidate gain at practical candidate budgets.
+
+## Snowflake MPS Prototype
+
+The first larger local-Mac prototype is recorded in
+`sae-snowflake-mps-prototype-report.md`.
+
+Configuration:
+
+- input dense model: `Snowflake/snowflake-arctic-embed-m-v2.0`
+- input dimension used by research data: `256`
+- SAE latent dimensions: `8192`
+- active dimensions per record: `32`
+- score mode: `normalized_idf_dot`
+- training device: `mps`
+- epochs: `20`
+
+Result on the same SciFact sample:
+
+- SAE `Recall@20`: `0.925`
+- SAE `Recall@100`: `0.975`
+- SQL sidecar parity: exact match with offline SAE metrics
+- postings: `12800` for `400` documents
+- unique latent dimensions with postings: `1362`
+
+The new hybrid evaluator is implemented as:
+
+```text
+scripts/research_sae_hybrid_eval.py
+```
+
+Equal-weight `BM25 + SAE` matched `dense + BM25` recall and improved MRR on the
+small SciFact slice:
+
+- `dense + BM25` MRR@20: `0.9225`
+- `BM25 + SAE` MRR@20: `0.9297`
+
+Three-way equal fusion was worse, so the next default for SAE as an auxiliary
+signal should be conservative:
+
+```text
+dense_weight = 1.0
+bm25_weight = 1.0
+sae_weight = 0.10
+```
+
+This is promising enough to continue the vectorless `BM25 + SAE` experiment,
+but not enough to remove dense vector retrieval from the production design.
