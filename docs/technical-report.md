@@ -1,4 +1,4 @@
-# psql_bm25s Technical Report (Draft)
+# psql_bm25s Technical Report
 
 Date: 2026-04-02
 Status: Draft
