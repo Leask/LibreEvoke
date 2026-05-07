@@ -52,6 +52,15 @@ with no fallback. This is still a projection/layout checkpoint: current
 query-dependent vector-upper code/error inputs. The next engineering step is
 to design that scheduler-ready payload for the same guarded tail rows.
 
+Latest `BM25VU2` vector-upper input probe:
+[docs/performance/reports/bm25v-tail-vector-upper-probe-20260506.md](docs/performance/reports/bm25v-tail-vector-upper-probe-20260506.md).
+`BM25VU2` stores direct row projection of quantized code bytes plus row error,
+so the C reader can compute the same query-dependent vector upper bound as
+the hot proof path. The medium probe stayed exact/full-oracle exact and
+covered all reconstructed tail rows. It accepted 5 of 6 queries and fell back
+on one contiguous-tail query where payload bytes would be slightly worse. This
+supports a guarded C scheduler experiment, not unconditional replacement.
+
 ## 1. Benchmark Contract
 
 The source-union benchmark contract is now executable through:

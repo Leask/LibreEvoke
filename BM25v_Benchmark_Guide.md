@@ -2198,6 +2198,21 @@ Recommended deliverables:
      path needs query-dependent vector-upper code/error inputs. The next
      implementation step is vector-upper payload design for the same tail-row
      guard.
+146. `BM25VU2` vector-upper input checkpoint:
+     `scripts/bm25v_segment_format.py` now writes a diagnostic `BM25VU2`
+     section with direct row projection of `(row_id, error, flags, code)`.
+     `scripts/bm25v_tail_vector_upper_diag.c` reads that section and computes
+     the same query-dependent vector upper bound shape used by the PostgreSQL
+     hot proof path. `scripts/analyze_bm25v_tail_vector_upper_probe.py`
+     evaluated the kept SciDocs10k-trunc1536 q5/q11/q14 and Quora5k
+     q5/q11/q14 artifacts. The report is recorded in
+     `docs/performance/reports/bm25v-tail-vector-upper-probe-20260506.md`.
+     The six-query run stayed exact/full-oracle exact and covered every
+     reconstructed tail row. The guard accepted 5/6 queries, fell back on one
+     contiguous-tail query, and reported total row-read gain `1.593x` plus
+     total payload-byte gain `1.574x`. This proves a guarded scheduler probe
+     is worth implementing, but also proves the source must stay optional:
+     unconditional use would regress at least the contiguous-tail case.
 
 The first benchmark should prove:
 

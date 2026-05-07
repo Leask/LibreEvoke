@@ -138,3 +138,11 @@ proof path, because that path needs query-dependent vector-upper code/error
 inputs and the current `BM25VU1` payload stores lexical upper values. The
 scheduler remains unchanged until a scheduler-ready vector-upper payload is
 designed and validated against the same medium guard.
+
+That vector-upper input checkpoint is now recorded in
+[docs/performance/reports/bm25v-tail-vector-upper-probe-20260506.md](docs/performance/reports/bm25v-tail-vector-upper-probe-20260506.md).
+`BM25VU2` can compute the true query-dependent vector upper from direct
+code/error rows and preserved exactness on the same six-query medium run. The
+guard accepted 5/6 queries and fell back once, so the next boundary is a
+guarded scheduler experiment with strict fallback, not unconditional source
+replacement.

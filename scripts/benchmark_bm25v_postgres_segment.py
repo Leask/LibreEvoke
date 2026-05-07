@@ -780,6 +780,7 @@ def build_shard_forest_from_partitions(
     field_term_block_stream_metadata = b''
     tail_compact_metadata = b''
     tail_aware_proof_metadata = b''
+    tail_vector_upper_metadata = b''
     score_table_metadata = b''
     vector_pq_metadata = b''
     full_vector_metadata = b''
@@ -879,6 +880,26 @@ def build_shard_forest_from_partitions(
             layout_payload['tail_aware_proof_metadata_bytes'] = (
                 tail_aware_summary['bytes']
             )
+            tail_vector_upper_metadata = (
+                segment_format.pack_tail_vector_upper_metadata(
+                    ordered_records,
+                )
+            )
+            tail_vector_upper_summary = (
+                segment_format.read_tail_vector_upper_metadata_summary_from_blob(
+                    tail_vector_upper_metadata,
+                    0,
+                    len(tail_vector_upper_metadata),
+                    len(ordered_records),
+                    dimensions,
+                )
+            )
+            layout_payload['tail_vector_upper_metadata_bytes'] = (
+                tail_vector_upper_summary['bytes']
+            )
+            layout_payload['tail_vector_upper_row_record_bytes'] = (
+                tail_vector_upper_summary['row_record_bytes']
+            )
             if score_query is not None:
                 layout_payload['field_term_block_query_metadata'] = (
                     field_term_block_query_metadata_summary(
@@ -939,6 +960,7 @@ def build_shard_forest_from_partitions(
         field_term_block_stream_metadata=field_term_block_stream_metadata,
         tail_compact_metadata=tail_compact_metadata,
         tail_aware_proof_metadata=tail_aware_proof_metadata,
+        tail_vector_upper_metadata=tail_vector_upper_metadata,
         score_table_metadata=score_table_metadata,
         vector_pq_metadata=vector_pq_metadata,
         full_vector_metadata=full_vector_metadata,
@@ -1058,6 +1080,7 @@ def build_vector_hivf_shard_forest(
     field_term_block_stream_metadata = b''
     tail_compact_metadata = b''
     tail_aware_proof_metadata = b''
+    tail_vector_upper_metadata = b''
     score_table_metadata = b''
     vector_pq_metadata = b''
     full_vector_metadata = b''
@@ -1157,6 +1180,26 @@ def build_vector_hivf_shard_forest(
             layout_metadata['tail_aware_proof_metadata_bytes'] = (
                 tail_aware_summary['bytes']
             )
+            tail_vector_upper_metadata = (
+                segment_format.pack_tail_vector_upper_metadata(
+                    ordered_records,
+                )
+            )
+            tail_vector_upper_summary = (
+                segment_format.read_tail_vector_upper_metadata_summary_from_blob(
+                    tail_vector_upper_metadata,
+                    0,
+                    len(tail_vector_upper_metadata),
+                    len(ordered_records),
+                    dimensions,
+                )
+            )
+            layout_metadata['tail_vector_upper_metadata_bytes'] = (
+                tail_vector_upper_summary['bytes']
+            )
+            layout_metadata['tail_vector_upper_row_record_bytes'] = (
+                tail_vector_upper_summary['row_record_bytes']
+            )
             if score_query is not None:
                 layout_metadata['field_term_block_query_metadata'] = (
                     field_term_block_query_metadata_summary(
@@ -1217,6 +1260,7 @@ def build_vector_hivf_shard_forest(
         field_term_block_stream_metadata=field_term_block_stream_metadata,
         tail_compact_metadata=tail_compact_metadata,
         tail_aware_proof_metadata=tail_aware_proof_metadata,
+        tail_vector_upper_metadata=tail_vector_upper_metadata,
         score_table_metadata=score_table_metadata,
         vector_pq_metadata=vector_pq_metadata,
         full_vector_metadata=full_vector_metadata,
@@ -3546,6 +3590,9 @@ def run_sql(
     tail_aware_proof_summary = shard_forest_summary.get(
         'tail_aware_proof_metadata'
     )
+    tail_vector_upper_summary = shard_forest_summary.get(
+        'tail_vector_upper_metadata'
+    )
     field_term_block_query_summary = (
         (shard_forest_summary.get('layout_metadata') or {}).get(
             'field_term_block_query_metadata'
@@ -4297,6 +4344,7 @@ def run_sql(
             ),
             'tail_compact_metadata': tail_compact_summary,
             'tail_aware_proof_metadata': tail_aware_proof_summary,
+            'tail_vector_upper_metadata': tail_vector_upper_summary,
             'field_term_block_stream_query_metadata': (
                 field_term_block_stream_query_summary
             ),

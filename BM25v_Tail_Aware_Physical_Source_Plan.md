@@ -1,8 +1,8 @@
 # BM25v Tail-Aware Physical Source Plan
 
-Status: `BM25VU1` segment-format, diagnostic reader, medium artifact
-read-work validation, and diagnostic guarded-probe simulation complete;
-vector-upper payload design is the next target
+Status: `BM25VU1` row projection and `BM25VU2` vector-upper input projection
+are implemented as diagnostic segment sources; medium guarded probe shows
+`BM25VU2` is useful only behind a per-query fallback guard
 
 Branch: `bm25v`
 
@@ -17,6 +17,9 @@ Latest medium read-work checkpoint:
 
 Latest projection-guard checkpoint:
 [docs/performance/reports/bm25v-tail-aware-guarded-probe-20260506.md](docs/performance/reports/bm25v-tail-aware-guarded-probe-20260506.md).
+
+Latest vector-upper payload checkpoint:
+[docs/performance/reports/bm25v-tail-vector-upper-probe-20260506.md](docs/performance/reports/bm25v-tail-vector-upper-probe-20260506.md).
 
 ## Problem
 
@@ -116,6 +119,69 @@ V1 format:
   with block ids reported as a batching/prioritization diagnostic;
 - correctness role: batching/proof material only, never a standalone absence
   certificate.
+
+## Vector-Upper Payload Checkpoint, 2026-05-06
+
+`BM25VU1` proved the row-window projection shape, but it only stores
+lexical-upper payloads. The hot source-aware proof path still needs
+query-dependent vector-upper inputs: quantized code bytes, scalar
+quantization error, segment mins, and segment steps.
+
+This phase adds a diagnostic `BM25VU2` section:
+
+- section magic: `BM25VU2`;
+- fixed direct row projection: `(row_id u64, error f32, flags u32, code
+  bytes)`;
+- one canonical record per source row;
+- the C reader computes `l2_code(code, mins, steps, query)`, subtracts the
+  row error, clamps at zero, and applies the same fixed L2 normalization as
+  the PostgreSQL hot path;
+- it is a scheduler-ready input shape, not a query-result cache.
+
+Implementation artifacts:
+
+- packer, validator, summary, and row projection helpers in
+  `scripts/bm25v_segment_format.py`;
+- C diagnostic reader:
+  `scripts/bm25v_tail_vector_upper_diag.c`;
+- Python/C smoke:
+  `scripts/test_bm25v_tail_vector_upper_diag.py`;
+- medium analyzer:
+  `scripts/analyze_bm25v_tail_vector_upper_probe.py`;
+- JSON artifact:
+  `docs/performance/data/diagnostics/bm25v-tail-vector-upper-probe-20260506-current.json`;
+- report:
+  `docs/performance/reports/bm25v-tail-vector-upper-probe-20260506.md`.
+
+Medium result on SciDocs10k-trunc1536 q5/q11/q14 and Quora5k q5/q11/q14:
+
+| Metric | Result |
+| --- | ---: |
+| Queries | 6 |
+| Exact/full-oracle exact | 6 / 6 |
+| Complete tail-row coverage | 6 / 6 |
+| Guard use / fallback | 5 / 1 |
+| Total row-read gain | 1.593x |
+| Total vector payload-byte gain estimate | 1.574x |
+
+The single fallback is important. Quora q14 already has contiguous vector
+upper rows, so `BM25VU2` saves no rows and its per-row header makes payload
+bytes slightly worse (`0.988x`). The correct scheduler behavior is therefore
+guarded selection:
+
+1. require exact/full-oracle exact guard status in the benchmark harness;
+2. require a present and validated `BM25VU2` section;
+3. require complete reconstructed tail-row coverage;
+4. require positive row-read and payload-byte gain;
+5. otherwise use the existing `source_aware_verify` proof path.
+
+This checkpoint answers the previous design gap: `BM25VU2` can replace the
+query-dependent vector-upper input reads when the guard accepts it. It does
+not yet justify unconditional hot-path integration, and the current format
+duplicates code/error payload for every row. The next production design should
+either make the C scheduler consume this source behind the guard or reduce the
+storage overhead with an offset/gather layout before making it a default
+section.
 
 ## Query Flow
 
