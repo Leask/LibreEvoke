@@ -191,3 +191,45 @@ clustered records. That still beats the legacy 14.67 logical spans and the
 BM25VU2 page-gather 20.33 page reads while preserving exactness. The next
 layout decision should focus on reducing the map overhead with compression or a
 block-local map, not on another row-record gather variant.
+
+## VU3 Direct-Slot Map Bypass
+
+The next follow-up changes `BM25VU3` from a pure row-to-slot lookup path into a
+direct-slot path for the BM25 tail prefetch case. The scheduler is already
+iterating `bm25_order`, and the VU3 physical record order is the same
+BM25-tail order, so the prefetch batch can pass the source-order slot directly
+to the clustered record gather reader. The row-to-slot map remains present as a
+fallback for generic row lookups, but this hot path no longer reads map pages.
+
+The segment format also advances the VU3 metadata version to `2`. The map slot
+width is now adaptive (`2`, `4`, or `8` bytes), but records keep the same
+canonical offset as the old dense-u64 map layout. This preserves record page
+clustering; an intermediate pure slot-width layout that shifted `records_offset`
+made the record gather worse and was not promoted.
+
+Artifacts:
+
+- `docs/performance/data/diagnostics/bm25v-tail-vector-upper-hotpath-20260507-scidocs-tail-vector-upper-gather-vu3-direct-slot-repeat1.json`
+- `docs/performance/data/diagnostics/bm25v-tail-vector-upper-hotpath-20260507-scidocs-tail-vector-upper-gather-vu3-direct-slot-repeat2.json`
+- `docs/performance/data/diagnostics/bm25v-tail-vector-upper-hotpath-20260507-scidocs-tail-vector-upper-gather-vu3-direct-slot-repeat3.json`
+- `docs/performance/data/diagnostics/bm25v-tail-vector-upper-hotpath-20260507-scidocs-tail-vector-upper-gather-vu3-direct-slot-repeat-summary.json`
+
+SciDocs10k q5/q11/q14, 5 repeats per query, 3 independent sweeps, load-gated at
+`load1 <= 35`:
+
+| Metric | Mean across sweeps | Median | Min | Max |
+| --- | ---: | ---: | ---: | ---: |
+| Exact / full-oracle exact | 3/3 sweeps | 3/3 | 3/3 | 3/3 |
+| Mean latency | 2.112ms | 1.869ms | 1.808ms | 2.658ms |
+| Vector-upper total page reads | 7.00 | 7.00 | 7.00 | 7.00 |
+| VU3 map page reads | 0.00 | 0.00 | 0.00 | 0.00 |
+| VU3 record page reads | 7.00 | 7.00 | 7.00 | 7.00 |
+| Vector-upper rows read | 19.00 | 19.00 | 19.00 | 19.00 |
+| Vector-upper overread rows | 0.00 | 0.00 | 0.00 | 0.00 |
+| Vector-upper prefetch time | 0.009ms | 0.010ms | 0.008ms | 0.010ms |
+
+This closes the row-to-slot map cost on the current BM25-tail hot path:
+structural payload page reads move from `9.00` to `7.00` while preserving the
+same exactness and record-gather shape. The remaining VU3 work should focus on
+generic row-lookup fallback cases and larger datasets, not on this BM25-order
+prefetch path.

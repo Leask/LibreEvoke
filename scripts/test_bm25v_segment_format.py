@@ -800,8 +800,17 @@ def test_segment_header_roundtrip_with_tail_vector_upper_gather_metadata(
             'section directory should include gather vector-upper metadata',
         )
         assert_true(
-            vector_upper['format'] == 'bm25v_tail_vector_upper_gather_v1',
+            vector_upper['format'] == 'bm25v_tail_vector_upper_gather_v2',
             'tail vector-upper gather format',
+        )
+        assert_true(vector_upper['map_slot_bytes'] == 2, 'gather slot width')
+        assert_true(
+            vector_upper['row_to_slot_bytes_total'] == 6,
+            'compressed gather map bytes',
+        )
+        assert_true(
+            vector_upper['row_to_slot_padding_bytes'] == 18,
+            'record offset preserves dense-map placement',
         )
         assert_true(vector_upper['row_count'] == 3, 'gather row count')
         assert_true(vector_upper['record_count'] == 3, 'gather record count')

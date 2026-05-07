@@ -124,7 +124,7 @@ PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_source_union_explain);
 #define PSQL_BM25S_BM25V_TAIL_VECTOR_UPPER_ROW_VALID UINT32_C(1)
 #define PSQL_BM25S_BM25V_TAIL_VECTOR_UPPER_GATHER_MAGIC "BM25VU3"
 #define PSQL_BM25S_BM25V_TAIL_VECTOR_UPPER_GATHER_HEADER_BYTES UINT32_C(100)
-#define PSQL_BM25S_BM25V_TAIL_VECTOR_UPPER_GATHER_VERSION UINT32_C(1)
+#define PSQL_BM25S_BM25V_TAIL_VECTOR_UPPER_GATHER_VERSION UINT32_C(2)
 #define PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_STREAM_MAGIC "BM25VC1"
 #define PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_STREAM_HEADER_BYTES UINT32_C(112)
 #define PSQL_BM25S_BM25V_FIELD_TERM_BLOCK_STREAM_LABEL_BYTES UINT32_C(40)
@@ -646,6 +646,7 @@ typedef struct psql_bm25s_bm25v_score_source
     uint32_t dimensions;
     uint32_t code_bytes_per_record;
     uint32_t tail_vector_upper_row_record_bytes;
+    uint32_t tail_vector_upper_gather_map_slot_bytes;
     uint32_t tail_vector_upper_gather_row_record_bytes;
     bool has_full_vectors;
     bool has_tail_vector_upper;
@@ -822,6 +823,19 @@ psql_bm25s_bm25v_row_set_seen_or_insert(
 );
 
 static void
+psql_bm25s_bm25v_prefetch_vector_upper_gather_slot_rows(
+    psql_bm25s_bm25v_score_source *score_source,
+    uint64_t *rows,
+    uint64_t *slots,
+    uint64_t row_count,
+    psql_bm25s_bm25v_row_float_cache *vector_upper_cache,
+    uint64_t *vector_upper_cache_hits,
+    uint64_t *vector_upper_cache_misses,
+    psql_bm25s_bm25v_row_upper_prefetch_stats *stats,
+    bool collect_timing
+);
+
+static void
 psql_bm25s_bm25v_prefetch_vector_upper_rows(
     psql_bm25s_bm25v_score_source *score_source,
     uint64_t *rows,
@@ -953,6 +967,10 @@ static void psql_bm25s_bm25v_free_fused_shards(
     uint64_t shard_count
 );
 
+static uint32_t psql_bm25s_bm25v_tail_vector_upper_gather_slot_bytes(
+    uint64_t row_count
+);
+
 static bool psql_bm25s_bm25v_label_matches(
     const char *label,
     size_t label_len,
@@ -967,6 +985,13 @@ psql_bm25s_bm25v_read_u32_le(const uint8_t *ptr)
         (((uint32_t) ptr[1]) << 8) |
         (((uint32_t) ptr[2]) << 16) |
         (((uint32_t) ptr[3]) << 24);
+}
+
+static uint16_t
+psql_bm25s_bm25v_read_u16_le(const uint8_t *ptr)
+{
+    return ((uint16_t) ptr[0]) |
+        (uint16_t) (((uint16_t) ptr[1]) << 8);
 }
 
 static uint64_t
@@ -8923,6 +8948,7 @@ psql_bm25s_bm25v_score_source_try_init_tail_vector_upper_gather(
 {
     uint64_t section_global_offset;
     uint64_t section_bytes;
+    uint32_t map_slot_bytes;
     uint64_t record_count;
     uint64_t row_count;
     uint64_t row_to_slot_offset;
@@ -8930,6 +8956,8 @@ psql_bm25s_bm25v_score_source_try_init_tail_vector_upper_gather(
     uint64_t total_bytes;
     uint64_t record_bytes;
     uint64_t map_bytes;
+    uint64_t dense_map_bytes;
+    uint64_t map_end;
     uint64_t records_bytes;
     uint64_t expected_records_offset;
     uint64_t records_end;
@@ -8960,6 +8988,7 @@ psql_bm25s_bm25v_score_source_try_init_tail_vector_upper_gather(
         header
     );
     record_bytes = (uint64_t) psql_bm25s_bm25v_read_u32_le(header + 16);
+    map_slot_bytes = psql_bm25s_bm25v_read_u32_le(header + 32);
     row_count = psql_bm25s_bm25v_read_u64_le(header + 36);
     record_count = psql_bm25s_bm25v_read_u64_le(header + 44);
     row_to_slot_offset = psql_bm25s_bm25v_read_u64_le(header + 52);
@@ -8976,7 +9005,6 @@ psql_bm25s_bm25v_score_source_try_init_tail_vector_upper_gather(
         psql_bm25s_bm25v_read_u32_le(header + 24) !=
             segment->code_bytes_per_record ||
         psql_bm25s_bm25v_read_u32_le(header + 28) != segment->dimensions ||
-        psql_bm25s_bm25v_read_u32_le(header + 32) != 0 ||
         row_count != segment->base_records ||
         record_count != segment->base_records)
     {
@@ -8987,12 +9015,23 @@ psql_bm25s_bm25v_score_source_try_init_tail_vector_upper_gather(
             segment->code_bytes_per_record ||
         row_to_slot_offset !=
             PSQL_BM25S_BM25V_TAIL_VECTOR_UPPER_GATHER_HEADER_BYTES ||
+        map_slot_bytes !=
+            psql_bm25s_bm25v_tail_vector_upper_gather_slot_bytes(row_count) ||
         total_bytes != section_bytes ||
-        !psql_bm25s_bm25v_mul_u64(row_count, sizeof(uint64_t), &map_bytes) ||
+        !psql_bm25s_bm25v_mul_u64(row_count, map_slot_bytes, &map_bytes) ||
         !psql_bm25s_bm25v_add_u64(
             row_to_slot_offset,
             map_bytes,
+            &map_end) ||
+        !psql_bm25s_bm25v_mul_u64(
+            row_count,
+            sizeof(uint64_t),
+            &dense_map_bytes) ||
+        !psql_bm25s_bm25v_add_u64(
+            row_to_slot_offset,
+            dense_map_bytes,
             &expected_records_offset) ||
+        records_offset < map_end ||
         records_offset != expected_records_offset ||
         !psql_bm25s_bm25v_mul_u64(record_count, record_bytes,
             &records_bytes) ||
@@ -9014,6 +9053,7 @@ psql_bm25s_bm25v_score_source_try_init_tail_vector_upper_gather(
     {
         ereport(ERROR, (errmsg("non-canonical BM25VU3 vector-upper layout")));
     }
+    source->tail_vector_upper_gather_map_slot_bytes = map_slot_bytes;
     source->tail_vector_upper_gather_row_record_bytes =
         (uint32_t) record_bytes;
     source->has_tail_vector_upper_gather = true;
@@ -11138,7 +11178,10 @@ psql_bm25s_bm25v_tail_vector_upper_gather_map_offset(
     uint64_t row_bytes;
 
     if (row >= source->score_count ||
-        !psql_bm25s_bm25v_mul_u64(row, sizeof(uint64_t), &row_bytes) ||
+        !psql_bm25s_bm25v_mul_u64(
+            row,
+            source->tail_vector_upper_gather_map_slot_bytes,
+            &row_bytes) ||
         !psql_bm25s_bm25v_add_u64(
             source->tail_vector_upper_gather_map_global_offset,
             row_bytes,
@@ -11147,6 +11190,40 @@ psql_bm25s_bm25v_tail_vector_upper_gather_map_offset(
         return false;
     }
     return true;
+}
+
+static uint32_t
+psql_bm25s_bm25v_tail_vector_upper_gather_slot_bytes(uint64_t row_count)
+{
+    if (row_count <= (UINT64_C(1) << 16))
+    {
+        return 2;
+    }
+    if (row_count <= (UINT64_C(1) << 32))
+    {
+        return 4;
+    }
+    return 8;
+}
+
+static uint64_t
+psql_bm25s_bm25v_tail_vector_upper_gather_read_slot(
+    const psql_bm25s_bm25v_score_source *source,
+    const uint8_t *ptr
+)
+{
+    switch (source->tail_vector_upper_gather_map_slot_bytes)
+    {
+        case 2:
+            return psql_bm25s_bm25v_read_u16_le(ptr);
+        case 4:
+            return psql_bm25s_bm25v_read_u32_le(ptr);
+        case 8:
+            return psql_bm25s_bm25v_read_u64_le(ptr);
+        default:
+            ereport(ERROR, (errmsg("unsupported BM25VU3 map slot width")));
+            return 0;
+    }
 }
 
 static bool
@@ -11183,6 +11260,7 @@ psql_bm25s_bm25v_load_tail_vector_upper_gather_slots(
 )
 {
     Size payload_capacity = psql_bm25s_bm25v_payload_capacity();
+    uint32_t slot_bytes = source->tail_vector_upper_gather_map_slot_bytes;
     uint64_t start = 0;
 
     while (start < row_count)
@@ -11209,23 +11287,25 @@ psql_bm25s_bm25v_load_tail_vector_upper_gather_slots(
         {
             ereport(ERROR, (errmsg("BM25VU3 row-to-slot map page is invalid")));
         }
-        if ((first_offset % payload_capacity) + sizeof(uint64_t) >
-                payload_capacity)
+        if ((first_offset % payload_capacity) + slot_bytes > payload_capacity)
         {
-            uint8_t slot_bytes[sizeof(uint64_t)];
+            uint8_t slot_data[sizeof(uint64_t)];
             uint64_t slot;
             uint64_t spanned_pages =
-                ((first_offset + sizeof(uint64_t) - 1) / payload_capacity) -
+                ((first_offset + slot_bytes - 1) / payload_capacity) -
                 first_page_u64 + 1;
 
             psql_bm25s_bm25v_read_index_range(
                 source->indexRelation,
                 source->directory,
                 first_offset,
-                sizeof(slot_bytes),
-                slot_bytes
+                slot_bytes,
+                slot_data
             );
-            slot = psql_bm25s_bm25v_read_u64_le(slot_bytes);
+            slot = psql_bm25s_bm25v_tail_vector_upper_gather_read_slot(
+                source,
+                slot_data
+            );
             if (slot >= source->score_count)
             {
                 ereport(ERROR, (errmsg("BM25VU3 row-to-slot map is corrupt")));
@@ -11249,7 +11329,7 @@ psql_bm25s_bm25v_load_tail_vector_upper_gather_slots(
                     rows[end],
                     &row_offset) ||
                 row_offset / payload_capacity != first_page_u64 ||
-                (row_offset % payload_capacity) + sizeof(uint64_t) >
+                (row_offset % payload_capacity) + slot_bytes >
                     payload_capacity)
             {
                 break;
@@ -11297,12 +11377,15 @@ psql_bm25s_bm25v_load_tail_vector_upper_gather_slots(
                 ereport(ERROR, (errmsg("BM25VU3 row-to-slot map is invalid")));
             }
             page_offset = row_offset % payload_capacity;
-            if (page_offset + sizeof(uint64_t) > payload_header.used_bytes)
+            if (page_offset + slot_bytes > payload_header.used_bytes)
             {
                 UnlockReleaseBuffer(buffer);
                 ereport(ERROR, (errmsg("BM25v payload range exceeds page")));
             }
-            slot = psql_bm25s_bm25v_read_u64_le(payload_data + page_offset);
+            slot = psql_bm25s_bm25v_tail_vector_upper_gather_read_slot(
+                source,
+                payload_data + page_offset
+            );
             if (slot >= source->score_count)
             {
                 UnlockReleaseBuffer(buffer);
@@ -11322,46 +11405,30 @@ psql_bm25s_bm25v_load_tail_vector_upper_gather_slots(
 }
 
 static void
-psql_bm25s_bm25v_store_tail_vector_upper_gather_rows(
+psql_bm25s_bm25v_store_tail_vector_upper_gather_requests(
     psql_bm25s_bm25v_score_source *source,
-    const uint64_t *rows,
-    uint64_t row_count,
+    psql_bm25s_bm25v_tail_vector_upper_gather_request *requests,
+    uint64_t request_count,
     psql_bm25s_bm25v_row_float_cache *vector_upper_cache,
     uint64_t *vector_upper_cache_misses,
     psql_bm25s_bm25v_row_upper_prefetch_stats *stats
 )
 {
     Size payload_capacity = psql_bm25s_bm25v_payload_capacity();
-    uint64_t request_bytes;
-    psql_bm25s_bm25v_tail_vector_upper_gather_request *requests;
     uint64_t start = 0;
 
-    if (!psql_bm25s_bm25v_mul_u64(
-            row_count,
-            sizeof(*requests),
-            &request_bytes))
+    if (request_count == 0)
     {
-        ereport(ERROR, (errmsg("BM25VU3 request list overflows")));
+        return;
     }
-    requests = palloc(psql_bm25s_bm25v_alloc_size(
-        request_bytes,
-        "BM25VU3 request list"
-    ));
-    psql_bm25s_bm25v_load_tail_vector_upper_gather_slots(
-        source,
-        rows,
-        row_count,
-        requests,
-        stats
-    );
     qsort(
         requests,
-        row_count,
+        request_count,
         sizeof(*requests),
         psql_bm25s_bm25v_tail_vector_upper_gather_request_cmp
     );
 
-    while (start < row_count)
+    while (start < request_count)
     {
         uint64_t first_offset;
         uint64_t first_end;
@@ -11426,7 +11493,7 @@ psql_bm25s_bm25v_store_tail_vector_upper_gather_rows(
             continue;
         }
 
-        while (end < row_count)
+        while (end < request_count)
         {
             uint64_t row_offset;
             uint64_t row_end;
@@ -11508,6 +11575,47 @@ psql_bm25s_bm25v_store_tail_vector_upper_gather_rows(
         }
         start = end;
     }
+}
+
+static void
+psql_bm25s_bm25v_store_tail_vector_upper_gather_rows(
+    psql_bm25s_bm25v_score_source *source,
+    const uint64_t *rows,
+    uint64_t row_count,
+    psql_bm25s_bm25v_row_float_cache *vector_upper_cache,
+    uint64_t *vector_upper_cache_misses,
+    psql_bm25s_bm25v_row_upper_prefetch_stats *stats
+)
+{
+    uint64_t request_bytes;
+    psql_bm25s_bm25v_tail_vector_upper_gather_request *requests;
+
+    if (!psql_bm25s_bm25v_mul_u64(
+            row_count,
+            sizeof(*requests),
+            &request_bytes))
+    {
+        ereport(ERROR, (errmsg("BM25VU3 request list overflows")));
+    }
+    requests = palloc(psql_bm25s_bm25v_alloc_size(
+        request_bytes,
+        "BM25VU3 request list"
+    ));
+    psql_bm25s_bm25v_load_tail_vector_upper_gather_slots(
+        source,
+        rows,
+        row_count,
+        requests,
+        stats
+    );
+    psql_bm25s_bm25v_store_tail_vector_upper_gather_requests(
+        source,
+        requests,
+        row_count,
+        vector_upper_cache,
+        vector_upper_cache_misses,
+        stats
+    );
     pfree(requests);
 }
 
@@ -11690,6 +11798,134 @@ psql_bm25s_bm25v_store_tail_vector_upper_rows(
             stats->range_read_rows += end - start;
         }
         start = end;
+    }
+}
+
+static void
+psql_bm25s_bm25v_prefetch_vector_upper_gather_slot_rows(
+    psql_bm25s_bm25v_score_source *score_source,
+    uint64_t *rows,
+    uint64_t *slots,
+    uint64_t row_count,
+    psql_bm25s_bm25v_row_float_cache *vector_upper_cache,
+    uint64_t *vector_upper_cache_hits,
+    uint64_t *vector_upper_cache_misses,
+    psql_bm25s_bm25v_row_upper_prefetch_stats *stats,
+    bool collect_timing
+)
+{
+    psql_bm25s_bm25v_tail_vector_upper_gather_request *requests;
+    uint64_t request_bytes;
+    uint64_t request_count = 0;
+    instr_time phase_start;
+
+    if (row_count == 0 || rows == NULL || slots == NULL ||
+        vector_upper_cache == NULL)
+    {
+        return;
+    }
+    if (collect_timing)
+    {
+        INSTR_TIME_SET_CURRENT(phase_start);
+    }
+    if (stats != NULL)
+    {
+        uint64_t *stats_rows;
+        uint64_t unique_count = 0;
+        uint64_t span_rows;
+
+        if (!psql_bm25s_bm25v_mul_u64(
+                row_count,
+                sizeof(*stats_rows),
+                &request_bytes))
+        {
+            ereport(ERROR, (errmsg("BM25v stats row list overflows")));
+        }
+        stats_rows = palloc(psql_bm25s_bm25v_alloc_size(
+            request_bytes,
+            "BM25v vector-upper stats rows"
+        ));
+        memcpy(stats_rows, rows, (size_t) request_bytes);
+        qsort(
+            stats_rows,
+            row_count,
+            sizeof(*stats_rows),
+            psql_bm25s_bm25v_u64_cmp
+        );
+        for (uint64_t index = 0; index < row_count; index++)
+        {
+            if (index == 0 || stats_rows[index] != stats_rows[index - 1])
+            {
+                stats_rows[unique_count++] = stats_rows[index];
+            }
+        }
+        span_rows = stats_rows[unique_count - 1] - stats_rows[0];
+        if (span_rows < UINT64_MAX)
+        {
+            span_rows++;
+        }
+        stats->batches++;
+        stats->rows += row_count;
+        stats->unique_rows += unique_count;
+        stats->duplicate_rows += row_count - unique_count;
+        stats->contiguous_ranges +=
+            psql_bm25s_bm25v_sorted_u64_contiguous_ranges(
+                stats_rows,
+                unique_count
+            );
+        stats->span_rows += span_rows;
+        psql_bm25s_bm25v_collect_row_upper_field_term_stats(
+            score_source,
+            stats_rows,
+            unique_count,
+            stats
+        );
+        pfree(stats_rows);
+    }
+    if (!psql_bm25s_bm25v_mul_u64(
+            row_count,
+            sizeof(*requests),
+            &request_bytes))
+    {
+        ereport(ERROR, (errmsg("BM25VU3 request list overflows")));
+    }
+    requests = palloc(psql_bm25s_bm25v_alloc_size(
+        request_bytes,
+        "BM25VU3 direct request list"
+    ));
+    for (uint64_t index = 0; index < row_count; index++)
+    {
+        float row_vector_upper;
+
+        if (psql_bm25s_bm25v_row_float_cache_lookup(
+                vector_upper_cache,
+                rows[index],
+                &row_vector_upper))
+        {
+            if (vector_upper_cache_hits != NULL)
+            {
+                (*vector_upper_cache_hits)++;
+            }
+            continue;
+        }
+        requests[request_count++] =
+            (psql_bm25s_bm25v_tail_vector_upper_gather_request) {
+                .row = rows[index],
+                .slot = slots[index],
+            };
+    }
+    psql_bm25s_bm25v_store_tail_vector_upper_gather_requests(
+        score_source,
+        requests,
+        request_count,
+        vector_upper_cache,
+        vector_upper_cache_misses,
+        stats
+    );
+    pfree(requests);
+    if (collect_timing && stats != NULL)
+    {
+        stats->elapsed_ms += psql_bm25s_bm25v_elapsed_ms(phase_start);
     }
 }
 
@@ -12524,8 +12760,11 @@ psql_bm25s_bm25v_source_union_bm25_bound_skippable(
 {
     float vector_upper;
     uint64_t *prefetch_rows = NULL;
+    uint64_t *prefetch_slots = NULL;
     uint64_t prefetch_row_count = 0;
     uint64_t prefetch_row_capacity = 0;
+    uint64_t prefetch_slot_count = 0;
+    uint64_t prefetch_slot_capacity = 0;
 
     if (bm25_order == NULL || new_count <= old_count)
     {
@@ -12567,6 +12806,10 @@ psql_bm25s_bm25v_source_union_bm25_bound_skippable(
                 {
                     pfree(prefetch_rows);
                 }
+                if (prefetch_slots != NULL)
+                {
+                    pfree(prefetch_slots);
+                }
                 return false;
             }
             if (fused_upper < threshold)
@@ -12580,6 +12823,10 @@ psql_bm25s_bm25v_source_union_bm25_bound_skippable(
                 {
                     pfree(prefetch_rows);
                 }
+                if (prefetch_slots != NULL)
+                {
+                    pfree(prefetch_slots);
+                }
                 return false;
             }
             if (!score_seen[row])
@@ -12590,22 +12837,54 @@ psql_bm25s_bm25v_source_union_bm25_bound_skippable(
                     &prefetch_row_capacity,
                     row
                 );
+                psql_bm25s_bm25v_row_list_append(
+                    &prefetch_slots,
+                    &prefetch_slot_count,
+                    &prefetch_slot_capacity,
+                    index
+                );
             }
         }
-        psql_bm25s_bm25v_prefetch_vector_upper_rows(
-            score_source,
-            prefetch_rows,
-            prefetch_row_count,
-            vector_upper_cache,
-            vector_upper_cache_hits,
-            vector_upper_cache_misses,
-            vector_upper_prefetch_stats,
-            collect_timing,
-            use_tail_vector_upper_prefetch
-        );
+        if (use_tail_vector_upper_prefetch &&
+            score_source->has_tail_vector_upper_gather)
+        {
+            if (prefetch_slot_count != prefetch_row_count)
+            {
+                ereport(ERROR, (errmsg("BM25VU3 direct slot list mismatch")));
+            }
+            psql_bm25s_bm25v_prefetch_vector_upper_gather_slot_rows(
+                score_source,
+                prefetch_rows,
+                prefetch_slots,
+                prefetch_row_count,
+                vector_upper_cache,
+                vector_upper_cache_hits,
+                vector_upper_cache_misses,
+                vector_upper_prefetch_stats,
+                collect_timing
+            );
+        }
+        else
+        {
+            psql_bm25s_bm25v_prefetch_vector_upper_rows(
+                score_source,
+                prefetch_rows,
+                prefetch_row_count,
+                vector_upper_cache,
+                vector_upper_cache_hits,
+                vector_upper_cache_misses,
+                vector_upper_prefetch_stats,
+                collect_timing,
+                use_tail_vector_upper_prefetch
+            );
+        }
         if (prefetch_rows != NULL)
         {
             pfree(prefetch_rows);
+        }
+        if (prefetch_slots != NULL)
+        {
+            pfree(prefetch_slots);
         }
     }
 

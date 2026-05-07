@@ -227,8 +227,18 @@ Third follow-up: `BM25VU3` adds the first scheduler-order physical clustering
 prototype. The section contains a dense row-to-slot map plus vector-upper rows
 stored in BM25 tail access order. The same scheduler now prefers VU3, then VU2,
 then legacy. SciDocs10k q5/q11/q14 remained exact and full-oracle exact while
-page reads dropped to `7.00` for `19.00` requested rows and `0.00` overread.
-This confirms that sparse page fanout was the real bottleneck.
+record page reads dropped to `7.00` for `19.00` requested rows and `0.00`
+overread. Split telemetry showed the first VU3 reader still paid `2.00` map
+page reads, for `9.00` total vector-upper payload page reads.
+
+Fourth follow-up: `BM25VU3` v2 keeps an adaptive-width row-to-slot map for
+fallback row lookups but bypasses it for BM25-tail prefetch. In that hot path,
+the scheduler already knows the source-order slot and passes it directly into
+the VU3 gather reader. The same SciDocs10k q5/q11/q14 repeat remained exact
+and full-oracle exact while total vector-upper page reads moved from `9.00` to
+`7.00`: `0.00` map pages and `7.00` record pages. This confirms that sparse
+page fanout was the real bottleneck, and the current BM25-tail proof path no
+longer pays row-to-slot map cost.
 
 ## Query Flow
 

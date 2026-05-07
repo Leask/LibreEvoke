@@ -2259,6 +2259,16 @@ Recommended deliverables:
      secondary signal, but the structural read metrics are stable. The next
      useful storage step is compressing or block-localizing the map, not
      another row-record gather variant.
+152. BM25VU3 direct-slot map bypass:
+     VU3 metadata is now versioned as `bm25v_tail_vector_upper_gather_v2`.
+     The row-to-slot map uses adaptive slot width for fallback lookups, but
+     the record offset intentionally stays at the old dense-u64 map boundary
+     so record page clustering does not move. For BM25-tail prefetch, the C
+     scheduler passes BM25 source-order slots directly into the VU3 gather
+     reader and skips the map entirely. A 3-sweep SciDocs10k q5/q11/q14 repeat
+     stayed exact/full-oracle exact in all sweeps. Total vector-upper page
+     reads dropped from `9.00` to `7.00`: `0.00` map pages plus `7.00` record
+     pages, with `19.00` requested rows and `0.00` overread rows.
 
 The first benchmark should prove:
 

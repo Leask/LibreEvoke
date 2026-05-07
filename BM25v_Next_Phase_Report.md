@@ -91,6 +91,13 @@ overread: `2.00` row-to-slot map pages plus `7.00` clustered record pages. This
 validates the physical clustering direction. A 3-sweep repeat stayed exact and
 full-oracle exact with `1.774ms` mean latency, but local load still means timing
 should be treated as secondary to the stable structural read metrics.
+The current follow-up closes the map overhead for the BM25-tail hot path:
+`BM25VU3` v2 keeps an adaptive-width map for fallback row lookups but passes
+BM25 source-order slots directly into the gather reader during tail prefetch.
+The 3-sweep SciDocs10k q5/q11/q14 repeat stayed exact/full-oracle exact and
+reduced total vector-upper page reads from `9.00` to `7.00` by removing the
+`2.00` map page reads. Record page reads remain `7.00`, rows remain `19.00`,
+and overread remains `0.00`.
 
 ## 1. Benchmark Contract
 
