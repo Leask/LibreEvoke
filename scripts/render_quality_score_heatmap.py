@@ -22,20 +22,22 @@ OUTPUT_SVG = (
 )
 
 WIDTH = 1900
-HEIGHT = 1340
+HEIGHT = 1380
 LEFT = 64
 RIGHT = 64
-TOP = 170
+TOP = 250
 PANEL_GAP_X = 70
 PANEL_GAP_Y = 96
 
 PANEL_W = (WIDTH - LEFT - RIGHT - PANEL_GAP_X) / 2
-PANEL_H = 420
+PANEL_H = 450
 LABEL_W = 180
 DOC_W = 72
 HEADER_H = 58
 ROW_H = 23
 BEST_EPSILON = 0.001
+GRID_STROKE = '#e2d6c4'
+PANEL_STROKE = '#d8ccb8'
 
 METRICS = [
     ('ndcg@10', 'NDCG@10'),
@@ -208,7 +210,7 @@ def draw_legend(
         fraction = idx / (step_count - 1)
         fill, _ = score_color(fraction, 0.0, 1.0)
         add(rect(bar_x + idx * step_w, bar_y, step_w + 0.5, 18, fill=fill))
-    add(rect(bar_x, bar_y, 520, 18, fill='none', stroke='#b8ad9d'))
+    add(rect(bar_x, bar_y, 520, 18, fill='none', stroke=GRID_STROKE))
     add(svg_text(bar_x, bar_y + 39, 'panel min', size=12,
                  fill='#6b6257'))
     add(svg_text(bar_x + 260, bar_y + 39, 'absolute cell values', size=12,
@@ -242,7 +244,7 @@ def draw_panel(
     add = parts.append
     min_score, max_score = metric_bounds(rows, metric_key)
     add(rect(panel_x, panel_y, PANEL_W, PANEL_H, fill='#fffaf0',
-             stroke='#d8ccb8', stroke_width=1.2, rx=14))
+             stroke=PANEL_STROKE, stroke_width=1.2, rx=14))
     add(svg_text(panel_x + PANEL_W / 2, panel_y - 20, metric_label,
                  size=20, weight='700'))
 
@@ -263,7 +265,7 @@ def draw_panel(
 
     header_bottom = table_y + HEADER_H
     add(line(table_x, header_bottom, table_x + table_w, header_bottom,
-             stroke='#d8ccb8', stroke_width=1.2))
+             stroke=GRID_STROKE, stroke_width=1.2))
 
     for row_idx, row in enumerate(rows):
         y = header_bottom + row_idx * ROW_H
@@ -287,8 +289,6 @@ def draw_panel(
             metric = row['metrics'][engine_key][metric_key]
             fill, text_fill = score_color(metric, min_score, max_score)
             is_near_best = best_score - metric <= BEST_EPSILON
-            stroke = '#7b5e20' if is_near_best else '#f0e7d9'
-            stroke_width = 1.5 if is_near_best else 1.0
             add(
                 rect(
                     x,
@@ -296,8 +296,8 @@ def draw_panel(
                     cell_w,
                     ROW_H,
                     fill=fill,
-                    stroke=stroke,
-                    stroke_width=stroke_width,
+                    stroke=GRID_STROKE,
+                    stroke_width=1.0,
                 )
             )
             weight = '700' if is_near_best else '400'
@@ -313,10 +313,10 @@ def draw_panel(
             )
 
     add(line(table_x + LABEL_W, table_y, table_x + LABEL_W,
-             header_bottom + len(rows) * ROW_H, stroke='#d8ccb8'))
+             header_bottom + len(rows) * ROW_H, stroke=GRID_STROKE))
     add(line(table_x + LABEL_W + DOC_W, table_y,
              table_x + LABEL_W + DOC_W,
-             header_bottom + len(rows) * ROW_H, stroke='#d8ccb8'))
+             header_bottom + len(rows) * ROW_H, stroke=GRID_STROKE))
 
 
 def main() -> None:
@@ -346,16 +346,16 @@ def main() -> None:
     add(
         svg_text(
             WIDTH / 2,
-            105,
+            108,
             'Datasets are sorted by document count. '
-            f'Bold outlined cells are within {BEST_EPSILON:.3f} of the '
+            f'Bold cells are within {BEST_EPSILON:.3f} of the '
             'best engine for that dataset and metric.',
             size=14,
             fill='#74695d',
         )
     )
 
-    draw_legend(parts, 128)
+    draw_legend(parts, 154)
 
     panel_positions = [
         (LEFT, TOP),

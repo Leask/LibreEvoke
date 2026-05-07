@@ -284,8 +284,8 @@ relevance run: upstream Python `bm25s`, `psql_bm25s ids`,
 
 The primary chart is an absolute-score heatmap rather than a dataset-scale
 line chart. Each cell is the metric value for one engine on one dataset.
-Outlined bold cells are within `0.001` of the best engine for that dataset
-and metric. This keeps upstream Python `bm25s` as a peer comparison rather
+Bold cells are within `0.001` of the best engine for that dataset and
+metric. This keeps upstream Python `bm25s` as a peer comparison rather
 than treating it as the relevance authority.
 
 ![Quality score heatmap](reports/pg18-quality-score-heatmap-2026-05-06.svg)
