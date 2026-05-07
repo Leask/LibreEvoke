@@ -1200,4 +1200,4 @@ retrieval composition.
 - `psql_bm25s` project repository:
   <https://github.com/Intelligent-Internet/psql_bm25s>
 - `psql_bm25s` performance benchmark reference:
-  <performance/README.md>
+  [performance/README.md](performance/README.md)
