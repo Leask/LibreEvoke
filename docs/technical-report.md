@@ -4,19 +4,21 @@ Date: 2026-05-07
 
 ## Abstract
 
-`psql_bm25s` is a PostgreSQL extension for exact BM25-family lexical
-retrieval. The project is inspired by the `bm25s` technical report and
-its central observation: much of BM25 retrieval cost can be moved from
-query time to index time by eagerly computing per-term document
-contributions and storing them in sparse form. This project keeps that
+`psql_bm25s` is an independent PostgreSQL extension for exact
+BM25-family lexical retrieval. The project is inspired by the `bm25s`
+technical report and its central observation: much of BM25 retrieval
+cost can be moved from query time to index time by eagerly computing
+per-term document contributions and storing them in sparse form. This
+project keeps that
 core ranking contract where it matters most, then extends it into a
 database-native setting with native PostgreSQL index storage, SQL
 query surfaces, crash recovery, physical replication, and maintenance
 mechanisms for mutable workloads. This report describes the algorithmic
-foundation inherited from `bm25s`, the PostgreSQL-specific design
-choices in `psql_bm25s`, and the main architectural enhancement over
-the original static-corpus model: a more maintainable storage and
-maintenance design for frequent `INSERT`, `UPDATE`, and `DELETE`. It
+foundation drawn from the public BM25S formulation, the
+PostgreSQL-specific design choices in `psql_bm25s`, and the main
+architectural change relative to a static-corpus model: a more
+maintainable storage and maintenance design for frequent `INSERT`,
+`UPDATE`, and `DELETE`. It
 also describes the mainline fusion surfaces used by production search
 systems: multicolumn BM25 indexes, explicit multi-index score fusion,
 field-aware query surfaces, and SQL-level composition with external
@@ -213,7 +215,7 @@ B_{\Delta}(Q, D_a) \ge B_{\Delta}(Q, D_b)
 So the ordering is unchanged. This is why BM25L and BM25+ can remain
 exact while still using sparse differential storage.
 
-### 2.5 Complexity inherited from eager sparse scoring
+### 2.5 Complexity from eager sparse scoring
 
 In the current implementation, term counting inside one document sorts
 the document token IDs and collapses adjacent equal values. Therefore,
@@ -344,7 +346,8 @@ Responsibilities:
 - bounded and subset-aware collector paths for ordered scans
 - exact-score rescoring support for mutable maintenance
 
-This is the layer that stays closest to the `bm25s` retrieval model.
+This is the layer that stays closest to the eager sparse scoring
+retrieval model.
 
 ### 4.2 Stable binary storage
 
@@ -612,8 +615,8 @@ overheads become more visible on lighter, very high-QPS workloads.
 
 ## 6. Mainline Enhancement: Maintainable Mutable Indexes
 
-The most important architectural enhancement over the original static
-`bm25s` storage model is mutable-workload maintenance.
+The most important architectural enhancement over a static eager sparse
+storage model is mutable-workload maintenance.
 
 ### 6.1 Problem
 
@@ -918,7 +921,8 @@ external artifact managed outside the database.
 
 ## 8. Performance Model
 
-The project keeps the same general performance philosophy as `bm25s`:
+The project keeps a similar high-level performance philosophy to eager
+sparse BM25 retrieval:
 
 - do expensive scoring work ahead of query time where possible
 - keep the hot retrieval path in native code
@@ -943,9 +947,9 @@ Read performance remains the primary optimization target; maintenance is
 designed to be more flexible, but not at the expense of collapsing the
 exact read path.
 
-### 8.1 Current benchmark authority
+### 8.1 Current benchmark reference
 
-The current cross-engine benchmark authority is the refreshed PG18
+The current public cross-engine benchmark reference is the refreshed PG18
 `15 x 5` BEIR matrix published on `2026-04-02`. It compares:
 
 - upstream Python `bm25s`
@@ -953,6 +957,12 @@ The current cross-engine benchmark authority is the refreshed PG18
 - `psql_bm25s text[]`
 - ParadeDB `pg_search`
 - TensorChord `vchord_bm25`
+
+Third-party engine names are included to identify the measured paths and
+make the benchmark reproducible. The numbers depend on the measured
+versions, configuration, hardware, workload, and query settings; they
+should not be read as general claims about those projects outside this
+specific benchmark scope.
 
 Run shape:
 
@@ -991,8 +1001,8 @@ dataset-engine cells matched exactly on:
 - `query.count`
 - `query.qps`
 
-This matrix is now the project's authoritative database-engine
-comparison.
+This matrix is the current public benchmark reference for this
+repository.
 
 ### 8.2 Current PG18 cross-engine matrix
 
@@ -1141,10 +1151,10 @@ The present design still has boundaries.
 ## 10. Conclusion
 
 `psql_bm25s` should be understood as a PostgreSQL-native extension that
-inherits the most important retrieval insight from `bm25s` and then
-extends it for database reality.
+implements BM25-family eager sparse retrieval in a PostgreSQL-native
+access method.
 
-The inherited idea is:
+The key retrieval idea is:
 
 - eager sparse scoring with exact BM25-family semantics
 
@@ -1153,10 +1163,11 @@ The main project-specific contribution is:
 - turning that retrieval model into a durable, replicated,
   SQL-addressable, and more maintainable PostgreSQL index
 
-In that sense, `psql_bm25s` is not merely a wrapper around `bm25s`.
-It is a database-oriented system design that preserves the BM25
-contract while adding the storage, maintenance, and operational
-properties that a PostgreSQL extension must have.
+`psql_bm25s` is not a wrapper around `bm25s`, and this repository does
+not vendor or copy upstream `bm25s` source code. It is a
+database-oriented system design that preserves the BM25 contract while
+adding the storage, maintenance, and operational properties that a
+PostgreSQL extension must have.
 
 ## 11. Related Work and Benchmark Scope
 

@@ -1,20 +1,22 @@
 # 🐿️ psql_bm25s
 
-`psql_bm25s` ([Technical Report](docs/technical-report.md)) is a PostgreSQL extension inspired by
-[`bm25s`](https://github.com/xhluca/bm25s) and implemented as a
-PostgreSQL-native access method.
+`psql_bm25s` ([Technical Report](docs/technical-report.md)) is an
+independent PostgreSQL extension for BM25-family lexical retrieval. It
+is inspired by the public [`bm25s`](https://github.com/xhluca/bm25s)
+work and implemented as a PostgreSQL-native access method.
 
 <img width="360" height="360" alt="logo" src="https://github.com/user-attachments/assets/b7741de3-42b7-4af7-b0f1-b42588b47e6f" />
 
-The project keeps the upstream BM25 core aligned where it matters most:
+The project keeps the BM25 contract explicit where it matters most:
 
-- the same BM25 family semantics
-- the same corpus-statistics-driven ranking model
-- the same query-first bias toward fast exact top-k retrieval
+- BM25-family semantics
+- corpus-statistics-driven ranking
+- query-first exact top-k retrieval
 
-The mainline extension also adds something upstream `bm25s` does not
-need to solve on its own: a more maintainable index storage design for
-database workloads with frequent `INSERT`, `UPDATE`, and `DELETE`.
+The mainline extension adds a PostgreSQL-specific storage and
+maintenance design for database workloads with frequent `INSERT`,
+`UPDATE`, and `DELETE`. No upstream `bm25s` source code is vendored or
+copied into this repository.
 
 ## What It Does
 
@@ -58,13 +60,14 @@ Current mainline capabilities:
 - C-backed hybrid BM25/vector late-fusion helpers without a hard vector
   extension dependency
 
-## Upstream Inspiration
+## Relationship To BM25S
 
-This project is heavily informed by:
+The upstream `bm25s` project is the main public reference for the eager
+sparse scoring formulation used as technical background:
 
 - <https://github.com/xhluca/bm25s>
 
-Upstream-aligned core behavior includes:
+Related scoring concepts include:
 
 - `robertson`
 - `lucene`
@@ -76,8 +79,8 @@ Upstream-aligned core behavior includes:
 - top-k retrieval over precomputed sparse scores
 
 The extension does not try to reproduce the upstream Python interface.
-It takes inspiration from the BM25 core ideas and extends them into a
-PostgreSQL-native storage, access-method, and maintenance design.
+It implements its own C and PostgreSQL storage, access-method, and
+maintenance layers around BM25-family retrieval semantics.
 
 ## Why This Extension Exists
 
@@ -91,18 +94,19 @@ managed corpora. PostgreSQL adds different requirements:
 - planner-visible SQL access
 - operationally manageable index maintenance under row churn
 
-`psql_bm25s` keeps the BM25 semantics aligned while extending the
-storage and maintenance layers so the index behaves more like a database
-index and less like a one-shot offline artifact.
+`psql_bm25s` keeps BM25-family semantics explicit while adding the
+storage and maintenance layers needed for the index to behave like a
+database index rather than a one-shot offline artifact.
 
 ## Performance Status
 
 Current high-level read:
 
 - the canonical rowset query path is the main performance path
-- the current cross-engine authority is the PG18 `15 x 5` BEIR matrix
-- public upstream BEIR targets have been covered and exceeded in the
-  project benchmark suite
+- the current public benchmark reference is the PG18 `15 x 5` BEIR
+  matrix
+- public upstream BEIR targets are included in the project benchmark
+  suite
 - historical same-machine studies remain useful background, but they
   are no longer the default benchmark reference
 - the mutable-maintenance design dramatically improves write-side
@@ -110,6 +114,11 @@ Current high-level read:
   reads and PostgreSQL durability/replication guarantees
 
 Current performance matrix, with dataset size and QPS:
+
+These numbers are benchmark context, not universal claims about any
+project. They depend on the measured versions, configuration, hardware,
+workload, and query settings. Third-party project names identify the
+measured engines for reproducibility.
 
 | Dataset | Docs | Queries | upstream `bm25s` QPS | `psql_bm25s ids` QPS | `psql_bm25s text[]` QPS | `pg_search` QPS | `vchord_bm25` QPS |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -142,9 +151,9 @@ Current matrix readout:
   `psql_bm25s ids`, `11/15` for `psql_bm25s text[]`, `7/15` for
   `vchord_bm25`, and `3/15` for `pg_search`.
 - On the largest workload, `msmarco`,
-  `psql_bm25s ids` reached `96.67` QPS, `psql_bm25s text[]` reached
-  `82.13` QPS, `vchord_bm25` reached `18.20` QPS, `pg_search` reached
-  `4.44` QPS, and upstream Python `bm25s` reached `1.61` QPS.
+  the measured QPS was `96.67` for `psql_bm25s ids`, `82.13` for
+  `psql_bm25s text[]`, `18.20` for `vchord_bm25`, `4.44` for
+  `pg_search`, and `1.61` for upstream Python `bm25s`.
 - Mutable-maintenance results are still important, but they are a
   separate dimension from this cross-engine read-performance matrix.
 

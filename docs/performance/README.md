@@ -12,6 +12,11 @@ The current project reference is the latest PG18 `15 x 5` BEIR matrix:
 - ParadeDB `pg_search`
 - TensorChord `vchord_bm25`
 
+Third-party project names identify the measured engines for
+reproducibility. The numbers on this page depend on the measured
+versions, configuration, hardware, workload, and query settings; they
+are not universal claims about any project outside this benchmark scope.
+
 The exact BM25 PostgreSQL APIs remain the main anchor for
 `psql_bm25s` performance claims:
 
@@ -345,10 +350,10 @@ Quality readout:
 - Dataset counts at or above upstream Python `bm25s` are `12/15` for
   `psql_bm25s ids`, `11/15` for `psql_bm25s text[]`, `7/15` for
   `vchord_bm25`, and `3/15` for `pg_search`.
-- On the largest workload, `msmarco`,
-  `psql_bm25s ids` reached `96.67` QPS, `psql_bm25s text[]` reached
-  `82.13` QPS, `vchord_bm25` reached `18.20` QPS, `pg_search` reached
-  `4.44` QPS, and upstream Python `bm25s` reached `1.61` QPS.
+- On the largest workload, `msmarco`, the measured QPS was `96.67` for
+  `psql_bm25s ids`, `82.13` for `psql_bm25s text[]`, `18.20` for
+  `vchord_bm25`, `4.44` for `pg_search`, and `1.61` for upstream
+  Python `bm25s`.
 - Build-time, index-size, and quality matrices should be read alongside
   QPS because the compared paths make different operational trade-offs.
 
@@ -366,5 +371,5 @@ Quality readout:
   - `psql_bm25s text[]` second
   - `vchord_bm25` third
   - `pg_search` fourth
-- The PG18 matrix is the project-wide authority for current
-  cross-engine comparisons.
+- The PG18 matrix is the current public benchmark reference for this
+  repository.

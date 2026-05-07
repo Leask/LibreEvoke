@@ -58,7 +58,7 @@ cat >"${stage_dir}/BUILD-INFO.txt" <<EOF
 Package: ${package_name}
 Version: ${version}
 PostgreSQL major: ${pg_major}
-pg_config: ${pg_config}
+PostgreSQL version: ${pg_version}
 Git commit: $(git -C "$repo_root" rev-parse HEAD)
 Built at: $(date -u +%Y-%m-%dT%H:%M:%SZ)
 EOF
