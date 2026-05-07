@@ -151,3 +151,43 @@ machine was only able to pass the `load1 <= 30` gate briefly; a stricter
 stayed busy. The next step is to repeat the same benchmark under lower load and
 then decide whether the VU3 row-to-slot map should be compressed or replaced by
 a block-local map.
+
+## VU3 Split-Telemetry Repeat
+
+The latest follow-up keeps the same `BM25VU3` layout and appends split
+telemetry to the source-union explain output:
+
+- `bm25_bound_vector_upper_prefetch_gather_map_reads`
+- `bm25_bound_vector_upper_prefetch_gather_record_reads`
+
+This separates the dense row-to-slot map pages from the clustered vector-upper
+record pages while keeping the older combined
+`bm25_bound_vector_upper_prefetch_range_reads` metric.
+
+Artifacts:
+
+- `docs/performance/data/diagnostics/bm25v-tail-vector-upper-hotpath-20260507-scidocs-tail-vector-upper-gather-vu3-repeat1.json`
+- `docs/performance/data/diagnostics/bm25v-tail-vector-upper-hotpath-20260507-scidocs-tail-vector-upper-gather-vu3-repeat2.json`
+- `docs/performance/data/diagnostics/bm25v-tail-vector-upper-hotpath-20260507-scidocs-tail-vector-upper-gather-vu3-repeat3.json`
+- `docs/performance/data/diagnostics/bm25v-tail-vector-upper-hotpath-20260507-scidocs-tail-vector-upper-gather-vu3-repeat-summary.json`
+
+SciDocs10k q5/q11/q14, 5 repeats per query, 3 independent sweeps, load-gated at
+`load1 <= 35`:
+
+| Metric | Mean across sweeps | Median | Min | Max |
+| --- | ---: | ---: | ---: | ---: |
+| Exact / full-oracle exact | 3/3 sweeps | 3/3 | 3/3 | 3/3 |
+| Mean latency | 1.774ms | 1.801ms | 1.650ms | 1.870ms |
+| Vector-upper total page reads | 9.00 | 9.00 | 9.00 | 9.00 |
+| VU3 map page reads | 2.00 | 2.00 | 2.00 | 2.00 |
+| VU3 record page reads | 7.00 | 7.00 | 7.00 | 7.00 |
+| Vector-upper rows read | 19.00 | 19.00 | 19.00 | 19.00 |
+| Vector-upper overread rows | 0.00 | 0.00 | 0.00 | 0.00 |
+| Vector-upper prefetch time | 0.011ms | 0.010ms | 0.009ms | 0.014ms |
+
+The corrected structural interpretation is that VU3 needs 9 total payload page
+touches on this pressure window: 2 pages for the dense map and 7 pages for the
+clustered records. That still beats the legacy 14.67 logical spans and the
+BM25VU2 page-gather 20.33 page reads while preserving exactness. The next
+layout decision should focus on reducing the map overhead with compression or a
+block-local map, not on another row-record gather variant.

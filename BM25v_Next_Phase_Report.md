@@ -86,9 +86,11 @@ storage lever.
 That lever now has a first prototype: optional `BM25VU3` stores vector-upper
 records in BM25 tail access order and uses a row-to-slot map for lookup.
 SciDocs10k q5/q11/q14 stayed exact/full-oracle exact and page reads dropped to
-`7.00` for the same `19.00` requested rows with no overread. This validates the
-physical clustering direction. Low-noise latency still needs a quieter local
-machine before treating timing as final.
+`9.00` total payload page touches for the same `19.00` requested rows with no
+overread: `2.00` row-to-slot map pages plus `7.00` clustered record pages. This
+validates the physical clustering direction. A 3-sweep repeat stayed exact and
+full-oracle exact with `1.774ms` mean latency, but local load still means timing
+should be treated as secondary to the stable structural read metrics.
 
 ## 1. Benchmark Contract
 

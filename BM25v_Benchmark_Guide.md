@@ -2247,9 +2247,18 @@ Recommended deliverables:
      The C scheduler prefers `BM25VU3`, falls back to `BM25VU2`, then falls
      back to the legacy code/error reader. On SciDocs10k q5/q11/q14,
      exactness and full-oracle exactness stayed `3/3`, requested rows stayed
-     `19.00`, overread stayed `0.00`, and page reads dropped to `7.00`. This
-     confirms the sparse fanout diagnosis. The latency sample was collected on
-     a busy machine, so low-load timing remains a follow-up.
+     `19.00`, overread stayed `0.00`, and clustered record page reads dropped
+     to `7.00`.
+151. BM25VU3 split telemetry and repeat summary:
+     the source-union explain path now separates row-to-slot map page reads
+     from clustered vector-upper record page reads. A 3-sweep SciDocs10k
+     q5/q11/q14 repeat, with 5 repeats per query, stayed exact/full-oracle
+     exact in all sweeps. Total vector-upper page reads are `9.00`: `2.00`
+     map pages plus `7.00` record pages. Mean latency across the three sweeps
+     was `1.774ms` with median `1.801ms`; local load still makes latency a
+     secondary signal, but the structural read metrics are stable. The next
+     useful storage step is compressing or block-localizing the map, not
+     another row-record gather variant.
 
 The first benchmark should prove:
 

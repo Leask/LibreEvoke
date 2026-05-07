@@ -572,6 +572,22 @@ def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
             results,
             ('source_summary', 'bm25_bound_vector_upper_prefetch_range_reads'),
         ),
+        'mean_bm25_bound_vector_upper_prefetch_gather_map_reads': metric_mean(
+            results,
+            (
+                'source_summary',
+                'bm25_bound_vector_upper_prefetch_gather_map_reads',
+            ),
+        ),
+        'mean_bm25_bound_vector_upper_prefetch_gather_record_reads': (
+            metric_mean(
+                results,
+                (
+                    'source_summary',
+                    'bm25_bound_vector_upper_prefetch_gather_record_reads',
+                ),
+            )
+        ),
         'mean_bm25_bound_vector_upper_prefetch_range_read_rows': metric_mean(
             results,
             (

@@ -547,6 +547,8 @@ typedef struct psql_bm25s_bm25v_source_union_result
     uint64_t bm25_bound_vector_upper_prefetch_range_reads;
     uint64_t bm25_bound_vector_upper_prefetch_range_read_rows;
     uint64_t bm25_bound_vector_upper_prefetch_range_overread_rows;
+    uint64_t bm25_bound_vector_upper_prefetch_gather_map_reads;
+    uint64_t bm25_bound_vector_upper_prefetch_gather_record_reads;
     uint64_t bm25_bound_vector_upper_prefetch_field_term_rows;
     uint64_t bm25_bound_vector_upper_prefetch_field_term_unknown_rows;
     uint64_t bm25_bound_vector_upper_prefetch_field_term_unmatched_rows;
@@ -731,6 +733,8 @@ typedef struct psql_bm25s_bm25v_row_upper_prefetch_stats
     uint64_t range_reads;
     uint64_t range_read_rows;
     uint64_t range_overread_rows;
+    uint64_t tail_vector_upper_gather_map_reads;
+    uint64_t tail_vector_upper_gather_record_reads;
     uint64_t field_term_rows;
     uint64_t field_term_unknown_rows;
     uint64_t field_term_unmatched_rows;
@@ -11231,6 +11235,7 @@ psql_bm25s_bm25v_load_tail_vector_upper_gather_slots(
             if (stats != NULL)
             {
                 stats->range_reads += spanned_pages;
+                stats->tail_vector_upper_gather_map_reads += spanned_pages;
             }
             start++;
             continue;
@@ -11310,6 +11315,7 @@ psql_bm25s_bm25v_load_tail_vector_upper_gather_slots(
         if (stats != NULL)
         {
             stats->range_reads++;
+            stats->tail_vector_upper_gather_map_reads++;
         }
         start = end;
     }
@@ -11388,6 +11394,8 @@ psql_bm25s_bm25v_store_tail_vector_upper_gather_rows(
         }
         if (first_end / payload_capacity != first_page_u64)
         {
+            uint64_t spanned_pages =
+                (first_end / payload_capacity) - first_page_u64 + 1;
             uint8_t *record = palloc(psql_bm25s_bm25v_alloc_size(
                 row_record_bytes,
                 "BM25VU3 vector-upper straddled row"
@@ -11409,8 +11417,9 @@ psql_bm25s_bm25v_store_tail_vector_upper_gather_rows(
             );
             if (stats != NULL)
             {
-                stats->range_reads++;
+                stats->range_reads += spanned_pages;
                 stats->range_read_rows++;
+                stats->tail_vector_upper_gather_record_reads += spanned_pages;
             }
             pfree(record);
             start++;
@@ -11495,6 +11504,7 @@ psql_bm25s_bm25v_store_tail_vector_upper_gather_rows(
         {
             stats->range_reads++;
             stats->range_read_rows += end - start;
+            stats->tail_vector_upper_gather_record_reads++;
         }
         start = end;
     }
@@ -18589,6 +18599,10 @@ psql_bm25s_bm25v_index_query_source_union_result(
         vector_upper_prefetch_stats.range_read_rows;
     result->bm25_bound_vector_upper_prefetch_range_overread_rows =
         vector_upper_prefetch_stats.range_overread_rows;
+    result->bm25_bound_vector_upper_prefetch_gather_map_reads =
+        vector_upper_prefetch_stats.tail_vector_upper_gather_map_reads;
+    result->bm25_bound_vector_upper_prefetch_gather_record_reads =
+        vector_upper_prefetch_stats.tail_vector_upper_gather_record_reads;
     result->bm25_bound_vector_upper_prefetch_field_term_rows =
         vector_upper_prefetch_stats.field_term_rows;
     result->bm25_bound_vector_upper_prefetch_field_term_unknown_rows =
@@ -18882,8 +18896,8 @@ psql_bm25s_bm25v_index_query_source_union_explain(PG_FUNCTION_ARGS)
     state = funcctx->user_fctx;
     if (!state->returned)
     {
-        Datum values[84];
-        bool nulls[84] = {false};
+        Datum values[86];
+        bool nulls[86] = {false};
         HeapTuple tuple;
         psql_bm25s_bm25v_source_union_result *result = &state->result;
 
@@ -19181,6 +19195,14 @@ psql_bm25s_bm25v_index_query_source_union_explain(PG_FUNCTION_ARGS)
         values[83] = Int64GetDatum(psql_bm25s_bm25v_i64(
             result->bm25_bound_vector_upper_prefetch_field_term_stream_over_cap,
             "bm25_bound_vector_upper_prefetch_field_term_stream_over_cap"
+        ));
+        values[84] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->bm25_bound_vector_upper_prefetch_gather_map_reads,
+            "bm25_bound_vector_upper_prefetch_gather_map_reads"
+        ));
+        values[85] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->bm25_bound_vector_upper_prefetch_gather_record_reads,
+            "bm25_bound_vector_upper_prefetch_gather_record_reads"
         ));
 
         state->returned = true;
