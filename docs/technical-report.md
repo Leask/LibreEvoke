@@ -1086,6 +1086,123 @@ Total build-time summary:
 - `pg_search`: `356944.25 ms`
 - `vchord_bm25`: `739014.63 ms`
 
+Current relevance-quality matrix:
+
+The quality matrix is a local PG18 relevance run over the same 15 BEIR
+datasets. It measures `NDCG@10`, `MAP@100`, `Recall@100`, and
+`Precision@10` with `top_k = 100`.
+
+This table uses qrels-bearing queries only. That means the evaluated
+query count can be smaller than the full query count shown in the QPS
+table.
+
+The local machine had all five comparison engines available for this
+relevance run: upstream Python `bm25s`, `psql_bm25s ids`,
+`psql_bm25s text[]`, `pg_search`, and `vchord_bm25`.
+
+The primary chart is an absolute-score heatmap rather than a
+dataset-scale line chart. Each cell is the metric value for one engine
+on one dataset. Bold cells are within `0.001` of the best engine for
+that dataset and metric. This keeps upstream Python `bm25s` as a peer
+comparison rather than treating it as the relevance authority.
+
+![Quality score heatmap](performance/reports/pg18-quality-score-heatmap-2026-05-06.svg)
+
+| Dataset | Docs | Eval queries | Engine | NDCG@10 | MAP@100 | Recall@100 | Precision@10 |
+| --- | ---: | ---: | --- | ---: | ---: | ---: | ---: |
+| `nfcorpus` | 3,633 | 323 | upstream `bm25s` | 0.3230 | 0.1533 | 0.2474 | 0.2319 |
+| `nfcorpus` | 3,633 | 323 | `psql_bm25s ids` | 0.3235 | 0.1535 | 0.2503 | 0.2322 |
+| `nfcorpus` | 3,633 | 323 | `psql_bm25s text[]` | 0.3235 | 0.1535 | 0.2504 | 0.2322 |
+| `nfcorpus` | 3,633 | 323 | `pg_search` | 0.3215 | 0.1523 | 0.2486 | 0.2313 |
+| `nfcorpus` | 3,633 | 323 | `vchord_bm25` | 0.3209 | 0.1518 | 0.2468 | 0.2303 |
+| `scifact` | 5,183 | 300 | upstream `bm25s` | 0.6863 | 0.6439 | 0.9127 | 0.0907 |
+| `scifact` | 5,183 | 300 | `psql_bm25s ids` | 0.6863 | 0.6439 | 0.9127 | 0.0907 |
+| `scifact` | 5,183 | 300 | `psql_bm25s text[]` | 0.6863 | 0.6439 | 0.9127 | 0.0907 |
+| `scifact` | 5,183 | 300 | `pg_search` | 0.6819 | 0.6397 | 0.9127 | 0.0900 |
+| `scifact` | 5,183 | 300 | `vchord_bm25` | 0.6766 | 0.6350 | 0.9127 | 0.0893 |
+| `arguana` | 8,674 | 1,406 | upstream `bm25s` | 0.3655 | 0.2524 | 0.9659 | 0.0760 |
+| `arguana` | 8,674 | 1,406 | `psql_bm25s ids` | 0.3656 | 0.2524 | 0.9659 | 0.0760 |
+| `arguana` | 8,674 | 1,406 | `psql_bm25s text[]` | 0.3656 | 0.2524 | 0.9659 | 0.0760 |
+| `arguana` | 8,674 | 1,406 | `pg_search` | 0.3060 | 0.2100 | 0.9161 | 0.0654 |
+| `arguana` | 8,674 | 1,406 | `vchord_bm25` | 0.3597 | 0.2484 | 0.9580 | 0.0749 |
+| `scidocs` | 25,657 | 1,000 | upstream `bm25s` | 0.1578 | 0.1077 | 0.3646 | 0.0816 |
+| `scidocs` | 25,657 | 1,000 | `psql_bm25s ids` | 0.1578 | 0.1077 | 0.3646 | 0.0816 |
+| `scidocs` | 25,657 | 1,000 | `psql_bm25s text[]` | 0.1578 | 0.1077 | 0.3646 | 0.0816 |
+| `scidocs` | 25,657 | 1,000 | `pg_search` | 0.1567 | 0.1066 | 0.3607 | 0.0805 |
+| `scidocs` | 25,657 | 1,000 | `vchord_bm25` | 0.1561 | 0.1066 | 0.3616 | 0.0802 |
+| `fiqa` | 57,638 | 648 | upstream `bm25s` | 0.2514 | 0.2041 | 0.5593 | 0.0699 |
+| `fiqa` | 57,638 | 648 | `psql_bm25s ids` | 0.2514 | 0.2041 | 0.5593 | 0.0699 |
+| `fiqa` | 57,638 | 648 | `psql_bm25s text[]` | 0.2514 | 0.2041 | 0.5593 | 0.0699 |
+| `fiqa` | 57,638 | 648 | `pg_search` | 0.2504 | 0.2034 | 0.5589 | 0.0688 |
+| `fiqa` | 57,638 | 648 | `vchord_bm25` | 0.2517 | 0.2036 | 0.5542 | 0.0698 |
+| `trec-covid` | 171,332 | 50 | upstream `bm25s` | 0.5988 | 0.3354 | 0.1121 | 0.6500 |
+| `trec-covid` | 171,332 | 50 | `psql_bm25s ids` | 0.5994 | 0.3353 | 0.1121 | 0.6500 |
+| `trec-covid` | 171,332 | 50 | `psql_bm25s text[]` | 0.5994 | 0.3353 | 0.1121 | 0.6500 |
+| `trec-covid` | 171,332 | 50 | `pg_search` | 0.5903 | 0.3240 | 0.1104 | 0.6420 |
+| `trec-covid` | 171,332 | 50 | `vchord_bm25` | 0.5895 | 0.3271 | 0.1108 | 0.6460 |
+| `webis-touche2020` | 382,545 | 49 | upstream `bm25s` | 0.3259 | 0.2105 | 0.5557 | 0.3041 |
+| `webis-touche2020` | 382,545 | 49 | `psql_bm25s ids` | 0.3259 | 0.2106 | 0.5557 | 0.3041 |
+| `webis-touche2020` | 382,545 | 49 | `psql_bm25s text[]` | 0.3259 | 0.2106 | 0.5557 | 0.3041 |
+| `webis-touche2020` | 382,545 | 49 | `pg_search` | 0.3347 | 0.2120 | 0.5600 | 0.3102 |
+| `webis-touche2020` | 382,545 | 49 | `vchord_bm25` | 0.3379 | 0.2140 | 0.5589 | 0.3122 |
+| `cqadupstack` | 457,199 | 13,145 | upstream `bm25s` | 0.2994 | 0.2723 | 0.5543 | 0.0488 |
+| `cqadupstack` | 457,199 | 13,145 | `psql_bm25s ids` | 0.2994 | 0.2723 | 0.5543 | 0.0488 |
+| `cqadupstack` | 457,199 | 13,145 | `psql_bm25s text[]` | 0.2994 | 0.2723 | 0.5543 | 0.0488 |
+| `cqadupstack` | 457,199 | 13,145 | `pg_search` | 0.3005 | 0.2735 | 0.5508 | 0.0489 |
+| `cqadupstack` | 457,199 | 13,145 | `vchord_bm25` | 0.3007 | 0.2734 | 0.5503 | 0.0490 |
+| `quora` | 522,931 | 10,000 | upstream `bm25s` | 0.8045 | 0.7630 | 0.9771 | 0.1216 |
+| `quora` | 522,931 | 10,000 | `psql_bm25s ids` | 0.8056 | 0.7643 | 0.9775 | 0.1218 |
+| `quora` | 522,931 | 10,000 | `psql_bm25s text[]` | 0.8056 | 0.7643 | 0.9775 | 0.1218 |
+| `quora` | 522,931 | 10,000 | `pg_search` | 0.8075 | 0.7662 | 0.9786 | 0.1223 |
+| `quora` | 522,931 | 10,000 | `vchord_bm25` | 0.8069 | 0.7658 | 0.9770 | 0.1220 |
+| `nq` | 2,681,468 | 3,452 | upstream `bm25s` | 0.2849 | 0.2409 | 0.7430 | 0.0521 |
+| `nq` | 2,681,468 | 3,452 | `psql_bm25s ids` | 0.2849 | 0.2408 | 0.7430 | 0.0521 |
+| `nq` | 2,681,468 | 3,452 | `psql_bm25s text[]` | 0.2849 | 0.2408 | 0.7430 | 0.0521 |
+| `nq` | 2,681,468 | 3,452 | `pg_search` | 0.2933 | 0.2487 | 0.7506 | 0.0532 |
+| `nq` | 2,681,468 | 3,452 | `vchord_bm25` | 0.2935 | 0.2491 | 0.7494 | 0.0532 |
+| `dbpedia-entity` | 4,635,922 | 400 | upstream `bm25s` | 0.2801 | 0.2113 | 0.4472 | 0.2658 |
+| `dbpedia-entity` | 4,635,922 | 400 | `psql_bm25s ids` | 0.2803 | 0.2110 | 0.4472 | 0.2658 |
+| `dbpedia-entity` | 4,635,922 | 400 | `psql_bm25s text[]` | 0.2803 | 0.2110 | 0.4472 | 0.2658 |
+| `dbpedia-entity` | 4,635,922 | 400 | `pg_search` | 0.2837 | 0.2169 | 0.4538 | 0.2683 |
+| `dbpedia-entity` | 4,635,922 | 400 | `vchord_bm25` | 0.2845 | 0.2172 | 0.4536 | 0.2685 |
+| `hotpotqa` | 5,233,329 | 7,405 | upstream `bm25s` | 0.5689 | 0.4858 | 0.7586 | 0.1199 |
+| `hotpotqa` | 5,233,329 | 7,405 | `psql_bm25s ids` | 0.5689 | 0.4859 | 0.7586 | 0.1199 |
+| `hotpotqa` | 5,233,329 | 7,405 | `psql_bm25s text[]` | 0.5689 | 0.4859 | 0.7586 | 0.1199 |
+| `hotpotqa` | 5,233,329 | 7,405 | `pg_search` | 0.5927 | 0.5094 | 0.7760 | 0.1242 |
+| `hotpotqa` | 5,233,329 | 7,405 | `vchord_bm25` | 0.5884 | 0.5050 | 0.7716 | 0.1234 |
+| `fever` | 5,416,568 | 6,666 | upstream `bm25s` | 0.4811 | 0.4284 | 0.8494 | 0.0712 |
+| `fever` | 5,416,568 | 6,666 | `psql_bm25s ids` | 0.4811 | 0.4284 | 0.8494 | 0.0712 |
+| `fever` | 5,416,568 | 6,666 | `psql_bm25s text[]` | 0.4811 | 0.4284 | 0.8494 | 0.0712 |
+| `fever` | 5,416,568 | 6,666 | `pg_search` | 0.5125 | 0.4598 | 0.8633 | 0.0744 |
+| `fever` | 5,416,568 | 6,666 | `vchord_bm25` | 0.5121 | 0.4593 | 0.8638 | 0.0744 |
+| `climate-fever` | 5,416,593 | 1,535 | upstream `bm25s` | 0.1361 | 0.1020 | 0.3666 | 0.0429 |
+| `climate-fever` | 5,416,593 | 1,535 | `psql_bm25s ids` | 0.1361 | 0.1020 | 0.3666 | 0.0429 |
+| `climate-fever` | 5,416,593 | 1,535 | `psql_bm25s text[]` | 0.1361 | 0.1020 | 0.3666 | 0.0429 |
+| `climate-fever` | 5,416,593 | 1,535 | `pg_search` | 0.1421 | 0.1064 | 0.3867 | 0.0456 |
+| `climate-fever` | 5,416,593 | 1,535 | `vchord_bm25` | 0.1403 | 0.1046 | 0.3784 | 0.0449 |
+| `msmarco` | 8,841,823 | 43 | upstream `bm25s` | 0.4005 | 0.3212 | 0.4248 | 0.5767 |
+| `msmarco` | 8,841,823 | 43 | `psql_bm25s ids` | 0.3996 | 0.3225 | 0.4247 | 0.5767 |
+| `msmarco` | 8,841,823 | 43 | `psql_bm25s text[]` | 0.3996 | 0.3225 | 0.4247 | 0.5767 |
+| `msmarco` | 8,841,823 | 43 | `pg_search` | 0.4097 | 0.3526 | 0.4506 | 0.5907 |
+| `msmarco` | 8,841,823 | 43 | `vchord_bm25` | 0.4093 | 0.3346 | 0.4393 | 0.5837 |
+
+Quality readout:
+
+- All five engines sit in a close relevance band on this BM25 quality
+  matrix. Average `NDCG@10` ranges from `0.3976` to `0.4019` across
+  the compared engines.
+- `psql_bm25s ids` and `psql_bm25s text[]` remain quality-neutral exact
+  PostgreSQL paths in this run. Their largest absolute metric
+  difference from the Python reference implementation is below
+  `0.0030`, while their engineering cost profile is covered by the QPS,
+  build-time, and index-size matrices.
+- `pg_search` and `vchord_bm25` are also competitive on relevance in
+  this local quality run, but they have different throughput and
+  storage trade-offs in the main performance matrix.
+- These quality metrics do not replace the QPS, build-time, or
+  index-size matrices. They only show that the compared engines are
+  retrieving similarly relevant top-100 candidates under the BEIR qrels.
+
 ## 9. Current Limitations
 
 The present design still has boundaries.
