@@ -1,7 +1,6 @@
 # psql_bm25s Technical Report
 
-Date: 2026-04-02
-Status: Draft
+Date: 2026-05-07
 
 ## Abstract
 
