@@ -93,3 +93,30 @@ payload work below the legacy path and recovers part of the read-call gap.
 It still does not beat legacy read-call count, so the next real optimization is
 a gather-oriented section or a physical layout that clusters likely BM25 tail
 proof rows more tightly.
+
+## Page-Gather Follow-up
+
+The next reader keeps the same `BM25VU2` dense row format but changes the C hot
+path from range-copy spans to page-local gather reads. Requested sparse rows
+that live on the same payload page are decoded under one buffer lock without
+copying intervening row records. The guard compares against the legacy physical
+read shape because the legacy code/error reader performs two physical reads per
+logical row span.
+
+Artifact:
+
+- `docs/performance/data/diagnostics/bm25v-tail-vector-upper-hotpath-20260507-scidocs-tail-vector-upper-page-gather.json`
+
+SciDocs10k q5/q11/q14 stayed exact and full-oracle exact:
+
+| Path | Vector-upper rows read | Vector-upper overread rows | Vector-upper read/page calls |
+| --- | ---: | ---: | ---: |
+| Legacy code/error range reads | 29.33 | 10.33 | 14.67 logical spans |
+| Direct-row BM25VU2 | 19.00 | 0.00 | 19.00 row reads |
+| Bounded-span BM25VU2 | 22.00 | 3.00 | 16.33 span reads |
+| Page-gather BM25VU2 | 19.00 | 0.00 | 20.33 page reads |
+
+The page-gather reader removes overread and keeps latency in the same band as
+the previous direct-row path (`1.821ms` mean on this run). It does not by itself
+solve sparse page fanout, so the next structural lever remains a format/layout
+change that clusters tail proof rows by the scheduler's access order.

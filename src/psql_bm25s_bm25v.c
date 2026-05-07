@@ -168,7 +168,6 @@ PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_source_union_explain);
     0.5f
 #define PSQL_BM25S_BM25V_ROW_UPPER_PREFETCH_BATCH UINT64_C(64)
 #define PSQL_BM25S_BM25V_ROW_UPPER_PREFETCH_MAX_SPAN_FACTOR UINT64_C(4)
-#define PSQL_BM25S_BM25V_TAIL_VECTOR_UPPER_MAX_SPAN_FACTOR UINT64_C(2)
 #define PSQL_BM25S_BM25V_FIELD_TERM_COMPACT_OPTION_COUNT 4
 #define PSQL_BM25S_BM25V_FIELD_TERM_COMPACT_MAX_STORAGE_RATIO 3.0
 #define PSQL_BM25S_BM25V_FIELD_TERM_COMPACT_MAX_OVERREAD_RATIO 1.0
@@ -10672,14 +10671,16 @@ psql_bm25s_bm25v_store_vector_upper_rows(
 }
 
 static bool
-psql_bm25s_bm25v_predict_vector_upper_legacy_read_rows(
+psql_bm25s_bm25v_predict_vector_upper_legacy_reads(
     const psql_bm25s_bm25v_score_source *source,
     const uint64_t *rows,
     uint64_t row_count,
+    uint64_t *range_reads_out,
     uint64_t *read_rows_out
 )
 {
     uint64_t start = 0;
+    uint64_t range_reads = 0;
     uint64_t read_rows = 0;
 
     if (source->kind != PSQL_BM25S_BM25V_SCORE_SOURCE_VECTOR_L2 &&
@@ -10714,73 +10715,12 @@ psql_bm25s_bm25v_predict_vector_upper_legacy_read_rows(
             end++;
         }
         if (!psql_bm25s_bm25v_add_u64(
-                read_rows,
-                rows[end - 1] - rows[start] + 1,
-                &read_rows))
+                range_reads,
+                UINT64_C(1),
+                &range_reads))
         {
             return false;
         }
-        start = end;
-    }
-    *read_rows_out = read_rows;
-    return true;
-}
-
-static uint64_t
-psql_bm25s_bm25v_tail_vector_upper_run_end(
-    const psql_bm25s_bm25v_score_source *source,
-    const uint64_t *rows,
-    uint64_t row_count,
-    uint64_t start
-)
-{
-    uint64_t end = start + 1;
-
-    while (end < row_count)
-    {
-        uint64_t span_rows = rows[end] - rows[start] + 1;
-        uint64_t useful_rows = end - start + 1;
-        uint64_t max_span_rows;
-        uint64_t span_bytes;
-
-        if (!psql_bm25s_bm25v_mul_u64(
-                useful_rows,
-                PSQL_BM25S_BM25V_TAIL_VECTOR_UPPER_MAX_SPAN_FACTOR,
-                &max_span_rows) ||
-            span_rows > max_span_rows ||
-            !psql_bm25s_bm25v_mul_u64(
-                span_rows,
-                source->tail_vector_upper_row_record_bytes,
-                &span_bytes) ||
-            span_bytes > PSQL_BM25S_BM25V_VECTOR_LEAF_BATCH_MAX_CODE_BYTES)
-        {
-            break;
-        }
-        end++;
-    }
-    return end;
-}
-
-static bool
-psql_bm25s_bm25v_predict_tail_vector_upper_read_rows(
-    const psql_bm25s_bm25v_score_source *source,
-    const uint64_t *rows,
-    uint64_t row_count,
-    uint64_t *read_rows_out
-)
-{
-    uint64_t start = 0;
-    uint64_t read_rows = 0;
-
-    while (start < row_count)
-    {
-        uint64_t end = psql_bm25s_bm25v_tail_vector_upper_run_end(
-            source,
-            rows,
-            row_count,
-            start
-        );
-
         if (!psql_bm25s_bm25v_add_u64(
                 read_rows,
                 rows[end - 1] - rows[start] + 1,
@@ -10790,7 +10730,95 @@ psql_bm25s_bm25v_predict_tail_vector_upper_read_rows(
         }
         start = end;
     }
+    *range_reads_out = range_reads;
     *read_rows_out = read_rows;
+    return true;
+}
+
+static bool
+psql_bm25s_bm25v_tail_vector_upper_row_offset(
+    const psql_bm25s_bm25v_score_source *source,
+    uint64_t row,
+    uint64_t *row_offset_out
+)
+{
+    uint64_t row_bytes;
+
+    if (row >= source->score_count ||
+        !psql_bm25s_bm25v_mul_u64(
+            row,
+            source->tail_vector_upper_row_record_bytes,
+            &row_bytes) ||
+        !psql_bm25s_bm25v_add_u64(
+            source->tail_vector_upper_records_global_offset,
+            row_bytes,
+            row_offset_out))
+    {
+        return false;
+    }
+    return true;
+}
+
+static bool
+psql_bm25s_bm25v_predict_tail_vector_upper_page_reads(
+    const psql_bm25s_bm25v_score_source *source,
+    const uint64_t *rows,
+    uint64_t row_count,
+    uint64_t *page_reads_out
+)
+{
+    Size payload_capacity = psql_bm25s_bm25v_payload_capacity();
+    uint64_t page_reads = 0;
+    uint64_t previous_page = UINT64_MAX;
+
+    for (uint64_t index = 0; index < row_count; index++)
+    {
+        uint64_t row_offset;
+        uint64_t row_end;
+        uint64_t first_page;
+        uint64_t last_page;
+
+        if (!psql_bm25s_bm25v_tail_vector_upper_row_offset(
+                source,
+                rows[index],
+                &row_offset) ||
+            !psql_bm25s_bm25v_add_u64(
+                row_offset,
+                source->tail_vector_upper_row_record_bytes - 1,
+                &row_end))
+        {
+            return false;
+        }
+        first_page = row_offset / payload_capacity;
+        last_page = row_end / payload_capacity;
+        if (first_page != last_page)
+        {
+            uint64_t spanned_pages = last_page - first_page + 1;
+
+            if (!psql_bm25s_bm25v_add_u64(
+                    page_reads,
+                    spanned_pages,
+                    &page_reads))
+            {
+                return false;
+            }
+            previous_page = UINT64_MAX;
+            continue;
+        }
+        if (first_page == previous_page)
+        {
+            continue;
+        }
+        if (!psql_bm25s_bm25v_add_u64(
+                page_reads,
+                UINT64_C(1),
+                &page_reads))
+        {
+            return false;
+        }
+        previous_page = first_page;
+    }
+    *page_reads_out = page_reads;
     return true;
 }
 
@@ -10801,33 +10829,48 @@ psql_bm25s_bm25v_should_use_tail_vector_upper_prefetch(
     uint64_t row_count
 )
 {
+    uint64_t legacy_range_reads;
+    uint64_t legacy_physical_reads;
     uint64_t legacy_read_rows;
     uint64_t legacy_row_bytes;
     uint64_t legacy_payload_bytes;
-    uint64_t tail_read_rows;
+    uint64_t tail_page_reads;
     uint64_t tail_payload_bytes;
 
     if (row_count == 0 || !source->has_tail_vector_upper)
     {
         return false;
     }
-    if (!psql_bm25s_bm25v_predict_vector_upper_legacy_read_rows(
+    if (!psql_bm25s_bm25v_predict_vector_upper_legacy_reads(
             source,
             rows,
             row_count,
+            &legacy_range_reads,
             &legacy_read_rows))
     {
         return false;
     }
-    if (!psql_bm25s_bm25v_predict_tail_vector_upper_read_rows(
+    if (!psql_bm25s_bm25v_predict_tail_vector_upper_page_reads(
             source,
             rows,
             row_count,
-            &tail_read_rows))
+            &tail_page_reads))
     {
         return false;
     }
-    if (tail_read_rows >= legacy_read_rows)
+    /*
+     * The legacy row-upper reader performs two physical range reads per
+     * logical span: one for PQ codes and one for row errors. BM25VU2 stores
+     * both in a single page-local record, so compare against physical reads.
+     */
+    if (!psql_bm25s_bm25v_mul_u64(
+            legacy_range_reads,
+            UINT64_C(2),
+            &legacy_physical_reads))
+    {
+        return false;
+    }
+    if (tail_page_reads > legacy_physical_reads)
     {
         return false;
     }
@@ -10845,13 +10888,61 @@ psql_bm25s_bm25v_should_use_tail_vector_upper_prefetch(
             legacy_row_bytes,
             &legacy_payload_bytes) ||
         !psql_bm25s_bm25v_mul_u64(
-            tail_read_rows,
+            row_count,
             source->tail_vector_upper_row_record_bytes,
             &tail_payload_bytes))
     {
         return false;
     }
     return tail_payload_bytes < legacy_payload_bytes;
+}
+
+static void
+psql_bm25s_bm25v_store_tail_vector_upper_record(
+    psql_bm25s_bm25v_score_source *source,
+    uint64_t row,
+    const uint8_t *record,
+    psql_bm25s_bm25v_row_float_cache *vector_upper_cache,
+    uint64_t *vector_upper_cache_misses
+)
+{
+    uint64_t row_id = psql_bm25s_bm25v_read_u64_le(record);
+    uint32_t flags = psql_bm25s_bm25v_read_u32_le(record + 12);
+    float error = psql_bm25s_bm25v_read_f32_le(record + 8);
+    float approx;
+    float lower;
+    float row_vector_upper;
+
+    if (row_id != row ||
+        flags != PSQL_BM25S_BM25V_TAIL_VECTOR_UPPER_ROW_VALID ||
+        !isfinite(error) ||
+        error < 0.0f)
+    {
+        ereport(ERROR, (errmsg("BM25VU2 vector-upper row is corrupt")));
+    }
+    approx = psql_bm25s_bm25v_l2_code(
+        record + PSQL_BM25S_BM25V_TAIL_VECTOR_UPPER_ROW_HEADER_BYTES,
+        source->mins,
+        source->steps,
+        source->query,
+        source->dimensions
+    );
+    lower = approx - error;
+    if (lower < 0.0f)
+    {
+        lower = 0.0f;
+    }
+    row_vector_upper = source->vector_weight *
+        psql_bm25s_bm25v_fixed_vector_norm_l2(lower);
+    psql_bm25s_bm25v_row_float_cache_store(
+        vector_upper_cache,
+        row,
+        row_vector_upper
+    );
+    if (vector_upper_cache_misses != NULL)
+    {
+        (*vector_upper_cache_misses)++;
+    }
 }
 
 static void
@@ -10864,6 +10955,7 @@ psql_bm25s_bm25v_store_tail_vector_upper_rows(
     psql_bm25s_bm25v_row_upper_prefetch_stats *stats
 )
 {
+    Size payload_capacity = psql_bm25s_bm25v_payload_capacity();
     uint64_t start = 0;
 
     if (row_count == 0)
@@ -10877,100 +10969,148 @@ psql_bm25s_bm25v_store_tail_vector_upper_rows(
 
     while (start < row_count)
     {
-        uint64_t end;
-        uint64_t run_rows;
-        uint64_t span_rows;
-        uint64_t row_bytes;
-        uint64_t row_offset;
-        uint64_t read_bytes;
-        uint8_t *records;
+        uint64_t first_offset;
+        uint64_t first_end;
+        uint64_t first_page_u64;
+        uint64_t end = start + 1;
+        uint32 page_index;
+        Buffer buffer;
+        Page page;
+        psql_bm25s_bm25v_index_payload_page payload_header;
+        const uint8_t *payload_data;
+        uint64_t row_record_bytes =
+            source->tail_vector_upper_row_record_bytes;
 
-        end = psql_bm25s_bm25v_tail_vector_upper_run_end(
-            source,
-            rows,
-            row_count,
-            start
-        );
-        run_rows = end - start;
-        span_rows = rows[end - 1] - rows[start] + 1;
-        if (rows[start] >= source->score_count ||
-            !psql_bm25s_bm25v_mul_u64(
+        if (!psql_bm25s_bm25v_tail_vector_upper_row_offset(
+                source,
                 rows[start],
-                source->tail_vector_upper_row_record_bytes,
-                &row_bytes) ||
+                &first_offset) ||
             !psql_bm25s_bm25v_add_u64(
-                source->tail_vector_upper_records_global_offset,
-                row_bytes,
-                &row_offset) ||
-            !psql_bm25s_bm25v_mul_u64(
-                span_rows,
-                source->tail_vector_upper_row_record_bytes,
-                &read_bytes))
+                first_offset,
+                row_record_bytes - 1,
+                &first_end))
         {
             ereport(ERROR, (errmsg("BM25VU2 vector-upper row is invalid")));
         }
-        records = palloc(psql_bm25s_bm25v_alloc_size(
-            read_bytes,
-            "BM25VU2 vector-upper row run"
-        ));
-        psql_bm25s_bm25v_read_index_range(
-            source->indexRelation,
-            source->directory,
-            row_offset,
-            read_bytes,
-            records
-        );
-        for (uint64_t index = 0; index < run_rows; index++)
+        first_page_u64 = first_offset / payload_capacity;
+        if (first_page_u64 > PG_UINT32_MAX ||
+            first_page_u64 >= source->directory->payload_page_count)
         {
-            uint64_t row = rows[start + index];
-            uint8_t *record = records +
-                (row - rows[start]) *
-                source->tail_vector_upper_row_record_bytes;
-            uint64_t row_id = psql_bm25s_bm25v_read_u64_le(record);
-            uint32_t flags = psql_bm25s_bm25v_read_u32_le(record + 12);
-            float error = psql_bm25s_bm25v_read_f32_le(record + 8);
-            float approx;
-            float lower;
-            float row_vector_upper;
-
-            if (row_id != row ||
-                flags != PSQL_BM25S_BM25V_TAIL_VECTOR_UPPER_ROW_VALID ||
-                !isfinite(error) ||
-                error < 0.0f)
-            {
-                ereport(ERROR, (errmsg("BM25VU2 vector-upper row is corrupt")));
-            }
-            approx = psql_bm25s_bm25v_l2_code(
-                record + PSQL_BM25S_BM25V_TAIL_VECTOR_UPPER_ROW_HEADER_BYTES,
-                source->mins,
-                source->steps,
-                source->query,
-                source->dimensions
-            );
-            lower = approx - error;
-            if (lower < 0.0f)
-            {
-                lower = 0.0f;
-            }
-            row_vector_upper = source->vector_weight *
-                psql_bm25s_bm25v_fixed_vector_norm_l2(lower);
-            psql_bm25s_bm25v_row_float_cache_store(
-                vector_upper_cache,
-                row,
-                row_vector_upper
-            );
-            if (vector_upper_cache_misses != NULL)
-            {
-                (*vector_upper_cache_misses)++;
-            }
+            ereport(ERROR, (errmsg("BM25VU2 vector-upper row page is invalid")));
         }
+        if (first_end / payload_capacity != first_page_u64)
+        {
+            uint64_t spanned_pages =
+                (first_end / payload_capacity) - first_page_u64 + 1;
+            uint8_t *record = palloc(psql_bm25s_bm25v_alloc_size(
+                row_record_bytes,
+                "BM25VU2 vector-upper straddled row"
+            ));
+
+            psql_bm25s_bm25v_read_index_range(
+                source->indexRelation,
+                source->directory,
+                first_offset,
+                row_record_bytes,
+                record
+            );
+            psql_bm25s_bm25v_store_tail_vector_upper_record(
+                source,
+                rows[start],
+                record,
+                vector_upper_cache,
+                vector_upper_cache_misses
+            );
+            if (stats != NULL)
+            {
+                stats->range_reads += spanned_pages;
+                stats->range_read_rows++;
+            }
+            pfree(record);
+            start++;
+            continue;
+        }
+
+        while (end < row_count)
+        {
+            uint64_t row_offset;
+            uint64_t row_end;
+
+            if (!psql_bm25s_bm25v_tail_vector_upper_row_offset(
+                    source,
+                    rows[end],
+                    &row_offset) ||
+                !psql_bm25s_bm25v_add_u64(
+                    row_offset,
+                    row_record_bytes - 1,
+                    &row_end) ||
+                row_offset / payload_capacity != first_page_u64 ||
+                row_end / payload_capacity != first_page_u64)
+            {
+                break;
+            }
+            end++;
+        }
+
+        page_index = (uint32) first_page_u64;
+        buffer = ReadBufferExtended(
+            source->indexRelation,
+            MAIN_FORKNUM,
+            source->directory->first_payload_block + page_index,
+            RBM_NORMAL,
+            NULL
+        );
+        LockBuffer(buffer, BUFFER_LOCK_SHARE);
+        page = BufferGetPage(buffer);
+        memcpy(&payload_header, PageGetContents(page), sizeof(payload_header));
+        if (payload_header.magic != PSQL_BM25S_BM25V_INDEX_MAGIC ||
+            payload_header.version != PSQL_BM25S_BM25V_INDEX_VERSION ||
+            payload_header.page_kind != PSQL_BM25S_BM25V_INDEX_PAGE_PAYLOAD ||
+            payload_header.generation_id != source->directory->generation_id ||
+            payload_header.page_index != page_index ||
+            payload_header.segment_total_bytes !=
+                source->directory->segment_total_bytes ||
+            payload_header.used_bytes > payload_capacity)
+        {
+            UnlockReleaseBuffer(buffer);
+            ereport(ERROR, (errmsg("invalid BM25v segment payload page")));
+        }
+        payload_data = (const uint8_t *) PageGetContents(page) +
+            MAXALIGN(sizeof(payload_header));
+
+        for (uint64_t index = start; index < end; index++)
+        {
+            uint64_t row_offset;
+            uint64_t page_offset;
+
+            if (!psql_bm25s_bm25v_tail_vector_upper_row_offset(
+                    source,
+                    rows[index],
+                    &row_offset))
+            {
+                UnlockReleaseBuffer(buffer);
+                ereport(ERROR, (errmsg("BM25VU2 vector-upper row is invalid")));
+            }
+            page_offset = row_offset % payload_capacity;
+            if (page_offset + row_record_bytes > payload_header.used_bytes)
+            {
+                UnlockReleaseBuffer(buffer);
+                ereport(ERROR, (errmsg("BM25v payload range exceeds page")));
+            }
+            psql_bm25s_bm25v_store_tail_vector_upper_record(
+                source,
+                rows[index],
+                payload_data + page_offset,
+                vector_upper_cache,
+                vector_upper_cache_misses
+            );
+        }
+        UnlockReleaseBuffer(buffer);
         if (stats != NULL)
         {
             stats->range_reads++;
-            stats->range_read_rows += span_rows;
-            stats->range_overread_rows += span_rows - run_rows;
+            stats->range_read_rows += end - start;
         }
-        pfree(records);
         start = end;
     }
 }

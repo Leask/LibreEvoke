@@ -217,6 +217,12 @@ batching moved read calls from `19.00` to `18.67`; bounded spans moved them to
 still above the legacy `14.67` read calls, so the next step remains an
 offset/gather layout or physical row-order changes.
 
+Second follow-up: the reader now gathers BM25VU2 records directly from payload
+pages. It preserves exactness, reads only `19.00` requested rows, eliminates
+overread, and keeps mean latency at `1.821ms` on the same guard. It still sees
+`20.33` sparse page reads, so the remaining problem is physical clustering, not
+per-row decode cost.
+
 ## Query Flow
 
 1. Run the current `source_aware_verify` seed.

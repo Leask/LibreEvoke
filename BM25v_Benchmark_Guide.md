@@ -2233,6 +2233,14 @@ Recommended deliverables:
      `22.00` rows read and `3.00` overread rows. This is better than direct
      rows but still above the legacy `14.67` read calls. The next useful step
      is an offset/gather layout or physical row-order change.
+149. BM25VU2 page-gather reader:
+     the C hot path now gathers sparse BM25VU2 rows directly from shared
+     payload pages instead of copying bounded spans. On the same SciDocs10k
+     q5/q11/q14 guard, exactness and full-oracle exactness stayed `3/3`;
+     requested vector-upper rows stayed `19.00`, overread moved to `0.00`, and
+     page reads were `20.33`. Mean latency was `1.821ms` in this run. The path
+     reduces payload waste, but sparse page fanout remains, so the next storage
+     lever is still scheduler-order clustering or a gather-oriented section.
 
 The first benchmark should prove:
 
