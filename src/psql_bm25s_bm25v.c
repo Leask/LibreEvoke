@@ -10786,7 +10786,7 @@ psql_bm25s_bm25v_store_tail_vector_upper_rows(
     psql_bm25s_bm25v_row_upper_prefetch_stats *stats
 )
 {
-    uint8_t *record;
+    uint64_t start = 0;
 
     if (row_count == 0)
     {
@@ -10796,81 +10796,111 @@ psql_bm25s_bm25v_store_tail_vector_upper_rows(
     {
         ereport(ERROR, (errmsg("BM25VU2 vector-upper section is unavailable")));
     }
-    record = palloc(psql_bm25s_bm25v_alloc_size(
-        source->tail_vector_upper_row_record_bytes,
-        "BM25VU2 vector-upper row"
-    ));
-    for (uint64_t index = 0; index < row_count; index++)
+
+    while (start < row_count)
     {
-        uint64_t row = rows[index];
+        uint64_t end = start + 1;
+        uint64_t run_rows;
         uint64_t row_bytes;
         uint64_t row_offset;
-        uint64_t row_id;
-        uint32_t flags;
-        float error;
-        float approx;
-        float lower;
-        float row_vector_upper;
+        uint64_t read_bytes;
+        uint8_t *records;
 
-        if (row >= source->score_count ||
+        while (end < row_count && rows[end] == rows[end - 1] + 1)
+        {
+            uint64_t candidate_rows = end - start + 1;
+            uint64_t candidate_bytes;
+
+            if (!psql_bm25s_bm25v_mul_u64(
+                    candidate_rows,
+                    source->tail_vector_upper_row_record_bytes,
+                    &candidate_bytes) ||
+                candidate_bytes >
+                    PSQL_BM25S_BM25V_VECTOR_LEAF_BATCH_MAX_CODE_BYTES)
+            {
+                break;
+            }
+            end++;
+        }
+        run_rows = end - start;
+        if (rows[start] >= source->score_count ||
             !psql_bm25s_bm25v_mul_u64(
-                row,
+                rows[start],
                 source->tail_vector_upper_row_record_bytes,
                 &row_bytes) ||
             !psql_bm25s_bm25v_add_u64(
                 source->tail_vector_upper_records_global_offset,
                 row_bytes,
-                &row_offset))
+                &row_offset) ||
+            !psql_bm25s_bm25v_mul_u64(
+                run_rows,
+                source->tail_vector_upper_row_record_bytes,
+                &read_bytes))
         {
             ereport(ERROR, (errmsg("BM25VU2 vector-upper row is invalid")));
         }
+        records = palloc(psql_bm25s_bm25v_alloc_size(
+            read_bytes,
+            "BM25VU2 vector-upper row run"
+        ));
         psql_bm25s_bm25v_read_index_range(
             source->indexRelation,
             source->directory,
             row_offset,
-            source->tail_vector_upper_row_record_bytes,
-            record
+            read_bytes,
+            records
         );
-        row_id = psql_bm25s_bm25v_read_u64_le(record);
-        error = psql_bm25s_bm25v_read_f32_le(record + 8);
-        flags = psql_bm25s_bm25v_read_u32_le(record + 12);
-        if (row_id != row ||
-            flags != PSQL_BM25S_BM25V_TAIL_VECTOR_UPPER_ROW_VALID ||
-            !isfinite(error) ||
-            error < 0.0f)
+        for (uint64_t index = 0; index < run_rows; index++)
         {
-            ereport(ERROR, (errmsg("BM25VU2 vector-upper row is corrupt")));
+            uint64_t row = rows[start + index];
+            uint8_t *record = records +
+                index * source->tail_vector_upper_row_record_bytes;
+            uint64_t row_id = psql_bm25s_bm25v_read_u64_le(record);
+            uint32_t flags = psql_bm25s_bm25v_read_u32_le(record + 12);
+            float error = psql_bm25s_bm25v_read_f32_le(record + 8);
+            float approx;
+            float lower;
+            float row_vector_upper;
+
+            if (row_id != row ||
+                flags != PSQL_BM25S_BM25V_TAIL_VECTOR_UPPER_ROW_VALID ||
+                !isfinite(error) ||
+                error < 0.0f)
+            {
+                ereport(ERROR, (errmsg("BM25VU2 vector-upper row is corrupt")));
+            }
+            approx = psql_bm25s_bm25v_l2_code(
+                record + PSQL_BM25S_BM25V_TAIL_VECTOR_UPPER_ROW_HEADER_BYTES,
+                source->mins,
+                source->steps,
+                source->query,
+                source->dimensions
+            );
+            lower = approx - error;
+            if (lower < 0.0f)
+            {
+                lower = 0.0f;
+            }
+            row_vector_upper = source->vector_weight *
+                psql_bm25s_bm25v_fixed_vector_norm_l2(lower);
+            psql_bm25s_bm25v_row_float_cache_store(
+                vector_upper_cache,
+                row,
+                row_vector_upper
+            );
+            if (vector_upper_cache_misses != NULL)
+            {
+                (*vector_upper_cache_misses)++;
+            }
         }
-        approx = psql_bm25s_bm25v_l2_code(
-            record + PSQL_BM25S_BM25V_TAIL_VECTOR_UPPER_ROW_HEADER_BYTES,
-            source->mins,
-            source->steps,
-            source->query,
-            source->dimensions
-        );
-        lower = approx - error;
-        if (lower < 0.0f)
+        if (stats != NULL)
         {
-            lower = 0.0f;
+            stats->range_reads++;
+            stats->range_read_rows += run_rows;
         }
-        row_vector_upper = source->vector_weight *
-            psql_bm25s_bm25v_fixed_vector_norm_l2(lower);
-        psql_bm25s_bm25v_row_float_cache_store(
-            vector_upper_cache,
-            row,
-            row_vector_upper
-        );
-        if (vector_upper_cache_misses != NULL)
-        {
-            (*vector_upper_cache_misses)++;
-        }
+        pfree(records);
+        start = end;
     }
-    if (stats != NULL)
-    {
-        stats->range_reads += row_count;
-        stats->range_read_rows += row_count;
-    }
-    pfree(record);
 }
 
 static void

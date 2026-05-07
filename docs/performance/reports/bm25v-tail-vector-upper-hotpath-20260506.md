@@ -45,6 +45,26 @@ one by one, so read-call count can increase even when row and payload work
 decrease. That is acceptable for an opt-in diagnostic scheduler, but not yet a
 default production path.
 
-Next work should batch adjacent BM25VU2 row records, or move to an offset/gather
-layout that preserves the no-overread property without increasing read-call
-count on sparse tails.
+## Batched Direct-Row Follow-up
+
+A follow-up changed the BM25VU2 reader from one read per row to one read per
+contiguous row run.
+
+Artifact:
+
+- `docs/performance/data/diagnostics/bm25v-tail-vector-upper-hotpath-20260507-scidocs-tail-vector-upper-batched.json`
+
+SciDocs10k q5/q11/q14 stayed exact and full-oracle exact. Structural read
+metrics improved only slightly on this set because the threatened tail rows are
+almost entirely sparse:
+
+| Path | Vector-upper rows read | Vector-upper overread rows | Vector-upper read calls |
+| --- | ---: | ---: | ---: |
+| Direct-row BM25VU2 | 19.00 | 0.00 | 19.00 |
+| Batched BM25VU2 row runs | 19.00 | 0.00 | 18.67 |
+
+The latency number from this follow-up is not comparable because the run was
+load-gated on a busy local machine. The useful conclusion is that simple
+contiguous-run batching is correct but not enough for sparse BM25 tails. The
+next production path should move to an offset/gather layout, or change physical
+row order so threatened BM25 tails become more contiguous.
