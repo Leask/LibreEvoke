@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render BEIR quality deltas from the local PG18 quality matrix."""
+"""Render BEIR quality scores from the local PG18 quality matrix."""
 
 from __future__ import annotations
 
@@ -18,26 +18,24 @@ INPUT_JSON = (
 OUTPUT_SVG = (
     ROOT
     / 'docs/performance/reports/'
-    / 'pg18-quality-delta-heatmap-2026-05-06.svg'
+    / 'pg18-quality-score-heatmap-2026-05-06.svg'
 )
 
-WIDTH = 1800
+WIDTH = 1900
 HEIGHT = 1340
-LEFT = 72
-RIGHT = 72
-TOP = 178
-PANEL_GAP_X = 72
+LEFT = 64
+RIGHT = 64
+TOP = 170
+PANEL_GAP_X = 70
 PANEL_GAP_Y = 96
 
 PANEL_W = (WIDTH - LEFT - RIGHT - PANEL_GAP_X) / 2
 PANEL_H = 420
-LABEL_W = 188
+LABEL_W = 180
 DOC_W = 72
 HEADER_H = 58
 ROW_H = 23
-
-BASELINE = 'upstream_bm25s'
-COLOR_LIMIT = 0.06
+BEST_EPSILON = 0.001
 
 METRICS = [
     ('ndcg@10', 'NDCG@10'),
@@ -47,6 +45,7 @@ METRICS = [
 ]
 
 ENGINES = [
+    ('upstream_bm25s', 'bm25s'),
     ('psql_bm25s_ids', 'psql_bm25s ids'),
     ('psql_bm25s_text', 'psql_bm25s text[]'),
     ('pg_search', 'pg_search'),
@@ -134,14 +133,19 @@ def blend(
     return f'#{r:02x}{g:02x}{b:02x}'
 
 
-def delta_color(delta: float) -> tuple[str, str]:
-    neutral = (250, 247, 240)
-    positive = (33, 102, 172)
-    negative = (178, 24, 43)
-    intensity = min(abs(delta) / COLOR_LIMIT, 1.0)
-    target = positive if delta > 0 else negative
-    fill = blend(neutral, target, intensity)
-    text = '#ffffff' if intensity >= 0.62 else '#1f1b16'
+def score_color(
+    score: float,
+    min_score: float,
+    max_score: float,
+) -> tuple[str, str]:
+    if max_score <= min_score:
+        intensity = 0.0
+    else:
+        intensity = (score - min_score) / (max_score - min_score)
+    neutral = (248, 243, 233)
+    accent = (24, 100, 171)
+    fill = blend(neutral, accent, intensity)
+    text = '#ffffff' if intensity >= 0.64 else '#1f1b16'
     return fill, text
 
 
@@ -155,7 +159,7 @@ def load_rows() -> list[dict[str, Any]]:
             continue
         stats = payload['stats']
         metrics_by_engine: dict[str, dict[str, float]] = {}
-        for key in [BASELINE, *[engine for engine, _ in ENGINES]]:
+        for key, _ in ENGINES:
             engine_payload = payload.get(key)
             if not isinstance(engine_payload, dict):
                 continue
@@ -178,37 +182,52 @@ def load_rows() -> list[dict[str, Any]]:
     return rows
 
 
-def draw_legend(parts: list[str], y: float) -> None:
+def metric_bounds(
+    rows: list[dict[str, Any]],
+    metric_key: str,
+) -> tuple[float, float]:
+    values = [
+        row['metrics'][engine_key][metric_key]
+        for row in rows
+        for engine_key, _ in ENGINES
+        if engine_key in row['metrics']
+    ]
+    return min(values), max(values)
+
+
+def draw_legend(
+    parts: list[str],
+    y: float,
+) -> None:
     add = parts.append
-    bar_x = WIDTH / 2 - 250
+    bar_x = WIDTH / 2 - 260
     bar_y = y
-    step_count = 24
-    step_w = 500 / step_count
+    step_count = 28
+    step_w = 520 / step_count
     for idx in range(step_count):
         fraction = idx / (step_count - 1)
-        delta = (fraction * 2.0 - 1.0) * COLOR_LIMIT
-        fill, _ = delta_color(delta)
+        fill, _ = score_color(fraction, 0.0, 1.0)
         add(rect(bar_x + idx * step_w, bar_y, step_w + 0.5, 18, fill=fill))
-    add(rect(bar_x, bar_y, 500, 18, fill='none', stroke='#b8ad9d'))
-    add(svg_text(bar_x, bar_y + 39, f'-{COLOR_LIMIT:.2f}',
-                 size=12, fill='#6b6257'))
-    add(svg_text(bar_x + 250, bar_y + 39, '0.00', size=12,
+    add(rect(bar_x, bar_y, 520, 18, fill='none', stroke='#b8ad9d'))
+    add(svg_text(bar_x, bar_y + 39, 'panel min', size=12,
                  fill='#6b6257'))
-    add(svg_text(bar_x + 500, bar_y + 39, f'+{COLOR_LIMIT:.2f}',
-                 size=12, fill='#6b6257'))
+    add(svg_text(bar_x + 260, bar_y + 39, 'absolute cell values', size=12,
+                 fill='#6b6257'))
+    add(svg_text(bar_x + 520, bar_y + 39, 'panel max', size=12,
+                 fill='#6b6257'))
     add(
         svg_text(
             WIDTH / 2,
             bar_y - 14,
-            'metric delta vs upstream Python bm25s',
+            'color is scaled independently inside each metric panel',
             size=13,
             weight='600',
             fill='#51483d',
         )
     )
-    add(svg_text(bar_x - 18, bar_y + 14, 'worse', size=12,
-                 fill='#7a241f', anchor='end'))
-    add(svg_text(bar_x + 518, bar_y + 14, 'better', size=12,
+    add(svg_text(bar_x - 18, bar_y + 14, 'lower', size=12,
+                 fill='#74695d', anchor='end'))
+    add(svg_text(bar_x + 538, bar_y + 14, 'higher', size=12,
                  fill='#244f7e', anchor='start'))
 
 
@@ -221,6 +240,7 @@ def draw_panel(
     panel_y: float,
 ) -> None:
     add = parts.append
+    min_score, max_score = metric_bounds(rows, metric_key)
     add(rect(panel_x, panel_y, PANEL_W, PANEL_H, fill='#fffaf0',
              stroke='#d8ccb8', stroke_width=1.2, rx=14))
     add(svg_text(panel_x + PANEL_W / 2, panel_y - 20, metric_label,
@@ -256,15 +276,41 @@ def draw_panel(
         add(svg_text(table_x + LABEL_W + DOC_W / 2, y + 16, docs,
                      size=11, fill='#6c6258'))
 
-        baseline = row['metrics'][BASELINE][metric_key]
+        row_scores = [
+            row['metrics'][engine_key][metric_key]
+            for engine_key, _ in ENGINES
+            if engine_key in row['metrics']
+        ]
+        best_score = max(row_scores)
         for engine_idx, (engine_key, _) in enumerate(ENGINES):
             x = table_x + LABEL_W + DOC_W + engine_idx * cell_w
             metric = row['metrics'][engine_key][metric_key]
-            delta = metric - baseline
-            fill, text_fill = delta_color(delta)
-            add(rect(x, y, cell_w, ROW_H, fill=fill, stroke='#f0e7d9'))
-            add(svg_text(x + cell_w / 2, y + 16, f'{delta:+.4f}',
-                         size=10, fill=text_fill))
+            fill, text_fill = score_color(metric, min_score, max_score)
+            is_near_best = best_score - metric <= BEST_EPSILON
+            stroke = '#7b5e20' if is_near_best else '#f0e7d9'
+            stroke_width = 1.5 if is_near_best else 1.0
+            add(
+                rect(
+                    x,
+                    y,
+                    cell_w,
+                    ROW_H,
+                    fill=fill,
+                    stroke=stroke,
+                    stroke_width=stroke_width,
+                )
+            )
+            weight = '700' if is_near_best else '400'
+            add(
+                svg_text(
+                    x + cell_w / 2,
+                    y + 16,
+                    f'{metric:.4f}',
+                    size=10,
+                    fill=text_fill,
+                    weight=weight,
+                )
+            )
 
     add(line(table_x + LABEL_W, table_y, table_x + LABEL_W,
              header_bottom + len(rows) * ROW_H, stroke='#d8ccb8'))
@@ -285,14 +331,14 @@ def main() -> None:
         f'width="{WIDTH}" height="{HEIGHT}" viewBox="0 0 {WIDTH} {HEIGHT}">'
     )
     add('<rect width="100%" height="100%" fill="#fffdf8"/>')
-    add(svg_text(WIDTH / 2, 50, 'BEIR Quality Delta Heatmap',
+    add(svg_text(WIDTH / 2, 50, 'BEIR Quality Score Heatmap',
                  size=32, weight='800'))
     add(
         svg_text(
             WIDTH / 2,
             80,
             'qrels-only evaluation | top100 retrieval | '
-            'cell = engine metric minus upstream Python bm25s',
+            'cell = absolute metric score',
             size=15,
             fill='#5b5349',
         )
@@ -302,13 +348,14 @@ def main() -> None:
             WIDTH / 2,
             105,
             'Datasets are sorted by document count. '
-            'Blue means better than baseline; red means worse.',
+            f'Bold outlined cells are within {BEST_EPSILON:.3f} of the '
+            'best engine for that dataset and metric.',
             size=14,
             fill='#74695d',
         )
     )
 
-    draw_legend(parts, 132)
+    draw_legend(parts, 128)
 
     panel_positions = [
         (LEFT, TOP),
@@ -327,7 +374,7 @@ def main() -> None:
         svg_text(
             WIDTH / 2,
             HEIGHT - 38,
-            'This chart focuses on relevance deltas. '
+            'This chart compares relevance quality only. '
             'Use the QPS, build-time, and index-size matrices for '
             'engineering cost trade-offs.',
             size=14,

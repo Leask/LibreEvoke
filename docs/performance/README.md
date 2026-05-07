@@ -282,13 +282,13 @@ The local machine had all five comparison engines available for this
 relevance run: upstream Python `bm25s`, `psql_bm25s ids`,
 `psql_bm25s text[]`, `pg_search`, and `vchord_bm25`.
 
-The primary chart is a delta heatmap rather than a dataset-scale line
-chart. Each cell is `engine metric - upstream Python bm25s`, which makes
-small correctness differences and per-dataset outliers easier to inspect
-without implying that relevance should move monotonically with corpus
-size.
+The primary chart is an absolute-score heatmap rather than a dataset-scale
+line chart. Each cell is the metric value for one engine on one dataset.
+Outlined bold cells are within `0.001` of the best engine for that dataset
+and metric. This keeps upstream Python `bm25s` as a peer comparison rather
+than treating it as the relevance authority.
 
-![Quality delta heatmap](reports/pg18-quality-delta-heatmap-2026-05-06.svg)
+![Quality score heatmap](reports/pg18-quality-score-heatmap-2026-05-06.svg)
 
 | Dataset | Docs | Eval queries | Engine | NDCG@10 | MAP@100 | Recall@100 | Precision@10 |
 | --- | ---: | ---: | --- | ---: | ---: | ---: | ---: |
@@ -370,13 +370,17 @@ size.
 
 Quality readout:
 
-- `psql_bm25s ids` and `psql_bm25s text[]` track upstream Python
-  `bm25s` closely on relevance. The largest absolute metric delta in
-  this local run is below `0.0030`.
-- `vchord_bm25` is now measured in the same local relevance run. It is
-  also broadly competitive on relevance, with average `NDCG@10` of
-  `0.4019` versus `0.3989` for `pg_search` and `0.3976` for upstream
-  Python `bm25s`.
+- All five engines sit in a close relevance band on this BM25 quality
+  matrix. Average `NDCG@10` ranges from `0.3976` to `0.4019` across the
+  compared engines.
+- `psql_bm25s ids` and `psql_bm25s text[]` remain quality-neutral exact
+  PostgreSQL paths in this run. Their largest absolute metric difference
+  from the Python reference implementation is below `0.0030`, while their
+  engineering cost profile is covered by the QPS, build-time, and
+  index-size matrices above.
+- `pg_search` and `vchord_bm25` are also competitive on relevance in this
+  local quality run, but they have different throughput and storage trade-
+  offs in the main performance matrix.
 - These quality metrics do not replace the QPS, build-time, or index-size
   matrix above. They only show that the compared engines are retrieving
   similarly relevant top-100 candidates under the BEIR qrels.
