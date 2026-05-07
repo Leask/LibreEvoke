@@ -116,8 +116,10 @@ The default eventual overlay limits are intentionally conservative:
 These defaults allow bounded committed deltas to stay searchable before
 convergence and bound foreground query work. Global maintenance scheduling is
 controlled by `psql_bm25s.maintenance_worker_limit` and
-`psql_bm25s.maintenance_timer_interval_ms`; set them in `postgresql.conf` and
-reload or restart PostgreSQL. Set
+`psql_bm25s.maintenance_timer_interval_ms`; shared-preload startup warmup is
+controlled separately by `psql_bm25s.preload_timer_interval_ms` so maintenance
+throttling does not delay resident-cache warmup. Set them in
+`postgresql.conf` and reload or restart PostgreSQL. Set
 `auto_rebuild_threshold = 0` explicitly only when the lowest write-path payload
 cost is more important than short-term delta searchability.
 
@@ -222,11 +224,25 @@ Global maintenance GUCs:
 | GUC | Default | Meaning |
 | --- | --- | --- |
 | `psql_bm25s.maintenance_worker_limit` | `1` | Extension-level worker cap, clamped to PostgreSQL `max_worker_processes`. |
-| `psql_bm25s.maintenance_timer_interval_ms` | `60000` | Supervisor timer interval and no-preload touch cooldown; values below `1000` are clamped to one second. |
+| `psql_bm25s.preload_timer_interval_ms` | `1000` | Shared-preload warmup interval; values below `1000` are clamped to one second. |
+| `psql_bm25s.auto_preload_drain_limit` | `128` | Maximum marked indexes a worker may preload in one warmup cycle. |
+| `psql_bm25s.maintenance_timer_interval_ms` | `60000` | Rebuild/catch-up interval and no-preload touch cooldown; values below `1000` are clamped to one second. |
+| `psql_bm25s.maintenance_rebuild_memory_budget` | `32768MB` | Automatic rebuild memory admission budget for the current in-memory builder. Workers skip with `reason=memory_budget` when the estimate exceeds this value. |
 
-Both GUCs are global `SIGHUP` settings. Configure them through PostgreSQL
+These GUCs are global `SIGHUP` settings. Configure them through PostgreSQL
 configuration and reload or restart the server; they are not per-index
 reloptions and are not meant to be adjusted per query session.
+
+`maintenance_rebuild_memory_budget` deliberately prefers query stability over
+automatic convergence. On very large indexes, a conservative budget can cause
+every automatic rebuild attempt to be skipped with `reason=memory_budget`.
+That is expected behavior for the guard: resident stale generations can keep
+serving queries, but the index will not catch up until the budget is raised for
+the host, an operator runs a controlled maintenance window, or a lower-memory
+builder is used.
+The skip result includes `estimated_bytes` and `budget_bytes`; use those fields
+to decide whether the configured budget is intentionally protective or too low
+for the deployment.
 
 ## Maintenance APIs
 
@@ -256,14 +272,12 @@ reloptions and are not meant to be adjusted per query session.
   generation-cache tier for one index before application traffic arrives.
 
 For query-first eventual indexes, `psql_bm25s_index_try_maintain(...)` uses
-staged online-ish maintenance: it builds the replacement payload from a normal
-MVCC heap snapshot, takes a short non-blocking swap lock, carries compatible
-append-only delta tails forward, and leaves the previous valid base index plus
-maintenance debt intact when canceled before the final swap. The current V1
-swap still rewrites the active index relation inside a short critical section.
-The fully generationed publish protocol needed for boring crash semantics
-during every publish phase is documented in
-[Online Maintenance Future Plan](online-maintenance-future-plan.md).
+staged generation maintenance: it builds the replacement payload from a normal
+MVCC heap snapshot, appends the new generation to the index relation, and then
+publishes with a small metapage switch. A crash before publish keeps the old
+generation active; a crash after publish sees a complete new generation. If
+concurrent writes arrive during the build, the published base is marked stale
+and the next worker round catches up.
 
 ## Shared Generation Cache
 

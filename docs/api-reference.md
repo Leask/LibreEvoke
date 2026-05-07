@@ -366,6 +366,14 @@ Indexes can also set `auto_preload = <priority>` as a reloption. The default
 priority is `0`, which disables automatic preload. Positive priorities are
 best-effort hints consumed by the shared-preload background worker; larger
 values are attempted first.
+Warmup uses `psql_bm25s.preload_timer_interval_ms`, drains multiple due
+indexes per cycle, and is intentionally independent from
+`psql_bm25s.maintenance_timer_interval_ms` so rebuild throttling does not slow
+startup residency.
+Automatic rebuilds are separately guarded by
+`psql_bm25s.maintenance_rebuild_memory_budget`. If a large index exceeds that
+budget, maintenance reports `reason=memory_budget` and leaves the readable
+resident generation in place instead of risking swap pressure.
 
 See [Index Policy](index-policy.md) for consistency modes, maintenance
 behavior, and scheduler guidance.

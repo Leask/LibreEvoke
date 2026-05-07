@@ -10,10 +10,12 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCHEMA = 'bm25_eventual_tail_smoke'
-CARRIED_RE = re.compile(r'carried_delta_records=(\d+)')
+STALE_RESULT_RE = re.compile(
+    r'stale=true, pending_writes=(\d+), pending_deletes=(\d+)'
+)
 STATE_RE = re.compile(
     r'pending_writes=(\d+), pending_deletes=(\d+), '
-    r'delta_records=(\d+)'
+    r'delta_records=(\d+).*stale=([tf])'
 )
 
 
@@ -178,11 +180,12 @@ def wait_maintenance(
     return stdout.strip()
 
 
-def carried_delta_records(result: str) -> int:
-    match = CARRIED_RE.search(result)
+def stale_pending_count(result: str) -> int:
+    match = STALE_RESULT_RE.search(result)
     if match is None:
         return 0
-    return int(match.group(1))
+    pending_writes, pending_deletes = map(int, match.groups())
+    return pending_writes + pending_deletes
 
 
 def maintain_until_clean(args: argparse.Namespace) -> str:
@@ -230,8 +233,13 @@ def assert_clean_state(state: str) -> None:
     match = STATE_RE.search(state)
     if match is None:
         raise AssertionError(f'could not parse maintenance state: {state}')
-    pending_writes, pending_deletes, delta_records = map(int, match.groups())
-    if pending_writes != 0 or pending_deletes != 0 or delta_records != 0:
+    pending_writes, pending_deletes, delta_records, stale = match.groups()
+    if (
+        int(pending_writes) != 0 or
+        int(pending_deletes) != 0 or
+        int(delta_records) != 0 or
+        stale != 'f'
+    ):
         raise AssertionError(f'maintenance state is not clean: {state}')
 
 
@@ -268,10 +276,10 @@ def main() -> None:
         )
         maintenance = None
 
-        carried = carried_delta_records(first_result)
-        if carried <= 0 and 'lock_busy' not in first_result:
+        stale_pending = stale_pending_count(first_result)
+        if stale_pending <= 0 and 'lock_busy' not in first_result:
             raise AssertionError(
-                'delta-tail smoke did not catch a concurrent delta; '
+                'staged publish did not mark concurrent delta as stale; '
                 f'inserted_during_maintenance={inserted}, '
                 f'result={first_result}'
             )
@@ -286,7 +294,7 @@ def main() -> None:
 
         print(
             'query-first eventual tail/convergence smoke passed '
-            f'(inserted={inserted}, carried={carried}, '
+            f'(inserted={inserted}, stale_pending={stale_pending}, '
             f'second="{second_result}")'
         )
     finally:

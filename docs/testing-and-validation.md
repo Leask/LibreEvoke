@@ -44,18 +44,20 @@ Dedicated scripts in the main repository cover:
 - crash recovery
 - local physical replication
 - concurrent maintenance stability smoke
-- query-first eventual delta-tail carry-forward smoke
+- query-first eventual clean-but-stale tail convergence smoke
 - query-first eventual staged-maintenance cancellation smoke
 - query-first eventual self-triggered background maintenance smoke
+- payload-health corruption and repair smoke
 - non-public extension schema wrapper smoke
 - broader concurrent stress
 - broader family soak
 
 The concrete smoke scripts live in `scripts/` in the main repository.
 They cover restart, crash recovery, local physical replication,
-concurrent maintenance stability, query-first eventual delta-tail
-carry-forward, staged-maintenance cancellation, broader concurrent stress,
-non-public extension-schema wrapper resolution, and family soak behavior.
+concurrent maintenance stability, query-first eventual clean-but-stale tail
+convergence, staged-maintenance cancellation, payload-health corruption repair,
+broader concurrent stress, non-public extension-schema wrapper resolution, and
+family soak behavior.
 
 Focused extension schema smoke:
 
@@ -166,8 +168,9 @@ python3 scripts/test_query_first_eventual_tail_smoke.py \
 ```
 
 This script verifies that query-first eventual maintenance can tolerate
-concurrent tail inserts and self-triggered worker races, then retry maintenance
-to converge the index to a clean state with the inserted documents searchable.
+concurrent tail inserts by publishing a complete clean-but-stale generation,
+then retrying maintenance to converge the index to a clean state with the
+inserted documents searchable.
 
 Focused cancellation smoke:
 
@@ -178,10 +181,8 @@ python3 scripts/test_query_first_eventual_cancel_smoke.py \
 ```
 
 This script terminates a backend during the long staged-build phase, before the
-final swap. It verifies the old base index remains readable with retryable
-debt, then reruns maintenance to converge the index. Crash-boring semantics
-during every publish phase require the future generationed maintenance design
-described in [Online Maintenance Future Plan](online-maintenance-future-plan.md).
+final publish. It verifies the old base index remains readable with retryable
+debt, then reruns maintenance to converge the index.
 
 Focused self-triggered background maintenance smoke:
 
@@ -193,6 +194,18 @@ python3 scripts/test_query_first_eventual_background_smoke.py \
 
 This script verifies that committed pending debt can wake a dynamic background
 worker and converge without an explicit pg_cron call.
+
+Focused payload-health corruption smoke:
+
+```bash
+python3 scripts/test_payload_health_corruption_smoke.py \
+    --bindir /opt/homebrew/opt/postgresql@18/bin
+```
+
+This script truncates a temporary index relation after build, verifies cheap
+payload-health diagnostics report `corrupt/rebuild_required`, verifies query
+fails fast instead of cold-loading a bad payload, then verifies maintenance can
+rebuild a new generation from the heap.
 
 ## Benchmark Validation
 

@@ -121,13 +121,27 @@ CREATE INDEX docs_bm25_idx
 `auto_preload = 0` is the default and disables automatic preload. Positive
 values mark an index as preloadable; larger values are attempted first, and
 equal values have no ordering guarantee. The shared-preload maintenance worker
-uses the same global worker cap and timer as eventual-consistency maintenance,
-loads at most one marked index per worker, and skips indexes that are already
-resident, currently loading, locked, or too large for the remaining arena.
-Startup and catch-up cycles prioritize preload before maintenance so marked
-indexes reach the low-latency query path before background rebuild work starts.
-After maintenance publishes a new generation, the old resident generation is
-retired and a later preload cycle warms the new one.
+uses the same global worker cap as eventual-consistency maintenance, but
+warmup has its own `psql_bm25s.preload_timer_interval_ms` and bounded
+`psql_bm25s.auto_preload_drain_limit`. This lets startup drain multiple marked
+indexes quickly even when rebuild/catch-up is throttled by
+`psql_bm25s.maintenance_timer_interval_ms`. Workers skip indexes that are
+already resident, currently loading, locked, physically corrupt, or too large
+for the remaining arena. A stale but physically readable generation is still
+preloaded first; the next maintenance cycle can then rebuild and publish a
+clean generation without forcing queries into a cold path. Startup and
+catch-up cycles prioritize preload before maintenance so marked indexes reach
+the low-latency query path before background rebuild work starts. After
+maintenance publishes a new generation, the old resident generation is retired
+and a later preload cycle warms the new one.
+
+Automatic maintenance also obeys
+`psql_bm25s.maintenance_rebuild_memory_budget`. When the current builder
+estimate is above that budget, the worker skips the rebuild with
+`reason=memory_budget`; it does not evict a readable resident generation just
+because catch-up was skipped. This is intentionally conservative for large
+indexes: queries should continue to use the resident generation, while an
+operator can raise the budget or schedule a lower-memory rebuild path.
 
 Standby servers run the same preload-only path. They never rebuild an index
 while in recovery, but when WAL replay makes a newer generation visible, the
@@ -193,7 +207,9 @@ Current diagnostics:
   required, descriptor validity, mapped DSM size, shared-preload
   configuration, shared-preload availability, resident entry counts, whether
   the requested index is resident or loading, arena usage, reusable arena
-  blocks, obsolete entries, and active shared-preload references.
+  blocks, obsolete entries, active shared-preload references, and cheap payload
+  health fields such as `payload_health`, `payload_health_reason`, and
+  `rebuild_required`.
 - `psql_bm25s_generation_cache_clear()` clears backend-local state and
   best-effort volatile shared-generation descriptors, failure markers,
   interrupted temp descriptors, old lock files, and shared-preload registry
@@ -204,6 +220,11 @@ Current diagnostics:
   available cache tier for one index. In a configured shared-preload
   deployment, it can populate the main shared-memory arena before application
   traffic reaches the connection pool.
+
+Shared-preload references are leased by the active scan, SRF call, or
+transaction, not by the lifetime of an idle connection-pool backend. This keeps
+obsolete generations reclaimable after a publish without waiting for
+application connections to be closed.
 
 Workspace retention is intentionally controlled separately from immutable
 generation sharing. `psql_bm25s.workspace_cache_bytes` defaults to `32MB` per

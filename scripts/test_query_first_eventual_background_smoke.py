@@ -12,7 +12,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 SCHEMA = 'bm25_eventual_background_smoke'
 STATE_RE = re.compile(
     r'pending_writes=(\d+), pending_deletes=(\d+), '
-    r'delta_records=(\d+)'
+    r'delta_records=(\d+).*stale=([tf])'
 )
 
 
@@ -110,11 +110,12 @@ def maintenance_state(args: argparse.Namespace) -> str:
     )
 
 
-def parse_state(state: str) -> tuple[int, int, int]:
+def parse_state(state: str) -> tuple[int, int, int, str]:
     match = STATE_RE.search(state)
     if match is None:
         raise AssertionError(f'could not parse maintenance state: {state}')
-    return tuple(map(int, match.groups()))
+    pending_writes, pending_deletes, delta_records, stale = match.groups()
+    return int(pending_writes), int(pending_deletes), int(delta_records), stale
 
 
 def trigger_query(args: argparse.Namespace) -> None:
@@ -140,10 +141,15 @@ def wait_until_clean(args: argparse.Namespace) -> str:
     last_state = maintenance_state(args)
 
     while time.monotonic() < deadline:
-        pending_writes, pending_deletes, delta_records = parse_state(
+        pending_writes, pending_deletes, delta_records, stale = parse_state(
             last_state
         )
-        if pending_writes == 0 and pending_deletes == 0 and delta_records == 0:
+        if (
+            pending_writes == 0 and
+            pending_deletes == 0 and
+            delta_records == 0 and
+            stale == 'f'
+        ):
             return last_state
         time.sleep(0.5)
         last_state = maintenance_state(args)
@@ -160,8 +166,8 @@ def main() -> None:
 
     try:
         initial_state = maintenance_state(args)
-        pending_writes, _, delta_records = parse_state(initial_state)
-        if pending_writes > 0 or delta_records > 0:
+        pending_writes, _, delta_records, stale = parse_state(initial_state)
+        if pending_writes > 0 or delta_records > 0 or stale == 't':
             trigger_query(args)
         final_state = wait_until_clean(args)
         print('initial_state=' + initial_state)

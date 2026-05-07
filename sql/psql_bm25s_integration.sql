@@ -375,7 +375,7 @@ COPY (
     SELECT
         public.psql_bm25s_generation_cache_preload(
             'bm25_it.docs_tokens_bm25_idx'::regclass
-        ) ~ 'tier=backend_local'
+        ) ~ 'tier=(backend_local|shared_preload)'
 ) TO STDOUT;
 
 COPY (
