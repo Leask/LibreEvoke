@@ -135,16 +135,13 @@ Trend view by dataset scale:
 
 Current matrix readout:
 
-- `psql_bm25s ids` is the strongest current PostgreSQL path. It beats
-  upstream on `12/15` datasets and has the strongest suite median.
-- `psql_bm25s text[]` is also strong. It beats upstream on `11/15`
-  datasets and now sits nearly level with `ids` on the suite median,
-  while still staying well ahead of the other database-engine paths.
-- `vchord_bm25` is materially stronger than `pg_search`, but still
-  trails both `psql_bm25s` paths on the suite median.
-- `pg_search` remains the weakest engine in the current full-suite
-  comparison.
-- The largest workload remains the clearest signal: on `msmarco`,
+- Median QPS ratios versus upstream Python `bm25s` are `3.97x` for
+  `psql_bm25s ids`, `3.93x` for `psql_bm25s text[]`, `0.54x` for
+  `vchord_bm25`, and `0.17x` for `pg_search`.
+- Dataset counts at or above upstream Python `bm25s` are `12/15` for
+  `psql_bm25s ids`, `11/15` for `psql_bm25s text[]`, `7/15` for
+  `vchord_bm25`, and `3/15` for `pg_search`.
+- On the largest workload, `msmarco`,
   `psql_bm25s ids` reached `96.67` QPS, `psql_bm25s text[]` reached
   `82.13` QPS, `vchord_bm25` reached `18.20` QPS, `pg_search` reached
   `4.44` QPS, and upstream Python `bm25s` reached `1.61` QPS.
@@ -381,7 +378,6 @@ Check these links for detailed documentation:
 - [Documentation Root](docs/)
 - [Contribution](docs/contribution.md)
 - [Architecture and Design](docs/architecture-and-design.md)
-- [Engineering blog draft](docs/blog.md)
 - [Technical Report](docs/technical-report.md)
 - [API Reference](docs/api-reference.md)
 - [Functions](docs/functions.md)

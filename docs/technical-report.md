@@ -12,7 +12,7 @@ contributions and storing them in sparse form. This project keeps that
 core ranking contract where it matters most, then extends it into a
 database-native setting with native PostgreSQL index storage, SQL
 query surfaces, crash recovery, physical replication, and maintenance
-mechanisms for mutable workloads. This draft describes the algorithmic
+mechanisms for mutable workloads. This report describes the algorithmic
 foundation inherited from `bm25s`, the PostgreSQL-specific design
 choices in `psql_bm25s`, and the main architectural enhancement over
 the original static-corpus model: a more maintainable storage and
@@ -960,10 +960,10 @@ Run shape:
 - Google Cloud `us-east4-a`
 - `n2-standard-16`
 - PostgreSQL `18`
-- local uploaded dataset cache
+- uploaded dataset cache
 - `top_k = 1000`
 - base matrix: `2026-03-31` full `15 x 5`, one dataset-engine task per VM
-- refresh matrix: `2026-04-02` `psql_bm25s ids/text[]` rerun on the same
+- refresh matrix: `2026-04-02` `psql_bm25s ids/text[]` refresh run on the same
   GCP PG18 shape
 
 The public matrix is intentionally anchored to the pretokenized input
@@ -983,7 +983,7 @@ in:
 
 The refreshed matrix keeps `45/75` upstream / `pg_search` /
 `vchord_bm25` cells from the stable `2026-03-31` PG18 run and replaces
-`30/75` `psql_bm25s` cells with the `2026-04-02` rerun. All `75/75`
+`30/75` `psql_bm25s` cells with the `2026-04-02` refresh run. All `75/75`
 dataset-engine cells matched exactly on:
 
 - `stats`
@@ -1022,15 +1022,12 @@ Scale-versus-throughput view:
 
 Summary readout:
 
-- `psql_bm25s ids` beat upstream on `12/15` datasets and had the
-  strongest median query-throughput ratio at `3.97x`.
-- `psql_bm25s text[]` also beat upstream on `11/15` datasets, with a
-  `3.93x` median ratio and a higher build cost than `ids`.
-- `pg_search` beat upstream on `3/15` datasets and had the weakest
-  suite median at `0.17x`.
-- `vchord_bm25` beat upstream on `7/15` datasets and materially
-  outperformed `pg_search`, but still trailed both `psql_bm25s` paths
-  on median throughput.
+- Median query-throughput ratios versus upstream Python `bm25s` are
+  `3.97x` for `psql_bm25s ids`, `3.93x` for `psql_bm25s text[]`,
+  `0.54x` for `vchord_bm25`, and `0.17x` for `pg_search`.
+- Dataset counts at or above upstream Python `bm25s` are `12/15` for
+  `psql_bm25s ids`, `11/15` for `psql_bm25s text[]`, `7/15` for
+  `vchord_bm25`, and `3/15` for `pg_search`.
 
 Index construction should be read alongside query throughput, because
 the build side determines how expensive bulk loads, refreshes, and
@@ -1063,16 +1060,13 @@ Scale-versus-build-time view:
 
 Build-side readout:
 
-- `psql_bm25s ids` was faster than upstream on `15/15` datasets and had
-  the strongest build-side median ratio at `0.34x` of upstream.
-- `psql_bm25s text[]` was also faster than upstream on `15/15`
-  datasets, with a `0.56x` median build ratio.
-- `pg_search` beat upstream on `12/15` datasets and remained
-  competitive on build time, even though it lagged badly on query
-  throughput.
-- `vchord_bm25` beat upstream on `7/15` datasets. Its build profile was
-  mixed overall and drifted back toward or above upstream on several
-  larger datasets.
+- Median build-time ratios versus upstream Python `bm25s` are `0.34x`
+  for `psql_bm25s ids` and `0.56x` for `psql_bm25s text[]`.
+- Dataset counts at or below upstream build time are `15/15` for
+  `psql_bm25s ids`, `15/15` for `psql_bm25s text[]`, `12/15` for
+  `pg_search`, and `7/15` for `vchord_bm25`.
+- Build-time, query-throughput, and index-size matrices should be read
+  together because each path makes a different operational trade-off.
 
 Total build-time summary:
 
@@ -1084,7 +1078,7 @@ Total build-time summary:
 
 Current relevance-quality matrix:
 
-The quality matrix is a local PG18 relevance run over the same 15 BEIR
+The quality matrix is a PG18 relevance validation run over the same 15 BEIR
 datasets. It measures `NDCG@10`, `MAP@100`, `Recall@100`, and
 `Precision@10` with `top_k = 100`.
 
@@ -1092,9 +1086,9 @@ This table uses qrels-bearing queries only. That means the evaluated
 query count can be smaller than the full query count shown in the QPS
 table.
 
-The local machine had all five comparison engines available for this
-relevance run: upstream Python `bm25s`, `psql_bm25s ids`,
-`psql_bm25s text[]`, `pg_search`, and `vchord_bm25`.
+All five comparison engines were available for this relevance validation
+run: upstream Python `bm25s`, `psql_bm25s ids`, `psql_bm25s text[]`,
+`pg_search`, and `vchord_bm25`.
 
 The primary chart is an absolute-score heatmap rather than a
 dataset-scale line chart. Each cell is the metric value for one engine
@@ -1117,7 +1111,7 @@ Quality readout:
   `0.0030`, while their engineering cost profile is covered by the QPS,
   build-time, and index-size matrices.
 - `pg_search` and `vchord_bm25` are also competitive on relevance in
-  this local quality run, but they have different throughput and
+  this quality validation run, but they have different throughput and
   storage trade-offs in the main performance matrix.
 - These quality metrics do not replace the QPS, build-time, or
   index-size matrices. They only show that the compared engines are
@@ -1164,28 +1158,16 @@ It is a database-oriented system design that preserves the BM25
 contract while adding the storage, maintenance, and operational
 properties that a PostgreSQL extension must have.
 
-## 11. Other Engineering Research
+## 11. Related Work and Benchmark Scope
 
-This report keeps the main technical narrative focused on the project's
+This report keeps the main technical narrative focused on this project's
 retrieval model, storage design, maintenance strategy, fusion surfaces,
-and measured benchmark position. The implementation was still informed
-by careful reading of other strong open-source systems.
+and measured benchmark position.
 
-We are grateful to the maintainers and contributors of these open-source
-projects. Their public designs, implementations, benchmarks, and
-documentation helped sharpen this project's thinking, and they provided
-substantial practical inspiration for many details in API design,
-execution-path shaping, maintenance visibility, hybrid retrieval
-composition, and performance optimization.
-
-In particular, the project studied
-[VectorChord-BM25](https://github.com/tensorchord/VectorChord-bm25),
-[ParadeDB](https://github.com/paradedb/paradedb), and
-[ParadeDB's Tantivy fork](https://github.com/paradedb/tantivy). The
-useful outcome was not a feature-by-feature comparison table. It was a
-set of engineering lessons around bounded collectors, candidate
-narrowing, mutable-index maintenance, SQL ergonomics, and hybrid
-retrieval composition.
+The technical foundation is the BM25S retrieval formulation described in
+the references below. Other PostgreSQL search extensions appear in this
+report as public benchmark comparison targets where direct measurements
+are useful for understanding `psql_bm25s` in context.
 
 ## 12. References
 

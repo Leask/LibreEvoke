@@ -28,7 +28,7 @@ The serving pattern is:
 
 ## Rough Scale
 
-The current live corpus scale on `elm` is approximately:
+The current public corpus scale is approximately:
 
 - `commons.data_arxiv`: about `2.85M` rows
 - `commons.data_pubmed`: about `7.06M` rows
@@ -154,7 +154,7 @@ If BM25 is not consulted at all:
 So the correct first design is not "vector only, then filter". It is a pooled
 candidate design.
 
-## V1 Candidate Strategy
+## Candidate Strategy
 
 The first design uses two candidate sources:
 
@@ -174,7 +174,7 @@ This has three immediate benefits:
 - BM25 can recover exact lexical hits
 - filters operate on a much smaller working set than the whole table
 
-The first SQL prototype keeps candidate budgets fixed only because that makes
+The first SQL example keeps candidate budgets fixed only because that makes
 validation easier. Adaptive expansion is the natural next step.
 
 ## Why Raw L2 Should Not Be Added To BM25
@@ -218,7 +218,7 @@ Different queries produce different score ranges because of:
 So a score-fusion design should treat BM25 as a query-local signal unless a
 stronger calibration layer is introduced.
 
-## V1 Score Formula
+## Initial Score Formula
 
 The first design used:
 
@@ -238,7 +238,7 @@ This has a deliberate bias:
 The `sqrt(vector_sim)` transform is intentionally mild. It widens separation
 between stronger semantic hits while keeping the score easy to inspect.
 
-This V1 shape was good enough to validate candidate generation and score
+This initial shape was good enough to validate candidate generation and score
 normalization. It was not yet the final serving formula.
 
 ## Why Pool-Local BM25 Normalization
@@ -251,17 +251,17 @@ That matters because the final ranking is over the filtered pool. If
 normalization is computed before filtering, the scale can be set by rows that
 are not even eligible for the final answer.
 
-So the more correct V1 semantics are:
+The corrected scoring order is:
 
 - generate candidates
 - filter pooled candidates
 - normalize BM25 across the rows that still matter
 - compute the hybrid score once
 
-## V2 Final Score Shape
+## Final Score Shape
 
-The current settled design in `commons-dev` keeps the same candidate-pool
-strategy but upgrades the scoring shape in two ways:
+The current reference design keeps the same candidate-pool strategy but
+updates the scoring shape in two ways:
 
 1. add vector confidence gating
 2. optionally add a bounded recency prior after semantic normalization
@@ -288,13 +288,13 @@ final_score = semantic_weight * semantic_score
             + recency_weight * recency_score
 ```
 
-This solves a real weakness in V1.
+This addresses a weakness in the earlier scoring shape.
 
-V1 aligned score scales, but it still let weak semantic matches keep a small
-positive contribution even when the distance had already drifted into the
-measured background-overlap region.
+The earlier shape aligned score scales, but it still let weak semantic matches
+keep a small positive contribution even when the distance had already drifted
+into the measured background-overlap region.
 
-The V2 gate makes the semantic contribution behave more like evidence:
+The vector gate makes the semantic contribution behave more like evidence:
 
 - strong semantic neighbors keep full weight
 - borderline neighbors decay smoothly
@@ -325,7 +325,7 @@ where:
 This is only appropriate for corpora where "slightly newer is usually better"
 is a defensible product prior.
 
-The current `commons-dev` choices are:
+The current reference settings are:
 
 - arXiv:
   - `semantic_weight = 0.90`
@@ -339,7 +339,7 @@ The current `commons-dev` choices are:
 These are intentionally conservative.
 
 - arXiv gets a stronger recency bias because new preprints often supersede
-  older drafts quickly.
+  older preprints quickly.
 - PubMed gets a weaker bias because older landmark papers remain important for
   much longer.
 
@@ -408,7 +408,7 @@ That means the retrieval design itself is already in a useful latency range.
 The long version was mostly PostgreSQL JIT overhead, not candidate generation
 or score fusion cost.
 
-## What This V1 Solves
+## What This Shape Solves
 
 This design solves the first practical problem:
 
@@ -426,10 +426,10 @@ It gives us a concrete baseline for:
 - score-shape review
 - later API design
 
-## Reference SQL Prototype
+## Reference SQL Example
 
-The current arXiv-style prototype below matches the settled V2 design more
-closely than the earlier V1 sketch. It keeps vector candidates, BM25
+The current arXiv-style SQL example below matches the reference design more
+closely than the earlier scoring sketch. It keeps vector candidates, BM25
 candidates, pooled identities, filter application, semantic scoring, and the
 bounded recency prior visible in one statement.
 
@@ -652,14 +652,14 @@ This is intentionally conservative. It avoids suppressing clearly relevant
 neighbors while still removing vector contribution once the candidate reaches
 the measured background overlap band.
 
-## First V1/V2 Comparison
+## First Score-Shape Comparison
 
 The first comparison kept the same candidate strategy and changed only the
 vector component:
 
 ```text
-V1: vector_component = sqrt(vector_sim)
-V2: vector_component = vector_conf * sqrt(vector_sim)
+earlier formula: vector_component = sqrt(vector_sim)
+current formula: vector_component = vector_conf * sqrt(vector_sim)
 ```
 
 The BM25 side remained unchanged in this pass.
@@ -667,7 +667,8 @@ The BM25 side remained unchanged in this pass.
 ### Case 1: `2311.03739` / `automated proof synthesis rust` / `cs.AI`
 
 For this query, the top vector neighbors were already inside the high-confidence
-distance band. As expected, V1 and V2 produced the same top ordering.
+distance band. As expected, the earlier and current formulas produced the same
+top ordering.
 
 That is a good sign: the gate is not disturbing clearly relevant semantic
 neighbors.
@@ -676,11 +677,11 @@ neighbors.
 
 This case exposed the intended behavior.
 
-Under V1, some rows with strong BM25 support but weaker vector distance still
-ranked high because the vector component remained positive even once the
-distance moved toward the background overlap region.
+Under the earlier formula, some rows with strong BM25 support but weaker vector
+distance still ranked high because the vector component remained positive even
+once the distance moved toward the background overlap region.
 
-Under V2:
+Under the current formula:
 
 - rows around `l2 ~= 0.96` to `1.02` lost part of their vector contribution
 - rows with stronger vector evidence moved upward
@@ -708,7 +709,7 @@ The comparison set was then expanded to five arXiv cases:
 
 Observed top-8 overlap:
 
-- four cases: `8 / 8` overlap between V1 and V2
+- four cases: `8 / 8` overlap between the earlier and current formulas
 - one case: `6 / 8` overlap, with `2` rows dropped and `2` rows added
 
 The one case that changed was the `rust verification / cs.PL` query, which is
@@ -721,11 +722,11 @@ This is the desired behavior:
 - selective change for rows whose vector distance is already drifting toward
   the measured background overlap band
 
-On one same-shape `category-only` arXiv benchmark, the V1 and V2 SQL forms
-also stayed in the same latency range:
+On one same-shape `category-only` arXiv benchmark, the earlier and current SQL
+forms also stayed in the same latency range:
 
-- V1: about `117 ms`
-- V2: about `109 ms`
+- earlier formula: about `117 ms`
+- current formula: about `109 ms`
 
 That is not enough to claim a final benchmark win, but it is enough to say the
 extra vector gate did not introduce a visible regression in this candidate-pool
@@ -775,14 +776,14 @@ first-class diagnostics:
 
 This does not mean every production query should always return every
 diagnostic. It means the SQL shape should make these components easy to expose
-in a debug mode without changing the ranking logic.
+through diagnostic output without changing the ranking logic.
 
-### Recommended Debug Output
+### Recommended Diagnostic Output
 
 The simplest design is:
 
 1. keep the serving query unchanged
-2. add a debug variant that returns the score components above
+2. add a diagnostic variant that returns the score components above
 3. make the final ordering still depend only on `fusion_score`
 
 That gives three operational benefits:
@@ -809,20 +810,20 @@ that the trace path becomes a second serving system.
 So the intended tracking design is:
 
 - no change to the core ranking formula
-- a debug/output surface that exposes score components cleanly
+- a diagnostic output surface that exposes score components cleanly
 - optional sampled audit rows for regression review
 
 ## Interim Conclusion
 
-The current document-level hybrid design has converged enough to treat V2 as
-the working baseline:
+The current document-level hybrid design has converged enough to treat this
+formula as the working baseline:
 
 - candidate pooling stays the same
 - vector confidence gating is part of the settled formula
 - BM25 remains pool-local and lightly weighted
 - recency is a bounded optional prior, not a replacement for semantic ranking
 
-The remaining open work is no longer "what is V2?".
+The remaining open work is no longer which formula should be used.
 The remaining open work is:
 
 - candidate-budget tuning

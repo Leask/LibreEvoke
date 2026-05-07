@@ -26,7 +26,6 @@ def resolve_pg_config() -> str:
     candidates = [
         os.environ.get('PG_CONFIG'),
         shutil.which('pg_config'),
-        '/opt/homebrew/opt/postgresql@17/bin/pg_config',
         '/usr/bin/pg_config',
     ]
 

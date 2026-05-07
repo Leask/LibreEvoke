@@ -23,14 +23,6 @@ make install PG_CONFIG=/path/to/pg_config
 make installcheck PG_CONFIG=/path/to/pg_config
 ```
 
-For Homebrew PostgreSQL 18 on macOS, that often looks like:
-
-```bash
-make PG_CONFIG=/opt/homebrew/opt/postgresql@18/bin/pg_config
-make install PG_CONFIG=/opt/homebrew/opt/postgresql@18/bin/pg_config
-make installcheck PG_CONFIG=/opt/homebrew/opt/postgresql@18/bin/pg_config
-```
-
 After installation, create the extension in a target database:
 
 ```sql

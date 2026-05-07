@@ -61,7 +61,7 @@ Focused extension schema smoke:
 
 ```bash
 python3 scripts/test_extension_schema_smoke.py \
-    --psql /opt/homebrew/opt/postgresql@18/bin/psql
+    --psql /path/to/postgresql/bin/psql
 ```
 
 This script verifies fresh install and `0.2.0` to current-version upgrade when the
@@ -95,7 +95,7 @@ Focused generation cache lifecycle smoke:
 
 ```bash
 python3 scripts/test_generation_cache_smoke.py \
-    --psql /opt/homebrew/opt/postgresql@18/bin/psql \
+    --psql /path/to/postgresql/bin/psql \
     --dbname contrib_regression
 ```
 
@@ -109,7 +109,7 @@ Focused shared-preload generation cache smoke:
 
 ```bash
 python3 scripts/test_shared_preload_generation_cache.py \
-    --bindir /opt/homebrew/opt/postgresql@18/bin
+    --bindir /path/to/postgresql/bin
 ```
 
 This script starts a temporary PostgreSQL cluster with
@@ -122,7 +122,7 @@ Focused shared-preload automatic preload smoke:
 
 ```bash
 python3 scripts/test_shared_preload_auto_preload.py \
-    --bindir /opt/homebrew/opt/postgresql@18/bin
+    --bindir /path/to/postgresql/bin
 ```
 
 This script verifies the `auto_preload` reloption validation, priority order,
@@ -133,7 +133,7 @@ Focused shared-preload standby smoke:
 
 ```bash
 python3 scripts/test_shared_preload_standby_auto_preload.py \
-    --bindir /opt/homebrew/opt/postgresql@18/bin
+    --bindir /path/to/postgresql/bin
 ```
 
 This script starts a temporary primary/standby pair, verifies that the standby
@@ -161,7 +161,7 @@ Focused query-first eventual maintenance smoke:
 
 ```bash
 python3 scripts/test_query_first_eventual_tail_smoke.py \
-    --psql /opt/homebrew/opt/postgresql@18/bin/psql \
+    --psql /path/to/postgresql/bin/psql \
     --dbname contrib_regression
 ```
 
@@ -173,13 +173,13 @@ Focused cancellation smoke:
 
 ```bash
 python3 scripts/test_query_first_eventual_cancel_smoke.py \
-    --psql /opt/homebrew/opt/postgresql@18/bin/psql \
+    --psql /path/to/postgresql/bin/psql \
     --dbname contrib_regression
 ```
 
 This script terminates a backend during the long staged-build phase, before the
 final swap. It verifies the old base index remains readable with retryable
-debt, then reruns maintenance to converge the index. Crash-boring semantics
+debt, then runs maintenance again to converge the index. Crash-boring semantics
 during every publish phase require the future generationed maintenance design
 described in [Online Maintenance Future Plan](online-maintenance-future-plan.md).
 
@@ -187,7 +187,7 @@ Focused self-triggered background maintenance smoke:
 
 ```bash
 python3 scripts/test_query_first_eventual_background_smoke.py \
-    --psql /opt/homebrew/opt/postgresql@18/bin/psql \
+    --psql /path/to/postgresql/bin/psql \
     --dbname contrib_regression
 ```
 
@@ -199,7 +199,7 @@ worker and converge without an explicit pg_cron call.
 Benchmark tooling is also part of validation because maintenance policy
 is benchmark-backed.
 
-Important benchmark harnesses also live in `scripts/` in the main
+Important benchmark scripts also live in `scripts/` in the main
 repository. They cover automatic maintenance, churn benchmarks, policy
 sweeps, policy matrices, long-run profiles, and production-shaped trace
 profiles.
@@ -207,7 +207,7 @@ profiles.
 For query-first eventual backfill behavior, use:
 
 ```bash
-PSQL_BM25S_BENCH_DSN='dbname=postgres user=leask' \
+PSQL_BM25S_BENCH_DSN='dbname=postgres' \
 python3 scripts/benchmark_query_first_eventual_backfill.py \
     --output /tmp/psql_bm25s_eventual_backfill.json
 ```
@@ -273,4 +273,4 @@ For maintenance-path changes:
 
 - run unit and integration tests
 - run the dedicated smoke scripts
-- rerun the relevant benchmark slice
+- run the relevant benchmark slice again

@@ -916,7 +916,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         '--skip-upstream',
         action='store_true',
-        help='Skip the local upstream bm25s rerun and compare only to official QPS.',
+        help='Skip the local upstream bm25s run and compare only to official QPS.',
     )
     parser.add_argument(
         '--retry-failures',

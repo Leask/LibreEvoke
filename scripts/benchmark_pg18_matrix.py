@@ -31,9 +31,14 @@ from benchmark_beir_official import (
 
 
 DEFAULT_DB_PREFIX = 'psql_bm25s_pg18_matrix_'
-DEFAULT_DATASETS_DIR = Path('/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/beir_official')
+DEFAULT_DATASETS_DIR = Path(
+    os.environ.get('PSQL_BM25S_DATASETS_DIR', '/tmp/psql_bm25s_beir')
+)
 DEFAULT_OUTPUT = Path(
-    '/Volumes/Betty/Tmp/psql_bm25s_pg18_matrix/results/smoke.json'
+    os.environ.get(
+        'PSQL_BM25S_MATRIX_OUTPUT',
+        '/tmp/psql_bm25s_pg18_matrix/results/smoke.json',
+    )
 )
 OFFICIAL_ORDER = [
     'arguana',

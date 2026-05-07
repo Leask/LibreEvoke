@@ -231,7 +231,7 @@ Additional cache-specific benchmarks should cover:
 - descriptor corruption, shared-memory attach failure, and required-share
   error behavior.
 
-Current connection-churn harness:
+Current connection-churn benchmark script:
 
 ```bash
 python3 scripts/benchmark_generation_cache_churn.py \
@@ -255,7 +255,7 @@ Current shared-preload smoke:
 
 ```bash
 python3 scripts/test_shared_preload_generation_cache.py \
-    --bindir /opt/homebrew/opt/postgresql@18/bin
+    --bindir /path/to/postgresql/bin
 ```
 
 The smoke starts a temporary PostgreSQL cluster with `psql_bm25s` in

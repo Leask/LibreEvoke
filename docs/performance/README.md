@@ -47,7 +47,7 @@ Validation status:
 - `75/75` dataset-engine cells in the rolled-up current matrix were
   checked against the backing raw cells
 - `30/75` refreshed `psql_bm25s` cells come from the
-  `2026-04-02` Google Cloud rerun
+  `2026-04-02` Google Cloud refresh run
 - `45/75` carried-forward upstream / `pg_search` / `vchord_bm25` cells
   remain pinned to the stable `2026-03-31` PG18 matrix
 - the current matrix and the raw cells match exactly on:
@@ -64,14 +64,14 @@ of this public performance reference.
 
 ## Scope
 
-The strongest current read-performance report is based on two aligned
-GCP PG18 runs:
+The current public read-performance report is based on two aligned GCP
+PG18 runs:
 
 - the stable `2026-03-31` full `15 x 5` matrix
-- the `2026-04-02` rerun that refreshed only
+- the `2026-04-02` refresh run that updated only
   `psql_bm25s ids` and `psql_bm25s text[]`
 - all 15 official BEIR subsets used in the BM25S benchmark set
-- the latest local-uploaded dataset cache
+- the uploaded dataset cache
 - `top_k = 1000`
 
 Benchmark scope:
@@ -80,7 +80,7 @@ Benchmark scope:
 - zone: `us-east4-a`
 - machine type: `n2-standard-16`
 - PostgreSQL: `18`
-- dataset delivery: local uploaded cache, not runtime download
+- dataset delivery: uploaded dataset cache, not runtime download
 - upstream path: Python `bm25s` carried forward from the stable
   `2026-03-31` matrix
 - PostgreSQL paths:
@@ -184,20 +184,15 @@ expensive is it to get to that state?".
 
 Build-time trend highlights:
 
-- `psql_bm25s ids` has the lowest total build time. It is faster than
-  upstream on `15/15` datasets and has the lowest median build ratio at
-  `0.34x` of upstream.
-- `psql_bm25s text[]` is also consistently cheaper than upstream. It is
-  faster on `15/15` datasets with a median build ratio of `0.56x`.
-- `pg_search` is generally competitive on build time and still beats
-  upstream on `12/15` datasets, but it does not carry that advantage
-  over to query throughput.
-- `vchord_bm25` has a more mixed build story. It beats upstream on
-  `7/15` datasets, but its median build ratio is just above parity and
-  it climbs sharply on several larger datasets.
-- The two `psql_bm25s` paths remain the cleanest overall trade-off:
-  both query faster than the comparison PostgreSQL paths, and both
-  build cheaper than upstream across the full suite.
+- Total build-time ratios versus upstream Python `bm25s` are `0.31x`
+  for `psql_bm25s ids`, `0.52x` for `psql_bm25s text[]`, `0.42x` for
+  `pg_search`, and `0.87x` for `vchord_bm25`.
+- Dataset counts at or below upstream build time are `15/15` for
+  `psql_bm25s ids`, `15/15` for `psql_bm25s text[]`, `12/15` for
+  `pg_search`, and `7/15` for `vchord_bm25`.
+- The build-time matrix should be read together with query throughput
+  and index size, because each path makes a different index-time versus
+  query-time trade-off.
 
 ## Index Size Matrix
 
@@ -336,7 +331,7 @@ Quality readout:
   engineering cost profile is covered by the QPS, build-time, and
   index-size matrices above.
 - `pg_search` and `vchord_bm25` are also competitive on relevance in this
-  local quality run, but they have different throughput and storage trade-
+  quality validation run, but they have different throughput and storage trade-
   offs in the main performance matrix.
 - These quality metrics do not replace the QPS, build-time, or index-size
   matrix above. They only show that the compared engines are retrieving
@@ -344,22 +339,18 @@ Quality readout:
 
 ## Readout
 
-- `psql_bm25s ids` is the strongest current PostgreSQL path. It beats
-  upstream on `12/15` datasets and has the highest median ratio.
-- `psql_bm25s text[]` is also strong. It beats upstream on `11/15`
-  datasets and now sits almost level with `ids` on the suite median,
-  though it still has the higher total build cost.
-- `pg_search` remains much slower on the full suite. It clears upstream
-  on only `3/15` datasets and has the weakest median ratio.
-- `vchord_bm25` is materially stronger than `pg_search`, but still lags
-  behind both `psql_bm25s` paths on the suite median.
-- The largest workloads remain the clearest signal. On `msmarco`,
+- Median QPS ratios versus upstream Python `bm25s` are `3.97x` for
+  `psql_bm25s ids`, `3.93x` for `psql_bm25s text[]`, `0.54x` for
+  `vchord_bm25`, and `0.17x` for `pg_search`.
+- Dataset counts at or above upstream Python `bm25s` are `12/15` for
+  `psql_bm25s ids`, `11/15` for `psql_bm25s text[]`, `7/15` for
+  `vchord_bm25`, and `3/15` for `pg_search`.
+- On the largest workload, `msmarco`,
   `psql_bm25s ids` reached `96.67` QPS, `psql_bm25s text[]` reached
   `82.13` QPS, `vchord_bm25` reached `18.20` QPS, `pg_search` reached
   `4.44` QPS, and upstream Python `bm25s` reached `1.61` QPS.
-- Build performance is also in good shape. Both `psql_bm25s` paths are
-  substantially cheaper than upstream on total build time, with `ids`
-  remaining the clear winner.
+- Build-time, index-size, and quality matrices should be read alongside
+  QPS because the compared paths make different operational trade-offs.
 
 ## Practical Conclusion
 
