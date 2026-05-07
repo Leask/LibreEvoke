@@ -138,12 +138,12 @@ and a later preload cycle warms the new one.
 Automatic maintenance also obeys
 `psql_bm25s.maintenance_rebuild_memory_budget`. The worker admits the standard
 in-memory builder when its estimate fits, falls back to the compact in-memory
-builder when only the compact estimate fits, and skips the rebuild with
-`reason=memory_budget` when neither fits. A skipped rebuild does not evict a
-readable resident generation. This is intentionally conservative for large
-indexes: queries should continue to use the resident generation, while an
-operator can raise the budget, schedule a controlled rebuild window, or wait for
-the spill builder path.
+builder, then to the spill builder when only the spill estimate fits. It skips
+the rebuild with `reason=memory_budget` when no estimate fits. A skipped rebuild
+does not evict a readable resident generation. This is intentionally
+conservative for large indexes: queries should continue to use the resident
+generation, while an operator can raise the budget or schedule a controlled
+rebuild window.
 
 Standby servers run the same preload-only path. They never rebuild an index
 while in recovery, but when WAL replay makes a newer generation visible, the

@@ -693,6 +693,93 @@ test_serialization_roundtrip(void)
     psql_bm25s_index_free(&restored);
 }
 
+typedef struct test_stream_buffer
+{
+    uint8_t *bytes;
+    size_t len;
+    size_t capacity;
+} test_stream_buffer;
+
+static psql_bm25s_status
+test_stream_write(void *ctx, const uint8_t *bytes, size_t len)
+{
+    test_stream_buffer *buffer = ctx;
+
+    if (buffer->len + len > buffer->capacity)
+    {
+        size_t new_capacity = buffer->capacity == 0
+            ? 128
+            : buffer->capacity * 2;
+        uint8_t *new_bytes;
+
+        while (buffer->len + len > new_capacity)
+        {
+            new_capacity *= 2;
+        }
+        new_bytes = realloc(buffer->bytes, new_capacity);
+        if (new_bytes == NULL)
+        {
+            return PSQL_BM25S_ERR_NOMEM;
+        }
+        buffer->bytes = new_bytes;
+        buffer->capacity = new_capacity;
+    }
+    memcpy(buffer->bytes + buffer->len, bytes, len);
+    buffer->len += len;
+    return PSQL_BM25S_OK;
+}
+
+static void
+test_stream_serialization_matches_buffered(void)
+{
+    const char *doc0[] = {"alpha", "alpha", "beta"};
+    const char *doc1[] = {"beta", "gamma"};
+    const char *doc2[] = {"alpha", "delta", "gamma"};
+    psql_bm25s_doc_tokens docs[] = {
+        {doc0, 3},
+        {doc1, 2},
+        {doc2, 3}
+    };
+    psql_bm25s_params params = {
+        .k1 = 1.5f,
+        .b = 0.75f,
+        .delta = 0.5f,
+        .method = PSQL_BM25S_METHOD_LUCENE,
+        .idf_method = PSQL_BM25S_METHOD_LUCENE
+    };
+    psql_bm25s_index index;
+    test_stream_buffer streamed = {0};
+    uint8_t *buffered = NULL;
+    size_t buffered_len = 0;
+    size_t streamed_len = 0;
+
+    psql_bm25s_index_init(&index);
+    ASSERT_STATUS_OK(psql_bm25s_build_index_from_tokens(
+        docs,
+        3,
+        &params,
+        &index
+    ));
+    ASSERT_STATUS_OK(psql_bm25s_serialize_index(
+        &index,
+        &buffered,
+        &buffered_len
+    ));
+    ASSERT_STATUS_OK(psql_bm25s_serialize_index_stream(
+        &index,
+        test_stream_write,
+        &streamed,
+        &streamed_len
+    ));
+    ASSERT_TRUE(streamed_len == buffered_len);
+    ASSERT_TRUE(streamed.len == buffered_len);
+    ASSERT_TRUE(memcmp(streamed.bytes, buffered, buffered_len) == 0);
+
+    free(streamed.bytes);
+    free(buffered);
+    psql_bm25s_index_free(&index);
+}
+
 static void
 test_deserialize_rejects_corrupt_postings(void)
 {
@@ -1219,6 +1306,7 @@ main(void)
     test_exact_stats_scoring_matches_dense_ids();
     test_exact_stats_scoring_matches_dense_tokens();
     test_serialization_roundtrip();
+    test_stream_serialization_matches_buffered();
     test_deserialize_rejects_corrupt_postings();
     test_topk_numpy_compatible_shape();
     test_topk_subset_buffered_keeps_stable_threshold();

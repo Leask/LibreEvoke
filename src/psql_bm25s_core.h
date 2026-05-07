@@ -42,6 +42,13 @@ typedef struct psql_bm25s_term_entry
     uint32_t tf;
 } psql_bm25s_term_entry;
 
+typedef psql_bm25s_status (*psql_bm25s_term_entry_reader_cb)(
+    void *ctx,
+    psql_bm25s_term_entry *entry_out
+);
+
+typedef psql_bm25s_status (*psql_bm25s_term_entry_rewind_cb)(void *ctx);
+
 typedef struct psql_bm25s_params
 {
     float k1;
@@ -106,6 +113,22 @@ psql_bm25s_status psql_bm25s_build_index_from_ids_compact(
 psql_bm25s_status psql_bm25s_build_index_from_term_entries(
     const psql_bm25s_term_entry *entries,
     uint64_t num_entries,
+    const uint32_t *doc_lengths,
+    uint32_t num_docs,
+    uint32_t vocab_size,
+    const psql_bm25s_params *params,
+    bool create_empty_token,
+    bool has_empty_token,
+    uint32_t empty_token_id,
+    const char *const *vocab,
+    psql_bm25s_index *index_out
+);
+
+psql_bm25s_status psql_bm25s_build_index_from_term_entry_reader(
+    uint64_t num_entries,
+    psql_bm25s_term_entry_reader_cb read_cb,
+    psql_bm25s_term_entry_rewind_cb rewind_cb,
+    void *reader_ctx,
     const uint32_t *doc_lengths,
     uint32_t num_docs,
     uint32_t vocab_size,

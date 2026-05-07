@@ -211,13 +211,26 @@ Focused compact maintenance builder smoke:
 
 ```bash
 python3 scripts/test_compact_maintenance_builder.py \
-    --bindir /opt/homebrew/opt/postgresql@18/bin
+    --bindir /opt/homebrew/opt/postgresql@18/bin \
+    --builder compact
 ```
 
 This script starts a temporary shared-preload cluster, creates an eventual
 `text[]` index, sets a rebuild memory budget that rejects the standard builder
 but admits the compact builder, runs due-index maintenance, and verifies the
 result reports `builder=compact` with the new row searchable after publish.
+
+Focused spill maintenance builder smoke:
+
+```bash
+python3 scripts/test_compact_maintenance_builder.py \
+    --bindir /opt/homebrew/opt/postgresql@18/bin \
+    --builder spill
+```
+
+This runs the same online maintenance path with a tighter memory budget that
+rejects standard and compact builders but admits the spill builder. It verifies
+`builder=spill` and confirms the streamed append-only generation is searchable.
 
 ## Benchmark Validation
 

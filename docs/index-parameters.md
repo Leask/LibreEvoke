@@ -118,7 +118,7 @@ Background maintenance is controlled by global GUCs, not per-index reloptions:
 | `psql_bm25s.preload_timer_interval_ms` | `1000` | Shared-preload warmup interval. This is independent from maintenance throttling so startup can drain marked `auto_preload` indexes quickly. Values below `1000` are clamped to one second. |
 | `psql_bm25s.auto_preload_drain_limit` | `128` | Maximum marked indexes a worker may preload in one warmup cycle. `0` disables automatic draining. |
 | `psql_bm25s.maintenance_timer_interval_ms` | `60000` | Background rebuild/catch-up interval. Without `shared_preload_libraries`, frontend touch wakeups use the same value as their cooldown. Values below `1000` are clamped to one second. |
-| `psql_bm25s.maintenance_rebuild_memory_budget` | `32768MB` | Automatic rebuild admission guard. A worker first admits the standard in-memory builder when its estimate fits, otherwise admits the compact in-memory builder when its smaller estimate fits. If neither fits, it skips with `reason=memory_budget` instead of forcing the host into swap. `0` disables the guard. |
+| `psql_bm25s.maintenance_rebuild_memory_budget` | `32768MB` | Automatic rebuild admission guard. A worker first admits the standard in-memory builder when its estimate fits, otherwise admits the compact in-memory builder, then the spill builder. If none fit, it skips with `reason=memory_budget` instead of forcing the host into swap. `0` disables the guard. |
 
 These are global `SIGHUP` GUCs. Configure them in PostgreSQL configuration and
 reload or restart the server; they are intentionally not per-index knobs.
@@ -129,24 +129,28 @@ maintained automatically. The current automatic choices are:
 - standard in-memory rebuild when `standard_estimated_bytes <= budget_bytes`
 - compact in-memory rebuild when standard does not fit but
   `compact_estimated_bytes <= budget_bytes`
-- skip with `reason=memory_budget` when neither in-memory builder fits
+- spill rebuild when compact does not fit but
+  `spill_estimated_bytes <= budget_bytes`
+- skip with `reason=memory_budget` when none of the builders fit
 
 The compact builder avoids keeping raw token documents and the full COO
 conversion path live at the same time, but it still keeps compact term entries,
-final CSC arrays, and serialized payload bytes around publish time. With the
-default `32768MB` budget, compact rebuilds are admitted only for indexes whose
-compact estimate fits inside that budget. PubMed/arXiv-sized indexes can still
-skip until the streaming serializer or spill builder path is available, or until
-an operator schedules a controlled maintenance window with a larger budget.
-This lets auto-preloaded stale generations stay resident and queryable without
-allowing a background rebuild to push the server into swap.
+final CSC arrays, and serialized payload bytes around publish time. The spill
+builder writes compact `(term_id, doc_id, tf)` entries to PostgreSQL temporary
+files and streams the final serialized payload directly into the staged
+generation pages, so the full `index_bytes` copy is not allocated during online
+maintenance. With the default `32768MB` budget, PubMed/arXiv-sized indexes can
+be admitted when their spill estimate fits inside that budget; otherwise the
+worker still skips safely. This lets auto-preloaded stale generations stay
+resident and queryable without allowing a background rebuild to push the server
+into swap.
 
 Use the `standard_estimated_bytes`, `compact_estimated_bytes`, and
-`budget_bytes` fields in a `psql_bm25s_index_try_maintain(...)` result to size
-the setting. A budget below both estimates means automatic maintenance will not
-rebuild that index; choose a larger value only if the host has enough headroom
-after shared buffers, the shared generation arena, active query memory, and the
-operating system cache.
+`spill_estimated_bytes` fields in a `psql_bm25s_index_try_maintain(...)` result
+to size the setting. A budget below all estimates means automatic maintenance
+will not rebuild that index; choose a larger value only if the host has enough
+headroom after shared buffers, the shared generation arena, active query memory,
+and the operating system cache.
 
 See [Index Policy](index-policy.md) for the operational behavior of these
 parameters, their policy-specific validity rules, and minimal scheduler

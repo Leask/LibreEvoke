@@ -119,21 +119,23 @@ Phase 3 reduces rebuild peak memory, then adds a spill path.
      estimate fits inside that budget.
 
 2. Streaming serializer and staged writer.
-   - Still planned.
-   - Stream serialization directly into staged generation pages, avoiding a
-     complete `index_bytes` copy.
-   - This should reduce the publish-time memory overlap left by the compact
-     builder.
+   - Implemented for online maintenance publish.
+   - Serializes the finished BM25 index through a write callback directly into
+     staged append-only generation pages.
+   - Avoids allocating a complete `index_bytes` copy before publish.
 
 3. Spill builder.
-   - Still planned.
-   - Respect a memory target similar to PostgreSQL `maintenance_work_mem`.
-   - Write `(term_id, doc_id, tf)` temp runs.
-   - External sort/merge runs and stream postings into staged generation pages.
-   - Prefer this slower path for PubMed/arXiv-scale automatic maintenance when
-     the in-memory guard would otherwise skip.
-   - This is the path expected to make a strong 32 GB class automatic rebuild
-     target realistic for very large indexes.
+   - Implemented as the automatic fallback after standard and compact estimates
+     exceed the rebuild memory budget.
+   - Writes compact `(term_id, doc_id, tf)` entries to PostgreSQL temporary
+     files during heap scan.
+   - Reads the temp entries through a rewindable term-entry reader to compute
+     document frequencies and fill final CSC arrays.
+   - Uses streaming publish, so the full serialized payload is not copied in
+     memory before the metapage switch.
+   - This is the path intended for PubMed/arXiv-scale automatic maintenance
+     under a 32 GB class rebuild budget, assuming the final CSC arrays and
+     resident shared-cache target fit the host.
 
 ## Validation Plan
 
@@ -145,6 +147,7 @@ Local validation:
 - run shared-preload generation cache smoke;
 - run shared-preload maintenance smoke;
 - run compact maintenance builder smoke;
+- run spill maintenance builder smoke;
 - run query-first eventual background/cancel smoke;
 - run replication lifecycle smoke if local primary/standby helpers are
   available.

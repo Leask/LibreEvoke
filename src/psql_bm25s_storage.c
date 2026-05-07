@@ -211,69 +211,10 @@ psql_bm25s_validate_postings(const psql_bm25s_index *index)
     return PSQL_BM25S_OK;
 }
 
-static psql_bm25s_status
-psql_bm25s_parse_header(
-    const uint8_t *bytes,
-    size_t len,
-    uint16_t *flags_out,
-    psql_bm25s_index *index_out
-)
-{
-    uint32_t magic;
-    uint16_t version;
-
-    if (len < PSQL_BM25S_HEADER_SIZE)
-    {
-        return PSQL_BM25S_ERR_FORMAT;
-    }
-
-    magic = psql_bm25s_read_u32_le(bytes);
-    version = psql_bm25s_read_u16_le(bytes + 4);
-    if (magic != PSQL_BM25S_MAGIC ||
-        (version != 1U && version != PSQL_BM25S_STORAGE_VERSION))
-    {
-        return PSQL_BM25S_ERR_FORMAT;
-    }
-
-    *flags_out = psql_bm25s_read_u16_le(bytes + 6);
-    index_out->params.method =
-        (psql_bm25s_method) psql_bm25s_read_u32_le(bytes + 8);
-    index_out->params.idf_method =
-        (psql_bm25s_method) psql_bm25s_read_u32_le(bytes + 12);
-    index_out->params.k1 = psql_bm25s_read_f32_le(bytes + 16);
-    index_out->params.b = psql_bm25s_read_f32_le(bytes + 20);
-    index_out->params.delta = psql_bm25s_read_f32_le(bytes + 24);
-    index_out->num_docs = psql_bm25s_read_u32_le(bytes + 28);
-    index_out->vocab_size = psql_bm25s_read_u32_le(bytes + 32);
-    index_out->data_len = psql_bm25s_read_u64_le(bytes + 36);
-    index_out->empty_token_id = psql_bm25s_read_u32_le(bytes + 44);
-    index_out->has_empty_token =
-        ((*flags_out & PSQL_BM25S_FLAG_HAS_EMPTY_TOKEN) != 0);
-
-    return psql_bm25s_validate_header_values(index_out, *flags_out);
-}
-
-psql_bm25s_status
-psql_bm25s_serialize_index(
-    const psql_bm25s_index *index,
-    uint8_t **bytes_out,
-    size_t *len_out
-)
+static uint16_t
+psql_bm25s_serialized_flags(const psql_bm25s_index *index)
 {
     uint16_t flags = 0;
-    size_t len = PSQL_BM25S_HEADER_SIZE;
-    size_t chunk = 0;
-    uint8_t *bytes;
-    uint8_t *ptr;
-    uint32_t i;
-
-    if (index == NULL || bytes_out == NULL || len_out == NULL)
-    {
-        return PSQL_BM25S_ERR_INVALID;
-    }
-
-    *bytes_out = NULL;
-    *len_out = 0;
 
     if (index->nonoccurrence != NULL)
     {
@@ -292,6 +233,31 @@ psql_bm25s_serialize_index(
         index->doc_frequencies != NULL)
     {
         flags |= PSQL_BM25S_FLAG_HAS_EXACT_STATS;
+    }
+    return flags;
+}
+
+psql_bm25s_status
+psql_bm25s_serialized_index_size(
+    const psql_bm25s_index *index,
+    size_t *len_out
+)
+{
+    uint16_t flags;
+    size_t len = PSQL_BM25S_HEADER_SIZE;
+    size_t chunk = 0;
+    uint32_t i;
+
+    if (index == NULL || len_out == NULL)
+    {
+        return PSQL_BM25S_ERR_INVALID;
+    }
+    *len_out = 0;
+
+    flags = psql_bm25s_serialized_flags(index);
+    if (psql_bm25s_validate_header_values(index, flags) != PSQL_BM25S_OK)
+    {
+        return PSQL_BM25S_ERR_FORMAT;
     }
 
     if (!psql_bm25s_checked_mul_size(
@@ -361,7 +327,8 @@ psql_bm25s_serialize_index(
         for (i = 0; i < index->vocab_size; i++)
         {
             size_t token_len = strlen(index->vocab[i]);
-            if (!psql_bm25s_checked_add_size(len, sizeof(uint32_t), &len) ||
+            if (token_len > UINT32_MAX ||
+                !psql_bm25s_checked_add_size(len, sizeof(uint32_t), &len) ||
                 !psql_bm25s_checked_add_size(len, token_len, &len))
             {
                 return PSQL_BM25S_ERR_RANGE;
@@ -369,6 +336,92 @@ psql_bm25s_serialize_index(
         }
     }
 
+    *len_out = len;
+    return PSQL_BM25S_OK;
+}
+
+static psql_bm25s_status
+psql_bm25s_parse_header(
+    const uint8_t *bytes,
+    size_t len,
+    uint16_t *flags_out,
+    psql_bm25s_index *index_out
+)
+{
+    uint32_t magic;
+    uint16_t version;
+
+    if (len < PSQL_BM25S_HEADER_SIZE)
+    {
+        return PSQL_BM25S_ERR_FORMAT;
+    }
+
+    magic = psql_bm25s_read_u32_le(bytes);
+    version = psql_bm25s_read_u16_le(bytes + 4);
+    if (magic != PSQL_BM25S_MAGIC ||
+        (version != 1U && version != PSQL_BM25S_STORAGE_VERSION))
+    {
+        return PSQL_BM25S_ERR_FORMAT;
+    }
+
+    *flags_out = psql_bm25s_read_u16_le(bytes + 6);
+    index_out->params.method =
+        (psql_bm25s_method) psql_bm25s_read_u32_le(bytes + 8);
+    index_out->params.idf_method =
+        (psql_bm25s_method) psql_bm25s_read_u32_le(bytes + 12);
+    index_out->params.k1 = psql_bm25s_read_f32_le(bytes + 16);
+    index_out->params.b = psql_bm25s_read_f32_le(bytes + 20);
+    index_out->params.delta = psql_bm25s_read_f32_le(bytes + 24);
+    index_out->num_docs = psql_bm25s_read_u32_le(bytes + 28);
+    index_out->vocab_size = psql_bm25s_read_u32_le(bytes + 32);
+    index_out->data_len = psql_bm25s_read_u64_le(bytes + 36);
+    index_out->empty_token_id = psql_bm25s_read_u32_le(bytes + 44);
+    index_out->has_empty_token =
+        ((*flags_out & PSQL_BM25S_FLAG_HAS_EMPTY_TOKEN) != 0);
+
+    return psql_bm25s_validate_header_values(index_out, *flags_out);
+}
+
+typedef struct psql_bm25s_buffer_writer
+{
+    uint8_t *ptr;
+} psql_bm25s_buffer_writer;
+
+static psql_bm25s_status
+psql_bm25s_write_to_buffer(void *ctx, const uint8_t *bytes, size_t len)
+{
+    psql_bm25s_buffer_writer *writer = ctx;
+
+    memcpy(writer->ptr, bytes, len);
+    writer->ptr += len;
+    return PSQL_BM25S_OK;
+}
+
+psql_bm25s_status
+psql_bm25s_serialize_index(
+    const psql_bm25s_index *index,
+    uint8_t **bytes_out,
+    size_t *len_out
+)
+{
+    size_t len = 0;
+    uint8_t *bytes;
+    psql_bm25s_buffer_writer writer;
+    psql_bm25s_status status;
+
+    if (index == NULL || bytes_out == NULL || len_out == NULL)
+    {
+        return PSQL_BM25S_ERR_INVALID;
+    }
+
+    *bytes_out = NULL;
+    *len_out = 0;
+
+    status = psql_bm25s_serialized_index_size(index, &len);
+    if (status != PSQL_BM25S_OK)
+    {
+        return status;
+    }
     bytes = malloc(len);
     if (bytes == NULL)
     {
@@ -376,60 +429,139 @@ psql_bm25s_serialize_index(
     }
     memset(bytes, 0, len);
 
-    psql_bm25s_write_u32_le(bytes, PSQL_BM25S_MAGIC);
-    psql_bm25s_write_u16_le(bytes + 4, PSQL_BM25S_STORAGE_VERSION);
-    psql_bm25s_write_u16_le(bytes + 6, flags);
-    psql_bm25s_write_u32_le(bytes + 8, (uint32_t) index->params.method);
-    psql_bm25s_write_u32_le(bytes + 12, (uint32_t) index->params.idf_method);
-    psql_bm25s_write_f32_le(bytes + 16, index->params.k1);
-    psql_bm25s_write_f32_le(bytes + 20, index->params.b);
-    psql_bm25s_write_f32_le(bytes + 24, index->params.delta);
-    psql_bm25s_write_u32_le(bytes + 28, index->num_docs);
-    psql_bm25s_write_u32_le(bytes + 32, index->vocab_size);
-    psql_bm25s_write_u64_le(bytes + 36, index->data_len);
-    psql_bm25s_write_u32_le(bytes + 44, index->empty_token_id);
+    writer.ptr = bytes;
+    status = psql_bm25s_serialize_index_stream(
+        index,
+        psql_bm25s_write_to_buffer,
+        &writer,
+        &len
+    );
+    if (status != PSQL_BM25S_OK)
+    {
+        free(bytes);
+        return status;
+    }
 
-    ptr = bytes + PSQL_BM25S_HEADER_SIZE;
+    *bytes_out = bytes;
+    *len_out = len;
+    return PSQL_BM25S_OK;
+}
+
+psql_bm25s_status
+psql_bm25s_serialize_index_stream(
+    const psql_bm25s_index *index,
+    psql_bm25s_stream_write_cb write_cb,
+    void *write_ctx,
+    size_t *len_out
+)
+{
+    uint16_t flags;
+    uint8_t scratch[PSQL_BM25S_HEADER_SIZE];
+    uint32_t i;
+    psql_bm25s_status status;
+    size_t len = 0;
+
+    if (index == NULL || write_cb == NULL)
+    {
+        return PSQL_BM25S_ERR_INVALID;
+    }
+    status = psql_bm25s_serialized_index_size(index, &len);
+    if (status != PSQL_BM25S_OK)
+    {
+        return status;
+    }
+    if (len_out != NULL)
+    {
+        *len_out = len;
+    }
+
+    flags = psql_bm25s_serialized_flags(index);
+    memset(scratch, 0, sizeof(scratch));
+    psql_bm25s_write_u32_le(scratch, PSQL_BM25S_MAGIC);
+    psql_bm25s_write_u16_le(scratch + 4, PSQL_BM25S_STORAGE_VERSION);
+    psql_bm25s_write_u16_le(scratch + 6, flags);
+    psql_bm25s_write_u32_le(scratch + 8, (uint32_t) index->params.method);
+    psql_bm25s_write_u32_le(scratch + 12, (uint32_t) index->params.idf_method);
+    psql_bm25s_write_f32_le(scratch + 16, index->params.k1);
+    psql_bm25s_write_f32_le(scratch + 20, index->params.b);
+    psql_bm25s_write_f32_le(scratch + 24, index->params.delta);
+    psql_bm25s_write_u32_le(scratch + 28, index->num_docs);
+    psql_bm25s_write_u32_le(scratch + 32, index->vocab_size);
+    psql_bm25s_write_u64_le(scratch + 36, index->data_len);
+    psql_bm25s_write_u32_le(scratch + 44, index->empty_token_id);
+    status = write_cb(write_ctx, scratch, PSQL_BM25S_HEADER_SIZE);
+    if (status != PSQL_BM25S_OK)
+    {
+        return status;
+    }
 
     for (i = 0; i < index->data_len; i++)
     {
-        psql_bm25s_write_f32_le(ptr, index->data[i]);
-        ptr += sizeof(float);
+        psql_bm25s_write_f32_le(scratch, index->data[i]);
+        status = write_cb(write_ctx, scratch, sizeof(float));
+        if (status != PSQL_BM25S_OK)
+        {
+            return status;
+        }
     }
     for (i = 0; i < index->data_len; i++)
     {
-        psql_bm25s_write_u32_le(ptr, index->indices[i]);
-        ptr += sizeof(uint32_t);
+        psql_bm25s_write_u32_le(scratch, index->indices[i]);
+        status = write_cb(write_ctx, scratch, sizeof(uint32_t));
+        if (status != PSQL_BM25S_OK)
+        {
+            return status;
+        }
     }
     for (i = 0; i < index->vocab_size + 1; i++)
     {
-        psql_bm25s_write_u64_le(ptr, index->indptr[i]);
-        ptr += sizeof(uint64_t);
+        psql_bm25s_write_u64_le(scratch, index->indptr[i]);
+        status = write_cb(write_ctx, scratch, sizeof(uint64_t));
+        if (status != PSQL_BM25S_OK)
+        {
+            return status;
+        }
     }
     if ((flags & PSQL_BM25S_FLAG_HAS_EXACT_STATS) != 0)
     {
         for (i = 0; i < index->data_len; i++)
         {
-            psql_bm25s_write_u32_le(ptr, index->term_frequencies[i]);
-            ptr += sizeof(uint32_t);
+            psql_bm25s_write_u32_le(scratch, index->term_frequencies[i]);
+            status = write_cb(write_ctx, scratch, sizeof(uint32_t));
+            if (status != PSQL_BM25S_OK)
+            {
+                return status;
+            }
         }
         for (i = 0; i < index->num_docs; i++)
         {
-            psql_bm25s_write_u32_le(ptr, index->doc_lengths[i]);
-            ptr += sizeof(uint32_t);
+            psql_bm25s_write_u32_le(scratch, index->doc_lengths[i]);
+            status = write_cb(write_ctx, scratch, sizeof(uint32_t));
+            if (status != PSQL_BM25S_OK)
+            {
+                return status;
+            }
         }
         for (i = 0; i < index->vocab_size; i++)
         {
-            psql_bm25s_write_u32_le(ptr, index->doc_frequencies[i]);
-            ptr += sizeof(uint32_t);
+            psql_bm25s_write_u32_le(scratch, index->doc_frequencies[i]);
+            status = write_cb(write_ctx, scratch, sizeof(uint32_t));
+            if (status != PSQL_BM25S_OK)
+            {
+                return status;
+            }
         }
     }
     if (index->nonoccurrence != NULL)
     {
         for (i = 0; i < index->vocab_size; i++)
         {
-            psql_bm25s_write_f32_le(ptr, index->nonoccurrence[i]);
-            ptr += sizeof(float);
+            psql_bm25s_write_f32_le(scratch, index->nonoccurrence[i]);
+            status = write_cb(write_ctx, scratch, sizeof(float));
+            if (status != PSQL_BM25S_OK)
+            {
+                return status;
+            }
         }
     }
     if (index->vocab != NULL)
@@ -437,15 +569,24 @@ psql_bm25s_serialize_index(
         for (i = 0; i < index->vocab_size; i++)
         {
             size_t token_len = strlen(index->vocab[i]);
-            psql_bm25s_write_u32_le(ptr, (uint32_t) token_len);
-            ptr += sizeof(uint32_t);
-            memcpy(ptr, index->vocab[i], token_len);
-            ptr += token_len;
+            psql_bm25s_write_u32_le(scratch, (uint32_t) token_len);
+            status = write_cb(write_ctx, scratch, sizeof(uint32_t));
+            if (status != PSQL_BM25S_OK)
+            {
+                return status;
+            }
+            status = write_cb(
+                write_ctx,
+                (const uint8_t *) index->vocab[i],
+                token_len
+            );
+            if (status != PSQL_BM25S_OK)
+            {
+                return status;
+            }
         }
     }
 
-    *bytes_out = bytes;
-    *len_out = len;
     return PSQL_BM25S_OK;
 }
 

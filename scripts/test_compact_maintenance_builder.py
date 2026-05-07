@@ -19,7 +19,7 @@ MB = 1024 * 1024
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description='Run compact maintenance builder smoke checks.'
+        description='Run low-memory maintenance builder smoke checks.'
     )
     parser.add_argument(
         '--bindir',
@@ -30,6 +30,12 @@ def parse_args() -> argparse.Namespace:
         '--keep',
         action='store_true',
         help='Keep the temporary cluster for debugging.',
+    )
+    parser.add_argument(
+        '--builder',
+        choices=('compact', 'spill'),
+        default='compact',
+        help='Low-memory builder path to force with the memory budget.',
     )
     return parser.parse_args()
 
@@ -182,12 +188,20 @@ def run_smoke(args: argparse.Namespace, pgdata: Path, port: int) -> None:
     payload_bytes = payload_from_state(state)
     standard_estimate = payload_bytes * 6
     compact_estimate = payload_bytes * 4
-    budget_mb = math.ceil(compact_estimate / MB)
+    spill_estimate = payload_bytes * 2
+    target_estimate = (
+        compact_estimate if args.builder == 'compact' else spill_estimate
+    )
+    reject_estimate = (
+        standard_estimate if args.builder == 'compact' else compact_estimate
+    )
+    budget_mb = math.ceil(target_estimate / MB)
     budget_bytes = budget_mb * MB
-    if not compact_estimate <= budget_bytes < standard_estimate:
+    if not target_estimate <= budget_bytes < reject_estimate:
         raise AssertionError(
-            'test corpus did not produce a compact-only budget window: '
-            f'payload={payload_bytes} compact={compact_estimate} '
+            'test corpus did not produce the requested builder budget window: '
+            f'builder={args.builder} payload={payload_bytes} '
+            f'spill={spill_estimate} compact={compact_estimate} '
             f'standard={standard_estimate} budget={budget_bytes}'
         )
 
@@ -213,9 +227,10 @@ def run_smoke(args: argparse.Namespace, pgdata: Path, port: int) -> None:
         WHERE index_oid = 'docs_bm25_idx'::regclass;
         ''',
     )
-    if 'maintained=true' not in result or 'builder=compact' not in result:
+    expected_builder = f'builder={args.builder}'
+    if 'maintained=true' not in result or expected_builder not in result:
         raise AssertionError(
-            f'compact builder was not selected: {result}; '
+            f'{args.builder} builder was not selected: {result}; '
             f'payload={payload_bytes} budget_mb={budget_mb}'
         )
 

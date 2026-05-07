@@ -227,29 +227,30 @@ Global maintenance GUCs:
 | `psql_bm25s.preload_timer_interval_ms` | `1000` | Shared-preload warmup interval; values below `1000` are clamped to one second. |
 | `psql_bm25s.auto_preload_drain_limit` | `128` | Maximum marked indexes a worker may preload in one warmup cycle. |
 | `psql_bm25s.maintenance_timer_interval_ms` | `60000` | Rebuild/catch-up interval and no-preload touch cooldown; values below `1000` are clamped to one second. |
-| `psql_bm25s.maintenance_rebuild_memory_budget` | `32768MB` | Automatic rebuild memory admission budget. Workers use the standard in-memory builder when it fits, fall back to the compact in-memory builder when only the compact estimate fits, and skip with `reason=memory_budget` when neither estimate fits. |
+| `psql_bm25s.maintenance_rebuild_memory_budget` | `32768MB` | Automatic rebuild memory admission budget. Workers use the standard in-memory builder when it fits, fall back to the compact in-memory builder, then to the spill builder, and skip with `reason=memory_budget` when no estimate fits. |
 
 These GUCs are global `SIGHUP` settings. Configure them through PostgreSQL
 configuration and reload or restart the server; they are not per-index
 reloptions and are not meant to be adjusted per query session.
 
 `maintenance_rebuild_memory_budget` deliberately prefers query stability over
-automatic convergence. Automatic maintenance now uses a two-step in-memory
-choice: admit the standard builder when `standard_estimated_bytes` fits, else
-admit the compact builder when `compact_estimated_bytes` fits. On very large
-indexes, a conservative budget can still cause every automatic rebuild attempt
-to be skipped with `reason=memory_budget`. That is expected behavior for the
-guard: resident stale generations can keep serving queries, but the index will
-not catch up until the budget is raised for the host, an operator runs a
-controlled maintenance window, or the future spill builder is used.
+automatic convergence. Automatic maintenance now uses a three-step choice:
+admit the standard builder when `standard_estimated_bytes` fits, else admit the
+compact builder when `compact_estimated_bytes` fits, else admit the spill
+builder when `spill_estimated_bytes` fits. On very large indexes, a conservative
+budget can still cause every automatic rebuild attempt to be skipped with
+`reason=memory_budget`. That is expected behavior for the guard: resident stale
+generations can keep serving queries, but the index will not catch up until the
+budget is raised for the host or an operator runs a controlled maintenance
+window.
 
 The skip result includes `standard_estimated_bytes`,
-`compact_estimated_bytes`, and `budget_bytes`; use those fields to decide
-whether the configured budget is intentionally protective or too low for the
-deployment. The compact builder is lower-memory, not memory-bounded: it still
-materializes compact term entries, final CSC arrays, and serialized payload
-bytes. A `32768MB` budget is therefore enough only when the compact estimate is
-inside that budget.
+`compact_estimated_bytes`, `spill_estimated_bytes`, and `budget_bytes`; use
+those fields to decide whether the configured budget is intentionally
+protective or too low for the deployment. The spill builder is the automatic
+low-memory path: it spills term entries to PostgreSQL temp files and streams
+publish, leaving final CSC arrays and the shared-cache preload target as the
+main memory consumers.
 
 ## Maintenance APIs
 

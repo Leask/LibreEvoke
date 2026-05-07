@@ -372,11 +372,12 @@ indexes per cycle, and is intentionally independent from
 startup residency.
 Automatic rebuilds are separately guarded by
 `psql_bm25s.maintenance_rebuild_memory_budget`. Maintenance reports
-`builder=standard` or `builder=compact` when a rebuild is admitted. If both
-in-memory estimates exceed the budget, maintenance reports
+`builder=standard`, `builder=compact`, or `builder=spill` when a rebuild is
+admitted. If all estimates exceed the budget, maintenance reports
 `reason=memory_budget` with `standard_estimated_bytes`,
-`compact_estimated_bytes`, and `budget_bytes`, then leaves the readable resident
-generation in place instead of risking swap pressure.
+`compact_estimated_bytes`, `spill_estimated_bytes`, and `budget_bytes`, then
+leaves the readable resident generation in place instead of risking swap
+pressure.
 
 See [Index Policy](index-policy.md) for consistency modes, maintenance
 behavior, and scheduler guidance.
