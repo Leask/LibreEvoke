@@ -207,6 +207,18 @@ payload-health diagnostics report `corrupt/rebuild_required`, verifies query
 fails fast instead of cold-loading a bad payload, then verifies maintenance can
 rebuild a new generation from the heap.
 
+Focused compact maintenance builder smoke:
+
+```bash
+python3 scripts/test_compact_maintenance_builder.py \
+    --bindir /opt/homebrew/opt/postgresql@18/bin
+```
+
+This script starts a temporary shared-preload cluster, creates an eventual
+`text[]` index, sets a rebuild memory budget that rejects the standard builder
+but admits the compact builder, runs due-index maintenance, and verifies the
+result reports `builder=compact` with the new row searchable after publish.
+
 ## Benchmark Validation
 
 Benchmark tooling is also part of validation because maintenance policy

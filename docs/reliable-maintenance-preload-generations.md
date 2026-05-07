@@ -104,20 +104,36 @@ algorithm intact.
 
 Phase 3 reduces rebuild peak memory, then adds a spill path.
 
-1. Low-memory in-memory builder.
-   - Build token-id docs directly during heap scan, avoiding raw token docs and
-     then an ids conversion copy.
-   - Use two-stage CSC fill so COO buffers and sorted CSC buffers do not remain
-     live together for the full build.
+1. Compact in-memory builder.
+   - Implemented as the first automatic fallback after the standard in-memory
+     builder is rejected by the memory budget.
+   - During online maintenance heap scan, it maps text tokens to token ids and
+     stores compact `(term_id, doc_id, tf)` entries plus document lengths
+     directly, avoiding long-lived raw token documents and the full docs-to-ids
+     conversion copy.
+   - It builds CSC arrays directly from compact entries and is validated against
+     the standard builder for exact layout and score parity.
+   - It is lower-memory, not fully memory-bounded: compact entries, final CSC
+     arrays, and serialized payload bytes still overlap near publish time.
+     Therefore a `32768MB` rebuild budget admits only indexes whose compact
+     estimate fits inside that budget.
+
+2. Streaming serializer and staged writer.
+   - Still planned.
    - Stream serialization directly into staged generation pages, avoiding a
      complete `index_bytes` copy.
+   - This should reduce the publish-time memory overlap left by the compact
+     builder.
 
-2. Spill builder.
+3. Spill builder.
+   - Still planned.
    - Respect a memory target similar to PostgreSQL `maintenance_work_mem`.
    - Write `(term_id, doc_id, tf)` temp runs.
    - External sort/merge runs and stream postings into staged generation pages.
    - Prefer this slower path for PubMed/arXiv-scale automatic maintenance when
      the in-memory guard would otherwise skip.
+   - This is the path expected to make a strong 32 GB class automatic rebuild
+     target realistic for very large indexes.
 
 ## Validation Plan
 
@@ -128,6 +144,7 @@ Local validation:
 - run shared-preload auto-preload smoke;
 - run shared-preload generation cache smoke;
 - run shared-preload maintenance smoke;
+- run compact maintenance builder smoke;
 - run query-first eventual background/cancel smoke;
 - run replication lifecycle smoke if local primary/standby helpers are
   available.

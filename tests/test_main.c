@@ -128,6 +128,67 @@ make_doc(uint32_t *ids, size_t len)
 }
 
 static void
+assert_index_layout_equal(
+    const psql_bm25s_index *actual,
+    const psql_bm25s_index *expected
+)
+{
+    uint32_t i;
+
+    ASSERT_TRUE(actual->num_docs == expected->num_docs);
+    ASSERT_TRUE(actual->vocab_size == expected->vocab_size);
+    ASSERT_TRUE(actual->data_len == expected->data_len);
+    ASSERT_TRUE(actual->has_empty_token == expected->has_empty_token);
+    ASSERT_TRUE(actual->empty_token_id == expected->empty_token_id);
+    assert_float_array(actual->data, expected->data, expected->data_len);
+    assert_uint32_array(actual->indices, expected->indices, expected->data_len);
+    assert_uint64_array(
+        actual->indptr,
+        expected->indptr,
+        (size_t) expected->vocab_size + 1
+    );
+    assert_uint32_array_present(
+        actual->term_frequencies,
+        expected->term_frequencies,
+        expected->data_len
+    );
+    assert_uint32_array_present(
+        actual->doc_lengths,
+        expected->doc_lengths,
+        expected->num_docs
+    );
+    assert_uint32_array_present(
+        actual->doc_frequencies,
+        expected->doc_frequencies,
+        expected->vocab_size
+    );
+    if (expected->nonoccurrence == NULL)
+    {
+        ASSERT_TRUE(actual->nonoccurrence == NULL);
+    }
+    else
+    {
+        assert_float_array(
+            actual->nonoccurrence,
+            expected->nonoccurrence,
+            expected->vocab_size
+        );
+    }
+    if (expected->vocab == NULL)
+    {
+        ASSERT_TRUE(actual->vocab == NULL);
+    }
+    else
+    {
+        ASSERT_TRUE(actual->vocab != NULL);
+        for (i = 0; i < expected->vocab_size; i++)
+        {
+            ASSERT_TRUE(strcmp(actual->vocab[i], expected->vocab[i]) == 0);
+        }
+    }
+}
+
+static void
 write_u32_le(uint8_t *dst, uint32_t value)
 {
     dst[0] = (uint8_t) (value & 0xFFU);
@@ -213,6 +274,94 @@ test_lucene_index_layout(void)
     ASSERT_TRUE(index.nonoccurrence == NULL);
 
     psql_bm25s_index_free(&index);
+}
+
+static void
+test_compact_id_builder_matches_standard(void)
+{
+    uint32_t doc0[] = {0, 0, 1};
+    uint32_t doc1[] = {1, 2};
+    uint32_t doc2[] = {0, 2, 2};
+    uint32_t doc3[] = {3};
+    psql_bm25s_doc_ids docs[] = {
+        make_doc(doc0, 3),
+        make_doc(doc1, 2),
+        make_doc(doc2, 3),
+        make_doc(doc3, 1)
+    };
+    psql_bm25s_params params = {
+        .k1 = 1.5f,
+        .b = 0.75f,
+        .delta = 0.5f,
+        .method = PSQL_BM25S_METHOD_BM25PLUS,
+        .idf_method = PSQL_BM25S_METHOD_BM25PLUS
+    };
+    psql_bm25s_index standard;
+    psql_bm25s_index compact;
+
+    psql_bm25s_index_init(&standard);
+    psql_bm25s_index_init(&compact);
+
+    ASSERT_STATUS_OK(psql_bm25s_build_index_from_ids(
+        docs,
+        4,
+        &params,
+        true,
+        &standard
+    ));
+    ASSERT_STATUS_OK(psql_bm25s_build_index_from_ids_compact(
+        docs,
+        4,
+        &params,
+        true,
+        &compact
+    ));
+    assert_index_layout_equal(&compact, &standard);
+
+    psql_bm25s_index_free(&standard);
+    psql_bm25s_index_free(&compact);
+}
+
+static void
+test_compact_token_builder_matches_standard(void)
+{
+    const char *doc0[] = {"alpha", "alpha", "beta"};
+    const char *doc1[] = {"beta", "gamma"};
+    const char *doc2[] = {"alpha", "gamma", "gamma"};
+    psql_bm25s_doc_tokens docs[] = {
+        {doc0, 3},
+        {doc1, 2},
+        {doc2, 3}
+    };
+    psql_bm25s_params params = {
+        .k1 = 1.5f,
+        .b = 0.75f,
+        .delta = 0.5f,
+        .method = PSQL_BM25S_METHOD_LUCENE,
+        .idf_method = PSQL_BM25S_METHOD_LUCENE
+    };
+    psql_bm25s_index standard;
+    psql_bm25s_index compact;
+
+    psql_bm25s_index_init(&standard);
+    psql_bm25s_index_init(&compact);
+
+    ASSERT_STATUS_OK(psql_bm25s_build_index_from_tokens(
+        docs,
+        3,
+        &params,
+        &standard
+    ));
+    ASSERT_STATUS_OK(psql_bm25s_build_index_from_tokens_compact(
+        docs,
+        3,
+        &params,
+        &compact
+    ));
+    assert_index_layout_equal(&compact, &standard);
+
+    psql_bm25s_index_free(&standard);
+    psql_bm25s_index_free(&compact);
 }
 
 static void
@@ -1063,6 +1212,8 @@ int
 main(void)
 {
     test_lucene_index_layout();
+    test_compact_id_builder_matches_standard();
+    test_compact_token_builder_matches_standard();
     test_bm25plus_scores_and_weight_mask();
     test_token_index_and_query_mapping();
     test_exact_stats_scoring_matches_dense_ids();

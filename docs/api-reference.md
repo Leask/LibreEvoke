@@ -371,9 +371,12 @@ indexes per cycle, and is intentionally independent from
 `psql_bm25s.maintenance_timer_interval_ms` so rebuild throttling does not slow
 startup residency.
 Automatic rebuilds are separately guarded by
-`psql_bm25s.maintenance_rebuild_memory_budget`. If a large index exceeds that
-budget, maintenance reports `reason=memory_budget` and leaves the readable
-resident generation in place instead of risking swap pressure.
+`psql_bm25s.maintenance_rebuild_memory_budget`. Maintenance reports
+`builder=standard` or `builder=compact` when a rebuild is admitted. If both
+in-memory estimates exceed the budget, maintenance reports
+`reason=memory_budget` with `standard_estimated_bytes`,
+`compact_estimated_bytes`, and `budget_bytes`, then leaves the readable resident
+generation in place instead of risking swap pressure.
 
 See [Index Policy](index-policy.md) for consistency modes, maintenance
 behavior, and scheduler guidance.

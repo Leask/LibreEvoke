@@ -118,6 +118,7 @@
 #define PSQL_BM25S_AM_DEFAULT_AUTO_PRELOAD_DRAIN_LIMIT 128
 #define PSQL_BM25S_AM_DEFAULT_REBUILD_MEMORY_BUDGET_MB 32768
 #define PSQL_BM25S_AM_REBUILD_MEMORY_ESTIMATE_MULTIPLIER 6
+#define PSQL_BM25S_AM_COMPACT_REBUILD_MEMORY_ESTIMATE_MULTIPLIER 4
 #define PSQL_BM25S_AM_BACKGROUND_LAUNCH_STAMP_LIMIT 1024
 
 typedef struct psql_bm25s_tid_builder
@@ -146,6 +147,34 @@ typedef struct psql_bm25s_am_doc_id_map_entry
     uint32_t new_doc_id;
 } psql_bm25s_am_doc_id_map_entry;
 
+typedef struct psql_bm25s_am_term_entry_builder
+{
+    psql_bm25s_term_entry *entries;
+    size_t len;
+    size_t capacity;
+} psql_bm25s_am_term_entry_builder;
+
+typedef struct psql_bm25s_am_doc_length_builder
+{
+    uint32_t *lengths;
+    size_t len;
+    size_t capacity;
+} psql_bm25s_am_doc_length_builder;
+
+typedef struct psql_bm25s_am_vocab_map_slot
+{
+    char *key;
+    uint32_t value;
+    bool used;
+} psql_bm25s_am_vocab_map_slot;
+
+typedef struct psql_bm25s_am_vocab_map
+{
+    psql_bm25s_am_vocab_map_slot *slots;
+    size_t size;
+    size_t capacity;
+} psql_bm25s_am_vocab_map;
+
 typedef enum psql_bm25s_am_build_mode
 {
     PSQL_BM25S_AM_BUILD_MODE_IDS = 0,
@@ -154,6 +183,12 @@ typedef enum psql_bm25s_am_build_mode
     PSQL_BM25S_AM_BUILD_MODE_SCALAR_SINGLE,
     PSQL_BM25S_AM_BUILD_MODE_SCALAR_MULTI
 } psql_bm25s_am_build_mode;
+
+typedef enum psql_bm25s_am_rebuild_builder
+{
+    PSQL_BM25S_AM_REBUILD_BUILDER_STANDARD = 0,
+    PSQL_BM25S_AM_REBUILD_BUILDER_COMPACT
+} psql_bm25s_am_rebuild_builder;
 
 typedef enum psql_bm25s_am_consistency
 {
@@ -192,6 +227,13 @@ typedef struct psql_bm25s_am_build_state
     psql_bm25s_doc_tokens_builder token_docs;
     psql_bm25s_doc_ids_builder id_docs;
     psql_bm25s_tid_builder tids;
+    psql_bm25s_am_term_entry_builder term_entries;
+    psql_bm25s_am_doc_length_builder doc_lengths;
+    psql_bm25s_am_vocab_map vocab_map;
+    psql_bm25s_am_rebuild_builder rebuild_builder;
+    uint32_t max_token_id;
+    bool has_terms;
+    bool zero_present;
     double index_tuples;
 } psql_bm25s_am_build_state;
 
@@ -805,9 +847,11 @@ static void psql_bm25s_am_payload_health(
     const psql_bm25s_am_meta_page *meta,
     psql_bm25s_am_payload_health_state *health_out
 );
-static bool psql_bm25s_am_rebuild_memory_budget_allows(
+static bool psql_bm25s_am_rebuild_memory_budget_choose(
     const psql_bm25s_am_meta_page *meta,
-    uint64 *estimated_bytes_out,
+    psql_bm25s_am_rebuild_builder *builder_out,
+    uint64 *standard_estimated_bytes_out,
+    uint64 *compact_estimated_bytes_out,
     uint64 *budget_bytes_out
 );
 static void psql_bm25s_am_replacement_free(
@@ -820,6 +864,7 @@ static void psql_bm25s_am_build_replacement(
     Relation heapRelation,
     Relation indexRelation,
     IndexInfo *indexInfo,
+    psql_bm25s_am_rebuild_builder builder,
     psql_bm25s_am_replacement *replacement_out
 );
 static IndexBuildResult *psql_bm25s_am_build_common(
@@ -4176,6 +4221,61 @@ psql_bm25s_docid_builder_free(psql_bm25s_docid_builder *builder)
 }
 
 static void
+psql_bm25s_am_term_entry_builder_free(
+    psql_bm25s_am_term_entry_builder *builder
+)
+{
+    if (builder == NULL)
+    {
+        return;
+    }
+    if (builder->entries != NULL)
+    {
+        pfree(builder->entries);
+    }
+    memset(builder, 0, sizeof(*builder));
+}
+
+static void
+psql_bm25s_am_doc_length_builder_free(
+    psql_bm25s_am_doc_length_builder *builder
+)
+{
+    if (builder == NULL)
+    {
+        return;
+    }
+    if (builder->lengths != NULL)
+    {
+        pfree(builder->lengths);
+    }
+    memset(builder, 0, sizeof(*builder));
+}
+
+static void
+psql_bm25s_am_vocab_map_free(psql_bm25s_am_vocab_map *map)
+{
+    size_t i;
+
+    if (map == NULL)
+    {
+        return;
+    }
+    if (map->slots != NULL)
+    {
+        for (i = 0; i < map->capacity; i++)
+        {
+            if (map->slots[i].key != NULL)
+            {
+                pfree(map->slots[i].key);
+            }
+        }
+        pfree(map->slots);
+    }
+    memset(map, 0, sizeof(*map));
+}
+
+static void
 psql_bm25s_ensure_doc_tokens_capacity(psql_bm25s_doc_tokens_builder *builder)
 {
     if (builder->len == builder->capacity)
@@ -4261,6 +4361,196 @@ psql_bm25s_ensure_docid_capacity(psql_bm25s_docid_builder *builder)
         }
         builder->capacity = new_capacity;
     }
+}
+
+static void
+psql_bm25s_am_ensure_term_entry_capacity(
+    psql_bm25s_am_term_entry_builder *builder
+)
+{
+    if (builder->len == builder->capacity)
+    {
+        size_t new_capacity =
+            builder->capacity == 0 ? 1024 : builder->capacity * 2;
+        size_t bytes;
+
+        if (new_capacity < builder->capacity ||
+            !psql_bm25s_am_checked_mul_size(
+                new_capacity,
+                sizeof(*builder->entries),
+                &bytes))
+        {
+            ereport(ERROR, (errmsg("psql_bm25s compact build is too large")));
+        }
+        if (builder->entries == NULL)
+        {
+            builder->entries = palloc(bytes);
+        }
+        else
+        {
+            builder->entries = repalloc(builder->entries, bytes);
+        }
+        builder->capacity = new_capacity;
+    }
+}
+
+static void
+psql_bm25s_am_ensure_doc_length_capacity(
+    psql_bm25s_am_doc_length_builder *builder
+)
+{
+    if (builder->len == builder->capacity)
+    {
+        size_t new_capacity = builder->capacity == 0 ? 8 : builder->capacity * 2;
+        size_t bytes;
+
+        if (new_capacity < builder->capacity ||
+            !psql_bm25s_am_checked_mul_size(
+                new_capacity,
+                sizeof(*builder->lengths),
+                &bytes))
+        {
+            ereport(ERROR, (errmsg("psql_bm25s compact build is too large")));
+        }
+        if (builder->lengths == NULL)
+        {
+            builder->lengths = palloc(bytes);
+        }
+        else
+        {
+            builder->lengths = repalloc(builder->lengths, bytes);
+        }
+        builder->capacity = new_capacity;
+    }
+}
+
+static uint64
+psql_bm25s_am_hash_bytes(const char *s)
+{
+    uint64 hash = UINT64CONST(1469598103934665603);
+    const unsigned char *ptr = (const unsigned char *) s;
+
+    while (*ptr != '\0')
+    {
+        hash ^= (uint64) *ptr;
+        hash *= UINT64CONST(1099511628211);
+        ptr++;
+    }
+    return hash;
+}
+
+static void
+psql_bm25s_am_vocab_map_init(psql_bm25s_am_vocab_map *map)
+{
+    memset(map, 0, sizeof(*map));
+    map->capacity = 8;
+    map->slots = palloc0(sizeof(*map->slots) * map->capacity);
+}
+
+static void
+psql_bm25s_am_vocab_map_rehash(
+    psql_bm25s_am_vocab_map *map,
+    size_t new_capacity
+)
+{
+    psql_bm25s_am_vocab_map_slot *old_slots = map->slots;
+    size_t old_capacity = map->capacity;
+    size_t i;
+
+    map->slots = palloc0(sizeof(*map->slots) * new_capacity);
+    map->capacity = new_capacity;
+    map->size = 0;
+    for (i = 0; i < old_capacity; i++)
+    {
+        psql_bm25s_am_vocab_map_slot slot = old_slots[i];
+        size_t idx;
+        size_t mask;
+
+        if (!slot.used)
+        {
+            continue;
+        }
+
+        mask = map->capacity - 1;
+        idx = (size_t) psql_bm25s_am_hash_bytes(slot.key) & mask;
+        while (map->slots[idx].used)
+        {
+            idx = (idx + 1) & mask;
+        }
+        map->slots[idx] = slot;
+        map->slots[idx].used = true;
+        map->size++;
+    }
+    pfree(old_slots);
+}
+
+static uint32_t
+psql_bm25s_am_vocab_map_get_or_add(
+    psql_bm25s_am_vocab_map *map,
+    const char *token
+)
+{
+    size_t idx;
+    size_t mask;
+
+    if (map->slots == NULL)
+    {
+        psql_bm25s_am_vocab_map_init(map);
+    }
+    if ((map->size + 1) * 10 >= map->capacity * 7)
+    {
+        if (map->capacity > SIZE_MAX / 2)
+        {
+            ereport(ERROR, (errmsg("psql_bm25s vocabulary is too large")));
+        }
+        psql_bm25s_am_vocab_map_rehash(map, map->capacity * 2);
+    }
+
+    mask = map->capacity - 1;
+    idx = (size_t) psql_bm25s_am_hash_bytes(token) & mask;
+    while (map->slots[idx].used)
+    {
+        if (strcmp(map->slots[idx].key, token) == 0)
+        {
+            return map->slots[idx].value;
+        }
+        idx = (idx + 1) & mask;
+    }
+
+    if (map->size > UINT32_MAX)
+    {
+        ereport(ERROR, (errmsg("psql_bm25s vocabulary is too large")));
+    }
+    map->slots[idx].key = pstrdup(token);
+    map->slots[idx].value = (uint32_t) map->size;
+    map->slots[idx].used = true;
+    map->size++;
+    return map->slots[idx].value;
+}
+
+static const char **
+psql_bm25s_am_vocab_map_to_array(const psql_bm25s_am_vocab_map *map)
+{
+    const char **vocab;
+    size_t i;
+
+    if (map->size == 0)
+    {
+        return NULL;
+    }
+    if (map->size > UINT32_MAX)
+    {
+        ereport(ERROR, (errmsg("psql_bm25s vocabulary is too large")));
+    }
+    vocab = palloc0(sizeof(*vocab) * map->size);
+    for (i = 0; i < map->capacity; i++)
+    {
+        if (map->slots[i].used)
+        {
+            vocab[map->slots[i].value] = map->slots[i].key;
+        }
+    }
+    return vocab;
 }
 
 static void
@@ -6315,6 +6605,180 @@ psql_bm25s_am_append_token_doc(
 }
 
 static void
+psql_bm25s_am_append_compact_doc_from_ids(
+    psql_bm25s_am_build_state *build_state,
+    ItemPointer tid,
+    const uint32_t *token_ids,
+    size_t token_len
+)
+{
+    uint32_t *sorted_ids = NULL;
+    uint32_t doc_id;
+    size_t i;
+    size_t bytes;
+
+    if (build_state->doc_lengths.len > UINT32_MAX ||
+        token_len > UINT32_MAX)
+    {
+        ereport(ERROR, (errmsg("psql_bm25s compact build is too large")));
+    }
+    doc_id = (uint32_t) build_state->doc_lengths.len;
+    psql_bm25s_am_append_tid(&build_state->tids, tid);
+    psql_bm25s_am_ensure_doc_length_capacity(&build_state->doc_lengths);
+    build_state->doc_lengths.lengths[build_state->doc_lengths.len++] =
+        (uint32_t) token_len;
+
+    if (token_len == 0)
+    {
+        build_state->index_tuples += 1.0;
+        return;
+    }
+    if (!psql_bm25s_am_checked_mul_size(token_len, sizeof(*sorted_ids), &bytes))
+    {
+        ereport(ERROR, (errmsg("psql_bm25s compact build is too large")));
+    }
+    sorted_ids = palloc(bytes);
+    memcpy(sorted_ids, token_ids, bytes);
+    qsort(
+        sorted_ids,
+        token_len,
+        sizeof(*sorted_ids),
+        psql_bm25s_am_cmp_uint32_asc
+    );
+
+    for (i = 0; i < token_len; i++)
+    {
+        uint32_t token_id = sorted_ids[i];
+        uint32_t tf = 1;
+
+        if (!build_state->has_terms || token_id > build_state->max_token_id)
+        {
+            build_state->max_token_id = token_id;
+        }
+        if (token_id == 0)
+        {
+            build_state->zero_present = true;
+        }
+        build_state->has_terms = true;
+
+        while (i + 1 < token_len && sorted_ids[i + 1] == token_id)
+        {
+            tf++;
+            i++;
+        }
+        psql_bm25s_am_ensure_term_entry_capacity(&build_state->term_entries);
+        build_state->term_entries.entries[build_state->term_entries.len].token_id =
+            token_id;
+        build_state->term_entries.entries[build_state->term_entries.len].doc_id =
+            doc_id;
+        build_state->term_entries.entries[build_state->term_entries.len].tf = tf;
+        build_state->term_entries.len++;
+    }
+
+    pfree(sorted_ids);
+    build_state->index_tuples += 1.0;
+}
+
+static void
+psql_bm25s_am_append_compact_doc_from_tokens(
+    psql_bm25s_am_build_state *build_state,
+    ItemPointer tid,
+    const psql_bm25s_doc_tokens *doc
+)
+{
+    uint32_t *token_ids = NULL;
+    size_t i;
+
+    if (doc->len > 0)
+    {
+        size_t bytes;
+
+        if (!psql_bm25s_am_checked_mul_size(
+                doc->len,
+                sizeof(*token_ids),
+                &bytes))
+        {
+            ereport(ERROR, (errmsg("psql_bm25s compact build is too large")));
+        }
+        token_ids = palloc(bytes);
+        for (i = 0; i < doc->len; i++)
+        {
+            token_ids[i] = psql_bm25s_am_vocab_map_get_or_add(
+                &build_state->vocab_map,
+                doc->tokens[i]
+            );
+        }
+    }
+
+    psql_bm25s_am_append_compact_doc_from_ids(
+        build_state,
+        tid,
+        token_ids,
+        doc->len
+    );
+    if (token_ids != NULL)
+    {
+        pfree(token_ids);
+    }
+}
+
+static void
+psql_bm25s_am_append_compact_doc_from_int_array(
+    psql_bm25s_am_build_state *build_state,
+    ItemPointer tid,
+    ArrayType *array
+)
+{
+    Datum *datums;
+    bool *nulls;
+    int nelems;
+    uint32_t *token_ids = NULL;
+    int i;
+
+    deconstruct_array(
+        array,
+        INT4OID,
+        4,
+        true,
+        TYPALIGN_INT,
+        &datums,
+        &nulls,
+        &nelems
+    );
+    if (nelems > 0)
+    {
+        token_ids = palloc(sizeof(*token_ids) * (size_t) nelems);
+    }
+    for (i = 0; i < nelems; i++)
+    {
+        if (nulls[i])
+        {
+            ereport(ERROR, (errmsg("indexed int4[] documents cannot contain NULLs")));
+        }
+        token_ids[i] = (uint32_t) DatumGetInt32(datums[i]);
+    }
+
+    psql_bm25s_am_append_compact_doc_from_ids(
+        build_state,
+        tid,
+        token_ids,
+        (size_t) nelems
+    );
+    if (token_ids != NULL)
+    {
+        pfree(token_ids);
+    }
+    if (datums != NULL)
+    {
+        pfree(datums);
+    }
+    if (nulls != NULL)
+    {
+        pfree(nulls);
+    }
+}
+
+static void
 psql_bm25s_am_tokenize_scalar_datum(
     Datum value,
     const psql_bm25s_text_options *options,
@@ -6718,6 +7182,98 @@ psql_bm25s_am_build_callback(
 
     if (!tupleIsAlive)
     {
+        return;
+    }
+
+    if (build_state->rebuild_builder ==
+        PSQL_BM25S_AM_REBUILD_BUILDER_COMPACT)
+    {
+        switch (build_state->build_mode)
+        {
+            case PSQL_BM25S_AM_BUILD_MODE_IDS:
+                if (isnull[0])
+                {
+                    return;
+                }
+                array = DatumGetArrayTypeP(values[0]);
+                psql_bm25s_am_append_compact_doc_from_int_array(
+                    build_state,
+                    tid,
+                    array
+                );
+                break;
+            case PSQL_BM25S_AM_BUILD_MODE_TEXT_ARRAY_SINGLE:
+                if (isnull[0])
+                {
+                    return;
+                }
+                array = DatumGetArrayTypeP(values[0]);
+                doc.tokens = (const char **) psql_bm25s_array_read_doc_tokens(
+                    array,
+                    &doc.len
+                );
+                psql_bm25s_am_append_compact_doc_from_tokens(
+                    build_state,
+                    tid,
+                    &doc
+                );
+                psql_bm25s_am_free_token_doc(&doc);
+                break;
+            case PSQL_BM25S_AM_BUILD_MODE_SCALAR_SINGLE:
+                if (isnull[0])
+                {
+                    return;
+                }
+                psql_bm25s_am_tokenize_scalar_datum(
+                    values[0],
+                    &build_state->text_options,
+                    &doc
+                );
+                psql_bm25s_am_append_compact_doc_from_tokens(
+                    build_state,
+                    tid,
+                    &doc
+                );
+                psql_bm25s_am_free_token_doc(&doc);
+                break;
+            case PSQL_BM25S_AM_BUILD_MODE_TEXT_ARRAY_MULTI:
+            case PSQL_BM25S_AM_BUILD_MODE_SCALAR_MULTI:
+                if (psql_bm25s_am_all_index_values_null(
+                        isnull,
+                        build_state->natts))
+                {
+                    return;
+                }
+                if (psql_bm25s_am_field_aware_enabled(indexRelation))
+                {
+                    psql_bm25s_am_collect_field_token_doc_from_values(
+                        values,
+                        isnull,
+                        build_state->natts,
+                        build_state->source_type,
+                        &build_state->text_options,
+                        &doc
+                    );
+                }
+                else
+                {
+                    psql_bm25s_am_collect_token_doc_from_values(
+                        values,
+                        isnull,
+                        build_state->natts,
+                        build_state->source_type,
+                        &build_state->text_options,
+                        &doc
+                    );
+                }
+                psql_bm25s_am_append_compact_doc_from_tokens(
+                    build_state,
+                    tid,
+                    &doc
+                );
+                psql_bm25s_am_free_token_doc(&doc);
+                break;
+        }
         return;
     }
 
@@ -7934,6 +8490,8 @@ psql_bm25s_am_online_maintain_relation(
     bool swap_locked = false;
     bool swap_replacement = true;
     bool meta_unchanged = false;
+    psql_bm25s_am_rebuild_builder builder =
+        PSQL_BM25S_AM_REBUILD_BUILDER_STANDARD;
     uint16 cache_epoch;
     text *result;
 
@@ -7960,20 +8518,25 @@ psql_bm25s_am_online_maintain_relation(
         );
     }
     {
-        uint64 estimated_bytes;
+        uint64 standard_estimated_bytes;
+        uint64 compact_estimated_bytes;
         uint64 budget_bytes;
 
-        if (!psql_bm25s_am_rebuild_memory_budget_allows(
+        if (!psql_bm25s_am_rebuild_memory_budget_choose(
                 &start_meta,
-                &estimated_bytes,
+                &builder,
+                &standard_estimated_bytes,
+                &compact_estimated_bytes,
                 &budget_bytes))
         {
             UnlockRelation(indexRelation, ShareUpdateExclusiveLock);
             return cstring_to_text(psprintf(
                 "psql_bm25s_maintenance_result(maintained=false, "
                 "reason=memory_budget, mode=online, "
-                "estimated_bytes=%llu, budget_bytes=%llu)",
-                (unsigned long long) estimated_bytes,
+                "standard_estimated_bytes=%llu, "
+                "compact_estimated_bytes=%llu, budget_bytes=%llu)",
+                (unsigned long long) standard_estimated_bytes,
+                (unsigned long long) compact_estimated_bytes,
                 (unsigned long long) budget_bytes
             ));
         }
@@ -8000,6 +8563,7 @@ psql_bm25s_am_online_maintain_relation(
             heapRelation,
             indexRelation,
             indexInfo,
+            builder,
             &replacement
         );
     }
@@ -8090,8 +8654,11 @@ psql_bm25s_am_online_maintain_relation(
             );
             result = cstring_to_text(psprintf(
                 "psql_bm25s_maintenance_result(maintained=true, "
-                "reason=rebuilt, mode=online, docs=%zu, "
+                "reason=rebuilt, mode=online, builder=%s, docs=%zu, "
                 "stale=%s, pending_writes=%u, pending_deletes=%u)",
+                builder == PSQL_BM25S_AM_REBUILD_BUILDER_COMPACT
+                    ? "compact"
+                    : "standard",
                 replacement.num_docs,
                 (publish_flags & PSQL_BM25S_AM_FLAG_STALE) != 0
                     ? "true"
@@ -9346,20 +9913,48 @@ psql_bm25s_am_payload_health(
     }
 }
 
+static uint64
+psql_bm25s_am_rebuild_estimate(
+    uint64 payload_bytes,
+    uint64 multiplier
+)
+{
+    if (multiplier == 0)
+    {
+        return 0;
+    }
+    if (payload_bytes > UINT64_MAX / multiplier)
+    {
+        return UINT64_MAX;
+    }
+    return payload_bytes * multiplier;
+}
+
 static bool
-psql_bm25s_am_rebuild_memory_budget_allows(
+psql_bm25s_am_rebuild_memory_budget_choose(
     const psql_bm25s_am_meta_page *meta,
-    uint64 *estimated_bytes_out,
+    psql_bm25s_am_rebuild_builder *builder_out,
+    uint64 *standard_estimated_bytes_out,
+    uint64 *compact_estimated_bytes_out,
     uint64 *budget_bytes_out
 )
 {
     uint64 payload_bytes;
-    uint64 estimated_bytes;
+    uint64 standard_estimated_bytes;
+    uint64 compact_estimated_bytes;
     uint64 budget_bytes;
 
-    if (estimated_bytes_out != NULL)
+    if (builder_out != NULL)
     {
-        *estimated_bytes_out = 0;
+        *builder_out = PSQL_BM25S_AM_REBUILD_BUILDER_STANDARD;
+    }
+    if (standard_estimated_bytes_out != NULL)
+    {
+        *standard_estimated_bytes_out = 0;
+    }
+    if (compact_estimated_bytes_out != NULL)
+    {
+        *compact_estimated_bytes_out = 0;
     }
     if (budget_bytes_out != NULL)
     {
@@ -9372,33 +9967,47 @@ psql_bm25s_am_rebuild_memory_budget_allows(
     }
 
     payload_bytes = meta->tid_bytes_len + meta->index_bytes_len;
-    if (payload_bytes >
-        UINT64_MAX / PSQL_BM25S_AM_REBUILD_MEMORY_ESTIMATE_MULTIPLIER)
-    {
-        estimated_bytes = UINT64_MAX;
-    }
-    else
-    {
-        /*
-         * The current builder keeps several large intermediate structures live
-         * at the same time. This coarse admission estimate intentionally errs
-         * high so automatic maintenance slows down instead of evicting preload
-         * generations or pushing the host into swap.
-         */
-        estimated_bytes = payload_bytes *
-            PSQL_BM25S_AM_REBUILD_MEMORY_ESTIMATE_MULTIPLIER;
-    }
+    /*
+     * The standard builder keeps raw docs, term stats, COO arrays, CSC arrays,
+     * and serialized bytes live at overlapping points. The compact builder
+     * removes the doc_terms/COO overlap but still serializes to a full payload
+     * before publish, so it is lower-memory but not a spill path.
+     */
+    standard_estimated_bytes = psql_bm25s_am_rebuild_estimate(
+        payload_bytes,
+        PSQL_BM25S_AM_REBUILD_MEMORY_ESTIMATE_MULTIPLIER
+    );
+    compact_estimated_bytes = psql_bm25s_am_rebuild_estimate(
+        payload_bytes,
+        PSQL_BM25S_AM_COMPACT_REBUILD_MEMORY_ESTIMATE_MULTIPLIER
+    );
     budget_bytes = (uint64) psql_bm25s_maintenance_rebuild_memory_budget_mb *
         1024ULL * 1024ULL;
-    if (estimated_bytes_out != NULL)
+    if (standard_estimated_bytes_out != NULL)
     {
-        *estimated_bytes_out = estimated_bytes;
+        *standard_estimated_bytes_out = standard_estimated_bytes;
+    }
+    if (compact_estimated_bytes_out != NULL)
+    {
+        *compact_estimated_bytes_out = compact_estimated_bytes;
     }
     if (budget_bytes_out != NULL)
     {
         *budget_bytes_out = budget_bytes;
     }
-    return estimated_bytes <= budget_bytes;
+    if (standard_estimated_bytes <= budget_bytes)
+    {
+        return true;
+    }
+    if (compact_estimated_bytes <= budget_bytes)
+    {
+        if (builder_out != NULL)
+        {
+            *builder_out = PSQL_BM25S_AM_REBUILD_BUILDER_COMPACT;
+        }
+        return true;
+    }
+    return false;
 }
 
 static void
@@ -10645,6 +11254,7 @@ psql_bm25s_am_build_replacement(
     Relation heapRelation,
     Relation indexRelation,
     IndexInfo *indexInfo,
+    psql_bm25s_am_rebuild_builder builder,
     psql_bm25s_am_replacement *replacement_out
 )
 {
@@ -10664,6 +11274,7 @@ psql_bm25s_am_build_replacement(
     source_type = psql_bm25s_am_source_type(indexRelation);
     psql_bm25s_am_validate_source_type(source_type);
     build_state.source_type = source_type;
+    build_state.rebuild_builder = builder;
     build_state.natts = psql_bm25s_am_index_natts(indexRelation);
     build_state.build_mode = psql_bm25s_am_build_mode_from_source_type(
         source_type,
@@ -10722,7 +11333,81 @@ psql_bm25s_am_build_replacement(
         NULL
     );
 
-    if (source_type == INT4ARRAYOID)
+    if (builder == PSQL_BM25S_AM_REBUILD_BUILDER_COMPACT)
+    {
+        uint32_t vocab_size = 0;
+        uint32_t empty_token_id = 0;
+        bool has_empty_token = false;
+        const char **vocab = NULL;
+
+        if (source_type == INT4ARRAYOID)
+        {
+            if (build_state.has_terms)
+            {
+                vocab_size = build_state.max_token_id + 1;
+            }
+            if (create_empty_token)
+            {
+                has_empty_token = true;
+                if (!build_state.zero_present)
+                {
+                    empty_token_id = 0;
+                }
+                else if (!build_state.has_terms)
+                {
+                    empty_token_id = 0;
+                }
+                else if (build_state.max_token_id == UINT32_MAX)
+                {
+                    status = PSQL_BM25S_ERR_RANGE;
+                    goto compact_built;
+                }
+                else
+                {
+                    empty_token_id = build_state.max_token_id + 1;
+                }
+                if (empty_token_id + 1 > vocab_size)
+                {
+                    vocab_size = empty_token_id + 1;
+                }
+            }
+            if (!build_state.has_terms && !create_empty_token)
+            {
+                status = PSQL_BM25S_ERR_INVALID;
+                goto compact_built;
+            }
+        }
+        else
+        {
+            if (build_state.vocab_map.size > UINT32_MAX)
+            {
+                status = PSQL_BM25S_ERR_RANGE;
+                goto compact_built;
+            }
+            vocab_size = (uint32_t) build_state.vocab_map.size;
+            vocab = psql_bm25s_am_vocab_map_to_array(&build_state.vocab_map);
+        }
+
+        status = psql_bm25s_build_index_from_term_entries(
+            build_state.term_entries.entries,
+            build_state.term_entries.len,
+            build_state.doc_lengths.lengths,
+            (uint32_t) build_state.doc_lengths.len,
+            vocab_size,
+            &params,
+            create_empty_token,
+            has_empty_token,
+            empty_token_id,
+            vocab,
+            &index
+        );
+compact_built:
+        if (vocab != NULL)
+        {
+            pfree(vocab);
+        }
+    }
+    else if (source_type == INT4ARRAYOID)
     {
         status = psql_bm25s_build_index_from_ids(
             build_state.id_docs.docs,
@@ -10744,6 +11429,9 @@ psql_bm25s_am_build_replacement(
 
     psql_bm25s_builder_ids_free(&build_state.id_docs);
     psql_bm25s_builder_tokens_free(&build_state.token_docs);
+    psql_bm25s_am_term_entry_builder_free(&build_state.term_entries);
+    psql_bm25s_am_doc_length_builder_free(&build_state.doc_lengths);
+    psql_bm25s_am_vocab_map_free(&build_state.vocab_map);
     psql_bm25s_am_free_query_tokens(
         build_state.text_stopwords,
         build_state.text_stopword_len
@@ -10796,6 +11484,7 @@ psql_bm25s_am_build_common(
         heapRelation,
         indexRelation,
         indexInfo,
+        PSQL_BM25S_AM_REBUILD_BUILDER_STANDARD,
         &replacement
     );
     cache_epoch = psql_bm25s_am_next_cache_epoch(indexRelation);
