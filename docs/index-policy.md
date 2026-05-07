@@ -296,6 +296,11 @@ generation.
 eventual maintenance all publish a new observable generation key. Existing
 readers keep using the generation they already attached to; new readers attach
 the latest valid generation or rebuild a local view from the index relation.
+When the optional shared-preload arena is enabled, old resident generations are
+retired after a rebuild and the background worker warms marked
+`auto_preload` indexes again on a later preload cycle. Standby servers use the
+same preload path for replicated generations, but skip maintenance while in
+recovery.
 
 Operational notes:
 

@@ -124,6 +124,15 @@ equal values have no ordering guarantee. The shared-preload maintenance worker
 uses the same global worker cap and timer as eventual-consistency maintenance,
 loads at most one marked index per worker, and skips indexes that are already
 resident, currently loading, locked, or too large for the remaining arena.
+Startup and catch-up cycles prioritize preload before maintenance so marked
+indexes reach the low-latency query path before background rebuild work starts.
+After maintenance publishes a new generation, the old resident generation is
+retired and a later preload cycle warms the new one.
+
+Standby servers run the same preload-only path. They never rebuild an index
+while in recovery, but when WAL replay makes a newer generation visible, the
+standby can retire its old resident generation and preload the replicated
+current generation into its own shared-memory arena.
 
 Properties:
 
@@ -183,12 +192,14 @@ Current diagnostics:
   generation key details, DSM share eligibility, whether sharing is currently
   required, descriptor validity, mapped DSM size, shared-preload
   configuration, shared-preload availability, resident entry counts, whether
-  the requested index is resident or loading, and arena usage.
+  the requested index is resident or loading, arena usage, reusable arena
+  blocks, obsolete entries, and active shared-preload references.
 - `psql_bm25s_generation_cache_clear()` clears backend-local state and
   best-effort volatile shared-generation descriptors, failure markers,
   interrupted temp descriptors, old lock files, and shared-preload registry
-  entries. It does not reclaim already reserved main shared-memory bytes,
-  because live backend-local views may still point at old immutable blocks.
+  entries. Main shared-memory blocks that no backend still references become
+  immediately reusable; blocks with live backend-local views are marked
+  obsolete and reclaimed when those backends release them.
 - `psql_bm25s_generation_cache_preload(index regclass)` warms the best
   available cache tier for one index. In a configured shared-preload
   deployment, it can populate the main shared-memory arena before application

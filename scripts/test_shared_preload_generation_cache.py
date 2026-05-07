@@ -232,6 +232,37 @@ def run_smoke(args: argparse.Namespace, pgdata: Path, port: int) -> None:
     if parse_size(state, 'shared_preload_used') <= 0:
         raise AssertionError(f'shared preload arena was not used: {state}')
 
+    cleared = psql(
+        args,
+        pgdata,
+        port,
+        'SELECT public.psql_bm25s_generation_cache_clear();',
+    )
+    if int(cleared) <= 0:
+        raise AssertionError(f'cache clear did not clear anything: {cleared}')
+
+    cleared_state = psql(
+        args,
+        pgdata,
+        port,
+        "SELECT public.psql_bm25s_generation_cache_state('docs_bm25_idx');",
+    )
+    require_state_value(cleared_state, 'shared_preload_entries', '0')
+    require_state_value(cleared_state, 'shared_preload_ready_entries', '0')
+    require_state_value(cleared_state, 'shared_preload_used', '0')
+
+    reloaded_state = psql(
+        args,
+        pgdata,
+        port,
+        "SELECT public.psql_bm25s_generation_cache_preload('docs_bm25_idx');",
+    )
+    if 'tier=shared_preload' not in reloaded_state:
+        raise AssertionError(
+            'preload after clear did not reuse the shared-preload arena: '
+            f'{reloaded_state}'
+        )
+
     second_hits = psql(
         args,
         pgdata,

@@ -129,6 +129,18 @@ This script verifies the `auto_preload` reloption validation, priority order,
 background preload through the shared-preload worker, and the no-op behavior for
 unmarked indexes.
 
+Focused shared-preload standby smoke:
+
+```bash
+python3 scripts/test_shared_preload_standby_auto_preload.py \
+    --bindir /opt/homebrew/opt/postgresql@18/bin
+```
+
+This script starts a temporary primary/standby pair, verifies that the standby
+auto-preloads a marked index without performing maintenance, then rebuilds the
+index on the primary and verifies that the standby reloads the replicated
+current generation.
+
 Focused generation cache connection-churn benchmark:
 
 ```bash
