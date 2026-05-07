@@ -473,3 +473,158 @@ reuses our existing embedding model. The production database feature, however,
 should be a generic weighted sparse retrieval primitive. This separation keeps
 the first experiment focused without creating a model-specific database dead
 end.
+
+## Implemented First-Phase Prototype
+
+The first offline prototype is now implemented under `scripts/`:
+
+- `research_sae_common.py`: shared JSONL, SAE, encoding, sparse retrieval,
+  dense retrieval, BM25 baseline, and metrics utilities.
+- `research_sae_export_embeddings.py`: exports synthetic, JSONL, or PostgreSQL
+  records into the research JSONL contract. It can read existing dense vectors
+  or embed missing text with `Snowflake/snowflake-arctic-embed-m-v2.0` through
+  SentenceTransformers.
+- `research_sae_make_doc_queries.py`: creates self-retrieval query/qrels files
+  from exported documents when no external qrels are available.
+- `research_sae_train.py`: trains a TopK SAE over dense embeddings.
+- `research_sae_encode.py`: encodes documents or queries into top-k sparse
+  latent activations.
+- `research_sae_retrieve.py`: evaluates sparse latent retrieval against dense
+  vector and simple BM25 baselines.
+- `research_sae_sql_sidecar.py`: loads sparse latent postings into PostgreSQL
+  and runs exact SQL top-k retrieval over those postings.
+- `research_sae_smoke.py`: runs a complete synthetic end-to-end smoke test.
+
+The prototype deliberately uses JSONL and JSON outputs instead of Parquet so it
+can run in the current development environment without requiring `pyarrow`.
+
+## Prototype Commands
+
+Synthetic smoke:
+
+```bash
+python3 scripts/research_sae_smoke.py \
+  --output-dir /tmp/psql_bm25s_sae_smoke \
+  --documents 180 \
+  --queries 18 \
+  --embedding-dim 48 \
+  --clusters 6 \
+  --latent-dims 128 \
+  --active-dims 12 \
+  --epochs 8
+```
+
+Manual pipeline:
+
+```bash
+python3 scripts/research_sae_export_embeddings.py \
+  --source synthetic \
+  --output-dir /tmp/psql_bm25s_sae_pipeline/data \
+  --documents 180 \
+  --queries 18 \
+  --embedding-dim 48 \
+  --clusters 6
+
+python3 scripts/research_sae_train.py \
+  --input /tmp/psql_bm25s_sae_pipeline/data/documents.jsonl \
+  --output-dir /tmp/psql_bm25s_sae_pipeline/model \
+  --latent-dims 128 \
+  --active-dims 12 \
+  --epochs 8
+
+python3 scripts/research_sae_encode.py \
+  --input /tmp/psql_bm25s_sae_pipeline/data/documents.jsonl \
+  --model-dir /tmp/psql_bm25s_sae_pipeline/model \
+  --output /tmp/psql_bm25s_sae_pipeline/run/doc_latents.jsonl \
+  --stats-output /tmp/psql_bm25s_sae_pipeline/run/latent_stats.json \
+  --density-output /tmp/psql_bm25s_sae_pipeline/run/doc_density.json
+
+python3 scripts/research_sae_encode.py \
+  --input /tmp/psql_bm25s_sae_pipeline/data/queries.jsonl \
+  --model-dir /tmp/psql_bm25s_sae_pipeline/model \
+  --output /tmp/psql_bm25s_sae_pipeline/run/query_latents.jsonl \
+  --density-output /tmp/psql_bm25s_sae_pipeline/run/query_density.json
+
+python3 scripts/research_sae_retrieve.py \
+  --documents /tmp/psql_bm25s_sae_pipeline/data/documents.jsonl \
+  --queries /tmp/psql_bm25s_sae_pipeline/data/queries.jsonl \
+  --doc-latents /tmp/psql_bm25s_sae_pipeline/run/doc_latents.jsonl \
+  --query-latents /tmp/psql_bm25s_sae_pipeline/run/query_latents.jsonl \
+  --qrels /tmp/psql_bm25s_sae_pipeline/data/qrels.jsonl \
+  --output-dir /tmp/psql_bm25s_sae_pipeline/report \
+  --top-k 100
+```
+
+PostgreSQL arxiv sample using stored Snowflake vectors:
+
+```bash
+python3 scripts/research_sae_export_embeddings.py \
+  --source postgres \
+  --dsn "$SAE_RESEARCH_DSN" \
+  --table commons.data_arxiv \
+  --id-column id \
+  --text-columns title,abstract \
+  --vector-column vector \
+  --dequantize-vector \
+  --where "vector IS NOT NULL" \
+  --limit 500 \
+  --output-dir /tmp/psql_bm25s_sae_arxiv_real/data
+```
+
+Then create self-retrieval queries:
+
+```bash
+python3 scripts/research_sae_make_doc_queries.py \
+  --documents /tmp/psql_bm25s_sae_arxiv_real/data/documents.jsonl \
+  --output /tmp/psql_bm25s_sae_arxiv_real/data/queries.jsonl \
+  --qrels-output /tmp/psql_bm25s_sae_arxiv_real/data/qrels.jsonl \
+  --count 50
+```
+
+SQL sidecar:
+
+```bash
+python3 scripts/research_sae_sql_sidecar.py \
+  --dsn "dbname=postgres" \
+  --schema sae_research_smoke \
+  --run-id arxiv-smoke \
+  --doc-latents /tmp/psql_bm25s_sae_arxiv_real/run/doc_latents.jsonl \
+  --query-latents /tmp/psql_bm25s_sae_arxiv_real/run/query_latents.jsonl \
+  --qrels /tmp/psql_bm25s_sae_arxiv_real/data/qrels.jsonl \
+  --output-dir /tmp/psql_bm25s_sae_arxiv_real/sql_report \
+  --top-k 100 \
+  --reset
+```
+
+## First Verification Results
+
+Synthetic smoke, 180 documents and 18 queries:
+
+- sparse latent `Recall@20`: `0.6667`
+- sparse latent `Recall@100`: `1.0`
+- dense `Recall@20`: `0.6667`
+- dense `Recall@100`: `1.0`
+
+Real arxiv sanity check, 500 documents and 50 self-retrieval queries using
+dequantized stored Snowflake vectors:
+
+- sparse latent `Recall@20`: `1.0`
+- sparse latent `Recall@100`: `1.0`
+- dense `Recall@20`: `1.0`
+- BM25 `Recall@20`: `1.0`
+- document mean active dimensions: `32.0`
+- document unique latent dimensions: `263`
+- sparse-vs-dense top20 mean overlap: `0.541`
+- sparse-vs-BM25 top20 mean overlap: `0.296`
+
+SQL sidecar over the same arxiv sample:
+
+- documents: `500`
+- postings: `16000`
+- latent dimensions: `263`
+- SQL sparse latent `Recall@20`: `1.0`
+- SQL sparse latent `Recall@100`: `1.0`
+
+The arxiv check is only a pipeline sanity test because self-retrieval qrels are
+easy. The useful signal is that sparse latent ranking is not identical to dense
+or BM25 ranking, which makes it worth moving to real qrels and query sets.
