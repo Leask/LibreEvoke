@@ -2241,6 +2241,15 @@ Recommended deliverables:
      page reads were `20.33`. Mean latency was `1.821ms` in this run. The path
      reduces payload waste, but sparse page fanout remains, so the next storage
      lever is still scheduler-order clustering or a gather-oriented section.
+150. BM25VU3 scheduler-order gather section:
+     the segment writer now emits an optional `BM25VU3` section with a dense
+     row-to-slot map and vector-upper records stored in BM25 tail access order.
+     The C scheduler prefers `BM25VU3`, falls back to `BM25VU2`, then falls
+     back to the legacy code/error reader. On SciDocs10k q5/q11/q14,
+     exactness and full-oracle exactness stayed `3/3`, requested rows stayed
+     `19.00`, overread stayed `0.00`, and page reads dropped to `7.00`. This
+     confirms the sparse fanout diagnosis. The latency sample was collected on
+     a busy machine, so low-load timing remains a follow-up.
 
 The first benchmark should prove:
 

@@ -223,6 +223,13 @@ overread, and keeps mean latency at `1.821ms` on the same guard. It still sees
 `20.33` sparse page reads, so the remaining problem is physical clustering, not
 per-row decode cost.
 
+Third follow-up: `BM25VU3` adds the first scheduler-order physical clustering
+prototype. The section contains a dense row-to-slot map plus vector-upper rows
+stored in BM25 tail access order. The same scheduler now prefers VU3, then VU2,
+then legacy. SciDocs10k q5/q11/q14 remained exact and full-oracle exact while
+page reads dropped to `7.00` for `19.00` requested rows and `0.00` overread.
+This confirms that sparse page fanout was the real bottleneck.
+
 ## Query Flow
 
 1. Run the current `source_aware_verify` seed.

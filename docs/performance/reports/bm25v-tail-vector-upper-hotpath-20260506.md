@@ -120,3 +120,34 @@ The page-gather reader removes overread and keeps latency in the same band as
 the previous direct-row path (`1.821ms` mean on this run). It does not by itself
 solve sparse page fanout, so the next structural lever remains a format/layout
 change that clusters tail proof rows by the scheduler's access order.
+
+## Scheduler-Order Gather Section
+
+The next physical prototype adds `BM25VU3`, a scheduler-order vector-upper
+section. It keeps the `BM25VU2` row payload shape, but stores records in the
+query-local BM25 tail access order and adds a dense row-to-slot map. The C
+reader page-gathers the small map first, sorts requested rows by physical slot,
+then page-gathers clustered vector-upper records. If `BM25VU3` is absent, the
+same scheduler falls back to `BM25VU2`, then to the legacy code/error reader.
+
+Artifact:
+
+- `docs/performance/data/diagnostics/bm25v-tail-vector-upper-hotpath-20260507-scidocs-tail-vector-upper-gather-vu3.json`
+
+SciDocs10k q5/q11/q14 stayed exact and full-oracle exact:
+
+| Path | Vector-upper rows read | Vector-upper overread rows | Vector-upper read/page calls |
+| --- | ---: | ---: | ---: |
+| Legacy code/error range reads | 29.33 | 10.33 | 14.67 logical spans |
+| Page-gather BM25VU2 | 19.00 | 0.00 | 20.33 page reads |
+| Scheduler-order BM25VU3 | 19.00 | 0.00 | 7.00 page reads |
+
+This directly addresses the sparse page fanout bottleneck. The structural
+result is strong: physical reads dropped below the legacy span count while
+preserving exactness and eliminating overread. The latency number from this run
+(`4.763ms`) is not suitable as a final regression datapoint because the local
+machine was only able to pass the `load1 <= 30` gate briefly; a stricter
+`load1 <= 15` rerun was attempted and intentionally stopped after the machine
+stayed busy. The next step is to repeat the same benchmark under lower load and
+then decide whether the VU3 row-to-slot map should be compressed or replaced by
+a block-local map.

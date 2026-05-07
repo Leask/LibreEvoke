@@ -44,6 +44,7 @@ def small_shard_forest_blob(
     tail_compact_metadata: bytes = b'',
     tail_aware_proof_metadata: bytes = b'',
     tail_vector_upper_metadata: bytes = b'',
+    tail_vector_upper_gather_metadata: bytes = b'',
     score_table_metadata: bytes = b'',
     vector_pq_metadata: bytes = b'',
 ) -> bytes:
@@ -95,6 +96,7 @@ def small_shard_forest_blob(
         tail_compact_metadata=tail_compact_metadata,
         tail_aware_proof_metadata=tail_aware_proof_metadata,
         tail_vector_upper_metadata=tail_vector_upper_metadata,
+        tail_vector_upper_gather_metadata=tail_vector_upper_gather_metadata,
         score_table_metadata=score_table_metadata,
         vector_pq_metadata=vector_pq_metadata,
     )
@@ -165,6 +167,13 @@ def small_tail_aware_proof_blob() -> bytes:
 def small_tail_vector_upper_blob() -> bytes:
     return segment_format.pack_tail_vector_upper_metadata(
         small_generation().base_index.records,
+    )
+
+
+def small_tail_vector_upper_gather_blob() -> bytes:
+    return segment_format.pack_tail_vector_upper_gather_metadata(
+        small_generation().base_index.records,
+        row_order=[2, 0, 1],
     )
 
 
@@ -763,6 +772,46 @@ def test_segment_header_roundtrip_with_tail_vector_upper_metadata() -> None:
         )
 
 
+def test_segment_header_roundtrip_with_tail_vector_upper_gather_metadata(
+) -> None:
+    generation = small_generation()
+    forest = small_shard_forest_blob(
+        generation,
+        tail_vector_upper_gather_metadata=(
+            small_tail_vector_upper_gather_blob()
+        ),
+    )
+    with tempfile.TemporaryDirectory() as temp_dir:
+        path = Path(temp_dir) / 'generation.bm25vseg'
+        segment_format.write_generation_segment(
+            generation,
+            path,
+            record_order=[0, 1, 2],
+            shard_forest_metadata=forest,
+        )
+        summary = segment_format.segment_file_summary(path)
+        forest_summary = summary['shard_forest_metadata']
+        directory = forest_summary['section_directory']
+        vector_upper = forest_summary['tail_vector_upper_gather_metadata']
+
+        assert_true(
+            [section['tag'] for section in directory['sections']] ==
+            ['BM25VU3'],
+            'section directory should include gather vector-upper metadata',
+        )
+        assert_true(
+            vector_upper['format'] == 'bm25v_tail_vector_upper_gather_v1',
+            'tail vector-upper gather format',
+        )
+        assert_true(vector_upper['row_count'] == 3, 'gather row count')
+        assert_true(vector_upper['record_count'] == 3, 'gather record count')
+        assert_true(
+            [row['row_id'] for row in vector_upper['rows_sample']] ==
+            [2, 0, 1],
+            'gather physical row order',
+        )
+
+
 def test_segment_header_roundtrip_with_section_directory() -> None:
     generation = small_generation()
     forest = small_shard_forest_blob(
@@ -1027,6 +1076,38 @@ def test_tail_vector_upper_rows_decode() -> None:
     )
 
 
+def test_tail_vector_upper_gather_rows_decode() -> None:
+    payload = small_tail_vector_upper_gather_blob()
+    projection = segment_format.read_tail_vector_upper_gather_rows_from_blob(
+        payload,
+        0,
+        len(payload),
+        base_records=3,
+        dimensions=3,
+        row_ids=[0, 2],
+        include_code=True,
+    )
+
+    assert_true(projection['requested_rows'] == [0, 2], 'gather requested rows')
+    assert_true(projection['record_count'] == 2, 'decoded gather vector rows')
+    assert_true(
+        projection['projection_payload_bytes'] == 38,
+        'gather projection bytes',
+    )
+    assert_true(
+        [row['row_id'] for row in projection['rows']] == [0, 2],
+        'decoded gather row ids',
+    )
+    assert_true(
+        [row['slot'] for row in projection['rows']] == [1, 0],
+        'decoded gather slots',
+    )
+    assert_true(
+        all('code_hex' in row for row in projection['rows']),
+        'decoded gather code payload',
+    )
+
+
 def test_vector_pq_metadata_arrays_decode() -> None:
     payload = small_vector_pq_blob()
     header, centroids, codes = (
@@ -1176,6 +1257,7 @@ def main() -> None:
     test_segment_header_roundtrip_with_tail_compact_metadata()
     test_segment_header_roundtrip_with_tail_aware_proof_metadata()
     test_segment_header_roundtrip_with_tail_vector_upper_metadata()
+    test_segment_header_roundtrip_with_tail_vector_upper_gather_metadata()
     test_segment_header_roundtrip_with_section_directory()
     test_segment_header_roundtrip_with_vector_pq_metadata()
     test_lexical_row_metadata_postings_decode()
@@ -1185,6 +1267,7 @@ def main() -> None:
     test_tail_aware_proof_metadata_rejects_bad_row_id()
     test_tail_aware_proof_rows_decode()
     test_tail_vector_upper_rows_decode()
+    test_tail_vector_upper_gather_rows_decode()
     test_vector_pq_metadata_arrays_decode()
     test_vector_pq_metadata_rejects_bad_row_count()
     test_segment_header_roundtrip_with_shard_forest_without_layout()

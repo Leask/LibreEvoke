@@ -83,6 +83,12 @@ directly from payload pages. It preserves exactness, reads only the requested
 (`1.821ms` mean on the SciDocs10k q5/q11/q14 guard). Sparse page fanout remains,
 leaving scheduler-order clustering or a gather-oriented section as the next real
 storage lever.
+That lever now has a first prototype: optional `BM25VU3` stores vector-upper
+records in BM25 tail access order and uses a row-to-slot map for lookup.
+SciDocs10k q5/q11/q14 stayed exact/full-oracle exact and page reads dropped to
+`7.00` for the same `19.00` requested rows with no overread. This validates the
+physical clustering direction. Low-noise latency still needs a quieter local
+machine before treating timing as final.
 
 ## 1. Benchmark Contract
 

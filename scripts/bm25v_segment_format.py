@@ -119,6 +119,12 @@ TAIL_VECTOR_UPPER_HEADER_BYTES = struct.calcsize(
 )
 TAIL_VECTOR_UPPER_ROW_HEADER_FORMAT = '<QfI'
 TAIL_VECTOR_UPPER_ROW_VALID = 1
+TAIL_VECTOR_UPPER_GATHER_MAGIC = b'BM25VU3\0'
+TAIL_VECTOR_UPPER_GATHER_VERSION = 1
+TAIL_VECTOR_UPPER_GATHER_HEADER_FORMAT = '<8sIIIIIIIQQQQQ24s'
+TAIL_VECTOR_UPPER_GATHER_HEADER_BYTES = struct.calcsize(
+    TAIL_VECTOR_UPPER_GATHER_HEADER_FORMAT
+)
 VECTOR_PQ_MAGIC = b'BM25VP1\0'
 VECTOR_PQ_VERSION = 1
 VECTOR_PQ_METRIC_L2 = 1
@@ -1127,6 +1133,60 @@ class TailVectorUpperHeader:
             'reserved32': self.reserved32,
             'row_count': self.row_count,
             'record_count': self.record_count,
+            'records_offset': self.records_offset,
+            'total_bytes': self.total_bytes,
+        }
+
+
+@dataclass(frozen=True)
+class TailVectorUpperGatherHeader:
+    magic: bytes
+    version: int
+    header_bytes: int
+    row_record_bytes: int
+    row_header_bytes: int
+    code_bytes_per_record: int
+    dimensions: int
+    reserved32: int
+    row_count: int
+    record_count: int
+    row_to_slot_offset: int
+    records_offset: int
+    total_bytes: int
+    reserved: bytes = b'\0' * 24
+
+    def pack(self) -> bytes:
+        return struct.pack(
+            TAIL_VECTOR_UPPER_GATHER_HEADER_FORMAT,
+            self.magic,
+            self.version,
+            self.header_bytes,
+            self.row_record_bytes,
+            self.row_header_bytes,
+            self.code_bytes_per_record,
+            self.dimensions,
+            self.reserved32,
+            self.row_count,
+            self.record_count,
+            self.row_to_slot_offset,
+            self.records_offset,
+            self.total_bytes,
+            self.reserved,
+        )
+
+    def to_dict(self) -> dict[str, int | str]:
+        return {
+            'format': 'bm25v_tail_vector_upper_gather_v1',
+            'version': self.version,
+            'header_bytes': self.header_bytes,
+            'row_record_bytes': self.row_record_bytes,
+            'row_header_bytes': self.row_header_bytes,
+            'code_bytes_per_record': self.code_bytes_per_record,
+            'dimensions': self.dimensions,
+            'reserved32': self.reserved32,
+            'row_count': self.row_count,
+            'record_count': self.record_count,
+            'row_to_slot_offset': self.row_to_slot_offset,
             'records_offset': self.records_offset,
             'total_bytes': self.total_bytes,
         }
@@ -3139,6 +3199,79 @@ def pack_tail_vector_upper_metadata(records: list[Any] | tuple[Any, ...]) -> byt
     return payload
 
 
+def pack_tail_vector_upper_gather_metadata(
+    records: list[Any] | tuple[Any, ...],
+    row_order: list[int] | tuple[int, ...],
+) -> bytes:
+    row_count = len(records)
+    if row_count == 0:
+        raise ValueError('tail vector-upper gather metadata requires records')
+    if len(row_order) != row_count:
+        raise ValueError('tail vector-upper gather order length mismatch')
+    if sorted(int(row_id) for row_id in row_order) != list(range(row_count)):
+        raise ValueError('tail vector-upper gather order must be a permutation')
+
+    first_code = bytes(records[0].code)
+    code_bytes_per_record = len(first_code)
+    dimensions = code_bytes_per_record
+    if dimensions <= 0:
+        raise ValueError('tail vector-upper gather code bytes must be positive')
+
+    row_record_bytes = (
+        TAIL_VECTOR_UPPER_ROW_HEADER_BYTES + code_bytes_per_record
+    )
+    row_to_slot_offset = TAIL_VECTOR_UPPER_GATHER_HEADER_BYTES
+    records_offset = row_to_slot_offset + row_count * 8
+    total_bytes = records_offset + row_count * row_record_bytes
+    header = TailVectorUpperGatherHeader(
+        magic=TAIL_VECTOR_UPPER_GATHER_MAGIC,
+        version=TAIL_VECTOR_UPPER_GATHER_VERSION,
+        header_bytes=TAIL_VECTOR_UPPER_GATHER_HEADER_BYTES,
+        row_record_bytes=row_record_bytes,
+        row_header_bytes=TAIL_VECTOR_UPPER_ROW_HEADER_BYTES,
+        code_bytes_per_record=code_bytes_per_record,
+        dimensions=dimensions,
+        reserved32=0,
+        row_count=row_count,
+        record_count=row_count,
+        row_to_slot_offset=row_to_slot_offset,
+        records_offset=records_offset,
+        total_bytes=total_bytes,
+    )
+
+    row_to_slot = [0] * row_count
+    for slot, row_id_raw in enumerate(row_order):
+        row_to_slot[int(row_id_raw)] = slot
+
+    map_payload = b''.join(struct.pack('<Q', slot) for slot in row_to_slot)
+    row_payloads: list[bytes] = []
+    for row_id_raw in row_order:
+        row_id = int(row_id_raw)
+        record = records[row_id]
+        code = bytes(record.code)
+        error = float(record.error)
+        if len(code) != code_bytes_per_record:
+            raise ValueError('tail vector-upper gather code stride mismatch')
+        if not math.isfinite(error) or error < 0.0:
+            raise ValueError('tail vector-upper gather error is invalid')
+        row_payloads.append(TailVectorUpperRow(
+            row_id=row_id,
+            error=error,
+            flags=TAIL_VECTOR_UPPER_ROW_VALID,
+            code=code,
+        ).pack())
+
+    payload = header.pack() + map_payload + b''.join(row_payloads)
+    validate_tail_vector_upper_gather_metadata_blob(
+        payload,
+        0,
+        len(payload),
+        row_count,
+        dimensions,
+    )
+    return payload
+
+
 def unpack_lexical_row_header(data: bytes, offset: int) -> LexicalRowHeader:
     if not range_is_valid(len(data), offset, LEXICAL_ROW_HEADER_BYTES):
         raise ValueError('lexical row metadata header is outside segment')
@@ -4004,6 +4137,22 @@ def unpack_tail_vector_upper_header(
     ))
 
 
+def unpack_tail_vector_upper_gather_header(
+    data: bytes,
+    offset: int,
+) -> TailVectorUpperGatherHeader:
+    if not range_is_valid(
+        len(data),
+        offset,
+        TAIL_VECTOR_UPPER_GATHER_HEADER_BYTES,
+    ):
+        raise ValueError('tail vector-upper gather header is outside segment')
+    return TailVectorUpperGatherHeader(*struct.unpack(
+        TAIL_VECTOR_UPPER_GATHER_HEADER_FORMAT,
+        data[offset:offset + TAIL_VECTOR_UPPER_GATHER_HEADER_BYTES],
+    ))
+
+
 def unpack_tail_vector_upper_row(
     data: bytes,
     offset: int,
@@ -4027,6 +4176,110 @@ def unpack_tail_vector_upper_row(
         flags=flags,
         code=data[row_header_end:row_end],
     )
+
+
+def validate_tail_vector_upper_gather_metadata_blob(
+    data: bytes,
+    offset: int,
+    byte_size: int,
+    base_records: int,
+    dimensions: int,
+) -> TailVectorUpperGatherHeader:
+    header = unpack_tail_vector_upper_gather_header(data, offset)
+    expected_row_record_bytes = (
+        TAIL_VECTOR_UPPER_ROW_HEADER_BYTES + header.code_bytes_per_record
+    )
+    if header.magic != TAIL_VECTOR_UPPER_GATHER_MAGIC:
+        raise ValueError('invalid tail vector-upper gather metadata magic')
+    if (
+        header.version != TAIL_VECTOR_UPPER_GATHER_VERSION or
+        header.header_bytes != TAIL_VECTOR_UPPER_GATHER_HEADER_BYTES or
+        header.row_header_bytes != TAIL_VECTOR_UPPER_ROW_HEADER_BYTES or
+        header.row_record_bytes != expected_row_record_bytes
+    ):
+        raise ValueError(
+            'unsupported tail vector-upper gather metadata version/header'
+        )
+    if header.reserved32 != 0:
+        raise ValueError('tail vector-upper gather reserved field must be zero')
+    if header.row_count != base_records or header.record_count != base_records:
+        raise ValueError(
+            'tail vector-upper gather row count must match base records'
+        )
+    if header.dimensions != dimensions:
+        raise ValueError(
+            'tail vector-upper gather dimensions must match segment'
+        )
+    if header.code_bytes_per_record != dimensions:
+        raise ValueError(
+            'tail vector-upper gather code stride must match dimensions'
+        )
+    if header.row_to_slot_offset != TAIL_VECTOR_UPPER_GATHER_HEADER_BYTES:
+        raise ValueError(
+            'tail vector-upper gather map offset is not canonical'
+        )
+    expected_records_offset = (
+        header.row_to_slot_offset + header.row_count * 8
+    )
+    if header.records_offset != expected_records_offset:
+        raise ValueError(
+            'tail vector-upper gather records offset is not canonical'
+        )
+    expected_total_bytes = (
+        header.records_offset +
+        header.record_count * header.row_record_bytes
+    )
+    if (
+        header.total_bytes != byte_size or
+        header.total_bytes != expected_total_bytes
+    ):
+        raise ValueError('tail vector-upper gather metadata size mismatch')
+    if not range_is_valid(byte_size, header.row_to_slot_offset,
+                          header.row_count * 8):
+        raise ValueError('tail vector-upper gather map range is invalid')
+    if not range_is_valid(
+        byte_size,
+        header.records_offset,
+        header.record_count * header.row_record_bytes,
+    ):
+        raise ValueError('tail vector-upper gather records range is invalid')
+
+    map_start = offset + header.row_to_slot_offset
+    records_start = offset + header.records_offset
+    seen_slots: set[int] = set()
+    seen_rows: set[int] = set()
+    for row_id in range(header.row_count):
+        slot = struct.unpack(
+            '<Q',
+            data[map_start + row_id * 8:map_start + row_id * 8 + 8],
+        )[0]
+        if slot >= header.record_count:
+            raise ValueError('tail vector-upper gather slot is out of range')
+        if slot in seen_slots:
+            raise ValueError('tail vector-upper gather slot is duplicated')
+        seen_slots.add(int(slot))
+    for slot in range(header.record_count):
+        row = unpack_tail_vector_upper_row(
+            data,
+            records_start + slot * header.row_record_bytes,
+            header.code_bytes_per_record,
+        )
+        if row.row_id >= header.row_count:
+            raise ValueError('tail vector-upper gather row id is out of range')
+        if row.row_id in seen_rows:
+            raise ValueError('tail vector-upper gather row id is duplicated')
+        seen_rows.add(int(row.row_id))
+        if row.flags != TAIL_VECTOR_UPPER_ROW_VALID:
+            raise ValueError('tail vector-upper gather row flags are invalid')
+        if not math.isfinite(row.error) or row.error < 0.0:
+            raise ValueError('tail vector-upper gather row error is invalid')
+        if len(row.code) != header.code_bytes_per_record:
+            raise ValueError(
+                'tail vector-upper gather row code stride mismatch'
+            )
+    if seen_rows != set(range(header.row_count)):
+        raise ValueError('tail vector-upper gather rows are incomplete')
+    return header
 
 
 def validate_tail_vector_upper_metadata_blob(
@@ -4884,6 +5137,125 @@ def read_tail_vector_upper_rows_from_blob(
     }
 
 
+def read_tail_vector_upper_gather_metadata_summary_from_blob(
+    data: bytes,
+    offset: int,
+    byte_size: int,
+    base_records: int,
+    dimensions: int,
+) -> dict[str, Any]:
+    header = validate_tail_vector_upper_gather_metadata_blob(
+        data,
+        offset,
+        byte_size,
+        base_records,
+        dimensions,
+    )
+    map_start = offset + header.row_to_slot_offset
+    records_start = offset + header.records_offset
+    rows_sample: list[dict[str, int | float | str]] = []
+    slot_sample: list[dict[str, int]] = []
+    min_error = float('inf')
+    max_error = 0.0
+    for row_index in range(min(header.row_count, 8)):
+        slot = struct.unpack(
+            '<Q',
+            data[map_start + row_index * 8:map_start + row_index * 8 + 8],
+        )[0]
+        slot_sample.append({'row_id': row_index, 'slot': int(slot)})
+    for slot in range(header.record_count):
+        row = unpack_tail_vector_upper_row(
+            data,
+            records_start + slot * header.row_record_bytes,
+            header.code_bytes_per_record,
+        )
+        min_error = min(min_error, row.error)
+        max_error = max(max_error, row.error)
+        if len(rows_sample) < 8:
+            item = row.to_dict()
+            item['slot'] = slot
+            rows_sample.append(item)
+
+    payload = header.to_dict()
+    payload['offset'] = offset
+    payload['bytes'] = byte_size
+    payload['row_to_slot_bytes_total'] = header.row_count * 8
+    payload['row_payload_bytes_total'] = (
+        header.record_count * header.row_record_bytes
+    )
+    payload['code_payload_bytes_total'] = (
+        header.record_count * header.code_bytes_per_record
+    )
+    payload['bytes_per_row'] = (
+        byte_size / header.row_count if header.row_count else 0.0
+    )
+    payload['record_bytes_per_row'] = header.row_record_bytes
+    payload['min_error'] = 0.0 if min_error == float('inf') else min_error
+    payload['max_error'] = max_error
+    payload['row_to_slot_sample'] = slot_sample
+    payload['rows_sample'] = rows_sample
+    return payload
+
+
+def read_tail_vector_upper_gather_rows_from_blob(
+    data: bytes,
+    offset: int,
+    byte_size: int,
+    base_records: int,
+    dimensions: int,
+    row_ids: list[int] | tuple[int, ...],
+    include_code: bool = False,
+) -> dict[str, Any]:
+    header = validate_tail_vector_upper_gather_metadata_blob(
+        data,
+        offset,
+        byte_size,
+        base_records,
+        dimensions,
+    )
+    requested_rows = sorted({int(row_id) for row_id in row_ids})
+    for row_id in requested_rows:
+        if row_id < 0 or row_id >= base_records:
+            raise ValueError(
+                'tail vector-upper gather requested row is out of range'
+            )
+
+    map_start = offset + header.row_to_slot_offset
+    records_start = offset + header.records_offset
+    rows: list[dict[str, int | float | str]] = []
+    for row_id in requested_rows:
+        slot = struct.unpack(
+            '<Q',
+            data[map_start + row_id * 8:map_start + row_id * 8 + 8],
+        )[0]
+        row = unpack_tail_vector_upper_row(
+            data,
+            records_start + slot * header.row_record_bytes,
+            header.code_bytes_per_record,
+        )
+        if (
+            row.row_id != row_id or
+            not row.flags & TAIL_VECTOR_UPPER_ROW_VALID
+        ):
+            raise ValueError(
+                'requested tail vector-upper gather row is invalid'
+            )
+        item = row.to_dict(include_code=include_code)
+        item['slot'] = int(slot)
+        rows.append(item)
+
+    return {
+        'format': 'bm25v_tail_vector_upper_gather_projection_v1',
+        'requested_rows': requested_rows,
+        'requested_row_count': len(requested_rows),
+        'record_count': len(rows),
+        'row_record_bytes': header.row_record_bytes,
+        'code_bytes_per_record': header.code_bytes_per_record,
+        'projection_payload_bytes': len(rows) * header.row_record_bytes,
+        'rows': rows,
+    }
+
+
 def read_vector_pq_metadata_summary_from_blob(
     data: bytes,
     offset: int,
@@ -5224,6 +5596,15 @@ def validate_shard_forest_metadata_extension(
             dimensions,
         )
         return 0, 0
+    if magic == TAIL_VECTOR_UPPER_GATHER_MAGIC:
+        validate_tail_vector_upper_gather_metadata_blob(
+            data,
+            offset + extension_offset,
+            header.total_bytes - extension_offset,
+            base_records,
+            dimensions,
+        )
+        return 0, 0
 
     if magic != SECTION_DIRECTORY_MAGIC:
         raise ValueError('unsupported shard forest metadata extension magic')
@@ -5299,6 +5680,14 @@ def validate_shard_forest_metadata_extension(
             )
         elif record.tag == TAIL_VECTOR_UPPER_MAGIC:
             validate_tail_vector_upper_metadata_blob(
+                data,
+                section_offset,
+                record.section_bytes,
+                base_records,
+                dimensions,
+            )
+        elif record.tag == TAIL_VECTOR_UPPER_GATHER_MAGIC:
+            validate_tail_vector_upper_gather_metadata_blob(
                 data,
                 section_offset,
                 record.section_bytes,
@@ -5513,6 +5902,7 @@ def pack_shard_forest_metadata(
     tail_compact_metadata: bytes = b'',
     tail_aware_proof_metadata: bytes = b'',
     tail_vector_upper_metadata: bytes = b'',
+    tail_vector_upper_gather_metadata: bytes = b'',
     score_table_metadata: bytes = b'',
     vector_pq_metadata: bytes = b'',
     full_vector_metadata: bytes = b'',
@@ -5597,6 +5987,18 @@ def pack_shard_forest_metadata(
             base_records,
             dimensions,
         )
+    if tail_vector_upper_gather_metadata:
+        if dimensions <= 0:
+            raise ValueError(
+                'tail vector-upper gather metadata requires shard dimensions',
+            )
+        validate_tail_vector_upper_gather_metadata_blob(
+            tail_vector_upper_gather_metadata,
+            0,
+            len(tail_vector_upper_gather_metadata),
+            base_records,
+            dimensions,
+        )
     if field_term_block_metadata:
         validate_field_term_block_metadata_blob(
             field_term_block_metadata,
@@ -5642,6 +6044,7 @@ def pack_shard_forest_metadata(
             tail_compact_metadata or
             tail_aware_proof_metadata or
             tail_vector_upper_metadata or
+            tail_vector_upper_gather_metadata or
             vector_pq_metadata or
             full_vector_metadata
         )
@@ -5669,6 +6072,11 @@ def pack_shard_forest_metadata(
                 TAIL_VECTOR_UPPER_MAGIC,
                 tail_vector_upper_metadata,
             ))
+        if tail_vector_upper_gather_metadata:
+            sections.append((
+                TAIL_VECTOR_UPPER_GATHER_MAGIC,
+                tail_vector_upper_gather_metadata,
+            ))
         if score_table_metadata:
             sections.append((SCORE_TABLE_MAGIC, score_table_metadata))
         if vector_pq_metadata:
@@ -5686,7 +6094,8 @@ def pack_shard_forest_metadata(
         vector_pq_metadata or
         full_vector_metadata or
         tail_aware_proof_metadata or
-        tail_vector_upper_metadata
+        tail_vector_upper_metadata or
+        tail_vector_upper_gather_metadata
     ):
         metadata_extension_offset = hivf_blobs_offset + len(hivf_blobs)
         sections = []
@@ -5703,6 +6112,11 @@ def pack_shard_forest_metadata(
             sections.append((
                 TAIL_VECTOR_UPPER_MAGIC,
                 tail_vector_upper_metadata,
+            ))
+        if tail_vector_upper_gather_metadata:
+            sections.append((
+                TAIL_VECTOR_UPPER_GATHER_MAGIC,
+                tail_vector_upper_gather_metadata,
             ))
         extension_payload = pack_section_directory(
             sections,
@@ -5998,6 +6412,23 @@ def read_shard_forest_metadata_summary_from_path(
         metadata_start, metadata_bytes = tail_vector_upper_section
         payload['tail_vector_upper_metadata'] = (
             read_tail_vector_upper_metadata_summary_from_blob(
+                data,
+                metadata_start,
+                metadata_bytes,
+                header.base_records,
+                header.dimensions,
+            )
+        )
+    tail_vector_upper_gather_section = find_shard_forest_section(
+        data,
+        header.shard_forest_metadata_offset,
+        header.shard_forest_metadata_bytes,
+        TAIL_VECTOR_UPPER_GATHER_MAGIC,
+    )
+    if tail_vector_upper_gather_section is not None:
+        metadata_start, metadata_bytes = tail_vector_upper_gather_section
+        payload['tail_vector_upper_gather_metadata'] = (
+            read_tail_vector_upper_gather_metadata_summary_from_blob(
                 data,
                 metadata_start,
                 metadata_bytes,

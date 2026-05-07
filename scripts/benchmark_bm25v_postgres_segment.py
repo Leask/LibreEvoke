@@ -784,11 +784,16 @@ def build_shard_forest_from_partitions(
     tail_compact_metadata = b''
     tail_aware_proof_metadata = b''
     tail_vector_upper_metadata = b''
+    tail_vector_upper_gather_metadata = b''
     score_table_metadata = b''
     vector_pq_metadata = b''
     full_vector_metadata = b''
     if needs_generation_fusion_metadata(args):
         ordered_records = [records[index] for index in record_order]
+        fused_scores_for_storage = (
+            fused_row_scores_for_query(generation, score_query, record_order)
+            if score_query is not None else None
+        )
         stats = oracle.build_bm25_stats(
             [record.doc for record in ordered_records]
         )
@@ -904,6 +909,30 @@ def build_shard_forest_from_partitions(
                 tail_vector_upper_summary['row_record_bytes']
             )
             if score_query is not None:
+                assert fused_scores_for_storage is not None
+                tail_vector_upper_gather_metadata = (
+                    segment_format.pack_tail_vector_upper_gather_metadata(
+                        ordered_records,
+                        tail_vector_upper_gather_order(
+                            fused_scores_for_storage[1]
+                        ),
+                    )
+                )
+                tail_vector_upper_gather_summary = (
+                    segment_format.read_tail_vector_upper_gather_metadata_summary_from_blob(
+                        tail_vector_upper_gather_metadata,
+                        0,
+                        len(tail_vector_upper_gather_metadata),
+                        len(ordered_records),
+                        dimensions,
+                    )
+                )
+                layout_payload[
+                    'tail_vector_upper_gather_metadata_bytes'
+                ] = tail_vector_upper_gather_summary['bytes']
+                layout_payload[
+                    'tail_vector_upper_gather_row_record_bytes'
+                ] = tail_vector_upper_gather_summary['row_record_bytes']
                 layout_payload['field_term_block_query_metadata'] = (
                     field_term_block_query_metadata_summary(
                         field_term_postings,
@@ -945,10 +974,9 @@ def build_shard_forest_from_partitions(
                     dimensions * 4
                 )
         if score_query is not None:
+            assert fused_scores_for_storage is not None
             score_table_metadata = segment_format.pack_score_table_metadata(
-                fused_row_scores_for_query(generation, score_query, record_order)[
-                    0
-                ]
+                fused_scores_for_storage[0]
             )
             layout_payload['score_table_metadata_bytes'] = len(
                 score_table_metadata
@@ -964,6 +992,7 @@ def build_shard_forest_from_partitions(
         tail_compact_metadata=tail_compact_metadata,
         tail_aware_proof_metadata=tail_aware_proof_metadata,
         tail_vector_upper_metadata=tail_vector_upper_metadata,
+        tail_vector_upper_gather_metadata=tail_vector_upper_gather_metadata,
         score_table_metadata=score_table_metadata,
         vector_pq_metadata=vector_pq_metadata,
         full_vector_metadata=full_vector_metadata,
@@ -1084,11 +1113,16 @@ def build_vector_hivf_shard_forest(
     tail_compact_metadata = b''
     tail_aware_proof_metadata = b''
     tail_vector_upper_metadata = b''
+    tail_vector_upper_gather_metadata = b''
     score_table_metadata = b''
     vector_pq_metadata = b''
     full_vector_metadata = b''
     if needs_generation_fusion_metadata(args):
         ordered_records = [records[index] for index in record_order]
+        fused_scores_for_storage = (
+            fused_row_scores_for_query(generation, score_query, record_order)
+            if score_query is not None else None
+        )
         stats = oracle.build_bm25_stats(
             [record.doc for record in ordered_records]
         )
@@ -1204,6 +1238,30 @@ def build_vector_hivf_shard_forest(
                 tail_vector_upper_summary['row_record_bytes']
             )
             if score_query is not None:
+                assert fused_scores_for_storage is not None
+                tail_vector_upper_gather_metadata = (
+                    segment_format.pack_tail_vector_upper_gather_metadata(
+                        ordered_records,
+                        tail_vector_upper_gather_order(
+                            fused_scores_for_storage[1]
+                        ),
+                    )
+                )
+                tail_vector_upper_gather_summary = (
+                    segment_format.read_tail_vector_upper_gather_metadata_summary_from_blob(
+                        tail_vector_upper_gather_metadata,
+                        0,
+                        len(tail_vector_upper_gather_metadata),
+                        len(ordered_records),
+                        dimensions,
+                    )
+                )
+                layout_metadata[
+                    'tail_vector_upper_gather_metadata_bytes'
+                ] = tail_vector_upper_gather_summary['bytes']
+                layout_metadata[
+                    'tail_vector_upper_gather_row_record_bytes'
+                ] = tail_vector_upper_gather_summary['row_record_bytes']
                 layout_metadata['field_term_block_query_metadata'] = (
                     field_term_block_query_metadata_summary(
                         field_term_postings,
@@ -1245,10 +1303,9 @@ def build_vector_hivf_shard_forest(
                     dimensions * 4
                 )
         if score_query is not None:
+            assert fused_scores_for_storage is not None
             score_table_metadata = segment_format.pack_score_table_metadata(
-                fused_row_scores_for_query(generation, score_query, record_order)[
-                    0
-                ]
+                fused_scores_for_storage[0]
             )
             layout_metadata['score_table_metadata_bytes'] = len(
                 score_table_metadata
@@ -1264,6 +1321,7 @@ def build_vector_hivf_shard_forest(
         tail_compact_metadata=tail_compact_metadata,
         tail_aware_proof_metadata=tail_aware_proof_metadata,
         tail_vector_upper_metadata=tail_vector_upper_metadata,
+        tail_vector_upper_gather_metadata=tail_vector_upper_gather_metadata,
         score_table_metadata=score_table_metadata,
         vector_pq_metadata=vector_pq_metadata,
         full_vector_metadata=full_vector_metadata,
@@ -2176,6 +2234,16 @@ def fused_row_scores_for_query(
         bm25_upper_by_row.append(float(query.bm25_weight * hit.bm25_norm))
         ranked.append((float(hit.score), int(record.doc.doc_id)))
     return row_scores, bm25_upper_by_row, ranked
+
+
+def tail_vector_upper_gather_order(bm25_upper_by_row: list[float]) -> list[int]:
+    return [
+        row
+        for row, _score in sorted(
+            enumerate(bm25_upper_by_row),
+            key=lambda item: (-float(item[1]), int(item[0])),
+        )
+    ]
 
 
 def source_rank_map(doc_ids: list[int]) -> dict[int, int]:
@@ -3596,6 +3664,9 @@ def run_sql(
     tail_vector_upper_summary = shard_forest_summary.get(
         'tail_vector_upper_metadata'
     )
+    tail_vector_upper_gather_summary = shard_forest_summary.get(
+        'tail_vector_upper_gather_metadata'
+    )
     field_term_block_query_summary = (
         (shard_forest_summary.get('layout_metadata') or {}).get(
             'field_term_block_query_metadata'
@@ -4348,6 +4419,9 @@ def run_sql(
             'tail_compact_metadata': tail_compact_summary,
             'tail_aware_proof_metadata': tail_aware_proof_summary,
             'tail_vector_upper_metadata': tail_vector_upper_summary,
+            'tail_vector_upper_gather_metadata': (
+                tail_vector_upper_gather_summary
+            ),
             'field_term_block_stream_query_metadata': (
                 field_term_block_stream_query_summary
             ),
