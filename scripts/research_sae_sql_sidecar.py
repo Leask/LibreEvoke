@@ -76,6 +76,12 @@ def create_schema(
     )
 
 
+def db_text(value: Any) -> str:
+    if isinstance(value, bytes):
+        return value.decode('utf-8')
+    return str(value)
+
+
 def load_records(
     cur: psycopg.Cursor[Any],
     *,
@@ -179,7 +185,7 @@ def query_sql_rankings(
             (latent.dimensions, latent.weights, run_id, top_k),
         )
         rankings[latent.record_id] = [
-            (str(document_id), float(score))
+            (db_text(document_id), float(score))
             for document_id, score in cur.fetchall()
         ]
     return rankings

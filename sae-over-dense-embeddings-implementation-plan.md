@@ -628,3 +628,45 @@ SQL sidecar over the same arxiv sample:
 The arxiv check is only a pipeline sanity test because self-retrieval qrels are
 easy. The useful signal is that sparse latent ranking is not identical to dense
 or BM25 ranking, which makes it worth moving to real qrels and query sets.
+
+## Real-Qrels SciFact Sweep
+
+The first real-qrels sweep is implemented and recorded in
+`sae-scifact-first-phase-report.md`.
+
+Additions:
+
+- `research_sae_prepare_beir.py` prepares BEIR SciFact or SciDocs data with
+  Snowflake dense embeddings.
+- `research_sae_sweep.py` trains several TopK SAE configurations and compares
+  sparse latent retrieval against dense vector and simple BM25 baselines.
+- `research_sae_sql_sidecar.py` now has result parity on the best SciFact
+  `idf_dot` run.
+
+SciFact sample:
+
+- documents: `400`
+- queries: `40`
+- embedding dimension: `256`
+- query encoding: `query: ` prefix
+
+Best isolated SAE result in this sweep:
+
+- run: `latent256_active16`
+- score mode: `idf_dot`
+- sparse latent `Recall@20`: `0.835`
+- sparse latent `Recall@100`: `0.9075`
+- dense top-20 overlap: `0.3525`
+- BM25 top-20 overlap: `0.2225`
+
+SQL sidecar parity for the same run:
+
+- postings: `6400`
+- dimensions with postings: `117`
+- SQL sparse latent `Recall@20`: `0.835`
+- SQL sparse latent `Recall@100`: `0.9075`
+
+Conclusion: SAE is not strong enough as a standalone retriever yet, but it is
+non-duplicative enough to justify the next hybrid-contribution experiment. Do
+not start native index work until the hybrid experiment shows unique relevant
+candidate gain at practical candidate budgets.

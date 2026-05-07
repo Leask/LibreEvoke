@@ -87,7 +87,16 @@ def load_sentence_transformer(model_name: str) -> Any:
         raise RuntimeError(
             'sentence-transformers is required for --embed-missing.'
         ) from exc
-    return SentenceTransformer(model_name, trust_remote_code=True)
+    return SentenceTransformer(
+        model_name,
+        trust_remote_code=True,
+        model_kwargs={
+            'attn_implementation': 'eager',
+        },
+        config_kwargs={
+            'use_memory_efficient_attention': False,
+        },
+    )
 
 
 def embed_texts(
@@ -95,10 +104,12 @@ def embed_texts(
     *,
     model_name: str,
     batch_size: int = 32,
+    query: bool = False,
 ) -> list[list[float]]:
     model = load_sentence_transformer(model_name)
+    values = [f'query: {text}' for text in texts] if query else texts
     embeddings = model.encode(
-        texts,
+        values,
         batch_size=batch_size,
         normalize_embeddings=False,
         show_progress_bar=True,
