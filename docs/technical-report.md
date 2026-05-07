@@ -474,9 +474,9 @@ still lowers the source column to the same internal token-stream model.
 Raw-text search helpers exist for ergonomics, but the ranking core
 remains token- and corpus-statistics-driven.
 
-This separation was reinforced by the broader research notes: richer
-operator surfaces are useful, but the system still needs one explicit
-canonical retrieval contract.
+This separation is the design boundary: richer operator surfaces are
+useful, but the system still needs one explicit canonical retrieval
+contract.
 
 ### 5.3 SQL convenience surfaces
 
@@ -493,10 +493,10 @@ On top of the canonical path, the extension adds:
 These surfaces are designed so that convenience features do not replace
 the exact canonical path as the semantic center of the system.
 
-The emphasis on SQL-visible ranked scans and operator ergonomics was
-strengthened by studying mature PostgreSQL search systems. The project
-kept those ideas, but attached them to the native access-method path
-instead of a SQL- or planner-heavy retrieval core.
+SQL-visible ranked scans and operator ergonomics follow established
+PostgreSQL search-interface patterns. In `psql_bm25s`, those surfaces
+are attached to the native access-method path instead of a SQL- or
+planner-heavy retrieval core.
 
 ### 5.4 Fusion and hybrid SQL composition
 
@@ -604,10 +604,9 @@ So the design rule is:
 This is the main execution-design refinement that emerged after the
 initial mainline implementation.
 
-This was also the clearest practical lesson absorbed from studying
-mature search systems: the largest wins came from bounded collectors,
-earlier candidate narrowing, and query-shape-aware execution, not from
-changing the BM25 formulas themselves.
+The practical execution lesson is that the largest wins came from
+bounded collectors, earlier candidate narrowing, and query-shape-aware
+execution, not from changing the BM25 formulas themselves.
 
 This distinction explains a recurring benchmark pattern: the extension
 remains strong on larger or heavier workloads, while fixed database
@@ -694,9 +693,9 @@ The concrete `CREATE INDEX ... WITH (...)` parameters are documented in
 [Index Parameters](index-parameters.md).
 
 The broader decision to make mutable behavior policy-bounded and
-explicitly database-facing was strengthened by the research notes,
-which highlighted that maintenance strategy and read performance cannot
-be treated as independent concerns.
+explicitly database-facing follows from the database constraint that
+maintenance strategy and read performance cannot be treated as
+independent concerns.
 
 ### 6.5 Exact base-plus-delta overlays
 
@@ -738,9 +737,9 @@ carried forward after the swap. Non-tail-compatible metapage changes still
 discard the staged payload. This keeps the long heap scan and BM25 build out of
 foreground query and write paths while preserving a valid previous base index.
 
-That operational emphasis was reinforced by studying mutable search
-indexes, which showed that operational systems need clear
-maintenance-state visibility rather than opaque background behavior.
+That operational emphasis follows from a database-facing maintenance
+model: operational systems need clear maintenance-state visibility
+rather than opaque background behavior.
 
 ### 6.7 Exactness of the mutable overlay design
 
@@ -1070,13 +1069,18 @@ Scale-versus-build-time view:
 
 Build-side readout:
 
-- Median build-time ratios versus Python reference implementation `bm25s` are `0.34x`
-  for `psql_bm25s ids` and `0.56x` for `psql_bm25s text[]`.
+- Median per-dataset build-time ratios versus Python reference
+  implementation `bm25s` are `0.34x` for `psql_bm25s ids` and `0.56x`
+  for `psql_bm25s text[]`.
+- Total build-time ratios versus Python reference implementation
+  `bm25s` are `0.31x` for `psql_bm25s ids` and `0.52x` for
+  `psql_bm25s text[]`.
 - Dataset counts at or below Python reference build time are `15/15` for
   `psql_bm25s ids`, `15/15` for `psql_bm25s text[]`, `12/15` for
   `pg_search`, and `7/15` for `vchord_bm25`.
-- Build-time, query-throughput, and index-size matrices should be read
-  together because each path makes a different operational trade-off.
+- Build-time, query-throughput, and the index-size matrix in the
+  performance reference should be read together because each path makes
+  a different operational trade-off.
 
 Total build-time summary:
 
@@ -1119,13 +1123,14 @@ Quality readout:
   PostgreSQL paths in this run. Their largest absolute metric
   difference from the Python reference implementation is below
   `0.0030`, while their engineering cost profile is covered by the QPS,
-  build-time, and index-size matrices.
+  build-time, and index-size data in the performance reference.
 - `pg_search` and `vchord_bm25` are also competitive on relevance in
   this quality validation run, but they have different throughput and
   storage trade-offs in the main performance matrix.
 - These quality metrics do not replace the QPS, build-time, or
-  index-size matrices. They only show that the compared engines are
-  retrieving similarly relevant top-100 candidates under the BEIR qrels.
+  index-size data in the performance reference. They only show that the
+  compared engines are retrieving similarly relevant top-100 candidates
+  under the BEIR qrels.
 
 ## 9. Current Limitations
 
