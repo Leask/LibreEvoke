@@ -16,7 +16,7 @@ from psycopg import conninfo
 
 from benchmark_beir_official import (
     TOP_K,
-    benchmark_upstream,
+    benchmark_python_reference,
     combine_doc_text,
     dataset_stats,
     ensure_extension,
@@ -58,7 +58,7 @@ OFFICIAL_ORDER = [
     'webis-touche2020',
 ]
 ENGINE_ORDER = [
-    'upstream_bm25s',
+    'python_reference_bm25s',
     'psql_bm25s_ids',
     'psql_bm25s_text',
     'pg_search',
@@ -569,8 +569,8 @@ def run_dataset(
         'stats': dataset_stats(corpus_tokenized, query_ids),
         'wall_time_s': time.perf_counter() - started,
     }
-    if 'upstream_bm25s' in paths:
-        result['upstream_bm25s'] = benchmark_upstream(
+    if 'python_reference_bm25s' in paths:
+        result['python_reference_bm25s'] = benchmark_python_reference(
             corpus_ids,
             corpus_tokenized,
             query_ids,

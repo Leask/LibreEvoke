@@ -15,8 +15,8 @@ The project keeps the BM25 contract explicit where it matters most:
 
 The mainline extension adds a PostgreSQL-specific storage and
 maintenance design for database workloads with frequent `INSERT`,
-`UPDATE`, and `DELETE`. No upstream `bm25s` source code is vendored or
-copied into this repository.
+`UPDATE`, and `DELETE`. No source code from the Python reference
+implementation `bm25s` is vendored or copied into this repository.
 
 ## What It Does
 
@@ -62,8 +62,9 @@ Current mainline capabilities:
 
 ## Relationship To BM25S
 
-The upstream `bm25s` project is the main public reference for the eager
-sparse scoring formulation used as technical background:
+The Python reference implementation `bm25s` project is the main public
+reference for the eager sparse scoring formulation used as technical
+background:
 
 - <https://github.com/xhluca/bm25s>
 
@@ -78,7 +79,7 @@ Related scoring concepts include:
 - CSC-style postings layout
 - top-k retrieval over precomputed sparse scores
 
-The extension does not try to reproduce the upstream Python interface.
+The extension does not try to reproduce the `bm25s` Python package interface.
 It implements its own C and PostgreSQL storage, access-method, and
 maintenance layers around BM25-family retrieval semantics.
 
@@ -105,7 +106,7 @@ Current high-level read:
 - the canonical rowset query path is the main performance path
 - the current public benchmark reference is the PG18 `15 x 5` BEIR
   matrix
-- public upstream BEIR targets are included in the project benchmark
+- published BEIR reference targets are included in the project benchmark
   suite
 - historical same-machine studies remain useful background, but they
   are no longer the default benchmark reference
@@ -120,7 +121,7 @@ project. They depend on the measured versions, configuration, hardware,
 workload, and query settings. Third-party project names identify the
 measured engines for reproducibility.
 
-| Dataset | Docs | Queries | upstream `bm25s` QPS | `psql_bm25s ids` QPS | `psql_bm25s text[]` QPS | `pg_search` QPS | `vchord_bm25` QPS |
+| Dataset | Docs | Queries | Python reference implementation `bm25s` QPS | `psql_bm25s ids` QPS | `psql_bm25s text[]` QPS | `pg_search` QPS | `vchord_bm25` QPS |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `arguana` | 8,674 | 1,406 | 1158.34 | 1402.63 | 1112.01 | 115.94 | 78.77 |
 | `climate-fever` | 5,416,593 | 1,535 | 3.04 | 57.78 | 50.75 | 2.84 | 5.25 |
@@ -144,16 +145,17 @@ Trend view by dataset scale:
 
 Current matrix readout:
 
-- Median QPS ratios versus upstream Python `bm25s` are `3.97x` for
+- Median QPS ratios versus Python reference implementation `bm25s` are `3.97x` for
   `psql_bm25s ids`, `3.93x` for `psql_bm25s text[]`, `0.54x` for
   `vchord_bm25`, and `0.17x` for `pg_search`.
-- Dataset counts at or above upstream Python `bm25s` are `12/15` for
+- Dataset counts at or above Python reference implementation `bm25s` are `12/15` for
   `psql_bm25s ids`, `11/15` for `psql_bm25s text[]`, `7/15` for
   `vchord_bm25`, and `3/15` for `pg_search`.
 - On the largest workload, `msmarco`,
   the measured QPS was `96.67` for `psql_bm25s ids`, `82.13` for
   `psql_bm25s text[]`, `18.20` for `vchord_bm25`, `4.44` for
-  `pg_search`, and `1.61` for upstream Python `bm25s`.
+  `pg_search`, and `1.61` for the Python reference implementation
+  `bm25s`.
 - Mutable-maintenance results are still important, but they are a
   separate dimension from this cross-engine read-performance matrix.
 

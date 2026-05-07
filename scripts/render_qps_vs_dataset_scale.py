@@ -30,7 +30,7 @@ PLOT_W = WIDTH - LEFT - RIGHT
 PLOT_H = HEIGHT - TOP - BOTTOM
 
 ENGINES = [
-    ('upstream_bm25s', 'upstream bm25s', '#1f77b4', 'circle'),
+    ('python_reference_bm25s', 'Python reference implementation', '#1f77b4', 'circle'),
     ('psql_bm25s_ids', 'psql_bm25s ids', '#d62728', 'triangle_up'),
     ('psql_bm25s_text', 'psql_bm25s text[]', '#ff7f0e', 'triangle_down'),
     ('pg_search', 'pg_search', '#2ca02c', 'square'),
@@ -417,7 +417,7 @@ def main() -> None:
         svg_text(
             LEFT,
             HEIGHT - 58,
-            'Representative largest dataset: msmarco | upstream 1.61 | '
+            'Representative largest dataset: msmarco | Python reference 1.61 | '
             'ids 96.67 | text[] 82.13 | pg_search 4.44 | vchord 18.20',
             size=13,
             fill='#666',

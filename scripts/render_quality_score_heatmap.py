@@ -47,7 +47,7 @@ METRICS = [
 ]
 
 ENGINES = [
-    ('upstream_bm25s', 'bm25s'),
+    ('python_reference_bm25s', 'Python reference'),
     ('psql_bm25s_ids', 'psql_bm25s ids'),
     ('psql_bm25s_text', 'psql_bm25s text[]'),
     ('pg_search', 'pg_search'),

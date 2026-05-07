@@ -50,7 +50,7 @@ DEFAULT_OUTPUT = (
 
 QUALITY_TOP_K = 100
 ENGINE_ORDER = [
-    'upstream_bm25s',
+    'python_reference_bm25s',
     'psql_bm25s_ids',
     'psql_bm25s_text',
     'pg_search',
@@ -549,7 +549,7 @@ def ensure_vchord_index(
     return db_dsn
 
 
-def evaluate_upstream(
+def evaluate_python_reference(
     corpus_ids: list[str],
     corpus_tokenized: Any,
     query_ids: list[str],
@@ -754,8 +754,8 @@ def run_dataset(
 
     def run_path(path: str) -> None:
         print(f'[{dataset}] {path}', flush=True)
-        if path == 'upstream_bm25s':
-            result[path] = evaluate_upstream(
+        if path == 'python_reference_bm25s':
+            result[path] = evaluate_python_reference(
                 corpus_ids,
                 corpus_tokenized,
                 eval_query_ids,

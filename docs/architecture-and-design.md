@@ -14,9 +14,10 @@ Responsibilities:
 - corpus statistics
 - sparse postings and score storage
 - top-k retrieval
-- upstream-aligned ranking semantics
+- BM25S-aligned ranking semantics
 
-This is the layer that stays closest to upstream `bm25s`.
+This is the layer that stays closest to the Python reference
+implementation `bm25s`.
 
 ## 2. Stable Binary Storage
 
@@ -86,4 +87,5 @@ externally managed corpus. `psql_bm25s` adds the database-facing layer:
 - vacuum-driven delete tombstones
 - restart / crash / replication-safe storage inside PostgreSQL
 
-This is the main architectural extension beyond upstream.
+This is the main architectural extension beyond the Python reference
+implementation.

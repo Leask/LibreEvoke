@@ -5,6 +5,6 @@
 /*.dylib
 /src/*.o
 /results/
-/upstream_bm25s/
+/python_reference_bm25s/
 /dist/
 /.local/

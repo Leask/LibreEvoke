@@ -20,7 +20,7 @@ high-throughput paths:
 
 Current public rollups:
 
-- `diagnostics/official-beir-upstream-current-2026-04-02.json`
+- `diagnostics/official-beir-python-reference-current-2026-04-02.json`
 - `diagnostics/official-beir-pg18-comparison-current-2026-04-02.json`
 - `diagnostics/pg18-beir-extension-matrix-current-2026-04-02.json`
 - `diagnostics/pg18-beir-quality-matrix-current-2026-05-06.json`
@@ -29,7 +29,7 @@ The main public comparison is
 `pg18-beir-extension-matrix-current-2026-04-02.json`, a PG18 `15 x 5`
 BEIR matrix over:
 
-- upstream Python `bm25s`
+- Python reference implementation `bm25s`
 - `psql_bm25s ids`
 - `psql_bm25s text[]`
 - ParadeDB `pg_search`

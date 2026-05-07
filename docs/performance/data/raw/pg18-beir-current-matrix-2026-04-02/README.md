@@ -14,7 +14,7 @@ Scope:
 
 Engines:
 
-- upstream Python `bm25s`
+- Python reference implementation `bm25s`
 - `psql_bm25s ids`
 - `psql_bm25s text[]`
 - ParadeDB `pg_search`

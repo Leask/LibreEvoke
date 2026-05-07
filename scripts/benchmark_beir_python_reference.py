@@ -17,7 +17,7 @@ from benchmark_beir_official import (
     OFFICIAL_ORDER,
     OFFICIAL_QPS,
     TOP_K,
-    benchmark_upstream,
+    benchmark_python_reference,
     dataset_stats,
     load_dataset,
     load_existing_results,
@@ -43,7 +43,7 @@ def run_dataset(
         'dataset': dataset,
         'official_qps': OFFICIAL_QPS[dataset],
         'stats': dataset_stats(corpus_tokenized, query_ids),
-        'upstream_bm25s': benchmark_upstream(
+        'python_reference_bm25s': benchmark_python_reference(
             corpus_ids,
             corpus_tokenized,
             query_ids,
@@ -63,7 +63,7 @@ def run_dataset(
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description='Benchmark local upstream bm25s on official BEIR datasets.'
+        description='Benchmark local Python reference implementation on official BEIR datasets.'
     )
     parser.add_argument(
         '--datasets',
@@ -107,7 +107,7 @@ def main() -> int:
     args = parse_args()
     output_path = args.output or make_output_path(DEFAULT_RESULTS_DIR)
     payload = load_existing_results(output_path)
-    payload['paths'] = ['upstream']
+    payload['paths'] = ['python_reference']
     payload['top_k'] = args.top_k
 
     for dataset in args.datasets:

@@ -952,7 +952,7 @@ exact read path.
 The current public cross-engine benchmark reference is the refreshed PG18
 `15 x 5` BEIR matrix published on `2026-04-02`. It compares:
 
-- upstream Python `bm25s`
+- Python reference implementation `bm25s`
 - `psql_bm25s ids`
 - `psql_bm25s text[]`
 - ParadeDB `pg_search`
@@ -991,10 +991,10 @@ in:
 
 - `docs/performance/data/raw/pg18-beir-current-matrix-2026-04-02/`
 
-The refreshed matrix keeps `45/75` upstream / `pg_search` /
-`vchord_bm25` cells from the stable `2026-03-31` PG18 run and replaces
-`30/75` `psql_bm25s` cells with the `2026-04-02` refresh run. All `75/75`
-dataset-engine cells matched exactly on:
+The refreshed matrix keeps `45/75` Python reference implementation
+`bm25s` / `pg_search` / `vchord_bm25` cells from the stable `2026-03-31`
+PG18 run and replaces `30/75` `psql_bm25s` cells with the `2026-04-02`
+refresh run. All `75/75` dataset-engine cells matched exactly on:
 
 - `stats`
 - `build_ms`
@@ -1008,7 +1008,7 @@ repository.
 
 Current query-throughput matrix, with dataset size and QPS:
 
-| Dataset | Docs | Queries | upstream `bm25s` QPS | `psql_bm25s ids` QPS | `psql_bm25s text[]` QPS | `pg_search` QPS | `vchord_bm25` QPS |
+| Dataset | Docs | Queries | Python reference implementation `bm25s` QPS | `psql_bm25s ids` QPS | `psql_bm25s text[]` QPS | `pg_search` QPS | `vchord_bm25` QPS |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `arguana` | 8,674 | 1,406 | 1158.34 | 1402.63 | 1112.01 | 115.94 | 78.77 |
 | `climate-fever` | 5,416,593 | 1,535 | 3.04 | 57.78 | 50.75 | 2.84 | 5.25 |
@@ -1032,10 +1032,10 @@ Scale-versus-throughput view:
 
 Summary readout:
 
-- Median query-throughput ratios versus upstream Python `bm25s` are
+- Median query-throughput ratios versus Python reference implementation `bm25s` are
   `3.97x` for `psql_bm25s ids`, `3.93x` for `psql_bm25s text[]`,
   `0.54x` for `vchord_bm25`, and `0.17x` for `pg_search`.
-- Dataset counts at or above upstream Python `bm25s` are `12/15` for
+- Dataset counts at or above Python reference implementation `bm25s` are `12/15` for
   `psql_bm25s ids`, `11/15` for `psql_bm25s text[]`, `7/15` for
   `vchord_bm25`, and `3/15` for `pg_search`.
 
@@ -1046,7 +1046,7 @@ time only; it excludes query execution and orchestration overhead.
 
 Current build-time matrix:
 
-| Dataset | Docs | Queries | upstream `bm25s` build | `psql_bm25s ids` build | `psql_bm25s text[]` build | `pg_search` build | `vchord_bm25` build |
+| Dataset | Docs | Queries | Python reference implementation `bm25s` build | `psql_bm25s ids` build | `psql_bm25s text[]` build | `pg_search` build | `vchord_bm25` build |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `nfcorpus` | 3,633 | 3,237 | 167ms | 82ms | 113ms | 254ms | 326ms |
 | `scifact` | 5,183 | 1,109 | 224ms | 99ms | 150ms | 326ms | 449ms |
@@ -1070,9 +1070,9 @@ Scale-versus-build-time view:
 
 Build-side readout:
 
-- Median build-time ratios versus upstream Python `bm25s` are `0.34x`
+- Median build-time ratios versus Python reference implementation `bm25s` are `0.34x`
   for `psql_bm25s ids` and `0.56x` for `psql_bm25s text[]`.
-- Dataset counts at or below upstream build time are `15/15` for
+- Dataset counts at or below Python reference build time are `15/15` for
   `psql_bm25s ids`, `15/15` for `psql_bm25s text[]`, `12/15` for
   `pg_search`, and `7/15` for `vchord_bm25`.
 - Build-time, query-throughput, and index-size matrices should be read
@@ -1080,7 +1080,7 @@ Build-side readout:
 
 Total build-time summary:
 
-- upstream Python `bm25s`: `848046.35 ms`
+- Python reference implementation `bm25s`: `848046.35 ms`
 - `psql_bm25s ids`: `262955.79 ms`
 - `psql_bm25s text[]`: `443975.35 ms`
 - `pg_search`: `356944.25 ms`
@@ -1097,7 +1097,7 @@ query count can be smaller than the full query count shown in the QPS
 table.
 
 All five comparison engines were available for this relevance validation
-run: upstream Python `bm25s`, `psql_bm25s ids`, `psql_bm25s text[]`,
+run: Python reference implementation `bm25s`, `psql_bm25s ids`, `psql_bm25s text[]`,
 `pg_search`, and `vchord_bm25`.
 
 The primary chart is an absolute-score heatmap rather than a
@@ -1145,8 +1145,9 @@ The present design still has boundaries.
 - Hybrid BM25/vector retrieval is a SQL composition pattern. Dense
   vector indexing is intentionally delegated to vector extensions such
   as pgvector or VectorChord.
-- Large-query-set upstream runs can dominate total benchmark wall-clock
-  even after the PostgreSQL engines have already completed.
+- Large-query-set Python reference implementation runs can dominate
+  total benchmark wall-clock even after the PostgreSQL engines have
+  already completed.
 
 ## 10. Conclusion
 
@@ -1164,10 +1165,10 @@ The main project-specific contribution is:
   SQL-addressable, and more maintainable PostgreSQL index
 
 `psql_bm25s` is not a wrapper around `bm25s`, and this repository does
-not vendor or copy upstream `bm25s` source code. It is a
-database-oriented system design that preserves the BM25 contract while
-adding the storage, maintenance, and operational properties that a
-PostgreSQL extension must have.
+not vendor or copy source code from the Python reference implementation
+`bm25s`. It is a database-oriented system design that preserves the BM25
+contract while adding the storage, maintenance, and operational
+properties that a PostgreSQL extension must have.
 
 ## 11. Related Work and Benchmark Scope
 
