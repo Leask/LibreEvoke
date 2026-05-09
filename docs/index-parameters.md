@@ -99,7 +99,6 @@ accidental weakening of realtime semantics.
 | --- | --- | --- |
 | `query_overlay_max_records` | `50000` | Maximum pending delta records that a query may merge inline under the eventual policy. `0` disables inline overlay. |
 | `query_overlay_max_bytes` | `16777216` | Maximum pending delta bytes that a query may merge inline under the eventual policy. `0` disables inline overlay. |
-| `query_overlay_timeout_ms` | `25` | Best-effort query overlay time budget. If overlay work exceeds the budget, the query returns the base-index result. |
 
 ## Shared-Preload Parameters
 
