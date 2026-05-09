@@ -672,11 +672,10 @@ configured with an opt-in query-first eventual policy:
 - `consistency = 'eventual'`
 - `query_overlay_max_records`
 - `query_overlay_max_bytes`
-- `query_overlay_timeout_ms`
 
 This policy keeps foreground queries from triggering unbounded rebuild work.
-Queries use bounded overlays when cheap and otherwise return base-index
-results until automatic or explicit maintenance converges the index.
+Queries use record- and byte-bounded overlays when cheap and otherwise return
+base-index results until automatic or explicit maintenance converges the index.
 
 The recommended automatic deployment path loads `psql_bm25s` through
 `shared_preload_libraries`. In that mode, a timer-based generic catch-up

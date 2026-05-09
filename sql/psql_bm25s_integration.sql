@@ -1472,6 +1472,60 @@ COPY (
     ORDER BY h.score DESC, d.id
 ) TO STDOUT;
 
+CREATE TABLE docs_tokens_multi_eventual_field_delta (
+    id int primary key,
+    title_tokens text[],
+    body_tokens text[]
+);
+
+INSERT INTO docs_tokens_multi_eventual_field_delta VALUES
+    (1, ARRAY['cat'], ARRAY['feline']),
+    (2, ARRAY['dog'], ARRAY['bird']);
+
+CREATE INDEX docs_tokens_multi_eventual_field_delta_bm25_idx
+    ON docs_tokens_multi_eventual_field_delta
+    USING psql_bm25s (title_tokens, body_tokens)
+    WITH (
+        consistency = 'eventual',
+        auto_rebuild_threshold = 10,
+        query_overlay_max_records = 10,
+        field_aware = true
+    );
+
+INSERT INTO docs_tokens_multi_eventual_field_delta VALUES
+    (3, ARRAY['fresh', 'bird'], ARRAY['overlay']);
+
+COPY (
+    WITH first_run AS (
+        SELECT array_agg(d.id ORDER BY h.score DESC, d.id) AS ids
+        FROM public.psql_bm25s_field_aware_query_tokens(
+            'bm25_it.docs_tokens_multi_eventual_field_delta_bm25_idx'::regclass,
+            ARRAY['fresh', 'bird'],
+            ARRAY['title_tokens', 'body_tokens'],
+            ARRAY[2.0, 1.0]::real[],
+            5
+        ) h
+        JOIN bm25_it.docs_tokens_multi_eventual_field_delta d
+            ON d.ctid = h.ctid
+    ),
+    second_run AS (
+        SELECT array_agg(d.id ORDER BY h.score DESC, d.id) AS ids
+        FROM public.psql_bm25s_field_aware_query_tokens(
+            'bm25_it.docs_tokens_multi_eventual_field_delta_bm25_idx'::regclass,
+            ARRAY['fresh', 'bird'],
+            ARRAY['title_tokens', 'body_tokens'],
+            ARRAY[2.0, 1.0]::real[],
+            5
+        ) h
+        JOIN bm25_it.docs_tokens_multi_eventual_field_delta d
+            ON d.ctid = h.ctid
+    )
+    SELECT
+        3 = ANY(first_run.ids) AS delta_doc_visible,
+        first_run.ids = second_run.ids AS repeat_query_stable
+    FROM first_run, second_run
+) TO STDOUT;
+
 CREATE TABLE docs_tokens_multi_varchar (
     id int primary key,
     title_tokens varchar[],
@@ -3860,8 +3914,7 @@ CREATE INDEX docs_ids_eventual_policy_bm25_idx
         consistency = 'eventual',
         auto_rebuild_threshold = 1000,
         query_overlay_max_records = 1234,
-        query_overlay_max_bytes = 5678,
-        query_overlay_timeout_ms = 9
+        query_overlay_max_bytes = 5678
     );
 
 COPY (
@@ -4289,11 +4342,6 @@ CREATE INDEX docs_invalid_manual_threshold_bm25_idx
     WITH (
         consistency = 'manual',
         auto_rebuild_threshold = 10
-    );
-
-ALTER INDEX docs_default_policy_bm25_idx
-    SET (
-        query_overlay_timeout_ms = 1
     );
 
 CREATE TABLE docs_text_eventual_unchanged (

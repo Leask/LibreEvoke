@@ -112,7 +112,6 @@ RETURNS TABLE(
     auto_rebuild_churn_ratio float8,
     query_overlay_max_records int4,
     query_overlay_max_bytes int4,
-    query_overlay_timeout_ms int4,
     maintenance_worker_cooldown_ms int4,
     maintenance_worker_max_indexes int4
 )

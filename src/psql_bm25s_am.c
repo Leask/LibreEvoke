@@ -195,7 +195,6 @@ typedef struct psql_bm25s_am_options
     int auto_rebuild_delta_bytes;
     int query_overlay_max_records;
     int query_overlay_max_bytes;
-    int query_overlay_timeout_ms;
     int auto_preload;
     double auto_rebuild_churn_ratio;
     double k1;
@@ -478,6 +477,7 @@ typedef struct psql_bm25s_am_cache_entry
     MemoryContext mcxt;
     psql_bm25s_am_cache_generation generation;
     psql_bm25s_am_cache_workspace workspace;
+    struct psql_bm25s_am_cache_entry *delta_overlay;
 } psql_bm25s_am_cache_entry;
 
 #define PSQL_BM25S_WORKSPACE_CANDIDATE 0x01
@@ -770,10 +770,16 @@ static bool psql_bm25s_am_can_use_delta_overlay(
 static void psql_bm25s_am_load_delta_state(
     Relation indexRelation,
     Oid source_type,
+    uint32 expected_delta_records,
     psql_bm25s_doc_ids_builder *id_docs_out,
     psql_bm25s_doc_tokens_builder *token_docs_out,
     psql_bm25s_tid_builder *tids_out,
     psql_bm25s_docid_builder *deleted_doc_ids_out
+);
+static psql_bm25s_am_cache_entry *psql_bm25s_am_get_delta_overlay_entry(
+    psql_bm25s_am_cache_entry *entry,
+    Relation indexRelation,
+    const psql_bm25s_am_meta_page *meta
 );
 static bool psql_bm25s_am_meta_has_pending_maintenance(
     const psql_bm25s_am_meta_page *meta
@@ -969,11 +975,6 @@ static const relopt_parse_elt psql_bm25s_relopt_elems[] = {
         "query_overlay_max_bytes",
         RELOPT_TYPE_INT,
         offsetof(psql_bm25s_am_options, query_overlay_max_bytes)
-    },
-    {
-        "query_overlay_timeout_ms",
-        RELOPT_TYPE_INT,
-        offsetof(psql_bm25s_am_options, query_overlay_timeout_ms)
     },
     {
         "auto_preload",
@@ -1262,6 +1263,10 @@ psql_bm25s_am_cache_entry_reset(psql_bm25s_am_cache_entry *entry)
         return;
     }
 
+    if (entry->delta_overlay != NULL)
+    {
+        psql_bm25s_am_cache_entry_reset(entry->delta_overlay);
+    }
     if (entry->generation.block != NULL &&
         entry->generation.block_owns_allocation)
     {
@@ -1302,6 +1307,7 @@ psql_bm25s_am_cache_entry_reset(psql_bm25s_am_cache_entry *entry)
     entry->workspace.touched_doc_capacity = 0;
     entry->workspace.touched_doc_len = 0;
     entry->workspace.last_used = 0;
+    entry->delta_overlay = NULL;
     entry->generation.delta_overlay_materialized = false;
     entry->generation.index_owns_allocations = false;
     entry->generation.block_owns_allocation = false;
@@ -4345,21 +4351,6 @@ psql_bm25s_am_query_overlay_max_bytes(Relation indexRelation)
     return options->query_overlay_max_bytes;
 }
 
-static int
-psql_bm25s_am_query_overlay_timeout_ms(Relation indexRelation)
-{
-    psql_bm25s_am_options *options;
-
-    options = (psql_bm25s_am_options *) indexRelation->rd_options;
-    if (options == NULL ||
-        !psql_bm25s_am_relation_has_explicit_reloptions(indexRelation))
-    {
-        return 25;
-    }
-
-    return options->query_overlay_timeout_ms;
-}
-
 static double
 psql_bm25s_am_rebuild_churn_ratio_threshold(Relation indexRelation)
 {
@@ -4702,31 +4693,6 @@ psql_bm25s_am_query_overlay_within_budget(
 }
 
 static bool
-psql_bm25s_am_query_overlay_timed_out(
-    Relation indexRelation,
-    instr_time start_time
-)
-{
-    instr_time elapsed;
-    int timeout_ms;
-
-    if (!psql_bm25s_am_eventual_policy_enabled(indexRelation))
-    {
-        return false;
-    }
-
-    timeout_ms = psql_bm25s_am_query_overlay_timeout_ms(indexRelation);
-    if (timeout_ms <= 0)
-    {
-        return false;
-    }
-
-    INSTR_TIME_SET_CURRENT(elapsed);
-    INSTR_TIME_SUBTRACT(elapsed, start_time);
-    return INSTR_TIME_GET_MILLISEC(elapsed) > (double) timeout_ms;
-}
-
-static bool
 psql_bm25s_am_is_eager_refresh_policy(Relation indexRelation)
 {
     return psql_bm25s_am_maintenance_tracking_enabled(indexRelation) &&
@@ -4838,15 +4804,6 @@ psql_bm25s_init_reloptions(void)
         "query_overlay_max_bytes",
         "Maximum pending delta bytes a query may merge inline",
         16777216,
-        0,
-        INT_MAX,
-        AccessExclusiveLock
-    );
-    add_int_reloption(
-        psql_bm25s_relopt_kind,
-        "query_overlay_timeout_ms",
-        "Best-effort per-query delta overlay budget in milliseconds",
-        25,
         0,
         INT_MAX,
         AccessExclusiveLock
@@ -5328,12 +5285,6 @@ psql_bm25s_am_validate_policy_reloptions(
                 consistency,
                 "'eventual'"
             );
-            psql_bm25s_am_reject_policy_option(
-                reloption_defs,
-                "query_overlay_timeout_ms",
-                consistency,
-                "'eventual'"
-            );
             break;
         case PSQL_BM25S_AM_CONSISTENCY_EVENTUAL:
             psql_bm25s_am_reject_policy_option(
@@ -5377,12 +5328,6 @@ psql_bm25s_am_validate_policy_reloptions(
             psql_bm25s_am_reject_policy_option(
                 reloption_defs,
                 "query_overlay_max_bytes",
-                consistency,
-                "'eventual'"
-            );
-            psql_bm25s_am_reject_policy_option(
-                reloption_defs,
-                "query_overlay_timeout_ms",
                 consistency,
                 "'eventual'"
             );
@@ -6958,6 +6903,7 @@ psql_bm25s_am_collect_delta_tail(
     psql_bm25s_am_load_delta_state(
         indexRelation,
         current_meta->source_type,
+        current_meta->delta_record_count,
         NULL,
         NULL,
         &all_delta_tids,
@@ -7601,6 +7547,7 @@ static void
 psql_bm25s_am_load_delta_state(
     Relation indexRelation,
     Oid source_type,
+    uint32 expected_delta_records,
     psql_bm25s_doc_ids_builder *id_docs_out,
     psql_bm25s_doc_tokens_builder *token_docs_out,
     psql_bm25s_tid_builder *tids_out,
@@ -7616,6 +7563,13 @@ psql_bm25s_am_load_delta_state(
     psql_bm25s_text_options text_options;
     char **text_stopwords = NULL;
     size_t text_stopword_len = 0;
+    BlockNumber first_delta_blkno = InvalidBlockNumber;
+    uint32 records_seen = 0;
+
+    if (expected_delta_records == 0)
+    {
+        return;
+    }
 
     delta_uses_fused_array =
         psql_bm25s_am_is_multicol_index(indexRelation) &&
@@ -7633,7 +7587,53 @@ psql_bm25s_am_load_delta_state(
     }
 
     nblocks = RelationGetNumberOfBlocks(indexRelation);
-    for (blkno = 1; blkno < nblocks; blkno++)
+    /*
+     * Delta records are append-only tail pages. Scanning the full relation is
+     * expensive for large indexes and was the main reason field-aware overlay
+     * could take seconds. Walk backward until the continuous delta suffix
+     * starts, then parse that suffix forward so query overlay remains exact.
+     */
+    for (blkno = nblocks; blkno > 1; blkno--)
+    {
+        Buffer buffer;
+        Page page;
+        psql_bm25s_am_data_page *page_header;
+        BlockNumber candidate_blkno = blkno - 1;
+
+        buffer = ReadBufferExtended(
+            indexRelation,
+            MAIN_FORKNUM,
+            candidate_blkno,
+            RBM_NORMAL,
+            NULL
+        );
+        LockBuffer(buffer, BUFFER_LOCK_SHARE);
+        page = BufferGetPage(buffer);
+        page_header = (psql_bm25s_am_data_page *) PageGetContents(page);
+
+        if (page_header->magic != PSQL_BM25S_AM_MAGIC ||
+            page_header->version != PSQL_BM25S_AM_VERSION)
+        {
+            UnlockReleaseBuffer(buffer);
+            ereport(ERROR, (errmsg("invalid psql_bm25s index data page")));
+        }
+        if (page_header->page_kind != PSQL_BM25S_AM_PAGE_DELTA)
+        {
+            UnlockReleaseBuffer(buffer);
+            break;
+        }
+
+        first_delta_blkno = candidate_blkno;
+        UnlockReleaseBuffer(buffer);
+    }
+
+    if (!BlockNumberIsValid(first_delta_blkno))
+    {
+        psql_bm25s_am_free_query_tokens(text_stopwords, text_stopword_len);
+        ereport(ERROR, (errmsg("psql_bm25s delta record count mismatch")));
+    }
+
+    for (blkno = first_delta_blkno; blkno < nblocks; blkno++)
     {
         Buffer buffer;
         Page page;
@@ -7662,7 +7662,7 @@ psql_bm25s_am_load_delta_state(
         if (page_header->page_kind != PSQL_BM25S_AM_PAGE_DELTA)
         {
             UnlockReleaseBuffer(buffer);
-            continue;
+            ereport(ERROR, (errmsg("invalid psql_bm25s delta page suffix")));
         }
 
         if (page_header->used_bytes >
@@ -7704,6 +7704,7 @@ psql_bm25s_am_load_delta_state(
             value_ptr = page_data + offset + record_header_size;
             if (ItemPointerIsValid(&record_header.heap_tid))
             {
+                records_seen++;
                 if (source_type == INT4ARRAYOID ||
                     psql_bm25s_am_source_type_is_text_array(source_type) ||
                     delta_uses_fused_array)
@@ -7767,6 +7768,7 @@ psql_bm25s_am_load_delta_state(
             {
                 uint32_t deleted_doc_id;
 
+                records_seen++;
                 if (record_header.value_bytes_len != sizeof(deleted_doc_id))
                 {
                     UnlockReleaseBuffer(buffer);
@@ -7788,6 +7790,10 @@ psql_bm25s_am_load_delta_state(
     }
 
     psql_bm25s_am_free_query_tokens(text_stopwords, text_stopword_len);
+    if (records_seen != expected_delta_records)
+    {
+        ereport(ERROR, (errmsg("psql_bm25s delta record count mismatch")));
+    }
 }
 
 static void
@@ -7913,6 +7919,153 @@ psql_bm25s_am_can_use_delta_overlay(const psql_bm25s_am_meta_page *meta)
         (meta->flags & PSQL_BM25S_AM_FLAG_STALE) == 0;
 }
 
+static bool
+psql_bm25s_am_delta_overlay_entry_matches(
+    const psql_bm25s_am_cache_entry *delta_entry,
+    Relation indexRelation,
+    const psql_bm25s_am_meta_page *meta
+)
+{
+    const psql_bm25s_am_meta_page *cached_meta;
+
+    if (delta_entry == NULL || delta_entry->mcxt == NULL || meta == NULL)
+    {
+        return false;
+    }
+    if (!RelFileLocatorEquals(
+            delta_entry->generation.locator,
+            indexRelation->rd_locator))
+    {
+        return false;
+    }
+
+    cached_meta = &delta_entry->generation.meta;
+    return cached_meta->source_type == meta->source_type &&
+        cached_meta->cache_epoch == meta->cache_epoch &&
+        cached_meta->rebuild_count == meta->rebuild_count &&
+        cached_meta->flags == meta->flags &&
+        cached_meta->delta_record_count == meta->delta_record_count &&
+        cached_meta->delta_bytes_len == meta->delta_bytes_len &&
+        cached_meta->pending_write_tuples == meta->pending_write_tuples &&
+        cached_meta->pending_delete_tuples == meta->pending_delete_tuples;
+}
+
+static psql_bm25s_am_cache_entry *
+psql_bm25s_am_get_delta_overlay_entry(
+    psql_bm25s_am_cache_entry *entry,
+    Relation indexRelation,
+    const psql_bm25s_am_meta_page *meta
+)
+{
+    psql_bm25s_doc_tokens_builder delta_docs = {0};
+    psql_bm25s_tid_builder delta_tids = {0};
+    psql_bm25s_docid_builder deleted_doc_ids = {0};
+    psql_bm25s_am_cache_entry *delta_entry;
+    psql_bm25s_status status;
+    MemoryContext oldcontext;
+
+    if (entry == NULL || meta == NULL ||
+        !psql_bm25s_am_source_type_is_textlike(meta->source_type))
+    {
+        return NULL;
+    }
+    if (psql_bm25s_am_delta_overlay_entry_matches(
+            entry->delta_overlay,
+            indexRelation,
+            meta))
+    {
+        return entry->delta_overlay;
+    }
+
+    if (entry->delta_overlay != NULL)
+    {
+        psql_bm25s_am_cache_entry_reset(entry->delta_overlay);
+    }
+    else
+    {
+        oldcontext = MemoryContextSwitchTo(entry->mcxt);
+        entry->delta_overlay = palloc0(sizeof(*entry->delta_overlay));
+        MemoryContextSwitchTo(oldcontext);
+    }
+
+    psql_bm25s_am_load_delta_state(
+        indexRelation,
+        meta->source_type,
+        meta->delta_record_count,
+        NULL,
+        &delta_docs,
+        &delta_tids,
+        &deleted_doc_ids
+    );
+    if (delta_tids.len + deleted_doc_ids.len != meta->delta_record_count)
+    {
+        psql_bm25s_tid_builder_free(&delta_tids);
+        psql_bm25s_docid_builder_free(&deleted_doc_ids);
+        psql_bm25s_builder_tokens_free(&delta_docs);
+        ereport(ERROR, (errmsg("psql_bm25s delta record count mismatch")));
+    }
+    if (delta_docs.len == 0)
+    {
+        psql_bm25s_tid_builder_free(&delta_tids);
+        psql_bm25s_docid_builder_free(&deleted_doc_ids);
+        psql_bm25s_builder_tokens_free(&delta_docs);
+        return NULL;
+    }
+
+    delta_entry = entry->delta_overlay;
+    memset(delta_entry, 0, sizeof(*delta_entry));
+    delta_entry->index_oid = RelationGetRelid(indexRelation);
+    delta_entry->mcxt = AllocSetContextCreate(
+        entry->mcxt,
+        "psql_bm25s cached delta overlay",
+        ALLOCSET_START_SMALL_SIZES
+    );
+    delta_entry->generation.locator = indexRelation->rd_locator;
+    delta_entry->generation.meta = *meta;
+    delta_entry->generation.delta_overlay_materialized = true;
+
+    oldcontext = MemoryContextSwitchTo(delta_entry->mcxt);
+    if (delta_tids.len > 0)
+    {
+        delta_entry->generation.doc_tids = palloc(
+            sizeof(*delta_entry->generation.doc_tids) * delta_tids.len
+        );
+        memcpy(
+            delta_entry->generation.doc_tids,
+            delta_tids.tids,
+            sizeof(*delta_entry->generation.doc_tids) * delta_tids.len
+        );
+    }
+    MemoryContextSwitchTo(oldcontext);
+
+    psql_bm25s_index_init(&delta_entry->generation.index);
+    status = psql_bm25s_build_index_from_tokens(
+        delta_docs.docs,
+        delta_docs.len,
+        &entry->generation.index.params,
+        &delta_entry->generation.index
+    );
+    if (status != PSQL_BM25S_OK)
+    {
+        psql_bm25s_index_free(&delta_entry->generation.index);
+        MemoryContextDelete(delta_entry->mcxt);
+        delta_entry->mcxt = NULL;
+        psql_bm25s_tid_builder_free(&delta_tids);
+        psql_bm25s_docid_builder_free(&deleted_doc_ids);
+        psql_bm25s_builder_tokens_free(&delta_docs);
+        ereport(ERROR, (errmsg("failed to build delta bm25 overlay: %s",
+                               psql_bm25s_strerror(status))));
+    }
+
+    delta_entry->generation.index_owns_allocations = true;
+    psql_bm25s_am_cache_build_sorted_vocab(delta_entry);
+
+    psql_bm25s_tid_builder_free(&delta_tids);
+    psql_bm25s_docid_builder_free(&deleted_doc_ids);
+    psql_bm25s_builder_tokens_free(&delta_docs);
+    return delta_entry;
+}
+
 static void
 psql_bm25s_am_cache_load_overlay(
     psql_bm25s_am_cache_entry *entry,
@@ -7963,6 +8116,7 @@ psql_bm25s_am_cache_load_overlay(
     psql_bm25s_am_load_delta_state(
         indexRelation,
         meta->source_type,
+        meta->delta_record_count,
         &delta_id_docs,
         &delta_token_docs,
         &delta_tids,
@@ -9280,11 +9434,10 @@ psql_bm25s_am_describe_maintenance_policy_details(Relation indexRelation)
         result = psprintf(
             "psql_bm25s_maintenance_policy(consistency=eventual, "
             "auto_rebuild_threshold=%d, query_overlay_max_records=%d, "
-            "query_overlay_max_bytes=%d, query_overlay_timeout_ms=%d)",
+            "query_overlay_max_bytes=%d)",
             psql_bm25s_am_rebuild_threshold(indexRelation),
             psql_bm25s_am_query_overlay_max_records(indexRelation),
-            psql_bm25s_am_query_overlay_max_bytes(indexRelation),
-            psql_bm25s_am_query_overlay_timeout_ms(indexRelation)
+            psql_bm25s_am_query_overlay_max_bytes(indexRelation)
         );
     }
     else
@@ -10010,6 +10163,7 @@ psql_bm25s_am_record_exact_deletes(
     psql_bm25s_am_load_delta_state(
         indexRelation,
         meta.source_type,
+        meta.delta_record_count,
         NULL,
         NULL,
         &delta_tids,
@@ -14694,20 +14848,13 @@ psql_bm25s_am_merge_textlike_delta_tokens(
 )
 {
     psql_bm25s_am_meta_page meta;
-    psql_bm25s_doc_tokens_builder delta_docs = {0};
-    psql_bm25s_tid_builder delta_tids = {0};
-    psql_bm25s_docid_builder deleted_doc_ids = {0};
-    psql_bm25s_am_cache_entry delta_entry;
+    psql_bm25s_am_cache_entry *delta_entry;
     psql_bm25s_search_state delta_state = {0};
-    psql_bm25s_status status;
-    MemoryContext delta_mcxt;
-    instr_time overlay_start;
     bool eventual_policy;
     size_t i;
 
     eventual_policy =
         psql_bm25s_am_eventual_policy_enabled(indexRelation);
-    INSTR_TIME_SET_CURRENT(overlay_start);
     if (entry == NULL || requested_k == 0 || weight_mask != NULL ||
         entry->generation.delta_overlay_materialized)
     {
@@ -14743,81 +14890,18 @@ psql_bm25s_am_merge_textlike_delta_tokens(
         return;
     }
 
-    psql_bm25s_am_load_delta_state(
+    delta_entry = psql_bm25s_am_get_delta_overlay_entry(
+        entry,
         indexRelation,
-        meta.source_type,
-        NULL,
-        &delta_docs,
-        &delta_tids,
-        &deleted_doc_ids
+        &meta
     );
-    if (psql_bm25s_am_query_overlay_timed_out(indexRelation, overlay_start))
+    if (delta_entry == NULL)
     {
-        psql_bm25s_tid_builder_free(&delta_tids);
-        psql_bm25s_docid_builder_free(&deleted_doc_ids);
-        psql_bm25s_builder_tokens_free(&delta_docs);
-        return;
-    }
-    if (delta_tids.len + deleted_doc_ids.len != meta.delta_record_count)
-    {
-        psql_bm25s_tid_builder_free(&delta_tids);
-        psql_bm25s_docid_builder_free(&deleted_doc_ids);
-        psql_bm25s_builder_tokens_free(&delta_docs);
-        ereport(ERROR, (errmsg("psql_bm25s delta record count mismatch")));
-    }
-    if (delta_docs.len == 0)
-    {
-        psql_bm25s_tid_builder_free(&delta_tids);
-        psql_bm25s_docid_builder_free(&deleted_doc_ids);
-        psql_bm25s_builder_tokens_free(&delta_docs);
         return;
     }
 
-    memset(&delta_entry, 0, sizeof(delta_entry));
-    psql_bm25s_index_init(&delta_entry.generation.index);
-    delta_entry.index_oid = RelationGetRelid(indexRelation);
-    delta_entry.generation.locator = indexRelation->rd_locator;
-    delta_entry.generation.meta = meta;
-    delta_entry.generation.meta.num_docs = (uint32) delta_docs.len;
-    delta_entry.generation.meta.pending_write_tuples = 0;
-    delta_entry.generation.meta.pending_delete_tuples = 0;
-    delta_entry.generation.meta.delta_record_count = 0;
-    delta_entry.generation.meta.delta_bytes_len = 0;
-    delta_entry.generation.doc_tids = delta_tids.tids;
-
-    status = psql_bm25s_build_index_from_tokens(
-        delta_docs.docs,
-        delta_docs.len,
-        &entry->generation.index.params,
-        &delta_entry.generation.index
-    );
-    if (status != PSQL_BM25S_OK)
-    {
-        psql_bm25s_index_free(&delta_entry.generation.index);
-        psql_bm25s_tid_builder_free(&delta_tids);
-        psql_bm25s_docid_builder_free(&deleted_doc_ids);
-        psql_bm25s_builder_tokens_free(&delta_docs);
-        ereport(ERROR, (errmsg("failed to build delta bm25 overlay: %s",
-                               psql_bm25s_strerror(status))));
-    }
-    if (psql_bm25s_am_query_overlay_timed_out(indexRelation, overlay_start))
-    {
-        psql_bm25s_index_free(&delta_entry.generation.index);
-        psql_bm25s_tid_builder_free(&delta_tids);
-        psql_bm25s_docid_builder_free(&deleted_doc_ids);
-        psql_bm25s_builder_tokens_free(&delta_docs);
-        return;
-    }
-
-    delta_mcxt = AllocSetContextCreate(
-        CurrentMemoryContext,
-        "psql_bm25s delta overlay",
-        ALLOCSET_START_SMALL_SIZES
-    );
-    delta_entry.mcxt = delta_mcxt;
-    psql_bm25s_am_cache_build_sorted_vocab(&delta_entry);
     psql_bm25s_am_prepare_tokens_search_state(
-        &delta_entry,
+        delta_entry,
         indexRelation,
         heapRelation,
         query_tokens,
@@ -14834,11 +14918,6 @@ psql_bm25s_am_merge_textlike_delta_tokens(
     psql_bm25s_am_merge_search_states(state_out, &delta_state, requested_k);
 
     psql_bm25s_am_search_state_reset(&delta_state);
-    psql_bm25s_index_free(&delta_entry.generation.index);
-    MemoryContextDelete(delta_mcxt);
-    psql_bm25s_tid_builder_free(&delta_tids);
-    psql_bm25s_docid_builder_free(&deleted_doc_ids);
-    psql_bm25s_builder_tokens_free(&delta_docs);
 }
 
 static void
@@ -14857,19 +14936,12 @@ psql_bm25s_am_merge_field_delta_tokens(
 )
 {
     psql_bm25s_am_meta_page meta;
-    psql_bm25s_doc_tokens_builder delta_docs = {0};
-    psql_bm25s_tid_builder delta_tids = {0};
-    psql_bm25s_docid_builder deleted_doc_ids = {0};
-    psql_bm25s_am_cache_entry delta_entry;
+    psql_bm25s_am_cache_entry *delta_entry;
     psql_bm25s_search_state delta_state = {0};
-    psql_bm25s_status status;
-    MemoryContext delta_mcxt;
-    instr_time overlay_start;
     bool eventual_policy;
     size_t i;
 
     eventual_policy = psql_bm25s_am_eventual_policy_enabled(indexRelation);
-    INSTR_TIME_SET_CURRENT(overlay_start);
     if (entry == NULL || requested_k == 0 || weight_mask != NULL ||
         entry->generation.delta_overlay_materialized)
     {
@@ -14905,81 +14977,18 @@ psql_bm25s_am_merge_field_delta_tokens(
         return;
     }
 
-    psql_bm25s_am_load_delta_state(
+    delta_entry = psql_bm25s_am_get_delta_overlay_entry(
+        entry,
         indexRelation,
-        meta.source_type,
-        NULL,
-        &delta_docs,
-        &delta_tids,
-        &deleted_doc_ids
+        &meta
     );
-    if (psql_bm25s_am_query_overlay_timed_out(indexRelation, overlay_start))
+    if (delta_entry == NULL)
     {
-        psql_bm25s_tid_builder_free(&delta_tids);
-        psql_bm25s_docid_builder_free(&deleted_doc_ids);
-        psql_bm25s_builder_tokens_free(&delta_docs);
-        return;
-    }
-    if (delta_tids.len + deleted_doc_ids.len != meta.delta_record_count)
-    {
-        psql_bm25s_tid_builder_free(&delta_tids);
-        psql_bm25s_docid_builder_free(&deleted_doc_ids);
-        psql_bm25s_builder_tokens_free(&delta_docs);
-        ereport(ERROR, (errmsg("psql_bm25s delta record count mismatch")));
-    }
-    if (delta_docs.len == 0)
-    {
-        psql_bm25s_tid_builder_free(&delta_tids);
-        psql_bm25s_docid_builder_free(&deleted_doc_ids);
-        psql_bm25s_builder_tokens_free(&delta_docs);
         return;
     }
 
-    memset(&delta_entry, 0, sizeof(delta_entry));
-    psql_bm25s_index_init(&delta_entry.generation.index);
-    delta_entry.index_oid = RelationGetRelid(indexRelation);
-    delta_entry.generation.locator = indexRelation->rd_locator;
-    delta_entry.generation.meta = meta;
-    delta_entry.generation.meta.num_docs = (uint32) delta_docs.len;
-    delta_entry.generation.meta.pending_write_tuples = 0;
-    delta_entry.generation.meta.pending_delete_tuples = 0;
-    delta_entry.generation.meta.delta_record_count = 0;
-    delta_entry.generation.meta.delta_bytes_len = 0;
-    delta_entry.generation.doc_tids = delta_tids.tids;
-
-    status = psql_bm25s_build_index_from_tokens(
-        delta_docs.docs,
-        delta_docs.len,
-        &entry->generation.index.params,
-        &delta_entry.generation.index
-    );
-    if (status != PSQL_BM25S_OK)
-    {
-        psql_bm25s_index_free(&delta_entry.generation.index);
-        psql_bm25s_tid_builder_free(&delta_tids);
-        psql_bm25s_docid_builder_free(&deleted_doc_ids);
-        psql_bm25s_builder_tokens_free(&delta_docs);
-        ereport(ERROR, (errmsg("failed to build delta bm25 overlay: %s",
-                               psql_bm25s_strerror(status))));
-    }
-    if (psql_bm25s_am_query_overlay_timed_out(indexRelation, overlay_start))
-    {
-        psql_bm25s_index_free(&delta_entry.generation.index);
-        psql_bm25s_tid_builder_free(&delta_tids);
-        psql_bm25s_docid_builder_free(&deleted_doc_ids);
-        psql_bm25s_builder_tokens_free(&delta_docs);
-        return;
-    }
-
-    delta_mcxt = AllocSetContextCreate(
-        CurrentMemoryContext,
-        "psql_bm25s field delta overlay",
-        ALLOCSET_START_SMALL_SIZES
-    );
-    delta_entry.mcxt = delta_mcxt;
-    psql_bm25s_am_cache_build_sorted_vocab(&delta_entry);
     psql_bm25s_am_prepare_field_tokens_search_state(
-        &delta_entry,
+        delta_entry,
         indexRelation,
         heapRelation,
         query_tokens,
@@ -15000,11 +15009,6 @@ psql_bm25s_am_merge_field_delta_tokens(
     psql_bm25s_am_merge_search_states(state_out, &delta_state, requested_k);
 
     psql_bm25s_am_search_state_reset(&delta_state);
-    psql_bm25s_index_free(&delta_entry.generation.index);
-    MemoryContextDelete(delta_mcxt);
-    psql_bm25s_tid_builder_free(&delta_tids);
-    psql_bm25s_docid_builder_free(&deleted_doc_ids);
-    psql_bm25s_builder_tokens_free(&delta_docs);
 }
 
 static void
@@ -20929,8 +20933,8 @@ psql_bm25s_index_details(PG_FUNCTION_ARGS)
     psql_bm25s_am_meta_page meta;
     TupleDesc tupdesc;
     HeapTuple tuple;
-    Datum values[18];
-    bool nulls[18] = {false};
+    Datum values[17];
+    bool nulls[17] = {false};
     BlockNumber pages;
     int consistency;
 
@@ -20994,15 +20998,11 @@ psql_bm25s_index_details(PG_FUNCTION_ARGS)
         values[16] = Int32GetDatum(
             psql_bm25s_am_query_overlay_max_bytes(indexRelation)
         );
-        values[17] = Int32GetDatum(
-            psql_bm25s_am_query_overlay_timeout_ms(indexRelation)
-        );
     }
     else
     {
         nulls[15] = true;
         nulls[16] = true;
-        nulls[17] = true;
     }
 
     index_close(indexRelation, AccessShareLock);
