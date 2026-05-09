@@ -15,6 +15,27 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 ITEM_POINTER_BYTES = 6
 MB = 1024 * 1024
+STANDARD_HEADROOM_NUM = 3
+STANDARD_HEADROOM_DEN = 5
+COMPACT_HEADROOM_NUM = 3
+COMPACT_HEADROOM_DEN = 4
+
+
+def ceil_div(value: int, divisor: int) -> int:
+    return (value + divisor - 1) // divisor
+
+
+def headroom_budget_bytes(estimate: int, numerator: int, denominator: int) -> int:
+    return ceil_div(estimate * denominator, numerator)
+
+
+def headroom_admitted(
+    estimate: int,
+    budget_bytes: int,
+    numerator: int,
+    denominator: int,
+) -> bool:
+    return estimate <= (budget_bytes * numerator) // denominator
 
 
 def parse_args() -> argparse.Namespace:
@@ -189,20 +210,42 @@ def run_smoke(args: argparse.Namespace, pgdata: Path, port: int) -> None:
     standard_estimate = payload_bytes * 6
     compact_estimate = payload_bytes * 4
     spill_estimate = payload_bytes * 2
-    target_estimate = (
-        compact_estimate if args.builder == 'compact' else spill_estimate
-    )
-    reject_estimate = (
-        standard_estimate if args.builder == 'compact' else compact_estimate
-    )
-    budget_mb = math.ceil(target_estimate / MB)
+    if args.builder == 'compact':
+        target_budget_bytes = headroom_budget_bytes(
+            compact_estimate,
+            COMPACT_HEADROOM_NUM,
+            COMPACT_HEADROOM_DEN,
+        )
+    else:
+        target_budget_bytes = spill_estimate
+    budget_mb = math.ceil(target_budget_bytes / MB)
     budget_bytes = budget_mb * MB
-    if not target_estimate <= budget_bytes < reject_estimate:
+    standard_admitted = headroom_admitted(
+        standard_estimate,
+        budget_bytes,
+        STANDARD_HEADROOM_NUM,
+        STANDARD_HEADROOM_DEN,
+    )
+    compact_admitted = headroom_admitted(
+        compact_estimate,
+        budget_bytes,
+        COMPACT_HEADROOM_NUM,
+        COMPACT_HEADROOM_DEN,
+    )
+    spill_admitted = spill_estimate <= budget_bytes
+    if args.builder == 'compact':
+        budget_matches = compact_admitted and not standard_admitted
+    else:
+        budget_matches = spill_admitted and not compact_admitted
+    if not budget_matches:
         raise AssertionError(
             'test corpus did not produce the requested builder budget window: '
             f'builder={args.builder} payload={payload_bytes} '
             f'spill={spill_estimate} compact={compact_estimate} '
-            f'standard={standard_estimate} budget={budget_bytes}'
+            f'standard={standard_estimate} budget={budget_bytes} '
+            f'standard_admitted={standard_admitted} '
+            f'compact_admitted={compact_admitted} '
+            f'spill_admitted={spill_admitted}'
         )
 
     psql(

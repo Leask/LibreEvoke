@@ -12,6 +12,7 @@
 #define PSQL_BM25S_FLAG_KNOWN_MASK                                           \
     (PSQL_BM25S_FLAG_HAS_NONOCCURRENCE | PSQL_BM25S_FLAG_HAS_VOCAB |         \
      PSQL_BM25S_FLAG_HAS_EMPTY_TOKEN | PSQL_BM25S_FLAG_HAS_EXACT_STATS)
+#define PSQL_BM25S_STREAM_SCRATCH_BYTES 65536U
 
 static void
 psql_bm25s_write_u16_le(uint8_t *dst, uint16_t value)
@@ -235,6 +236,120 @@ psql_bm25s_serialized_flags(const psql_bm25s_index *index)
         flags |= PSQL_BM25S_FLAG_HAS_EXACT_STATS;
     }
     return flags;
+}
+
+static psql_bm25s_status
+psql_bm25s_stream_f32_array(
+    psql_bm25s_stream_write_cb write_cb,
+    void *write_ctx,
+    const float *values,
+    uint64_t count
+)
+{
+    uint8_t scratch[PSQL_BM25S_STREAM_SCRATCH_BYTES];
+    uint64_t pos = 0;
+
+    while (pos < count)
+    {
+        size_t i;
+        size_t chunk = (size_t) (count - pos);
+        psql_bm25s_status status;
+
+        if (chunk > sizeof(scratch) / sizeof(float))
+        {
+            chunk = sizeof(scratch) / sizeof(float);
+        }
+        for (i = 0; i < chunk; i++)
+        {
+            psql_bm25s_write_f32_le(
+                scratch + i * sizeof(float),
+                values[pos + i]
+            );
+        }
+        status = write_cb(write_ctx, scratch, chunk * sizeof(float));
+        if (status != PSQL_BM25S_OK)
+        {
+            return status;
+        }
+        pos += chunk;
+    }
+    return PSQL_BM25S_OK;
+}
+
+static psql_bm25s_status
+psql_bm25s_stream_u32_array(
+    psql_bm25s_stream_write_cb write_cb,
+    void *write_ctx,
+    const uint32_t *values,
+    uint64_t count
+)
+{
+    uint8_t scratch[PSQL_BM25S_STREAM_SCRATCH_BYTES];
+    uint64_t pos = 0;
+
+    while (pos < count)
+    {
+        size_t i;
+        size_t chunk = (size_t) (count - pos);
+        psql_bm25s_status status;
+
+        if (chunk > sizeof(scratch) / sizeof(uint32_t))
+        {
+            chunk = sizeof(scratch) / sizeof(uint32_t);
+        }
+        for (i = 0; i < chunk; i++)
+        {
+            psql_bm25s_write_u32_le(
+                scratch + i * sizeof(uint32_t),
+                values[pos + i]
+            );
+        }
+        status = write_cb(write_ctx, scratch, chunk * sizeof(uint32_t));
+        if (status != PSQL_BM25S_OK)
+        {
+            return status;
+        }
+        pos += chunk;
+    }
+    return PSQL_BM25S_OK;
+}
+
+static psql_bm25s_status
+psql_bm25s_stream_u64_array(
+    psql_bm25s_stream_write_cb write_cb,
+    void *write_ctx,
+    const uint64_t *values,
+    uint64_t count
+)
+{
+    uint8_t scratch[PSQL_BM25S_STREAM_SCRATCH_BYTES];
+    uint64_t pos = 0;
+
+    while (pos < count)
+    {
+        size_t i;
+        size_t chunk = (size_t) (count - pos);
+        psql_bm25s_status status;
+
+        if (chunk > sizeof(scratch) / sizeof(uint64_t))
+        {
+            chunk = sizeof(scratch) / sizeof(uint64_t);
+        }
+        for (i = 0; i < chunk; i++)
+        {
+            psql_bm25s_write_u64_le(
+                scratch + i * sizeof(uint64_t),
+                values[pos + i]
+            );
+        }
+        status = write_cb(write_ctx, scratch, chunk * sizeof(uint64_t));
+        if (status != PSQL_BM25S_OK)
+        {
+            return status;
+        }
+        pos += chunk;
+    }
+    return PSQL_BM25S_OK;
 }
 
 psql_bm25s_status
@@ -495,73 +610,80 @@ psql_bm25s_serialize_index_stream(
         return status;
     }
 
-    for (i = 0; i < index->data_len; i++)
+    status = psql_bm25s_stream_f32_array(
+        write_cb,
+        write_ctx,
+        index->data,
+        index->data_len
+    );
+    if (status != PSQL_BM25S_OK)
     {
-        psql_bm25s_write_f32_le(scratch, index->data[i]);
-        status = write_cb(write_ctx, scratch, sizeof(float));
-        if (status != PSQL_BM25S_OK)
-        {
-            return status;
-        }
+        return status;
     }
-    for (i = 0; i < index->data_len; i++)
+    status = psql_bm25s_stream_u32_array(
+        write_cb,
+        write_ctx,
+        index->indices,
+        index->data_len
+    );
+    if (status != PSQL_BM25S_OK)
     {
-        psql_bm25s_write_u32_le(scratch, index->indices[i]);
-        status = write_cb(write_ctx, scratch, sizeof(uint32_t));
-        if (status != PSQL_BM25S_OK)
-        {
-            return status;
-        }
+        return status;
     }
-    for (i = 0; i < index->vocab_size + 1; i++)
+    status = psql_bm25s_stream_u64_array(
+        write_cb,
+        write_ctx,
+        index->indptr,
+        (uint64_t) index->vocab_size + 1
+    );
+    if (status != PSQL_BM25S_OK)
     {
-        psql_bm25s_write_u64_le(scratch, index->indptr[i]);
-        status = write_cb(write_ctx, scratch, sizeof(uint64_t));
-        if (status != PSQL_BM25S_OK)
-        {
-            return status;
-        }
+        return status;
     }
     if ((flags & PSQL_BM25S_FLAG_HAS_EXACT_STATS) != 0)
     {
-        for (i = 0; i < index->data_len; i++)
+        status = psql_bm25s_stream_u32_array(
+            write_cb,
+            write_ctx,
+            index->term_frequencies,
+            index->data_len
+        );
+        if (status != PSQL_BM25S_OK)
         {
-            psql_bm25s_write_u32_le(scratch, index->term_frequencies[i]);
-            status = write_cb(write_ctx, scratch, sizeof(uint32_t));
-            if (status != PSQL_BM25S_OK)
-            {
-                return status;
-            }
+            return status;
         }
-        for (i = 0; i < index->num_docs; i++)
+        status = psql_bm25s_stream_u32_array(
+            write_cb,
+            write_ctx,
+            index->doc_lengths,
+            index->num_docs
+        );
+        if (status != PSQL_BM25S_OK)
         {
-            psql_bm25s_write_u32_le(scratch, index->doc_lengths[i]);
-            status = write_cb(write_ctx, scratch, sizeof(uint32_t));
-            if (status != PSQL_BM25S_OK)
-            {
-                return status;
-            }
+            return status;
         }
-        for (i = 0; i < index->vocab_size; i++)
+        status = psql_bm25s_stream_u32_array(
+            write_cb,
+            write_ctx,
+            index->doc_frequencies,
+            index->vocab_size
+        );
+        if (status != PSQL_BM25S_OK)
         {
-            psql_bm25s_write_u32_le(scratch, index->doc_frequencies[i]);
-            status = write_cb(write_ctx, scratch, sizeof(uint32_t));
-            if (status != PSQL_BM25S_OK)
-            {
-                return status;
-            }
+            return status;
         }
     }
     if (index->nonoccurrence != NULL)
     {
-        for (i = 0; i < index->vocab_size; i++)
+        status = psql_bm25s_stream_f32_array(
+            write_cb,
+            write_ctx,
+            index->nonoccurrence,
+            index->vocab_size
+        );
+        if (status != PSQL_BM25S_OK)
         {
-            psql_bm25s_write_f32_le(scratch, index->nonoccurrence[i]);
-            status = write_cb(write_ctx, scratch, sizeof(float));
-            if (status != PSQL_BM25S_OK)
-            {
-                return status;
-            }
+            return status;
         }
     }
     if (index->vocab != NULL)

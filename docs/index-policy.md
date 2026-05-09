@@ -212,45 +212,159 @@ Shared-preload parameters:
 
 | Parameter | Default | Meaning |
 | --- | --- | --- |
-| `auto_preload` | `0` | Best-effort shared-preload priority. `0` disables automatic preload. Positive values mark the index for background preload when `psql_bm25s` is loaded through `shared_preload_libraries` and `psql_bm25s.shared_generation_cache_size` is positive. Larger values are attempted first; equal values have no ordering guarantee. |
+| `auto_preload` | `0` | Best-effort shared-preload priority. `0` disables proactive background preload only. Positive values mark the index for background preload when `psql_bm25s` is loaded through `shared_preload_libraries` and `psql_bm25s.shared_generation_cache_size` is positive. Larger values are attempted first; equal values have no ordering guarantee. |
 
-`auto_preload` is independent of `consistency`: it controls immutable
-generation residency, not write/query freshness. If the shared-preload arena is
-disabled, full, or unavailable, marked indexes are skipped and ordinary lazy
-load behavior still applies.
+`auto_preload` is independent of `consistency`: it controls proactive immutable
+generation residency, not write/query freshness. In a shared-preload
+deployment, share-capable frontend queries require a shared generation. They
+wait for the background preloader for marked indexes, wait for an active shared
+publisher when one exists, or publish an unmarked first-use generation into a
+shared tier themselves. They only error when shared publication is not
+possible. This avoids one private copy per backend in large connection pools.
+Without shared-preload, ordinary lazy DSM/backend-local behavior still applies.
+The shared-preload resident registry is sized automatically from the configured
+arena, so there is no separate startup preload batch limit beyond arena
+admission.
 
 Global maintenance GUCs:
 
 | GUC | Default | Meaning |
 | --- | --- | --- |
 | `psql_bm25s.maintenance_worker_limit` | `1` | Extension-level worker cap, clamped to PostgreSQL `max_worker_processes`. |
-| `psql_bm25s.preload_timer_interval_ms` | `1000` | Shared-preload warmup interval; values below `1000` are clamped to one second. |
-| `psql_bm25s.auto_preload_drain_limit` | `128` | Maximum marked indexes a worker may preload in one warmup cycle. |
+| `psql_bm25s.preload_timer_interval_ms` | `1000` | Shared-preload warmup interval. Each warmup cycle drains all currently due marked indexes in priority order; values below `1000` are clamped to one second. |
 | `psql_bm25s.maintenance_timer_interval_ms` | `60000` | Rebuild/catch-up interval and no-preload touch cooldown; values below `1000` are clamped to one second. |
-| `psql_bm25s.maintenance_rebuild_memory_budget` | `32768MB` | Automatic rebuild memory admission budget. Workers use the standard in-memory builder when it fits, fall back to the compact in-memory builder, then to the spill builder, and skip with `reason=memory_budget` when no estimate fits. |
+| `psql_bm25s.maintenance_rebuild_memory_budget` | `32768MB` | Automatic rebuild memory admission budget. Workers use the standard in-memory builder only when its estimate has substantial headroom and the active payload is small enough for the in-memory path, fall back to compact for smaller medium payloads, then to the spill builder, and skip with `reason=memory_budget` when no estimate fits. |
 
 These GUCs are global `SIGHUP` settings. Configure them through PostgreSQL
 configuration and reload or restart the server; they are not per-index
 reloptions and are not meant to be adjusted per query session.
 
+Example service configuration:
+
+```conf
+shared_preload_libraries = 'psql_bm25s'
+psql_bm25s.shared_generation_cache_size = '64GB'
+psql_bm25s.maintenance_worker_limit = 1
+psql_bm25s.preload_timer_interval_ms = 1000
+psql_bm25s.maintenance_timer_interval_ms = 60000
+psql_bm25s.maintenance_rebuild_memory_budget = '32768MB'
+```
+
+Equivalent SQL configuration for a running cluster:
+
+```sql
+ALTER SYSTEM SET psql_bm25s.shared_generation_cache_size = '64GB';
+ALTER SYSTEM SET psql_bm25s.maintenance_worker_limit = '1';
+ALTER SYSTEM SET psql_bm25s.preload_timer_interval_ms = '1000';
+ALTER SYSTEM SET psql_bm25s.maintenance_timer_interval_ms = '60000';
+ALTER SYSTEM SET psql_bm25s.maintenance_rebuild_memory_budget = '32768MB';
+SELECT pg_reload_conf();
+```
+
+`shared_generation_cache_size` requires `shared_preload_libraries` and a
+server restart because the shared arena is allocated during postmaster startup.
+The other GUCs are reloadable, but a restart is often simpler when changing the
+shared-preload deployment shape.
+
+Indexes opt into proactive warmup with a reloption:
+
+```sql
+ALTER INDEX docs_bm25_idx SET (auto_preload = 1);
+```
+
+`auto_preload` changes residency priority only. It does not make an index
+fresher or change scoring. Rebuild eligibility still comes from stale/pending
+maintenance state plus the automatic builder admission rules below.
+
+## Automatic Builder Selection
+
 `maintenance_rebuild_memory_budget` deliberately prefers query stability over
-automatic convergence. Automatic maintenance now uses a three-step choice:
-admit the standard builder when `standard_estimated_bytes` fits, else admit the
-compact builder when `compact_estimated_bytes` fits, else admit the spill
-builder when `spill_estimated_bytes` fits. On very large indexes, a conservative
-budget can still cause every automatic rebuild attempt to be skipped with
-`reason=memory_budget`. That is expected behavior for the guard: resident stale
-generations can keep serving queries, but the index will not catch up until the
-budget is raised for the host or an operator runs a controlled maintenance
-window.
+automatic convergence. Automatic maintenance evaluates builders in this order:
+
+| Builder | Automatic admission condition | Operational intent |
+| --- | --- | --- |
+| `standard` | `standard_estimated_bytes <= budget_bytes * 0.60` and active payload is below the standard-builder payload cap. | Fast path for genuinely small indexes with large memory headroom. |
+| `compact` | Standard was rejected, `compact_estimated_bytes <= budget_bytes * 0.75`, and active payload is below the compact-builder payload cap. | Lower-memory in-memory path for smaller medium indexes. |
+| `spill` | Compact was rejected and `spill_estimated_bytes <= budget_bytes`. | Default safe path for large indexes; spills term entries to PostgreSQL temp files and streams publish. |
+| skip | Spill estimate also exceeds `budget_bytes`. | Keep the readable resident generation and report `reason=memory_budget`. |
+
+The standard and compact payload caps are hard-coded safety rails in addition
+to the budget headroom. They prevent large payloads from entering builders with
+known live-memory overlap or PostgreSQL single-allocation risk. The current
+code uses a standard-builder cap of `1GB` active payload and a compact-builder
+cap of `512MB` active payload. Larger payloads go directly to spill when the
+spill estimate fits.
+
+The estimates are coarse by design:
+
+| Estimate field | Formula | What it approximates |
+| --- | --- | --- |
+| `standard_estimated_bytes` | `active_payload_bytes * 6` | Raw docs, term stats, COO arrays, CSC arrays, serialized bytes, and allocator overhead. |
+| `compact_estimated_bytes` | `active_payload_bytes * 4` | Compact term entries plus final arrays and publish state. |
+| `spill_estimated_bytes` | `active_payload_bytes * 2` | Final arrays and streaming publish state after term entries move to PostgreSQL temp files. |
+
+The extra `40%` standard-builder and `25%` compact-builder budget headroom is
+intentional. Rebuild RSS includes allocator fragmentation, PostgreSQL executor
+state, shared-buffer effects, and resident shared-preload pressure that are
+not perfectly captured by the payload multipliers. If a host shows rebuild RSS
+too close to the configured budget, lower the budget or let the headroom push
+more work to spill.
+
+Automatic maintenance and explicit operator rebuilds differ in one important
+way. Automatic workers skip when no builder fits the budget. Explicit
+`CREATE INDEX` / `REINDEX` still builds because the operator asked for a
+controlled rebuild now; if no builder is admitted, it emits a `NOTICE` and uses
+the spill builder.
 
 The skip result includes `standard_estimated_bytes`,
 `compact_estimated_bytes`, `spill_estimated_bytes`, and `budget_bytes`; use
 those fields to decide whether the configured budget is intentionally
 protective or too low for the deployment. The spill builder is the automatic
 low-memory path: it spills term entries to PostgreSQL temp files and streams
-publish, leaving final CSC arrays and the shared-cache preload target as the
-main memory consumers.
+publish for both online maintenance and explicit rebuilds, leaving final CSC
+arrays and the shared-cache preload target as the main memory consumers.
+
+Inspect current state and the selected automatic builder with:
+
+```sql
+SELECT psql_bm25s_generation_cache_state('docs_bm25_idx'::regclass);
+```
+
+For a compact fleet view:
+
+```sql
+SELECT
+    n.nspname || '.' || c.relname AS index_name,
+    psql_bm25s_generation_cache_state(c.oid) AS state
+FROM pg_class c
+JOIN pg_namespace n ON n.oid = c.relnamespace
+JOIN pg_am am ON am.oid = c.relam
+WHERE am.amname = 'psql_bm25s'
+ORDER BY n.nspname, c.relname;
+```
+
+The state string includes `rebuild_builder`, `standard_estimated_bytes`,
+`compact_estimated_bytes`, `spill_estimated_bytes`, `rebuild_budget_bytes`,
+`payload_health`, `shared_preload_resident`, `active_background_workers`,
+`active_preload_workers`, and `active_index_maintenance_workers`.
+`active_maintenance_workers` is retained as a legacy alias for the shared
+background worker-slot count; it does not mean every active worker is currently
+rebuilding an index.
+Maintenance API results include the same builder name when a rebuild actually
+runs.
+
+Online publish distinguishes true stale data from heap-TID freshness debt.
+Concurrent `indexUnchanged` updates can advance pending counters without
+materialized delta text because the indexed terms did not change. After a full
+heap snapshot rebuild, that debt remains non-stale and is folded into a later
+base generation by the normal threshold instead of forcing immediate repeated
+full-table rebuilds under steady non-indexed-column update traffic.
+Eventual indexes treat oversized delta payloads the same way: if a changed text
+value is too large for the compact delta page format, the write contributes
+pending freshness debt and is folded into the next threshold-driven rebuild
+instead of making the resident generation stale immediately. Eager/realtime
+policies still mark such cases stale because they promise tighter refresh
+semantics.
 
 ## Maintenance APIs
 
@@ -284,8 +398,11 @@ staged generation maintenance: it builds the replacement payload from a normal
 MVCC heap snapshot, appends the new generation to the index relation, and then
 publishes with a small metapage switch. A crash before publish keeps the old
 generation active; a crash after publish sees a complete new generation. If
-concurrent writes arrive during the build, the published base is marked stale
-and the next worker round catches up.
+concurrent writes arrive during the build, online maintenance carries the
+append-only delta tail forward when it can map the records safely. The new base
+then remains non-stale and queries use the normal bounded overlay. If tail
+mapping is not safe, the published base is marked stale and a later full pass
+repairs it.
 
 ## Shared Generation Cache
 

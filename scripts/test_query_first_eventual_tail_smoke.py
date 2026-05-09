@@ -13,6 +13,7 @@ SCHEMA = 'bm25_eventual_tail_smoke'
 STALE_RESULT_RE = re.compile(
     r'stale=true, pending_writes=(\d+), pending_deletes=(\d+)'
 )
+TAIL_RESULT_RE = re.compile(r'tail_carried=true, tail_records=(\d+)')
 STATE_RE = re.compile(
     r'pending_writes=(\d+), pending_deletes=(\d+), '
     r'delta_records=(\d+).*stale=([tf])'
@@ -118,6 +119,13 @@ def setup_schema(args: argparse.Namespace) -> None:
 
         INSERT INTO {SCHEMA}.docs VALUES
             ({args.row_count + 1}, ARRAY['tail','initial','delta']);
+
+        SELECT public.psql_bm25s_index_try_maintain(
+            '{SCHEMA}.docs_bm25_idx'::regclass
+        );
+
+        INSERT INTO {SCHEMA}.docs VALUES
+            ({args.row_count + 2}, ARRAY['tail','trigger','delta']);
         ''',
     )
 
@@ -186,6 +194,13 @@ def stale_pending_count(result: str) -> int:
         return 0
     pending_writes, pending_deletes = map(int, match.groups())
     return pending_writes + pending_deletes
+
+
+def carried_tail_count(result: str) -> int:
+    match = TAIL_RESULT_RE.search(result)
+    if match is None:
+        return 0
+    return int(match.group(1))
 
 
 def maintain_until_clean(args: argparse.Namespace) -> str:
@@ -277,9 +292,15 @@ def main() -> None:
         maintenance = None
 
         stale_pending = stale_pending_count(first_result)
-        if stale_pending <= 0 and 'lock_busy' not in first_result:
+        carried_tail = carried_tail_count(first_result)
+        if (
+            inserted > 0 and
+            stale_pending <= 0 and
+            carried_tail <= 0 and
+            'lock_busy' not in first_result
+        ):
             raise AssertionError(
-                'staged publish did not mark concurrent delta as stale; '
+                'staged publish did not preserve concurrent delta tail; '
                 f'inserted_during_maintenance={inserted}, '
                 f'result={first_result}'
             )
@@ -295,7 +316,7 @@ def main() -> None:
         print(
             'query-first eventual tail/convergence smoke passed '
             f'(inserted={inserted}, stale_pending={stale_pending}, '
-            f'second="{second_result}")'
+            f'carried_tail={carried_tail}, second="{second_result}")'
         )
     finally:
         if maintenance is not None and maintenance.poll() is None:

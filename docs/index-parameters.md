@@ -101,6 +101,12 @@ accidental weakening of realtime semantics.
 | `query_overlay_max_bytes` | `16777216` | Maximum pending delta bytes that a query may merge inline under the eventual policy. `0` disables inline overlay. |
 | `query_overlay_timeout_ms` | `25` | Best-effort query overlay time budget. If overlay work exceeds the budget, the query returns the base-index result. |
 
+Query-time overlay is only used when the current generation records an
+append-only delta start block. Older on-disk storage layouts are not
+query-compatible in this test line; health checks mark them
+`unsupported_storage_layout` / `rebuild_required`, and the index must be
+rebuilt from the heap into the current append-only generation layout.
+
 ## Shared-Preload Parameters
 
 These parameters only affect optional shared-preload residency. They do not
@@ -108,42 +114,87 @@ change BM25 scoring or consistency semantics.
 
 | Parameter | Default | Meaning |
 | --- | --- | --- |
-| `auto_preload` | `0` | Best-effort automatic shared-preload priority. `0` disables automatic preload. Positive values mark the index for background preload when `shared_preload_libraries` includes `psql_bm25s` and `psql_bm25s.shared_generation_cache_size` is positive. Larger values are attempted first; equal values have no ordering guarantee. |
+| `auto_preload` | `0` | Best-effort automatic shared-preload priority. `0` disables background preload only. Positive values mark the index for background preload when `shared_preload_libraries` includes `psql_bm25s` and `psql_bm25s.shared_generation_cache_size` is positive. Larger values are attempted first; equal values have no ordering guarantee. When the shared-preload arena is configured, share-capable frontend queries require a shared generation: they wait for or create a shared-preload publication and only error if shared publication is not possible, instead of privately cold-loading one copy per backend. |
 
 Background maintenance is controlled by global GUCs, not per-index reloptions:
 
 | GUC | Default | Meaning |
 | --- | --- | --- |
 | `psql_bm25s.maintenance_worker_limit` | `1` | Extension-level background maintenance worker cap, clamped to PostgreSQL `max_worker_processes`. Each worker maintains at most one due index. |
-| `psql_bm25s.preload_timer_interval_ms` | `1000` | Shared-preload warmup interval. This is independent from maintenance throttling so startup can drain marked `auto_preload` indexes quickly. Values below `1000` are clamped to one second. |
-| `psql_bm25s.auto_preload_drain_limit` | `128` | Maximum marked indexes a worker may preload in one warmup cycle. `0` disables automatic draining. |
+| `psql_bm25s.preload_timer_interval_ms` | `1000` | Shared-preload warmup interval. This is independent from maintenance throttling so startup drains all currently due marked `auto_preload` indexes before rebuild catch-up. Values below `1000` are clamped to one second. |
 | `psql_bm25s.maintenance_timer_interval_ms` | `60000` | Background rebuild/catch-up interval. Without `shared_preload_libraries`, frontend touch wakeups use the same value as their cooldown. Values below `1000` are clamped to one second. |
-| `psql_bm25s.maintenance_rebuild_memory_budget` | `32768MB` | Automatic rebuild admission guard. A worker first admits the standard in-memory builder when its estimate fits, otherwise admits the compact in-memory builder, then the spill builder. If none fit, it skips with `reason=memory_budget` instead of forcing the host into swap. `0` disables the guard. |
+| `psql_bm25s.maintenance_rebuild_memory_budget` | `32768MB` | Automatic rebuild admission guard. A worker first admits the standard in-memory builder only when its estimate is comfortably below the budget and the active payload is small enough for the in-memory path, otherwise admits the compact in-memory builder for smaller medium payloads, then the spill builder. If none fit, it skips with `reason=memory_budget` instead of forcing the host into swap. `0` disables the guard. |
+
+The shared-preload resident registry is sized automatically from
+`psql_bm25s.shared_generation_cache_size`; it is not a separate preload count
+limit. The arena size remains the real admission control for large indexes.
+On Linux, the extension also gives the shared-preload arena a best-effort
+`MADV_HUGEPAGE` hint. Set
+`/sys/kernel/mm/transparent_hugepage/shmem_enabled=advise` if the deployment
+should let resident generations use shared transparent huge pages and reduce
+fresh-backend page-table fault cost.
 
 These are global `SIGHUP` GUCs. Configure them in PostgreSQL configuration and
 reload or restart the server; they are intentionally not per-index knobs.
 
+Example configuration for the recommended shared-preload deployment:
+
+```conf
+shared_preload_libraries = 'psql_bm25s'
+psql_bm25s.shared_generation_cache_size = '64GB'
+psql_bm25s.maintenance_worker_limit = 1
+psql_bm25s.preload_timer_interval_ms = 1000
+psql_bm25s.maintenance_timer_interval_ms = 60000
+psql_bm25s.maintenance_rebuild_memory_budget = '32768MB'
+```
+
+Mark hot indexes for proactive startup residency with:
+
+```sql
+ALTER INDEX docs_bm25_idx SET (auto_preload = 1);
+```
+
+`auto_preload` affects preload priority only. It does not change freshness,
+scoring, or the rebuild builder selection.
+
 The memory budget is a safety gate, not a guarantee that large indexes will be
 maintained automatically. The current automatic choices are:
 
-- standard in-memory rebuild when `standard_estimated_bytes <= budget_bytes`
-- compact in-memory rebuild when standard does not fit but
-  `compact_estimated_bytes <= budget_bytes`
-- spill rebuild when compact does not fit but
-  `spill_estimated_bytes <= budget_bytes`
-- skip with `reason=memory_budget` when none of the builders fit
+| Builder | Automatic condition | Notes |
+| --- | --- | --- |
+| `standard` | `standard_estimated_bytes <= budget_bytes * 0.60` and active payload is below the standard payload cap. | Fast path for genuinely small indexes with large headroom. |
+| `compact` | Standard was rejected, `compact_estimated_bytes <= budget_bytes * 0.75`, and active payload is below the compact payload cap. | Lower-memory in-memory path for smaller medium indexes. |
+| `spill` | Compact was rejected and `spill_estimated_bytes <= budget_bytes`. | Safe large-index path; spills term entries to PostgreSQL temp files and streams publish. |
+| skip | Spill estimate also exceeds `budget_bytes`. | Returns `reason=memory_budget` and leaves the readable resident generation in place. |
 
-The compact builder avoids keeping raw token documents and the full COO
-conversion path live at the same time, but it still keeps compact term entries,
-final CSC arrays, and serialized payload bytes around publish time. The spill
-builder writes compact `(term_id, doc_id, tf)` entries to PostgreSQL temporary
-files and streams the final serialized payload directly into the staged
-generation pages, so the full `index_bytes` copy is not allocated during online
-maintenance. With the default `32768MB` budget, PubMed/arXiv-sized indexes can
-be admitted when their spill estimate fits inside that budget; otherwise the
-worker still skips safely. This lets auto-preloaded stale generations stay
-resident and queryable without allowing a background rebuild to push the server
-into swap.
+The standard and compact payload caps are hard-coded safety rails. The current
+code uses a `1GB` active-payload cap for standard and a `512MB` cap for
+compact. Larger payloads go directly to spill when the spill estimate fits.
+
+The estimate fields use coarse multipliers over active payload bytes:
+
+| Estimate field | Formula |
+| --- | --- |
+| `standard_estimated_bytes` | `active_payload_bytes * 6` |
+| `compact_estimated_bytes` | `active_payload_bytes * 4` |
+| `spill_estimated_bytes` | `active_payload_bytes * 2` |
+
+The extra `40%` standard-builder and `25%` compact-builder budget headroom is
+intentional: rebuild RSS includes allocator fragmentation, PostgreSQL executor
+state, shared-buffer effects, and resident shared-preload pressure that are
+not perfectly captured by the coarse payload multipliers. The spill builder
+writes compact `(term_id, doc_id, tf)` entries to PostgreSQL temporary files
+and streams the final serialized payload directly into staged generation pages,
+so the full `index_bytes` copy is not allocated during online maintenance or
+explicit `CREATE INDEX` / `REINDEX` once a low-memory builder is selected.
+With the default `32768MB` budget, PubMed/arXiv-sized indexes are expected to
+use spill; if even the spill estimate exceeds the budget, automatic workers
+skip safely.
+
+Explicit `CREATE INDEX` / `REINDEX` uses the same estimates and headroom for
+builder choice, but it does not skip permanently when no builder fits. It emits
+a `NOTICE` and uses the spill builder because the operator explicitly requested
+a controlled rebuild.
 
 Use the `standard_estimated_bytes`, `compact_estimated_bytes`, and
 `spill_estimated_bytes` fields in a `psql_bm25s_index_try_maintain(...)` result
@@ -151,6 +202,12 @@ to size the setting. A budget below all estimates means automatic maintenance
 will not rebuild that index; choose a larger value only if the host has enough
 headroom after shared buffers, the shared generation arena, active query memory,
 and the operating system cache.
+
+The same fields are also visible through:
+
+```sql
+SELECT psql_bm25s_generation_cache_state('docs_bm25_idx'::regclass);
+```
 
 See [Index Policy](index-policy.md) for the operational behavior of these
 parameters, their policy-specific validity rules, and minimal scheduler

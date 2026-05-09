@@ -14,6 +14,7 @@ from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+MANY_INDEX_COUNT = 130
 
 
 def parse_args() -> argparse.Namespace:
@@ -111,7 +112,6 @@ def init_cluster(args: argparse.Namespace, pgdata: Path, port: int) -> None:
         )
         conf.write('psql_bm25s.maintenance_worker_limit = 1\n')
         conf.write("psql_bm25s.preload_timer_interval_ms = '1000ms'\n")
-        conf.write('psql_bm25s.auto_preload_drain_limit = 16\n')
         conf.write("psql_bm25s.maintenance_timer_interval_ms = '1000ms'\n")
 
     run([
@@ -221,7 +221,28 @@ def setup(args: argparse.Namespace, pgdata: Path, port: int) -> None:
 
         INSERT INTO docs_stale VALUES
             (2001, ARRAY['auto', 'preload', 'stale', 'delta']);
+
+        CREATE TABLE docs_many (
+            id int primary key,
+            tokens text[] not null
+        );
+        INSERT INTO docs_many
+        SELECT gs, ARRAY['auto', 'preload', 'many', gs::text]
+        FROM generate_series(1, 20) gs;
         ''',
+    )
+    psql(
+        args,
+        pgdata,
+        port,
+        '\n'.join(
+            f'''
+            CREATE INDEX docs_many_bm25_{i:03d}_idx
+                ON docs_many USING psql_bm25s (tokens)
+                WITH (auto_preload = 1);
+            '''
+            for i in range(MANY_INDEX_COUNT)
+        ),
     )
 
 
@@ -252,6 +273,16 @@ def state_value(cache_state: str, key: str) -> str:
 
 def resident(cache_state: str) -> bool:
     return state_value(cache_state, 'shared_preload_resident') == 'true'
+
+
+def shared_entries(cache_state: str) -> int:
+    return int(state_value(cache_state, 'shared_preload_entries'))
+
+
+def assert_worker_phase_counters_visible(cache_state: str) -> None:
+    state_value(cache_state, 'active_background_workers')
+    state_value(cache_state, 'active_preload_workers')
+    state_value(cache_state, 'active_index_maintenance_workers')
 
 
 def wait_for_auto_preload(
@@ -299,6 +330,28 @@ def wait_for_auto_preload(
     )
 
 
+def wait_for_many_preload(
+    args: argparse.Namespace,
+    pgdata: Path,
+    port: int,
+) -> str:
+    target = 3 + MANY_INDEX_COUNT
+    deadline = time.monotonic() + args.timeout
+    high = ''
+
+    while time.monotonic() < deadline:
+        high = state(args, pgdata, port, 'docs_high_bm25_idx')
+        if shared_entries(high) >= target:
+            assert_worker_phase_counters_visible(high)
+            return high
+        time.sleep(0.1)
+
+    raise AssertionError(
+        'auto_preload registry did not admit all marked indexes: '
+        f'target={target} state={high}'
+    )
+
+
 def main() -> None:
     args = parse_args()
     workdir = Path(tempfile.mkdtemp(
@@ -312,10 +365,12 @@ def main() -> None:
         init_cluster(args, pgdata, port)
         setup(args, pgdata, port)
         high, low, stale, cold = wait_for_auto_preload(args, pgdata, port)
+        many = wait_for_many_preload(args, pgdata, port)
         print('high_state=' + high)
         print('low_state=' + low)
         print('stale_state=' + stale)
         print('cold_state=' + cold)
+        print('many_state=' + many)
         print('shared preload auto_preload smoke passed')
     finally:
         stop_cluster(args, pgdata)

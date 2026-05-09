@@ -321,6 +321,10 @@ state, optional shared-preload arena counters, and whether that specific index
 is resident or currently loading in the shared-preload arena. Use it for
 debugging shared generation reuse and invalidation, not in latency-sensitive
 query paths.
+The shared-preload counters intentionally separate background worker slots from
+current phase: `active_background_workers` is the total worker-slot usage,
+while `active_preload_workers` and `active_index_maintenance_workers` show
+whether active workers are warming resident generations or rebuilding indexes.
 
 `psql_bm25s_generation_cache_clear()` clears backend-local cache state and
 best-effort volatile shared-generation descriptors, failure markers,
@@ -366,18 +370,24 @@ Indexes can also set `auto_preload = <priority>` as a reloption. The default
 priority is `0`, which disables automatic preload. Positive priorities are
 best-effort hints consumed by the shared-preload background worker; larger
 values are attempted first.
-Warmup uses `psql_bm25s.preload_timer_interval_ms`, drains multiple due
-indexes per cycle, and is intentionally independent from
+Warmup uses `psql_bm25s.preload_timer_interval_ms`, drains all currently due
+marked indexes per cycle, and is intentionally independent from
 `psql_bm25s.maintenance_timer_interval_ms` so rebuild throttling does not slow
 startup residency.
 Automatic rebuilds are separately guarded by
 `psql_bm25s.maintenance_rebuild_memory_budget`. Maintenance reports
 `builder=standard`, `builder=compact`, or `builder=spill` when a rebuild is
-admitted. If all estimates exceed the budget, maintenance reports
-`reason=memory_budget` with `standard_estimated_bytes`,
-`compact_estimated_bytes`, `spill_estimated_bytes`, and `budget_bytes`, then
-leaves the readable resident generation in place instead of risking swap
-pressure.
+admitted. Automatic workers choose `standard` only when
+`standard_estimated_bytes <= budget_bytes * 0.60` and the active payload is
+below the standard payload cap, choose `compact` only when
+`compact_estimated_bytes <= budget_bytes * 0.75` and the active payload is
+below the compact payload cap, and otherwise choose `spill` when
+`spill_estimated_bytes <= budget_bytes`. If even spill does not fit,
+maintenance reports `reason=memory_budget` with the estimate fields and leaves
+the readable resident generation in place instead of risking swap pressure.
+Explicit `CREATE INDEX` / `REINDEX` uses the same estimates for builder choice,
+but falls through to `spill` with a `NOTICE` because the operator asked for a
+controlled rebuild.
 
 See [Index Policy](index-policy.md) for consistency modes, maintenance
 behavior, and scheduler guidance.

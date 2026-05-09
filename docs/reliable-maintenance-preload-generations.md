@@ -34,9 +34,15 @@ Phase 1 keeps the current builder logic but adds hard safety checks.
    - The supervisor wakes at the lower of both intervals, but maintenance only
      runs when its own interval is due.
 
-2. Drain multiple due `auto_preload` indexes per preload cycle.
+2. Drain all due `auto_preload` indexes per preload cycle.
    - Startup warmup should not be limited to one index per minute.
-   - A bounded drain limit avoids a single worker looping forever.
+   - There is no separate preload batch-size setting; the worker walks all
+     currently due marked indexes in priority order and skips busy candidates.
+   - Equal-priority candidates are ordered by descending relation size, then OID,
+     so large hot indexes do not wait behind small indexes after restart.
+   - The resident registry is automatically sized from the shared-preload
+     arena, so the old fixed 128-entry ceiling no longer limits startup
+     warmup.
    - Preload remains best-effort and uses the same worker limit as maintenance.
 
 3. Add cheap payload health checks before payload allocation.
@@ -58,12 +64,13 @@ Phase 1 keeps the current builder logic but adds hard safety checks.
      `psql_bm25s.maintenance_rebuild_memory_budget`, skip maintenance with a
      clear `memory_budget` reason.
    - This prevents PubMed/arXiv-sized automatic rebuilds from pushing a 128 GB
-     host into swap while still allowing explicit operator action.
-   - This guard can also mean that automatic maintenance never rebuilds a very
-     large index under a conservative budget. That is intentional until the
-     lower-memory/spill builders exist: keep the readable resident generation
-     stable, report the skip reason clearly, and require an operator to raise
-     the budget or schedule a controlled rebuild.
+     host into swap.
+   - Automatic maintenance then chooses the standard, compact, or spill
+     builder by estimate. Standard requires `60%` budget headroom, compact
+     requires `75%` budget headroom, and only spill may use the full configured
+     envelope. If even the spill estimate exceeds the budget, it keeps the
+     readable resident generation stable and reports the skip reason clearly
+     instead of entering swap pressure.
 
 ## Phase 2: Reliable Generation Publish
 
@@ -83,13 +90,29 @@ algorithm intact.
    - Delta records appended before the switch belong to the old generation.
    - New writes after publish append after the new generation and are counted
      from the new `delta_start_blkno`.
-   - If concurrent writes occurred during build, publish the rebuilt base as
-     clean-but-stale and let the next maintenance round catch up.
+   - Query-time delta overlay is only enabled for append-only generations.
+     Older storage layouts are no longer query-compatible in this test line;
+     they are reported as `unsupported_storage_layout` and must be rebuilt from
+     the heap.
+   - If concurrent writes occurred during build and the previous active
+     generation is append-only-compatible, carry concrete delta records forward
+     to the new generation and keep the new base non-stale with a normal query
+     overlay.
+   - If the concurrent tail also contains unmaterialized `indexUnchanged`
+     updates or oversized eventual-mode text payloads, carry them as non-stale
+     freshness debt. They do not require an immediate full-table rebuild; the
+     normal rebuild threshold folds them into a later base generation.
+   - If the tail cannot be mapped safely because the previous generation is
+     corrupt or incompatible, publish the rebuilt base as stale and let a later
+     full maintenance pass repair it.
 
 4. Query behavior after a bad publish attempt.
    - If the current metapage points to a corrupt generation and no resident
      generation can be attached, query fails fast with a deterministic
      corruption error.
+   - If the metapage does not identify an append-only active generation, query
+     fails fast and background/manual maintenance rebuilds the index into the
+     current layout.
    - It must not segfault, block indefinitely, or cold-load an impossible
      payload.
 
@@ -115,27 +138,34 @@ Phase 3 reduces rebuild peak memory, then adds a spill path.
      the standard builder for exact layout and score parity.
    - It is lower-memory, not fully memory-bounded: compact entries, final CSC
      arrays, and serialized payload bytes still overlap near publish time.
-     Therefore a `32768MB` rebuild budget admits only indexes whose compact
-     estimate fits inside that budget.
+     Therefore automatic maintenance admits compact only when the compact
+     estimate fits within `75%` of the configured rebuild budget and the active
+     payload is below the compact-builder safety cap.
 
 2. Streaming serializer and staged writer.
-   - Implemented for online maintenance publish.
+   - Implemented for online maintenance publish and explicit
+     `CREATE INDEX` / `REINDEX` when the compact or spill builder is selected.
    - Serializes the finished BM25 index through a write callback directly into
      staged append-only generation pages.
    - Avoids allocating a complete `index_bytes` copy before publish.
 
 3. Spill builder.
    - Implemented as the automatic fallback after standard and compact estimates
-     exceed the rebuild memory budget.
+     exceed the rebuild memory budget, or when the active payload is too large
+     for those in-memory builders to stay below PostgreSQL's single-allocation
+     cap.
    - Writes compact `(term_id, doc_id, tf)` entries to PostgreSQL temporary
      files during heap scan.
    - Reads the temp entries through a rewindable term-entry reader to compute
      document frequencies and fill final CSC arrays.
-   - Uses streaming publish, so the full serialized payload is not copied in
-     memory before the metapage switch.
+   - Uses streaming publish, including explicit rebuilds, so the full
+     serialized payload is not copied in memory before the metapage switch.
    - This is the path intended for PubMed/arXiv-scale automatic maintenance
-     under a 32 GB class rebuild budget, assuming the final CSC arrays and
-     resident shared-cache target fit the host.
+     under a 32 GB class rebuild budget. Standard and compact are intentionally
+     conservative; PubMed/arXiv-sized indexes should normally show
+     `rebuild_builder=spill` in `psql_bm25s_generation_cache_state(...)`,
+     assuming the final CSC arrays and resident shared-cache target fit the
+     host.
 
 ## Validation Plan
 
@@ -148,6 +178,7 @@ Local validation:
 - run shared-preload maintenance smoke;
 - run compact maintenance builder smoke;
 - run spill maintenance builder smoke;
+- run query-first eventual delta-tail smoke;
 - run query-first eventual background/cancel smoke;
 - run replication lifecycle smoke if local primary/standby helpers are
   available.

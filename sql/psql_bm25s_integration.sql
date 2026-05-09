@@ -3998,7 +3998,7 @@ COPY (
         pending_deletes = 0 AND
         delta_records = 0 AND
         delta_bytes = 0 AND
-        stale AS eventual_large_delta_falls_back
+        NOT stale AS eventual_large_delta_is_freshness_debt
     FROM state
 ) TO STDOUT;
 

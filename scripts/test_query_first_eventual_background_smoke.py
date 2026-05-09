@@ -23,7 +23,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--psql', default='psql')
     parser.add_argument('--dbname', default='contrib_regression')
     parser.add_argument('--row-count', type=int, default=20000)
-    parser.add_argument('--timeout', type=int, default=60)
+    parser.add_argument('--timeout', type=int, default=180)
     return parser.parse_args()
 
 

@@ -3291,7 +3291,7 @@ COPY (
         'bm25_it.docs_ids_bm25_idx'::regclass
     )
 ) TO STDOUT;
-psql_bm25s_access_index(type=integer[], docs=5, bytes=280, pages=2, stale=false)
+psql_bm25s_access_index(type=integer[], docs=5, bytes=280, pages=2, stale=false, payload_health=ok, rebuild_required=false)
 COPY (
     SELECT substring(
         public.psql_bm25s_generation_cache_state(
@@ -4252,7 +4252,7 @@ COPY (
         pending_deletes = 0 AND
         delta_records = 0 AND
         delta_bytes = 0 AND
-        stale AS eventual_large_delta_falls_back
+        NOT stale AS eventual_large_delta_is_freshness_debt
     FROM state
 ) TO STDOUT;
 t
@@ -4373,7 +4373,7 @@ COPY (
         'bm25_it.docs_text_eventual_budget_bm25_idx'::regclass
     )
 ) TO STDOUT;
-psql_bm25s_access_index(type=text[], docs=4, bytes=296, pages=2, stale=false)
+psql_bm25s_access_index(type=text[], docs=4, bytes=296, pages=2, stale=false, payload_health=ok, rebuild_required=false)
 COPY (
     SELECT id
     FROM public.psql_bm25s_query(
@@ -4465,7 +4465,7 @@ COPY (
         'bm25_it.docs_text_exact_delete_budget_bm25_idx'::regclass
     )
 ) TO STDOUT;
-psql_bm25s_access_index(type=text[], docs=2, bytes=200, pages=2, stale=false)
+psql_bm25s_access_index(type=text[], docs=2, bytes=200, pages=2, stale=false, payload_health=ok, rebuild_required=false)
 CREATE TEMP TABLE docs_text_exact_delete_after AS
 SELECT d.id, h.score
 FROM public.psql_bm25s_query(
@@ -4565,7 +4565,7 @@ COPY (
         'bm25_it.docs_text_eventual_unchanged_bm25_idx'::regclass
     )
 ) TO STDOUT;
-psql_bm25s_access_index(type=text[], docs=2, bytes=175, pages=2, stale=false)
+psql_bm25s_access_index(type=text[], docs=2, bytes=175, pages=2, stale=false, payload_health=ok, rebuild_required=false)
 COPY (
     SELECT substring(
         public.psql_bm25s_generation_cache_state(
@@ -4625,7 +4625,7 @@ COPY (
         'bm25_it.docs_text_eventual_online_bm25_idx'::regclass
     )
 ) TO STDOUT;
-psql_bm25s_maintenance_result(maintained=true, reason=rebuilt, mode=online, docs=3, carried_delta_records=0, carried_pending_writes=0, carried_pending_deletes=0)
+psql_bm25s_maintenance_result(maintained=true, reason=rebuilt, mode=online, builder=standard, docs=3, stale=false, pending_writes=0, pending_deletes=0, tail_carried=false, tail_records=0, shared_preload_published=true)
 COPY (
     SELECT substring(
         public.psql_bm25s_generation_cache_state(
@@ -4640,7 +4640,7 @@ COPY (
         'bm25_it.docs_text_eventual_online_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_text_eventual_online_bm25_idx,text[],3,225,2,f,eventual,2,0,0,0,0,10,,,50000,16777216,25)
+(docs_text_eventual_online_bm25_idx,text[],3,225,4,f,eventual,2,0,0,0,0,10,,,50000,16777216,25)
 ALTER INDEX docs_text_eventual_online_bm25_idx
     SET (auto_rebuild_threshold = 1);
 INSERT INTO docs_text_eventual_online VALUES
@@ -4656,7 +4656,7 @@ COPY (
     FROM public.psql_bm25s_index_maintain_due(10)
     WHERE index_oid = 'bm25_it.docs_text_eventual_online_bm25_idx'::regclass
 ) TO STDOUT;
-docs_text_eventual_online_bm25_idx|psql_bm25s_maintenance_result(maintained=true, reason=rebuilt, mode=online, docs=4, carried_delta_records=0, carried_pending_writes=0, carried_pending_deletes=0)
+docs_text_eventual_online_bm25_idx|psql_bm25s_maintenance_result(maintained=true, reason=rebuilt, mode=online, builder=standard, docs=4, stale=false, pending_writes=0, pending_deletes=0, tail_carried=false, tail_records=0, shared_preload_published=true)
 COPY (
     SELECT substring(
         public.psql_bm25s_generation_cache_state(
@@ -4671,7 +4671,7 @@ COPY (
         'bm25_it.docs_text_eventual_online_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_text_eventual_online_bm25_idx,text[],4,273,2,f,eventual,3,0,0,0,0,1,,,50000,16777216,25)
+(docs_text_eventual_online_bm25_idx,text[],4,273,6,f,eventual,3,0,0,0,0,1,,,50000,16777216,25)
 SELECT *
 FROM public.psql_bm25s_query_ids(
     'bm25_it.docs_ids_auto_threshold_ratio_bm25_idx'::regclass,
