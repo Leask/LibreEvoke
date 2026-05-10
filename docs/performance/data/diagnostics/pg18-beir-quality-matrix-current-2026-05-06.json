@@ -1,7 +1,5 @@
 {
   "created_at": "2026-05-06 22:20:04",
-  "datasets_dir": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/beir_official",
-  "db_prefix": "psql_bm25s_pg18_matrix_",
   "metrics": [
     "ndcg@10",
     "map@100",
@@ -9,7 +7,7 @@
     "precision@10"
   ],
   "paths": [
-    "upstream_bm25s",
+    "python_reference_bm25s",
     "psql_bm25s_ids",
     "psql_bm25s_text",
     "pg_search",
@@ -79,7 +77,7 @@
         "tokens": 947471,
         "vocab_size": 22713
       },
-      "upstream_bm25s": {
+      "python_reference_bm25s": {
         "build_ms": 239.47716600378044,
         "evaluated_queries": 1406,
         "metric_query_counts": {
@@ -178,7 +176,7 @@
         "tokens": 318190131,
         "vocab_size": 3115002
       },
-      "upstream_bm25s": {
+      "python_reference_bm25s": {
         "build_ms": 131495.90962499497,
         "evaluated_queries": 1535,
         "metric_query_counts": {
@@ -277,7 +275,7 @@
         "tokens": 44857487,
         "vocab_size": 873200
       },
-      "upstream_bm25s": {
+      "python_reference_bm25s": {
         "build_ms": 12393.664667004487,
         "evaluated_queries": 13145,
         "metric_query_counts": {
@@ -376,7 +374,7 @@
         "tokens": 162336259,
         "vocab_size": 2744583
       },
-      "upstream_bm25s": {
+      "python_reference_bm25s": {
         "build_ms": 75730.07812499418,
         "evaluated_queries": 400,
         "metric_query_counts": {
@@ -475,7 +473,7 @@
         "tokens": 318184332,
         "vocab_size": 3115013
       },
-      "upstream_bm25s": {
+      "python_reference_bm25s": {
         "build_ms": 117801.81687499862,
         "evaluated_queries": 6666,
         "metric_query_counts": {
@@ -574,7 +572,7 @@
         "tokens": 5189073,
         "vocab_size": 59853
       },
-      "upstream_bm25s": {
+      "python_reference_bm25s": {
         "build_ms": 1355.3791659942362,
         "evaluated_queries": 648,
         "metric_query_counts": {
@@ -673,7 +671,7 @@
         "tokens": 169530288,
         "vocab_size": 2549160
       },
-      "upstream_bm25s": {
+      "python_reference_bm25s": {
         "build_ms": 72925.84508299478,
         "evaluated_queries": 7405,
         "metric_query_counts": {
@@ -772,7 +770,7 @@
         "tokens": 340859911,
         "vocab_size": 1431983
       },
-      "upstream_bm25s": {
+      "python_reference_bm25s": {
         "build_ms": 135852.6405839948,
         "evaluated_queries": 43,
         "metric_query_counts": {
@@ -871,7 +869,7 @@
         "tokens": 614081,
         "vocab_size": 19117
       },
-      "upstream_bm25s": {
+      "python_reference_bm25s": {
         "build_ms": 132.87066601333208,
         "evaluated_queries": 323,
         "metric_query_counts": {
@@ -970,7 +968,7 @@
         "tokens": 148249812,
         "vocab_size": 892745
       },
-      "upstream_bm25s": {
+      "python_reference_bm25s": {
         "build_ms": 54592.63091601315,
         "evaluated_queries": 3452,
         "metric_query_counts": {
@@ -1069,7 +1067,7 @@
         "tokens": 4202151,
         "vocab_size": 65377
       },
-      "upstream_bm25s": {
+      "python_reference_bm25s": {
         "build_ms": 3536.2369590147864,
         "evaluated_queries": 10000,
         "metric_query_counts": {
@@ -1168,7 +1166,7 @@
         "tokens": 3211248,
         "vocab_size": 58804
       },
-      "upstream_bm25s": {
+      "python_reference_bm25s": {
         "build_ms": 721.5229159919545,
         "evaluated_queries": 1000,
         "metric_query_counts": {
@@ -1267,7 +1265,7 @@
         "tokens": 812074,
         "vocab_size": 26559
       },
-      "upstream_bm25s": {
+      "python_reference_bm25s": {
         "build_ms": 181.30829100846313,
         "evaluated_queries": 300,
         "metric_query_counts": {
@@ -1366,7 +1364,7 @@
         "tokens": 20231413,
         "vocab_size": 174893
       },
-      "upstream_bm25s": {
+      "python_reference_bm25s": {
         "build_ms": 5288.052666990552,
         "evaluated_queries": 50,
         "metric_query_counts": {
@@ -1465,7 +1463,7 @@
         "tokens": 74180347,
         "vocab_size": 354228
       },
-      "upstream_bm25s": {
+      "python_reference_bm25s": {
         "build_ms": 16924.87625000649,
         "evaluated_queries": 49,
         "metric_query_counts": {

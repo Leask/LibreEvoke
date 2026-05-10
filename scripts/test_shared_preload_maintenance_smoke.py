@@ -26,7 +26,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         '--bindir',
-        default='/opt/homebrew/opt/postgresql@18/bin',
+        default=os.environ.get('PG_BINDIR', '/usr/bin'),
         help='PostgreSQL bin directory containing initdb, pg_ctl, and psql.',
     )
     parser.add_argument(

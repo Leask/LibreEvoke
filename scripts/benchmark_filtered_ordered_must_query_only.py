@@ -17,7 +17,7 @@ import psycopg
 from psycopg import conninfo, sql
 
 DEFAULT_DATASETS_DIR = Path(
-    '/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/beir_official'
+    os.environ.get('PSQL_BM25S_DATASETS_DIR', '/tmp/psql_bm25s_beir')
 )
 TOKEN_RE = re.compile(r'[A-Za-z0-9]+')
 STOPWORDS = frozenset({

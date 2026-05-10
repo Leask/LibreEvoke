@@ -97,7 +97,7 @@ def chunked(items: list[tuple], size: int) -> Iterable[list[tuple]]:
         yield items[start:start + size]
 
 
-def benchmark_upstream(
+def benchmark_python_reference(
     corpus_tokens: list[list[str]],
     query_tokens: list[list[str]],
 ) -> tuple[float, BenchmarkStats]:
@@ -298,7 +298,7 @@ def main() -> None:
     for tokens in query_tokens:
         query_ids.append([vocab[token] for token in tokens if token in vocab])
 
-    upstream_build_ms, upstream_stats = benchmark_upstream(
+    python_reference_build_ms, python_reference_stats = benchmark_python_reference(
         corpus_tokens=corpus_tokens,
         query_tokens=query_tokens,
     )
@@ -315,9 +315,9 @@ def main() -> None:
         'queries_total': len(query_tokens),
         'queries_measured': max(0, len(query_tokens) - WARMUP),
         'vocab_size': len(vocab),
-        'upstream_bm25s': {
-            'build_ms': upstream_build_ms,
-            'query': upstream_stats.__dict__,
+        'python_reference_bm25s': {
+            'build_ms': python_reference_build_ms,
+            'query': python_reference_stats.__dict__,
         },
         'psql_bm25s_text': {
             'build_ms': pg_results['text']['build_ms'],

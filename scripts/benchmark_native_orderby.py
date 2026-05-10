@@ -18,7 +18,7 @@ from benchmark_beir_official import (
     DEFAULT_DATASETS_DIR,
     PG_DSN,
     TOP_K,
-    benchmark_upstream,
+    benchmark_python_reference,
     dataset_stats,
     drop_database_if_exists,
     load_dataset,
@@ -294,7 +294,7 @@ def run_dataset(
             text_search = benchmark_text_search(cur, query_tokens, top_k)
             text_orderby = benchmark_text_orderby(cur, query_tokens, top_k)
 
-    upstream = benchmark_upstream(
+    python_reference = benchmark_python_reference(
         corpus_ids,
         corpus_tokenized.ids,
         query_ids,
@@ -303,7 +303,7 @@ def run_dataset(
     result = {
         'dataset': dataset,
         'stats': dataset_stats(corpus_tokenized, query_ids),
-        'upstream_bm25s_local': upstream,
+        'python_reference_bm25s_local': python_reference,
         'psql_bm25s_ids': {
             'build_ms': ids_build_ms,
             'build_bytes': ids_build_bytes,

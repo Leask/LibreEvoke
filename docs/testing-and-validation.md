@@ -63,7 +63,7 @@ Focused extension schema smoke:
 
 ```bash
 python3 scripts/test_extension_schema_smoke.py \
-    --psql /opt/homebrew/opt/postgresql@18/bin/psql
+    --psql /path/to/postgresql/bin/psql
 ```
 
 This script verifies fresh install and `0.2.0` to current-version upgrade when the
@@ -97,7 +97,7 @@ Focused generation cache lifecycle smoke:
 
 ```bash
 python3 scripts/test_generation_cache_smoke.py \
-    --psql /opt/homebrew/opt/postgresql@18/bin/psql \
+    --psql /path/to/postgresql/bin/psql \
     --dbname contrib_regression
 ```
 
@@ -111,7 +111,7 @@ Focused shared-preload generation cache smoke:
 
 ```bash
 python3 scripts/test_shared_preload_generation_cache.py \
-    --bindir /opt/homebrew/opt/postgresql@18/bin
+    --bindir /path/to/postgresql/bin
 ```
 
 This script starts a temporary PostgreSQL cluster with
@@ -124,7 +124,7 @@ Focused shared-preload automatic preload smoke:
 
 ```bash
 python3 scripts/test_shared_preload_auto_preload.py \
-    --bindir /opt/homebrew/opt/postgresql@18/bin
+    --bindir /path/to/postgresql/bin
 ```
 
 This script verifies the `auto_preload` reloption validation, priority order,
@@ -135,7 +135,7 @@ Focused shared-preload standby smoke:
 
 ```bash
 python3 scripts/test_shared_preload_standby_auto_preload.py \
-    --bindir /opt/homebrew/opt/postgresql@18/bin
+    --bindir /path/to/postgresql/bin
 ```
 
 This script starts a temporary primary/standby pair, verifies that the standby
@@ -163,7 +163,7 @@ Focused query-first eventual maintenance smoke:
 
 ```bash
 python3 scripts/test_query_first_eventual_tail_smoke.py \
-    --psql /opt/homebrew/opt/postgresql@18/bin/psql \
+    --psql /path/to/postgresql/bin/psql \
     --dbname contrib_regression
 ```
 
@@ -176,7 +176,7 @@ Focused cancellation smoke:
 
 ```bash
 python3 scripts/test_query_first_eventual_cancel_smoke.py \
-    --psql /opt/homebrew/opt/postgresql@18/bin/psql \
+    --psql /path/to/postgresql/bin/psql \
     --dbname contrib_regression
 ```
 
@@ -188,7 +188,7 @@ Focused self-triggered background maintenance smoke:
 
 ```bash
 python3 scripts/test_query_first_eventual_background_smoke.py \
-    --psql /opt/homebrew/opt/postgresql@18/bin/psql \
+    --psql /path/to/postgresql/bin/psql \
     --dbname contrib_regression
 ```
 
@@ -239,7 +239,7 @@ append-only generation is searchable.
 Benchmark tooling is also part of validation because maintenance policy
 is benchmark-backed.
 
-Important benchmark harnesses also live in `scripts/` in the main
+Important benchmark scripts also live in `scripts/` in the main
 repository. They cover automatic maintenance, churn benchmarks, policy
 sweeps, policy matrices, long-run profiles, and production-shaped trace
 profiles.
@@ -247,7 +247,7 @@ profiles.
 For query-first eventual backfill behavior, use:
 
 ```bash
-PSQL_BM25S_BENCH_DSN='dbname=postgres user=leask' \
+PSQL_BM25S_BENCH_DSN='dbname=postgres' \
 python3 scripts/benchmark_query_first_eventual_backfill.py \
     --output /tmp/psql_bm25s_eventual_backfill.json
 ```
@@ -255,10 +255,6 @@ python3 scripts/benchmark_query_first_eventual_backfill.py \
 This benchmark compares eager exact maintenance with query-first eventual
 maintenance while a non-indexed text column is backfilled and concurrent
 queries hit the indexed title-token column.
-
-Recent query-first eventual background-maintenance validation:
-
-- [`performance/reports/query-first-eventual-background-maintenance.md`](performance/reports/query-first-eventual-background-maintenance.md)
 
 ## Filtered Ranked SQL Validation Gate
 
@@ -307,11 +303,6 @@ Current benchmark summary:
 - all helper variants matched the explicit baseline exactly
 - all variants stayed sub-millisecond on the focused synthetic slice
 
-Report and raw data:
-
-- [`performance/reports/sql-field-helpers-benchmark.md`](performance/reports/sql-field-helpers-benchmark.md)
-- [`performance/data/diagnostics/sql-field-helpers-2026-03-26.json`](performance/data/diagnostics/sql-field-helpers-2026-03-26.json)
-
 ## Practical Rule
 
 For code changes:
@@ -322,4 +313,4 @@ For maintenance-path changes:
 
 - run unit and integration tests
 - run the dedicated smoke scripts
-- rerun the relevant benchmark slice
+- run the relevant benchmark slice again

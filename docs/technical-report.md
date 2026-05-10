@@ -4,19 +4,21 @@ Date: 2026-05-07
 
 ## Abstract
 
-`psql_bm25s` is a PostgreSQL extension for exact BM25-family lexical
-retrieval. The project is inspired by the `bm25s` technical report and
-its central observation: much of BM25 retrieval cost can be moved from
-query time to index time by eagerly computing per-term document
-contributions and storing them in sparse form. This project keeps that
+`psql_bm25s` is an independent PostgreSQL extension for exact
+BM25-family lexical retrieval. The project is inspired by the `bm25s`
+technical report and its central observation: much of BM25 retrieval
+cost can be moved from query time to index time by eagerly computing
+per-term document contributions and storing them in sparse form. This
+project keeps that
 core ranking contract where it matters most, then extends it into a
 database-native setting with native PostgreSQL index storage, SQL
 query surfaces, crash recovery, physical replication, and maintenance
-mechanisms for mutable workloads. This draft describes the algorithmic
-foundation inherited from `bm25s`, the PostgreSQL-specific design
-choices in `psql_bm25s`, and the main architectural enhancement over
-the original static-corpus model: a more maintainable storage and
-maintenance design for frequent `INSERT`, `UPDATE`, and `DELETE`. It
+mechanisms for mutable workloads. This report describes the algorithmic
+foundation drawn from the public BM25S formulation, the
+PostgreSQL-specific design choices in `psql_bm25s`, and the main
+architectural change relative to a static-corpus model: a more
+maintainable storage and maintenance design for frequent `INSERT`,
+`UPDATE`, and `DELETE`. It
 also describes the mainline fusion surfaces used by production search
 systems: multicolumn BM25 indexes, explicit multi-index score fusion,
 field-aware query surfaces, and SQL-level composition with external
@@ -213,7 +215,7 @@ B_{\Delta}(Q, D_a) \ge B_{\Delta}(Q, D_b)
 So the ordering is unchanged. This is why BM25L and BM25+ can remain
 exact while still using sparse differential storage.
 
-### 2.5 Complexity inherited from eager sparse scoring
+### 2.5 Complexity from eager sparse scoring
 
 In the current implementation, term counting inside one document sorts
 the document token IDs and collapses adjacent equal values. Therefore,
@@ -344,7 +346,8 @@ Responsibilities:
 - bounded and subset-aware collector paths for ordered scans
 - exact-score rescoring support for mutable maintenance
 
-This is the layer that stays closest to the `bm25s` retrieval model.
+This is the layer that stays closest to the eager sparse scoring
+retrieval model.
 
 ### 4.2 Stable binary storage
 
@@ -471,9 +474,9 @@ still lowers the source column to the same internal token-stream model.
 Raw-text search helpers exist for ergonomics, but the ranking core
 remains token- and corpus-statistics-driven.
 
-This separation was reinforced by the broader research notes: richer
-operator surfaces are useful, but the system still needs one explicit
-canonical retrieval contract.
+This separation is the design boundary: richer operator surfaces are
+useful, but the system still needs one explicit canonical retrieval
+contract.
 
 ### 5.3 SQL convenience surfaces
 
@@ -490,10 +493,10 @@ On top of the canonical path, the extension adds:
 These surfaces are designed so that convenience features do not replace
 the exact canonical path as the semantic center of the system.
 
-The emphasis on SQL-visible ranked scans and operator ergonomics was
-strengthened by studying mature PostgreSQL search systems. The project
-kept those ideas, but attached them to the native access-method path
-instead of a SQL- or planner-heavy retrieval core.
+SQL-visible ranked scans and operator ergonomics follow established
+PostgreSQL search-interface patterns. In `psql_bm25s`, those surfaces
+are attached to the native access-method path instead of a SQL- or
+planner-heavy retrieval core.
 
 ### 5.4 Fusion and hybrid SQL composition
 
@@ -601,10 +604,9 @@ So the design rule is:
 This is the main execution-design refinement that emerged after the
 initial mainline implementation.
 
-This was also the clearest practical lesson absorbed from studying
-mature search systems: the largest wins came from bounded collectors,
-earlier candidate narrowing, and query-shape-aware execution, not from
-changing the BM25 formulas themselves.
+The practical execution lesson is that the largest wins came from
+bounded collectors, earlier candidate narrowing, and query-shape-aware
+execution, not from changing the BM25 formulas themselves.
 
 This distinction explains a recurring benchmark pattern: the extension
 remains strong on larger or heavier workloads, while fixed database
@@ -612,8 +614,8 @@ overheads become more visible on lighter, very high-QPS workloads.
 
 ## 6. Mainline Enhancement: Maintainable Mutable Indexes
 
-The most important architectural enhancement over the original static
-`bm25s` storage model is mutable-workload maintenance.
+The most important architectural enhancement over a static eager sparse
+storage model is mutable-workload maintenance.
 
 ### 6.1 Problem
 
@@ -690,9 +692,9 @@ The concrete `CREATE INDEX ... WITH (...)` parameters are documented in
 [Index Parameters](index-parameters.md).
 
 The broader decision to make mutable behavior policy-bounded and
-explicitly database-facing was strengthened by the research notes,
-which highlighted that maintenance strategy and read performance cannot
-be treated as independent concerns.
+explicitly database-facing follows from the database constraint that
+maintenance strategy and read performance cannot be treated as
+independent concerns.
 
 ### 6.5 Exact base-plus-delta overlays
 
@@ -734,9 +736,9 @@ carried forward after the swap. Non-tail-compatible metapage changes still
 discard the staged payload. This keeps the long heap scan and BM25 build out of
 foreground query and write paths while preserving a valid previous base index.
 
-That operational emphasis was reinforced by studying mutable search
-indexes, which showed that operational systems need clear
-maintenance-state visibility rather than opaque background behavior.
+That operational emphasis follows from a database-facing maintenance
+model: operational systems need clear maintenance-state visibility
+rather than opaque background behavior.
 
 ### 6.7 Exactness of the mutable overlay design
 
@@ -917,7 +919,8 @@ external artifact managed outside the database.
 
 ## 8. Performance Model
 
-The project keeps the same general performance philosophy as `bm25s`:
+The project keeps a similar high-level performance philosophy to eager
+sparse BM25 retrieval:
 
 - do expensive scoring work ahead of query time where possible
 - keep the hot retrieval path in native code
@@ -942,16 +945,22 @@ Read performance remains the primary optimization target; maintenance is
 designed to be more flexible, but not at the expense of collapsing the
 exact read path.
 
-### 8.1 Current benchmark authority
+### 8.1 Current benchmark reference
 
-The current cross-engine benchmark authority is the refreshed PG18
+The current public cross-engine benchmark reference is the refreshed PG18
 `15 x 5` BEIR matrix published on `2026-04-02`. It compares:
 
-- upstream Python `bm25s`
+- Python reference implementation `bm25s`
 - `psql_bm25s ids`
 - `psql_bm25s text[]`
 - ParadeDB `pg_search`
 - TensorChord `vchord_bm25`
+
+Third-party engine names are included to identify the measured paths and
+make the benchmark reproducible. The numbers depend on the measured
+versions, configuration, hardware, workload, and query settings; they
+should not be read as general claims about those projects outside this
+specific benchmark scope.
 
 Run shape:
 
@@ -959,10 +968,10 @@ Run shape:
 - Google Cloud `us-east4-a`
 - `n2-standard-16`
 - PostgreSQL `18`
-- local uploaded dataset cache
+- uploaded dataset cache
 - `top_k = 1000`
 - base matrix: `2026-03-31` full `15 x 5`, one dataset-engine task per VM
-- refresh matrix: `2026-04-02` `psql_bm25s ids/text[]` rerun on the same
+- refresh matrix: `2026-04-02` `psql_bm25s ids/text[]` refresh run on the same
   GCP PG18 shape
 
 The public matrix is intentionally anchored to the pretokenized input
@@ -975,32 +984,29 @@ Scalar `text` and `varchar` source-column support is part of the
 extension design, but it is not the basis of the current cross-engine
 headline table.
 
-The rolled-up current matrix was checked against the paired raw archives
+The rolled-up current matrix was checked against the retained raw cells
 in:
 
-- `docs/performance/data/raw/pg18-beir-extension-matrix-2026-03-31/`
-- `docs/performance/data/raw/pg18-beir-psql-only-tantivy-2026-04-02/`
+- `docs/performance/data/raw/pg18-beir-current-matrix-2026-04-02/`
 
-The refreshed matrix keeps `45/75` upstream / `pg_search` /
-`vchord_bm25` cells from the stable `2026-03-31` PG18 run and replaces
-`30/75` `psql_bm25s` cells with the `2026-04-02` rerun. All `75/75`
-dataset-engine cells matched exactly on:
+The refreshed matrix keeps `45/75` Python reference implementation
+`bm25s` / `pg_search` / `vchord_bm25` cells from the stable `2026-03-31`
+PG18 run and replaces `30/75` `psql_bm25s` cells with the `2026-04-02`
+refresh run. All `75/75` dataset-engine cells matched exactly on:
 
 - `stats`
 - `build_ms`
 - `query.count`
 - `query.qps`
 
-This matrix is now the project's authoritative database-engine
-comparison. Older same-machine localhost engine-comparison raw files
-were removed from the working tree once this PG18 matrix became the
-default reference.
+This matrix is the current public benchmark reference for this
+repository.
 
 ### 8.2 Current PG18 cross-engine matrix
 
 Current query-throughput matrix, with dataset size and QPS:
 
-| Dataset | Docs | Queries | upstream `bm25s` QPS | `psql_bm25s ids` QPS | `psql_bm25s text[]` QPS | `pg_search` QPS | `vchord_bm25` QPS |
+| Dataset | Docs | Queries | Python reference implementation `bm25s` QPS | `psql_bm25s ids` QPS | `psql_bm25s text[]` QPS | `pg_search` QPS | `vchord_bm25` QPS |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `arguana` | 8,674 | 1,406 | 1158.34 | 1402.63 | 1112.01 | 115.94 | 78.77 |
 | `climate-fever` | 5,416,593 | 1,535 | 3.04 | 57.78 | 50.75 | 2.84 | 5.25 |
@@ -1024,15 +1030,12 @@ Scale-versus-throughput view:
 
 Summary readout:
 
-- `psql_bm25s ids` beat upstream on `12/15` datasets and had the
-  strongest median query-throughput ratio at `3.97x`.
-- `psql_bm25s text[]` also beat upstream on `11/15` datasets, with a
-  `3.93x` median ratio and a higher build cost than `ids`.
-- `pg_search` beat upstream on `3/15` datasets and had the weakest
-  suite median at `0.17x`.
-- `vchord_bm25` beat upstream on `7/15` datasets and materially
-  outperformed `pg_search`, but still trailed both `psql_bm25s` paths
-  on median throughput.
+- Median query-throughput ratios versus Python reference implementation `bm25s` are
+  `3.97x` for `psql_bm25s ids`, `3.93x` for `psql_bm25s text[]`,
+  `0.54x` for `vchord_bm25`, and `0.17x` for `pg_search`.
+- Dataset counts at or above Python reference implementation `bm25s` are `12/15` for
+  `psql_bm25s ids`, `11/15` for `psql_bm25s text[]`, `7/15` for
+  `vchord_bm25`, and `3/15` for `pg_search`.
 
 Index construction should be read alongside query throughput, because
 the build side determines how expensive bulk loads, refreshes, and
@@ -1041,7 +1044,7 @@ time only; it excludes query execution and orchestration overhead.
 
 Current build-time matrix:
 
-| Dataset | Docs | Queries | upstream `bm25s` build | `psql_bm25s ids` build | `psql_bm25s text[]` build | `pg_search` build | `vchord_bm25` build |
+| Dataset | Docs | Queries | Python reference implementation `bm25s` build | `psql_bm25s ids` build | `psql_bm25s text[]` build | `pg_search` build | `vchord_bm25` build |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `nfcorpus` | 3,633 | 3,237 | 167ms | 82ms | 113ms | 254ms | 326ms |
 | `scifact` | 5,183 | 1,109 | 224ms | 99ms | 150ms | 326ms | 449ms |
@@ -1065,20 +1068,22 @@ Scale-versus-build-time view:
 
 Build-side readout:
 
-- `psql_bm25s ids` was faster than upstream on `15/15` datasets and had
-  the strongest build-side median ratio at `0.34x` of upstream.
-- `psql_bm25s text[]` was also faster than upstream on `15/15`
-  datasets, with a `0.56x` median build ratio.
-- `pg_search` beat upstream on `12/15` datasets and remained
-  competitive on build time, even though it lagged badly on query
-  throughput.
-- `vchord_bm25` beat upstream on `7/15` datasets. Its build profile was
-  mixed overall and drifted back toward or above upstream on several
-  larger datasets.
+- Median per-dataset build-time ratios versus Python reference
+  implementation `bm25s` are `0.34x` for `psql_bm25s ids` and `0.56x`
+  for `psql_bm25s text[]`.
+- Total build-time ratios versus Python reference implementation
+  `bm25s` are `0.31x` for `psql_bm25s ids` and `0.52x` for
+  `psql_bm25s text[]`.
+- Dataset counts at or below Python reference build time are `15/15` for
+  `psql_bm25s ids`, `15/15` for `psql_bm25s text[]`, `12/15` for
+  `pg_search`, and `7/15` for `vchord_bm25`.
+- Build-time, query-throughput, and the index-size matrix in the
+  performance reference should be read together because each path makes
+  a different operational trade-off.
 
 Total build-time summary:
 
-- upstream Python `bm25s`: `848046.35 ms`
+- Python reference implementation `bm25s`: `848046.35 ms`
 - `psql_bm25s ids`: `262955.79 ms`
 - `psql_bm25s text[]`: `443975.35 ms`
 - `pg_search`: `356944.25 ms`
@@ -1086,7 +1091,7 @@ Total build-time summary:
 
 Current relevance-quality matrix:
 
-The quality matrix is a local PG18 relevance run over the same 15 BEIR
+The quality matrix is a PG18 relevance validation run over the same 15 BEIR
 datasets. It measures `NDCG@10`, `MAP@100`, `Recall@100`, and
 `Precision@10` with `top_k = 100`.
 
@@ -1094,9 +1099,9 @@ This table uses qrels-bearing queries only. That means the evaluated
 query count can be smaller than the full query count shown in the QPS
 table.
 
-The local machine had all five comparison engines available for this
-relevance run: upstream Python `bm25s`, `psql_bm25s ids`,
-`psql_bm25s text[]`, `pg_search`, and `vchord_bm25`.
+All five comparison engines were available for this relevance validation
+run: Python reference implementation `bm25s`, `psql_bm25s ids`, `psql_bm25s text[]`,
+`pg_search`, and `vchord_bm25`.
 
 The primary chart is an absolute-score heatmap rather than a
 dataset-scale line chart. Each cell is the metric value for one engine
@@ -1117,13 +1122,14 @@ Quality readout:
   PostgreSQL paths in this run. Their largest absolute metric
   difference from the Python reference implementation is below
   `0.0030`, while their engineering cost profile is covered by the QPS,
-  build-time, and index-size matrices.
+  build-time, and index-size data in the performance reference.
 - `pg_search` and `vchord_bm25` are also competitive on relevance in
-  this local quality run, but they have different throughput and
+  this quality validation run, but they have different throughput and
   storage trade-offs in the main performance matrix.
 - These quality metrics do not replace the QPS, build-time, or
-  index-size matrices. They only show that the compared engines are
-  retrieving similarly relevant top-100 candidates under the BEIR qrels.
+  index-size data in the performance reference. They only show that the
+  compared engines are retrieving similarly relevant top-100 candidates
+  under the BEIR qrels.
 
 ## 9. Current Limitations
 
@@ -1143,16 +1149,17 @@ The present design still has boundaries.
 - Hybrid BM25/vector retrieval is a SQL composition pattern. Dense
   vector indexing is intentionally delegated to vector extensions such
   as pgvector or VectorChord.
-- Large-query-set upstream runs can dominate total benchmark wall-clock
-  even after the PostgreSQL engines have already completed.
+- Large-query-set Python reference implementation runs can dominate
+  total benchmark wall-clock even after the PostgreSQL engines have
+  already completed.
 
 ## 10. Conclusion
 
 `psql_bm25s` should be understood as a PostgreSQL-native extension that
-inherits the most important retrieval insight from `bm25s` and then
-extends it for database reality.
+implements BM25-family eager sparse retrieval in a PostgreSQL-native
+access method.
 
-The inherited idea is:
+The key retrieval idea is:
 
 - eager sparse scoring with exact BM25-family semantics
 
@@ -1161,33 +1168,22 @@ The main project-specific contribution is:
 - turning that retrieval model into a durable, replicated,
   SQL-addressable, and more maintainable PostgreSQL index
 
-In that sense, `psql_bm25s` is not merely a wrapper around `bm25s`.
-It is a database-oriented system design that preserves the BM25
+`psql_bm25s` is not a wrapper around `bm25s`, and this repository does
+not vendor or copy source code from the Python reference implementation
+`bm25s`. It is a database-oriented system design that preserves the BM25
 contract while adding the storage, maintenance, and operational
 properties that a PostgreSQL extension must have.
 
-## 11. Other Engineering Research
+## 11. Related Work and Benchmark Scope
 
-This report keeps the main technical narrative focused on the project's
+This report keeps the main technical narrative focused on this project's
 retrieval model, storage design, maintenance strategy, fusion surfaces,
-and measured benchmark position. The implementation was still informed
-by careful reading of other strong open-source systems.
+and measured benchmark position.
 
-We are grateful to the maintainers and contributors of these open-source
-projects. Their public designs, implementations, benchmarks, and
-documentation helped sharpen this project's thinking, and they provided
-substantial practical inspiration for many details in API design,
-execution-path shaping, maintenance visibility, hybrid retrieval
-composition, and performance optimization.
-
-In particular, the project studied
-[VectorChord-BM25](https://github.com/tensorchord/VectorChord-bm25),
-[ParadeDB](https://github.com/paradedb/paradedb), and
-[ParadeDB's Tantivy fork](https://github.com/paradedb/tantivy). The
-useful outcome was not a feature-by-feature comparison table. It was a
-set of engineering lessons around bounded collectors, candidate
-narrowing, mutable-index maintenance, SQL ergonomics, and hybrid
-retrieval composition.
+The technical foundation is the BM25S retrieval formulation described in
+the references below. Other PostgreSQL search extensions appear in this
+report as public benchmark comparison targets where direct measurements
+are useful for understanding `psql_bm25s` in context.
 
 ## 12. References
 

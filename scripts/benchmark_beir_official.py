@@ -423,7 +423,7 @@ def result_is_success(result: dict[str, Any]) -> bool:
     return 'error' not in result
 
 
-def benchmark_upstream(
+def benchmark_python_reference(
     corpus_ids: list[str],
     corpus_tokenized: Any,
     query_ids: list[list[int]],
@@ -776,7 +776,7 @@ def run_dataset(
     datasets_dir: Path,
     top_k: int,
     reuse_db: bool,
-    skip_upstream: bool,
+    skip_python_reference: bool,
 ) -> dict[str, Any]:
     corpus_ids, corpus_texts, query_texts = load_dataset(dataset, datasets_dir)
     corpus_tokenized, query_ids, vocab_by_id = tokenize_dataset(
@@ -797,8 +797,8 @@ def run_dataset(
             top_k,
             reuse_db,
         )
-    if not skip_upstream:
-        result['upstream_bm25s'] = benchmark_upstream(
+    if not skip_python_reference:
+        result['python_reference_bm25s'] = benchmark_python_reference(
             corpus_ids,
             corpus_tokenized,
             query_ids,
@@ -831,7 +831,7 @@ def run_dataset_with_retries(
     datasets_dir: Path,
     top_k: int,
     reuse_db: bool,
-    skip_upstream: bool,
+    skip_python_reference: bool,
     retry_failures: int,
 ) -> dict[str, Any]:
     max_attempts = retry_failures + 1
@@ -843,7 +843,7 @@ def run_dataset_with_retries(
                 datasets_dir,
                 top_k,
                 reuse_db,
-                skip_upstream,
+                skip_python_reference,
             )
             if attempt > 1:
                 result['retry_attempts'] = attempt - 1
@@ -862,7 +862,7 @@ def run_dataset_with_retries(
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description='Benchmark official upstream BEIR datasets.'
+        description='Benchmark official BEIR datasets.'
     )
     parser.add_argument(
         '--datasets',
@@ -877,7 +877,7 @@ def parse_args() -> argparse.Namespace:
         choices=['ids', 'text', 'both', 'none'],
         help=(
             'Benchmark ids only, text only, both ids and text, '
-            'or none for upstream-only.'
+            'or none for Python-reference-only.'
         ),
     )
     parser.add_argument(
@@ -914,9 +914,9 @@ def parse_args() -> argparse.Namespace:
         help='Reuse loaded benchmark databases when they already exist.',
     )
     parser.add_argument(
-        '--skip-upstream',
+        '--skip-python-reference',
         action='store_true',
-        help='Skip the local upstream bm25s rerun and compare only to official QPS.',
+        help='Skip the local Python reference implementation run and compare only to official QPS.',
     )
     parser.add_argument(
         '--retry-failures',
@@ -963,7 +963,7 @@ def main() -> int:
                 args.datasets_dir,
                 args.top_k,
                 args.reuse_db,
-                args.skip_upstream,
+                args.skip_python_reference,
                 args.retry_failures,
             )
             payload['results'][dataset]['wall_time_s'] = (

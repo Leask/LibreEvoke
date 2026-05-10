@@ -22,7 +22,7 @@ def parse_args() -> argparse.Namespace:
         '--dsn',
         default=os.environ.get(
             'PSQL_BM25S_BENCH_DSN',
-            'dbname=postgres user=leask',
+            'dbname=postgres',
         ),
         help='Connection string used to inspect pg_stat_activity.',
     )
