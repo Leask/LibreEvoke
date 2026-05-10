@@ -717,3 +717,46 @@ sae_weight = 0.10
 
 This is promising enough to continue the vectorless `BM25 + SAE` experiment,
 but not enough to remove dense vector retrieval from the production design.
+
+## Unified BM25 + SAE Sparse Index Prototype
+
+The next-stage single-index design is recorded in
+`unified-sparse-impact-index-design.md`.
+
+The new offline prototype is:
+
+```text
+scripts/research_sae_unified_sparse_eval.py
+scripts/research_sae_unified_sql_sidecar.py
+```
+
+It is different from the earlier hybrid evaluator. Instead of computing
+separate BM25 and SAE top-k lists and fusing them afterward, it builds one
+shared sparse postings space:
+
+```text
+BM25 term impact postings
+SAE latent impact postings
+```
+
+Each query scans the unified postings space once, accumulates per-source raw
+scores, normalizes source scores for the query, and ranks the weighted
+combination.
+
+Current SciFact result for `BM25 + SAE` with the Snowflake `8192/32` SAE:
+
+- BM25 dimensions: `9889`
+- BM25 postings: `49797`
+- SAE dimensions: `1362`
+- SAE postings: `12800`
+- total dimensions: `11251`
+- total postings: `62597`
+- best current vectorless weights: `bm25_weight=1.0`, `sae_weight=1.0`
+- `Recall@20`: `0.975`
+- `Recall@100`: `0.975`
+- `MRR@20`: `0.9297`
+
+This validates the single-index direction well enough to build a SQL sidecar
+unified postings table, which is now implemented and parity-checked against
+the Python scorer. It still does not justify removing dense vector retrieval
+from production until larger SciDocs/arxiv evaluations pass.
