@@ -141,31 +141,117 @@ MRR@100: 0.6293
 This confirms that the unified sparse query shape can be expressed as one SQL
 request over a single postings table.
 
+## Dense Gap Analysis
+
+The gap analysis script is:
+
+```text
+scripts/research_sae_gap_analysis.py
+```
+
+It compares dense, BM25, SAE, and unified `BM25 + SAE` query by query. On the
+SciDocs 2k slice:
+
+```text
+dense unique relevant hits over unified@20: 40
+unified unique relevant hits over dense@20: 25
+dense unique relevant hits over BM25@20: 64
+unified unique relevant hits over BM25@20: 34
+SAE unique relevant hits over BM25@20: 46
+```
+
+This means dense is still stronger, but not one-directionally dominant.
+Unified sparse retrieval finds relevant documents that dense misses, and SAE
+is clearly adding non-lexical recall beyond BM25.
+
+Dense-only examples tend to be semantic-neighbor cases rather than exact term
+matches. In the top dense-over-unified examples, the mean query/document
+lexical overlap was only `0.323`. Representative examples include:
+
+- `3D ActionSLAM: wearable person tracking in multi-floor environments`
+  matching `SignalSLAM: Simultaneous localization and mapping with mixed WiFi,
+  Bluetooth, LTE and magnetic signals`.
+- `Calcium hydroxylapatite for jawline rejuvenation` matching filler-related
+  vascular occlusion treatment literature with low direct token overlap.
+- `DeepMem: Learning Graph Neural Network Models for Fast and Robust Memory
+  Forensic Analysis` matching broader graph/structured-data representation
+  papers.
+
+These are exactly the cases where SAE-over-dense needs better semantic
+coverage or a larger active-dimension budget.
+
+## Active Dimension Scaling
+
+The first larger run used `active_dims=32`. To test whether SAE quality is
+capacity-limited, the same SciDocs data was rerun with `active_dims=64` and
+`active_dims=128`.
+
+Single-source SAE:
+
+| active dims | SAE postings | unique dims | Recall@20 | Recall@100 | MRR@20 |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| `32` | `64000` | `1461` | `0.4440` | `0.6400` | `0.5664` |
+| `64` | `128000` | `2401` | `0.4790` | `0.6425` | `0.6242` |
+| `128` | `256000` | `3634` | `0.4990` | `0.6570` | `0.6443` |
+
+Unified `BM25 + SAE` best observed configurations:
+
+| active dims | SAE weight | total postings | Recall@20 | Recall@100 | MRR@20 |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| `32` | `1.0` | `271188` | `0.4885` | `0.6470` | `0.6280` |
+| `64` | `1.5` | `335188` | `0.5035` | `0.6775` | `0.6654` |
+| `128` | `1.5` | `463188` | `0.5280` | `0.6750` | `0.6629` |
+
+For comparison, dense vector retrieval on the same sample:
+
+```text
+Recall@20: 0.5195
+Recall@100: 0.6740
+MRR@20: 0.6544
+```
+
+The `active_dims=128, sae_weight=1.5` unified sparse run exceeded dense on
+`Recall@20`, `Recall@100`, and `MRR@20` in this SciDocs slice. SQL sidecar
+parity also held for this configuration with `0` ranking diffs over `100`
+queries.
+
+The cost is clear: SAE postings double with each active-dimension step. The
+`128` profile is promising for quality, while `64` may be a better first
+systems target because it nearly matches or exceeds dense with half the SAE
+postings of `128`.
+
 ## Interpretation
 
-The larger validation is positive but more grounded than the SciFact result:
+The larger validation is now stronger than the first pass suggested:
 
 - `BM25 + SAE` improves BM25 substantially on SciDocs.
-- `BM25 + SAE` does not yet fully replace dense vector retrieval.
+- `BM25 + SAE` can match or exceed dense on this SciDocs slice when the SAE
+  active-dimension budget is increased.
 - SAE adds semantically useful signal because it has low overlap with BM25.
-- `sae_weight=1.0` is a stable vectorless default across both SciFact and
-  SciDocs.
+- `sae_weight=1.0` is a stable conservative default, but `1.5` is better for
+  the higher-density SAE profiles tested here.
 
-The conclusion is not "drop vector now." The conclusion is:
+The conclusion is still not "drop vector now." The conclusion is:
 
 > The single sparse engine is promising enough to move from research scripts to
-> a more realistic SQL/database prototype, but it needs field-aware BM25 and
-> larger arxiv-style evaluation before native C index work.
+> a more realistic SQL/database prototype. The next research work should focus
+> on field-aware BM25, active-dimension cost/quality tradeoffs, and larger
+> arxiv-style evaluation before native C index work.
 
 ## Next Step
 
-Add field-aware lexical dimensions:
+The most valuable next experiments are:
 
-```text
-bm25:title:<term>
-bm25:abstract:<term>
-sae:<latent_id>
-```
+1. Add field-aware lexical dimensions:
 
-Then rerun SciDocs and arxiv. Field-aware BM25 should improve the lexical side
-without changing the unified physical index idea.
+   ```text
+   bm25:title:<term>
+   bm25:abstract:<term>
+   sae:<latent_id>
+   ```
+
+2. Test `active_dims=64` as the likely systems profile and `active_dims=128`
+   as the quality profile.
+3. Rerun on arxiv with realistic semantic queries.
+4. Evaluate larger training data and `input_dim=768` before deciding whether
+   the 256-dimensional truncation is limiting SAE quality.

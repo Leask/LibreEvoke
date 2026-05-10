@@ -788,3 +788,38 @@ The SQL sidecar matched the Python unified scorer with `0` ranking diffs over
 BM25, but dense vector retrieval is still stronger on harder semantic data.
 The next useful improvement is field-aware BM25 dimensions before moving toward
 native C index work.
+
+Follow-up gap analysis and active-dimension scaling refined that conclusion:
+
+- dense still finds more unique relevant hits than unified sparse at top 20,
+  but unified sparse also finds relevant hits that dense misses;
+- dense-over-unified examples often have low query/document lexical overlap,
+  which is the failure mode SAE should target;
+- increasing SAE active dimensions from `32` to `64` and `128` substantially
+  improves retrieval quality.
+
+SciDocs active-dimension scaling:
+
+| profile | Recall@20 | Recall@100 | MRR@20 | total postings |
+| --- | ---: | ---: | ---: | ---: |
+| `BM25 + SAE32` | `0.4885` | `0.6470` | `0.6280` | `271188` |
+| `BM25 + SAE64` | `0.5035` | `0.6775` | `0.6654` | `335188` |
+| `BM25 + SAE128` | `0.5280` | `0.6750` | `0.6629` | `463188` |
+| `dense` | `0.5195` | `0.6740` | `0.6544` | vector index |
+
+This means SAE can still improve materially. The likely next default profiles
+are:
+
+```text
+systems profile: active_dims=64, sae_weight=1.5
+quality profile: active_dims=128, sae_weight=1.5
+```
+
+The next research priority is no longer "does SAE work at all"; it is the
+quality/cost frontier:
+
+1. field-aware lexical dimensions;
+2. active-dimension cost model;
+3. arxiv-style semantic evaluation;
+4. testing whether full `768`-dimensional Snowflake input improves SAE enough
+   to justify the extra model size.

@@ -447,12 +447,35 @@ stronger on SciDocs. This is the right warning: unified `BM25 + SAE` is
 clearly better than BM25, but it is not ready to replace dense vector search
 without more model and field-aware lexical work.
 
+Follow-up analysis changed the quality/cost picture. Increasing SAE
+`active_dims` improves the semantic sparse signal substantially:
+
+| active dims | SAE weight | total postings | Recall@20 | Recall@100 | MRR@20 |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| `32` | `1.0` | `271188` | `0.4885` | `0.6470` | `0.6280` |
+| `64` | `1.5` | `335188` | `0.5035` | `0.6775` | `0.6654` |
+| `128` | `1.5` | `463188` | `0.5280` | `0.6750` | `0.6629` |
+
+Dense vector baseline on the same slice:
+
+```text
+Recall@20: 0.5195
+Recall@100: 0.6740
+MRR@20: 0.6544
+```
+
+The `active_dims=128` profile surpassed dense on this SciDocs slice, while the
+`active_dims=64` profile reached a strong quality/cost balance. This supports
+continuing the vectorless unified sparse path, but the active-dimension budget
+is now a first-class index-size knob.
+
 ## Next Implementation Stages
 
 1. Add field-aware BM25 dimensions for `title` and `abstract`.
-2. Run the same prototype on arxiv samples.
-3. Add exact source-breakdown output to the SQL sidecar.
-4. Only after quality holds, design the C index access method:
+2. Benchmark `active_dims=64` and `128` as separate systems/quality profiles.
+3. Run the same prototype on arxiv samples.
+4. Add exact source-breakdown output to the SQL sidecar.
+5. Only after quality holds, design the C index access method:
    exact accumulator first, then Block-Max WAND.
 
 ## Open Risks

@@ -258,9 +258,66 @@ Failure buckets:
 
 - BM25 fails because of vocabulary mismatch.
 - Dense vector returns broad semantic neighbors but misses exact entities.
+- SAE/unified sparse misses low lexical-overlap semantic neighbors because the
+  active latent budget is too small or the SAE was trained on too little
+  domain data.
 - Legal/policy shell documents pollute results.
 - Query includes rare identifiers, equations, acronyms, or names.
 - Multilingual or cross-lingual queries.
+
+## Current Progress Update: 2026-05-10
+
+Implemented research harness:
+
+- BEIR preparation with Snowflake embeddings.
+- TopK SAE training on local Mac MPS.
+- SAE sparse retrieval and score-mode sweeps.
+- Hybrid dense/BM25/SAE evaluator.
+- Unified `BM25 + SAE` sparse impact evaluator.
+- Unified SQL sidecar with single postings table and Python parity checks.
+- Dense-vs-unified gap analysis.
+
+Validated configurations:
+
+| dataset | documents | queries | profile | Recall@20 | Recall@100 | MRR@20 |
+| --- | ---: | ---: | --- | ---: | ---: | ---: |
+| SciFact | `400` | `40` | `BM25 + SAE32` | `0.9750` | `0.9750` | `0.9297` |
+| SciDocs | `2000` | `100` | `BM25 + SAE32` | `0.4885` | `0.6470` | `0.6280` |
+| SciDocs | `2000` | `100` | `BM25 + SAE64` | `0.5035` | `0.6775` | `0.6654` |
+| SciDocs | `2000` | `100` | `BM25 + SAE128` | `0.5280` | `0.6750` | `0.6629` |
+
+SciDocs dense baseline:
+
+```text
+Recall@20 = 0.5195
+Recall@100 = 0.6740
+MRR@20 = 0.6544
+```
+
+Key observation:
+
+- SAE32 proves the direction but is not enough.
+- SAE64 is a strong systems profile and nearly matches or exceeds dense on
+  important metrics.
+- SAE128 is a quality profile that beat dense on the current SciDocs slice,
+  at the cost of `4x` SAE postings compared with SAE32.
+
+Updated hypothesis:
+
+> SAE-over-Snowflake can be competitive with dense retrieval when active
+> dimensions are high enough. The core research problem is now the quality/cost
+> frontier of active dimensions, not basic feasibility.
+
+Updated next experiments:
+
+1. Add field-aware BM25 dimensions for title/abstract-like corpora.
+2. Run arxiv semantic queries with SAE64 and SAE128.
+3. Train on larger domain samples instead of the small qrels slice.
+4. Compare `input_dim=256` against full Snowflake `768` dimensions.
+5. Add a learned calibration or source-gating layer instead of fixed
+   `sae_weight`.
+6. Keep BGE-M3/SPLADE as baselines, but do not switch the main prototype until
+   they prove a decisive quality/cost advantage.
 
 ## First Milestone
 
