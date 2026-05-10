@@ -13,6 +13,9 @@ SCHEMA = 'bm25_eventual_tail_smoke'
 STALE_RESULT_RE = re.compile(
     r'stale=true, pending_writes=(\d+), pending_deletes=(\d+)'
 )
+PENDING_RESULT_RE = re.compile(
+    r'pending_writes=(\d+), pending_deletes=(\d+)'
+)
 TAIL_RESULT_RE = re.compile(r'tail_carried=true, tail_records=(\d+)')
 STATE_RE = re.compile(
     r'pending_writes=(\d+), pending_deletes=(\d+), '
@@ -29,6 +32,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--row-count', type=int, default=250000)
     parser.add_argument('--insert-attempts', type=int, default=200)
     parser.add_argument('--insert-sleep-ms', type=int, default=20)
+    parser.add_argument('--start-delay-ms', type=int, default=50)
     parser.add_argument('--maintenance-timeout', type=int, default=120)
     return parser.parse_args()
 
@@ -94,10 +98,11 @@ def setup_schema(args: argparse.Namespace) -> None:
 
         CREATE TABLE {SCHEMA}.docs (
             id int primary key,
-            tokens text[] not null
+            tokens text[] not null,
+            marker int not null default 0
         );
 
-        INSERT INTO {SCHEMA}.docs
+        INSERT INTO {SCHEMA}.docs (id, tokens)
         SELECT
             g,
             ARRAY[
@@ -110,6 +115,8 @@ def setup_schema(args: argparse.Namespace) -> None:
             ]
         FROM generate_series(1, {args.row_count}) g;
 
+        CREATE INDEX docs_marker_idx ON {SCHEMA}.docs (marker);
+
         CREATE INDEX docs_bm25_idx
             ON {SCHEMA}.docs USING psql_bm25s (tokens)
             WITH (
@@ -117,14 +124,14 @@ def setup_schema(args: argparse.Namespace) -> None:
                 auto_rebuild_threshold = 1000000
             );
 
-        INSERT INTO {SCHEMA}.docs VALUES
+        INSERT INTO {SCHEMA}.docs (id, tokens) VALUES
             ({args.row_count + 1}, ARRAY['tail','initial','delta']);
 
         SELECT public.psql_bm25s_index_try_maintain(
             '{SCHEMA}.docs_bm25_idx'::regclass
         );
 
-        INSERT INTO {SCHEMA}.docs VALUES
+        INSERT INTO {SCHEMA}.docs (id, tokens) VALUES
             ({args.row_count + 2}, ARRAY['tail','trigger','delta']);
         ''',
     )
@@ -159,11 +166,15 @@ def insert_while_running(
         if maintenance.poll() is not None:
             break
         doc_id = args.row_count + 1000 + i
+        marker_id = ((i - 1) % args.row_count) + 1
         run_psql(
             args,
             f'''
-            INSERT INTO {SCHEMA}.docs VALUES
+            INSERT INTO {SCHEMA}.docs (id, tokens) VALUES
                 ({doc_id}, ARRAY['tail','carried','delta','{i}']);
+            UPDATE {SCHEMA}.docs
+            SET marker = marker + 1
+            WHERE id = {marker_id};
             ''',
             raw=True,
         )
@@ -190,6 +201,14 @@ def wait_maintenance(
 
 def stale_pending_count(result: str) -> int:
     match = STALE_RESULT_RE.search(result)
+    if match is None:
+        return 0
+    pending_writes, pending_deletes = map(int, match.groups())
+    return pending_writes + pending_deletes
+
+
+def pending_count(result: str) -> int:
+    match = PENDING_RESULT_RE.search(result)
     if match is None:
         return 0
     pending_writes, pending_deletes = map(int, match.groups())
@@ -244,6 +263,14 @@ def maintenance_state(args: argparse.Namespace) -> str:
     )
 
 
+def state_pending_count(state: str) -> int:
+    match = STATE_RE.search(state)
+    if match is None:
+        raise AssertionError(f'could not parse maintenance state: {state}')
+    pending_writes, pending_deletes, delta_records, _stale = match.groups()
+    return int(pending_writes) + int(pending_deletes) + int(delta_records)
+
+
 def assert_clean_state(state: str) -> None:
     match = STATE_RE.search(state)
     if match is None:
@@ -284,6 +311,8 @@ def main() -> None:
 
     try:
         maintenance = start_maintenance(args)
+        if args.start_delay_ms > 0:
+            time.sleep(args.start_delay_ms / 1000.0)
         inserted = insert_while_running(args, maintenance)
         first_result = wait_maintenance(
             maintenance,
@@ -292,17 +321,22 @@ def main() -> None:
         maintenance = None
 
         stale_pending = stale_pending_count(first_result)
+        pending = pending_count(first_result)
         carried_tail = carried_tail_count(first_result)
+        post_first_state = maintenance_state(args)
+        post_first_pending = state_pending_count(post_first_state)
         if (
             inserted > 0 and
+            pending <= 0 and
             stale_pending <= 0 and
             carried_tail <= 0 and
+            post_first_pending <= 0 and
             'lock_busy' not in first_result
         ):
             raise AssertionError(
                 'staged publish did not preserve concurrent delta tail; '
                 f'inserted_during_maintenance={inserted}, '
-                f'result={first_result}'
+                f'result={first_result}, state={post_first_state}'
             )
 
         second_result = maintain_until_clean(args)
@@ -315,7 +349,9 @@ def main() -> None:
 
         print(
             'query-first eventual tail/convergence smoke passed '
-            f'(inserted={inserted}, stale_pending={stale_pending}, '
+            f'(inserted={inserted}, pending={pending}, '
+            f'stale_pending={stale_pending}, '
+            f'post_first_pending={post_first_pending}, '
             f'carried_tail={carried_tail}, second="{second_result}")'
         )
     finally:

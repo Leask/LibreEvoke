@@ -9798,34 +9798,19 @@ psql_bm25s_am_online_maintain_relation(
                 &tail
             );
             /*
-             * Full carry is only possible when every pending tuple has a
-             * concrete delta record after remapping. Counters can also advance
-             * without a readable record for indexUnchanged updates, where the
-             * indexed terms did not change and only heap TID freshness remains.
+             * The replacement was built from a full heap snapshot, so the old
+             * pending debt observed at build start has already been absorbed
+             * into the new base. The remaining concurrent tail can be mixed:
+             * concrete delta records from changed indexed values plus
+             * counter-only debt from indexUnchanged updates or oversized
+             * eventual values. Preserve concrete records and carry the extra
+             * counters as debt. Carrying current_meta counters would requeue
+             * the entire historical debt and cause repeated full-table
+             * rebuilds under write traffic.
              */
-            tail_carried =
-                (uint64) tail.len ==
-                (uint64) tail.pending_writes +
-                (uint64) tail.pending_deletes;
-            if (!tail_carried)
-            {
-                /*
-                 * The replacement was built from a full heap snapshot, so the
-                 * old pending debt observed at build start has already been
-                 * absorbed into the new base. The remaining concurrent tail
-                 * may include indexUnchanged updates, which carry no concrete
-                 * delta payload because the indexed terms did not change.
-                 * Treat that as freshness debt, not a corrupt/stale base:
-                 * concrete delta records can still be overlaid, and the
-                 * unmaterialized TID churn will be folded in once the normal
-                 * rebuild threshold is reached. Carrying current_meta counters
-                 * would requeue the entire historical debt and cause repeated
-                 * full-table rebuilds under write traffic.
-                 */
-                tail_pending_writes = tail.pending_writes;
-                tail_pending_deletes = tail.pending_deletes;
-                psql_bm25s_am_delta_tail_free(&tail);
-            }
+            tail_carried = tail.len > 0 ||
+                tail.pending_writes > 0 ||
+                tail.pending_deletes > 0;
         }
         else
         {
@@ -9911,6 +9896,8 @@ psql_bm25s_am_online_maintain_relation(
                 psql_bm25s_am_append_delta_tail(indexRelation, &tail);
             }
             psql_bm25s_am_read_meta(indexRelation, &current_meta);
+            pending_writes = current_meta.pending_write_tuples;
+            pending_deletes = current_meta.pending_delete_tuples;
             psql_bm25s_am_unlock_maintenance(indexRelation);
             maintenance_locked = false;
             psql_bm25s_am_shared_preload_retire_obsolete(
