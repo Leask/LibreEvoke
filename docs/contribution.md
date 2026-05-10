@@ -97,25 +97,30 @@ Automation model:
 Current workflows:
 
 - `CI`
-  - runs on push to `main` and on pull requests
-  - builds, tests, and packages for PostgreSQL `17` and `18`
-  - pushes the PostgreSQL `18` Docker image to GitHub Packages on successful
-    `main` pushes
+  - runs on push to `main`, push to `release`, and on pull requests
+  - builds and tests PostgreSQL `17` and `18`
+  - builds and smoke-tests the PostgreSQL `18` Docker image without publishing
+    it
 - `Release`
   - runs on tag push matching `v*`
   - rebuilds, retests, packages, publishes a GitHub Release, and pushes the
     versioned PostgreSQL `18` Docker image to GitHub Packages
 - `Prepare Release`
-  - manual workflow-dispatch helper
-  - takes a human-chosen `major.minor` series such as `0.3`
+  - runs automatically on normal pushes to the `release` branch
+  - skips the first branch-creation push and bot-authored version-bump pushes
+  - can still be run manually with an optional `major.minor` series such as
+    `0.4`
   - auto-increments the patch version, updates extension version files,
-    creates the tag, and pushes it
+    commits the bump to `release`, creates the tag, pushes it, and dispatches
+    the `Release` workflow
 
 The intended release practice is:
 
 1. Merge validated changes to `main`.
-2. Run `Prepare Release` with the intended release series.
-3. Let the tag-triggered `Release` workflow publish `vX.Y.Z`.
+2. Fast-forward or merge `main` into `release`.
+3. Let `Prepare Release` bump the next patch version on `release` and dispatch
+   `Release`.
+4. Let `Release` publish `vX.Y.Z` packages and Docker images.
 
 Detailed benchmark evidence and release-readiness checks should link to
 [Performance and Benchmarks](performance/README.md) and
