@@ -133,8 +133,7 @@ def setup_database(args: argparse.Namespace) -> None:
         "consistency = 'eventual', "
         'auto_rebuild_threshold = 1000000, '
         'query_overlay_max_records = 50000, '
-        'query_overlay_max_bytes = 16777216, '
-        'query_overlay_timeout_ms = 25'
+        'query_overlay_max_bytes = 16777216'
     )
 
     with psycopg.connect(dsn) as conn:
@@ -394,8 +393,7 @@ def main() -> None:
         "consistency = 'eventual', "
         'auto_rebuild_threshold = 1000000, '
         'query_overlay_max_records = 50000, '
-        'query_overlay_max_bytes = 16777216, '
-        'query_overlay_timeout_ms = 25'
+        'query_overlay_max_bytes = 16777216'
     )
 
     modes = [
