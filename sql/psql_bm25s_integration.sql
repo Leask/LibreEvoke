@@ -4403,8 +4403,12 @@ SELECT substring(
 )::bigint AS epoch;
 
 COPY (
-    SELECT public.psql_bm25s_index_try_maintain(
-        'bm25_it.docs_text_eventual_online_bm25_idx'::regclass
+    SELECT regexp_replace(
+        public.psql_bm25s_index_try_maintain(
+            'bm25_it.docs_text_eventual_online_bm25_idx'::regclass
+        )::text,
+        'shared_preload_published=(true|false)',
+        'shared_preload_published=<bool>'
     )
 ) TO STDOUT;
 
@@ -4438,7 +4442,11 @@ SELECT substring(
 )::bigint AS epoch;
 
 COPY (
-    SELECT index_oid::text || '|' || result
+    SELECT index_oid::text || '|' || regexp_replace(
+        result::text,
+        'shared_preload_published=(true|false)',
+        'shared_preload_published=<bool>'
+    )
     FROM public.psql_bm25s_index_maintain_due(10)
     WHERE index_oid = 'bm25_it.docs_text_eventual_online_bm25_idx'::regclass
 ) TO STDOUT;

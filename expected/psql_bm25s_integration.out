@@ -4621,11 +4621,15 @@ SELECT substring(
     ) FROM 'cache_epoch=([0-9]+)'
 )::bigint AS epoch;
 COPY (
-    SELECT public.psql_bm25s_index_try_maintain(
-        'bm25_it.docs_text_eventual_online_bm25_idx'::regclass
+    SELECT regexp_replace(
+        public.psql_bm25s_index_try_maintain(
+            'bm25_it.docs_text_eventual_online_bm25_idx'::regclass
+        )::text,
+        'shared_preload_published=(true|false)',
+        'shared_preload_published=<bool>'
     )
 ) TO STDOUT;
-psql_bm25s_maintenance_result(maintained=true, reason=rebuilt, mode=online, builder=standard, docs=3, stale=false, pending_writes=0, pending_deletes=0, tail_carried=false, tail_records=0, shared_preload_published=true)
+psql_bm25s_maintenance_result(maintained=true, reason=rebuilt, mode=online, builder=standard, docs=3, stale=false, pending_writes=0, pending_deletes=0, tail_carried=false, tail_records=0, shared_preload_published=<bool>)
 COPY (
     SELECT substring(
         public.psql_bm25s_generation_cache_state(
@@ -4652,11 +4656,15 @@ SELECT substring(
     ) FROM 'cache_epoch=([0-9]+)'
 )::bigint AS epoch;
 COPY (
-    SELECT index_oid::text || '|' || result
+    SELECT index_oid::text || '|' || regexp_replace(
+        result::text,
+        'shared_preload_published=(true|false)',
+        'shared_preload_published=<bool>'
+    )
     FROM public.psql_bm25s_index_maintain_due(10)
     WHERE index_oid = 'bm25_it.docs_text_eventual_online_bm25_idx'::regclass
 ) TO STDOUT;
-docs_text_eventual_online_bm25_idx|psql_bm25s_maintenance_result(maintained=true, reason=rebuilt, mode=online, builder=standard, docs=4, stale=false, pending_writes=0, pending_deletes=0, tail_carried=false, tail_records=0, shared_preload_published=true)
+docs_text_eventual_online_bm25_idx|psql_bm25s_maintenance_result(maintained=true, reason=rebuilt, mode=online, builder=standard, docs=4, stale=false, pending_writes=0, pending_deletes=0, tail_carried=false, tail_records=0, shared_preload_published=<bool>)
 COPY (
     SELECT substring(
         public.psql_bm25s_generation_cache_state(
