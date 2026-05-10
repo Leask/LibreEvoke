@@ -760,3 +760,31 @@ This validates the single-index direction well enough to build a SQL sidecar
 unified postings table, which is now implemented and parity-checked against
 the Python scorer. It still does not justify removing dense vector retrieval
 from production until larger SciDocs/arxiv evaluations pass.
+
+## Larger Unified Sparse Validation
+
+The larger SciDocs validation is recorded in
+`unified-sparse-larger-validation-report.md`.
+
+SciDocs sample:
+
+- documents: `2000`
+- queries: `100`
+- BM25 dimensions/postings: `19471` / `207188`
+- SAE dimensions/postings: `1461` / `64000`
+- total dimensions/postings: `20932` / `271188`
+
+Result:
+
+- dense vector `Recall@20`: `0.5195`
+- BM25 `Recall@20`: `0.4315`
+- SAE `Recall@20`: `0.4440`
+- unified `BM25 + SAE` `Recall@20`: `0.4885`
+- unified `BM25 + SAE` `Recall@100`: `0.6470`
+- unified `BM25 + SAE` `MRR@20`: `0.6280`
+
+The SQL sidecar matched the Python unified scorer with `0` ranking diffs over
+`100` queries. The conclusion is that unified `BM25 + SAE` reliably improves
+BM25, but dense vector retrieval is still stronger on harder semantic data.
+The next useful improvement is field-aware BM25 dimensions before moving toward
+native C index work.

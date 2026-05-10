@@ -402,10 +402,55 @@ It is not enough to claim dense vector retrieval can be removed. SciFact is
 small and lexically strong. The next proof must use larger and harder semantic
 queries.
 
+## Larger SciDocs Validation
+
+The larger validation is recorded in
+`unified-sparse-larger-validation-report.md`.
+
+BEIR SciDocs sample:
+
+- documents: `2000`
+- queries: `100`
+- SAE model: Snowflake input, `latent_dims=8192`, `active_dims=32`
+- SAE score mode: `normalized_idf_dot`
+
+Single-source metrics:
+
+| source | Recall@20 | Recall@100 | MRR@20 |
+| --- | ---: | ---: | ---: |
+| dense vector | `0.5195` | `0.6740` | `0.6544` |
+| BM25 | `0.4315` | `0.5720` | `0.5455` |
+| SAE | `0.4440` | `0.6400` | `0.5664` |
+
+Unified index size:
+
+| source | dimensions | postings |
+| --- | ---: | ---: |
+| BM25 | `19471` | `207188` |
+| SAE | `1461` | `64000` |
+| total | `20932` | `271188` |
+
+Best default `BM25 + SAE` result with `sae_weight=1.0`:
+
+```text
+Recall@20: 0.4885
+Recall@100: 0.6470
+MRR@20: 0.6280
+MRR@100: 0.6293
+```
+
+The SQL sidecar matched the Python scorer exactly with `0` ranking diffs over
+`100` queries.
+
+The important change from SciFact is that dense vector retrieval remains
+stronger on SciDocs. This is the right warning: unified `BM25 + SAE` is
+clearly better than BM25, but it is not ready to replace dense vector search
+without more model and field-aware lexical work.
+
 ## Next Implementation Stages
 
-1. Run the same prototype on SciDocs and arxiv samples.
-2. Add field-aware BM25 dimensions for `title` and `abstract`.
+1. Add field-aware BM25 dimensions for `title` and `abstract`.
+2. Run the same prototype on arxiv samples.
 3. Add exact source-breakdown output to the SQL sidecar.
 4. Only after quality holds, design the C index access method:
    exact accumulator first, then Block-Max WAND.
