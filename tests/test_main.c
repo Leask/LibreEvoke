@@ -364,6 +364,119 @@ test_compact_token_builder_matches_standard(void)
     psql_bm25s_index_free(&compact);
 }
 
+typedef struct limited_term_entry_reader
+{
+    const psql_bm25s_term_entry *entries;
+    uint64_t len;
+    uint64_t pos;
+} limited_term_entry_reader;
+
+static psql_bm25s_status
+limited_term_entry_read(void *ctx, psql_bm25s_term_entry *entry_out)
+{
+    limited_term_entry_reader *reader = ctx;
+
+    if (reader == NULL || entry_out == NULL)
+    {
+        return PSQL_BM25S_ERR_INVALID;
+    }
+    if (reader->pos >= reader->len)
+    {
+        return PSQL_BM25S_ERR_RANGE;
+    }
+    *entry_out = reader->entries[reader->pos++];
+    return PSQL_BM25S_OK;
+}
+
+static psql_bm25s_status
+limited_term_entry_rewind(void *ctx)
+{
+    limited_term_entry_reader *reader = ctx;
+
+    if (reader == NULL)
+    {
+        return PSQL_BM25S_ERR_INVALID;
+    }
+    reader->pos = 0;
+    return PSQL_BM25S_OK;
+}
+
+static void
+test_compact_builders_reject_invalid_inputs(void)
+{
+    const char *empty_tokens[] = {NULL};
+    psql_bm25s_doc_tokens empty_docs[] = {
+        {empty_tokens, 0}
+    };
+    uint32_t doc_lengths[] = {1};
+    psql_bm25s_term_entry entry = {
+        .token_id = 0,
+        .doc_id = 0,
+        .tf = 1
+    };
+    limited_term_entry_reader short_reader = {
+        .entries = &entry,
+        .len = 0,
+        .pos = 0
+    };
+    psql_bm25s_params params = {
+        .k1 = 1.5f,
+        .b = 0.75f,
+        .delta = 0.5f,
+        .method = PSQL_BM25S_METHOD_LUCENE,
+        .idf_method = PSQL_BM25S_METHOD_LUCENE
+    };
+    psql_bm25s_index index;
+
+    psql_bm25s_index_init(&index);
+    ASSERT_TRUE(psql_bm25s_build_index_from_tokens_compact(
+        NULL,
+        1,
+        &params,
+        &index
+    ) == PSQL_BM25S_ERR_INVALID);
+    ASSERT_TRUE(psql_bm25s_build_index_from_tokens_compact(
+        empty_docs,
+        0,
+        &params,
+        &index
+    ) == PSQL_BM25S_ERR_INVALID);
+    ASSERT_TRUE(psql_bm25s_build_index_from_tokens_compact(
+        empty_docs,
+        1,
+        &params,
+        &index
+    ) == PSQL_BM25S_ERR_INVALID);
+    ASSERT_TRUE(psql_bm25s_build_index_from_term_entries(
+        NULL,
+        1,
+        doc_lengths,
+        1,
+        1,
+        &params,
+        false,
+        false,
+        0,
+        NULL,
+        &index
+    ) == PSQL_BM25S_ERR_INVALID);
+    ASSERT_TRUE(psql_bm25s_build_index_from_term_entry_reader(
+        1,
+        limited_term_entry_read,
+        limited_term_entry_rewind,
+        &short_reader,
+        doc_lengths,
+        1,
+        1,
+        &params,
+        false,
+        false,
+        0,
+        NULL,
+        &index
+    ) == PSQL_BM25S_ERR_RANGE);
+}
+
 static void
 test_bm25plus_scores_and_weight_mask(void)
 {
@@ -1301,6 +1414,7 @@ main(void)
     test_lucene_index_layout();
     test_compact_id_builder_matches_standard();
     test_compact_token_builder_matches_standard();
+    test_compact_builders_reject_invalid_inputs();
     test_bm25plus_scores_and_weight_mask();
     test_token_index_and_query_mapping();
     test_exact_stats_scoring_matches_dense_ids();

@@ -1747,6 +1747,7 @@ cleanup:
 typedef struct psql_bm25s_memory_term_entry_reader
 {
     const psql_bm25s_term_entry *entries;
+    uint64_t len;
     uint64_t pos;
 } psql_bm25s_memory_term_entry_reader;
 
@@ -1758,6 +1759,15 @@ psql_bm25s_memory_term_entry_read(
 {
     psql_bm25s_memory_term_entry_reader *reader = ctx;
 
+    if (reader == NULL || entry_out == NULL || reader->entries == NULL)
+    {
+        return PSQL_BM25S_ERR_INVALID;
+    }
+    if (reader->pos >= reader->len)
+    {
+        return PSQL_BM25S_ERR_RANGE;
+    }
+
     *entry_out = reader->entries[reader->pos++];
     return PSQL_BM25S_OK;
 }
@@ -1766,6 +1776,11 @@ static psql_bm25s_status
 psql_bm25s_memory_term_entry_rewind(void *ctx)
 {
     psql_bm25s_memory_term_entry_reader *reader = ctx;
+
+    if (reader == NULL)
+    {
+        return PSQL_BM25S_ERR_INVALID;
+    }
 
     reader->pos = 0;
     return PSQL_BM25S_OK;
@@ -1788,7 +1803,13 @@ psql_bm25s_build_index_from_term_entries(
 {
     psql_bm25s_memory_term_entry_reader reader;
 
+    if (num_entries > 0 && entries == NULL)
+    {
+        return PSQL_BM25S_ERR_INVALID;
+    }
+
     reader.entries = entries;
+    reader.len = num_entries;
     reader.pos = 0;
     return psql_bm25s_build_index_from_term_entry_reader(
         num_entries,
@@ -1829,7 +1850,6 @@ psql_bm25s_build_index_from_ids(
     {
         return PSQL_BM25S_ERR_INVALID;
     }
-
     for (i = 0; i < num_docs; i++)
     {
         for (j = 0; j < docs[i].len; j++)
@@ -2070,7 +2090,6 @@ psql_bm25s_build_index_from_tokens(
     {
         return PSQL_BM25S_ERR_INVALID;
     }
-
     memset(&vocab_map, 0, sizeof(vocab_map));
     status = psql_bm25s_strmap_init(&vocab_map, 8);
     if (status != PSQL_BM25S_OK)
@@ -2226,6 +2245,10 @@ psql_bm25s_build_index_from_tokens_compact(
     {
         return PSQL_BM25S_ERR_INVALID;
     }
+    if (num_docs == 0)
+    {
+        return PSQL_BM25S_ERR_INVALID;
+    }
 
     memset(&vocab_map, 0, sizeof(vocab_map));
     status = psql_bm25s_strmap_init(&vocab_map, 8);
@@ -2308,6 +2331,12 @@ psql_bm25s_build_index_from_tokens_compact(
 
             docs_as_ids[i].token_ids[j] = token_id;
         }
+    }
+
+    if (vocab_map.size == 0)
+    {
+        status = PSQL_BM25S_ERR_INVALID;
+        goto cleanup;
     }
 
     vocab = calloc(vocab_map.size, sizeof(*vocab));

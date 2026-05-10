@@ -9695,6 +9695,7 @@ psql_bm25s_am_online_maintain_relation(
     Oid heap_oid;
     bool pushed_snapshot = false;
     bool swap_locked = false;
+    bool maintenance_locked = false;
     bool swap_replacement = true;
     bool meta_unchanged = false;
     bool tail_carried = false;
@@ -9818,6 +9819,15 @@ psql_bm25s_am_online_maintain_relation(
 
     PG_TRY();
     {
+        /*
+         * Relation ShareUpdateExclusiveLock does not block concurrent writers.
+         * Delta writers serialize through this advisory maintenance lock, so
+         * the append-only generation publish and tail carry-forward must use
+         * the same lock to avoid appending deltas against an obsolete metapage.
+         */
+        psql_bm25s_am_lock_maintenance(indexRelation);
+        maintenance_locked = true;
+
         psql_bm25s_am_read_meta(indexRelation, &current_meta);
         meta_unchanged = psql_bm25s_am_meta_equal_for_online_swap(
             &start_meta,
@@ -9955,6 +9965,8 @@ psql_bm25s_am_online_maintain_relation(
                 psql_bm25s_am_append_delta_tail(indexRelation, &tail);
             }
             psql_bm25s_am_read_meta(indexRelation, &current_meta);
+            psql_bm25s_am_unlock_maintenance(indexRelation);
+            maintenance_locked = false;
             psql_bm25s_am_shared_preload_retire_obsolete(
                 indexRelation,
                 &current_meta
@@ -9998,9 +10010,18 @@ psql_bm25s_am_online_maintain_relation(
                 shared_preload_published ? "true" : "false"
             ));
         }
+        if (maintenance_locked)
+        {
+            psql_bm25s_am_unlock_maintenance(indexRelation);
+            maintenance_locked = false;
+        }
     }
     PG_CATCH();
     {
+        if (maintenance_locked)
+        {
+            psql_bm25s_am_unlock_maintenance(indexRelation);
+        }
         if (swap_locked)
         {
             UnlockRelation(indexRelation, ShareUpdateExclusiveLock);
