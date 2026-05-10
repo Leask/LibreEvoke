@@ -14,6 +14,7 @@ from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+MANY_INDEX_COUNT = 130
 
 
 def parse_args() -> argparse.Namespace:
@@ -110,6 +111,7 @@ def init_cluster(args: argparse.Namespace, pgdata: Path, port: int) -> None:
             f"psql_bm25s.shared_generation_cache_size = '{args.cache_mb}MB'\n"
         )
         conf.write('psql_bm25s.maintenance_worker_limit = 1\n')
+        conf.write("psql_bm25s.preload_timer_interval_ms = '1000ms'\n")
         conf.write("psql_bm25s.maintenance_timer_interval_ms = '1000ms'\n")
 
     run([
@@ -189,6 +191,7 @@ def setup(args: argparse.Namespace, pgdata: Path, port: int) -> None:
             tokens text[] not null
         );
         CREATE TABLE docs_low (LIKE docs_high INCLUDING ALL);
+        CREATE TABLE docs_stale (LIKE docs_high INCLUDING ALL);
         CREATE TABLE docs_cold (LIKE docs_high INCLUDING ALL);
 
         INSERT INTO docs_high
@@ -196,6 +199,9 @@ def setup(args: argparse.Namespace, pgdata: Path, port: int) -> None:
         FROM generate_series(1, 2000) gs;
         INSERT INTO docs_low
         SELECT gs, ARRAY['auto', 'preload', 'low', gs::text]
+        FROM generate_series(1, 2000) gs;
+        INSERT INTO docs_stale
+        SELECT gs, ARRAY['auto', 'preload', 'stale', gs::text]
         FROM generate_series(1, 2000) gs;
         INSERT INTO docs_cold
         SELECT gs, ARRAY['auto', 'preload', 'cold', gs::text]
@@ -207,9 +213,36 @@ def setup(args: argparse.Namespace, pgdata: Path, port: int) -> None:
         CREATE INDEX docs_low_bm25_idx
             ON docs_low USING psql_bm25s (tokens)
             WITH (auto_preload = 1);
+        CREATE INDEX docs_stale_bm25_idx
+            ON docs_stale USING psql_bm25s (tokens)
+            WITH (consistency = 'manual', auto_preload = 5);
         CREATE INDEX docs_cold_bm25_idx
             ON docs_cold USING psql_bm25s (tokens);
+
+        INSERT INTO docs_stale VALUES
+            (2001, ARRAY['auto', 'preload', 'stale', 'delta']);
+
+        CREATE TABLE docs_many (
+            id int primary key,
+            tokens text[] not null
+        );
+        INSERT INTO docs_many
+        SELECT gs, ARRAY['auto', 'preload', 'many', gs::text]
+        FROM generate_series(1, 20) gs;
         ''',
+    )
+    psql(
+        args,
+        pgdata,
+        port,
+        '\n'.join(
+            f'''
+            CREATE INDEX docs_many_bm25_{i:03d}_idx
+                ON docs_many USING psql_bm25s (tokens)
+                WITH (auto_preload = 1);
+            '''
+            for i in range(MANY_INDEX_COUNT)
+        ),
     )
 
 
@@ -242,40 +275,80 @@ def resident(cache_state: str) -> bool:
     return state_value(cache_state, 'shared_preload_resident') == 'true'
 
 
+def shared_entries(cache_state: str) -> int:
+    return int(state_value(cache_state, 'shared_preload_entries'))
+
+
+def assert_worker_phase_counters_visible(cache_state: str) -> None:
+    state_value(cache_state, 'active_background_workers')
+    state_value(cache_state, 'active_preload_workers')
+    state_value(cache_state, 'active_index_maintenance_workers')
+
+
 def wait_for_auto_preload(
     args: argparse.Namespace,
     pgdata: Path,
     port: int,
-) -> tuple[str, str, str]:
+) -> tuple[str, str, str, str]:
     deadline = time.monotonic() + args.timeout
-    high = low = cold = ''
+    high = low = stale = cold = ''
     saw_first_resident = False
 
     while time.monotonic() < deadline:
         high = state(args, pgdata, port, 'docs_high_bm25_idx')
         low = state(args, pgdata, port, 'docs_low_bm25_idx')
+        stale = state(args, pgdata, port, 'docs_stale_bm25_idx')
         cold = state(args, pgdata, port, 'docs_cold_bm25_idx')
 
-        if resident(high) or resident(low) or resident(cold):
+        if resident(high) or resident(low) or resident(stale) or resident(cold):
+            if not resident(high):
+                high = state(args, pgdata, port, 'docs_high_bm25_idx')
             if not resident(high):
                 raise AssertionError(
                     'auto_preload priority was not respected: '
-                    f'high={high} low={low} cold={cold}'
+                    f'high={high} stale={stale} low={low} cold={cold}'
                 )
             if resident(cold):
                 raise AssertionError(f'unmarked index was preloaded: {cold}')
             saw_first_resident = True
 
-        if saw_first_resident and resident(low):
+        if saw_first_resident and resident(stale) and resident(low):
             if resident(cold):
                 raise AssertionError(f'unmarked index was preloaded: {cold}')
-            return high, low, cold
+            if state_value(stale, 'payload_health') != 'stale':
+                raise AssertionError(
+                    'stale generation was preloaded but not reported stale: '
+                    f'{stale}'
+                )
+            return high, low, stale, cold
 
         time.sleep(0.1)
 
     raise AssertionError(
         'auto_preload did not warm marked indexes before timeout: '
-        f'high={high} low={low} cold={cold}'
+        f'high={high} stale={stale} low={low} cold={cold}'
+    )
+
+
+def wait_for_many_preload(
+    args: argparse.Namespace,
+    pgdata: Path,
+    port: int,
+) -> str:
+    target = 3 + MANY_INDEX_COUNT
+    deadline = time.monotonic() + args.timeout
+    high = ''
+
+    while time.monotonic() < deadline:
+        high = state(args, pgdata, port, 'docs_high_bm25_idx')
+        if shared_entries(high) >= target:
+            assert_worker_phase_counters_visible(high)
+            return high
+        time.sleep(0.1)
+
+    raise AssertionError(
+        'auto_preload registry did not admit all marked indexes: '
+        f'target={target} state={high}'
     )
 
 
@@ -291,10 +364,13 @@ def main() -> None:
     try:
         init_cluster(args, pgdata, port)
         setup(args, pgdata, port)
-        high, low, cold = wait_for_auto_preload(args, pgdata, port)
+        high, low, stale, cold = wait_for_auto_preload(args, pgdata, port)
+        many = wait_for_many_preload(args, pgdata, port)
         print('high_state=' + high)
         print('low_state=' + low)
+        print('stale_state=' + stale)
         print('cold_state=' + cold)
+        print('many_state=' + many)
         print('shared preload auto_preload smoke passed')
     finally:
         stop_cluster(args, pgdata)

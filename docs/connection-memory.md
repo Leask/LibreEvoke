@@ -98,8 +98,11 @@ SELECT public.psql_bm25s_generation_cache_preload(
 
 The function returns a diagnostic string describing the warmed generation. In
 a shared-preload deployment it can populate the main shared-memory arena before
-application traffic reaches the index. Without shared-preload it warms the DSM
-tier for share-eligible large generations.
+application traffic reaches the index. This is an optional deployment hook:
+if a share-capable index is first queried before manual warmup, psql_bm25s
+still uses shared publication instead of privately loading one copy per backend.
+Without shared-preload it warms the DSM tier for share-eligible large
+generations.
 
 A simple warmup script can preload selected indexes after deploy or restart:
 

@@ -8,9 +8,27 @@
 
 #define PSQL_BM25S_HEADER_SIZE 48U
 
+typedef psql_bm25s_status (*psql_bm25s_stream_write_cb)(
+    void *ctx,
+    const uint8_t *bytes,
+    size_t len
+);
+
+psql_bm25s_status psql_bm25s_serialized_index_size(
+    const psql_bm25s_index *index,
+    size_t *len_out
+);
+
 psql_bm25s_status psql_bm25s_serialize_index(
     const psql_bm25s_index *index,
     uint8_t **bytes_out,
+    size_t *len_out
+);
+
+psql_bm25s_status psql_bm25s_serialize_index_stream(
+    const psql_bm25s_index *index,
+    psql_bm25s_stream_write_cb write_cb,
+    void *write_ctx,
     size_t *len_out
 );
 

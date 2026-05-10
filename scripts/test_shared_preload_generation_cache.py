@@ -229,6 +229,7 @@ def run_smoke(args: argparse.Namespace, pgdata: Path, port: int) -> None:
     require_state_value(state, 'shared_preload_available', 'true')
     require_state_value(state, 'shared_preload_entries', '1')
     require_state_value(state, 'shared_preload_ready_entries', '1')
+    require_state_value(state, 'shared_preload_refcounted_entries', '0')
     if parse_size(state, 'shared_preload_used') <= 0:
         raise AssertionError(f'shared preload arena was not used: {state}')
 
@@ -284,6 +285,14 @@ def run_smoke(args: argparse.Namespace, pgdata: Path, port: int) -> None:
     )
     if second_hits != '10':
         raise AssertionError(f'unexpected second backend hits: {second_hits}')
+
+    final_state = psql(
+        args,
+        pgdata,
+        port,
+        "SELECT public.psql_bm25s_generation_cache_state('docs_bm25_idx');",
+    )
+    require_state_value(final_state, 'shared_preload_refcounted_entries', '0')
 
 
 def main() -> None:
