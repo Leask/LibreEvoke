@@ -42,6 +42,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--bm25-weight', type=float, default=1.0)
     parser.add_argument('--sae-weight', type=float, default=1.0)
     parser.add_argument(
+        '--bm25-mode',
+        choices=('plain', 'field_aware'),
+        default='plain',
+    )
+    parser.add_argument('--title-weight', type=float, default=2.0)
+    parser.add_argument('--body-weight', type=float, default=1.0)
+    parser.add_argument(
         '--combos',
         default='bm25,sae,bm25+sae',
         help='Comma-separated source combos, for example bm25+sae.',
@@ -99,10 +106,118 @@ def build_bm25_postings(
 
     posting_count = sum(len(rows) for rows in postings.values())
     return dict(postings), {
+        'mode': 'plain',
         'dimensions': len(postings),
         'postings': posting_count,
         'avg_document_length': avg_len,
     }
+
+
+def split_title_body(text: str) -> tuple[str, str]:
+    parts = text.split('\n', 1)
+    if len(parts) == 1:
+        return parts[0], ''
+    return parts[0], parts[1]
+
+
+def build_field_postings(
+    *,
+    documents: Sequence[EmbeddingRecord],
+    field_name: str,
+    field_texts: Sequence[str],
+    k1: float,
+    b: float,
+) -> tuple[Postings, dict[str, Any]]:
+    field_tokens = [tokenize(text) for text in field_texts]
+    doc_count = len(documents)
+    avg_len = sum(len(tokens) for tokens in field_tokens) / max(1, doc_count)
+    avg_len = avg_len or 1.0
+    df: dict[str, int] = defaultdict(int)
+    term_freqs: list[dict[str, int]] = []
+
+    for tokens in field_tokens:
+        tf: dict[str, int] = defaultdict(int)
+        for token in tokens:
+            tf[token] += 1
+        term_freqs.append(tf)
+        for token in tf:
+            df[token] += 1
+
+    postings: Postings = defaultdict(list)
+    for doc_index, tf in enumerate(term_freqs):
+        doc_len = max(1, len(field_tokens[doc_index]))
+        for term, freq in tf.items():
+            idf = math.log(
+                1.0
+                + (doc_count - df[term] + 0.5) / (df[term] + 0.5)
+            )
+            denom = freq + k1 * (1.0 - b + b * (doc_len / avg_len))
+            impact = idf * (freq * (k1 + 1.0)) / denom
+            if impact > 0.0:
+                postings[('bm25', f'{field_name}:{term}')].append(
+                    (doc_index, impact)
+                )
+
+    return dict(postings), {
+        'dimensions': len(postings),
+        'postings': sum(len(rows) for rows in postings.values()),
+        'avg_document_length': avg_len,
+    }
+
+
+def build_field_aware_bm25_postings(
+    documents: Sequence[EmbeddingRecord],
+    *,
+    k1: float,
+    b: float,
+) -> tuple[Postings, dict[str, Any]]:
+    titles = []
+    bodies = []
+    for record in documents:
+        title, body = split_title_body(record.text)
+        titles.append(title)
+        bodies.append(body)
+
+    title_postings, title_stats = build_field_postings(
+        documents=documents,
+        field_name='title',
+        field_texts=titles,
+        k1=k1,
+        b=b,
+    )
+    body_postings, body_stats = build_field_postings(
+        documents=documents,
+        field_name='body',
+        field_texts=bodies,
+        k1=k1,
+        b=b,
+    )
+    postings = {}
+    postings.update(title_postings)
+    postings.update(body_postings)
+    return postings, {
+        'mode': 'field_aware',
+        'dimensions': len(postings),
+        'postings': title_stats['postings'] + body_stats['postings'],
+        'fields': {
+            'title': title_stats,
+            'body': body_stats,
+        },
+    }
+
+
+def build_bm25_postings_for_mode(
+    documents: Sequence[EmbeddingRecord],
+    *,
+    mode: str,
+    k1: float,
+    b: float,
+) -> tuple[Postings, dict[str, Any]]:
+    if mode == 'plain':
+        return build_bm25_postings(documents, k1=k1, b=b)
+    if mode == 'field_aware':
+        return build_field_aware_bm25_postings(documents, k1=k1, b=b)
+    raise ValueError(f'Unsupported BM25 mode: {mode}')
 
 
 def build_sae_postings(
@@ -148,6 +263,9 @@ def scan_query(
     combos: Sequence[tuple[str, ...]],
     weights: dict[str, float],
     final_k: int,
+    bm25_mode: str = 'plain',
+    title_weight: float = 2.0,
+    body_weight: float = 1.0,
 ) -> dict[str, list[tuple[str, float]]]:
     doc_ids = [record.record_id for record in documents]
     source_scores: dict[int, dict[str, float]] = defaultdict(
@@ -155,8 +273,18 @@ def scan_query(
     )
 
     for term in set(tokenize(query.text)):
-        for doc_index, impact in postings.get(('bm25', term), []):
-            source_scores[doc_index]['bm25'] += impact
+        if bm25_mode == 'plain':
+            query_dims = [(term, 1.0)]
+        elif bm25_mode == 'field_aware':
+            query_dims = [
+                (f'title:{term}', title_weight),
+                (f'body:{term}', body_weight),
+            ]
+        else:
+            raise ValueError(f'Unsupported BM25 mode: {bm25_mode}')
+        for dim_key, query_weight in query_dims:
+            for doc_index, impact in postings.get(('bm25', dim_key), []):
+                source_scores[doc_index]['bm25'] += query_weight * impact
 
     for dim, query_weight in zip(query_latent.dimensions, query_latent.weights):
         for doc_index, impact in postings.get(('sae', str(dim)), []):
@@ -197,6 +325,9 @@ def run_unified_sparse(
     combos: Sequence[tuple[str, ...]],
     weights: dict[str, float],
     final_k: int,
+    bm25_mode: str = 'plain',
+    title_weight: float = 2.0,
+    body_weight: float = 1.0,
 ) -> dict[str, Rankings]:
     query_latents_by_id = {
         latent.record_id: latent
@@ -218,6 +349,9 @@ def run_unified_sparse(
             combos=combos,
             weights=weights,
             final_k=final_k,
+            bm25_mode=bm25_mode,
+            title_weight=title_weight,
+            body_weight=body_weight,
         )
         for name, rows in query_outputs.items():
             rankings[name][query.record_id] = rows
@@ -239,8 +373,9 @@ def main() -> None:
         'sae': args.sae_weight,
     }
 
-    bm25_postings, bm25_stats = build_bm25_postings(
+    bm25_postings, bm25_stats = build_bm25_postings_for_mode(
         documents,
+        mode=args.bm25_mode,
         k1=args.k1,
         b=args.b,
     )
@@ -260,11 +395,17 @@ def main() -> None:
         combos=combos,
         weights=weights,
         final_k=args.final_k,
+        bm25_mode=args.bm25_mode,
+        title_weight=args.title_weight,
+        body_weight=args.body_weight,
     )
     metrics = {
         'config': {
             'final_k': args.final_k,
             'score_mode': args.score_mode,
+            'bm25_mode': args.bm25_mode,
+            'title_weight': args.title_weight,
+            'body_weight': args.body_weight,
             'weights': weights,
             'combos': ['+'.join(combo) for combo in combos],
         },

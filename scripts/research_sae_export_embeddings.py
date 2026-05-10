@@ -105,6 +105,7 @@ def embed_texts(
     model_name: str,
     batch_size: int = 32,
     query: bool = False,
+    output_dim: int = 256,
 ) -> list[list[float]]:
     model = load_sentence_transformer(model_name)
     values = [f'query: {text}' for text in texts] if query else texts
@@ -114,7 +115,13 @@ def embed_texts(
         normalize_embeddings=False,
         show_progress_bar=True,
     )
-    truncated = np.asarray(embeddings, dtype=np.float32)[:, :256]
+    vectors = np.asarray(embeddings, dtype=np.float32)
+    if output_dim <= 0 or output_dim > vectors.shape[1]:
+        raise ValueError(
+            f'output_dim must be between 1 and {vectors.shape[1]}: '
+            f'{output_dim}'
+        )
+    truncated = vectors[:, :output_dim]
     norms = np.linalg.norm(truncated, axis=1, keepdims=True)
     norms[norms == 0.0] = 1.0
     normalized = truncated / norms
@@ -196,6 +203,7 @@ def export_postgres(args: argparse.Namespace) -> dict[str, Any]:
         vectors = embed_texts(
             [records[index].text for index in missing],
             model_name=args.embedding_model,
+            output_dim=args.embedding_dim,
         )
         for index, vector in zip(missing, vectors):
             records[index].embedding = vector

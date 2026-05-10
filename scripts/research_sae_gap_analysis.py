@@ -19,7 +19,7 @@ from research_sae_common import (
     write_json,
 )
 from research_sae_unified_sparse_eval import (
-    build_bm25_postings,
+    build_bm25_postings_for_mode,
     build_sae_postings,
     run_unified_sparse,
 )
@@ -41,6 +41,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--top-k', type=int, default=100)
     parser.add_argument('--bm25-weight', type=float, default=1.0)
     parser.add_argument('--sae-weight', type=float, default=1.0)
+    parser.add_argument(
+        '--bm25-mode',
+        choices=('plain', 'field_aware'),
+        default='plain',
+    )
+    parser.add_argument('--title-weight', type=float, default=2.0)
+    parser.add_argument('--body-weight', type=float, default=1.0)
     parser.add_argument('--examples', type=int, default=12)
     return parser.parse_args()
 
@@ -185,7 +192,12 @@ def main() -> None:
         top_k=args.top_k,
         score_mode=args.score_mode,
     )
-    bm25_postings, _ = build_bm25_postings(documents, k1=1.2, b=0.75)
+    bm25_postings, _ = build_bm25_postings_for_mode(
+        documents,
+        mode=args.bm25_mode,
+        k1=1.2,
+        b=0.75,
+    )
     sae_postings, _ = build_sae_postings(
         doc_latents,
         score_mode=args.score_mode,
@@ -201,6 +213,9 @@ def main() -> None:
         combos=(('bm25', 'sae'),),
         weights={'bm25': args.bm25_weight, 'sae': args.sae_weight},
         final_k=args.top_k,
+        bm25_mode=args.bm25_mode,
+        title_weight=args.title_weight,
+        body_weight=args.body_weight,
     )['bm25+sae']
 
     rankings = {
@@ -229,6 +244,9 @@ def main() -> None:
         'config': {
             'top_k': args.top_k,
             'score_mode': args.score_mode,
+            'bm25_mode': args.bm25_mode,
+            'title_weight': args.title_weight,
+            'body_weight': args.body_weight,
             'weights': {
                 'bm25': args.bm25_weight,
                 'sae': args.sae_weight,

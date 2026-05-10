@@ -469,12 +469,31 @@ The `active_dims=128` profile surpassed dense on this SciDocs slice, while the
 continuing the vectorless unified sparse path, but the active-dimension budget
 is now a first-class index-size knob.
 
-## Next Implementation Stages
+## Updated Implementation Stages
 
-1. Add field-aware BM25 dimensions for `title` and `abstract`.
-2. Benchmark `active_dims=64` and `128` as separate systems/quality profiles.
-3. Run the same prototype on arxiv samples.
-4. Add exact source-breakdown output to the SQL sidecar.
+The first follow-up batch is complete:
+
+- field-aware BM25 dimensions are implemented in the Python and SQL sidecar
+  prototypes, but did not improve the SciDocs 2k qrels benchmark;
+- `input_dim=768` improved the systems profile enough that
+  `BM25 + SAE 8192/64` beat dense vector retrieval on MRR@20 and Recall@100
+  in the latest SciDocs run;
+- SPLADE SparseEncoder was tested as a neural sparse baseline and underperformed
+  the current BM25+SAE prototype on this slice;
+- query-adaptive source weighting has modest oracle headroom, but is not yet a
+  blocker for the physical index design;
+- a 2k arxiv production-field sanity slice can be ingested, but only
+  self-retrieval labels were available in this pass.
+
+The revised implementation stages are:
+
+1. Use `input_dim=768`, `latent_dims=8192`, `active_dims=64` as the next
+   systems profile.
+2. Keep field-aware BM25 in the model, but treat it as dataset-sensitive rather
+   than a default quality win.
+3. Add exact source-breakdown output to the SQL sidecar.
+4. Build a real arxiv semantic evaluation set before judging vector
+   replacement.
 5. Only after quality holds, design the C index access method:
    exact accumulator first, then Block-Max WAND.
 
@@ -488,3 +507,5 @@ is now a first-class index-size knob.
   stop-term handling, or max-df policy.
 - Small-corpus results can overestimate quality. The next benchmark must be
   larger and less lexically easy.
+- The current arxiv sanity test uses self-retrieval labels and is only a
+  pipeline check. It must not be used as quality evidence.

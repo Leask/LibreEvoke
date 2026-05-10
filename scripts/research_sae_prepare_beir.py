@@ -45,6 +45,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--cache-dir', type=Path, default=Path('/tmp/beir'))
     parser.add_argument('--output-dir', type=Path, required=True)
     parser.add_argument('--embedding-model', default=DEFAULT_SNOWFLAKE_MODEL)
+    parser.add_argument('--embedding-dim', type=int, default=256)
     parser.add_argument('--max-docs', type=int, default=2000)
     parser.add_argument('--max-queries', type=int, default=100)
     parser.add_argument('--batch-size', type=int, default=32)
@@ -166,12 +167,14 @@ def main() -> None:
         model_name=args.embedding_model,
         batch_size=args.batch_size,
         query=False,
+        output_dim=args.embedding_dim,
     )
     query_vectors = embed_texts(
         query_texts,
         model_name=args.embedding_model,
         batch_size=args.batch_size,
         query=True,
+        output_dim=args.embedding_dim,
     )
 
     doc_records = [
@@ -211,7 +214,7 @@ def main() -> None:
             'source': 'beir',
             'dataset': args.dataset,
             'embedding_model': args.embedding_model,
-            'embedding_dimensions': 256,
+            'embedding_dimensions': args.embedding_dim,
             'query_prefix': 'query: ',
             'documents': len(doc_records),
             'queries': len(query_records),

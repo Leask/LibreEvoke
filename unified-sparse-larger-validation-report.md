@@ -240,7 +240,7 @@ The conclusion is still not "drop vector now." The conclusion is:
 
 ## Next Step
 
-The most valuable next experiments are:
+The most valuable next experiments were:
 
 1. Add field-aware lexical dimensions:
 
@@ -255,3 +255,160 @@ The most valuable next experiments are:
 3. Rerun on arxiv with realistic semantic queries.
 4. Evaluate larger training data and `input_dim=768` before deciding whether
    the 256-dimensional truncation is limiting SAE quality.
+
+## Follow-up Experiments
+
+The next experiment batch tested those directions with the same SciDocs 2k
+slice unless stated otherwise. The important change is that these results are
+now measured against real BEIR qrels, not self-retrieval labels.
+
+### Field-Aware BM25 Dimensions
+
+The prototype now supports lexical dimensions shaped as:
+
+```text
+bm25:title:<term>
+bm25:body:<term>
+sae:<latent_id>
+```
+
+The implementation is in:
+
+```text
+scripts/research_sae_unified_sparse_eval.py
+scripts/research_sae_unified_sql_sidecar.py
+scripts/research_sae_gap_analysis.py
+scripts/research_sae_weight_sweep.py
+```
+
+Field-aware BM25 is mechanically valid and SQL sidecar parity holds, but it did
+not improve this SciDocs slice. The best title/body sweep observed:
+
+| profile | title weight | SAE weight | Recall@20 | Recall@100 | MRR@20 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `8192/64` | `0.5` | `1.5` | `0.5055` | `0.6675` | `0.6621` |
+| `8192/128` | `0.5` | `1.5` | `0.5190` | `0.6710` | `0.6614` |
+
+That is below the plain BM25+SAE results from the previous section. The likely
+reason is corpus-specific: SciDocs text already starts with title-like text,
+and the qrels do not strongly reward title matches over abstract/body matches.
+Field-aware dimensions remain useful for production paper tables, but they are
+not proven as a universal quality win by this benchmark.
+
+### 768-Dimensional Snowflake Input
+
+The earlier runs truncated Snowflake embeddings to the first `256` dimensions.
+The follow-up reran the same SciDocs 2k setup with `input_dim=768`.
+
+Single-source results:
+
+| source | Recall@20 | Recall@100 | MRR@20 |
+| --- | ---: | ---: | ---: |
+| dense vector, `768` input | `0.5210` | `0.6880` | `0.6609` |
+| SAE `8192/64`, `768` input | `0.5030` | `0.6925` | `0.6418` |
+| SAE `8192/128`, `768` input | `0.4975` | `0.6580` | `0.6285` |
+
+Unified BM25+SAE best observed results:
+
+| profile | SAE weight | Recall@20 | Recall@100 | MRR@20 |
+| --- | ---: | ---: | ---: | ---: |
+| `8192/64`, `768` input | `2.0` | `0.5195` | `0.7120` | `0.6824` |
+| `8192/128`, `768` input | `1.25` | `0.5130` | `0.6675` | `0.6450` |
+
+This is a stronger result than the 256-dimensional run for the systems profile:
+`8192/64` with `sae_weight=2.0` beats the dense `768` baseline on MRR@20 and
+Recall@100 while using a single sparse postings surface. The `8192/128` quality
+profile regressed in this run, so higher active dimension is not automatically
+better without adjusting training or regularization.
+
+The SQL sidecar also matched the `8192/64`, `768` input result:
+
+```text
+Recall@20: 0.5195
+Recall@100: 0.7120
+MRR@20: 0.6824
+MRR@100: 0.6844
+```
+
+### Query-Adaptive Source Weighting
+
+The fixed global `sae_weight` is simple, but the per-query oracle shows there
+is some headroom for learned or heuristic source gating. The new script:
+
+```text
+scripts/research_sae_query_weight_oracle.py
+```
+
+splits queries into train/test, selects the best fixed weight on the train
+split, then compares it to a per-query oracle on the test split.
+
+For `8192/64`, `768` input:
+
+| method | test queries | Recall@20 | Recall@100 | MRR@20 |
+| --- | ---: | ---: | ---: | ---: |
+| best fixed weight from train, `sae_weight=2.0` | `30` | `0.5633` | `0.7267` | `0.7078` |
+| per-query oracle over the same weight grid | `30` | `0.5850` | `0.7133` | `0.7194` |
+
+The oracle improves Recall@20 and MRR@20, but the gap is modest. That makes
+query-adaptive gating worth a later learned-ranking experiment, but not a
+blocker for the first database-side sparse index design.
+
+### SPLADE SparseEncoder Baseline
+
+The first neural sparse baseline used SentenceTransformers `SparseEncoder`
+with:
+
+```text
+model: naver/splade-cocondenser-ensembledistil
+max_active_dims: 128
+device: mps
+```
+
+On the same SciDocs 2k slice:
+
+| source | Recall@20 | Recall@100 | MRR@20 |
+| --- | ---: | ---: | ---: |
+| SPLADE SparseEncoder | `0.4340` | `0.6105` | `0.5354` |
+
+That is below BM25+SAE and below dense vector retrieval in this setup. This is
+not a final judgment on SPLADE; it is only a baseline with one readily available
+model and aggressive `128` active-dimension truncation. BGE-M3 sparse scoring
+was not run in this pass because the local environment does not currently have
+`FlagEmbedding` installed, and installing that dependency should be handled as
+a separate, explicit baseline environment step.
+
+### Arxiv Sanity Slice
+
+A 2k arxiv slice was copied from `elm` into `/tmp` for local chain validation:
+
+```text
+documents: 2000
+embedding dimensions: 256
+query labels: self-retrieval only
+```
+
+The self-retrieval sanity run returned perfect scores for dense, BM25, SAE, and
+BM25+SAE. That proves the scripts can ingest the production arxiv field shape
+and vectors, but it does not prove semantic retrieval quality. A real arxiv
+evaluation still needs curated queries, click/judgment labels, or another
+non-self qrels source.
+
+## Updated Direction
+
+The current best path is:
+
+1. Treat `BM25 + SAE` as a unified sparse impact-index candidate, not merely as
+   another Python-side fusion source.
+2. Use `Snowflake/snowflake-arctic-embed-m-v2.0` full `768` input for the next
+   serious SAE experiments; the 256-dimensional truncation leaves measurable
+   quality on the table.
+3. Use `8192/64` as the first systems profile. It has better quality/cost
+   balance than `8192/128` in the latest run.
+4. Keep field-aware BM25 support in the prototype, but do not assume it is a
+   universal benchmark win.
+5. Defer learned query gating until after the database-side postings layout is
+   more stable. The oracle shows headroom, but not enough to complicate the
+   first native design.
+6. Do not drop dense vector retrieval yet. The result is now strong enough to
+   prototype a single sparse engine, but it still needs larger datasets and
+   real arxiv-style qrels before replacing vector search.

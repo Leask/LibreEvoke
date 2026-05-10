@@ -22,7 +22,7 @@ from research_sae_common import (
     write_rankings_jsonl,
 )
 from research_sae_unified_sparse_eval import (
-    build_bm25_postings,
+    build_bm25_postings_for_mode,
     build_sae_postings,
 )
 
@@ -43,6 +43,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--top-k', type=int, default=100)
     parser.add_argument('--bm25-weight', type=float, default=1.0)
     parser.add_argument('--sae-weight', type=float, default=1.0)
+    parser.add_argument(
+        '--bm25-mode',
+        choices=('plain', 'field_aware'),
+        default='plain',
+    )
+    parser.add_argument('--title-weight', type=float, default=2.0)
+    parser.add_argument('--body-weight', type=float, default=1.0)
     parser.add_argument('--reset', action='store_true')
     return parser.parse_args()
 
@@ -97,9 +104,11 @@ def load_postings(
     documents: Sequence[EmbeddingRecord],
     doc_latents: Sequence[LatentRecord],
     score_mode: str,
+    bm25_mode: str,
 ) -> dict[str, Any]:
-    bm25_postings, bm25_stats = build_bm25_postings(
+    bm25_postings, bm25_stats = build_bm25_postings_for_mode(
         documents,
+        mode=bm25_mode,
         k1=1.2,
         b=0.75,
     )
@@ -150,14 +159,28 @@ def load_postings(
 def query_dims(
     query: EmbeddingRecord,
     latent: LatentRecord,
+    *,
+    bm25_mode: str,
+    title_weight: float,
+    body_weight: float,
 ) -> tuple[list[str], list[str], list[float]]:
     sources: list[str] = []
     dim_keys: list[str] = []
     weights: list[float] = []
     for term in sorted(set(tokenize(query.text))):
-        sources.append('bm25')
-        dim_keys.append(term)
-        weights.append(1.0)
+        if bm25_mode == 'plain':
+            query_dims = [(term, 1.0)]
+        elif bm25_mode == 'field_aware':
+            query_dims = [
+                (f'title:{term}', title_weight),
+                (f'body:{term}', body_weight),
+            ]
+        else:
+            raise ValueError(f'Unsupported BM25 mode: {bm25_mode}')
+        for dim_key, query_weight in query_dims:
+            sources.append('bm25')
+            dim_keys.append(dim_key)
+            weights.append(query_weight)
     for dim, weight in zip(latent.dimensions, latent.weights):
         sources.append('sae')
         dim_keys.append(str(dim))
@@ -175,6 +198,9 @@ def query_sql_rankings(
     bm25_weight: float,
     sae_weight: float,
     top_k: int,
+    bm25_mode: str,
+    title_weight: float,
+    body_weight: float,
 ) -> dict[str, list[tuple[str, float]]]:
     query_latents_by_id = {
         latent.record_id: latent
@@ -236,7 +262,13 @@ def query_sql_rankings(
         latent = query_latents_by_id.get(query.record_id)
         if latent is None:
             continue
-        sources, dim_keys, weights = query_dims(query, latent)
+        sources, dim_keys, weights = query_dims(
+            query,
+            latent,
+            bm25_mode=bm25_mode,
+            title_weight=title_weight,
+            body_weight=body_weight,
+        )
         cur.execute(
             statement,
             (
@@ -275,6 +307,7 @@ def main() -> None:
                 documents=documents,
                 doc_latents=doc_latents,
                 score_mode=args.score_mode,
+                bm25_mode=args.bm25_mode,
             )
             rankings = query_sql_rankings(
                 cur,
@@ -285,6 +318,9 @@ def main() -> None:
                 bm25_weight=args.bm25_weight,
                 sae_weight=args.sae_weight,
                 top_k=args.top_k,
+                bm25_mode=args.bm25_mode,
+                title_weight=args.title_weight,
+                body_weight=args.body_weight,
             )
             conn.commit()
 
@@ -292,6 +328,9 @@ def main() -> None:
         'config': {
             'score_mode': args.score_mode,
             'top_k': args.top_k,
+            'bm25_mode': args.bm25_mode,
+            'title_weight': args.title_weight,
+            'body_weight': args.body_weight,
             'weights': {
                 'bm25': args.bm25_weight,
                 'sae': args.sae_weight,
