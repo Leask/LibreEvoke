@@ -46,6 +46,7 @@ class RetrievalTrainConfig:
     init_model_dir: str
     freeze_document_model: bool
     freeze_selection_state: bool
+    skip_pseudo_pairs: bool
     normalize: str
     epochs: int
     batch_size: int
@@ -60,6 +61,10 @@ class RetrievalTrainConfig:
     query_teacher_sample_k: int
     query_teacher_temperature: float
     query_teacher_query_only: bool
+    query_teacher_include_pseudo: bool
+    query_teacher_pseudo_fraction: float
+    query_fanout_weight: float
+    query_fanout_warmup_epochs: int
     reconstruction_weight: float
     activation_l1_weight: float
     load_balance_weight: float
@@ -119,6 +124,14 @@ def parse_args() -> argparse.Namespace:
         action='store_true',
         help='Keep loaded DF selection cost/mask fixed during training.',
     )
+    parser.add_argument(
+        '--skip-pseudo-pairs',
+        action='store_true',
+        help=(
+            'Load pseudo queries for dense-neighborhood teaching, but do not '
+            'add pseudo-query self-pairs to the contrastive pair loader.'
+        ),
+    )
     parser.add_argument('--epochs', type=int, default=20)
     parser.add_argument('--batch-size', type=int, default=64)
     parser.add_argument('--reconstruction-batch-size', type=int, default=256)
@@ -175,6 +188,35 @@ def parse_args() -> argparse.Namespace:
         '--query-teacher-query-only',
         action='store_true',
         help='Detach document sparse scores for query-teacher loss.',
+    )
+    parser.add_argument(
+        '--query-teacher-include-pseudo',
+        action='store_true',
+        help='Use pseudo-query anchors in dense top-k query-teacher lists.',
+    )
+    parser.add_argument(
+        '--query-teacher-pseudo-fraction',
+        type=float,
+        default=-1.0,
+        help=(
+            'Fixed fraction of query-teacher batches sampled from pseudo '
+            'queries. Negative uses natural pooled sampling.'
+        ),
+    )
+    parser.add_argument(
+        '--query-fanout-weight',
+        type=float,
+        default=0.0,
+        help=(
+            'Penalize query-side selected latents by document-frequency cost. '
+            'This approximates a query candidate-budget penalty.'
+        ),
+    )
+    parser.add_argument(
+        '--query-fanout-warmup-epochs',
+        type=int,
+        default=1,
+        help='Train this many epochs before applying query fanout loss.',
     )
     parser.add_argument('--reconstruction-weight', type=float, default=0.25)
     parser.add_argument('--activation-l1-weight', type=float, default=1.0e-4)
@@ -410,18 +452,62 @@ def dense_query_teacher_lists(
     train_query_indices: Sequence[int],
     top_k: int,
 ) -> tuple[np.ndarray, np.ndarray]:
+    query_vectors = query_matrix[list(train_query_indices)]
+    return dense_teacher_lists_for_matrix(
+        doc_matrix,
+        query_vectors,
+        top_k=top_k,
+    )
+
+
+def dense_teacher_lists_for_matrix(
+    doc_matrix: np.ndarray,
+    teacher_matrix: np.ndarray,
+    *,
+    top_k: int,
+) -> tuple[np.ndarray, np.ndarray]:
     if top_k <= 0:
         raise ValueError('--query-teacher-top-k must be positive.')
     if top_k > doc_matrix.shape[0]:
         raise ValueError('--query-teacher-top-k exceeds document count.')
-    query_vectors = query_matrix[list(train_query_indices)]
-    scores = query_vectors @ doc_matrix.T
+    scores = teacher_matrix @ doc_matrix.T
     selected = np.argpartition(scores, -top_k, axis=1)[:, -top_k:]
     selected_scores = np.take_along_axis(scores, selected, axis=1)
     order = np.argsort(-selected_scores, axis=1)
     selected = np.take_along_axis(selected, order, axis=1)
     selected_scores = np.take_along_axis(selected_scores, order, axis=1)
     return selected.astype(np.int64), selected_scores.astype(np.float32)
+
+
+def sample_query_teacher_indices(
+    *,
+    batch_size: int,
+    total_count: int,
+    real_count: int,
+    pseudo_fraction: float,
+) -> torch.Tensor:
+    if total_count <= 0:
+        raise ValueError('query teacher matrix is empty.')
+    pseudo_count = total_count - real_count
+    if pseudo_fraction < 0.0 or real_count <= 0 or pseudo_count <= 0:
+        return torch.randint(low=0, high=total_count, size=(batch_size,))
+
+    pseudo_rows = int(round(batch_size * pseudo_fraction))
+    pseudo_rows = max(0, min(batch_size, pseudo_rows))
+    real_rows = batch_size - pseudo_rows
+    parts = []
+    if real_rows > 0:
+        parts.append(torch.randint(low=0, high=real_count, size=(real_rows,)))
+    if pseudo_rows > 0:
+        pseudo_indices = torch.randint(
+            low=0,
+            high=pseudo_count,
+            size=(pseudo_rows,),
+        )
+        parts.append(pseudo_indices + real_count)
+    indices = torch.cat(parts) if len(parts) > 1 else parts[0]
+    order = torch.randperm(indices.shape[0])
+    return indices[order]
 
 
 def query_teacher_loss(
@@ -845,6 +931,16 @@ def train_retrieval_sae(
         raise ValueError(
             '--query-teacher-query-only requires --separate-query-encoder.'
         )
+    if not -1.0 <= config.query_teacher_pseudo_fraction <= 1.0:
+        raise ValueError(
+            '--query-teacher-pseudo-fraction must be between -1 and 1.'
+        )
+    if config.query_fanout_weight < 0.0:
+        raise ValueError('--query-fanout-weight must be non-negative.')
+    if config.query_fanout_warmup_epochs < 0:
+        raise ValueError(
+            '--query-fanout-warmup-epochs must be non-negative.'
+        )
     if config.df_selection_weight < 0.0:
         raise ValueError('--df-selection-weight must be non-negative.')
     if not 0.0 <= config.df_selection_momentum < 1.0:
@@ -882,11 +978,12 @@ def train_retrieval_sae(
             pseudo_matrix = l2_normalize(pseudo_matrix)
         pseudo_anchor_offset = len(train_query_list)
         anchor_parts.append(pseudo_matrix)
-        pseudo_pairs = pseudo_query_pairs(
-            documents,
-            pseudo_queries,
-            anchor_offset=pseudo_anchor_offset,
-        )
+        if not config.skip_pseudo_pairs:
+            pseudo_pairs = pseudo_query_pairs(
+                documents,
+                pseudo_queries,
+                anchor_offset=pseudo_anchor_offset,
+            )
     doc_anchor_offset = len(train_query_list) + len(pseudo_queries)
     if teacher_doc_neighbors > 0:
         anchor_parts.append(doc_matrix)
@@ -953,16 +1050,22 @@ def train_retrieval_sae(
     recon_tensor = torch.from_numpy(recon_matrix.astype(np.float32))
     anchor_tensor = torch.from_numpy(anchor_matrix.astype(np.float32))
     doc_tensor = torch.from_numpy(doc_matrix.astype(np.float32))
-    train_query_tensor = torch.from_numpy(
-        train_query_matrix.astype(np.float32),
+    query_teacher_matrix = train_query_matrix
+    query_teacher_real_count = int(train_query_matrix.shape[0])
+    if config.query_teacher_include_pseudo and pseudo_matrix.shape[0] > 0:
+        query_teacher_matrix = np.concatenate(
+            [train_query_matrix, pseudo_matrix],
+            axis=0,
+        )
+    query_teacher_tensor = torch.from_numpy(
+        query_teacher_matrix.astype(np.float32),
     )
     query_teacher_doc_indices: torch.Tensor | None = None
     query_teacher_scores: torch.Tensor | None = None
     if config.query_teacher_weight > 0.0:
-        teacher_indices, teacher_scores = dense_query_teacher_lists(
+        teacher_indices, teacher_scores = dense_teacher_lists_for_matrix(
             doc_matrix,
-            query_matrix,
-            train_query_indices=train_query_list,
+            query_teacher_matrix,
             top_k=config.query_teacher_top_k,
         )
         query_teacher_doc_indices = torch.from_numpy(teacher_indices)
@@ -1003,10 +1106,12 @@ def train_retrieval_sae(
     use_selection_cost = config.df_selection_weight > 0.0
     use_selection_mask = config.df_selection_mask_ratio > 0.0
     use_fanout_loss = config.fanout_loss_weight > 0.0
+    use_query_fanout_loss = config.query_fanout_weight > 0.0
     use_listwise = config.listwise_weight > 0.0
     use_query_teacher = config.query_teacher_weight > 0.0
     use_selection_control = use_selection_cost or use_selection_mask
-    use_df_tracking = use_selection_control or use_fanout_loss
+    use_fanout_tracking = use_fanout_loss or use_query_fanout_loss
+    use_df_tracking = use_selection_control or use_fanout_tracking
     query_active_dims = effective_query_active_dims(config)
 
     started = time.perf_counter()
@@ -1019,7 +1124,10 @@ def train_retrieval_sae(
         if use_selection_mask and epoch >= config.df_selection_warmup_epochs:
             active_selection_blocked = selection_blocked
         active_fanout_cost = None
-        if use_fanout_loss and epoch >= config.fanout_loss_warmup_epochs:
+        if (
+            use_fanout_tracking
+            and epoch >= config.fanout_loss_warmup_epochs
+        ):
             active_fanout_cost = fanout_cost
         losses = []
         contrastive_losses = []
@@ -1028,6 +1136,7 @@ def train_retrieval_sae(
         reconstruction_losses = []
         load_losses = []
         fanout_losses = []
+        query_fanout_losses = []
         active_counts = []
         for (batch_pairs,) in pair_loader:
             query_batch = anchor_tensor[batch_pairs[:, 0]].to(device)
@@ -1079,13 +1188,30 @@ def train_retrieval_sae(
                     query_only=config.listwise_query_only,
                 )
             batch_query_teacher_loss = anchor_sparse.new_zeros(())
+            batch_query_fanout_loss = anchor_sparse.new_zeros(())
+            query_fanout_terms = []
+            if (
+                use_query_fanout_loss
+                and epoch >= config.query_fanout_warmup_epochs
+            ):
+                query_rows = batch_pairs[:, 0] < doc_anchor_offset
+                if bool(torch.any(query_rows).detach().cpu()):
+                    query_fanout_terms.append(
+                        fanout_loss(
+                            anchor_sparse[
+                                query_rows.to(anchor_sparse.device)
+                            ],
+                            active_fanout_cost,
+                        )
+                    )
             if use_query_teacher:
                 assert query_teacher_doc_indices is not None
                 assert query_teacher_scores is not None
-                teacher_query_indices = torch.randint(
-                    low=0,
-                    high=train_query_tensor.shape[0],
-                    size=(query_batch.shape[0],),
+                teacher_query_indices = sample_query_teacher_indices(
+                    batch_size=query_batch.shape[0],
+                    total_count=query_teacher_tensor.shape[0],
+                    real_count=query_teacher_real_count,
+                    pseudo_fraction=config.query_teacher_pseudo_fraction,
                 )
                 candidate_doc_indices = query_teacher_doc_indices[
                     teacher_query_indices,
@@ -1101,7 +1227,7 @@ def train_retrieval_sae(
                     config.query_teacher_sample_k,
                     -1,
                 ).to(device)
-                teacher_queries = train_query_tensor[
+                teacher_queries = query_teacher_tensor[
                     teacher_query_indices
                 ].to(device)
                 batch_query_teacher_loss = query_teacher_loss(
@@ -1116,6 +1242,28 @@ def train_retrieval_sae(
                     document_active_dims=config.active_dims,
                     temperature=config.query_teacher_temperature,
                     query_only=config.query_teacher_query_only,
+                )
+                if (
+                    use_query_fanout_loss
+                    and epoch >= config.query_fanout_warmup_epochs
+                ):
+                    teacher_query_sparse = encode_topk_with_selection_cost(
+                        model,
+                        teacher_queries,
+                        active_selection_cost,
+                        active_selection_blocked,
+                        query_active_dims,
+                        query_encoder,
+                    )
+                    query_fanout_terms.append(
+                        fanout_loss(
+                            teacher_query_sparse,
+                            active_fanout_cost,
+                        )
+                    )
+            if query_fanout_terms:
+                batch_query_fanout_loss = torch.mean(
+                    torch.stack(query_fanout_terms)
                 )
 
             reconstruction, recon_sparse = reconstruction_with_selection_cost(
@@ -1152,6 +1300,7 @@ def train_retrieval_sae(
                 + config.activation_l1_weight * activation_l1
                 + config.load_balance_weight * balance_loss
                 + config.fanout_loss_weight * batch_fanout_loss
+                + config.query_fanout_weight * batch_query_fanout_loss
             )
             loss.backward()
             optimizer.step()
@@ -1167,6 +1316,9 @@ def train_retrieval_sae(
             )
             load_losses.append(float(balance_loss.detach().cpu()))
             fanout_losses.append(float(batch_fanout_loss.detach().cpu()))
+            query_fanout_losses.append(
+                float(batch_query_fanout_loss.detach().cpu())
+            )
             active = torch.count_nonzero(
                 anchor_sparse,
                 dim=1,
@@ -1212,7 +1364,7 @@ def train_retrieval_sae(
                 # Keep high-DF masks sticky. Otherwise a global latent can
                 # oscillate between masked and unmasked states across epochs.
                 selection_blocked.logical_or_(next_blocked)
-            if use_fanout_loss and (
+            if use_fanout_tracking and (
                 epoch + 1 >= config.fanout_loss_warmup_epochs
             ):
                 next_fanout = build_normalized_df_cost(
@@ -1238,6 +1390,7 @@ def train_retrieval_sae(
             ),
             'load_balance_loss': statistics.fmean(load_losses),
             'fanout_loss': statistics.fmean(fanout_losses),
+            'query_fanout_loss': statistics.fmean(query_fanout_losses),
             'mean_active_dims': statistics.fmean(active_counts),
         }
         if use_df_tracking:
@@ -1249,7 +1402,7 @@ def train_retrieval_sae(
             epoch_record['selection_blocked'] = selection_blocked_summary(
                 selection_blocked.detach().cpu().numpy(),
             )
-        if use_fanout_loss:
+        if use_fanout_tracking:
             epoch_record['fanout_cost'] = selection_cost_summary(
                 fanout_cost.detach().cpu().numpy(),
             )
@@ -1261,7 +1414,8 @@ def train_retrieval_sae(
             f"query_teacher={epoch_metrics[-1]['query_teacher_loss']:.6f} "
             f"recon={epoch_metrics[-1]['reconstruction_loss']:.6f} "
             f"load={epoch_metrics[-1]['load_balance_loss']:.6f} "
-            f"fanout={epoch_metrics[-1]['fanout_loss']:.6f}",
+            f"fanout={epoch_metrics[-1]['fanout_loss']:.6f} "
+            f"query_fanout={epoch_metrics[-1]['query_fanout_loss']:.6f}",
             flush=True,
         )
 
@@ -1294,7 +1448,7 @@ def train_retrieval_sae(
                 'blocked': selection_blocked_summary(final_selection_blocked),
             },
         )
-    if use_fanout_loss:
+    if use_fanout_tracking:
         np.save(output_dir / 'fanout_cost.npy', final_fanout_cost)
         write_json(
             output_dir / 'fanout_cost_summary.json',
@@ -1311,6 +1465,9 @@ def train_retrieval_sae(
             'enabled': use_query_teacher,
             'top_k': config.query_teacher_top_k,
             'sample_k': config.query_teacher_sample_k,
+            'anchors': int(query_teacher_matrix.shape[0]),
+            'include_pseudo': config.query_teacher_include_pseudo,
+            'pseudo_fraction': config.query_teacher_pseudo_fraction,
         },
         'train_queries': len(train_query_indices),
         'epochs': epoch_metrics,
@@ -1324,7 +1481,7 @@ def train_retrieval_sae(
         metrics['selection_blocked'] = selection_blocked_summary(
             final_selection_blocked,
         )
-    if use_fanout_loss:
+    if use_fanout_tracking:
         metrics['fanout_cost'] = selection_cost_summary(final_fanout_cost)
     write_json(output_dir / 'training_metrics.json', metrics)
     return metrics
@@ -1431,6 +1588,7 @@ def main() -> int:
         init_model_dir=str(args.init_model_dir or ''),
         freeze_document_model=args.freeze_document_model,
         freeze_selection_state=args.freeze_selection_state,
+        skip_pseudo_pairs=args.skip_pseudo_pairs,
         normalize='l2',
         epochs=args.epochs,
         batch_size=args.batch_size,
@@ -1445,6 +1603,10 @@ def main() -> int:
         query_teacher_sample_k=args.query_teacher_sample_k,
         query_teacher_temperature=args.query_teacher_temperature,
         query_teacher_query_only=args.query_teacher_query_only,
+        query_teacher_include_pseudo=args.query_teacher_include_pseudo,
+        query_teacher_pseudo_fraction=args.query_teacher_pseudo_fraction,
+        query_fanout_weight=args.query_fanout_weight,
+        query_fanout_warmup_epochs=args.query_fanout_warmup_epochs,
         reconstruction_weight=args.reconstruction_weight,
         activation_l1_weight=args.activation_l1_weight,
         load_balance_weight=args.load_balance_weight,

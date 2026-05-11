@@ -526,6 +526,100 @@ self-pair pseudo-query training. For each real or synthetic query anchor, train
 against a teacher distribution over multiple dense-nearest documents and add an
 explicit candidate-budget penalty on selected query dimensions.
 
+## Dense-Neighborhood Query Distillation
+
+The next prototype changes pseudo queries from direct self-pairs into teacher
+anchors:
+
+```text
+real query or query-prefixed pseudo anchor
+  -> dense top-k document neighborhood
+  -> sparse query/document score distribution
+```
+
+This added:
+
+- `skip_pseudo_pairs`: load pseudo queries but do not add self-pairs to the
+  contrastive pair loader.
+- `query_teacher_include_pseudo`: include pseudo-query anchors in dense top-k
+  query-teacher lists.
+- `query_teacher_pseudo_fraction`: fixed pseudo/real sampling ratio for
+  teacher batches, so pseudo anchors calibrate the query-prefix distribution
+  without dominating real query supervision.
+- `query_fanout_weight`: query-side document-frequency penalty. This is a
+  first proxy for candidate-budget pressure, but it is not yet a hard
+  selection-time budget.
+
+Representative command:
+
+```bash
+python3 scripts/research_sae_retrieval_train.py \
+  --documents /tmp/psql_bm25s_sae_quality_matrix/scidocs/documents.jsonl \
+  --queries /tmp/psql_bm25s_sae_quality_matrix/scidocs/queries.jsonl \
+  --pseudo-queries /tmp/psql_bm25s_sae_quality_matrix/scidocs/pseudo_queries.jsonl \
+  --output-dir /tmp/psql_bm25s_sae_retrieval_train_scidocs_768_a64_q32_freezedoc_neighborhood_pseudofrac0p10_fanout0p1_e5_dfcost10_mask999 \
+  --latent-dims 8192 \
+  --active-dims 64 \
+  --query-active-dims 32 \
+  --separate-query-encoder \
+  --init-model-dir /tmp/psql_bm25s_sae_retrieval_train_scidocs_768_a64_teacher5_dfcost10_mask999/model \
+  --freeze-document-model \
+  --freeze-selection-state \
+  --skip-pseudo-pairs \
+  --query-teacher-include-pseudo \
+  --query-teacher-pseudo-fraction 0.10 \
+  --query-teacher-weight 1.0 \
+  --query-teacher-top-k 100 \
+  --query-teacher-sample-k 64 \
+  --query-fanout-weight 0.1 \
+  --epochs 5 \
+  --device mps
+```
+
+Direct SAE ranking:
+
+| Variant | Test R@100 | Test MRR@20 | All R@100 | Query dims | Doc dims | Max DF ratio |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `dfcost10_mask999` | `0.7133` | `0.4553` | `0.9120` | `26.53` | `16.20` | `0.1785` |
+| `q32_real_teacher_e5` | `0.6733` | `0.4524` | `0.9000` | `29.15` | `16.20` | `0.1785` |
+| `q32_pooled_pseudo` | `0.6733` | `0.3769` | `0.9000` | `31.84` | `16.20` | `0.1785` |
+| `q32_pseudo_frac10` | `0.7000` | `0.5072` | `0.9020` | `30.86` | `16.20` | `0.1785` |
+| `q32_pseudo_frac25` | `0.7000` | `0.4591` | `0.9020` | `31.18` | `16.20` | `0.1785` |
+| `q16_pseudo_frac10` | `0.6667` | `0.3956` | `0.8920` | `15.90` | `16.20` | `0.1785` |
+| `q64_pseudo_frac10` | `0.6933` | `0.5254` | `0.9000` | `56.13` | `16.20` | `0.1785` |
+| `q32_pseudo_frac10_fanout1` | `0.6933` | `0.5072` | `0.9000` | `30.97` | `16.20` | `0.1785` |
+
+Unified BM25+SAE cost check:
+
+| Variant | Best boundable R@100 | Best boundable MRR@20 | Mean SAE candidates | Mean SAE postings |
+| --- | ---: | ---: | ---: | ---: |
+| `dfcost10_mask999` | `0.9180` | `0.7797` | `1023.1` | `1958.6` |
+| `q16_freezedoc_e5` | `0.9160` | `0.7247` | `891.7` | `1481.9` |
+| `q32_pseudo_frac10` | `0.9120` | `0.6924` | `1212.4` | `2379.0` |
+| `q64_pseudo_frac10` | `0.9120` | `0.7008` | `1304.0` | `2755.4` |
+
+Interpretation:
+
+```text
+natural pooled pseudo anchors are too noisy.
+fixed pseudo fraction is necessary.
+10% pseudo anchors gives the first clean MRR improvement in direct SAE ranking.
+document-side selectivity remains intact because the document SAE is frozen.
+query fanout loss is currently too weak to control physical postings.
+unified BM25+SAE cost is worse for q32/q64 despite direct-ranking gains.
+```
+
+This is a useful research step but not yet a native-index design win. The next
+cost-control step should move the query budget into selection itself, not only
+into a differentiable post-selection fanout loss:
+
+```text
+query latent selection score =
+    activation
+    - lambda * normalized_doc_frequency
+    - mu * expected_candidate_increment
+```
+
 ## Current Interpretation
 
 This phase gives a clearer split:
@@ -542,6 +636,8 @@ shared listwise improves quality but breaks document fanout.
 separate query encoder fixes fanout but needs stronger query-head teaching.
 Snowflake query/document asymmetry is real, but naive pseudo self-pairs do not
 solve query-head generalization.
+dense-neighborhood query distillation improves direct-ranking MRR, but current
+query fanout loss does not yet preserve unified-index cost.
 ```
 
 The next improvement should not be another fusion-weight sweep. The remaining
