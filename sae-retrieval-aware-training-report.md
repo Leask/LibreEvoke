@@ -620,6 +620,87 @@ query latent selection score =
     - mu * expected_candidate_increment
 ```
 
+## Selection-Time Query Budget
+
+The next prototype implements the first half of that formula directly in the
+query top-k gate:
+
+```text
+query selection score =
+    activation - query_selection_cost_weight * normalized_log_df
+```
+
+This is different from `query_fanout_weight`. The earlier fanout loss penalizes
+latents after they have already been selected, so it has weak control over
+top-k membership. `query_selection_cost_weight` changes the selection score
+before top-k, so it directly changes which query latents can open postings.
+
+The document encoder and document selection state remain frozen. Only the query
+side receives this additional budget cost, and the resulting
+`query_selection_cost.npy` is saved next to the model so query export uses the
+same gate.
+
+Representative command:
+
+```bash
+python3 scripts/research_sae_retrieval_train.py \
+  --documents /tmp/psql_bm25s_sae_quality_matrix/scidocs/documents.jsonl \
+  --queries /tmp/psql_bm25s_sae_quality_matrix/scidocs/queries.jsonl \
+  --pseudo-queries /tmp/psql_bm25s_sae_quality_matrix/scidocs/pseudo_queries.jsonl \
+  --output-dir /tmp/psql_bm25s_sae_retrieval_train_scidocs_768_a64_q32_freezedoc_neighborhood_pseudofrac0p10_qsel0p10_e5_dfcost10_mask999 \
+  --latent-dims 8192 \
+  --active-dims 64 \
+  --query-active-dims 32 \
+  --separate-query-encoder \
+  --init-model-dir /tmp/psql_bm25s_sae_retrieval_train_scidocs_768_a64_teacher5_dfcost10_mask999/model \
+  --freeze-document-model \
+  --freeze-selection-state \
+  --skip-pseudo-pairs \
+  --query-teacher-include-pseudo \
+  --query-teacher-pseudo-fraction 0.10 \
+  --query-teacher-weight 1.0 \
+  --query-selection-cost-weight 0.10 \
+  --epochs 5 \
+  --device mps
+```
+
+Direct SAE ranking:
+
+| Variant | Test R@100 | Test MRR@20 | All R@100 | Query dims |
+| --- | ---: | ---: | ---: | ---: |
+| `q32_pseudo_frac10` | `0.7000` | `0.5072` | `0.9020` | `30.86` |
+| `q32_qsel005` | `0.6933` | `0.4680` | `0.9020` | `32.00` |
+| `q32_qsel010` | `0.6933` | `0.4486` | `0.9080` | `31.90` |
+| `q32_qsel025` | `0.4783` | `0.2471` | `0.6300` | `31.77` |
+| `q64_pseudo_frac10` | `0.6933` | `0.5254` | `0.9000` | `56.13` |
+| `q64_qsel005` | `0.6867` | `0.4515` | `0.9040` | `63.99` |
+| `q64_qsel010` | `0.7000` | `0.4433` | `0.9080` | `62.65` |
+
+Unified BM25+SAE cost check:
+
+| Variant | Best boundable R@100 | Best boundable MRR@20 | Mean SAE candidates | Mean SAE postings |
+| --- | ---: | ---: | ---: | ---: |
+| `dfcost10_mask999` | `0.9180` | `0.7797` | `1023.1` | `1958.6` |
+| `q16_freezedoc_e5` | `0.9160` | `0.7247` | `891.7` | `1481.9` |
+| `q32_pseudo_frac10` | `0.9120` | `0.6924` | `1212.4` | `2379.0` |
+| `q32_qsel005` | `0.9100` | `0.6987` | `1446.6` | `3221.8` |
+| `q32_qsel010` | `0.9080` | `0.7128` | `922.9` | `1558.7` |
+| `q64_pseudo_frac10` | `0.9120` | `0.7008` | `1304.0` | `2755.4` |
+| `q64_qsel005` | `0.9060` | `0.7108` | `1691.9` | `4809.4` |
+| `q64_qsel010` | `0.9080` | `0.7189` | `1015.4` | `1803.4` |
+
+Interpretation:
+
+```text
+selection-time query cost has real physical effect.
+too much cost destroys direct SAE ranking.
+0.10 is the first useful scale for reducing q32/q64 postings.
+the reduced-cost variants still trail the older q16_freezedoc_e5 cost/quality
+point, so this is not the final route yet.
+normalized DF is a crude proxy; the next version should estimate incremental
+candidate openings conditioned on already selected query dimensions.
+```
+
 ## Current Interpretation
 
 This phase gives a clearer split:
@@ -638,6 +719,8 @@ Snowflake query/document asymmetry is real, but naive pseudo self-pairs do not
 solve query-head generalization.
 dense-neighborhood query distillation improves direct-ranking MRR, but current
 query fanout loss does not yet preserve unified-index cost.
+selection-time query budget can preserve unified-index cost, but normalized DF
+alone is too blunt and hurts direct-ranking quality.
 ```
 
 The next improvement should not be another fusion-weight sweep. The remaining

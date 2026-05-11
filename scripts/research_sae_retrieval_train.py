@@ -63,6 +63,9 @@ class RetrievalTrainConfig:
     query_teacher_query_only: bool
     query_teacher_include_pseudo: bool
     query_teacher_pseudo_fraction: float
+    query_selection_cost_weight: float
+    query_selection_cost_power: float
+    query_selection_warmup_epochs: int
     query_fanout_weight: float
     query_fanout_warmup_epochs: int
     reconstruction_weight: float
@@ -204,6 +207,27 @@ def parse_args() -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        '--query-selection-cost-weight',
+        type=float,
+        default=0.0,
+        help=(
+            'Subtract a query-only DF/candidate cost before selecting query '
+            'top-k latents. Zero disables selection-time query budgeting.'
+        ),
+    )
+    parser.add_argument(
+        '--query-selection-cost-power',
+        type=float,
+        default=1.0,
+        help='Exponent applied to normalized log-DF for query budget cost.',
+    )
+    parser.add_argument(
+        '--query-selection-warmup-epochs',
+        type=int,
+        default=0,
+        help='Train this many epochs before applying query selection cost.',
+    )
+    parser.add_argument(
         '--query-fanout-weight',
         type=float,
         default=0.0,
@@ -306,6 +330,7 @@ def save_model(
     output_dir: Path,
     selection_cost: np.ndarray | None = None,
     selection_blocked: np.ndarray | None = None,
+    query_selection_cost: np.ndarray | None = None,
     query_encoder: nn.Linear | None = None,
 ) -> None:
     ensure_dir(output_dir)
@@ -318,6 +343,10 @@ def save_model(
         payload['selection_cost'] = selection_cost.astype(np.float32)
     if selection_blocked is not None:
         payload['selection_blocked'] = selection_blocked.astype(bool)
+    if query_selection_cost is not None:
+        payload['query_selection_cost'] = query_selection_cost.astype(
+            np.float32,
+        )
     if query_encoder is not None:
         payload['query_encoder_state_dict'] = query_encoder.state_dict()
     torch.save(payload, output_dir / 'sae.pt')
@@ -517,7 +546,8 @@ def query_teacher_loss(
     query_batch: torch.Tensor,
     candidate_docs: torch.Tensor,
     teacher_scores: torch.Tensor,
-    selection_cost: torch.Tensor | None,
+    query_selection_cost: torch.Tensor | None,
+    document_selection_cost: torch.Tensor | None,
     selection_blocked: torch.Tensor | None,
     query_active_dims: int,
     document_active_dims: int,
@@ -530,7 +560,7 @@ def query_teacher_loss(
     query_sparse = encode_topk_with_selection_cost(
         model,
         query_batch,
-        selection_cost,
+        query_selection_cost,
         selection_blocked,
         query_active_dims,
         query_encoder,
@@ -538,7 +568,7 @@ def query_teacher_loss(
     doc_sparse = encode_topk_with_selection_cost(
         model,
         candidate_docs.reshape(batch_size * candidate_count, input_dim),
-        selection_cost,
+        document_selection_cost,
         selection_blocked,
         document_active_dims,
     )
@@ -648,7 +678,8 @@ def encode_anchor_batch_with_selection_cost(
     anchor_indices: torch.Tensor,
     *,
     doc_anchor_offset: int,
-    selection_cost: torch.Tensor | None,
+    query_selection_cost: torch.Tensor | None,
+    document_selection_cost: torch.Tensor | None,
     selection_blocked: torch.Tensor | None,
     query_active_dims: int,
     document_active_dims: int,
@@ -658,7 +689,7 @@ def encode_anchor_batch_with_selection_cost(
         return encode_topk_with_selection_cost(
             model,
             x,
-            selection_cost,
+            document_selection_cost,
             selection_blocked,
             document_active_dims,
         )
@@ -677,7 +708,7 @@ def encode_anchor_batch_with_selection_cost(
         sparse[positions] = encode_topk_with_selection_cost(
             model,
             x[positions],
-            selection_cost,
+            query_selection_cost,
             selection_blocked,
             query_active_dims,
             query_encoder,
@@ -687,7 +718,7 @@ def encode_anchor_batch_with_selection_cost(
         sparse[positions] = encode_topk_with_selection_cost(
             model,
             x[positions],
-            selection_cost,
+            document_selection_cost,
             selection_blocked,
             document_active_dims,
         )
@@ -802,6 +833,22 @@ def build_df_selection_cost(
         return np.zeros_like(df_ratio, dtype=np.float32)
     if power <= 0.0:
         raise ValueError('--df-selection-power must be positive.')
+    return weight * build_normalized_df_cost(
+        df_ratio=df_ratio,
+        doc_count=doc_count,
+        power=power,
+    )
+
+
+def build_query_selection_cost(
+    *,
+    df_ratio: np.ndarray,
+    doc_count: int,
+    weight: float,
+    power: float,
+) -> np.ndarray:
+    if weight <= 0.0:
+        return np.zeros_like(df_ratio, dtype=np.float32)
     return weight * build_normalized_df_cost(
         df_ratio=df_ratio,
         doc_count=doc_count,
@@ -934,6 +981,16 @@ def train_retrieval_sae(
     if not -1.0 <= config.query_teacher_pseudo_fraction <= 1.0:
         raise ValueError(
             '--query-teacher-pseudo-fraction must be between -1 and 1.'
+        )
+    if config.query_selection_cost_weight < 0.0:
+        raise ValueError(
+            '--query-selection-cost-weight must be non-negative.'
+        )
+    if config.query_selection_cost_power <= 0.0:
+        raise ValueError('--query-selection-cost-power must be positive.')
+    if config.query_selection_warmup_epochs < 0:
+        raise ValueError(
+            '--query-selection-warmup-epochs must be non-negative.'
         )
     if config.query_fanout_weight < 0.0:
         raise ValueError('--query-fanout-weight must be non-negative.')
@@ -1103,16 +1160,48 @@ def train_retrieval_sae(
         dtype=torch.float32,
         device=device,
     )
+    query_selection_cost = torch.zeros(
+        config.latent_dims,
+        dtype=torch.float32,
+        device=device,
+    )
     use_selection_cost = config.df_selection_weight > 0.0
     use_selection_mask = config.df_selection_mask_ratio > 0.0
     use_fanout_loss = config.fanout_loss_weight > 0.0
     use_query_fanout_loss = config.query_fanout_weight > 0.0
+    use_query_selection_cost = config.query_selection_cost_weight > 0.0
     use_listwise = config.listwise_weight > 0.0
     use_query_teacher = config.query_teacher_weight > 0.0
     use_selection_control = use_selection_cost or use_selection_mask
     use_fanout_tracking = use_fanout_loss or use_query_fanout_loss
-    use_df_tracking = use_selection_control or use_fanout_tracking
+    use_df_tracking = (
+        use_selection_control
+        or use_fanout_tracking
+        or use_query_selection_cost
+    )
     query_active_dims = effective_query_active_dims(config)
+
+    if use_query_selection_cost:
+        df_ratio, _ = estimate_selection_df(
+            model=model,
+            matrix=doc_matrix,
+            selection_cost=selection_cost if use_selection_cost else None,
+            selection_blocked=(
+                selection_blocked
+                if use_selection_mask
+                else None
+            ),
+            active_dims=config.active_dims,
+            batch_size=config.reconstruction_batch_size,
+            device=device,
+        )
+        next_cost = build_query_selection_cost(
+            df_ratio=df_ratio,
+            doc_count=doc_matrix.shape[0],
+            weight=config.query_selection_cost_weight,
+            power=config.query_selection_cost_power,
+        )
+        query_selection_cost.copy_(torch.from_numpy(next_cost).to(device))
 
     started = time.perf_counter()
     epoch_metrics: list[dict[str, Any]] = []
@@ -1120,6 +1209,12 @@ def train_retrieval_sae(
         active_selection_cost = None
         if use_selection_cost and epoch >= config.df_selection_warmup_epochs:
             active_selection_cost = selection_cost
+        active_query_selection_cost = active_selection_cost
+        if (
+            use_query_selection_cost
+            and epoch >= config.query_selection_warmup_epochs
+        ):
+            active_query_selection_cost = query_selection_cost
         active_selection_blocked = None
         if use_selection_mask and epoch >= config.df_selection_warmup_epochs:
             active_selection_blocked = selection_blocked
@@ -1156,7 +1251,8 @@ def train_retrieval_sae(
                 query_batch,
                 batch_pairs[:, 0],
                 doc_anchor_offset=doc_anchor_offset,
-                selection_cost=active_selection_cost,
+                query_selection_cost=active_query_selection_cost,
+                document_selection_cost=active_selection_cost,
                 selection_blocked=active_selection_blocked,
                 query_active_dims=query_active_dims,
                 document_active_dims=config.active_dims,
@@ -1236,7 +1332,8 @@ def train_retrieval_sae(
                     query_batch=teacher_queries,
                     candidate_docs=candidate_docs,
                     teacher_scores=candidate_scores,
-                    selection_cost=active_selection_cost,
+                    query_selection_cost=active_query_selection_cost,
+                    document_selection_cost=active_selection_cost,
                     selection_blocked=active_selection_blocked,
                     query_active_dims=query_active_dims,
                     document_active_dims=config.active_dims,
@@ -1250,7 +1347,7 @@ def train_retrieval_sae(
                     teacher_query_sparse = encode_topk_with_selection_cost(
                         model,
                         teacher_queries,
-                        active_selection_cost,
+                        active_query_selection_cost,
                         active_selection_blocked,
                         query_active_dims,
                         query_encoder,
@@ -1378,6 +1475,16 @@ def train_retrieval_sae(
                     next_fanout_tensor,
                     alpha=1.0 - config.fanout_loss_momentum,
                 )
+            if use_query_selection_cost:
+                next_query_cost = build_query_selection_cost(
+                    df_ratio=df_ratio,
+                    doc_count=doc_matrix.shape[0],
+                    weight=config.query_selection_cost_weight,
+                    power=config.query_selection_cost_power,
+                )
+                query_selection_cost.copy_(
+                    torch.from_numpy(next_query_cost).to(device)
+                )
 
         epoch_record = {
             'epoch': epoch + 1,
@@ -1406,6 +1513,10 @@ def train_retrieval_sae(
             epoch_record['fanout_cost'] = selection_cost_summary(
                 fanout_cost.detach().cpu().numpy(),
             )
+        if use_query_selection_cost:
+            epoch_record['query_selection_cost'] = selection_cost_summary(
+                query_selection_cost.detach().cpu().numpy(),
+            )
         epoch_metrics.append(epoch_record)
         print(
             f"epoch={epoch + 1} loss={epoch_metrics[-1]['loss']:.6f} "
@@ -1422,6 +1533,7 @@ def train_retrieval_sae(
     final_selection_cost = selection_cost.detach().cpu().numpy()
     final_selection_blocked = selection_blocked.detach().cpu().numpy()
     final_fanout_cost = fanout_cost.detach().cpu().numpy()
+    final_query_selection_cost = query_selection_cost.detach().cpu().numpy()
     save_model(
         model=model,
         config=config,
@@ -1434,6 +1546,11 @@ def train_retrieval_sae(
         selection_blocked=(
             final_selection_blocked
             if use_selection_control
+            else None
+        ),
+        query_selection_cost=(
+            final_query_selection_cost
+            if use_query_selection_cost
             else None
         ),
         query_encoder=query_encoder,
@@ -1453,6 +1570,15 @@ def train_retrieval_sae(
         write_json(
             output_dir / 'fanout_cost_summary.json',
             selection_cost_summary(final_fanout_cost),
+        )
+    if use_query_selection_cost:
+        np.save(
+            output_dir / 'query_selection_cost.npy',
+            final_query_selection_cost,
+        )
+        write_json(
+            output_dir / 'query_selection_cost_summary.json',
+            selection_cost_summary(final_query_selection_cost),
         )
     metrics = {
         'config': asdict(config),
@@ -1483,6 +1609,10 @@ def train_retrieval_sae(
         )
     if use_fanout_tracking:
         metrics['fanout_cost'] = selection_cost_summary(final_fanout_cost)
+    if use_query_selection_cost:
+        metrics['query_selection_cost'] = selection_cost_summary(
+            final_query_selection_cost,
+        )
     write_json(output_dir / 'training_metrics.json', metrics)
     return metrics
 
@@ -1605,6 +1735,9 @@ def main() -> int:
         query_teacher_query_only=args.query_teacher_query_only,
         query_teacher_include_pseudo=args.query_teacher_include_pseudo,
         query_teacher_pseudo_fraction=args.query_teacher_pseudo_fraction,
+        query_selection_cost_weight=args.query_selection_cost_weight,
+        query_selection_cost_power=args.query_selection_cost_power,
+        query_selection_warmup_epochs=args.query_selection_warmup_epochs,
         query_fanout_weight=args.query_fanout_weight,
         query_fanout_warmup_epochs=args.query_fanout_warmup_epochs,
         reconstruction_weight=args.reconstruction_weight,
@@ -1654,6 +1787,12 @@ def main() -> int:
         selection_blocked = torch.from_numpy(
             np.load(selection_blocked_path).astype(bool),
         ).to(args.device)
+    query_selection_cost = selection_cost
+    query_selection_cost_path = args.output_dir / 'query_selection_cost.npy'
+    if query_selection_cost_path.exists():
+        query_selection_cost = torch.from_numpy(
+            np.load(query_selection_cost_path).astype(np.float32),
+        ).to(args.device)
     doc_latents = encode_latents_with_selection_cost(
         documents,
         model,
@@ -1670,7 +1809,7 @@ def main() -> int:
         model,
         batch_size=args.reconstruction_batch_size,
         normalize='l2',
-        selection_cost=selection_cost,
+        selection_cost=query_selection_cost,
         selection_blocked=selection_blocked,
         active_dims=(
             args.query_active_dims
