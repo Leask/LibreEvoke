@@ -62,14 +62,20 @@ jobs:
                     --version "${{ steps.version.outputs.version }}" \
                     --pg-config /usr/lib/postgresql/${{ matrix.pg_major }}/bin/pg_config
 
-            - name: Upload dry-run artifacts
-              uses: actions/upload-artifact@v6
-              with:
-                  name: dev-tag-release-dry-run-pg${{ matrix.pg_major }}
-                  path: |
-                      dist/*.zip
-                      dist/*.sha256
-                  if-no-files-found: error
+            - name: Verify release zip dry run
+              run: |
+                  shopt -s nullglob
+                  version="${{ steps.version.outputs.version }}"
+                  files=(dist/psql_bm25s-v${version}-*-pg${{ matrix.pg_major }}.zip)
+                  if [ "${#files[@]}" -ne 1 ]; then
+                      printf 'expected one release zip, found %s\n' \
+                        "${#files[@]}" >&2
+                      exit 1
+                  fi
+                  checksum="${files[0]}.sha256"
+                  test -s "${files[0]}"
+                  test -s "${checksum}"
+                  sha256sum -c "${checksum}"
 
     docker-dry-run:
         runs-on: ubuntu-24.04
