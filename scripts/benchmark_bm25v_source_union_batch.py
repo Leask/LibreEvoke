@@ -264,6 +264,7 @@ class FixtureState:
     vector_hivf_cache: (
         segment_bench.VectorHivfShardForestCache | None
     )
+    base_shard_forest: segment_bench.ShardForestPayload | None
     segment_static_body: bytes | None
 
 
@@ -385,12 +386,24 @@ def load_fixture_state(args: argparse.Namespace) -> FixtureState:
         if vector_hivf_cache is not None
         else None
     )
+    base_shard_forest = (
+        segment_bench.build_vector_hivf_shard_forest_from_cache(
+            vector_hivf_cache,
+            generation,
+            args,
+            None,
+            None,
+        )
+        if vector_hivf_cache is not None
+        else None
+    )
     return FixtureState(
         documents=documents,
         queries=queries,
         dataset_name=dataset_name,
         generation=generation,
         vector_hivf_cache=vector_hivf_cache,
+        base_shard_forest=base_shard_forest,
         segment_static_body=segment_static_body,
     )
 
@@ -472,6 +485,46 @@ def source_union_fused_payload_from_cache(
     )
 
 
+def split_publish_estimate(
+    state: FixtureState,
+    shard_forest: segment_bench.ShardForestPayload,
+    segment_path: Path,
+    args: argparse.Namespace,
+) -> dict[str, float]:
+    if state.segment_static_body is None or state.base_shard_forest is None:
+        return {}
+    header = segment_format.build_generation_header(
+        state.generation,
+        args.segment_block_size,
+        0,
+        len(state.base_shard_forest.metadata),
+    )
+    base_segment_bytes = (
+        len(header.pack()) +
+        len(state.segment_static_body) +
+        len(state.base_shard_forest.metadata)
+    )
+    full_segment_bytes = segment_path.stat().st_size
+    query_metadata_delta_bytes = max(
+        0,
+        len(shard_forest.metadata) - len(state.base_shard_forest.metadata),
+    )
+    return {
+        'split_full_segment_bytes': float(full_segment_bytes),
+        'split_base_segment_bytes': float(base_segment_bytes),
+        'split_static_body_bytes': float(len(state.segment_static_body)),
+        'split_base_shard_metadata_bytes': float(
+            len(state.base_shard_forest.metadata)
+        ),
+        'split_full_shard_metadata_bytes': float(len(shard_forest.metadata)),
+        'split_query_metadata_delta_bytes': float(query_metadata_delta_bytes),
+        'split_estimated_publish_savings_ratio': (
+            1.0 - (query_metadata_delta_bytes / full_segment_bytes)
+            if full_segment_bytes > 0 else 0.0
+        ),
+    }
+
+
 def write_query_segment(
     root: Path,
     state: FixtureState,
@@ -546,6 +599,12 @@ def write_query_segment(
             record_order=shard_forest.record_order,
             shard_forest_metadata=shard_forest.metadata,
         )
+    split_estimate = split_publish_estimate(
+        state,
+        shard_forest,
+        segment_path,
+        args,
+    )
     segment_write_ms = (time.perf_counter() - phase_start) * 1000.0
     phase_start = time.perf_counter()
     if fused_scores is not None:
@@ -585,6 +644,7 @@ def write_query_segment(
         'metadata_ms': metadata_ms,
         'segment_write_ms': segment_write_ms,
         'fused_payload_ms': fused_payload_ms,
+        **split_estimate,
     }
 
 
@@ -776,6 +836,21 @@ def main() -> int:
         'fused_payload_ms',
     )
     summary['mean_batch_sql_ms'] = mean_batch_timing(results, 'sql_ms')
+    summary['mean_split_full_segment_bytes'] = mean_batch_timing(
+        results,
+        'split_full_segment_bytes',
+    )
+    summary['mean_split_base_segment_bytes'] = mean_batch_timing(
+        results,
+        'split_base_segment_bytes',
+    )
+    summary['mean_split_query_metadata_delta_bytes'] = mean_batch_timing(
+        results,
+        'split_query_metadata_delta_bytes',
+    )
+    summary['mean_split_estimated_publish_savings_ratio'] = (
+        mean_batch_timing(results, 'split_estimated_publish_savings_ratio')
+    )
     payload = {
         'run_id': str(uuid.uuid4()),
         'created_at_unix': time.time(),

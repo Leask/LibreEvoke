@@ -203,3 +203,24 @@ work is not another scheduler heuristic. It is a split-publish diagnostic path:
 publish the query-independent base segment once, then inject only
 query-specific BM25VU4 metadata for each query. That path should preserve the
 current exactness contract while removing the dominant benchmark overhead.
+
+## Split-Publish Estimator
+
+The follow-up instrumentation now records the size model for that split-publish
+path. It does not change C query semantics yet; it measures how much data would
+have to move if the query-independent base segment were published once and each
+query only supplied its BM25VU4/query-specific overlay.
+
+| Case | Queries | Exact | Full oracle | Mean ms | Wall s | Full segment MB | Base segment MB | Query delta KB | Estimated publish saving | SQL ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Quora5k split-estimate active-only batch | 25 | yes | yes | 2.405 | 118.1 | 34.96 | 34.89 | 67.4 | 0.998 | 2921.9 |
+
+Artifact:
+
+- `docs/performance/data/diagnostics/bm25v-vu4-split-estimate-quora-q0-q24-20260511.json`
+
+This confirms the next API/harness change is worth doing. The current path
+publishes about `35MB` per query even though the query-specific metadata delta
+averages only about `67KB`. A split-publish diagnostic can therefore reduce
+per-query publish bytes by roughly three orders of magnitude while preserving
+the same base segment and exact rerank path.

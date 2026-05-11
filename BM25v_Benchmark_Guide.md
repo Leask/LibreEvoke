@@ -2349,6 +2349,12 @@ Recommended deliverables:
      breakdown columns so the bottleneck is visible without opening per-case
      JSON: SQL publish/setup remains the dominant cost at about `10s` to
      `13s` per query on these medium fixtures.
+163. Split-publish estimator:
+     the batch harness now records full/base segment bytes, query metadata
+     delta bytes, and estimated publish-byte savings. Quora5k q0-q24 stayed
+     exact/full-oracle exact while showing a `35MB` full segment versus only
+     about `67KB` of query-specific metadata delta. This makes split-publish
+     the next concrete API/harness target.
 
 The first benchmark should prove:
 

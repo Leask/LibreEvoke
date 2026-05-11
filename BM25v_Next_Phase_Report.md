@@ -1425,3 +1425,10 @@ Next:
     write. The next useful harness/API direction is a split-publish diagnostic
     path that publishes the query-independent base segment once and injects
     query-specific BM25VU4 metadata per query.
+38. Add split-publish estimator instrumentation. The batch harness now records
+    full segment bytes, base segment bytes, query metadata delta bytes, and an
+    estimated publish savings ratio for each query. Quora5k q0-q24 remained
+    `25/25` exact/full-oracle exact. The full segment averaged about `35MB`,
+    while the query-specific metadata delta averaged only `67.4KB`; estimated
+    publish-byte savings are `0.998`. This turns split-publish from a design
+    guess into the next measurable API target.

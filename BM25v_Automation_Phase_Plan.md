@@ -248,6 +248,10 @@ Completed:
   exact/full-oracle exact, confirming active-only is not a Quora-only result.
 - The pressure summary now surfaces batch timing breakdowns directly:
   metadata packing, segment write, fused payload creation, and SQL publish.
+- The batch harness now also records the split-publish size model. On Quora5k
+  q0-q24, the full segment averaged about `35MB`, while the query-specific
+  metadata delta averaged only `67.4KB`; estimated publish-byte savings are
+  `0.998`.
 
 Current evidence:
 

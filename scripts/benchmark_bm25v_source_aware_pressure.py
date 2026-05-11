@@ -227,6 +227,18 @@ def compact_case_output(path: Path) -> dict[str, Any]:
             summary.get('mean_batch_fused_payload_ms')
         ),
         'mean_batch_sql_ms': summary.get('mean_batch_sql_ms'),
+        'mean_split_full_segment_bytes': (
+            summary.get('mean_split_full_segment_bytes')
+        ),
+        'mean_split_base_segment_bytes': (
+            summary.get('mean_split_base_segment_bytes')
+        ),
+        'mean_split_query_metadata_delta_bytes': (
+            summary.get('mean_split_query_metadata_delta_bytes')
+        ),
+        'mean_split_estimated_publish_savings_ratio': (
+            summary.get('mean_split_estimated_publish_savings_ratio')
+        ),
         'mean_stream_decode_ms': (
             statistics.fmean(decode_values) if decode_values else None
         ),
@@ -388,6 +400,12 @@ def run_case(args: argparse.Namespace, case: str) -> dict[str, Any]:
         'mean_batch_segment_write_ms': 'batch_segment_write_ms',
         'mean_batch_fused_payload_ms': 'batch_fused_payload_ms',
         'mean_batch_sql_ms': 'batch_sql_ms',
+        'mean_split_query_metadata_delta_bytes': (
+            'split_query_metadata_delta_bytes'
+        ),
+        'mean_split_estimated_publish_savings_ratio': (
+            'split_estimated_publish_savings_ratio'
+        ),
     }
     for key, prefix in metric_map.items():
         summary = summarize_repeat_values(repeat_rows, key, prefix)
@@ -452,16 +470,17 @@ def render_report(payload: dict[str, Any]) -> str:
         '',
         '| Case | Exact | Full oracle | Mean ms | Decode ms | '
         'Refs | Bytes | Labels | VU4 recs | VU4 ratio | '
-        'Meta ms | Segment ms | Fused ms | SQL ms | Wall s |',
+        'Meta ms | Segment ms | Fused ms | SQL ms | '
+        'Split delta KB | Split save | Wall s |',
         '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | '
-        '---: | ---: | ---: | ---: | ---: | ---: |',
+        '---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
     ])
     for row in rows:
         lines.append(
             '| {case} | {exact} | {full} | {mean_ms} | {decode_ms} | '
             '{refs} | {bytes_} | {labels} | {vu4_records} | '
             '{vu4_ratio} | {meta_ms} | {segment_ms} | {fused_ms} | '
-            '{sql_ms} | {wall} |'.format(
+            '{sql_ms} | {split_delta_kb} | {split_save} | {wall} |'.format(
                 case=row['case'],
                 exact=fmt(row.get('all_exact')),
                 full=fmt(row.get('all_full_oracle_exact')),
@@ -488,6 +507,21 @@ def render_report(payload: dict[str, Any]) -> str:
                     1,
                 ),
                 sql_ms=fmt(row.get('mean_batch_sql_ms'), 1),
+                split_delta_kb=fmt(
+                    (
+                        row.get('mean_split_query_metadata_delta_bytes') /
+                        1024.0
+                    )
+                    if row.get(
+                        'mean_split_query_metadata_delta_bytes'
+                    ) is not None
+                    else None,
+                    1,
+                ),
+                split_save=fmt(
+                    row.get('mean_split_estimated_publish_savings_ratio'),
+                    3,
+                ),
                 wall=fmt(row.get('wall_seconds'), 1),
             )
         )
