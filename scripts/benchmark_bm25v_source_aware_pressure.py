@@ -75,6 +75,11 @@ def parse_args() -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        '--active-gather-only',
+        action='store_true',
+        help='Forward --active-gather-only to the guard runner.',
+    )
+    parser.add_argument(
         '--repeat',
         type=int,
         default=1,
@@ -284,6 +289,8 @@ def run_case_once(
         command.append('--reuse-database')
     if args.batch:
         command.append('--batch')
+    if args.active_gather_only:
+        command.append('--active-gather-only')
     if args.require_stream_decode:
         command.append('--require-stream-decode')
     else:

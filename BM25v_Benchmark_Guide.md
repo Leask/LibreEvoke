@@ -2331,6 +2331,16 @@ Recommended deliverables:
      exact/full-oracle exact with mean latency `1.912ms`, mean active-gather
      record reads `1.160`, zero map reads, and wall time `219.3s`. This is a
      second harness-speed improvement without changing the SQL/C query path.
+161. Per-case source-union SQL context and active-only BM25VU4 sweep:
+     the batch harness now creates extension/table/index state once per case
+     and publishes each query-specific segment into that context, avoiding
+     per-query table/index setup. It also reuses fused row scores between
+     metadata emission and source-union payload construction, and caches the
+     static segment body. An explicit `--active-gather-only` benchmark mode
+     omits the full BM25VU3 gather section while retaining BM25VU4 active
+     gather and static tail-vector-upper fallback. Quora5k q0-q24 stayed
+     exact/full-oracle exact with mean latency `2.455ms`, mean active-gather
+     record reads `1.160`, zero map reads, and wall time `117.5s`.
 
 The first benchmark should prove:
 

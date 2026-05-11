@@ -20,6 +20,7 @@ import benchmark_bm25v_postgres_segment as segment_bench
 import benchmark_bm25v_postgres_source_union_sweep as sweep
 import bm25v_segment_format as segment_format
 import test_bm25v_postgres_diagnostic as pgdiag
+import psycopg
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -27,6 +28,231 @@ DEFAULT_OUTPUT = Path(
     'docs/performance/data/diagnostics/'
     'bm25v-source-union-batch-current.json'
 )
+
+
+class SourceUnionSqlBatchContext:
+    def __init__(self, target: str) -> None:
+        self.target = target
+        self.conn: psycopg.Connection[Any] | None = None
+
+    def __enter__(self) -> 'SourceUnionSqlBatchContext':
+        self.conn = psycopg.connect(self.target)
+        with self.conn.cursor() as cur:
+            cur.execute('CREATE EXTENSION IF NOT EXISTS psql_bm25s')
+            cur.execute('DROP TABLE IF EXISTS bm25v_index_storage')
+            cur.execute(
+                """
+                CREATE TABLE bm25v_index_storage (
+                    segment bytea
+                )
+                """
+            )
+            cur.execute(
+                """
+                CREATE INDEX bm25v_index_storage_idx
+                ON bm25v_index_storage USING bm25v(segment)
+                """
+            )
+        self.conn.commit()
+        return self
+
+    def __exit__(self, *_exc_info: object) -> None:
+        if self.conn is not None:
+            self.conn.close()
+
+    def run_source_union(
+        self,
+        segment_path: Path,
+        query: tuple[float, ...],
+        fused_diagnostic: segment_bench.FusedDiagnosticPayload,
+        args: argparse.Namespace,
+    ) -> dict[str, Any]:
+        if self.conn is None:
+            raise RuntimeError('SQL batch context is not open')
+        segment_bytes = segment_path.read_bytes()
+        segment_summary = segment_format.segment_file_summary(segment_path)
+        shard_forest_summary = segment_summary.get('shard_forest_metadata', {})
+        source_union_timings: list[float] = []
+        last_source_union_rows: list[tuple[Any, ...]] = []
+        source_union_explain: tuple[Any, ...] | None = None
+
+        with self.conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT psql_bm25s_bm25v_index_publish(
+                    'bm25v_index_storage_idx'::regclass,
+                    %s
+                )
+                """,
+                (segment_bytes,),
+            )
+            self.conn.commit()
+
+            for _ in range(args.repeats):
+                started = time.perf_counter()
+                cur.execute(
+                    """
+                    SELECT doc_id, rank, score, generation_id
+                    FROM psql_bm25s_bm25v_index_query_source_union(
+                        'bm25v_index_storage_idx'::regclass,
+                        %s::real[],
+                        %s::text[],
+                        %s::text[],
+                        %s::real[],
+                        %s::real,
+                        %s::real,
+                        %s::real,
+                        %s::int4,
+                        %s::real,
+                        %s::real,
+                        %s::real,
+                        %s::text,
+                        %s::int8
+                    )
+                    ORDER BY rank
+                    """,
+                    (
+                        list(query),
+                        list(fused_diagnostic.query_terms),
+                        list(fused_diagnostic.field_names),
+                        list(fused_diagnostic.field_weights),
+                        fused_diagnostic.bm25_weight,
+                        fused_diagnostic.vector_weight,
+                        oracle.DEFAULT_BM25_FIXED_PIVOT,
+                        args.k,
+                        args.index_source_union_initial_multiplier,
+                        args.index_source_union_max_multiplier,
+                        args.index_source_union_growth,
+                        args.index_source_union_scheduler,
+                        args.index_source_union_stream_prefetch_row_cap,
+                    ),
+                )
+                last_source_union_rows = cur.fetchall()
+                source_union_timings.append(
+                    (time.perf_counter() - started) * 1000.0
+                )
+
+            cur.execute(
+                """
+                SELECT *
+                FROM psql_bm25s_bm25v_index_query_source_union_explain(
+                    'bm25v_index_storage_idx'::regclass,
+                    %s::real[],
+                    %s::text[],
+                    %s::text[],
+                    %s::real[],
+                    %s::real,
+                    %s::real,
+                    %s::real,
+                    %s::int4,
+                    %s::real,
+                    %s::real,
+                    %s::real,
+                    %s::text,
+                    %s::int8
+                )
+                """,
+                (
+                    list(query),
+                    list(fused_diagnostic.query_terms),
+                    list(fused_diagnostic.field_names),
+                    list(fused_diagnostic.field_weights),
+                    fused_diagnostic.bm25_weight,
+                    fused_diagnostic.vector_weight,
+                    oracle.DEFAULT_BM25_FIXED_PIVOT,
+                    args.k,
+                    args.index_source_union_initial_multiplier,
+                    args.index_source_union_max_multiplier,
+                    args.index_source_union_growth,
+                    args.index_source_union_scheduler,
+                    args.index_source_union_stream_prefetch_row_cap,
+                ),
+            )
+            source_union_explain = cur.fetchone()
+
+        source_union_doc_ids = tuple(
+            int(row[0]) for row in last_source_union_rows
+        )
+        source_summary = segment_bench.source_union_summary(
+            source_union_explain
+        )
+        source_union_rows = [
+            {
+                'doc_id': int(row[0]),
+                'rank': int(row[1]),
+                'score': float(row[2]),
+                'generation_id': int(row[3]),
+            }
+            for row in last_source_union_rows
+        ]
+        source_union_result = {
+            'candidate_count': len(last_source_union_rows),
+            'rows': source_union_rows,
+            'doc_ids': list(source_union_doc_ids),
+            'expected_doc_ids': list(fused_diagnostic.expected_doc_ids),
+            'exact_match': (
+                source_union_doc_ids == fused_diagnostic.expected_doc_ids
+            ),
+            'full_oracle_doc_ids': list(fused_diagnostic.expected_doc_ids),
+            'full_oracle_exact_match': (
+                source_union_doc_ids == fused_diagnostic.expected_doc_ids
+            ),
+            'generation_owned_reference_doc_ids': None,
+            'generation_owned_exact_match': None,
+            'explain': (
+                list(source_union_explain)
+                if source_union_explain else None
+            ),
+            'source_summary': source_summary,
+            'field_term_block_metadata': (
+                shard_forest_summary.get('field_term_block_metadata')
+            ),
+            'field_term_block_query_metadata': (
+                (shard_forest_summary.get('layout_metadata') or {}).get(
+                    'field_term_block_query_metadata'
+                )
+            ),
+            'field_term_block_stream_metadata': (
+                shard_forest_summary.get('field_term_block_stream_metadata')
+            ),
+            'tail_compact_metadata': (
+                shard_forest_summary.get('tail_compact_metadata')
+            ),
+            'tail_aware_proof_metadata': (
+                shard_forest_summary.get('tail_aware_proof_metadata')
+            ),
+            'tail_vector_upper_metadata': (
+                shard_forest_summary.get('tail_vector_upper_metadata')
+            ),
+            'tail_vector_upper_gather_metadata': (
+                shard_forest_summary.get('tail_vector_upper_gather_metadata')
+            ),
+            'tail_vector_upper_active_gather_metadata': (
+                shard_forest_summary.get(
+                    'tail_vector_upper_active_gather_metadata'
+                )
+            ),
+            'field_term_block_stream_query_metadata': (
+                (shard_forest_summary.get('layout_metadata') or {}).get(
+                    'field_term_block_stream_query_metadata'
+                )
+            ),
+            'source_coverage': segment_bench.source_union_coverage_summary(
+                fused_diagnostic.source_coverage,
+                source_summary,
+            ),
+            'mean_ms': (
+                sum(source_union_timings) / len(source_union_timings)
+                if source_union_timings else 0.0
+            ),
+            'timing_stats': segment_bench.timing_stats(source_union_timings),
+            'timings_ms': source_union_timings,
+        }
+        return {
+            'index_source_union_diagnostic': source_union_result,
+            'segment_summary': segment_summary,
+            'repeats': args.repeats,
+        }
 
 
 @dataclass(frozen=True)
@@ -38,6 +264,7 @@ class FixtureState:
     vector_hivf_cache: (
         segment_bench.VectorHivfShardForestCache | None
     )
+    segment_static_body: bytes | None
 
 
 def parse_segment_args(raw_args: list[str]) -> argparse.Namespace:
@@ -149,12 +376,22 @@ def load_fixture_state(args: argparse.Namespace) -> FixtureState:
         )
         else None
     )
+    segment_static_body = (
+        segment_format.build_generation_segment_static_body(
+            generation,
+            args.segment_block_size,
+            vector_hivf_cache.record_order,
+        )
+        if vector_hivf_cache is not None
+        else None
+    )
     return FixtureState(
         documents=documents,
         queries=queries,
         dataset_name=dataset_name,
         generation=generation,
         vector_hivf_cache=vector_hivf_cache,
+        segment_static_body=segment_static_body,
     )
 
 
@@ -167,6 +404,74 @@ def query_segment_args(
     return args
 
 
+def source_coverage_from_cache(
+    state: FixtureState,
+    query: oracle.QuerySpec,
+    expected_doc_ids: tuple[int, ...],
+    args: argparse.Namespace,
+) -> dict[str, Any] | None:
+    cache = state.vector_hivf_cache
+    if cache is None or cache.stats is None:
+        return None
+    return segment_bench.source_coverage_for_query(
+        cache.ordered_records,
+        query,
+        cache.stats,
+        expected_doc_ids,
+        args,
+    )
+
+
+def source_union_fused_payload_from_cache(
+    state: FixtureState,
+    query: oracle.QuerySpec,
+    fused_scores: tuple[list[float], list[float], list[tuple[float, int]]],
+    args: argparse.Namespace,
+) -> segment_bench.FusedDiagnosticPayload:
+    if state.vector_hivf_cache is None:
+        raise ValueError('source-union fused payload requires vector cache')
+    row_scores, _bm25_upper_by_row, ranked = fused_scores
+    expected_doc_ids = tuple(
+        doc_id
+        for _score, doc_id in sorted(
+            ranked,
+            key=lambda item: (-item[0], item[1]),
+        )[:query.k]
+    )
+    source_coverage = source_coverage_from_cache(
+        state,
+        query,
+        expected_doc_ids,
+        args,
+    )
+    return segment_bench.FusedDiagnosticPayload(
+        node_bm25_upper=(),
+        row_scores=tuple(row_scores),
+        query_terms=tuple(query.query_tokens),
+        field_names=tuple(
+            name
+            for name, weight in (
+                ('title', query.title_weight),
+                ('body', query.body_weight),
+            )
+            if weight > 0.0
+        ),
+        field_weights=tuple(
+            float(weight)
+            for _name, weight in (
+                ('title', query.title_weight),
+                ('body', query.body_weight),
+            )
+            if weight > 0.0
+        ),
+        bm25_weight=float(query.bm25_weight),
+        vector_weight=float(query.vector_weight),
+        expected_doc_ids=expected_doc_ids,
+        upper_model={'mode': 'batch-source-union-cache'},
+        source_coverage=source_coverage,
+    )
+
+
 def write_query_segment(
     root: Path,
     state: FixtureState,
@@ -177,6 +482,7 @@ def write_query_segment(
     oracle.QuerySpec,
     dict[str, Any],
     segment_bench.FusedDiagnosticPayload | None,
+    dict[str, float],
 ]:
     if query_index < 0 or query_index >= len(state.queries):
         raise ValueError(f'query-index {query_index} is outside loaded range')
@@ -190,9 +496,19 @@ def write_query_segment(
         raise ValueError('query and document vector dimensions do not match')
 
     segment_path = root / 'generation.bm25vseg'
+    phase_start = time.perf_counter()
     score_query = (
         query_spec
         if segment_bench.needs_generation_fusion_metadata(args)
+        else None
+    )
+    fused_scores = (
+        segment_bench.fused_row_scores_for_query(
+            state.generation,
+            query_spec,
+            state.vector_hivf_cache.record_order,
+        )
+        if state.vector_hivf_cache is not None and score_query is not None
         else None
     )
     if state.vector_hivf_cache is not None:
@@ -202,6 +518,7 @@ def write_query_segment(
                 state.generation,
                 args,
                 score_query,
+                fused_scores,
             )
         )
     else:
@@ -211,25 +528,47 @@ def write_query_segment(
             state.queries,
             score_query,
         )
-    segment_format.write_generation_segment(
-        state.generation,
-        segment_path,
-        block_size=args.segment_block_size,
-        record_order=shard_forest.record_order,
-        shard_forest_metadata=shard_forest.metadata,
-    )
-    fused = (
-        segment_bench.build_fused_diagnostic_payload(
+    metadata_ms = (time.perf_counter() - phase_start) * 1000.0
+    phase_start = time.perf_counter()
+    if state.segment_static_body is not None:
+        segment_format.write_generation_segment_from_static_body(
+            state.generation,
+            segment_path,
+            state.segment_static_body,
+            block_size=args.segment_block_size,
+            shard_forest_metadata=shard_forest.metadata,
+        )
+    else:
+        segment_format.write_generation_segment(
+            state.generation,
+            segment_path,
+            block_size=args.segment_block_size,
+            record_order=shard_forest.record_order,
+            shard_forest_metadata=shard_forest.metadata,
+        )
+    segment_write_ms = (time.perf_counter() - phase_start) * 1000.0
+    phase_start = time.perf_counter()
+    if fused_scores is not None:
+        fused = source_union_fused_payload_from_cache(
+            state,
+            query_spec,
+            fused_scores,
+            args,
+        )
+    else:
+        fused = (
+            segment_bench.build_fused_diagnostic_payload(
             segment_path,
             state.generation,
             query_spec,
             shard_forest.record_order,
             state.queries,
             args,
+            )
+            if segment_bench.needs_generation_fusion_metadata(args)
+            else None
         )
-        if segment_bench.needs_generation_fusion_metadata(args)
-        else None
-    )
+    fused_payload_ms = (time.perf_counter() - phase_start) * 1000.0
     dataset = {
         'mode': 'fixture-jsonl',
         'name': state.dataset_name,
@@ -242,13 +581,18 @@ def write_query_segment(
         'shard_forest': shard_forest.summary,
         'query_labels': segment_bench.field_term_query_labels(query_spec),
     }
-    return segment_path, query_spec, dataset, fused
+    return segment_path, query_spec, dataset, fused, {
+        'metadata_ms': metadata_ms,
+        'segment_write_ms': segment_write_ms,
+        'fused_payload_ms': fused_payload_ms,
+    }
 
 
 def query_payload(
     query_index: int,
     dataset: dict[str, Any],
     sql_result: dict[str, Any],
+    batch_timing_ms: dict[str, float],
     args: argparse.Namespace,
     started_at: float,
 ) -> dict[str, Any]:
@@ -292,15 +636,13 @@ def query_payload(
             'system': platform.system(),
         },
         'sql': sql_result,
-        'selector_quality': segment_bench.selector_quality_summary(
-            sql_result
-        ),
+        'batch_timing_ms': batch_timing_ms,
         'success': source_union_success,
     }
 
 
 def run_query(
-    target: str,
+    sql_context: SourceUnionSqlBatchContext,
     state: FixtureState,
     query_index: int,
     base_args: argparse.Namespace,
@@ -318,25 +660,36 @@ def run_query(
         segment_dir = Path(context.name)
 
     try:
-        segment_path, query_spec, dataset, fused = write_query_segment(
+        (
+            segment_path,
+            query_spec,
+            dataset,
+            fused,
+            batch_timing_ms,
+        ) = write_query_segment(
             segment_dir,
             state,
             query_index,
             args,
         )
         started_at = time.time()
-        sql_result = segment_bench.run_sql(
-            target,
+        phase_start = time.perf_counter()
+        if fused is None:
+            raise ValueError('source-union batch query requires fused payload')
+        sql_result = sql_context.run_source_union(
             segment_path,
             query_spec.query_vector,
-            dataset.get('query_labels', []),
             fused,
             args,
         )
+        batch_timing_ms['sql_ms'] = (
+            time.perf_counter() - phase_start
+        ) * 1000.0
         payload = query_payload(
             query_index,
             dataset,
             sql_result,
+            batch_timing_ms,
             args,
             started_at,
         )
@@ -349,12 +702,27 @@ def run_query(
                 encoding='utf-8',
             )
         result = sweep.load_source_union(query_output)
+        result['batch_timing_ms'] = batch_timing_ms
         if not keep_outputs:
             query_output.unlink()
         return result
     finally:
         if context is not None:
             context.cleanup()
+
+
+def mean_batch_timing(
+    results: list[dict[str, Any]],
+    key: str,
+) -> float | None:
+    values = [
+        float((result.get('batch_timing_ms') or {}).get(key))
+        for result in results
+        if isinstance((result.get('batch_timing_ms') or {}).get(key), int | float)
+    ]
+    if not values:
+        return None
+    return sum(values) / len(values)
 
 
 def main() -> int:
@@ -365,10 +733,7 @@ def main() -> int:
     if max(query_indices) >= len(state.queries):
         raise ValueError('query-indices exceed loaded --query-limit')
 
-    target = pgdiag.target_dsn(
-        segment_args.admin_dsn,
-        segment_args.database,
-    )
+    target = pgdiag.target_dsn(segment_args.admin_dsn, segment_args.database)
     segment_bench.ensure_database(segment_args.admin_dsn, segment_args.database)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     query_output_dir = args.output.with_suffix('').parent / (
@@ -379,24 +744,38 @@ def main() -> int:
     started = time.perf_counter()
     results: list[dict[str, Any]] = []
     try:
-        for query_index in query_indices:
-            sweep.wait_for_resource_gate(args, query_index)
-            results.append(
-                run_query(
-                    target,
-                    state,
-                    query_index,
-                    segment_args,
-                    query_output_dir,
-                    args.keep_query_outputs,
-                    args.keep_segment_dirs,
+        with SourceUnionSqlBatchContext(target) as sql_context:
+            for query_index in query_indices:
+                sweep.wait_for_resource_gate(args, query_index)
+                results.append(
+                    run_query(
+                        sql_context,
+                        state,
+                        query_index,
+                        segment_args,
+                        query_output_dir,
+                        args.keep_query_outputs,
+                        args.keep_segment_dirs,
+                    )
                 )
-            )
     finally:
         if not args.keep_database:
             pgdiag.cleanup_database(segment_args.admin_dsn, segment_args.database)
 
     summary = sweep.summarize(results)
+    summary['mean_batch_metadata_ms'] = mean_batch_timing(
+        results,
+        'metadata_ms',
+    )
+    summary['mean_batch_segment_write_ms'] = mean_batch_timing(
+        results,
+        'segment_write_ms',
+    )
+    summary['mean_batch_fused_payload_ms'] = mean_batch_timing(
+        results,
+        'fused_payload_ms',
+    )
+    summary['mean_batch_sql_ms'] = mean_batch_timing(results, 'sql_ms')
     payload = {
         'run_id': str(uuid.uuid4()),
         'created_at_unix': time.time(),
@@ -410,6 +789,7 @@ def main() -> int:
             'vector_hivf_static_metadata_cached': (
                 state.vector_hivf_cache is not None
             ),
+            'segment_static_body_cached': state.segment_static_body is not None,
             'query_specific_segment_metadata': True,
             'wall_seconds': time.perf_counter() - started,
         },

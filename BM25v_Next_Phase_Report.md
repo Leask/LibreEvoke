@@ -1405,3 +1405,13 @@ Next:
     active-gather record reads `1.160`, zero map reads, and wall time `219.3s`.
     The next bottleneck is no longer fixture loading or static metadata; it is
     per-query active-gather packing, segment emission, and PostgreSQL setup.
+36. Move source-union SQL setup to a per-case context and add an explicit
+    active-only VU4 benchmark mode. The batch runner now creates the
+    extension/table/index once, publishes each query-specific segment into that
+    context, reuses fused row scores, and caches the static segment body.
+    `--active-gather-only` omits the full BM25VU3 gather section while keeping
+    BM25VU4 active gather plus static tail-vector-upper fallback. Quora5k
+    q0-q24 stayed `25/25` exact and full-oracle exact with mean latency
+    `2.455ms`, mean active-gather record reads `1.160`, zero map reads, and
+    wall time `117.5s`. This makes the remaining automation bottleneck mostly
+    query-specific metadata packing and segment publish cost.

@@ -350,6 +350,16 @@ def parse_args() -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        '--index-source-union-active-gather-only',
+        action='store_true',
+        help=(
+            'Emit BM25VU4 active-gather metadata without the full BM25VU3 '
+            'gather fallback. Correctness can still fall back to the static '
+            'tail-vector-upper section, but VU3-specific page-read metrics are '
+            'not available for that query.'
+        ),
+    )
+    parser.add_argument(
         '--index-fused-upper-mode',
         choices=(
             'row-exact',
@@ -1426,6 +1436,9 @@ def build_vector_hivf_shard_forest_from_cache(
     generation: oracle.QuantizedVectorGeneration,
     args: argparse.Namespace,
     score_query: oracle.QuerySpec | None = None,
+    fused_scores_for_storage: (
+        tuple[list[float], list[float], list[tuple[float, int]]] | None
+    ) = None,
 ) -> ShardForestPayload:
     layout_metadata = dict(cache.layout_metadata)
     tail_vector_upper_gather_metadata = b''
@@ -1434,37 +1447,39 @@ def build_vector_hivf_shard_forest_from_cache(
     if needs_generation_fusion_metadata(args) and score_query is not None:
         if cache.field_term_postings is None:
             raise ValueError('source-union cache lacks field-term postings')
-        fused_scores_for_storage = fused_row_scores_for_query(
-            generation,
-            score_query,
-            cache.record_order,
-        )
+        if fused_scores_for_storage is None:
+            fused_scores_for_storage = fused_row_scores_for_query(
+                generation,
+                score_query,
+                cache.record_order,
+            )
         if args.index_source_union_diagnostic:
             tail_vector_order = tail_vector_upper_gather_order(
                 cache.ordered_records,
                 fused_scores_for_storage[1],
             )
-            tail_vector_upper_gather_metadata = (
-                segment_format.pack_tail_vector_upper_gather_metadata(
-                    cache.ordered_records,
-                    tail_vector_order,
+            if not args.index_source_union_active_gather_only:
+                tail_vector_upper_gather_metadata = (
+                    segment_format.pack_tail_vector_upper_gather_metadata(
+                        cache.ordered_records,
+                        tail_vector_order,
+                    )
                 )
-            )
-            tail_vector_upper_gather_summary = (
-                segment_format.read_tail_vector_upper_gather_metadata_summary_from_blob(
-                    tail_vector_upper_gather_metadata,
-                    0,
-                    len(tail_vector_upper_gather_metadata),
-                    len(cache.ordered_records),
-                    cache.dimensions,
+                tail_vector_upper_gather_summary = (
+                    segment_format.read_tail_vector_upper_gather_metadata_summary_from_blob(
+                        tail_vector_upper_gather_metadata,
+                        0,
+                        len(tail_vector_upper_gather_metadata),
+                        len(cache.ordered_records),
+                        cache.dimensions,
+                    )
                 )
-            )
-            layout_metadata[
-                'tail_vector_upper_gather_metadata_bytes'
-            ] = tail_vector_upper_gather_summary['bytes']
-            layout_metadata[
-                'tail_vector_upper_gather_row_record_bytes'
-            ] = tail_vector_upper_gather_summary['row_record_bytes']
+                layout_metadata[
+                    'tail_vector_upper_gather_metadata_bytes'
+                ] = tail_vector_upper_gather_summary['bytes']
+                layout_metadata[
+                    'tail_vector_upper_gather_row_record_bytes'
+                ] = tail_vector_upper_gather_summary['row_record_bytes']
             active_rows = field_term_query_active_rows(
                 cache.field_term_postings,
                 score_query,

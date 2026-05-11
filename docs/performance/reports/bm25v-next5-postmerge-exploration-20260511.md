@@ -150,3 +150,27 @@ q0-q24 wall time from `268.4s` to `219.3s` without changing exactness or
 structural read metrics. The remaining harness cost is now more narrowly
 localized to per-query VU4 active-gather packing, per-query segment write, and
 PostgreSQL setup for each diagnostic query.
+
+The next pass moves PostgreSQL setup to a per-case source-union SQL context,
+reuses fused row scores between metadata emission and the source-union payload,
+and caches the static segment body. The batch runner also exposes an explicit
+`--active-gather-only` benchmark mode that emits BM25VU4 active-gather metadata
+without the full BM25VU3 gather fallback. Correctness still has the static
+tail-vector-upper section as a fallback, but VU3-specific gather page-read
+metrics are unavailable in this mode.
+
+| Case | Queries | Exact | Full oracle | Mean ms | Wall s | Metadata ms | Segment write ms | Fused payload ms | SQL ms | Mean VU4 records | Mean map reads | Mean record reads |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Quora5k active-only batch | 25 | yes | yes | 2.455 | 117.5 | 905.2 | 213.0 | 241.4 | 2913.6 | 2773.720 | 0.000 | 1.160 |
+
+Artifacts:
+
+- `docs/performance/data/diagnostics/bm25v-vu4-activeonly-quora-q0-q24-20260511.json`
+- `docs/performance/data/diagnostics/bm25v-vu4-activeonly-quora-pressure-20260511.json`
+
+Compared with the first batch pass, wall time improves from `268.4s` to
+`117.5s`. Compared with cached static metadata plus the original per-query SQL
+setup, wall time improves from `219.3s` to `117.5s`. The active-only mode is
+still an explicit benchmark option rather than the default production layout:
+it is useful for measuring whether BM25VU4 can replace BM25VU3 on query sets
+where active gather covers all threatened rows.

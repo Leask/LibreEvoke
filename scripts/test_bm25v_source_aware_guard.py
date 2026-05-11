@@ -150,6 +150,11 @@ def parse_args() -> argparse.Namespace:
             'generation construction happen once per case.'
         ),
     )
+    parser.add_argument(
+        '--active-gather-only',
+        action='store_true',
+        help='Forward --index-source-union-active-gather-only to the runner.',
+    )
     args = parser.parse_args()
     if args.query_limit <= 0:
         raise ValueError('--query-limit must be positive')
@@ -303,6 +308,8 @@ def run_case(
         command.append('--keep-query-outputs')
     if args.reuse_database:
         command.append('--reuse-database')
+    if args.active_gather_only:
+        command.append('--index-source-union-active-gather-only')
     subprocess.run(command, cwd=REPO_ROOT, check=True)
     with output_path.open('r', encoding='utf-8') as handle:
         payload = json.load(handle)

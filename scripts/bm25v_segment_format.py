@@ -7084,6 +7084,67 @@ def build_generation_header(
     )
 
 
+def ordered_segment_records(
+    generation: Any,
+    record_order: list[int] | tuple[int, ...] | None = None,
+) -> list[Any]:
+    source_records = list(generation.base_index.records)
+    if record_order is None:
+        return source_records
+    if sorted(int(row) for row in record_order) != list(range(len(source_records))):
+        raise ValueError('record_order must be a permutation of rows')
+    return [source_records[int(old_row)] for old_row in record_order]
+
+
+def build_generation_segment_static_body(
+    generation: Any,
+    block_size: int = DEFAULT_BLOCK_SIZE,
+    record_order: list[int] | tuple[int, ...] | None = None,
+) -> bytes:
+    index = generation.base_index
+    records = ordered_segment_records(generation, record_order)
+    for record in records:
+        if len(record.code) != index.harness_code_bytes_per_record:
+            raise ValueError('record code length does not match segment stride')
+    return b''.join((
+        pack_float32(index.mins),
+        pack_float32(index.steps),
+        pack_float32([record.error for record in records]),
+        struct.pack(
+            f'<{len(records)}Q',
+            *[record.doc.doc_id for record in records],
+        ),
+        b''.join(record.code for record in records),
+        pack_block_metadata(records, index.dimensions, block_size),
+    ))
+
+
+def write_generation_segment_from_static_body(
+    generation: Any,
+    path: Path,
+    static_body: bytes,
+    block_size: int = DEFAULT_BLOCK_SIZE,
+    shard_forest_metadata: bytes = b'',
+) -> SegmentHeader:
+    header = build_generation_header(
+        generation,
+        block_size,
+        0,
+        len(shard_forest_metadata),
+    )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open('wb') as handle:
+        handle.write(header.pack())
+        handle.write(static_body)
+        handle.write(shard_forest_metadata)
+    validate_header(
+        header,
+        path.stat().st_size,
+        path.read_bytes() if header.has_shard_forest_metadata else None,
+    )
+    return header
+
+
 def write_generation_segment(
     generation: Any,
     path: Path,
@@ -7104,19 +7165,19 @@ def write_generation_segment(
     source_records = list(index.records)
     records = source_records
     row_map: dict[int, int] | None = None
+    body_record_order: list[int] | tuple[int, ...] | None = None
 
     if hivf_index is not None and shard_forest_metadata:
         raise ValueError('single hIVF and shard forest metadata are exclusive')
     if record_order is not None and leaf_contiguous:
         raise ValueError('record_order and single hIVF leaf order conflict')
     if record_order is not None:
-        if sorted(record_order) != list(range(len(source_records))):
-            raise ValueError('record_order must be a permutation of rows')
         row_map = {
             old_row: new_row
             for new_row, old_row in enumerate(record_order)
         }
-        records = [source_records[old_row] for old_row in record_order]
+        records = ordered_segment_records(generation, record_order)
+        body_record_order = record_order
     if leaf_contiguous:
         if hivf_index is None:
             raise ValueError('leaf-contiguous layout requires hIVF metadata')
@@ -7126,6 +7187,7 @@ def write_generation_segment(
             for new_row, old_row in enumerate(row_order)
         }
         records = [source_records[old_row] for old_row in row_order]
+        body_record_order = row_order
     hivf_metadata = (
         pack_hivf_metadata(
             hivf_index,
@@ -7159,18 +7221,10 @@ def write_generation_segment(
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open('wb') as handle:
         handle.write(header.pack())
-        handle.write(pack_float32(index.mins))
-        handle.write(pack_float32(index.steps))
-        handle.write(pack_float32([record.error for record in records]))
-        handle.write(struct.pack(
-            f'<{len(records)}Q',
-            *[record.doc.doc_id for record in records],
-        ))
-        handle.write(b''.join(record.code for record in records))
-        handle.write(pack_block_metadata(
-            records,
-            header.dimensions,
+        handle.write(build_generation_segment_static_body(
+            generation,
             header.block_size,
+            body_record_order,
         ))
         handle.write(hivf_metadata)
         handle.write(shard_forest_metadata)
