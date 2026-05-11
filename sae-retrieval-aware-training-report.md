@@ -777,6 +777,52 @@ latent conditioned on the latents already selected. The current qsel penalty
 only knows whether a latent is globally common; it does not know whether it
 adds new candidates for this query.
 
+## Incremental Candidate-Budget Gate
+
+I implemented that next gate as a query-time evaluation prototype:
+
+```text
+scripts/research_sae_candidate_budget_gate_eval.py
+```
+
+The gate keeps the document SAE fixed and changes only query latent selection:
+
+```text
+query selection score =
+    activation
+    - static_selection_cost
+    - lambda * normalized_incremental_candidate_openings
+```
+
+The `weight=0` path now exactly reproduces the existing query export semantics,
+including the subtle case where zero-activation latents can consume top-k slots
+after selection cost is applied.
+
+Five-dataset baseline document SAE result:
+
+| Weight | Unified R@100 | Unified MRR@20 | SAE candidates | SAE postings |
+| ---: | ---: | ---: | ---: | ---: |
+| `0.000` | `0.9291` | `0.7642` | `1313.1` | `3146.6` |
+| `0.005` | `0.9296` | `0.7663` | `1279.6` | `3037.0` |
+| `0.010` | `0.9308` | `0.7669` | `1249.2` | `2930.6` |
+| `0.020` | `0.9303` | `0.7681` | `1177.4` | `2697.8` |
+| `0.050` | `0.9270` | `0.7703` | `990.7` | `2139.4` |
+
+Interpretation:
+
+```text
+small incremental candidate budgeting is better than static DF-only qsel.
+0.010 is the best balanced next default.
+0.020 is a cost-favoring profile.
+0.050 reduces cost aggressively but starts to look too lossy.
+q32/q64 asymmetric query encoders still trail the baseline document SAE.
+```
+
+This is the first result in this line that improves average unified quality
+and reduces average postings at the same time. The next step should integrate
+the same incremental gate into query-teacher training, rather than using it
+only as a post-training query encoder.
+
 ## Current Interpretation
 
 This phase gives a clearer split:
@@ -797,6 +843,9 @@ dense-neighborhood query distillation improves direct-ranking MRR, but current
 query fanout loss does not yet preserve unified-index cost.
 selection-time query budget can preserve unified-index cost, but normalized DF
 alone is too blunt and hurts direct-ranking quality across datasets.
+incremental query-time candidate budgeting is a better cost signal than static
+DF-only qsel, but it still needs training-aware integration and a faster
+physical approximation.
 ```
 
 The next improvement should not be another fusion-weight sweep. The remaining
