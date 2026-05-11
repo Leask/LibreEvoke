@@ -19,6 +19,7 @@ This is still a research prototype. It does not change the native extension.
 ```text
 scripts/research_sae_candidate_budget_train.py
 scripts/research_sae_impact_ordered_sim.py
+scripts/research_sae_block_max_sim.py
 ```
 
 `research_sae_candidate_budget_train.py` keeps the document SAE fixed, trains a
@@ -31,6 +32,12 @@ candidate-generation simulator. It traverses SAE postings by impact and stops
 when a global unseen-impact bound drops below the current top-k threshold. This
 is not an exact WAND implementation, but it is a useful physical-layer pressure
 test.
+
+`research_sae_block_max_sim.py` is an SAE-only block-max simulator. It lays out
+documents into blocks, stores max SAE impact per block and latent dimension,
+opens blocks by descending upper bound, and stops when the next block cannot
+enter the current top-k threshold. This keeps the scoring contract exact while
+testing whether block metadata can reduce physical document visits.
 
 ## Candidate-Budget-Aware Training
 
@@ -190,6 +197,60 @@ Retention-aware training improves the postings count again, from `2605.2` to
 `2348.9`, but does not improve the touch ratio. That means it reduces query
 fanout, but the postings that remain are still not physically prunable enough.
 
+## SAE Block-Max Physical Simulation
+
+The next physical check uses block-max metadata instead of global
+impact-ordered traversal. This is closer to a native sparse index design:
+
+```text
+layout documents by SAE dominant dimensions
+store max impact per block and latent dim
+open blocks by safe upper bound
+stop when the next bound cannot enter top-k
+```
+
+Configuration:
+
+```text
+score_mode: normalized_idf_dot
+top_k: 100
+block_sizes: 8,16,32,64,128
+layouts: natural, sae_primary, sae_pair, random
+```
+
+Aggregate result for the best opened-doc layout per dataset:
+
+| Path | Recall@100 | MRR@20 | Opened docs | Scored docs | Exact candidates | Exact |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| baseline | `0.9260` | `0.7737` | `0.524` | `0.434` | `0.651` | `500/500` |
+| candidate-budget `0.010` | `0.9242` | `0.7709` | `0.505` | `0.410` | `0.619` | `500/500` |
+| retention `50`, 2 epochs | `0.9234` | `0.7676` | `0.490` | `0.389` | `0.585` | `500/500` |
+
+Retention `50` per-dataset best runs:
+
+| Dataset | Layout | Block | Recall@100 | MRR@20 | Opened docs | Scored docs | Exact candidates |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `arguana` | `sae_primary` | `8` | `1.0000` | `0.6119` | `0.227` | `0.151` | `0.333` |
+| `fiqa` | `sae_pair` | `8` | `0.9550` | `0.8084` | `0.527` | `0.460` | `0.791` |
+| `nfcorpus` | `sae_primary` | `8` | `0.7521` | `0.8272` | `0.828` | `0.797` | `0.942` |
+| `scidocs` | `sae_pair` | `8` | `0.9100` | `0.8032` | `0.434` | `0.266` | `0.428` |
+| `scifact` | `sae_pair` | `8` | `1.0000` | `0.7874` | `0.432` | `0.270` | `0.428` |
+
+This changes the physical-index picture:
+
+```text
+block-max is much more useful than the first impact-ordered traversal.
+SAE-primary / SAE-pair document layout matters.
+small blocks are consistently best in this sample.
+NFCorpus remains the hardest dataset because candidate coverage is near full.
+```
+
+The positive signal is exact pruning: all `500/500` queries match exact sparse
+top-k under the simulated bound. The negative signal is that average opened
+docs are still `0.490`, not the `0.05-0.20` range needed for an extreme native
+index. The next breakthrough is therefore block layout and representation
+selectivity, not score fusion.
+
 ## Current Direction
 
 The strongest current path is:
@@ -198,11 +259,11 @@ The strongest current path is:
 baseline document SAE
 + post-training incremental query candidate-budget gate as the safest default
 + retention-aware query training as the cost-favoring candidate
-+ future block/impact-max physical pruning
++ SAE block-max metadata and dominant-dim document layout
 ```
 
 Do not replace the current post-training gate as the default yet:
 `retention_weight=50` still gives up some Recall@100. It is now the best
 training-aware cost branch, so the next productive iteration should focus on
-physical pruning and retention-first curricula, not another plain dense-teacher
-training run.
+better block layout, query-aware block ordering, and retention-first curricula,
+not another plain dense-teacher training run.

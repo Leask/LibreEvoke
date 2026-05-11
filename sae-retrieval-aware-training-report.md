@@ -957,3 +957,23 @@ retention-aware query distillation
 Plain dense-teacher KL is no longer enough. The next training objective must
 preserve the original strong budget-gated scores while learning cheaper query
 selections.
+
+## Block-Max Physical Follow-Up
+
+The next physical simulator is now `scripts/research_sae_block_max_sim.py`.
+Unlike the earlier impact-ordered traversal, it uses safe per-block upper
+bounds for SAE-only scores and verifies exact top-k equality.
+
+Five-dataset aggregate, best opened-doc layout per dataset:
+
+| Path | Recall@100 | MRR@20 | Opened docs | Scored docs | Exact candidates | Exact |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| baseline | `0.9260` | `0.7737` | `0.524` | `0.434` | `0.651` | `500/500` |
+| candidate-budget `0.010` | `0.9242` | `0.7709` | `0.505` | `0.410` | `0.619` | `500/500` |
+| retention `50`, 2 epochs | `0.9234` | `0.7676` | `0.490` | `0.389` | `0.585` | `500/500` |
+
+This is the strongest physical-index signal so far. It shows that SAE dominant
+dimension layout plus block-max metadata can prune safely and materially. It
+does not yet make the system extreme: NFCorpus still opens about `0.828` of
+the corpus, so representation selectivity and better block layout remain the
+main bottlenecks.
