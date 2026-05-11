@@ -35,6 +35,9 @@ class FixtureState:
     queries: list[oracle.QuerySpec]
     dataset_name: str
     generation: oracle.QuantizedVectorGeneration
+    vector_hivf_cache: (
+        segment_bench.VectorHivfShardForestCache | None
+    )
 
 
 def parse_segment_args(raw_args: list[str]) -> argparse.Namespace:
@@ -138,11 +141,20 @@ def load_fixture_state(args: argparse.Namespace) -> FixtureState:
         segment_bench.partition_documents(documents, args),
         args,
     )
+    vector_hivf_cache = (
+        segment_bench.build_vector_hivf_shard_forest_cache(generation, args)
+        if (
+            args.shard_forest_metadata and
+            args.shard_forest_source == 'vector-hivf'
+        )
+        else None
+    )
     return FixtureState(
         documents=documents,
         queries=queries,
         dataset_name=dataset_name,
         generation=generation,
+        vector_hivf_cache=vector_hivf_cache,
     )
 
 
@@ -178,14 +190,27 @@ def write_query_segment(
         raise ValueError('query and document vector dimensions do not match')
 
     segment_path = root / 'generation.bm25vseg'
-    shard_forest = segment_bench.optional_shard_forest_metadata(
-        state.generation,
-        args,
-        state.queries,
+    score_query = (
         query_spec
         if segment_bench.needs_generation_fusion_metadata(args)
-        else None,
+        else None
     )
+    if state.vector_hivf_cache is not None:
+        shard_forest = (
+            segment_bench.build_vector_hivf_shard_forest_from_cache(
+                state.vector_hivf_cache,
+                state.generation,
+                args,
+                score_query,
+            )
+        )
+    else:
+        shard_forest = segment_bench.optional_shard_forest_metadata(
+            state.generation,
+            args,
+            state.queries,
+            score_query,
+        )
     segment_format.write_generation_segment(
         state.generation,
         segment_path,
@@ -382,6 +407,9 @@ def main() -> int:
         'batch_harness': {
             'fixture_loaded_once': True,
             'generation_built_once': True,
+            'vector_hivf_static_metadata_cached': (
+                state.vector_hivf_cache is not None
+            ),
             'query_specific_segment_metadata': True,
             'wall_seconds': time.perf_counter() - started,
         },

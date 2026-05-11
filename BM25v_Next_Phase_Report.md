@@ -1397,3 +1397,11 @@ Next:
     database-reuse sweep's `458.7s` to `268.4s`, which confirms the harness
     direction while showing the remaining automation bottleneck is per-query
     VU4 metadata/segment construction.
+35. Cache vector-hIVF static metadata inside the batch harness. Shard payloads,
+    record order, BM25 stats, field/term postings, PQ metadata, and full-vector
+    metadata are now built once per case, while score tables, query projections,
+    and VU4 active-gather sections remain query-specific. Quora5k q0-q24 stayed
+    `25/25` exact and full-oracle exact with mean latency `1.912ms`, mean
+    active-gather record reads `1.160`, zero map reads, and wall time `219.3s`.
+    The next bottleneck is no longer fixture loading or static metadata; it is
+    per-query active-gather packing, segment emission, and PostgreSQL setup.

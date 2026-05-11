@@ -129,3 +129,24 @@ batch mode reduces wall time to `268.4s` while preserving exact and
 full-oracle exact results. This confirms the harness direction is useful, but
 also shows the remaining cost is still per-query VU4/query-specific section
 construction rather than fixture loading alone.
+
+The follow-up cache splits query-independent vector-hIVF shard-forest metadata
+from query-specific sections. The batch runner now builds shard payloads,
+record order, BM25 stats, field/term postings, PQ metadata, and full-vector
+metadata once per case. Each query still emits its score table, query
+projection, VU4 active gather section, and final packed segment.
+
+| Case | Queries | Exact | Full oracle | Mean ms | Wall s | Mean VU4 records | Mean active ratio | Mean map reads | Mean record reads |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Quora5k cached batch | 25 | yes | yes | 1.912 | 219.3 | 2773.720 | 0.555 | 0.000 | 1.160 |
+
+Artifacts:
+
+- `docs/performance/data/diagnostics/bm25v-vu4-cached-batch-quora-q0-q24-20260511.json`
+- `docs/performance/data/diagnostics/bm25v-vu4-cached-batch-quora-pressure-20260511.json`
+
+Compared with the first batch pass, cached static metadata reduces Quora5k
+q0-q24 wall time from `268.4s` to `219.3s` without changing exactness or
+structural read metrics. The remaining harness cost is now more narrowly
+localized to per-query VU4 active-gather packing, per-query segment write, and
+PostgreSQL setup for each diagnostic query.

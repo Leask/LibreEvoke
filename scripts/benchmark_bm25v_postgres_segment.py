@@ -59,6 +59,31 @@ class ShardForestPayload:
 
 
 @dataclass(frozen=True)
+class VectorHivfShardForestCache:
+    records: list[Any]
+    dimensions: int
+    shard_payloads: list[dict[str, Any]]
+    shard_sizes: list[int]
+    record_order: list[int]
+    ordered_records: list[Any]
+    node_rows: list[tuple[int, int]]
+    stats: Any | None
+    field_term_postings: dict[str, list[tuple[int, float]]] | None
+    layout_metadata: dict[str, Any]
+    lexical_upper_metadata: bytes
+    lexical_row_metadata: bytes
+    field_term_block_metadata: bytes
+    field_term_block_summary: dict[str, Any] | None
+    field_term_block_stream_metadata: bytes
+    field_term_block_stream_summary: dict[str, Any] | None
+    tail_compact_metadata: bytes
+    tail_aware_proof_metadata: bytes
+    tail_vector_upper_metadata: bytes
+    vector_pq_metadata: bytes
+    full_vector_metadata: bytes
+
+
+@dataclass(frozen=True)
 class FusedDiagnosticPayload:
     node_bm25_upper: tuple[float, ...]
     row_scores: tuple[float, ...]
@@ -1115,6 +1140,19 @@ def build_vector_hivf_shard_forest(
     args: argparse.Namespace,
     score_query: oracle.QuerySpec | None = None,
 ) -> ShardForestPayload:
+    cache = build_vector_hivf_shard_forest_cache(generation, args)
+    return build_vector_hivf_shard_forest_from_cache(
+        cache,
+        generation,
+        args,
+        score_query,
+    )
+
+
+def build_vector_hivf_shard_forest_cache(
+    generation: oracle.QuantizedVectorGeneration,
+    args: argparse.Namespace,
+) -> VectorHivfShardForestCache:
     records = list(generation.base_index.records)
     docs = [record.doc for record in records]
     dimensions = generation.base_index.dimensions
@@ -1207,21 +1245,19 @@ def build_vector_hivf_shard_forest(
     lexical_upper_metadata = b''
     lexical_row_metadata = b''
     field_term_block_metadata = b''
+    field_term_block_summary = None
     field_term_block_stream_metadata = b''
+    field_term_block_stream_summary = None
     tail_compact_metadata = b''
     tail_aware_proof_metadata = b''
     tail_vector_upper_metadata = b''
-    tail_vector_upper_gather_metadata = b''
-    tail_vector_upper_active_gather_metadata = b''
-    score_table_metadata = b''
     vector_pq_metadata = b''
     full_vector_metadata = b''
+    ordered_records: list[Any] = [records[index] for index in record_order]
+    stats = None
+    field_term_postings = None
+    node_rows: list[tuple[int, int]] = []
     if needs_generation_fusion_metadata(args):
-        ordered_records = [records[index] for index in record_order]
-        fused_scores_for_storage = (
-            fused_row_scores_for_query(generation, score_query, record_order)
-            if score_query is not None else None
-        )
         stats = oracle.build_bm25_stats(
             [record.doc for record in ordered_records]
         )
@@ -1336,88 +1372,6 @@ def build_vector_hivf_shard_forest(
             layout_metadata['tail_vector_upper_row_record_bytes'] = (
                 tail_vector_upper_summary['row_record_bytes']
             )
-            if score_query is not None:
-                assert fused_scores_for_storage is not None
-                tail_vector_upper_gather_metadata = (
-                    segment_format.pack_tail_vector_upper_gather_metadata(
-                        ordered_records,
-                        tail_vector_upper_gather_order(
-                            ordered_records,
-                            fused_scores_for_storage[1]
-                        ),
-                    )
-                )
-                tail_vector_upper_gather_summary = (
-                    segment_format.read_tail_vector_upper_gather_metadata_summary_from_blob(
-                        tail_vector_upper_gather_metadata,
-                        0,
-                        len(tail_vector_upper_gather_metadata),
-                        len(ordered_records),
-                        dimensions,
-                    )
-                )
-                layout_metadata[
-                    'tail_vector_upper_gather_metadata_bytes'
-                ] = tail_vector_upper_gather_summary['bytes']
-                layout_metadata[
-                    'tail_vector_upper_gather_row_record_bytes'
-                ] = tail_vector_upper_gather_summary['row_record_bytes']
-                active_rows = field_term_query_active_rows(
-                    field_term_postings,
-                    score_query,
-                )
-                if active_rows:
-                    tail_vector_upper_active_gather_metadata = (
-                        segment_format.pack_tail_vector_upper_active_gather_metadata(
-                            ordered_records,
-                            tail_vector_upper_gather_order(
-                                ordered_records,
-                                fused_scores_for_storage[1],
-                            ),
-                            active_rows,
-                            tail_vector_upper_scores_for_query(
-                                ordered_records,
-                                score_query,
-                            ),
-                        )
-                    )
-                    active_gather_summary = (
-                        segment_format.read_tail_vector_upper_active_gather_metadata_summary_from_blob(
-                            tail_vector_upper_active_gather_metadata,
-                            0,
-                            len(tail_vector_upper_active_gather_metadata),
-                            len(ordered_records),
-                            dimensions,
-                        )
-                    )
-                    layout_metadata[
-                        'tail_vector_upper_active_gather_metadata_bytes'
-                    ] = active_gather_summary['bytes']
-                    layout_metadata[
-                        'tail_vector_upper_active_gather_row_record_bytes'
-                    ] = active_gather_summary['row_record_bytes']
-                    layout_metadata[
-                        'tail_vector_upper_active_gather_record_count'
-                    ] = active_gather_summary['record_count']
-                    layout_metadata[
-                        'tail_vector_upper_active_gather_active_row_ratio'
-                    ] = active_gather_summary['active_row_ratio']
-                layout_metadata['field_term_block_query_metadata'] = (
-                    field_term_block_query_metadata_summary(
-                        field_term_postings,
-                        len(ordered_records),
-                        score_query,
-                        field_term_block_summary,
-                    )
-                )
-                layout_metadata['field_term_block_stream_query_metadata'] = (
-                    field_term_block_stream_query_metadata_summary(
-                        field_term_postings,
-                        len(ordered_records),
-                        score_query,
-                        field_term_block_stream_summary,
-                    )
-                )
             vector_pq_metadata, vector_pq_build_ms = pack_vector_pq_for_records(
                 ordered_records,
                 args,
@@ -1439,47 +1393,169 @@ def build_vector_hivf_shard_forest(
                 layout_metadata['full_vector_metadata_bytes'] = len(
                     full_vector_metadata
                 )
-                layout_metadata['full_vector_bytes_per_record'] = (
-                    dimensions * 4
-                )
-        if score_query is not None:
-            assert fused_scores_for_storage is not None
-            score_table_metadata = segment_format.pack_score_table_metadata(
-                fused_scores_for_storage[0]
+            layout_metadata['full_vector_bytes_per_record'] = (
+                dimensions * 4
             )
-            layout_metadata['score_table_metadata_bytes'] = len(
-                score_table_metadata
-            )
-    metadata = segment_format.pack_shard_forest_metadata(
-        shard_payloads,
-        len(records),
+    return VectorHivfShardForestCache(
+        records=records,
+        dimensions=dimensions,
+        shard_payloads=shard_payloads,
+        shard_sizes=shard_sizes,
+        record_order=record_order,
+        ordered_records=ordered_records,
+        node_rows=node_rows,
+        stats=stats,
+        field_term_postings=field_term_postings,
         layout_metadata=layout_metadata,
         lexical_upper_metadata=lexical_upper_metadata,
         lexical_row_metadata=lexical_row_metadata,
         field_term_block_metadata=field_term_block_metadata,
+        field_term_block_summary=field_term_block_summary,
         field_term_block_stream_metadata=field_term_block_stream_metadata,
+        field_term_block_stream_summary=field_term_block_stream_summary,
         tail_compact_metadata=tail_compact_metadata,
         tail_aware_proof_metadata=tail_aware_proof_metadata,
         tail_vector_upper_metadata=tail_vector_upper_metadata,
+        vector_pq_metadata=vector_pq_metadata,
+        full_vector_metadata=full_vector_metadata,
+    )
+
+
+def build_vector_hivf_shard_forest_from_cache(
+    cache: VectorHivfShardForestCache,
+    generation: oracle.QuantizedVectorGeneration,
+    args: argparse.Namespace,
+    score_query: oracle.QuerySpec | None = None,
+) -> ShardForestPayload:
+    layout_metadata = dict(cache.layout_metadata)
+    tail_vector_upper_gather_metadata = b''
+    tail_vector_upper_active_gather_metadata = b''
+    score_table_metadata = b''
+    if needs_generation_fusion_metadata(args) and score_query is not None:
+        if cache.field_term_postings is None:
+            raise ValueError('source-union cache lacks field-term postings')
+        fused_scores_for_storage = fused_row_scores_for_query(
+            generation,
+            score_query,
+            cache.record_order,
+        )
+        if args.index_source_union_diagnostic:
+            tail_vector_order = tail_vector_upper_gather_order(
+                cache.ordered_records,
+                fused_scores_for_storage[1],
+            )
+            tail_vector_upper_gather_metadata = (
+                segment_format.pack_tail_vector_upper_gather_metadata(
+                    cache.ordered_records,
+                    tail_vector_order,
+                )
+            )
+            tail_vector_upper_gather_summary = (
+                segment_format.read_tail_vector_upper_gather_metadata_summary_from_blob(
+                    tail_vector_upper_gather_metadata,
+                    0,
+                    len(tail_vector_upper_gather_metadata),
+                    len(cache.ordered_records),
+                    cache.dimensions,
+                )
+            )
+            layout_metadata[
+                'tail_vector_upper_gather_metadata_bytes'
+            ] = tail_vector_upper_gather_summary['bytes']
+            layout_metadata[
+                'tail_vector_upper_gather_row_record_bytes'
+            ] = tail_vector_upper_gather_summary['row_record_bytes']
+            active_rows = field_term_query_active_rows(
+                cache.field_term_postings,
+                score_query,
+            )
+            if active_rows:
+                tail_vector_upper_active_gather_metadata = (
+                    segment_format.pack_tail_vector_upper_active_gather_metadata(
+                        cache.ordered_records,
+                        tail_vector_order,
+                        active_rows,
+                        tail_vector_upper_scores_for_query(
+                            cache.ordered_records,
+                            score_query,
+                        ),
+                    )
+                )
+                active_gather_summary = (
+                    segment_format.read_tail_vector_upper_active_gather_metadata_summary_from_blob(
+                        tail_vector_upper_active_gather_metadata,
+                        0,
+                        len(tail_vector_upper_active_gather_metadata),
+                        len(cache.ordered_records),
+                        cache.dimensions,
+                    )
+                )
+                layout_metadata[
+                    'tail_vector_upper_active_gather_metadata_bytes'
+                ] = active_gather_summary['bytes']
+                layout_metadata[
+                    'tail_vector_upper_active_gather_row_record_bytes'
+                ] = active_gather_summary['row_record_bytes']
+                layout_metadata[
+                    'tail_vector_upper_active_gather_record_count'
+                ] = active_gather_summary['record_count']
+                layout_metadata[
+                    'tail_vector_upper_active_gather_active_row_ratio'
+                ] = active_gather_summary['active_row_ratio']
+            if cache.field_term_block_summary is not None:
+                layout_metadata['field_term_block_query_metadata'] = (
+                    field_term_block_query_metadata_summary(
+                        cache.field_term_postings,
+                        len(cache.ordered_records),
+                        score_query,
+                        cache.field_term_block_summary,
+                    )
+                )
+            if cache.field_term_block_stream_summary is not None:
+                layout_metadata['field_term_block_stream_query_metadata'] = (
+                    field_term_block_stream_query_metadata_summary(
+                        cache.field_term_postings,
+                        len(cache.ordered_records),
+                        score_query,
+                        cache.field_term_block_stream_summary,
+                    )
+                )
+        score_table_metadata = segment_format.pack_score_table_metadata(
+            fused_scores_for_storage[0]
+        )
+        layout_metadata['score_table_metadata_bytes'] = len(
+            score_table_metadata
+        )
+    metadata = segment_format.pack_shard_forest_metadata(
+        cache.shard_payloads,
+        len(cache.records),
+        layout_metadata=layout_metadata,
+        lexical_upper_metadata=cache.lexical_upper_metadata,
+        lexical_row_metadata=cache.lexical_row_metadata,
+        field_term_block_metadata=cache.field_term_block_metadata,
+        field_term_block_stream_metadata=cache.field_term_block_stream_metadata,
+        tail_compact_metadata=cache.tail_compact_metadata,
+        tail_aware_proof_metadata=cache.tail_aware_proof_metadata,
+        tail_vector_upper_metadata=cache.tail_vector_upper_metadata,
         tail_vector_upper_gather_metadata=tail_vector_upper_gather_metadata,
         tail_vector_upper_active_gather_metadata=(
             tail_vector_upper_active_gather_metadata
         ),
         score_table_metadata=score_table_metadata,
-        vector_pq_metadata=vector_pq_metadata,
-        full_vector_metadata=full_vector_metadata,
+        vector_pq_metadata=cache.vector_pq_metadata,
+        full_vector_metadata=cache.full_vector_metadata,
     )
     return ShardForestPayload(
         metadata,
-        record_order,
+        cache.record_order,
         {
             'source': 'vector-hivf',
             'selector_config': hivf.config_label(args.shard_selector_config),
             'shard_hivf_config': hivf.config_label(args.shard_hivf_config),
             'iterations': args.shard_forest_iterations,
-            'shard_count': len(shard_payloads),
-            'largest_shard': max(shard_sizes) if shard_sizes else 0,
-            'smallest_shard': min(shard_sizes) if shard_sizes else 0,
+            'shard_count': len(cache.shard_payloads),
+            'largest_shard': max(cache.shard_sizes) if cache.shard_sizes else 0,
+            'smallest_shard': min(cache.shard_sizes) if cache.shard_sizes else 0,
         },
     )
 

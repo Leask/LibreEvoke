@@ -2323,6 +2323,14 @@ Recommended deliverables:
      wall time `268.4s` versus the earlier database-reuse sweep's `458.7s`.
      The remaining broad-validation cost is therefore query-specific VU4
      metadata/segment emission, not repeated fixture loading.
+160. Vector-hIVF static metadata cache:
+     the batch harness now builds vector-hIVF shard payloads, record order,
+     BM25 stats, field/term postings, PQ metadata, and full-vector metadata
+     once per case. Per-query work still emits score tables, query projections,
+     VU4 active-gather sections, and final segment bytes. Quora5k q0-q24 stayed
+     exact/full-oracle exact with mean latency `1.912ms`, mean active-gather
+     record reads `1.160`, zero map reads, and wall time `219.3s`. This is a
+     second harness-speed improvement without changing the SQL/C query path.
 
 The first benchmark should prove:
 
