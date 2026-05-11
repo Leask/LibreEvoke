@@ -1415,3 +1415,13 @@ Next:
     `2.455ms`, mean active-gather record reads `1.160`, zero map reads, and
     wall time `117.5s`. This makes the remaining automation bottleneck mostly
     query-specific metadata packing and segment publish cost.
+37. Validate active-only BM25VU4 beyond Quora. SciDocs5k q0-q24 and FiQA5k
+    q0-q24 both stayed `25/25` exact and full-oracle exact under
+    `--active-gather-only`. SciDocs5k averaged `2.534ms` query latency,
+    `4188.840` active records, and active ratio `0.838`; FiQA5k averaged
+    `2.784ms`, `4059.160` active records, and active ratio `0.812`. The timing
+    breakdown shows the next bottleneck clearly: SQL publish/setup is still
+    roughly `10s` to `13s` per query, larger than metadata packing or segment
+    write. The next useful harness/API direction is a split-publish diagnostic
+    path that publishes the query-independent base segment once and injects
+    query-specific BM25VU4 metadata per query.

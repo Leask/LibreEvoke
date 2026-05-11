@@ -174,3 +174,32 @@ setup, wall time improves from `219.3s` to `117.5s`. The active-only mode is
 still an explicit benchmark option rather than the default production layout:
 it is useful for measuring whether BM25VU4 can replace BM25VU3 on query sets
 where active gather covers all threatened rows.
+
+## Active-Only Cross-Dataset Validation
+
+The next exploration expanded `--active-gather-only` from Quora5k to two more
+medium fixtures, SciDocs5k and FiQA5k, using the same q0-q24 query range. Both
+cases stayed exact and full-oracle exact, so active-only is no longer a
+Quora-only signal. The larger active ratios also show why this remains a
+prototype/evaluation mode: some datasets require most rows in the active
+section, even though page reads stay compact.
+
+| Case | Queries | Exact | Full oracle | Mean ms | Wall s | Metadata ms | Segment write ms | Fused payload ms | SQL ms | Mean VU4 records | Mean active ratio |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| SciDocs5k active-only batch | 25 | yes | yes | 2.534 | 498.4 | 3761.6 | 1701.1 | 856.6 | 12916.1 | 4188.840 | 0.838 |
+| FiQA5k active-only batch | 25 | yes | yes | 2.784 | 395.5 | 2936.4 | 1174.3 | 645.4 | 10442.6 | 4059.160 | 0.812 |
+
+Artifacts:
+
+- `docs/performance/data/diagnostics/bm25v-vu4-activeonly-cross-q0-q24-20260511.json`
+- `docs/performance/data/diagnostics/bm25v-vu4-activeonly-scidocs5k-q0-q24-20260511.json`
+- `docs/performance/data/diagnostics/bm25v-vu4-activeonly-fiqa5k-q0-q24-20260511.json`
+
+The query path itself remains fast. The harness bottleneck is now concrete:
+per-query metadata packing is roughly `2.9s` to `3.8s`, segment writing is
+roughly `1.2s` to `1.7s`, and SQL publish/setup is roughly `10s` to `13s` per
+query on these medium fixtures. This means the next high-leverage automation
+work is not another scheduler heuristic. It is a split-publish diagnostic path:
+publish the query-independent base segment once, then inject only
+query-specific BM25VU4 metadata for each query. That path should preserve the
+current exactness contract while removing the dominant benchmark overhead.

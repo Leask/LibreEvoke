@@ -1,0 +1,82 @@
+{
+  "cases": [
+    {
+      "all_exact": true,
+      "all_full_oracle_exact": true,
+      "case": "scidocs5k",
+      "guard_output": null,
+      "max_stream_decode_ms": 0.0,
+      "mean_actual_source_prefix_sum": 20.4,
+      "mean_batch_fused_payload_ms": 856.576093279291,
+      "mean_batch_metadata_ms": 3761.6196851222776,
+      "mean_batch_segment_write_ms": 1701.1117233638652,
+      "mean_batch_sql_ms": 12916.147419961635,
+      "mean_exact_score_evaluations": 27.48,
+      "mean_ms": 2.5337580060586333,
+      "mean_stream_decode_ms": 0.0,
+      "mean_stream_decoded_bytes": 0.0,
+      "mean_stream_decoded_refs": 0.0,
+      "mean_stream_matched_labels": 0.0,
+      "mean_stream_over_cap": 0.0,
+      "mean_stream_prefetched": 0.0,
+      "mean_stream_rows": 0.0,
+      "mean_tail_vector_upper_active_gather_bytes": 67113.44,
+      "mean_tail_vector_upper_active_gather_ratio": 0.837768,
+      "mean_tail_vector_upper_active_gather_records": 4188.84,
+      "min_stream_decode_ms": 0.0,
+      "output": "/tmp/bm25v-activeonly-cross-q0-q24/scidocs5k/scidocs5k-source-aware-q0-24.json",
+      "pressure_classes": {
+        "ordinary": 25
+      },
+      "query_count": 25,
+      "stop_reasons": {
+        "source_aware_promoted_vector_bm25_bound_verified": 1,
+        "source_aware_vector_bm25_bound_verified": 24
+      },
+      "summarized_existing_output": true,
+      "wall_seconds": null
+    },
+    {
+      "all_exact": true,
+      "all_full_oracle_exact": true,
+      "case": "fiqa5k",
+      "guard_output": null,
+      "max_stream_decode_ms": 0.0,
+      "mean_actual_source_prefix_sum": 21.2,
+      "mean_batch_fused_payload_ms": 645.4153316817246,
+      "mean_batch_metadata_ms": 2936.38400826836,
+      "mean_batch_segment_write_ms": 1174.3196167610586,
+      "mean_batch_sql_ms": 10442.642468437552,
+      "mean_exact_score_evaluations": 29.8,
+      "mean_ms": 2.7844069907441735,
+      "mean_stream_decode_ms": 0.0,
+      "mean_stream_decoded_bytes": 0.0,
+      "mean_stream_decoded_refs": 0.0,
+      "mean_stream_matched_labels": 0.0,
+      "mean_stream_over_cap": 0.0,
+      "mean_stream_prefetched": 0.0,
+      "mean_stream_rows": 0.0,
+      "mean_tail_vector_upper_active_gather_bytes": 65038.56,
+      "mean_tail_vector_upper_active_gather_ratio": 0.811832,
+      "mean_tail_vector_upper_active_gather_records": 4059.16,
+      "min_stream_decode_ms": 0.0,
+      "output": "/tmp/bm25v-activeonly-cross-q0-q24/fiqa5k/fiqa5k-source-aware-q0-24.json",
+      "pressure_classes": {
+        "ordinary": 25
+      },
+      "query_count": 25,
+      "stop_reasons": {
+        "source_aware_promoted_vector_bm25_bound_verified": 3,
+        "source_aware_vector_bm25_bound_verified": 22
+      },
+      "summarized_existing_output": true,
+      "wall_seconds": null
+    }
+  ],
+  "query_indices": "0-24",
+  "query_limit": 25,
+  "repeat": 1,
+  "scheduler": "source_aware_verify_tail_vector_upper",
+  "stream_row_cap": 0,
+  "total_wall_seconds": 0.009431875019799918
+}

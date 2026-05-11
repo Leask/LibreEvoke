@@ -232,3 +232,37 @@ Final short guard:
 Conclusion: there is no accepted scheduler-knob patch after commit `1e6e0c5`.
 The next useful work is a selective query-active field/term-aware source or
 physical layout that tightens the threatened BM25 tail before exact scoring.
+
+## Active-Only VU4 Automation Follow-Up
+
+The current branch moved the next automation phase from scheduler knobs to
+BM25VU4 active-gather validation and harness cost reduction.
+
+Completed:
+
+- Quora5k q0-q24 active-only batch remained exact/full-oracle exact, with
+  wall time reduced to `117.5s` after per-case SQL context reuse, fused-score
+  reuse, static segment body caching, and omitting the full BM25VU3 gather
+  section from the emitted segment.
+- SciDocs5k q0-q24 and FiQA5k q0-q24 active-only batch both remained
+  exact/full-oracle exact, confirming active-only is not a Quora-only result.
+- The pressure summary now surfaces batch timing breakdowns directly:
+  metadata packing, segment write, fused payload creation, and SQL publish.
+
+Current evidence:
+
+- SciDocs5k active-only batch: `2.534ms` query latency, `498.4s` wall time,
+  active ratio `0.838`, and `12916.1ms/query` SQL publish/setup.
+- FiQA5k active-only batch: `2.784ms` query latency, `395.5s` wall time,
+  active ratio `0.812`, and `10442.6ms/query` SQL publish/setup.
+
+Next accepted direction:
+
+1. Add a split-publish diagnostic path that publishes the query-independent
+   base segment once per case.
+2. Attach or replace only query-specific BM25VU4 metadata per query.
+3. Preserve the same exact/full-oracle guard before considering this path as
+   the default broad-validation harness.
+
+The next stage should not spend more time on source scheduler heuristics until
+the split-publish bottleneck is removed.

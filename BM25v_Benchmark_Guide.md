@@ -2341,6 +2341,14 @@ Recommended deliverables:
      gather and static tail-vector-upper fallback. Quora5k q0-q24 stayed
      exact/full-oracle exact with mean latency `2.455ms`, mean active-gather
      record reads `1.160`, zero map reads, and wall time `117.5s`.
+162. Active-only BM25VU4 cross-dataset validation:
+     SciDocs5k q0-q24 and FiQA5k q0-q24 both stayed exact/full-oracle exact
+     under the same active-only batch path. SciDocs5k averaged `2.534ms`
+     query latency with active ratio `0.838`; FiQA5k averaged `2.784ms` with
+     active ratio `0.812`. The pressure summary now carries batch timing
+     breakdown columns so the bottleneck is visible without opening per-case
+     JSON: SQL publish/setup remains the dominant cost at about `10s` to
+     `13s` per query on these medium fixtures.
 
 The first benchmark should prove:
 
