@@ -109,6 +109,7 @@ def init_cluster(args: argparse.Namespace, pgdata: Path, port: int) -> None:
         conf.write(f"unix_socket_directories = '{pgdata}'\n")
         conf.write(f'port = {port}\n')
         conf.write("shared_preload_libraries = 'psql_bm25s'\n")
+        conf.write("psql_bm25s.shared_generation_cache_size = '64MB'\n")
         conf.write('psql_bm25s.maintenance_worker_limit = 1\n')
         conf.write("psql_bm25s.maintenance_timer_interval_ms = '1000ms'\n")
 
@@ -168,7 +169,8 @@ def setup(args: argparse.Namespace, pgdata: Path, port: int) -> None:
             ON docs USING psql_bm25s (tokens)
             WITH (
                 consistency = 'eventual',
-                auto_rebuild_threshold = 1
+                auto_rebuild_threshold = 1,
+                auto_preload = 1
             );
 
         INSERT INTO docs VALUES
@@ -215,6 +217,47 @@ def parse_state(state: str) -> tuple[int, int, int, str]:
     )
 
 
+def cache_state(args: argparse.Namespace, pgdata: Path, port: int) -> str:
+    return psql(
+        args,
+        pgdata,
+        port,
+        "SELECT public.psql_bm25s_generation_cache_state('docs_bm25_idx');",
+    )
+
+
+def state_value(cache_state_text: str, key: str) -> str:
+    match = re.search(rf'{re.escape(key)}=([^,)]*)', cache_state_text)
+    if match is None:
+        raise AssertionError(
+            f'missing {key} in cache state: {cache_state_text}'
+        )
+    return match.group(1)
+
+
+def wait_until_current_generation_resident(
+    args: argparse.Namespace,
+    pgdata: Path,
+    port: int,
+) -> str:
+    deadline = time.monotonic() + args.timeout
+    last_state = ''
+
+    while time.monotonic() < deadline:
+        last_state = cache_state(args, pgdata, port)
+        if (
+            state_value(last_state, 'shared_preload_resident') == 'true' and
+            state_value(last_state, 'shared_preload_obsolete_entries') == '0'
+        ):
+            return last_state
+        time.sleep(0.5)
+
+    raise AssertionError(
+        'maintained generation did not become shared-preload resident: '
+        f'{last_state}'
+    )
+
+
 def wait_until_clean(
     args: argparse.Namespace,
     pgdata: Path,
@@ -257,8 +300,14 @@ def main() -> None:
         init_cluster(args, pgdata, port)
         setup(args, pgdata, port)
         initial_state, final_state = wait_until_clean(args, pgdata, port)
+        final_cache_state = wait_until_current_generation_resident(
+            args,
+            pgdata,
+            port,
+        )
         print('initial_state=' + initial_state)
         print('final_state=' + final_state)
+        print('final_cache_state=' + final_cache_state)
         print('shared preload maintenance smoke passed')
     finally:
         stop_cluster(args, pgdata)

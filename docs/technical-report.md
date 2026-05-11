@@ -1,7 +1,6 @@
-# psql_bm25s Technical Report (Draft)
+# psql_bm25s Technical Report
 
-Date: 2026-04-02
-Status: Draft
+Date: 2026-05-07
 
 ## Abstract
 
@@ -670,13 +669,18 @@ For stale-tolerant knowledge-base workloads, the same maintenance model can be
 configured with an opt-in query-first eventual policy:
 
 - `consistency = 'eventual'`
+- `auto_rebuild_threshold`
+- `auto_rebuild_delta_bytes`
 - `query_overlay_max_records`
 - `query_overlay_max_bytes`
-- `query_overlay_timeout_ms`
 
 This policy keeps foreground queries from triggering unbounded rebuild work.
-Queries use bounded overlays when cheap and otherwise return base-index
-results until automatic or explicit maintenance converges the index.
+Queries use record- and byte-bounded overlays when cheap and otherwise return
+base-index results until automatic or explicit maintenance converges the index.
+The overlay limits are query budgets only; background rebuild pressure is
+controlled by the rebuild threshold and optional delta-byte threshold so large
+resident indexes do not rebuild just because a small tail exceeded the inline
+query budget.
 
 The recommended automatic deployment path loads `psql_bm25s` through
 `shared_preload_libraries`. In that mode, a timer-based generic catch-up
@@ -1086,6 +1090,47 @@ Total build-time summary:
 - `pg_search`: `356944.25 ms`
 - `vchord_bm25`: `739014.63 ms`
 
+Current relevance-quality matrix:
+
+The quality matrix is a local PG18 relevance run over the same 15 BEIR
+datasets. It measures `NDCG@10`, `MAP@100`, `Recall@100`, and
+`Precision@10` with `top_k = 100`.
+
+This table uses qrels-bearing queries only. That means the evaluated
+query count can be smaller than the full query count shown in the QPS
+table.
+
+The local machine had all five comparison engines available for this
+relevance run: upstream Python `bm25s`, `psql_bm25s ids`,
+`psql_bm25s text[]`, `pg_search`, and `vchord_bm25`.
+
+The primary chart is an absolute-score heatmap rather than a
+dataset-scale line chart. Each cell is the metric value for one engine
+on one dataset. Bold cells are within `0.001` of the best engine for
+that dataset and metric.
+
+![Quality score heatmap](performance/reports/pg18-quality-score-heatmap-2026-05-06.svg)
+
+For the complete per-dataset metric table, see the
+[performance benchmark reference](performance/README.md#quality-matrix).
+
+Quality readout:
+
+- All five engines sit in a close relevance band on this BM25 quality
+  matrix. Average `NDCG@10` ranges from `0.3976` to `0.4019` across
+  the compared engines.
+- `psql_bm25s ids` and `psql_bm25s text[]` remain quality-neutral exact
+  PostgreSQL paths in this run. Their largest absolute metric
+  difference from the Python reference implementation is below
+  `0.0030`, while their engineering cost profile is covered by the QPS,
+  build-time, and index-size matrices.
+- `pg_search` and `vchord_bm25` are also competitive on relevance in
+  this local quality run, but they have different throughput and
+  storage trade-offs in the main performance matrix.
+- These quality metrics do not replace the QPS, build-time, or
+  index-size matrices. They only show that the compared engines are
+  retrieving similarly relevant top-100 candidates under the BEIR qrels.
+
 ## 9. Current Limitations
 
 The present design still has boundaries.
@@ -1158,3 +1203,5 @@ retrieval composition.
   <https://github.com/xhluca/bm25s>
 - `psql_bm25s` project repository:
   <https://github.com/Intelligent-Internet/psql_bm25s>
+- `psql_bm25s` performance benchmark reference:
+  <https://github.com/Intelligent-Internet/psql_bm25s/tree/main/docs/performance>

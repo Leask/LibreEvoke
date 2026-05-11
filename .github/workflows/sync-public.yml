@@ -1,0 +1,137 @@
+name: Sync Public Repository
+
+on:
+    workflow_run:
+        workflows:
+            - Release Branch Dry Run
+        types:
+            - completed
+    workflow_dispatch:
+        inputs:
+            source_ref:
+                description: Source ref from this dev repo
+                required: false
+                default: release
+                type: string
+
+env:
+    FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+    PUBLIC_REPOSITORY: Intelligent-Internet/psql_bm25s
+    PUBLIC_BRANCH: main
+
+permissions:
+    actions: read
+    contents: read
+
+jobs:
+    sync-public-main:
+        runs-on: ubuntu-24.04
+        if: >-
+            github.event_name == 'workflow_dispatch' ||
+            (
+              github.event.workflow_run.conclusion == 'success' &&
+              github.event.workflow_run.head_branch == 'release'
+            )
+
+        steps:
+            - name: Checkout dev source
+              uses: actions/checkout@v5
+              with:
+                  fetch-depth: 0
+                  path: dev-src
+                  ref: >-
+                      ${{ github.event_name == 'workflow_dispatch' &&
+                      inputs.source_ref ||
+                      github.event.workflow_run.head_sha }}
+
+            - name: Resolve source metadata
+              id: source
+              working-directory: dev-src
+              run: |
+                  source_sha="$(git rev-parse HEAD)"
+                  source_short_sha="$(git rev-parse --short=12 HEAD)"
+                  source_version="$(sed -n \
+                    "s/^default_version = '\\(.*\\)'$/\\1/p" \
+                    psql_bm25s.control)"
+                  {
+                      echo "sha=${source_sha}"
+                      echo "short_sha=${source_short_sha}"
+                      echo "version=${source_version}"
+                  } >> "${GITHUB_OUTPUT}"
+
+            - name: Require matching dev CI success
+              if: github.event_name == 'workflow_run'
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  SOURCE_SHA: ${{ steps.source.outputs.sha }}
+              run: |
+                  ci_conclusion="$(gh run list \
+                    --repo "${GITHUB_REPOSITORY}" \
+                    --workflow CI \
+                    --branch release \
+                    --commit "${SOURCE_SHA}" \
+                    --json conclusion,status \
+                    --jq '
+                      map(select(.status == "completed")) |
+                      map(.conclusion) |
+                      first // ""
+                    ')"
+                  if [ "${ci_conclusion}" != "success" ]; then
+                      echo "CI for ${SOURCE_SHA} is not successful: ${ci_conclusion}" >&2
+                      exit 1
+                  fi
+
+            - name: Checkout public main
+              uses: actions/checkout@v5
+              with:
+                  repository: ${{ env.PUBLIC_REPOSITORY }}
+                  ref: ${{ env.PUBLIC_BRANCH }}
+                  path: public-dst
+                  fetch-depth: 0
+                  token: ${{ secrets.PUBLIC_REPO_SYNC_TOKEN }}
+
+            - name: Verify public version is backported
+              working-directory: public-dst
+              env:
+                  SOURCE_VERSION: ${{ steps.source.outputs.version }}
+              run: |
+                  public_version="$(sed -n \
+                    "s/^default_version = '\\(.*\\)'$/\\1/p" \
+                    psql_bm25s.control)"
+                  if [ "${public_version}" != "${SOURCE_VERSION}" ]; then
+                      cat >&2 <<EOF
+                  Public repo version (${public_version}) does not match
+                  dev release version (${SOURCE_VERSION}).
+
+                  Backport the public release bump into psql_bm25s-dev:release
+                  before syncing, otherwise the sync would overwrite public
+                  main with an older extension version.
+                  EOF
+                      exit 1
+                  fi
+
+            - name: Sync source tree into public repository
+              run: |
+                  rsync -a --delete \
+                    --exclude '.git/' \
+                    --exclude '.github/workflows/' \
+                    dev-src/ public-dst/
+
+            - name: Commit and push public sync
+              working-directory: public-dst
+              env:
+                  SOURCE_SHA: ${{ steps.source.outputs.sha }}
+                  SOURCE_SHORT_SHA: ${{ steps.source.outputs.short_sha }}
+              run: |
+                  if [ -z "$(git status --porcelain)" ]; then
+                      echo "public main already matches ${SOURCE_SHA}"
+                      exit 0
+                  fi
+
+                  git config user.name 'github-actions[bot]'
+                  git config user.email \
+                    '41898282+github-actions[bot]@users.noreply.github.com'
+                  git add -A
+                  git commit -m \
+                    "Sync public release from psql_bm25s-dev@${SOURCE_SHORT_SHA}"
+                  git push origin "HEAD:${PUBLIC_BRANCH}"
