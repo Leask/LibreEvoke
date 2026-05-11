@@ -15,6 +15,12 @@ import time
 from pathlib import Path
 from typing import Any
 
+import test_bm25v_postgres_diagnostic as pgdiag
+
+
+DEFAULT_ADMIN_DSN = os.environ.get('PSQL_BM25S_BENCH_DSN', 'dbname=postgres')
+DEFAULT_DATABASE = 'psql_bm25s_bm25v_segment_bench'
+
 
 def parse_query_indices(spec: str) -> list[int]:
     indices: list[int] = []
@@ -325,6 +331,7 @@ def run_query(
     query_index: int,
     passthrough_args: list[str],
     keep_segment_outputs: bool,
+    reuse_database: bool,
 ) -> dict[str, Any]:
     output_path = output_dir / f'source-union-query-{query_index}.json'
     command = [
@@ -342,6 +349,8 @@ def run_query(
             '--keep-segment-dir',
             str(output_dir / f'segment-query-{query_index}'),
         ])
+    if reuse_database:
+        command.extend(['--reuse-database', '--keep-database'])
     completed = subprocess.run(
         command,
         cwd=benchmark_script.parent.parent,
@@ -357,6 +366,20 @@ def run_query(
             f'exit code {completed.returncode}'
         )
     return load_source_union(output_path)
+
+
+def passthrough_value(
+    passthrough_args: list[str],
+    name: str,
+    default: str,
+) -> str:
+    prefix = f'{name}='
+    for index, item in enumerate(passthrough_args):
+        if item == name and index + 1 < len(passthrough_args):
+            return passthrough_args[index + 1]
+        if item.startswith(prefix):
+            return item[len(prefix):]
+    return default
 
 
 def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
@@ -1112,6 +1135,14 @@ def main() -> int:
         default=0.0,
         help='Abort after this many seconds waiting for the resource gate.',
     )
+    parser.add_argument(
+        '--reuse-database',
+        action='store_true',
+        help=(
+            'Reuse one PostgreSQL benchmark database across all query '
+            'invocations. This avoids per-query DROP/CREATE DATABASE overhead.'
+        ),
+    )
     args, passthrough_args = parser.parse_known_args()
     benchmark_script = args.benchmark_script.resolve()
     if not benchmark_script.exists():
@@ -1135,6 +1166,7 @@ def main() -> int:
                 query_index,
                 passthrough_args,
                 True,
+                args.reuse_database,
             ))
     else:
         with tempfile.TemporaryDirectory(prefix='bm25v-source-union-sweep-') as tmp:
@@ -1148,6 +1180,7 @@ def main() -> int:
                     query_index,
                     passthrough_args,
                     False,
+                    args.reuse_database,
                 ))
 
     summary = summarize(results)
@@ -1170,6 +1203,18 @@ def main() -> int:
     with args.output.open('w', encoding='utf-8') as file:
         json.dump(payload, file, indent=2, sort_keys=True)
         file.write('\n')
+    if args.reuse_database:
+        admin_dsn = passthrough_value(
+            passthrough_args,
+            '--admin-dsn',
+            DEFAULT_ADMIN_DSN,
+        )
+        database = passthrough_value(
+            passthrough_args,
+            '--database',
+            DEFAULT_DATABASE,
+        )
+        pgdiag.cleanup_database(admin_dsn, database)
     print(json.dumps(payload['summary'], indent=2, sort_keys=True))
     if args.fail_on_inexact and (
         not summary['all_success'] or

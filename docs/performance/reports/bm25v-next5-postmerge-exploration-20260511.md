@@ -82,3 +82,28 @@ about one or two record reads for these focused query sets. SciDocs still has a
 high active-row ratio, so the next design gate is whether VU4 can remain small
 on broader q0-q24 workloads or whether it needs a stricter per-query compact
 proof source.
+
+## VU4 q0-q24 Broader Validation
+
+The broader validation used the same `source_aware_verify_tail_vector_upper`
+scheduler with database reuse enabled in the harness. Database reuse removes
+per-query DROP/CREATE DATABASE overhead, but it does not remove the dominant
+query-specific segment construction cost for VU4.
+
+| Case | Queries | Exact | Full oracle | Mean ms | Wall s | Mean VU4 records | Mean active ratio | Mean map reads | Mean record reads |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Quora5k | 25 | yes | yes | 1.961 | 458.7 | 2773.720 | 0.555 | 0.000 | 1.160 |
+| SciDocs5k | 25 | yes | yes | 2.214 | 1295.0 | 4188.840 | 0.838 | 0.000 | 1.040 |
+
+Artifacts:
+
+- `docs/performance/data/diagnostics/bm25v-vu4-quora-q0-q24-20260511.json`
+- `docs/performance/data/diagnostics/bm25v-vu4-scidocs5k-q0-q24-20260511.json`
+
+The result validates VU4 correctness across full q0-q24 sweeps on two medium
+fixtures. The structural page-read goal holds: map reads stay at zero and
+record reads stay around one page on average. The remaining harness issue is
+clear: q0-q24 wall time is now dominated by rebuilding query-specific VU4
+segments. The next automation step should be an in-process batch harness that
+loads fixtures and builds the compacted generation once, then emits per-query
+VU4 sections without reloading/repartitioning the dataset for every query.

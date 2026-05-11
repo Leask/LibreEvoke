@@ -2306,6 +2306,14 @@ Recommended deliverables:
      Structural read metrics are the main signal: VU4 used `0` map reads and
      about `1.33` to `1.67` record reads on the focused sets, replacing the
      sparse VU3 fanout path with direct active compact records.
+158. BM25VU4 q0-q24 validation:
+     Quora5k q0-q24 and SciDocs5k q0-q24 both stayed exact/full-oracle exact.
+     VU4 record reads averaged `1.160` on Quora5k and `1.040` on SciDocs5k,
+     with zero map reads in both runs. The broad correctness gate passed, but
+     the wall-clock cost shows the source-union harness still rebuilds
+     query-specific segments too often. The next harness improvement should
+     cache fixture loading and compacted generation construction inside one
+     Python process.
 
 The first benchmark should prove:
 

@@ -460,6 +460,14 @@ def parse_args() -> argparse.Namespace:
         help='Leave the isolated database in place after the run.',
     )
     parser.add_argument(
+        '--reuse-database',
+        action='store_true',
+        help=(
+            'Reuse the benchmark database instead of dropping it before the '
+            'run. The benchmark tables are recreated inside the database.'
+        ),
+    )
+    parser.add_argument(
         '--keep-segment-dir',
         type=Path,
         default=None,
@@ -510,6 +518,23 @@ def compile_native(args: argparse.Namespace, build_dir: Path) -> Path:
         ]
     )
     return binary
+
+
+def ensure_database(admin_dsn: str, database: str) -> None:
+    with psycopg.connect(admin_dsn, autocommit=True) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT 1 FROM pg_database WHERE datname = %s
+                """,
+                (database,),
+            )
+            if cur.fetchone() is None:
+                cur.execute(
+                    pgdiag.sql.SQL(
+                        'CREATE DATABASE {} TEMPLATE template0'
+                    ).format(pgdiag.quote_database_name(database))
+                )
 
 
 def make_documents(
@@ -3819,7 +3844,9 @@ def run_sql(
 
     with psycopg.connect(target) as conn:
         with conn.cursor() as cur:
-            cur.execute('CREATE EXTENSION psql_bm25s')
+            cur.execute('CREATE EXTENSION IF NOT EXISTS psql_bm25s')
+            cur.execute('DROP TABLE IF EXISTS bm25v_generations')
+            cur.execute('DROP TABLE IF EXISTS bm25v_index_storage')
             cur.execute(
                 """
                 CREATE TABLE bm25v_generations (
@@ -4808,7 +4835,10 @@ def main() -> int:
         )
     target = pgdiag.target_dsn(args.admin_dsn, args.database)
     binary = compile_native(args, args.build_dir)
-    pgdiag.create_database(args.admin_dsn, args.database)
+    if args.reuse_database:
+        ensure_database(args.admin_dsn, args.database)
+    else:
+        pgdiag.create_database(args.admin_dsn, args.database)
 
     segment_artifacts = None
     temp_dir_context = None

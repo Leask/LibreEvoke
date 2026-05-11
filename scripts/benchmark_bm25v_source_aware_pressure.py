@@ -62,6 +62,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--reuse-existing', action='store_true')
     parser.add_argument('--keep-query-outputs', action='store_true')
     parser.add_argument(
+        '--reuse-database',
+        action='store_true',
+        help='Reuse one PostgreSQL benchmark database within each case sweep.',
+    )
+    parser.add_argument(
         '--repeat',
         type=int,
         default=1,
@@ -267,6 +272,8 @@ def run_case_once(
         command.append('--reuse-existing')
     if args.keep_query_outputs:
         command.append('--keep-query-outputs')
+    if args.reuse_database:
+        command.append('--reuse-database')
     if args.require_stream_decode:
         command.append('--require-stream-decode')
     else:
@@ -415,15 +422,15 @@ def render_report(payload: dict[str, Any]) -> str:
     lines.extend([
         '',
         '| Case | Exact | Full oracle | Mean ms | Decode ms | '
-        'Refs | Bytes | Labels | Prefetch | Over cap | Wall s |',
+        'Refs | Bytes | Labels | VU4 recs | VU4 ratio | Wall s |',
         '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | '
         '---: | ---: | ---: |',
     ])
     for row in rows:
         lines.append(
             '| {case} | {exact} | {full} | {mean_ms} | {decode_ms} | '
-            '{refs} | {bytes_} | {labels} | {prefetch} | {over_cap} | '
-            '{wall} |'.format(
+            '{refs} | {bytes_} | {labels} | {vu4_records} | '
+            '{vu4_ratio} | {wall} |'.format(
                 case=row['case'],
                 exact=fmt(row.get('all_exact')),
                 full=fmt(row.get('all_full_oracle_exact')),
@@ -432,8 +439,14 @@ def render_report(payload: dict[str, Any]) -> str:
                 refs=fmt(row.get('mean_stream_decoded_refs'), 2),
                 bytes_=fmt(row.get('mean_stream_decoded_bytes'), 2),
                 labels=fmt(row.get('mean_stream_matched_labels'), 2),
-                prefetch=fmt(row.get('mean_stream_prefetched'), 2),
-                over_cap=fmt(row.get('mean_stream_over_cap'), 2),
+                vu4_records=fmt(
+                    row.get('mean_tail_vector_upper_active_gather_records'),
+                    2,
+                ),
+                vu4_ratio=fmt(
+                    row.get('mean_tail_vector_upper_active_gather_ratio'),
+                    3,
+                ),
                 wall=fmt(row.get('wall_seconds'), 1),
             )
         )

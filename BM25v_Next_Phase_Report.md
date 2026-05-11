@@ -1380,3 +1380,12 @@ Next:
     are noisy on the developer host, but the structural page-read result
     confirms VU4 is the right next compact/gather path to evaluate more
     broadly.
+33. Complete VU4 q0-q24 broader validation on two medium fixtures. Quora5k
+    q0-q24 stayed `25/25` exact and full-oracle exact with mean latency
+    `1.961ms`, mean active-gather record reads `1.160`, and zero map reads.
+    SciDocs5k q0-q24 stayed `25/25` exact and full-oracle exact with mean
+    latency `2.214ms`, mean active-gather record reads `1.040`, and zero map
+    reads. The database-reuse harness removed per-query database recreation,
+    but the SciDocs5k run still took `1295s`, proving the next harness target
+    is in-process fixture/generation reuse for query-specific VU4 segment
+    emission.

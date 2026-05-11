@@ -136,6 +136,11 @@ def parse_args() -> argparse.Namespace:
         action='store_true',
         help='Keep per-query benchmark JSON beside each case output.',
     )
+    parser.add_argument(
+        '--reuse-database',
+        action='store_true',
+        help='Reuse one PostgreSQL benchmark database within each case sweep.',
+    )
     args = parser.parse_args()
     if args.query_limit <= 0:
         raise ValueError('--query-limit must be positive')
@@ -284,9 +289,11 @@ def run_case(
             '--docs',
             str(case.docs),
         ]
-        if args.keep_query_outputs:
-            command.append('--keep-query-outputs')
-        subprocess.run(command, cwd=REPO_ROOT, check=True)
+    if args.keep_query_outputs:
+        command.append('--keep-query-outputs')
+    if args.reuse_database:
+        command.append('--reuse-database')
+    subprocess.run(command, cwd=REPO_ROOT, check=True)
     with output_path.open('r', encoding='utf-8') as handle:
         payload = json.load(handle)
     return {
