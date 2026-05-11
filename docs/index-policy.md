@@ -12,7 +12,7 @@ For the complete `CREATE INDEX ... WITH (...)` parameter reference, see
 | Policy | Best Fit | Query Contract | Write And Convergence | Optional Parameters |
 | --- | --- | --- | --- | --- |
 | `realtime` | Default for ordinary mutable tables.<br>Committed writes should be searchable immediately. | Exact committed BM25 semantics.<br>Queries may wait, use exact overlay, or trigger required foreground maintenance. | Records exact maintenance debt.<br>`INSERT`, `UPDATE`, `DELETE`, and `VACUUM` participate automatically. | `auto_rebuild_threshold`<br>`auto_rebuild_delta_bytes`<br>`auto_rebuild_churn_ratio` |
-| `eventual` | Large RAG and AI knowledge-base tables.<br>Read/write latency matters more than immediate BM25 freshness. | Query-first and responsive.<br>May return stable base-index results while maintenance catches up. | Records durable debt.<br>Bounded workers or schedulers converge the index later. | `auto_rebuild_threshold`<br>`query_overlay_max_records`<br>`query_overlay_max_bytes` |
+| `eventual` | Large RAG and AI knowledge-base tables.<br>Read/write latency matters more than immediate BM25 freshness. | Query-first and responsive.<br>May return stable base-index results while maintenance catches up. | Records durable debt.<br>Bounded workers or schedulers converge the index later. | `auto_rebuild_threshold`<br>`auto_rebuild_delta_bytes`<br>`query_overlay_max_records`<br>`query_overlay_max_bytes` |
 | `manual` | Mostly static corpora, benchmarks, and explicit refresh jobs. | Reads the current base index.<br>Emits a stale-index `NOTICE` when pending stale state exists. | Marks stale with lightweight counters.<br>No self-triggered maintenance. | Usually none.<br>Use explicit maintenance APIs or an external scheduler. |
 
 ## Policy Details
@@ -50,7 +50,11 @@ leaves convergence to background or explicit maintenance.
 
 Queries stay responsive by design. They use bounded overlays when cheap and
 otherwise return base-index results with maintenance debt left for convergence.
-Short-term stale BM25 results are allowed.
+`query_overlay_max_records` and `query_overlay_max_bytes` are foreground query
+budgets only; exceeding them does not by itself trigger a full background
+rebuild. Use `auto_rebuild_threshold` and `auto_rebuild_delta_bytes` to control
+when background workers should consolidate the durable delta. Short-term stale
+BM25 results are allowed.
 
 The recommended deployment path loads `psql_bm25s` through
 `shared_preload_libraries`. That starts a timer-based generic catch-up
@@ -94,7 +98,7 @@ make unrelated parameters active.
 | Policy | Valid maintenance parameters | Invalid maintenance parameters |
 | --- | --- | --- |
 | `realtime` | `auto_rebuild_threshold`, `auto_rebuild_delta_bytes`, `auto_rebuild_churn_ratio` | `query_overlay_max_records`, `query_overlay_max_bytes` |
-| `eventual` | `auto_rebuild_threshold`, `query_overlay_max_records`, `query_overlay_max_bytes` | `auto_rebuild_delta_bytes`, `auto_rebuild_churn_ratio` |
+| `eventual` | `auto_rebuild_threshold`, `auto_rebuild_delta_bytes`, `query_overlay_max_records`, `query_overlay_max_bytes` | `auto_rebuild_churn_ratio` |
 | `manual` | none | all automatic-maintenance, overlay, and worker parameters |
 
 The default realtime thresholds are all disabled:
@@ -109,12 +113,15 @@ explicitly chooses deferred realtime consolidation.
 The default eventual overlay limits are intentionally conservative:
 
 - `auto_rebuild_threshold = 50000`
+- `auto_rebuild_delta_bytes = 0`
 - `query_overlay_max_records = 50000`
 - `query_overlay_max_bytes = 16777216`
 
 These defaults allow bounded committed deltas to stay searchable before
-convergence and bound foreground query work by record and byte size. Global
-maintenance scheduling is
+convergence and bound foreground query work by record and byte size. The
+rebuild thresholds are deliberately separate from the query overlay limits so
+large indexes do not rebuild a multi-gigabyte active generation merely because
+a small delta became too expensive to merge inline. Global maintenance scheduling is
 controlled by `psql_bm25s.maintenance_worker_limit` and
 `psql_bm25s.maintenance_timer_interval_ms`; shared-preload startup warmup is
 controlled separately by `psql_bm25s.preload_timer_interval_ms` so maintenance
@@ -194,7 +201,7 @@ Automatic maintenance debt parameters:
 | Parameter | Default | Meaning |
 | --- | --- | --- |
 | `auto_rebuild_threshold` | `0` for `realtime`, `50000` for `eventual` | Valid with `realtime` and `eventual`. In realtime, pending write/delete counts at or above this value make consolidation eligible. In eventual, a positive value enables exact delta payloads for small pending changes before convergence. |
-| `auto_rebuild_delta_bytes` | `0` | Valid only with `realtime`. Pending delta-byte threshold for consolidation. `0` disables this byte threshold. |
+| `auto_rebuild_delta_bytes` | `0` | Valid with `realtime` and `eventual`. Pending delta-byte threshold for consolidation. `0` disables this byte threshold. |
 | `auto_rebuild_churn_ratio` | `0.0` | Valid only with `realtime`. Pending changes divided by indexed document count. Positive values consolidate after enough churn. |
 
 Eventual query parameters:
@@ -397,6 +404,8 @@ staged generation maintenance: it builds the replacement payload from a normal
 MVCC heap snapshot, appends the new generation to the index relation, and then
 publishes with a small metapage switch. A crash before publish keeps the old
 generation active; a crash after publish sees a complete new generation. If
+uncommitted writer deltas already exist, maintenance skips and retries later so
+the build snapshot cannot accidentally clear invisible delta records. If
 concurrent writes arrive during the build, online maintenance carries the
 append-only delta tail forward when it can map the records safely. The new base
 then remains non-stale and queries use the normal bounded overlay. If tail

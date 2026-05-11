@@ -671,12 +671,18 @@ For stale-tolerant knowledge-base workloads, the same maintenance model can be
 configured with an opt-in query-first eventual policy:
 
 - `consistency = 'eventual'`
+- `auto_rebuild_threshold`
+- `auto_rebuild_delta_bytes`
 - `query_overlay_max_records`
 - `query_overlay_max_bytes`
 
 This policy keeps foreground queries from triggering unbounded rebuild work.
 Queries use record- and byte-bounded overlays when cheap and otherwise return
 base-index results until automatic or explicit maintenance converges the index.
+The overlay limits are query budgets only; background rebuild pressure is
+controlled by the rebuild threshold and optional delta-byte threshold so large
+resident indexes do not rebuild just because a small tail exceeded the inline
+query budget.
 
 The recommended automatic deployment path loads `psql_bm25s` through
 `shared_preload_libraries`. In that mode, a timer-based generic catch-up

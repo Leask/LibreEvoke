@@ -82,7 +82,7 @@ being set to their default values.
 | --- | --- | --- |
 | `consistency` | `'realtime'` | Selects the maintenance consistency model. `'realtime'` preserves strong freshness and may maintain in foreground paths. `'eventual'` records automatic-maintenance debt and allows bounded stale results so foreground work can stay fast. `'manual'` marks writes stale, may update lightweight pending counts, and requires explicit maintenance. |
 | `auto_rebuild_threshold` | `0` for `realtime`, `50000` for `eventual` | Valid with `realtime` and `eventual`. In realtime, pending write/delete counts at or above this value make consolidation eligible. In eventual, a positive value enables exact delta payloads for small pending changes before convergence. |
-| `auto_rebuild_delta_bytes` | `0` | Valid only with `realtime`. Pending delta-byte threshold for foreground maintenance. `0` disables the byte threshold. |
+| `auto_rebuild_delta_bytes` | `0` | Valid with `realtime` and `eventual`. Pending delta-byte threshold for consolidation. In realtime this can trigger foreground maintenance; in eventual this is a background rebuild trigger. `0` disables the byte threshold. |
 | `auto_rebuild_churn_ratio` | `0.0` | Valid only with `realtime`. Pending change count divided by indexed document count. A positive value triggers foreground maintenance when churn reaches that ratio. |
 
 In realtime mode, threshold-bounded deferral still preserves exact committed
@@ -93,7 +93,9 @@ perform required foreground maintenance.
 
 These parameters only affect foreground read behavior when
 `consistency = 'eventual'`. That explicit consistency setting prevents
-accidental weakening of realtime semantics.
+accidental weakening of realtime semantics. They do not decide when the
+background worker rebuilds the full index; use `auto_rebuild_threshold` or
+`auto_rebuild_delta_bytes` for that.
 
 | Parameter | Default | Meaning |
 | --- | --- | --- |
