@@ -1,74 +1,96 @@
-name: Prepare Release
+name: Release Branch Dry Run
 
 on:
     push:
         branches:
             - release
     workflow_dispatch:
-        inputs:
-            release_series:
-                description: Optional major.minor release series
-                required: false
-                default: ''
 
 env:
     FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 permissions:
-    actions: write
-    contents: write
+    contents: read
 
 jobs:
-    prepare-release:
+    package-dry-run:
         runs-on: ubuntu-24.04
-        if: >-
-            github.event_name == 'workflow_dispatch' ||
-            (
-              github.event_name == 'push' &&
-              github.ref == 'refs/heads/release' &&
-              github.event.created == false &&
-              github.actor != 'github-actions[bot]'
-            )
+        strategy:
+            fail-fast: false
+            matrix:
+                pg_major: [17, 18]
 
         steps:
             - name: Checkout
               uses: actions/checkout@v5
               with:
                   fetch-depth: 0
-                  ref: release
 
-            - name: Compute and apply next patch version
+            - name: Read extension version
               id: version
               run: |
-                  release_series='${{ inputs.release_series }}'
-                  if [ -z "${release_series}" ]; then
-                      current_version="$(sed -n \
-                        "s/^default_version = '\\(.*\\)'$/\\1/p" \
-                        psql_bm25s.control)"
-                      release_series="${current_version%.*}"
-                  fi
-                  version="$(python3 scripts/bump_extension_version.py \
-                    --series "${release_series}")"
+                  version="$(sed -n "s/^default_version = '\\(.*\\)'$/\\1/p" \
+                    psql_bm25s.control)"
                   echo "version=${version}" >> "${GITHUB_OUTPUT}"
 
-            - name: Commit version bump
-              run: |
-                  git config user.name 'github-actions[bot]'
-                  git config user.email \
-                    '41898282+github-actions[bot]@users.noreply.github.com'
-                  git add psql_bm25s.control sql/
-                  git commit -m "Release ${{ steps.version.outputs.version }}"
-                  git tag -a \
-                    "v${{ steps.version.outputs.version }}" \
-                    -m "Release ${{ steps.version.outputs.version }}"
+            - name: Install PostgreSQL toolchain
+              run: ./scripts/install_postgres_apt.sh "${{ matrix.pg_major }}"
 
-            - name: Push release commit and tag
-              run: git push origin HEAD:release --follow-tags
-
-            - name: Dispatch Release workflow
-              env:
-                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+            - name: Build release zip dry run
               run: |
-                  gh workflow run Release \
-                    --ref release \
-                    -f tag_name="v${{ steps.version.outputs.version }}"
+                  ./scripts/build_release_zip.sh \
+                    --version "${{ steps.version.outputs.version }}" \
+                    --pg-config /usr/lib/postgresql/${{ matrix.pg_major }}/bin/pg_config
+
+            - name: Upload dry-run artifacts
+              uses: actions/upload-artifact@v6
+              with:
+                  name: dev-release-dry-run-pg${{ matrix.pg_major }}
+                  path: |
+                      dist/*.zip
+                      dist/*.sha256
+                  if-no-files-found: error
+
+    docker-dry-run:
+        runs-on: ubuntu-24.04
+
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v5
+              with:
+                  fetch-depth: 0
+
+            - name: Read extension version
+              id: version
+              run: |
+                  version="$(sed -n "s/^default_version = '\\(.*\\)'$/\\1/p" \
+                    psql_bm25s.control)"
+                  echo "version=${version}" >> "${GITHUB_OUTPUT}"
+
+            - name: Build PostgreSQL 18 Docker image dry run
+              run: |
+                  ./scripts/build_release_docker_image.sh \
+                    --version "${{ steps.version.outputs.version }}" \
+                    --image-tag psql_bm25s:dev-release-dry-run-pg18
+
+            - name: Smoke test Docker image
+              run: |
+                  container_name="psql-bm25s-dev-release-dry-run-pg18"
+                  docker rm -f "${container_name}" >/dev/null 2>&1 || true
+                  docker run -d \
+                    --name "${container_name}" \
+                    --tmpfs /var/run/postgresql:rw,mode=3775,uid=999,gid=999 \
+                    -e POSTGRES_HOST_AUTH_METHOD=trust \
+                    psql_bm25s:dev-release-dry-run-pg18
+                  trap 'docker rm -f "${container_name}" >/dev/null 2>&1 || true' EXIT
+                  for _ in $(seq 1 60); do
+                      if docker exec "${container_name}" \
+                          pg_isready -U postgres >/dev/null 2>&1; then
+                          break
+                      fi
+                      sleep 1
+                  done
+                  docker exec "${container_name}" \
+                    psql -U postgres -d postgres -Atqc \
+                    "SELECT extname FROM pg_extension WHERE extname = 'psql_bm25s';" \
+                    | grep -x 'psql_bm25s'
