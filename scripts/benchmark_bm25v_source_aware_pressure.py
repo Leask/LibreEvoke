@@ -67,6 +67,14 @@ def parse_args() -> argparse.Namespace:
         help='Reuse one PostgreSQL benchmark database within each case sweep.',
     )
     parser.add_argument(
+        '--batch',
+        action='store_true',
+        help=(
+            'Use the in-process batch runner so each case reuses one fixture '
+            'load and compacted generation build.'
+        ),
+    )
+    parser.add_argument(
         '--repeat',
         type=int,
         default=1,
@@ -274,6 +282,8 @@ def run_case_once(
         command.append('--keep-query-outputs')
     if args.reuse_database:
         command.append('--reuse-database')
+    if args.batch:
+        command.append('--batch')
     if args.require_stream_decode:
         command.append('--require-stream-decode')
     else:

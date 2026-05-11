@@ -107,3 +107,25 @@ clear: q0-q24 wall time is now dominated by rebuilding query-specific VU4
 segments. The next automation step should be an in-process batch harness that
 loads fixtures and builds the compacted generation once, then emits per-query
 VU4 sections without reloading/repartitioning the dataset for every query.
+
+## In-Process Batch Harness
+
+The batch harness now loads the fixture and builds the compacted generation once
+per case, while still emitting query-specific VU4 sections for each query. This
+keeps the correctness contract unchanged and removes the avoidable repeated
+fixture/generation setup from broader validation loops.
+
+| Case | Queries | Exact | Full oracle | Mean ms | Wall s | Mean VU4 records | Mean active ratio | Mean map reads | Mean record reads |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Quora5k batch | 25 | yes | yes | 2.033 | 268.4 | 2773.720 | 0.555 | 0.000 | 1.160 |
+
+Artifacts:
+
+- `docs/performance/data/diagnostics/bm25v-vu4-batch-quora-q0-q24-20260511.json`
+- `docs/performance/data/diagnostics/bm25v-vu4-batch-quora-pressure-20260511.json`
+
+Compared with the earlier Quora5k q0-q24 database-reuse sweep (`458.7s`),
+batch mode reduces wall time to `268.4s` while preserving exact and
+full-oracle exact results. This confirms the harness direction is useful, but
+also shows the remaining cost is still per-query VU4/query-specific section
+construction rather than fixture loading alone.

@@ -15,6 +15,7 @@ from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SWEEP = REPO_ROOT / 'scripts' / 'benchmark_bm25v_postgres_source_union_sweep.py'
+BATCH = REPO_ROOT / 'scripts' / 'benchmark_bm25v_source_union_batch.py'
 DEFAULT_FIXTURE_ROOT = Path('/Volumes/Betty/Tmp/psql_bm25s_dataset_cache')
 DEFAULT_WORK_DIR = Path('/tmp/bm25v-source-aware-guard')
 DEFAULT_CASE_NAMES = (
@@ -141,6 +142,14 @@ def parse_args() -> argparse.Namespace:
         action='store_true',
         help='Reuse one PostgreSQL benchmark database within each case sweep.',
     )
+    parser.add_argument(
+        '--batch',
+        action='store_true',
+        help=(
+            'Use the in-process batch runner so fixture loading and compacted '
+            'generation construction happen once per case.'
+        ),
+    )
     args = parser.parse_args()
     if args.query_limit <= 0:
         raise ValueError('--query-limit must be positive')
@@ -250,9 +259,10 @@ def run_case(
     args.work_dir.mkdir(parents=True, exist_ok=True)
     output_path = case_output_path(args, case)
     if not args.reuse_existing or not output_path.exists():
+        runner = BATCH if args.batch else SWEEP
         command = [
             sys.executable,
-            str(SWEEP),
+            str(runner),
             '--query-indices',
             args.query_indices,
             '--output',

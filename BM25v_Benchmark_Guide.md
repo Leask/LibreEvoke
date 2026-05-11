@@ -2314,6 +2314,15 @@ Recommended deliverables:
      query-specific segments too often. The next harness improvement should
      cache fixture loading and compacted generation construction inside one
      Python process.
+159. In-process source-union batch harness:
+     `scripts/benchmark_bm25v_source_union_batch.py` now loads fixture JSONL and
+     builds the compacted generation once per case, then emits query-specific
+     VU4 sections for each query. The pressure harness can enable it with
+     `--batch`. Quora5k q0-q24 stayed exact/full-oracle exact with mean latency
+     `2.033ms`, mean active-gather record reads `1.160`, zero map reads, and
+     wall time `268.4s` versus the earlier database-reuse sweep's `458.7s`.
+     The remaining broad-validation cost is therefore query-specific VU4
+     metadata/segment emission, not repeated fixture loading.
 
 The first benchmark should prove:
 

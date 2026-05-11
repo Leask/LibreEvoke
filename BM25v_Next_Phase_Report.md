@@ -1389,3 +1389,11 @@ Next:
     but the SciDocs5k run still took `1295s`, proving the next harness target
     is in-process fixture/generation reuse for query-specific VU4 segment
     emission.
+34. Add the in-process source-union batch harness. The new runner reuses one
+    fixture load and one compacted generation build per case, then emits only
+    query-specific VU4 sections. Quora5k q0-q24 stayed `25/25` exact and
+    full-oracle exact with mean latency `2.033ms`, mean active-gather record
+    reads `1.160`, and zero map reads. Wall time improved from the previous
+    database-reuse sweep's `458.7s` to `268.4s`, which confirms the harness
+    direction while showing the remaining automation bottleneck is per-query
+    VU4 metadata/segment construction.
