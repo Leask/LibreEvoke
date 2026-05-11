@@ -1182,6 +1182,7 @@ DROP FUNCTION IF EXISTS psql_bm25s_index_maintenance_state(regclass);
 DROP FUNCTION IF EXISTS psql_bm25s_index_maintenance_policy(regclass);
 DROP FUNCTION IF EXISTS psql_bm25s_index_maintenance_policy_details(regclass);
 DROP FUNCTION IF EXISTS psql_bm25s_index_maintenance_policy_recommend(regclass, text);
+DROP FUNCTION IF EXISTS psql_bm25s_index_details(regclass);
 DROP FUNCTION IF EXISTS psql_bm25s_refresh_index(regclass);
 DROP FUNCTION IF EXISTS psql_bm25s_maintain_index(regclass);
 DROP FUNCTION IF EXISTS psql_bm25s_try_maintain_index(regclass);
@@ -1205,10 +1206,7 @@ RETURNS TABLE(
     auto_rebuild_delta_bytes int4,
     auto_rebuild_churn_ratio float8,
     query_overlay_max_records int4,
-    query_overlay_max_bytes int4,
-    query_overlay_timeout_ms int4,
-    maintenance_worker_cooldown_ms int4,
-    maintenance_worker_max_indexes int4
+    query_overlay_max_bytes int4
 )
 AS 'MODULE_PATHNAME', 'psql_bm25s_index_details'
 LANGUAGE C STABLE PARALLEL SAFE;

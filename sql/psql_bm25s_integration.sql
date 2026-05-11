@@ -375,7 +375,7 @@ COPY (
     SELECT
         public.psql_bm25s_generation_cache_preload(
             'bm25_it.docs_tokens_bm25_idx'::regclass
-        ) ~ 'tier=backend_local'
+        ) ~ 'tier=(backend_local|shared_preload)'
 ) TO STDOUT;
 
 COPY (
@@ -1470,6 +1470,60 @@ COPY (
     ) h
     JOIN bm25_it.docs_tokens_multi_field_delta d ON d.ctid = h.ctid
     ORDER BY h.score DESC, d.id
+) TO STDOUT;
+
+CREATE TABLE docs_tokens_multi_eventual_field_delta (
+    id int primary key,
+    title_tokens text[],
+    body_tokens text[]
+);
+
+INSERT INTO docs_tokens_multi_eventual_field_delta VALUES
+    (1, ARRAY['cat'], ARRAY['feline']),
+    (2, ARRAY['dog'], ARRAY['bird']);
+
+CREATE INDEX docs_tokens_multi_eventual_field_delta_bm25_idx
+    ON docs_tokens_multi_eventual_field_delta
+    USING psql_bm25s (title_tokens, body_tokens)
+    WITH (
+        consistency = 'eventual',
+        auto_rebuild_threshold = 10,
+        query_overlay_max_records = 10,
+        field_aware = true
+    );
+
+INSERT INTO docs_tokens_multi_eventual_field_delta VALUES
+    (3, ARRAY['fresh', 'bird'], ARRAY['overlay']);
+
+COPY (
+    WITH first_run AS (
+        SELECT array_agg(d.id ORDER BY h.score DESC, d.id) AS ids
+        FROM public.psql_bm25s_field_aware_query_tokens(
+            'bm25_it.docs_tokens_multi_eventual_field_delta_bm25_idx'::regclass,
+            ARRAY['fresh', 'bird'],
+            ARRAY['title_tokens', 'body_tokens'],
+            ARRAY[2.0, 1.0]::real[],
+            5
+        ) h
+        JOIN bm25_it.docs_tokens_multi_eventual_field_delta d
+            ON d.ctid = h.ctid
+    ),
+    second_run AS (
+        SELECT array_agg(d.id ORDER BY h.score DESC, d.id) AS ids
+        FROM public.psql_bm25s_field_aware_query_tokens(
+            'bm25_it.docs_tokens_multi_eventual_field_delta_bm25_idx'::regclass,
+            ARRAY['fresh', 'bird'],
+            ARRAY['title_tokens', 'body_tokens'],
+            ARRAY[2.0, 1.0]::real[],
+            5
+        ) h
+        JOIN bm25_it.docs_tokens_multi_eventual_field_delta d
+            ON d.ctid = h.ctid
+    )
+    SELECT
+        3 = ANY(first_run.ids) AS delta_doc_visible,
+        first_run.ids = second_run.ids AS repeat_query_stable
+    FROM first_run, second_run
 ) TO STDOUT;
 
 CREATE TABLE docs_tokens_multi_varchar (
@@ -3860,8 +3914,7 @@ CREATE INDEX docs_ids_eventual_policy_bm25_idx
         consistency = 'eventual',
         auto_rebuild_threshold = 1000,
         query_overlay_max_records = 1234,
-        query_overlay_max_bytes = 5678,
-        query_overlay_timeout_ms = 9
+        query_overlay_max_bytes = 5678
     );
 
 COPY (
@@ -3998,7 +4051,7 @@ COPY (
         pending_deletes = 0 AND
         delta_records = 0 AND
         delta_bytes = 0 AND
-        stale AS eventual_large_delta_falls_back
+        NOT stale AS eventual_large_delta_is_freshness_debt
     FROM state
 ) TO STDOUT;
 
@@ -4277,13 +4330,6 @@ CREATE INDEX docs_invalid_realtime_overlay_bm25_idx
         query_overlay_max_records = 1
     );
 
-CREATE INDEX docs_invalid_eventual_delta_bytes_bm25_idx
-    ON docs_invalid_policy_options USING psql_bm25s (tokens)
-    WITH (
-        consistency = 'eventual',
-        auto_rebuild_delta_bytes = 10
-    );
-
 CREATE INDEX docs_invalid_manual_threshold_bm25_idx
     ON docs_invalid_policy_options USING psql_bm25s (tokens)
     WITH (
@@ -4291,10 +4337,148 @@ CREATE INDEX docs_invalid_manual_threshold_bm25_idx
         auto_rebuild_threshold = 10
     );
 
-ALTER INDEX docs_default_policy_bm25_idx
-    SET (
-        query_overlay_timeout_ms = 1
+CREATE TABLE docs_eventual_overlay_budget (
+    id int primary key,
+    tokens text[] not null
+);
+
+INSERT INTO docs_eventual_overlay_budget VALUES
+    (1, ARRAY['overlay','alpha']);
+
+CREATE INDEX docs_eventual_overlay_budget_bm25_idx
+    ON docs_eventual_overlay_budget USING psql_bm25s (tokens)
+    WITH (
+        consistency = 'eventual',
+        auto_rebuild_threshold = 1000,
+        query_overlay_max_records = 1,
+        query_overlay_max_bytes = 1
     );
+
+INSERT INTO docs_eventual_overlay_budget VALUES
+    (2, ARRAY['overlay','beta']),
+    (3, ARRAY['overlay','gamma']);
+
+COPY (
+    SELECT public.psql_bm25s_index_try_maintain(
+        'bm25_it.docs_eventual_overlay_budget_bm25_idx'::regclass
+    ) NOT LIKE '%maintained=true%' AS overlay_budget_does_not_rebuild
+) TO STDOUT;
+
+CREATE TABLE docs_eventual_delta_bytes_due (
+    id int primary key,
+    tokens text[] not null
+);
+
+INSERT INTO docs_eventual_delta_bytes_due VALUES
+    (1, ARRAY['delta','alpha']);
+
+CREATE INDEX docs_eventual_delta_bytes_due_bm25_idx
+    ON docs_eventual_delta_bytes_due USING psql_bm25s (tokens)
+    WITH (
+        consistency = 'eventual',
+        auto_rebuild_threshold = 0,
+        auto_rebuild_delta_bytes = 1
+    );
+
+INSERT INTO docs_eventual_delta_bytes_due VALUES
+    (2, ARRAY['delta','beta']);
+
+COPY (
+    SELECT public.psql_bm25s_index_try_maintain(
+        'bm25_it.docs_eventual_delta_bytes_due_bm25_idx'::regclass
+    ) LIKE '%maintained=true%' AS delta_bytes_triggers_rebuild
+) TO STDOUT;
+
+CREATE TABLE docs_eventual_delta_bytes_oversized (
+    id int primary key,
+    tokens text[] not null
+);
+
+INSERT INTO docs_eventual_delta_bytes_oversized VALUES
+    (1, ARRAY['oversized','base']);
+
+CREATE INDEX docs_eventual_delta_bytes_oversized_bm25_idx
+    ON docs_eventual_delta_bytes_oversized USING psql_bm25s (tokens)
+    WITH (
+        consistency = 'eventual',
+        auto_rebuild_threshold = 0,
+        auto_rebuild_delta_bytes = 1
+    );
+
+INSERT INTO docs_eventual_delta_bytes_oversized VALUES
+    (2, ARRAY[repeat('oversized ', 1200)]);
+
+COPY (
+    SELECT public.psql_bm25s_index_try_maintain(
+        'bm25_it.docs_eventual_delta_bytes_oversized_bm25_idx'::regclass
+    ) LIKE '%maintained=true%' AS oversized_byte_policy_triggers_rebuild
+) TO STDOUT;
+
+CREATE TABLE docs_eventual_delta_bytes_delete (
+    id int primary key,
+    tokens text[] not null
+);
+
+INSERT INTO docs_eventual_delta_bytes_delete VALUES
+    (1, ARRAY['delete','alpha']),
+    (2, ARRAY['delete','beta']);
+
+CREATE INDEX docs_eventual_delta_bytes_delete_bm25_idx
+    ON docs_eventual_delta_bytes_delete USING psql_bm25s (tokens)
+    WITH (
+        consistency = 'eventual',
+        auto_rebuild_threshold = 0,
+        auto_rebuild_delta_bytes = 1
+    );
+
+DELETE FROM docs_eventual_delta_bytes_delete WHERE id = 1;
+VACUUM docs_eventual_delta_bytes_delete;
+
+COPY (
+    SELECT public.psql_bm25s_index_try_maintain(
+        'bm25_it.docs_eventual_delta_bytes_delete_bm25_idx'::regclass
+    ) LIKE '%maintained=true%' AS delete_byte_policy_triggers_rebuild
+) TO STDOUT;
+
+CREATE TABLE docs_eventual_writer_lock (
+    id int primary key,
+    tokens text[] not null
+);
+
+INSERT INTO docs_eventual_writer_lock VALUES
+    (1, ARRAY['writer','base']);
+
+CREATE INDEX docs_eventual_writer_lock_bm25_idx
+    ON docs_eventual_writer_lock USING psql_bm25s (tokens)
+    WITH (
+        consistency = 'eventual',
+        auto_rebuild_threshold = 1000
+    );
+
+BEGIN;
+INSERT INTO docs_eventual_writer_lock VALUES
+    (2, ARRAY['writer','delta']);
+COPY (
+    SELECT NOT EXISTS (
+        SELECT 1
+        FROM pg_locks
+        WHERE pid = pg_backend_pid()
+            AND relation =
+                'bm25_it.docs_eventual_writer_lock_bm25_idx'::regclass
+            AND mode = 'ShareUpdateExclusiveLock'
+            AND granted
+    ) AS eventual_writer_does_not_pin_share_update_exclusive,
+    EXISTS (
+        SELECT 1
+        FROM pg_locks
+        WHERE pid = pg_backend_pid()
+            AND relation =
+                'bm25_it.docs_eventual_writer_lock_bm25_idx'::regclass
+            AND mode = 'RowExclusiveLock'
+            AND granted
+    ) AS eventual_writer_marks_uncommitted_delta
+) TO STDOUT;
+ROLLBACK;
 
 CREATE TABLE docs_text_eventual_unchanged (
     id int primary key,
@@ -4403,8 +4587,12 @@ SELECT substring(
 )::bigint AS epoch;
 
 COPY (
-    SELECT public.psql_bm25s_index_try_maintain(
-        'bm25_it.docs_text_eventual_online_bm25_idx'::regclass
+    SELECT regexp_replace(
+        public.psql_bm25s_index_try_maintain(
+            'bm25_it.docs_text_eventual_online_bm25_idx'::regclass
+        )::text,
+        'shared_preload_published=(true|false)',
+        'shared_preload_published=<bool>'
     )
 ) TO STDOUT;
 
@@ -4438,7 +4626,11 @@ SELECT substring(
 )::bigint AS epoch;
 
 COPY (
-    SELECT index_oid::text || '|' || result
+    SELECT index_oid::text || '|' || regexp_replace(
+        result::text,
+        'shared_preload_published=(true|false)',
+        'shared_preload_published=<bool>'
+    )
     FROM public.psql_bm25s_index_maintain_due(10)
     WHERE index_oid = 'bm25_it.docs_text_eventual_online_bm25_idx'::regclass
 ) TO STDOUT;

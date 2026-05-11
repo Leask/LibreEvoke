@@ -128,6 +128,67 @@ make_doc(uint32_t *ids, size_t len)
 }
 
 static void
+assert_index_layout_equal(
+    const psql_bm25s_index *actual,
+    const psql_bm25s_index *expected
+)
+{
+    uint32_t i;
+
+    ASSERT_TRUE(actual->num_docs == expected->num_docs);
+    ASSERT_TRUE(actual->vocab_size == expected->vocab_size);
+    ASSERT_TRUE(actual->data_len == expected->data_len);
+    ASSERT_TRUE(actual->has_empty_token == expected->has_empty_token);
+    ASSERT_TRUE(actual->empty_token_id == expected->empty_token_id);
+    assert_float_array(actual->data, expected->data, expected->data_len);
+    assert_uint32_array(actual->indices, expected->indices, expected->data_len);
+    assert_uint64_array(
+        actual->indptr,
+        expected->indptr,
+        (size_t) expected->vocab_size + 1
+    );
+    assert_uint32_array_present(
+        actual->term_frequencies,
+        expected->term_frequencies,
+        expected->data_len
+    );
+    assert_uint32_array_present(
+        actual->doc_lengths,
+        expected->doc_lengths,
+        expected->num_docs
+    );
+    assert_uint32_array_present(
+        actual->doc_frequencies,
+        expected->doc_frequencies,
+        expected->vocab_size
+    );
+    if (expected->nonoccurrence == NULL)
+    {
+        ASSERT_TRUE(actual->nonoccurrence == NULL);
+    }
+    else
+    {
+        assert_float_array(
+            actual->nonoccurrence,
+            expected->nonoccurrence,
+            expected->vocab_size
+        );
+    }
+    if (expected->vocab == NULL)
+    {
+        ASSERT_TRUE(actual->vocab == NULL);
+    }
+    else
+    {
+        ASSERT_TRUE(actual->vocab != NULL);
+        for (i = 0; i < expected->vocab_size; i++)
+        {
+            ASSERT_TRUE(strcmp(actual->vocab[i], expected->vocab[i]) == 0);
+        }
+    }
+}
+
+static void
 write_u32_le(uint8_t *dst, uint32_t value)
 {
     dst[0] = (uint8_t) (value & 0xFFU);
@@ -213,6 +274,207 @@ test_lucene_index_layout(void)
     ASSERT_TRUE(index.nonoccurrence == NULL);
 
     psql_bm25s_index_free(&index);
+}
+
+static void
+test_compact_id_builder_matches_standard(void)
+{
+    uint32_t doc0[] = {0, 0, 1};
+    uint32_t doc1[] = {1, 2};
+    uint32_t doc2[] = {0, 2, 2};
+    uint32_t doc3[] = {3};
+    psql_bm25s_doc_ids docs[] = {
+        make_doc(doc0, 3),
+        make_doc(doc1, 2),
+        make_doc(doc2, 3),
+        make_doc(doc3, 1)
+    };
+    psql_bm25s_params params = {
+        .k1 = 1.5f,
+        .b = 0.75f,
+        .delta = 0.5f,
+        .method = PSQL_BM25S_METHOD_BM25PLUS,
+        .idf_method = PSQL_BM25S_METHOD_BM25PLUS
+    };
+    psql_bm25s_index standard;
+    psql_bm25s_index compact;
+
+    psql_bm25s_index_init(&standard);
+    psql_bm25s_index_init(&compact);
+
+    ASSERT_STATUS_OK(psql_bm25s_build_index_from_ids(
+        docs,
+        4,
+        &params,
+        true,
+        &standard
+    ));
+    ASSERT_STATUS_OK(psql_bm25s_build_index_from_ids_compact(
+        docs,
+        4,
+        &params,
+        true,
+        &compact
+    ));
+    assert_index_layout_equal(&compact, &standard);
+
+    psql_bm25s_index_free(&standard);
+    psql_bm25s_index_free(&compact);
+}
+
+static void
+test_compact_token_builder_matches_standard(void)
+{
+    const char *doc0[] = {"alpha", "alpha", "beta"};
+    const char *doc1[] = {"beta", "gamma"};
+    const char *doc2[] = {"alpha", "gamma", "gamma"};
+    psql_bm25s_doc_tokens docs[] = {
+        {doc0, 3},
+        {doc1, 2},
+        {doc2, 3}
+    };
+    psql_bm25s_params params = {
+        .k1 = 1.5f,
+        .b = 0.75f,
+        .delta = 0.5f,
+        .method = PSQL_BM25S_METHOD_LUCENE,
+        .idf_method = PSQL_BM25S_METHOD_LUCENE
+    };
+    psql_bm25s_index standard;
+    psql_bm25s_index compact;
+
+    psql_bm25s_index_init(&standard);
+    psql_bm25s_index_init(&compact);
+
+    ASSERT_STATUS_OK(psql_bm25s_build_index_from_tokens(
+        docs,
+        3,
+        &params,
+        &standard
+    ));
+    ASSERT_STATUS_OK(psql_bm25s_build_index_from_tokens_compact(
+        docs,
+        3,
+        &params,
+        &compact
+    ));
+    assert_index_layout_equal(&compact, &standard);
+
+    psql_bm25s_index_free(&standard);
+    psql_bm25s_index_free(&compact);
+}
+
+typedef struct limited_term_entry_reader
+{
+    const psql_bm25s_term_entry *entries;
+    uint64_t len;
+    uint64_t pos;
+} limited_term_entry_reader;
+
+static psql_bm25s_status
+limited_term_entry_read(void *ctx, psql_bm25s_term_entry *entry_out)
+{
+    limited_term_entry_reader *reader = ctx;
+
+    if (reader == NULL || entry_out == NULL)
+    {
+        return PSQL_BM25S_ERR_INVALID;
+    }
+    if (reader->pos >= reader->len)
+    {
+        return PSQL_BM25S_ERR_RANGE;
+    }
+    *entry_out = reader->entries[reader->pos++];
+    return PSQL_BM25S_OK;
+}
+
+static psql_bm25s_status
+limited_term_entry_rewind(void *ctx)
+{
+    limited_term_entry_reader *reader = ctx;
+
+    if (reader == NULL)
+    {
+        return PSQL_BM25S_ERR_INVALID;
+    }
+    reader->pos = 0;
+    return PSQL_BM25S_OK;
+}
+
+static void
+test_compact_builders_reject_invalid_inputs(void)
+{
+    const char *empty_tokens[] = {NULL};
+    psql_bm25s_doc_tokens empty_docs[] = {
+        {empty_tokens, 0}
+    };
+    uint32_t doc_lengths[] = {1};
+    psql_bm25s_term_entry entry = {
+        .token_id = 0,
+        .doc_id = 0,
+        .tf = 1
+    };
+    limited_term_entry_reader short_reader = {
+        .entries = &entry,
+        .len = 0,
+        .pos = 0
+    };
+    psql_bm25s_params params = {
+        .k1 = 1.5f,
+        .b = 0.75f,
+        .delta = 0.5f,
+        .method = PSQL_BM25S_METHOD_LUCENE,
+        .idf_method = PSQL_BM25S_METHOD_LUCENE
+    };
+    psql_bm25s_index index;
+
+    psql_bm25s_index_init(&index);
+    ASSERT_TRUE(psql_bm25s_build_index_from_tokens_compact(
+        NULL,
+        1,
+        &params,
+        &index
+    ) == PSQL_BM25S_ERR_INVALID);
+    ASSERT_TRUE(psql_bm25s_build_index_from_tokens_compact(
+        empty_docs,
+        0,
+        &params,
+        &index
+    ) == PSQL_BM25S_ERR_INVALID);
+    ASSERT_TRUE(psql_bm25s_build_index_from_tokens_compact(
+        empty_docs,
+        1,
+        &params,
+        &index
+    ) == PSQL_BM25S_ERR_INVALID);
+    ASSERT_TRUE(psql_bm25s_build_index_from_term_entries(
+        NULL,
+        1,
+        doc_lengths,
+        1,
+        1,
+        &params,
+        false,
+        false,
+        0,
+        NULL,
+        &index
+    ) == PSQL_BM25S_ERR_INVALID);
+    ASSERT_TRUE(psql_bm25s_build_index_from_term_entry_reader(
+        1,
+        limited_term_entry_read,
+        limited_term_entry_rewind,
+        &short_reader,
+        doc_lengths,
+        1,
+        1,
+        &params,
+        false,
+        false,
+        0,
+        NULL,
+        &index
+    ) == PSQL_BM25S_ERR_RANGE);
 }
 
 static void
@@ -542,6 +804,93 @@ test_serialization_roundtrip(void)
     free(scores_b);
     psql_bm25s_index_free(&original);
     psql_bm25s_index_free(&restored);
+}
+
+typedef struct test_stream_buffer
+{
+    uint8_t *bytes;
+    size_t len;
+    size_t capacity;
+} test_stream_buffer;
+
+static psql_bm25s_status
+test_stream_write(void *ctx, const uint8_t *bytes, size_t len)
+{
+    test_stream_buffer *buffer = ctx;
+
+    if (buffer->len + len > buffer->capacity)
+    {
+        size_t new_capacity = buffer->capacity == 0
+            ? 128
+            : buffer->capacity * 2;
+        uint8_t *new_bytes;
+
+        while (buffer->len + len > new_capacity)
+        {
+            new_capacity *= 2;
+        }
+        new_bytes = realloc(buffer->bytes, new_capacity);
+        if (new_bytes == NULL)
+        {
+            return PSQL_BM25S_ERR_NOMEM;
+        }
+        buffer->bytes = new_bytes;
+        buffer->capacity = new_capacity;
+    }
+    memcpy(buffer->bytes + buffer->len, bytes, len);
+    buffer->len += len;
+    return PSQL_BM25S_OK;
+}
+
+static void
+test_stream_serialization_matches_buffered(void)
+{
+    const char *doc0[] = {"alpha", "alpha", "beta"};
+    const char *doc1[] = {"beta", "gamma"};
+    const char *doc2[] = {"alpha", "delta", "gamma"};
+    psql_bm25s_doc_tokens docs[] = {
+        {doc0, 3},
+        {doc1, 2},
+        {doc2, 3}
+    };
+    psql_bm25s_params params = {
+        .k1 = 1.5f,
+        .b = 0.75f,
+        .delta = 0.5f,
+        .method = PSQL_BM25S_METHOD_LUCENE,
+        .idf_method = PSQL_BM25S_METHOD_LUCENE
+    };
+    psql_bm25s_index index;
+    test_stream_buffer streamed = {0};
+    uint8_t *buffered = NULL;
+    size_t buffered_len = 0;
+    size_t streamed_len = 0;
+
+    psql_bm25s_index_init(&index);
+    ASSERT_STATUS_OK(psql_bm25s_build_index_from_tokens(
+        docs,
+        3,
+        &params,
+        &index
+    ));
+    ASSERT_STATUS_OK(psql_bm25s_serialize_index(
+        &index,
+        &buffered,
+        &buffered_len
+    ));
+    ASSERT_STATUS_OK(psql_bm25s_serialize_index_stream(
+        &index,
+        test_stream_write,
+        &streamed,
+        &streamed_len
+    ));
+    ASSERT_TRUE(streamed_len == buffered_len);
+    ASSERT_TRUE(streamed.len == buffered_len);
+    ASSERT_TRUE(memcmp(streamed.bytes, buffered, buffered_len) == 0);
+
+    free(streamed.bytes);
+    free(buffered);
+    psql_bm25s_index_free(&index);
 }
 
 static void
@@ -1063,11 +1412,15 @@ int
 main(void)
 {
     test_lucene_index_layout();
+    test_compact_id_builder_matches_standard();
+    test_compact_token_builder_matches_standard();
+    test_compact_builders_reject_invalid_inputs();
     test_bm25plus_scores_and_weight_mask();
     test_token_index_and_query_mapping();
     test_exact_stats_scoring_matches_dense_ids();
     test_exact_stats_scoring_matches_dense_tokens();
     test_serialization_roundtrip();
+    test_stream_serialization_matches_buffered();
     test_deserialize_rejects_corrupt_postings();
     test_topk_numpy_compatible_shape();
     test_topk_subset_buffered_keeps_stable_threshold();

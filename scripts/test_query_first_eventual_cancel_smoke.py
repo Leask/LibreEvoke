@@ -12,7 +12,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 SCHEMA = 'bm25_eventual_cancel_smoke'
 STATE_RE = re.compile(
     r'pending_writes=(\d+), pending_deletes=(\d+), '
-    r'delta_records=(\d+)'
+    r'delta_records=(\d+).*stale=([tf])'
 )
 
 
@@ -150,15 +150,16 @@ def maintenance_state(args: argparse.Namespace) -> str:
     )
 
 
-def parse_state(state: str) -> tuple[int, int, int]:
+def parse_state(state: str) -> tuple[int, int, int, str]:
     match = STATE_RE.search(state)
     if match is None:
         raise AssertionError(f'could not parse maintenance state: {state}')
-    return tuple(map(int, match.groups()))
+    pending_writes, pending_deletes, delta_records, stale = match.groups()
+    return int(pending_writes), int(pending_deletes), int(delta_records), stale
 
 
 def assert_retryable_debt(state: str) -> None:
-    pending_writes, pending_deletes, delta_records = parse_state(state)
+    pending_writes, pending_deletes, delta_records, _ = parse_state(state)
     if pending_writes + pending_deletes <= 0 and delta_records <= 0:
         raise AssertionError(
             'canceled maintenance did not leave retryable debt: '
@@ -167,8 +168,13 @@ def assert_retryable_debt(state: str) -> None:
 
 
 def assert_clean_state(state: str) -> None:
-    pending_writes, pending_deletes, delta_records = parse_state(state)
-    if pending_writes != 0 or pending_deletes != 0 or delta_records != 0:
+    pending_writes, pending_deletes, delta_records, stale = parse_state(state)
+    if (
+        pending_writes != 0 or
+        pending_deletes != 0 or
+        delta_records != 0 or
+        stale != 'f'
+    ):
         raise AssertionError(f'maintenance state is not clean: {state}')
 
 

@@ -1285,6 +1285,549 @@ cleanup:
     return status;
 }
 
+typedef struct psql_bm25s_term_entry_builder
+{
+    psql_bm25s_term_entry *entries;
+    uint64_t len;
+    uint64_t capacity;
+} psql_bm25s_term_entry_builder;
+
+static void
+psql_bm25s_term_entry_builder_free(psql_bm25s_term_entry_builder *builder)
+{
+    if (builder == NULL)
+    {
+        return;
+    }
+
+    free(builder->entries);
+    memset(builder, 0, sizeof(*builder));
+}
+
+static psql_bm25s_status
+psql_bm25s_term_entry_builder_append(
+    psql_bm25s_term_entry_builder *builder,
+    uint32_t token_id,
+    uint32_t doc_id,
+    uint32_t tf
+)
+{
+    size_t bytes;
+
+    if (builder->len == builder->capacity)
+    {
+        uint64_t new_capacity = builder->capacity == 0
+            ? 1024
+            : builder->capacity * 2;
+        psql_bm25s_term_entry *new_entries;
+
+        if (new_capacity < builder->capacity ||
+            new_capacity > (uint64_t) SIZE_MAX)
+        {
+            return PSQL_BM25S_ERR_RANGE;
+        }
+        if (!psql_bm25s_checked_mul_size(
+                (size_t) new_capacity,
+                sizeof(*builder->entries),
+                &bytes))
+        {
+            return PSQL_BM25S_ERR_RANGE;
+        }
+        new_entries = realloc(builder->entries, bytes);
+        if (new_entries == NULL)
+        {
+            return PSQL_BM25S_ERR_NOMEM;
+        }
+        builder->entries = new_entries;
+        builder->capacity = new_capacity;
+    }
+
+    builder->entries[builder->len].token_id = token_id;
+    builder->entries[builder->len].doc_id = doc_id;
+    builder->entries[builder->len].tf = tf;
+    builder->len++;
+    return PSQL_BM25S_OK;
+}
+
+static psql_bm25s_status
+psql_bm25s_copy_vocab(
+    const char *const *vocab,
+    uint32_t vocab_size,
+    char ***vocab_out
+)
+{
+    char **copy = NULL;
+    uint32_t i;
+    size_t bytes;
+
+    *vocab_out = NULL;
+    if (vocab == NULL || vocab_size == 0)
+    {
+        return PSQL_BM25S_OK;
+    }
+    if (!psql_bm25s_checked_mul_size(vocab_size, sizeof(*copy), &bytes))
+    {
+        return PSQL_BM25S_ERR_RANGE;
+    }
+    copy = calloc(vocab_size, sizeof(*copy));
+    if (copy == NULL)
+    {
+        return PSQL_BM25S_ERR_NOMEM;
+    }
+    for (i = 0; i < vocab_size; i++)
+    {
+        if (vocab[i] == NULL)
+        {
+            uint32_t j;
+
+            for (j = 0; j < i; j++)
+            {
+                free(copy[j]);
+            }
+            free(copy);
+            return PSQL_BM25S_ERR_INVALID;
+        }
+        copy[i] = psql_bm25s_strdup(vocab[i]);
+        if (copy[i] == NULL)
+        {
+            uint32_t j;
+
+            for (j = 0; j < i; j++)
+            {
+                free(copy[j]);
+            }
+            free(copy);
+            return PSQL_BM25S_ERR_NOMEM;
+        }
+    }
+
+    *vocab_out = copy;
+    return PSQL_BM25S_OK;
+}
+
+psql_bm25s_status
+psql_bm25s_build_index_from_term_entry_reader(
+    uint64_t num_entries,
+    psql_bm25s_term_entry_reader_cb read_cb,
+    psql_bm25s_term_entry_rewind_cb rewind_cb,
+    void *reader_ctx,
+    const uint32_t *doc_lengths_in,
+    uint32_t num_docs,
+    uint32_t vocab_size,
+    const psql_bm25s_params *params,
+    bool create_empty_token,
+    bool has_empty_token,
+    uint32_t empty_token_id,
+    const char *const *vocab,
+    psql_bm25s_index *index_out
+)
+{
+    uint32_t *doc_lengths = NULL;
+    uint32_t *doc_frequencies = NULL;
+    float *idf_array = NULL;
+    float *nonoccurrence = NULL;
+    float *data = NULL;
+    uint32_t *indices = NULL;
+    uint64_t *indptr = NULL;
+    uint64_t *heads = NULL;
+    uint32_t *term_frequencies = NULL;
+    char **vocab_copy = NULL;
+    uint32_t i;
+    uint64_t j;
+    size_t bytes;
+    double total_doc_len = 0.0;
+    double avg_doc_len = 0.0;
+    psql_bm25s_status status = PSQL_BM25S_OK;
+
+    if (params == NULL || index_out == NULL ||
+        (num_docs > 0 && doc_lengths_in == NULL) ||
+        (num_entries > 0 && (read_cb == NULL || rewind_cb == NULL)))
+    {
+        return PSQL_BM25S_ERR_INVALID;
+    }
+    if (num_docs == 0 || num_entries > (uint64_t) SIZE_MAX)
+    {
+        return PSQL_BM25S_ERR_INVALID;
+    }
+    if (vocab_size == 0 && num_entries > 0)
+    {
+        return PSQL_BM25S_ERR_INVALID;
+    }
+    if (has_empty_token && empty_token_id >= vocab_size)
+    {
+        return PSQL_BM25S_ERR_RANGE;
+    }
+
+    if (!psql_bm25s_checked_mul_size(num_docs, sizeof(*doc_lengths), &bytes))
+    {
+        return PSQL_BM25S_ERR_RANGE;
+    }
+    doc_lengths = malloc(bytes);
+    if (doc_lengths == NULL)
+    {
+        return PSQL_BM25S_ERR_NOMEM;
+    }
+    for (i = 0; i < num_docs; i++)
+    {
+        doc_lengths[i] = doc_lengths_in[i];
+        total_doc_len += (double) doc_lengths[i];
+    }
+    avg_doc_len = total_doc_len / (double) num_docs;
+
+    if (vocab_size > 0)
+    {
+        if (!psql_bm25s_checked_mul_size(
+                vocab_size,
+                sizeof(*doc_frequencies),
+                &bytes))
+        {
+            status = PSQL_BM25S_ERR_RANGE;
+            goto cleanup;
+        }
+        doc_frequencies = calloc(vocab_size, sizeof(*doc_frequencies));
+        idf_array = calloc(vocab_size, sizeof(*idf_array));
+        if (doc_frequencies == NULL || idf_array == NULL)
+        {
+            status = PSQL_BM25S_ERR_NOMEM;
+            goto cleanup;
+        }
+    }
+
+    for (j = 0; j < num_entries; j++)
+    {
+        psql_bm25s_term_entry entry;
+
+        status = read_cb(reader_ctx, &entry);
+        if (status != PSQL_BM25S_OK)
+        {
+            goto cleanup;
+        }
+        if (entry.doc_id >= num_docs || entry.token_id >= vocab_size)
+        {
+            status = PSQL_BM25S_ERR_RANGE;
+            goto cleanup;
+        }
+        if (entry.tf == 0)
+        {
+            status = PSQL_BM25S_ERR_INVALID;
+            goto cleanup;
+        }
+        doc_frequencies[entry.token_id]++;
+    }
+
+    status = rewind_cb(reader_ctx);
+    if (status != PSQL_BM25S_OK)
+    {
+        goto cleanup;
+    }
+
+    for (i = 0; i < vocab_size; i++)
+    {
+        if (doc_frequencies[i] != 0)
+        {
+            idf_array[i] = (float) psql_bm25s_score_idf(
+                params->idf_method,
+                (double) doc_frequencies[i],
+                (double) num_docs
+            );
+        }
+    }
+
+    if (psql_bm25s_method_requires_nonoccurrence(params->method) &&
+        vocab_size > 0)
+    {
+        nonoccurrence = calloc(vocab_size, sizeof(*nonoccurrence));
+        if (nonoccurrence == NULL)
+        {
+            status = PSQL_BM25S_ERR_NOMEM;
+            goto cleanup;
+        }
+        for (i = 0; i < vocab_size; i++)
+        {
+            if (doc_frequencies[i] != 0)
+            {
+                double idf = psql_bm25s_score_idf(
+                    params->idf_method,
+                    (double) doc_frequencies[i],
+                    (double) num_docs
+                );
+                double tfc = psql_bm25s_score_tfc(
+                    params->method,
+                    0.0,
+                    avg_doc_len,
+                    avg_doc_len,
+                    params->k1,
+                    params->b,
+                    params->delta
+                );
+
+                nonoccurrence[i] = (float) (idf * tfc);
+            }
+        }
+    }
+
+    if (!psql_bm25s_checked_mul_size(
+            (size_t) vocab_size + 1,
+            sizeof(*indptr),
+            &bytes))
+    {
+        status = PSQL_BM25S_ERR_RANGE;
+        goto cleanup;
+    }
+    indptr = calloc((size_t) vocab_size + 1, sizeof(*indptr));
+    heads = calloc((size_t) vocab_size + 1, sizeof(*heads));
+    if (indptr == NULL || heads == NULL)
+    {
+        status = PSQL_BM25S_ERR_NOMEM;
+        goto cleanup;
+    }
+
+    for (j = 0; j < num_entries; j++)
+    {
+        psql_bm25s_term_entry entry;
+
+        status = read_cb(reader_ctx, &entry);
+        if (status != PSQL_BM25S_OK)
+        {
+            goto cleanup;
+        }
+        indptr[(size_t) entry.token_id + 1]++;
+    }
+    status = rewind_cb(reader_ctx);
+    if (status != PSQL_BM25S_OK)
+    {
+        goto cleanup;
+    }
+    for (i = 0; i < vocab_size; i++)
+    {
+        indptr[(size_t) i + 1] += indptr[i];
+        heads[i] = indptr[i];
+    }
+
+    if (num_entries > 0)
+    {
+        if (!psql_bm25s_checked_mul_size(
+                (size_t) num_entries,
+                sizeof(*data),
+                &bytes))
+        {
+            status = PSQL_BM25S_ERR_RANGE;
+            goto cleanup;
+        }
+        data = malloc(bytes);
+        if (data == NULL)
+        {
+            status = PSQL_BM25S_ERR_NOMEM;
+            goto cleanup;
+        }
+        if (!psql_bm25s_checked_mul_size(
+                (size_t) num_entries,
+                sizeof(*indices),
+                &bytes))
+        {
+            status = PSQL_BM25S_ERR_RANGE;
+            goto cleanup;
+        }
+        indices = malloc(bytes);
+        if (indices == NULL)
+        {
+            status = PSQL_BM25S_ERR_NOMEM;
+            goto cleanup;
+        }
+        if (!psql_bm25s_checked_mul_size(
+                (size_t) num_entries,
+                sizeof(*term_frequencies),
+                &bytes))
+        {
+            status = PSQL_BM25S_ERR_RANGE;
+            goto cleanup;
+        }
+        term_frequencies = malloc(bytes);
+        if (term_frequencies == NULL)
+        {
+            status = PSQL_BM25S_ERR_NOMEM;
+            goto cleanup;
+        }
+    }
+
+    for (j = 0; j < num_entries; j++)
+    {
+        psql_bm25s_term_entry entry;
+        uint32_t token_id;
+        uint32_t doc_id;
+        uint64_t pos;
+        double doc_len;
+        double tf;
+        double tfc;
+        double score;
+
+        status = read_cb(reader_ctx, &entry);
+        if (status != PSQL_BM25S_OK)
+        {
+            goto cleanup;
+        }
+        token_id = entry.token_id;
+        doc_id = entry.doc_id;
+        pos = heads[token_id]++;
+        doc_len = (double) doc_lengths[doc_id];
+        tf = (double) entry.tf;
+        tfc = psql_bm25s_score_tfc(
+            params->method,
+            tf,
+            doc_len,
+            avg_doc_len,
+            params->k1,
+            params->b,
+            params->delta
+        );
+        score = (double) idf_array[token_id] * tfc;
+
+        if (psql_bm25s_method_requires_nonoccurrence(params->method))
+        {
+            score -= (double) nonoccurrence[token_id];
+        }
+
+        data[pos] = (float) score;
+        indices[pos] = doc_id;
+        term_frequencies[pos] = entry.tf;
+    }
+
+    status = psql_bm25s_copy_vocab(vocab, vocab_size, &vocab_copy);
+    if (status != PSQL_BM25S_OK)
+    {
+        goto cleanup;
+    }
+
+    psql_bm25s_index_init(index_out);
+    index_out->params = *params;
+    index_out->num_docs = num_docs;
+    index_out->vocab_size = vocab_size;
+    index_out->data_len = num_entries;
+    index_out->has_empty_token = create_empty_token && has_empty_token;
+    index_out->empty_token_id = empty_token_id;
+    index_out->data = data;
+    index_out->indices = indices;
+    index_out->indptr = indptr;
+    index_out->term_frequencies = term_frequencies;
+    index_out->doc_lengths = doc_lengths;
+    index_out->doc_frequencies = doc_frequencies;
+    index_out->nonoccurrence = nonoccurrence;
+    index_out->vocab = vocab_copy;
+
+    data = NULL;
+    indices = NULL;
+    indptr = NULL;
+    term_frequencies = NULL;
+    doc_lengths = NULL;
+    doc_frequencies = NULL;
+    nonoccurrence = NULL;
+    vocab_copy = NULL;
+
+cleanup:
+    free(heads);
+    free(data);
+    free(indices);
+    free(indptr);
+    free(term_frequencies);
+    free(doc_lengths);
+    free(doc_frequencies);
+    free(idf_array);
+    free(nonoccurrence);
+    if (vocab_copy != NULL)
+    {
+        for (i = 0; i < vocab_size; i++)
+        {
+            free(vocab_copy[i]);
+        }
+        free(vocab_copy);
+    }
+    return status;
+}
+
+typedef struct psql_bm25s_memory_term_entry_reader
+{
+    const psql_bm25s_term_entry *entries;
+    uint64_t len;
+    uint64_t pos;
+} psql_bm25s_memory_term_entry_reader;
+
+static psql_bm25s_status
+psql_bm25s_memory_term_entry_read(
+    void *ctx,
+    psql_bm25s_term_entry *entry_out
+)
+{
+    psql_bm25s_memory_term_entry_reader *reader = ctx;
+
+    if (reader == NULL || entry_out == NULL || reader->entries == NULL)
+    {
+        return PSQL_BM25S_ERR_INVALID;
+    }
+    if (reader->pos >= reader->len)
+    {
+        return PSQL_BM25S_ERR_RANGE;
+    }
+
+    *entry_out = reader->entries[reader->pos++];
+    return PSQL_BM25S_OK;
+}
+
+static psql_bm25s_status
+psql_bm25s_memory_term_entry_rewind(void *ctx)
+{
+    psql_bm25s_memory_term_entry_reader *reader = ctx;
+
+    if (reader == NULL)
+    {
+        return PSQL_BM25S_ERR_INVALID;
+    }
+
+    reader->pos = 0;
+    return PSQL_BM25S_OK;
+}
+
+psql_bm25s_status
+psql_bm25s_build_index_from_term_entries(
+    const psql_bm25s_term_entry *entries,
+    uint64_t num_entries,
+    const uint32_t *doc_lengths,
+    uint32_t num_docs,
+    uint32_t vocab_size,
+    const psql_bm25s_params *params,
+    bool create_empty_token,
+    bool has_empty_token,
+    uint32_t empty_token_id,
+    const char *const *vocab,
+    psql_bm25s_index *index_out
+)
+{
+    psql_bm25s_memory_term_entry_reader reader;
+
+    if (num_entries > 0 && entries == NULL)
+    {
+        return PSQL_BM25S_ERR_INVALID;
+    }
+
+    reader.entries = entries;
+    reader.len = num_entries;
+    reader.pos = 0;
+    return psql_bm25s_build_index_from_term_entry_reader(
+        num_entries,
+        psql_bm25s_memory_term_entry_read,
+        psql_bm25s_memory_term_entry_rewind,
+        &reader,
+        doc_lengths,
+        num_docs,
+        vocab_size,
+        params,
+        create_empty_token,
+        has_empty_token,
+        empty_token_id,
+        vocab,
+        index_out
+    );
+}
+
 psql_bm25s_status
 psql_bm25s_build_index_from_ids(
     const psql_bm25s_doc_ids *docs,
@@ -1307,7 +1850,6 @@ psql_bm25s_build_index_from_ids(
     {
         return PSQL_BM25S_ERR_INVALID;
     }
-
     for (i = 0; i < num_docs; i++)
     {
         for (j = 0; j < docs[i].len; j++)
@@ -1378,6 +1920,159 @@ psql_bm25s_build_index_from_ids(
 }
 
 psql_bm25s_status
+psql_bm25s_build_index_from_ids_compact(
+    const psql_bm25s_doc_ids *docs,
+    size_t num_docs,
+    const psql_bm25s_params *params,
+    bool create_empty_token,
+    psql_bm25s_index *index_out
+)
+{
+    uint32_t *doc_lengths = NULL;
+    uint32_t vocab_size = 0;
+    uint32_t max_token_id = 0;
+    bool has_terms = false;
+    bool zero_present = false;
+    uint32_t empty_token_id = 0;
+    bool has_empty_token = false;
+    psql_bm25s_term_entry_builder entries = {0};
+    size_t bytes;
+    size_t i;
+    size_t j;
+    psql_bm25s_status status = PSQL_BM25S_OK;
+
+    if (docs == NULL || params == NULL || index_out == NULL)
+    {
+        return PSQL_BM25S_ERR_INVALID;
+    }
+    if (num_docs == 0)
+    {
+        return PSQL_BM25S_ERR_INVALID;
+    }
+    if (num_docs > UINT32_MAX)
+    {
+        return PSQL_BM25S_ERR_RANGE;
+    }
+    if (!psql_bm25s_checked_mul_size(num_docs, sizeof(*doc_lengths), &bytes))
+    {
+        return PSQL_BM25S_ERR_RANGE;
+    }
+    doc_lengths = malloc(bytes);
+    if (doc_lengths == NULL)
+    {
+        return PSQL_BM25S_ERR_NOMEM;
+    }
+
+    for (i = 0; i < num_docs; i++)
+    {
+        if (docs[i].len > UINT32_MAX)
+        {
+            status = PSQL_BM25S_ERR_RANGE;
+            goto cleanup;
+        }
+        doc_lengths[i] = (uint32_t) docs[i].len;
+        for (j = 0; j < docs[i].len; j++)
+        {
+            uint32_t token_id = docs[i].token_ids[j];
+
+            if (!has_terms || token_id > max_token_id)
+            {
+                max_token_id = token_id;
+            }
+            if (token_id == 0)
+            {
+                zero_present = true;
+            }
+            has_terms = true;
+        }
+    }
+
+    if (has_terms)
+    {
+        vocab_size = max_token_id + 1;
+    }
+    if (create_empty_token)
+    {
+        has_empty_token = true;
+        if (!zero_present)
+        {
+            empty_token_id = 0;
+        }
+        else if (!has_terms)
+        {
+            empty_token_id = 0;
+        }
+        else if (max_token_id == UINT32_MAX)
+        {
+            status = PSQL_BM25S_ERR_RANGE;
+            goto cleanup;
+        }
+        else
+        {
+            empty_token_id = max_token_id + 1;
+        }
+        if (empty_token_id + 1 > vocab_size)
+        {
+            vocab_size = empty_token_id + 1;
+        }
+    }
+    if (!has_terms && !create_empty_token)
+    {
+        status = PSQL_BM25S_ERR_INVALID;
+        goto cleanup;
+    }
+
+    for (i = 0; i < num_docs; i++)
+    {
+        psql_bm25s_term_freqs terms = {0};
+
+        status = psql_bm25s_count_doc_terms(
+            docs[i].token_ids,
+            docs[i].len,
+            &terms
+        );
+        if (status != PSQL_BM25S_OK)
+        {
+            goto cleanup;
+        }
+        for (j = 0; j < terms.len; j++)
+        {
+            status = psql_bm25s_term_entry_builder_append(
+                &entries,
+                terms.terms[j].token_id,
+                (uint32_t) i,
+                terms.terms[j].tf
+            );
+            if (status != PSQL_BM25S_OK)
+            {
+                psql_bm25s_term_freqs_free(&terms);
+                goto cleanup;
+            }
+        }
+        psql_bm25s_term_freqs_free(&terms);
+    }
+
+    status = psql_bm25s_build_index_from_term_entries(
+        entries.entries,
+        entries.len,
+        doc_lengths,
+        (uint32_t) num_docs,
+        vocab_size,
+        params,
+        create_empty_token,
+        has_empty_token,
+        empty_token_id,
+        NULL,
+        index_out
+    );
+
+cleanup:
+    free(doc_lengths);
+    psql_bm25s_term_entry_builder_free(&entries);
+    return status;
+}
+
+psql_bm25s_status
 psql_bm25s_build_index_from_tokens(
     const psql_bm25s_doc_tokens *docs,
     size_t num_docs,
@@ -1395,7 +2090,6 @@ psql_bm25s_build_index_from_tokens(
     {
         return PSQL_BM25S_ERR_INVALID;
     }
-
     memset(&vocab_map, 0, sizeof(vocab_map));
     status = psql_bm25s_strmap_init(&vocab_map, 8);
     if (status != PSQL_BM25S_OK)
@@ -1509,6 +2203,167 @@ psql_bm25s_build_index_from_tokens(
     );
     if (status == PSQL_BM25S_OK)
     {
+        vocab = NULL;
+    }
+
+cleanup:
+    if (docs_as_ids != NULL)
+    {
+        for (i = 0; i < num_docs; i++)
+        {
+            free(docs_as_ids[i].token_ids);
+        }
+    }
+    free(docs_as_ids);
+    if (vocab != NULL)
+    {
+        for (i = 0; i < vocab_map.size; i++)
+        {
+            free(vocab[i]);
+        }
+    }
+    free(vocab);
+    psql_bm25s_strmap_destroy(&vocab_map);
+    return status;
+}
+
+psql_bm25s_status
+psql_bm25s_build_index_from_tokens_compact(
+    const psql_bm25s_doc_tokens *docs,
+    size_t num_docs,
+    const psql_bm25s_params *params,
+    psql_bm25s_index *index_out
+)
+{
+    psql_bm25s_doc_ids *docs_as_ids = NULL;
+    psql_bm25s_strmap vocab_map;
+    char **vocab = NULL;
+    size_t i;
+    psql_bm25s_status status;
+
+    if (docs == NULL || params == NULL || index_out == NULL)
+    {
+        return PSQL_BM25S_ERR_INVALID;
+    }
+    if (num_docs == 0)
+    {
+        return PSQL_BM25S_ERR_INVALID;
+    }
+
+    memset(&vocab_map, 0, sizeof(vocab_map));
+    status = psql_bm25s_strmap_init(&vocab_map, 8);
+    if (status != PSQL_BM25S_OK)
+    {
+        return status;
+    }
+
+    docs_as_ids = calloc(num_docs, sizeof(*docs_as_ids));
+    if (docs_as_ids == NULL)
+    {
+        psql_bm25s_strmap_destroy(&vocab_map);
+        return PSQL_BM25S_ERR_NOMEM;
+    }
+
+    for (i = 0; i < num_docs; i++)
+    {
+        size_t j;
+        size_t bytes;
+
+        docs_as_ids[i].len = docs[i].len;
+        if (!psql_bm25s_checked_mul_size(
+                docs[i].len,
+                sizeof(*docs_as_ids[i].token_ids),
+                &bytes))
+        {
+            status = PSQL_BM25S_ERR_RANGE;
+            goto cleanup;
+        }
+        if (docs[i].len > 0)
+        {
+            docs_as_ids[i].token_ids = malloc(bytes);
+            if (docs_as_ids[i].token_ids == NULL)
+            {
+                status = PSQL_BM25S_ERR_NOMEM;
+                goto cleanup;
+            }
+        }
+
+        for (j = 0; j < docs[i].len; j++)
+        {
+            uint32_t token_id = 0;
+            bool found = false;
+
+            if (docs[i].tokens[j] == NULL)
+            {
+                status = PSQL_BM25S_ERR_INVALID;
+                goto cleanup;
+            }
+
+            status = psql_bm25s_strmap_get(
+                &vocab_map,
+                docs[i].tokens[j],
+                &token_id,
+                &found
+            );
+            if (status != PSQL_BM25S_OK)
+            {
+                goto cleanup;
+            }
+
+            if (!found)
+            {
+                if (vocab_map.size > UINT32_MAX)
+                {
+                    status = PSQL_BM25S_ERR_RANGE;
+                    goto cleanup;
+                }
+                token_id = (uint32_t) vocab_map.size;
+                status = psql_bm25s_strmap_put(
+                    &vocab_map,
+                    docs[i].tokens[j],
+                    token_id
+                );
+                if (status != PSQL_BM25S_OK)
+                {
+                    goto cleanup;
+                }
+            }
+
+            docs_as_ids[i].token_ids[j] = token_id;
+        }
+    }
+
+    if (vocab_map.size == 0)
+    {
+        status = PSQL_BM25S_ERR_INVALID;
+        goto cleanup;
+    }
+
+    vocab = calloc(vocab_map.size, sizeof(*vocab));
+    if (vocab == NULL)
+    {
+        status = PSQL_BM25S_ERR_NOMEM;
+        goto cleanup;
+    }
+    for (i = 0; i < vocab_map.capacity; i++)
+    {
+        if (vocab_map.slots[i].used)
+        {
+            vocab[vocab_map.slots[i].value] = vocab_map.slots[i].key;
+            vocab_map.slots[i].key = NULL;
+        }
+    }
+
+    status = psql_bm25s_build_index_from_ids_compact(
+        docs_as_ids,
+        num_docs,
+        params,
+        false,
+        index_out
+    );
+    if (status == PSQL_BM25S_OK)
+    {
+        index_out->vocab = vocab;
         vocab = NULL;
     }
 
