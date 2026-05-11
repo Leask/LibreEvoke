@@ -913,3 +913,47 @@ closer to impact-ordered postings with MaxScore/WAND. Implementing that
 simulator is the next systems gate. If WAND still touches most postings, the
 representation is the bottleneck. If WAND succeeds, the physical index design
 becomes much more concrete.
+
+## Candidate-Budget Training Follow-Up
+
+The follow-up phase in
+`sae-candidate-budget-training-and-physical-report.md` completed the four
+directions above on all current benchmark corpora:
+
+- training-aware query encoder with the same candidate-budget gate used at
+  export;
+- train/export consistency checks across `scifact`, `scidocs`, `nfcorpus`,
+  `arguana`, and `fiqa`;
+- impact-ordered MaxScore-style physical traversal simulation;
+- baseline-vs-budget physical traversal comparison.
+
+The result is useful but not yet a replacement for the post-training gate:
+
+| Path | Unified R@100 | Unified MRR@20 | SAE postings |
+| --- | ---: | ---: | ---: |
+| post-training gate `0.010` | `0.9308` | `0.7669` | `2930.6` |
+| trained query encoder | `0.9255` | `0.7559` | `2481.6` |
+
+The trained query encoder learns cheaper query latents, but the current dense
+teacher objective pulls the query geometry away from the stronger baseline.
+That makes it an efficiency signal, not the current quality/default path.
+
+The impact-ordered simulator also clarifies the systems bottleneck:
+
+| Path | Recall@100 | MRR@20 | Postings touched | Touch ratio |
+| --- | ---: | ---: | ---: | ---: |
+| baseline | `0.9262` | `0.7685` | `2786.0` | `0.889` |
+| candidate-budget `0.010` | `0.9252` | `0.7709` | `2605.2` | `0.893` |
+
+So the next high-value iteration should combine:
+
+```text
+retention-aware query distillation
++ qrel-positive margin where labels exist
++ candidate-budget selection during training
++ block/impact-max pruning simulation
+```
+
+Plain dense-teacher KL is no longer enough. The next training objective must
+preserve the original strong budget-gated scores while learning cheaper query
+selections.

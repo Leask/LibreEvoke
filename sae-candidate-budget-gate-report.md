@@ -161,3 +161,29 @@ then export queries with the same gate
 The risk is runtime cost. The current greedy exact prototype is fine for
 offline evaluation, but a database index would need an impact-ordered or
 block-bound approximation rather than scanning a dense postings mask per query.
+
+## Follow-Up: Training and Physical Checks
+
+The follow-up phase is documented in
+`sae-candidate-budget-training-and-physical-report.md`.
+
+It tested the planned training-aware integration and an impact-ordered physical
+simulator across the same five benchmark corpora. The result changes the
+implementation priority:
+
+```text
+post-training candidate-budget gate remains the current default.
+trained query encoder can lower postings, but loses ranking quality.
+impact-ordered traversal still touches too many postings.
+```
+
+Aggregate comparison:
+
+| Path | Unified R@100 | Unified MRR@20 | SAE postings |
+| --- | ---: | ---: | ---: |
+| post-training gate `0.010` | `0.9308` | `0.7669` | `2930.6` |
+| trained query encoder | `0.9255` | `0.7559` | `2481.6` |
+
+So the next round should not promote the trained query encoder yet. It should
+add retention-aware distillation and a stronger block/impact-max physical
+pruning model.
