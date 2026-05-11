@@ -41,12 +41,25 @@ class RetrievalTrainConfig:
     input_dim: int
     latent_dims: int
     active_dims: int
+    query_active_dims: int
+    separate_query_encoder: bool
+    init_model_dir: str
+    freeze_document_model: bool
+    freeze_selection_state: bool
     normalize: str
     epochs: int
     batch_size: int
     reconstruction_batch_size: int
     learning_rate: float
     contrastive_weight: float
+    listwise_weight: float
+    listwise_temperature: float
+    listwise_query_only: bool
+    query_teacher_weight: float
+    query_teacher_top_k: int
+    query_teacher_sample_k: int
+    query_teacher_temperature: float
+    query_teacher_query_only: bool
     reconstruction_weight: float
     activation_l1_weight: float
     load_balance_weight: float
@@ -69,14 +82,100 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument('--documents', type=Path, required=True)
     parser.add_argument('--queries', type=Path, required=True)
+    parser.add_argument(
+        '--pseudo-queries',
+        type=Path,
+        help=(
+            'Optional query-prefixed document embeddings. Each pseudo query '
+            'should use relevant_ids to point at its source document.'
+        ),
+    )
     parser.add_argument('--output-dir', type=Path, required=True)
     parser.add_argument('--latent-dims', type=int, default=8192)
     parser.add_argument('--active-dims', type=int, default=64)
+    parser.add_argument(
+        '--query-active-dims',
+        type=int,
+        default=0,
+        help='Use fewer active dimensions for query-side sparse encoding.',
+    )
+    parser.add_argument(
+        '--separate-query-encoder',
+        action='store_true',
+        help='Train a separate query-side encoder head over the same latents.',
+    )
+    parser.add_argument(
+        '--init-model-dir',
+        type=Path,
+        help='Initialize the document SAE from an existing model directory.',
+    )
+    parser.add_argument(
+        '--freeze-document-model',
+        action='store_true',
+        help='Freeze the document SAE and train only query-side parameters.',
+    )
+    parser.add_argument(
+        '--freeze-selection-state',
+        action='store_true',
+        help='Keep loaded DF selection cost/mask fixed during training.',
+    )
     parser.add_argument('--epochs', type=int, default=20)
     parser.add_argument('--batch-size', type=int, default=64)
     parser.add_argument('--reconstruction-batch-size', type=int, default=256)
     parser.add_argument('--learning-rate', type=float, default=5.0e-4)
     parser.add_argument('--contrastive-weight', type=float, default=1.0)
+    parser.add_argument(
+        '--listwise-weight',
+        type=float,
+        default=0.0,
+        help=(
+            'Distill dense in-batch teacher score distributions into sparse '
+            'query/document scores. Zero disables listwise distillation.'
+        ),
+    )
+    parser.add_argument(
+        '--listwise-temperature',
+        type=float,
+        default=0.05,
+        help='Temperature for in-batch dense-teacher listwise distillation.',
+    )
+    parser.add_argument(
+        '--listwise-query-only',
+        action='store_true',
+        help='Detach document scores for listwise loss in asymmetric mode.',
+    )
+    parser.add_argument(
+        '--query-teacher-weight',
+        type=float,
+        default=0.0,
+        help=(
+            'Use dense top-k document lists to train query sparse scores. '
+            'Zero disables query-teacher distillation.'
+        ),
+    )
+    parser.add_argument(
+        '--query-teacher-top-k',
+        type=int,
+        default=100,
+        help='Dense top-k documents precomputed for each train query.',
+    )
+    parser.add_argument(
+        '--query-teacher-sample-k',
+        type=int,
+        default=32,
+        help='Candidate documents sampled from each dense teacher list.',
+    )
+    parser.add_argument(
+        '--query-teacher-temperature',
+        type=float,
+        default=0.05,
+        help='Temperature for dense top-k query-teacher distillation.',
+    )
+    parser.add_argument(
+        '--query-teacher-query-only',
+        action='store_true',
+        help='Detach document sparse scores for query-teacher loss.',
+    )
     parser.add_argument('--reconstruction-weight', type=float, default=0.25)
     parser.add_argument('--activation-l1-weight', type=float, default=1.0e-4)
     parser.add_argument('--load-balance-weight', type=float, default=0.02)
@@ -165,6 +264,7 @@ def save_model(
     output_dir: Path,
     selection_cost: np.ndarray | None = None,
     selection_blocked: np.ndarray | None = None,
+    query_encoder: nn.Linear | None = None,
 ) -> None:
     ensure_dir(output_dir)
     payload = {
@@ -176,6 +276,8 @@ def save_model(
         payload['selection_cost'] = selection_cost.astype(np.float32)
     if selection_blocked is not None:
         payload['selection_blocked'] = selection_blocked.astype(bool)
+    if query_encoder is not None:
+        payload['query_encoder_state_dict'] = query_encoder.state_dict()
     torch.save(payload, output_dir / 'sae.pt')
     write_json(output_dir / 'config.json', asdict(config))
 
@@ -199,6 +301,24 @@ def positive_pairs(
             index = doc_index.get(doc_id)
             if index is not None:
                 pairs.append((anchor_index, index))
+    return pairs
+
+
+def pseudo_query_pairs(
+    documents: Sequence[EmbeddingRecord],
+    pseudo_queries: Sequence[EmbeddingRecord],
+    *,
+    anchor_offset: int,
+) -> list[tuple[int, int]]:
+    doc_index = {
+        document.record_id: index
+        for index, document in enumerate(documents)
+    }
+    pairs = []
+    for pseudo_index, query in enumerate(pseudo_queries):
+        for doc_id in query.relevant_ids or []:
+            if doc_id in doc_index:
+                pairs.append((anchor_offset + pseudo_index, doc_index[doc_id]))
     return pairs
 
 
@@ -253,6 +373,135 @@ def sparse_unit(sparse: torch.Tensor) -> torch.Tensor:
     return F.normalize(sparse, p=2.0, dim=1, eps=1.0e-8)
 
 
+def effective_query_active_dims(config: RetrievalTrainConfig) -> int:
+    if config.query_active_dims <= 0:
+        return config.active_dims
+    return min(config.query_active_dims, config.active_dims)
+
+
+def inbatch_listwise_loss(
+    *,
+    query_batch: torch.Tensor,
+    positive_batch: torch.Tensor,
+    query_unit: torch.Tensor,
+    positive_unit: torch.Tensor,
+    temperature: float,
+    query_only: bool,
+) -> torch.Tensor:
+    if temperature <= 0.0:
+        raise ValueError('--listwise-temperature must be positive.')
+    teacher_logits = (query_batch @ positive_batch.T) / temperature
+    teacher_probs = F.softmax(teacher_logits.detach(), dim=1)
+    if query_only:
+        positive_unit = positive_unit.detach()
+    student_logits = (query_unit @ positive_unit.T) / temperature
+    student_log_probs = F.log_softmax(student_logits, dim=1)
+    return F.kl_div(
+        student_log_probs,
+        teacher_probs,
+        reduction='batchmean',
+    )
+
+
+def dense_query_teacher_lists(
+    doc_matrix: np.ndarray,
+    query_matrix: np.ndarray,
+    *,
+    train_query_indices: Sequence[int],
+    top_k: int,
+) -> tuple[np.ndarray, np.ndarray]:
+    if top_k <= 0:
+        raise ValueError('--query-teacher-top-k must be positive.')
+    if top_k > doc_matrix.shape[0]:
+        raise ValueError('--query-teacher-top-k exceeds document count.')
+    query_vectors = query_matrix[list(train_query_indices)]
+    scores = query_vectors @ doc_matrix.T
+    selected = np.argpartition(scores, -top_k, axis=1)[:, -top_k:]
+    selected_scores = np.take_along_axis(scores, selected, axis=1)
+    order = np.argsort(-selected_scores, axis=1)
+    selected = np.take_along_axis(selected, order, axis=1)
+    selected_scores = np.take_along_axis(selected_scores, order, axis=1)
+    return selected.astype(np.int64), selected_scores.astype(np.float32)
+
+
+def query_teacher_loss(
+    *,
+    model: TopKSAE,
+    query_encoder: nn.Module | None,
+    query_batch: torch.Tensor,
+    candidate_docs: torch.Tensor,
+    teacher_scores: torch.Tensor,
+    selection_cost: torch.Tensor | None,
+    selection_blocked: torch.Tensor | None,
+    query_active_dims: int,
+    document_active_dims: int,
+    temperature: float,
+    query_only: bool,
+) -> torch.Tensor:
+    if temperature <= 0.0:
+        raise ValueError('--query-teacher-temperature must be positive.')
+    batch_size, candidate_count, input_dim = candidate_docs.shape
+    query_sparse = encode_topk_with_selection_cost(
+        model,
+        query_batch,
+        selection_cost,
+        selection_blocked,
+        query_active_dims,
+        query_encoder,
+    )
+    doc_sparse = encode_topk_with_selection_cost(
+        model,
+        candidate_docs.reshape(batch_size * candidate_count, input_dim),
+        selection_cost,
+        selection_blocked,
+        document_active_dims,
+    )
+    query_unit = sparse_unit(query_sparse)
+    doc_unit = sparse_unit(doc_sparse).reshape(
+        batch_size,
+        candidate_count,
+        -1,
+    )
+    if query_only:
+        doc_unit = doc_unit.detach()
+    student_logits = torch.sum(
+        query_unit.unsqueeze(1) * doc_unit,
+        dim=2,
+    ) / temperature
+    teacher_probs = F.softmax(teacher_scores.detach() / temperature, dim=1)
+    return F.kl_div(
+        F.log_softmax(student_logits, dim=1),
+        teacher_probs,
+        reduction='batchmean',
+    )
+
+
+def load_model_payload(model_dir: str, *, device: str) -> dict[str, Any] | None:
+    if not model_dir:
+        return None
+    return torch.load(
+        Path(model_dir) / 'sae.pt',
+        map_location=torch.device(device),
+        weights_only=False,
+    )
+
+
+def load_optional_state_vector(
+    payload: dict[str, Any] | None,
+    key: str,
+    *,
+    size: int,
+    dtype: torch.dtype,
+    device: str,
+) -> torch.Tensor | None:
+    if payload is None or key not in payload:
+        return None
+    array = np.asarray(payload[key])
+    if array.shape != (size,):
+        raise ValueError(f'Loaded {key} has unexpected shape: {array.shape}')
+    return torch.as_tensor(array, dtype=dtype, device=device)
+
+
 def load_balance_loss(sparse: torch.Tensor) -> torch.Tensor:
     row_mass = torch.sum(torch.relu(sparse), dim=1, keepdim=True)
     row_mass = torch.clamp(row_mass, min=1.0e-8)
@@ -284,8 +533,11 @@ def encode_topk_with_selection_cost(
     x: torch.Tensor,
     selection_cost: torch.Tensor | None,
     selection_blocked: torch.Tensor | None = None,
+    active_dims: int | None = None,
+    encoder: nn.Module | None = None,
 ) -> torch.Tensor:
-    activations = torch.relu(model.encoder(x))
+    active_encoder = encoder if encoder is not None else model.encoder
+    activations = torch.relu(active_encoder(x))
     if selection_cost is None:
         selection_scores = activations
     else:
@@ -296,11 +548,64 @@ def encode_topk_with_selection_cost(
     if selection_blocked is not None:
         blocked = selection_blocked.to(x.device).view(1, -1)
         selection_scores = selection_scores.masked_fill(blocked, -torch.inf)
-    k = min(model.active_dims, activations.shape[-1])
+    requested_dims = active_dims if active_dims is not None else model.active_dims
+    k = min(requested_dims, activations.shape[-1])
     _, indices = torch.topk(selection_scores, k=k, dim=-1)
     values = torch.gather(activations, dim=-1, index=indices)
     sparse = torch.zeros_like(activations)
     return sparse.scatter(dim=-1, index=indices, src=values)
+
+
+def encode_anchor_batch_with_selection_cost(
+    model: TopKSAE,
+    x: torch.Tensor,
+    anchor_indices: torch.Tensor,
+    *,
+    doc_anchor_offset: int,
+    selection_cost: torch.Tensor | None,
+    selection_blocked: torch.Tensor | None,
+    query_active_dims: int,
+    document_active_dims: int,
+    query_encoder: nn.Module | None,
+) -> torch.Tensor:
+    if query_encoder is None:
+        return encode_topk_with_selection_cost(
+            model,
+            x,
+            selection_cost,
+            selection_blocked,
+            document_active_dims,
+        )
+
+    anchor_indices = anchor_indices.to(x.device)
+    query_rows = anchor_indices < doc_anchor_offset
+    document_rows = torch.logical_not(query_rows)
+    sparse = x.new_zeros((x.shape[0], model.latent_dims))
+
+    # In asymmetric Snowflake-style training, real/pseudo queries and
+    # document-teacher anchors live in different dense embedding distributions.
+    # Route each anchor through the matching sparse encoder instead of forcing
+    # document anchors through the query head.
+    if bool(torch.any(query_rows).detach().cpu()):
+        positions = torch.nonzero(query_rows, as_tuple=True)[0]
+        sparse[positions] = encode_topk_with_selection_cost(
+            model,
+            x[positions],
+            selection_cost,
+            selection_blocked,
+            query_active_dims,
+            query_encoder,
+        )
+    if bool(torch.any(document_rows).detach().cpu()):
+        positions = torch.nonzero(document_rows, as_tuple=True)[0]
+        sparse[positions] = encode_topk_with_selection_cost(
+            model,
+            x[positions],
+            selection_cost,
+            selection_blocked,
+            document_active_dims,
+        )
+    return sparse
 
 
 def reconstruction_with_selection_cost(
@@ -308,12 +613,16 @@ def reconstruction_with_selection_cost(
     x: torch.Tensor,
     selection_cost: torch.Tensor | None,
     selection_blocked: torch.Tensor | None = None,
+    active_dims: int | None = None,
+    encoder: nn.Module | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     sparse = encode_topk_with_selection_cost(
         model,
         x,
         selection_cost,
         selection_blocked,
+        active_dims,
+        encoder,
     )
     return model.decoder(sparse), sparse
 
@@ -353,6 +662,8 @@ def estimate_selection_df(
     matrix: np.ndarray,
     selection_cost: torch.Tensor | None,
     selection_blocked: torch.Tensor | None,
+    active_dims: int | None,
+    encoder: nn.Module | None = None,
     batch_size: int,
     device: str,
 ) -> tuple[np.ndarray, dict[str, Any]]:
@@ -366,6 +677,8 @@ def estimate_selection_df(
                 batch,
                 selection_cost,
                 selection_blocked,
+                active_dims,
+                encoder,
             )
             selected = sparse > 0.0
             counts += selected.detach().cpu().numpy().sum(axis=0)
@@ -433,6 +746,8 @@ def encode_latents_with_selection_cost(
     normalize: str,
     selection_cost: torch.Tensor | None,
     selection_blocked: torch.Tensor | None,
+    active_dims: int | None,
+    encoder: nn.Module | None = None,
     device: str,
 ) -> list[LatentRecord]:
     embeddings = records_to_matrix(records)
@@ -451,6 +766,8 @@ def encode_latents_with_selection_cost(
                 batch,
                 selection_cost,
                 selection_blocked,
+                active_dims,
+                encoder,
             ).detach().cpu().numpy()
             for offset, vector in enumerate(sparse):
                 row = records[start + offset]
@@ -476,6 +793,7 @@ def train_retrieval_sae(
     *,
     documents: Sequence[EmbeddingRecord],
     queries: Sequence[EmbeddingRecord],
+    pseudo_queries: Sequence[EmbeddingRecord],
     config: RetrievalTrainConfig,
     train_query_indices: set[int],
     teacher_doc_neighbors: int,
@@ -493,6 +811,40 @@ def train_retrieval_sae(
         query_matrix = l2_normalize(query_matrix)
     elif config.normalize != 'none':
         raise ValueError(f'Unsupported normalization: {config.normalize}')
+    if config.query_active_dims < 0:
+        raise ValueError('--query-active-dims must be non-negative.')
+    if config.query_active_dims > config.active_dims:
+        raise ValueError('--query-active-dims cannot exceed --active-dims.')
+    if config.freeze_document_model and not config.separate_query_encoder:
+        raise ValueError(
+            '--freeze-document-model requires --separate-query-encoder.'
+        )
+    if config.listwise_weight < 0.0:
+        raise ValueError('--listwise-weight must be non-negative.')
+    if config.listwise_temperature <= 0.0:
+        raise ValueError('--listwise-temperature must be positive.')
+    if config.listwise_query_only and not config.separate_query_encoder:
+        raise ValueError(
+            '--listwise-query-only requires --separate-query-encoder.'
+        )
+    if config.query_teacher_weight < 0.0:
+        raise ValueError('--query-teacher-weight must be non-negative.')
+    if config.query_teacher_weight > 0.0:
+        if config.query_teacher_top_k <= 0:
+            raise ValueError('--query-teacher-top-k must be positive.')
+        if config.query_teacher_sample_k <= 0:
+            raise ValueError('--query-teacher-sample-k must be positive.')
+        if config.query_teacher_sample_k > config.query_teacher_top_k:
+            raise ValueError(
+                '--query-teacher-sample-k cannot exceed '
+                '--query-teacher-top-k.'
+            )
+        if config.query_teacher_temperature <= 0.0:
+            raise ValueError('--query-teacher-temperature must be positive.')
+    if config.query_teacher_query_only and not config.separate_query_encoder:
+        raise ValueError(
+            '--query-teacher-query-only requires --separate-query-encoder.'
+        )
     if config.df_selection_weight < 0.0:
         raise ValueError('--df-selection-weight must be non-negative.')
     if not 0.0 <= config.df_selection_momentum < 1.0:
@@ -522,7 +874,20 @@ def train_retrieval_sae(
         query_anchor_indices,
     )
     anchor_parts = [query_matrix[train_query_list]]
-    doc_anchor_offset = len(train_query_list)
+    pseudo_matrix = np.empty((0, config.input_dim), dtype=np.float32)
+    pseudo_pairs: list[tuple[int, int]] = []
+    if pseudo_queries:
+        pseudo_matrix = records_to_matrix(pseudo_queries)
+        if config.normalize == 'l2':
+            pseudo_matrix = l2_normalize(pseudo_matrix)
+        pseudo_anchor_offset = len(train_query_list)
+        anchor_parts.append(pseudo_matrix)
+        pseudo_pairs = pseudo_query_pairs(
+            documents,
+            pseudo_queries,
+            anchor_offset=pseudo_anchor_offset,
+        )
+    doc_anchor_offset = len(train_query_list) + len(pseudo_queries)
     if teacher_doc_neighbors > 0:
         anchor_parts.append(doc_matrix)
     teacher_pairs = dense_teacher_pairs(
@@ -530,7 +895,7 @@ def train_retrieval_sae(
         anchor_offset=doc_anchor_offset,
         neighbors=teacher_doc_neighbors,
     )
-    pairs = qrel_pairs + teacher_pairs
+    pairs = qrel_pairs + pseudo_pairs + teacher_pairs
     if not pairs:
         raise ValueError('No query/document positive pairs found.')
 
@@ -539,8 +904,38 @@ def train_retrieval_sae(
         latent_dims=config.latent_dims,
         active_dims=config.active_dims,
     ).to(device)
+    init_payload = load_model_payload(config.init_model_dir, device=device)
+    if init_payload is not None:
+        init_config = init_payload.get('config', {})
+        if int(init_config.get('input_dim', config.input_dim)) != config.input_dim:
+            raise ValueError('Loaded model input_dim does not match config.')
+        if int(init_config.get('latent_dims', config.latent_dims)) != (
+            config.latent_dims
+        ):
+            raise ValueError('Loaded model latent_dims does not match config.')
+        model.load_state_dict(init_payload['state_dict'])
+    query_encoder: nn.Linear | None = None
+    if config.separate_query_encoder:
+        query_encoder = nn.Linear(
+            config.input_dim,
+            config.latent_dims,
+        ).to(device)
+        query_encoder.load_state_dict(model.encoder.state_dict())
+    if config.freeze_document_model:
+        for parameter in model.parameters():
+            parameter.requires_grad_(False)
+    optimizer_params = list(model.parameters())
+    if query_encoder is not None:
+        optimizer_params.extend(query_encoder.parameters())
+    optimizer_params = [
+        parameter
+        for parameter in optimizer_params
+        if parameter.requires_grad
+    ]
+    if not optimizer_params:
+        raise ValueError('No trainable parameters remain.')
     optimizer = torch.optim.AdamW(
-        model.parameters(),
+        optimizer_params,
         lr=config.learning_rate,
         weight_decay=1.0e-5,
     )
@@ -558,6 +953,20 @@ def train_retrieval_sae(
     recon_tensor = torch.from_numpy(recon_matrix.astype(np.float32))
     anchor_tensor = torch.from_numpy(anchor_matrix.astype(np.float32))
     doc_tensor = torch.from_numpy(doc_matrix.astype(np.float32))
+    train_query_tensor = torch.from_numpy(
+        train_query_matrix.astype(np.float32),
+    )
+    query_teacher_doc_indices: torch.Tensor | None = None
+    query_teacher_scores: torch.Tensor | None = None
+    if config.query_teacher_weight > 0.0:
+        teacher_indices, teacher_scores = dense_query_teacher_lists(
+            doc_matrix,
+            query_matrix,
+            train_query_indices=train_query_list,
+            top_k=config.query_teacher_top_k,
+        )
+        query_teacher_doc_indices = torch.from_numpy(teacher_indices)
+        query_teacher_scores = torch.from_numpy(teacher_scores)
     selection_cost = torch.zeros(
         config.latent_dims,
         dtype=torch.float32,
@@ -568,6 +977,24 @@ def train_retrieval_sae(
         dtype=torch.bool,
         device=device,
     )
+    loaded_selection_cost = load_optional_state_vector(
+        init_payload,
+        'selection_cost',
+        size=config.latent_dims,
+        dtype=torch.float32,
+        device=device,
+    )
+    if loaded_selection_cost is not None:
+        selection_cost.copy_(loaded_selection_cost)
+    loaded_selection_blocked = load_optional_state_vector(
+        init_payload,
+        'selection_blocked',
+        size=config.latent_dims,
+        dtype=torch.bool,
+        device=device,
+    )
+    if loaded_selection_blocked is not None:
+        selection_blocked.copy_(loaded_selection_blocked)
     fanout_cost = torch.zeros(
         config.latent_dims,
         dtype=torch.float32,
@@ -576,8 +1003,11 @@ def train_retrieval_sae(
     use_selection_cost = config.df_selection_weight > 0.0
     use_selection_mask = config.df_selection_mask_ratio > 0.0
     use_fanout_loss = config.fanout_loss_weight > 0.0
+    use_listwise = config.listwise_weight > 0.0
+    use_query_teacher = config.query_teacher_weight > 0.0
     use_selection_control = use_selection_cost or use_selection_mask
     use_df_tracking = use_selection_control or use_fanout_loss
+    query_active_dims = effective_query_active_dims(config)
 
     started = time.perf_counter()
     epoch_metrics: list[dict[str, Any]] = []
@@ -593,6 +1023,8 @@ def train_retrieval_sae(
             active_fanout_cost = fanout_cost
         losses = []
         contrastive_losses = []
+        listwise_losses = []
+        query_teacher_losses = []
         reconstruction_losses = []
         load_losses = []
         fanout_losses = []
@@ -610,54 +1042,112 @@ def train_retrieval_sae(
 
             optimizer.zero_grad(set_to_none=True)
 
-            query_sparse = encode_topk_with_selection_cost(
+            anchor_sparse = encode_anchor_batch_with_selection_cost(
                 model,
                 query_batch,
-                active_selection_cost,
-                active_selection_blocked,
+                batch_pairs[:, 0],
+                doc_anchor_offset=doc_anchor_offset,
+                selection_cost=active_selection_cost,
+                selection_blocked=active_selection_blocked,
+                query_active_dims=query_active_dims,
+                document_active_dims=config.active_dims,
+                query_encoder=query_encoder,
             )
             positive_sparse = encode_topk_with_selection_cost(
                 model,
                 positive_batch,
                 active_selection_cost,
                 active_selection_blocked,
+                config.active_dims,
             )
-            query_unit = sparse_unit(query_sparse)
+            anchor_unit = sparse_unit(anchor_sparse)
             positive_unit = sparse_unit(positive_sparse)
-            logits = (query_unit @ positive_unit.T) / config.temperature
+            logits = (anchor_unit @ positive_unit.T) / config.temperature
             labels = torch.arange(logits.shape[0], device=device)
             contrastive_loss = 0.5 * (
                 F.cross_entropy(logits, labels)
                 + F.cross_entropy(logits.T, labels)
             )
+            listwise_loss = anchor_sparse.new_zeros(())
+            if use_listwise:
+                listwise_loss = inbatch_listwise_loss(
+                    query_batch=query_batch,
+                    positive_batch=positive_batch,
+                    query_unit=anchor_unit,
+                    positive_unit=positive_unit,
+                    temperature=config.listwise_temperature,
+                    query_only=config.listwise_query_only,
+                )
+            batch_query_teacher_loss = anchor_sparse.new_zeros(())
+            if use_query_teacher:
+                assert query_teacher_doc_indices is not None
+                assert query_teacher_scores is not None
+                teacher_query_indices = torch.randint(
+                    low=0,
+                    high=train_query_tensor.shape[0],
+                    size=(query_batch.shape[0],),
+                )
+                candidate_doc_indices = query_teacher_doc_indices[
+                    teacher_query_indices,
+                    :config.query_teacher_sample_k,
+                ]
+                candidate_scores = query_teacher_scores[
+                    teacher_query_indices,
+                    :config.query_teacher_sample_k,
+                ].to(device)
+                candidate_docs = doc_tensor[candidate_doc_indices.reshape(-1)]
+                candidate_docs = candidate_docs.reshape(
+                    query_batch.shape[0],
+                    config.query_teacher_sample_k,
+                    -1,
+                ).to(device)
+                teacher_queries = train_query_tensor[
+                    teacher_query_indices
+                ].to(device)
+                batch_query_teacher_loss = query_teacher_loss(
+                    model=model,
+                    query_encoder=query_encoder,
+                    query_batch=teacher_queries,
+                    candidate_docs=candidate_docs,
+                    teacher_scores=candidate_scores,
+                    selection_cost=active_selection_cost,
+                    selection_blocked=active_selection_blocked,
+                    query_active_dims=query_active_dims,
+                    document_active_dims=config.active_dims,
+                    temperature=config.query_teacher_temperature,
+                    query_only=config.query_teacher_query_only,
+                )
 
             reconstruction, recon_sparse = reconstruction_with_selection_cost(
                 model,
                 recon_batch,
                 active_selection_cost,
                 active_selection_blocked,
+                config.active_dims,
             )
             reconstruction_loss = torch.mean(
                 (reconstruction - recon_batch) ** 2
             )
             activation_l1 = (
-                torch.mean(torch.abs(query_sparse))
+                torch.mean(torch.abs(anchor_sparse))
                 + torch.mean(torch.abs(positive_sparse))
                 + torch.mean(torch.abs(recon_sparse))
             ) / 3.0
             balance_loss = (
-                load_balance_loss(query_sparse)
+                load_balance_loss(anchor_sparse)
                 + load_balance_loss(positive_sparse)
                 + load_balance_loss(recon_sparse)
             ) / 3.0
             batch_fanout_loss = (
-                fanout_loss(query_sparse, active_fanout_cost)
+                fanout_loss(anchor_sparse, active_fanout_cost)
                 + fanout_loss(positive_sparse, active_fanout_cost)
                 + fanout_loss(recon_sparse, active_fanout_cost)
             ) / 3.0
 
             loss = (
                 config.contrastive_weight * contrastive_loss
+                + config.listwise_weight * listwise_loss
+                + config.query_teacher_weight * batch_query_teacher_loss
                 + config.reconstruction_weight * reconstruction_loss
                 + config.activation_l1_weight * activation_l1
                 + config.load_balance_weight * balance_loss
@@ -668,13 +1158,17 @@ def train_retrieval_sae(
 
             losses.append(float(loss.detach().cpu()))
             contrastive_losses.append(float(contrastive_loss.detach().cpu()))
+            listwise_losses.append(float(listwise_loss.detach().cpu()))
+            query_teacher_losses.append(
+                float(batch_query_teacher_loss.detach().cpu())
+            )
             reconstruction_losses.append(
                 float(reconstruction_loss.detach().cpu())
             )
             load_losses.append(float(balance_loss.detach().cpu()))
             fanout_losses.append(float(batch_fanout_loss.detach().cpu()))
             active = torch.count_nonzero(
-                query_sparse,
+                anchor_sparse,
                 dim=1,
             ).float().mean()
             active_counts.append(float(active.detach().cpu()))
@@ -686,11 +1180,14 @@ def train_retrieval_sae(
                 matrix=doc_matrix,
                 selection_cost=active_selection_cost,
                 selection_blocked=active_selection_blocked,
+                active_dims=config.active_dims,
                 batch_size=config.reconstruction_batch_size,
                 device=device,
             )
-            if use_selection_cost and (
-                epoch + 1 >= config.df_selection_warmup_epochs
+            if (
+                use_selection_cost
+                and not config.freeze_selection_state
+                and epoch + 1 >= config.df_selection_warmup_epochs
             ):
                 next_cost = build_df_selection_cost(
                     df_ratio=df_ratio,
@@ -704,8 +1201,10 @@ def train_retrieval_sae(
                     next_cost_tensor,
                     alpha=1.0 - config.df_selection_momentum,
                 )
-            if use_selection_mask and (
-                epoch + 1 >= config.df_selection_warmup_epochs
+            if (
+                use_selection_mask
+                and not config.freeze_selection_state
+                and epoch + 1 >= config.df_selection_warmup_epochs
             ):
                 next_blocked = torch.from_numpy(
                     df_ratio >= config.df_selection_mask_ratio,
@@ -732,6 +1231,8 @@ def train_retrieval_sae(
             'epoch': epoch + 1,
             'loss': statistics.fmean(losses),
             'contrastive_loss': statistics.fmean(contrastive_losses),
+            'listwise_loss': statistics.fmean(listwise_losses),
+            'query_teacher_loss': statistics.fmean(query_teacher_losses),
             'reconstruction_loss': statistics.fmean(
                 reconstruction_losses
             ),
@@ -756,6 +1257,8 @@ def train_retrieval_sae(
         print(
             f"epoch={epoch + 1} loss={epoch_metrics[-1]['loss']:.6f} "
             f"contrast={epoch_metrics[-1]['contrastive_loss']:.6f} "
+            f"listwise={epoch_metrics[-1]['listwise_loss']:.6f} "
+            f"query_teacher={epoch_metrics[-1]['query_teacher_loss']:.6f} "
             f"recon={epoch_metrics[-1]['reconstruction_loss']:.6f} "
             f"load={epoch_metrics[-1]['load_balance_loss']:.6f} "
             f"fanout={epoch_metrics[-1]['fanout_loss']:.6f}",
@@ -779,6 +1282,7 @@ def train_retrieval_sae(
             if use_selection_control
             else None
         ),
+        query_encoder=query_encoder,
     )
     if use_selection_control:
         np.save(output_dir / 'selection_cost.npy', final_selection_cost)
@@ -800,8 +1304,14 @@ def train_retrieval_sae(
         'config': asdict(config),
         'positive_pairs': len(pairs),
         'qrel_pairs': len(qrel_pairs),
+        'pseudo_query_pairs': len(pseudo_pairs),
         'teacher_pairs': len(teacher_pairs),
         'teacher_doc_neighbors': teacher_doc_neighbors,
+        'query_teacher': {
+            'enabled': use_query_teacher,
+            'top_k': config.query_teacher_top_k,
+            'sample_k': config.query_teacher_sample_k,
+        },
         'train_queries': len(train_query_indices),
         'epochs': epoch_metrics,
         'elapsed_seconds': time.perf_counter() - started,
@@ -874,10 +1384,38 @@ def split_qrels(
     return qrels_from_queries(filter_records(queries, indices))
 
 
+def load_query_encoder(
+    model_dir: Path,
+    *,
+    config: RetrievalTrainConfig,
+    device: str,
+) -> nn.Linear | None:
+    payload = torch.load(
+        model_dir / 'sae.pt',
+        map_location=torch.device(device),
+        weights_only=False,
+    )
+    state = payload.get('query_encoder_state_dict')
+    if state is None:
+        return None
+    query_encoder = nn.Linear(
+        config.input_dim,
+        config.latent_dims,
+    ).to(device)
+    query_encoder.load_state_dict(state)
+    query_encoder.eval()
+    return query_encoder
+
+
 def main() -> int:
     args = parse_args()
     documents = load_embedding_records(args.documents)
     queries = load_embedding_records(args.queries)
+    pseudo_queries = (
+        load_embedding_records(args.pseudo_queries)
+        if args.pseudo_queries
+        else []
+    )
     train_indices, test_indices = split_queries(
         queries,
         train_fraction=args.train_fraction,
@@ -888,12 +1426,25 @@ def main() -> int:
         input_dim=input_dim,
         latent_dims=args.latent_dims,
         active_dims=args.active_dims,
+        query_active_dims=args.query_active_dims,
+        separate_query_encoder=args.separate_query_encoder,
+        init_model_dir=str(args.init_model_dir or ''),
+        freeze_document_model=args.freeze_document_model,
+        freeze_selection_state=args.freeze_selection_state,
         normalize='l2',
         epochs=args.epochs,
         batch_size=args.batch_size,
         reconstruction_batch_size=args.reconstruction_batch_size,
         learning_rate=args.learning_rate,
         contrastive_weight=args.contrastive_weight,
+        listwise_weight=args.listwise_weight,
+        listwise_temperature=args.listwise_temperature,
+        listwise_query_only=args.listwise_query_only,
+        query_teacher_weight=args.query_teacher_weight,
+        query_teacher_top_k=args.query_teacher_top_k,
+        query_teacher_sample_k=args.query_teacher_sample_k,
+        query_teacher_temperature=args.query_teacher_temperature,
+        query_teacher_query_only=args.query_teacher_query_only,
         reconstruction_weight=args.reconstruction_weight,
         activation_l1_weight=args.activation_l1_weight,
         load_balance_weight=args.load_balance_weight,
@@ -913,6 +1464,7 @@ def main() -> int:
     train_metrics = train_retrieval_sae(
         documents=documents,
         queries=queries,
+        pseudo_queries=pseudo_queries,
         config=config,
         train_query_indices=set(train_indices),
         teacher_doc_neighbors=args.teacher_doc_neighbors,
@@ -923,6 +1475,11 @@ def main() -> int:
     from research_sae_common import load_sae_model
 
     model = load_sae_model(args.output_dir / 'model', device=args.device)
+    query_encoder = load_query_encoder(
+        args.output_dir / 'model',
+        config=config,
+        device=args.device,
+    )
     selection_cost = None
     selection_cost_path = args.output_dir / 'selection_cost.npy'
     if selection_cost_path.exists():
@@ -942,6 +1499,8 @@ def main() -> int:
         normalize='l2',
         selection_cost=selection_cost,
         selection_blocked=selection_blocked,
+        active_dims=args.active_dims,
+        encoder=None,
         device=args.device,
     )
     query_latents = encode_latents_with_selection_cost(
@@ -951,6 +1510,12 @@ def main() -> int:
         normalize='l2',
         selection_cost=selection_cost,
         selection_blocked=selection_blocked,
+        active_dims=(
+            args.query_active_dims
+            if args.query_active_dims > 0
+            else args.active_dims
+        ),
+        encoder=query_encoder,
         device=args.device,
     )
     write_latent_records(args.output_dir / 'doc_latents.jsonl', doc_latents)

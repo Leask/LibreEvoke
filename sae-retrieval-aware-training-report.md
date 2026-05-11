@@ -370,6 +370,162 @@ candidate coverage. It can encourage alternative broad dimensions, so the next
 phase needs either query/document asymmetry or listwise dense-teacher
 distillation with an explicit candidate-budget term.
 
+## Asymmetric Query Encoder and In-Batch Listwise Distillation
+
+This phase tests whether query/document asymmetry can separate two jobs:
+
+```text
+document encoder: keep sparse impact selectivity
+query encoder: learn dense-teacher semantic matching
+```
+
+I added:
+
+- `query_active_dims`: query-side top-k can be smaller than document top-k.
+- `listwise_weight`: in-batch dense-teacher distribution distillation.
+- `separate_query_encoder`: optional query-only encoder head over the same
+  latent space.
+- `listwise_query_only`: detach document scores for the listwise loss when
+  using the separate query head.
+
+Command shape:
+
+```bash
+python3 scripts/research_sae_retrieval_train.py \
+  --documents /tmp/psql_bm25s_sae_quality_matrix/scidocs/documents.jsonl \
+  --queries /tmp/psql_bm25s_sae_quality_matrix/scidocs/queries.jsonl \
+  --output-dir /tmp/psql_bm25s_sae_retrieval_train_scidocs_768_a64_q32_sepq_listwise05_dfcost10_mask999 \
+  --latent-dims 8192 \
+  --active-dims 64 \
+  --query-active-dims 32 \
+  --separate-query-encoder \
+  --teacher-doc-neighbors 5 \
+  --listwise-weight 0.5 \
+  --listwise-query-only \
+  --df-selection-weight 0.10 \
+  --df-selection-mask-ratio 0.999 \
+  --epochs 20 \
+  --batch-size 128 \
+  --device mps
+```
+
+Result summary:
+
+| Variant | Test R@100 | Test MRR@20 | All R@100 | All MRR@20 | Query dims | Doc dims | Max DF ratio | SAE candidates | SAE postings touched |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `dfcost10_mask999` | `0.7133` | `0.4553` | `0.9120` | `0.8053` | `26.53` | `16.20` | `0.1785` | `1023.1` | `1958.6` |
+| `shared_q32_lw05` | `0.7467` | `0.5597` | `0.9160` | `0.8271` | `32.00` | `63.34` | `0.9455` | `1990.8` | `10402.3` |
+| `shared_q32_lw05_l1e3` | `0.7200` | `0.5081` | `0.9140` | `0.7937` | `32.00` | `63.58` | `0.8795` | `1987.9` | `11110.2` |
+| `sepq_q32_lw05` | `0.6317` | `0.4086` | `0.8875` | `0.7876` | `32.00` | `12.77` | `0.0855` | `521.6` | `680.6` |
+| `sepq_q64_lw05` | `0.6517` | `0.4251` | `0.8935` | `0.8109` | `64.00` | `14.60` | `0.0995` | `979.8` | `1610.4` |
+
+Bound simulation:
+
+| Variant | Best opened docs | Bound Recall@20 | Bound MRR@20 |
+| --- | ---: | ---: | ---: |
+| `dfcost10_mask999` | `0.561` | `0.7240` | `0.7729` |
+| `shared_q32_lw05` | `0.842` | `0.6445` | `0.7587` |
+| `shared_q32_lw05_l1e3` | `0.831` | `0.6405` | `0.7799` |
+| `sepq_q32_lw05` | `0.463` | `0.7595` | `0.7686` |
+| `sepq_q64_lw05` | `0.708` | `0.7275` | `0.7874` |
+
+Interpretation:
+
+```text
+shared query/document listwise improves held-out quality.
+shared listwise destroys document-side selectivity.
+higher activation L1 does not fix shared-listwise fanout.
+separate query encoder preserves document selectivity.
+separate query encoder currently underfits held-out query recall.
+```
+
+The key positive signal is the shared `q32 + listwise0.5` quality result:
+test Recall@100 reaches `0.7467` and test MRR@20 reaches `0.5597`. That is the
+best held-out ranking signal so far.
+
+The key systems signal is the separate-query result: document max DF ratio can
+drop below `0.10`, and SAE candidates can drop to about `522/2000`. This is the
+first result with genuinely good sparse-engine fanout, but query recall is not
+good enough yet.
+
+So the next training target is now sharper:
+
+```text
+keep separate document selectivity
+improve separate query-head generalization
+```
+
+The likely next move is not more L1. It should be a better query-head teacher:
+precompute dense top-k teacher lists for each train anchor and train the query
+head against real teacher neighborhoods, not only in-batch negatives.
+
+## Snowflake Query-Prefix Follow-Up
+
+Snowflake Arctic Embed uses asymmetric input formatting: query embeddings are
+produced with the `query: ` prefix, while indexed document embeddings are not.
+The local BEIR export path already does this correctly. The training problem is
+therefore not data export correctness; it is whether the sparse encoder should
+share one encoder for both distributions.
+
+This round added three prototype controls:
+
+- separate query-active top-k and query encoder state saved in `sae.pt`;
+- dense top-k query-teacher distillation for query-side sparse scores;
+- optional query-prefixed pseudo-query records generated from document text.
+
+It also fixed an important training-path distinction: when
+`separate_query_encoder` is enabled, document-document teacher anchors should
+use the document encoder, not the query encoder. The earlier behavior mixed
+document embeddings into the query head and produced optimistic but muddy
+signals.
+
+Command shape for pseudo-query generation:
+
+```bash
+python3 scripts/research_sae_make_pseudo_queries.py \
+  --documents /tmp/psql_bm25s_sae_quality_matrix/scidocs/documents.jsonl \
+  --output /tmp/psql_bm25s_sae_quality_matrix/scidocs/pseudo_queries.jsonl \
+  --embedding-dim 768 \
+  --batch-size 32
+```
+
+Result summary:
+
+| Variant | Test R@100 | Test MRR@20 | All R@100 | Query dims | Doc dims | Max DF ratio |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `dfcost10_mask999` | `0.7133` | `0.4553` | `0.9120` | `26.53` | `16.20` | `0.1785` |
+| `fixed_anchor_q32_lw05` | `0.3033` | `0.0246` | `0.7870` | `20.87` | `22.77` | `0.6525` |
+| `fixed_anchor_q64_lw05` | `0.3017` | `0.0668` | `0.7905` | `40.56` | `23.57` | `0.2985` |
+| `freezedoc_q32_teacher_e5` | `0.6733` | `0.4524` | `0.9000` | `29.15` | `16.20` | `0.1785` |
+| `pseudo_q32_lw05` | `0.7133` | `0.4164` | `0.9140` | `22.30` | `24.43` | `0.6850` |
+| `pseudo_q64_lw05` | `0.6783` | `0.4898` | `0.9035` | `26.55` | `23.92` | `0.7885` |
+| `freezedoc_pseudo200_q32_e5` | `0.6733` | `0.4138` | `0.8955` | `31.94` | `16.20` | `0.1785` |
+| `freezedoc_pseudo500_q32_e5` | `0.6467` | `0.4100` | `0.8815` | `32.00` | `16.20` | `0.1785` |
+
+The fixed-anchor correction is the clean semantic model, but it exposes a data
+scarcity problem: there are only 70 train queries in this SciDocs split, so the
+query head underfits badly when it is no longer trained on document anchors.
+
+Naive pseudo-query self-pairs are also not sufficient. They calibrate the
+query-prefix distribution but overweight the task "query-prefixed document text
+finds itself", which is narrower than real retrieval. With an unfrozen document
+encoder, pseudo-query training recovers Recall@100 but destroys document-side
+selectivity. With a frozen document encoder, selectivity is preserved but
+held-out Recall@100 drops.
+
+The useful positive signal is narrower:
+
+```text
+fixed document SAE + small query head can preserve document fanout
+dense top-k query-teacher improves query-head MRR without moving doc postings
+query-active dims can be reduced, but not enough to create a quality win
+```
+
+The next useful training target should be dense-neighborhood distillation, not
+self-pair pseudo-query training. For each real or synthetic query anchor, train
+against a teacher distribution over multiple dense-nearest documents and add an
+explicit candidate-budget penalty on selected query dimensions.
+
 ## Current Interpretation
 
 This phase gives a clearer split:
@@ -382,6 +538,10 @@ DF-aware selection cost can reduce postings.
 hard DF masking can reduce candidate coverage, but needs better training.
 fanout loss improves recall in some settings, but is not a complete
 selectivity control.
+shared listwise improves quality but breaks document fanout.
+separate query encoder fixes fanout but needs stronger query-head teaching.
+Snowflake query/document asymmetry is real, but naive pseudo self-pairs do not
+solve query-head generalization.
 ```
 
 The next improvement should not be another fusion-weight sweep. The remaining
