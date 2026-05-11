@@ -229,6 +229,147 @@ MRR@20: 0.7853
 So retrieval-aware training improves quality, but it still does not create a
 fast index. The physical scan still opens most of the corpus.
 
+## DF-Aware Selection Training
+
+The next phase adds a selection-time document-frequency control to the same
+top-k SAE structure.
+
+The important distinction is that the DF cost changes which latents enter the
+top-k set, but it does not rewrite the selected activation weights. This keeps
+retrieval scores comparable while making high-fanout dimensions less likely to
+occupy sparse slots.
+
+Two controls were added:
+
+- `df_selection_weight`: subtracts an EMA document-frequency cost before top-k
+  selection.
+- `df_selection_mask_ratio`: optionally hard-masks near-global dimensions after
+  warmup, forcing the encoder to fill the top-k slots with alternate latents.
+
+Command shape:
+
+```bash
+python3 scripts/research_sae_retrieval_train.py \
+  --documents /tmp/psql_bm25s_sae_quality_matrix/scidocs/documents.jsonl \
+  --queries /tmp/psql_bm25s_sae_quality_matrix/scidocs/queries.jsonl \
+  --output-dir /tmp/psql_bm25s_sae_retrieval_train_scidocs_768_a64_teacher5_dfcost10_mask999 \
+  --latent-dims 8192 \
+  --active-dims 64 \
+  --teacher-doc-neighbors 5 \
+  --load-balance-weight 0.2 \
+  --df-selection-weight 0.10 \
+  --df-selection-mask-ratio 0.999 \
+  --epochs 20 \
+  --batch-size 128 \
+  --train-fraction 0.7 \
+  --device mps
+```
+
+Result summary:
+
+| Variant | Test Recall@100 | Test MRR@20 | All Recall@100 | All MRR@20 | Mean active dims | Max DF ratio | SAE postings |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `dfcost05` | `0.7333` | `0.4725` | `0.9200` | `0.8251` | `26.03` | `1.0000` | `52064` |
+| `dfcost10` | `0.7267` | `0.4909` | `0.9140` | `0.8089` | `15.05` | `1.0000` | `30090` |
+| `dfcost05_mask999` | `0.7267` | `0.4811` | `0.9180` | `0.8193` | `28.82` | `0.5435` | `57643` |
+| `dfcost10_mask999` | `0.7133` | `0.4553` | `0.9120` | `0.8053` | `16.20` | `0.1785` | `32408` |
+
+Dense-replacement and bound simulation:
+
+| Variant | Best fixed BM25+SAE Recall@100 | Best fixed MRR@20 | Mean SAE candidates | Mean SAE postings touched | Best bound opened docs | Bound Recall@20 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `dfcost05` | `0.9200` | `0.7967` | `2000.0` | `7709.7` | `0.760` | `0.6520` |
+| `dfcost10` | `0.9240` | `0.7609` | `2000.0` | `3514.2` | `0.575` | `0.6705` |
+| `dfcost05_mask999` | `0.9200` | `0.7852` | `1952.9` | `9148.7` | `0.784` | `0.6580` |
+| `dfcost10_mask999` | `0.9180` | `0.7729` | `1023.1` | `1958.6` | `0.561` | `0.7240` |
+
+Interpretation:
+
+```text
+dfcost05 is the quality-favoring point.
+dfcost10 is the best postings-reduction point without hard masking.
+dfcost10_mask999 is the first strong index-selectivity signal.
+```
+
+`dfcost10_mask999` is especially important because it cuts mean SAE candidates
+from the full corpus to about half of the corpus while preserving better
+all-query Recall@100 than dense. It does pay a held-out quality cost on this
+small split, so it should be treated as an efficiency-first research branch,
+not the final model.
+
+## Expected-Postings Fanout Loss
+
+The next training step adds a differentiable fanout regularizer:
+
+```text
+mean(selected activation mass * normalized document-frequency cost)
+```
+
+This is different from selection cost. Selection cost changes top-k membership
+directly. Fanout loss keeps the selected top-k path, but pushes high-DF
+selected activations down through gradient updates. The goal is to make high
+fanout latents less attractive without relying only on hard masks.
+
+Command shape:
+
+```bash
+python3 scripts/research_sae_retrieval_train.py \
+  --documents /tmp/psql_bm25s_sae_quality_matrix/scidocs/documents.jsonl \
+  --queries /tmp/psql_bm25s_sae_quality_matrix/scidocs/queries.jsonl \
+  --output-dir /tmp/psql_bm25s_sae_retrieval_train_scidocs_768_a64_teacher5_dfcost10_fanout10_mask999 \
+  --latent-dims 8192 \
+  --active-dims 64 \
+  --teacher-doc-neighbors 5 \
+  --load-balance-weight 0.2 \
+  --df-selection-weight 0.10 \
+  --df-selection-mask-ratio 0.999 \
+  --fanout-loss-weight 0.10 \
+  --epochs 20 \
+  --batch-size 128 \
+  --train-fraction 0.7 \
+  --device mps
+```
+
+Result summary:
+
+| Variant | Test R@100 | Test MRR@20 | All R@100 | All MRR@20 | Max DF ratio | Mean DF ratio | SAE candidates | SAE postings touched |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `dfcost10_mask999` | `0.7133` | `0.4553` | `0.9120` | `0.8053` | `0.1785` | `0.0163` | `1023.1` | `1958.6` |
+| `dfcost10_fanout05_mask999` | `0.7067` | `0.5087` | `0.9120` | `0.8013` | `0.3165` | `0.0153` | `1118.3` | `2164.5` |
+| `dfcost10_fanout10_mask999` | `0.7467` | `0.4577` | `0.9220` | `0.7881` | `0.9475` | `0.0162` | `1905.1` | `3737.8` |
+| `dfcost10_fanout10_mask90` | `0.7067` | `0.4749` | `0.9075` | `0.8008` | `0.3935` | `0.0159` | `1111.5` | `2244.3` |
+| `dfcost05_fanout10_mask999` | `0.7400` | `0.4606` | `0.9200` | `0.8232` | `0.3145` | `0.0259` | `1864.6` | `7468.9` |
+
+Bound simulation summary:
+
+| Variant | Best opened docs | Bound Recall@20 | Bound MRR@20 |
+| --- | ---: | ---: | ---: |
+| `dfcost10_mask999` | `0.561` | `0.7240` | `0.7729` |
+| `dfcost10_fanout05_mask999` | `0.551` | `0.7190` | `0.7668` |
+| `dfcost10_fanout10_mask999` | `0.548` | `0.6755` | `0.7531` |
+| `dfcost10_fanout10_mask90` | `0.547` | `0.7235` | `0.8003` |
+| `dfcost05_fanout10_mask999` | `0.759` | `0.6620` | `0.7636` |
+
+Interpretation:
+
+```text
+fanout loss can improve held-out Recall@100.
+fanout loss does not reliably improve physical selectivity.
+lower mask thresholds reduce DF but can damage held-out recall.
+dfcost10_mask999 remains the best efficiency baseline.
+dfcost05_fanout10_mask999 is the best quality/selectivity compromise so far.
+```
+
+The most interesting positive result is `dfcost05_fanout10_mask999`: it keeps
+test Recall@100 at `0.7400`, keeps all-query Recall@100 at `0.9200`, and
+reduces max DF ratio from `1.0` to `0.3145`. The cost is that candidate
+coverage remains high, so it is not enough for a fast native sparse index.
+
+The negative result is also useful: simply adding fanout loss does not solve
+candidate coverage. It can encourage alternative broad dimensions, so the next
+phase needs either query/document asymmetry or listwise dense-teacher
+distillation with an explicit candidate-budget term.
+
 ## Current Interpretation
 
 This phase gives a clearer split:
@@ -236,22 +377,25 @@ This phase gives a clearer split:
 ```text
 dense-teacher retrieval training helps recall generalization.
 top-k SAE still learns broad semantic dimensions.
-broad dimensions break sparse-index selectivity.
+soft balancing alone does not create index selectivity.
+DF-aware selection cost can reduce postings.
+hard DF masking can reduce candidate coverage, but needs better training.
+fanout loss improves recall in some settings, but is not a complete
+selectivity control.
 ```
 
-The next improvement should not be another fusion-weight sweep.
+The next improvement should not be another fusion-weight sweep. The remaining
+problem is representation learning plus physical-index co-design.
 
-The next improvement should target selected-latent selectivity directly.
+The next improvement should make selective latents retrieval-aware instead of
+only suppressing broad latents after they appear.
 
 ## Concrete Next Ideas
 
-1. Differentiable DF-aware top-k training
+1. Retrieval-aware selective-latent training
 
-The current load-balance penalty sees activation mass, but it does not directly
-penalize hard dimension selection frequency. A better route is to add a
-straight-through or soft-top-k surrogate where each latent gets a running
-document-frequency estimate and high-DF dimensions are penalized before top-k
-selection.
+The DF-cost prototype is still a heuristic. A stronger version should train
+selectivity directly:
 
 Target:
 
@@ -259,6 +403,14 @@ Target:
 held-out Recall@100 >= dense
 max_df_ratio << 1.0
 mean candidate coverage below 0.3
+```
+
+The useful loss should combine:
+
+```text
+retrieval score margin
+- lambda * expected postings fanout
++ reconstruction stability
 ```
 
 2. Query/document asymmetric encoder
