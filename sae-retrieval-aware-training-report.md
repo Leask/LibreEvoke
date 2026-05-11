@@ -701,6 +701,82 @@ normalized DF is a crude proxy; the next version should estimate incremental
 candidate openings conditioned on already selected query dimensions.
 ```
 
+## Fixed-Recipe Generalization Matrix
+
+SciDocs-only tuning is not enough evidence for a general retrieval direction,
+so I added a fixed-recipe multi-dataset runner:
+
+```text
+scripts/research_sae_generalization_matrix.py
+```
+
+The runner applies the same recipe to sampled BEIR-style datasets:
+
+```text
+scifact, scidocs, nfcorpus, arguana, fiqa
+```
+
+This is stronger than judging only on SciDocs, but it is still not true
+zero-shot transfer. Each dataset gets its own document SAE baseline. The point
+of the matrix is to test whether the same training and query-budget ideas move
+quality and physical cost in a consistent direction.
+
+Aggregate result:
+
+| Variant | Direct test R@100 | Direct test MRR@20 | Unified R@100 | Unified MRR@20 | SAE candidates | SAE postings |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `baseline_dcost10_mask999` | `0.7898` | `0.4928` | `0.9291` | `0.7642` | `1313.1` | `3146.6` |
+| `q16_real_teacher` | `0.7621` | `0.4513` | `0.9028` | `0.7299` | `981.7` | `1714.1` |
+| `q32_pseudo_frac10` | `0.7613` | `0.4449` | `0.8971` | `0.7148` | `1110.9` | `2317.0` |
+| `q32_qsel010` | `0.7386` | `0.4228` | `0.8875` | `0.7146` | `901.7` | `1695.6` |
+| `q64_pseudo_frac10` | `0.7686` | `0.4727` | `0.8991` | `0.7208` | `1176.0` | `2603.9` |
+| `q64_qsel010` | `0.7508` | `0.4387` | `0.8941` | `0.7197` | `978.3` | `1907.8` |
+
+Interpretation:
+
+```text
+the baseline document SAE remains the best aggregate quality point.
+q16_real_teacher is the best simple cost-reduction point.
+q32/q64 pseudo-query teacher variants do not generalize enough.
+q32/q64 query-selection cost has real physical effect.
+the current normalized-DF query cost is too blunt and loses quality.
+```
+
+Compared with the baseline, `q16_real_teacher` reduces mean SAE postings by
+about `46%`, but loses `0.0263` unified Recall@100 and `0.0343` unified
+MRR@20. `q32_qsel010` has slightly better cost than q16, but the quality loss
+is larger. This means the selection-time query budget is a real systems lever,
+but the current cost signal is not the final one.
+
+Dataset-level behavior is also important:
+
+- SciFact is saturated: most variants keep unified Recall@100 at `1.0000`, so
+  it is not discriminative enough for this question.
+- SciDocs confirms the earlier local signal: qsel can reduce postings while
+  keeping unified Recall@100 close to baseline.
+- NFCorpus is the hard failure case: query-budget variants cut candidates
+  aggressively, but lose too much recall.
+- Arguana keeps unified Recall@100 saturated, but pseudo-query teacher loss is
+  high and direct MRR weakens.
+- FiQA shows q64 pseudo-query training can improve direct R@100/MRR, but it
+  increases postings and does not create a better unified-index point.
+
+The resulting direction is clear: do not continue by simply tuning
+`query_active_dims`, pseudo fraction, or normalized DF weight. The next useful
+step is an incremental candidate-budget gate:
+
+```text
+query latent selection score =
+    semantic activation
+    - lambda * estimated incremental candidate openings
+    - mu * normalized document-frequency cost
+```
+
+That gate should estimate the marginal postings opened by each candidate query
+latent conditioned on the latents already selected. The current qsel penalty
+only knows whether a latent is globally common; it does not know whether it
+adds new candidates for this query.
+
 ## Current Interpretation
 
 This phase gives a clearer split:
@@ -720,7 +796,7 @@ solve query-head generalization.
 dense-neighborhood query distillation improves direct-ranking MRR, but current
 query fanout loss does not yet preserve unified-index cost.
 selection-time query budget can preserve unified-index cost, but normalized DF
-alone is too blunt and hurts direct-ranking quality.
+alone is too blunt and hurts direct-ranking quality across datasets.
 ```
 
 The next improvement should not be another fusion-weight sweep. The remaining
