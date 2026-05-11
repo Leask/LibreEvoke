@@ -51,3 +51,34 @@ One harness limitation remains visible: source-aware pressure checks rebuild
 the fixture segment per query, so wall-clock time is dominated by setup rather
 than query execution. Future benchmark automation should add a reusable
 per-case segment mode before running broader q0-q24 sweeps.
+
+## VU4 Follow-Up
+
+The next pass promoted the existing active-gather prototype into the explicit
+`BM25VU4` direction and added the missing validation surface:
+
+- Python segment-format tests now exercise `BM25VU4` roundtrip and active-row
+  projection.
+- Source-union benchmark JSON now carries
+  `tail_vector_upper_active_gather_metadata`, including active record count and
+  active-row ratio.
+- The pressure summary now records active-gather bytes, records, and ratio.
+
+Focused results:
+
+| Case | Query set | Exact | Full oracle | Mean ms | Mean VU4 records | Mean active ratio | Mean map reads | Mean record reads |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Quora5k | q0-q2, repeat 2 | yes | yes | 2.222 | 2247.667 | 0.450 | 0.000 | 1.333 |
+| SciDocs10k-trunc1536 | q5/q11/q14 | yes | yes | 3.242 | 9775.000 | 0.978 | 0.000 | 1.667 |
+
+Artifacts:
+
+- `docs/performance/data/diagnostics/bm25v-vu4-quora-tail-vector-upper-20260511.json`
+- `docs/performance/data/diagnostics/bm25v-vu4-scidocs-tail-vector-upper-20260511.json`
+
+The structural result is stronger than the single-run latency signal: VU4
+removes row-to-slot map reads and reduces sparse VU3 record-page fanout to
+about one or two record reads for these focused query sets. SciDocs still has a
+high active-row ratio, so the next design gate is whether VU4 can remain small
+on broader q0-q24 workloads or whether it needs a stricter per-query compact
+proof source.

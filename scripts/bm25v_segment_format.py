@@ -5569,6 +5569,7 @@ def read_tail_vector_upper_active_gather_metadata_summary_from_blob(
         max_error = max(max_error, row.error)
         if len(rows_sample) < 8:
             item = row.to_dict()
+            item['vector_upper'] = row.error
             item['slot'] = slot
             rows_sample.append(item)
 
@@ -5589,6 +5590,47 @@ def read_tail_vector_upper_active_gather_metadata_summary_from_blob(
     payload['max_error'] = max_error
     payload['rows_sample'] = rows_sample
     return payload
+
+
+def read_tail_vector_upper_active_gather_rows_from_blob(
+    data: bytes,
+    offset: int,
+    byte_size: int,
+    base_records: int,
+    dimensions: int,
+    slots: list[int] | tuple[int, ...],
+) -> dict[str, Any]:
+    header = validate_tail_vector_upper_active_gather_metadata_blob(
+        data,
+        offset,
+        byte_size,
+        base_records,
+        dimensions,
+    )
+    requested_slots = [int(slot) for slot in slots]
+    rows: list[dict[str, int | float | str]] = []
+    records_start = offset + header.records_offset
+    for slot in requested_slots:
+        if slot < 0 or slot >= header.record_count:
+            raise ValueError(
+                'tail vector-upper active gather slot is out of range'
+            )
+        row = unpack_tail_vector_upper_row(
+            data,
+            records_start + slot * header.row_record_bytes,
+            header.code_bytes_per_record,
+        )
+        item = row.to_dict()
+        item['slot'] = slot
+        item['vector_upper'] = row.error
+        rows.append(item)
+    return {
+        'format': 'bm25v_tail_vector_upper_active_gather_projection_v1',
+        'requested_slots': requested_slots,
+        'record_count': len(rows),
+        'projection_payload_bytes': len(rows) * header.row_record_bytes,
+        'rows': rows,
+    }
 
 
 def read_tail_vector_upper_gather_rows_from_blob(

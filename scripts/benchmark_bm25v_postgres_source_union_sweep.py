@@ -188,6 +188,15 @@ def load_source_union(result_path: Path) -> dict[str, Any]:
         'tail_aware_proof_metadata': (
             source_union.get('tail_aware_proof_metadata') or {}
         ),
+        'tail_vector_upper_metadata': (
+            source_union.get('tail_vector_upper_metadata') or {}
+        ),
+        'tail_vector_upper_gather_metadata': (
+            source_union.get('tail_vector_upper_gather_metadata') or {}
+        ),
+        'tail_vector_upper_active_gather_metadata': (
+            source_union.get('tail_vector_upper_active_gather_metadata') or {}
+        ),
         'field_term_block_stream_query_metadata': (
             source_union.get('field_term_block_stream_query_metadata') or {}
         ),
@@ -838,6 +847,26 @@ def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
         'mean_tail_compact_metadata_bytes_per_block_ref': metric_mean(
             results,
             ('tail_compact_metadata', 'bytes_per_block_ref'),
+        ),
+        'mean_tail_vector_upper_metadata_bytes': metric_mean(
+            results,
+            ('tail_vector_upper_metadata', 'bytes'),
+        ),
+        'mean_tail_vector_upper_gather_metadata_bytes': metric_mean(
+            results,
+            ('tail_vector_upper_gather_metadata', 'bytes'),
+        ),
+        'mean_tail_vector_upper_active_gather_metadata_bytes': metric_mean(
+            results,
+            ('tail_vector_upper_active_gather_metadata', 'bytes'),
+        ),
+        'mean_tail_vector_upper_active_gather_record_count': metric_mean(
+            results,
+            ('tail_vector_upper_active_gather_metadata', 'record_count'),
+        ),
+        'mean_tail_vector_upper_active_gather_active_row_ratio': metric_mean(
+            results,
+            ('tail_vector_upper_active_gather_metadata', 'active_row_ratio'),
         ),
         'mean_field_term_block_stream_query_metadata_bytes': metric_mean(
             results,

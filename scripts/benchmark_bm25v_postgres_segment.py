@@ -3799,6 +3799,9 @@ def run_sql(
     tail_vector_upper_gather_summary = shard_forest_summary.get(
         'tail_vector_upper_gather_metadata'
     )
+    tail_vector_upper_active_gather_summary = shard_forest_summary.get(
+        'tail_vector_upper_active_gather_metadata'
+    )
     field_term_block_query_summary = (
         (shard_forest_summary.get('layout_metadata') or {}).get(
             'field_term_block_query_metadata'
@@ -4553,6 +4556,9 @@ def run_sql(
             'tail_vector_upper_metadata': tail_vector_upper_summary,
             'tail_vector_upper_gather_metadata': (
                 tail_vector_upper_gather_summary
+            ),
+            'tail_vector_upper_active_gather_metadata': (
+                tail_vector_upper_active_gather_summary
             ),
             'field_term_block_stream_query_metadata': (
                 field_term_block_stream_query_summary

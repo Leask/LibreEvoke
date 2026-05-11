@@ -2298,6 +2298,14 @@ Recommended deliverables:
      records medium Quora5k plus SciDocs10k exactness checks. The benchmark
      artifacts are stored under
      `docs/performance/data/diagnostics/bm25v-next5-*20260511.json`.
+157. BM25VU4 active-gather follow-up:
+     the same report now includes the VU4 follow-up. The source-union output
+     exposes active-gather metadata and the pressure summary records active
+     records/ratio. Focused Quora5k q0-q2 repeat `2` and
+     SciDocs10k-trunc1536 q5/q11/q14 both stayed exact/full-oracle exact.
+     Structural read metrics are the main signal: VU4 used `0` map reads and
+     about `1.33` to `1.67` record reads on the focused sets, replacing the
+     sparse VU3 fanout path with direct active compact records.
 
 The first benchmark should prove:
 

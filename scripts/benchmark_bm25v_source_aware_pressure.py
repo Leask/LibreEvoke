@@ -190,6 +190,17 @@ def compact_case_output(path: Path) -> dict[str, Any]:
         'mean_stream_rows': (
             summary.get('mean_field_term_block_stream_c_rows')
         ),
+        'mean_tail_vector_upper_active_gather_bytes': (
+            summary.get('mean_tail_vector_upper_active_gather_metadata_bytes')
+        ),
+        'mean_tail_vector_upper_active_gather_records': (
+            summary.get('mean_tail_vector_upper_active_gather_record_count')
+        ),
+        'mean_tail_vector_upper_active_gather_ratio': (
+            summary.get(
+                'mean_tail_vector_upper_active_gather_active_row_ratio'
+            )
+        ),
         'mean_stream_decode_ms': (
             statistics.fmean(decode_values) if decode_values else None
         ),

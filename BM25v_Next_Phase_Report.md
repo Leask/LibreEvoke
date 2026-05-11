@@ -1368,3 +1368,15 @@ Next:
     branch is back on the bm25v mainline after the merge, but it does not alter
     the direction: remaining useful work is compact proof or field/term-aware
     physical storage for record-page fanout reduction.
+32. Promote the active-gather prototype into the explicit `BM25VU4` direction.
+    The follow-up is appended to
+    `docs/performance/reports/bm25v-next5-postmerge-exploration-20260511.md`.
+    Python segment-format tests now validate active-gather roundtrip and row
+    projection, and source-union benchmark output now exposes
+    `tail_vector_upper_active_gather_metadata`. Focused Quora5k q0-q2 repeat
+    `2` stayed exact/full-oracle exact with mean record reads `1.333` and no
+    map reads. Focused SciDocs10k-trunc1536 q5/q11/q14 stayed exact/full-oracle
+    exact with mean record reads `1.667` and no map reads. The latency numbers
+    are noisy on the developer host, but the structural page-read result
+    confirms VU4 is the right next compact/gather path to evaluate more
+    broadly.

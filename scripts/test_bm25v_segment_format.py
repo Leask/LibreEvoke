@@ -1184,6 +1184,38 @@ def test_tail_vector_upper_gather_rows_decode() -> None:
     )
 
 
+def test_tail_vector_upper_active_gather_rows_decode() -> None:
+    payload = small_tail_vector_upper_active_gather_blob()
+    projection = (
+        segment_format.read_tail_vector_upper_active_gather_rows_from_blob(
+            payload,
+            0,
+            len(payload),
+            base_records=3,
+            dimensions=3,
+            slots=[0, 1],
+        )
+    )
+
+    assert_true(
+        projection['format'] ==
+        'bm25v_tail_vector_upper_active_gather_projection_v1',
+        'active gather projection format',
+    )
+    assert_true(
+        projection['projection_payload_bytes'] == 32,
+        'active gather projection bytes',
+    )
+    assert_true(
+        [row['row_id'] for row in projection['rows']] == [2, 0],
+        'active gather projected row ids',
+    )
+    assert_true(
+        [row['vector_upper'] for row in projection['rows']] == [0.75, 0.5],
+        'active gather projected vector upper values',
+    )
+
+
 def test_vector_pq_metadata_arrays_decode() -> None:
     payload = small_vector_pq_blob()
     header, centroids, codes = (
@@ -1344,6 +1376,8 @@ def main() -> None:
     test_tail_aware_proof_rows_decode()
     test_tail_vector_upper_rows_decode()
     test_tail_vector_upper_gather_rows_decode()
+    test_segment_header_roundtrip_with_active_gather_metadata()
+    test_tail_vector_upper_active_gather_rows_decode()
     test_vector_pq_metadata_arrays_decode()
     test_vector_pq_metadata_rejects_bad_row_count()
     test_segment_header_roundtrip_with_shard_forest_without_layout()
