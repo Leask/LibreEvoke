@@ -94,6 +94,61 @@ loss =
 The qrel margin is important because dense teacher lists alone can optimize for
 teacher-neighborhood smoothness while weakening task-specific relevant hits.
 
+## Retention-Aware Candidate-Budget Training
+
+The next iteration adds an explicit retention teacher to the same training
+script. The retention teacher is the initial query encoder before training,
+run through the same candidate-budget gate. This is deliberately conservative:
+it tells the new query encoder to learn from dense teacher neighborhoods
+without forgetting the budget-gated SAE geometry that already works.
+
+Additional loss terms:
+
+```text
+loss =
+    dense_teacher_kl
+    + retention_weight * initial_budget_gated_score_kl
+    + qrel_margin_weight * qrel_positive_margin
+    + activation_l1_weight * activation_l1
+```
+
+SciDocs smoke and small grid:
+
+| Variant | All R@100 | All MRR@20 | Test R@100 | Test MRR@20 | Query dims |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| no retention, 2 epochs | `0.9080` | `0.7931` | `0.6933` | `0.4649` | `21.75` |
+| retention `10`, qrel `1` | `0.9060` | `0.7958` | `0.6867` | `0.4332` | `21.84` |
+| retention `50`, qrel `1` | `0.9100` | `0.8032` | `0.7000` | `0.4330` | `22.45` |
+| retention `50`, qrel `0` | `0.9100` | `0.8032` | `0.7000` | `0.4330` | `22.49` |
+| retention `100`, qrel `0` | `0.9060` | `0.8009` | `0.6867` | `0.4323` | `22.84` |
+
+`retention_weight=50` is the first useful point. The qrel margin did not help
+in this short SciDocs run, so the five-dataset matrix uses retention only.
+
+Five-dataset retention-only matrix:
+
+```text
+candidate_budget_weight: 0.010
+retention_weight: 50.0
+qrel_margin_weight: 0.0
+epochs: 2
+learning_rate: 2e-5
+teacher_sample_k: 32
+```
+
+| Dataset | Unified R@100 | Unified MRR@20 | SAE candidates | SAE postings |
+| --- | ---: | ---: | ---: | ---: |
+| `arguana` | `1.0000` | `0.5606` | `666.8` | `1192.8` |
+| `fiqa` | `0.9700` | `0.7605` | `1581.1` | `3907.5` |
+| `nfcorpus` | `0.7523` | `0.8570` | `1943.7` | `5152.5` |
+| `scidocs` | `0.9140` | `0.7765` | `856.6` | `1516.4` |
+| `scifact` | `1.0000` | `0.8726` | `856.8` | `1447.4` |
+| average | `0.9273` | `0.7654` | `1181.0` | `2643.3` |
+
+This is a better training-aware compromise than the first trained query
+encoder. It recovers most of the post-training gate ranking quality while
+keeping a meaningful postings reduction.
+
 ## Impact-Ordered Physical Simulation
 
 I compared the original baseline query latents against the post-training
@@ -105,6 +160,7 @@ Five-dataset aggregate:
 | --- | ---: | ---: | ---: | ---: | ---: |
 | baseline | `0.9262` | `0.7685` | `2786.0` | `0.889` | `0.609` |
 | candidate-budget `0.010` | `0.9252` | `0.7709` | `2605.2` | `0.893` | `0.580` |
+| retention `50`, 2 epochs | `0.9236` | `0.7672` | `2348.9` | `0.895` | `0.546` |
 
 Dataset summary for candidate-budget `0.010`:
 
@@ -130,18 +186,23 @@ postings touched while preserving average quality. The limitation is that the
 touch ratio stays near `0.89`, which is too high for the final native-index
 goal.
 
+Retention-aware training improves the postings count again, from `2605.2` to
+`2348.9`, but does not improve the touch ratio. That means it reduces query
+fanout, but the postings that remain are still not physically prunable enough.
+
 ## Current Direction
 
 The strongest current path is:
 
 ```text
 baseline document SAE
-+ post-training incremental query candidate-budget gate
-+ future retention-aware query distillation
++ post-training incremental query candidate-budget gate as the safest default
++ retention-aware query training as the cost-favoring candidate
 + future block/impact-max physical pruning
 ```
 
-Do not replace the current post-training gate with the trained query encoder
-yet. The next productive iteration is not another plain dense-teacher training
-run. It should explicitly preserve the original strong query geometry while
-learning cheaper query selections.
+Do not replace the current post-training gate as the default yet:
+`retention_weight=50` still gives up some Recall@100. It is now the best
+training-aware cost branch, so the next productive iteration should focus on
+physical pruning and retention-first curricula, not another plain dense-teacher
+training run.

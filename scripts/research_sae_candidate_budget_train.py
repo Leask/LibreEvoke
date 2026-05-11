@@ -29,7 +29,6 @@ from research_sae_candidate_budget_gate_eval import (
 from research_sae_common import (
     EmbeddingRecord,
     LatentRecord,
-    TopKSAE,
     compute_idf,
     ensure_dir,
     evaluate_rankings,
@@ -77,6 +76,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--teacher-top-k', type=int, default=100)
     parser.add_argument('--teacher-sample-k', type=int, default=64)
     parser.add_argument('--teacher-temperature', type=float, default=0.05)
+    parser.add_argument('--retention-weight', type=float, default=0.0)
+    parser.add_argument('--retention-temperature', type=float, default=0.05)
+    parser.add_argument('--qrel-margin-weight', type=float, default=0.0)
+    parser.add_argument('--qrel-margin', type=float, default=0.05)
     parser.add_argument('--pseudo-fraction', type=float, default=0.10)
     parser.add_argument('--activation-l1-weight', type=float, default=1.0e-5)
     parser.add_argument('--score-mode', default='normalized_idf_dot')
@@ -161,6 +164,15 @@ def build_doc_score_matrix(
     return matrix
 
 
+def clone_linear(layer: nn.Linear, *, device: str) -> nn.Linear:
+    clone = nn.Linear(layer.in_features, layer.out_features).to(device)
+    clone.load_state_dict(layer.state_dict())
+    clone.eval()
+    for parameter in clone.parameters():
+        parameter.requires_grad_(False)
+    return clone
+
+
 def candidate_budget_sparse(
     activations: torch.Tensor,
     *,
@@ -189,6 +201,91 @@ def candidate_budget_sparse(
         values = activations[row_index].gather(dim=0, index=index)
         sparse[row_index].scatter_(dim=0, index=index, src=values)
     return sparse
+
+
+def build_qrel_positive_indices(
+    *,
+    documents: Sequence[EmbeddingRecord],
+    queries: Sequence[EmbeddingRecord],
+    train_indices: Sequence[int],
+    teacher_anchor_count: int,
+) -> list[list[int]]:
+    doc_index = {
+        document.record_id: index
+        for index, document in enumerate(documents)
+    }
+    positives: list[list[int]] = []
+    for query_index in train_indices:
+        row = queries[query_index]
+        positives.append(
+            [
+                doc_index[doc_id]
+                for doc_id in row.relevant_ids or []
+                if doc_id in doc_index
+            ]
+        )
+    while len(positives) < teacher_anchor_count:
+        positives.append([])
+    return positives
+
+
+def qrel_margin_loss(
+    *,
+    sparse: torch.Tensor,
+    rows: torch.Tensor,
+    candidate_indices: torch.Tensor,
+    doc_score_tensor: torch.Tensor,
+    positives_by_teacher_row: Sequence[Sequence[int]],
+    margin: float,
+) -> torch.Tensor:
+    query_positions: list[int] = []
+    positive_indices: list[int] = []
+    negative_indices: list[int] = []
+
+    rows_cpu = rows.detach().cpu().tolist()
+    candidates_cpu = candidate_indices.detach().cpu().tolist()
+    for batch_position, teacher_row in enumerate(rows_cpu):
+        if teacher_row >= len(positives_by_teacher_row):
+            continue
+        positives = positives_by_teacher_row[teacher_row]
+        if not positives:
+            continue
+        positive_set = set(positives)
+        negatives = [
+            int(doc_index)
+            for doc_index in candidates_cpu[batch_position]
+            if int(doc_index) not in positive_set
+        ]
+        if not negatives:
+            continue
+        query_positions.append(batch_position)
+        positive_indices.append(int(positives[0]))
+        negative_indices.append(negatives[0])
+
+    if not query_positions:
+        return sparse.new_zeros(())
+
+    query_index = torch.as_tensor(
+        query_positions,
+        dtype=torch.long,
+        device=sparse.device,
+    )
+    positive_index = torch.as_tensor(
+        positive_indices,
+        dtype=torch.long,
+        device=sparse.device,
+    )
+    negative_index = torch.as_tensor(
+        negative_indices,
+        dtype=torch.long,
+        device=sparse.device,
+    )
+    query_sparse = sparse.index_select(0, query_index)
+    positive_docs = doc_score_tensor.index_select(0, positive_index)
+    negative_docs = doc_score_tensor.index_select(0, negative_index)
+    positive_scores = torch.sum(query_sparse * positive_docs, dim=1)
+    negative_scores = torch.sum(query_sparse * negative_docs, dim=1)
+    return torch.mean(F.relu(margin - positive_scores + negative_scores))
 
 
 def encode_queries(
@@ -241,6 +338,14 @@ def main() -> int:
     args = parse_args()
     if args.candidate_budget_weight < 0.0:
         raise ValueError('--candidate-budget-weight must be non-negative.')
+    if args.retention_weight < 0.0:
+        raise ValueError('--retention-weight must be non-negative.')
+    if args.retention_temperature <= 0.0:
+        raise ValueError('--retention-temperature must be positive.')
+    if args.qrel_margin_weight < 0.0:
+        raise ValueError('--qrel-margin-weight must be non-negative.')
+    if args.qrel_margin < 0.0:
+        raise ValueError('--qrel-margin must be non-negative.')
     torch.manual_seed(args.seed)
     np.random.seed(args.seed)
     random.seed(args.seed)
@@ -287,6 +392,7 @@ def main() -> int:
             int(config_payload['latent_dims']),
         ).to(args.device)
         query_encoder.load_state_dict(model.encoder.state_dict())
+    retention_encoder = clone_linear(query_encoder, device=args.device)
     query_encoder.train()
     for parameter in model.parameters():
         parameter.requires_grad_(False)
@@ -331,12 +437,21 @@ def main() -> int:
     teacher_indices_tensor = torch.from_numpy(teacher_indices)
     teacher_scores_tensor = torch.from_numpy(teacher_scores)
     doc_score_tensor = torch.from_numpy(doc_score_matrix)
+    doc_score_device = doc_score_tensor.to(args.device)
+    positives_by_teacher_row = build_qrel_positive_indices(
+        documents=documents,
+        queries=queries,
+        train_indices=train_indices,
+        teacher_anchor_count=teacher_matrix.shape[0],
+    )
     batches_per_epoch = max(1, int(np.ceil(teacher_matrix.shape[0] / args.batch_size)))
 
     epoch_metrics: list[dict[str, float]] = []
     for epoch in range(args.epochs):
         losses: list[float] = []
         teacher_losses: list[float] = []
+        retention_losses: list[float] = []
+        qrel_margin_losses: list[float] = []
         l1_losses: list[float] = []
         for _ in range(batches_per_epoch):
             rows = sample_anchor_indices(
@@ -372,10 +487,11 @@ def main() -> int:
                 weight=args.candidate_budget_weight,
                 config=gate_config,
             )
-            student_logits = torch.sum(
+            student_scores = torch.sum(
                 sparse.unsqueeze(1) * candidate_doc_scores,
                 dim=2,
-            ) / args.teacher_temperature
+            )
+            student_logits = student_scores / args.teacher_temperature
             teacher_probs = F.softmax(
                 candidate_scores.detach() / args.teacher_temperature,
                 dim=1,
@@ -385,24 +501,73 @@ def main() -> int:
                 teacher_probs,
                 reduction='batchmean',
             )
+            retention_loss = sparse.new_zeros(())
+            if args.retention_weight > 0.0:
+                with torch.no_grad():
+                    retention_activations = torch.relu(retention_encoder(batch))
+                    retention_sparse = candidate_budget_sparse(
+                        retention_activations,
+                        postings=postings,
+                        blocked=blocked,
+                        base_cost=base_cost,
+                        weight=args.candidate_budget_weight,
+                        config=gate_config,
+                    )
+                    retention_scores = torch.sum(
+                        retention_sparse.unsqueeze(1) * candidate_doc_scores,
+                        dim=2,
+                    )
+                    retention_probs = F.softmax(
+                        retention_scores / args.retention_temperature,
+                        dim=1,
+                    )
+                retention_loss = F.kl_div(
+                    F.log_softmax(
+                        student_scores / args.retention_temperature,
+                        dim=1,
+                    ),
+                    retention_probs,
+                    reduction='batchmean',
+                )
+            margin_loss = sparse.new_zeros(())
+            if args.qrel_margin_weight > 0.0:
+                margin_loss = qrel_margin_loss(
+                    sparse=sparse,
+                    rows=rows,
+                    candidate_indices=candidate_indices,
+                    doc_score_tensor=doc_score_device,
+                    positives_by_teacher_row=positives_by_teacher_row,
+                    margin=args.qrel_margin,
+                )
             l1_loss = torch.mean(torch.abs(sparse))
-            loss = teacher_loss + args.activation_l1_weight * l1_loss
+            loss = (
+                teacher_loss
+                + args.retention_weight * retention_loss
+                + args.qrel_margin_weight * margin_loss
+                + args.activation_l1_weight * l1_loss
+            )
             loss.backward()
             optimizer.step()
             losses.append(float(loss.detach().cpu()))
             teacher_losses.append(float(teacher_loss.detach().cpu()))
+            retention_losses.append(float(retention_loss.detach().cpu()))
+            qrel_margin_losses.append(float(margin_loss.detach().cpu()))
             l1_losses.append(float(l1_loss.detach().cpu()))
 
         epoch_record = {
             'epoch': float(epoch + 1),
             'loss': float(np.mean(losses)),
             'teacher_loss': float(np.mean(teacher_losses)),
+            'retention_loss': float(np.mean(retention_losses)),
+            'qrel_margin_loss': float(np.mean(qrel_margin_losses)),
             'activation_l1': float(np.mean(l1_losses)),
         }
         epoch_metrics.append(epoch_record)
         print(
             f"epoch={epoch + 1} loss={epoch_record['loss']:.6f} "
-            f"teacher={epoch_record['teacher_loss']:.6f}",
+            f"teacher={epoch_record['teacher_loss']:.6f} "
+            f"retention={epoch_record['retention_loss']:.6f} "
+            f"qrel_margin={epoch_record['qrel_margin_loss']:.6f}",
             flush=True,
         )
 
