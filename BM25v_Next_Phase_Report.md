@@ -1446,3 +1446,19 @@ Next:
     tail-vector-upper rows one at a time. The next useful step is to merge the
     overlay into the score-source payload page cache so split-publish can keep
     the same page-local behavior as the normal published segment.
+40. Replace raw split-publish metadata overlays with section overlays. The
+    initial compact byte/page patch restored correctness but still sent almost
+    the full `31MB` metadata blob because query-specific section insertion
+    relocated every following section. A section-level diff showed that only
+    `BM25VS1` and `BM25VU4` differ for the Quora5k q0 path; all large static
+    sections are byte-identical. The new `BM25VO2` section overlay therefore
+    publishes the base segment once and passes only changed query sections.
+    Quora5k q0 under `--active-gather-only --split-publish-overlay` stayed
+    exact/full-oracle exact, reduced overlay payload from `31.5MB` to
+    `66.8KB`, and ran at `2.515ms` mean query latency. Quora5k q0-q2 stayed
+    `3/3` exact/full-oracle exact with mean latency `2.378ms`, mean SQL phase
+    `12.0ms`, and split delta `59.2KB`. The non-overlay q0-q2 control stayed
+    exact/full-oracle exact at `2.156ms` mean query latency but still spent
+    about `3.1s` in SQL publish/setup, confirming the section overlay keeps the
+    hot query path comparable while removing the per-query segment publish
+    bottleneck.

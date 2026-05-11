@@ -7,6 +7,7 @@ import argparse
 import copy
 import json
 import platform
+import struct
 import sys
 import tempfile
 import time
@@ -28,6 +29,15 @@ DEFAULT_OUTPUT = Path(
     'docs/performance/data/diagnostics/'
     'bm25v-source-union-batch-current.json'
 )
+OVERLAY_PATCH_MAGIC = b'BM25VO1\0'
+OVERLAY_PATCH_VERSION = 1
+OVERLAY_PATCH_HEADER_BYTES = 56
+OVERLAY_PATCH_RECORD_BYTES = 24
+OVERLAY_PATCH_PAGE_BYTES = 8136
+OVERLAY_SECTION_MAGIC = b'BM25VO2\0'
+OVERLAY_SECTION_VERSION = 1
+OVERLAY_SECTION_HEADER_BYTES = 48
+OVERLAY_SECTION_RECORD_BYTES = 32
 
 
 class SourceUnionSqlBatchContext:
@@ -672,6 +682,127 @@ def write_base_segment(
     return segment_path
 
 
+def build_shard_forest_overlay_patch(
+    base_metadata: bytes,
+    query_metadata: bytes,
+    metadata_offset: int = 0,
+    page_bytes: int = OVERLAY_PATCH_PAGE_BYTES,
+) -> bytes:
+    if metadata_offset < 0:
+        raise ValueError('overlay patch metadata offset cannot be negative')
+    if page_bytes <= 0:
+        raise ValueError('overlay patch page size must be positive')
+    if len(query_metadata) < len(base_metadata):
+        raise ValueError('query metadata cannot be smaller than base metadata')
+
+    records: list[tuple[int, int, int]] = []
+    chunks: list[bytes] = []
+    first_page = (metadata_offset // page_bytes) * page_bytes
+    metadata_end = metadata_offset + len(query_metadata)
+    for page_start in range(first_page, metadata_end, page_bytes):
+        page_end = page_start + page_bytes
+        offset = max(0, page_start - metadata_offset)
+        end = min(len(query_metadata), page_end - metadata_offset)
+        query_chunk = query_metadata[offset:end]
+        base_chunk = base_metadata[offset:end]
+        if query_chunk == base_chunk:
+            continue
+        chunks.append(query_chunk)
+        records.append((offset, len(query_chunk), 0))
+
+    records_offset = OVERLAY_PATCH_HEADER_BYTES
+    data_offset = records_offset + len(records) * OVERLAY_PATCH_RECORD_BYTES
+    fixed_records: list[tuple[int, int, int]] = []
+    running = data_offset
+    for offset, size, _old_data_offset in records:
+        fixed_records.append((offset, size, running))
+        running += size
+
+    header = struct.pack(
+        '<8sIIIIQQQQ',
+        OVERLAY_PATCH_MAGIC,
+        OVERLAY_PATCH_VERSION,
+        OVERLAY_PATCH_HEADER_BYTES,
+        OVERLAY_PATCH_RECORD_BYTES,
+        len(fixed_records),
+        len(query_metadata),
+        records_offset,
+        data_offset,
+        running,
+    )
+    record_payload = b''.join(
+        struct.pack('<QQQ', offset, size, chunk_offset)
+        for offset, size, chunk_offset in fixed_records
+    )
+    return b''.join((header, record_payload, *chunks))
+
+
+def shard_forest_sections(metadata: bytes) -> dict[bytes, bytes]:
+    header = segment_format.unpack_shard_forest_header(metadata, 0)
+    if header.metadata_extension_offset == 0:
+        return {}
+    directory = segment_format.validate_section_directory_blob(
+        metadata,
+        header.metadata_extension_offset,
+        len(metadata) - header.metadata_extension_offset,
+        header.metadata_extension_offset,
+    )
+    sections: dict[bytes, bytes] = {}
+    for index in range(directory.section_count):
+        record = segment_format.unpack_section_directory_record(
+            metadata,
+            header.metadata_extension_offset +
+            directory.section_records_offset +
+            index * segment_format.SECTION_DIRECTORY_RECORD_BYTES,
+        )
+        sections[record.tag] = metadata[
+            record.section_offset:record.section_offset + record.section_bytes
+        ]
+    return sections
+
+
+def build_shard_forest_section_overlay(
+    base_metadata: bytes,
+    query_metadata: bytes,
+) -> bytes:
+    base_sections = shard_forest_sections(base_metadata)
+    query_sections = shard_forest_sections(query_metadata)
+    records: list[tuple[bytes, int, int, int]] = []
+    chunks: list[bytes] = []
+    virtual_offset = 0
+    for tag in sorted(query_sections):
+        payload = query_sections[tag]
+        if base_sections.get(tag) == payload:
+            continue
+        chunks.append(payload)
+        records.append((tag, virtual_offset, len(payload), 0))
+        virtual_offset += len(payload)
+
+    records_offset = OVERLAY_SECTION_HEADER_BYTES
+    data_offset = records_offset + len(records) * OVERLAY_SECTION_RECORD_BYTES
+    fixed_records: list[tuple[bytes, int, int, int]] = []
+    running = data_offset
+    for tag, section_offset, size, _old_data_offset in records:
+        fixed_records.append((tag, section_offset, size, running))
+        running += size
+    header = struct.pack(
+        '<8sIIIIQQQ',
+        OVERLAY_SECTION_MAGIC,
+        OVERLAY_SECTION_VERSION,
+        OVERLAY_SECTION_HEADER_BYTES,
+        OVERLAY_SECTION_RECORD_BYTES,
+        len(fixed_records),
+        records_offset,
+        data_offset,
+        running,
+    )
+    record_payload = b''.join(
+        struct.pack('<8sQQQ', tag, offset, size, data_offset)
+        for tag, offset, size, data_offset in fixed_records
+    )
+    return b''.join((header, record_payload, *chunks))
+
+
 def write_query_segment(
     root: Path,
     state: FixtureState,
@@ -788,10 +919,19 @@ def write_query_segment(
         'shard_forest': shard_forest.summary,
         'query_labels': segment_bench.field_term_query_labels(query_spec),
     }
-    return segment_path, query_spec, dataset, fused, shard_forest.metadata, {
+    overlay_metadata = (
+        build_shard_forest_section_overlay(
+            state.base_shard_forest.metadata,
+            shard_forest.metadata,
+        )
+        if state.base_shard_forest is not None
+        else shard_forest.metadata
+    )
+    return segment_path, query_spec, dataset, fused, overlay_metadata, {
         'metadata_ms': metadata_ms,
         'segment_write_ms': segment_write_ms,
         'fused_payload_ms': fused_payload_ms,
+        'split_overlay_payload_bytes': float(len(overlay_metadata)),
         **split_estimate,
     }
 

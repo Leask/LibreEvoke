@@ -203,6 +203,14 @@ static const uint64_t psql_bm25s_bm25v_field_term_compact_block_rows[
 #define PSQL_BM25S_BM25V_INDEX_PAGE_DIRECTORY UINT16_C(2)
 #define PSQL_BM25S_BM25V_INDEX_PAGE_PAYLOAD UINT16_C(3)
 #define PSQL_BM25S_BM25V_STREAM_CHUNK_BYTES (8 * 1024 * 1024)
+#define PSQL_BM25S_BM25V_OVERLAY_PATCH_MAGIC "BM25VO1\0"
+#define PSQL_BM25S_BM25V_OVERLAY_PATCH_VERSION UINT32_C(1)
+#define PSQL_BM25S_BM25V_OVERLAY_PATCH_HEADER_BYTES UINT32_C(56)
+#define PSQL_BM25S_BM25V_OVERLAY_PATCH_RECORD_BYTES UINT32_C(24)
+#define PSQL_BM25S_BM25V_OVERLAY_SECTION_MAGIC "BM25VO2\0"
+#define PSQL_BM25S_BM25V_OVERLAY_SECTION_VERSION UINT32_C(1)
+#define PSQL_BM25S_BM25V_OVERLAY_SECTION_HEADER_BYTES UINT32_C(48)
+#define PSQL_BM25S_BM25V_OVERLAY_SECTION_RECORD_BYTES UINT32_C(32)
 
 typedef struct psql_bm25s_bm25v_segment_view
 {
@@ -248,15 +256,44 @@ typedef struct psql_bm25s_bm25v_segment_view
 typedef struct psql_bm25s_bm25v_range_overlay
 {
     bool active;
+    bool patch;
+    bool section;
     uint64_t offset;
     uint64_t bytes;
     const uint8_t *data;
+    uint64_t data_bytes;
+    uint64_t record_count;
+    uint64_t records_offset;
+    uint64_t payload_offset;
 } psql_bm25s_bm25v_range_overlay;
 
 static psql_bm25s_bm25v_range_overlay psql_bm25s_bm25v_overlay = {0};
 
 static bool
 psql_bm25s_bm25v_range_inside_overlay(uint64_t offset, uint64_t length);
+
+static bool
+psql_bm25s_bm25v_overlay_copy_range(
+    uint64_t offset,
+    uint64_t length,
+    void *dest
+);
+
+static bool
+psql_bm25s_bm25v_overlay_patch_page(
+    uint64_t page_start,
+    uint64_t page_bytes,
+    uint8_t *dest,
+    uint64_t *used_bytes,
+    bool *covers_page
+);
+
+static bool
+psql_bm25s_bm25v_overlay_find_section(
+    const char *tag,
+    uint64_t *section_global_offset_out,
+    uint64_t *section_bytes_out
+);
 
 typedef struct psql_bm25s_bm25v_candidate
 {
@@ -1150,6 +1187,47 @@ psql_bm25s_bm25v_range_inside_overlay(uint64_t offset, uint64_t length)
     {
         return false;
     }
+    if (psql_bm25s_bm25v_overlay.patch ||
+        psql_bm25s_bm25v_overlay.section)
+    {
+        for (uint64_t index = 0;
+             index < psql_bm25s_bm25v_overlay.record_count;
+             index++)
+        {
+            uint64_t record_bytes = psql_bm25s_bm25v_overlay.patch ?
+                PSQL_BM25S_BM25V_OVERLAY_PATCH_RECORD_BYTES :
+                PSQL_BM25S_BM25V_OVERLAY_SECTION_RECORD_BYTES;
+            uint64_t offset_delta = psql_bm25s_bm25v_overlay.section ? 8 : 0;
+            uint64_t record_offset =
+                psql_bm25s_bm25v_overlay.records_offset +
+                index * record_bytes;
+            uint64_t patch_offset =
+                psql_bm25s_bm25v_overlay.offset +
+                psql_bm25s_bm25v_read_u64_le(
+                    psql_bm25s_bm25v_overlay.data + record_offset +
+                        offset_delta
+                );
+            uint64_t patch_bytes = psql_bm25s_bm25v_read_u64_le(
+                psql_bm25s_bm25v_overlay.data + record_offset +
+                    offset_delta + 8
+            );
+            uint64_t patch_end;
+
+            if (!psql_bm25s_bm25v_add_u64(
+                    patch_offset,
+                    patch_bytes,
+                    &patch_end) ||
+                !psql_bm25s_bm25v_add_u64(offset, length, &request_end))
+            {
+                ereport(ERROR, (errmsg("BM25v overlay range overflows")));
+            }
+            if (offset >= patch_offset && request_end <= patch_end)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
     if (!psql_bm25s_bm25v_add_u64(
             psql_bm25s_bm25v_overlay.offset,
             psql_bm25s_bm25v_overlay.bytes,
@@ -1160,6 +1238,232 @@ psql_bm25s_bm25v_range_inside_overlay(uint64_t offset, uint64_t length)
     }
     return offset >= psql_bm25s_bm25v_overlay.offset &&
         request_end <= overlay_end;
+}
+
+static bool
+psql_bm25s_bm25v_overlay_copy_range(
+    uint64_t offset,
+    uint64_t length,
+    void *dest
+)
+{
+    if (!psql_bm25s_bm25v_range_inside_overlay(offset, length))
+    {
+        return false;
+    }
+    if (!psql_bm25s_bm25v_overlay.patch &&
+        !psql_bm25s_bm25v_overlay.section)
+    {
+        memcpy(
+            dest,
+            psql_bm25s_bm25v_overlay.data +
+                (offset - psql_bm25s_bm25v_overlay.offset),
+            length
+        );
+        return true;
+    }
+    for (uint64_t index = 0;
+         index < psql_bm25s_bm25v_overlay.record_count;
+         index++)
+    {
+        uint64_t record_bytes = psql_bm25s_bm25v_overlay.patch ?
+            PSQL_BM25S_BM25V_OVERLAY_PATCH_RECORD_BYTES :
+            PSQL_BM25S_BM25V_OVERLAY_SECTION_RECORD_BYTES;
+        uint64_t offset_delta = psql_bm25s_bm25v_overlay.section ? 8 : 0;
+        uint64_t record_offset =
+            psql_bm25s_bm25v_overlay.records_offset +
+            index * record_bytes;
+        uint64_t patch_offset =
+            psql_bm25s_bm25v_overlay.offset +
+            psql_bm25s_bm25v_read_u64_le(
+                psql_bm25s_bm25v_overlay.data + record_offset + offset_delta
+            );
+        uint64_t patch_bytes = psql_bm25s_bm25v_read_u64_le(
+            psql_bm25s_bm25v_overlay.data + record_offset + offset_delta + 8
+        );
+        uint64_t patch_data_offset = psql_bm25s_bm25v_read_u64_le(
+            psql_bm25s_bm25v_overlay.data + record_offset + offset_delta + 16
+        );
+        uint64_t request_end;
+        uint64_t patch_end;
+
+        if (!psql_bm25s_bm25v_add_u64(offset, length, &request_end) ||
+            !psql_bm25s_bm25v_add_u64(patch_offset, patch_bytes, &patch_end))
+        {
+            ereport(ERROR, (errmsg("BM25v overlay range overflows")));
+        }
+        if (offset >= patch_offset && request_end <= patch_end)
+        {
+            memcpy(
+                dest,
+                psql_bm25s_bm25v_overlay.data + patch_data_offset +
+                    (offset - patch_offset),
+                length
+            );
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool
+psql_bm25s_bm25v_overlay_patch_page(
+    uint64_t page_start,
+    uint64_t page_bytes,
+    uint8_t *dest,
+    uint64_t *used_bytes,
+    bool *covers_page
+)
+{
+    bool patched = false;
+    uint64_t page_end;
+
+    *covers_page = false;
+    if (!psql_bm25s_bm25v_overlay.active)
+    {
+        return false;
+    }
+    if (!psql_bm25s_bm25v_add_u64(page_start, page_bytes, &page_end))
+    {
+        ereport(ERROR, (errmsg("BM25v overlay range overflows")));
+    }
+    if (!psql_bm25s_bm25v_overlay.patch &&
+        !psql_bm25s_bm25v_overlay.section)
+    {
+        uint64_t overlay_end;
+
+        if (!psql_bm25s_bm25v_add_u64(
+                psql_bm25s_bm25v_overlay.offset,
+                psql_bm25s_bm25v_overlay.bytes,
+                &overlay_end))
+        {
+            ereport(ERROR, (errmsg("BM25v overlay range overflows")));
+        }
+        if (page_start < overlay_end &&
+            page_end > psql_bm25s_bm25v_overlay.offset)
+        {
+            uint64_t copy_start = Max(
+                page_start,
+                psql_bm25s_bm25v_overlay.offset
+            );
+            uint64_t copy_end = Min(page_end, overlay_end);
+            uint64_t page_offset = copy_start - page_start;
+            uint64_t overlay_offset =
+                copy_start - psql_bm25s_bm25v_overlay.offset;
+            uint64_t copy_bytes = copy_end - copy_start;
+
+            memcpy(
+                dest + page_offset,
+                psql_bm25s_bm25v_overlay.data + overlay_offset,
+                copy_bytes
+            );
+            *used_bytes = Max(*used_bytes, page_offset + copy_bytes);
+            *covers_page = page_start >= psql_bm25s_bm25v_overlay.offset &&
+                page_end <= overlay_end;
+            patched = true;
+        }
+        return patched;
+    }
+
+    for (uint64_t index = 0;
+         index < psql_bm25s_bm25v_overlay.record_count;
+         index++)
+    {
+        uint64_t record_bytes = psql_bm25s_bm25v_overlay.patch ?
+            PSQL_BM25S_BM25V_OVERLAY_PATCH_RECORD_BYTES :
+            PSQL_BM25S_BM25V_OVERLAY_SECTION_RECORD_BYTES;
+        uint64_t offset_delta = psql_bm25s_bm25v_overlay.section ? 8 : 0;
+        uint64_t record_offset =
+            psql_bm25s_bm25v_overlay.records_offset +
+            index * record_bytes;
+        uint64_t patch_offset =
+            psql_bm25s_bm25v_overlay.offset +
+            psql_bm25s_bm25v_read_u64_le(
+                psql_bm25s_bm25v_overlay.data + record_offset + offset_delta
+            );
+        uint64_t patch_bytes = psql_bm25s_bm25v_read_u64_le(
+            psql_bm25s_bm25v_overlay.data + record_offset + offset_delta + 8
+        );
+        uint64_t patch_data_offset = psql_bm25s_bm25v_read_u64_le(
+            psql_bm25s_bm25v_overlay.data + record_offset + offset_delta + 16
+        );
+        uint64_t patch_end;
+
+        if (!psql_bm25s_bm25v_add_u64(patch_offset, patch_bytes, &patch_end))
+        {
+            ereport(ERROR, (errmsg("BM25v overlay range overflows")));
+        }
+        if (page_start < patch_end && page_end > patch_offset)
+        {
+            uint64_t copy_start = Max(page_start, patch_offset);
+            uint64_t copy_end = Min(page_end, patch_end);
+            uint64_t page_offset = copy_start - page_start;
+            uint64_t patch_data_delta = copy_start - patch_offset;
+            uint64_t copy_bytes = copy_end - copy_start;
+
+            memcpy(
+                dest + page_offset,
+                psql_bm25s_bm25v_overlay.data + patch_data_offset +
+                    patch_data_delta,
+                copy_bytes
+            );
+            *used_bytes = Max(*used_bytes, page_offset + copy_bytes);
+            if (page_start >= patch_offset && page_end <= patch_end)
+            {
+                *covers_page = true;
+            }
+            patched = true;
+        }
+    }
+    return patched;
+}
+
+static bool
+psql_bm25s_bm25v_overlay_find_section(
+    const char *tag,
+    uint64_t *section_global_offset_out,
+    uint64_t *section_bytes_out
+)
+{
+    if (!psql_bm25s_bm25v_overlay.active ||
+        !psql_bm25s_bm25v_overlay.section)
+    {
+        return false;
+    }
+    for (uint64_t index = 0;
+         index < psql_bm25s_bm25v_overlay.record_count;
+         index++)
+    {
+        uint64_t record_offset =
+            psql_bm25s_bm25v_overlay.records_offset +
+            index * PSQL_BM25S_BM25V_OVERLAY_SECTION_RECORD_BYTES;
+        uint64_t section_offset;
+        uint64_t section_bytes;
+
+        if (memcmp(
+                psql_bm25s_bm25v_overlay.data + record_offset,
+                tag,
+                8) != 0)
+        {
+            continue;
+        }
+        section_offset = psql_bm25s_bm25v_read_u64_le(
+            psql_bm25s_bm25v_overlay.data + record_offset + 8
+        );
+        section_bytes = psql_bm25s_bm25v_read_u64_le(
+            psql_bm25s_bm25v_overlay.data + record_offset + 16
+        );
+        if (!psql_bm25s_bm25v_add_u64(
+                psql_bm25s_bm25v_overlay.offset,
+                section_offset,
+                section_global_offset_out))
+        {
+            ereport(ERROR, (errmsg("BM25v overlay section range overflows")));
+        }
+        *section_bytes_out = section_bytes;
+        return true;
+    }
+    return false;
 }
 
 static uint64_t
@@ -3249,14 +3553,136 @@ psql_bm25s_bm25v_read_index_range(
     Size payload_capacity = psql_bm25s_bm25v_payload_capacity();
     uint64_t copied = 0;
 
-    if (psql_bm25s_bm25v_range_inside_overlay(offset, length))
+    if (psql_bm25s_bm25v_overlay_copy_range(offset, length, dest))
     {
-        memcpy(
-            dest,
-            psql_bm25s_bm25v_overlay.data +
-                (offset - psql_bm25s_bm25v_overlay.offset),
-            length
-        );
+        return;
+    }
+
+    if (psql_bm25s_bm25v_overlay.active)
+    {
+        uint64_t request_end;
+        uint64_t overlay_end;
+        uint64_t max_total_bytes;
+        uint8_t *page_buffer;
+
+        if (!psql_bm25s_bm25v_add_u64(offset, length, &request_end) ||
+            !psql_bm25s_bm25v_add_u64(
+                psql_bm25s_bm25v_overlay.offset,
+                psql_bm25s_bm25v_overlay.bytes,
+                &overlay_end))
+        {
+            ereport(ERROR, (errmsg("BM25v index range overflows")));
+        }
+        max_total_bytes = Max(directory->segment_total_bytes, overlay_end);
+        if (request_end > max_total_bytes)
+        {
+            ereport(ERROR, (errmsg("BM25v index range is outside segment")));
+        }
+        if (length == 0)
+        {
+            return;
+        }
+        if (directory->payload_page_count == 0 ||
+            !BlockNumberIsValid(directory->first_payload_block))
+        {
+            ereport(ERROR, (errmsg("BM25v generation has no payload pages")));
+        }
+
+        page_buffer = palloc(payload_capacity);
+        while (copied < length)
+        {
+            uint64_t absolute = offset + copied;
+            uint64_t page_index_u64 = absolute / payload_capacity;
+            uint64_t page_offset = absolute % payload_capacity;
+            uint64_t page_start;
+            uint64_t remaining = length - copied;
+            uint64_t take = payload_capacity - page_offset;
+            uint64_t page_used_bytes = 0;
+            bool overlay_covers_page = false;
+            bool overlay_patched = false;
+
+            if (take > remaining)
+            {
+                take = remaining;
+            }
+            if (page_index_u64 > PG_UINT32_MAX ||
+                !psql_bm25s_bm25v_mul_u64(
+                    page_index_u64,
+                    payload_capacity,
+                    &page_start))
+            {
+                pfree(page_buffer);
+                ereport(ERROR, (errmsg("BM25v index range references no page")));
+            }
+
+            memset(page_buffer, 0, payload_capacity);
+            if (page_index_u64 < directory->payload_page_count)
+            {
+                uint32 page_index = (uint32) page_index_u64;
+                Buffer buffer;
+                Page page;
+                psql_bm25s_bm25v_index_payload_page payload_header;
+                const char *payload_data;
+
+                buffer = ReadBufferExtended(
+                    indexRelation,
+                    MAIN_FORKNUM,
+                    directory->first_payload_block + page_index,
+                    RBM_NORMAL,
+                    NULL
+                );
+                LockBuffer(buffer, BUFFER_LOCK_SHARE);
+                page = BufferGetPage(buffer);
+                memcpy(
+                    &payload_header,
+                    PageGetContents(page),
+                    sizeof(payload_header)
+                );
+                if (payload_header.magic != PSQL_BM25S_BM25V_INDEX_MAGIC ||
+                    payload_header.version != PSQL_BM25S_BM25V_INDEX_VERSION ||
+                    payload_header.page_kind !=
+                        PSQL_BM25S_BM25V_INDEX_PAGE_PAYLOAD ||
+                    payload_header.generation_id !=
+                        directory->generation_id ||
+                    payload_header.page_index != page_index ||
+                    payload_header.segment_total_bytes !=
+                        directory->segment_total_bytes ||
+                    payload_header.used_bytes > payload_capacity)
+                {
+                    UnlockReleaseBuffer(buffer);
+                    pfree(page_buffer);
+                    ereport(ERROR, (errmsg("invalid BM25v segment payload page")));
+                }
+                payload_data = (const char *) PageGetContents(page) +
+                    MAXALIGN(sizeof(payload_header));
+                memcpy(page_buffer, payload_data, payload_header.used_bytes);
+                page_used_bytes = payload_header.used_bytes;
+                UnlockReleaseBuffer(buffer);
+            }
+
+            overlay_patched = psql_bm25s_bm25v_overlay_patch_page(
+                page_start,
+                payload_capacity,
+                page_buffer,
+                &page_used_bytes,
+                &overlay_covers_page
+            );
+            (void) overlay_covers_page;
+            if (page_index_u64 >= directory->payload_page_count &&
+                !overlay_patched)
+            {
+                pfree(page_buffer);
+                ereport(ERROR, (errmsg("BM25v index range references no page")));
+            }
+            if (page_offset + take > page_used_bytes)
+            {
+                pfree(page_buffer);
+                ereport(ERROR, (errmsg("BM25v payload range exceeds page")));
+            }
+            memcpy((char *) dest + copied, page_buffer + page_offset, take);
+            copied += take;
+        }
+        pfree(page_buffer);
         return;
     }
 
@@ -7596,6 +8022,13 @@ psql_bm25s_bm25v_locate_index_shard_forest_section(
     {
         ereport(ERROR, (errmsg("BM25v shard forest metadata is too small")));
     }
+    if (psql_bm25s_bm25v_overlay_find_section(
+            tag,
+            section_global_offset_out,
+            section_bytes_out))
+    {
+        return true;
+    }
     psql_bm25s_bm25v_read_index_range(
         indexRelation,
         directory,
@@ -9658,14 +10091,19 @@ psql_bm25s_bm25v_score_source_load_payload_page(
 )
 {
     Size payload_capacity = psql_bm25s_bm25v_payload_capacity();
+    uint64_t page_start;
+    uint64_t page_end;
+    bool overlay_covers_page = false;
+    bool overlay_patched = false;
     uint32 page_index;
-    Buffer buffer;
-    Page page;
-    psql_bm25s_bm25v_index_payload_page payload_header;
-    const char *payload_data;
+    uint64_t used_bytes = 0;
 
-    if (page_index_u64 >= source->directory->payload_page_count ||
-        page_index_u64 > PG_UINT32_MAX)
+    if (page_index_u64 > PG_UINT32_MAX ||
+        !psql_bm25s_bm25v_mul_u64(
+            page_index_u64,
+            payload_capacity,
+            &page_start) ||
+        !psql_bm25s_bm25v_add_u64(page_start, payload_capacity, &page_end))
     {
         ereport(ERROR, (errmsg("BM25v score table references no page")));
     }
@@ -9675,39 +10113,73 @@ psql_bm25s_bm25v_score_source_load_payload_page(
         source->cached_payload_pages[cache_slot] = palloc(payload_capacity);
     }
 
-    buffer = ReadBufferExtended(
-        source->indexRelation,
-        MAIN_FORKNUM,
-        source->directory->first_payload_block + page_index,
-        RBM_NORMAL,
-        NULL
-    );
-    LockBuffer(buffer, BUFFER_LOCK_SHARE);
-    page = BufferGetPage(buffer);
-    memcpy(&payload_header, PageGetContents(page), sizeof(payload_header));
-    if (payload_header.magic != PSQL_BM25S_BM25V_INDEX_MAGIC ||
-        payload_header.version != PSQL_BM25S_BM25V_INDEX_VERSION ||
-        payload_header.page_kind != PSQL_BM25S_BM25V_INDEX_PAGE_PAYLOAD ||
-        payload_header.generation_id != source->directory->generation_id ||
-        payload_header.page_index != page_index ||
-        payload_header.segment_total_bytes !=
-            source->directory->segment_total_bytes ||
-        payload_header.used_bytes > payload_capacity)
-    {
-        UnlockReleaseBuffer(buffer);
-        ereport(ERROR, (errmsg("invalid BM25v score payload page")));
-    }
-    payload_data = (const char *) PageGetContents(page) +
-        MAXALIGN(sizeof(payload_header));
-    memcpy(
+    memset(source->cached_payload_pages[cache_slot], 0, payload_capacity);
+    overlay_patched = psql_bm25s_bm25v_overlay_patch_page(
+        page_start,
+        payload_capacity,
         source->cached_payload_pages[cache_slot],
-        payload_data,
-        payload_header.used_bytes
+        &used_bytes,
+        &overlay_covers_page
     );
+    if (page_index_u64 >= source->directory->payload_page_count &&
+        !overlay_patched)
+    {
+        ereport(ERROR, (errmsg("BM25v score table references no page")));
+    }
+
+    if (page_index_u64 < source->directory->payload_page_count &&
+        !overlay_covers_page)
+    {
+        Buffer buffer;
+        Page page;
+        psql_bm25s_bm25v_index_payload_page payload_header;
+        const char *payload_data;
+
+        buffer = ReadBufferExtended(
+            source->indexRelation,
+            MAIN_FORKNUM,
+            source->directory->first_payload_block + page_index,
+            RBM_NORMAL,
+            NULL
+        );
+        LockBuffer(buffer, BUFFER_LOCK_SHARE);
+        page = BufferGetPage(buffer);
+        memcpy(&payload_header, PageGetContents(page), sizeof(payload_header));
+        if (payload_header.magic != PSQL_BM25S_BM25V_INDEX_MAGIC ||
+            payload_header.version != PSQL_BM25S_BM25V_INDEX_VERSION ||
+            payload_header.page_kind != PSQL_BM25S_BM25V_INDEX_PAGE_PAYLOAD ||
+            payload_header.generation_id != source->directory->generation_id ||
+            payload_header.page_index != page_index ||
+            payload_header.segment_total_bytes !=
+                source->directory->segment_total_bytes ||
+            payload_header.used_bytes > payload_capacity)
+        {
+            UnlockReleaseBuffer(buffer);
+            ereport(ERROR, (errmsg("invalid BM25v score payload page")));
+        }
+        payload_data = (const char *) PageGetContents(page) +
+            MAXALIGN(sizeof(payload_header));
+        memcpy(
+            source->cached_payload_pages[cache_slot],
+            payload_data,
+            payload_header.used_bytes
+        );
+        used_bytes = payload_header.used_bytes;
+        UnlockReleaseBuffer(buffer);
+    }
+    if (overlay_patched && !overlay_covers_page)
+    {
+        (void) psql_bm25s_bm25v_overlay_patch_page(
+            page_start,
+            payload_capacity,
+            source->cached_payload_pages[cache_slot],
+            &used_bytes,
+            &overlay_covers_page
+        );
+    }
     source->cached_page_indexes[cache_slot] = page_index_u64;
-    source->cached_page_used_bytes[cache_slot] = payload_header.used_bytes;
+    source->cached_page_used_bytes[cache_slot] = used_bytes;
     source->has_cached_pages[cache_slot] = true;
-    UnlockReleaseBuffer(buffer);
 }
 
 static uint8_t *
@@ -9754,15 +10226,9 @@ psql_bm25s_bm25v_score_source_read_cached_alloc(
     uint8_t *data;
     uint64_t copied = 0;
 
-    if (psql_bm25s_bm25v_range_inside_overlay(offset, length))
+    data = palloc(psql_bm25s_bm25v_alloc_size(length, label));
+    if (psql_bm25s_bm25v_overlay_copy_range(offset, length, data))
     {
-        data = palloc(psql_bm25s_bm25v_alloc_size(length, label));
-        memcpy(
-            data,
-            psql_bm25s_bm25v_overlay.data +
-                (offset - psql_bm25s_bm25v_overlay.offset),
-            length
-        );
         return data;
     }
 
@@ -9773,7 +10239,6 @@ psql_bm25s_bm25v_score_source_read_cached_alloc(
     {
         ereport(ERROR, (errmsg("BM25v score source range is outside segment")));
     }
-    data = palloc(psql_bm25s_bm25v_alloc_size(length, label));
     while (copied < length)
     {
         uint64_t current_offset = offset + copied;
@@ -11610,56 +12075,12 @@ psql_bm25s_bm25v_load_tail_vector_upper_gather_slots(
     uint32_t slot_bytes = source->tail_vector_upper_gather_map_slot_bytes;
     uint64_t start = 0;
 
-    if (psql_bm25s_bm25v_overlay.active)
-    {
-        for (uint64_t index = 0; index < row_count; index++)
-        {
-            uint8_t slot_data[sizeof(uint64_t)];
-            uint64_t row_offset;
-            uint64_t slot;
-
-            if (!psql_bm25s_bm25v_tail_vector_upper_gather_map_offset(
-                    source,
-                    rows[index],
-                    &row_offset))
-            {
-                ereport(ERROR, (errmsg("BM25VU3 row-to-slot map is invalid")));
-            }
-            psql_bm25s_bm25v_read_index_range(
-                source->indexRelation,
-                source->directory,
-                row_offset,
-                slot_bytes,
-                slot_data
-            );
-            slot = psql_bm25s_bm25v_tail_vector_upper_gather_read_slot(
-                source,
-                slot_data
-            );
-            if (slot >= source->score_count)
-            {
-                ereport(ERROR, (errmsg("BM25VU3 row-to-slot map is corrupt")));
-            }
-            requests[index].row = rows[index];
-            requests[index].slot = slot;
-        }
-        if (stats != NULL)
-        {
-            stats->range_reads += row_count;
-            stats->tail_vector_upper_gather_map_reads += row_count;
-        }
-        return;
-    }
-
     while (start < row_count)
     {
         uint64_t first_offset;
         uint64_t first_page_u64;
         uint64_t end = start + 1;
-        uint32 page_index;
-        Buffer buffer;
-        Page page;
-        psql_bm25s_bm25v_index_payload_page payload_header;
+        uint64_t page_used_bytes;
         const uint8_t *payload_data;
 
         if (!psql_bm25s_bm25v_tail_vector_upper_gather_map_offset(
@@ -11670,8 +12091,7 @@ psql_bm25s_bm25v_load_tail_vector_upper_gather_slots(
             ereport(ERROR, (errmsg("BM25VU3 row-to-slot map is invalid")));
         }
         first_page_u64 = first_offset / payload_capacity;
-        if (first_page_u64 > PG_UINT32_MAX ||
-            first_page_u64 >= source->directory->payload_page_count)
+        if (first_page_u64 > PG_UINT32_MAX)
         {
             ereport(ERROR, (errmsg("BM25VU3 row-to-slot map page is invalid")));
         }
@@ -11725,31 +12145,11 @@ psql_bm25s_bm25v_load_tail_vector_upper_gather_slots(
             end++;
         }
 
-        page_index = (uint32) first_page_u64;
-        buffer = ReadBufferExtended(
-            source->indexRelation,
-            MAIN_FORKNUM,
-            source->directory->first_payload_block + page_index,
-            RBM_NORMAL,
-            NULL
+        payload_data = psql_bm25s_bm25v_score_source_get_payload_page(
+            source,
+            first_page_u64,
+            &page_used_bytes
         );
-        LockBuffer(buffer, BUFFER_LOCK_SHARE);
-        page = BufferGetPage(buffer);
-        memcpy(&payload_header, PageGetContents(page), sizeof(payload_header));
-        if (payload_header.magic != PSQL_BM25S_BM25V_INDEX_MAGIC ||
-            payload_header.version != PSQL_BM25S_BM25V_INDEX_VERSION ||
-            payload_header.page_kind != PSQL_BM25S_BM25V_INDEX_PAGE_PAYLOAD ||
-            payload_header.generation_id != source->directory->generation_id ||
-            payload_header.page_index != page_index ||
-            payload_header.segment_total_bytes !=
-                source->directory->segment_total_bytes ||
-            payload_header.used_bytes > payload_capacity)
-        {
-            UnlockReleaseBuffer(buffer);
-            ereport(ERROR, (errmsg("invalid BM25v segment payload page")));
-        }
-        payload_data = (const uint8_t *) PageGetContents(page) +
-            MAXALIGN(sizeof(payload_header));
         for (uint64_t index = start; index < end; index++)
         {
             uint64_t row_offset;
@@ -11761,13 +12161,11 @@ psql_bm25s_bm25v_load_tail_vector_upper_gather_slots(
                     rows[index],
                     &row_offset))
             {
-                UnlockReleaseBuffer(buffer);
                 ereport(ERROR, (errmsg("BM25VU3 row-to-slot map is invalid")));
             }
             page_offset = row_offset % payload_capacity;
-            if (page_offset + slot_bytes > payload_header.used_bytes)
+            if (page_offset + slot_bytes > page_used_bytes)
             {
-                UnlockReleaseBuffer(buffer);
                 ereport(ERROR, (errmsg("BM25v payload range exceeds page")));
             }
             slot = psql_bm25s_bm25v_tail_vector_upper_gather_read_slot(
@@ -11776,13 +12174,11 @@ psql_bm25s_bm25v_load_tail_vector_upper_gather_slots(
             );
             if (slot >= source->score_count)
             {
-                UnlockReleaseBuffer(buffer);
                 ereport(ERROR, (errmsg("BM25VU3 row-to-slot map is corrupt")));
             }
             requests[index].row = rows[index];
             requests[index].slot = slot;
         }
-        UnlockReleaseBuffer(buffer);
         if (stats != NULL)
         {
             stats->range_reads++;
@@ -11809,49 +12205,6 @@ psql_bm25s_bm25v_store_tail_vector_upper_gather_requests(
     {
         return;
     }
-    if (psql_bm25s_bm25v_overlay.active)
-    {
-        for (uint64_t index = 0; index < request_count; index++)
-        {
-            uint64_t row_offset;
-            uint64_t row_record_bytes =
-                source->tail_vector_upper_gather_row_record_bytes;
-            uint8_t *record = palloc(psql_bm25s_bm25v_alloc_size(
-                row_record_bytes,
-                "BM25VU3 overlay vector-upper row"
-            ));
-
-            if (!psql_bm25s_bm25v_tail_vector_upper_gather_record_offset(
-                    source,
-                    requests[index].slot,
-                    &row_offset))
-            {
-                ereport(ERROR, (errmsg("BM25VU3 vector-upper row is invalid")));
-            }
-            psql_bm25s_bm25v_read_index_range(
-                source->indexRelation,
-                source->directory,
-                row_offset,
-                row_record_bytes,
-                record
-            );
-            psql_bm25s_bm25v_store_tail_vector_upper_record(
-                source,
-                requests[index].row,
-                record,
-                vector_upper_cache,
-                vector_upper_cache_misses
-            );
-            pfree(record);
-        }
-        if (stats != NULL)
-        {
-            stats->range_reads += request_count;
-            stats->range_read_rows += request_count;
-            stats->tail_vector_upper_gather_record_reads += request_count;
-        }
-        return;
-    }
     qsort(
         requests,
         request_count,
@@ -11867,10 +12220,7 @@ psql_bm25s_bm25v_store_tail_vector_upper_gather_requests(
         uint64_t end = start + 1;
         uint64_t row_record_bytes =
             source->tail_vector_upper_gather_row_record_bytes;
-        uint32 page_index;
-        Buffer buffer;
-        Page page;
-        psql_bm25s_bm25v_index_payload_page payload_header;
+        uint64_t page_used_bytes;
         const uint8_t *payload_data;
 
         if (!psql_bm25s_bm25v_tail_vector_upper_gather_record_offset(
@@ -11885,8 +12235,7 @@ psql_bm25s_bm25v_store_tail_vector_upper_gather_requests(
             ereport(ERROR, (errmsg("BM25VU3 vector-upper row is invalid")));
         }
         first_page_u64 = first_offset / payload_capacity;
-        if (first_page_u64 > PG_UINT32_MAX ||
-            first_page_u64 >= source->directory->payload_page_count)
+        if (first_page_u64 > PG_UINT32_MAX)
         {
             ereport(ERROR, (errmsg("BM25VU3 vector-upper row page is invalid")));
         }
@@ -11945,31 +12294,11 @@ psql_bm25s_bm25v_store_tail_vector_upper_gather_requests(
             end++;
         }
 
-        page_index = (uint32) first_page_u64;
-        buffer = ReadBufferExtended(
-            source->indexRelation,
-            MAIN_FORKNUM,
-            source->directory->first_payload_block + page_index,
-            RBM_NORMAL,
-            NULL
+        payload_data = psql_bm25s_bm25v_score_source_get_payload_page(
+            source,
+            first_page_u64,
+            &page_used_bytes
         );
-        LockBuffer(buffer, BUFFER_LOCK_SHARE);
-        page = BufferGetPage(buffer);
-        memcpy(&payload_header, PageGetContents(page), sizeof(payload_header));
-        if (payload_header.magic != PSQL_BM25S_BM25V_INDEX_MAGIC ||
-            payload_header.version != PSQL_BM25S_BM25V_INDEX_VERSION ||
-            payload_header.page_kind != PSQL_BM25S_BM25V_INDEX_PAGE_PAYLOAD ||
-            payload_header.generation_id != source->directory->generation_id ||
-            payload_header.page_index != page_index ||
-            payload_header.segment_total_bytes !=
-                source->directory->segment_total_bytes ||
-            payload_header.used_bytes > payload_capacity)
-        {
-            UnlockReleaseBuffer(buffer);
-            ereport(ERROR, (errmsg("invalid BM25v segment payload page")));
-        }
-        payload_data = (const uint8_t *) PageGetContents(page) +
-            MAXALIGN(sizeof(payload_header));
         for (uint64_t index = start; index < end; index++)
         {
             uint64_t row_offset;
@@ -11980,13 +12309,11 @@ psql_bm25s_bm25v_store_tail_vector_upper_gather_requests(
                     requests[index].slot,
                     &row_offset))
             {
-                UnlockReleaseBuffer(buffer);
                 ereport(ERROR, (errmsg("BM25VU3 vector-upper row is invalid")));
             }
             page_offset = row_offset % payload_capacity;
-            if (page_offset + row_record_bytes > payload_header.used_bytes)
+            if (page_offset + row_record_bytes > page_used_bytes)
             {
-                UnlockReleaseBuffer(buffer);
                 ereport(ERROR, (errmsg("BM25v payload range exceeds page")));
             }
             psql_bm25s_bm25v_store_tail_vector_upper_record(
@@ -12002,7 +12329,7 @@ psql_bm25s_bm25v_store_tail_vector_upper_gather_requests(
                 psql_bm25s_bm25v_store_tail_vector_upper_gather_page_extra_records(
                     source,
                     first_page_u64,
-                    payload_header.used_bytes,
+                    page_used_bytes,
                     payload_data,
                     vector_upper_cache
                 );
@@ -12013,7 +12340,6 @@ psql_bm25s_bm25v_store_tail_vector_upper_gather_requests(
                 stats->range_read_rows += end - start + extra_rows;
             }
         }
-        UnlockReleaseBuffer(buffer);
         if (stats != NULL)
         {
             stats->range_reads++;
@@ -12040,49 +12366,6 @@ psql_bm25s_bm25v_store_tail_vector_upper_active_gather_requests(
     {
         return;
     }
-    if (psql_bm25s_bm25v_overlay.active)
-    {
-        for (uint64_t index = 0; index < request_count; index++)
-        {
-            uint64_t row_offset;
-            uint64_t row_record_bytes =
-                source->tail_vector_upper_active_gather_row_record_bytes;
-            uint8_t *record = palloc(psql_bm25s_bm25v_alloc_size(
-                row_record_bytes,
-                "BM25VU4 overlay vector-upper row"
-            ));
-
-            if (!psql_bm25s_bm25v_tail_vector_upper_active_gather_record_offset(
-                    source,
-                    requests[index].slot,
-                    &row_offset))
-            {
-                ereport(ERROR, (errmsg("BM25VU4 vector-upper row is invalid")));
-            }
-            psql_bm25s_bm25v_read_index_range(
-                source->indexRelation,
-                source->directory,
-                row_offset,
-                row_record_bytes,
-                record
-            );
-            psql_bm25s_bm25v_store_tail_vector_upper_compact_record(
-                source,
-                requests[index].row,
-                record,
-                vector_upper_cache,
-                vector_upper_cache_misses
-            );
-            pfree(record);
-        }
-        if (stats != NULL)
-        {
-            stats->range_reads += request_count;
-            stats->range_read_rows += request_count;
-            stats->tail_vector_upper_gather_record_reads += request_count;
-        }
-        return;
-    }
     qsort(
         requests,
         request_count,
@@ -12098,10 +12381,7 @@ psql_bm25s_bm25v_store_tail_vector_upper_active_gather_requests(
         uint64_t end = start + 1;
         uint64_t row_record_bytes =
             source->tail_vector_upper_active_gather_row_record_bytes;
-        uint32 page_index;
-        Buffer buffer;
-        Page page;
-        psql_bm25s_bm25v_index_payload_page payload_header;
+        uint64_t page_used_bytes;
         const uint8_t *payload_data;
 
         if (!psql_bm25s_bm25v_tail_vector_upper_active_gather_record_offset(
@@ -12116,8 +12396,7 @@ psql_bm25s_bm25v_store_tail_vector_upper_active_gather_requests(
             ereport(ERROR, (errmsg("BM25VU4 vector-upper row is invalid")));
         }
         first_page_u64 = first_offset / payload_capacity;
-        if (first_page_u64 > PG_UINT32_MAX ||
-            first_page_u64 >= source->directory->payload_page_count)
+        if (first_page_u64 > PG_UINT32_MAX)
         {
             ereport(ERROR, (errmsg("BM25VU4 vector-upper row page is invalid")));
         }
@@ -12176,31 +12455,11 @@ psql_bm25s_bm25v_store_tail_vector_upper_active_gather_requests(
             end++;
         }
 
-        page_index = (uint32) first_page_u64;
-        buffer = ReadBufferExtended(
-            source->indexRelation,
-            MAIN_FORKNUM,
-            source->directory->first_payload_block + page_index,
-            RBM_NORMAL,
-            NULL
+        payload_data = psql_bm25s_bm25v_score_source_get_payload_page(
+            source,
+            first_page_u64,
+            &page_used_bytes
         );
-        LockBuffer(buffer, BUFFER_LOCK_SHARE);
-        page = BufferGetPage(buffer);
-        memcpy(&payload_header, PageGetContents(page), sizeof(payload_header));
-        if (payload_header.magic != PSQL_BM25S_BM25V_INDEX_MAGIC ||
-            payload_header.version != PSQL_BM25S_BM25V_INDEX_VERSION ||
-            payload_header.page_kind != PSQL_BM25S_BM25V_INDEX_PAGE_PAYLOAD ||
-            payload_header.generation_id != source->directory->generation_id ||
-            payload_header.page_index != page_index ||
-            payload_header.segment_total_bytes !=
-                source->directory->segment_total_bytes ||
-            payload_header.used_bytes > payload_capacity)
-        {
-            UnlockReleaseBuffer(buffer);
-            ereport(ERROR, (errmsg("invalid BM25v segment payload page")));
-        }
-        payload_data = (const uint8_t *) PageGetContents(page) +
-            MAXALIGN(sizeof(payload_header));
         for (uint64_t index = start; index < end; index++)
         {
             uint64_t row_offset;
@@ -12211,13 +12470,11 @@ psql_bm25s_bm25v_store_tail_vector_upper_active_gather_requests(
                     requests[index].slot,
                     &row_offset))
             {
-                UnlockReleaseBuffer(buffer);
                 ereport(ERROR, (errmsg("BM25VU4 vector-upper row is invalid")));
             }
             page_offset = row_offset % payload_capacity;
-            if (page_offset + row_record_bytes > payload_header.used_bytes)
+            if (page_offset + row_record_bytes > page_used_bytes)
             {
-                UnlockReleaseBuffer(buffer);
                 ereport(ERROR, (errmsg("BM25v payload range exceeds page")));
             }
             psql_bm25s_bm25v_store_tail_vector_upper_compact_record(
@@ -12232,7 +12489,6 @@ psql_bm25s_bm25v_store_tail_vector_upper_active_gather_requests(
         {
             stats->range_read_rows += end - start;
         }
-        UnlockReleaseBuffer(buffer);
         if (stats != NULL)
         {
             stats->range_reads++;
@@ -12317,59 +12573,13 @@ psql_bm25s_bm25v_store_tail_vector_upper_rows(
     {
         ereport(ERROR, (errmsg("BM25VU2 vector-upper section is unavailable")));
     }
-    if (psql_bm25s_bm25v_overlay.active)
-    {
-        for (uint64_t index = 0; index < row_count; index++)
-        {
-            uint64_t row_offset;
-            uint64_t row_record_bytes =
-                source->tail_vector_upper_row_record_bytes;
-            uint8_t *record = palloc(psql_bm25s_bm25v_alloc_size(
-                row_record_bytes,
-                "BM25VU2 overlay vector-upper row"
-            ));
-
-            if (!psql_bm25s_bm25v_tail_vector_upper_row_offset(
-                    source,
-                    rows[index],
-                    &row_offset))
-            {
-                ereport(ERROR, (errmsg("BM25VU2 vector-upper row is invalid")));
-            }
-            psql_bm25s_bm25v_read_index_range(
-                source->indexRelation,
-                source->directory,
-                row_offset,
-                row_record_bytes,
-                record
-            );
-            psql_bm25s_bm25v_store_tail_vector_upper_record(
-                source,
-                rows[index],
-                record,
-                vector_upper_cache,
-                vector_upper_cache_misses
-            );
-            pfree(record);
-        }
-        if (stats != NULL)
-        {
-            stats->range_reads += row_count;
-            stats->range_read_rows += row_count;
-        }
-        return;
-    }
-
     while (start < row_count)
     {
         uint64_t first_offset;
         uint64_t first_end;
         uint64_t first_page_u64;
         uint64_t end = start + 1;
-        uint32 page_index;
-        Buffer buffer;
-        Page page;
-        psql_bm25s_bm25v_index_payload_page payload_header;
+        uint64_t page_used_bytes;
         const uint8_t *payload_data;
         uint64_t row_record_bytes =
             source->tail_vector_upper_row_record_bytes;
@@ -12386,8 +12596,7 @@ psql_bm25s_bm25v_store_tail_vector_upper_rows(
             ereport(ERROR, (errmsg("BM25VU2 vector-upper row is invalid")));
         }
         first_page_u64 = first_offset / payload_capacity;
-        if (first_page_u64 > PG_UINT32_MAX ||
-            first_page_u64 >= source->directory->payload_page_count)
+        if (first_page_u64 > PG_UINT32_MAX)
         {
             ereport(ERROR, (errmsg("BM25VU2 vector-upper row page is invalid")));
         }
@@ -12445,31 +12654,11 @@ psql_bm25s_bm25v_store_tail_vector_upper_rows(
             end++;
         }
 
-        page_index = (uint32) first_page_u64;
-        buffer = ReadBufferExtended(
-            source->indexRelation,
-            MAIN_FORKNUM,
-            source->directory->first_payload_block + page_index,
-            RBM_NORMAL,
-            NULL
+        payload_data = psql_bm25s_bm25v_score_source_get_payload_page(
+            source,
+            first_page_u64,
+            &page_used_bytes
         );
-        LockBuffer(buffer, BUFFER_LOCK_SHARE);
-        page = BufferGetPage(buffer);
-        memcpy(&payload_header, PageGetContents(page), sizeof(payload_header));
-        if (payload_header.magic != PSQL_BM25S_BM25V_INDEX_MAGIC ||
-            payload_header.version != PSQL_BM25S_BM25V_INDEX_VERSION ||
-            payload_header.page_kind != PSQL_BM25S_BM25V_INDEX_PAGE_PAYLOAD ||
-            payload_header.generation_id != source->directory->generation_id ||
-            payload_header.page_index != page_index ||
-            payload_header.segment_total_bytes !=
-                source->directory->segment_total_bytes ||
-            payload_header.used_bytes > payload_capacity)
-        {
-            UnlockReleaseBuffer(buffer);
-            ereport(ERROR, (errmsg("invalid BM25v segment payload page")));
-        }
-        payload_data = (const uint8_t *) PageGetContents(page) +
-            MAXALIGN(sizeof(payload_header));
 
         for (uint64_t index = start; index < end; index++)
         {
@@ -12481,13 +12670,11 @@ psql_bm25s_bm25v_store_tail_vector_upper_rows(
                     rows[index],
                     &row_offset))
             {
-                UnlockReleaseBuffer(buffer);
                 ereport(ERROR, (errmsg("BM25VU2 vector-upper row is invalid")));
             }
             page_offset = row_offset % payload_capacity;
-            if (page_offset + row_record_bytes > payload_header.used_bytes)
+            if (page_offset + row_record_bytes > page_used_bytes)
             {
-                UnlockReleaseBuffer(buffer);
                 ereport(ERROR, (errmsg("BM25v payload range exceeds page")));
             }
             psql_bm25s_bm25v_store_tail_vector_upper_record(
@@ -12498,7 +12685,6 @@ psql_bm25s_bm25v_store_tail_vector_upper_rows(
                 vector_upper_cache_misses
             );
         }
-        UnlockReleaseBuffer(buffer);
         if (stats != NULL)
         {
             stats->range_reads++;
@@ -18553,6 +18739,15 @@ psql_bm25s_bm25v_index_query_source_union_result(
     if (shard_forest_overlay_bytes != NULL)
     {
         size_t overlay_size = VARSIZE_ANY_EXHDR(shard_forest_overlay_bytes);
+        const uint8_t *overlay_data =
+            (const uint8_t *) VARDATA_ANY(shard_forest_overlay_bytes);
+        uint64_t metadata_bytes = (uint64_t) overlay_size;
+        bool patch_overlay = false;
+        bool section_overlay = false;
+        uint64_t overlay_record_count = 0;
+        uint64_t overlay_records_offset = 0;
+        uint64_t overlay_payload_offset = 0;
+        uint64_t overlay_virtual_bytes = 0;
 
         if (overlay_size == 0 || overlay_size > UINT64_MAX)
         {
@@ -18565,23 +18760,219 @@ psql_bm25s_bm25v_index_query_source_union_result(
                 (errmsg("BM25v shard overlay requires base shard metadata"))
             );
         }
-        segment.shard_forest_metadata_bytes = (uint64_t) overlay_size;
-        segment.segment_metadata_bytes = (uint64_t) overlay_size;
-        if (!psql_bm25s_bm25v_add_u64(
-                segment.shard_forest_metadata_offset,
-                segment.shard_forest_metadata_bytes,
-                &segment.total_bytes))
+        if (overlay_size >= PSQL_BM25S_BM25V_OVERLAY_PATCH_HEADER_BYTES &&
+            memcmp(
+                overlay_data,
+                PSQL_BM25S_BM25V_OVERLAY_PATCH_MAGIC,
+                8) == 0)
         {
-            ereport(ERROR, (errmsg("BM25v shard overlay size overflows")));
+            uint32_t version = psql_bm25s_bm25v_read_u32_le(
+                overlay_data + 8
+            );
+            uint32_t header_bytes = psql_bm25s_bm25v_read_u32_le(
+                overlay_data + 12
+            );
+            uint32_t record_bytes = psql_bm25s_bm25v_read_u32_le(
+                overlay_data + 16
+            );
+            uint32_t patch_count = psql_bm25s_bm25v_read_u32_le(
+                overlay_data + 20
+            );
+            uint64_t records_offset = psql_bm25s_bm25v_read_u64_le(
+                overlay_data + 32
+            );
+            uint64_t data_offset = psql_bm25s_bm25v_read_u64_le(
+                overlay_data + 40
+            );
+            uint64_t total_bytes = psql_bm25s_bm25v_read_u64_le(
+                overlay_data + 48
+            );
+            uint64_t records_bytes;
+
+            metadata_bytes = psql_bm25s_bm25v_read_u64_le(overlay_data + 24);
+            if (version != PSQL_BM25S_BM25V_OVERLAY_PATCH_VERSION ||
+                header_bytes != PSQL_BM25S_BM25V_OVERLAY_PATCH_HEADER_BYTES ||
+                record_bytes != PSQL_BM25S_BM25V_OVERLAY_PATCH_RECORD_BYTES ||
+                records_offset != header_bytes ||
+                data_offset < records_offset ||
+                total_bytes != (uint64_t) overlay_size ||
+                !psql_bm25s_bm25v_mul_u64(
+                    patch_count,
+                    record_bytes,
+                    &records_bytes) ||
+                !psql_bm25s_bm25v_range_valid(
+                    (uint64_t) overlay_size,
+                    records_offset,
+                    records_bytes) ||
+                data_offset != records_offset + records_bytes ||
+                data_offset > (uint64_t) overlay_size)
+            {
+                ereport(ERROR, (errmsg("invalid BM25v shard overlay patch")));
+            }
+            for (uint32_t index = 0; index < patch_count; index++)
+            {
+                uint64_t record_offset = records_offset +
+                    (uint64_t) index * record_bytes;
+                uint64_t patch_offset =
+                    psql_bm25s_bm25v_read_u64_le(
+                        overlay_data + record_offset
+                    );
+                uint64_t patch_bytes =
+                    psql_bm25s_bm25v_read_u64_le(
+                        overlay_data + record_offset + 8
+                    );
+                uint64_t patch_data_offset =
+                    psql_bm25s_bm25v_read_u64_le(
+                        overlay_data + record_offset + 16
+                    );
+
+                if (!psql_bm25s_bm25v_range_valid(
+                        metadata_bytes,
+                        patch_offset,
+                        patch_bytes) ||
+                    !psql_bm25s_bm25v_range_valid(
+                        (uint64_t) overlay_size,
+                        patch_data_offset,
+                        patch_bytes) ||
+                    patch_data_offset < data_offset)
+                {
+                    ereport(
+                        ERROR,
+                        (errmsg("invalid BM25v shard overlay patch record"))
+                    );
+                }
+            }
+            patch_overlay = true;
+            overlay_record_count = patch_count;
+            overlay_records_offset = records_offset;
+            overlay_payload_offset = data_offset;
+        }
+        else if (
+            overlay_size >= PSQL_BM25S_BM25V_OVERLAY_SECTION_HEADER_BYTES &&
+            memcmp(
+                overlay_data,
+                PSQL_BM25S_BM25V_OVERLAY_SECTION_MAGIC,
+                8) == 0)
+        {
+            uint32_t version = psql_bm25s_bm25v_read_u32_le(
+                overlay_data + 8
+            );
+            uint32_t header_bytes = psql_bm25s_bm25v_read_u32_le(
+                overlay_data + 12
+            );
+            uint32_t record_bytes = psql_bm25s_bm25v_read_u32_le(
+                overlay_data + 16
+            );
+            uint32_t section_count = psql_bm25s_bm25v_read_u32_le(
+                overlay_data + 20
+            );
+            uint64_t records_offset = psql_bm25s_bm25v_read_u64_le(
+                overlay_data + 24
+            );
+            uint64_t data_offset = psql_bm25s_bm25v_read_u64_le(
+                overlay_data + 32
+            );
+            uint64_t total_bytes = psql_bm25s_bm25v_read_u64_le(
+                overlay_data + 40
+            );
+            uint64_t records_bytes;
+
+            if (version != PSQL_BM25S_BM25V_OVERLAY_SECTION_VERSION ||
+                header_bytes !=
+                    PSQL_BM25S_BM25V_OVERLAY_SECTION_HEADER_BYTES ||
+                record_bytes !=
+                    PSQL_BM25S_BM25V_OVERLAY_SECTION_RECORD_BYTES ||
+                records_offset != header_bytes ||
+                data_offset < records_offset ||
+                total_bytes != (uint64_t) overlay_size ||
+                !psql_bm25s_bm25v_mul_u64(
+                    section_count,
+                    record_bytes,
+                    &records_bytes) ||
+                !psql_bm25s_bm25v_range_valid(
+                    (uint64_t) overlay_size,
+                    records_offset,
+                    records_bytes) ||
+                data_offset != records_offset + records_bytes ||
+                data_offset > (uint64_t) overlay_size)
+            {
+                ereport(ERROR, (errmsg("invalid BM25v shard section overlay")));
+            }
+            for (uint32_t index = 0; index < section_count; index++)
+            {
+                uint64_t record_offset = records_offset +
+                    (uint64_t) index * record_bytes;
+                uint64_t section_offset =
+                    psql_bm25s_bm25v_read_u64_le(
+                        overlay_data + record_offset + 8
+                    );
+                uint64_t section_bytes =
+                    psql_bm25s_bm25v_read_u64_le(
+                        overlay_data + record_offset + 16
+                    );
+                uint64_t section_data_offset =
+                    psql_bm25s_bm25v_read_u64_le(
+                        overlay_data + record_offset + 24
+                    );
+                uint64_t section_end;
+
+                if (!psql_bm25s_bm25v_range_valid(
+                        (uint64_t) overlay_size,
+                        section_data_offset,
+                        section_bytes) ||
+                    section_data_offset < data_offset ||
+                    !psql_bm25s_bm25v_add_u64(
+                        section_offset,
+                        section_bytes,
+                        &section_end))
+                {
+                    ereport(
+                        ERROR,
+                        (errmsg("invalid BM25v shard section overlay record"))
+                    );
+                }
+                overlay_virtual_bytes = Max(overlay_virtual_bytes, section_end);
+            }
+            section_overlay = true;
+            overlay_record_count = section_count;
+            overlay_records_offset = records_offset;
+            overlay_payload_offset = data_offset;
+            metadata_bytes = segment.shard_forest_metadata_bytes;
+        }
+        if (!section_overlay)
+        {
+            segment.shard_forest_metadata_bytes = metadata_bytes;
+            segment.segment_metadata_bytes = metadata_bytes;
+            if (!psql_bm25s_bm25v_add_u64(
+                    segment.shard_forest_metadata_offset,
+                    segment.shard_forest_metadata_bytes,
+                    &segment.total_bytes))
+            {
+                ereport(ERROR, (errmsg("BM25v shard overlay size overflows")));
+            }
         }
         psql_bm25s_bm25v_overlay.active = true;
-        psql_bm25s_bm25v_overlay.offset =
-            segment.shard_forest_metadata_offset;
-        psql_bm25s_bm25v_overlay.bytes =
-            segment.shard_forest_metadata_bytes;
-        psql_bm25s_bm25v_overlay.data = (const uint8_t *) VARDATA_ANY(
-            shard_forest_overlay_bytes
-        );
+        psql_bm25s_bm25v_overlay.patch = patch_overlay;
+        psql_bm25s_bm25v_overlay.section = section_overlay;
+        if (section_overlay)
+        {
+            psql_bm25s_bm25v_overlay.offset =
+                segment.shard_forest_metadata_offset +
+                segment.shard_forest_metadata_bytes;
+            psql_bm25s_bm25v_overlay.bytes = overlay_virtual_bytes;
+        }
+        else
+        {
+            psql_bm25s_bm25v_overlay.offset =
+                segment.shard_forest_metadata_offset;
+            psql_bm25s_bm25v_overlay.bytes =
+                segment.shard_forest_metadata_bytes;
+        }
+        psql_bm25s_bm25v_overlay.data = overlay_data;
+        psql_bm25s_bm25v_overlay.data_bytes = (uint64_t) overlay_size;
+        psql_bm25s_bm25v_overlay.record_count = overlay_record_count;
+        psql_bm25s_bm25v_overlay.records_offset = overlay_records_offset;
+        psql_bm25s_bm25v_overlay.payload_offset = overlay_payload_offset;
     }
 
     if (collect_timing)
