@@ -957,6 +957,11 @@ static psql_bm25s_am_cache_entry *psql_bm25s_am_get_delta_overlay_entry(
 static bool psql_bm25s_am_meta_has_pending_maintenance(
     const psql_bm25s_am_meta_page *meta
 );
+static bool psql_bm25s_am_eventual_background_maintenance_due(
+    Relation indexRelation,
+    const psql_bm25s_am_meta_page *meta,
+    const psql_bm25s_am_payload_health_state *health
+);
 static void psql_bm25s_am_reconstruct_ids_from_index(
     const psql_bm25s_index *index,
     psql_bm25s_doc_ids_builder *docs_out
@@ -1059,6 +1064,7 @@ static void psql_bm25s_am_set_explicit_reloption_flags(
     psql_bm25s_am_options *options
 );
 static bool psql_bm25s_am_maintenance_result_counts(text *result);
+static bool psql_bm25s_am_eventual_policy_enabled(Relation indexRelation);
 static bool psql_bm25s_am_foreground_maintenance_enabled(
     Relation indexRelation
 );
@@ -5425,7 +5431,26 @@ psql_bm25s_am_pin_maintenance_xact(Relation indexRelation)
         return;
     }
 
-    LockRelation(indexRelation, ShareUpdateExclusiveLock);
+    /*
+     * Eventual indexes append delta records before heap transaction commit.
+     * Online maintenance must not start from a base metapage that already
+     * includes an uncommitted delta, otherwise a replacement built from an MVCC
+     * snapshot could miss that heap tuple and clear the delta debt. Use a
+     * transaction-long RowExclusive marker for eventual writers: it is
+     * compatible with other writers, but lets maintenance take a brief ShareLock
+     * gate before reading start_meta. Realtime/manual paths keep the historical
+     * ShareUpdateExclusive pin because their foreground rebuild semantics rely
+     * on the stronger relation-level exclusion.
+     */
+    if (psql_bm25s_am_eventual_policy_enabled(indexRelation) &&
+        !psql_bm25s_am_foreground_maintenance_enabled(indexRelation))
+    {
+        LockRelation(indexRelation, RowExclusiveLock);
+    }
+    else
+    {
+        LockRelation(indexRelation, ShareUpdateExclusiveLock);
+    }
 
     oldcontext = MemoryContextSwitchTo(TopTransactionContext);
     psql_bm25s_am_pinned_maintenance_oids = lappend_oid(
@@ -5465,11 +5490,17 @@ psql_bm25s_am_wait_for_pending_maintenance(
         return true;
     }
 
-    if (!ConditionalLockRelation(indexRelation, ShareUpdateExclusiveLock))
+    /*
+     * Non-blocking callers are eventual query paths. Match the online
+     * maintenance start gate: if another transaction has uncommitted delta
+     * records, skip the optional overlay instead of letting invisible rows
+     * consume top-k space.
+     */
+    if (!ConditionalLockRelation(indexRelation, ShareLock))
     {
         return false;
     }
-    UnlockRelation(indexRelation, ShareUpdateExclusiveLock);
+    UnlockRelation(indexRelation, ShareLock);
     return true;
 }
 
@@ -6824,12 +6855,6 @@ psql_bm25s_am_validate_policy_reloptions(
         case PSQL_BM25S_AM_CONSISTENCY_EVENTUAL:
             psql_bm25s_am_reject_policy_option(
                 reloption_defs,
-                "auto_rebuild_delta_bytes",
-                consistency,
-                "'realtime'"
-            );
-            psql_bm25s_am_reject_policy_option(
-                reloption_defs,
                 "auto_rebuild_churn_ratio",
                 consistency,
                 "'realtime'"
@@ -6846,7 +6871,7 @@ psql_bm25s_am_validate_policy_reloptions(
                 reloption_defs,
                 "auto_rebuild_delta_bytes",
                 consistency,
-                "'realtime'"
+                "'realtime' or 'eventual'"
             );
             psql_bm25s_am_reject_policy_option(
                 reloption_defs,
@@ -9656,7 +9681,14 @@ psql_bm25s_am_online_maintain_relation(
 
     memset(&replacement, 0, sizeof(replacement));
     memset(&tail, 0, sizeof(tail));
-    if (!ConditionalLockRelation(indexRelation, ShareUpdateExclusiveLock))
+    /*
+     * Writers mark transactions that may have uncommitted delta records with a
+     * RowExclusive relation lock. Take a short ShareLock before reading
+     * start_meta so online maintenance only folds deltas that are visible to the
+     * heap snapshot it is about to build from. The lock is released before the
+     * heap scan; concurrent writes after start_meta are handled by tail carry.
+     */
+    if (!ConditionalLockRelation(indexRelation, ShareLock))
     {
         return cstring_to_text(
             "psql_bm25s_maintenance_result(maintained=false, "
@@ -9670,10 +9702,21 @@ psql_bm25s_am_online_maintain_relation(
         (start_meta.flags & PSQL_BM25S_AM_FLAG_STALE) == 0 &&
         !start_health.rebuild_required)
     {
-        UnlockRelation(indexRelation, ShareUpdateExclusiveLock);
+        UnlockRelation(indexRelation, ShareLock);
         return cstring_to_text(
             "psql_bm25s_maintenance_result(maintained=false, "
             "reason=no_pending, mode=online)"
+        );
+    }
+    if (!psql_bm25s_am_eventual_background_maintenance_due(
+            indexRelation,
+            &start_meta,
+            &start_health))
+    {
+        UnlockRelation(indexRelation, ShareLock);
+        return cstring_to_text(
+            "psql_bm25s_maintenance_result(maintained=false, "
+            "reason=not_due, mode=online)"
         );
     }
     {
@@ -9690,7 +9733,7 @@ psql_bm25s_am_online_maintain_relation(
                 &spill_estimated_bytes,
                 &budget_bytes))
         {
-            UnlockRelation(indexRelation, ShareUpdateExclusiveLock);
+            UnlockRelation(indexRelation, ShareLock);
             return cstring_to_text(psprintf(
                 "psql_bm25s_maintenance_result(maintained=false, "
                 "reason=memory_budget, mode=online, "
@@ -9707,7 +9750,7 @@ psql_bm25s_am_online_maintain_relation(
 
     PushActiveSnapshot(GetLatestSnapshot());
     pushed_snapshot = true;
-    UnlockRelation(indexRelation, ShareUpdateExclusiveLock);
+    UnlockRelation(indexRelation, ShareLock);
 
     heap_oid = indexRelation->rd_index->indrelid;
     if (!ConditionalLockRelationOid(heap_oid, AccessShareLock))
@@ -12049,6 +12092,53 @@ psql_bm25s_am_meta_has_pending_maintenance(
         (meta->pending_write_tuples > 0 || meta->pending_delete_tuples > 0);
 }
 
+static bool
+psql_bm25s_am_eventual_background_maintenance_due(
+    Relation indexRelation,
+    const psql_bm25s_am_meta_page *meta,
+    const psql_bm25s_am_payload_health_state *health
+)
+{
+    uint64 pending_total;
+    bool stale;
+    int threshold;
+    int delta_bytes_threshold;
+
+    if (meta == NULL || health == NULL)
+    {
+        return false;
+    }
+
+    pending_total = (uint64) meta->pending_write_tuples +
+        (uint64) meta->pending_delete_tuples;
+    stale = (meta->flags & PSQL_BM25S_AM_FLAG_STALE) != 0;
+
+    if (stale || health->rebuild_required)
+    {
+        return true;
+    }
+    threshold = psql_bm25s_am_rebuild_threshold(indexRelation);
+    if (pending_total > 0 && threshold > 0 &&
+        pending_total >= (uint64) threshold)
+    {
+        return true;
+    }
+    delta_bytes_threshold =
+        psql_bm25s_am_rebuild_delta_bytes_threshold(indexRelation);
+    if (meta->delta_bytes_len > 0 && delta_bytes_threshold > 0 &&
+        meta->delta_bytes_len >= (uint64) delta_bytes_threshold)
+    {
+        return true;
+    }
+    if (meta->delta_record_count > 0 &&
+        !psql_bm25s_am_can_use_delta_overlay(meta))
+    {
+        return true;
+    }
+
+    return false;
+}
+
 static psql_bm25s_am_cache_entry *
 psql_bm25s_am_get_cached_index(
     Relation indexRelation,
@@ -12624,8 +12714,9 @@ psql_bm25s_am_describe_maintenance_policy(Relation indexRelation)
     {
         result = psprintf(
             "psql_bm25s_maintenance_policy(consistency=eventual, "
-            "auto_rebuild_threshold=%d)",
-            psql_bm25s_am_rebuild_threshold(indexRelation)
+            "auto_rebuild_threshold=%d, auto_rebuild_delta_bytes=%d)",
+            psql_bm25s_am_rebuild_threshold(indexRelation),
+            psql_bm25s_am_rebuild_delta_bytes_threshold(indexRelation)
         );
     }
     else
@@ -12659,9 +12750,10 @@ psql_bm25s_am_describe_maintenance_policy_details(Relation indexRelation)
     {
         result = psprintf(
             "psql_bm25s_maintenance_policy(consistency=eventual, "
-            "auto_rebuild_threshold=%d, query_overlay_max_records=%d, "
-            "query_overlay_max_bytes=%d)",
+            "auto_rebuild_threshold=%d, auto_rebuild_delta_bytes=%d, "
+            "query_overlay_max_records=%d, query_overlay_max_bytes=%d)",
             psql_bm25s_am_rebuild_threshold(indexRelation),
+            psql_bm25s_am_rebuild_delta_bytes_threshold(indexRelation),
             psql_bm25s_am_query_overlay_max_records(indexRelation),
             psql_bm25s_am_query_overlay_max_bytes(indexRelation)
         );
@@ -13398,11 +13490,14 @@ psql_bm25s_aminsert(
     {
         psql_bm25s_am_insert_state *state;
         int rebuild_threshold;
+        int delta_bytes_threshold;
         int natts;
         bool has_index_values;
         bool skipped_delta_payload = false;
 
         rebuild_threshold = psql_bm25s_am_rebuild_threshold(indexRelation);
+        delta_bytes_threshold =
+            psql_bm25s_am_rebuild_delta_bytes_threshold(indexRelation);
         natts = psql_bm25s_am_index_natts(indexRelation);
         has_index_values = !psql_bm25s_am_all_index_values_null(isnull, natts);
 
@@ -13441,7 +13536,7 @@ psql_bm25s_aminsert(
             }
         }
 
-        if (rebuild_threshold > 0 &&
+        if ((rebuild_threshold > 0 || delta_bytes_threshold > 0) &&
             has_index_values)
         {
             if (psql_bm25s_am_is_multicol_index(indexRelation))
@@ -13527,13 +13622,15 @@ psql_bm25s_aminsert(
         }
         /*
          * Oversized text values cannot fit in the compact delta page format.
-         * In eventual mode this is freshness debt, not a broken base
-         * generation: the row is folded into the next threshold-driven rebuild.
-         * Eager/realtime policies still mark stale because they promise a
-         * tighter refresh path than eventual consistency.
+         * In eventual count-threshold mode this is freshness debt for the next
+         * threshold-driven rebuild. Byte-threshold policies need an immediate
+         * due signal because there is no compact payload to add to delta_bytes.
+         * Eager/realtime policies also mark stale because they promise a tighter
+         * refresh path than eventual consistency.
          */
         if (skipped_delta_payload &&
-            !psql_bm25s_am_eventual_policy_enabled(indexRelation))
+            (!psql_bm25s_am_eventual_policy_enabled(indexRelation) ||
+             delta_bytes_threshold > 0))
         {
             psql_bm25s_am_mark_stale(indexRelation);
         }
@@ -13715,7 +13812,8 @@ psql_bm25s_ambulkdelete(
 
             psql_bm25s_am_read_meta(info->index, &meta);
             if (psql_bm25s_am_maintenance_tracking_enabled(info->index) &&
-                psql_bm25s_am_rebuild_threshold(info->index) > 0 &&
+                (psql_bm25s_am_rebuild_threshold(info->index) > 0 ||
+                 psql_bm25s_am_rebuild_delta_bytes_threshold(info->index) > 0) &&
                 callback != NULL)
             {
                 pending_delete_tuples = psql_bm25s_am_record_exact_deletes(
@@ -24810,6 +24908,7 @@ psql_bm25s_am_maintenance_result_counts(text *result)
 
     result_str = text_to_cstring(result);
     counts = strstr(result_str, "reason=no_pending") == NULL &&
+        strstr(result_str, "reason=not_due") == NULL &&
         strstr(result_str, "reason=lock_busy") == NULL &&
         strstr(result_str, "reason=concurrent_change") == NULL &&
         strstr(result_str, "reason=memory_budget") == NULL;
@@ -24853,45 +24952,25 @@ psql_bm25s_am_get_background_due_candidate(
             uint64 pending_total;
             bool stale;
             psql_bm25s_am_payload_health_state health;
-            bool threshold_due = false;
-            bool overlay_due = false;
-            int threshold;
-            int max_records;
-            int max_bytes;
 
             psql_bm25s_am_read_meta(indexRelation, &meta);
             psql_bm25s_am_payload_health(indexRelation, &meta, &health);
             pending_total = (uint64) meta.pending_write_tuples +
                 (uint64) meta.pending_delete_tuples;
             stale = (meta.flags & PSQL_BM25S_AM_FLAG_STALE) != 0;
-            threshold = psql_bm25s_am_rebuild_threshold(indexRelation);
-            if (pending_total > 0 && threshold > 0 &&
-                pending_total >= (uint64) threshold)
-            {
-                threshold_due = true;
-            }
-            if (meta.delta_record_count > 0 &&
-                !psql_bm25s_am_can_use_delta_overlay(&meta))
-            {
-                overlay_due = true;
-            }
-            max_records = psql_bm25s_am_query_overlay_max_records(indexRelation);
-            if (pending_total > 0 &&
-                (max_records == 0 ||
-                 meta.delta_record_count > (uint32) max_records))
-            {
-                overlay_due = true;
-            }
-            max_bytes = psql_bm25s_am_query_overlay_max_bytes(indexRelation);
-            if (pending_total > 0 &&
-                (max_bytes == 0 ||
-                 meta.delta_bytes_len > (uint64) max_bytes))
-            {
-                overlay_due = true;
-            }
-
-            due = stale || health.rebuild_required || threshold_due ||
-                overlay_due;
+            /*
+             * query_overlay_max_* is a foreground query budget, not a rebuild
+             * trigger. A large PubMed-like index can collect a 20MB delta that
+             * is too expensive to merge inline, but rebuilding a 12GB active
+             * generation for that small tail is worse for query stability.
+             * Use auto_rebuild_threshold / auto_rebuild_delta_bytes for
+             * background convergence pressure instead.
+             */
+            due = psql_bm25s_am_eventual_background_maintenance_due(
+                indexRelation,
+                &meta,
+                &health
+            );
             if (due)
             {
                 candidate_out->index_oid = index_oid;
@@ -24913,8 +24992,8 @@ psql_bm25s_am_get_background_due_candidate(
                     NULL
                 );
                 candidate_out->stale = stale;
-                candidate_out->urgent = health.corrupt || threshold_due ||
-                    overlay_due;
+                candidate_out->urgent = health.corrupt ||
+                    health.rebuild_required;
             }
         }
     }
