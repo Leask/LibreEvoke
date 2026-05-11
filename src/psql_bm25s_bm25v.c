@@ -68,6 +68,7 @@ PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_fused_lexical_row_owned);
 PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_fused_lexical_row_owned_explain);
 PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_source_union);
 PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_source_union_explain);
+PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_source_union_overlay);
 
 #define PSQL_BM25S_BM25V_SEGMENT_MAGIC "BM25VSG1"
 #define PSQL_BM25S_BM25V_SEGMENT_HEADER_BYTES UINT32_C(128)
@@ -243,6 +244,19 @@ typedef struct psql_bm25s_bm25v_segment_view
     uint64_t shard_forest_total_shard_rows;
     uint64_t total_bytes;
 } psql_bm25s_bm25v_segment_view;
+
+typedef struct psql_bm25s_bm25v_range_overlay
+{
+    bool active;
+    uint64_t offset;
+    uint64_t bytes;
+    const uint8_t *data;
+} psql_bm25s_bm25v_range_overlay;
+
+static psql_bm25s_bm25v_range_overlay psql_bm25s_bm25v_overlay = {0};
+
+static bool
+psql_bm25s_bm25v_range_inside_overlay(uint64_t offset, uint64_t length);
 
 typedef struct psql_bm25s_bm25v_candidate
 {
@@ -917,6 +931,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
     float growth,
     psql_bm25s_bm25v_source_union_scheduler scheduler,
     uint64_t stream_prefetch_row_cap_override,
+    bytea *shard_forest_overlay_bytes,
     bool collect_timing,
     uint32 *payload_page_count_out
 );
@@ -1123,6 +1138,28 @@ psql_bm25s_bm25v_range_valid(
         return false;
     }
     return length <= file_size - offset;
+}
+
+static bool
+psql_bm25s_bm25v_range_inside_overlay(uint64_t offset, uint64_t length)
+{
+    uint64_t overlay_end;
+    uint64_t request_end;
+
+    if (!psql_bm25s_bm25v_overlay.active)
+    {
+        return false;
+    }
+    if (!psql_bm25s_bm25v_add_u64(
+            psql_bm25s_bm25v_overlay.offset,
+            psql_bm25s_bm25v_overlay.bytes,
+            &overlay_end) ||
+        !psql_bm25s_bm25v_add_u64(offset, length, &request_end))
+    {
+        ereport(ERROR, (errmsg("BM25v overlay range overflows")));
+    }
+    return offset >= psql_bm25s_bm25v_overlay.offset &&
+        request_end <= overlay_end;
 }
 
 static uint64_t
@@ -3211,6 +3248,17 @@ psql_bm25s_bm25v_read_index_range(
 {
     Size payload_capacity = psql_bm25s_bm25v_payload_capacity();
     uint64_t copied = 0;
+
+    if (psql_bm25s_bm25v_range_inside_overlay(offset, length))
+    {
+        memcpy(
+            dest,
+            psql_bm25s_bm25v_overlay.data +
+                (offset - psql_bm25s_bm25v_overlay.offset),
+            length
+        );
+        return;
+    }
 
     if (!psql_bm25s_bm25v_range_valid(
             directory->segment_total_bytes,
@@ -9706,6 +9754,18 @@ psql_bm25s_bm25v_score_source_read_cached_alloc(
     uint8_t *data;
     uint64_t copied = 0;
 
+    if (psql_bm25s_bm25v_range_inside_overlay(offset, length))
+    {
+        data = palloc(psql_bm25s_bm25v_alloc_size(length, label));
+        memcpy(
+            data,
+            psql_bm25s_bm25v_overlay.data +
+                (offset - psql_bm25s_bm25v_overlay.offset),
+            length
+        );
+        return data;
+    }
+
     if (!psql_bm25s_bm25v_range_valid(
             source->directory->segment_total_bytes,
             offset,
@@ -11550,6 +11610,47 @@ psql_bm25s_bm25v_load_tail_vector_upper_gather_slots(
     uint32_t slot_bytes = source->tail_vector_upper_gather_map_slot_bytes;
     uint64_t start = 0;
 
+    if (psql_bm25s_bm25v_overlay.active)
+    {
+        for (uint64_t index = 0; index < row_count; index++)
+        {
+            uint8_t slot_data[sizeof(uint64_t)];
+            uint64_t row_offset;
+            uint64_t slot;
+
+            if (!psql_bm25s_bm25v_tail_vector_upper_gather_map_offset(
+                    source,
+                    rows[index],
+                    &row_offset))
+            {
+                ereport(ERROR, (errmsg("BM25VU3 row-to-slot map is invalid")));
+            }
+            psql_bm25s_bm25v_read_index_range(
+                source->indexRelation,
+                source->directory,
+                row_offset,
+                slot_bytes,
+                slot_data
+            );
+            slot = psql_bm25s_bm25v_tail_vector_upper_gather_read_slot(
+                source,
+                slot_data
+            );
+            if (slot >= source->score_count)
+            {
+                ereport(ERROR, (errmsg("BM25VU3 row-to-slot map is corrupt")));
+            }
+            requests[index].row = rows[index];
+            requests[index].slot = slot;
+        }
+        if (stats != NULL)
+        {
+            stats->range_reads += row_count;
+            stats->tail_vector_upper_gather_map_reads += row_count;
+        }
+        return;
+    }
+
     while (start < row_count)
     {
         uint64_t first_offset;
@@ -11706,6 +11807,49 @@ psql_bm25s_bm25v_store_tail_vector_upper_gather_requests(
 
     if (request_count == 0)
     {
+        return;
+    }
+    if (psql_bm25s_bm25v_overlay.active)
+    {
+        for (uint64_t index = 0; index < request_count; index++)
+        {
+            uint64_t row_offset;
+            uint64_t row_record_bytes =
+                source->tail_vector_upper_gather_row_record_bytes;
+            uint8_t *record = palloc(psql_bm25s_bm25v_alloc_size(
+                row_record_bytes,
+                "BM25VU3 overlay vector-upper row"
+            ));
+
+            if (!psql_bm25s_bm25v_tail_vector_upper_gather_record_offset(
+                    source,
+                    requests[index].slot,
+                    &row_offset))
+            {
+                ereport(ERROR, (errmsg("BM25VU3 vector-upper row is invalid")));
+            }
+            psql_bm25s_bm25v_read_index_range(
+                source->indexRelation,
+                source->directory,
+                row_offset,
+                row_record_bytes,
+                record
+            );
+            psql_bm25s_bm25v_store_tail_vector_upper_record(
+                source,
+                requests[index].row,
+                record,
+                vector_upper_cache,
+                vector_upper_cache_misses
+            );
+            pfree(record);
+        }
+        if (stats != NULL)
+        {
+            stats->range_reads += request_count;
+            stats->range_read_rows += request_count;
+            stats->tail_vector_upper_gather_record_reads += request_count;
+        }
         return;
     }
     qsort(
@@ -11894,6 +12038,49 @@ psql_bm25s_bm25v_store_tail_vector_upper_active_gather_requests(
 
     if (request_count == 0)
     {
+        return;
+    }
+    if (psql_bm25s_bm25v_overlay.active)
+    {
+        for (uint64_t index = 0; index < request_count; index++)
+        {
+            uint64_t row_offset;
+            uint64_t row_record_bytes =
+                source->tail_vector_upper_active_gather_row_record_bytes;
+            uint8_t *record = palloc(psql_bm25s_bm25v_alloc_size(
+                row_record_bytes,
+                "BM25VU4 overlay vector-upper row"
+            ));
+
+            if (!psql_bm25s_bm25v_tail_vector_upper_active_gather_record_offset(
+                    source,
+                    requests[index].slot,
+                    &row_offset))
+            {
+                ereport(ERROR, (errmsg("BM25VU4 vector-upper row is invalid")));
+            }
+            psql_bm25s_bm25v_read_index_range(
+                source->indexRelation,
+                source->directory,
+                row_offset,
+                row_record_bytes,
+                record
+            );
+            psql_bm25s_bm25v_store_tail_vector_upper_compact_record(
+                source,
+                requests[index].row,
+                record,
+                vector_upper_cache,
+                vector_upper_cache_misses
+            );
+            pfree(record);
+        }
+        if (stats != NULL)
+        {
+            stats->range_reads += request_count;
+            stats->range_read_rows += request_count;
+            stats->tail_vector_upper_gather_record_reads += request_count;
+        }
         return;
     }
     qsort(
@@ -12129,6 +12316,48 @@ psql_bm25s_bm25v_store_tail_vector_upper_rows(
     if (!source->has_tail_vector_upper)
     {
         ereport(ERROR, (errmsg("BM25VU2 vector-upper section is unavailable")));
+    }
+    if (psql_bm25s_bm25v_overlay.active)
+    {
+        for (uint64_t index = 0; index < row_count; index++)
+        {
+            uint64_t row_offset;
+            uint64_t row_record_bytes =
+                source->tail_vector_upper_row_record_bytes;
+            uint8_t *record = palloc(psql_bm25s_bm25v_alloc_size(
+                row_record_bytes,
+                "BM25VU2 overlay vector-upper row"
+            ));
+
+            if (!psql_bm25s_bm25v_tail_vector_upper_row_offset(
+                    source,
+                    rows[index],
+                    &row_offset))
+            {
+                ereport(ERROR, (errmsg("BM25VU2 vector-upper row is invalid")));
+            }
+            psql_bm25s_bm25v_read_index_range(
+                source->indexRelation,
+                source->directory,
+                row_offset,
+                row_record_bytes,
+                record
+            );
+            psql_bm25s_bm25v_store_tail_vector_upper_record(
+                source,
+                rows[index],
+                record,
+                vector_upper_cache,
+                vector_upper_cache_misses
+            );
+            pfree(record);
+        }
+        if (stats != NULL)
+        {
+            stats->range_reads += row_count;
+            stats->range_read_rows += row_count;
+        }
+        return;
     }
 
     while (start < row_count)
@@ -18066,6 +18295,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
     float growth,
     psql_bm25s_bm25v_source_union_scheduler scheduler,
     uint64_t stream_prefetch_row_cap_override,
+    bytea *shard_forest_overlay_bytes,
     bool collect_timing,
     uint32 *payload_page_count_out
 )
@@ -18147,6 +18377,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
     uint64_t stream_prefetch_row_cap = 0;
     instr_time phase_start;
     instr_time source_start;
+    psql_bm25s_bm25v_range_overlay previous_overlay;
 
     if (k <= 0)
     {
@@ -18172,6 +18403,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
         indexRelation,
         &directory
     );
+    previous_overlay = psql_bm25s_bm25v_overlay;
     query = psql_bm25s_bm25v_read_query_vector(
         query_array,
         segment.dimensions
@@ -18317,6 +18549,40 @@ psql_bm25s_bm25v_index_query_source_union_result(
         score_cache_bytes,
         "BM25v source-union score cache"
     ));
+
+    if (shard_forest_overlay_bytes != NULL)
+    {
+        size_t overlay_size = VARSIZE_ANY_EXHDR(shard_forest_overlay_bytes);
+
+        if (overlay_size == 0 || overlay_size > UINT64_MAX)
+        {
+            ereport(ERROR, (errmsg("BM25v shard overlay is empty")));
+        }
+        if (!psql_bm25s_bm25v_has_shard_forest_metadata(&segment))
+        {
+            ereport(
+                ERROR,
+                (errmsg("BM25v shard overlay requires base shard metadata"))
+            );
+        }
+        segment.shard_forest_metadata_bytes = (uint64_t) overlay_size;
+        segment.segment_metadata_bytes = (uint64_t) overlay_size;
+        if (!psql_bm25s_bm25v_add_u64(
+                segment.shard_forest_metadata_offset,
+                segment.shard_forest_metadata_bytes,
+                &segment.total_bytes))
+        {
+            ereport(ERROR, (errmsg("BM25v shard overlay size overflows")));
+        }
+        psql_bm25s_bm25v_overlay.active = true;
+        psql_bm25s_bm25v_overlay.offset =
+            segment.shard_forest_metadata_offset;
+        psql_bm25s_bm25v_overlay.bytes =
+            segment.shard_forest_metadata_bytes;
+        psql_bm25s_bm25v_overlay.data = (const uint8_t *) VARDATA_ANY(
+            shard_forest_overlay_bytes
+        );
+    }
 
     if (collect_timing)
     {
@@ -19681,6 +19947,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
     psql_bm25s_bm25v_free_cstrings(query_labels, query_label_count);
     pfree(field_weights);
     pfree(query);
+    psql_bm25s_bm25v_overlay = previous_overlay;
     index_close(indexRelation, AccessShareLock);
     return result;
 }
@@ -19741,9 +20008,128 @@ psql_bm25s_bm25v_index_query_source_union(PG_FUNCTION_ARGS)
             growth,
             psql_bm25s_bm25v_source_union_scheduler_parse(scheduler_name),
             (uint64_t) stream_prefetch_row_cap_arg,
+            NULL,
             false,
             NULL
         );
+        funcctx->user_fctx = result;
+
+        if (get_call_result_type(fcinfo, NULL, &funcctx->tuple_desc) !=
+            TYPEFUNC_COMPOSITE)
+        {
+            ereport(ERROR, (errmsg("could not resolve result record type")));
+        }
+        BlessTupleDesc(funcctx->tuple_desc);
+        MemoryContextSwitchTo(oldcontext);
+    }
+
+    funcctx = SRF_PERCALL_SETUP();
+    result = funcctx->user_fctx;
+    if (result->pos < result->len)
+    {
+        Datum values[4];
+        bool nulls[4] = {false};
+        HeapTuple tuple;
+        size_t pos = result->pos++;
+
+        if (pos > (size_t) PG_INT32_MAX)
+        {
+            ereport(ERROR, (errmsg("BM25v result rank exceeds int4 range")));
+        }
+        values[0] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->candidates[pos].doc_id,
+            "doc_id"
+        ));
+        values[1] = Int32GetDatum((int32) pos + 1);
+        values[2] = Float4GetDatum(result->candidates[pos].score);
+        values[3] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->generation_id,
+            "generation_id"
+        ));
+        tuple = heap_form_tuple(funcctx->tuple_desc, values, nulls);
+        SRF_RETURN_NEXT(funcctx, HeapTupleGetDatum(tuple));
+    }
+
+    if (result->candidates != NULL)
+    {
+        pfree(result->candidates);
+    }
+    pfree(result);
+    funcctx->user_fctx = NULL;
+    SRF_RETURN_DONE(funcctx);
+}
+
+PGDLLEXPORT Datum
+psql_bm25s_bm25v_index_query_source_union_overlay(PG_FUNCTION_ARGS)
+{
+    FuncCallContext *funcctx;
+    psql_bm25s_bm25v_source_union_result *result;
+
+    if (SRF_IS_FIRSTCALL())
+    {
+        MemoryContext oldcontext;
+        Oid index_oid = PG_GETARG_OID(0);
+        bytea *overlay_bytes = PG_GETARG_BYTEA_PP(1);
+        ArrayType *query_array = PG_GETARG_ARRAYTYPE_P(2);
+        ArrayType *query_terms_array = PG_GETARG_ARRAYTYPE_P(3);
+        ArrayType *field_names_array = PG_GETARG_ARRAYTYPE_P(4);
+        ArrayType *field_weights_array = PG_GETARG_ARRAYTYPE_P(5);
+        float4 bm25_weight = PG_GETARG_FLOAT4(6);
+        float4 vector_weight = PG_GETARG_FLOAT4(7);
+        float4 bm25_pivot = PG_GETARG_FLOAT4(8);
+        int32 k = PG_GETARG_INT32(9);
+        float4 initial_multiplier = PG_GETARG_FLOAT4(10);
+        float4 max_multiplier = PG_GETARG_FLOAT4(11);
+        float4 growth = PG_GETARG_FLOAT4(12);
+        int64 stream_prefetch_row_cap_arg = (
+            PG_NARGS() > 14 && !PG_ARGISNULL(14) ?
+            PG_GETARG_INT64(14) :
+            0
+        );
+        const char *scheduler_name = (
+            PG_NARGS() > 13 && !PG_ARGISNULL(13) ?
+            text_to_cstring(PG_GETARG_TEXT_PP(13)) :
+            "adaptive_stable"
+        );
+
+        if (stream_prefetch_row_cap_arg < 0)
+        {
+            ereport(
+                ERROR,
+                (errmsg("stream_prefetch_row_cap must be non-negative"))
+            );
+        }
+        funcctx = SRF_FIRSTCALL_INIT();
+        oldcontext = MemoryContextSwitchTo(funcctx->multi_call_memory_ctx);
+        PG_TRY();
+        {
+            result = psql_bm25s_bm25v_index_query_source_union_result(
+                index_oid,
+                query_array,
+                query_terms_array,
+                field_names_array,
+                field_weights_array,
+                bm25_weight,
+                vector_weight,
+                bm25_pivot,
+                k,
+                initial_multiplier,
+                max_multiplier,
+                growth,
+                psql_bm25s_bm25v_source_union_scheduler_parse(scheduler_name),
+                (uint64_t) stream_prefetch_row_cap_arg,
+                overlay_bytes,
+                false,
+                NULL
+            );
+        }
+        PG_CATCH();
+        {
+            psql_bm25s_bm25v_overlay.active = false;
+            MemoryContextSwitchTo(oldcontext);
+            PG_RE_THROW();
+        }
+        PG_END_TRY();
         funcctx->user_fctx = result;
 
         if (get_call_result_type(fcinfo, NULL, &funcctx->tuple_desc) !=
@@ -19849,6 +20235,7 @@ psql_bm25s_bm25v_index_query_source_union_explain(PG_FUNCTION_ARGS)
             growth,
             psql_bm25s_bm25v_source_union_scheduler_parse(scheduler_name),
             (uint64_t) stream_prefetch_row_cap_arg,
+            NULL,
             true,
             &payload_page_count
         );

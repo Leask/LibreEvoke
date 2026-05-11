@@ -254,6 +254,127 @@ class SourceUnionSqlBatchContext:
             'repeats': args.repeats,
         }
 
+    def publish_segment(self, segment_path: Path) -> None:
+        if self.conn is None:
+            raise RuntimeError('SQL batch context is not open')
+        segment_bytes = segment_path.read_bytes()
+        with self.conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT psql_bm25s_bm25v_index_publish(
+                    'bm25v_index_storage_idx'::regclass,
+                    %s
+                )
+                """,
+                (segment_bytes,),
+            )
+        self.conn.commit()
+
+    def run_source_union_overlay(
+        self,
+        shard_forest_metadata: bytes,
+        query: tuple[float, ...],
+        fused_diagnostic: segment_bench.FusedDiagnosticPayload,
+        args: argparse.Namespace,
+    ) -> dict[str, Any]:
+        if self.conn is None:
+            raise RuntimeError('SQL batch context is not open')
+        source_union_timings: list[float] = []
+        last_source_union_rows: list[tuple[Any, ...]] = []
+
+        with self.conn.cursor() as cur:
+            for _ in range(args.repeats):
+                started = time.perf_counter()
+                cur.execute(
+                    """
+                    SELECT doc_id, rank, score, generation_id
+                    FROM psql_bm25s_bm25v_index_query_source_union_overlay(
+                        'bm25v_index_storage_idx'::regclass,
+                        %s::bytea,
+                        %s::real[],
+                        %s::text[],
+                        %s::text[],
+                        %s::real[],
+                        %s::real,
+                        %s::real,
+                        %s::real,
+                        %s::int4,
+                        %s::real,
+                        %s::real,
+                        %s::real,
+                        %s::text,
+                        %s::int8
+                    )
+                    ORDER BY rank
+                    """,
+                    (
+                        psycopg.Binary(shard_forest_metadata),
+                        list(query),
+                        list(fused_diagnostic.query_terms),
+                        list(fused_diagnostic.field_names),
+                        list(fused_diagnostic.field_weights),
+                        fused_diagnostic.bm25_weight,
+                        fused_diagnostic.vector_weight,
+                        oracle.DEFAULT_BM25_FIXED_PIVOT,
+                        args.k,
+                        args.index_source_union_initial_multiplier,
+                        args.index_source_union_max_multiplier,
+                        args.index_source_union_growth,
+                        args.index_source_union_scheduler,
+                        args.index_source_union_stream_prefetch_row_cap,
+                    ),
+                )
+                last_source_union_rows = cur.fetchall()
+                source_union_timings.append(
+                    (time.perf_counter() - started) * 1000.0
+                )
+
+        source_union_doc_ids = tuple(
+            int(row[0]) for row in last_source_union_rows
+        )
+        source_union_rows = [
+            {
+                'doc_id': int(row[0]),
+                'rank': int(row[1]),
+                'score': float(row[2]),
+                'generation_id': int(row[3]),
+            }
+            for row in last_source_union_rows
+        ]
+        source_union_result = {
+            'candidate_count': len(last_source_union_rows),
+            'rows': source_union_rows,
+            'doc_ids': list(source_union_doc_ids),
+            'expected_doc_ids': list(fused_diagnostic.expected_doc_ids),
+            'exact_match': (
+                source_union_doc_ids == fused_diagnostic.expected_doc_ids
+            ),
+            'full_oracle_doc_ids': list(fused_diagnostic.expected_doc_ids),
+            'full_oracle_exact_match': (
+                source_union_doc_ids == fused_diagnostic.expected_doc_ids
+            ),
+            'generation_owned_reference_doc_ids': None,
+            'generation_owned_exact_match': None,
+            'explain': None,
+            'source_summary': {},
+            'source_coverage': segment_bench.source_union_coverage_summary(
+                fused_diagnostic.source_coverage,
+                {},
+            ),
+            'mean_ms': (
+                sum(source_union_timings) / len(source_union_timings)
+                if source_union_timings else 0.0
+            ),
+            'timing_stats': segment_bench.timing_stats(source_union_timings),
+            'timings_ms': source_union_timings,
+            'overlay_shard_forest_metadata_bytes': len(shard_forest_metadata),
+        }
+        return {
+            'index_source_union_diagnostic': source_union_result,
+            'segment_summary': None,
+            'repeats': args.repeats,
+        }
+
 
 @dataclass(frozen=True)
 class FixtureState:
@@ -322,6 +443,14 @@ def parse_args() -> tuple[argparse.Namespace, argparse.Namespace]:
         '--keep-database',
         action='store_true',
         help='Leave the benchmark database in place after the batch run.',
+    )
+    parser.add_argument(
+        '--split-publish-overlay',
+        action='store_true',
+        help=(
+            'Publish the query-independent base segment once, then run each '
+            'query with shard-forest metadata supplied as an overlay bytea.'
+        ),
     )
     args, segment_raw_args = parser.parse_known_args()
     segment_args = parse_segment_args(segment_raw_args)
@@ -525,6 +654,24 @@ def split_publish_estimate(
     }
 
 
+def write_base_segment(
+    root: Path,
+    state: FixtureState,
+    args: argparse.Namespace,
+) -> Path:
+    if state.segment_static_body is None or state.base_shard_forest is None:
+        raise ValueError('split-publish overlay requires cached base metadata')
+    segment_path = root / 'base-generation.bm25vseg'
+    segment_format.write_generation_segment_from_static_body(
+        state.generation,
+        segment_path,
+        state.segment_static_body,
+        block_size=args.segment_block_size,
+        shard_forest_metadata=state.base_shard_forest.metadata,
+    )
+    return segment_path
+
+
 def write_query_segment(
     root: Path,
     state: FixtureState,
@@ -535,6 +682,7 @@ def write_query_segment(
     oracle.QuerySpec,
     dict[str, Any],
     segment_bench.FusedDiagnosticPayload | None,
+    bytes,
     dict[str, float],
 ]:
     if query_index < 0 or query_index >= len(state.queries):
@@ -640,7 +788,7 @@ def write_query_segment(
         'shard_forest': shard_forest.summary,
         'query_labels': segment_bench.field_term_query_labels(query_spec),
     }
-    return segment_path, query_spec, dataset, fused, {
+    return segment_path, query_spec, dataset, fused, shard_forest.metadata, {
         'metadata_ms': metadata_ms,
         'segment_write_ms': segment_write_ms,
         'fused_payload_ms': fused_payload_ms,
@@ -709,6 +857,7 @@ def run_query(
     output_dir: Path,
     keep_outputs: bool,
     keep_segment_dirs: bool,
+    split_publish_overlay: bool,
 ) -> dict[str, Any]:
     args = query_segment_args(base_args, query_index)
     context = None
@@ -725,6 +874,7 @@ def run_query(
             query_spec,
             dataset,
             fused,
+            shard_forest_metadata,
             batch_timing_ms,
         ) = write_query_segment(
             segment_dir,
@@ -736,12 +886,20 @@ def run_query(
         phase_start = time.perf_counter()
         if fused is None:
             raise ValueError('source-union batch query requires fused payload')
-        sql_result = sql_context.run_source_union(
-            segment_path,
-            query_spec.query_vector,
-            fused,
-            args,
-        )
+        if split_publish_overlay:
+            sql_result = sql_context.run_source_union_overlay(
+                shard_forest_metadata,
+                query_spec.query_vector,
+                fused,
+                args,
+            )
+        else:
+            sql_result = sql_context.run_source_union(
+                segment_path,
+                query_spec.query_vector,
+                fused,
+                args,
+            )
         batch_timing_ms['sql_ms'] = (
             time.perf_counter() - phase_start
         ) * 1000.0
@@ -803,8 +961,17 @@ def main() -> int:
 
     started = time.perf_counter()
     results: list[dict[str, Any]] = []
+    base_context: tempfile.TemporaryDirectory[str] | None = None
     try:
         with SourceUnionSqlBatchContext(target) as sql_context:
+            if args.split_publish_overlay:
+                base_context = tempfile.TemporaryDirectory()
+                base_segment_path = write_base_segment(
+                    Path(base_context.name),
+                    state,
+                    segment_args,
+                )
+                sql_context.publish_segment(base_segment_path)
             for query_index in query_indices:
                 sweep.wait_for_resource_gate(args, query_index)
                 results.append(
@@ -816,9 +983,12 @@ def main() -> int:
                         query_output_dir,
                         args.keep_query_outputs,
                         args.keep_segment_dirs,
+                        args.split_publish_overlay,
                     )
                 )
     finally:
+        if base_context is not None:
+            base_context.cleanup()
         if not args.keep_database:
             pgdiag.cleanup_database(segment_args.admin_dsn, segment_args.database)
 
@@ -866,6 +1036,7 @@ def main() -> int:
             ),
             'segment_static_body_cached': state.segment_static_body is not None,
             'query_specific_segment_metadata': True,
+            'split_publish_overlay': args.split_publish_overlay,
             'wall_seconds': time.perf_counter() - started,
         },
         'queries': results,

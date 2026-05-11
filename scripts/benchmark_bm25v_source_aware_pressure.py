@@ -80,6 +80,11 @@ def parse_args() -> argparse.Namespace:
         help='Forward --active-gather-only to the guard runner.',
     )
     parser.add_argument(
+        '--split-publish-overlay',
+        action='store_true',
+        help='Forward --split-publish-overlay to the batch guard runner.',
+    )
+    parser.add_argument(
         '--repeat',
         type=int,
         default=1,
@@ -311,6 +316,8 @@ def run_case_once(
         command.append('--batch')
     if args.active_gather_only:
         command.append('--active-gather-only')
+    if args.split_publish_overlay:
+        command.append('--split-publish-overlay')
     if args.require_stream_decode:
         command.append('--require-stream-decode')
     else:

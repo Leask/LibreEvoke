@@ -1432,3 +1432,17 @@ Next:
     while the query-specific metadata delta averaged only `67.4KB`; estimated
     publish-byte savings are `0.998`. This turns split-publish from a design
     guess into the next measurable API target.
+39. Add the first split-publish overlay diagnostic path. The batch harness can
+    now publish a query-independent base segment once and pass per-query shard
+    forest metadata through
+    `psql_bm25s_bm25v_index_query_source_union_overlay(...)`. The C reader
+    overlays range reads and the score-source payload reader over the published
+    base generation, with conservative overlay fallbacks for tail-vector-upper
+    row reads that otherwise bypass the range reader. Quora5k q0-q2 stayed
+    `3/3` exact and full-oracle exact under `--active-gather-only
+    --split-publish-overlay`; the same q0-q2 non-overlay control also stayed
+    exact. Current overlay query latency is intentionally not the target metric
+    yet: it averages about `1.14s` because the overlay fallback reads
+    tail-vector-upper rows one at a time. The next useful step is to merge the
+    overlay into the score-source payload page cache so split-publish can keep
+    the same page-local behavior as the normal published segment.

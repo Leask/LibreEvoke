@@ -155,6 +155,11 @@ def parse_args() -> argparse.Namespace:
         action='store_true',
         help='Forward --index-source-union-active-gather-only to the runner.',
     )
+    parser.add_argument(
+        '--split-publish-overlay',
+        action='store_true',
+        help='Forward --split-publish-overlay to the batch runner.',
+    )
     args = parser.parse_args()
     if args.query_limit <= 0:
         raise ValueError('--query-limit must be positive')
@@ -310,6 +315,8 @@ def run_case(
         command.append('--reuse-database')
     if args.active_gather_only:
         command.append('--index-source-union-active-gather-only')
+    if args.split_publish_overlay:
+        command.append('--split-publish-overlay')
     subprocess.run(command, cwd=REPO_ROOT, check=True)
     with output_path.open('r', encoding='utf-8') as handle:
         payload = json.load(handle)

@@ -792,6 +792,32 @@ RETURNS TABLE(
 AS 'MODULE_PATHNAME', 'psql_bm25s_bm25v_index_query_source_union'
 LANGUAGE C STABLE STRICT PARALLEL UNSAFE;
 
+CREATE FUNCTION psql_bm25s_bm25v_index_query_source_union_overlay(
+    index_name regclass,
+    shard_forest_metadata bytea,
+    query_vector real[],
+    query_terms text[],
+    field_names text[],
+    field_weights real[],
+    bm25_weight real DEFAULT 1.0,
+    vector_weight real DEFAULT 1.0,
+    bm25_pivot real DEFAULT 8.0,
+    k int4 DEFAULT 10,
+    initial_multiplier real DEFAULT 1.0,
+    max_multiplier real DEFAULT 16.0,
+    growth real DEFAULT 2.0,
+    scheduler text DEFAULT 'adaptive_stable',
+    stream_prefetch_row_cap int8 DEFAULT 0
+)
+RETURNS TABLE(
+    doc_id int8,
+    rank int4,
+    score real,
+    generation_id int8
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_bm25v_index_query_source_union_overlay'
+LANGUAGE C STABLE STRICT PARALLEL UNSAFE;
+
 CREATE FUNCTION psql_bm25s_bm25v_index_query_source_union_explain(
     index_name regclass,
     query_vector real[],
