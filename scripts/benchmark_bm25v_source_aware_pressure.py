@@ -241,6 +241,9 @@ def compact_case_output(path: Path) -> dict[str, Any]:
         'mean_split_query_metadata_delta_bytes': (
             summary.get('mean_split_query_metadata_delta_bytes')
         ),
+        'mean_split_overlay_payload_bytes': (
+            summary.get('mean_split_overlay_payload_bytes')
+        ),
         'mean_split_estimated_publish_savings_ratio': (
             summary.get('mean_split_estimated_publish_savings_ratio')
         ),
@@ -410,6 +413,7 @@ def run_case(args: argparse.Namespace, case: str) -> dict[str, Any]:
         'mean_split_query_metadata_delta_bytes': (
             'split_query_metadata_delta_bytes'
         ),
+        'mean_split_overlay_payload_bytes': 'split_overlay_payload_bytes',
         'mean_split_estimated_publish_savings_ratio': (
             'split_estimated_publish_savings_ratio'
         ),
@@ -478,16 +482,17 @@ def render_report(payload: dict[str, Any]) -> str:
         '| Case | Exact | Full oracle | Mean ms | Decode ms | '
         'Refs | Bytes | Labels | VU4 recs | VU4 ratio | '
         'Meta ms | Segment ms | Fused ms | SQL ms | '
-        'Split delta KB | Split save | Wall s |',
+        'Split delta KB | Overlay KB | Split save | Wall s |',
         '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | '
-        '---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
+        '---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
     ])
     for row in rows:
         lines.append(
             '| {case} | {exact} | {full} | {mean_ms} | {decode_ms} | '
             '{refs} | {bytes_} | {labels} | {vu4_records} | '
             '{vu4_ratio} | {meta_ms} | {segment_ms} | {fused_ms} | '
-            '{sql_ms} | {split_delta_kb} | {split_save} | {wall} |'.format(
+            '{sql_ms} | {split_delta_kb} | {overlay_kb} | '
+            '{split_save} | {wall} |'.format(
                 case=row['case'],
                 exact=fmt(row.get('all_exact')),
                 full=fmt(row.get('all_full_oracle_exact')),
@@ -522,6 +527,15 @@ def render_report(payload: dict[str, Any]) -> str:
                     if row.get(
                         'mean_split_query_metadata_delta_bytes'
                     ) is not None
+                    else None,
+                    1,
+                ),
+                overlay_kb=fmt(
+                    (
+                        row.get('mean_split_overlay_payload_bytes') /
+                        1024.0
+                    )
+                    if row.get('mean_split_overlay_payload_bytes') is not None
                     else None,
                     1,
                 ),

@@ -1158,6 +1158,10 @@ def main() -> int:
         results,
         'split_query_metadata_delta_bytes',
     )
+    summary['mean_split_overlay_payload_bytes'] = mean_batch_timing(
+        results,
+        'split_overlay_payload_bytes',
+    )
     summary['mean_split_estimated_publish_savings_ratio'] = (
         mean_batch_timing(results, 'split_estimated_publish_savings_ratio')
     )

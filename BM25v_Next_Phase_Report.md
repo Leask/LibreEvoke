@@ -1462,3 +1462,17 @@ Next:
     about `3.1s` in SQL publish/setup, confirming the section overlay keeps the
     hot query path comparable while removing the per-query segment publish
     bottleneck.
+41. Promote section overlays into a broader regression signal. The batch
+    harness and pressure report now expose `mean_split_overlay_payload_bytes`
+    separately from the logical metadata delta, so the measured SQL payload is
+    visible in every run. Quora5k q0-q24 under
+    `--active-gather-only --split-publish-overlay` stayed `25/25`
+    exact/full-oracle exact with mean latency `2.217ms`, mean SQL phase
+    `11.2ms`, logical split delta `67.4KB`, and actual overlay payload
+    `63.1KB`; wall time dropped to `47.1s`. SciDocs5k q0-q9 and FiQA5k q0-q9
+    also stayed exact/full-oracle exact, with mean query latencies `2.546ms`
+    and `2.447ms`, SQL phases `12.8ms` and `12.3ms`, and actual overlay
+    payloads around `84KB`. This confirms the section overlay is not a
+    Quora-only artifact. The remaining bottleneck is now clearly outside SQL
+    publish: per-query metadata packing and segment emission still dominate
+    SciDocs/FiQA harness wall time.
