@@ -1476,3 +1476,20 @@ Next:
     Quora-only artifact. The remaining bottleneck is now clearly outside SQL
     publish: per-query metadata packing and segment emission still dominate
     SciDocs/FiQA harness wall time.
+42. Convert split-publish into an overlay-only emission path. The batch runner
+    no longer rebuilds full query-specific shard forest metadata or writes a
+    query-specific segment when `--split-publish-overlay` is active. It now
+    computes fused row scores once, directly packs only query sections
+    (`BM25VS1` plus `BM25VU4` in active-only mode), and sends those through
+    the `BM25VO2` section overlay. Quora5k q0 smoke stayed exact/full-oracle
+    exact with `segment_write_ms=0`, mean query latency `2.448ms`, SQL phase
+    `12.3ms`, and overlay payload `66.8KB`; metadata packing dropped from the
+    previous q0-q24 average around `879ms/query` to `488ms/query` in the q0
+    smoke. Quora5k q0-q24 stayed `25/25` exact/full-oracle exact, wall time
+    improved from `47.1s` to `32.8s`, metadata packing averaged `498.5ms`, and
+    segment write averaged `0.0ms`. SciDocs5k q0-q9 and FiQA5k q0-q9 also
+    stayed exact/full-oracle exact, wall time improved from `156.6s` combined
+    to `78.4s`, and metadata packing fell from seconds per query to about
+    `641ms` / `592ms`. The remaining large per-query cost is now fused row
+    scoring and active-row/active-gather construction, not segment publishing
+    or full metadata emission.

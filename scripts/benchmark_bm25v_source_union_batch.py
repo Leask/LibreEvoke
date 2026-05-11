@@ -29,11 +29,6 @@ DEFAULT_OUTPUT = Path(
     'docs/performance/data/diagnostics/'
     'bm25v-source-union-batch-current.json'
 )
-OVERLAY_PATCH_MAGIC = b'BM25VO1\0'
-OVERLAY_PATCH_VERSION = 1
-OVERLAY_PATCH_HEADER_BYTES = 56
-OVERLAY_PATCH_RECORD_BYTES = 24
-OVERLAY_PATCH_PAGE_BYTES = 8136
 OVERLAY_SECTION_MAGIC = b'BM25VO2\0'
 OVERLAY_SECTION_VERSION = 1
 OVERLAY_SECTION_HEADER_BYTES = 48
@@ -664,6 +659,43 @@ def split_publish_estimate(
     }
 
 
+def split_publish_overlay_estimate(
+    state: FixtureState,
+    overlay_payload_bytes: int,
+    args: argparse.Namespace,
+) -> dict[str, float]:
+    if state.segment_static_body is None or state.base_shard_forest is None:
+        return {}
+    header = segment_format.build_generation_header(
+        state.generation,
+        args.segment_block_size,
+        0,
+        len(state.base_shard_forest.metadata),
+    )
+    base_segment_bytes = (
+        len(header.pack()) +
+        len(state.segment_static_body) +
+        len(state.base_shard_forest.metadata)
+    )
+    logical_full_bytes = base_segment_bytes + overlay_payload_bytes
+    return {
+        'split_full_segment_bytes': float(logical_full_bytes),
+        'split_base_segment_bytes': float(base_segment_bytes),
+        'split_static_body_bytes': float(len(state.segment_static_body)),
+        'split_base_shard_metadata_bytes': float(
+            len(state.base_shard_forest.metadata)
+        ),
+        'split_full_shard_metadata_bytes': float(
+            len(state.base_shard_forest.metadata) + overlay_payload_bytes
+        ),
+        'split_query_metadata_delta_bytes': float(overlay_payload_bytes),
+        'split_estimated_publish_savings_ratio': (
+            1.0 - (overlay_payload_bytes / logical_full_bytes)
+            if logical_full_bytes > 0 else 0.0
+        ),
+    }
+
+
 def write_base_segment(
     root: Path,
     state: FixtureState,
@@ -680,61 +712,6 @@ def write_base_segment(
         shard_forest_metadata=state.base_shard_forest.metadata,
     )
     return segment_path
-
-
-def build_shard_forest_overlay_patch(
-    base_metadata: bytes,
-    query_metadata: bytes,
-    metadata_offset: int = 0,
-    page_bytes: int = OVERLAY_PATCH_PAGE_BYTES,
-) -> bytes:
-    if metadata_offset < 0:
-        raise ValueError('overlay patch metadata offset cannot be negative')
-    if page_bytes <= 0:
-        raise ValueError('overlay patch page size must be positive')
-    if len(query_metadata) < len(base_metadata):
-        raise ValueError('query metadata cannot be smaller than base metadata')
-
-    records: list[tuple[int, int, int]] = []
-    chunks: list[bytes] = []
-    first_page = (metadata_offset // page_bytes) * page_bytes
-    metadata_end = metadata_offset + len(query_metadata)
-    for page_start in range(first_page, metadata_end, page_bytes):
-        page_end = page_start + page_bytes
-        offset = max(0, page_start - metadata_offset)
-        end = min(len(query_metadata), page_end - metadata_offset)
-        query_chunk = query_metadata[offset:end]
-        base_chunk = base_metadata[offset:end]
-        if query_chunk == base_chunk:
-            continue
-        chunks.append(query_chunk)
-        records.append((offset, len(query_chunk), 0))
-
-    records_offset = OVERLAY_PATCH_HEADER_BYTES
-    data_offset = records_offset + len(records) * OVERLAY_PATCH_RECORD_BYTES
-    fixed_records: list[tuple[int, int, int]] = []
-    running = data_offset
-    for offset, size, _old_data_offset in records:
-        fixed_records.append((offset, size, running))
-        running += size
-
-    header = struct.pack(
-        '<8sIIIIQQQQ',
-        OVERLAY_PATCH_MAGIC,
-        OVERLAY_PATCH_VERSION,
-        OVERLAY_PATCH_HEADER_BYTES,
-        OVERLAY_PATCH_RECORD_BYTES,
-        len(fixed_records),
-        len(query_metadata),
-        records_offset,
-        data_offset,
-        running,
-    )
-    record_payload = b''.join(
-        struct.pack('<QQQ', offset, size, chunk_offset)
-        for offset, size, chunk_offset in fixed_records
-    )
-    return b''.join((header, record_payload, *chunks))
 
 
 def shard_forest_sections(metadata: bytes) -> dict[bytes, bytes]:
@@ -803,11 +780,97 @@ def build_shard_forest_section_overlay(
     return b''.join((header, record_payload, *chunks))
 
 
+def build_shard_forest_section_overlay_from_sections(
+    sections: dict[bytes, bytes],
+) -> bytes:
+    records: list[tuple[bytes, int, int, int]] = []
+    chunks: list[bytes] = []
+    virtual_offset = 0
+    for tag in sorted(sections):
+        payload = sections[tag]
+        if not payload:
+            continue
+        chunks.append(payload)
+        records.append((tag, virtual_offset, len(payload), 0))
+        virtual_offset += len(payload)
+
+    records_offset = OVERLAY_SECTION_HEADER_BYTES
+    data_offset = records_offset + len(records) * OVERLAY_SECTION_RECORD_BYTES
+    fixed_records: list[tuple[bytes, int, int, int]] = []
+    running = data_offset
+    for tag, section_offset, size, _old_data_offset in records:
+        fixed_records.append((tag, section_offset, size, running))
+        running += size
+    header = struct.pack(
+        '<8sIIIIQQQ',
+        OVERLAY_SECTION_MAGIC,
+        OVERLAY_SECTION_VERSION,
+        OVERLAY_SECTION_HEADER_BYTES,
+        OVERLAY_SECTION_RECORD_BYTES,
+        len(fixed_records),
+        records_offset,
+        data_offset,
+        running,
+    )
+    record_payload = b''.join(
+        struct.pack('<8sQQQ', tag, offset, size, data_offset)
+        for tag, offset, size, data_offset in fixed_records
+    )
+    return b''.join((header, record_payload, *chunks))
+
+
+def build_query_section_overlay_from_cache(
+    state: FixtureState,
+    query_spec: oracle.QuerySpec,
+    fused_scores: tuple[list[float], list[float], list[tuple[float, int]]],
+    args: argparse.Namespace,
+) -> bytes:
+    cache = state.vector_hivf_cache
+    if cache is None or cache.field_term_postings is None:
+        raise ValueError('section overlay requires cached field-term postings')
+    row_scores, bm25_upper_by_row, _ranked = fused_scores
+    sections: dict[bytes, bytes] = {
+        segment_format.SCORE_TABLE_MAGIC: (
+            segment_format.pack_score_table_metadata(row_scores)
+        ),
+    }
+    if args.index_source_union_diagnostic:
+        tail_vector_order = segment_bench.tail_vector_upper_gather_order(
+            cache.ordered_records,
+            bm25_upper_by_row,
+        )
+        if not args.index_source_union_active_gather_only:
+            sections[segment_format.TAIL_VECTOR_UPPER_GATHER_MAGIC] = (
+                segment_format.pack_tail_vector_upper_gather_metadata(
+                    cache.ordered_records,
+                    tail_vector_order,
+                )
+            )
+        active_rows = segment_bench.field_term_query_active_rows(
+            cache.field_term_postings,
+            query_spec,
+        )
+        if active_rows:
+            sections[segment_format.TAIL_VECTOR_UPPER_ACTIVE_GATHER_MAGIC] = (
+                segment_format.pack_tail_vector_upper_active_gather_metadata(
+                    cache.ordered_records,
+                    tail_vector_order,
+                    active_rows,
+                    segment_bench.tail_vector_upper_scores_for_query(
+                        cache.ordered_records,
+                        query_spec,
+                    ),
+                )
+            )
+    return build_shard_forest_section_overlay_from_sections(sections)
+
+
 def write_query_segment(
     root: Path,
     state: FixtureState,
     query_index: int,
     args: argparse.Namespace,
+    split_publish_overlay: bool,
 ) -> tuple[
     Path,
     oracle.QuerySpec,
@@ -843,7 +906,31 @@ def write_query_segment(
         if state.vector_hivf_cache is not None and score_query is not None
         else None
     )
-    if state.vector_hivf_cache is not None:
+    if (
+        split_publish_overlay and
+        state.vector_hivf_cache is not None and
+        state.base_shard_forest is not None and
+        fused_scores is not None
+    ):
+        overlay_metadata = build_query_section_overlay_from_cache(
+            state,
+            query_spec,
+            fused_scores,
+            args,
+        )
+        metadata_ms = (time.perf_counter() - phase_start) * 1000.0
+        segment_write_ms = 0.0
+        split_estimate = split_publish_overlay_estimate(
+            state,
+            len(overlay_metadata),
+            args,
+        )
+        shard_forest_summary = dict(state.base_shard_forest.summary)
+        shard_forest_summary['overlay'] = {
+            'format': 'bm25v_section_overlay_v2',
+            'payload_bytes': len(overlay_metadata),
+        }
+    elif state.vector_hivf_cache is not None:
         shard_forest = (
             segment_bench.build_vector_hivf_shard_forest_from_cache(
                 state.vector_hivf_cache,
@@ -860,31 +947,40 @@ def write_query_segment(
             state.queries,
             score_query,
         )
-    metadata_ms = (time.perf_counter() - phase_start) * 1000.0
-    phase_start = time.perf_counter()
-    if state.segment_static_body is not None:
-        segment_format.write_generation_segment_from_static_body(
-            state.generation,
+        metadata_ms = (time.perf_counter() - phase_start) * 1000.0
+        phase_start = time.perf_counter()
+        if state.segment_static_body is not None:
+            segment_format.write_generation_segment_from_static_body(
+                state.generation,
+                segment_path,
+                state.segment_static_body,
+                block_size=args.segment_block_size,
+                shard_forest_metadata=shard_forest.metadata,
+            )
+        else:
+            segment_format.write_generation_segment(
+                state.generation,
+                segment_path,
+                block_size=args.segment_block_size,
+                record_order=shard_forest.record_order,
+                shard_forest_metadata=shard_forest.metadata,
+            )
+        split_estimate = split_publish_estimate(
+            state,
+            shard_forest,
             segment_path,
-            state.segment_static_body,
-            block_size=args.segment_block_size,
-            shard_forest_metadata=shard_forest.metadata,
+            args,
         )
-    else:
-        segment_format.write_generation_segment(
-            state.generation,
-            segment_path,
-            block_size=args.segment_block_size,
-            record_order=shard_forest.record_order,
-            shard_forest_metadata=shard_forest.metadata,
+        segment_write_ms = (time.perf_counter() - phase_start) * 1000.0
+        overlay_metadata = (
+            build_shard_forest_section_overlay(
+                state.base_shard_forest.metadata,
+                shard_forest.metadata,
+            )
+            if state.base_shard_forest is not None
+            else shard_forest.metadata
         )
-    split_estimate = split_publish_estimate(
-        state,
-        shard_forest,
-        segment_path,
-        args,
-    )
-    segment_write_ms = (time.perf_counter() - phase_start) * 1000.0
+        shard_forest_summary = shard_forest.summary
     phase_start = time.perf_counter()
     if fused_scores is not None:
         fused = source_union_fused_payload_from_cache(
@@ -899,7 +995,9 @@ def write_query_segment(
             segment_path,
             state.generation,
             query_spec,
-            shard_forest.record_order,
+            state.vector_hivf_cache.record_order
+                if state.vector_hivf_cache is not None
+                else shard_forest.record_order,
             state.queries,
             args,
             )
@@ -916,17 +1014,9 @@ def write_query_segment(
         'query_name': query_spec.name,
         'vector_dim': len(state.documents[0].vector),
         'segment_partition_mode': args.segment_partition_mode,
-        'shard_forest': shard_forest.summary,
+        'shard_forest': shard_forest_summary,
         'query_labels': segment_bench.field_term_query_labels(query_spec),
     }
-    overlay_metadata = (
-        build_shard_forest_section_overlay(
-            state.base_shard_forest.metadata,
-            shard_forest.metadata,
-        )
-        if state.base_shard_forest is not None
-        else shard_forest.metadata
-    )
     return segment_path, query_spec, dataset, fused, overlay_metadata, {
         'metadata_ms': metadata_ms,
         'segment_write_ms': segment_write_ms,
@@ -1021,6 +1111,7 @@ def run_query(
             state,
             query_index,
             args,
+            split_publish_overlay,
         )
         started_at = time.time()
         phase_start = time.perf_counter()
@@ -1179,7 +1270,8 @@ def main() -> int:
                 state.vector_hivf_cache is not None
             ),
             'segment_static_body_cached': state.segment_static_body is not None,
-            'query_specific_segment_metadata': True,
+            'query_specific_segment_metadata': not args.split_publish_overlay,
+            'query_specific_section_overlay': args.split_publish_overlay,
             'split_publish_overlay': args.split_publish_overlay,
             'wall_seconds': time.perf_counter() - started,
         },
