@@ -15150,7 +15150,7 @@ psql_bm25s_bm25v_set_fused_explain_source_values(
     values[30] = Float8GetDatum(result->score_lookup_ms);
 }
 
-Datum
+PGDLLEXPORT Datum
 psql_bm25s_bm25v_segment_inspect(PG_FUNCTION_ARGS)
 {
     FuncCallContext *funcctx;
@@ -15265,7 +15265,7 @@ psql_bm25s_bm25v_segment_inspect(PG_FUNCTION_ARGS)
     SRF_RETURN_DONE(funcctx);
 }
 
-Datum
+PGDLLEXPORT Datum
 psql_bm25s_bm25v_index_query_fused_lexical(PG_FUNCTION_ARGS)
 {
     FuncCallContext *funcctx;
@@ -15351,7 +15351,7 @@ psql_bm25s_bm25v_index_query_fused_lexical(PG_FUNCTION_ARGS)
     SRF_RETURN_DONE(funcctx);
 }
 
-Datum
+PGDLLEXPORT Datum
 psql_bm25s_bm25v_index_query_fused_lexical_explain(PG_FUNCTION_ARGS)
 {
     FuncCallContext *funcctx;
@@ -15468,7 +15468,7 @@ psql_bm25s_bm25v_index_query_fused_lexical_explain(PG_FUNCTION_ARGS)
     SRF_RETURN_DONE(funcctx);
 }
 
-Datum
+PGDLLEXPORT Datum
 psql_bm25s_bm25v_index_query_fused_lexical_owned(PG_FUNCTION_ARGS)
 {
     FuncCallContext *funcctx;
@@ -15553,7 +15553,7 @@ psql_bm25s_bm25v_index_query_fused_lexical_owned(PG_FUNCTION_ARGS)
     SRF_RETURN_DONE(funcctx);
 }
 
-Datum
+PGDLLEXPORT Datum
 psql_bm25s_bm25v_index_query_fused_lexical_owned_explain(PG_FUNCTION_ARGS)
 {
     FuncCallContext *funcctx;
@@ -15669,7 +15669,7 @@ psql_bm25s_bm25v_index_query_fused_lexical_owned_explain(PG_FUNCTION_ARGS)
     SRF_RETURN_DONE(funcctx);
 }
 
-Datum
+PGDLLEXPORT Datum
 psql_bm25s_bm25v_index_query_fused_lexical_row_owned(PG_FUNCTION_ARGS)
 {
     FuncCallContext *funcctx;
@@ -15754,7 +15754,7 @@ psql_bm25s_bm25v_index_query_fused_lexical_row_owned(PG_FUNCTION_ARGS)
     SRF_RETURN_DONE(funcctx);
 }
 
-Datum
+PGDLLEXPORT Datum
 psql_bm25s_bm25v_index_query_fused_lexical_row_owned_explain(PG_FUNCTION_ARGS)
 {
     FuncCallContext *funcctx;
@@ -15870,7 +15870,7 @@ psql_bm25s_bm25v_index_query_fused_lexical_row_owned_explain(PG_FUNCTION_ARGS)
     SRF_RETURN_DONE(funcctx);
 }
 
-Datum
+PGDLLEXPORT Datum
 psql_bm25s_bm25v_index_query_fused_vector_owned(PG_FUNCTION_ARGS)
 {
     FuncCallContext *funcctx;
@@ -15943,7 +15943,7 @@ psql_bm25s_bm25v_index_query_fused_vector_owned(PG_FUNCTION_ARGS)
     SRF_RETURN_DONE(funcctx);
 }
 
-Datum
+PGDLLEXPORT Datum
 psql_bm25s_bm25v_index_query_fused_vector_owned_explain(PG_FUNCTION_ARGS)
 {
     FuncCallContext *funcctx;
@@ -16047,7 +16047,7 @@ psql_bm25s_bm25v_index_query_fused_vector_owned_explain(PG_FUNCTION_ARGS)
     SRF_RETURN_DONE(funcctx);
 }
 
-Datum
+PGDLLEXPORT Datum
 psql_bm25s_bm25v_segment_inspect_bytes(PG_FUNCTION_ARGS)
 {
     FuncCallContext *funcctx;
@@ -16243,7 +16243,7 @@ psql_bm25s_bm25v_layout_inspect_tuple(
     return heap_form_tuple(tuple_desc, values, nulls);
 }
 
-Datum
+PGDLLEXPORT Datum
 psql_bm25s_bm25v_segment_layout_inspect(PG_FUNCTION_ARGS)
 {
     FuncCallContext *funcctx;
@@ -16295,7 +16295,7 @@ psql_bm25s_bm25v_segment_layout_inspect(PG_FUNCTION_ARGS)
     SRF_RETURN_DONE(funcctx);
 }
 
-Datum
+PGDLLEXPORT Datum
 psql_bm25s_bm25v_segment_layout_inspect_bytes(PG_FUNCTION_ARGS)
 {
     FuncCallContext *funcctx;
@@ -16347,7 +16347,7 @@ psql_bm25s_bm25v_segment_layout_inspect_bytes(PG_FUNCTION_ARGS)
     SRF_RETURN_DONE(funcctx);
 }
 
-Datum
+PGDLLEXPORT Datum
 psql_bm25s_bm25v_segment_query_l2(PG_FUNCTION_ARGS)
 {
     FuncCallContext *funcctx;
@@ -16420,7 +16420,7 @@ psql_bm25s_bm25v_segment_query_l2(PG_FUNCTION_ARGS)
     SRF_RETURN_DONE(funcctx);
 }
 
-Datum
+PGDLLEXPORT Datum
 psql_bm25s_bm25v_segment_query_l2_bytes(PG_FUNCTION_ARGS)
 {
     FuncCallContext *funcctx;
@@ -16493,7 +16493,7 @@ psql_bm25s_bm25v_segment_query_l2_bytes(PG_FUNCTION_ARGS)
     SRF_RETURN_DONE(funcctx);
 }
 
-Datum
+PGDLLEXPORT Datum
 psql_bm25s_bm25v_segment_query_l2_explain(PG_FUNCTION_ARGS)
 {
     FuncCallContext *funcctx;
@@ -16594,7 +16594,7 @@ psql_bm25s_bm25v_segment_query_l2_explain(PG_FUNCTION_ARGS)
     SRF_RETURN_DONE(funcctx);
 }
 
-Datum
+PGDLLEXPORT Datum
 psql_bm25s_bm25v_segment_query_l2_explain_bytes(PG_FUNCTION_ARGS)
 {
     FuncCallContext *funcctx;
@@ -16863,7 +16863,7 @@ psql_bm25s_bm25v_amendscan(IndexScanDesc scan)
     (void) scan;
 }
 
-Datum
+PGDLLEXPORT Datum
 psql_bm25s_bm25v_handler(PG_FUNCTION_ARGS)
 {
     IndexAmRoutine *amroutine = makeNode(IndexAmRoutine);
@@ -16917,7 +16917,7 @@ psql_bm25s_bm25v_handler(PG_FUNCTION_ARGS)
     PG_RETURN_POINTER(amroutine);
 }
 
-Datum
+PGDLLEXPORT Datum
 psql_bm25s_bm25v_index_publish(PG_FUNCTION_ARGS)
 {
     Oid index_oid = PG_GETARG_OID(0);
@@ -16940,7 +16940,7 @@ psql_bm25s_bm25v_index_publish(PG_FUNCTION_ARGS)
     PG_RETURN_TEXT_P(cstring_to_text(message));
 }
 
-Datum
+PGDLLEXPORT Datum
 psql_bm25s_bm25v_index_compact(PG_FUNCTION_ARGS)
 {
     Oid index_oid = PG_GETARG_OID(0);
@@ -16954,7 +16954,7 @@ psql_bm25s_bm25v_index_compact(PG_FUNCTION_ARGS)
     PG_RETURN_INT64(reclaimed_pages);
 }
 
-Datum
+PGDLLEXPORT Datum
 psql_bm25s_bm25v_index_inspect(PG_FUNCTION_ARGS)
 {
     FuncCallContext *funcctx;
@@ -17078,7 +17078,7 @@ psql_bm25s_bm25v_index_inspect(PG_FUNCTION_ARGS)
     SRF_RETURN_DONE(funcctx);
 }
 
-Datum
+PGDLLEXPORT Datum
 psql_bm25s_bm25v_index_layout_inspect(PG_FUNCTION_ARGS)
 {
     FuncCallContext *funcctx;
@@ -17241,7 +17241,7 @@ psql_bm25s_bm25v_index_layout_inspect(PG_FUNCTION_ARGS)
     SRF_RETURN_DONE(funcctx);
 }
 
-Datum
+PGDLLEXPORT Datum
 psql_bm25s_bm25v_index_query_l2(PG_FUNCTION_ARGS)
 {
     FuncCallContext *funcctx;
@@ -17329,7 +17329,7 @@ psql_bm25s_bm25v_index_query_l2(PG_FUNCTION_ARGS)
     SRF_RETURN_DONE(funcctx);
 }
 
-Datum
+PGDLLEXPORT Datum
 psql_bm25s_bm25v_index_query_l2_labels(PG_FUNCTION_ARGS)
 {
     FuncCallContext *funcctx;
@@ -17432,7 +17432,7 @@ psql_bm25s_bm25v_index_query_l2_labels(PG_FUNCTION_ARGS)
     SRF_RETURN_DONE(funcctx);
 }
 
-Datum
+PGDLLEXPORT Datum
 psql_bm25s_bm25v_index_query_l2_explain(PG_FUNCTION_ARGS)
 {
     FuncCallContext *funcctx;
@@ -17576,7 +17576,7 @@ psql_bm25s_bm25v_index_query_l2_explain(PG_FUNCTION_ARGS)
     SRF_RETURN_DONE(funcctx);
 }
 
-Datum
+PGDLLEXPORT Datum
 psql_bm25s_bm25v_index_query_l2_explain_labels(PG_FUNCTION_ARGS)
 {
     FuncCallContext *funcctx;
@@ -19685,7 +19685,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
     return result;
 }
 
-Datum
+PGDLLEXPORT Datum
 psql_bm25s_bm25v_index_query_source_union(PG_FUNCTION_ARGS)
 {
     FuncCallContext *funcctx;
@@ -19791,7 +19791,7 @@ psql_bm25s_bm25v_index_query_source_union(PG_FUNCTION_ARGS)
     SRF_RETURN_DONE(funcctx);
 }
 
-Datum
+PGDLLEXPORT Datum
 psql_bm25s_bm25v_index_query_source_union_explain(PG_FUNCTION_ARGS)
 {
     FuncCallContext *funcctx;
@@ -20194,7 +20194,7 @@ psql_bm25s_bm25v_index_query_source_union_explain(PG_FUNCTION_ARGS)
     SRF_RETURN_DONE(funcctx);
 }
 
-Datum
+PGDLLEXPORT Datum
 psql_bm25s_bm25v_index_query_fused(PG_FUNCTION_ARGS)
 {
     FuncCallContext *funcctx;
@@ -20338,7 +20338,7 @@ psql_bm25s_bm25v_index_query_fused(PG_FUNCTION_ARGS)
     SRF_RETURN_DONE(funcctx);
 }
 
-Datum
+PGDLLEXPORT Datum
 psql_bm25s_bm25v_index_query_fused_explain(PG_FUNCTION_ARGS)
 {
     FuncCallContext *funcctx;

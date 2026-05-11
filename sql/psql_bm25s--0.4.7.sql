@@ -93,6 +93,813 @@ CREATE ACCESS METHOD psql_bm25s TYPE INDEX HANDLER psql_bm25s_handler;
 COMMENT ON ACCESS METHOD psql_bm25s IS
 'BM25S index access method backed by a serialized eager sparse index';
 
+CREATE FUNCTION psql_bm25s_bm25v_handler(internal)
+RETURNS index_am_handler
+AS 'MODULE_PATHNAME', 'psql_bm25s_bm25v_handler'
+LANGUAGE C;
+
+CREATE ACCESS METHOD bm25v TYPE INDEX HANDLER psql_bm25s_bm25v_handler;
+
+COMMENT ON ACCESS METHOD bm25v IS
+'Experimental BM25v immutable-generation storage access method';
+
+CREATE OPERATOR CLASS bm25v_bytea_ops
+DEFAULT FOR TYPE bytea USING bm25v AS
+    STORAGE bytea;
+
+CREATE FUNCTION psql_bm25s_bm25v_segment_inspect(segment_path text)
+RETURNS TABLE(
+    format text,
+    generation_id int8,
+    base_records int8,
+    dimensions int4,
+    levels int4,
+    code_bytes_per_record int4,
+    full_vector_bytes_per_record int4,
+    total_bytes int8,
+    code_payload_bytes int8,
+    full_vector_bytes int8,
+    segment_to_full_vector_ratio float8,
+    mins_offset int8,
+    steps_offset int8,
+    errors_offset int8,
+    doc_ids_offset int8,
+    codes_offset int8,
+    block_size int4,
+    block_count int8,
+    block_metadata_offset int8,
+    block_metadata_bytes int8,
+    flags int4
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_bm25v_segment_inspect'
+LANGUAGE C VOLATILE STRICT PARALLEL UNSAFE;
+
+CREATE FUNCTION psql_bm25s_bm25v_segment_inspect_bytes(segment_bytes bytea)
+RETURNS TABLE(
+    format text,
+    generation_id int8,
+    base_records int8,
+    dimensions int4,
+    levels int4,
+    code_bytes_per_record int4,
+    full_vector_bytes_per_record int4,
+    total_bytes int8,
+    code_payload_bytes int8,
+    full_vector_bytes int8,
+    segment_to_full_vector_ratio float8,
+    mins_offset int8,
+    steps_offset int8,
+    errors_offset int8,
+    doc_ids_offset int8,
+    codes_offset int8,
+    block_size int4,
+    block_count int8,
+    block_metadata_offset int8,
+    block_metadata_bytes int8,
+    flags int4
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_bm25v_segment_inspect_bytes'
+LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+
+CREATE FUNCTION psql_bm25s_bm25v_segment_layout_inspect(segment_path text)
+RETURNS TABLE(
+    format text,
+    generation_id int8,
+    has_shard_forest_metadata bool,
+    shard_forest_metadata_offset int8,
+    shard_forest_metadata_bytes int8,
+    shard_count int8,
+    base_records int8,
+    labels_bytes int8,
+    layout_metadata_offset int8,
+    layout_metadata_bytes int8,
+    hivf_blobs_offset int8,
+    total_shard_rows int8,
+    lexical_upper_metadata_offset int8,
+    lexical_upper_metadata_bytes int8,
+    lexical_upper_field_term_count int8,
+    lexical_upper_posting_count int8,
+    layout_metadata text
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_bm25v_segment_layout_inspect'
+LANGUAGE C VOLATILE STRICT PARALLEL UNSAFE;
+
+CREATE FUNCTION psql_bm25s_bm25v_segment_layout_inspect_bytes(
+    segment_bytes bytea
+)
+RETURNS TABLE(
+    format text,
+    generation_id int8,
+    has_shard_forest_metadata bool,
+    shard_forest_metadata_offset int8,
+    shard_forest_metadata_bytes int8,
+    shard_count int8,
+    base_records int8,
+    labels_bytes int8,
+    layout_metadata_offset int8,
+    layout_metadata_bytes int8,
+    hivf_blobs_offset int8,
+    total_shard_rows int8,
+    lexical_upper_metadata_offset int8,
+    lexical_upper_metadata_bytes int8,
+    lexical_upper_field_term_count int8,
+    lexical_upper_posting_count int8,
+    layout_metadata text
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_bm25v_segment_layout_inspect_bytes'
+LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+
+CREATE FUNCTION psql_bm25s_bm25v_segment_query_l2(
+    segment_path text,
+    query_vector real[],
+    k int4 DEFAULT 10
+)
+RETURNS TABLE(
+    doc_id int8,
+    rank int4,
+    lower_bound real,
+    gate real,
+    generation_id int8
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_bm25v_segment_query_l2'
+LANGUAGE C VOLATILE STRICT PARALLEL UNSAFE;
+
+CREATE FUNCTION psql_bm25s_bm25v_segment_query_l2_bytes(
+    segment_bytes bytea,
+    query_vector real[],
+    k int4 DEFAULT 10
+)
+RETURNS TABLE(
+    doc_id int8,
+    rank int4,
+    lower_bound real,
+    gate real,
+    generation_id int8
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_bm25v_segment_query_l2_bytes'
+LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+
+CREATE FUNCTION psql_bm25s_bm25v_segment_query_l2_explain(
+    segment_path text,
+    query_vector real[],
+    k int4 DEFAULT 10
+)
+RETURNS TABLE(
+    generation_id int8,
+    scanned_records int8,
+    candidate_records int8,
+    compressed_bytes_scanned int8,
+    full_vector_bytes_rerank int8,
+    gate real,
+    path text,
+    certificate_state text,
+    stop_reason text,
+    blocks_total int8,
+    blocks_scanned int8,
+    blocks_skipped int8,
+    block_size int4
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_bm25v_segment_query_l2_explain'
+LANGUAGE C VOLATILE STRICT PARALLEL UNSAFE;
+
+CREATE FUNCTION psql_bm25s_bm25v_segment_query_l2_explain_bytes(
+    segment_bytes bytea,
+    query_vector real[],
+    k int4 DEFAULT 10
+)
+RETURNS TABLE(
+    generation_id int8,
+    scanned_records int8,
+    candidate_records int8,
+    compressed_bytes_scanned int8,
+    full_vector_bytes_rerank int8,
+    gate real,
+    path text,
+    certificate_state text,
+    stop_reason text,
+    blocks_total int8,
+    blocks_scanned int8,
+    blocks_skipped int8,
+    block_size int4
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_bm25v_segment_query_l2_explain_bytes'
+LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+
+CREATE FUNCTION psql_bm25s_bm25v_index_publish(
+    index_name regclass,
+    segment_bytes bytea
+)
+RETURNS text
+AS 'MODULE_PATHNAME', 'psql_bm25s_bm25v_index_publish'
+LANGUAGE C VOLATILE STRICT PARALLEL UNSAFE;
+
+CREATE FUNCTION psql_bm25s_bm25v_index_compact(index_name regclass)
+RETURNS int8
+AS 'MODULE_PATHNAME', 'psql_bm25s_bm25v_index_compact'
+LANGUAGE C VOLATILE STRICT PARALLEL UNSAFE;
+
+CREATE FUNCTION psql_bm25s_bm25v_index_inspect(index_name regclass)
+RETURNS TABLE(
+    index_name regclass,
+    has_visible_generation bool,
+    active_generation_id int8,
+    active_directory_block int8,
+    previous_generation_id int8,
+    previous_directory_block int8,
+    newest_generation_id int8,
+    visible_generation_id int8,
+    visible_directory_block int8,
+    base_records int8,
+    dimensions int4,
+    levels int4,
+    segment_total_bytes int8,
+    payload_page_count int4,
+    publish_xid int8,
+    pages int8
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_bm25v_index_inspect'
+LANGUAGE C STABLE STRICT PARALLEL UNSAFE;
+
+CREATE FUNCTION psql_bm25s_bm25v_index_layout_inspect(index_name regclass)
+RETURNS TABLE(
+    index_name regclass,
+    has_visible_generation bool,
+    format text,
+    generation_id int8,
+    has_shard_forest_metadata bool,
+    shard_forest_metadata_offset int8,
+    shard_forest_metadata_bytes int8,
+    shard_count int8,
+    base_records int8,
+    labels_bytes int8,
+    layout_metadata_offset int8,
+    layout_metadata_bytes int8,
+    hivf_blobs_offset int8,
+    total_shard_rows int8,
+    lexical_upper_metadata_offset int8,
+    lexical_upper_metadata_bytes int8,
+    lexical_upper_field_term_count int8,
+    lexical_upper_posting_count int8,
+    layout_metadata text
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_bm25v_index_layout_inspect'
+LANGUAGE C STABLE STRICT PARALLEL UNSAFE;
+
+CREATE FUNCTION psql_bm25s_bm25v_index_query_l2(
+    index_name regclass,
+    query_vector real[],
+    k int4 DEFAULT 10
+)
+RETURNS TABLE(
+    doc_id int8,
+    rank int4,
+    lower_bound real,
+    gate real,
+    generation_id int8
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_bm25v_index_query_l2'
+LANGUAGE C STABLE STRICT PARALLEL UNSAFE;
+
+CREATE FUNCTION psql_bm25s_bm25v_index_query_l2_labels(
+    index_name regclass,
+    query_vector real[],
+    query_labels text[],
+    k int4 DEFAULT 10
+)
+RETURNS TABLE(
+    doc_id int8,
+    rank int4,
+    lower_bound real,
+    gate real,
+    generation_id int8
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_bm25v_index_query_l2_labels'
+LANGUAGE C STABLE STRICT PARALLEL UNSAFE;
+
+CREATE FUNCTION psql_bm25s_bm25v_index_query_l2_explain(
+    index_name regclass,
+    query_vector real[],
+    k int4 DEFAULT 10
+)
+RETURNS TABLE(
+    generation_id int8,
+    scanned_records int8,
+    candidate_records int8,
+    compressed_bytes_scanned int8,
+    full_vector_bytes_rerank int8,
+    gate real,
+    path text,
+    certificate_state text,
+    stop_reason text,
+    blocks_total int8,
+    blocks_scanned int8,
+    blocks_skipped int8,
+    block_size int4,
+    shards_total int8,
+    shards_scanned int8,
+    shards_skipped int8,
+    shard_layout_metadata_bytes int8,
+    payload_pages int4
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_bm25v_index_query_l2_explain'
+LANGUAGE C STABLE STRICT PARALLEL UNSAFE;
+
+CREATE FUNCTION psql_bm25s_bm25v_index_query_l2_explain_labels(
+    index_name regclass,
+    query_vector real[],
+    query_labels text[],
+    k int4 DEFAULT 10
+)
+RETURNS TABLE(
+    generation_id int8,
+    scanned_records int8,
+    candidate_records int8,
+    compressed_bytes_scanned int8,
+    full_vector_bytes_rerank int8,
+    gate real,
+    path text,
+    certificate_state text,
+    stop_reason text,
+    blocks_total int8,
+    blocks_scanned int8,
+    blocks_skipped int8,
+    block_size int4,
+    shards_total int8,
+    shards_scanned int8,
+    shards_skipped int8,
+    shard_layout_metadata_bytes int8,
+    payload_pages int4
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_bm25v_index_query_l2_explain_labels'
+LANGUAGE C STABLE STRICT PARALLEL UNSAFE;
+
+CREATE FUNCTION psql_bm25s_bm25v_index_query_fused(
+    index_name regclass,
+    query_vector real[],
+    node_bm25_upper real[],
+    row_scores real[],
+    vector_weight real DEFAULT 1.0,
+    k int4 DEFAULT 10
+)
+RETURNS TABLE(
+    doc_id int8,
+    rank int4,
+    score real,
+    frontier_upper real,
+    topk_threshold real,
+    generation_id int8
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_bm25v_index_query_fused'
+LANGUAGE C STABLE STRICT PARALLEL UNSAFE;
+
+CREATE FUNCTION psql_bm25s_bm25v_index_query_fused_explain(
+    index_name regclass,
+    query_vector real[],
+    node_bm25_upper real[],
+    row_scores real[],
+    vector_weight real DEFAULT 1.0,
+    k int4 DEFAULT 10
+)
+RETURNS TABLE(
+    generation_id int8,
+    scored_records int8,
+    score_lookups int8,
+    nodes_popped int8,
+    leaves_opened int8,
+    frontier_upper real,
+    topk_threshold real,
+    path text,
+    certificate_state text,
+    stop_reason text,
+    shards_total int8,
+    node_upper_count int8,
+    payload_pages int4,
+    mean_popped_bm25_upper float8,
+    mean_popped_vector_upper float8,
+    bm25_upper_dominant_nodes int8,
+    vector_upper_dominant_nodes int8,
+    hivf_shards_loaded int8,
+    query_label_matched_shards int8,
+    query_label_unmatched_shards int8,
+    query_label_matched_nodes_popped int8,
+    query_label_unmatched_nodes_popped int8,
+    query_label_matched_hivf_shards_loaded int8,
+    query_label_unmatched_hivf_shards_loaded int8,
+    preload_shards_ms float8,
+    upper_source_ms float8,
+    score_source_setup_ms float8,
+    scan_load_shards_ms float8,
+    frontier_ms float8,
+    hivf_load_ms float8,
+    score_lookup_ms float8
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_bm25v_index_query_fused_explain'
+LANGUAGE C STABLE STRICT PARALLEL UNSAFE;
+
+CREATE FUNCTION psql_bm25s_bm25v_index_query_fused_lexical(
+    index_name regclass,
+    query_vector real[],
+    query_terms text[],
+    field_names text[],
+    field_weights real[],
+    row_scores real[],
+    bm25_weight real DEFAULT 1.0,
+    vector_weight real DEFAULT 1.0,
+    bm25_pivot real DEFAULT 8.0,
+    k int4 DEFAULT 10
+)
+RETURNS TABLE(
+    doc_id int8,
+    rank int4,
+    score real,
+    frontier_upper real,
+    topk_threshold real,
+    generation_id int8
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_bm25v_index_query_fused_lexical'
+LANGUAGE C STABLE STRICT PARALLEL UNSAFE;
+
+CREATE FUNCTION psql_bm25s_bm25v_index_query_fused_lexical_explain(
+    index_name regclass,
+    query_vector real[],
+    query_terms text[],
+    field_names text[],
+    field_weights real[],
+    row_scores real[],
+    bm25_weight real DEFAULT 1.0,
+    vector_weight real DEFAULT 1.0,
+    bm25_pivot real DEFAULT 8.0,
+    k int4 DEFAULT 10
+)
+RETURNS TABLE(
+    generation_id int8,
+    scored_records int8,
+    score_lookups int8,
+    nodes_popped int8,
+    leaves_opened int8,
+    frontier_upper real,
+    topk_threshold real,
+    path text,
+    certificate_state text,
+    stop_reason text,
+    shards_total int8,
+    node_upper_count int8,
+    payload_pages int4,
+    mean_popped_bm25_upper float8,
+    mean_popped_vector_upper float8,
+    bm25_upper_dominant_nodes int8,
+    vector_upper_dominant_nodes int8,
+    hivf_shards_loaded int8,
+    query_label_matched_shards int8,
+    query_label_unmatched_shards int8,
+    query_label_matched_nodes_popped int8,
+    query_label_unmatched_nodes_popped int8,
+    query_label_matched_hivf_shards_loaded int8,
+    query_label_unmatched_hivf_shards_loaded int8,
+    preload_shards_ms float8,
+    upper_source_ms float8,
+    score_source_setup_ms float8,
+    scan_load_shards_ms float8,
+    frontier_ms float8,
+    hivf_load_ms float8,
+    score_lookup_ms float8
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_bm25v_index_query_fused_lexical_explain'
+LANGUAGE C STABLE STRICT PARALLEL UNSAFE;
+
+CREATE FUNCTION psql_bm25s_bm25v_index_query_fused_lexical_owned(
+    index_name regclass,
+    query_vector real[],
+    query_terms text[],
+    field_names text[],
+    field_weights real[],
+    bm25_weight real DEFAULT 1.0,
+    vector_weight real DEFAULT 1.0,
+    bm25_pivot real DEFAULT 8.0,
+    k int4 DEFAULT 10
+)
+RETURNS TABLE(
+    doc_id int8,
+    rank int4,
+    score real,
+    frontier_upper real,
+    topk_threshold real,
+    generation_id int8
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_bm25v_index_query_fused_lexical_owned'
+LANGUAGE C STABLE STRICT PARALLEL UNSAFE;
+
+CREATE FUNCTION psql_bm25s_bm25v_index_query_fused_lexical_owned_explain(
+    index_name regclass,
+    query_vector real[],
+    query_terms text[],
+    field_names text[],
+    field_weights real[],
+    bm25_weight real DEFAULT 1.0,
+    vector_weight real DEFAULT 1.0,
+    bm25_pivot real DEFAULT 8.0,
+    k int4 DEFAULT 10
+)
+RETURNS TABLE(
+    generation_id int8,
+    scored_records int8,
+    score_lookups int8,
+    nodes_popped int8,
+    leaves_opened int8,
+    frontier_upper real,
+    topk_threshold real,
+    path text,
+    certificate_state text,
+    stop_reason text,
+    shards_total int8,
+    node_upper_count int8,
+    payload_pages int4,
+    mean_popped_bm25_upper float8,
+    mean_popped_vector_upper float8,
+    bm25_upper_dominant_nodes int8,
+    vector_upper_dominant_nodes int8,
+    hivf_shards_loaded int8,
+    query_label_matched_shards int8,
+    query_label_unmatched_shards int8,
+    query_label_matched_nodes_popped int8,
+    query_label_unmatched_nodes_popped int8,
+    query_label_matched_hivf_shards_loaded int8,
+    query_label_unmatched_hivf_shards_loaded int8,
+    preload_shards_ms float8,
+    upper_source_ms float8,
+    score_source_setup_ms float8,
+    scan_load_shards_ms float8,
+    frontier_ms float8,
+    hivf_load_ms float8,
+    score_lookup_ms float8
+)
+AS 'MODULE_PATHNAME',
+   'psql_bm25s_bm25v_index_query_fused_lexical_owned_explain'
+LANGUAGE C STABLE STRICT PARALLEL UNSAFE;
+
+CREATE FUNCTION psql_bm25s_bm25v_index_query_fused_lexical_row_owned(
+    index_name regclass,
+    query_vector real[],
+    query_terms text[],
+    field_names text[],
+    field_weights real[],
+    bm25_weight real DEFAULT 1.0,
+    vector_weight real DEFAULT 1.0,
+    bm25_pivot real DEFAULT 8.0,
+    k int4 DEFAULT 10
+)
+RETURNS TABLE(
+    doc_id int8,
+    rank int4,
+    score real,
+    frontier_upper real,
+    topk_threshold real,
+    generation_id int8
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_bm25v_index_query_fused_lexical_row_owned'
+LANGUAGE C STABLE STRICT PARALLEL UNSAFE;
+
+CREATE FUNCTION psql_bm25s_bm25v_index_query_fused_lexical_row_owned_explain(
+    index_name regclass,
+    query_vector real[],
+    query_terms text[],
+    field_names text[],
+    field_weights real[],
+    bm25_weight real DEFAULT 1.0,
+    vector_weight real DEFAULT 1.0,
+    bm25_pivot real DEFAULT 8.0,
+    k int4 DEFAULT 10
+)
+RETURNS TABLE(
+    generation_id int8,
+    scored_records int8,
+    score_lookups int8,
+    nodes_popped int8,
+    leaves_opened int8,
+    frontier_upper real,
+    topk_threshold real,
+    path text,
+    certificate_state text,
+    stop_reason text,
+    shards_total int8,
+    node_upper_count int8,
+    payload_pages int4,
+    mean_popped_bm25_upper float8,
+    mean_popped_vector_upper float8,
+    bm25_upper_dominant_nodes int8,
+    vector_upper_dominant_nodes int8,
+    hivf_shards_loaded int8,
+    query_label_matched_shards int8,
+    query_label_unmatched_shards int8,
+    query_label_matched_nodes_popped int8,
+    query_label_unmatched_nodes_popped int8,
+    query_label_matched_hivf_shards_loaded int8,
+    query_label_unmatched_hivf_shards_loaded int8,
+    preload_shards_ms float8,
+    upper_source_ms float8,
+    score_source_setup_ms float8,
+    scan_load_shards_ms float8,
+    frontier_ms float8,
+    hivf_load_ms float8,
+    score_lookup_ms float8
+)
+AS 'MODULE_PATHNAME',
+   'psql_bm25s_bm25v_index_query_fused_lexical_row_owned_explain'
+LANGUAGE C STABLE STRICT PARALLEL UNSAFE;
+
+CREATE FUNCTION psql_bm25s_bm25v_index_query_fused_vector_owned(
+    index_name regclass,
+    query_vector real[],
+    vector_weight real DEFAULT 1.0,
+    k int4 DEFAULT 10
+)
+RETURNS TABLE(
+    doc_id int8,
+    rank int4,
+    score real,
+    frontier_upper real,
+    topk_threshold real,
+    generation_id int8
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_bm25v_index_query_fused_vector_owned'
+LANGUAGE C STABLE STRICT PARALLEL UNSAFE;
+
+CREATE FUNCTION psql_bm25s_bm25v_index_query_fused_vector_owned_explain(
+    index_name regclass,
+    query_vector real[],
+    vector_weight real DEFAULT 1.0,
+    k int4 DEFAULT 10
+)
+RETURNS TABLE(
+    generation_id int8,
+    scored_records int8,
+    score_lookups int8,
+    nodes_popped int8,
+    leaves_opened int8,
+    frontier_upper real,
+    topk_threshold real,
+    path text,
+    certificate_state text,
+    stop_reason text,
+    shards_total int8,
+    node_upper_count int8,
+    payload_pages int4,
+    mean_popped_bm25_upper float8,
+    mean_popped_vector_upper float8,
+    bm25_upper_dominant_nodes int8,
+    vector_upper_dominant_nodes int8,
+    hivf_shards_loaded int8,
+    query_label_matched_shards int8,
+    query_label_unmatched_shards int8,
+    query_label_matched_nodes_popped int8,
+    query_label_unmatched_nodes_popped int8,
+    query_label_matched_hivf_shards_loaded int8,
+    query_label_unmatched_hivf_shards_loaded int8,
+    preload_shards_ms float8,
+    upper_source_ms float8,
+    score_source_setup_ms float8,
+    scan_load_shards_ms float8,
+    frontier_ms float8,
+    hivf_load_ms float8,
+    score_lookup_ms float8
+)
+AS 'MODULE_PATHNAME',
+   'psql_bm25s_bm25v_index_query_fused_vector_owned_explain'
+LANGUAGE C STABLE STRICT PARALLEL UNSAFE;
+
+CREATE FUNCTION psql_bm25s_bm25v_index_query_source_union(
+    index_name regclass,
+    query_vector real[],
+    query_terms text[],
+    field_names text[],
+    field_weights real[],
+    bm25_weight real DEFAULT 1.0,
+    vector_weight real DEFAULT 1.0,
+    bm25_pivot real DEFAULT 8.0,
+    k int4 DEFAULT 10,
+    initial_multiplier real DEFAULT 1.0,
+    max_multiplier real DEFAULT 16.0,
+    growth real DEFAULT 2.0,
+    scheduler text DEFAULT 'adaptive_stable',
+    stream_prefetch_row_cap int8 DEFAULT 0
+)
+RETURNS TABLE(
+    doc_id int8,
+    rank int4,
+    score real,
+    generation_id int8
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_bm25v_index_query_source_union'
+LANGUAGE C STABLE STRICT PARALLEL UNSAFE;
+
+CREATE FUNCTION psql_bm25s_bm25v_index_query_source_union_explain(
+    index_name regclass,
+    query_vector real[],
+    query_terms text[],
+    field_names text[],
+    field_weights real[],
+    bm25_weight real DEFAULT 1.0,
+    vector_weight real DEFAULT 1.0,
+    bm25_pivot real DEFAULT 8.0,
+    k int4 DEFAULT 10,
+    initial_multiplier real DEFAULT 1.0,
+    max_multiplier real DEFAULT 16.0,
+    growth real DEFAULT 2.0,
+    scheduler text DEFAULT 'adaptive_stable',
+    stream_prefetch_row_cap int8 DEFAULT 0
+)
+RETURNS TABLE(
+    generation_id int8,
+    result_count int8,
+    exact_rerank_count int8,
+    exact_score_evaluations int8,
+    vector_probe_score_evaluations int8,
+    bm25_probe_score_evaluations int8,
+    bm25_bound_skippable_probes int8,
+    bm25_bound_skippable_score_evaluations int8,
+    expansions int8,
+    vector_source_count int8,
+    bm25_source_count int8,
+    vector_order_count int8,
+    bm25_order_count int8,
+    vector_scanned_rows int8,
+    vector_scan_ranges int8,
+    vector_label_matched_ranges int8,
+    bm25_touched_rows int8,
+    vector_candidate_count int8,
+    bm25_candidate_count int8,
+    union_candidate_count int8,
+    final_vector_multiplier real,
+    final_bm25_multiplier real,
+    stop_reason text,
+    payload_pages int4,
+    vector_source_ms float8,
+    bm25_source_ms float8,
+    score_source_setup_ms float8,
+    adaptive_ms float8,
+    score_source_vector_setup_ms float8,
+    score_source_lexical_metadata_ms float8,
+    score_source_lexical_lookup_ms float8,
+    score_source_lexical_decode_ms float8,
+    score_source_lexical_dense_build_ms float8,
+    score_source_lexical_decode_alloc_ms float8,
+    score_source_lexical_decode_payload_copy_ms float8,
+    score_source_lexical_decode_posting_lists int8,
+    score_source_lexical_decode_postings int8,
+    score_source_lexical_decode_payload_bytes int8,
+    score_source_payload_cache_hits int8,
+    score_source_payload_cache_misses int8,
+    vector_discarded_probe_score_evaluations int8,
+    bm25_discarded_probe_score_evaluations int8,
+    bm25_bound_tail_rows int8,
+    bm25_bound_cheap_safe_rows int8,
+    bm25_bound_cheap_threat_rows int8,
+    bm25_bound_vector_safe_rows int8,
+    bm25_bound_exact_safe_rows int8,
+    bm25_bound_exact_threat_rows int8,
+    bm25_bound_vector_upper_cache_hits int8,
+    bm25_bound_vector_upper_cache_misses int8,
+    bm25_bound_vector_upper_contiguous_ranges int8,
+    bm25_bound_vector_upper_prefetch_batches int8,
+    bm25_bound_vector_upper_prefetch_rows int8,
+    bm25_bound_vector_upper_prefetch_unique_rows int8,
+    bm25_bound_vector_upper_prefetch_duplicate_rows int8,
+    bm25_bound_vector_upper_prefetch_contiguous_ranges int8,
+    bm25_bound_vector_upper_prefetch_span_rows int8,
+    bm25_bound_vector_upper_prefetch_range_reads int8,
+    bm25_bound_vector_upper_prefetch_range_read_rows int8,
+    bm25_bound_vector_upper_prefetch_range_overread_rows int8,
+    bm25_bound_vector_upper_prefetch_field_term_rows int8,
+    bm25_bound_vector_upper_prefetch_field_term_unknown_rows int8,
+    bm25_bound_vector_upper_prefetch_field_term_unmatched_rows int8,
+    bm25_bound_vector_upper_prefetch_field_term_multi_rows int8,
+    bm25_bound_vector_upper_prefetch_field_term_label_hits int8,
+    bm25_bound_vector_upper_prefetch_field_term_distinct_labels int8,
+    bm25_bound_vector_upper_prefetch_field_term_proto_block_rows int8,
+    bm25_bound_vector_upper_prefetch_field_term_proto_payload_blocks int8,
+    bm25_bound_vector_upper_prefetch_field_term_proto_label_blocks int8,
+    bm25_bound_vector_upper_prefetch_field_term_proto_read_estimate int8,
+    bm25_bound_vector_upper_prefetch_field_term_proto_read_gain float8,
+    bm25_bound_vector_upper_prefetch_field_term_proto_storage_ratio float8,
+    bm25_bound_vector_upper_prefetch_field_term_stream_query_labels int8,
+    bm25_bound_vector_upper_prefetch_field_term_stream_section_labels int8,
+    bm25_bound_vector_upper_prefetch_field_term_stream_matched_labels int8,
+    bm25_bound_vector_upper_prefetch_field_term_stream_block_refs int8,
+    bm25_bound_vector_upper_prefetch_field_term_stream_decoded_refs int8,
+    bm25_bound_vector_upper_prefetch_field_term_stream_decoded_bytes int8,
+    bm25_bound_vector_upper_prefetch_field_term_stream_decode_ms float8,
+    bm25_bound_vector_upper_prefetch_ms float8,
+    bm25_bound_vector_upper_prefetch_field_term_stream_prefetched int8,
+    bm25_bound_vector_upper_prefetch_field_term_stream_row_cap int8,
+    bm25_bound_vector_upper_prefetch_field_term_stream_rows int8,
+    bm25_bound_vector_upper_prefetch_field_term_stream_over_cap int8,
+    bm25_bound_vector_upper_prefetch_gather_map_reads int8,
+    bm25_bound_vector_upper_prefetch_gather_record_reads int8
+)
+AS 'MODULE_PATHNAME',
+   'psql_bm25s_bm25v_index_query_source_union_explain'
+LANGUAGE C STABLE STRICT PARALLEL UNSAFE;
+
 CREATE FUNCTION psql_bm25s_index_details(index_name regclass)
 RETURNS TABLE(
     index_name regclass,

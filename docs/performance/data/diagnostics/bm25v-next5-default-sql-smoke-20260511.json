@@ -1,0 +1,38 @@
+{
+  "cases": [
+    {
+      "all_exact": true,
+      "all_full_oracle_exact": true,
+      "case": "quora5k",
+      "guard_log": "/tmp/bm25v-next5-default-sql-smoke/quora5k/guard.log",
+      "guard_output": "/tmp/bm25v-next5-default-sql-smoke/quora5k/summary.json",
+      "max_stream_decode_ms": 0.0,
+      "mean_actual_source_prefix_sum": 20.0,
+      "mean_exact_score_evaluations": 29.0,
+      "mean_ms": 1.999066595453769,
+      "mean_stream_decode_ms": 0.0,
+      "mean_stream_decoded_bytes": 0.0,
+      "mean_stream_decoded_refs": 0.0,
+      "mean_stream_matched_labels": 0.0,
+      "mean_stream_over_cap": 0.0,
+      "mean_stream_prefetched": 0.0,
+      "mean_stream_rows": 0.0,
+      "min_stream_decode_ms": 0.0,
+      "output": "/tmp/bm25v-next5-default-sql-smoke/quora5k/quora5k-source-aware-q0.json",
+      "pressure_classes": {
+        "ordinary": 1
+      },
+      "query_count": 1,
+      "stop_reasons": {
+        "source_aware_vector_bm25_bound_verified": 1
+      },
+      "wall_seconds": 19.787613458000124
+    }
+  ],
+  "query_indices": "0",
+  "query_limit": 1,
+  "repeat": 1,
+  "scheduler": "source_aware_verify_tail_vector_upper",
+  "stream_row_cap": 0,
+  "total_wall_seconds": 19.788681000005454
+}

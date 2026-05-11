@@ -94,6 +94,7 @@ def parse_args() -> argparse.Namespace:
             'source_aware_verify',
             'source_aware_verify_tail_prefetch',
             'source_aware_verify_exact_eval',
+            'source_aware_verify_tail_vector_upper',
         ),
         default='source_aware_verify',
         help='Source-aware scheduler variant to run.',

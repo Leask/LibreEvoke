@@ -1355,3 +1355,16 @@ Next:
     `source_aware_verify_pq_tail_order` prototype is intentionally not
     implemented in this phase. Revisit only when a large-tail workload proves
     exact check order is a real bottleneck.
+31. Complete the post-main-merge next-five exploration pass. The report is
+    `docs/performance/reports/bm25v-next5-postmerge-exploration-20260511.md`.
+    The pass fixed two harness/package blockers: current full-install SQL now
+    exposes the experimental `bm25v` AM, and bm25v SQL-callable entry points
+    are explicitly exported for hidden-visibility macOS builds. The source-aware
+    pressure harness now accepts `source_aware_verify_tail_vector_upper`.
+    Quora5k q0-q2 repeat `2` stayed exact/full-oracle exact for both baseline
+    and tail-vector-upper, and tail-vector-upper averaged `1.948ms` versus
+    baseline `2.138ms` in the local run. SciDocs10k-trunc1536 q5/q11/q14 also
+    stayed exact/full-oracle exact at `2.585ms` mean latency. This confirms the
+    branch is back on the bm25v mainline after the merge, but it does not alter
+    the direction: remaining useful work is compact proof or field/term-aware
+    physical storage for record-page fanout reduction.

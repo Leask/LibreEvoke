@@ -2290,6 +2290,14 @@ Recommended deliverables:
      is record page fanout. The next useful design should be field/term-aware
      or compact proof physical storage that avoids storing full BM25-order VU3
      records for rows that are unlikely to be requested.
+156. Post-main-merge next-five exploration:
+     `docs/performance/reports/bm25v-next5-postmerge-exploration-20260511.md`
+     records the first guarded pass after merging current `main` into `bm25v`.
+     It fixes the bm25v full-install SQL/symbol-export blockers, exposes
+     `source_aware_verify_tail_vector_upper` through the pressure harness, and
+     records medium Quora5k plus SciDocs10k exactness checks. The benchmark
+     artifacts are stored under
+     `docs/performance/data/diagnostics/bm25v-next5-*20260511.json`.
 
 The first benchmark should prove:
 

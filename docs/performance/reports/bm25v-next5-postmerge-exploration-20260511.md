@@ -1,0 +1,53 @@
+# BM25v Post-Merge Next-5 Exploration
+
+This pass re-established the `bm25v` branch after merging current `main` and
+then completed the next five bounded exploration checks. The goal was not to
+add another scheduler tweak blindly, but to verify whether the current
+tail-vector-upper path is still healthy and whether the next useful work is
+still physical fanout reduction.
+
+## Checks Completed
+
+1. **Post-merge packaging guard.** The local `0.4.7` full-install SQL did not
+   create the experimental `bm25v` access method, even though the upgrade path
+   still contained it. The full-install SQL now includes the same bm25v AM and
+   diagnostic function surface, and `CREATE EXTENSION psql_bm25s` on a fresh
+   database exposes `pg_am.amname = 'bm25v'`.
+2. **macOS symbol export guard.** PostgreSQL could not resolve bm25v C symbols
+   from a fresh backend while the dylib was built with hidden visibility. The
+   bm25v SQL-callable entry points are now explicitly exported with
+   `PGDLLEXPORT`, matching the intended extension boundary.
+3. **Harness exposure.** The source-aware pressure guard now accepts
+   `source_aware_verify_tail_vector_upper`, so VU3/tail-vector-upper checks can
+   run through the same correctness harness as the stable scheduler.
+4. **Medium Quora5k comparison.** On q0-q2 with repeat `2`, both
+   `source_aware_verify` and `source_aware_verify_tail_vector_upper` stayed
+   exact and full-oracle exact. Tail-vector-upper averaged `1.948ms` versus
+   `2.138ms` for the baseline in this noisy local run, with the same mean exact
+   score evaluations (`31.667`).
+5. **SciDocs10k tail-vector-upper guard.** On SciDocs10k-trunc1536 q5/q11/q14,
+   tail-vector-upper stayed exact and full-oracle exact with mean query latency
+   `2.585ms`, mean exact score evaluations `36.0`, and no stream decode path
+   activity.
+
+## Benchmark Artifacts
+
+- `docs/performance/data/diagnostics/bm25v-next5-postmerge-quora-source-aware-20260511.json`
+- `docs/performance/data/diagnostics/bm25v-next5-postmerge-quora-tail-vector-upper-20260511.json`
+- `docs/performance/data/diagnostics/bm25v-next5-postmerge-scidocs10k-tail-vector-upper-20260511.json`
+- `docs/performance/data/diagnostics/bm25v-next5-default-sql-smoke-20260511.json`
+
+## Result
+
+The current VU3/tail-vector-upper path is still correct after the main merge
+and remains a useful guarded hot path. The result does not change the earlier
+direction: row-to-slot map cost has already been removed from the hot path, and
+the remaining structural bottleneck is sparse record-page fanout. The next
+productive stage should therefore target a compact proof or field/term-aware
+physical section that reduces record-page fanout, not another source scheduler
+heuristic.
+
+One harness limitation remains visible: source-aware pressure checks rebuild
+the fixture segment per query, so wall-clock time is dominated by setup rather
+than query execution. Future benchmark automation should add a reusable
+per-case segment mode before running broader q0-q24 sweeps.
