@@ -88,7 +88,7 @@ jobs:
                   ref: ${{ env.PUBLIC_BRANCH }}
                   path: public-dst
                   fetch-depth: 0
-                  ssh-key: ${{ secrets.PUBLIC_REPO_SYNC_SSH_KEY }}
+                  token: ${{ secrets.PUBLIC_REPO_SYNC_TOKEN }}
 
             - name: Verify public version is backported
               working-directory: public-dst
