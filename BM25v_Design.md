@@ -2264,6 +2264,14 @@ certificate source.
   candidate-set reduction. The next materialization step should make the
   scheduler converge on fewer source rows, or make the physical source union
   tighter, rather than only changing how the same rows are represented.
+- A direct sparse score-cache substitution was tested and rejected for the
+  current hot path. Replacing the dense `score_seen[]` and `score_cache[]`
+  arrays with the existing linear row-float cache keeps memory proportional to
+  materialized candidates, but it regressed the Quora5k q0-q24 repeat-10
+  no-split run from `2.393ms` to `2.838ms` with the same score-evaluation
+  profile. The idea remains valid only if backed by a true O(1) sparse cache or
+  by a tighter source-order path that avoids emitting candidate rows rather
+  than making the same row set more expensive to look up.
 
 ## Open Questions
 

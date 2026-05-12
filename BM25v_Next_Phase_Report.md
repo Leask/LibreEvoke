@@ -1678,3 +1678,17 @@ Next:
     not change the candidate set size. The next materialization target should
     therefore be source-scheduler early convergence or a tighter source union,
     not another pass over the same union rows.
+55. Reject sparse score-cache substitution for the current hot path. The
+    experiment replaced the dense per-query `score_seen[]` plus `score_cache[]`
+    arrays with the existing sparse row-float cache so score materialization
+    would be proportional to candidate rows instead of base table rows. It
+    compiled and passed the Quora500 q0-q4 exact/full-oracle smoke, but the
+    comparable Quora5k q0-q24 repeat-10 no-split run regressed from the
+    accepted `2.393ms` source-union materialization baseline to `2.838ms`
+    while keeping the same `15.08` exact score evaluations, `18.2`
+    bound-checked rows, and `15.4` bound-skipped rows. This means the current
+    linear sparse cache adds more hot-path lookup overhead than it saves at the
+    5k scale, so the code change was reverted and the installed local extension
+    was restored to the accepted implementation. For larger tables, workspace
+    memory still matters, but it needs a cache designed for O(1) sparse lookup
+    or a source-order design that avoids producing the rows in the first place.
