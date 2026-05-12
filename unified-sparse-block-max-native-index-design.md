@@ -838,9 +838,51 @@ scripts/research_sae_resident_generation_benchmark.py
 sae-block-max-phase39-resident-generation-report.md
 ```
 
-### Phase 4: Mutable policy integration
+### Phase 4: Read-only resident index surface
 
-Add:
+Phase 4 deliberately stays read-only. It turns the Phase 3.9 resident
+generation prototype into a small index-shaped API surface:
+
+- `psql_bm25s_sae_generation_create_table(schema, table)`;
+- `psql_bm25s_sae_generation_upsert(regclass, generation_id, bytea, metadata)`;
+- `psql_bm25s_sae_generation_list(regclass)`;
+- `psql_bm25s_sae_generation_delete(regclass, generation_id)`;
+- `psql_bm25s_sae_readonly_index_query(regclass, index_id, dims, weights)`.
+
+The facade still uses the same exact C traversal as the by-id generation
+query, but the caller no longer treats the payload as a per-query value. The
+runtime shape is now:
+
+```text
+resident generation table
+  -> index_id / generation_id
+  -> read-only block-max traversal
+  -> TID + score + diagnostics
+```
+
+Phase 4.1 also adds a PostgreSQL-backed selectivity sweep that fixes the
+read-only facade path and changes only layout parameters. The current result
+keeps `sae_overlap_greedy` with `micro_block_size = 2` as the best default on
+all five prepared datasets:
+
+| Dataset | Best layout | Block | Opened ratio | Exact |
+| --- | --- | ---: | ---: | ---: |
+| `scifact` | `sae_overlap_greedy` | `2` | `0.219` | `100/100` |
+| `scidocs` | `sae_overlap_greedy` | `2` | `0.210` | `100/100` |
+| `nfcorpus` | `sae_overlap_greedy` | `2` | `0.177` | `100/100` |
+| `arguana` | `sae_overlap_greedy` | `2` | `0.153` | `100/100` |
+| `fiqa` | `sae_overlap_greedy` | `2` | `0.181` | `100/100` |
+
+The implementation and diagnostics are recorded in:
+
+```text
+scripts/research_sae_bound_selectivity_sweep.py
+sae-block-max-phase40-readonly-index-surface-report.md
+```
+
+### Phase 5: Mutable policy integration
+
+Only after the read-only surface and opened-doc selectivity are stable, add:
 
 - delta records;
 - delete tombstones;
@@ -848,7 +890,7 @@ Add:
 - shared-preload publish;
 - policy-specific query behavior.
 
-### Phase 5: Unified BM25+SAE production research
+### Phase 6: Unified BM25+SAE production research
 
 Add source adapters and source-aware score contracts:
 
@@ -890,6 +932,7 @@ SQL sidecar block-max
   -> C in-memory block-max reader
   -> read-only packed sparse-impact generation
   -> PostgreSQL-resident generation table
+  -> read-only resident index facade
   -> mutable/eventual integration
 ```
 

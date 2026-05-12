@@ -40,6 +40,64 @@ def register_function(conn: psycopg.Connection, schema: str, library: Path) -> N
     conn.execute(
         sql.SQL(
             """
+            CREATE FUNCTION {}.psql_bm25s_sae_generation_create_table(
+                schema_name text,
+                table_name text
+            )
+            RETURNS void
+            AS {}, 'psql_bm25s_sae_generation_create_table'
+            LANGUAGE C VOLATILE
+            """
+        ).format(sql.Identifier(schema), sql.Literal(str(library)))
+    )
+    conn.execute(
+        sql.SQL(
+            """
+            CREATE FUNCTION {}.psql_bm25s_sae_generation_upsert(
+                generation_table regclass,
+                generation_id text,
+                generation bytea,
+                metadata jsonb DEFAULT '{{}}'::jsonb
+            )
+            RETURNS void
+            AS {}, 'psql_bm25s_sae_generation_upsert'
+            LANGUAGE C VOLATILE
+            """
+        ).format(sql.Identifier(schema), sql.Literal(str(library)))
+    )
+    conn.execute(
+        sql.SQL(
+            """
+            CREATE FUNCTION {}.psql_bm25s_sae_generation_delete(
+                generation_table regclass,
+                generation_id text
+            )
+            RETURNS boolean
+            AS {}, 'psql_bm25s_sae_generation_delete'
+            LANGUAGE C VOLATILE
+            """
+        ).format(sql.Identifier(schema), sql.Literal(str(library)))
+    )
+    conn.execute(
+        sql.SQL(
+            """
+            CREATE FUNCTION {}.psql_bm25s_sae_generation_list(
+                generation_table regclass
+            )
+            RETURNS TABLE(
+                generation_id text,
+                generation_bytes int8,
+                metadata jsonb,
+                created_at timestamptz
+            )
+            AS {}, 'psql_bm25s_sae_generation_list'
+            LANGUAGE C STABLE
+            """
+        ).format(sql.Identifier(schema), sql.Literal(str(library)))
+    )
+    conn.execute(
+        sql.SQL(
+            """
             CREATE FUNCTION {}.psql_bm25s_sae_block_max_query_generation(
                 generation bytea,
                 query_dims int4[],
@@ -63,6 +121,36 @@ def register_function(conn: psycopg.Connection, schema: str, library: Path) -> N
             )
             AS {}, 'psql_bm25s_sae_block_max_query_generation'
             LANGUAGE C STABLE PARALLEL SAFE
+            """
+        ).format(sql.Identifier(schema), sql.Literal(str(library)))
+    )
+    conn.execute(
+        sql.SQL(
+            """
+            CREATE FUNCTION {}.psql_bm25s_sae_readonly_index_query(
+                generation_table regclass,
+                index_id text,
+                query_dims int4[],
+                query_weights real[],
+                k int4 DEFAULT 100,
+                doc_tids tid[] DEFAULT NULL
+            )
+            RETURNS TABLE(
+                rank int4,
+                ctid tid,
+                doc_ord int4,
+                score float8,
+                opened_blocks int4,
+                opened_docs int4,
+                scored_docs int4,
+                block_entry_visits int8,
+                block_entry_binary_steps int8,
+                posting_slice_hits int8,
+                decoded_postings int8,
+                memory_bytes int8
+            )
+            AS {}, 'psql_bm25s_sae_block_max_query_generation_by_id'
+            LANGUAGE C STABLE
             """
         ).format(sql.Identifier(schema), sql.Literal(str(library)))
     )

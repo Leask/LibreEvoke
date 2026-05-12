@@ -109,14 +109,10 @@ def create_generation_table(conn: psycopg.Connection, schema: str) -> None:
     conn.execute(
         sql.SQL(
             """
-            CREATE TABLE {}.sae_generations (
-                generation_id text PRIMARY KEY,
-                generation bytea NOT NULL,
-                metadata jsonb NOT NULL DEFAULT '{{}}'::jsonb,
-                created_at timestamptz NOT NULL DEFAULT now()
-            )
+            SELECT {}.psql_bm25s_sae_generation_create_table(%s, %s)
             """
-        ).format(sql.Identifier(schema))
+        ).format(sql.Identifier(schema)),
+        (schema, 'sae_generations'),
     )
 
 
@@ -132,15 +128,20 @@ def load_generation(
     conn.execute(
         sql.SQL(
             """
-            INSERT INTO {}.sae_generations(
-                generation_id,
-                generation,
-                metadata
+            SELECT {}.psql_bm25s_sae_generation_upsert(
+                %s::regclass,
+                %s,
+                %s,
+                %s::jsonb
             )
-            VALUES (%s, %s, %s::jsonb)
             """
         ).format(sql.Identifier(schema)),
-        (generation_id, generation, write_json_payload(metadata)),
+        (
+            f'{schema}.sae_generations',
+            generation_id,
+            generation,
+            write_json_payload(metadata),
+        ),
     )
     return time.perf_counter() - started
 
@@ -176,7 +177,7 @@ def query_resident(
                 r.posting_slice_hits,
                 r.decoded_postings,
                 r.memory_bytes
-            FROM {}.psql_bm25s_sae_block_max_query_generation_by_id(
+            FROM {}.psql_bm25s_sae_readonly_index_query(
                 %s::regclass,
                 %s::text,
                 %s::int4[],
@@ -352,6 +353,11 @@ def run_benchmark(args: argparse.Namespace, dsn: str) -> None:
     with psycopg.connect(dsn, autocommit=True) as conn:
         register_function(conn, args.schema, library.resolve())
         create_generation_table(conn, args.schema)
+        conn.execute(
+            sql.SQL('SET search_path TO {}, pg_temp').format(
+                sql.Identifier(args.schema),
+            )
+        )
         results = {}
         for dataset in args.datasets:
             print(f'[{dataset}] resident generation benchmark', flush=True)

@@ -56,7 +56,7 @@ def run_direct_query(
                 r.opened_docs,
                 r.block_entry_binary_steps,
                 r.memory_bytes
-            FROM sae_generations AS g,
+            FROM {}.sae_generations AS g,
                  {}.psql_bm25s_sae_block_max_query_generation(
                      g.generation,
                      %s::int4[],
@@ -67,7 +67,7 @@ def run_direct_query(
             WHERE g.generation_id = 'resident-smoke'
             ORDER BY r.rank
             """
-        ).format(sql.Identifier(schema)),
+        ).format(sql.Identifier(schema), sql.Identifier(schema)),
         (dims, weights, int(summary['top_k'])),
     ).fetchall()
     return [
@@ -92,7 +92,7 @@ def run_resident_query(
                 r.opened_docs,
                 r.block_entry_binary_steps,
                 r.memory_bytes
-            FROM {}.psql_bm25s_sae_block_max_query_generation_by_id(
+            FROM {}.psql_bm25s_sae_readonly_index_query(
                 'sae_generations'::regclass,
                 %s::text,
                 %s::int4[],
@@ -132,7 +132,7 @@ def assert_resident_tid_mapping(
             )
             SELECT r.rank, r.ctid::text, r.doc_ord, r.opened_docs
             FROM doc_tids,
-                 {}.psql_bm25s_sae_block_max_query_generation_by_id(
+                 {}.psql_bm25s_sae_readonly_index_query(
                      'sae_generations'::regclass,
                      %s::text,
                      %s::int4[],
@@ -212,18 +212,65 @@ def run_smoke(
     with psycopg.connect(dsn, autocommit=True) as conn:
         register_function(conn, args.schema, library.resolve())
         conn.execute(
-            'CREATE TEMP TABLE sae_generations('
-            'generation_id text PRIMARY KEY, generation bytea NOT NULL)'
+            sql.SQL(
+                'SELECT {}.psql_bm25s_sae_generation_create_table(%s, %s)'
+            ).format(sql.Identifier(args.schema)),
+            (args.schema, 'sae_generations'),
+        )
+        relation_name = f'{args.schema}.sae_generations'
+        conn.execute(
+            sql.SQL(
+                'SELECT {}.psql_bm25s_sae_generation_upsert('
+                '%s::regclass, %s, %s, %s::jsonb)'
+            ).format(sql.Identifier(args.schema)),
+            (
+                relation_name,
+                'resident-smoke',
+                generation,
+                '{"purpose": "smoke", "phase": "4.0"}',
+            ),
         )
         conn.execute(
-            'INSERT INTO sae_generations(generation_id, generation) '
-            'VALUES (%s, %s)',
-            ('resident-smoke', generation),
+            sql.SQL(
+                'SELECT {}.psql_bm25s_sae_generation_upsert('
+                '%s::regclass, %s, %s, %s::jsonb)'
+            ).format(sql.Identifier(args.schema)),
+            (relation_name, 'smoke', generation, '{"purpose": "direct"}'),
         )
         conn.execute(
-            'INSERT INTO sae_generations(generation_id, generation) '
-            'VALUES (%s, %s)',
-            ('smoke', generation),
+            sql.SQL(
+                'SELECT {}.psql_bm25s_sae_generation_upsert('
+                '%s::regclass, %s, %s, NULL::jsonb)'
+            ).format(sql.Identifier(args.schema)),
+            (relation_name, 'delete-smoke', generation),
+        )
+        deleted = conn.execute(
+            sql.SQL(
+                'SELECT {}.psql_bm25s_sae_generation_delete('
+                '%s::regclass, %s)'
+            ).format(sql.Identifier(args.schema)),
+            (relation_name, 'delete-smoke'),
+        ).fetchone()[0]
+        if not deleted:
+            raise AssertionError('expected delete-smoke generation to delete')
+        listed = conn.execute(
+            sql.SQL(
+                'SELECT generation_id, generation_bytes, metadata '
+                'FROM {}.psql_bm25s_sae_generation_list(%s::regclass)'
+            ).format(sql.Identifier(args.schema)),
+            (relation_name,),
+        ).fetchall()
+        listed_ids = [row[0] for row in listed]
+        if listed_ids != ['resident-smoke', 'smoke']:
+            raise AssertionError(f'unexpected generation list: {listed}')
+        if any(int(row[1]) != len(generation) for row in listed):
+            raise AssertionError(f'unexpected generation bytes: {listed}')
+        if listed[0][2]['phase'] != '4.0':
+            raise AssertionError(f'unexpected generation metadata: {listed}')
+        conn.execute(
+            sql.SQL('SET search_path TO {}, pg_temp').format(
+                sql.Identifier(args.schema),
+            )
         )
         for query_id, expected in summary['expected_doc_ords'].items():
             direct = run_direct_query(conn, args.schema, query_id, summary)
