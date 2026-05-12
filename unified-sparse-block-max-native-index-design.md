@@ -690,6 +690,26 @@ micro-block size 2 for bound pruning
 + impact ordering only as an in-page scoring optimization
 ```
 
+Phase 3.3 validates the size side of that design:
+
+```text
+scripts/research_sae_packed_microblock_estimator.py
+sae-block-max-phase33-packed-microblock-report.md
+```
+
+On the five 2k-document benchmark slices, the packed exact `micro_block_size=2`
+estimate is about `17.3%` of the current block-entry-plus-posting generation:
+
+```text
+current block-max: about 46-47 bytes/posting
+packed micro-block: about 8.0-8.2 bytes/posting
+WAND postings: about 8.3 bytes/posting
+```
+
+This gives the next concrete implementation target: a read-only packed
+micro-block reader with exact float32 impacts and the same SQL
+TID/score/diagnostics contract.
+
 ### Phase 4: Mutable policy integration
 
 Add:
