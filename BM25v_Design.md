@@ -2304,6 +2304,14 @@ certificate source.
   threshold. This does not replace the preferred physical-layout direction:
   future source-order or active-gather sections should store `doc_id` beside the
   source candidate so the reader does not need a separate doc-id section lookup.
+- Source-union prefix expansion now has a guarded reuse path. When a scheduler
+  step only adds a source tail, the probe can seed the heap from the previous
+  top-k and score only newly added rows while preserving exactness. The
+  implementation intentionally falls back to the full probe for small prefixes:
+  an ungated version regressed the Quora5k q0-q24 repeat-10 path, while the
+  gated `64`-row reuse threshold kept the accepted exact profile and removed
+  that small-query risk. This is a large-prefix optimization, not a replacement
+  for the broader physical source-order layout work.
 
 ## Open Questions
 

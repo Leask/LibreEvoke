@@ -1741,3 +1741,22 @@ Next:
     `40` exact score evaluations. This is a transitional workspace guard; the
     cleaner long-term fix is still to carry `doc_id` directly in physical
     source-order or active-gather sections.
+60. Add guarded source-union probe extension. The source-aware scheduler often
+    expands one source prefix while keeping the other source prefix fixed. A
+    full re-probe is wasteful in that case: the expanded exact top-k can be
+    obtained by seeding the heap with the previous probe top-k and scoring only
+    the newly added source tail, because rows that were outside the old top-k
+    cannot become top-k unless they are newly added. The first ungated version
+    was rejected: Quora5k q0-q24 repeat-10 no-split moved to `2.227ms` while
+    preserving the exact profile, showing that small-prefix bookkeeping costs
+    more than it saves. The accepted version gates extension to probes with at
+    least `64` reusable union rows and falls back to the existing full probe for
+    smaller prefixes. Quora500 q0-q4 smoke stayed exact/full-oracle exact.
+    Quora5k q0-q24 repeat-10 no-split measured `2.086ms` with the same
+    `15.08` exact score evaluations, `18.2` bound-checked rows, and `15.4`
+    bound-skipped rows as the accepted `2.1605ms` lazy-doc-id baseline. Treat
+    the timing delta as normal local-run noise, but the gate removes the
+    observed small-query regression. A synthetic 20k `k=100` run also stayed
+    exact/full-oracle exact with `2.940ms`, `101` exact score evaluations, and
+    `5` source expansions. This is now a guarded large-prefix path, not a
+    broad scheduler rewrite.
