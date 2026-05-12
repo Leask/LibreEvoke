@@ -138,7 +138,6 @@ This phase proves:
 
 This phase does not prove:
 
-- optimized dimension/block lookup;
 - PostgreSQL memory-context integration;
 - MVCC visibility handling;
 - on-disk page format stability;
@@ -146,11 +145,19 @@ This phase does not prove:
 
 ## Next Implementation Step
 
-The next phase should harden the C reader before PostgreSQL integration:
+The immediate follow-up was Phase 2.5:
 
 ```text
 larger benchmark payload
 -> dimension range lookup instead of full scans
 -> binary parity against SQL sidecar
--> read-only PostgreSQL payload sketch
 ```
+
+Phase 2.5 has now implemented the first hardening step. See:
+
+```text
+sae-block-max-phase25-report.md
+```
+
+The remaining step before PostgreSQL integration is to repeat this benchmark
+on real benchmark artifacts and document lookup memory footprint.

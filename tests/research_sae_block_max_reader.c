@@ -70,6 +70,12 @@ typedef struct QueryRow
     ExpectedRow *expected;
 } QueryRow;
 
+typedef struct Range
+{
+    uint32_t start;
+    uint32_t count;
+} Range;
+
 typedef struct Payload
 {
     uint32_t top_k;
@@ -87,6 +93,8 @@ typedef struct Payload
     BlockEntry *block_entries;
     PostingRow *postings;
     QueryRow *queries;
+    uint32_t max_global_dim_id;
+    Range *block_entry_ranges;
 } Payload;
 
 typedef struct BlockBound
@@ -108,7 +116,7 @@ typedef struct QueryTrace
     uint32_t opened_blocks;
     uint32_t opened_docs;
     uint32_t scored_docs;
-    uint32_t decoded_postings;
+    uint64_t decoded_postings;
 } QueryTrace;
 
 static void die(const char *message)
@@ -177,6 +185,83 @@ static char *read_string(FILE *file)
     }
     value[length] = '\0';
     return value;
+}
+
+static void build_lookup_ranges(Payload *payload)
+{
+    uint32_t last_dim = 0;
+    uint32_t last_block = 0;
+    uint8_t have_last = 0;
+
+    for (uint32_t i = 0; i < payload->dimension_count; i++)
+    {
+        if (payload->dimensions[i].global_dim_id > payload->max_global_dim_id)
+        {
+            payload->max_global_dim_id = payload->dimensions[i].global_dim_id;
+        }
+    }
+    for (uint32_t i = 0; i < payload->block_entry_count; i++)
+    {
+        if (payload->block_entries[i].global_dim_id > payload->max_global_dim_id)
+        {
+            payload->max_global_dim_id = payload->block_entries[i].global_dim_id;
+        }
+    }
+    for (uint32_t i = 0; i < payload->posting_count; i++)
+    {
+        if (payload->postings[i].global_dim_id > payload->max_global_dim_id)
+        {
+            payload->max_global_dim_id = payload->postings[i].global_dim_id;
+        }
+    }
+    for (uint32_t i = 0; i < payload->query_count; i++)
+    {
+        QueryRow *query = &payload->queries[i];
+        for (uint32_t j = 0; j < query->dim_count; j++)
+        {
+            if (query->dims[j].global_dim_id > payload->max_global_dim_id)
+            {
+                payload->max_global_dim_id = query->dims[j].global_dim_id;
+            }
+        }
+    }
+
+    payload->block_entry_ranges = xcalloc(
+        (size_t)payload->max_global_dim_id + 1u,
+        sizeof(*payload->block_entry_ranges));
+    for (uint32_t i = 0; i < payload->block_entry_count; i++)
+    {
+        BlockEntry *entry = &payload->block_entries[i];
+        Range *range;
+
+        if (entry->block_id >= payload->block_count)
+        {
+            die("block entry block_id out of range");
+        }
+        if (
+            have_last
+            && (
+                entry->global_dim_id < last_dim
+                || (
+                    entry->global_dim_id == last_dim
+                    && entry->block_id < last_block)))
+        {
+            die("block entries must be sorted by dimension and block");
+        }
+        range = &payload->block_entry_ranges[entry->global_dim_id];
+        if (range->count == 0u)
+        {
+            range->start = i;
+        }
+        range->count++;
+        last_dim = entry->global_dim_id;
+        last_block = entry->block_id;
+        have_last = 1u;
+        if (entry->posting_start + entry->posting_count > payload->posting_count)
+        {
+            die("block entry posting slice out of range");
+        }
+    }
 }
 
 static int compare_block_bound(const void *left_ptr, const void *right_ptr)
@@ -353,30 +438,93 @@ static void load_payload(const char *path, Payload *payload)
         die("payload has trailing bytes");
     }
     fclose(file);
+    build_lookup_ranges(payload);
 }
 
-static double block_upper_bound(
+static const BlockEntry *find_block_entry(
     const Payload *payload,
-    const QueryRow *query,
+    uint32_t global_dim_id,
     uint32_t block_id)
 {
-    double total = 0.0;
+    const Range *range;
+    uint32_t left;
+    uint32_t right;
+
+    if (global_dim_id > payload->max_global_dim_id)
+    {
+        return NULL;
+    }
+    range = &payload->block_entry_ranges[global_dim_id];
+    left = range->start;
+    right = range->start + range->count;
+    while (left < right)
+    {
+        uint32_t mid = left + ((right - left) / 2u);
+        const BlockEntry *entry = &payload->block_entries[mid];
+        if (entry->block_id < block_id)
+        {
+            left = mid + 1u;
+        }
+        else
+        {
+            right = mid;
+        }
+    }
+    if (left < range->start + range->count)
+    {
+        const BlockEntry *entry = &payload->block_entries[left];
+        if (entry->block_id == block_id)
+        {
+            return entry;
+        }
+    }
+    return NULL;
+}
+
+static uint32_t build_block_bounds(
+    const Payload *payload,
+    const QueryRow *query,
+    BlockBound *bounds)
+{
+    double *upper_by_block = xcalloc(
+        payload->block_count,
+        sizeof(*upper_by_block));
+    uint8_t *seen_block = xcalloc(payload->block_count, sizeof(*seen_block));
+    uint32_t bound_count = 0;
+
     for (uint32_t q = 0; q < query->dim_count; q++)
     {
         uint32_t dim = query->dims[q].global_dim_id;
         double weight = (double)query->dims[q].query_weight;
-        for (uint32_t i = 0; i < payload->block_entry_count; i++)
+        const Range *range;
+
+        if (dim > payload->max_global_dim_id)
         {
-            const BlockEntry *entry = &payload->block_entries[i];
-            if (
-                entry->global_dim_id == dim
-                && entry->block_id == block_id)
+            continue;
+        }
+        range = &payload->block_entry_ranges[dim];
+        for (uint32_t i = 0; i < range->count; i++)
+        {
+            const BlockEntry *entry = &payload->block_entries[range->start + i];
+            uint32_t block_id = entry->block_id;
+            if (!seen_block[block_id])
             {
-                total += weight * (double)entry->max_impact;
+                seen_block[block_id] = 1u;
+                bounds[bound_count].block_id = block_id;
+                bounds[bound_count].upper_bound = 0.0;
+                bound_count++;
             }
+            upper_by_block[block_id] += weight * (double)entry->max_impact;
         }
     }
-    return total;
+
+    for (uint32_t i = 0; i < bound_count; i++)
+    {
+        bounds[i].upper_bound = upper_by_block[bounds[i].block_id];
+    }
+    free(seen_block);
+    free(upper_by_block);
+    return bound_count;
 }
 
 static double kth_score(
@@ -418,31 +566,39 @@ static void score_block(
     double *scores,
     uint8_t *seen,
     uint32_t *seen_count,
-    uint32_t *decoded_postings)
+    uint64_t *decoded_postings)
 {
     for (uint32_t q = 0; q < query->dim_count; q++)
     {
         uint32_t dim = query->dims[q].global_dim_id;
         double weight = (double)query->dims[q].query_weight;
-        for (uint32_t i = 0; i < payload->posting_count; i++)
+        const BlockEntry *entry = find_block_entry(payload, dim, block_id);
+
+        if (entry == NULL)
         {
-            const PostingRow *posting = &payload->postings[i];
+            continue;
+        }
+        for (uint32_t i = 0; i < entry->posting_count; i++)
+        {
+            uint64_t posting_index = entry->posting_start + i;
+            const PostingRow *posting = &payload->postings[posting_index];
+
             if (
-                posting->global_dim_id == dim
-                && posting->block_id == block_id)
+                posting->global_dim_id != dim
+                || posting->block_id != block_id)
             {
-                uint32_t doc_ord = posting->doc_ord;
-                if (doc_ord >= payload->doc_count)
-                {
-                    die("posting doc_ord out of range");
-                }
-                (*decoded_postings)++;
-                scores[doc_ord] += weight * (double)posting->impact;
-                if (!seen[doc_ord] && scores[doc_ord] > 0.0)
-                {
-                    seen[doc_ord] = 1u;
-                    (*seen_count)++;
-                }
+                die("posting slice does not match block entry");
+            }
+            if (posting->doc_ord >= payload->doc_count)
+            {
+                die("posting doc_ord out of range");
+            }
+            (*decoded_postings)++;
+            scores[posting->doc_ord] += weight * (double)posting->impact;
+            if (!seen[posting->doc_ord] && scores[posting->doc_ord] > 0.0)
+            {
+                seen[posting->doc_ord] = 1u;
+                (*seen_count)++;
             }
         }
     }
@@ -485,16 +641,7 @@ static int run_query(
 
     memset(trace, 0, sizeof(*trace));
     trace->query_terms = query->dim_count;
-    for (uint32_t block_id = 0; block_id < payload->block_count; block_id++)
-    {
-        double upper = block_upper_bound(payload, query, block_id);
-        if (upper > 0.0)
-        {
-            bounds[bound_count].block_id = block_id;
-            bounds[bound_count].upper_bound = upper;
-            bound_count++;
-        }
-    }
+    bound_count = build_block_bounds(payload, query, bounds);
     qsort(bounds, bound_count, sizeof(*bounds), compare_block_bound);
     trace->positive_blocks = bound_count;
 
@@ -587,6 +734,7 @@ static void free_payload(Payload *payload)
     free(payload->block_entries);
     free(payload->postings);
     free(payload->queries);
+    free(payload->block_entry_ranges);
 }
 
 int main(int argc, char **argv)

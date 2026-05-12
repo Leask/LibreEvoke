@@ -586,9 +586,13 @@ scripts/test_research_sae_block_max_c_reader.py
 sae-block-max-c-reader-report.md
 ```
 
-The current reader uses simple scans for dimension/block lookup. That is
-intentional for the first C parity milestone; the next optimization is compact
-dimension ranges over block entries and postings.
+Phase 2.5 has replaced the first C reader's simple scans with dimension/block
+range lookup. The implementation and benchmark are recorded in:
+
+```text
+scripts/research_sae_block_max_phase25_benchmark.py
+sae-block-max-phase25-report.md
+```
 
 ### Phase 3: Read-only native payload
 
