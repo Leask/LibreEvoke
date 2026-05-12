@@ -18,25 +18,23 @@ names, DDL, or extension packaging. Those belong after the engine gate.
 
 ## Closeout Decision
 
-The pre-SQL exploration phase is complete enough to stop broad exploratory
-churn.
+The pre-SQL exploration phase is complete. Broad unattended exploration should
+stop here unless a new workload contradicts the current evidence.
 
 The accepted engine direction is:
 
 - exact source-union execution over generation-owned lexical and vector
   sources;
-- active-gather split-overlay metadata for query-active vector-upper proof
-  inputs;
+- `BM25VU5` compact-proof metadata for query-active vector-upper proof inputs;
 - exact/full-oracle validation as the hard correctness gate;
 - guarded source-aware proof paths, not fixed candidate-window semantics;
 - split-publish style benchmark/prototype infrastructure so query-specific
   metadata can be evaluated without republishing the whole base generation.
 
 The branch should not proceed by adding more fixed scheduler constants, broad
-field/term streams, or approximate PQ/vector shortcuts. The next main
-engineering phase should be a production-candidate compact proof section that
-preserves exact ranking while reducing source-order proof fanout and candidate
-materialization.
+field/term streams, or approximate PQ/vector shortcuts. The next engineering
+phase can start from the `BM25VU5` compact-proof section and focus on storage,
+SQL/API, and access-method integration boundaries.
 
 ## Current Engine Baseline
 
@@ -48,6 +46,29 @@ The current baseline is the active-gather-only split-overlay path summarized in
 | Quora5k | 25 x 10 | yes | yes | 2.455 | 44.6 KB |
 | FiQA5k | 25 x 10 | yes | yes | 2.604 | 65.1 KB |
 | SciDocs5k | 25 x 10 | yes | yes | 2.769 | 67.2 KB |
+
+`BM25VU5` is the accepted successor to the `BM25VU4` active-gather baseline.
+It stores only a query-local compact proof prefix in BM25 source order and
+falls back to the existing vector-upper sources when the proof prefix does not
+cover a requested source-order slot.
+
+Latest same-branch pre-SQL validation:
+
+| Case | Path | Queries x repeats | Exact | Full oracle | Mean ms | Mean SQL ms | Mean overlay payload |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Quora500 | VU4 split overlay | 3 x 2 | yes | yes | 2.354 | 4.817 | 3.75 KB |
+| Quora500 | VU5 compact proof | 3 x 2 | yes | yes | 2.195 | 4.491 | 0.75 KB |
+| Quora5k | VU4 split overlay | 25 x 3 | yes | yes | 2.352 | 7.151 | 44.55 KB |
+| Quora5k | VU5 compact proof | 25 x 3 | yes | yes | 2.279 | 6.936 | 0.81 KB |
+| SciDocs5k | VU5 compact proof | 25 x 3 | yes | yes | 2.465 | 7.472 | 0.81 KB |
+| Quora500 | VU5 short-prefix fallback | 1 x 2 | yes | yes | 2.274 | 153.025 | 2.43 KB |
+
+The short-prefix fallback run used a compact-proof prefix multiplier of `1`.
+It proves that `BM25VU5` does not have to cover every requested row to stay
+correct: uncovered slots use the older safe fallback readers.
+
+For the medium VU5 runs, the compact-proof section itself was `732B` and
+contained `40` proof rows, a compact row ratio of `0.008` on the 5k fixtures.
 
 The source-union contract was also re-run on 2026-05-12:
 
@@ -103,7 +124,8 @@ Quora500 q0-q4 smoke.
 | Research survey and architecture boundary | Accepted | [BM25v_Research_Report.md](BM25v_Research_Report.md), [BM25v_Research_Plan.md](BM25v_Research_Plan.md) | Keep exact fused ranking as the default contract. Treat semantic codebooks, PQ, and vector bounds as acceleration layers, not final ranking truth. |
 | Exact oracle and benchmark harness | Accepted | [BM25v_Benchmark_Guide.md](BM25v_Benchmark_Guide.md), `scripts/benchmark_bm25v_oracle.py`, `scripts/benchmark_bm25v_postgres.py` | Keep the exact/full-oracle gate. Do not promote engine changes without stable JSON artifacts. |
 | Generation-owned source-union executor | Accepted as V1 baseline | [BM25v_Source_Union_Contract_Report.md](BM25v_Source_Union_Contract_Report.md), 2026-05-12 source-union re-run | Keep as the central pre-SQL engine shape. |
-| Active-gather split-overlay (`BM25VU4`) | Accepted as current short-term baseline | [BM25v_Phase6_Report.md](BM25v_Phase6_Report.md), [docs/performance/reports/bm25v-next5-postmerge-exploration-20260511.md](docs/performance/reports/bm25v-next5-postmerge-exploration-20260511.md) | Keep. It gives KB-scale overlays and exact q0-q24 repeat validation across Quora, FiQA, and SciDocs. |
+| Active-gather split-overlay (`BM25VU4`) | Superseded by `BM25VU5`, retained as fallback/evidence | [BM25v_Phase6_Report.md](BM25v_Phase6_Report.md), [docs/performance/reports/bm25v-next5-postmerge-exploration-20260511.md](docs/performance/reports/bm25v-next5-postmerge-exploration-20260511.md) | Keep the code path as fallback while the VU5 path remains opt-in in the harness. |
+| Compact proof split-overlay (`BM25VU5`) | Accepted as the pre-SQL engine target | 2026-05-12 `quora5k`, `scidocs5k`, and fallback guard runs | Keep. It preserves exact/full-oracle exactness and reduces query-specific overlay payload from tens of KB to sub-KB in the medium guards. |
 | Full query overlay | Rejected for hot path | [BM25v_Phase6_Report.md](BM25v_Phase6_Report.md) | Correct but too large: about 5.3 MB/query and about 48-50ms mean on medium fixtures. |
 | Fixed k-seed candidate reduction | Rejected | [BM25v_Phase6_Report.md](BM25v_Phase6_Report.md) | Exactness held, but SciDocs regressed about 9.3%. Do not pursue fixed seed reduction. |
 | Low-risk scheduler knob sweeps | Closed | [BM25v_Automation_Phase_Plan.md](BM25v_Automation_Phase_Plan.md) | Current defaults are better than the tested variants. Further fixed-threshold tuning is low yield. |
@@ -157,38 +179,41 @@ unless new evidence changes the workload:
 
 ## What Remains Before Main Stream
 
-The next mainstream gate is not another exploration sweep. It is a focused
-engine implementation gate:
+The remaining work is no longer broad engine exploration. It is engineering:
 
-1. Define a production-candidate compact proof section, tentatively
-   `BM25VU5`, that starts from the threatened BM25 tail window and stores only
-   the proof inputs needed to reduce source-order record fanout.
-2. Preserve the current exact/full-oracle contract on Quora5k, FiQA5k, and
-   SciDocs5k q0-q24 repeat validation.
-3. Show a structural win, not only wall-clock noise:
-   - smaller proof record/page fanout than `BM25VU4`;
-   - no increase in exact score evaluations;
-   - stable split-overlay payload size;
-   - no regression in current source-union mean latency beyond local noise.
-4. Run a same-machine branch-versus-`main` regression once the C path
-   stabilizes.
-5. Only after that, begin SQL/API productization or access-method integration.
+1. Decide the SQL/API and index-storage boundary for `BM25VU5` without
+   exposing research-only knobs as a public interface.
+2. Preserve the current exact/full-oracle contract when the path moves from
+   harness-controlled segments into PostgreSQL-owned storage.
+3. Add production-grade publish, crash recovery, generation pinning, and
+   VACUUM/maintenance semantics before treating BM25v as a real index access
+   method.
+4. Add branch-versus-`main` performance regression only once there is a
+   productized path to compare against. The current `main` line does not expose
+   the BM25v engine path.
+
+Known non-blocker:
+
+- Split-overlay runs currently do not expose the same detailed VU5 explain
+  telemetry as direct per-query segment runs. Correctness and payload-size
+  evidence are present; richer explain telemetry can be added during SQL/API
+  productization if needed.
 
 ## Mainstream Readiness Assessment
 
-BM25v is not ready to enter mainstream SQL/API implementation as a complete
-new index yet. It is ready to enter a focused compact-proof engine phase.
+BM25v is not ready to be released as a complete new index yet. It is ready to
+leave broad pre-SQL engine exploration and enter a focused engineering phase.
 
 Reason:
 
 - correctness and benchmark contracts are now strong;
 - enough losing directions have been rejected to avoid further broad search;
-- the active-gather split-overlay baseline has the right metadata scale;
-- the remaining gap is a concrete storage/proof section, not naming or SQL
-  surface design.
+- `BM25VU5` has the right query-specific metadata scale;
+- the remaining gap is storage, SQL/API, and access-method engineering, not
+  another scheduler/layout search.
 
 The next phase should therefore be short and implementation-focused:
 
 ```text
-BM25VU5 compact proof section -> exact/full-oracle q0-q24 repeat validation -> branch-vs-main regression -> SQL/API planning
+BM25VU5 compact proof section -> PostgreSQL-owned storage boundary -> SQL/API planning -> access-method integration
 ```

@@ -363,6 +363,15 @@ def parse_args() -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        '--index-source-union-compact-proof-prefix-multiplier',
+        type=float,
+        default=0.0,
+        help=(
+            'Emit BM25VU5 compact proof metadata for the first ceil(k * '
+            'multiplier) BM25 source-order rows. Use 0 to disable.'
+        ),
+    )
+    parser.add_argument(
         '--index-fused-upper-mode',
         choices=(
             'row-exact',
@@ -1446,6 +1455,7 @@ def build_vector_hivf_shard_forest_from_cache(
     layout_metadata = dict(cache.layout_metadata)
     tail_vector_upper_gather_metadata = b''
     tail_vector_upper_active_gather_metadata = b''
+    tail_vector_upper_compact_proof_metadata = b''
     score_table_metadata = b''
     if needs_generation_fusion_metadata(args) and score_query is not None:
         if cache.field_term_postings is None:
@@ -1488,38 +1498,84 @@ def build_vector_hivf_shard_forest_from_cache(
                 score_query,
             )
             if active_rows:
-                tail_vector_upper_active_gather_metadata = (
-                    segment_format.pack_tail_vector_upper_active_gather_metadata(
-                        cache.ordered_records,
-                        tail_vector_order,
-                        active_rows,
-                        tail_vector_upper_scores_for_query(
-                            cache.ordered_records,
-                            score_query,
+                tail_vector_upper_scores = tail_vector_upper_scores_for_query(
+                    cache.ordered_records,
+                    score_query,
+                )
+                active_order = [
+                    int(row_id)
+                    for row_id in tail_vector_order
+                    if int(row_id) in active_rows
+                ]
+                compact_proof_multiplier = (
+                    args.index_source_union_compact_proof_prefix_multiplier
+                )
+                if compact_proof_multiplier > 0.0 and active_order:
+                    compact_proof_count = min(
+                        len(active_order),
+                        max(
+                            score_query.k,
+                            math.ceil(score_query.k * compact_proof_multiplier),
                         ),
                     )
-                )
-                active_gather_summary = (
-                    segment_format.read_tail_vector_upper_active_gather_metadata_summary_from_blob(
-                        tail_vector_upper_active_gather_metadata,
-                        0,
-                        len(tail_vector_upper_active_gather_metadata),
-                        len(cache.ordered_records),
-                        cache.dimensions,
+                    tail_vector_upper_compact_proof_metadata = (
+                        segment_format.pack_tail_vector_upper_compact_proof_metadata(
+                            cache.ordered_records,
+                            active_order[:compact_proof_count],
+                            tail_vector_upper_scores,
+                        )
                     )
+                    compact_proof_summary = (
+                        segment_format.read_tail_vector_upper_compact_proof_metadata_summary_from_blob(
+                            tail_vector_upper_compact_proof_metadata,
+                            0,
+                            len(tail_vector_upper_compact_proof_metadata),
+                            len(cache.ordered_records),
+                            cache.dimensions,
+                        )
+                    )
+                    layout_metadata[
+                        'tail_vector_upper_compact_proof_metadata_bytes'
+                    ] = compact_proof_summary['bytes']
+                    layout_metadata[
+                        'tail_vector_upper_compact_proof_row_record_bytes'
+                    ] = compact_proof_summary['row_record_bytes']
+                    layout_metadata[
+                        'tail_vector_upper_compact_proof_record_count'
+                    ] = compact_proof_summary['record_count']
+                    layout_metadata[
+                        'tail_vector_upper_compact_proof_compact_row_ratio'
+                    ] = compact_proof_summary['compact_row_ratio']
+                else:
+                    tail_vector_upper_active_gather_metadata = (
+                        segment_format.pack_tail_vector_upper_active_gather_metadata(
+                            cache.ordered_records,
+                            tail_vector_order,
+                            active_rows,
+                            tail_vector_upper_scores,
+                        )
                 )
-                layout_metadata[
-                    'tail_vector_upper_active_gather_metadata_bytes'
-                ] = active_gather_summary['bytes']
-                layout_metadata[
-                    'tail_vector_upper_active_gather_row_record_bytes'
-                ] = active_gather_summary['row_record_bytes']
-                layout_metadata[
-                    'tail_vector_upper_active_gather_record_count'
-                ] = active_gather_summary['record_count']
-                layout_metadata[
-                    'tail_vector_upper_active_gather_active_row_ratio'
-                ] = active_gather_summary['active_row_ratio']
+                    active_gather_summary = (
+                        segment_format.read_tail_vector_upper_active_gather_metadata_summary_from_blob(
+                            tail_vector_upper_active_gather_metadata,
+                            0,
+                            len(tail_vector_upper_active_gather_metadata),
+                            len(cache.ordered_records),
+                            cache.dimensions,
+                        )
+                    )
+                    layout_metadata[
+                        'tail_vector_upper_active_gather_metadata_bytes'
+                    ] = active_gather_summary['bytes']
+                    layout_metadata[
+                        'tail_vector_upper_active_gather_row_record_bytes'
+                    ] = active_gather_summary['row_record_bytes']
+                    layout_metadata[
+                        'tail_vector_upper_active_gather_record_count'
+                    ] = active_gather_summary['record_count']
+                    layout_metadata[
+                        'tail_vector_upper_active_gather_active_row_ratio'
+                    ] = active_gather_summary['active_row_ratio']
             if cache.field_term_block_summary is not None:
                 layout_metadata['field_term_block_query_metadata'] = (
                     field_term_block_query_metadata_summary(
@@ -1558,6 +1614,9 @@ def build_vector_hivf_shard_forest_from_cache(
         tail_vector_upper_gather_metadata=tail_vector_upper_gather_metadata,
         tail_vector_upper_active_gather_metadata=(
             tail_vector_upper_active_gather_metadata
+        ),
+        tail_vector_upper_compact_proof_metadata=(
+            tail_vector_upper_compact_proof_metadata
         ),
         score_table_metadata=score_table_metadata,
         vector_pq_metadata=cache.vector_pq_metadata,
@@ -3939,6 +3998,9 @@ def run_sql(
     tail_vector_upper_active_gather_summary = shard_forest_summary.get(
         'tail_vector_upper_active_gather_metadata'
     )
+    tail_vector_upper_compact_proof_summary = shard_forest_summary.get(
+        'tail_vector_upper_compact_proof_metadata'
+    )
     field_term_block_query_summary = (
         (shard_forest_summary.get('layout_metadata') or {}).get(
             'field_term_block_query_metadata'
@@ -4699,6 +4761,9 @@ def run_sql(
             'tail_vector_upper_active_gather_metadata': (
                 tail_vector_upper_active_gather_summary
             ),
+            'tail_vector_upper_compact_proof_metadata': (
+                tail_vector_upper_compact_proof_summary
+            ),
             'field_term_block_stream_query_metadata': (
                 field_term_block_stream_query_summary
             ),
@@ -4924,6 +4989,11 @@ def main() -> int:
             '--index-source-union-stream-prefetch-row-cap must be '
             'non-negative'
         )
+    if args.index_source_union_compact_proof_prefix_multiplier < 0.0:
+        raise ValueError(
+            '--index-source-union-compact-proof-prefix-multiplier must be '
+            'non-negative'
+        )
     if args.index_source_union_diagnostic and not args.shard_forest_metadata:
         raise ValueError(
             '--index-source-union-diagnostic requires '
@@ -5095,6 +5165,9 @@ def main() -> int:
             ),
             'index_source_union_stream_prefetch_row_cap': (
                 args.index_source_union_stream_prefetch_row_cap
+            ),
+            'index_source_union_compact_proof_prefix_multiplier': (
+                args.index_source_union_compact_proof_prefix_multiplier
             ),
             'index_fused_upper_mode': args.index_fused_upper_mode,
             'index_fused_family_buckets': args.index_fused_family_buckets,

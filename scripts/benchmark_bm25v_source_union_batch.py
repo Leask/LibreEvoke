@@ -236,6 +236,11 @@ class SourceUnionSqlBatchContext:
                     'tail_vector_upper_active_gather_metadata'
                 )
             ),
+            'tail_vector_upper_compact_proof_metadata': (
+                shard_forest_summary.get(
+                    'tail_vector_upper_compact_proof_metadata'
+                )
+            ),
             'field_term_block_stream_query_metadata': (
                 (shard_forest_summary.get('layout_metadata') or {}).get(
                     'field_term_block_stream_query_metadata'
@@ -1143,7 +1148,7 @@ def build_query_section_overlay_from_cache(
     query_spec: oracle.QuerySpec,
     artifacts: SourceUnionQueryArtifacts,
     args: argparse.Namespace,
-) -> bytes:
+) -> tuple[bytes, dict[str, Any]]:
     cache = state.vector_hivf_cache
     if cache is None or cache.field_term_postings is None:
         raise ValueError('section overlay requires cached field-term postings')
@@ -1169,14 +1174,72 @@ def build_query_section_overlay_from_cache(
             active_bm25_artifacts_from_cache(state, query_spec).active_bm25_order
         )
         if active_order:
-            sections[segment_format.TAIL_VECTOR_UPPER_ACTIVE_GATHER_MAGIC] = (
-                pack_active_gather_metadata_from_cache(
-                    cache.ordered_records,
-                    active_order,
-                    query_spec,
-                )
+            compact_proof_multiplier = (
+                args.index_source_union_compact_proof_prefix_multiplier
             )
-    return build_shard_forest_section_overlay_from_sections(sections)
+            if compact_proof_multiplier > 0.0:
+                compact_proof_count = min(
+                    len(active_order),
+                    max(
+                        query_spec.k,
+                        math.ceil(query_spec.k * compact_proof_multiplier),
+                    ),
+                )
+                sections[
+                    segment_format.TAIL_VECTOR_UPPER_COMPACT_PROOF_MAGIC
+                ] = (
+                    segment_format.pack_tail_vector_upper_compact_proof_metadata(
+                        cache.ordered_records,
+                        active_order[:compact_proof_count],
+                        segment_bench.tail_vector_upper_scores_for_query(
+                            cache.ordered_records,
+                            query_spec,
+                        ),
+                    )
+                )
+            else:
+                sections[segment_format.TAIL_VECTOR_UPPER_ACTIVE_GATHER_MAGIC] = (
+                    pack_active_gather_metadata_from_cache(
+                        cache.ordered_records,
+                        active_order,
+                        query_spec,
+                    )
+                )
+    overlay = build_shard_forest_section_overlay_from_sections(sections)
+    summary: dict[str, Any] = {
+        'format': 'bm25v_section_overlay_v2',
+        'payload_bytes': len(overlay),
+    }
+    dimensions = len(bytes(cache.ordered_records[0].code))
+    active_payload = sections.get(
+        segment_format.TAIL_VECTOR_UPPER_ACTIVE_GATHER_MAGIC
+    )
+    if active_payload:
+        summary['tail_vector_upper_active_gather_metadata'] = (
+            segment_format
+            .read_tail_vector_upper_active_gather_metadata_summary_from_blob(
+                active_payload,
+                0,
+                len(active_payload),
+                len(cache.ordered_records),
+                dimensions,
+            )
+        )
+    compact_payload = sections.get(
+        segment_format.TAIL_VECTOR_UPPER_COMPACT_PROOF_MAGIC
+    )
+    if compact_payload:
+        summary['tail_vector_upper_compact_proof_metadata'] = (
+            segment_format
+            .read_tail_vector_upper_compact_proof_metadata_summary_from_blob(
+                compact_payload,
+                0,
+                len(compact_payload),
+                len(cache.ordered_records),
+                dimensions,
+            )
+        )
+    return overlay, summary
 
 
 def write_query_segment(
@@ -1242,7 +1305,7 @@ def write_query_segment(
         state.base_shard_forest is not None and
         query_artifacts is not None
     ):
-        overlay_metadata = build_query_section_overlay_from_cache(
+        overlay_metadata, overlay_summary = build_query_section_overlay_from_cache(
             state,
             query_spec,
             query_artifacts,
@@ -1256,10 +1319,15 @@ def write_query_segment(
             args,
         )
         shard_forest_summary = dict(state.base_shard_forest.summary)
-        shard_forest_summary['overlay'] = {
-            'format': 'bm25v_section_overlay_v2',
-            'payload_bytes': len(overlay_metadata),
-        }
+        shard_forest_summary['overlay'] = overlay_summary
+        if 'tail_vector_upper_active_gather_metadata' in overlay_summary:
+            shard_forest_summary['tail_vector_upper_active_gather_metadata'] = (
+                overlay_summary['tail_vector_upper_active_gather_metadata']
+            )
+        if 'tail_vector_upper_compact_proof_metadata' in overlay_summary:
+            shard_forest_summary['tail_vector_upper_compact_proof_metadata'] = (
+                overlay_summary['tail_vector_upper_compact_proof_metadata']
+            )
         overlay_only = True
     elif state.vector_hivf_cache is not None:
         shard_forest = (
@@ -1367,7 +1435,16 @@ def query_payload(
     args: argparse.Namespace,
     started_at: float,
 ) -> dict[str, Any]:
-    source_union = sql_result.get('index_source_union_diagnostic')
+    sql_payload = copy.deepcopy(sql_result)
+    source_union = sql_payload.get('index_source_union_diagnostic')
+    shard_forest = dataset.get('shard_forest') or {}
+    if isinstance(source_union, dict):
+        for key in (
+            'tail_vector_upper_active_gather_metadata',
+            'tail_vector_upper_compact_proof_metadata',
+        ):
+            if not source_union.get(key) and shard_forest.get(key):
+                source_union[key] = shard_forest[key]
     source_union_success = (
         source_union is not None and
         int(source_union.get('candidate_count', 0)) > 0 and
@@ -1397,6 +1474,9 @@ def query_payload(
             'index_source_union_stream_prefetch_row_cap': (
                 args.index_source_union_stream_prefetch_row_cap
             ),
+            'index_source_union_compact_proof_prefix_multiplier': (
+                args.index_source_union_compact_proof_prefix_multiplier
+            ),
         },
         'dataset': dataset,
         'platform': {
@@ -1406,7 +1486,7 @@ def query_payload(
             'release': platform.release(),
             'system': platform.system(),
         },
-        'sql': sql_result,
+        'sql': sql_payload,
         'batch_timing_ms': batch_timing_ms,
         'success': source_union_success,
     }

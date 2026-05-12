@@ -148,8 +148,8 @@ The engine-only exploration closeout is now recorded in
 [BM25v_Engine_Exploration_Closeout.md](BM25v_Engine_Exploration_Closeout.md).
 It classifies the explored directions as accepted, rejected, or parked before
 any mainstream SQL/API work. The conclusion is that broad exploration is done:
-the next phase should focus on a production-candidate compact proof section
-before entering SQL/API productization.
+`BM25VU5` is the accepted compact-proof section, and the next phase should
+focus on PostgreSQL-owned storage plus a small SQL/API boundary.
 
 ## Research Questions
 

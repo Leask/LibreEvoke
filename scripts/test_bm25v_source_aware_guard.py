@@ -167,6 +167,15 @@ def parse_args() -> argparse.Namespace:
         help='Forward --index-source-union-active-gather-only to the runner.',
     )
     parser.add_argument(
+        '--compact-proof-prefix-multiplier',
+        type=float,
+        default=0.0,
+        help=(
+            'Forward --index-source-union-compact-proof-prefix-multiplier '
+            'to the runner. Use 0 to disable BM25VU5.'
+        ),
+    )
+    parser.add_argument(
         '--split-publish-overlay',
         action='store_true',
         help='Forward --split-publish-overlay to the batch runner.',
@@ -191,6 +200,10 @@ def parse_args() -> argparse.Namespace:
         raise ValueError('--query-repeats must be positive')
     if args.stream_row_cap < 0:
         raise ValueError('--stream-row-cap must be non-negative')
+    if args.compact_proof_prefix_multiplier < 0.0:
+        raise ValueError(
+            '--compact-proof-prefix-multiplier must be non-negative'
+        )
     if args.query_indices is None:
         args.query_indices = (
             '0' if args.query_limit == 1 else f'0-{args.query_limit - 1}'
@@ -347,6 +360,11 @@ def run_case(
             command.append('--reuse-database')
         if args.active_gather_only:
             command.append('--index-source-union-active-gather-only')
+        if args.compact_proof_prefix_multiplier > 0.0:
+            command.extend([
+                '--index-source-union-compact-proof-prefix-multiplier',
+                str(args.compact_proof_prefix_multiplier),
+            ])
         if args.split_publish_overlay:
             command.append('--split-publish-overlay')
         if args.skip_full_oracle:
@@ -425,6 +443,22 @@ def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
                 'mean_score_source_lexical_decode_ms': (
                     result['summary'].get(
                         'mean_score_source_lexical_decode_ms'
+                    )
+                ),
+                'mean_tail_vector_upper_compact_proof_metadata_bytes': (
+                    result['summary'].get(
+                        'mean_tail_vector_upper_compact_proof_metadata_bytes'
+                    )
+                ),
+                'mean_tail_vector_upper_compact_proof_record_count': (
+                    result['summary'].get(
+                        'mean_tail_vector_upper_compact_proof_record_count'
+                    )
+                ),
+                'mean_tail_vector_upper_compact_proof_compact_row_ratio': (
+                    result['summary'].get(
+                        'mean_tail_vector_upper_compact_proof_'
+                        'compact_row_ratio'
                     )
                 ),
                 'mean_actual_source_prefix_sum': (

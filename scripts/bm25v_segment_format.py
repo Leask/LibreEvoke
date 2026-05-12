@@ -133,6 +133,14 @@ TAIL_VECTOR_UPPER_ACTIVE_GATHER_HEADER_FORMAT = (
 TAIL_VECTOR_UPPER_ACTIVE_GATHER_HEADER_BYTES = struct.calcsize(
     TAIL_VECTOR_UPPER_ACTIVE_GATHER_HEADER_FORMAT
 )
+TAIL_VECTOR_UPPER_COMPACT_PROOF_MAGIC = b'BM25VU5\0'
+TAIL_VECTOR_UPPER_COMPACT_PROOF_VERSION = 1
+TAIL_VECTOR_UPPER_COMPACT_PROOF_HEADER_FORMAT = (
+    TAIL_VECTOR_UPPER_HEADER_FORMAT
+)
+TAIL_VECTOR_UPPER_COMPACT_PROOF_HEADER_BYTES = struct.calcsize(
+    TAIL_VECTOR_UPPER_COMPACT_PROOF_HEADER_FORMAT
+)
 VECTOR_PQ_MAGIC = b'BM25VP1\0'
 VECTOR_PQ_VERSION = 1
 VECTOR_PQ_METRIC_L2 = 1
@@ -1250,6 +1258,61 @@ class TailVectorUpperActiveGatherHeader:
             'row_count': self.row_count,
             'record_count': self.record_count,
             'active_row_ratio': active_ratio,
+            'records_offset': self.records_offset,
+            'total_bytes': self.total_bytes,
+        }
+
+
+@dataclass(frozen=True)
+class TailVectorUpperCompactProofHeader:
+    magic: bytes
+    version: int
+    header_bytes: int
+    row_record_bytes: int
+    row_header_bytes: int
+    code_bytes_per_record: int
+    dimensions: int
+    reserved32: int
+    row_count: int
+    record_count: int
+    records_offset: int
+    total_bytes: int
+    reserved: bytes = b'\0' * 24
+
+    def pack(self) -> bytes:
+        return struct.pack(
+            TAIL_VECTOR_UPPER_COMPACT_PROOF_HEADER_FORMAT,
+            self.magic,
+            self.version,
+            self.header_bytes,
+            self.row_record_bytes,
+            self.row_header_bytes,
+            self.code_bytes_per_record,
+            self.dimensions,
+            self.reserved32,
+            self.row_count,
+            self.record_count,
+            self.records_offset,
+            self.total_bytes,
+            self.reserved,
+        )
+
+    def to_dict(self) -> dict[str, int | str | float]:
+        active_ratio = (
+            self.record_count / self.row_count if self.row_count else 0.0
+        )
+        return {
+            'format': 'bm25v_tail_vector_upper_compact_proof_v1',
+            'version': self.version,
+            'header_bytes': self.header_bytes,
+            'row_record_bytes': self.row_record_bytes,
+            'row_header_bytes': self.row_header_bytes,
+            'code_bytes_per_record': self.code_bytes_per_record,
+            'dimensions': self.dimensions,
+            'reserved32': self.reserved32,
+            'row_count': self.row_count,
+            'record_count': self.record_count,
+            'compact_row_ratio': active_ratio,
             'records_offset': self.records_offset,
             'total_bytes': self.total_bytes,
         }
@@ -3474,6 +3537,84 @@ def pack_tail_vector_upper_active_gather_metadata(
     return payload
 
 
+def pack_tail_vector_upper_compact_proof_metadata(
+    records: list[Any] | tuple[Any, ...],
+    row_order_prefix: list[int] | tuple[int, ...],
+    vector_upper_by_row: list[float] | tuple[float, ...],
+) -> bytes:
+    row_count = len(records)
+    if row_count == 0:
+        raise ValueError(
+            'tail vector-upper compact proof metadata requires records'
+        )
+    if not row_order_prefix:
+        raise ValueError(
+            'tail vector-upper compact proof metadata requires prefix rows'
+        )
+    prefix = [int(row_id) for row_id in row_order_prefix]
+    if len(set(prefix)) != len(prefix):
+        raise ValueError(
+            'tail vector-upper compact proof prefix contains duplicate rows'
+        )
+    if any(row_id < 0 or row_id >= row_count for row_id in prefix):
+        raise ValueError(
+            'tail vector-upper compact proof row is outside records'
+        )
+    if len(vector_upper_by_row) != row_count:
+        raise ValueError(
+            'tail vector-upper compact proof vector upper length mismatch'
+        )
+
+    first_code = bytes(records[0].code)
+    code_bytes_per_record = 0
+    dimensions = len(first_code)
+    if dimensions <= 0:
+        raise ValueError(
+            'tail vector-upper compact proof dimensions must be positive'
+        )
+
+    row_record_bytes = TAIL_VECTOR_UPPER_ROW_HEADER_BYTES
+    records_offset = TAIL_VECTOR_UPPER_COMPACT_PROOF_HEADER_BYTES
+    total_bytes = records_offset + len(prefix) * row_record_bytes
+    header = TailVectorUpperCompactProofHeader(
+        magic=TAIL_VECTOR_UPPER_COMPACT_PROOF_MAGIC,
+        version=TAIL_VECTOR_UPPER_COMPACT_PROOF_VERSION,
+        header_bytes=TAIL_VECTOR_UPPER_COMPACT_PROOF_HEADER_BYTES,
+        row_record_bytes=row_record_bytes,
+        row_header_bytes=TAIL_VECTOR_UPPER_ROW_HEADER_BYTES,
+        code_bytes_per_record=code_bytes_per_record,
+        dimensions=dimensions,
+        reserved32=0,
+        row_count=row_count,
+        record_count=len(prefix),
+        records_offset=records_offset,
+        total_bytes=total_bytes,
+    )
+    row_payloads: list[bytes] = []
+    for row_id in prefix:
+        vector_upper = float(vector_upper_by_row[row_id])
+        if not math.isfinite(vector_upper) or vector_upper < 0.0:
+            raise ValueError(
+                'tail vector-upper compact proof vector upper is invalid'
+            )
+        row_payloads.append(TailVectorUpperRow(
+            row_id=row_id,
+            error=vector_upper,
+            flags=TAIL_VECTOR_UPPER_ROW_VALID,
+            code=b'',
+        ).pack())
+
+    payload = header.pack() + b''.join(row_payloads)
+    validate_tail_vector_upper_compact_proof_metadata_blob(
+        payload,
+        0,
+        len(payload),
+        row_count,
+        dimensions,
+    )
+    return payload
+
+
 def unpack_lexical_row_header(data: bytes, offset: int) -> LexicalRowHeader:
     if not range_is_valid(len(data), offset, LEXICAL_ROW_HEADER_BYTES):
         raise ValueError('lexical row metadata header is outside segment')
@@ -4373,6 +4514,25 @@ def unpack_tail_vector_upper_active_gather_header(
     ))
 
 
+def unpack_tail_vector_upper_compact_proof_header(
+    data: bytes,
+    offset: int,
+) -> TailVectorUpperCompactProofHeader:
+    if not range_is_valid(
+        len(data),
+        offset,
+        TAIL_VECTOR_UPPER_COMPACT_PROOF_HEADER_BYTES,
+    ):
+        raise ValueError(
+            'tail vector-upper compact proof metadata header is outside '
+            'segment'
+        )
+    return TailVectorUpperCompactProofHeader(*struct.unpack(
+        TAIL_VECTOR_UPPER_COMPACT_PROOF_HEADER_FORMAT,
+        data[offset:offset + TAIL_VECTOR_UPPER_COMPACT_PROOF_HEADER_BYTES],
+    ))
+
+
 def unpack_tail_vector_upper_row(
     data: bytes,
     offset: int,
@@ -4613,6 +4773,111 @@ def validate_tail_vector_upper_active_gather_metadata_blob(
         if len(row.code) != 0:
             raise ValueError(
                 'tail vector-upper active gather row code must be empty'
+            )
+    return header
+
+
+def validate_tail_vector_upper_compact_proof_metadata_blob(
+    data: bytes,
+    offset: int,
+    byte_size: int,
+    base_records: int,
+    dimensions: int,
+) -> TailVectorUpperCompactProofHeader:
+    header = unpack_tail_vector_upper_compact_proof_header(data, offset)
+    expected_row_record_bytes = (
+        TAIL_VECTOR_UPPER_ROW_HEADER_BYTES + header.code_bytes_per_record
+    )
+    if header.magic != TAIL_VECTOR_UPPER_COMPACT_PROOF_MAGIC:
+        raise ValueError(
+            'invalid tail vector-upper compact proof metadata magic'
+        )
+    if (
+        header.version != TAIL_VECTOR_UPPER_COMPACT_PROOF_VERSION or
+        header.header_bytes != TAIL_VECTOR_UPPER_COMPACT_PROOF_HEADER_BYTES or
+        header.row_header_bytes != TAIL_VECTOR_UPPER_ROW_HEADER_BYTES or
+        header.row_record_bytes != expected_row_record_bytes
+    ):
+        raise ValueError(
+            'unsupported tail vector-upper compact proof metadata '
+            'version/header'
+        )
+    if header.reserved32 != 0:
+        raise ValueError(
+            'tail vector-upper compact proof reserved field must be zero'
+        )
+    if header.row_count != base_records:
+        raise ValueError(
+            'tail vector-upper compact proof row count must match base records'
+        )
+    if header.record_count > base_records:
+        raise ValueError(
+            'tail vector-upper compact proof record count is too large'
+        )
+    if header.record_count == 0:
+        raise ValueError(
+            'tail vector-upper compact proof requires at least one record'
+        )
+    if header.dimensions != dimensions:
+        raise ValueError(
+            'tail vector-upper compact proof dimensions must match segment'
+        )
+    if header.code_bytes_per_record != 0:
+        raise ValueError(
+            'tail vector-upper compact proof code stride must be zero'
+        )
+    if header.records_offset != TAIL_VECTOR_UPPER_COMPACT_PROOF_HEADER_BYTES:
+        raise ValueError(
+            'tail vector-upper compact proof records offset is not canonical'
+        )
+    expected_total_bytes = (
+        header.records_offset +
+        header.record_count * header.row_record_bytes
+    )
+    if (
+        header.total_bytes != byte_size or
+        header.total_bytes != expected_total_bytes
+    ):
+        raise ValueError(
+            'tail vector-upper compact proof metadata size mismatch'
+        )
+    if not range_is_valid(
+        byte_size,
+        header.records_offset,
+        header.record_count * header.row_record_bytes,
+    ):
+        raise ValueError(
+            'tail vector-upper compact proof records range is invalid'
+        )
+
+    records_start = offset + header.records_offset
+    seen_rows: set[int] = set()
+    for slot in range(header.record_count):
+        row = unpack_tail_vector_upper_row(
+            data,
+            records_start + slot * header.row_record_bytes,
+            header.code_bytes_per_record,
+        )
+        if row.row_id >= header.row_count:
+            raise ValueError(
+                'tail vector-upper compact proof row id is out of range'
+            )
+        if row.row_id in seen_rows:
+            raise ValueError(
+                'tail vector-upper compact proof row id is duplicated'
+            )
+        seen_rows.add(int(row.row_id))
+        if row.flags != TAIL_VECTOR_UPPER_ROW_VALID:
+            raise ValueError(
+                'tail vector-upper compact proof row flags are invalid'
+            )
+        if not math.isfinite(row.error) or row.error < 0.0:
+            raise ValueError(
+                'tail vector-upper compact proof row vector upper is invalid'
+            )
+        if len(row.code) != 0:
+            raise ValueError(
+                'tail vector-upper compact proof row code must be empty'
             )
     return header
 
@@ -5633,6 +5898,98 @@ def read_tail_vector_upper_active_gather_rows_from_blob(
     }
 
 
+def read_tail_vector_upper_compact_proof_metadata_summary_from_blob(
+    data: bytes,
+    offset: int,
+    byte_size: int,
+    base_records: int,
+    dimensions: int,
+) -> dict[str, Any]:
+    header = validate_tail_vector_upper_compact_proof_metadata_blob(
+        data,
+        offset,
+        byte_size,
+        base_records,
+        dimensions,
+    )
+    records_start = offset + header.records_offset
+    rows_sample: list[dict[str, int | float | str]] = []
+    min_error = float('inf')
+    max_error = 0.0
+    for slot in range(header.record_count):
+        row = unpack_tail_vector_upper_row(
+            data,
+            records_start + slot * header.row_record_bytes,
+            header.code_bytes_per_record,
+        )
+        min_error = min(min_error, row.error)
+        max_error = max(max_error, row.error)
+        if len(rows_sample) < 8:
+            item = row.to_dict()
+            item['vector_upper'] = row.error
+            item['slot'] = slot
+            rows_sample.append(item)
+
+    payload = header.to_dict()
+    payload['offset'] = offset
+    payload['bytes'] = byte_size
+    payload['row_payload_bytes_total'] = (
+        header.record_count * header.row_record_bytes
+    )
+    payload['code_payload_bytes_total'] = (
+        header.record_count * header.code_bytes_per_record
+    )
+    payload['bytes_per_compact_row'] = (
+        byte_size / header.record_count if header.record_count else 0.0
+    )
+    payload['record_bytes_per_row'] = header.row_record_bytes
+    payload['min_error'] = 0.0 if min_error == float('inf') else min_error
+    payload['max_error'] = max_error
+    payload['rows_sample'] = rows_sample
+    return payload
+
+
+def read_tail_vector_upper_compact_proof_rows_from_blob(
+    data: bytes,
+    offset: int,
+    byte_size: int,
+    base_records: int,
+    dimensions: int,
+    slots: list[int] | tuple[int, ...],
+) -> dict[str, Any]:
+    header = validate_tail_vector_upper_compact_proof_metadata_blob(
+        data,
+        offset,
+        byte_size,
+        base_records,
+        dimensions,
+    )
+    requested_slots = [int(slot) for slot in slots]
+    rows: list[dict[str, int | float | str]] = []
+    records_start = offset + header.records_offset
+    for slot in requested_slots:
+        if slot < 0 or slot >= header.record_count:
+            raise ValueError(
+                'tail vector-upper compact proof slot is out of range'
+            )
+        row = unpack_tail_vector_upper_row(
+            data,
+            records_start + slot * header.row_record_bytes,
+            header.code_bytes_per_record,
+        )
+        item = row.to_dict()
+        item['slot'] = slot
+        item['vector_upper'] = row.error
+        rows.append(item)
+    return {
+        'format': 'bm25v_tail_vector_upper_compact_proof_projection_v1',
+        'requested_slots': requested_slots,
+        'record_count': len(rows),
+        'projection_payload_bytes': len(rows) * header.row_record_bytes,
+        'rows': rows,
+    }
+
+
 def read_tail_vector_upper_gather_rows_from_blob(
     data: bytes,
     offset: int,
@@ -6051,6 +6408,15 @@ def validate_shard_forest_metadata_extension(
             dimensions,
         )
         return 0, 0
+    if magic == TAIL_VECTOR_UPPER_COMPACT_PROOF_MAGIC:
+        validate_tail_vector_upper_compact_proof_metadata_blob(
+            data,
+            offset + extension_offset,
+            header.total_bytes - extension_offset,
+            base_records,
+            dimensions,
+        )
+        return 0, 0
 
     if magic != SECTION_DIRECTORY_MAGIC:
         raise ValueError('unsupported shard forest metadata extension magic')
@@ -6142,6 +6508,14 @@ def validate_shard_forest_metadata_extension(
             )
         elif record.tag == TAIL_VECTOR_UPPER_ACTIVE_GATHER_MAGIC:
             validate_tail_vector_upper_active_gather_metadata_blob(
+                data,
+                section_offset,
+                record.section_bytes,
+                base_records,
+                dimensions,
+            )
+        elif record.tag == TAIL_VECTOR_UPPER_COMPACT_PROOF_MAGIC:
+            validate_tail_vector_upper_compact_proof_metadata_blob(
                 data,
                 section_offset,
                 record.section_bytes,
@@ -6358,6 +6732,7 @@ def pack_shard_forest_metadata(
     tail_vector_upper_metadata: bytes = b'',
     tail_vector_upper_gather_metadata: bytes = b'',
     tail_vector_upper_active_gather_metadata: bytes = b'',
+    tail_vector_upper_compact_proof_metadata: bytes = b'',
     score_table_metadata: bytes = b'',
     vector_pq_metadata: bytes = b'',
     full_vector_metadata: bytes = b'',
@@ -6467,6 +6842,19 @@ def pack_shard_forest_metadata(
             base_records,
             dimensions,
         )
+    if tail_vector_upper_compact_proof_metadata:
+        if dimensions <= 0:
+            raise ValueError(
+                'tail vector-upper compact proof metadata requires shard '
+                'dimensions',
+            )
+        validate_tail_vector_upper_compact_proof_metadata_blob(
+            tail_vector_upper_compact_proof_metadata,
+            0,
+            len(tail_vector_upper_compact_proof_metadata),
+            base_records,
+            dimensions,
+        )
     if field_term_block_metadata:
         validate_field_term_block_metadata_blob(
             field_term_block_metadata,
@@ -6514,6 +6902,7 @@ def pack_shard_forest_metadata(
             tail_vector_upper_metadata or
             tail_vector_upper_gather_metadata or
             tail_vector_upper_active_gather_metadata or
+            tail_vector_upper_compact_proof_metadata or
             vector_pq_metadata or
             full_vector_metadata
         )
@@ -6551,6 +6940,11 @@ def pack_shard_forest_metadata(
                 TAIL_VECTOR_UPPER_ACTIVE_GATHER_MAGIC,
                 tail_vector_upper_active_gather_metadata,
             ))
+        if tail_vector_upper_compact_proof_metadata:
+            sections.append((
+                TAIL_VECTOR_UPPER_COMPACT_PROOF_MAGIC,
+                tail_vector_upper_compact_proof_metadata,
+            ))
         if score_table_metadata:
             sections.append((SCORE_TABLE_MAGIC, score_table_metadata))
         if vector_pq_metadata:
@@ -6570,7 +6964,8 @@ def pack_shard_forest_metadata(
         tail_aware_proof_metadata or
         tail_vector_upper_metadata or
         tail_vector_upper_gather_metadata or
-        tail_vector_upper_active_gather_metadata
+        tail_vector_upper_active_gather_metadata or
+        tail_vector_upper_compact_proof_metadata
     ):
         metadata_extension_offset = hivf_blobs_offset + len(hivf_blobs)
         sections = []
@@ -6597,6 +6992,11 @@ def pack_shard_forest_metadata(
             sections.append((
                 TAIL_VECTOR_UPPER_ACTIVE_GATHER_MAGIC,
                 tail_vector_upper_active_gather_metadata,
+            ))
+        if tail_vector_upper_compact_proof_metadata:
+            sections.append((
+                TAIL_VECTOR_UPPER_COMPACT_PROOF_MAGIC,
+                tail_vector_upper_compact_proof_metadata,
             ))
         extension_payload = pack_section_directory(
             sections,
@@ -6926,6 +7326,23 @@ def read_shard_forest_metadata_summary_from_path(
         metadata_start, metadata_bytes = tail_vector_upper_active_gather_section
         payload['tail_vector_upper_active_gather_metadata'] = (
             read_tail_vector_upper_active_gather_metadata_summary_from_blob(
+                data,
+                metadata_start,
+                metadata_bytes,
+                header.base_records,
+                header.dimensions,
+            )
+        )
+    tail_vector_upper_compact_proof_section = find_shard_forest_section(
+        data,
+        header.shard_forest_metadata_offset,
+        header.shard_forest_metadata_bytes,
+        TAIL_VECTOR_UPPER_COMPACT_PROOF_MAGIC,
+    )
+    if tail_vector_upper_compact_proof_section is not None:
+        metadata_start, metadata_bytes = tail_vector_upper_compact_proof_section
+        payload['tail_vector_upper_compact_proof_metadata'] = (
+            read_tail_vector_upper_compact_proof_metadata_summary_from_blob(
                 data,
                 metadata_start,
                 metadata_bytes,

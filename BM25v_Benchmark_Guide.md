@@ -2355,6 +2355,18 @@ Recommended deliverables:
      exact/full-oracle exact while showing a `35MB` full segment versus only
      about `67KB` of query-specific metadata delta. This makes split-publish
      the next concrete API/harness target.
+164. BM25VU5 compact-proof split overlay:
+     the segment format, Python harness, and PostgreSQL/C source-union reader
+     now support a query-local `BM25VU5` compact proof section. The path stores
+     only the BM25 source-order prefix needed for the proof window and falls
+     back to the older vector-upper readers when the compact prefix is
+     insufficient. Quora5k q0-q24 repeat `3` stayed exact/full-oracle exact
+     while reducing mean split-overlay payload from `44.55KB` with VU4 to
+     `0.81KB` with VU5. The compact-proof section itself was `732B` with `40`
+     proof rows on the 5k fixtures. SciDocs5k q0-q24 repeat `3` also stayed
+     exact/full-oracle exact with the same `0.81KB` overlay shape. A
+     short-prefix fallback smoke with prefix multiplier `1` stayed exact,
+     confirming that partial compact proofs are safe.
 
 The first benchmark should prove:
 

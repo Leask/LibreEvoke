@@ -1,6 +1,6 @@
 # BM25v V1 Status
 
-Status: V1 research baseline frozen for the next physical-source phase
+Status: V1 research baseline frozen for SQL/storage engineering planning
 
 Branch: `bm25v`
 
@@ -19,9 +19,8 @@ The V1 result is useful because it has a stable exactness contract:
   stable exact-score and source-pressure counters.
 
 The next useful work should not tune broad scheduler constants again. The
-remaining bottleneck is structural: exact source-aware queries still spend
-work proving that threatened BM25 tail rows cannot beat the current fused
-top-k threshold.
+remaining work is now engineering: carry the accepted compact-proof engine path
+into PostgreSQL-owned storage and a small SQL/API surface.
 
 The full pre-SQL exploration closeout is recorded in
 [BM25v_Engine_Exploration_Closeout.md](BM25v_Engine_Exploration_Closeout.md).
@@ -36,8 +35,9 @@ engine work or move into SQL/API productization.
 | Lexical source | `BM25VR2` lexical row postings are generation-owned and C-readable. |
 | Full-vector truth | Optional `BM25VV1` stores row-major `float4` vectors for full-oracle guard runs. |
 | Source-union executor | `psql_bm25s_bm25v_index_query_source_union(...)` runs generation-owned vector/BM25 sources and exact-reranks the final union. |
-| Scheduler | `source_aware_verify` is the current primary scheduler. |
+| Scheduler | `source_aware_verify_tail_vector_upper` with `BM25VU5` compact proof is the accepted pre-SQL target; `source_aware_verify` remains the baseline guard. |
 | Guard harness | `scripts/benchmark_bm25v_source_aware_pressure.py` is the preferred repeat-stable pressure wrapper. |
+| Compact proof | `BM25VU5` stores query-local vector-upper proof rows in BM25 source order and safely falls back when its prefix is insufficient. |
 
 ## Exactness Contract
 
@@ -67,6 +67,26 @@ the hot scheduler path as currently designed:
 | Current `BM25VT1` tail-compact label/block layout | Rejected for scheduler integration because filtered tail rows still touch too many label/block refs. |
 | Tail-PQ ordering | Keep as offline diagnostic; PQ order is useful but not a correctness certificate and does not yet justify a C hot path. |
 | Scheduler knob sweeps | Current defaults survived the repeat guards; further coarse tuning moves work between stop reasons rather than reducing it. |
+
+## Accepted Compact-Proof Target
+
+`BM25VU5` is now the accepted pre-SQL physical-source target. It replaces the
+old "next boundary" language around `BM25VU1`/`BM25VU2`/`BM25VU3`/`BM25VU4`:
+those sections remain useful evidence and fallback machinery, but the next
+engineering phase should start from `BM25VU5`.
+
+Latest validation:
+
+- Quora500 q0-q2 repeat `2`: VU5 reduced split-overlay payload from `3.75KB`
+  to `0.75KB` and stayed exact/full-oracle exact.
+- Quora5k q0-q24 repeat `3`: VU5 reduced split-overlay payload from
+  `44.55KB` to `0.81KB` and stayed exact/full-oracle exact.
+- SciDocs5k q0-q24 repeat `3`: VU5 stayed exact/full-oracle exact with the
+  same `0.81KB` overlay shape.
+- On the 5k fixtures, the compact-proof section was `732B` with `40` proof
+  rows and a compact row ratio of `0.008`.
+- Quora500 q0 prefix multiplier `1`: short compact-proof coverage still stayed
+  exact by falling back to the older vector-upper readers for uncovered slots.
 
 ## Current Baseline Guard
 
@@ -116,38 +136,7 @@ Acceptance remains:
 
 ## Next Boundary
 
-The next phase should design a selective tail-aware physical source.
-
-That source must begin from the threatened BM25 tail window that the scheduler
-already knows about. It should not materialize every query-active label stream.
-The goal is to reduce scattered vector-upper and exact-tail proof work without
-changing ranking semantics.
-
-The first diagnostic estimator for this boundary is recorded in
-[docs/performance/reports/bm25v-tail-aware-source-20260506.md](docs/performance/reports/bm25v-tail-aware-source-20260506.md).
-It shows enough stable read-work signal to proceed to a real `BM25VU1`
-segment-format prototype while keeping the scheduler unchanged.
-
-That segment-format prototype is now recorded in
-[docs/performance/reports/bm25v-tail-aware-proof-segment-20260506.md](docs/performance/reports/bm25v-tail-aware-proof-segment-20260506.md).
-The medium read-work validation is now recorded in
-[docs/performance/reports/bm25v-tail-aware-proof-read-work-20260506.md](docs/performance/reports/bm25v-tail-aware-proof-read-work-20260506.md).
-It preserved exact/full-oracle exactness and showed enough direct-row proof
-read-work signal to justify a guarded scheduler probe.
-
-The projection-guard simulation is now recorded in
-[docs/performance/reports/bm25v-tail-aware-guarded-probe-20260506.md](docs/performance/reports/bm25v-tail-aware-guarded-probe-20260506.md).
-It proves that the current `BM25VU1` section can cover the reconstructed tail
-rows with a compact direct-row projection. It does not yet replace the C
-proof path, because that path needs query-dependent vector-upper code/error
-inputs and the current `BM25VU1` payload stores lexical upper values. The
-scheduler remains unchanged until a scheduler-ready vector-upper payload is
-designed and validated against the same medium guard.
-
-That vector-upper input checkpoint is now recorded in
-[docs/performance/reports/bm25v-tail-vector-upper-probe-20260506.md](docs/performance/reports/bm25v-tail-vector-upper-probe-20260506.md).
-`BM25VU2` can compute the true query-dependent vector upper from direct
-code/error rows and preserved exactness on the same six-query medium run. The
-guard accepted 5/6 queries and fell back once, so the next boundary is a
-guarded scheduler experiment with strict fallback, not unconditional source
-replacement.
+The next phase should not search for more pre-SQL engine layouts by default.
+It should define the PostgreSQL-owned storage boundary for `BM25VU5`, then
+design the smallest SQL/API surface that can expose the exact source-union
+semantics without leaking research-only scheduler knobs.

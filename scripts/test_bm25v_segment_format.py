@@ -46,6 +46,7 @@ def small_shard_forest_blob(
     tail_vector_upper_metadata: bytes = b'',
     tail_vector_upper_gather_metadata: bytes = b'',
     tail_vector_upper_active_gather_metadata: bytes = b'',
+    tail_vector_upper_compact_proof_metadata: bytes = b'',
     score_table_metadata: bytes = b'',
     vector_pq_metadata: bytes = b'',
 ) -> bytes:
@@ -100,6 +101,9 @@ def small_shard_forest_blob(
         tail_vector_upper_gather_metadata=tail_vector_upper_gather_metadata,
         tail_vector_upper_active_gather_metadata=(
             tail_vector_upper_active_gather_metadata
+        ),
+        tail_vector_upper_compact_proof_metadata=(
+            tail_vector_upper_compact_proof_metadata
         ),
         score_table_metadata=score_table_metadata,
         vector_pq_metadata=vector_pq_metadata,
@@ -186,6 +190,14 @@ def small_tail_vector_upper_active_gather_blob() -> bytes:
         small_generation().base_index.records,
         row_order=[2, 0, 1],
         active_rows={0, 2},
+        vector_upper_by_row=[0.5, 0.25, 0.75],
+    )
+
+
+def small_tail_vector_upper_compact_proof_blob() -> bytes:
+    return segment_format.pack_tail_vector_upper_compact_proof_metadata(
+        small_generation().base_index.records,
+        row_order_prefix=[2, 0],
         vector_upper_by_row=[0.5, 0.25, 0.75],
     )
 
@@ -888,6 +900,60 @@ def test_segment_header_roundtrip_with_active_gather_metadata() -> None:
         )
 
 
+def test_segment_header_roundtrip_with_compact_proof_metadata() -> None:
+    generation = small_generation()
+    forest = small_shard_forest_blob(
+        generation,
+        tail_vector_upper_compact_proof_metadata=(
+            small_tail_vector_upper_compact_proof_blob()
+        ),
+    )
+    with tempfile.TemporaryDirectory() as temp_dir:
+        path = Path(temp_dir) / 'generation.bm25vseg'
+        segment_format.write_generation_segment(
+            generation,
+            path,
+            record_order=[0, 1, 2],
+            shard_forest_metadata=forest,
+        )
+        summary = segment_format.segment_file_summary(path)
+        forest_summary = summary['shard_forest_metadata']
+        directory = forest_summary['section_directory']
+        vector_upper = (
+            forest_summary['tail_vector_upper_compact_proof_metadata']
+        )
+
+        assert_true(
+            [section['tag'] for section in directory['sections']] ==
+            ['BM25VU5'],
+            'section directory should include compact proof metadata',
+        )
+        assert_true(
+            vector_upper['format'] ==
+            'bm25v_tail_vector_upper_compact_proof_v1',
+            'tail vector-upper compact proof format',
+        )
+        assert_true(vector_upper['row_count'] == 3, 'compact base row count')
+        assert_true(vector_upper['record_count'] == 2, 'compact record count')
+        assert_true(
+            vector_upper['row_record_bytes'] == 16,
+            'compact row record bytes',
+        )
+        assert_true(
+            0.66 < vector_upper['compact_row_ratio'] < 0.67,
+            'compact row ratio',
+        )
+        assert_true(
+            [row['row_id'] for row in vector_upper['rows_sample']] == [2, 0],
+            'compact proof physical row order',
+        )
+        assert_true(
+            [row['vector_upper'] for row in vector_upper['rows_sample']] ==
+            [0.75, 0.5],
+            'compact proof vector-upper values',
+        )
+
+
 def test_segment_header_roundtrip_with_section_directory() -> None:
     generation = small_generation()
     forest = small_shard_forest_blob(
@@ -1216,6 +1282,38 @@ def test_tail_vector_upper_active_gather_rows_decode() -> None:
     )
 
 
+def test_tail_vector_upper_compact_proof_rows_decode() -> None:
+    payload = small_tail_vector_upper_compact_proof_blob()
+    projection = (
+        segment_format.read_tail_vector_upper_compact_proof_rows_from_blob(
+            payload,
+            0,
+            len(payload),
+            base_records=3,
+            dimensions=3,
+            slots=[0, 1],
+        )
+    )
+
+    assert_true(
+        projection['format'] ==
+        'bm25v_tail_vector_upper_compact_proof_projection_v1',
+        'compact proof projection format',
+    )
+    assert_true(
+        projection['projection_payload_bytes'] == 32,
+        'compact proof projection bytes',
+    )
+    assert_true(
+        [row['row_id'] for row in projection['rows']] == [2, 0],
+        'compact proof projected row ids',
+    )
+    assert_true(
+        [row['vector_upper'] for row in projection['rows']] == [0.75, 0.5],
+        'compact proof projected vector upper values',
+    )
+
+
 def test_vector_pq_metadata_arrays_decode() -> None:
     payload = small_vector_pq_blob()
     header, centroids, codes = (
@@ -1378,6 +1476,8 @@ def main() -> None:
     test_tail_vector_upper_gather_rows_decode()
     test_segment_header_roundtrip_with_active_gather_metadata()
     test_tail_vector_upper_active_gather_rows_decode()
+    test_segment_header_roundtrip_with_compact_proof_metadata()
+    test_tail_vector_upper_compact_proof_rows_decode()
     test_vector_pq_metadata_arrays_decode()
     test_vector_pq_metadata_rejects_bad_row_count()
     test_segment_header_roundtrip_with_shard_forest_without_layout()
