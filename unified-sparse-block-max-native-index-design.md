@@ -970,6 +970,46 @@ sae-block-max-phase45-superblock-skip-report.md
 sae-block-max-phase46-impact-ordered-skip-report.md
 ```
 
+Phase 4.7 implements that approximate candidate-budget experiment in simulator
+form. The path selects a small subset of query dimensions, reads only the
+impact-ordered posting heads for those dimensions, unions candidate documents,
+then reranks candidates with the full original SAE query dimensions.
+
+This is intentionally not an exact top-k parity path. It is accepted only if
+qrels quality stays close while the candidate set shrinks enough to justify a
+native candidate-generator stage.
+
+Five-dataset general-purpose candidates:
+
+| Config | Mean R@100 delta | Mean MRR@20 delta | Candidates | Exact@100 overlap |
+| --- | ---: | ---: | ---: | ---: |
+| `top_weight d=16 pdim=32` | `-0.0050` | `+0.0008` | `377.8` | `0.7727` |
+| `incremental d=16 pdim=32 p=0.25` | `-0.0063` | `+0.0005` | `335.3` | `0.7575` |
+| `top_weight d=12 pdim=32` | `-0.0099` | `+0.0010` | `292.8` | `0.6873` |
+| `incremental d=16 pdim=24 p=1.00` | `-0.0132` | `+0.0005` | `244.6` | `0.6595` |
+
+The default exact read-only path remains the correctness reference. The next
+prototype should add a separate approximate mode:
+
+```text
+candidate generator
+  -> dimension-local impact-ordered posting heads
+  -> compact candidate accumulator
+  -> budget or score-concentration stop
+
+exact candidate rerank
+  -> full query dimensions
+  -> doc-bound exact score lookup
+  -> visible top-k
+```
+
+Implementation and diagnostics:
+
+```text
+scripts/research_sae_candidate_budget_rerank.py
+sae-block-max-phase47-candidate-budget-rerank-report.md
+```
+
 ### Phase 5: Mutable policy integration
 
 Only after the read-only surface, opened-doc selectivity, and
