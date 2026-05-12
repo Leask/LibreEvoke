@@ -77,6 +77,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--signature-dims', type=int, default=4)
     parser.add_argument('--simhash-bits', type=int, default=16)
     parser.add_argument('--tree-min-balance', type=float, default=0.05)
+    parser.add_argument('--overlap-top-dims', type=int, default=16)
+    parser.add_argument('--overlap-candidate-limit', type=int, default=512)
     parser.add_argument('--seed', type=int, default=37)
     return parser.parse_args()
 
@@ -249,6 +251,115 @@ def sae_tree_order(
     return recurse(list(range(len(documents))))
 
 
+def weighted_top_dims(
+    record: LatentRecord,
+    *,
+    width: int,
+) -> dict[int, float]:
+    pairs = sorted(
+        zip(record.weights, record.dimensions),
+        key=lambda item: (-abs(float(item[0])), int(item[1])),
+    )
+    return {
+        int(dim): abs(float(weight))
+        for weight, dim in pairs[:width]
+        if float(weight) > 0.0
+    }
+
+
+def overlap_score(
+    group_weights: dict[int, float],
+    candidate: dict[int, float],
+) -> float:
+    score = 0.0
+    for dim, weight in group_weights.items():
+        other = candidate.get(dim)
+        if other is not None:
+            score += min(weight, other)
+    return score
+
+
+def sae_overlap_greedy_order(
+    *,
+    documents: Sequence[EmbeddingRecord],
+    doc_latents: Sequence[LatentRecord],
+    block_size: int,
+    signature_dims: int,
+    overlap_top_dims: int,
+    overlap_candidate_limit: int,
+) -> list[int]:
+    features = [
+        weighted_top_dims(record, width=overlap_top_dims)
+        for record in doc_latents
+    ]
+    seed_order = fallback_signature_order(
+        list(range(len(documents))),
+        documents=documents,
+        doc_latents=doc_latents,
+        signature_dims=signature_dims,
+    )
+    inverted: dict[int, list[tuple[float, int]]] = {}
+    for index, row in enumerate(features):
+        for dim, weight in row.items():
+            inverted.setdefault(dim, []).append((weight, index))
+    for dim, rows in inverted.items():
+        rows.sort(key=lambda item: (-item[0], documents[item[1]].record_id))
+        if overlap_candidate_limit > 0:
+            del rows[overlap_candidate_limit:]
+
+    used = [False] * len(documents)
+    output: list[int] = []
+    fallback_cursor = 0
+
+    def next_unused_seed() -> int | None:
+        nonlocal fallback_cursor
+        while fallback_cursor < len(seed_order):
+            candidate = seed_order[fallback_cursor]
+            fallback_cursor += 1
+            if not used[candidate]:
+                return candidate
+        return None
+
+    for seed in seed_order:
+        if used[seed]:
+            continue
+        group = [seed]
+        group_weights = dict(features[seed])
+        used[seed] = True
+        while len(group) < block_size:
+            candidates: set[int] = set()
+            for dim in group_weights:
+                for _weight, candidate in inverted.get(dim, []):
+                    if used[candidate]:
+                        continue
+                    candidates.add(candidate)
+            candidate_scores = {
+                candidate: overlap_score(group_weights, features[candidate])
+                for candidate in candidates
+            }
+            if candidate_scores:
+                chosen = min(
+                    candidate_scores,
+                    key=lambda index: (
+                        -candidate_scores[index],
+                        len(features[index]),
+                        documents[index].record_id,
+                    ),
+                )
+            else:
+                chosen_seed = next_unused_seed()
+                if chosen_seed is None:
+                    break
+                chosen = chosen_seed
+            used[chosen] = True
+            group.append(chosen)
+            for dim, weight in features[chosen].items():
+                group_weights[dim] = max(group_weights.get(dim, 0.0), weight)
+        output.extend(group)
+
+    return output
+
+
 def build_layout(
     *,
     name: str,
@@ -259,6 +370,8 @@ def build_layout(
     signature_dims: int,
     simhash_bits: int,
     tree_min_balance: float,
+    overlap_top_dims: int = 16,
+    overlap_candidate_limit: int = 512,
 ) -> BlockLayout:
     order = list(range(len(documents)))
     if name == 'natural':
@@ -305,6 +418,15 @@ def build_layout(
             block_size=block_size,
             min_balance=tree_min_balance,
             signature_dims=signature_dims,
+        )
+    elif name == 'sae_overlap_greedy':
+        order = sae_overlap_greedy_order(
+            documents=documents,
+            doc_latents=doc_latents,
+            block_size=block_size,
+            signature_dims=signature_dims,
+            overlap_top_dims=overlap_top_dims,
+            overlap_candidate_limit=overlap_candidate_limit,
         )
     elif name == 'random':
         rng = random.Random(seed)
@@ -602,6 +724,8 @@ def run_dataset(dataset: str, args: argparse.Namespace) -> dict[str, Any]:
                 signature_dims=args.signature_dims,
                 simhash_bits=args.simhash_bits,
                 tree_min_balance=args.tree_min_balance,
+                overlap_top_dims=args.overlap_top_dims,
+                overlap_candidate_limit=args.overlap_candidate_limit,
             )
             runs.append(
                 simulate_layout(
@@ -722,6 +846,8 @@ def main() -> int:
             'signature_dims': args.signature_dims,
             'simhash_bits': args.simhash_bits,
             'tree_min_balance': args.tree_min_balance,
+            'overlap_top_dims': args.overlap_top_dims,
+            'overlap_candidate_limit': args.overlap_candidate_limit,
         },
         'results': {},
     }

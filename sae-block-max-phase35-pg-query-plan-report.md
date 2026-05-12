@@ -70,16 +70,18 @@ opened_docs: 600
 
 The previous packed PostgreSQL decode would have expanded all postings to `SaePostingRow[]`. For this payload shape, avoiding that expansion saves roughly the difference between full posting rows and float4 impacts, while preserving exact scoring. The remaining resident memory is dominated by the expanded block-entry table and lookup ranges.
 
-## Next Step
+## Follow-Up Status
 
-The next memory-focused step should compress resident block-entry state for packed generations:
+Phase 3.6 completed the memory-focused step by replacing the full expanded
+packed block-entry table with compact resident packed-entry metadata:
 
 ```text
-current resident:
-    SaeBlockEntry[] + packed_entry_masks[] + packed_impacts[]
-
-target resident:
-    dimension directory + compact entry stream + packed_impacts[]
+SaePackedBlockEntry[] + packed_impacts[]
 ```
 
-The main risk is query-time overhead: scoring still needs fast entry references after bound construction. The safe route is to keep the per-block query plan but store compact entry offsets, then decode only `block_id`, `posting_start`, `posting_count`, `max_impact`, and `doc_mask` needed by the current query.
+Phase 3.8 also validated `sae_overlap_greedy` as a better block-2 layout than
+`sae_tree` on the prepared benchmark slices. See:
+
+```text
+sae-block-max-phase36-38-report.md
+```

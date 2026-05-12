@@ -24,21 +24,22 @@ encoder.
 
 ## Current Evidence
 
-The strongest current simulator result is the learned-layout block-max run.
-All rows below are exact against brute-force sparse top-k over 500 total
-queries across five benchmark corpora:
+The strongest current result is the packed exact `micro_block_size=2` path
+with overlap-greedy document layout. It is exact against brute-force sparse
+top-k over 500 total queries across five benchmark corpora:
 
-| Path | Recall@100 | MRR@20 | Opened docs | Scored docs | Exact |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| baseline, dominant layout | `0.9260` | `0.7737` | `0.524` | `0.434` | `500/500` |
-| baseline, learned layout | `0.9260` | `0.7737` | `0.471` | `0.403` | `500/500` |
-| budget `0.010`, learned layout | `0.9242` | `0.7709` | `0.454` | `0.382` | `500/500` |
-| retention `50`, learned layout | `0.9234` | `0.7676` | `0.435` | `0.358` | `500/500` |
+| Dataset | Layout | Block | Opened docs | Scored docs | Exact |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `scifact` | `sae_overlap_greedy` | `2` | `0.219` | `0.219` | `100/100` |
+| `scidocs` | `sae_overlap_greedy` | `2` | `0.210` | `0.210` | `100/100` |
+| `nfcorpus` | `sae_overlap_greedy` | `2` | `0.177` | `0.176` | `100/100` |
+| `arguana` | `sae_overlap_greedy` | `2` | `0.153` | `0.153` | `100/100` |
+| `fiqa` | `sae_overlap_greedy` | `2` | `0.181` | `0.181` | `100/100` |
 
-This is enough to justify a native design draft, but not enough to implement a
-production access method immediately. The remaining gap is still large:
-`opened_docs=0.435` is a strong simulator improvement, but an extreme native
-index target should eventually be closer to `0.05-0.20` on selective queries.
+This is enough to justify the read-only native payload direction, but not
+enough to call the access method production-ready. The remaining gap is still
+representation/layout: an extreme native index target should eventually be
+closer to `0.05-0.15` opened docs on selective queries.
 
 The full design-exploration closure is recorded in:
 
@@ -170,9 +171,9 @@ typedef struct SparseImpactGenerationHeader
 
 ### Document Table
 
-Document order is the physical layout. The simulator's best result uses a
-recursive SAE latent tree, so native storage should preserve an explicit
-`doc_ord -> ctid` table.
+Document order is the physical layout. The current best result uses
+overlap-greedy grouping over high-impact latent dimensions, so native storage
+should preserve an explicit `doc_ord -> ctid` table.
 
 ```text
 doc_ord uint32
@@ -194,9 +195,10 @@ doc_count uint16
 layout_signature optional uint64
 ```
 
-Small blocks were consistently best in the simulator. `block_size=8` should be
-the first native default for SAE-heavy indexes, with `16` and `32` kept as
-build-time tuning options.
+Small blocks were consistently best in the simulator. For SAE-heavy indexes,
+the current read-only default is `micro_block_size=2`. Larger super-blocks may
+still be useful as I/O grouping, but they should not replace the exact pruning
+unit unless later evidence shows equivalent opened-doc behavior.
 
 ### Dimension Block Entries
 
@@ -736,10 +738,6 @@ and stores the generation at about `8.0-8.15 bytes/posting`. The same
 older `SBMXG001` compact generation and the new `SBMXM001` packed generation,
 so query dimensions and weights still arrive at runtime.
 
-The current packed reader deliberately decodes into a normal in-memory
-block-entry table. This validates the disk/shared-generation shape but does
-not yet solve the resident-memory shape.
-
 The first Phase 3.5 traversal improvement is implemented in both the
 standalone packed reader and the PostgreSQL generation path. It builds a
 per-query opened-block plan:
@@ -769,9 +767,36 @@ The implementation and diagnostic are recorded in:
 sae-block-max-phase35-pg-query-plan-report.md
 ```
 
-The next memory step is to compress the resident block-entry state itself so
-the PostgreSQL resident generation approaches the packed on-disk shape more
-closely.
+Phase 3.6 compresses the resident packed block-entry state:
+
+```text
+SBMXM001 resident decode:
+    SaePackedBlockEntry[]
+    packed_impacts[]
+```
+
+The PostgreSQL generation path keeps exactness and still reports
+`block_entry_binary_steps = 0`. The scifact diagnostic memory dropped from
+about `4531111` bytes to `2519928` bytes for the first-query generation path.
+
+Phase 3.8 adds the current best layout, `sae_overlap_greedy`. It groups
+documents by overlapping high-impact latent dimensions, reducing upper-bound
+slack while preserving exact scores. On the packed C benchmark this lowers
+mean opened docs on every prepared dataset:
+
+| Dataset | `sae_tree` opened docs | `sae_overlap_greedy` opened docs |
+| --- | ---: | ---: |
+| `scifact` | `504.34` | `437.74` |
+| `scidocs` | `476.10` | `420.00` |
+| `nfcorpus` | `447.83` | `365.13` |
+| `arguana` | `379.36` | `305.42` |
+| `fiqa` | `405.84` | `362.46` |
+
+The implementation and diagnostics are recorded in:
+
+```text
+sae-block-max-phase36-38-report.md
+```
 
 ### Phase 4: Mutable policy integration
 
@@ -809,8 +834,8 @@ Required before any production claim:
 ## Open Risks
 
 - SAE query generation still requires an external embedding and SAE pipeline.
-- `block_size=8` improves pruning but increases metadata overhead.
-- NFCorpus still opens `0.707` of the corpus even with learned layout.
+- Even with `micro_block_size=2` and overlap-greedy layout, exact traversal
+  still opens about `15-22%` of documents on the prepared slices.
 - Per-query max normalization is not a safe pruning contract.
 - BM25 and SAE may prefer different physical layouts.
 - Rebuilding large semantic indexes may be expensive enough that `eventual`
@@ -823,7 +848,8 @@ Proceed with a native prototype only as a staged research branch:
 ```text
 SQL sidecar block-max
   -> C in-memory block-max reader
-  -> read-only native sparse-impact payload
+  -> read-only packed sparse-impact generation
+  -> PostgreSQL-resident generation table
   -> mutable/eventual integration
 ```
 

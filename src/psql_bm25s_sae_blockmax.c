@@ -42,6 +42,7 @@ typedef struct SaeDimensionRow
     uint32 source_dim_id;
     uint32 doc_freq;
     uint32 posting_count;
+    uint32 block_entry_start;
     uint32 block_entry_count;
 } SaeDimensionRow;
 
@@ -53,6 +54,15 @@ typedef struct SaeBlockEntry
     uint64 posting_start;
     uint32 posting_count;
 } SaeBlockEntry;
+
+typedef struct SaePackedBlockEntry
+{
+    uint32 block_id;
+    uint32 posting_start;
+    float4 max_impact;
+    uint8 doc_mask;
+    uint8 posting_count;
+} SaePackedBlockEntry;
 
 typedef struct SaePostingRow
 {
@@ -109,7 +119,7 @@ typedef struct SaePayload
     SaePostingRow *postings;
     bool packed_generation;
     uint32 micro_block_size;
-    uint8 *packed_entry_masks;
+    SaePackedBlockEntry *packed_entries;
     float4 *packed_impacts;
     SaeQueryRow *queries;
     SaeRange *block_entry_ranges;
@@ -294,6 +304,58 @@ sae_build_lookup_ranges(SaePayload *payload)
             payload->max_global_dim_id = payload->dimensions[i].global_dim_id;
         }
     }
+    if (payload->packed_generation)
+    {
+        payload->block_entry_ranges = palloc0(
+            ((Size) payload->max_global_dim_id + 1u)
+            * sizeof(*payload->block_entry_ranges));
+        for (uint32 d = 0; d < payload->dimension_count; d++)
+        {
+            const SaeDimensionRow *dim = &payload->dimensions[d];
+            SaeRange *range = &payload->block_entry_ranges[dim->global_dim_id];
+            uint32 previous_block = 0;
+
+            if (range->count != 0u)
+            {
+                sae_payload_error("duplicate packed dimension range");
+            }
+            if (
+                dim->block_entry_start > payload->block_entry_count
+                || dim->block_entry_count > payload->block_entry_count
+                || dim->block_entry_start + dim->block_entry_count
+                    > payload->block_entry_count)
+            {
+                sae_payload_error("packed dimension entry range out of bounds");
+            }
+            range->start = dim->block_entry_start;
+            range->count = dim->block_entry_count;
+            for (uint32 i = 0; i < dim->block_entry_count; i++)
+            {
+                uint32 entry_index = dim->block_entry_start + i;
+                SaePackedBlockEntry *entry =
+                    &payload->packed_entries[entry_index];
+
+                if (entry->block_id >= payload->block_count)
+                {
+                    sae_payload_error("packed block entry block_id out of range");
+                }
+                if (i > 0u && entry->block_id < previous_block)
+                {
+                    sae_payload_error("packed block entries must be sorted");
+                }
+                if (
+                    entry->posting_start > payload->posting_count
+                    || entry->posting_count > payload->posting_count
+                    || entry->posting_start + entry->posting_count
+                        > payload->posting_count)
+                {
+                    sae_payload_error("packed block entry posting slice out of range");
+                }
+                previous_block = entry->block_id;
+            }
+        }
+        return;
+    }
     for (uint32 i = 0; i < payload->block_entry_count; i++)
     {
         if (payload->block_entries[i].global_dim_id > payload->max_global_dim_id)
@@ -371,16 +433,19 @@ sae_payload_memory_bytes(const SaePayload *payload)
     total += (uint64) payload->doc_count * sizeof(*payload->docs);
     total += (uint64) payload->block_count * sizeof(*payload->blocks);
     total += (uint64) payload->dimension_count * sizeof(*payload->dimensions);
-    total += (uint64) payload->block_entry_count
-        * sizeof(*payload->block_entries);
+    if (payload->packed_entries != NULL)
+    {
+        total += (uint64) payload->block_entry_count
+            * sizeof(*payload->packed_entries);
+    }
+    else
+    {
+        total += (uint64) payload->block_entry_count
+            * sizeof(*payload->block_entries);
+    }
     if (payload->postings != NULL)
     {
         total += (uint64) payload->posting_count * sizeof(*payload->postings);
-    }
-    if (payload->packed_entry_masks != NULL)
-    {
-        total += (uint64) payload->block_entry_count
-            * sizeof(*payload->packed_entry_masks);
     }
     if (payload->packed_impacts != NULL)
     {
@@ -715,6 +780,7 @@ sae_load_packed_generation_after_magic(SaeCursor *cursor)
         entry_starts[i] = sae_read_u32(cursor);
         entry_counts[i] = sae_read_u32(cursor);
         posting_starts[i] = sae_read_u32(cursor);
+        row->block_entry_start = entry_starts[i];
         row->block_entry_count = entry_counts[i];
         if (row->global_dim_id > payload->max_global_dim_id)
         {
@@ -726,11 +792,9 @@ sae_load_packed_generation_after_magic(SaeCursor *cursor)
         }
     }
 
-    payload->block_entries = palloc0(
-        (Size) payload->block_entry_count * sizeof(*payload->block_entries));
-    payload->packed_entry_masks = palloc0(
+    payload->packed_entries = palloc0(
         (Size) payload->block_entry_count
-        * sizeof(*payload->packed_entry_masks));
+        * sizeof(*payload->packed_entries));
     for (uint32 d = 0; d < payload->dimension_count; d++)
     {
         uint32 previous_block = 0;
@@ -745,15 +809,15 @@ sae_load_packed_generation_after_magic(SaeCursor *cursor)
             uint32 block_delta = sae_read_u16(cursor);
             uint32 doc_mask = sae_read_u8(cursor);
             uint32 posting_count = sae_read_u8(cursor);
-            SaeBlockEntry *entry = &payload->block_entries[entry_index];
+            SaePackedBlockEntry *entry =
+                &payload->packed_entries[entry_index];
 
-            entry->global_dim_id = payload->dimensions[d].global_dim_id;
             entry->block_id = i == 0u
                 ? block_delta
                 : previous_block + block_delta;
             entry->posting_start = impact_cursor;
-            entry->posting_count = posting_count;
-            payload->packed_entry_masks[entry_index] = (uint8) doc_mask;
+            entry->posting_count = (uint8) posting_count;
+            entry->doc_mask = (uint8) doc_mask;
             if (entry->block_id >= payload->block_count)
             {
                 sae_payload_error("packed entry block_id out of range");
@@ -783,7 +847,7 @@ sae_load_packed_generation_after_magic(SaeCursor *cursor)
     }
     for (uint32 i = 0; i < payload->block_entry_count; i++)
     {
-        SaeBlockEntry *entry = &payload->block_entries[i];
+        SaePackedBlockEntry *entry = &payload->packed_entries[i];
         uint32 impact_offset = 0;
 
         entry->max_impact = 0.0f;
@@ -793,7 +857,7 @@ sae_load_packed_generation_after_magic(SaeCursor *cursor)
             float4 impact;
             uint32 doc_ord;
 
-            if ((payload->packed_entry_masks[i] & bit) == 0u)
+            if ((entry->doc_mask & bit) == 0u)
             {
                 continue;
             }
@@ -1025,6 +1089,26 @@ sae_append_block_plan_ref(
 }
 
 static uint32
+sae_entry_block_id(const SaePayload *payload, uint32 entry_index)
+{
+    if (payload->packed_generation)
+    {
+        return payload->packed_entries[entry_index].block_id;
+    }
+    return payload->block_entries[entry_index].block_id;
+}
+
+static float4
+sae_entry_max_impact(const SaePayload *payload, uint32 entry_index)
+{
+    if (payload->packed_generation)
+    {
+        return payload->packed_entries[entry_index].max_impact;
+    }
+    return payload->block_entries[entry_index].max_impact;
+}
+
+static uint32
 sae_build_block_bounds(
     const SaePayload *payload,
     const SaeQueryRow *query,
@@ -1055,8 +1139,7 @@ sae_build_block_bounds(
         for (uint32 i = 0; i < range->count; i++)
         {
             uint32 entry_index = range->start + i;
-            const SaeBlockEntry *entry = &payload->block_entries[entry_index];
-            uint32 block_id = entry->block_id;
+            uint32 block_id = sae_entry_block_id(payload, entry_index);
 
             if (!seen_block[block_id])
             {
@@ -1072,7 +1155,8 @@ sae_build_block_bounds(
                 block_id,
                 entry_index,
                 weight);
-            upper_by_block[block_id] += weight * (double) entry->max_impact;
+            upper_by_block[block_id] +=
+                weight * (double) sae_entry_max_impact(payload, entry_index);
         }
     }
 
@@ -1088,7 +1172,7 @@ sae_build_block_bounds(
 static void
 sae_score_packed_entry(
     const SaePayload *payload,
-    const SaeBlockEntry *entry,
+    const SaePackedBlockEntry *entry,
     uint32 entry_index,
     double weight,
     double *scores,
@@ -1096,9 +1180,10 @@ sae_score_packed_entry(
     uint32 *seen_count,
     SaeQueryTrace *trace)
 {
-    uint8 doc_mask = payload->packed_entry_masks[entry_index];
+    uint8 doc_mask = entry->doc_mask;
     uint32 impact_offset = 0;
 
+    (void) entry_index;
     for (uint32 local = 0; local < payload->micro_block_size; local++)
     {
         uint32 bit = 1u << local;
@@ -1182,11 +1267,13 @@ sae_score_block_plan(
         ref_index = plan_refs[ref_index].next)
     {
         const SaeBlockPlanRef *ref = &plan_refs[ref_index];
-        const SaeBlockEntry *entry = &payload->block_entries[ref->entry_index];
 
         trace->posting_slice_hits++;
         if (payload->packed_generation)
         {
+            const SaePackedBlockEntry *entry =
+                &payload->packed_entries[ref->entry_index];
+
             sae_score_packed_entry(
                 payload,
                 entry,
@@ -1199,6 +1286,9 @@ sae_score_block_plan(
         }
         else
         {
+            const SaeBlockEntry *entry =
+                &payload->block_entries[ref->entry_index];
+
             sae_score_full_entry(
                 payload,
                 entry,

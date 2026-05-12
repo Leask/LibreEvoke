@@ -91,8 +91,9 @@ The remaining bottleneck is not correctness or on-disk generation size. It is qu
 
 ## Follow-Up
 
-Phase 3.5 has now ported the per-block query plan into the PostgreSQL generation path and reduced packed resident decode memory by avoiding full posting-row expansion. See:
+Phase 3.5 ported the per-block query plan into the PostgreSQL generation path and reduced packed resident decode memory by avoiding full posting-row expansion. Phase 3.6-3.8 then compressed packed resident entry metadata and validated the overlap-greedy layout. See:
 
 ```text
 sae-block-max-phase35-pg-query-plan-report.md
+sae-block-max-phase36-38-report.md
 ```
