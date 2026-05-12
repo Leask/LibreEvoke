@@ -1598,3 +1598,18 @@ Next:
     evaluations, `15.4` bound-skipped rows, and about `0.0066ms/query` in
     final-probe bound checks. This makes future scheduler A/B runs cheaper and
     separates SQL query timing from repeated segment setup cost.
+50. Add `source_aware_verify_half_vector` as a narrow source-scheduler A/B
+    variant. It keeps the same verified source-aware proof chain as
+    `source_aware_verify`, but starts the vector verification prefix at `0.5x`
+    before allowing the existing BM25-tail bound check, promoted BM25 retry,
+    and adaptive fallback to take over. The Quora500 q0-q4 smoke stayed
+    exact/full-oracle exact, and a wider Quora500 q0-q9 repeat-3 guard also
+    stayed exact/full-oracle exact with mean latency `1.936ms`. On the
+    production-style Quora5k q0-q24 repeat-10 pressure run, it reported
+    `2.157ms` mean query latency, `15.08` exact score evaluations, `15.4`
+    bound-skipped rows, and about `0.0063ms/query` in final-probe bound checks.
+    The score-evaluation profile matches the current `source_aware_verify`
+    baseline, so this is useful as a safe diagnostic knob rather than a proven
+    new default. It should only be promoted if broader datasets show that the
+    smaller vector seed consistently reduces source/setup work without adding
+    promoted fallbacks.

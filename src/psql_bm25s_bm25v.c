@@ -671,6 +671,7 @@ typedef enum psql_bm25s_bm25v_source_union_scheduler
     PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_VERIFY,
     PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_TAIL_PREFETCH,
     PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_EXACT_EVAL,
+    PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_HALF_VECTOR,
     PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_TAIL_VECTOR_UPPER,
 } psql_bm25s_bm25v_source_union_scheduler;
 
@@ -7565,6 +7566,12 @@ psql_bm25s_bm25v_source_union_scheduler_parse(const char *name)
             PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_EXACT_EVAL
         );
     }
+    if (pg_strcasecmp(name, "source_aware_verify_half_vector") == 0)
+    {
+        return (
+            PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_HALF_VECTOR
+        );
+    }
     if (pg_strcasecmp(name, "source_aware_verify_tail_vector_upper") == 0)
     {
         return (
@@ -7579,7 +7586,8 @@ psql_bm25s_bm25v_source_union_scheduler_parse(const char *name)
             errhint(
                 "Use adaptive_stable, lexical_biased_verify, "
                 "source_aware_verify, source_aware_verify_tail_prefetch, "
-                "source_aware_verify_exact_eval, or "
+                "source_aware_verify_exact_eval, "
+                "source_aware_verify_half_vector, or "
                 "source_aware_verify_tail_vector_upper."
             )
         )
@@ -18875,6 +18883,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
     bool use_exact_vector_source;
     bool verified_seed_scheduler = false;
     bool source_aware_scheduler = false;
+    bool source_aware_half_vector_scheduler = false;
     bool source_aware_stream_prewarm = false;
     bool exact_eval_scheduler = false;
     bool exact_eval_preverify_bm25 = false;
@@ -18949,13 +18958,20 @@ psql_bm25s_bm25v_index_query_source_union_result(
         scheduler ==
             PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_EXACT_EVAL ||
         scheduler ==
+            PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_HALF_VECTOR ||
+        scheduler ==
             PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_TAIL_VECTOR_UPPER
     );
+    source_aware_half_vector_scheduler =
+        scheduler ==
+            PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_HALF_VECTOR;
     exact_eval_scheduler =
         scheduler ==
             PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_VERIFY ||
         scheduler ==
             PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_EXACT_EVAL ||
+        scheduler ==
+            PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_HALF_VECTOR ||
         scheduler ==
             PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_TAIL_VECTOR_UPPER;
     use_tail_vector_upper_prefetch =
@@ -18965,8 +18981,12 @@ psql_bm25s_bm25v_index_query_source_union_result(
         scheduler ==
             PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_VERIFY ||
         scheduler ==
-            PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_EXACT_EVAL;
-    verify_vector_multiplier = source_aware_scheduler ?
+            PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_EXACT_EVAL ||
+        scheduler ==
+            PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_HALF_VECTOR;
+    verify_vector_multiplier = source_aware_half_vector_scheduler ?
+        PSQL_BM25S_BM25V_SOURCE_UNION_SOURCE_AWARE_HALF_VECTOR_MULTIPLIER :
+        source_aware_scheduler ?
         PSQL_BM25S_BM25V_SOURCE_UNION_SOURCE_AWARE_VERIFY_VECTOR_MULTIPLIER :
         PSQL_BM25S_BM25V_SOURCE_UNION_LEXICAL_BIASED_VERIFY_VECTOR_MULTIPLIER;
     verified_seed_scheduler = (

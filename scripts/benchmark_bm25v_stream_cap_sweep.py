@@ -50,6 +50,7 @@ def parse_args() -> argparse.Namespace:
         choices=(
             'source_aware_verify',
             'source_aware_verify_tail_prefetch',
+            'source_aware_verify_half_vector',
         ),
         default='source_aware_verify',
     )

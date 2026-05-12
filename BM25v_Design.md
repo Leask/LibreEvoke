@@ -2221,6 +2221,14 @@ certificate source.
   `--query-repeats 10` completed in `128.7s` and kept the same
   `15.08` exact score evaluation profile. This is the preferred harness shape
   for the next source-scheduler A/B work.
+- `source_aware_verify_half_vector` is now available as an opt-in diagnostic
+  scheduler variant. It uses the same proof and fallback contract as
+  `source_aware_verify`, but starts the vector verification budget at `0.5x`.
+  Local Quora500 q0-q9 repeat-3 validation stayed exact/full-oracle exact, and
+  Quora5k q0-q24 repeat-10 production-style timing reported `2.157ms` mean
+  latency with the same `15.08` exact score evaluation profile as the current
+  source-aware baseline. This is not enough evidence to make it the default; it
+  is a controlled A/B knob for the next broader scheduler sweep.
 
 ## Open Questions
 
