@@ -602,17 +602,44 @@ scripts/research_sae_block_max_phase26_real_benchmark.py
 sae-block-max-phase26-real-benchmark-report.md
 ```
 
-The Phase 3 scope should therefore be read-only: port the resident payload and
-query function first, while keeping mutable maintenance and delta overlay out
-of scope.
+The Phase 3 scope is therefore read-only: port traversal into PostgreSQL first,
+while keeping mutable maintenance and delta overlay out of scope.
 
 ### Phase 3: Read-only native payload
 
-Add a manual/read-only PostgreSQL index payload:
+The first Phase 3 cut is implemented as a read-only PostgreSQL payload function:
 
-- build from heap;
-- query through a SQL function;
-- return TIDs and score breakdowns;
+```text
+src/psql_bm25s_sae_blockmax.c
+scripts/test_research_sae_block_max_pg_readonly.py
+sae-block-max-phase3-pg-readonly-report.md
+```
+
+It accepts the Phase 2 binary payload as `bytea`, runs the same C traversal in
+PostgreSQL, and returns SQL rows with:
+
+```text
+ctid
+rank
+score
+doc_ord
+document_id
+opened_blocks
+opened_docs
+scored_docs
+block/posting lookup diagnostics
+```
+
+The optional `doc_tids tid[]` argument maps `doc_ord` back to heap TID without
+making the payload mutable. This keeps the first PostgreSQL integration useful
+for SQL/RAG experiments while avoiding premature delta-overlay complexity.
+
+Remaining Phase 3 work is to replace the debug bytea payload with a compact
+read-only PostgreSQL-resident generation:
+
+- build or load from heap/offline artifacts;
+- query through the same SQL result contract;
+- return TIDs and score diagnostics;
 - no mutable delta overlay yet.
 
 ### Phase 4: Mutable policy integration
