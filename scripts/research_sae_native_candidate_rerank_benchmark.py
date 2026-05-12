@@ -39,7 +39,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         '--output-dir',
         type=Path,
-        default=Path('results/sae/phase48/native-candidate-rerank'),
+        default=Path('results/sae/phase410/impact-head-candidate-rerank'),
     )
     parser.add_argument('--top-k', type=int, default=100)
     parser.add_argument('--micro-block-size', type=int, default=1)
@@ -112,17 +112,15 @@ def run_reader(
 
 def render_markdown(payload: dict[str, Any], output_path: Path) -> None:
     lines = [
-        '# SAE Block-Max Phase 4.9 Doc-Vector Candidate Rerank',
+        '# SAE Block-Max Phase 4.10 Impact-Head Candidate Rerank',
         '',
         'This benchmark runs the standalone C packed micro-block reader in two '
         'modes: the existing exact doc-bound path and the new approximate '
         'candidate-generator plus full-query exact rerank path.',
         '',
-        'The approximate mode currently uses the existing block-id ordered '
-        'payload. It therefore scans each selected dimension to find its '
-        'impact head. The payload includes row-wise compact document vectors '
-        'so exact candidate rerank does not need dimension-range binary '
-        'lookups.',
+        'The approximate mode uses v4 payload impact-head directories for '
+        'candidate generation and row-wise compact document vectors for '
+        'exact candidate rerank.',
         '',
         '## Exact Baseline',
         '',
@@ -165,10 +163,11 @@ def render_markdown(payload: dict[str, Any], output_path: Path) -> None:
         '',
         '## Interpretation',
         '',
-        'The C path now scores candidates from row-wise document vectors, so '
-        'rerank binary lookup cost is removed. The remaining major avoidable '
-        'cost is candidate generation over block-id ordered dimension ranges; '
-        'the next payload step is an impact-head directory.',
+        'The C path now avoids both major Phase 4.8/4.9 costs: candidate '
+        'generation reads dimension impact heads directly, and rerank scans '
+        'row-wise document vectors. The remaining work is to compare this '
+        'physical path against qrels quality budgets and decide whether the '
+        'impact-head storage overhead is acceptable.',
         '',
     ])
     output_path.write_text('\n'.join(lines), encoding='utf-8')
@@ -179,6 +178,9 @@ def main() -> int:
     if args.repeat <= 0:
         raise ValueError('--repeat must be positive')
     configs = parse_configs(args.configs)
+    impact_head_size = max(
+        [postings for _active, postings in configs if postings > 0] or [0]
+    )
     repo_root = Path(__file__).resolve().parents[1]
     output_dir = args.output_dir
     reader_path = output_dir / 'research_sae_packed_microblock_reader'
@@ -206,6 +208,7 @@ def main() -> int:
             micro_block_size=args.micro_block_size,
             score_mode=args.score_mode,
             include_doc_vectors=True,
+            impact_head_size=impact_head_size,
         )
         exact_reader, exact_elapsed, exact_timings = run_reader(
             repo_root=repo_root,
@@ -262,6 +265,7 @@ def main() -> int:
             'layout': args.layout,
             'score_mode': args.score_mode,
             'repeat': args.repeat,
+            'impact_head_size': impact_head_size,
             'configs': [
                 {'active_dims': active, 'postings_per_dim': postings}
                 for active, postings in configs

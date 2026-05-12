@@ -1093,6 +1093,42 @@ scripts/research_sae_native_candidate_rerank_benchmark.py
 sae-block-max-phase49-doc-vector-rerank-report.md
 ```
 
+Phase 4.10 adds the impact-head directory proposed by Phase 4.9:
+
+```text
+global_dim_id -> top impact doc_ord/impact pairs
+```
+
+Packed micro-block payloads now support `SBMXM001` v4. Version 4 keeps the
+row-wise document vectors and adds a dense `impact_head_starts` directory plus
+impact-sorted `(doc_ord, impact)` pairs. The approximate candidate generator
+uses the head when `postings_per_dim > 0`; otherwise it can still fall back to
+the full block-id ordered dimension range.
+
+Repeat-3 five-dataset means with `impact_head_size = 32`:
+
+| Path | C seconds | Candidates | Exact@100 overlap | Generator visits | Generator decoded |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| exact doc-bound v4 | `0.057153` | `100 opened` | `1.0000` | `7236.47` | `1085.19` |
+| `d16_pdim32` | `0.052813` | `377.93` | `0.7727` | `16.00` | `497.84` |
+| `d12_pdim32` | `0.047180` | `292.96` | `0.6874` | `12.00` | `373.52` |
+| `d16_pdim24` | `0.058429` | `296.02` | `0.6915` | `16.00` | `378.05` |
+
+This completes the first physically plausible approximate native path: v4
+avoids both Phase 4.8 rerank binary lookups and Phase 4.9 dimension-range
+candidate-generation scans. The next step should be a quality/cost sweep over
+the v4 native path using qrels metrics, then a storage decision for doc-vector
+and impact-head duplication.
+
+Implementation and diagnostics:
+
+```text
+scripts/research_sae_block_max_export_packed_microblock.py
+tests/research_sae_packed_microblock_reader.c
+scripts/research_sae_native_candidate_rerank_benchmark.py
+sae-block-max-phase410-impact-head-rerank-report.md
+```
+
 ### Phase 5: Mutable policy integration
 
 Only after the read-only surface, opened-doc selectivity, and

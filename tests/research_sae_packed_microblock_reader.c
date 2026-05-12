@@ -8,6 +8,7 @@
 #define SBMXM_MAGIC "SBMXM001"
 #define SBMXM_VERSION 1u
 #define SBMXM_DOC_VECTOR_VERSION 3u
+#define SBMXM_IMPACT_HEAD_VERSION 4u
 #define PLAN_REF_NONE UINT32_MAX
 
 typedef struct DocRow
@@ -40,6 +41,12 @@ typedef struct DocVectorPair
     uint32_t global_dim_id;
     float impact;
 } DocVectorPair;
+
+typedef struct ImpactHeadPair
+{
+    uint32_t doc_ord;
+    float impact;
+} ImpactHeadPair;
 
 typedef struct QueryDim
 {
@@ -83,6 +90,8 @@ typedef struct Payload
     uint32_t expected_count;
     uint32_t max_global_dim_id;
     uint32_t doc_vector_pair_count;
+    uint32_t impact_head_pair_count;
+    uint32_t impact_head_size;
     uint64_t payload_bytes;
     DocRow *docs;
     DimensionRow *dimensions;
@@ -90,6 +99,8 @@ typedef struct Payload
     float *impacts;
     uint32_t *doc_vector_starts;
     DocVectorPair *doc_vectors;
+    uint32_t *impact_head_starts;
+    ImpactHeadPair *impact_heads;
     QueryRow *queries;
     Range *entry_ranges;
 } Payload;
@@ -322,6 +333,13 @@ static uint64_t payload_memory_bytes(const Payload *payload)
         total += (uint64_t)payload->doc_vector_pair_count
             * sizeof(*payload->doc_vectors);
     }
+    if (payload->impact_head_starts != NULL)
+    {
+        total += ((uint64_t)payload->max_global_dim_id + 2u)
+            * sizeof(*payload->impact_head_starts);
+        total += (uint64_t)payload->impact_head_pair_count
+            * sizeof(*payload->impact_heads);
+    }
     total += (uint64_t)payload->query_count * sizeof(*payload->queries);
     total += ((uint64_t)payload->max_global_dim_id + 1u)
         * sizeof(*payload->entry_ranges);
@@ -442,7 +460,10 @@ static void load_payload(const char *path, Payload *payload)
         die("invalid packed payload magic");
     }
     version = read_u32(file);
-    if (version != SBMXM_VERSION && version != SBMXM_DOC_VECTOR_VERSION)
+    if (
+        version != SBMXM_VERSION
+        && version != SBMXM_DOC_VECTOR_VERSION
+        && version != SBMXM_IMPACT_HEAD_VERSION)
     {
         die("unsupported packed payload version");
     }
@@ -458,9 +479,16 @@ static void load_payload(const char *path, Payload *payload)
     payload->query_count = read_u32(file);
     payload->expected_count = read_u32(file);
     payload->max_global_dim_id = read_u32(file);
-    if (version == SBMXM_DOC_VECTOR_VERSION)
+    if (
+        version == SBMXM_DOC_VECTOR_VERSION
+        || version == SBMXM_IMPACT_HEAD_VERSION)
     {
         payload->doc_vector_pair_count = read_u32(file);
+    }
+    if (version == SBMXM_IMPACT_HEAD_VERSION)
+    {
+        payload->impact_head_pair_count = read_u32(file);
+        payload->impact_head_size = read_u32(file);
     }
     if (payload->micro_block_size == 0u || payload->micro_block_size > 8u)
     {
@@ -573,7 +601,9 @@ static void load_payload(const char *path, Payload *payload)
         entry->max_impact = max_impact;
     }
 
-    if (version == SBMXM_DOC_VECTOR_VERSION)
+    if (
+        version == SBMXM_DOC_VECTOR_VERSION
+        || version == SBMXM_IMPACT_HEAD_VERSION)
     {
         uint32_t previous_start = 0;
 
@@ -610,6 +640,46 @@ static void load_payload(const char *path, Payload *payload)
                 > payload->max_global_dim_id)
             {
                 die("doc vector dimension id out of range");
+            }
+        }
+    }
+
+    if (version == SBMXM_IMPACT_HEAD_VERSION)
+    {
+        uint32_t previous_start = 0;
+
+        payload->impact_head_starts = xcalloc(
+            (size_t)payload->max_global_dim_id + 2u,
+            sizeof(*payload->impact_head_starts));
+        if (payload->impact_head_pair_count > 0u)
+        {
+            payload->impact_heads = xcalloc(
+                payload->impact_head_pair_count,
+                sizeof(*payload->impact_heads));
+        }
+        for (uint32_t i = 0; i <= payload->max_global_dim_id + 1u; i++)
+        {
+            uint32_t start = read_u32(file);
+
+            if (start < previous_start || start > payload->impact_head_pair_count)
+            {
+                die("impact head start offset out of bounds");
+            }
+            payload->impact_head_starts[i] = start;
+            previous_start = start;
+        }
+        if (payload->impact_head_starts[payload->max_global_dim_id + 1u]
+            != payload->impact_head_pair_count)
+        {
+            die("impact head starts do not account for all pairs");
+        }
+        for (uint32_t i = 0; i < payload->impact_head_pair_count; i++)
+        {
+            payload->impact_heads[i].doc_ord = read_u32(file);
+            payload->impact_heads[i].impact = read_f32(file);
+            if (payload->impact_heads[i].doc_ord >= payload->doc_count)
+            {
+                die("impact head doc_ord out of range");
             }
         }
     }
@@ -983,6 +1053,31 @@ static void collect_candidates_for_dim(
 
     if (dim > payload->max_global_dim_id)
     {
+        return;
+    }
+    if (payload->impact_head_starts != NULL && postings_per_dim > 0u)
+    {
+        uint32_t start = payload->impact_head_starts[dim];
+        uint32_t end = payload->impact_head_starts[dim + 1u];
+        uint32_t count = end - start;
+
+        if (count > postings_per_dim)
+        {
+            count = postings_per_dim;
+        }
+        trace->generator_entry_visits++;
+        for (uint32_t i = 0; i < count; i++)
+        {
+            const ImpactHeadPair *pair = &payload->impact_heads[start + i];
+
+            trace->generator_decoded_postings++;
+            trace->candidate_postings++;
+            add_candidate_doc(
+                pair->doc_ord,
+                candidate_seen,
+                candidate_docs,
+                candidate_count);
+        }
         return;
     }
     range = &payload->entry_ranges[dim];
@@ -1477,6 +1572,8 @@ static void free_payload(Payload *payload)
     free(payload->impacts);
     free(payload->doc_vector_starts);
     free(payload->doc_vectors);
+    free(payload->impact_head_starts);
+    free(payload->impact_heads);
     free(payload->queries);
     free(payload->entry_ranges);
 }
@@ -1625,6 +1722,8 @@ int main(int argc, char **argv)
         payload.posting_count,
         payload.max_global_dim_id);
     printf("doc_vector_pairs=%u\n", payload.doc_vector_pair_count);
+    printf("impact_head_pairs=%u\n", payload.impact_head_pair_count);
+    printf("impact_head_size=%u\n", payload.impact_head_size);
     if (payload.query_count > 0u)
     {
         double denom = (double)payload.query_count;

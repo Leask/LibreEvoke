@@ -19,6 +19,7 @@ MAGIC = b'SBMXM001'
 VERSION = 1
 SUPER_BLOCK_VERSION = 2
 DOC_VECTOR_VERSION = 3
+IMPACT_HEAD_VERSION = 4
 MAX_MICRO_BLOCK_SIZE = 8
 
 
@@ -51,6 +52,11 @@ class PackedDocVectorPair(NamedTuple):
     impact: float
 
 
+class PackedImpactHeadPair(NamedTuple):
+    doc_ord: int
+    impact: float
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description='Export an exact packed SAE micro-block test payload.',
@@ -68,6 +74,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--micro-block-size', type=int, default=1)
     parser.add_argument('--doc-super-block-size', type=int, default=0)
     parser.add_argument('--include-doc-vectors', action='store_true')
+    parser.add_argument('--impact-head-size', type=int, default=0)
     parser.add_argument('--query-active-dims', type=int, default=0)
     parser.add_argument('--sae-query-max-df-ratio', type=float, default=1.0)
     parser.add_argument('--signature-dims', type=int, default=4)
@@ -293,6 +300,48 @@ def pack_doc_vectors(artifact) -> tuple[list[int], list[PackedDocVectorPair]]:
     return starts, pairs
 
 
+def pack_impact_heads(
+    artifact,
+    *,
+    max_global_dim_id: int,
+    head_size: int,
+) -> tuple[list[int], list[PackedImpactHeadPair]]:
+    rows_by_dim: list[list[PackedImpactHeadPair]] = [
+        []
+        for _ in range(max_global_dim_id + 1)
+    ]
+    tie_ord_by_doc_ord = {
+        doc_ord: tie_ord
+        for tie_ord, (_run_id, doc_ord, _doc_index, document_id, _block_id) in (
+            enumerate(sorted(artifact.doc_table, key=lambda row: row[3]))
+        )
+    }
+    for row in artifact.impact_postings:
+        (
+            _run_id,
+            global_dim_id,
+            _block_id,
+            doc_ord,
+            impact,
+            _posting_ord,
+        ) = row
+        rows_by_dim[global_dim_id].append(
+            PackedImpactHeadPair(
+                doc_ord=doc_ord,
+                impact=impact,
+            )
+        )
+
+    starts: list[int] = []
+    pairs: list[PackedImpactHeadPair] = []
+    for rows in rows_by_dim:
+        starts.append(len(pairs))
+        rows.sort(key=lambda row: (-row.impact, tie_ord_by_doc_ord[row.doc_ord]))
+        pairs.extend(rows[:head_size])
+    starts.append(len(pairs))
+    return starts, pairs
+
+
 def write_packed_payload(
     *,
     payload_path: Path,
@@ -301,6 +350,7 @@ def write_packed_payload(
     micro_block_size: int,
     doc_super_block_size: int,
     include_doc_vectors: bool,
+    impact_head_size: int,
 ) -> dict[str, int]:
     dimensions, super_entries, entries, impacts = pack_dimensions_and_entries(
         artifact=artifact,
@@ -313,11 +363,6 @@ def write_packed_payload(
     doc_vector_pairs: list[PackedDocVectorPair] = []
     if include_doc_vectors:
         doc_vector_starts, doc_vector_pairs = pack_doc_vectors(artifact)
-    version = (
-        DOC_VECTOR_VERSION
-        if include_doc_vectors
-        else SUPER_BLOCK_VERSION if super_entries else VERSION
-    )
     super_block_size = doc_super_block_size if super_entries else 0
     super_block_count = (
         (len(artifact.doc_table) + super_block_size - 1) // super_block_size
@@ -343,6 +388,25 @@ def write_packed_payload(
     max_global_dim_id = max(
         [0]
         + [dimension.global_dim_id for dimension in dimensions]
+    )
+    impact_head_starts: list[int] = []
+    impact_head_pairs: list[PackedImpactHeadPair] = []
+    if impact_head_size > 0:
+        if not include_doc_vectors:
+            raise ValueError('impact heads require doc vectors')
+        impact_head_starts, impact_head_pairs = pack_impact_heads(
+            artifact,
+            max_global_dim_id=max_global_dim_id,
+            head_size=impact_head_size,
+        )
+    version = (
+        IMPACT_HEAD_VERSION
+        if impact_head_pairs
+        else DOC_VECTOR_VERSION
+        if include_doc_vectors
+        else SUPER_BLOCK_VERSION
+        if super_entries
+        else VERSION
     )
     dims_by_query = query_dimensions_by_id(artifact)
 
@@ -370,6 +434,10 @@ def write_packed_payload(
             write_u32(handle, len(super_entries))
         elif version == DOC_VECTOR_VERSION:
             write_u32(handle, len(doc_vector_pairs))
+        elif version == IMPACT_HEAD_VERSION:
+            write_u32(handle, len(doc_vector_pairs))
+            write_u32(handle, len(impact_head_pairs))
+            write_u32(handle, impact_head_size)
 
         for _run_id, doc_ord, _doc_index, document_id, block_id in (
             artifact.doc_table
@@ -409,11 +477,18 @@ def write_packed_payload(
         for impact in impacts:
             write_f32(handle, impact)
 
-        if version == DOC_VECTOR_VERSION:
+        if version in {DOC_VECTOR_VERSION, IMPACT_HEAD_VERSION}:
             for start in doc_vector_starts:
                 write_u32(handle, start)
             for pair in doc_vector_pairs:
                 write_u32(handle, pair.global_dim_id)
+                write_f32(handle, pair.impact)
+
+        if version == IMPACT_HEAD_VERSION:
+            for start in impact_head_starts:
+                write_u32(handle, start)
+            for pair in impact_head_pairs:
+                write_u32(handle, pair.doc_ord)
                 write_f32(handle, pair.impact)
 
         for query in artifact.query_latents:
@@ -434,6 +509,8 @@ def write_packed_payload(
         header_bytes += 3 * 4
     elif version == DOC_VECTOR_VERSION:
         header_bytes += 4
+    elif version == IMPACT_HEAD_VERSION:
+        header_bytes += 3 * 4
     dimension_bytes = len(dimensions) * (
         24 if version == SUPER_BLOCK_VERSION else 16
     )
@@ -446,6 +523,8 @@ def write_packed_payload(
         + len(impacts) * 4
         + len(doc_vector_starts) * 4
         + len(doc_vector_pairs) * 8
+        + len(impact_head_starts) * 4
+        + len(impact_head_pairs) * 8
     )
     return {
         'version': version,
@@ -457,6 +536,8 @@ def write_packed_payload(
         'super_block_count': super_block_count,
         'super_entries': len(super_entries),
         'doc_vector_pairs': len(doc_vector_pairs),
+        'impact_head_size': impact_head_size if impact_head_pairs else 0,
+        'impact_head_pairs': len(impact_head_pairs),
         'entries': len(entries),
         'impacts': len(impacts),
         'max_global_dim_id': max_global_dim_id,
@@ -475,6 +556,10 @@ def main() -> int:
         raise ValueError(
             '--include-doc-vectors cannot be combined with super blocks yet.'
         )
+    if args.impact_head_size < 0:
+        raise ValueError('--impact-head-size must be non-negative.')
+    if args.impact_head_size > 0 and not args.include_doc_vectors:
+        raise ValueError('--impact-head-size requires --include-doc-vectors.')
     if args.query_active_dims < 0:
         raise ValueError('--query-active-dims must be non-negative.')
     if not 0.0 < args.sae_query_max_df_ratio <= 1.0:
@@ -508,6 +593,7 @@ def main() -> int:
         micro_block_size=args.micro_block_size,
         doc_super_block_size=args.doc_super_block_size,
         include_doc_vectors=args.include_doc_vectors,
+        impact_head_size=args.impact_head_size,
     )
     write_json(
         args.summary,

@@ -100,6 +100,7 @@ def export_payload(
     micro_block_size: int,
     score_mode: str,
     include_doc_vectors: bool = False,
+    impact_head_size: int = 0,
 ) -> tuple[dict[str, Any], float]:
     command = [
         sys.executable,
@@ -133,6 +134,8 @@ def export_payload(
     ]
     if include_doc_vectors:
         command.append('--include-doc-vectors')
+    if impact_head_size > 0:
+        command.extend(['--impact-head-size', str(impact_head_size)])
     _stdout, elapsed = run_command(
         command,
         cwd=repo_root,
