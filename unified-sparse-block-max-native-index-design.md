@@ -666,6 +666,30 @@ So the next physical-index experiment should make `1-2` document micro-blocks
 cheap through compact block metadata and impact-ordered traversal, instead of
 continuing to tune C lookup mechanics.
 
+Phase 3.2 tested the postings-native alternatives:
+
+```text
+scripts/research_sae_wand_sim.py
+scripts/research_sae_impact_ordered_sim.py
+sae-block-max-phase32-wand-impact-report.md
+```
+
+The result is mixed but useful:
+
+```text
+document-level WAND: compact metadata, but scores about 39-47% of docs
+impact-ordered threshold: exact, but touches about 91-95% of docs
+block-size 2: still the best pruning target at about 18-25% opened docs
+```
+
+The next design should therefore combine the winning parts:
+
+```text
+micro-block size 2 for bound pruning
++ compact postings/super-block storage for metadata efficiency
++ impact ordering only as an in-page scoring optimization
+```
+
 ### Phase 4: Mutable policy integration
 
 Add:
