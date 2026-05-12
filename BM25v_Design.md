@@ -2282,6 +2282,13 @@ certificate source.
   `15.08` exact score-evaluation profile. The next workspace target is the
   remaining dense duplicate-row bitmap or a source-order layout that needs even
   fewer candidate rows.
+- A direct sparse replacement for the duplicate-row `seen` bitmap was tested
+  and rejected. Making it a candidate-sized O(1) row-set stayed exact on the
+  Quora500 q0-q4 smoke, but regressed Quora5k q0-q24 repeat-10 no-split timing
+  from `2.169ms` to `2.650ms` with the same score-evaluation profile. The
+  dense bitmap remains the right current choice. If we revisit this area, the
+  design should reuse per-query row-set storage or reduce source-order fanout
+  before duplicate tracking, rather than allocate per-probe hash tables.
 
 ## Open Questions
 

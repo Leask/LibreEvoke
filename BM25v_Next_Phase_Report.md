@@ -1702,3 +1702,14 @@ Next:
     evaluations, `18.2` bound-checked rows, and `15.4` bound-skipped rows. This
     validates the earlier no-go conclusion: sparse score caching is useful only
     when lookup is O(1), not when it uses a linear row-float list.
+57. Reject sparse duplicate-row `seen` row-set substitution for the current hot
+    path. The experiment replaced the remaining dense per-query duplicate bitmap
+    with a candidate-sized O(1) row-set while keeping the accepted O(1) score
+    cache. Quora500 q0-q4 exact/full-oracle smoke stayed exact, but the
+    Quora5k q0-q24 repeat-10 no-split run regressed from the O(1) score-cache
+    baseline `2.169ms` to `2.650ms` with the same `15.08` exact score
+    evaluations, `18.2` bound-checked rows, and `15.4` bound-skipped rows. For
+    this hot path, the dense byte bitmap is cheaper than per-probe row-set
+    allocation and hash lookup at the current candidate counts. The change was
+    reverted; future duplicate-state work needs either reusable per-query row
+    set storage or a physical source-order path that emits fewer candidates.
