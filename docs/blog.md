@@ -6,6 +6,8 @@ agent together with a performance-first engineering loop to push it
 into a shape that is actually useful for AI knowledge bases and RAG
 systems.
 
+<img width="360" height="360" alt="logo" src="https://github.com/user-attachments/assets/b7741de3-42b7-4af7-b0f1-b42588b47e6f" />
+
 If you want the formal material, start with the
 [technical report](technical-report.md), the
 [architecture and design notes](architecture-and-design.md), and the
