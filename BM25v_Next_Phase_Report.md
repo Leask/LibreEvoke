@@ -1586,3 +1586,15 @@ Next:
     bound-check time. The result supports keeping the bound-aware final probe,
     but it also shows the remaining wall-clock work is mostly scheduler/setup
     and candidate convergence, not the bound check itself.
+49. Expose query-level repeats in the source-aware pressure harness. The outer
+    `--repeat` option remains useful for noisy full-case setup repeats, but it
+    rebuilds the fixture and generation every time. The guard and pressure
+    wrapper now expose `--query-repeats`, which forwards to the underlying SQL
+    benchmark `--repeats` option and repeats only the query timing loop after a
+    single fixture/generation build. A Quora500 q0-q1 smoke with
+    `--query-repeats 3` stayed exact/full-oracle exact. A production-style
+    Quora5k q0-q24 run with `--query-repeats 10` completed in `128.7s` total
+    wall time and reported `2.537ms` mean query latency, `15.08` exact score
+    evaluations, `15.4` bound-skipped rows, and about `0.0066ms/query` in
+    final-probe bound checks. This makes future scheduler A/B runs cheaper and
+    separates SQL query timing from repeated segment setup cost.

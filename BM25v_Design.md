@@ -2214,6 +2214,13 @@ certificate source.
   and useful, but the next meaningful gains should come from scheduler-level
   early convergence and benchmark setup reuse rather than more per-row bound
   micro-optimizations.
+- The pressure harness now separates outer full-case repeats from inner query
+  repeats. `--query-repeats` forwards to the SQL benchmark loop, so a scheduler
+  experiment can repeat query timing without rebuilding the fixture and segment
+  for every sample. A Quora5k q0-q24 production-style run with
+  `--query-repeats 10` completed in `128.7s` and kept the same
+  `15.08` exact score evaluation profile. This is the preferred harness shape
+  for the next source-scheduler A/B work.
 
 ## Open Questions
 

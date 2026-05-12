@@ -29,6 +29,16 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--query-limit', type=int, default=25)
     parser.add_argument('--query-indices', default=None)
     parser.add_argument(
+        '--query-repeats',
+        type=int,
+        default=None,
+        help=(
+            'Repeat SQL query timing inside each batch case without rebuilding '
+            'the fixture/generation. This is different from --repeat, which '
+            'reruns the entire case in isolated directories.'
+        ),
+    )
+    parser.add_argument(
         '--scheduler',
         choices=(
             'source_aware_verify',
@@ -144,6 +154,8 @@ def parse_args() -> argparse.Namespace:
     args = parser.parse_args()
     if args.query_limit <= 0:
         raise ValueError('--query-limit must be positive')
+    if args.query_repeats is not None and args.query_repeats <= 0:
+        raise ValueError('--query-repeats must be positive')
     if args.stream_row_cap < 0:
         raise ValueError('--stream-row-cap must be non-negative')
     if args.repeat <= 0:
@@ -360,6 +372,8 @@ def run_case_once(
     ]
     if args.query_indices is not None:
         command.extend(['--query-indices', args.query_indices])
+    if args.query_repeats is not None:
+        command.extend(['--query-repeats', str(args.query_repeats)])
     if args.fixture_root is not None:
         command.extend(['--fixture-root', str(args.fixture_root)])
     if args.reuse_existing:
@@ -553,6 +567,7 @@ def render_report(payload: dict[str, Any]) -> str:
         f'- Query indices: `{payload["query_indices"] or "0..limit-1"}`',
         f'- Runner wall time: `{fmt(payload["total_wall_seconds"])}s`',
         f'- Repeat: `{payload["repeat"]}`',
+        f'- Query repeats: `{payload["query_repeats"] or "runner default"}`',
     ]
     if any(row.get('summarized_existing_output') for row in rows):
         lines.append('- Mode: summarized existing per-case outputs')
@@ -709,6 +724,7 @@ def main() -> int:
         'cases': rows,
         'query_indices': args.query_indices,
         'query_limit': args.query_limit,
+        'query_repeats': args.query_repeats,
         'scheduler': args.scheduler,
         'stream_row_cap': args.stream_row_cap,
         'repeat': args.repeat,

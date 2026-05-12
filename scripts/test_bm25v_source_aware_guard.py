@@ -81,6 +81,16 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument('--query-limit', type=int, default=25)
     parser.add_argument(
+        '--query-repeats',
+        type=int,
+        default=None,
+        help=(
+            'Forwarded to the underlying PostgreSQL benchmark as --repeats. '
+            'Use this for repeated SQL timing without rebuilding the fixture '
+            'or generation for every outer pressure repeat.'
+        ),
+    )
+    parser.add_argument(
         '--stream-row-cap',
         type=int,
         default=0,
@@ -176,6 +186,8 @@ def parse_args() -> argparse.Namespace:
     args = parser.parse_args()
     if args.query_limit <= 0:
         raise ValueError('--query-limit must be positive')
+    if args.query_repeats is not None and args.query_repeats <= 0:
+        raise ValueError('--query-repeats must be positive')
     if args.stream_row_cap < 0:
         raise ValueError('--stream-row-cap must be non-negative')
     if args.query_indices is None:
@@ -323,21 +335,23 @@ def run_case(
             '--docs',
             str(case.docs),
         ]
-    if not args.skip_full_oracle:
-        command.append('--fail-on-inexact')
-    if args.keep_query_outputs:
-        command.append('--keep-query-outputs')
-    if args.reuse_database:
-        command.append('--reuse-database')
-    if args.active_gather_only:
-        command.append('--index-source-union-active-gather-only')
-    if args.split_publish_overlay:
-        command.append('--split-publish-overlay')
-    if args.skip_full_oracle:
-        command.append('--skip-full-oracle')
-    if args.skip_source_coverage:
-        command.append('--skip-source-coverage')
-    subprocess.run(command, cwd=REPO_ROOT, check=True)
+        if args.query_repeats is not None:
+            command.extend(['--repeats', str(args.query_repeats)])
+        if not args.skip_full_oracle:
+            command.append('--fail-on-inexact')
+        if args.keep_query_outputs:
+            command.append('--keep-query-outputs')
+        if args.reuse_database:
+            command.append('--reuse-database')
+        if args.active_gather_only:
+            command.append('--index-source-union-active-gather-only')
+        if args.split_publish_overlay:
+            command.append('--split-publish-overlay')
+        if args.skip_full_oracle:
+            command.append('--skip-full-oracle')
+        if args.skip_source_coverage:
+            command.append('--skip-source-coverage')
+        subprocess.run(command, cwd=REPO_ROOT, check=True)
     with output_path.open('r', encoding='utf-8') as handle:
         payload = json.load(handle)
     return {
@@ -775,6 +789,7 @@ def main() -> int:
     payload = {
         'query_indices': args.query_indices,
         'query_limit': args.query_limit,
+        'query_repeats': args.query_repeats,
         'scheduler': args.scheduler,
         'stream_row_cap': args.stream_row_cap,
         'require_stream_decode': args.require_stream_decode,
