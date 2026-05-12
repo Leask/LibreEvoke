@@ -51,6 +51,15 @@ def parse_args() -> argparse.Namespace:
         default='16:32,12:32,16:24',
         help='Comma-separated active_dims:postings_per_dim configs.',
     )
+    parser.add_argument(
+        '--impact-head-size',
+        type=int,
+        default=0,
+        help=(
+            'Physical v4 impact-head size to export. Defaults to the largest '
+            'configured postings_per_dim value.'
+        ),
+    )
     return parser.parse_args()
 
 
@@ -177,10 +186,18 @@ def main() -> int:
     args = parse_args()
     if args.repeat <= 0:
         raise ValueError('--repeat must be positive')
+    if args.impact_head_size < 0:
+        raise ValueError('--impact-head-size must be non-negative')
     configs = parse_configs(args.configs)
-    impact_head_size = max(
+    config_head_size = max(
         [postings for _active, postings in configs if postings > 0] or [0]
     )
+    impact_head_size = args.impact_head_size or config_head_size
+    if impact_head_size < config_head_size:
+        raise ValueError(
+            '--impact-head-size cannot be smaller than the largest '
+            'configured postings_per_dim value'
+        )
     repo_root = Path(__file__).resolve().parents[1]
     output_dir = args.output_dir
     reader_path = output_dir / 'research_sae_packed_microblock_reader'

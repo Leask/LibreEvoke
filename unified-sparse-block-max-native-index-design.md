@@ -1129,6 +1129,44 @@ scripts/research_sae_native_candidate_rerank_benchmark.py
 sae-block-max-phase410-impact-head-rerank-report.md
 ```
 
+Phase 4.11 connects that v4 physical path back to qrels quality. The new
+combined sweep keeps the Python candidate-budget evaluator as the quality
+oracle and uses the standalone C reader for native timing/counters:
+
+```text
+scripts/research_sae_v4_quality_cost_sweep.py
+```
+
+Five-dataset repeat-3 means:
+
+| Head | Config | dR@100 | dMRR@20 | C seconds | Candidates | Generation MB |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 32 | `d16_pdim32` | `-0.0050` | `+0.0008` | `0.053887` | `377.9` | `2.47` |
+| 32 | `d12_pdim32` | `-0.0099` | `+0.0010` | `0.047881` | `293.0` | `2.47` |
+| 32 | `d16_pdim24` | `-0.0133` | `+0.0010` | `0.048395` | `296.0` | `2.47` |
+| 16 | `d16_pdim16` | `-0.0307` | `-0.0014` | `0.042484` | `206.9` | `2.31` |
+
+The next read-only PostgreSQL target is:
+
+```text
+impact_head_size = 32
+active_dims = 12
+postings_per_dim = 32
+```
+
+This row is the current best efficiency/quality tradeoff: average R@100 falls
+by about one point versus full exact SAE, while MRR@20 is slightly higher and
+candidate docs fall from about `378` to about `293` compared with the
+conservative `d16_pdim32` row. Keep `d16_pdim32` as the fallback if later
+domain workloads need the extra recall margin.
+
+Implementation and diagnostics:
+
+```text
+scripts/research_sae_v4_quality_cost_sweep.py
+sae-block-max-phase411-v4-quality-cost-sweep-report.md
+```
+
 ### Phase 5: Mutable policy integration
 
 Only after the read-only surface, opened-doc selectivity, and
