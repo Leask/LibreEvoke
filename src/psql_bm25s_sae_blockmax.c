@@ -15,6 +15,7 @@
 #define SBMX_MAGIC "SBMXP001"
 #define SBMX_MAGIC_LEN 8
 #define SBMX_GENERATION_MAGIC "SBMXG001"
+#define SBMX_PACKED_GENERATION_MAGIC "SBMXM001"
 #define SBMX_VERSION 1u
 #define SBMX_RESULT_COLS 14
 #define SBMX_GENERATION_RESULT_COLS 12
@@ -178,6 +179,20 @@ sae_read_bytes(SaeCursor *cursor, Size size)
 }
 
 static uint32
+sae_read_u8(SaeCursor *cursor)
+{
+    return (uint32) *sae_read_bytes(cursor, sizeof(uint8));
+}
+
+static uint32
+sae_read_u16(SaeCursor *cursor)
+{
+    const uint8 *bytes = sae_read_bytes(cursor, sizeof(uint16));
+
+    return ((uint32) bytes[0]) | ((uint32) bytes[1] << 8);
+}
+
+static uint32
 sae_read_u32(SaeCursor *cursor)
 {
     const uint8 *bytes = sae_read_bytes(cursor, sizeof(uint32));
@@ -230,6 +245,27 @@ sae_read_string(SaeCursor *cursor)
     }
     value[length] = '\0';
     return value;
+}
+
+static void
+sae_skip_string(SaeCursor *cursor)
+{
+    uint32 length = sae_read_u32(cursor);
+
+    (void) sae_read_bytes(cursor, length);
+}
+
+static uint32
+sae_count_bits(uint32 value)
+{
+    uint32 count = 0;
+
+    while (value != 0u)
+    {
+        count += value & 1u;
+        value >>= 1u;
+    }
+    return count;
 }
 
 static void
@@ -570,6 +606,239 @@ sae_load_payload(bytea *raw_payload)
 }
 
 static SaePayload *
+sae_load_packed_generation_after_magic(SaeCursor *cursor)
+{
+    SaePayload *payload = palloc0(sizeof(*payload));
+    uint32 version = sae_read_u32(cursor);
+    uint32 micro_block_size;
+    uint32 query_count;
+    uint32 *entry_starts;
+    uint32 *entry_counts;
+    uint32 *posting_starts;
+    uint8 *entry_masks;
+    float4 *impact_values;
+    uint32 impact_cursor = 0;
+    uint32 posting_ord = 0;
+
+    if (version != SBMX_VERSION)
+    {
+        sae_payload_error("unsupported packed generation version");
+    }
+    payload->top_k = sae_read_u32(cursor);
+    micro_block_size = sae_read_u32(cursor);
+    payload->doc_count = sae_read_u32(cursor);
+    payload->block_count = sae_read_u32(cursor);
+    payload->dimension_count = sae_read_u32(cursor);
+    payload->block_entry_count = sae_read_u32(cursor);
+    payload->posting_count = sae_read_u32(cursor);
+    payload->query_dim_count = sae_read_u32(cursor);
+    query_count = sae_read_u32(cursor);
+    payload->expected_count = sae_read_u32(cursor);
+    payload->max_global_dim_id = sae_read_u32(cursor);
+    if (micro_block_size == 0u || micro_block_size > 8u)
+    {
+        sae_payload_error("unsupported packed micro-block size");
+    }
+
+    payload->docs = palloc0((Size) payload->doc_count * sizeof(*payload->docs));
+    for (uint32 i = 0; i < payload->doc_count; i++)
+    {
+        uint32 doc_ord = sae_read_u32(cursor);
+
+        if (doc_ord >= payload->doc_count)
+        {
+            sae_payload_error("packed generation doc_ord out of range");
+        }
+        payload->docs[doc_ord].doc_ord = doc_ord;
+        payload->docs[doc_ord].block_id = sae_read_u32(cursor);
+        payload->docs[doc_ord].tie_ord = sae_read_u32(cursor);
+        if (payload->docs[doc_ord].block_id >= payload->block_count)
+        {
+            sae_payload_error("packed generation doc block_id out of range");
+        }
+    }
+
+    payload->blocks = palloc0(
+        (Size) payload->block_count * sizeof(*payload->blocks));
+    for (uint32 block_id = 0; block_id < payload->block_count; block_id++)
+    {
+        uint32 first_doc_ord = block_id * micro_block_size;
+        uint32 doc_count = 0;
+
+        if (first_doc_ord < payload->doc_count)
+        {
+            uint32 remaining = payload->doc_count - first_doc_ord;
+
+            doc_count = remaining < micro_block_size
+                ? remaining
+                : micro_block_size;
+        }
+        payload->blocks[block_id].block_id = block_id;
+        payload->blocks[block_id].first_doc_ord = first_doc_ord;
+        payload->blocks[block_id].doc_count = doc_count;
+    }
+
+    payload->dimensions = palloc0(
+        (Size) payload->dimension_count * sizeof(*payload->dimensions));
+    entry_starts = palloc0((Size) payload->dimension_count * sizeof(uint32));
+    entry_counts = palloc0((Size) payload->dimension_count * sizeof(uint32));
+    posting_starts = palloc0((Size) payload->dimension_count * sizeof(uint32));
+    for (uint32 i = 0; i < payload->dimension_count; i++)
+    {
+        SaeDimensionRow *row = &payload->dimensions[i];
+
+        row->global_dim_id = sae_read_u32(cursor);
+        entry_starts[i] = sae_read_u32(cursor);
+        entry_counts[i] = sae_read_u32(cursor);
+        posting_starts[i] = sae_read_u32(cursor);
+        row->block_entry_count = entry_counts[i];
+        if (row->global_dim_id > payload->max_global_dim_id)
+        {
+            sae_payload_error("packed dimension id out of range");
+        }
+        if (entry_starts[i] + entry_counts[i] > payload->block_entry_count)
+        {
+            sae_payload_error("packed dimension entry range out of bounds");
+        }
+    }
+
+    payload->block_entries = palloc0(
+        (Size) payload->block_entry_count * sizeof(*payload->block_entries));
+    entry_masks = palloc0((Size) payload->block_entry_count * sizeof(uint8));
+    for (uint32 d = 0; d < payload->dimension_count; d++)
+    {
+        uint32 previous_block = 0;
+
+        if (posting_starts[d] != impact_cursor)
+        {
+            sae_payload_error("packed posting_start does not match stream");
+        }
+        for (uint32 i = 0; i < entry_counts[d]; i++)
+        {
+            uint32 entry_index = entry_starts[d] + i;
+            uint32 block_delta = sae_read_u16(cursor);
+            uint32 doc_mask = sae_read_u8(cursor);
+            uint32 posting_count = sae_read_u8(cursor);
+            SaeBlockEntry *entry = &payload->block_entries[entry_index];
+
+            entry->global_dim_id = payload->dimensions[d].global_dim_id;
+            entry->block_id = i == 0u
+                ? block_delta
+                : previous_block + block_delta;
+            entry->posting_start = impact_cursor;
+            entry->posting_count = posting_count;
+            entry_masks[entry_index] = (uint8) doc_mask;
+            if (entry->block_id >= payload->block_count)
+            {
+                sae_payload_error("packed entry block_id out of range");
+            }
+            if (sae_count_bits(doc_mask) != posting_count)
+            {
+                sae_payload_error("packed doc mask count mismatch");
+            }
+            if (impact_cursor + posting_count > payload->posting_count)
+            {
+                sae_payload_error("packed entry impact slice out of range");
+            }
+            impact_cursor += posting_count;
+            previous_block = entry->block_id;
+        }
+    }
+    if (impact_cursor != payload->posting_count)
+    {
+        sae_payload_error("packed entry stream does not cover all postings");
+    }
+
+    impact_values = palloc0((Size) payload->posting_count * sizeof(float4));
+    for (uint32 i = 0; i < payload->posting_count; i++)
+    {
+        impact_values[i] = sae_read_f32(cursor);
+    }
+    payload->postings = palloc0(
+        (Size) payload->posting_count * sizeof(*payload->postings));
+    for (uint32 i = 0; i < payload->block_entry_count; i++)
+    {
+        SaeBlockEntry *entry = &payload->block_entries[i];
+
+        entry->max_impact = 0.0f;
+        for (uint32 local = 0; local < micro_block_size; local++)
+        {
+            uint32 bit = 1u << local;
+            SaePostingRow *posting;
+            float4 impact;
+            uint32 doc_ord;
+
+            if ((entry_masks[i] & bit) == 0u)
+            {
+                continue;
+            }
+            if (posting_ord >= payload->posting_count)
+            {
+                sae_payload_error("packed impact stream overrun");
+            }
+            doc_ord = entry->block_id * micro_block_size + local;
+            if (doc_ord >= payload->doc_count)
+            {
+                sae_payload_error("packed posting doc_ord out of range");
+            }
+            impact = impact_values[posting_ord];
+            posting = &payload->postings[posting_ord];
+            posting->global_dim_id = entry->global_dim_id;
+            posting->block_id = entry->block_id;
+            posting->doc_ord = doc_ord;
+            posting->impact = impact;
+            posting->posting_ord = posting_ord;
+            if (impact > entry->max_impact)
+            {
+                entry->max_impact = impact;
+            }
+            posting_ord++;
+        }
+    }
+    if (posting_ord != payload->posting_count)
+    {
+        sae_payload_error("packed impact stream underrun");
+    }
+
+    /*
+     * Research SBMXM001 payloads may append query/expected rows for the
+     * standalone C parity harness. The PostgreSQL generation path ignores that
+     * section because query dimensions are supplied at runtime.
+     */
+    for (uint32 i = 0; i < query_count; i++)
+    {
+        uint32 dim_count;
+        uint32 expected_count;
+
+        sae_skip_string(cursor);
+        dim_count = sae_read_u32(cursor);
+        expected_count = sae_read_u32(cursor);
+        for (uint32 j = 0; j < dim_count; j++)
+        {
+            (void) sae_read_u32(cursor);
+            (void) sae_read_u32(cursor);
+        }
+        for (uint32 j = 0; j < expected_count; j++)
+        {
+            (void) sae_read_u32(cursor);
+            (void) sae_read_u32(cursor);
+        }
+    }
+    if (cursor->pos != cursor->len)
+    {
+        sae_payload_error("packed generation has trailing bytes");
+    }
+
+    pfree(impact_values);
+    pfree(entry_masks);
+    pfree(posting_starts);
+    pfree(entry_counts);
+    pfree(entry_starts);
+    sae_build_lookup_ranges(payload);
+    return payload;
+}
+
+static SaePayload *
 sae_load_generation(bytea *raw_generation)
 {
     SaeCursor cursor;
@@ -581,6 +850,10 @@ sae_load_generation(bytea *raw_generation)
     cursor.len = VARSIZE_ANY_EXHDR(raw_generation);
     cursor.pos = 0;
     magic = sae_read_bytes(&cursor, SBMX_MAGIC_LEN);
+    if (memcmp(magic, SBMX_PACKED_GENERATION_MAGIC, SBMX_MAGIC_LEN) == 0)
+    {
+        return sae_load_packed_generation_after_magic(&cursor);
+    }
     if (memcmp(magic, SBMX_GENERATION_MAGIC, SBMX_MAGIC_LEN) != 0)
     {
         sae_payload_error("bad generation magic");
@@ -591,6 +864,7 @@ sae_load_generation(bytea *raw_generation)
         sae_payload_error("unsupported generation version");
     }
 
+    payload = palloc0(sizeof(*payload));
     payload->doc_count = sae_read_u32(&cursor);
     payload->block_count = sae_read_u32(&cursor);
     payload->block_entry_count = sae_read_u32(&cursor);

@@ -710,6 +710,51 @@ This gives the next concrete implementation target: a read-only packed
 micro-block reader with exact float32 impacts and the same SQL
 TID/score/diagnostics contract.
 
+Phase 3.4 implements that packed reader and PostgreSQL generation dispatch:
+
+```text
+scripts/research_sae_block_max_export_packed_microblock.py
+tests/research_sae_packed_microblock_reader.c
+scripts/test_research_sae_packed_microblock_reader.py
+scripts/test_research_sae_packed_microblock_pg_generation.py
+scripts/research_sae_packed_microblock_benchmark.py
+sae-block-max-phase34-packed-reader-report.md
+```
+
+The packed `SBMXM001` generation uses:
+
+```text
+doc table: doc_ord, block_id, tie_ord
+dimension directory: global_dim_id, entry range, posting start
+micro-block entry: uint16 block_delta, uint8 doc_mask, uint8 posting_count
+impact stream: float32 impact per posting
+```
+
+On the five prepared benchmark slices it remains exact (`500/500` queries)
+and stores the generation at about `8.0-8.15 bytes/posting`. The same
+`psql_bm25s_sae_block_max_query_generation(...)` function now accepts both the
+older `SBMXG001` compact generation and the new `SBMXM001` packed generation,
+so query dimensions and weights still arrive at runtime.
+
+The current packed reader deliberately decodes into a normal in-memory
+block-entry table. This validates the disk/shared-generation shape but does
+not yet solve the resident-memory shape.
+
+The first Phase 3.5 traversal improvement is also implemented in the
+standalone packed reader. It builds a per-query opened-block plan:
+
+```text
+while building block bounds:
+    append matched entry reference to a per-block query plan
+when opening a block:
+    score the already collected entry references
+```
+
+This preserves exactness while reducing standalone reader binary lookup steps
+to zero on the five benchmark slices. The next implementation step is to port
+the same per-block query plan into the PostgreSQL generation path, then
+compress the resident decode closer to the packed generation bytes.
+
 ### Phase 4: Mutable policy integration
 
 Add:

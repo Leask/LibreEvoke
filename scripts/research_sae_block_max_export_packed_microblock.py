@@ -1,0 +1,365 @@
+#!/usr/bin/env python3
+
+from __future__ import annotations
+
+import argparse
+import struct
+from pathlib import Path
+from typing import BinaryIO, NamedTuple
+
+from research_sae_block_max_sql_sidecar import build_artifact
+from research_sae_common import (
+    load_embedding_records,
+    load_latent_records,
+    write_json,
+)
+
+
+MAGIC = b'SBMXM001'
+VERSION = 1
+MAX_MICRO_BLOCK_SIZE = 8
+
+
+class PackedDimension(NamedTuple):
+    global_dim_id: int
+    entry_start: int
+    entry_count: int
+    posting_start: int
+
+
+class PackedEntry(NamedTuple):
+    block_delta: int
+    doc_mask: int
+    posting_count: int
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description='Export an exact packed SAE micro-block test payload.',
+    )
+    parser.add_argument('--run-id', default='default')
+    parser.add_argument('--documents', type=Path, required=True)
+    parser.add_argument('--queries', type=Path, required=True)
+    parser.add_argument('--doc-latents', type=Path, required=True)
+    parser.add_argument('--query-latents', type=Path, required=True)
+    parser.add_argument('--payload', type=Path, required=True)
+    parser.add_argument('--summary', type=Path, required=True)
+    parser.add_argument('--score-mode', default='normalized_idf_dot')
+    parser.add_argument('--top-k', type=int, default=100)
+    parser.add_argument('--layout', default='sae_tree')
+    parser.add_argument('--micro-block-size', type=int, default=2)
+    parser.add_argument('--query-active-dims', type=int, default=0)
+    parser.add_argument('--sae-query-max-df-ratio', type=float, default=1.0)
+    parser.add_argument('--signature-dims', type=int, default=4)
+    parser.add_argument('--simhash-bits', type=int, default=16)
+    parser.add_argument('--tree-min-balance', type=float, default=0.05)
+    parser.add_argument('--seed', type=int, default=37)
+    return parser.parse_args()
+
+
+def write_u32(handle: BinaryIO, value: int) -> None:
+    handle.write(struct.pack('<I', value))
+
+
+def write_f32(handle: BinaryIO, value: float) -> None:
+    handle.write(struct.pack('<f', value))
+
+
+def write_string(handle: BinaryIO, value: str) -> None:
+    data = value.encode('utf-8')
+    write_u32(handle, len(data))
+    handle.write(data)
+
+
+def query_dimensions_by_id(artifact) -> dict[str, list[tuple[int, float]]]:
+    by_id: dict[str, list[tuple[int, float]]] = {}
+    for _run_id, query_id, global_dim_id, query_weight in (
+        artifact.query_dimensions
+    ):
+        by_id.setdefault(query_id, []).append((global_dim_id, query_weight))
+    return {
+        query_id: sorted(rows)
+        for query_id, rows in by_id.items()
+    }
+
+
+def expected_doc_ords_by_query(artifact) -> dict[str, list[int]]:
+    doc_id_to_ord = {
+        document_id: doc_ord
+        for _run_id, doc_ord, _doc_index, document_id, _block_id in (
+            artifact.doc_table
+        )
+    }
+    return {
+        query_id: [
+            doc_id_to_ord[document_id]
+            for document_id, _score in rows
+        ]
+        for query_id, rows in artifact.expected_rankings.items()
+    }
+
+
+def pack_dimensions_and_entries(
+    *,
+    artifact,
+    micro_block_size: int,
+) -> tuple[list[PackedDimension], list[PackedEntry], list[float]]:
+    entries_by_dim: dict[int, list[tuple[int, list[tuple[int, float]]]]] = {}
+    for row in artifact.dimension_block_entries:
+        (
+            _run_id,
+            global_dim_id,
+            block_id,
+            _max_impact,
+            posting_start,
+            posting_count,
+        ) = row
+        postings = artifact.impact_postings[
+            posting_start:posting_start + posting_count
+        ]
+        local_rows: list[tuple[int, float]] = []
+        for posting in postings:
+            (
+                _posting_run_id,
+                posting_global_dim_id,
+                posting_block_id,
+                doc_ord,
+                impact,
+                _posting_ord,
+            ) = posting
+            if posting_global_dim_id != global_dim_id:
+                raise ValueError('posting dimension does not match entry')
+            if posting_block_id != block_id:
+                raise ValueError('posting block does not match entry')
+            local_doc_ord = doc_ord - (block_id * micro_block_size)
+            if local_doc_ord < 0 or local_doc_ord >= micro_block_size:
+                raise ValueError('posting falls outside its micro-block')
+            local_rows.append((local_doc_ord, impact))
+        entries_by_dim.setdefault(global_dim_id, []).append(
+            (block_id, sorted(local_rows))
+        )
+
+    dimensions: list[PackedDimension] = []
+    packed_entries: list[PackedEntry] = []
+    packed_impacts: list[float] = []
+    for dimension in artifact.dimension_dictionary:
+        (
+            _run_id,
+            global_dim_id,
+            _source,
+            _source_dim_id,
+            _dim_key,
+            _doc_freq,
+            _posting_count,
+            _block_entry_count,
+        ) = dimension
+        rows = sorted(entries_by_dim.get(global_dim_id, []))
+        entry_start = len(packed_entries)
+        posting_start = len(packed_impacts)
+        previous_block = 0
+        for entry_index, (block_id, local_rows) in enumerate(rows):
+            delta = block_id if entry_index == 0 else block_id - previous_block
+            if delta < 0 or delta > 0xffff:
+                raise ValueError('micro-block delta does not fit uint16')
+            if len(local_rows) > 0xff:
+                raise ValueError('micro-block posting count does not fit uint8')
+            doc_mask = 0
+            for local_doc_ord, impact in local_rows:
+                doc_mask |= 1 << local_doc_ord
+                packed_impacts.append(impact)
+            packed_entries.append(
+                PackedEntry(
+                    block_delta=delta,
+                    doc_mask=doc_mask,
+                    posting_count=len(local_rows),
+                )
+            )
+            previous_block = block_id
+        dimensions.append(
+            PackedDimension(
+                global_dim_id=global_dim_id,
+                entry_start=entry_start,
+                entry_count=len(rows),
+                posting_start=posting_start,
+            )
+        )
+    return dimensions, packed_entries, packed_impacts
+
+
+def write_packed_payload(
+    *,
+    payload_path: Path,
+    artifact,
+    top_k: int,
+    micro_block_size: int,
+) -> dict[str, int]:
+    dimensions, entries, impacts = pack_dimensions_and_entries(
+        artifact=artifact,
+        micro_block_size=micro_block_size,
+    )
+    doc_id_to_ord = {
+        document_id: doc_ord
+        for _run_id, doc_ord, _doc_index, document_id, _block_id in (
+            artifact.doc_table
+        )
+    }
+    tie_ord_by_document_id = {
+        document_id: tie_ord
+        for tie_ord, document_id in enumerate(
+            sorted(row[3] for row in artifact.doc_table)
+        )
+    }
+    expected_count = sum(
+        len(rows)
+        for rows in artifact.expected_rankings.values()
+    )
+    max_global_dim_id = max(
+        [0]
+        + [dimension.global_dim_id for dimension in dimensions]
+    )
+    dims_by_query = query_dimensions_by_id(artifact)
+
+    payload_path.parent.mkdir(parents=True, exist_ok=True)
+    with payload_path.open('wb') as handle:
+        handle.write(MAGIC)
+        for value in [
+            VERSION,
+            top_k,
+            micro_block_size,
+            len(artifact.doc_table),
+            len(artifact.block_directory),
+            len(dimensions),
+            len(entries),
+            len(impacts),
+            len(artifact.query_dimensions),
+            len(artifact.query_latents),
+            expected_count,
+            max_global_dim_id,
+        ]:
+            write_u32(handle, value)
+
+        for _run_id, doc_ord, _doc_index, document_id, block_id in (
+            artifact.doc_table
+        ):
+            write_u32(handle, doc_ord)
+            write_u32(handle, block_id)
+            write_u32(handle, tie_ord_by_document_id[document_id])
+
+        for dimension in dimensions:
+            write_u32(handle, dimension.global_dim_id)
+            write_u32(handle, dimension.entry_start)
+            write_u32(handle, dimension.entry_count)
+            write_u32(handle, dimension.posting_start)
+
+        for entry in entries:
+            handle.write(
+                struct.pack(
+                    '<HBB',
+                    entry.block_delta,
+                    entry.doc_mask,
+                    entry.posting_count,
+                )
+            )
+
+        for impact in impacts:
+            write_f32(handle, impact)
+
+        for query in artifact.query_latents:
+            dims = dims_by_query.get(query.record_id, [])
+            expected = artifact.expected_rankings.get(query.record_id, [])
+            write_string(handle, query.record_id)
+            write_u32(handle, len(dims))
+            write_u32(handle, len(expected))
+            for global_dim_id, query_weight in dims:
+                write_u32(handle, global_dim_id)
+                write_f32(handle, query_weight)
+            for document_id, score in expected:
+                write_u32(handle, doc_id_to_ord[document_id])
+                write_f32(handle, score)
+
+    header_bytes = len(MAGIC) + (12 * 4)
+    generation_bytes = (
+        header_bytes
+        + len(artifact.doc_table) * 12
+        + len(dimensions) * 16
+        + len(entries) * 4
+        + len(impacts) * 4
+    )
+    return {
+        'payload_bytes': payload_path.stat().st_size,
+        'generation_bytes': generation_bytes,
+        'query_harness_bytes': payload_path.stat().st_size - generation_bytes,
+        'dimensions': len(dimensions),
+        'entries': len(entries),
+        'impacts': len(impacts),
+        'max_global_dim_id': max_global_dim_id,
+    }
+
+
+def main() -> int:
+    args = parse_args()
+    if args.micro_block_size <= 0:
+        raise ValueError('--micro-block-size must be positive.')
+    if args.micro_block_size > MAX_MICRO_BLOCK_SIZE:
+        raise ValueError('--micro-block-size must be <= 8 for doc-mask v1.')
+    if args.query_active_dims < 0:
+        raise ValueError('--query-active-dims must be non-negative.')
+    if not 0.0 < args.sae_query_max_df_ratio <= 1.0:
+        raise ValueError('--sae-query-max-df-ratio must be in (0, 1].')
+
+    documents = load_embedding_records(args.documents)
+    queries = load_embedding_records(args.queries)
+    doc_latents = load_latent_records(args.doc_latents)
+    query_latents = load_latent_records(args.query_latents)
+    artifact = build_artifact(
+        run_id=args.run_id,
+        documents=documents,
+        queries=queries,
+        doc_latents=doc_latents,
+        query_latents=query_latents,
+        score_mode=args.score_mode,
+        layout_name=args.layout,
+        block_size=args.micro_block_size,
+        query_active_dims=args.query_active_dims,
+        sae_query_max_df_ratio=args.sae_query_max_df_ratio,
+        signature_dims=args.signature_dims,
+        simhash_bits=args.simhash_bits,
+        tree_min_balance=args.tree_min_balance,
+        seed=args.seed,
+        top_k=args.top_k,
+    )
+    packed = write_packed_payload(
+        payload_path=args.payload,
+        artifact=artifact,
+        top_k=args.top_k,
+        micro_block_size=args.micro_block_size,
+    )
+    write_json(
+        args.summary,
+        {
+            'payload': str(args.payload),
+            'top_k': args.top_k,
+            'micro_block_size': args.micro_block_size,
+            'index': artifact.stats,
+            'queries': len(artifact.query_latents),
+            'expected_rows': sum(
+                len(rows)
+                for rows in artifact.expected_rankings.values()
+            ),
+            'packed': packed,
+            'query_dimensions': {
+                query_id: [
+                    {'global_dim_id': dim, 'query_weight': weight}
+                    for dim, weight in rows
+                ]
+                for query_id, rows in query_dimensions_by_id(artifact).items()
+            },
+            'expected_doc_ords': expected_doc_ords_by_query(artifact),
+        },
+    )
+    print(f'wrote packed SAE micro-block payload -> {args.payload}')
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
