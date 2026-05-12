@@ -594,6 +594,18 @@ scripts/research_sae_block_max_phase25_benchmark.py
 sae-block-max-phase25-report.md
 ```
 
+Phase 2.6 repeated the same path on prepared real benchmark artifacts and
+added memory/lookup diagnostics:
+
+```text
+scripts/research_sae_block_max_phase26_real_benchmark.py
+sae-block-max-phase26-real-benchmark-report.md
+```
+
+The Phase 3 scope should therefore be read-only: port the resident payload and
+query function first, while keeping mutable maintenance and delta overlay out
+of scope.
+
 ### Phase 3: Read-only native payload
 
 Add a manual/read-only PostgreSQL index payload:

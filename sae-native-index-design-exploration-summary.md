@@ -361,6 +361,17 @@ The C reader now indexes `global_dim_id -> block_entry_range`, builds touched
 blocks from query-dimension ranges, and scores opened blocks through posting
 slices instead of full scans.
 
+Phase 2.6 real-artifact validation is recorded in:
+
+```text
+scripts/research_sae_block_max_phase26_real_benchmark.py
+sae-block-max-phase26-real-benchmark-report.md
+```
+
+The result supports a read-only PostgreSQL Phase 3, but only as a diagnostic
+prototype: exactness and C lookup mechanics are solid, while current SAE block
+bounds still open most documents on the real benchmark artifacts.
+
 ### Phase 3: PostgreSQL Read-Only Payload
 
 Add a new read-only sparse-impact payload family and SQL function that returns

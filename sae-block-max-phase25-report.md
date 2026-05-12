@@ -125,3 +125,9 @@ real benchmark payload
 After that, Phase 3 should introduce a read-only PostgreSQL payload that reuses
 the C traversal logic and adds PostgreSQL memory-context and TID return
 plumbing.
+
+This real-artifact step is now recorded in:
+
+```text
+sae-block-max-phase26-real-benchmark-report.md
+```

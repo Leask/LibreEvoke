@@ -116,6 +116,9 @@ typedef struct QueryTrace
     uint32_t opened_blocks;
     uint32_t opened_docs;
     uint32_t scored_docs;
+    uint64_t block_entry_visits;
+    uint64_t block_entry_binary_steps;
+    uint64_t posting_slice_hits;
     uint64_t decoded_postings;
 } QueryTrace;
 
@@ -262,6 +265,33 @@ static void build_lookup_ranges(Payload *payload)
             die("block entry posting slice out of range");
         }
     }
+}
+
+static uint64_t payload_memory_bytes(const Payload *payload)
+{
+    uint64_t total = 0;
+
+    total += (uint64_t)payload->doc_count * sizeof(*payload->docs);
+    total += (uint64_t)payload->block_count * sizeof(*payload->blocks);
+    total += (uint64_t)payload->dimension_count * sizeof(*payload->dimensions);
+    total += (uint64_t)payload->block_entry_count
+        * sizeof(*payload->block_entries);
+    total += (uint64_t)payload->posting_count * sizeof(*payload->postings);
+    total += (uint64_t)payload->query_count * sizeof(*payload->queries);
+    total += ((uint64_t)payload->max_global_dim_id + 1u)
+        * sizeof(*payload->block_entry_ranges);
+    for (uint32_t i = 0; i < payload->doc_count; i++)
+    {
+        total += strlen(payload->docs[i].document_id) + 1u;
+    }
+    for (uint32_t i = 0; i < payload->query_count; i++)
+    {
+        const QueryRow *query = &payload->queries[i];
+        total += strlen(query->query_id) + 1u;
+        total += (uint64_t)query->dim_count * sizeof(*query->dims);
+        total += (uint64_t)query->expected_count * sizeof(*query->expected);
+    }
+    return total;
 }
 
 static int compare_block_bound(const void *left_ptr, const void *right_ptr)
@@ -444,7 +474,8 @@ static void load_payload(const char *path, Payload *payload)
 static const BlockEntry *find_block_entry(
     const Payload *payload,
     uint32_t global_dim_id,
-    uint32_t block_id)
+    uint32_t block_id,
+    uint64_t *binary_steps)
 {
     const Range *range;
     uint32_t left;
@@ -461,6 +492,7 @@ static const BlockEntry *find_block_entry(
     {
         uint32_t mid = left + ((right - left) / 2u);
         const BlockEntry *entry = &payload->block_entries[mid];
+        (*binary_steps)++;
         if (entry->block_id < block_id)
         {
             left = mid + 1u;
@@ -484,7 +516,8 @@ static const BlockEntry *find_block_entry(
 static uint32_t build_block_bounds(
     const Payload *payload,
     const QueryRow *query,
-    BlockBound *bounds)
+    BlockBound *bounds,
+    QueryTrace *trace)
 {
     double *upper_by_block = xcalloc(
         payload->block_count,
@@ -503,6 +536,7 @@ static uint32_t build_block_bounds(
             continue;
         }
         range = &payload->block_entry_ranges[dim];
+        trace->block_entry_visits += range->count;
         for (uint32_t i = 0; i < range->count; i++)
         {
             const BlockEntry *entry = &payload->block_entries[range->start + i];
@@ -527,38 +561,6 @@ static uint32_t build_block_bounds(
     return bound_count;
 }
 
-static double kth_score(
-    const Payload *payload,
-    const double *scores,
-    const uint8_t *seen,
-    uint32_t seen_count,
-    uint32_t top_k)
-{
-    ScoreRow *rows;
-    double value;
-
-    if (seen_count < top_k || top_k == 0u)
-    {
-        return -INFINITY;
-    }
-    rows = xcalloc(seen_count, sizeof(*rows));
-    uint32_t out = 0;
-    for (uint32_t doc_ord = 0; doc_ord < payload->doc_count; doc_ord++)
-    {
-        if (seen[doc_ord])
-        {
-            rows[out].doc_ord = doc_ord;
-            rows[out].score = scores[doc_ord];
-            out++;
-        }
-    }
-    g_sort_payload = payload;
-    qsort(rows, seen_count, sizeof(*rows), compare_score_row);
-    value = rows[top_k - 1u].score;
-    free(rows);
-    return value;
-}
-
 static void score_block(
     const Payload *payload,
     const QueryRow *query,
@@ -566,18 +568,23 @@ static void score_block(
     double *scores,
     uint8_t *seen,
     uint32_t *seen_count,
-    uint64_t *decoded_postings)
+    QueryTrace *trace)
 {
     for (uint32_t q = 0; q < query->dim_count; q++)
     {
         uint32_t dim = query->dims[q].global_dim_id;
         double weight = (double)query->dims[q].query_weight;
-        const BlockEntry *entry = find_block_entry(payload, dim, block_id);
+        const BlockEntry *entry = find_block_entry(
+            payload,
+            dim,
+            block_id,
+            &trace->block_entry_binary_steps);
 
         if (entry == NULL)
         {
             continue;
         }
+        trace->posting_slice_hits++;
         for (uint32_t i = 0; i < entry->posting_count; i++)
         {
             uint64_t posting_index = entry->posting_start + i;
@@ -593,13 +600,106 @@ static void score_block(
             {
                 die("posting doc_ord out of range");
             }
-            (*decoded_postings)++;
+            trace->decoded_postings++;
             scores[posting->doc_ord] += weight * (double)posting->impact;
             if (!seen[posting->doc_ord] && scores[posting->doc_ord] > 0.0)
             {
                 seen[posting->doc_ord] = 1u;
                 (*seen_count)++;
             }
+        }
+    }
+}
+
+static uint32_t find_worst_topk_index(
+    const Payload *payload,
+    const ScoreRow *top_rows,
+    uint32_t top_count)
+{
+    uint32_t worst = 0;
+
+    for (uint32_t i = 1; i < top_count; i++)
+    {
+        if (compare_score_row_with_docs(&top_rows[i], &top_rows[worst], payload) > 0)
+        {
+            worst = i;
+        }
+    }
+    return worst;
+}
+
+static double current_threshold(
+    const Payload *payload,
+    const ScoreRow *top_rows,
+    uint32_t top_count,
+    uint32_t top_k)
+{
+    if (top_k == 0u || top_count < top_k)
+    {
+        return -INFINITY;
+    }
+    return top_rows[
+        find_worst_topk_index(payload, top_rows, top_count)
+    ].score;
+}
+
+static void consider_topk_row(
+    const Payload *payload,
+    ScoreRow *top_rows,
+    uint32_t *top_count,
+    uint32_t top_k,
+    uint32_t doc_ord,
+    double score)
+{
+    ScoreRow candidate;
+    uint32_t worst;
+
+    if (top_k == 0u || score <= 0.0)
+    {
+        return;
+    }
+    candidate.doc_ord = doc_ord;
+    candidate.score = score;
+    if (*top_count < top_k)
+    {
+        top_rows[*top_count] = candidate;
+        (*top_count)++;
+        return;
+    }
+    worst = find_worst_topk_index(payload, top_rows, *top_count);
+    if (compare_score_row_with_docs(&candidate, &top_rows[worst], payload) < 0)
+    {
+        top_rows[worst] = candidate;
+    }
+}
+
+static void update_topk_from_block(
+    const Payload *payload,
+    uint32_t block_id,
+    const double *scores,
+    const uint8_t *seen,
+    ScoreRow *top_rows,
+    uint32_t *top_count,
+    uint32_t top_k)
+{
+    const BlockRow *block = &payload->blocks[block_id];
+    uint32_t end = block->first_doc_ord + block->doc_count;
+
+    if (end > payload->doc_count)
+    {
+        die("block document range out of bounds");
+    }
+    for (uint32_t doc_ord = block->first_doc_ord; doc_ord < end; doc_ord++)
+    {
+        if (seen[doc_ord])
+        {
+            consider_topk_row(
+                payload,
+                top_rows,
+                top_count,
+                top_k,
+                doc_ord,
+                scores[doc_ord]);
         }
     }
 }
@@ -632,26 +732,27 @@ static int run_query(
     QueryTrace *trace)
 {
     BlockBound *bounds = xcalloc(payload->block_count, sizeof(*bounds));
+    ScoreRow *top_rows = xcalloc(payload->top_k, sizeof(*top_rows));
     double *scores = xcalloc(payload->doc_count, sizeof(*scores));
     uint8_t *seen = xcalloc(payload->doc_count, sizeof(*seen));
     uint32_t bound_count = 0;
     uint32_t seen_count = 0;
+    uint32_t top_count = 0;
     uint32_t top_k = payload->top_k;
     int ok = 1;
 
     memset(trace, 0, sizeof(*trace));
     trace->query_terms = query->dim_count;
-    bound_count = build_block_bounds(payload, query, bounds);
+    bound_count = build_block_bounds(payload, query, bounds, trace);
     qsort(bounds, bound_count, sizeof(*bounds), compare_block_bound);
     trace->positive_blocks = bound_count;
 
     for (uint32_t i = 0; i < bound_count; i++)
     {
-        double threshold = kth_score(
+        double threshold = current_threshold(
             payload,
-            scores,
-            seen,
-            seen_count,
+            top_rows,
+            top_count,
             top_k);
         if (seen_count >= top_k && bounds[i].upper_bound <= threshold)
         {
@@ -670,7 +771,15 @@ static int run_query(
             scores,
             seen,
             &seen_count,
-            &trace->decoded_postings);
+            trace);
+        update_topk_from_block(
+            payload,
+            bounds[i].block_id,
+            scores,
+            seen,
+            top_rows,
+            &top_count,
+            top_k);
     }
     trace->scored_docs = seen_count;
 
@@ -712,6 +821,7 @@ static int run_query(
     free(rows);
     free(seen);
     free(scores);
+    free(top_rows);
     free(bounds);
     return ok;
 }
@@ -745,6 +855,9 @@ int main(int argc, char **argv)
     uint64_t opened_blocks = 0;
     uint64_t opened_docs = 0;
     uint64_t scored_docs = 0;
+    uint64_t block_entry_visits = 0;
+    uint64_t block_entry_binary_steps = 0;
+    uint64_t posting_slice_hits = 0;
     uint64_t decoded_postings = 0;
 
     if (argc != 2)
@@ -765,16 +878,31 @@ int main(int argc, char **argv)
         opened_blocks += trace.opened_blocks;
         opened_docs += trace.opened_docs;
         scored_docs += trace.scored_docs;
+        block_entry_visits += trace.block_entry_visits;
+        block_entry_binary_steps += trace.block_entry_binary_steps;
+        posting_slice_hits += trace.posting_slice_hits;
         decoded_postings += trace.decoded_postings;
     }
 
     printf("queries=%u exact_matches=%u\n", payload.query_count, exact_matches);
+    printf("memory_bytes=%llu\n",
+        (unsigned long long)payload_memory_bytes(&payload));
+    printf("block_entries=%u postings=%u max_global_dim_id=%u\n",
+        payload.block_entry_count,
+        payload.posting_count,
+        payload.max_global_dim_id);
     if (payload.query_count > 0u)
     {
         double denom = (double)payload.query_count;
         printf("mean_opened_blocks=%.2f\n", (double)opened_blocks / denom);
         printf("mean_opened_docs=%.2f\n", (double)opened_docs / denom);
         printf("mean_scored_docs=%.2f\n", (double)scored_docs / denom);
+        printf("mean_block_entry_visits=%.2f\n",
+            (double)block_entry_visits / denom);
+        printf("mean_block_entry_binary_steps=%.2f\n",
+            (double)block_entry_binary_steps / denom);
+        printf("mean_posting_slice_hits=%.2f\n",
+            (double)posting_slice_hits / denom);
         printf("mean_decoded_postings=%.2f\n", (double)decoded_postings / denom);
     }
     free_payload(&payload);

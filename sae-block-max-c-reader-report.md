@@ -161,3 +161,9 @@ sae-block-max-phase25-report.md
 
 The remaining step before PostgreSQL integration is to repeat this benchmark
 on real benchmark artifacts and document lookup memory footprint.
+
+That step is now recorded in:
+
+```text
+sae-block-max-phase26-real-benchmark-report.md
+```
