@@ -42,7 +42,7 @@ def parse_args() -> argparse.Namespace:
         default=Path('results/sae/phase39/resident-generation'),
     )
     parser.add_argument('--top-k', type=int, default=100)
-    parser.add_argument('--micro-block-size', type=int, default=2)
+    parser.add_argument('--micro-block-size', type=int, default=1)
     parser.add_argument('--layout', default='sae_overlap_greedy')
     parser.add_argument('--score-mode', default='normalized_idf_dot')
     parser.add_argument(
@@ -321,10 +321,10 @@ def run_dataset(
 
 def render_markdown(payload: dict[str, Any], output_path: Path) -> None:
     lines = [
-        '# SAE Block-Max Phase 3.9 Resident Generation Benchmark',
+        '# SAE Block-Max Resident Generation Benchmark',
         '',
         'This benchmark stores packed `SBMXM001` generations in a PostgreSQL '
-        'table and queries them by generation id through the C by-id function.',
+        'table and queries them by id through the read-only index facade.',
         '',
         '| Dataset | Exact | PG mean query ms | Memory bytes | '
         'Opened docs | Decoded postings | Binary steps |',

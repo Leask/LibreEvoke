@@ -45,7 +45,7 @@ def run_direct_query(
     schema: str,
     query_id: str,
     summary: dict,
-) -> list[tuple[int, float, int, int, int]]:
+) -> list[tuple[int, float, int, int, int, int]]:
     dims, weights = query_dims(summary, query_id)
     rows = conn.execute(
         sql.SQL(
@@ -55,6 +55,7 @@ def run_direct_query(
                 r.score,
                 r.opened_docs,
                 r.block_entry_binary_steps,
+                r.decoded_postings,
                 r.memory_bytes
             FROM {}.sae_generations AS g,
                  {}.psql_bm25s_sae_block_max_query_generation(
@@ -71,7 +72,14 @@ def run_direct_query(
         (dims, weights, int(summary['top_k'])),
     ).fetchall()
     return [
-        (int(row[0]), float(row[1]), int(row[2]), int(row[3]), int(row[4]))
+        (
+            int(row[0]),
+            float(row[1]),
+            int(row[2]),
+            int(row[3]),
+            int(row[4]),
+            int(row[5]),
+        )
         for row in rows
     ]
 
@@ -81,7 +89,7 @@ def run_resident_query(
     schema: str,
     query_id: str,
     summary: dict,
-) -> list[tuple[int, float, int, int, int]]:
+) -> list[tuple[int, float, int, int, int, int]]:
     dims, weights = query_dims(summary, query_id)
     rows = conn.execute(
         sql.SQL(
@@ -91,6 +99,7 @@ def run_resident_query(
                 r.score,
                 r.opened_docs,
                 r.block_entry_binary_steps,
+                r.decoded_postings,
                 r.memory_bytes
             FROM {}.psql_bm25s_sae_readonly_index_query(
                 'sae_generations'::regclass,
@@ -106,7 +115,14 @@ def run_resident_query(
         ('resident-smoke', dims, weights, int(summary['top_k'])),
     ).fetchall()
     return [
-        (int(row[0]), float(row[1]), int(row[2]), int(row[3]), int(row[4]))
+        (
+            int(row[0]),
+            float(row[1]),
+            int(row[2]),
+            int(row[3]),
+            int(row[4]),
+            int(row[5]),
+        )
         for row in rows
     ]
 
@@ -198,7 +214,7 @@ def run_smoke(
             '--layout',
             'sae_overlap_greedy',
             '--micro-block-size',
-            '2',
+            '1',
         ],
         check=True,
     )
@@ -290,6 +306,11 @@ def run_smoke(
             if any(row[3] != 0 for row in resident):
                 raise AssertionError(
                     f'expected query-plan lookup path for {query_id}: '
+                    f'{resident}'
+                )
+            if any(row[4] != 0 for row in resident):
+                raise AssertionError(
+                    f'expected doc-bound fast path for {query_id}: '
                     f'{resident}'
                 )
         assert_resident_tid_mapping(conn, args.schema, summary)

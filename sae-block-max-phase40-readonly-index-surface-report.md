@@ -1,4 +1,4 @@
-# SAE Block-Max Phase 4.0-4.2 Read-Only Index Surface Report
+# SAE Block-Max Phase 4.0-4.3 Read-Only Index Surface Report
 
 Date: 2026-05-12
 
@@ -9,11 +9,12 @@ PostgreSQL resident generation path feel like a future native index without
 adding mutable delta overlay, background maintenance, or access-method write
 paths too early.
 
-The three implemented steps are:
+The implemented steps are:
 
 1. stable resident generation management API;
 2. block-bound selectivity sweep for physical-layout decisions;
 3. read-only index-facade query function over resident generations.
+4. doc-bound fast path for one-document micro-block generations.
 
 ## Resident Generation API
 
@@ -121,9 +122,44 @@ Results:
 | `fiqa` | `sae_signature` | 4 | 100/100 | 2.744 | 1282.52 | 0.641 | 1588.00 | 1116.8 |
 
 The timing column is useful for smoke-level regression only. The selectivity
-signal is the important result here: `sae_overlap_greedy` with
-`micro_block_size = 2` remains the best current physical default on every
-dataset in this sweep.
+signal is the important result here: among multi-document micro-block layouts,
+`sae_overlap_greedy` with `micro_block_size = 2` was the best default.
+
+## Doc-Bound Fast Path
+
+Phase 4.3 revisits the `micro_block_size = 1` result now that the packed
+resident format is compact enough to make doc-level blocks practical. With one
+document per micro-block, the block upper bound is the exact document score:
+
+```text
+block_upper_bound(query, one_doc_block) == score(query, doc)
+```
+
+The C traversal now detects packed generations with `micro_block_size = 1` and
+ranks directly from sorted block bounds. It still visits block entries to build
+the exact bounds, but it does not reopen postings for a second scoring pass.
+This makes `decoded_postings = 0` and `posting_slice_hits = 0` for the
+doc-bound path.
+
+Resident benchmark with the new default:
+
+| Dataset | Exact | PG mean query ms | Memory bytes | Opened docs | Decoded postings |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `scifact` | `100/100` | `1.336` | `1669572` | `100.00` | `0.00` |
+| `scidocs` | `100/100` | `1.426` | `1675892` | `100.00` | `0.00` |
+| `nfcorpus` | `100/100` | `1.327` | `1719704` | `100.00` | `0.00` |
+| `arguana` | `100/100` | `2.691` | `1667692` | `100.00` | `0.00` |
+| `fiqa` | `100/100` | `1.301` | `1682332` | `100.01` | `0.00` |
+
+The doc-bound selectivity sweep confirms the tradeoff:
+
+| Dataset | Block 1 opened ratio | Block 2 opened ratio | Payload delta |
+| --- | ---: | ---: | ---: |
+| `scifact` | `0.050` | `0.219` | `+5.9%` |
+| `scidocs` | `0.050` | `0.210` | `+5.3%` |
+| `nfcorpus` | `0.048` | `0.177` | `+7.6%` |
+| `arguana` | `0.050` | `0.153` | `+8.2%` |
+| `fiqa` | `0.050` | `0.181` | `+5.1%` |
 
 ## Decision
 
@@ -132,14 +168,16 @@ The current read-only default remains:
 ```text
 generation format: SBMXM001
 layout: sae_overlap_greedy
-micro_block_size: 2
+micro_block_size: 1
 score_mode: normalized_idf_dot
 query API: psql_bm25s_sae_readonly_index_query(...)
 ```
 
-Do not move to mutable delta overlay yet. The next meaningful bottleneck is
-still upper-bound selectivity: even the best layout opens about `15-22%` of
-documents on these 2k-document slices.
+The previous upper-bound selectivity bottleneck is resolved for the read-only
+resident prototype: the exact path now opens roughly `top_k` documents instead
+of `15-22%` of the corpus on these 2k-document slices. Do not move to mutable
+delta overlay yet; the next bottleneck is now large-scale posting-entry
+visitation and MVCC-visible continuation, not opened-doc selectivity.
 
 ## Verification
 
@@ -153,4 +191,6 @@ python3 scripts/test_research_sae_block_max_pg_generation.py --temp-postgres --l
 python3 scripts/test_research_sae_packed_microblock_pg_generation.py --temp-postgres --library ./psql_bm25s.dylib
 python3 scripts/test_research_sae_packed_microblock_reader.py
 python3 scripts/research_sae_bound_selectivity_sweep.py --temp-postgres --library ./psql_bm25s.dylib --datasets scifact scidocs nfcorpus arguana fiqa --layouts sae_overlap_greedy,sae_signature --micro-block-sizes 2,4 --output-dir results/sae/phase40/bound-selectivity
+python3 scripts/research_sae_bound_selectivity_sweep.py --temp-postgres --library ./psql_bm25s.dylib --datasets scifact scidocs nfcorpus arguana fiqa --layouts sae_overlap_greedy --micro-block-sizes 1,2 --output-dir results/sae/phase43/doc-bound-selectivity
+python3 scripts/research_sae_resident_generation_benchmark.py --temp-postgres --library ./psql_bm25s.dylib --datasets scifact scidocs nfcorpus arguana fiqa --output-dir results/sae/phase43/doc-bound-resident-generation
 ```

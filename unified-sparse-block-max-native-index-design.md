@@ -24,22 +24,24 @@ encoder.
 
 ## Current Evidence
 
-The strongest current result is the packed exact `micro_block_size=2` path
-with overlap-greedy document layout. It is exact against brute-force sparse
-top-k over 500 total queries across five benchmark corpora:
+The strongest current result is the packed exact `micro_block_size=1` path
+with overlap-greedy document layout and the doc-bound C fast path. It is exact
+against brute-force sparse top-k over 500 total queries across five benchmark
+corpora:
 
 | Dataset | Layout | Block | Opened docs | Scored docs | Exact |
 | --- | --- | ---: | ---: | ---: | ---: |
-| `scifact` | `sae_overlap_greedy` | `2` | `0.219` | `0.219` | `100/100` |
-| `scidocs` | `sae_overlap_greedy` | `2` | `0.210` | `0.210` | `100/100` |
-| `nfcorpus` | `sae_overlap_greedy` | `2` | `0.177` | `0.176` | `100/100` |
-| `arguana` | `sae_overlap_greedy` | `2` | `0.153` | `0.153` | `100/100` |
-| `fiqa` | `sae_overlap_greedy` | `2` | `0.181` | `0.181` | `100/100` |
+| `scifact` | `sae_overlap_greedy` | `1` | `0.050` | `0.050` | `100/100` |
+| `scidocs` | `sae_overlap_greedy` | `1` | `0.050` | `0.050` | `100/100` |
+| `nfcorpus` | `sae_overlap_greedy` | `1` | `0.048` | `0.048` | `100/100` |
+| `arguana` | `sae_overlap_greedy` | `1` | `0.050` | `0.050` | `100/100` |
+| `fiqa` | `sae_overlap_greedy` | `1` | `0.050` | `0.050` | `100/100` |
 
 This is enough to justify the read-only native payload direction, but not
-enough to call the access method production-ready. The remaining gap is still
-representation/layout: an extreme native index target should eventually be
-closer to `0.05-0.15` opened docs on selective queries.
+enough to call the access method production-ready. The opened-doc selectivity
+target is now met for the read-only prototype; the remaining gap moves to
+larger-scale posting-entry visitation, MVCC-visible continuation, and the
+future mutable generation path.
 
 The full design-exploration closure is recorded in:
 
@@ -196,9 +198,11 @@ layout_signature optional uint64
 ```
 
 Small blocks were consistently best in the simulator. For SAE-heavy indexes,
-the current read-only default is `micro_block_size=2`. Larger super-blocks may
-still be useful as I/O grouping, but they should not replace the exact pruning
-unit unless later evidence shows equivalent opened-doc behavior.
+the current read-only default is `micro_block_size=1`, because one-document
+micro-blocks make the block upper bound equal to the exact document score.
+Larger super-blocks may still be useful as I/O grouping, but they should not
+replace the exact pruning unit unless later evidence shows equivalent
+opened-doc behavior.
 
 ### Dimension Block Entries
 
@@ -664,9 +668,9 @@ block_size=2 -> about 18-25% opened docs
 block_size=4 -> about 56-73% opened docs
 ```
 
-So the next physical-index experiment should make `1-2` document micro-blocks
-cheap through compact block metadata and impact-ordered traversal, instead of
-continuing to tune C lookup mechanics.
+This led to the packed micro-block work. Phase 4.3 later confirms that
+one-document micro-blocks are practical after resident metadata compression and
+the doc-bound fast path.
 
 Phase 3.2 tested the postings-native alternatives:
 
@@ -684,13 +688,17 @@ impact-ordered threshold: exact, but touches about 91-95% of docs
 block-size 2: still the best pruning target at about 18-25% opened docs
 ```
 
-The next design should therefore combine the winning parts:
+The initial packed design combined the winning parts:
 
 ```text
 micro-block size 2 for bound pruning
 + compact postings/super-block storage for metadata efficiency
 + impact ordering only as an in-page scoring optimization
 ```
+
+Phase 4.3 supersedes the `micro-block size 2` default for the read-only path:
+`micro_block_size=1` now gives exact doc-level bounds with only a small payload
+increase on the prepared slices.
 
 Phase 3.3 validates the size side of that design:
 
@@ -860,18 +868,23 @@ resident generation table
   -> TID + score + diagnostics
 ```
 
-Phase 4.1 also adds a PostgreSQL-backed selectivity sweep that fixes the
-read-only facade path and changes only layout parameters. The current result
-keeps `sae_overlap_greedy` with `micro_block_size = 2` as the best default on
-all five prepared datasets:
+Phase 4.1 adds a PostgreSQL-backed selectivity sweep that fixes the read-only
+facade path and changes only layout parameters. Among multi-document
+micro-blocks, `sae_overlap_greedy` with `micro_block_size = 2` was the best
+default on all five prepared datasets.
+
+Phase 4.3 then enables the doc-bound path. With `micro_block_size = 1`, each
+block contains one document, so the block upper bound is the exact document
+score. The C traversal can rank directly from sorted bounds and skip the
+second postings-scoring pass:
 
 | Dataset | Best layout | Block | Opened ratio | Exact |
 | --- | --- | ---: | ---: | ---: |
-| `scifact` | `sae_overlap_greedy` | `2` | `0.219` | `100/100` |
-| `scidocs` | `sae_overlap_greedy` | `2` | `0.210` | `100/100` |
-| `nfcorpus` | `sae_overlap_greedy` | `2` | `0.177` | `100/100` |
-| `arguana` | `sae_overlap_greedy` | `2` | `0.153` | `100/100` |
-| `fiqa` | `sae_overlap_greedy` | `2` | `0.181` | `100/100` |
+| `scifact` | `sae_overlap_greedy` | `1` | `0.050` | `100/100` |
+| `scidocs` | `sae_overlap_greedy` | `1` | `0.050` | `100/100` |
+| `nfcorpus` | `sae_overlap_greedy` | `1` | `0.048` | `100/100` |
+| `arguana` | `sae_overlap_greedy` | `1` | `0.050` | `100/100` |
+| `fiqa` | `sae_overlap_greedy` | `1` | `0.050` | `100/100` |
 
 The implementation and diagnostics are recorded in:
 
@@ -916,8 +929,9 @@ Required before any production claim:
 ## Open Risks
 
 - SAE query generation still requires an external embedding and SAE pipeline.
-- Even with `micro_block_size=2` and overlap-greedy layout, exact traversal
-  still opens about `15-22%` of documents on the prepared slices.
+- `micro_block_size=1` solves opened-doc selectivity for the read-only
+  prototype, but it increases block-entry metadata and may shift the next
+  bottleneck to high-frequency dimension entry visitation at larger scale.
 - Per-query max normalization is not a safe pruning contract.
 - BM25 and SAE may prefer different physical layouts.
 - Rebuilding large semantic indexes may be expensive enough that `eventual`

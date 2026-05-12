@@ -43,7 +43,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument('--top-k', type=int, default=100)
     parser.add_argument('--layouts', default='sae_overlap_greedy,sae_signature')
-    parser.add_argument('--micro-block-sizes', default='2,4,8')
+    parser.add_argument('--micro-block-sizes', default='1,2,4')
     parser.add_argument('--score-mode', default='normalized_idf_dot')
     parser.add_argument('--max-queries', type=int, default=0)
     parser.add_argument(
@@ -179,8 +179,8 @@ def render_markdown(payload: dict[str, Any], output_path: Path) -> None:
     lines = [
         '# SAE Block-Bound Selectivity Sweep',
         '',
-        'This Phase 4.1 sweep keeps the resident read-only PostgreSQL path '
-        'fixed and changes only the physical block layout parameters.',
+        'This sweep keeps the resident read-only PostgreSQL path fixed and '
+        'changes only the physical block layout parameters.',
         '',
         '| Dataset | Layout | Micro block | Exact | Query ms | '
         'Opened docs | Opened ratio | P95 opened | Payload KB |',

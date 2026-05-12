@@ -1121,7 +1121,15 @@ sae_append_block_plan_ref(
     uint8 doc_mask,
     uint8 posting_count)
 {
-    SaeBlockPlanRef *ref = &plan_refs[*plan_ref_count];
+    SaeBlockPlanRef *ref;
+
+    if (plan_refs == NULL || block_plan_heads == NULL)
+    {
+        (*plan_ref_count)++;
+        return;
+    }
+
+    ref = &plan_refs[*plan_ref_count];
 
     ref->entry_index = entry_index;
     ref->posting_start = posting_start;
@@ -1476,23 +1484,122 @@ sae_update_topk_from_block(
 }
 
 static SaeQueryResult
-sae_run_query(const SaePayload *payload, const SaeQueryRow *query)
+sae_run_doc_bound_query(const SaePayload *payload, const SaeQueryRow *query)
 {
     SaeBlockBound *bounds = palloc0(
         (Size) payload->block_count * sizeof(*bounds));
     SaeScoreRow *top_rows = palloc0((Size) payload->top_k * sizeof(*top_rows));
-    double *scores = palloc0((Size) payload->doc_count * sizeof(*scores));
-    bool *seen = palloc0((Size) payload->doc_count * sizeof(*seen));
-    uint32 plan_ref_capacity = sae_count_query_plan_refs(payload, query);
-    SaeBlockPlanRef *plan_refs = palloc0(
-        (Size) plan_ref_capacity * sizeof(*plan_refs));
-    uint32 *block_plan_heads = palloc0(
-        (Size) payload->block_count * sizeof(*block_plan_heads));
+    SaeQueryResult result;
+    uint32 bound_count;
+    uint32 plan_ref_count = 0;
+    uint32 top_count = 0;
+
+    memset(&result, 0, sizeof(result));
+    if (payload->top_k == 0u)
+    {
+        pfree(bounds);
+        result.rows = top_rows;
+        return result;
+    }
+
+    result.trace.query_terms = query->dim_count;
+    bound_count = sae_build_block_bounds(
+        payload,
+        query,
+        bounds,
+        NULL,
+        NULL,
+        &plan_ref_count,
+        &result.trace);
+    qsort(bounds, bound_count, sizeof(*bounds), sae_compare_block_bound);
+    result.trace.positive_blocks = bound_count;
+
+    for (uint32 i = 0; i < bound_count; i++)
+    {
+        double threshold = sae_current_threshold(
+            payload,
+            top_rows,
+            top_count,
+            payload->top_k);
+        const SaeBlockRow *block;
+        uint32 doc_ord;
+
+        /*
+         * With one document per micro-block, the block upper bound is the
+         * exact document score. We can rank directly from bounds and avoid
+         * reopening postings for a second scoring pass.
+         */
+        if (top_count >= payload->top_k && bounds[i].upper_bound < threshold)
+        {
+            break;
+        }
+        if (bounds[i].block_id >= payload->block_count)
+        {
+            sae_payload_error("bound block_id out of range");
+        }
+        block = &payload->blocks[bounds[i].block_id];
+        if (block->doc_count == 0u)
+        {
+            continue;
+        }
+        if (block->doc_count != 1u)
+        {
+            sae_payload_error("doc-bound fast path requires single-doc blocks");
+        }
+        doc_ord = block->first_doc_ord;
+        if (doc_ord >= payload->doc_count)
+        {
+            sae_payload_error("doc-bound doc_ord out of range");
+        }
+        result.trace.opened_blocks++;
+        result.trace.opened_docs++;
+        result.trace.scored_docs++;
+        sae_consider_topk_row(
+            payload,
+            top_rows,
+            &top_count,
+            payload->top_k,
+            doc_ord,
+            bounds[i].upper_bound);
+    }
+
+    sae_sort_payload = payload;
+    qsort(top_rows, top_count, sizeof(*top_rows), sae_compare_score_row);
+    result.rows = top_rows;
+    result.row_count = top_count;
+    pfree(bounds);
+    return result;
+}
+
+static SaeQueryResult
+sae_run_query(const SaePayload *payload, const SaeQueryRow *query)
+{
+    SaeBlockBound *bounds;
+    SaeScoreRow *top_rows;
+    double *scores;
+    bool *seen;
+    uint32 plan_ref_capacity;
+    SaeBlockPlanRef *plan_refs;
+    uint32 *block_plan_heads;
     SaeQueryResult result;
     uint32 bound_count;
     uint32 plan_ref_count = 0;
     uint32 seen_count = 0;
     uint32 top_count = 0;
+
+    if (payload->packed_generation && payload->micro_block_size == 1u)
+    {
+        return sae_run_doc_bound_query(payload, query);
+    }
+
+    bounds = palloc0((Size) payload->block_count * sizeof(*bounds));
+    top_rows = palloc0((Size) payload->top_k * sizeof(*top_rows));
+    scores = palloc0((Size) payload->doc_count * sizeof(*scores));
+    seen = palloc0((Size) payload->doc_count * sizeof(*seen));
+    plan_ref_capacity = sae_count_query_plan_refs(payload, query);
+    plan_refs = palloc0((Size) plan_ref_capacity * sizeof(*plan_refs));
+    block_plan_heads = palloc0(
+        (Size) payload->block_count * sizeof(*block_plan_heads));
 
     memset(&result, 0, sizeof(result));
     sae_init_block_plan_heads(block_plan_heads, payload->block_count);
