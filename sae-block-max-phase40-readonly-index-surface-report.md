@@ -196,6 +196,17 @@ results/sae/phase44/entry-visitation/summary.md
 sae-block-max-phase44-entry-visitation-report.md
 ```
 
+Phase 4.5 implements that super-block idea as an opt-in `SBMXM001` v2 payload,
+then rejects it as a default. The prototype is exact, but document-range
+max-impact bounds are too loose and open most documents. The default path
+therefore remains the Phase 4.3 doc-bound generation with
+`--doc-super-block-size 0`. The next read-only direction is impact-ordered
+skipping with residual tail upper bounds.
+
+```text
+sae-block-max-phase45-superblock-skip-report.md
+```
+
 ## Verification
 
 Commands run:

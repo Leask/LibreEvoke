@@ -43,6 +43,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument('--top-k', type=int, default=100)
     parser.add_argument('--micro-block-size', type=int, default=1)
+    parser.add_argument('--doc-super-block-size', type=int, default=0)
     parser.add_argument('--layout', default='sae_overlap_greedy')
     parser.add_argument('--score-mode', default='normalized_idf_dot')
     parser.add_argument(
@@ -65,6 +66,7 @@ def export_payload(
     top_k: int,
     layout: str,
     micro_block_size: int,
+    doc_super_block_size: int,
     score_mode: str,
 ) -> tuple[dict[str, Any], float]:
     started = time.perf_counter()
@@ -98,6 +100,8 @@ def export_payload(
             layout,
             '--micro-block-size',
             str(micro_block_size),
+            '--doc-super-block-size',
+            str(doc_super_block_size),
         ],
         cwd=repo_root,
         check=True,
@@ -241,6 +245,7 @@ def run_dataset(
         top_k=args.top_k,
         layout=args.layout,
         micro_block_size=args.micro_block_size,
+        doc_super_block_size=args.doc_super_block_size,
         score_mode=args.score_mode,
     )
     generation = payload_path.read_bytes()
@@ -253,6 +258,7 @@ def run_dataset(
             'dataset': dataset,
             'layout': args.layout,
             'micro_block_size': args.micro_block_size,
+            'doc_super_block_size': args.doc_super_block_size,
             'score_mode': args.score_mode,
             'top_k': args.top_k,
             'packed': summary['packed'],
@@ -276,11 +282,6 @@ def run_dataset(
             raise AssertionError(
                 f'{dataset} resident mismatch for {query_id}: '
                 f'expected={expected[:5]} actual={actual[:5]}'
-            )
-        if diagnostics['block_entry_binary_steps'] != 0:
-            raise AssertionError(
-                f'{dataset} query {query_id} used binary lookup: '
-                f'{diagnostics}'
             )
         exact_matches += 1
         query_times.append(elapsed)
@@ -316,6 +317,7 @@ def run_dataset(
             'scored_docs': mean_trace('scored_docs'),
             'block_entry_visits': mean_trace('block_entry_visits'),
             'block_entry_binary_steps': mean_trace('block_entry_binary_steps'),
+            'super_entry_visits': mean_trace('block_entry_binary_steps'),
             'posting_slice_hits': mean_trace('posting_slice_hits'),
             'decoded_postings': mean_trace('decoded_postings'),
             'memory_bytes': mean_trace('memory_bytes'),
@@ -332,9 +334,10 @@ def render_markdown(payload: dict[str, Any], output_path: Path) -> None:
         'table and queries them by id through the read-only index facade.',
         '',
         '| Dataset | Exact | PG mean query ms | Memory bytes | '
-        'Payload bytes | Query terms | Block-entry visits | Opened docs | '
-        'Decoded postings |',
-        '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
+        'Payload bytes | Query terms | Super-entry visits | '
+        'Block-entry visits | Opened docs | Decoded postings |',
+        '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | '
+        '---: |',
     ]
     for dataset, result in payload['datasets'].items():
         timings = result['timings_seconds']
@@ -345,6 +348,7 @@ def render_markdown(payload: dict[str, Any], output_path: Path) -> None:
             f"{trace['memory_bytes']:.0f} | "
             f"{result['payload']['bytes']} | "
             f"{trace['query_terms']:.2f} | "
+            f"{trace['super_entry_visits']:.2f} | "
             f"{trace['block_entry_visits']:.2f} | "
             f"{trace['opened_docs']:.2f} | "
             f"{trace['decoded_postings']:.2f} |"
@@ -377,6 +381,7 @@ def run_benchmark(args: argparse.Namespace, dsn: str) -> None:
                     'run_name': args.run_name,
                     'top_k': args.top_k,
                     'micro_block_size': args.micro_block_size,
+                    'doc_super_block_size': args.doc_super_block_size,
                     'layout': args.layout,
                     'score_mode': args.score_mode,
                 },

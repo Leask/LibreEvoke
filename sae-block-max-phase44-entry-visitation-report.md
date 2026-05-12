@@ -128,6 +128,11 @@ implementation phase is a read-only super-block skip directory over doc-bound
 entries, with the same exactness and diagnostics contract as the current
 resident generation.
 
+Phase 4.5 implemented this idea and found that document-range super-block
+bounds are too loose to become the default. Keep this Phase 4.4 conclusion as
+the motivation, but use `sae-block-max-phase45-superblock-skip-report.md` for
+the superseding implementation decision.
+
 ## Verification
 
 Commands run:

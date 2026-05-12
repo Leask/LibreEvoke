@@ -17,6 +17,7 @@ from research_sae_common import (
 
 MAGIC = b'SBMXM001'
 VERSION = 1
+SUPER_BLOCK_VERSION = 2
 MAX_MICRO_BLOCK_SIZE = 8
 
 
@@ -25,12 +26,23 @@ class PackedDimension(NamedTuple):
     entry_start: int
     entry_count: int
     posting_start: int
+    super_entry_start: int
+    super_entry_count: int
 
 
 class PackedEntry(NamedTuple):
     block_delta: int
     doc_mask: int
     posting_count: int
+
+
+class PackedSuperEntry(NamedTuple):
+    super_block_id: int
+    first_block_id: int
+    entry_start: int
+    entry_count: int
+    posting_start: int
+    max_impact: float
 
 
 def parse_args() -> argparse.Namespace:
@@ -48,6 +60,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--top-k', type=int, default=100)
     parser.add_argument('--layout', default='sae_overlap_greedy')
     parser.add_argument('--micro-block-size', type=int, default=1)
+    parser.add_argument('--doc-super-block-size', type=int, default=0)
     parser.add_argument('--query-active-dims', type=int, default=0)
     parser.add_argument('--sae-query-max-df-ratio', type=float, default=1.0)
     parser.add_argument('--signature-dims', type=int, default=4)
@@ -103,7 +116,13 @@ def pack_dimensions_and_entries(
     *,
     artifact,
     micro_block_size: int,
-) -> tuple[list[PackedDimension], list[PackedEntry], list[float]]:
+    doc_super_block_size: int,
+) -> tuple[
+    list[PackedDimension],
+    list[PackedSuperEntry],
+    list[PackedEntry],
+    list[float],
+]:
     entries_by_dim: dict[int, list[tuple[int, list[tuple[int, float]]]]] = {}
     for row in artifact.dimension_block_entries:
         (
@@ -140,8 +159,10 @@ def pack_dimensions_and_entries(
         )
 
     dimensions: list[PackedDimension] = []
+    packed_super_entries: list[PackedSuperEntry] = []
     packed_entries: list[PackedEntry] = []
     packed_impacts: list[float] = []
+    use_super_blocks = micro_block_size == 1 and doc_super_block_size > 0
     for dimension in artifact.dimension_dictionary:
         (
             _run_id,
@@ -156,7 +177,35 @@ def pack_dimensions_and_entries(
         rows = sorted(entries_by_dim.get(global_dim_id, []))
         entry_start = len(packed_entries)
         posting_start = len(packed_impacts)
+        super_entry_start = len(packed_super_entries)
         previous_block = 0
+        current_super_id: int | None = None
+        current_super_first_block = 0
+        current_super_entry_start = 0
+        current_super_posting_start = 0
+        current_super_entry_count = 0
+        current_super_max_impact = 0.0
+
+        def flush_super_entry() -> None:
+            nonlocal current_super_id
+            nonlocal current_super_entry_count
+            nonlocal current_super_max_impact
+            if current_super_id is None or current_super_entry_count == 0:
+                return
+            packed_super_entries.append(
+                PackedSuperEntry(
+                    super_block_id=current_super_id,
+                    first_block_id=current_super_first_block,
+                    entry_start=current_super_entry_start,
+                    entry_count=current_super_entry_count,
+                    posting_start=current_super_posting_start,
+                    max_impact=current_super_max_impact,
+                )
+            )
+            current_super_id = None
+            current_super_entry_count = 0
+            current_super_max_impact = 0.0
+
         for entry_index, (block_id, local_rows) in enumerate(rows):
             delta = block_id if entry_index == 0 else block_id - previous_block
             if delta < 0 or delta > 0xffff:
@@ -164,9 +213,12 @@ def pack_dimensions_and_entries(
             if len(local_rows) > 0xff:
                 raise ValueError('micro-block posting count does not fit uint8')
             doc_mask = 0
+            entry_posting_start = len(packed_impacts)
+            entry_max_impact = 0.0
             for local_doc_ord, impact in local_rows:
                 doc_mask |= 1 << local_doc_ord
                 packed_impacts.append(impact)
+                entry_max_impact = max(entry_max_impact, impact)
             packed_entries.append(
                 PackedEntry(
                     block_delta=delta,
@@ -174,16 +226,33 @@ def pack_dimensions_and_entries(
                     posting_count=len(local_rows),
                 )
             )
+            if use_super_blocks:
+                super_id = block_id // doc_super_block_size
+                if current_super_id is not None and super_id != current_super_id:
+                    flush_super_entry()
+                if current_super_id is None:
+                    current_super_id = super_id
+                    current_super_first_block = block_id
+                    current_super_entry_start = len(packed_entries) - 1
+                    current_super_posting_start = entry_posting_start
+                current_super_entry_count += 1
+                current_super_max_impact = max(
+                    current_super_max_impact,
+                    entry_max_impact,
+                )
             previous_block = block_id
+        flush_super_entry()
         dimensions.append(
             PackedDimension(
                 global_dim_id=global_dim_id,
                 entry_start=entry_start,
                 entry_count=len(rows),
                 posting_start=posting_start,
+                super_entry_start=super_entry_start,
+                super_entry_count=len(packed_super_entries) - super_entry_start,
             )
         )
-    return dimensions, packed_entries, packed_impacts
+    return dimensions, packed_super_entries, packed_entries, packed_impacts
 
 
 def write_packed_payload(
@@ -192,10 +261,19 @@ def write_packed_payload(
     artifact,
     top_k: int,
     micro_block_size: int,
+    doc_super_block_size: int,
 ) -> dict[str, int]:
-    dimensions, entries, impacts = pack_dimensions_and_entries(
+    dimensions, super_entries, entries, impacts = pack_dimensions_and_entries(
         artifact=artifact,
         micro_block_size=micro_block_size,
+        doc_super_block_size=doc_super_block_size,
+    )
+    version = SUPER_BLOCK_VERSION if super_entries else VERSION
+    super_block_size = doc_super_block_size if super_entries else 0
+    super_block_count = (
+        (len(artifact.doc_table) + super_block_size - 1) // super_block_size
+        if super_block_size > 0
+        else 0
     )
     doc_id_to_ord = {
         document_id: doc_ord
@@ -223,7 +301,7 @@ def write_packed_payload(
     with payload_path.open('wb') as handle:
         handle.write(MAGIC)
         for value in [
-            VERSION,
+            version,
             top_k,
             micro_block_size,
             len(artifact.doc_table),
@@ -237,6 +315,10 @@ def write_packed_payload(
             max_global_dim_id,
         ]:
             write_u32(handle, value)
+        if version >= SUPER_BLOCK_VERSION:
+            write_u32(handle, super_block_size)
+            write_u32(handle, super_block_count)
+            write_u32(handle, len(super_entries))
 
         for _run_id, doc_ord, _doc_index, document_id, block_id in (
             artifact.doc_table
@@ -250,6 +332,18 @@ def write_packed_payload(
             write_u32(handle, dimension.entry_start)
             write_u32(handle, dimension.entry_count)
             write_u32(handle, dimension.posting_start)
+            if version >= SUPER_BLOCK_VERSION:
+                write_u32(handle, dimension.super_entry_start)
+                write_u32(handle, dimension.super_entry_count)
+
+        if version >= SUPER_BLOCK_VERSION:
+            for entry in super_entries:
+                write_u32(handle, entry.super_block_id)
+                write_u32(handle, entry.first_block_id)
+                write_u32(handle, entry.entry_start)
+                write_u32(handle, entry.entry_count)
+                write_u32(handle, entry.posting_start)
+                write_f32(handle, entry.max_impact)
 
         for entry in entries:
             handle.write(
@@ -278,18 +372,28 @@ def write_packed_payload(
                 write_f32(handle, score)
 
     header_bytes = len(MAGIC) + (12 * 4)
+    if version >= SUPER_BLOCK_VERSION:
+        header_bytes += 3 * 4
+    dimension_bytes = len(dimensions) * (
+        24 if version >= SUPER_BLOCK_VERSION else 16
+    )
     generation_bytes = (
         header_bytes
         + len(artifact.doc_table) * 12
-        + len(dimensions) * 16
+        + dimension_bytes
+        + len(super_entries) * 24
         + len(entries) * 4
         + len(impacts) * 4
     )
     return {
+        'version': version,
         'payload_bytes': payload_path.stat().st_size,
         'generation_bytes': generation_bytes,
         'query_harness_bytes': payload_path.stat().st_size - generation_bytes,
         'dimensions': len(dimensions),
+        'super_block_size': super_block_size,
+        'super_block_count': super_block_count,
+        'super_entries': len(super_entries),
         'entries': len(entries),
         'impacts': len(impacts),
         'max_global_dim_id': max_global_dim_id,
@@ -302,6 +406,8 @@ def main() -> int:
         raise ValueError('--micro-block-size must be positive.')
     if args.micro_block_size > MAX_MICRO_BLOCK_SIZE:
         raise ValueError('--micro-block-size must be <= 8 for doc-mask v1.')
+    if args.doc_super_block_size < 0:
+        raise ValueError('--doc-super-block-size must be non-negative.')
     if args.query_active_dims < 0:
         raise ValueError('--query-active-dims must be non-negative.')
     if not 0.0 < args.sae_query_max_df_ratio <= 1.0:
@@ -333,6 +439,7 @@ def main() -> int:
         artifact=artifact,
         top_k=args.top_k,
         micro_block_size=args.micro_block_size,
+        doc_super_block_size=args.doc_super_block_size,
     )
     write_json(
         args.summary,

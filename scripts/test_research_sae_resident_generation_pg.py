@@ -32,6 +32,7 @@ def parse_args() -> argparse.Namespace:
         default='sae_research_resident_generation_smoke',
     )
     parser.add_argument('--library', type=Path)
+    parser.add_argument('--doc-super-block-size', type=int, default=0)
     parser.add_argument(
         '--temp-postgres',
         action='store_true',
@@ -295,6 +296,8 @@ def run_smoke(
             'sae_overlap_greedy',
             '--micro-block-size',
             '1',
+            '--doc-super-block-size',
+            str(args.doc_super_block_size),
         ],
         check=True,
     )
@@ -383,14 +386,17 @@ def run_smoke(
                     f'resident/direct mismatch for {query_id}: '
                     f'direct={direct} resident={resident}'
                 )
-            if any(row[3] != 0 for row in resident):
-                raise AssertionError(
-                    f'expected query-plan lookup path for {query_id}: '
-                    f'{resident}'
-                )
             if any(row[4] != 0 for row in resident):
                 raise AssertionError(
                     f'expected doc-bound fast path for {query_id}: '
+                    f'{resident}'
+                )
+            if (
+                summary['packed'].get('version') == 2
+                and all(row[3] == 0 for row in resident)
+            ):
+                raise AssertionError(
+                    f'expected super-block directory visits for {query_id}: '
                     f'{resident}'
                 )
         assert_resident_tid_mapping(conn, args.schema, summary)

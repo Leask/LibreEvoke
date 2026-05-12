@@ -920,22 +920,46 @@ dimension range
         -> exact one-doc contribution
 ```
 
-This keeps one-document entries as the exact scoring unit, while allowing
-high-frequency dimensions to skip groups whose maximum possible contribution
-cannot affect the visible top-k threshold. Do not start delta overlay or
-mutable maintenance until this read-only skip layer is measured.
+Phase 4.5 implements and measures this document-range super-block directory as
+an opt-in `SBMXM001` v2 payload. The result is exact but not a viable default:
+the range-level bound is too loose, opens most documents, and is slower than
+the Phase 4.3 doc-bound fast path. The stable default therefore remains the v1
+doc-bound generation with no super-block directory.
+
+Five-dataset mean:
+
+| Path | Mean query ms | Super-entry visits | Block-entry visits | Opened docs |
+| --- | ---: | ---: | ---: | ---: |
+| doc-bound default | `1.616` | `0.0` | `7236.5` | `100.0` |
+| super size 4 | `6.152` | `5958.5` | `5834.4` | `1306.4` |
+| super size 64 | `3.910` | `1776.4` | `7236.5` | `1877.0` |
+
+The next read-only attempt should move to impact-ordered skipping rather than
+another document-range size sweep:
+
+```text
+dimension range
+  -> impact-ordered side directory or postings order
+  -> high-impact doc-bound entries first
+  -> residual tail upper bounds
+  -> exact visible top-k stop condition
+```
+
+Do not start delta overlay or mutable maintenance until this impact-ordered
+read-only skip layer is measured.
 
 Implementation and diagnostics:
 
 ```text
 scripts/research_sae_large_scale_entry_profile.py
 sae-block-max-phase44-entry-visitation-report.md
+sae-block-max-phase45-superblock-skip-report.md
 ```
 
 ### Phase 5: Mutable policy integration
 
-Only after the read-only surface, opened-doc selectivity, and high-DF
-entry-visitation skip layer are stable, add:
+Only after the read-only surface, opened-doc selectivity, and impact-ordered
+high-DF entry-visitation skip layer are stable, add:
 
 - delta records;
 - delete tombstones;

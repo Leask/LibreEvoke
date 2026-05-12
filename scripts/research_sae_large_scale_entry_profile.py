@@ -53,6 +53,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--scale-factors', default='1,2,4')
     parser.add_argument('--top-k', type=int, default=100)
     parser.add_argument('--micro-block-size', type=int, default=1)
+    parser.add_argument('--doc-super-block-size', type=int, default=0)
     parser.add_argument('--layout', default='sae_overlap_greedy')
     parser.add_argument('--score-mode', default='normalized_idf_dot')
     parser.add_argument('--max-queries', type=int, default=0)
@@ -179,6 +180,7 @@ def run_profile_config(
         top_k=args.top_k,
         layout=args.layout,
         micro_block_size=args.micro_block_size,
+        doc_super_block_size=args.doc_super_block_size,
         score_mode=args.score_mode,
     )
     generation = payload_path.read_bytes()
@@ -192,6 +194,7 @@ def run_profile_config(
             'scale_factor': scale_factor,
             'layout': args.layout,
             'micro_block_size': args.micro_block_size,
+            'doc_super_block_size': args.doc_super_block_size,
             'score_mode': args.score_mode,
             'top_k': args.top_k,
             'phase': '4.4',
@@ -248,6 +251,7 @@ def run_profile_config(
         },
         'mean_trace': {
             'query_terms': mean_query_terms,
+            'super_entry_visits': mean_trace('block_entry_binary_steps'),
             'block_entry_visits': mean_visits,
             'entry_visits_per_query_term': (
                 mean_visits / mean_query_terms
@@ -274,10 +278,10 @@ def render_markdown(payload: dict[str, Any], output_path: Path) -> None:
         'quality.',
         '',
         '| Dataset | Scale | Docs | Exact | Query ms | Query terms | '
-        'Block-entry visits | Visits/term | Opened docs | Payload MB | '
-        'Memory MB |',
+        'Super-entry visits | Block-entry visits | Visits/term | '
+        'Opened docs | Payload MB | Memory MB |',
         '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | '
-        '---: | ---: |',
+        '---: | ---: | ---: |',
     ]
     for row in payload['results']:
         timing = row['timings_seconds']
@@ -287,6 +291,7 @@ def render_markdown(payload: dict[str, Any], output_path: Path) -> None:
             f"{row['documents']} | {row['exact_matches']}/{row['queries']} | "
             f"{timing['query_mean'] * 1000.0:.3f} | "
             f"{trace['query_terms']:.2f} | "
+            f"{trace['super_entry_visits']:.2f} | "
             f"{trace['block_entry_visits']:.2f} | "
             f"{trace['entry_visits_per_query_term']:.2f} | "
             f"{trace['opened_docs']:.2f} | "
@@ -299,10 +304,9 @@ def render_markdown(payload: dict[str, Any], output_path: Path) -> None:
         '## Interpretation',
         '',
         '- `opened_docs` should stay near `top_k` with the doc-bound fast path.',
-        '- `block_entry_visits` is the new leading risk because doc-level '
-        'blocks make every matching document a separate dimension entry.',
-        '- A roughly linear visits/term increase with scale means the next '
-        'native payload needs a skip layer over high-frequency dimensions.',
+        '- `super_entry_visits` tracks the new directory-level work.',
+        '- `block_entry_visits` should fall when the super-block directory can '
+        'stop before expanding low-bound ranges.',
     ])
     output_path.write_text('\n'.join(lines) + '\n', encoding='utf-8')
 
@@ -345,6 +349,7 @@ def run_profile(args: argparse.Namespace, dsn: str) -> None:
                         'scale_factors': scale_factors,
                         'top_k': args.top_k,
                         'micro_block_size': args.micro_block_size,
+                        'doc_super_block_size': args.doc_super_block_size,
                         'layout': args.layout,
                         'score_mode': args.score_mode,
                         'max_queries': args.max_queries,
