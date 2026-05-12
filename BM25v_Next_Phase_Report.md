@@ -1556,3 +1556,18 @@ Next:
     around `64KB`. Remaining wall time is now mostly benchmark-only
     full-oracle and source-coverage validation, not production overlay
     construction.
+47. Split validated correctness sweeps from production-style performance
+    sweeps. The source-union batch harness now supports `--skip-full-oracle`
+    and `--skip-source-coverage`, and aggregate exactness fields become
+    `null` rather than false when a run intentionally skips full-oracle
+    validation. Default runs are unchanged and still fail on inexact output:
+    a Quora500 q0-q1 active-overlay smoke stayed `all_exact=true` and
+    `all_full_oracle_exact=true`. In production-style mode, Quora5k q0-q24
+    under `--active-gather-only --split-publish-overlay --skip-full-oracle
+    --skip-source-coverage` completed successfully with `25/25` successful
+    queries, `all_exact=null`, `all_full_oracle_exact=null`, mean query latency
+    `2.508ms`, SQL phase `12.7ms`, overlay payload `43.5KB`, and fused payload
+    construction effectively removed (`0.017ms/query`). This does not change
+    the C query semantics; it makes the harness measure the production path
+    without charging every candidate-scheduler experiment for full-table oracle
+    materialization. Exact validation remains available as the default mode.

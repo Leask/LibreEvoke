@@ -168,8 +168,8 @@ def load_source_union(result_path: Path) -> dict[str, Any]:
         'generation_owned_reference_doc_ids': (
             source_union.get('generation_owned_reference_doc_ids')
         ),
-        'exact_match': bool(source_union.get('exact_match')),
-        'full_oracle_exact_match': bool(
+        'exact_match': source_union.get('exact_match'),
+        'full_oracle_exact_match': (
             source_union.get('full_oracle_exact_match')
         ),
         'generation_owned_exact_match': (
@@ -383,17 +383,26 @@ def passthrough_value(
 
 
 def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
-    exact_count = sum(1 for item in results if item.get('exact_match'))
+    exact_items = [
+        item for item in results
+        if item.get('exact_match') is not None
+    ]
+    full_oracle_items = [
+        item for item in results
+        if item.get('full_oracle_exact_match') is not None
+    ]
+    exact_count = sum(1 for item in exact_items if item.get('exact_match'))
     full_oracle_exact_count = sum(
-        1 for item in results if item.get('full_oracle_exact_match')
+        1 for item in full_oracle_items
+        if item.get('full_oracle_exact_match')
     )
     inexact_query_indices = [
         item.get('query_index') for item in results
-        if not item.get('exact_match')
+        if item.get('exact_match') is False
     ]
     full_oracle_inexact_query_indices = [
         item.get('query_index') for item in results
-        if not item.get('full_oracle_exact_match')
+        if item.get('full_oracle_exact_match') is False
     ]
     generation_owned_items = [
         item for item in results
@@ -409,14 +418,22 @@ def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
         'success_count': success_count,
         'exact_match_count': exact_count,
         'full_oracle_exact_match_count': full_oracle_exact_count,
+        'exact_match_evaluated_count': len(exact_items),
+        'full_oracle_exact_match_evaluated_count': len(full_oracle_items),
         'generation_owned_exact_match_count': generation_owned_exact_count,
         'inexact_query_indices': inexact_query_indices,
         'full_oracle_inexact_query_indices': (
             full_oracle_inexact_query_indices
         ),
         'all_success': success_count == len(results),
-        'all_exact': exact_count == len(results),
-        'all_full_oracle_exact': full_oracle_exact_count == len(results),
+        'all_exact': (
+            exact_count == len(exact_items)
+            if exact_items else None
+        ),
+        'all_full_oracle_exact': (
+            full_oracle_exact_count == len(full_oracle_items)
+            if full_oracle_items else None
+        ),
         'all_generation_owned_exact': (
             generation_owned_exact_count == len(generation_owned_items)
             if generation_owned_items else None
@@ -1218,8 +1235,8 @@ def main() -> int:
     print(json.dumps(payload['summary'], indent=2, sort_keys=True))
     if args.fail_on_inexact and (
         not summary['all_success'] or
-        not summary['all_exact'] or
-        not summary['all_full_oracle_exact']
+        summary['all_exact'] is False or
+        summary['all_full_oracle_exact'] is False
     ):
         return 2
     return 0

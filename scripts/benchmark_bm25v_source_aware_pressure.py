@@ -85,6 +85,19 @@ def parse_args() -> argparse.Namespace:
         help='Forward --split-publish-overlay to the batch guard runner.',
     )
     parser.add_argument(
+        '--skip-full-oracle',
+        action='store_true',
+        help=(
+            'Batch-only performance mode: skip full fused-oracle '
+            'materialization and exactness checks.'
+        ),
+    )
+    parser.add_argument(
+        '--skip-source-coverage',
+        action='store_true',
+        help='Batch-only performance mode: skip source coverage diagnostics.',
+    )
+    parser.add_argument(
         '--repeat',
         type=int,
         default=1,
@@ -135,6 +148,8 @@ def parse_args() -> argparse.Namespace:
         raise ValueError('--stream-row-cap must be non-negative')
     if args.repeat <= 0:
         raise ValueError('--repeat must be positive')
+    if (args.skip_full_oracle or args.skip_source_coverage) and not args.batch:
+        raise ValueError('skip oracle/coverage modes require --batch')
     return args
 
 
@@ -321,6 +336,10 @@ def run_case_once(
         command.append('--active-gather-only')
     if args.split_publish_overlay:
         command.append('--split-publish-overlay')
+    if args.skip_full_oracle:
+        command.append('--skip-full-oracle')
+    if args.skip_source_coverage:
+        command.append('--skip-source-coverage')
     if args.require_stream_decode:
         command.append('--require-stream-decode')
     else:
@@ -383,6 +402,13 @@ def summarize_repeat_values(
     }
 
 
+def optional_all(values: list[Any]) -> bool | None:
+    evaluated = [value for value in values if value is not None]
+    if not evaluated:
+        return None
+    return all(bool(value) for value in evaluated)
+
+
 def run_case(args: argparse.Namespace, case: str) -> dict[str, Any]:
     if args.repeat == 1:
         return run_case_once(args, case, args.work_dir / case)
@@ -397,10 +423,12 @@ def run_case(args: argparse.Namespace, case: str) -> dict[str, Any]:
     first['wall_seconds'] = sum(
         row.get('wall_seconds') or 0.0 for row in repeat_rows
     )
-    first['all_exact'] = all(row.get('all_exact') for row in repeat_rows)
-    first['all_full_oracle_exact'] = all(
+    first['all_exact'] = optional_all([
+        row.get('all_exact') for row in repeat_rows
+    ])
+    first['all_full_oracle_exact'] = optional_all([
         row.get('all_full_oracle_exact') for row in repeat_rows
-    )
+    ])
     metric_map = {
         'mean_ms': 'mean_ms',
         'mean_stream_decode_ms': 'stream_decode_ms',
@@ -626,6 +654,11 @@ def main() -> int:
         'scheduler': args.scheduler,
         'stream_row_cap': args.stream_row_cap,
         'repeat': args.repeat,
+        'full_oracle_evaluated': not args.skip_full_oracle,
+        'source_coverage_evaluated': (
+            not args.skip_full_oracle and
+            not args.skip_source_coverage
+        ),
         'total_wall_seconds': total_wall_seconds,
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)
@@ -636,9 +669,17 @@ def main() -> int:
     args.report.parent.mkdir(parents=True, exist_ok=True)
     args.report.write_text(report, encoding='utf-8')
     print(report)
-    if not all(row.get('all_exact') for row in rows):
+    exact_summary = optional_all([row.get('all_exact') for row in rows])
+    full_oracle_summary = optional_all([
+        row.get('all_full_oracle_exact') for row in rows
+    ])
+    if exact_summary is False:
         return 2
-    if not all(row.get('all_full_oracle_exact') for row in rows):
+    if full_oracle_summary is False:
+        return 2
+    if not args.skip_full_oracle and exact_summary is None:
+        return 2
+    if not args.skip_full_oracle and full_oracle_summary is None:
         return 2
     return 0
 

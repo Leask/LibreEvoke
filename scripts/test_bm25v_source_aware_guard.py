@@ -160,6 +160,19 @@ def parse_args() -> argparse.Namespace:
         action='store_true',
         help='Forward --split-publish-overlay to the batch runner.',
     )
+    parser.add_argument(
+        '--skip-full-oracle',
+        action='store_true',
+        help=(
+            'Batch-only performance mode: skip full fused-oracle '
+            'materialization and exactness checks.'
+        ),
+    )
+    parser.add_argument(
+        '--skip-source-coverage',
+        action='store_true',
+        help='Batch-only performance mode: skip source coverage diagnostics.',
+    )
     args = parser.parse_args()
     if args.query_limit <= 0:
         raise ValueError('--query-limit must be positive')
@@ -174,6 +187,8 @@ def parse_args() -> argparse.Namespace:
             'source_aware_verify',
             'source_aware_verify_exact_eval',
         )
+    if (args.skip_full_oracle or args.skip_source_coverage) and not args.batch:
+        raise ValueError('skip oracle/coverage modes require --batch')
     return args
 
 
@@ -277,7 +292,6 @@ def run_case(
             args.query_indices,
             '--output',
             str(output_path),
-            '--fail-on-inexact',
             '--max-load1',
             str(args.max_load1),
             '--min-memory-free-percent',
@@ -309,6 +323,8 @@ def run_case(
             '--docs',
             str(case.docs),
         ]
+    if not args.skip_full_oracle:
+        command.append('--fail-on-inexact')
     if args.keep_query_outputs:
         command.append('--keep-query-outputs')
     if args.reuse_database:
@@ -317,6 +333,10 @@ def run_case(
         command.append('--index-source-union-active-gather-only')
     if args.split_publish_overlay:
         command.append('--split-publish-overlay')
+    if args.skip_full_oracle:
+        command.append('--skip-full-oracle')
+    if args.skip_source_coverage:
+        command.append('--skip-source-coverage')
     subprocess.run(command, cwd=REPO_ROOT, check=True)
     with output_path.open('r', encoding='utf-8') as handle:
         payload = json.load(handle)
@@ -326,6 +346,13 @@ def run_case(
         'output': str(output_path),
         'summary': payload['summary'],
     }
+
+
+def optional_all(values: list[Any]) -> bool | None:
+    evaluated = [value for value in values if value is not None]
+    if not evaluated:
+        return None
+    return all(bool(value) for value in evaluated)
 
 
 def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
@@ -355,13 +382,13 @@ def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
         'all_success': all(
             result['summary'].get('all_success') for result in results
         ),
-        'all_exact': all(
+        'all_exact': optional_all([
             result['summary'].get('all_exact') for result in results
-        ),
-        'all_full_oracle_exact': all(
+        ]),
+        'all_full_oracle_exact': optional_all([
             result['summary'].get('all_full_oracle_exact')
             for result in results
-        ),
+        ]),
         'all_stream_decode_active': stream_decode_count == len(results),
         'all_stream_prefetch_active': stream_prefetch_count == len(results),
         'stream_decode_case_count': stream_decode_count,
@@ -735,10 +762,18 @@ def main() -> int:
         json.dump(payload, handle, indent=2, sort_keys=True)
         handle.write('\n')
     print(json.dumps(summary, indent=2, sort_keys=True))
+    exact_failed = summary['all_exact'] is False
+    full_oracle_failed = summary['all_full_oracle_exact'] is False
+    if not args.skip_full_oracle:
+        exact_failed = exact_failed or summary['all_exact'] is None
+        full_oracle_failed = (
+            full_oracle_failed or
+            summary['all_full_oracle_exact'] is None
+        )
     if (
         not summary['all_success'] or
-        not summary['all_exact'] or
-        not summary['all_full_oracle_exact'] or
+        exact_failed or
+        full_oracle_failed or
         (
             args.require_stream_decode and
             not summary['all_stream_decode_active']

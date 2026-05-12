@@ -196,13 +196,10 @@ class SourceUnionSqlBatchContext:
             'candidate_count': len(last_source_union_rows),
             'rows': source_union_rows,
             'doc_ids': list(source_union_doc_ids),
-            'expected_doc_ids': list(fused_diagnostic.expected_doc_ids),
-            'exact_match': (
-                source_union_doc_ids == fused_diagnostic.expected_doc_ids
-            ),
-            'full_oracle_doc_ids': list(fused_diagnostic.expected_doc_ids),
-            'full_oracle_exact_match': (
-                source_union_doc_ids == fused_diagnostic.expected_doc_ids
+            **oracle_exactness_payload(
+                source_union_doc_ids,
+                fused_diagnostic.expected_doc_ids,
+                args,
             ),
             'generation_owned_reference_doc_ids': None,
             'generation_owned_exact_match': None,
@@ -352,13 +349,10 @@ class SourceUnionSqlBatchContext:
             'candidate_count': len(last_source_union_rows),
             'rows': source_union_rows,
             'doc_ids': list(source_union_doc_ids),
-            'expected_doc_ids': list(fused_diagnostic.expected_doc_ids),
-            'exact_match': (
-                source_union_doc_ids == fused_diagnostic.expected_doc_ids
-            ),
-            'full_oracle_doc_ids': list(fused_diagnostic.expected_doc_ids),
-            'full_oracle_exact_match': (
-                source_union_doc_ids == fused_diagnostic.expected_doc_ids
+            **oracle_exactness_payload(
+                source_union_doc_ids,
+                fused_diagnostic.expected_doc_ids,
+                args,
             ),
             'generation_owned_reference_doc_ids': None,
             'generation_owned_exact_match': None,
@@ -441,6 +435,19 @@ def parse_args() -> tuple[argparse.Namespace, argparse.Namespace]:
         action='store_true',
         help='Exit with status 2 when any source-union exactness guard fails.',
     )
+    parser.add_argument(
+        '--skip-full-oracle',
+        action='store_true',
+        help=(
+            'Skip full fused-oracle materialization. This keeps production-'
+            'style performance sweeps from being dominated by validation work.'
+        ),
+    )
+    parser.add_argument(
+        '--skip-source-coverage',
+        action='store_true',
+        help='Skip expensive source-coverage diagnostics.',
+    )
     parser.add_argument('--max-load1', type=float, default=0.0)
     parser.add_argument('--min-memory-free-percent', type=float, default=0.0)
     parser.add_argument('--resource-check-sleep-seconds', type=float, default=30.0)
@@ -471,6 +478,8 @@ def parse_args() -> tuple[argparse.Namespace, argparse.Namespace]:
     segment_args.index_source_union_diagnostic = True
     segment_args.reuse_database = True
     segment_args.keep_database = True
+    segment_args.skip_full_oracle = args.skip_full_oracle
+    segment_args.skip_source_coverage = args.skip_source_coverage
     return args, segment_args
 
 
@@ -566,6 +575,8 @@ def source_coverage_from_cache(
     expected_doc_ids: tuple[int, ...],
     args: argparse.Namespace,
 ) -> dict[str, Any] | None:
+    if args.skip_full_oracle or args.skip_source_coverage:
+        return None
     cache = state.vector_hivf_cache
     if cache is None or cache.stats is None:
         return None
@@ -721,13 +732,17 @@ def query_expected_doc_ids_from_cache(
 def query_artifacts_from_cache(
     state: FixtureState,
     query: oracle.QuerySpec,
+    include_expected: bool,
 ) -> SourceUnionQueryArtifacts:
     cache = state.vector_hivf_cache
     if cache is None or cache.stats is None:
         raise ValueError('source-union query artifacts require vector cache')
 
     bm25_upper_by_row: list[float] = []
-    expected_doc_ids = query_expected_doc_ids_from_cache(state, query)
+    expected_doc_ids = (
+        query_expected_doc_ids_from_cache(state, query)
+        if include_expected else None
+    )
     active_bm25_scores = active_bm25_scores_from_cache(cache, query)
 
     for row in range(len(cache.ordered_records)):
@@ -774,14 +789,18 @@ def active_bm25_artifacts_from_cache(
 def query_artifacts_from_fused_scores(
     query: oracle.QuerySpec,
     fused_scores: tuple[list[float], list[float], list[tuple[float, int]]],
+    include_expected: bool,
 ) -> SourceUnionQueryArtifacts:
     _row_scores, bm25_upper_by_row, ranked = fused_scores
-    expected_doc_ids = tuple(
-        doc_id
-        for _score, doc_id in sorted(
-            ranked,
-            key=lambda item: (-item[0], item[1]),
-        )[:query.k]
+    expected_doc_ids = (
+        tuple(
+            doc_id
+            for _score, doc_id in sorted(
+                ranked,
+                key=lambda item: (-item[0], item[1]),
+            )[:query.k]
+        )
+        if include_expected else None
     )
     return SourceUnionQueryArtifacts(
         expected_doc_ids=expected_doc_ids,
@@ -799,7 +818,9 @@ def source_union_fused_payload_from_cache(
         raise ValueError('source-union fused payload requires vector cache')
     expected_doc_ids = artifacts.expected_doc_ids
 
-    if expected_doc_ids is None:
+    if args.skip_full_oracle:
+        expected_doc_ids = ()
+    elif expected_doc_ids is None:
         expected_doc_ids = query_expected_doc_ids_from_cache(state, query)
     return segment_bench.FusedDiagnosticPayload(
         node_bm25_upper=(),
@@ -832,6 +853,27 @@ def source_union_fused_payload_from_cache(
             args,
         ),
     )
+
+
+def oracle_exactness_payload(
+    doc_ids: tuple[int, ...],
+    expected_doc_ids: tuple[int, ...],
+    args: argparse.Namespace,
+) -> dict[str, Any]:
+    if args.skip_full_oracle:
+        return {
+            'expected_doc_ids': None,
+            'exact_match': None,
+            'full_oracle_doc_ids': None,
+            'full_oracle_exact_match': None,
+        }
+    exact_match = doc_ids == expected_doc_ids
+    return {
+        'expected_doc_ids': list(expected_doc_ids),
+        'exact_match': exact_match,
+        'full_oracle_doc_ids': list(expected_doc_ids),
+        'full_oracle_exact_match': exact_match,
+    }
 
 
 def split_publish_estimate(
@@ -1184,12 +1226,14 @@ def write_query_segment(
                 query_artifacts = query_artifacts_from_cache(
                     state,
                     query_spec,
+                    not args.skip_full_oracle,
                 )
         else:
             fused_scores = fused_row_scores_from_cache(state, query_spec)
             query_artifacts = query_artifacts_from_fused_scores(
                 query_spec,
                 fused_scores,
+                not args.skip_full_oracle,
             )
     overlay_only = False
     if (
@@ -1562,6 +1606,11 @@ def main() -> int:
             'query_specific_segment_metadata': not args.split_publish_overlay,
             'query_specific_section_overlay': args.split_publish_overlay,
             'split_publish_overlay': args.split_publish_overlay,
+            'full_oracle_evaluated': not args.skip_full_oracle,
+            'source_coverage_evaluated': (
+                not args.skip_full_oracle and
+                not args.skip_source_coverage
+            ),
             'wall_seconds': time.perf_counter() - started,
         },
         'queries': results,
@@ -1571,8 +1620,8 @@ def main() -> int:
     print(json.dumps(payload, indent=2, sort_keys=True))
     if args.fail_on_inexact and (
         not summary.get('all_success') or
-        not summary.get('all_exact') or
-        not summary.get('all_full_oracle_exact')
+        summary.get('all_exact') is False or
+        summary.get('all_full_oracle_exact') is False
     ):
         return 2
     return 0
