@@ -1010,6 +1010,44 @@ scripts/research_sae_candidate_budget_rerank.py
 sae-block-max-phase47-candidate-budget-rerank-report.md
 ```
 
+Phase 4.8 ports the Phase 4.7 candidate-generator shape into the standalone C
+packed micro-block reader. The exact reader remains the default. The
+approximate path is enabled explicitly:
+
+```text
+packed_payload.bin
+  -> selected top-weight query dimensions
+  -> top impact postings per selected dimension
+  -> candidate doc union
+  -> full-query exact rerank over candidates
+```
+
+The C prototype reproduces the Phase 4.7 candidate counts and full-SAE overlap,
+but it also shows that the existing payload is not enough for a fast
+approximate mode. Repeat-3 five-dataset means:
+
+| Path | C seconds | Candidates | Exact@100 overlap | Generator visits | Rerank binary steps |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| exact doc-bound | `0.049164` | `100 opened` | `1.0000` | `7236.47` | `0.00` |
+| `d16_pdim32` | `0.091059` | `377.93` | `0.7727` | `1845.36` | `159744.81` |
+| `d12_pdim32` | `0.073004` | `292.96` | `0.6874` | `1383.06` | `123821.21` |
+| `d16_pdim24` | `0.072920` | `296.02` | `0.6915` | `1845.36` | `125092.10` |
+
+The next Phase 4 step should add row-wise compact document vectors to the
+payload so candidate rerank can scan a candidate document's active SAE
+dimensions directly instead of doing `candidate_count * query_dim_count`
+dimension-range binary lookups. Impact-head posting slices should follow so
+candidate generation can avoid scanning each selected dimension's full
+block-id ordered range.
+
+Implementation and diagnostics:
+
+```text
+tests/research_sae_packed_microblock_reader.c
+scripts/research_sae_native_candidate_rerank_benchmark.py
+sae-block-max-phase48-native-candidate-rerank-report.md
+```
+
 ### Phase 5: Mutable policy integration
 
 Only after the read-only surface, opened-doc selectivity, and

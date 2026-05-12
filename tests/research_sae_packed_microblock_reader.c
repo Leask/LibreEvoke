@@ -95,6 +95,12 @@ typedef struct ScoreRow
     double score;
 } ScoreRow;
 
+typedef struct PostingCandidate
+{
+    uint32_t doc_ord;
+    float impact;
+} PostingCandidate;
+
 typedef struct QueryTrace
 {
     uint32_t query_terms;
@@ -108,12 +114,36 @@ typedef struct QueryTrace
     uint64_t decoded_postings;
 } QueryTrace;
 
+typedef struct ApproxTrace
+{
+    uint32_t query_terms;
+    uint32_t selected_terms;
+    uint32_t candidate_docs;
+    uint32_t scored_docs;
+    uint32_t exact_match;
+    double exact_overlap;
+    uint64_t generator_entry_visits;
+    uint64_t generator_decoded_postings;
+    uint64_t candidate_postings;
+    uint64_t rerank_binary_steps;
+    uint64_t rerank_slice_hits;
+    uint64_t rerank_score_terms;
+} ApproxTrace;
+
 typedef struct BlockPlanRef
 {
     uint32_t entry_index;
     uint32_t next;
     double weight;
 } BlockPlanRef;
+
+typedef struct ReaderOptions
+{
+    const char *payload_path;
+    int approximate;
+    uint32_t approx_active_dims;
+    uint32_t approx_postings_per_dim;
+} ReaderOptions;
 
 static void die(const char *message)
 {
@@ -345,6 +375,32 @@ static int compare_score_row(const void *left_ptr, const void *right_ptr)
     const ScoreRow *right = (const ScoreRow *)right_ptr;
 
     return compare_score_row_with_docs(left, right, g_sort_payload);
+}
+
+static int compare_query_dim_weight(const void *left_ptr, const void *right_ptr)
+{
+    const QueryDim *left = (const QueryDim *)left_ptr;
+    const QueryDim *right = (const QueryDim *)right_ptr;
+    float left_weight = fabsf(left->query_weight);
+    float right_weight = fabsf(right->query_weight);
+
+    if (left_weight > right_weight)
+    {
+        return -1;
+    }
+    if (left_weight < right_weight)
+    {
+        return 1;
+    }
+    if (left->global_dim_id < right->global_dim_id)
+    {
+        return -1;
+    }
+    if (left->global_dim_id > right->global_dim_id)
+    {
+        return 1;
+    }
+    return 0;
 }
 
 static void load_payload(const char *path, Payload *payload)
@@ -767,6 +823,252 @@ static void update_topk_from_block(
     }
 }
 
+static int posting_better(
+    const Payload *payload,
+    const PostingCandidate *left,
+    const PostingCandidate *right)
+{
+    uint32_t left_tie = payload->docs[left->doc_ord].tie_ord;
+    uint32_t right_tie = payload->docs[right->doc_ord].tie_ord;
+
+    if (left->impact > right->impact)
+    {
+        return 1;
+    }
+    if (left->impact < right->impact)
+    {
+        return 0;
+    }
+    return left_tie < right_tie;
+}
+
+static uint32_t find_worst_posting_index(
+    const Payload *payload,
+    const PostingCandidate *rows,
+    uint32_t count)
+{
+    uint32_t worst = 0;
+
+    for (uint32_t i = 1; i < count; i++)
+    {
+        if (posting_better(payload, &rows[worst], &rows[i]))
+        {
+            worst = i;
+        }
+    }
+    return worst;
+}
+
+static void consider_top_posting(
+    const Payload *payload,
+    PostingCandidate *rows,
+    uint32_t *count,
+    uint32_t cap,
+    uint32_t doc_ord,
+    float impact)
+{
+    PostingCandidate candidate;
+    uint32_t worst;
+
+    if (cap == 0u || impact <= 0.0f)
+    {
+        return;
+    }
+    candidate.doc_ord = doc_ord;
+    candidate.impact = impact;
+    if (*count < cap)
+    {
+        rows[*count] = candidate;
+        (*count)++;
+        return;
+    }
+    worst = find_worst_posting_index(payload, rows, *count);
+    if (posting_better(payload, &candidate, &rows[worst]))
+    {
+        rows[worst] = candidate;
+    }
+}
+
+static void add_candidate_doc(
+    uint32_t doc_ord,
+    uint8_t *candidate_seen,
+    uint32_t *candidate_docs,
+    uint32_t *candidate_count)
+{
+    if (!candidate_seen[doc_ord])
+    {
+        candidate_seen[doc_ord] = 1u;
+        candidate_docs[*candidate_count] = doc_ord;
+        (*candidate_count)++;
+    }
+}
+
+static void collect_candidates_for_dim(
+    const Payload *payload,
+    uint32_t dim,
+    uint32_t postings_per_dim,
+    uint8_t *candidate_seen,
+    uint32_t *candidate_docs,
+    uint32_t *candidate_count,
+    ApproxTrace *trace)
+{
+    PostingCandidate *top_postings = NULL;
+    uint32_t top_count = 0;
+    const Range *range;
+
+    if (dim > payload->max_global_dim_id)
+    {
+        return;
+    }
+    range = &payload->entry_ranges[dim];
+    if (postings_per_dim > 0u)
+    {
+        top_postings = xcalloc(postings_per_dim, sizeof(*top_postings));
+    }
+
+    trace->generator_entry_visits += range->count;
+    for (uint32_t i = 0; i < range->count; i++)
+    {
+        const EntryRow *entry = &payload->entries[range->start + i];
+        uint32_t impact_offset = 0;
+
+        for (uint32_t local = 0; local < payload->micro_block_size; local++)
+        {
+            uint32_t bit = 1u << local;
+            uint32_t doc_ord;
+            float impact;
+
+            if ((entry->doc_mask & bit) == 0u)
+            {
+                continue;
+            }
+            if (impact_offset >= entry->posting_count)
+            {
+                die("candidate generation overran impact slice");
+            }
+            doc_ord = (entry->block_id * payload->micro_block_size) + local;
+            if (doc_ord >= payload->doc_count)
+            {
+                die("candidate generation doc_ord out of range");
+            }
+            impact = payload->impacts[entry->posting_start + impact_offset];
+            trace->generator_decoded_postings++;
+            if (postings_per_dim == 0u)
+            {
+                trace->candidate_postings++;
+                add_candidate_doc(
+                    doc_ord,
+                    candidate_seen,
+                    candidate_docs,
+                    candidate_count);
+            }
+            else
+            {
+                consider_top_posting(
+                    payload,
+                    top_postings,
+                    &top_count,
+                    postings_per_dim,
+                    doc_ord,
+                    impact);
+            }
+            impact_offset++;
+        }
+        if (impact_offset != entry->posting_count)
+        {
+            die("candidate generation underrran impact slice");
+        }
+    }
+
+    for (uint32_t i = 0; i < top_count; i++)
+    {
+        trace->candidate_postings++;
+        add_candidate_doc(
+            top_postings[i].doc_ord,
+            candidate_seen,
+            candidate_docs,
+            candidate_count);
+    }
+    free(top_postings);
+}
+
+static float lookup_doc_impact(
+    const Payload *payload,
+    uint32_t dim,
+    uint32_t doc_ord,
+    ApproxTrace *trace)
+{
+    uint32_t block_id;
+    uint32_t local_ord;
+    const Range *range;
+    uint32_t left;
+    uint32_t right;
+
+    if (dim > payload->max_global_dim_id || doc_ord >= payload->doc_count)
+    {
+        return 0.0f;
+    }
+    block_id = payload->docs[doc_ord].block_id;
+    local_ord = doc_ord - (block_id * payload->micro_block_size);
+    if (local_ord >= payload->micro_block_size)
+    {
+        die("doc_ord is outside its micro-block");
+    }
+    range = &payload->entry_ranges[dim];
+    left = range->start;
+    right = range->start + range->count;
+    while (left < right)
+    {
+        uint32_t middle = left + ((right - left) / 2u);
+        const EntryRow *entry = &payload->entries[middle];
+
+        trace->rerank_binary_steps++;
+        if (entry->block_id < block_id)
+        {
+            left = middle + 1u;
+        }
+        else
+        {
+            right = middle;
+        }
+    }
+    if (left >= range->start + range->count)
+    {
+        return 0.0f;
+    }
+    if (payload->entries[left].block_id != block_id)
+    {
+        return 0.0f;
+    }
+
+    {
+        const EntryRow *entry = &payload->entries[left];
+        uint32_t impact_offset = 0;
+
+        trace->rerank_slice_hits++;
+        for (uint32_t local = 0; local < payload->micro_block_size; local++)
+        {
+            uint32_t bit = 1u << local;
+
+            if ((entry->doc_mask & bit) == 0u)
+            {
+                continue;
+            }
+            if (impact_offset >= entry->posting_count)
+            {
+                die("rerank lookup overran impact slice");
+            }
+            if (local == local_ord)
+            {
+                trace->rerank_score_terms++;
+                return payload->impacts[entry->posting_start + impact_offset];
+            }
+            impact_offset++;
+        }
+    }
+    return 0.0f;
+}
+
 static ScoreRow *collect_ranked_rows(
     const Payload *payload,
     const double *scores,
@@ -907,6 +1209,142 @@ static int run_query(
     return ok;
 }
 
+static uint32_t topk_overlap_count(
+    const ScoreRow *rows,
+    uint32_t result_count,
+    const QueryRow *query)
+{
+    uint32_t overlap = 0;
+
+    for (uint32_t i = 0; i < result_count; i++)
+    {
+        for (uint32_t j = 0; j < query->expected_count; j++)
+        {
+            if (rows[i].doc_ord == query->expected[j].doc_ord)
+            {
+                overlap++;
+                break;
+            }
+        }
+    }
+    return overlap;
+}
+
+static int rows_match_expected(
+    const ScoreRow *rows,
+    uint32_t result_count,
+    const QueryRow *query)
+{
+    if (result_count != query->expected_count)
+    {
+        return 0;
+    }
+    for (uint32_t i = 0; i < result_count; i++)
+    {
+        if (rows[i].doc_ord != query->expected[i].doc_ord)
+        {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int run_approx_query(
+    const Payload *payload,
+    const QueryRow *query,
+    const ReaderOptions *options,
+    ApproxTrace *trace)
+{
+    QueryDim *selected = xcalloc(query->dim_count, sizeof(*selected));
+    uint8_t *candidate_seen = xcalloc(payload->doc_count, sizeof(*candidate_seen));
+    uint32_t *candidate_docs = xcalloc(
+        payload->doc_count,
+        sizeof(*candidate_docs));
+    double *scores = xcalloc(payload->doc_count, sizeof(*scores));
+    uint8_t *scored_seen = xcalloc(payload->doc_count, sizeof(*scored_seen));
+    uint32_t selected_count;
+    uint32_t candidate_count = 0;
+    uint32_t scored_count = 0;
+    uint32_t result_count;
+    uint32_t denom;
+    ScoreRow *rows;
+    int ok;
+
+    memset(trace, 0, sizeof(*trace));
+    memcpy(selected, query->dims, query->dim_count * sizeof(*selected));
+    qsort(selected, query->dim_count, sizeof(*selected), compare_query_dim_weight);
+    selected_count = query->dim_count;
+    if (
+        options->approx_active_dims > 0u
+        && options->approx_active_dims < selected_count)
+    {
+        selected_count = options->approx_active_dims;
+    }
+    trace->query_terms = query->dim_count;
+    trace->selected_terms = selected_count;
+
+    for (uint32_t i = 0; i < selected_count; i++)
+    {
+        collect_candidates_for_dim(
+            payload,
+            selected[i].global_dim_id,
+            options->approx_postings_per_dim,
+            candidate_seen,
+            candidate_docs,
+            &candidate_count,
+            trace);
+    }
+    trace->candidate_docs = candidate_count;
+
+    for (uint32_t i = 0; i < candidate_count; i++)
+    {
+        uint32_t doc_ord = candidate_docs[i];
+        double score = 0.0;
+
+        for (uint32_t q = 0; q < query->dim_count; q++)
+        {
+            float impact = lookup_doc_impact(
+                payload,
+                query->dims[q].global_dim_id,
+                doc_ord,
+                trace);
+            if (impact > 0.0f)
+            {
+                score += (double)query->dims[q].query_weight * (double)impact;
+            }
+        }
+        if (score > 0.0)
+        {
+            scores[doc_ord] = score;
+            scored_seen[doc_ord] = 1u;
+            scored_count++;
+        }
+    }
+    trace->scored_docs = scored_count;
+    rows = collect_ranked_rows(payload, scores, scored_seen, scored_count);
+    result_count = scored_count < payload->top_k ? scored_count : payload->top_k;
+    ok = rows_match_expected(rows, result_count, query);
+    trace->exact_match = ok ? 1u : 0u;
+    denom = query->expected_count < payload->top_k
+        ? query->expected_count
+        : payload->top_k;
+    if (denom > 0u)
+    {
+        trace->exact_overlap = (double)topk_overlap_count(
+            rows,
+            result_count,
+            query) / (double)denom;
+    }
+
+    free(rows);
+    free(scored_seen);
+    free(scores);
+    free(candidate_docs);
+    free(candidate_seen);
+    free(selected);
+    return ok;
+}
+
 static void free_payload(Payload *payload)
 {
     for (uint32_t i = 0; i < payload->query_count; i++)
@@ -923,8 +1361,72 @@ static void free_payload(Payload *payload)
     free(payload->entry_ranges);
 }
 
+static uint32_t parse_u32_arg(const char *value, const char *name)
+{
+    char *end = NULL;
+    unsigned long parsed;
+
+    errno = 0;
+    parsed = strtoul(value, &end, 10);
+    if (errno != 0 || end == value || *end != '\0' || parsed > UINT32_MAX)
+    {
+        fprintf(stderr, "invalid %s: %s\n", name, value);
+        exit(2);
+    }
+    return (uint32_t)parsed;
+}
+
+static ReaderOptions parse_options(int argc, char **argv)
+{
+    ReaderOptions options;
+
+    memset(&options, 0, sizeof(options));
+    if (argc < 2)
+    {
+        fprintf(
+            stderr,
+            "usage: %s payload.bin "
+            "[--approx-active-dims N --approx-postings-per-dim N]\n",
+            argv[0]);
+        exit(2);
+    }
+    options.payload_path = argv[1];
+    for (int i = 2; i < argc; i++)
+    {
+        if (strcmp(argv[i], "--approx-active-dims") == 0)
+        {
+            if (++i >= argc)
+            {
+                die("--approx-active-dims requires a value");
+            }
+            options.approximate = 1;
+            options.approx_active_dims = parse_u32_arg(
+                argv[i],
+                "--approx-active-dims");
+        }
+        else if (strcmp(argv[i], "--approx-postings-per-dim") == 0)
+        {
+            if (++i >= argc)
+            {
+                die("--approx-postings-per-dim requires a value");
+            }
+            options.approximate = 1;
+            options.approx_postings_per_dim = parse_u32_arg(
+                argv[i],
+                "--approx-postings-per-dim");
+        }
+        else
+        {
+            fprintf(stderr, "unknown option: %s\n", argv[i]);
+            exit(2);
+        }
+    }
+    return options;
+}
+
 int main(int argc, char **argv)
 {
+    ReaderOptions options = parse_options(argc, argv);
     Payload payload;
     uint32_t exact_matches = 0;
     uint32_t query_count;
@@ -935,32 +1437,63 @@ int main(int argc, char **argv)
     uint64_t block_entry_binary_steps = 0;
     uint64_t posting_slice_hits = 0;
     uint64_t decoded_postings = 0;
+    uint64_t selected_terms = 0;
+    uint64_t candidate_docs = 0;
+    uint64_t generator_entry_visits = 0;
+    uint64_t generator_decoded_postings = 0;
+    uint64_t candidate_postings = 0;
+    uint64_t rerank_binary_steps = 0;
+    uint64_t rerank_slice_hits = 0;
+    uint64_t rerank_score_terms = 0;
+    double exact_overlap = 0.0;
 
-    if (argc != 2)
-    {
-        fprintf(stderr, "usage: %s payload.bin\n", argv[0]);
-        return 2;
-    }
-    load_payload(argv[1], &payload);
+    load_payload(options.payload_path, &payload);
     query_count = payload.query_count;
     for (uint32_t i = 0; i < payload.query_count; i++)
     {
-        QueryTrace trace;
-        int ok = run_query(&payload, &payload.queries[i], &trace);
-        if (ok)
+        if (options.approximate)
         {
-            exact_matches++;
+            ApproxTrace trace;
+            int ok = run_approx_query(
+                &payload,
+                &payload.queries[i],
+                &options,
+                &trace);
+            if (ok)
+            {
+                exact_matches++;
+            }
+            selected_terms += trace.selected_terms;
+            candidate_docs += trace.candidate_docs;
+            scored_docs += trace.scored_docs;
+            generator_entry_visits += trace.generator_entry_visits;
+            generator_decoded_postings += trace.generator_decoded_postings;
+            candidate_postings += trace.candidate_postings;
+            rerank_binary_steps += trace.rerank_binary_steps;
+            rerank_slice_hits += trace.rerank_slice_hits;
+            rerank_score_terms += trace.rerank_score_terms;
+            exact_overlap += trace.exact_overlap;
         }
-        opened_blocks += trace.opened_blocks;
-        opened_docs += trace.opened_docs;
-        scored_docs += trace.scored_docs;
-        block_entry_visits += trace.block_entry_visits;
-        block_entry_binary_steps += trace.block_entry_binary_steps;
-        posting_slice_hits += trace.posting_slice_hits;
-        decoded_postings += trace.decoded_postings;
+        else
+        {
+            QueryTrace trace;
+            int ok = run_query(&payload, &payload.queries[i], &trace);
+            if (ok)
+            {
+                exact_matches++;
+            }
+            opened_blocks += trace.opened_blocks;
+            opened_docs += trace.opened_docs;
+            scored_docs += trace.scored_docs;
+            block_entry_visits += trace.block_entry_visits;
+            block_entry_binary_steps += trace.block_entry_binary_steps;
+            posting_slice_hits += trace.posting_slice_hits;
+            decoded_postings += trace.decoded_postings;
+        }
     }
 
     printf("queries=%u exact_matches=%u\n", payload.query_count, exact_matches);
+    printf("approx_mode=%u\n", options.approximate ? 1u : 0u);
     printf("payload_bytes=%llu\n", (unsigned long long)payload.payload_bytes);
     printf("memory_bytes=%llu\n",
         (unsigned long long)payload_memory_bytes(&payload));
@@ -971,17 +1504,40 @@ int main(int argc, char **argv)
     if (payload.query_count > 0u)
     {
         double denom = (double)payload.query_count;
-        printf("mean_opened_blocks=%.2f\n", (double)opened_blocks / denom);
-        printf("mean_opened_docs=%.2f\n", (double)opened_docs / denom);
-        printf("mean_scored_docs=%.2f\n", (double)scored_docs / denom);
-        printf("mean_block_entry_visits=%.2f\n",
-            (double)block_entry_visits / denom);
-        printf("mean_block_entry_binary_steps=%.2f\n",
-            (double)block_entry_binary_steps / denom);
-        printf("mean_posting_slice_hits=%.2f\n",
-            (double)posting_slice_hits / denom);
-        printf("mean_decoded_postings=%.2f\n", (double)decoded_postings / denom);
+        if (options.approximate)
+        {
+            printf("mean_selected_terms=%.2f\n", (double)selected_terms / denom);
+            printf("mean_candidate_docs=%.2f\n", (double)candidate_docs / denom);
+            printf("mean_scored_docs=%.2f\n", (double)scored_docs / denom);
+            printf("mean_exact_overlap=%.4f\n", exact_overlap / denom);
+            printf("mean_generator_entry_visits=%.2f\n",
+                (double)generator_entry_visits / denom);
+            printf("mean_generator_decoded_postings=%.2f\n",
+                (double)generator_decoded_postings / denom);
+            printf("mean_candidate_postings=%.2f\n",
+                (double)candidate_postings / denom);
+            printf("mean_rerank_binary_steps=%.2f\n",
+                (double)rerank_binary_steps / denom);
+            printf("mean_rerank_slice_hits=%.2f\n",
+                (double)rerank_slice_hits / denom);
+            printf("mean_rerank_score_terms=%.2f\n",
+                (double)rerank_score_terms / denom);
+        }
+        else
+        {
+            printf("mean_opened_blocks=%.2f\n", (double)opened_blocks / denom);
+            printf("mean_opened_docs=%.2f\n", (double)opened_docs / denom);
+            printf("mean_scored_docs=%.2f\n", (double)scored_docs / denom);
+            printf("mean_block_entry_visits=%.2f\n",
+                (double)block_entry_visits / denom);
+            printf("mean_block_entry_binary_steps=%.2f\n",
+                (double)block_entry_binary_steps / denom);
+            printf("mean_posting_slice_hits=%.2f\n",
+                (double)posting_slice_hits / denom);
+            printf("mean_decoded_postings=%.2f\n",
+                (double)decoded_postings / denom);
+        }
     }
     free_payload(&payload);
-    return exact_matches == query_count ? 0 : 1;
+    return options.approximate || exact_matches == query_count ? 0 : 1;
 }
