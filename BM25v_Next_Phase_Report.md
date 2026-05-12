@@ -106,6 +106,14 @@ record fanout: SciDocs q0-q24 moved record pages from about `8.00` to `7.96`,
 while Quora still needed `9.36` record pages. This means the next real storage
 step is no longer row-to-slot mapping; it is a compact proof or field/term-aware
 physical section that reduces full-record page fanout.
+The latest repeat-10 active-only source-aware validation is recorded in
+[docs/performance/reports/bm25v-next5-postmerge-exploration-20260511.md](docs/performance/reports/bm25v-next5-postmerge-exploration-20260511.md).
+It kept exact/full-oracle exactness on Quora5k, FiQA5k, and SciDocs5k q0-q24.
+A k-seed candidate-reduction probe was rejected after it regressed SciDocs by
+about `9.3%` despite preserving exactness. This reinforces the same design
+direction: do not keep adding fixed threshold scheduler tweaks; reduce full
+fused score materialization through source-aware convergence proof or a
+physical layout that lowers source-order record fanout.
 
 ## 1. Benchmark Contract
 

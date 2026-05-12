@@ -224,3 +224,51 @@ publishes about `35MB` per query even though the query-specific metadata delta
 averages only about `67KB`. A split-publish diagnostic can therefore reduce
 per-query publish bytes by roughly three orders of magnitude while preserving
 the same base segment and exact rerank path.
+
+## Source-Aware Scheduler Repeat-10 Validation
+
+The next pass broadened the active-only source-aware scheduler validation from
+single or focused query sets to q0-q24 with repeat `10` on three medium
+fixtures:
+
+```bash
+python3 scripts/test_bm25v_source_aware_guard.py \
+  --cases quora5k,fiqa5k,scidocs5k \
+  --query-limit 25 \
+  --query-repeats 10 \
+  --batch \
+  --active-gather-only \
+  --split-publish-overlay \
+  --no-require-stream-decode \
+  --work-dir /tmp/bm25v-extend-probe-cross-q0-q24-r10 \
+  --output /tmp/bm25v-extend-probe-cross-q0-q24-r10/summary.json
+```
+
+| Case | Queries x repeats | Exact | Full oracle | Mean ms |
+| --- | ---: | ---: | ---: | ---: |
+| Quora5k | 25 x 10 | yes | yes | 2.455 |
+| FiQA5k | 25 x 10 | yes | yes | 2.604 |
+| SciDocs5k | 25 x 10 | yes | yes | 2.769 |
+
+This is now the current medium validation baseline for the guarded source-aware
+path. Correctness is stable across the three fixtures; the remaining work is
+latency and harness efficiency, not correctness repair.
+
+### Rejected k-seed candidate reduction
+
+We tested a smaller source-aware BM25 seed by reducing
+`PSQL_BM25S_BM25V_SOURCE_UNION_SOURCE_AWARE_BM25_MULTIPLIER` from `2.0` to
+`1.0`, then reran the same q0-q24 repeat-10 sweep:
+
+| Case | Baseline mean ms | k-seed mean ms | Delta | Exact | Full oracle |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Quora5k | 2.455 | 2.417 | -1.5% | yes | yes |
+| FiQA5k | 2.604 | 2.648 | +1.7% | yes | yes |
+| SciDocs5k | 2.769 | 3.027 | +9.3% | yes | yes |
+
+The k-seed variant preserved exactness, but the latency signal was mixed and
+regressed SciDocs substantially. The change was reverted. This is useful
+negative evidence: fixed threshold reduction is not the next high-leverage
+path. The next scheduler work should reduce score materialization through a
+source-aware convergence proof or a physical layout that lowers source-order
+record fanout, not by shrinking the initial BM25 source window blindly.
