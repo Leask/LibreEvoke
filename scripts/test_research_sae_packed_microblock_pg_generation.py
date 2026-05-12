@@ -68,6 +68,44 @@ def run_query(
     return [int(row[0]) for row in rows]
 
 
+def run_candidate_query(
+    conn: psycopg.Connection,
+    schema: str,
+    query_id: str,
+    summary: dict,
+) -> tuple[list[int], list[tuple]]:
+    dims, weights = query_dims(summary, query_id)
+    rows = conn.execute(
+        sql.SQL(
+            """
+            SELECT
+                r.doc_ord,
+                r.selected_terms,
+                r.candidate_docs,
+                r.generator_entry_visits,
+                r.generator_decoded_postings,
+                r.rerank_binary_steps,
+                r.rerank_doc_terms
+            FROM sae_generations AS g,
+                 {}.psql_bm25s_sae_candidate_rerank_generation_by_id(
+                     'sae_generations'::regclass,
+                     g.generation_id,
+                     %s::int4[],
+                     %s::real[],
+                     %s::int4,
+                     %s::int4,
+                     %s::int4,
+                     NULL::tid[]
+                 ) AS r
+            WHERE g.generation_id = 'packed-smoke'
+            ORDER BY r.rank
+            """
+        ).format(sql.Identifier(schema)),
+        (dims, weights, int(summary['top_k']), 2, 6),
+    ).fetchall()
+    return [int(row[0]) for row in rows], rows
+
+
 def assert_packed_diagnostics(
     conn: psycopg.Connection,
     schema: str,
@@ -102,6 +140,34 @@ def assert_packed_diagnostics(
         raise AssertionError(f'expected query-plan lookup path: {rows}')
     if any(int(row[1]) <= 0 or int(row[2]) <= 0 for row in rows):
         raise AssertionError(f'expected populated diagnostics: {rows}')
+
+
+def assert_candidate_rerank(
+    conn: psycopg.Connection,
+    schema: str,
+    summary: dict,
+) -> None:
+    for query_id, expected in summary['expected_doc_ords'].items():
+        actual, rows = run_candidate_query(conn, schema, query_id, summary)
+        if actual != expected:
+            raise AssertionError(
+                f'candidate rerank mismatch for {query_id}: '
+                f'expected={expected} actual={actual}'
+            )
+        if not rows:
+            raise AssertionError('expected candidate rerank rows')
+        if any(int(row[1]) != 2 for row in rows):
+            raise AssertionError(f'expected two selected terms: {rows}')
+        if any(int(row[2]) <= 0 for row in rows):
+            raise AssertionError(f'expected candidate docs: {rows}')
+        if any(int(row[3]) != 2 for row in rows):
+            raise AssertionError(f'expected impact-head generator path: {rows}')
+        if any(int(row[4]) <= 0 for row in rows):
+            raise AssertionError(f'expected decoded impact-head postings: {rows}')
+        if any(int(row[5]) != 0 for row in rows):
+            raise AssertionError(f'expected doc-vector rerank path: {rows}')
+        if any(int(row[6]) <= 0 for row in rows):
+            raise AssertionError(f'expected doc-vector term scans: {rows}')
 
 
 def run_smoke(
@@ -150,6 +216,9 @@ def run_smoke(
             'sae_tree',
             '--micro-block-size',
             '2',
+            '--include-doc-vectors',
+            '--impact-head-size',
+            '6',
         ],
         check=True,
     )
@@ -190,6 +259,7 @@ def run_smoke(
             summary,
         )
         assert_tid_mapping(conn, args.schema, summary)
+        assert_candidate_rerank(conn, args.schema, summary)
 
     print('packed PostgreSQL SAE generation smoke passed')
 

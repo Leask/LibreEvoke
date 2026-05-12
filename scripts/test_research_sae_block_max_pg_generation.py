@@ -127,6 +127,40 @@ def register_function(conn: psycopg.Connection, schema: str, library: Path) -> N
     conn.execute(
         sql.SQL(
             """
+            CREATE FUNCTION {}.psql_bm25s_sae_candidate_rerank_generation(
+                generation bytea,
+                query_dims int4[],
+                query_weights real[],
+                k int4 DEFAULT 100,
+                active_dims int4 DEFAULT 12,
+                postings_per_dim int4 DEFAULT 32,
+                doc_tids tid[] DEFAULT NULL
+            )
+            RETURNS TABLE(
+                rank int4,
+                ctid tid,
+                doc_ord int4,
+                score float8,
+                selected_terms int4,
+                candidate_docs int4,
+                scored_docs int4,
+                generator_entry_visits int8,
+                generator_decoded_postings int8,
+                candidate_postings int8,
+                rerank_binary_steps int8,
+                rerank_slice_hits int8,
+                rerank_score_terms int8,
+                rerank_doc_terms int8,
+                memory_bytes int8
+            )
+            AS {}, 'psql_bm25s_sae_candidate_rerank_generation'
+            LANGUAGE C STABLE PARALLEL SAFE
+            """
+        ).format(sql.Identifier(schema), sql.Literal(str(library)))
+    )
+    conn.execute(
+        sql.SQL(
+            """
             CREATE FUNCTION {}.psql_bm25s_sae_readonly_index_query(
                 generation_table regclass,
                 index_id text,
@@ -180,6 +214,41 @@ def register_function(conn: psycopg.Connection, schema: str, library: Path) -> N
                 memory_bytes int8
             )
             AS {}, 'psql_bm25s_sae_block_max_query_generation_by_id'
+            LANGUAGE C STABLE
+            """
+        ).format(sql.Identifier(schema), sql.Literal(str(library)))
+    )
+    conn.execute(
+        sql.SQL(
+            """
+            CREATE FUNCTION {}.psql_bm25s_sae_candidate_rerank_generation_by_id(
+                generation_table regclass,
+                generation_id text,
+                query_dims int4[],
+                query_weights real[],
+                k int4 DEFAULT 100,
+                active_dims int4 DEFAULT 12,
+                postings_per_dim int4 DEFAULT 32,
+                doc_tids tid[] DEFAULT NULL
+            )
+            RETURNS TABLE(
+                rank int4,
+                ctid tid,
+                doc_ord int4,
+                score float8,
+                selected_terms int4,
+                candidate_docs int4,
+                scored_docs int4,
+                generator_entry_visits int8,
+                generator_decoded_postings int8,
+                candidate_postings int8,
+                rerank_binary_steps int8,
+                rerank_slice_hits int8,
+                rerank_score_terms int8,
+                rerank_doc_terms int8,
+                memory_bytes int8
+            )
+            AS {}, 'psql_bm25s_sae_candidate_rerank_generation_by_id'
             LANGUAGE C STABLE
             """
         ).format(sql.Identifier(schema), sql.Literal(str(library)))

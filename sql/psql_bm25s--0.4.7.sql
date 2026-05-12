@@ -1637,6 +1637,46 @@ COMMENT ON FUNCTION psql_bm25s_sae_block_max_query_generation(
 ) IS
 'Experimental compact read-only SAE generation traversal with runtime query dimensions.';
 
+CREATE FUNCTION psql_bm25s_sae_candidate_rerank_generation(
+    generation bytea,
+    query_dims int4[],
+    query_weights real[],
+    k int4 DEFAULT 100,
+    active_dims int4 DEFAULT 12,
+    postings_per_dim int4 DEFAULT 32,
+    doc_tids tid[] DEFAULT NULL
+)
+RETURNS TABLE(
+    rank int4,
+    ctid tid,
+    doc_ord int4,
+    score float8,
+    selected_terms int4,
+    candidate_docs int4,
+    scored_docs int4,
+    generator_entry_visits int8,
+    generator_decoded_postings int8,
+    candidate_postings int8,
+    rerank_binary_steps int8,
+    rerank_slice_hits int8,
+    rerank_score_terms int8,
+    rerank_doc_terms int8,
+    memory_bytes int8
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_sae_candidate_rerank_generation'
+LANGUAGE C STABLE PARALLEL SAFE;
+
+COMMENT ON FUNCTION psql_bm25s_sae_candidate_rerank_generation(
+    bytea,
+    int4[],
+    real[],
+    int4,
+    int4,
+    int4,
+    tid[]
+) IS
+'Experimental read-only SAE v4 impact-head candidate generation with exact doc-vector rerank.';
+
 CREATE FUNCTION psql_bm25s_sae_generation_create_table(
     schema_name text,
     table_name text
@@ -1727,6 +1767,48 @@ COMMENT ON FUNCTION psql_bm25s_sae_block_max_query_generation_by_id(
 ) IS
 'Query an experimental SAE resident generation payload by id.';
 
+CREATE FUNCTION psql_bm25s_sae_candidate_rerank_generation_by_id(
+    generation_table regclass,
+    generation_id text,
+    query_dims int4[],
+    query_weights real[],
+    k int4 DEFAULT 100,
+    active_dims int4 DEFAULT 12,
+    postings_per_dim int4 DEFAULT 32,
+    doc_tids tid[] DEFAULT NULL
+)
+RETURNS TABLE(
+    rank int4,
+    ctid tid,
+    doc_ord int4,
+    score float8,
+    selected_terms int4,
+    candidate_docs int4,
+    scored_docs int4,
+    generator_entry_visits int8,
+    generator_decoded_postings int8,
+    candidate_postings int8,
+    rerank_binary_steps int8,
+    rerank_slice_hits int8,
+    rerank_score_terms int8,
+    rerank_doc_terms int8,
+    memory_bytes int8
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_sae_candidate_rerank_generation_by_id'
+LANGUAGE C STABLE PARALLEL SAFE;
+
+COMMENT ON FUNCTION psql_bm25s_sae_candidate_rerank_generation_by_id(
+    regclass,
+    text,
+    int4[],
+    real[],
+    int4,
+    int4,
+    int4,
+    tid[]
+) IS
+'Query an experimental SAE v4 candidate-rerank resident payload by id.';
+
 CREATE FUNCTION psql_bm25s_sae_readonly_index_query(
     generation_table regclass,
     index_id text,
@@ -1761,6 +1843,48 @@ COMMENT ON FUNCTION psql_bm25s_sae_readonly_index_query(
     tid[]
 ) IS
 'Read-only native-index facade over an experimental SAE resident generation.';
+
+CREATE FUNCTION psql_bm25s_sae_readonly_index_candidate_query(
+    generation_table regclass,
+    index_id text,
+    query_dims int4[],
+    query_weights real[],
+    k int4 DEFAULT 100,
+    active_dims int4 DEFAULT 12,
+    postings_per_dim int4 DEFAULT 32,
+    doc_tids tid[] DEFAULT NULL
+)
+RETURNS TABLE(
+    rank int4,
+    ctid tid,
+    doc_ord int4,
+    score float8,
+    selected_terms int4,
+    candidate_docs int4,
+    scored_docs int4,
+    generator_entry_visits int8,
+    generator_decoded_postings int8,
+    candidate_postings int8,
+    rerank_binary_steps int8,
+    rerank_slice_hits int8,
+    rerank_score_terms int8,
+    rerank_doc_terms int8,
+    memory_bytes int8
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_sae_candidate_rerank_generation_by_id'
+LANGUAGE C STABLE PARALLEL SAFE;
+
+COMMENT ON FUNCTION psql_bm25s_sae_readonly_index_candidate_query(
+    regclass,
+    text,
+    int4[],
+    real[],
+    int4,
+    int4,
+    int4,
+    tid[]
+) IS
+'Read-only native-index facade over an experimental SAE v4 candidate-rerank generation.';
 
 CREATE FUNCTION psql_bm25s_op_match_prepared_query(
     doc_tokens text[],

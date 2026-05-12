@@ -1167,6 +1167,50 @@ scripts/research_sae_v4_quality_cost_sweep.py
 sae-block-max-phase411-v4-quality-cost-sweep-report.md
 ```
 
+Phase 4.12-4.16 ports the selected v4 path into PostgreSQL and closes the
+read-only exploration stage. PostgreSQL now accepts `SBMXM001` v3/v4 payloads,
+including row-wise document vectors and dimension-local impact heads. The
+candidate-rerank API is exposed as:
+
+```text
+psql_bm25s_sae_candidate_rerank_generation(...)
+psql_bm25s_sae_candidate_rerank_generation_by_id(...)
+psql_bm25s_sae_readonly_index_candidate_query(...)
+```
+
+The selected defaults are encoded in SQL:
+
+```text
+active_dims = 12
+postings_per_dim = 32
+```
+
+Five-dataset PostgreSQL by-id benchmark:
+
+| Metric | Mean |
+| --- | ---: |
+| PG ms/query | `1.688` |
+| Exact@100 overlap | `0.68736` |
+| Candidate docs | `292.96` |
+| Generator visits | `12.00` |
+| Generator decoded postings | `373.52` |
+| Rerank doc-vector terms | `35136.11` |
+| Resident memory | `3.08 MB` |
+
+This completes Phase 4 as a read-only prototype. The storage duplication in v4
+is acceptable for the next stage, but should be compressed before production
+mutable maintenance: row-wise doc vectors are the main extra resident-memory
+cost, while impact heads are a small hot candidate directory.
+
+Implementation and diagnostics:
+
+```text
+src/psql_bm25s_sae_blockmax.c
+scripts/research_sae_v4_pg_candidate_benchmark.py
+scripts/test_research_sae_packed_microblock_pg_generation.py
+sae-block-max-phase412-416-pg-v4-candidate-report.md
+```
+
 ### Phase 5: Mutable policy integration
 
 Only after the read-only surface, opened-doc selectivity, and
