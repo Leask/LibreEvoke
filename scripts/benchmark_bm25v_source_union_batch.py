@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import math
 import platform
 import struct
 import sys
@@ -569,6 +570,49 @@ def source_coverage_from_cache(
     )
 
 
+def fused_row_scores_from_cache(
+    state: FixtureState,
+    query: oracle.QuerySpec,
+) -> tuple[list[float], list[float], list[tuple[float, int]]]:
+    cache = state.vector_hivf_cache
+    if cache is None or cache.stats is None:
+        raise ValueError('source-union fused scores require cached BM25 stats')
+    lexical_enabled = oracle.has_lexical_component(query)
+    vector_enabled = (
+        not math.isclose(query.vector_weight, 0.0, abs_tol=1e-12) and
+        bool(query.query_vector)
+    )
+    row_scores: list[float] = []
+    bm25_upper_by_row: list[float] = []
+    ranked: list[tuple[float, int]] = []
+
+    for record in cache.ordered_records:
+        bm25_score, vector_score, title_score, body_score = (
+            oracle.raw_components_for_doc(
+                record.doc,
+                query,
+                cache.stats,
+                'l2',
+                lexical_enabled=lexical_enabled,
+                vector_enabled=vector_enabled,
+            )
+        )
+        hit = oracle.make_fixed_hit_from_raw_components(
+            record.doc,
+            query,
+            bm25_score,
+            vector_score,
+            title_score,
+            body_score,
+            'l2',
+            oracle.DEFAULT_BM25_FIXED_PIVOT,
+        )
+        row_scores.append(float(hit.score))
+        bm25_upper_by_row.append(float(query.bm25_weight * hit.bm25_norm))
+        ranked.append((float(hit.score), int(record.doc.doc_id)))
+    return row_scores, bm25_upper_by_row, ranked
+
+
 def source_union_fused_payload_from_cache(
     state: FixtureState,
     query: oracle.QuerySpec,
@@ -819,6 +863,76 @@ def build_shard_forest_section_overlay_from_sections(
     return b''.join((header, record_payload, *chunks))
 
 
+def pack_active_gather_metadata_from_cache(
+    records: list[Any],
+    active_rows: set[int],
+    bm25_upper_by_row: list[float],
+    query_spec: oracle.QuerySpec,
+) -> bytes:
+    if not active_rows:
+        raise ValueError('active gather metadata requires active rows')
+    row_count = len(records)
+    active_order = sorted(
+        (int(row_id) for row_id in active_rows),
+        key=lambda row_id: (
+            -float(bm25_upper_by_row[row_id]),
+            int(records[row_id].doc.doc_id),
+        ),
+    )
+    first_code = bytes(records[0].code)
+    dimensions = len(first_code)
+    row_record_bytes = segment_format.TAIL_VECTOR_UPPER_ROW_HEADER_BYTES
+    records_offset = (
+        segment_format.TAIL_VECTOR_UPPER_ACTIVE_GATHER_HEADER_BYTES
+    )
+    total_bytes = records_offset + len(active_order) * row_record_bytes
+    header = segment_format.TailVectorUpperHeader(
+        magic=segment_format.TAIL_VECTOR_UPPER_ACTIVE_GATHER_MAGIC,
+        version=segment_format.TAIL_VECTOR_UPPER_ACTIVE_GATHER_VERSION,
+        header_bytes=(
+            segment_format.TAIL_VECTOR_UPPER_ACTIVE_GATHER_HEADER_BYTES
+        ),
+        row_record_bytes=row_record_bytes,
+        row_header_bytes=segment_format.TAIL_VECTOR_UPPER_ROW_HEADER_BYTES,
+        code_bytes_per_record=0,
+        dimensions=dimensions,
+        reserved32=0,
+        row_count=row_count,
+        record_count=len(active_order),
+        records_offset=records_offset,
+        total_bytes=total_bytes,
+    )
+    row_payloads: list[bytes] = []
+    for row_id in active_order:
+        lower, _upper = oracle.quantized_l2_bounds(
+            records[row_id],
+            query_spec.query_vector,
+        )
+        vector_upper = (
+            query_spec.vector_weight * oracle.fixed_vector_norm(lower, 'l2')
+        )
+        if not math.isfinite(vector_upper) or vector_upper < 0.0:
+            raise ValueError(
+                'tail vector-upper active gather vector upper is invalid'
+            )
+        row_payloads.append(segment_format.TailVectorUpperRow(
+            row_id=row_id,
+            error=vector_upper,
+            flags=segment_format.TAIL_VECTOR_UPPER_ROW_VALID,
+            code=b'',
+        ).pack())
+
+    payload = header.pack() + b''.join(row_payloads)
+    segment_format.validate_tail_vector_upper_active_gather_metadata_blob(
+        payload,
+        0,
+        len(payload),
+        row_count,
+        dimensions,
+    )
+    return payload
+
+
 def build_query_section_overlay_from_cache(
     state: FixtureState,
     query_spec: oracle.QuerySpec,
@@ -835,11 +949,11 @@ def build_query_section_overlay_from_cache(
         ),
     }
     if args.index_source_union_diagnostic:
-        tail_vector_order = segment_bench.tail_vector_upper_gather_order(
-            cache.ordered_records,
-            bm25_upper_by_row,
-        )
         if not args.index_source_union_active_gather_only:
+            tail_vector_order = segment_bench.tail_vector_upper_gather_order(
+                cache.ordered_records,
+                bm25_upper_by_row,
+            )
             sections[segment_format.TAIL_VECTOR_UPPER_GATHER_MAGIC] = (
                 segment_format.pack_tail_vector_upper_gather_metadata(
                     cache.ordered_records,
@@ -852,14 +966,11 @@ def build_query_section_overlay_from_cache(
         )
         if active_rows:
             sections[segment_format.TAIL_VECTOR_UPPER_ACTIVE_GATHER_MAGIC] = (
-                segment_format.pack_tail_vector_upper_active_gather_metadata(
+                pack_active_gather_metadata_from_cache(
                     cache.ordered_records,
-                    tail_vector_order,
                     active_rows,
-                    segment_bench.tail_vector_upper_scores_for_query(
-                        cache.ordered_records,
-                        query_spec,
-                    ),
+                    bm25_upper_by_row,
+                    query_spec,
                 )
             )
     return build_shard_forest_section_overlay_from_sections(sections)
@@ -898,14 +1009,11 @@ def write_query_segment(
         else None
     )
     fused_scores = (
-        segment_bench.fused_row_scores_for_query(
-            state.generation,
-            query_spec,
-            state.vector_hivf_cache.record_order,
-        )
+        fused_row_scores_from_cache(state, query_spec)
         if state.vector_hivf_cache is not None and score_query is not None
         else None
     )
+    overlay_only = False
     if (
         split_publish_overlay and
         state.vector_hivf_cache is not None and
@@ -930,6 +1038,7 @@ def write_query_segment(
             'format': 'bm25v_section_overlay_v2',
             'payload_bytes': len(overlay_metadata),
         }
+        overlay_only = True
     elif state.vector_hivf_cache is not None:
         shard_forest = (
             segment_bench.build_vector_hivf_shard_forest_from_cache(
@@ -947,6 +1056,8 @@ def write_query_segment(
             state.queries,
             score_query,
         )
+
+    if not overlay_only:
         metadata_ms = (time.perf_counter() - phase_start) * 1000.0
         phase_start = time.perf_counter()
         if state.segment_static_body is not None:

@@ -1493,3 +1493,18 @@ Next:
     `641ms` / `592ms`. The remaining large per-query cost is now fused row
     scoring and active-row/active-gather construction, not segment publishing
     or full metadata emission.
+43. Reduce active-gather construction work in the overlay path. The batch
+    runner now reuses cached BM25 statistics when computing fused row scores
+    and, in `--active-gather-only` mode, sorts and bounds only the active rows
+    required by `BM25VU4` instead of constructing a full BM25-ordered
+    tail-vector gather first. Quora5k q0-q24 stayed `25/25` exact/full-oracle
+    exact, with wall time improving from `32.8s` to `29.3s` and metadata
+    packing falling from `498.5ms` to `390.1ms`; SQL stayed stable at about
+    `12.2ms` and overlay payload stayed `63.1KB`. SciDocs5k q0-q9 and FiQA5k
+    q0-q9 also stayed exact/full-oracle exact, with wall times `41.7s` and
+    `33.5s`. A non-overlay Quora q0 smoke stayed exact/full-oracle exact after
+    the same control-flow cleanup, so both the split-publish overlay path and
+    the ordinary full publish path remain valid. Fused scoring itself did not
+    materially drop yet because the dominant work is still per-row raw component
+    scoring; the next useful optimization target is candidate-source scheduling
+    or reducing the number of rows that need fused score materialization.
