@@ -2289,6 +2289,12 @@ certificate source.
   dense bitmap remains the right current choice. If we revisit this area, the
   design should reuse per-query row-set storage or reduce source-order fanout
   before duplicate tracking, rather than allocate per-probe hash tables.
+- Source-order `doc_id` prefiltering was also tested and rejected. A
+  heap-admission precheck preserved exactness on Quora500 q0-q4, but regressed
+  Quora5k q0-q24 repeat-10 no-split timing from `2.169ms` to `2.533ms` with
+  the same score-evaluation profile. The better direction is a physical
+  source-order layout that carries `doc_id` with source candidates, not extra
+  per-row checks in the current hot loops.
 
 ## Open Questions
 

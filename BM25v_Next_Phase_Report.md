@@ -1713,3 +1713,15 @@ Next:
     allocation and hash lookup at the current candidate counts. The change was
     reverted; future duplicate-state work needs either reusable per-query row
     set storage or a physical source-order path that emits fewer candidates.
+58. Reject source-order `doc_id` prefiltering on the current hot path. The
+    experiment added a heap-admission precheck so vector/BM25 source-order
+    builders read `doc_id` only when a row could still enter the source heap or
+    needed exact tie-breaking. Quora500 q0-q4 exact/full-oracle smoke stayed
+    exact, but the Quora5k q0-q24 repeat-10 no-split run regressed from the
+    O(1) score-cache baseline `2.169ms` to `2.533ms` while preserving the same
+    `15.08` exact score evaluations, `18.2` bound-checked rows, and `15.4`
+    bound-skipped rows. For the current candidate counts and in-memory `doc_id`
+    buffer, the extra branch/tie logic costs more than the saved reads. The
+    code change was reverted. The remaining `doc_id` cost should be solved by
+    physical layout, for example storing `doc_id` directly in source-order or
+    active-gather sections, not by adding more per-row hot-loop prefilters.
