@@ -2189,6 +2189,17 @@ certificate source.
   to `0.9`, and the result stayed successful. A `1x` BM25 seed was rejected:
   it increased promoted fallbacks and score evaluations, so the source-aware
   BM25 seed remains `2x`.
+- The source-union probe itself is now bound-aware. Once the candidate heap has
+  `k` rows, uncached union rows are first checked against a conservative fused
+  upper bound: exact lexical component plus safe vector upper. Rows whose upper
+  bound cannot beat the current heap boundary are skipped without loading the
+  concrete vector score. The explain output keeps `exact_rerank_count` as the
+  final union candidate count and uses `exact_score_evaluations` for the number
+  of concrete score materializations. On local Quora5k q0-q9 production-path
+  runs, `mean_exact_score_evaluations` dropped further from `21.9` to `13.6`
+  while the full-oracle Quora500 q0-q4 smoke stayed exact. A broader Quora5k
+  q0-q24 production sanity run stayed successful with
+  `mean_exact_score_evaluations = 15.08`.
 
 ## Open Questions
 

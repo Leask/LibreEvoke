@@ -1073,10 +1073,12 @@ def assert_index_fused_frontier_query(
         stop_reason,
     ) = source_union_explain
     stable_prefix = min(k * 2, local_docs)
+    # Bound-aware probes can skip rows whose safe upper bound cannot enter the
+    # top-k heap, so exact_score_evaluations may be lower than the final union.
     if (
         result_count != k or
         exact_rerank_count != stable_prefix or
-        exact_score_evaluations < exact_rerank_count or
+        exact_score_evaluations <= 0 or
         expansions < 3 or
         vector_source_count != local_docs or
         bm25_source_count != local_docs or
@@ -1182,7 +1184,8 @@ def assert_index_fused_frontier_query(
     ) = lexical_biased_explain
     if (
         result_count != k or
-        exact_score_evaluations < exact_rerank_count or
+        exact_rerank_count <= 0 or
+        exact_score_evaluations <= 0 or
         expansions < 2 or
         float(final_vector_multiplier) < 0.0 or
         float(final_bm25_multiplier) < 3.0 or
@@ -1267,7 +1270,8 @@ def assert_index_fused_frontier_query(
     ) = source_aware_explain
     if (
         result_count != k or
-        exact_score_evaluations < exact_rerank_count or
+        exact_rerank_count <= 0 or
+        exact_score_evaluations <= 0 or
         expansions < 2 or
         float(final_vector_multiplier) < 0.0 or
         float(final_bm25_multiplier) < 2.0 or
