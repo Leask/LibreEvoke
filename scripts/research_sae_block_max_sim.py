@@ -391,6 +391,25 @@ def block_upper(
     return total
 
 
+def block_actual_max(
+    terms: Sequence[tuple[int, float]],
+    impacts: Sequence[dict[int, float]],
+    docs: Sequence[int],
+) -> float:
+    best = 0.0
+    for doc_index in docs:
+        score = score_doc(terms, impacts[doc_index])
+        if score > best:
+            best = score
+    return best
+
+
+def bound_slack(upper: float, actual: float) -> float:
+    if upper <= 0.0 or actual <= 0.0:
+        return 0.0
+    return upper / actual
+
+
 def simulate_query(
     query: LatentRecord,
     *,
@@ -411,20 +430,28 @@ def simulate_query(
         active_dims=query_active_dims,
     )
     block_bounds = []
+    actual_by_block: dict[int, float] = {}
     for block in range(len(layout.block_docs)):
         upper = block_upper(terms, block_max, block)
         if upper > 0.0:
+            actual_by_block[block] = block_actual_max(
+                terms,
+                impacts,
+                layout.block_docs[block],
+            )
             block_bounds.append((block, upper))
     block_bounds.sort(key=lambda item: (-item[1], item[0]))
 
     scored: dict[int, float] = {}
     opened_blocks = 0
     opened_docs = 0
+    opened_slacks = []
     threshold = -float('inf')
     for block, upper in block_bounds:
         if len(scored) >= top_k and upper <= threshold:
             break
         opened_blocks += 1
+        opened_slacks.append(bound_slack(upper, actual_by_block.get(block, 0.0)))
         docs = layout.block_docs[block]
         opened_docs += len(docs)
         for doc_index in docs:
@@ -443,16 +470,29 @@ def simulate_query(
     )[:top_k]
     exact_ids = [doc_id for doc_id, _ in exact]
     result_ids = [doc_id for doc_id, _ in rows]
+    positive_slacks = [
+        bound_slack(upper, actual_by_block.get(block, 0.0))
+        for block, upper in block_bounds
+    ]
     return rows, {
         'query_id': query.record_id,
         'query_terms': len(terms),
         'exact_match': result_ids == exact_ids,
         'opened_blocks': opened_blocks,
         'positive_blocks': len(block_bounds),
+        'opened_block_fraction': (
+            opened_blocks / max(1, len(block_bounds))
+        ),
         'opened_docs': opened_docs,
         'scored_docs': len(scored),
         'exact_candidate_docs': len(exact_scores(terms, impacts)),
         'doc_count': len(documents),
+        'mean_positive_bound_slack': (
+            statistics.fmean(positive_slacks) if positive_slacks else 0.0
+        ),
+        'mean_opened_bound_slack': (
+            statistics.fmean(opened_slacks) if opened_slacks else 0.0
+        ),
     }
 
 
@@ -518,9 +558,12 @@ def simulate_layout(
         'mean_query_terms': mean('query_terms'),
         'mean_opened_blocks': mean('opened_blocks'),
         'mean_positive_blocks': mean('positive_blocks'),
+        'mean_opened_block_fraction': mean('opened_block_fraction'),
         'mean_opened_docs': mean('opened_docs'),
         'mean_scored_docs': mean('scored_docs'),
         'mean_exact_candidate_docs': mean('exact_candidate_docs'),
+        'mean_positive_bound_slack': mean('mean_positive_bound_slack'),
+        'mean_opened_bound_slack': mean('mean_opened_bound_slack'),
         'mean_opened_doc_fraction': mean('opened_docs') / doc_count,
         'mean_scored_doc_fraction': mean('scored_docs') / doc_count,
         'mean_exact_candidate_doc_fraction': (
@@ -631,8 +674,8 @@ def render_markdown(payload: dict[str, Any], output_path: Path) -> None:
         '## All Runs',
         '',
         f'| Dataset | Layout | Block | Exact | Opened docs | '
-        f'Scored docs | Recall@{top_k} | MRR@20 |',
-        '| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |',
+        f'Scored docs | Bound slack | Recall@{top_k} | MRR@20 |',
+        '| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
     ])
     for dataset, result in payload['results'].items():
         for run in sorted(
@@ -648,6 +691,7 @@ def render_markdown(payload: dict[str, Any], output_path: Path) -> None:
                 f"{run['exact_matches']}/{run['queries']} | "
                 f"{run['mean_opened_doc_fraction']:.3f} | "
                 f"{run['mean_scored_doc_fraction']:.3f} | "
+                f"{run['mean_opened_bound_slack']:.2f} | "
                 f"{run['metrics'][f'recall_at_{top_k}']:.4f} | "
                 f"{run['metrics']['mrr_at_20']:.4f} |"
             )

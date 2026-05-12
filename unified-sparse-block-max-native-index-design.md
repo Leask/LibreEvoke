@@ -642,6 +642,30 @@ read-only PostgreSQL-resident generation:
 - return TIDs and score diagnostics;
 - no mutable delta overlay yet.
 
+The compact generation cut is now implemented:
+
+```text
+scripts/research_sae_block_max_export_generation.py
+scripts/test_research_sae_block_max_pg_generation.py
+sae-block-max-phase31-compact-generation-layout-report.md
+```
+
+The `SBMXG001` generation removes embedded query rows, expected rows, and debug
+document strings. Query dimensions and weights are passed at runtime through
+`psql_bm25s_sae_block_max_query_generation(...)`.
+
+The layout diagnostics also show that the next bottleneck is block granularity:
+
+```text
+block_size=1 -> about 5% opened docs on 2k-document / top-100 slices
+block_size=2 -> about 18-25% opened docs
+block_size=4 -> about 56-73% opened docs
+```
+
+So the next physical-index experiment should make `1-2` document micro-blocks
+cheap through compact block metadata and impact-ordered traversal, instead of
+continuing to tune C lookup mechanics.
+
 ### Phase 4: Mutable policy integration
 
 Add:

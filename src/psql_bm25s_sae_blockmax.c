@@ -14,13 +14,16 @@
 
 #define SBMX_MAGIC "SBMXP001"
 #define SBMX_MAGIC_LEN 8
+#define SBMX_GENERATION_MAGIC "SBMXG001"
 #define SBMX_VERSION 1u
 #define SBMX_RESULT_COLS 14
+#define SBMX_GENERATION_RESULT_COLS 12
 
 typedef struct SaeDocRow
 {
     uint32 doc_ord;
     uint32 block_id;
+    uint32 tie_ord;
     char *document_id;
 } SaeDocRow;
 
@@ -328,7 +331,10 @@ sae_payload_memory_bytes(const SaePayload *payload)
         * sizeof(*payload->block_entry_ranges);
     for (uint32 i = 0; i < payload->doc_count; i++)
     {
-        total += strlen(payload->docs[i].document_id) + 1u;
+        if (payload->docs[i].document_id != NULL)
+        {
+            total += strlen(payload->docs[i].document_id) + 1u;
+        }
     }
     for (uint32 i = 0; i < payload->query_count; i++)
     {
@@ -383,7 +389,19 @@ sae_compare_score_row_with_docs(
     {
         return 1;
     }
-    return strcmp(left_id, right_id);
+    if (left_id != NULL && right_id != NULL)
+    {
+        return strcmp(left_id, right_id);
+    }
+    if (payload->docs[left->doc_ord].tie_ord < payload->docs[right->doc_ord].tie_ord)
+    {
+        return -1;
+    }
+    if (payload->docs[left->doc_ord].tie_ord > payload->docs[right->doc_ord].tie_ord)
+    {
+        return 1;
+    }
+    return 0;
 }
 
 static int
@@ -438,6 +456,7 @@ sae_load_payload(bytea *raw_payload)
         }
         payload->docs[doc_ord].doc_ord = doc_ord;
         payload->docs[doc_ord].block_id = sae_read_u32(&cursor);
+        payload->docs[doc_ord].tie_ord = doc_ord;
         payload->docs[doc_ord].document_id = sae_read_string(&cursor);
         if (payload->docs[doc_ord].block_id >= payload->block_count)
         {
@@ -545,6 +564,124 @@ sae_load_payload(bytea *raw_payload)
     if (cursor.pos != cursor.len)
     {
         sae_payload_error("payload has trailing bytes");
+    }
+    sae_build_lookup_ranges(payload);
+    return payload;
+}
+
+static SaePayload *
+sae_load_generation(bytea *raw_generation)
+{
+    SaeCursor cursor;
+    SaePayload *payload = palloc0(sizeof(*payload));
+    const uint8 *magic;
+    uint32 version;
+
+    cursor.data = (const uint8 *) VARDATA_ANY(raw_generation);
+    cursor.len = VARSIZE_ANY_EXHDR(raw_generation);
+    cursor.pos = 0;
+    magic = sae_read_bytes(&cursor, SBMX_MAGIC_LEN);
+    if (memcmp(magic, SBMX_GENERATION_MAGIC, SBMX_MAGIC_LEN) != 0)
+    {
+        sae_payload_error("bad generation magic");
+    }
+    version = sae_read_u32(&cursor);
+    if (version != SBMX_VERSION)
+    {
+        sae_payload_error("unsupported generation version");
+    }
+
+    payload->doc_count = sae_read_u32(&cursor);
+    payload->block_count = sae_read_u32(&cursor);
+    payload->block_entry_count = sae_read_u32(&cursor);
+    payload->posting_count = sae_read_u32(&cursor);
+    payload->max_global_dim_id = sae_read_u32(&cursor);
+
+    payload->docs = palloc0((Size) payload->doc_count * sizeof(*payload->docs));
+    for (uint32 i = 0; i < payload->doc_count; i++)
+    {
+        uint32 doc_ord = sae_read_u32(&cursor);
+
+        if (doc_ord >= payload->doc_count)
+        {
+            sae_payload_error("generation doc_ord out of range");
+        }
+        payload->docs[doc_ord].doc_ord = doc_ord;
+        payload->docs[doc_ord].block_id = sae_read_u32(&cursor);
+        payload->docs[doc_ord].tie_ord = sae_read_u32(&cursor);
+        if (payload->docs[doc_ord].block_id >= payload->block_count)
+        {
+            sae_payload_error("generation document block_id out of range");
+        }
+    }
+
+    payload->blocks = palloc0(
+        (Size) payload->block_count * sizeof(*payload->blocks));
+    for (uint32 i = 0; i < payload->block_count; i++)
+    {
+        uint32 block_id = sae_read_u32(&cursor);
+
+        if (block_id >= payload->block_count)
+        {
+            sae_payload_error("generation block_id out of range");
+        }
+        payload->blocks[block_id].block_id = block_id;
+        payload->blocks[block_id].first_doc_ord = sae_read_u32(&cursor);
+        payload->blocks[block_id].doc_count = sae_read_u32(&cursor);
+        if (
+            payload->blocks[block_id].first_doc_ord > payload->doc_count
+            || payload->blocks[block_id].doc_count > payload->doc_count
+            || payload->blocks[block_id].first_doc_ord
+                + payload->blocks[block_id].doc_count > payload->doc_count)
+        {
+            sae_payload_error("generation block document range out of bounds");
+        }
+    }
+
+    payload->block_entries = palloc0(
+        (Size) payload->block_entry_count * sizeof(*payload->block_entries));
+    for (uint32 i = 0; i < payload->block_entry_count; i++)
+    {
+        SaeBlockEntry *row = &payload->block_entries[i];
+
+        row->global_dim_id = sae_read_u32(&cursor);
+        row->block_id = sae_read_u32(&cursor);
+        row->max_impact = sae_read_f32(&cursor);
+        row->posting_start = sae_read_u64(&cursor);
+        row->posting_count = sae_read_u32(&cursor);
+        if (row->global_dim_id > payload->max_global_dim_id)
+        {
+            sae_payload_error("generation block-entry dim out of range");
+        }
+    }
+
+    payload->postings = palloc0(
+        (Size) payload->posting_count * sizeof(*payload->postings));
+    for (uint32 i = 0; i < payload->posting_count; i++)
+    {
+        SaePostingRow *row = &payload->postings[i];
+
+        row->global_dim_id = sae_read_u32(&cursor);
+        row->block_id = sae_read_u32(&cursor);
+        row->doc_ord = sae_read_u32(&cursor);
+        row->impact = sae_read_f32(&cursor);
+        row->posting_ord = sae_read_u64(&cursor);
+        if (row->global_dim_id > payload->max_global_dim_id)
+        {
+            sae_payload_error("generation posting dim out of range");
+        }
+        if (row->block_id >= payload->block_count)
+        {
+            sae_payload_error("generation posting block_id out of range");
+        }
+        if (row->doc_ord >= payload->doc_count)
+        {
+            sae_payload_error("generation posting doc_ord out of range");
+        }
+    }
+    if (cursor.pos != cursor.len)
+    {
+        sae_payload_error("generation has trailing bytes");
     }
     sae_build_lookup_ranges(payload);
     return payload;
@@ -810,6 +947,14 @@ sae_run_query(const SaePayload *payload, const SaeQueryRow *query)
     uint32 top_count = 0;
 
     memset(&result, 0, sizeof(result));
+    if (payload->top_k == 0u)
+    {
+        pfree(seen);
+        pfree(scores);
+        pfree(bounds);
+        result.rows = top_rows;
+        return result;
+    }
     result.trace.query_terms = query->dim_count;
     bound_count = sae_build_block_bounds(payload, query, bounds, &result.trace);
     qsort(bounds, bound_count, sizeof(*bounds), sae_compare_block_bound);
@@ -859,6 +1004,73 @@ sae_run_query(const SaePayload *payload, const SaeQueryRow *query)
     pfree(scores);
     pfree(bounds);
     return result;
+}
+
+static SaeQueryRow
+sae_query_from_arrays(ArrayType *dims_array, ArrayType *weights_array)
+{
+    Datum *dim_datums;
+    Datum *weight_datums;
+    bool *dim_nulls;
+    bool *weight_nulls;
+    int dim_count;
+    int weight_count;
+    int16 dim_typlen;
+    int16 weight_typlen;
+    bool dim_typbyval;
+    bool weight_typbyval;
+    char dim_typalign;
+    char weight_typalign;
+    SaeQueryRow query;
+
+    memset(&query, 0, sizeof(query));
+    get_typlenbyvalalign(INT4OID, &dim_typlen, &dim_typbyval, &dim_typalign);
+    get_typlenbyvalalign(
+        FLOAT4OID,
+        &weight_typlen,
+        &weight_typbyval,
+        &weight_typalign);
+    deconstruct_array(
+        dims_array,
+        INT4OID,
+        dim_typlen,
+        dim_typbyval,
+        dim_typalign,
+        &dim_datums,
+        &dim_nulls,
+        &dim_count);
+    deconstruct_array(
+        weights_array,
+        FLOAT4OID,
+        weight_typlen,
+        weight_typbyval,
+        weight_typalign,
+        &weight_datums,
+        &weight_nulls,
+        &weight_count);
+    if (dim_count != weight_count)
+    {
+        ereport(ERROR, (errmsg("query_dims and query_weights length mismatch")));
+    }
+    query.dim_count = (uint32) dim_count;
+    query.query_id = "";
+    query.dims = palloc0((Size) query.dim_count * sizeof(*query.dims));
+    for (int i = 0; i < dim_count; i++)
+    {
+        if (
+            (dim_nulls != NULL && dim_nulls[i])
+            || (weight_nulls != NULL && weight_nulls[i]))
+        {
+            ereport(ERROR, (errmsg("query arrays must not contain nulls")));
+        }
+        if (DatumGetInt32(dim_datums[i]) < 0)
+        {
+            ereport(ERROR, (errmsg("query dimensions must be non-negative")));
+        }
+        query.dims[i].global_dim_id = (uint32) DatumGetInt32(dim_datums[i]);
+        query.dims[i].query_weight = DatumGetFloat4(weight_datums[i]);
+    }
+    return query;
 }
 
 static void
@@ -947,6 +1159,43 @@ sae_emit_row(
     tuplestore_putvalues(tupstore, tupdesc, values, nulls);
 }
 
+static void
+sae_emit_generation_row(
+    Tuplestorestate *tupstore,
+    TupleDesc tupdesc,
+    const SaeQueryResult *result,
+    const SaeTidMap *tid_map,
+    uint32 rank,
+    uint64 memory_bytes)
+{
+    const SaeScoreRow *row = &result->rows[rank];
+    Datum values[SBMX_GENERATION_RESULT_COLS];
+    bool nulls[SBMX_GENERATION_RESULT_COLS] = {false};
+    Datum tid_datum;
+
+    values[0] = Int32GetDatum((int32) rank + 1);
+    if (sae_tid_for_doc_ord(tid_map, row->doc_ord, &tid_datum))
+    {
+        values[1] = tid_datum;
+    }
+    else
+    {
+        nulls[1] = true;
+        values[1] = (Datum) 0;
+    }
+    values[2] = Int32GetDatum((int32) row->doc_ord);
+    values[3] = Float8GetDatum(row->score);
+    values[4] = Int32GetDatum((int32) result->trace.opened_blocks);
+    values[5] = Int32GetDatum((int32) result->trace.opened_docs);
+    values[6] = Int32GetDatum((int32) result->trace.scored_docs);
+    values[7] = Int64GetDatum((int64) result->trace.block_entry_visits);
+    values[8] = Int64GetDatum((int64) result->trace.block_entry_binary_steps);
+    values[9] = Int64GetDatum((int64) result->trace.posting_slice_hits);
+    values[10] = Int64GetDatum((int64) result->trace.decoded_postings);
+    values[11] = Int64GetDatum((int64) memory_bytes);
+    tuplestore_putvalues(tupstore, tupdesc, values, nulls);
+}
+
 PG_FUNCTION_INFO_V1(psql_bm25s_sae_block_max_query);
 Datum
 psql_bm25s_sae_block_max_query(PG_FUNCTION_ARGS)
@@ -1025,6 +1274,90 @@ psql_bm25s_sae_block_max_query(PG_FUNCTION_ARGS)
         }
         pfree(result.rows);
     }
+    MemoryContextSwitchTo(oldcontext);
+    return (Datum) 0;
+}
+
+PG_FUNCTION_INFO_V1(psql_bm25s_sae_block_max_query_generation);
+Datum
+psql_bm25s_sae_block_max_query_generation(PG_FUNCTION_ARGS)
+{
+    bytea *raw_generation;
+    ArrayType *dims_array;
+    ArrayType *weights_array;
+    int32 top_k;
+    ArrayType *tid_array = NULL;
+    SaePayload *payload;
+    SaeQueryRow query;
+    SaeQueryResult result;
+    SaeTidMap tid_map;
+    ReturnSetInfo *rsinfo = (ReturnSetInfo *) fcinfo->resultinfo;
+    TupleDesc tupdesc;
+    Tuplestorestate *tupstore;
+    MemoryContext oldcontext;
+    uint64 memory_bytes;
+
+    if (PG_ARGISNULL(0) || PG_ARGISNULL(1) || PG_ARGISNULL(2))
+    {
+        ereport(
+            ERROR,
+            (errmsg("generation, query_dims, and query_weights are required"))
+        );
+    }
+    if (rsinfo == NULL || !IsA(rsinfo, ReturnSetInfo))
+    {
+        ereport(ERROR, (errmsg("set-valued function called in context "
+                               "that cannot accept a set")));
+    }
+    if ((rsinfo->allowedModes & SFRM_Materialize) == 0)
+    {
+        ereport(ERROR, (errmsg("materialize mode is required")));
+    }
+    if (get_call_result_type(fcinfo, NULL, &tupdesc) != TYPEFUNC_COMPOSITE)
+    {
+        ereport(ERROR, (errmsg("could not resolve result record type")));
+    }
+
+    top_k = PG_GETARG_INT32(3);
+    if (top_k < 0)
+    {
+        ereport(ERROR, (errmsg("k must be non-negative")));
+    }
+
+    oldcontext = MemoryContextSwitchTo(rsinfo->econtext->ecxt_per_query_memory);
+    raw_generation = PG_GETARG_BYTEA_PP(0);
+    dims_array = PG_GETARG_ARRAYTYPE_P(1);
+    weights_array = PG_GETARG_ARRAYTYPE_P(2);
+    if (!PG_ARGISNULL(4))
+    {
+        tid_array = PG_GETARG_ARRAYTYPE_P(4);
+    }
+
+    payload = sae_load_generation(raw_generation);
+    payload->top_k = (uint32) top_k;
+    memory_bytes = sae_payload_memory_bytes(payload);
+    query = sae_query_from_arrays(dims_array, weights_array);
+    sae_deconstruct_tid_map(tid_array, &tid_map);
+
+    tupdesc = BlessTupleDesc(CreateTupleDescCopy(tupdesc));
+    tupstore = tuplestore_begin_heap(true, false, work_mem);
+    rsinfo->returnMode = SFRM_Materialize;
+    rsinfo->setResult = tupstore;
+    rsinfo->setDesc = tupdesc;
+
+    result = sae_run_query(payload, &query);
+    for (uint32 rank = 0; rank < result.row_count; rank++)
+    {
+        sae_emit_generation_row(
+            tupstore,
+            tupdesc,
+            &result,
+            &tid_map,
+            rank,
+            memory_bytes);
+    }
+    pfree(result.rows);
+
     MemoryContextSwitchTo(oldcontext);
     return (Datum) 0;
 }
