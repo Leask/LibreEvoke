@@ -1,0 +1,624 @@
+# Unified Sparse Block-Max Native Index Design
+
+Date: 2026-05-12
+
+## Purpose
+
+This is the native-index design draft that follows the current SAE block-max
+simulator results.
+
+The target is a generic sparse-impact index, not an SAE-specific index:
+
+```text
+BM25 lexical impacts
+SAE latent semantic impacts
+future sparse sources
+  -> one dimension namespace
+  -> one block-max physical layout
+  -> one exact top-k traversal
+```
+
+The database layer must remain model-agnostic. PostgreSQL receives sparse
+query dimensions and weights. It does not run the embedding model or the SAE
+encoder.
+
+## Current Evidence
+
+The strongest current simulator result is the learned-layout block-max run.
+All rows below are exact against brute-force sparse top-k over 500 total
+queries across five benchmark corpora:
+
+| Path | Recall@100 | MRR@20 | Opened docs | Scored docs | Exact |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| baseline, dominant layout | `0.9260` | `0.7737` | `0.524` | `0.434` | `500/500` |
+| baseline, learned layout | `0.9260` | `0.7737` | `0.471` | `0.403` | `500/500` |
+| budget `0.010`, learned layout | `0.9242` | `0.7709` | `0.454` | `0.382` | `500/500` |
+| retention `50`, learned layout | `0.9234` | `0.7676` | `0.435` | `0.358` | `500/500` |
+
+This is enough to justify a native design draft, but not enough to implement a
+production access method immediately. The remaining gap is still large:
+`opened_docs=0.435` is a strong simulator improvement, but an extreme native
+index target should eventually be closer to `0.05-0.20` on selective queries.
+
+## Non-Goals
+
+- Do not replace the current canonical exact BM25 APIs in this phase.
+- Do not run dense embedding or SAE inference inside PostgreSQL.
+- Do not depend on per-query candidate windows from separate retrievers.
+- Do not use per-query max normalization in the first pruned native scorer.
+- Do not require realtime in-place updates to the block-max base generation.
+
+## Score Contract
+
+Safe pruning requires a score formula with an upper bound that can be computed
+before opening a block.
+
+The first native contract should be:
+
+```text
+raw_source_score(doc, source) =
+    sum(query_weight(dim) * impact(dim, doc))
+
+final_score(doc) =
+    sum(source_weight(source) * raw_source_score(doc, source))
+```
+
+An optional fixed saturation contract is also boundable:
+
+```text
+final_score(doc) =
+    bm25_weight * (1 - exp(-bm25_raw / bm25_tau))
+  + sae_weight  * (1 - exp(-sae_raw  / sae_tau))
+```
+
+`bm25_tau` and `sae_tau` must be stored index-level or source-level constants,
+not derived from the per-query candidate set.
+
+Per-query max normalization is useful for offline evaluation, but it is not a
+safe first native pruning contract because the source maxima are not known
+until enough candidates have been scored. It can be revisited later as:
+
+- an exact two-pass mode;
+- a post-processing mode after candidate generation;
+- an approximate retrieval mode with explicit documentation.
+
+## Dimension Namespace
+
+Every indexed signal is represented as a sparse dimension.
+
+```text
+source_id  source_name       dim_key
+0          bm25              token id
+1          field_bm25        field id + token id
+2          sae               latent id
+3+         future source     source-local key
+```
+
+Native storage should use compact numeric IDs:
+
+```text
+global_dim_id uint32
+source_id     uint16
+source_dim_id uint32
+```
+
+The dictionary maps `(source_id, source_dim_id)` to `global_dim_id` and stores
+statistics needed by the scorer:
+
+```text
+doc_freq
+idf
+posting_count
+block_entry_count
+flags
+```
+
+## Generation Layout
+
+The native payload should be an immutable generation, consistent with the
+existing `psql_bm25s` generation model.
+
+Conceptual sections:
+
+```text
+SparseImpactGenerationHeader
+SourceDirectory
+DimensionDirectory
+DocumentTable
+BlockDirectory
+DimensionBlockEntries
+ImpactPostings
+OptionalSourceStats
+```
+
+### Generation Header
+
+```c
+typedef struct SparseImpactGenerationHeader
+{
+    uint32 magic;
+    uint32 version;
+    uint32 flags;
+    uint32 active_generation;
+
+    uint32 source_count;
+    uint32 dimension_count;
+    uint64 posting_count;
+
+    uint32 doc_count;
+    uint32 block_size;
+    uint32 block_count;
+    uint32 layout_kind;
+
+    uint64 source_dir_offset;
+    uint64 dimension_dir_offset;
+    uint64 document_table_offset;
+    uint64 block_dir_offset;
+    uint64 block_entries_offset;
+    uint64 postings_offset;
+} SparseImpactGenerationHeader;
+```
+
+### Document Table
+
+Document order is the physical layout. The simulator's best result uses a
+recursive SAE latent tree, so native storage should preserve an explicit
+`doc_ord -> ctid` table.
+
+```text
+doc_ord uint32
+ctid ItemPointerData
+optional external document id offset
+flags
+```
+
+The executor returns TIDs and performs normal PostgreSQL visibility rechecks.
+If high-scoring rows are invisible under the snapshot, traversal continues
+until the visible top-k threshold is safely bounded.
+
+### Block Directory
+
+```text
+block_id uint32
+first_doc_ord uint32
+doc_count uint16
+layout_signature optional uint64
+```
+
+Small blocks were consistently best in the simulator. `block_size=8` should be
+the first native default for SAE-heavy indexes, with `16` and `32` kept as
+build-time tuning options.
+
+### Dimension Block Entries
+
+For each dimension, postings are grouped by block. Each dimension has a compact
+list of block entries:
+
+```text
+global_dim_id uint32
+block_id uint32
+max_impact float4
+posting_start uint64
+posting_count uint32
+```
+
+This structure supports both phases of query execution:
+
+1. compute block upper bounds from `max_impact`;
+2. when a block is opened, fetch only the posting slices for query dimensions
+   that occur in that block.
+
+### Impact Postings
+
+Postings are sorted by `(global_dim_id, block_id, doc_ord)`.
+
+```text
+doc_ord uint32
+impact float4
+```
+
+`impact` is source-local:
+
+- BM25 impact is the precomputed BM25 term impact for that document;
+- SAE impact is normalized latent impact, for example
+  `doc_weight / doc_norm * idf(latent)`.
+
+Query-time weights multiply these impacts.
+
+## Build Flow
+
+The build process should have explicit source adapters.
+
+```text
+heap scan
+  -> BM25 source adapter
+  -> SAE source adapter
+  -> sparse document rows
+  -> layout builder
+  -> dimension dictionary
+  -> dim/block posting slices
+  -> block max metadata
+  -> immutable generation pages
+  -> metapage generation swap
+```
+
+### Source Adapters
+
+BM25 adapter:
+
+- tokenize the configured text / multicolumn fields;
+- compute BM25 corpus statistics;
+- emit `(source_id=bm25, source_dim_id=token_id, doc_ord, impact)`.
+
+SAE adapter:
+
+- read sparse latent dimension and weight arrays from indexed columns or a
+  precomputed side table;
+- normalize document weights according to the selected score mode;
+- compute latent `doc_freq` and `idf`;
+- emit `(source_id=sae, source_dim_id=latent_id, doc_ord, impact)`.
+
+The database should not know how the SAE vectors were produced. Model version,
+embedding model, and SAE checkpoint identity should be metadata attached to
+the index or source adapter, not executable inference logic.
+
+### Layout Builder
+
+The first native layouts should be:
+
+```text
+natural
+sae_primary
+sae_pair
+sae_signature
+sae_tree
+```
+
+`simhash` was not competitive in the current smoke test, so it can remain a
+research-only layout for now.
+
+Recommended first default:
+
+```text
+layout = sae_tree
+block_size = 8
+```
+
+`sae_tree` recursively chooses a latent dimension that both:
+
+- splits the current document set with acceptable balance;
+- has high aggregate activation weight in the current partition.
+
+Leaves fall back to top-latent signature order. This approximates the current
+simulator behavior and is deterministic if ties use dimension id and TID.
+
+For mixed BM25+SAE indexes, layout should be source-weighted. The first
+implementation can use SAE-only layout for semantic indexes because the
+simulator evidence is SAE-driven. A later version can include BM25 terms in
+the layout objective with a lower weight.
+
+## Query Flow
+
+Inputs:
+
+```text
+index regclass
+query dimensions: (source_id, source_dim_id, query_weight)[]
+source weights
+k
+score contract
+optional max_df / stop-dim policy
+```
+
+Execution:
+
+```text
+resolve query dims to global_dim_id
+drop unknown or blocked dimensions
+initialize touched block list
+for each query dim:
+    for each dimension block entry:
+        block_upper[source] += query_weight * max_impact
+        mark block as touched
+convert source upper scores to final block upper score
+sort or heap touched blocks by upper desc
+
+for each block by descending upper:
+    if visible_heap has k rows and block_upper <= kth_score:
+        stop
+    for each query dim:
+        find posting slice for this block
+        accumulate source raw score by doc_ord
+    compute final score for docs in this block
+    visibility-check candidate TIDs
+    update visible top-k heap and threshold
+
+return top-k rows with source score breakdowns
+```
+
+Important invariant:
+
+```text
+block_upper(block) >= final_score(doc)
+for every visible or invisible doc in that block
+```
+
+This invariant is what makes pruning exact.
+
+## MVCC and Visibility
+
+The index stores physical TIDs. Query execution must recheck heap visibility
+under the active snapshot.
+
+If an opened block contains invisible high-scoring rows:
+
+- those rows are ignored for the visible top-k heap;
+- the threshold may remain lower;
+- traversal continues until the next block upper is below the visible kth
+  score.
+
+This is the same correctness shape as other PostgreSQL index scans: the index
+can overproduce candidates, but the heap snapshot decides visibility.
+
+Delete cleanup should reuse the current VACUUM/tombstone direction. Dead rows
+in the immutable generation remain harmless but can weaken pruning until the
+next rebuild.
+
+## Updates and Maintenance
+
+The block-max base generation should be immutable. In-place updates are not a
+good first target because they can affect:
+
+- document order;
+- block assignment;
+- block maxima;
+- corpus statistics;
+- BM25 and SAE IDF.
+
+Recommended first contract:
+
+```text
+base generation: immutable block-max payload
+delta tail: exact append/update/delete overlay
+maintenance: rebuild and atomically swap a new generation
+```
+
+Policy mapping:
+
+- `manual`: mark stale; query base generation only.
+- `eventual`: record exact delta when affordable; query may overlay bounded
+  deltas; background worker rebuilds the block-max generation.
+- `realtime`: use exact overlay or foreground rebuild only when necessary; do
+  not weaken committed-read semantics.
+
+For large RAG/AI corpora, `eventual` is the recommended policy. The current
+timer-based catch-up worker and `auto_preload` model are a good operational
+fit: rebuilds can publish a new resident immutable generation while old
+queries keep using the previous one.
+
+## Delta Overlay Strategy
+
+The v1 delta path should be exact but conservative.
+
+Base query:
+
+```text
+block-max traversal over immutable generation
+```
+
+Delta query:
+
+```text
+exact sparse scoring over pending changed rows
+```
+
+Merge:
+
+```text
+base top-k candidates
++ delta scored candidates
+- delete tombstones
+-> final visible top-k
+```
+
+If the delta is too large for the foreground budget, use the existing policy
+rules:
+
+- `eventual`: return the base generation and leave maintenance debt;
+- `realtime`: wait, overlay, or trigger foreground consolidation;
+- `manual`: report stale state.
+
+Future work can add mini block-max delta segments, but v1 should avoid that
+complexity.
+
+## Coexistence With Current BM25
+
+This design should not disturb the current exact BM25 engine first.
+
+Recommended implementation shape:
+
+1. Keep existing `psql_bm25s_query(...)` and field-aware BM25 functions on the
+   current mature payload.
+2. Add a new sparse-impact payload family and query function.
+3. Prove BM25-only parity before routing canonical BM25 queries through the
+   block-max path.
+4. Add BM25+SAE unified query after BM25-only and SAE-only exactness are both
+   boring.
+
+Possible SQL shape:
+
+```sql
+SELECT *
+FROM psql_bm25s_sparse_impact_query(
+    index_name => 'docs_sparse_impact_idx'::regclass,
+    sources => ARRAY['bm25', 'sae']::text[],
+    dimensions => ARRAY[42, 4310]::int4[],
+    weights => ARRAY[1.0, 0.37]::real[],
+    source_weights => ARRAY[1.0, 1.0]::real[],
+    k => 20
+);
+```
+
+Convenience wrapper:
+
+```sql
+SELECT *
+FROM psql_bm25s_unified_sparse_query(
+    'docs_sparse_impact_idx'::regclass,
+    bm25_query => 'cuda graph neural network optimization',
+    sae_dimensions => ARRAY[4310, 917, 22]::int4[],
+    sae_weights => ARRAY[0.42, 0.31, 0.18]::real[],
+    bm25_weight => 1.0,
+    sae_weight => 1.0,
+    k => 20
+);
+```
+
+Returned rows should expose:
+
+```text
+ctid
+score
+bm25_raw
+sae_raw
+matched_bm25_dims
+matched_sae_dims
+opened_blocks
+scored_docs
+```
+
+The diagnostic fields are important during research and can later be hidden
+behind an `explain => true` option.
+
+## Shared Cache and Preload
+
+The immutable sparse-impact generation should use the same shared-generation
+cache direction as current large BM25 payloads.
+
+Why:
+
+- block directories and postings are large;
+- many PostgreSQL backends will query the same hot RAG indexes;
+- repeated per-backend decode would hide the benefit of block pruning.
+
+`auto_preload > 0` should be supported once the payload can be decoded into a
+resident generation. A rebuild worker should publish the new generation into
+shared-preload when possible, then retire the previous generation after active
+readers drain.
+
+## Build-Time Reloptions
+
+First draft reloptions:
+
+```text
+sparse_impact = true
+sources = 'bm25,sae'
+score_contract = 'raw' | 'sat'
+layout = 'natural' | 'sae_primary' | 'sae_pair' | 'sae_signature' | 'sae_tree'
+block_size = 8 | 16 | 32 | 64 | 128
+sae_score_mode = 'normalized_idf_dot'
+sae_dims_column = '<column name>'
+sae_weights_column = '<column name>'
+```
+
+The exact SQL syntax needs more design because PostgreSQL index access methods
+do not naturally accept arbitrary named source adapters. For the first native
+prototype, a narrow expression-index shape is acceptable.
+
+## Implementation Phases
+
+### Phase 0: Lock the simulator contract
+
+- Keep `research_sae_block_max_sim.py` as the reference.
+- Add simulator checks for BM25+SAE boundable score contracts.
+- Add tests that fail if any block-max run is not exact against brute force.
+
+### Phase 1: SQL block-max sidecar
+
+Before C storage, build a SQL sidecar with:
+
+```text
+dimension_dictionary
+document_layout
+dimension_block_entries
+impact_postings
+```
+
+This validates the physical shape and query algorithm on real SQL joins.
+
+### Phase 2: C in-memory reader
+
+Build a standalone C reader over an exported binary sparse-impact payload:
+
+- load generation;
+- resolve dimensions;
+- run block-max traversal;
+- compare against Python exact output.
+
+No PostgreSQL AM integration yet.
+
+### Phase 3: Read-only native payload
+
+Add a manual/read-only PostgreSQL index payload:
+
+- build from heap;
+- query through a SQL function;
+- return TIDs and score breakdowns;
+- no mutable delta overlay yet.
+
+### Phase 4: Mutable policy integration
+
+Add:
+
+- delta records;
+- delete tombstones;
+- background rebuild;
+- shared-preload publish;
+- policy-specific query behavior.
+
+### Phase 5: Unified BM25+SAE production research
+
+Add source adapters and source-aware score contracts:
+
+- BM25-only parity with current BM25 engine;
+- SAE-only parity with simulator;
+- BM25+SAE exactness;
+- performance benchmark against current BM25, hybrid SQL, and vector search.
+
+## Correctness Tests
+
+Required before any production claim:
+
+- exact top-k equality against brute force for random sparse corpora;
+- exact top-k equality for all current five benchmark SAE exports;
+- BM25-only score parity against current canonical BM25 APIs;
+- mixed BM25+SAE exactness under raw score contract;
+- MVCC visibility with invisible high-score rows;
+- delete tombstone and VACUUM behavior;
+- delta overlay merge correctness;
+- interrupted rebuild leaves old generation usable;
+- shared-preload generation swap does not expose partial data.
+
+## Open Risks
+
+- SAE query generation still requires an external embedding and SAE pipeline.
+- `block_size=8` improves pruning but increases metadata overhead.
+- NFCorpus still opens `0.707` of the corpus even with learned layout.
+- Per-query max normalization is not a safe pruning contract.
+- BM25 and SAE may prefer different physical layouts.
+- Rebuilding large semantic indexes may be expensive enough that `eventual`
+  consistency is the only practical production policy.
+
+## Current Recommendation
+
+Proceed with a native prototype only as a staged research branch:
+
+```text
+SQL sidecar block-max
+  -> C in-memory block-max reader
+  -> read-only native sparse-impact payload
+  -> mutable/eventual integration
+```
+
+Do not attempt to merge this into the current BM25 access method hot path
+until BM25-only parity and SAE block-max exactness are both proven in C.

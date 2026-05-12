@@ -290,6 +290,12 @@ queries without changing quality or exactness. `sae_tree` is the most useful
 new layout; `simhash` was not competitive in the SciDocs smoke and should stay
 as a negative control for now.
 
+The native implementation design draft is:
+
+```text
+unified-sparse-block-max-native-index-design.md
+```
+
 ## Current Direction
 
 The strongest current path is:

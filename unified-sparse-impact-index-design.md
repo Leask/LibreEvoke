@@ -211,6 +211,19 @@ block_upper_bound =
 
 That lets one physical index support different retrieval policies.
 
+The native block-max design has now been split into a more implementation-
+oriented draft:
+
+```text
+unified-sparse-block-max-native-index-design.md
+```
+
+That draft updates this earlier design in one important way: per-query max
+normalization is useful for offline evaluation, but it is not the first safe
+native pruning contract. A native block-max implementation should start with
+raw weighted impacts or fixed source-level saturation so block upper bounds are
+valid before opening candidate blocks.
+
 ## PostgreSQL API Sketch
 
 Initial SQL-facing function:
