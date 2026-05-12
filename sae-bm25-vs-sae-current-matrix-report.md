@@ -2,6 +2,10 @@
 
 Date: 2026-05-12
 
+Update: this two-way report is now complemented by the three-way comparison in
+`sae-bm25-dense-sae-current-matrix-report.md`, which adds the missing
+BM25+dense baseline without rerunning the BM25 and BM25+SAE rows.
+
 ## Purpose
 
 This report reruns the current SAE recall-matrix artifacts on the current
@@ -120,4 +124,3 @@ python3 scripts/research_sae_bm25_sae_matrix_report.py \
   --repeat 5 \
   --warmup 1
 ```
-

@@ -33,10 +33,40 @@ not replacing the production BM25 or vector paths yet.
 | Is SAE useful as a retrieval signal? | Yes. It adds semantic sparse evidence beyond BM25. |
 | Can SAE replace dense everywhere today? | Not proven. Some datasets still need dense-like recall. |
 | Is BM25+SAE better than BM25 alone? | Yes on the current real-qrels matrix. |
+| Is BM25+SAE already better than BM25+dense? | Mixed. It slightly improves mean recall/NDCG/MAP, but BM25+dense is cheaper and slightly better on mean MRR@20 in the current Python matrix. |
 | Is a single sparse-impact index plausible? | Yes, if the scorer is boundable and the layout prunes enough blocks. |
 | Is late fusion the final architecture? | No. It is useful for validation, but the native path should score one unified sparse space. |
 | Is per-query max normalization safe for pruning? | No for v1. It is an offline or two-pass feature, not a first native exact contract. |
 | Should existing BM25 APIs be rewritten immediately? | No. Build a new payload family first and prove BM25-only parity. |
+
+## Current Development State
+
+The implemented branch state now has two validated layers:
+
+1. A read-only PostgreSQL resident v4 candidate path:
+   `impact_head_size = 32`, `active_dims = 12`,
+   `postings_per_dim = 32`.
+2. A current three-way research matrix comparing BM25, BM25+dense, and
+   BM25+SAE over the five sampled BEIR-style datasets.
+
+The PostgreSQL v4 candidate path is the current systems prototype. It is not a
+mutable index yet. It proves that resident payload lookup, impact-head
+candidate generation, and doc-vector rerank can run inside PostgreSQL with
+stable diagnostics.
+
+The three-way quality matrix is the current product-signal check:
+
+| Source | Recall@20 | Recall@100 | MRR@20 | NDCG@10 | MAP@100 | Mean query ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `BM25` | `0.6025` | `0.7035` | `0.5904` | `0.5031` | `0.4134` | `1.9422` |
+| `BM25+dense` | `0.6947` | `0.7817` | `0.6860` | `0.5984` | `0.5010` | `2.4125` |
+| `BM25+SAE` | `0.7045` | `0.7947` | `0.6835` | `0.6036` | `0.5052` | `5.4446` |
+
+This changes the interpretation. SAE is not merely better than BM25; it is
+close to BM25+dense in this matrix and slightly stronger on recall/NDCG/MAP.
+But the current full Python SAE scorer is much more expensive. Therefore the
+native v4 candidate path is not optional: it is the mechanism that can make
+the quality signal systems-relevant.
 
 ## Evidence Chain
 

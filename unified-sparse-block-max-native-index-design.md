@@ -1211,16 +1211,39 @@ scripts/test_research_sae_packed_microblock_pg_generation.py
 sae-block-max-phase412-416-pg-v4-candidate-report.md
 ```
 
+Phase 4.17 adds the missing BM25+dense comparison without rerunning the
+existing BM25 and BM25+SAE rows. The script appends BM25+dense to the previous
+matrix, producing a three-way view:
+
+```text
+scripts/research_sae_append_bm25_dense_matrix.py
+sae-bm25-dense-sae-current-matrix-report.md
+results/sae/phase417/bm25-dense-sae-current/summary.md
+```
+
+Five-dataset mean:
+
+| Source | Recall@20 | Recall@100 | MRR@20 | NDCG@10 | MAP@100 | Mean query ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `BM25` | `0.6025` | `0.7035` | `0.5904` | `0.5031` | `0.4134` | `1.9422` |
+| `BM25+dense` | `0.6947` | `0.7817` | `0.6860` | `0.5984` | `0.5010` | `2.4125` |
+| `BM25+SAE` | `0.7045` | `0.7947` | `0.6835` | `0.6036` | `0.5052` | `5.4446` |
+
+This result confirms both sides of the design tension. SAE is a real sparse
+semantic signal and slightly beats BM25+dense on mean recall/NDCG/MAP, but the
+full Python SAE scorer is too expensive to be the production path. The v4
+impact-head candidate design remains the correct route for Phase 5.
+
 ### Phase 5: Mutable policy integration
 
 Only after the read-only surface, opened-doc selectivity, and
 candidate-budget-aware query representation are stable, add:
 
-- delta records;
-- delete tombstones;
-- background rebuild;
-- shared-preload publish;
-- policy-specific query behavior.
+- resident generation cache ownership;
+- doc-vector compression;
+- larger resident payload validation;
+- delta records and delete tombstones;
+- background rebuild and shared-preload publish.
 
 ### Phase 6: Unified BM25+SAE production research
 

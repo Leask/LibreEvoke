@@ -852,3 +852,57 @@ block_size = 8
 
 The current production BM25 path should remain untouched until the new payload
 proves BM25-only parity, SAE-only exactness, and BM25+SAE exactness.
+
+## Current Development Status
+
+The project has moved beyond the first offline prototype and SQL sidecar. The
+current `sae` branch contains:
+
+- offline Snowflake 768 + SAE 8192/64 quality artifacts;
+- unified sparse BM25+SAE research scorer;
+- read-only packed sparse-impact generations;
+- PostgreSQL resident generation table helpers;
+- PostgreSQL read-only exact query path;
+- PostgreSQL v4 impact-head candidate query path;
+- three-way BM25, BM25+dense, BM25+SAE quality/performance matrix.
+
+The latest three-way matrix is recorded in:
+
+```text
+sae-bm25-dense-sae-current-matrix-report.md
+results/sae/phase417/bm25-dense-sae-current/summary.md
+```
+
+Mean sampled-dataset result:
+
+| Source | Recall@20 | Recall@100 | MRR@20 | NDCG@10 | MAP@100 | Mean query ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `BM25` | `0.6025` | `0.7035` | `0.5904` | `0.5031` | `0.4134` | `1.9422` |
+| `BM25+dense` | `0.6947` | `0.7817` | `0.6860` | `0.5984` | `0.5010` | `2.4125` |
+| `BM25+SAE` | `0.7045` | `0.7947` | `0.6835` | `0.6036` | `0.5052` | `5.4446` |
+
+This should guide the next implementation choice:
+
+- BM25+SAE is a real semantic sparse signal and slightly beats BM25+dense on
+  mean Recall@20, Recall@100, NDCG@10, and MAP@100.
+- BM25+dense is much cheaper in the current Python full-scan matrix and
+  slightly better on mean MRR@20.
+- The value of SAE depends on the native sparse-impact implementation becoming
+  materially cheaper than a separate dense retrieval layer at production scale.
+
+## Updated Phase 5 Plan
+
+Phase 5 should not continue tuning Python fusion weights. It should turn the
+read-only PostgreSQL v4 path into a production-shaped resident sparse-impact
+prototype:
+
+1. Add resident generation cache ownership so query calls do not repeatedly
+   parse bytea payloads.
+2. Compress row-wise doc vectors, because v4 currently duplicates the impact
+   stream in document-major order.
+3. Validate larger payloads beyond the 2k-doc sampled matrix and record memory
+   growth, candidate count, and latency.
+4. Add immutable-base plus delta-overlay design, but only after the resident
+   read-only path is stable at larger scale.
+5. Keep the current BM25 path untouched until BM25-only, SAE-only, and
+   BM25+SAE parity are all proven against the simulator and current BM25 APIs.
