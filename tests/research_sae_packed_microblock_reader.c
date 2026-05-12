@@ -7,6 +7,7 @@
 
 #define SBMXM_MAGIC "SBMXM001"
 #define SBMXM_VERSION 1u
+#define SBMXM_DOC_VECTOR_VERSION 3u
 #define PLAN_REF_NONE UINT32_MAX
 
 typedef struct DocRow
@@ -33,6 +34,12 @@ typedef struct EntryRow
     uint8_t posting_count;
     float max_impact;
 } EntryRow;
+
+typedef struct DocVectorPair
+{
+    uint32_t global_dim_id;
+    float impact;
+} DocVectorPair;
 
 typedef struct QueryDim
 {
@@ -63,6 +70,7 @@ typedef struct Range
 
 typedef struct Payload
 {
+    uint32_t version;
     uint32_t top_k;
     uint32_t micro_block_size;
     uint32_t doc_count;
@@ -74,11 +82,14 @@ typedef struct Payload
     uint32_t query_count;
     uint32_t expected_count;
     uint32_t max_global_dim_id;
+    uint32_t doc_vector_pair_count;
     uint64_t payload_bytes;
     DocRow *docs;
     DimensionRow *dimensions;
     EntryRow *entries;
     float *impacts;
+    uint32_t *doc_vector_starts;
+    DocVectorPair *doc_vectors;
     QueryRow *queries;
     Range *entry_ranges;
 } Payload;
@@ -128,6 +139,7 @@ typedef struct ApproxTrace
     uint64_t rerank_binary_steps;
     uint64_t rerank_slice_hits;
     uint64_t rerank_score_terms;
+    uint64_t rerank_doc_terms;
 } ApproxTrace;
 
 typedef struct BlockPlanRef
@@ -303,6 +315,13 @@ static uint64_t payload_memory_bytes(const Payload *payload)
     total += (uint64_t)payload->dimension_count * sizeof(*payload->dimensions);
     total += (uint64_t)payload->entry_count * sizeof(*payload->entries);
     total += (uint64_t)payload->posting_count * sizeof(*payload->impacts);
+    if (payload->doc_vector_starts != NULL)
+    {
+        total += ((uint64_t)payload->doc_count + 1u)
+            * sizeof(*payload->doc_vector_starts);
+        total += (uint64_t)payload->doc_vector_pair_count
+            * sizeof(*payload->doc_vectors);
+    }
     total += (uint64_t)payload->query_count * sizeof(*payload->queries);
     total += ((uint64_t)payload->max_global_dim_id + 1u)
         * sizeof(*payload->entry_ranges);
@@ -423,10 +442,11 @@ static void load_payload(const char *path, Payload *payload)
         die("invalid packed payload magic");
     }
     version = read_u32(file);
-    if (version != SBMXM_VERSION)
+    if (version != SBMXM_VERSION && version != SBMXM_DOC_VECTOR_VERSION)
     {
         die("unsupported packed payload version");
     }
+    payload->version = version;
     payload->top_k = read_u32(file);
     payload->micro_block_size = read_u32(file);
     payload->doc_count = read_u32(file);
@@ -438,6 +458,10 @@ static void load_payload(const char *path, Payload *payload)
     payload->query_count = read_u32(file);
     payload->expected_count = read_u32(file);
     payload->max_global_dim_id = read_u32(file);
+    if (version == SBMXM_DOC_VECTOR_VERSION)
+    {
+        payload->doc_vector_pair_count = read_u32(file);
+    }
     if (payload->micro_block_size == 0u || payload->micro_block_size > 8u)
     {
         die("unsupported micro-block size");
@@ -547,6 +571,47 @@ static void load_payload(const char *path, Payload *payload)
             }
         }
         entry->max_impact = max_impact;
+    }
+
+    if (version == SBMXM_DOC_VECTOR_VERSION)
+    {
+        uint32_t previous_start = 0;
+
+        payload->doc_vector_starts = xcalloc(
+            (size_t)payload->doc_count + 1u,
+            sizeof(*payload->doc_vector_starts));
+        if (payload->doc_vector_pair_count > 0u)
+        {
+            payload->doc_vectors = xcalloc(
+                payload->doc_vector_pair_count,
+                sizeof(*payload->doc_vectors));
+        }
+        for (uint32_t i = 0; i <= payload->doc_count; i++)
+        {
+            uint32_t start = read_u32(file);
+
+            if (start < previous_start || start > payload->doc_vector_pair_count)
+            {
+                die("doc vector start offset out of bounds");
+            }
+            payload->doc_vector_starts[i] = start;
+            previous_start = start;
+        }
+        if (payload->doc_vector_starts[payload->doc_count]
+            != payload->doc_vector_pair_count)
+        {
+            die("doc vector starts do not account for all pairs");
+        }
+        for (uint32_t i = 0; i < payload->doc_vector_pair_count; i++)
+        {
+            payload->doc_vectors[i].global_dim_id = read_u32(file);
+            payload->doc_vectors[i].impact = read_f32(file);
+            if (payload->doc_vectors[i].global_dim_id
+                > payload->max_global_dim_id)
+            {
+                die("doc vector dimension id out of range");
+            }
+        }
     }
 
     payload->queries = xcalloc(payload->query_count, sizeof(*payload->queries));
@@ -1069,6 +1134,54 @@ static float lookup_doc_impact(
     return 0.0f;
 }
 
+static double score_doc_vector(
+    const Payload *payload,
+    const QueryRow *query,
+    uint32_t doc_ord,
+    ApproxTrace *trace)
+{
+    uint32_t doc_index;
+    uint32_t query_index = 0;
+    uint32_t start;
+    uint32_t end;
+    double score = 0.0;
+
+    if (payload->doc_vector_starts == NULL)
+    {
+        return -1.0;
+    }
+    if (doc_ord >= payload->doc_count)
+    {
+        die("doc vector scoring doc_ord out of range");
+    }
+    start = payload->doc_vector_starts[doc_ord];
+    end = payload->doc_vector_starts[doc_ord + 1u];
+    doc_index = start;
+    while (doc_index < end && query_index < query->dim_count)
+    {
+        const DocVectorPair *pair = &payload->doc_vectors[doc_index];
+        const QueryDim *dim = &query->dims[query_index];
+
+        trace->rerank_doc_terms++;
+        if (pair->global_dim_id < dim->global_dim_id)
+        {
+            doc_index++;
+        }
+        else if (pair->global_dim_id > dim->global_dim_id)
+        {
+            query_index++;
+        }
+        else
+        {
+            score += (double)dim->query_weight * (double)pair->impact;
+            trace->rerank_score_terms++;
+            doc_index++;
+            query_index++;
+        }
+    }
+    return score;
+}
+
 static ScoreRow *collect_ranked_rows(
     const Payload *payload,
     const double *scores,
@@ -1299,18 +1412,23 @@ static int run_approx_query(
     for (uint32_t i = 0; i < candidate_count; i++)
     {
         uint32_t doc_ord = candidate_docs[i];
-        double score = 0.0;
+        double score = score_doc_vector(payload, query, doc_ord, trace);
 
-        for (uint32_t q = 0; q < query->dim_count; q++)
+        if (score < 0.0)
         {
-            float impact = lookup_doc_impact(
-                payload,
-                query->dims[q].global_dim_id,
-                doc_ord,
-                trace);
-            if (impact > 0.0f)
+            score = 0.0;
+            for (uint32_t q = 0; q < query->dim_count; q++)
             {
-                score += (double)query->dims[q].query_weight * (double)impact;
+                float impact = lookup_doc_impact(
+                    payload,
+                    query->dims[q].global_dim_id,
+                    doc_ord,
+                    trace);
+                if (impact > 0.0f)
+                {
+                    score += (double)query->dims[q].query_weight
+                        * (double)impact;
+                }
             }
         }
         if (score > 0.0)
@@ -1357,6 +1475,8 @@ static void free_payload(Payload *payload)
     free(payload->dimensions);
     free(payload->entries);
     free(payload->impacts);
+    free(payload->doc_vector_starts);
+    free(payload->doc_vectors);
     free(payload->queries);
     free(payload->entry_ranges);
 }
@@ -1445,6 +1565,7 @@ int main(int argc, char **argv)
     uint64_t rerank_binary_steps = 0;
     uint64_t rerank_slice_hits = 0;
     uint64_t rerank_score_terms = 0;
+    uint64_t rerank_doc_terms = 0;
     double exact_overlap = 0.0;
 
     load_payload(options.payload_path, &payload);
@@ -1472,6 +1593,7 @@ int main(int argc, char **argv)
             rerank_binary_steps += trace.rerank_binary_steps;
             rerank_slice_hits += trace.rerank_slice_hits;
             rerank_score_terms += trace.rerank_score_terms;
+            rerank_doc_terms += trace.rerank_doc_terms;
             exact_overlap += trace.exact_overlap;
         }
         else
@@ -1494,6 +1616,7 @@ int main(int argc, char **argv)
 
     printf("queries=%u exact_matches=%u\n", payload.query_count, exact_matches);
     printf("approx_mode=%u\n", options.approximate ? 1u : 0u);
+    printf("payload_version=%u\n", payload.version);
     printf("payload_bytes=%llu\n", (unsigned long long)payload.payload_bytes);
     printf("memory_bytes=%llu\n",
         (unsigned long long)payload_memory_bytes(&payload));
@@ -1501,6 +1624,7 @@ int main(int argc, char **argv)
         payload.entry_count,
         payload.posting_count,
         payload.max_global_dim_id);
+    printf("doc_vector_pairs=%u\n", payload.doc_vector_pair_count);
     if (payload.query_count > 0u)
     {
         double denom = (double)payload.query_count;
@@ -1522,6 +1646,8 @@ int main(int argc, char **argv)
                 (double)rerank_slice_hits / denom);
             printf("mean_rerank_score_terms=%.2f\n",
                 (double)rerank_score_terms / denom);
+            printf("mean_rerank_doc_terms=%.2f\n",
+                (double)rerank_doc_terms / denom);
         }
         else
         {

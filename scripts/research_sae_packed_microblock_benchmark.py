@@ -99,38 +99,42 @@ def export_payload(
     layout: str,
     micro_block_size: int,
     score_mode: str,
+    include_doc_vectors: bool = False,
 ) -> tuple[dict[str, Any], float]:
+    command = [
+        sys.executable,
+        str(
+            repo_root
+            / 'scripts'
+            / 'research_sae_block_max_export_packed_microblock.py'
+        ),
+        '--run-id',
+        dataset,
+        '--documents',
+        str(paths['documents']),
+        '--queries',
+        str(paths['queries']),
+        '--doc-latents',
+        str(paths['doc_latents']),
+        '--query-latents',
+        str(paths['query_latents']),
+        '--payload',
+        str(payload_path),
+        '--summary',
+        str(summary_path),
+        '--score-mode',
+        score_mode,
+        '--top-k',
+        str(top_k),
+        '--layout',
+        layout,
+        '--micro-block-size',
+        str(micro_block_size),
+    ]
+    if include_doc_vectors:
+        command.append('--include-doc-vectors')
     _stdout, elapsed = run_command(
-        [
-            sys.executable,
-            str(
-                repo_root
-                / 'scripts'
-                / 'research_sae_block_max_export_packed_microblock.py'
-            ),
-            '--run-id',
-            dataset,
-            '--documents',
-            str(paths['documents']),
-            '--queries',
-            str(paths['queries']),
-            '--doc-latents',
-            str(paths['doc_latents']),
-            '--query-latents',
-            str(paths['query_latents']),
-            '--payload',
-            str(payload_path),
-            '--summary',
-            str(summary_path),
-            '--score-mode',
-            score_mode,
-            '--top-k',
-            str(top_k),
-            '--layout',
-            layout,
-            '--micro-block-size',
-            str(micro_block_size),
-        ],
+        command,
         cwd=repo_root,
     )
     return read_json(summary_path), elapsed

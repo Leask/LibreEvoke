@@ -1048,6 +1048,51 @@ scripts/research_sae_native_candidate_rerank_benchmark.py
 sae-block-max-phase48-native-candidate-rerank-report.md
 ```
 
+Phase 4.9 adds the row-wise compact document-vector section proposed by Phase
+4.8:
+
+```text
+doc_ord -> sorted (global_dim_id, impact) pairs
+```
+
+Packed micro-block payloads now support `SBMXM001` v3. The exact path remains
+compatible with v1, while the approximate candidate-rerank path uses v3 doc
+vectors when present. This removes the `candidate_count * query_dim_count`
+dimension-range binary lookup from rerank.
+
+Repeat-3 five-dataset means:
+
+| Path | C seconds | Candidates | Exact@100 overlap | Generator visits | Rerank binary steps |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| exact doc-bound v3 | `0.055006` | `100 opened` | `1.0000` | `7236.47` | `0.00` |
+| `d16_pdim32` | `0.056798` | `377.93` | `0.7727` | `1845.36` | `0.00` |
+| `d12_pdim32` | `0.050509` | `292.96` | `0.6874` | `1383.06` | `0.00` |
+| `d16_pdim24` | `0.051059` | `296.02` | `0.6915` | `1845.36` | `0.00` |
+
+This is a successful payload step. `d16_pdim32` improves from about `0.091s`
+in Phase 4.8 to about `0.057s`, and the measured rerank binary lookup cost
+drops to zero. The cost is storage: v3 duplicates the impact stream in
+document-major order. On the scifact slice, generation bytes increase from
+about `1.08 MB` to about `2.10 MB`.
+
+The next Phase 4 step should add an impact-head directory:
+
+```text
+global_dim_id -> top impact doc_ord/impact pairs
+```
+
+Candidate generation should then read only the requested posting head instead
+of scanning the selected dimension's block-id ordered range.
+
+Implementation and diagnostics:
+
+```text
+scripts/research_sae_block_max_export_packed_microblock.py
+tests/research_sae_packed_microblock_reader.c
+scripts/research_sae_native_candidate_rerank_benchmark.py
+sae-block-max-phase49-doc-vector-rerank-report.md
+```
+
 ### Phase 5: Mutable policy integration
 
 Only after the read-only surface, opened-doc selectivity, and

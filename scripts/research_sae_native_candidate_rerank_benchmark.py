@@ -112,7 +112,7 @@ def run_reader(
 
 def render_markdown(payload: dict[str, Any], output_path: Path) -> None:
     lines = [
-        '# SAE Block-Max Phase 4.8 Native Candidate Rerank',
+        '# SAE Block-Max Phase 4.9 Doc-Vector Candidate Rerank',
         '',
         'This benchmark runs the standalone C packed micro-block reader in two '
         'modes: the existing exact doc-bound path and the new approximate '
@@ -120,8 +120,9 @@ def render_markdown(payload: dict[str, Any], output_path: Path) -> None:
         '',
         'The approximate mode currently uses the existing block-id ordered '
         'payload. It therefore scans each selected dimension to find its '
-        'impact head. This validates semantics and exposes the next payload '
-        'requirement; it is not yet the final impact-head layout.',
+        'impact head. The payload includes row-wise compact document vectors '
+        'so exact candidate rerank does not need dimension-range binary '
+        'lookups.',
         '',
         '## Exact Baseline',
         '',
@@ -142,8 +143,9 @@ def render_markdown(payload: dict[str, Any], output_path: Path) -> None:
         '## Approximate Candidate Rerank',
         '',
         '| Dataset | Config | C seconds | Candidates | Exact overlap | '
-        'Generator visits | Candidate postings | Rerank binary steps |',
-        '| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |',
+        'Generator visits | Candidate postings | Rerank binary steps | '
+        'Rerank doc terms |',
+        '| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
     ])
     for dataset, result in payload['datasets'].items():
         for config_name, row in result['approx_readers'].items():
@@ -155,20 +157,18 @@ def render_markdown(payload: dict[str, Any], output_path: Path) -> None:
                 f"{reader['mean_exact_overlap']:.4f} | "
                 f"{reader['mean_generator_entry_visits']:.2f} | "
                 f"{reader['mean_candidate_postings']:.2f} | "
-                f"{reader['mean_rerank_binary_steps']:.2f} |"
+                f"{reader['mean_rerank_binary_steps']:.2f} | "
+                f"{reader.get('mean_rerank_doc_terms', 0.0):.2f} |"
             )
 
     lines.extend([
         '',
         '## Interpretation',
         '',
-        'The C path reproduces the Phase 4.7 candidate counts and full-SAE '
-        'overlap for the same top-weight configurations. The important new '
-        'finding is cost placement: candidate generation reduces the document '
-        'pool, but exact rerank is still expensive when every candidate/doc '
-        'term does a binary lookup in the dimension range. The next native '
-        'payload should add either impact-head posting slices for generation '
-        'or a row-wise compact document vector for rerank, preferably both.',
+        'The C path now scores candidates from row-wise document vectors, so '
+        'rerank binary lookup cost is removed. The remaining major avoidable '
+        'cost is candidate generation over block-id ordered dimension ranges; '
+        'the next payload step is an impact-head directory.',
         '',
     ])
     output_path.write_text('\n'.join(lines), encoding='utf-8')
@@ -205,6 +205,7 @@ def main() -> int:
             layout=args.layout,
             micro_block_size=args.micro_block_size,
             score_mode=args.score_mode,
+            include_doc_vectors=True,
         )
         exact_reader, exact_elapsed, exact_timings = run_reader(
             repo_root=repo_root,
