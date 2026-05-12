@@ -90,59 +90,11 @@ jobs:
                   fetch-depth: 0
                   token: ${{ secrets.PUBLIC_REPO_SYNC_TOKEN }}
 
-            - name: Check public version is safe to sync
-              id: public_version
-              working-directory: public-dst
-              env:
-                  SOURCE_VERSION: ${{ steps.source.outputs.version }}
+            - name: Log public sync source
               run: |
-                  public_version="$(sed -n \
-                    "s/^default_version = '\\(.*\\)'$/\\1/p" \
-                    psql_bm25s.control)"
-                  PUBLIC_VERSION="${public_version}" python3 - <<'PY'
-                  import os
-
-                  def parse_version(value: str) -> tuple[int, int, int]:
-                      try:
-                          parts = tuple(int(part) for part in value.split('.'))
-                      except ValueError as exc:
-                          raise SystemExit(
-                              f'invalid semantic version: {value}'
-                          ) from exc
-                      if len(parts) != 3:
-                          raise SystemExit(
-                              f'invalid semantic version: {value}'
-                          )
-                      return parts
-
-                  source = os.environ['SOURCE_VERSION']
-                  public = os.environ['PUBLIC_VERSION']
-                  output_path = os.environ['GITHUB_OUTPUT']
-
-                  sync_allowed = parse_version(public) <= parse_version(source)
-                  if not sync_allowed:
-                      print(
-                          '::notice::Public repo version '
-                          f'({public}) is newer than dev release version '
-                          f'({source}); skipping public sync without failing '
-                          'the dev workflow.'
-                      )
-                  elif public != source:
-                      print(
-                          '::notice::Public repo version '
-                          f'({public}) is older than dev release version '
-                          f'({source}); syncing is allowed.'
-                      )
-
-                  with open(output_path, 'a', encoding='utf-8') as output:
-                      output.write(
-                          'sync_allowed='
-                          f'{"true" if sync_allowed else "false"}\n'
-                      )
-                  PY
+                  echo "Syncing dev release tree from ${{ steps.source.outputs.sha }}"
 
             - name: Sync source tree into public repository
-              if: steps.public_version.outputs.sync_allowed == 'true'
               run: |
                   rsync -a --delete \
                     --exclude '.git/' \
@@ -150,7 +102,6 @@ jobs:
                     dev-src/ public-dst/
 
             - name: Commit and push public sync
-              if: steps.public_version.outputs.sync_allowed == 'true'
               working-directory: public-dst
               env:
                   SOURCE_SHA: ${{ steps.source.outputs.sha }}
