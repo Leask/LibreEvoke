@@ -1613,3 +1613,17 @@ Next:
     new default. It should only be promoted if broader datasets show that the
     smaller vector seed consistently reduces source/setup work without adding
     promoted fallbacks.
+51. Broaden the half-vector scheduler validation to FiQA and SciDocs. A
+    production-style q0-q24 repeat-10 run compared `source_aware_verify` with
+    `source_aware_verify_half_vector` on the same machine. FiQA5k moved from
+    `2.413ms` to `2.586ms` (`+7.2%`) with the same `13.80` exact score
+    evaluations; only `9/25` queries were faster. SciDocs5k moved from
+    `2.579ms` to `2.562ms` (`-0.7%`) with the same `11.80` exact score
+    evaluations; `12/25` queries were faster and `13/25` were slower. A
+    q0-q9 repeat-3 exact guard for the half-vector scheduler stayed
+    exact/full-oracle exact on both FiQA5k and SciDocs5k. The conclusion is
+    that half-vector is correctness-safe but not a stable cross-dataset win.
+    It should remain an A/B diagnostic, not the default. The next scheduler
+    step should be conditional: choose the smaller vector seed only when query
+    telemetry predicts that the vector prefix is mostly redundant, instead of
+    applying it unconditionally.

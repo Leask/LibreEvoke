@@ -2229,6 +2229,14 @@ certificate source.
   latency with the same `15.08` exact score evaluation profile as the current
   source-aware baseline. This is not enough evidence to make it the default; it
   is a controlled A/B knob for the next broader scheduler sweep.
+- The broader FiQA5k/SciDocs5k q0-q24 repeat-10 comparison confirms that the
+  half-vector knob is not a stable default. FiQA regressed from `2.413ms` to
+  `2.586ms`, while SciDocs was effectively flat (`2.579ms` to `2.562ms`), and
+  both kept the same exact score-evaluation profile. A half-vector q0-q9
+  repeat-3 exact guard stayed exact/full-oracle exact on both datasets. The
+  useful next design is therefore a conditional source scheduler, not another
+  fixed multiplier: query telemetry should decide when the `0.5x` vector seed
+  is safe and likely cheaper.
 
 ## Open Questions
 
