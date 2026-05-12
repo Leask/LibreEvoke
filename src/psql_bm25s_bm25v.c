@@ -14403,6 +14403,96 @@ psql_bm25s_bm25v_score_source_try_row_upper_bound(
     return isfinite(*upper_out);
 }
 
+static inline void
+psql_bm25s_bm25v_source_union_probe_score_row(
+    uint64_t row,
+    uint64_t doc_id,
+    psql_bm25s_bm25v_score_source *score_source,
+    bool *score_seen,
+    float *score_cache,
+    uint64_t *score_evaluations,
+    psql_bm25s_bm25v_row_float_cache *vector_upper_cache,
+    psql_bm25s_bm25v_source_union_probe_bound_stats *bound_stats,
+    bool collect_timing,
+    psql_bm25s_bm25v_score_heap_item *topk,
+    size_t *topk_count,
+    size_t k_size
+)
+{
+    float score;
+
+    if (row >= score_source->score_count)
+    {
+        ereport(ERROR, (errmsg("BM25v source-union row is out of range")));
+    }
+    if (!score_seen[row])
+    {
+        float upper_bound;
+
+        if (*topk_count >= k_size)
+        {
+            instr_time bound_start;
+            bool has_upper_bound;
+
+            if (bound_stats != NULL)
+            {
+                bound_stats->checked_rows++;
+            }
+            if (collect_timing)
+            {
+                INSTR_TIME_SET_CURRENT(bound_start);
+            }
+            has_upper_bound =
+                psql_bm25s_bm25v_score_source_try_row_upper_bound(
+                    score_source,
+                    row,
+                    vector_upper_cache,
+                    bound_stats,
+                    &upper_bound
+                );
+            if (collect_timing && bound_stats != NULL)
+            {
+                bound_stats->elapsed_ms +=
+                    psql_bm25s_bm25v_elapsed_ms(bound_start);
+            }
+            if (has_upper_bound &&
+                !psql_bm25s_bm25v_score_item_better(
+                    &(psql_bm25s_bm25v_score_heap_item) {
+                        .score = upper_bound,
+                        .doc_id = doc_id,
+                    },
+                    topk))
+            {
+                if (bound_stats != NULL)
+                {
+                    bound_stats->skipped_rows++;
+                }
+                return;
+            }
+        }
+        score_cache[row] = psql_bm25s_bm25v_score_source_lookup(
+            score_source,
+            row
+        );
+        score_seen[row] = true;
+        (*score_evaluations)++;
+    }
+    score = score_cache[row];
+    if (!isfinite(score))
+    {
+        return;
+    }
+    psql_bm25s_bm25v_score_heap_offer(
+        topk,
+        topk_count,
+        k_size,
+        (psql_bm25s_bm25v_score_heap_item) {
+            .score = score,
+            .doc_id = doc_id,
+        }
+    );
+}
+
 static psql_bm25s_bm25v_source_union_probe *
 psql_bm25s_bm25v_source_union_probe_run_counts(
     const psql_bm25s_bm25v_source_order_item *vector_order,
@@ -14425,12 +14515,11 @@ psql_bm25s_bm25v_source_union_probe_run_counts(
     psql_bm25s_bm25v_source_union_probe *probe;
     uint64_t max_union_count;
     uint64_t row_count = 0;
-    uint64_t *rows;
     uint64_t topk_bytes;
-    uint64_t rows_bytes;
     size_t topk_count = 0;
     size_t k_size = (size_t) k;
 
+    (void) doc_ids;
     if (k <= 0)
     {
         ereport(ERROR, (errmsg("k must be positive")));
@@ -14449,17 +14538,6 @@ psql_bm25s_bm25v_source_union_probe_run_counts(
         probe->threshold = -INFINITY;
         return probe;
     }
-    if (!psql_bm25s_bm25v_mul_u64(
-            max_union_count,
-            sizeof(*rows),
-            &rows_bytes))
-    {
-        ereport(ERROR, (errmsg("BM25v source-union workspace overflows")));
-    }
-    rows = palloc(psql_bm25s_bm25v_alloc_size(
-        rows_bytes,
-        "BM25v source-union candidate rows"
-    ));
     topk = palloc0(psql_bm25s_bm25v_alloc_size(
         topk_bytes,
         "BM25v source-union top-k heap"
@@ -14468,101 +14546,65 @@ psql_bm25s_bm25v_source_union_probe_run_counts(
     {
         uint64_t row = vector_order[index].row;
 
+        if (row >= score_source->score_count)
+        {
+            ereport(ERROR, (errmsg("BM25v vector source row is out of range")));
+        }
         if (!seen[row])
         {
             seen[row] = 1;
-            rows[row_count++] = row;
+            row_count++;
+            psql_bm25s_bm25v_source_union_probe_score_row(
+                row,
+                vector_order[index].doc_id,
+                score_source,
+                score_seen,
+                score_cache,
+                score_evaluations,
+                vector_upper_cache,
+                bound_stats,
+                collect_timing,
+                topk,
+                &topk_count,
+                k_size
+            );
         }
     }
     for (uint64_t index = 0; index < bm25_count; index++)
     {
         uint64_t row = bm25_order[index].row;
 
+        if (row >= score_source->score_count)
+        {
+            ereport(ERROR, (errmsg("BM25v BM25 source row is out of range")));
+        }
         if (!seen[row])
         {
             seen[row] = 1;
-            rows[row_count++] = row;
-        }
-    }
-    for (uint64_t index = 0; index < row_count; index++)
-    {
-        uint64_t row = rows[index];
-        float score;
-        uint64_t doc_id;
-
-        doc_id = psql_bm25s_bm25v_read_u64_le(
-            doc_ids + row * sizeof(uint64_t)
-        );
-        if (!score_seen[row])
-        {
-            float upper_bound;
-
-            if (topk_count >= k_size)
-            {
-                instr_time bound_start;
-                bool has_upper_bound;
-
-                if (bound_stats != NULL)
-                {
-                    bound_stats->checked_rows++;
-                }
-                if (collect_timing)
-                {
-                    INSTR_TIME_SET_CURRENT(bound_start);
-                }
-                has_upper_bound =
-                    psql_bm25s_bm25v_score_source_try_row_upper_bound(
-                        score_source,
-                        row,
-                        vector_upper_cache,
-                        bound_stats,
-                        &upper_bound
-                    );
-                if (collect_timing && bound_stats != NULL)
-                {
-                    bound_stats->elapsed_ms +=
-                        psql_bm25s_bm25v_elapsed_ms(bound_start);
-                }
-                if (has_upper_bound &&
-                    !psql_bm25s_bm25v_score_item_better(
-                        &(psql_bm25s_bm25v_score_heap_item) {
-                            .score = upper_bound,
-                            .doc_id = doc_id,
-                        },
-                        topk))
-                {
-                    if (bound_stats != NULL)
-                    {
-                        bound_stats->skipped_rows++;
-                    }
-                    continue;
-                }
-            }
-            score_cache[row] = psql_bm25s_bm25v_score_source_lookup(
+            row_count++;
+            psql_bm25s_bm25v_source_union_probe_score_row(
+                row,
+                bm25_order[index].doc_id,
                 score_source,
-                row
+                score_seen,
+                score_cache,
+                score_evaluations,
+                vector_upper_cache,
+                bound_stats,
+                collect_timing,
+                topk,
+                &topk_count,
+                k_size
             );
-            score_seen[row] = true;
-            (*score_evaluations)++;
         }
-        score = score_cache[row];
-        if (!isfinite(score))
-        {
-            continue;
-        }
-        psql_bm25s_bm25v_score_heap_offer(
-            topk,
-            &topk_count,
-            k_size,
-            (psql_bm25s_bm25v_score_heap_item) {
-                .score = score,
-                .doc_id = doc_id,
-            }
-        );
     }
-    for (uint64_t index = 0; index < row_count; index++)
+    for (uint64_t index = 0; index < vector_count; index++)
     {
-        seen[rows[index]] = 0;
+        seen[vector_order[index].row] = 0;
+    }
+    for (uint64_t index = 0; index < bm25_count; index++)
+    {
+        seen[bm25_order[index].row] = 0;
     }
     probe = palloc0(sizeof(*probe));
     probe->threshold = topk_count >= k_size ? topk[0].score : -INFINITY;
@@ -14591,7 +14633,6 @@ psql_bm25s_bm25v_source_union_probe_run_counts(
             psql_bm25s_bm25v_fused_candidate_cmp
         );
     }
-    pfree(rows);
     pfree(topk);
     return probe;
 }

@@ -2253,6 +2253,16 @@ certificate source.
   learned scheduling in the "needs broader telemetry" bucket and makes
   candidate-materialization reduction the cleaner near-term implementation
   target.
+- The first candidate-materialization reduction removes the temporary
+  source-union `rows[]` array from the C hot path. The probe now de-duplicates
+  source rows and scores accepted rows in source order, using the `doc_id`
+  already present in each source-order entry. A naive extracted helper was too
+  expensive, but the inline version kept the exact score-evaluation profile
+  unchanged and improved the saved Quora5k q0-q24 repeat-10 no-split timing
+  from `2.537ms` to `2.393ms`. This is a useful constant-cost win, not a
+  candidate-set reduction. The next materialization step should make the
+  scheduler converge on fewer source rows, or make the physical source union
+  tighter, rather than only changing how the same rows are represented.
 
 ## Open Questions
 

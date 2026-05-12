@@ -1660,3 +1660,17 @@ Next:
     query telemetry before trying a learned selector, or more directly reduce
     candidate materialization so the scheduler has less full-row work to
     choose between.
+54. Reduce source-union candidate materialization on the hot path. The
+    source-union probe no longer builds a separate `rows[]` array and then
+    performs a second scoring pass. It now de-duplicates source rows, scores
+    accepted rows immediately, and uses the `doc_id` already carried by the
+    source-order entry. The first extracted-helper version was not acceptable:
+    two Quora5k q0-q24 repeat-10 no-split runs moved from the saved baseline
+    `2.537ms` to `2.587ms` and `2.719ms` while keeping the exact score profile
+    unchanged. After making the scoring helper inline, the comparable no-split
+    run reported `2.393ms` (`-5.7%` vs the saved baseline), with the same
+    `15.08` exact score evaluations, `18.2` bound-checked rows, and `15.4`
+    bound-skipped rows. This is a useful constant-cost reduction, but it does
+    not change the candidate set size. The next materialization target should
+    therefore be source-scheduler early convergence or a tighter source union,
+    not another pass over the same union rows.
