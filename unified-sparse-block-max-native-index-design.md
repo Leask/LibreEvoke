@@ -577,6 +577,19 @@ Build a standalone C reader over an exported binary sparse-impact payload:
 
 No PostgreSQL AM integration yet.
 
+Current implementation:
+
+```text
+scripts/research_sae_block_max_export_payload.py
+tests/research_sae_block_max_reader.c
+scripts/test_research_sae_block_max_c_reader.py
+sae-block-max-c-reader-report.md
+```
+
+The current reader uses simple scans for dimension/block lookup. That is
+intentional for the first C parity milestone; the next optimization is compact
+dimension ranges over block entries and postings.
+
 ### Phase 3: Read-only native payload
 
 Add a manual/read-only PostgreSQL index payload:

@@ -1,0 +1,634 @@
+#include <errno.h>
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define SBMX_MAGIC "SBMXP001"
+#define SBMX_VERSION 1u
+
+typedef struct DocRow
+{
+    uint32_t doc_ord;
+    uint32_t block_id;
+    char *document_id;
+} DocRow;
+
+typedef struct BlockRow
+{
+    uint32_t block_id;
+    uint32_t first_doc_ord;
+    uint32_t doc_count;
+} BlockRow;
+
+typedef struct DimensionRow
+{
+    uint32_t global_dim_id;
+    uint32_t source_dim_id;
+    uint32_t doc_freq;
+    uint32_t posting_count;
+    uint32_t block_entry_count;
+} DimensionRow;
+
+typedef struct BlockEntry
+{
+    uint32_t global_dim_id;
+    uint32_t block_id;
+    float max_impact;
+    uint64_t posting_start;
+    uint32_t posting_count;
+} BlockEntry;
+
+typedef struct PostingRow
+{
+    uint32_t global_dim_id;
+    uint32_t block_id;
+    uint32_t doc_ord;
+    float impact;
+    uint64_t posting_ord;
+} PostingRow;
+
+typedef struct QueryDim
+{
+    uint32_t global_dim_id;
+    float query_weight;
+} QueryDim;
+
+typedef struct ExpectedRow
+{
+    uint32_t doc_ord;
+    float score;
+} ExpectedRow;
+
+typedef struct QueryRow
+{
+    char *query_id;
+    uint32_t dim_count;
+    uint32_t expected_count;
+    QueryDim *dims;
+    ExpectedRow *expected;
+} QueryRow;
+
+typedef struct Payload
+{
+    uint32_t top_k;
+    uint32_t doc_count;
+    uint32_t block_count;
+    uint32_t dimension_count;
+    uint32_t block_entry_count;
+    uint32_t posting_count;
+    uint32_t query_dim_count;
+    uint32_t query_count;
+    uint32_t expected_count;
+    DocRow *docs;
+    BlockRow *blocks;
+    DimensionRow *dimensions;
+    BlockEntry *block_entries;
+    PostingRow *postings;
+    QueryRow *queries;
+} Payload;
+
+typedef struct BlockBound
+{
+    uint32_t block_id;
+    double upper_bound;
+} BlockBound;
+
+typedef struct ScoreRow
+{
+    uint32_t doc_ord;
+    double score;
+} ScoreRow;
+
+typedef struct QueryTrace
+{
+    uint32_t query_terms;
+    uint32_t positive_blocks;
+    uint32_t opened_blocks;
+    uint32_t opened_docs;
+    uint32_t scored_docs;
+    uint32_t decoded_postings;
+} QueryTrace;
+
+static void die(const char *message)
+{
+    fprintf(stderr, "%s\n", message);
+    exit(1);
+}
+
+static void *xcalloc(size_t count, size_t size)
+{
+    void *ptr = calloc(count, size);
+    if (ptr == NULL)
+    {
+        die("out of memory");
+    }
+    return ptr;
+}
+
+static void read_exact(FILE *file, void *ptr, size_t size)
+{
+    if (fread(ptr, 1, size, file) != size)
+    {
+        die("unexpected end of payload");
+    }
+}
+
+static uint32_t read_u32(FILE *file)
+{
+    uint8_t bytes[4];
+    read_exact(file, bytes, sizeof(bytes));
+    return ((uint32_t)bytes[0])
+        | ((uint32_t)bytes[1] << 8)
+        | ((uint32_t)bytes[2] << 16)
+        | ((uint32_t)bytes[3] << 24);
+}
+
+static uint64_t read_u64(FILE *file)
+{
+    uint8_t bytes[8];
+    read_exact(file, bytes, sizeof(bytes));
+    return ((uint64_t)bytes[0])
+        | ((uint64_t)bytes[1] << 8)
+        | ((uint64_t)bytes[2] << 16)
+        | ((uint64_t)bytes[3] << 24)
+        | ((uint64_t)bytes[4] << 32)
+        | ((uint64_t)bytes[5] << 40)
+        | ((uint64_t)bytes[6] << 48)
+        | ((uint64_t)bytes[7] << 56);
+}
+
+static float read_f32(FILE *file)
+{
+    uint32_t bits = read_u32(file);
+    float value;
+    memcpy(&value, &bits, sizeof(value));
+    return value;
+}
+
+static char *read_string(FILE *file)
+{
+    uint32_t length = read_u32(file);
+    char *value = xcalloc((size_t)length + 1u, 1u);
+    if (length > 0u)
+    {
+        read_exact(file, value, length);
+    }
+    value[length] = '\0';
+    return value;
+}
+
+static int compare_block_bound(const void *left_ptr, const void *right_ptr)
+{
+    const BlockBound *left = (const BlockBound *)left_ptr;
+    const BlockBound *right = (const BlockBound *)right_ptr;
+    if (left->upper_bound > right->upper_bound)
+    {
+        return -1;
+    }
+    if (left->upper_bound < right->upper_bound)
+    {
+        return 1;
+    }
+    if (left->block_id < right->block_id)
+    {
+        return -1;
+    }
+    if (left->block_id > right->block_id)
+    {
+        return 1;
+    }
+    return 0;
+}
+
+static int compare_score_row_with_docs(
+    const ScoreRow *left,
+    const ScoreRow *right,
+    const Payload *payload)
+{
+    const char *left_id = payload->docs[left->doc_ord].document_id;
+    const char *right_id = payload->docs[right->doc_ord].document_id;
+    if (left->score > right->score)
+    {
+        return -1;
+    }
+    if (left->score < right->score)
+    {
+        return 1;
+    }
+    return strcmp(left_id, right_id);
+}
+
+static const Payload *g_sort_payload = NULL;
+
+static int compare_score_row(const void *left_ptr, const void *right_ptr)
+{
+    const ScoreRow *left = (const ScoreRow *)left_ptr;
+    const ScoreRow *right = (const ScoreRow *)right_ptr;
+    return compare_score_row_with_docs(left, right, g_sort_payload);
+}
+
+static void load_payload(const char *path, Payload *payload)
+{
+    FILE *file = fopen(path, "rb");
+    char magic[8];
+    uint32_t version;
+
+    if (file == NULL)
+    {
+        fprintf(stderr, "failed to open %s: %s\n", path, strerror(errno));
+        exit(1);
+    }
+    memset(payload, 0, sizeof(*payload));
+    read_exact(file, magic, sizeof(magic));
+    if (memcmp(magic, SBMX_MAGIC, sizeof(magic)) != 0)
+    {
+        die("invalid payload magic");
+    }
+    version = read_u32(file);
+    if (version != SBMX_VERSION)
+    {
+        die("unsupported payload version");
+    }
+    payload->top_k = read_u32(file);
+    payload->doc_count = read_u32(file);
+    payload->block_count = read_u32(file);
+    payload->dimension_count = read_u32(file);
+    payload->block_entry_count = read_u32(file);
+    payload->posting_count = read_u32(file);
+    payload->query_dim_count = read_u32(file);
+    payload->query_count = read_u32(file);
+    payload->expected_count = read_u32(file);
+
+    payload->docs = xcalloc(payload->doc_count, sizeof(*payload->docs));
+    for (uint32_t i = 0; i < payload->doc_count; i++)
+    {
+        uint32_t doc_ord = read_u32(file);
+        if (doc_ord >= payload->doc_count)
+        {
+            die("doc_ord out of range");
+        }
+        payload->docs[doc_ord].doc_ord = doc_ord;
+        payload->docs[doc_ord].block_id = read_u32(file);
+        payload->docs[doc_ord].document_id = read_string(file);
+    }
+
+    payload->blocks = xcalloc(payload->block_count, sizeof(*payload->blocks));
+    for (uint32_t i = 0; i < payload->block_count; i++)
+    {
+        uint32_t block_id = read_u32(file);
+        if (block_id >= payload->block_count)
+        {
+            die("block_id out of range");
+        }
+        payload->blocks[block_id].block_id = block_id;
+        payload->blocks[block_id].first_doc_ord = read_u32(file);
+        payload->blocks[block_id].doc_count = read_u32(file);
+    }
+
+    payload->dimensions = xcalloc(
+        payload->dimension_count,
+        sizeof(*payload->dimensions));
+    for (uint32_t i = 0; i < payload->dimension_count; i++)
+    {
+        DimensionRow *row = &payload->dimensions[i];
+        row->global_dim_id = read_u32(file);
+        row->source_dim_id = read_u32(file);
+        row->doc_freq = read_u32(file);
+        row->posting_count = read_u32(file);
+        row->block_entry_count = read_u32(file);
+    }
+
+    payload->block_entries = xcalloc(
+        payload->block_entry_count,
+        sizeof(*payload->block_entries));
+    for (uint32_t i = 0; i < payload->block_entry_count; i++)
+    {
+        BlockEntry *row = &payload->block_entries[i];
+        row->global_dim_id = read_u32(file);
+        row->block_id = read_u32(file);
+        row->max_impact = read_f32(file);
+        row->posting_start = read_u64(file);
+        row->posting_count = read_u32(file);
+    }
+
+    payload->postings = xcalloc(
+        payload->posting_count,
+        sizeof(*payload->postings));
+    for (uint32_t i = 0; i < payload->posting_count; i++)
+    {
+        PostingRow *row = &payload->postings[i];
+        row->global_dim_id = read_u32(file);
+        row->block_id = read_u32(file);
+        row->doc_ord = read_u32(file);
+        row->impact = read_f32(file);
+        row->posting_ord = read_u64(file);
+    }
+
+    payload->queries = xcalloc(payload->query_count, sizeof(*payload->queries));
+    for (uint32_t i = 0; i < payload->query_count; i++)
+    {
+        QueryRow *query = &payload->queries[i];
+        query->query_id = read_string(file);
+        query->dim_count = read_u32(file);
+        query->expected_count = read_u32(file);
+        query->dims = xcalloc(query->dim_count, sizeof(*query->dims));
+        query->expected = xcalloc(
+            query->expected_count,
+            sizeof(*query->expected));
+        for (uint32_t j = 0; j < query->dim_count; j++)
+        {
+            query->dims[j].global_dim_id = read_u32(file);
+            query->dims[j].query_weight = read_f32(file);
+        }
+        for (uint32_t j = 0; j < query->expected_count; j++)
+        {
+            query->expected[j].doc_ord = read_u32(file);
+            query->expected[j].score = read_f32(file);
+        }
+    }
+    if (fgetc(file) != EOF)
+    {
+        die("payload has trailing bytes");
+    }
+    fclose(file);
+}
+
+static double block_upper_bound(
+    const Payload *payload,
+    const QueryRow *query,
+    uint32_t block_id)
+{
+    double total = 0.0;
+    for (uint32_t q = 0; q < query->dim_count; q++)
+    {
+        uint32_t dim = query->dims[q].global_dim_id;
+        double weight = (double)query->dims[q].query_weight;
+        for (uint32_t i = 0; i < payload->block_entry_count; i++)
+        {
+            const BlockEntry *entry = &payload->block_entries[i];
+            if (
+                entry->global_dim_id == dim
+                && entry->block_id == block_id)
+            {
+                total += weight * (double)entry->max_impact;
+            }
+        }
+    }
+    return total;
+}
+
+static double kth_score(
+    const Payload *payload,
+    const double *scores,
+    const uint8_t *seen,
+    uint32_t seen_count,
+    uint32_t top_k)
+{
+    ScoreRow *rows;
+    double value;
+
+    if (seen_count < top_k || top_k == 0u)
+    {
+        return -INFINITY;
+    }
+    rows = xcalloc(seen_count, sizeof(*rows));
+    uint32_t out = 0;
+    for (uint32_t doc_ord = 0; doc_ord < payload->doc_count; doc_ord++)
+    {
+        if (seen[doc_ord])
+        {
+            rows[out].doc_ord = doc_ord;
+            rows[out].score = scores[doc_ord];
+            out++;
+        }
+    }
+    g_sort_payload = payload;
+    qsort(rows, seen_count, sizeof(*rows), compare_score_row);
+    value = rows[top_k - 1u].score;
+    free(rows);
+    return value;
+}
+
+static void score_block(
+    const Payload *payload,
+    const QueryRow *query,
+    uint32_t block_id,
+    double *scores,
+    uint8_t *seen,
+    uint32_t *seen_count,
+    uint32_t *decoded_postings)
+{
+    for (uint32_t q = 0; q < query->dim_count; q++)
+    {
+        uint32_t dim = query->dims[q].global_dim_id;
+        double weight = (double)query->dims[q].query_weight;
+        for (uint32_t i = 0; i < payload->posting_count; i++)
+        {
+            const PostingRow *posting = &payload->postings[i];
+            if (
+                posting->global_dim_id == dim
+                && posting->block_id == block_id)
+            {
+                uint32_t doc_ord = posting->doc_ord;
+                if (doc_ord >= payload->doc_count)
+                {
+                    die("posting doc_ord out of range");
+                }
+                (*decoded_postings)++;
+                scores[doc_ord] += weight * (double)posting->impact;
+                if (!seen[doc_ord] && scores[doc_ord] > 0.0)
+                {
+                    seen[doc_ord] = 1u;
+                    (*seen_count)++;
+                }
+            }
+        }
+    }
+}
+
+static ScoreRow *collect_ranked_rows(
+    const Payload *payload,
+    const double *scores,
+    const uint8_t *seen,
+    uint32_t seen_count)
+{
+    ScoreRow *rows = xcalloc(seen_count, sizeof(*rows));
+    uint32_t out = 0;
+    for (uint32_t doc_ord = 0; doc_ord < payload->doc_count; doc_ord++)
+    {
+        if (seen[doc_ord] && scores[doc_ord] > 0.0)
+        {
+            rows[out].doc_ord = doc_ord;
+            rows[out].score = scores[doc_ord];
+            out++;
+        }
+    }
+    g_sort_payload = payload;
+    qsort(rows, out, sizeof(*rows), compare_score_row);
+    return rows;
+}
+
+static int run_query(
+    const Payload *payload,
+    const QueryRow *query,
+    QueryTrace *trace)
+{
+    BlockBound *bounds = xcalloc(payload->block_count, sizeof(*bounds));
+    double *scores = xcalloc(payload->doc_count, sizeof(*scores));
+    uint8_t *seen = xcalloc(payload->doc_count, sizeof(*seen));
+    uint32_t bound_count = 0;
+    uint32_t seen_count = 0;
+    uint32_t top_k = payload->top_k;
+    int ok = 1;
+
+    memset(trace, 0, sizeof(*trace));
+    trace->query_terms = query->dim_count;
+    for (uint32_t block_id = 0; block_id < payload->block_count; block_id++)
+    {
+        double upper = block_upper_bound(payload, query, block_id);
+        if (upper > 0.0)
+        {
+            bounds[bound_count].block_id = block_id;
+            bounds[bound_count].upper_bound = upper;
+            bound_count++;
+        }
+    }
+    qsort(bounds, bound_count, sizeof(*bounds), compare_block_bound);
+    trace->positive_blocks = bound_count;
+
+    for (uint32_t i = 0; i < bound_count; i++)
+    {
+        double threshold = kth_score(
+            payload,
+            scores,
+            seen,
+            seen_count,
+            top_k);
+        if (seen_count >= top_k && bounds[i].upper_bound <= threshold)
+        {
+            break;
+        }
+        trace->opened_blocks++;
+        if (bounds[i].block_id >= payload->block_count)
+        {
+            die("bound block_id out of range");
+        }
+        trace->opened_docs += payload->blocks[bounds[i].block_id].doc_count;
+        score_block(
+            payload,
+            query,
+            bounds[i].block_id,
+            scores,
+            seen,
+            &seen_count,
+            &trace->decoded_postings);
+    }
+    trace->scored_docs = seen_count;
+
+    ScoreRow *rows = collect_ranked_rows(payload, scores, seen, seen_count);
+    uint32_t result_count = seen_count < top_k ? seen_count : top_k;
+    if (result_count != query->expected_count)
+    {
+        ok = 0;
+    }
+    else
+    {
+        for (uint32_t i = 0; i < result_count; i++)
+        {
+            if (rows[i].doc_ord != query->expected[i].doc_ord)
+            {
+                ok = 0;
+                break;
+            }
+        }
+    }
+    if (!ok)
+    {
+        fprintf(stderr, "mismatch for query %s\n", query->query_id);
+        fprintf(stderr, "expected:");
+        for (uint32_t i = 0; i < query->expected_count; i++)
+        {
+            fprintf(
+                stderr,
+                " %s",
+                payload->docs[query->expected[i].doc_ord].document_id);
+        }
+        fprintf(stderr, "\nactual:");
+        for (uint32_t i = 0; i < result_count; i++)
+        {
+            fprintf(stderr, " %s", payload->docs[rows[i].doc_ord].document_id);
+        }
+        fprintf(stderr, "\n");
+    }
+    free(rows);
+    free(seen);
+    free(scores);
+    free(bounds);
+    return ok;
+}
+
+static void free_payload(Payload *payload)
+{
+    for (uint32_t i = 0; i < payload->doc_count; i++)
+    {
+        free(payload->docs[i].document_id);
+    }
+    for (uint32_t i = 0; i < payload->query_count; i++)
+    {
+        free(payload->queries[i].query_id);
+        free(payload->queries[i].dims);
+        free(payload->queries[i].expected);
+    }
+    free(payload->docs);
+    free(payload->blocks);
+    free(payload->dimensions);
+    free(payload->block_entries);
+    free(payload->postings);
+    free(payload->queries);
+}
+
+int main(int argc, char **argv)
+{
+    Payload payload;
+    uint32_t exact_matches = 0;
+    uint32_t query_count = 0;
+    uint64_t opened_blocks = 0;
+    uint64_t opened_docs = 0;
+    uint64_t scored_docs = 0;
+    uint64_t decoded_postings = 0;
+
+    if (argc != 2)
+    {
+        fprintf(stderr, "usage: %s payload.bin\n", argv[0]);
+        return 2;
+    }
+    load_payload(argv[1], &payload);
+    query_count = payload.query_count;
+    for (uint32_t i = 0; i < payload.query_count; i++)
+    {
+        QueryTrace trace;
+        int ok = run_query(&payload, &payload.queries[i], &trace);
+        if (ok)
+        {
+            exact_matches++;
+        }
+        opened_blocks += trace.opened_blocks;
+        opened_docs += trace.opened_docs;
+        scored_docs += trace.scored_docs;
+        decoded_postings += trace.decoded_postings;
+    }
+
+    printf("queries=%u exact_matches=%u\n", payload.query_count, exact_matches);
+    if (payload.query_count > 0u)
+    {
+        double denom = (double)payload.query_count;
+        printf("mean_opened_blocks=%.2f\n", (double)opened_blocks / denom);
+        printf("mean_opened_docs=%.2f\n", (double)opened_docs / denom);
+        printf("mean_scored_docs=%.2f\n", (double)scored_docs / denom);
+        printf("mean_decoded_postings=%.2f\n", (double)decoded_postings / denom);
+    }
+    free_payload(&payload);
+    return exact_matches == query_count ? 0 : 1;
+}

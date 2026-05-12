@@ -174,3 +174,9 @@ export native-shaped payload
 ```
 
 Only after that should this move into a PostgreSQL read-only native payload.
+
+Phase 2 implementation status is recorded in:
+
+```text
+sae-block-max-c-reader-report.md
+```

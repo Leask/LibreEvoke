@@ -337,6 +337,19 @@ Export the same payload to a binary file and implement:
 This phase isolates index-engine correctness from PostgreSQL access-method
 complexity.
 
+Implemented Phase 2 harness:
+
+```text
+scripts/research_sae_block_max_export_payload.py
+tests/research_sae_block_max_reader.c
+scripts/test_research_sae_block_max_c_reader.py
+sae-block-max-c-reader-report.md
+```
+
+The reader is deliberately standalone. It validates payload decode and exact
+block-max traversal before any PostgreSQL memory-context, page-format, or MVCC
+work is introduced.
+
 ### Phase 3: PostgreSQL Read-Only Payload
 
 Add a new read-only sparse-impact payload family and SQL function that returns
