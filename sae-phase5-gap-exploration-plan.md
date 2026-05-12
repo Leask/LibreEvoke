@@ -1,0 +1,365 @@
+# SAE Phase 5 Gap Exploration Plan
+
+Date: 2026-05-12
+
+## Purpose
+
+Phase 4 proved that SAE-derived sparse impacts can be stored and queried from a
+PostgreSQL-resident read-only payload. It also showed that the current
+BM25+SAE signal is competitive with BM25+dense on the sampled BEIR-style
+matrix, but the Python scorer is still more expensive and the native payload is
+not yet a production index family.
+
+Phase 5 therefore has a narrower purpose: identify the remaining gaps before
+we invest in a mutable native index. The target is still a single generic
+sparse-impact engine:
+
+```text
+BM25 lexical impacts
++ SAE latent semantic impacts
++ future sparse semantic sources
+  -> one impact namespace
+  -> one boundable scorer
+  -> one block/max or WAND-like traversal
+```
+
+## Current Baseline
+
+The current branch has two relevant baselines.
+
+| Path | Recall@20 | Recall@100 | MRR@20 | NDCG@10 | MAP@100 | Mean query ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| BM25 | 0.6025 | 0.7035 | 0.5904 | 0.5031 | 0.4134 | 1.9422 |
+| BM25+dense | 0.6947 | 0.7817 | 0.6860 | 0.5984 | 0.5010 | 2.4125 |
+| BM25+SAE | 0.7045 | 0.7947 | 0.6835 | 0.6036 | 0.5052 | 5.4446 |
+
+Interpretation:
+
+- BM25+SAE is a real quality signal, not only an experimental curiosity.
+- BM25+dense remains the cheaper current path.
+- The next step must focus on native sparse efficiency and boundable scoring,
+  not more late-fusion weight tuning.
+
+## Nine Phase 5 Exploration Targets
+
+### 1. Strong Learned Sparse Baselines
+
+Question: are we beating or at least matching practical learned sparse
+retrieval directions?
+
+Scope:
+
+- Check local availability for BGE-M3 sparse and SPLADE-style baselines.
+- Record whether existing BGE-M3 artifacts are already present.
+- Do not block Phase 5 on installing large dependencies.
+
+Exit condition:
+
+- A concrete feasibility status is recorded.
+- If the dependency is missing, the report must say so and keep the comparison
+  as a follow-up rather than silently treating SAE as the only learned sparse
+  option.
+
+### 2. Boundable Score Contract
+
+Question: can BM25+SAE use a native exact scorer without per-query max
+normalization?
+
+Scope:
+
+- Compare current per-query normalization against raw weighted sum.
+- Compare fixed source-level saturation:
+
+```text
+saturated(score, tau) = score / (score + tau)
+```
+
+Rationale:
+
+- Per-query max normalization is useful offline, but it is not the first exact
+  native contract because block upper bounds would depend on candidate-window
+  state.
+- Fixed saturation remains upper-boundable if the index can upper-bound the raw
+  source score.
+
+Exit condition:
+
+- The report identifies whether fixed saturation is close enough to current
+  normalized quality to become the Phase 5 native scorer candidate.
+
+### 3. BM25 + Dense + SAE Tri-Hybrid
+
+Question: does SAE add value even when dense is present, or is it only
+replacing dense?
+
+Scope:
+
+- Add a three-source full-scan research scorer.
+- Compare quality to BM25+dense and BM25+SAE.
+
+Exit condition:
+
+- If tri-hybrid materially beats both two-source paths, SAE should be treated
+  as a third signal.
+- If not, Phase 5 should continue optimizing SAE as a dense-replacement
+  candidate.
+
+### 4. Query-Dimension Budget
+
+Question: how much query-side SAE fanout can be cut without losing too much
+quality?
+
+Scope:
+
+- Evaluate query top-4, top-8, top-12, top-16, top-32, and top-64 latent dims.
+- Record touched posting counts as the native traversal cost proxy.
+
+Exit condition:
+
+- Identify a practical query active-dimension budget for the first native
+  scorer.
+
+### 5. Document-Vector Pruning
+
+Question: can the resident doc-vector/rerank payload be smaller without
+collapsing recall?
+
+Scope:
+
+- Evaluate document latent pruning at top-16, top-32, top-48, and top-64.
+- Record postings and quality deltas.
+
+Exit condition:
+
+- Decide whether doc-vector compression is a Phase 5 first-class task or a
+  later memory optimization.
+
+### 6. Corpus-Specific Sparse Vocabulary
+
+Question: does a simple corpus-specific lexical expansion close some of the
+semantic gap without learned dense/SAE features?
+
+Scope:
+
+- Add a unigram+bigram BM25 research baseline.
+- Compare BM25 and BM25+SAE with and without bigram lexical dimensions.
+
+Exit condition:
+
+- If bigrams are cheap and useful, keep the native payload namespace generic
+  enough for lexical n-gram dimensions.
+- If not, keep focus on learned semantic sparse dimensions.
+
+### 7. Seismic-Inspired Physical Layout Probe
+
+Question: which posting and block summaries matter most for native pruning?
+
+Scope:
+
+- Measure dimension fanout, high-DF dimensions, impact-head coverage, and
+  candidate concentration.
+- Map findings to block summaries, source-aware upper bounds, and learned
+  document ordering.
+
+Exit condition:
+
+- Phase 5 payload design must specify which per-block metadata is mandatory
+  before mutable index work begins.
+
+### 8. SINDI-Inspired Sequential Access And Rerank Probe
+
+Question: can a candidate-generation plus compact doc-vector rerank path be
+fast enough without opening most documents?
+
+Scope:
+
+- Use posting fanout and doc-vector pair counts as a memory/decode proxy.
+- Keep random lookup pressure visible in the report.
+
+Exit condition:
+
+- Identify whether Phase 5 should optimize resident decode memory first or
+  improve candidate selectivity first.
+
+### 9. Real Workload Readiness
+
+Question: do we have enough arxiv/pubmed/commons artifacts to validate against
+our real RAG workload?
+
+Scope:
+
+- Search for available local query/qrel artifacts.
+- Do not depend on the production database for this planning step.
+
+Exit condition:
+
+- If real workload qrels are missing, the next data task is explicit:
+  construct arxiv/pubmed/commons query sets before claiming production
+  quality.
+
+## Phase 5 Decision Gate
+
+Move from exploration to implementation only if:
+
+- BM25+SAE still improves BM25 on real-qrels style matrices.
+- The selected scorer is compatible with exact native upper bounds.
+- Candidate fanout has a credible native cost path.
+- Real workload validation is either available or clearly scheduled as the
+  next data milestone.
+
+## Archived And Active Tracks
+
+The first unattended Phase 5 pass is archived in:
+
+```text
+sae-phase5-archived-explorations.md
+```
+
+The model-side SPLADE gap has now been tested for `naver/splade_v2_distil`.
+This was intentionally run before any SQL sidecar or native payload integration
+because it answers a model/signal question:
+
+```text
+Can a learned sparse text encoder beat or complement SAE-over-dense enough to
+justify adding it as another source in the generic sparse-impact engine?
+```
+
+SPLADE remains outside PostgreSQL. The database-facing shape is still generic
+weighted sparse impacts:
+
+```text
+source_id = splade
+source_dim_id = token_id
+weight = learned sparse lexical/expansion impact
+```
+
+The SPLADE baseline compared:
+
+```text
+BM25
+BM25+SAE
+SPLADE
+BM25+SPLADE
+BM25+SAE+SPLADE
+```
+
+The result is archived in:
+
+```text
+sae-splade-baseline-report.md
+results/sae/phase5/splade-baseline/summary_normalized.md
+results/sae/phase5/splade-baseline/summary_fixed_saturation.md
+```
+
+Decision: `naver/splade_v2_distil` is useful as a learned-sparse reference, but
+it does not beat the current BM25+SAE path on the five-dataset mean. Do not
+move this checkpoint into SQL/native integration now. Reopen SPLADE only for
+stronger checkpoints, larger active budgets, or real workload evidence.
+
+The detailed reason this result is not a general rejection of SPLADE is saved
+in `sae-splade-baseline-report.md`.
+
+## First Unattended Exploration Result
+
+Script:
+
+```text
+scripts/research_sae_phase5_gap_exploration.py
+```
+
+Artifacts:
+
+```text
+results/sae/phase5/gap-exploration/phase5_gap_exploration.json
+results/sae/phase5/gap-exploration/summary.md
+sae-phase5-gap-exploration-report.md
+```
+
+The first run used the existing `sae_8192_64` artifacts over:
+
+```text
+scifact, scidocs, nfcorpus, arguana, fiqa
+```
+
+### Score Contract Result
+
+| Run | Recall@20 | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `normalized` | 0.7045 | 0.7947 | 0.6835 | 0.6036 | 0.5052 |
+| `raw` | 0.6431 | 0.7470 | 0.6315 | 0.5457 | 0.4522 |
+| `fixed_saturation` | 0.6971 | 0.7934 | 0.6742 | 0.5952 | 0.4987 |
+
+Conclusion: raw weighted score is not calibrated enough. Fixed source-level
+saturation is close to per-query normalization and remains compatible with
+native exact upper bounds, so it should be the first Phase 5 native scorer
+candidate.
+
+### Dense/SAE Interaction Result
+
+| Run | Recall@20 | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `bm25_dense` | 0.6947 | 0.7817 | 0.6860 | 0.5984 | 0.5010 |
+| `bm25_sae` | 0.7045 | 0.7947 | 0.6835 | 0.6036 | 0.5052 |
+| `bm25_dense_sae` | 0.7141 | 0.8019 | 0.6927 | 0.6168 | 0.5147 |
+
+Conclusion: SAE is not just replacing dense. In the current matrix, tri-hybrid
+is better than both two-source paths. This means Phase 5 should keep the
+single-index sparse-impact direction, but we should not claim dense can be
+removed universally until real workload validation is available.
+
+### Budget Result
+
+| Query active dims | Recall@100 | MRR@20 |
+| ---: | ---: | ---: |
+| 4 | 0.7651 | 0.6116 |
+| 8 | 0.7724 | 0.6392 |
+| 12 | 0.7801 | 0.6404 |
+| 16 | 0.7833 | 0.6606 |
+| 32 | 0.7889 | 0.6735 |
+| 64 | 0.7947 | 0.6835 |
+
+| Document active dims | Recall@100 | MRR@20 |
+| ---: | ---: | ---: |
+| 16 | 0.7799 | 0.6552 |
+| 32 | 0.7799 | 0.6690 |
+| 48 | 0.7904 | 0.6764 |
+| 64 | 0.7947 | 0.6835 |
+
+Conclusion: query top-16/top-32 and document top-48 are the first credible
+budget points. Query top-4/top-8 are too lossy for a general default.
+
+### Lexical Expansion Result
+
+| Run | Recall@100 | MRR@20 |
+| --- | ---: | ---: |
+| `bm25_bigram` | 0.6949 | 0.5570 |
+| `bm25_bigram_sae` | 0.7943 | 0.6708 |
+
+Conclusion: naive bigram BM25 does not replace learned semantic sparse
+features. It may remain useful as a future source type, but it is not the next
+mainline optimization.
+
+### Physical Probe Result
+
+Mean counters:
+
+| Counter | Mean |
+| --- | ---: |
+| `sae_posting_p95` | 194.6000 |
+| `query_sae_touch_p95` | 8476.4000 |
+| `doc_vector_pairs_mean` | 64.0000 |
+
+Conclusion: the main Phase 5 systems problem is still candidate fanout and
+resident doc-vector decode cost. The next implementation work should improve
+native sparse candidate selectivity and resident doc-vector compression before
+mutable maintenance.
+
+### Follow-Up Priority
+
+1. Implement fixed-saturation scoring in the native simulator and PostgreSQL
+   read-only candidate path.
+2. Add query top-16/top-32 budget modes to the native candidate path and
+   measure exact overlap against full BM25+SAE.
+3. Add document top-48 or compressed doc-vector payload generation.
+4. Build real arxiv/pubmed/commons qrels so the dense-removal question can be
+   answered on the target workload rather than only sampled BEIR datasets.

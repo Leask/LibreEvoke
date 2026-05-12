@@ -68,6 +68,42 @@ But the current full Python SAE scorer is much more expensive. Therefore the
 native v4 candidate path is not optional: it is the mechanism that can make
 the quality signal systems-relevant.
 
+Phase 5 gap exploration is now recorded in:
+
+```text
+sae-phase5-gap-exploration-plan.md
+sae-phase5-gap-exploration-report.md
+scripts/research_sae_phase5_gap_exploration.py
+```
+
+The most important new finding is that fixed source-level saturation nearly
+matches per-query normalization while remaining compatible with exact native
+upper bounds:
+
+| Contract | Recall@100 | MRR@20 | NDCG@10 |
+| --- | ---: | ---: | ---: |
+| `normalized` | `0.7947` | `0.6835` | `0.6036` |
+| `raw` | `0.7470` | `0.6315` | `0.5457` |
+| `fixed_saturation` | `0.7934` | `0.6742` | `0.5952` |
+
+The same pass found that tri-hybrid BM25+dense+SAE still improves the sampled
+matrix (`Recall@100 = 0.8019`, `MRR@20 = 0.6927`), so SAE should be treated as
+a semantic sparse signal with replacement potential, not as a proven universal
+dense-removal path yet.
+
+SPLADE v2-distil has also been tested before SQL integration:
+
+```text
+sae-splade-baseline-report.md
+scripts/research_splade_baseline_matrix.py
+```
+
+The result keeps SPLADE as a reference learned-sparse source rather than the
+next native implementation target. It underperforms BM25+SAE on mean
+Recall@100 and MRR@20, while BM25+SAE+SPLADE only improves NDCG/MAP slightly.
+This does not change the native path: first implement fixed-saturation
+BM25+SAE with budgeted sparse candidate generation.
+
 ## Evidence Chain
 
 The exploration produced these durable results:

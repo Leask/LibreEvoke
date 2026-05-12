@@ -892,17 +892,72 @@ This should guide the next implementation choice:
 
 ## Updated Phase 5 Plan
 
-Phase 5 should not continue tuning Python fusion weights. It should turn the
-read-only PostgreSQL v4 path into a production-shaped resident sparse-impact
-prototype:
+Phase 5 should not continue tuning Python fusion weights. The current planning
+record is:
 
-1. Add resident generation cache ownership so query calls do not repeatedly
-   parse bytea payloads.
-2. Compress row-wise doc vectors, because v4 currently duplicates the impact
-   stream in document-major order.
-3. Validate larger payloads beyond the 2k-doc sampled matrix and record memory
-   growth, candidate count, and latency.
-4. Add immutable-base plus delta-overlay design, but only after the resident
-   read-only path is stable at larger scale.
-5. Keep the current BM25 path untouched until BM25-only, SAE-only, and
-   BM25+SAE parity are all proven against the simulator and current BM25 APIs.
+```text
+sae-phase5-gap-exploration-plan.md
+sae-phase5-gap-exploration-report.md
+scripts/research_sae_phase5_gap_exploration.py
+```
+
+The first unattended gap exploration completed the nine short targets:
+
+1. BGE-M3/SPLADE feasibility probe.
+2. Boundable score-contract comparison.
+3. BM25+dense+SAE tri-hybrid comparison.
+4. Query active-dimension budget sweep.
+5. Document active-dimension budget sweep.
+6. Corpus-specific unigram+bigram lexical vocabulary probe.
+7. Seismic-style posting fanout and block-summary probe.
+8. SINDI-style resident doc-vector/decode cost probe.
+9. Real arxiv/pubmed/commons qrels readiness check.
+
+The follow-up SPLADE baseline is recorded in:
+
+```text
+sae-splade-baseline-report.md
+scripts/research_splade_baseline_matrix.py
+results/sae/phase5/splade-baseline/
+```
+
+`naver/splade_v2_distil` is useful as a learned sparse reference, but it does
+not beat BM25+SAE on the current five-dataset mean:
+
+| Source | Recall@100 | MRR@20 | NDCG@10 |
+| --- | ---: | ---: | ---: |
+| `bm25_sae` | 0.7947 | 0.6835 | 0.6036 |
+| `splade` | 0.7519 | 0.6324 | 0.5559 |
+| `bm25_splade` | 0.7445 | 0.6402 | 0.5570 |
+| `bm25_sae_splade` | 0.7926 | 0.6827 | 0.6087 |
+
+Therefore SPLADE v2-distil should stay archived as an offline baseline for
+now, not move into SQL sidecar or native payload integration.
+
+The key result is that fixed source-level saturation is close to current
+per-query normalization:
+
+| Run | Recall@100 | MRR@20 | NDCG@10 |
+| --- | ---: | ---: | ---: |
+| `normalized` | 0.7947 | 0.6835 | 0.6036 |
+| `raw` | 0.7470 | 0.6315 | 0.5457 |
+| `fixed_saturation` | 0.7934 | 0.6742 | 0.5952 |
+
+This changes the next implementation target. Phase 5 should first make the
+native read-only path support the fixed-saturation contract and budgeted SAE
+candidate generation, because this is the first scorer that is both practical
+and compatible with exact native upper bounds.
+
+The next implementation sequence is:
+
+1. Implement fixed-saturation scoring in the native simulator and PostgreSQL
+   read-only candidate path.
+2. Add query top-16/top-32 budget modes and compare exact overlap against full
+   BM25+SAE.
+3. Add document top-48 or compressed resident doc-vector payload generation.
+4. Improve impact-head candidate selectivity before mutable maintenance.
+5. Build arxiv/pubmed/commons qrels before making production dense-removal
+   claims.
+
+The current BM25 path should remain untouched until BM25-only, SAE-only, and
+BM25+SAE parity are all proven against the simulator and current BM25 APIs.
