@@ -1539,3 +1539,20 @@ Next:
     about `49.1ms` mean latency, `245.7ms` SQL phase, and `5.0MB` overlay.
     This keeps the ordinary compatibility path valid while making the compact
     active-gather path practical for non-explain queries.
+46. Stop active-only overlay construction from materializing full fused row
+    scores. The split-publish active-only path now builds BM25VU4 ordering from
+    cached field/term postings for just the lexical-active rows, and exact
+    oracle computation is isolated in the validation payload instead of being
+    part of query-overlay metadata construction. Quora5k q0-q24 under
+    `--active-gather-only --split-publish-overlay` stayed `25/25`
+    exact/full-oracle exact with mean query latency `2.250ms`, SQL phase
+    `11.3ms`, and overlay payload `43.5KB`; metadata construction fell from
+    about `388.8ms/query` to `146.5ms/query`. The ordinary split-overlay
+    q0-q24 control also stayed exact/full-oracle exact at `49.8ms` mean query
+    latency and `5.0MB` overlay, confirming the sparse active-only metadata
+    path did not break the heavier compatibility path. SciDocs5k q0-q9 and
+    FiQA5k q0-q9 also stayed exact/full-oracle exact with mean latencies
+    `3.064ms` and `2.401ms`, SQL phases `15.4ms` and `12.1ms`, and overlays
+    around `64KB`. Remaining wall time is now mostly benchmark-only
+    full-oracle and source-coverage validation, not production overlay
+    construction.
