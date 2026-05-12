@@ -1,0 +1,478 @@
+{
+  "candidate_name": "half_vector",
+  "datasets": [
+    {
+      "baseline": {
+        "baseline_mean_ms": 2.413315308280289,
+        "candidate_mean_ms": 2.585916990879923,
+        "candidate_regress_count": 0,
+        "candidate_selected": 0,
+        "candidate_selected_pct": 0.0,
+        "candidate_win_count": 0,
+        "delta_vs_baseline_ms": 0.0,
+        "delta_vs_baseline_pct": 0.0,
+        "mean_ms": 2.413315308280289,
+        "name": "always_baseline",
+        "query_count": 25
+      },
+      "dataset": "fiqa5k",
+      "half_vector": {
+        "baseline_mean_ms": 2.413315308280289,
+        "candidate_mean_ms": 2.585916990879923,
+        "candidate_regress_count": 16,
+        "candidate_selected": 25,
+        "candidate_selected_pct": 100.0,
+        "candidate_win_count": 9,
+        "delta_vs_baseline_ms": 0.17260168259963393,
+        "delta_vs_baseline_pct": 7.152056840953312,
+        "mean_ms": 2.585916990879923,
+        "name": "always_half_vector",
+        "query_count": 25
+      },
+      "oracle": {
+        "baseline_mean_ms": 2.413315308280289,
+        "candidate_mean_ms": 2.585916990879923,
+        "candidate_regress_count": 0,
+        "candidate_selected": 9,
+        "candidate_selected_pct": 36.0,
+        "candidate_win_count": 9,
+        "delta_vs_baseline_ms": -0.20185251254588366,
+        "delta_vs_baseline_pct": -8.36411685838608,
+        "mean_ms": 2.2114627957344055,
+        "name": "per_query_oracle",
+        "query_count": 25
+      },
+      "query_count": 25
+    },
+    {
+      "baseline": {
+        "baseline_mean_ms": 2.536883821710944,
+        "candidate_mean_ms": 2.156810326036066,
+        "candidate_regress_count": 0,
+        "candidate_selected": 0,
+        "candidate_selected_pct": 0.0,
+        "candidate_win_count": 0,
+        "delta_vs_baseline_ms": 0.0,
+        "delta_vs_baseline_pct": 0.0,
+        "mean_ms": 2.536883821710944,
+        "name": "always_baseline",
+        "query_count": 25
+      },
+      "dataset": "quora5k",
+      "half_vector": {
+        "baseline_mean_ms": 2.536883821710944,
+        "candidate_mean_ms": 2.156810326036066,
+        "candidate_regress_count": 6,
+        "candidate_selected": 25,
+        "candidate_selected_pct": 100.0,
+        "candidate_win_count": 19,
+        "delta_vs_baseline_ms": -0.38007349567487836,
+        "delta_vs_baseline_pct": -14.981903878378883,
+        "mean_ms": 2.156810326036066,
+        "name": "always_half_vector",
+        "query_count": 25
+      },
+      "oracle": {
+        "baseline_mean_ms": 2.536883821710944,
+        "candidate_mean_ms": 2.156810326036066,
+        "candidate_regress_count": 0,
+        "candidate_selected": 19,
+        "candidate_selected_pct": 76.0,
+        "candidate_win_count": 19,
+        "delta_vs_baseline_ms": -0.40100097795948386,
+        "delta_vs_baseline_pct": -15.806832560784665,
+        "mean_ms": 2.1358828437514603,
+        "name": "per_query_oracle",
+        "query_count": 25
+      },
+      "query_count": 25
+    },
+    {
+      "baseline": {
+        "baseline_mean_ms": 2.579207490198314,
+        "candidate_mean_ms": 2.561935148667544,
+        "candidate_regress_count": 0,
+        "candidate_selected": 0,
+        "candidate_selected_pct": 0.0,
+        "candidate_win_count": 0,
+        "delta_vs_baseline_ms": 0.0,
+        "delta_vs_baseline_pct": 0.0,
+        "mean_ms": 2.579207490198314,
+        "name": "always_baseline",
+        "query_count": 25
+      },
+      "dataset": "scidocs5k",
+      "half_vector": {
+        "baseline_mean_ms": 2.579207490198314,
+        "candidate_mean_ms": 2.561935148667544,
+        "candidate_regress_count": 13,
+        "candidate_selected": 25,
+        "candidate_selected_pct": 100.0,
+        "candidate_win_count": 12,
+        "delta_vs_baseline_ms": -0.017272341530770063,
+        "delta_vs_baseline_pct": -0.6696763093473337,
+        "mean_ms": 2.561935148667544,
+        "name": "always_half_vector",
+        "query_count": 25
+      },
+      "oracle": {
+        "baseline_mean_ms": 2.579207490198314,
+        "candidate_mean_ms": 2.561935148667544,
+        "candidate_regress_count": 0,
+        "candidate_selected": 12,
+        "candidate_selected_pct": 48.0,
+        "candidate_win_count": 12,
+        "delta_vs_baseline_ms": -0.35844348510727286,
+        "delta_vs_baseline_pct": -13.897427270564894,
+        "mean_ms": 2.2207640050910413,
+        "name": "per_query_oracle",
+        "query_count": 25
+      },
+      "query_count": 25
+    }
+  ],
+  "feature_groups": {
+    "diagnostic": {
+      "global_best_stump": {
+        "baseline_mean_ms": 2.5098022067298493,
+        "candidate_mean_ms": 2.434887488527844,
+        "candidate_regress_count": 28,
+        "candidate_selected": 67,
+        "candidate_selected_pct": 89.33333333333333,
+        "candidate_win_count": 39,
+        "delta_vs_baseline_ms": -0.1493875451075537,
+        "delta_vs_baseline_pct": -5.952164067231355,
+        "mean_ms": 2.3604146616222956,
+        "name": "baseline_stream_decoded_bytes <= 9080",
+        "query_count": 75,
+        "rule": {
+          "direction": "<=",
+          "feature": "baseline_stream_decoded_bytes",
+          "threshold": 9080.0
+        }
+      },
+      "leave_one_dataset_out": [
+        {
+          "feature_group": "diagnostic",
+          "held_out": "fiqa5k",
+          "test": {
+            "baseline_mean_ms": 2.413315308280289,
+            "candidate_mean_ms": 2.585916990879923,
+            "candidate_regress_count": 14,
+            "candidate_selected": 21,
+            "candidate_selected_pct": 84.0,
+            "candidate_win_count": 7,
+            "delta_vs_baseline_ms": 0.21304618660360575,
+            "delta_vs_baseline_pct": 8.827946595814739,
+            "mean_ms": 2.626361494883895,
+            "name": "baseline_stream_decoded_bytes <= 8069",
+            "query_count": 25,
+            "rule": {
+              "direction": "<=",
+              "feature": "baseline_stream_decoded_bytes",
+              "threshold": 8069.0
+            }
+          },
+          "train": {
+            "baseline_mean_ms": 2.558045655954629,
+            "candidate_mean_ms": 2.359372737351805,
+            "candidate_regress_count": 13,
+            "candidate_selected": 43,
+            "candidate_selected_pct": 86.0,
+            "candidate_win_count": 30,
+            "delta_vs_baseline_ms": -0.28707691049203277,
+            "delta_vs_baseline_pct": -11.222509255211062,
+            "mean_ms": 2.2709687454625964,
+            "name": "baseline_stream_decoded_bytes <= 8069",
+            "query_count": 50,
+            "rule": {
+              "direction": "<=",
+              "feature": "baseline_stream_decoded_bytes",
+              "threshold": 8069.0
+            }
+          }
+        },
+        {
+          "feature_group": "diagnostic",
+          "held_out": "quora5k",
+          "test": {
+            "baseline_mean_ms": 2.536883821710944,
+            "candidate_mean_ms": 2.156810326036066,
+            "candidate_regress_count": 0,
+            "candidate_selected": 3,
+            "candidate_selected_pct": 12.0,
+            "candidate_win_count": 3,
+            "delta_vs_baseline_ms": -0.05216116597875953,
+            "delta_vs_baseline_pct": -2.0561117356797443,
+            "mean_ms": 2.4847226557321846,
+            "name": "baseline_exact_score_evaluations <= 11",
+            "query_count": 25,
+            "rule": {
+              "direction": "<=",
+              "feature": "baseline_exact_score_evaluations",
+              "threshold": 11.0
+            }
+          },
+          "train": {
+            "baseline_mean_ms": 2.4962613992393017,
+            "candidate_mean_ms": 2.5739260697737336,
+            "candidate_regress_count": 10,
+            "candidate_selected": 22,
+            "candidate_selected_pct": 44.0,
+            "candidate_win_count": 12,
+            "delta_vs_baseline_ms": -0.0966629134491086,
+            "delta_vs_baseline_pct": -3.8723073424347776,
+            "mean_ms": 2.399598485790193,
+            "name": "baseline_exact_score_evaluations <= 11",
+            "query_count": 50,
+            "rule": {
+              "direction": "<=",
+              "feature": "baseline_exact_score_evaluations",
+              "threshold": 11.0
+            }
+          }
+        },
+        {
+          "feature_group": "diagnostic",
+          "held_out": "scidocs5k",
+          "test": {
+            "baseline_mean_ms": 2.579207490198314,
+            "candidate_mean_ms": 2.561935148667544,
+            "candidate_regress_count": 12,
+            "candidate_selected": 24,
+            "candidate_selected_pct": 96.0,
+            "candidate_win_count": 12,
+            "delta_vs_baseline_ms": -0.028305822052061558,
+            "delta_vs_baseline_pct": -1.09746199790561,
+            "mean_ms": 2.5509016681462526,
+            "name": "baseline_bound_skipped_rows >= 7",
+            "query_count": 25,
+            "rule": {
+              "direction": ">=",
+              "feature": "baseline_bound_skipped_rows",
+              "threshold": 7.0
+            }
+          },
+          "train": {
+            "baseline_mean_ms": 2.4750995649956167,
+            "candidate_mean_ms": 2.3713636584579945,
+            "candidate_regress_count": 15,
+            "candidate_selected": 40,
+            "candidate_selected_pct": 80.0,
+            "candidate_win_count": 25,
+            "delta_vs_baseline_ms": -0.15346108051016927,
+            "delta_vs_baseline_pct": -6.200198274061797,
+            "mean_ms": 2.3216384844854474,
+            "name": "baseline_bound_skipped_rows >= 7",
+            "query_count": 50,
+            "rule": {
+              "direction": ">=",
+              "feature": "baseline_bound_skipped_rows",
+              "threshold": 7.0
+            }
+          }
+        }
+      ]
+    },
+    "prequery": {
+      "global_best_stump": {
+        "baseline_mean_ms": 2.5098022067298493,
+        "candidate_mean_ms": 2.434887488527844,
+        "candidate_regress_count": 28,
+        "candidate_selected": 67,
+        "candidate_selected_pct": 89.33333333333333,
+        "candidate_win_count": 39,
+        "delta_vs_baseline_ms": -0.1493875451075537,
+        "delta_vs_baseline_pct": -5.952164067231355,
+        "mean_ms": 2.3604146616222956,
+        "name": "block_query_block_ref_count <= 10913",
+        "query_count": 75,
+        "rule": {
+          "direction": "<=",
+          "feature": "block_query_block_ref_count",
+          "threshold": 10913.0
+        }
+      },
+      "leave_one_dataset_out": [
+        {
+          "feature_group": "prequery",
+          "held_out": "fiqa5k",
+          "test": {
+            "baseline_mean_ms": 2.413315308280289,
+            "candidate_mean_ms": 2.585916990879923,
+            "candidate_regress_count": 14,
+            "candidate_selected": 21,
+            "candidate_selected_pct": 84.0,
+            "candidate_win_count": 7,
+            "delta_vs_baseline_ms": 0.21304618660360575,
+            "delta_vs_baseline_pct": 8.827946595814739,
+            "mean_ms": 2.626361494883895,
+            "name": "block_query_block_ref_count <= 9433",
+            "query_count": 25,
+            "rule": {
+              "direction": "<=",
+              "feature": "block_query_block_ref_count",
+              "threshold": 9433.0
+            }
+          },
+          "train": {
+            "baseline_mean_ms": 2.558045655954629,
+            "candidate_mean_ms": 2.359372737351805,
+            "candidate_regress_count": 13,
+            "candidate_selected": 43,
+            "candidate_selected_pct": 86.0,
+            "candidate_win_count": 30,
+            "delta_vs_baseline_ms": -0.28707691049203277,
+            "delta_vs_baseline_pct": -11.222509255211062,
+            "mean_ms": 2.2709687454625964,
+            "name": "block_query_block_ref_count <= 9433",
+            "query_count": 50,
+            "rule": {
+              "direction": "<=",
+              "feature": "block_query_block_ref_count",
+              "threshold": 9433.0
+            }
+          }
+        },
+        {
+          "feature_group": "prequery",
+          "held_out": "quora5k",
+          "test": {
+            "baseline_mean_ms": 2.536883821710944,
+            "candidate_mean_ms": 2.156810326036066,
+            "candidate_regress_count": 0,
+            "candidate_selected": 4,
+            "candidate_selected_pct": 16.0,
+            "candidate_win_count": 4,
+            "delta_vs_baseline_ms": -0.04513233061879873,
+            "delta_vs_baseline_pct": -1.779046018290276,
+            "mean_ms": 2.4917514910921454,
+            "name": "stream_best_block_ref_count >= 1083",
+            "query_count": 25,
+            "rule": {
+              "direction": ">=",
+              "feature": "stream_best_block_ref_count",
+              "threshold": 1083.0
+            }
+          },
+          "train": {
+            "baseline_mean_ms": 2.4962613992393017,
+            "candidate_mean_ms": 2.5739260697737336,
+            "candidate_regress_count": 6,
+            "candidate_selected": 16,
+            "candidate_selected_pct": 32.0,
+            "candidate_win_count": 10,
+            "delta_vs_baseline_ms": -0.07251260639168322,
+            "delta_vs_baseline_pct": -2.9048482828673454,
+            "mean_ms": 2.4237487928476185,
+            "name": "stream_best_block_ref_count >= 1083",
+            "query_count": 50,
+            "rule": {
+              "direction": ">=",
+              "feature": "stream_best_block_ref_count",
+              "threshold": 1083.0
+            }
+          }
+        },
+        {
+          "feature_group": "prequery",
+          "held_out": "scidocs5k",
+          "test": {
+            "baseline_mean_ms": 2.579207490198314,
+            "candidate_mean_ms": 2.561935148667544,
+            "candidate_regress_count": 1,
+            "candidate_selected": 1,
+            "candidate_selected_pct": 4.0,
+            "candidate_win_count": 0,
+            "delta_vs_baseline_ms": 0.005442503374069929,
+            "delta_vs_baseline_pct": 0.21101456144001263,
+            "mean_ms": 2.584649993572384,
+            "name": "stream_best_block_ref_count <= 590",
+            "query_count": 25,
+            "rule": {
+              "direction": "<=",
+              "feature": "stream_best_block_ref_count",
+              "threshold": 590.0
+            }
+          },
+          "train": {
+            "baseline_mean_ms": 2.4750995649956167,
+            "candidate_mean_ms": 2.3713636584579945,
+            "candidate_regress_count": 9,
+            "candidate_selected": 25,
+            "candidate_selected_pct": 50.0,
+            "candidate_win_count": 16,
+            "delta_vs_baseline_ms": -0.1470460465643555,
+            "delta_vs_baseline_pct": -5.941015409802955,
+            "mean_ms": 2.328053518431261,
+            "name": "stream_best_block_ref_count <= 590",
+            "query_count": 50,
+            "rule": {
+              "direction": "<=",
+              "feature": "stream_best_block_ref_count",
+              "threshold": 590.0
+            }
+          }
+        }
+      ]
+    }
+  },
+  "global_policies": {
+    "baseline": {
+      "baseline_mean_ms": 2.5098022067298493,
+      "candidate_mean_ms": 2.434887488527844,
+      "candidate_regress_count": 0,
+      "candidate_selected": 0,
+      "candidate_selected_pct": 0.0,
+      "candidate_win_count": 0,
+      "delta_vs_baseline_ms": 0.0,
+      "delta_vs_baseline_pct": 0.0,
+      "mean_ms": 2.5098022067298493,
+      "name": "always_baseline",
+      "query_count": 75
+    },
+    "half_vector": {
+      "baseline_mean_ms": 2.5098022067298493,
+      "candidate_mean_ms": 2.434887488527844,
+      "candidate_regress_count": 35,
+      "candidate_selected": 75,
+      "candidate_selected_pct": 100.0,
+      "candidate_win_count": 40,
+      "delta_vs_baseline_ms": -0.07491471820200513,
+      "delta_vs_baseline_pct": -2.9848853428021873,
+      "mean_ms": 2.434887488527844,
+      "name": "always_half_vector",
+      "query_count": 75
+    },
+    "oracle": {
+      "baseline_mean_ms": 2.5098022067298493,
+      "candidate_mean_ms": 2.434887488527844,
+      "candidate_regress_count": 0,
+      "candidate_selected": 40,
+      "candidate_selected_pct": 53.333333333333336,
+      "candidate_win_count": 40,
+      "delta_vs_baseline_ms": -0.3204323252042136,
+      "delta_vs_baseline_pct": -12.767234180645708,
+      "mean_ms": 2.1893698815256357,
+      "name": "per_query_oracle",
+      "query_count": 75
+    }
+  },
+  "inputs": {
+    "baseline": {
+      "fiqa5k": "/tmp/bm25v-broader-source-aware-q0-q24-r10/fiqa5k/fiqa5k-source-aware-q0-24.json",
+      "quora5k": "/tmp/bm25v-query-repeats-quora-q0-q24-r10/quora5k/quora5k-source-aware-q0-24.json",
+      "scidocs5k": "/tmp/bm25v-broader-source-aware-q0-q24-r10/scidocs5k/scidocs5k-source-aware-q0-24.json"
+    },
+    "candidate": {
+      "fiqa5k": "/tmp/bm25v-broader-half-vector-q0-q24-r10/fiqa5k/fiqa5k-source-aware-q0-24.json",
+      "quora5k": "/tmp/bm25v-half-vector-quora-q0-q24-r10/quora5k/quora5k-source-aware-q0-24.json",
+      "scidocs5k": "/tmp/bm25v-broader-half-vector-q0-q24-r10/scidocs5k/scidocs5k-source-aware-q0-24.json"
+    }
+  },
+  "query_count": 75,
+  "recommendation": {
+    "decision": "collect_broader_telemetry_before_hot_path_change",
+    "reason": "The per-query oracle has visible headroom, but the current pre-query rules do not generalize safely across datasets."
+  }
+}

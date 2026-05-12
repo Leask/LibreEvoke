@@ -1640,3 +1640,23 @@ Next:
     hand-tuned one-threshold classifier; it should either learn from broader
     per-query telemetry or move scheduler work toward reducing candidate
     materialization directly.
+53. Add an offline scheduler-choice classifier harness. The new
+    `scripts/analyze_bm25v_scheduler_choice.py` reads paired per-query
+    benchmark JSON files and compares always-baseline, always-candidate,
+    per-query oracle, global decision stumps, and leave-one-dataset-out
+    telemetry rules without touching the PostgreSQL hot path. On the current
+    Quora5k/FiQA5k/SciDocs5k q0-q24 repeat-10 outputs, always half-vector is
+    faster overall (`2.510ms -> 2.435ms`) only because Quora wins strongly; it
+    still regresses FiQA (`2.413ms -> 2.586ms`) and selects regressing queries
+    on `35/75` paired queries. The per-query oracle is much better
+    (`2.189ms`, `-12.8%`), so there is real selector headroom, but simple
+    pre-query rules do not generalize safely: the FiQA holdout rule selected
+    half-vector for `21/25` queries and regressed `14` of them, while the
+    SciDocs holdout was slightly worse than baseline. The tracked analyzer
+    output is
+    `docs/performance/data/diagnostics/bm25v-scheduler-choice-half-vector-current.json`
+    with the readable report beside it. The current decision is therefore not
+    to add another fixed-threshold scheduler branch. Either collect broader
+    query telemetry before trying a learned selector, or more directly reduce
+    candidate materialization so the scheduler has less full-row work to
+    choose between.
