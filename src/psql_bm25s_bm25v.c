@@ -14115,6 +14115,205 @@ psql_bm25s_bm25v_source_union_bm25_bound_skippable(
     return true;
 }
 
+static bool
+psql_bm25s_bm25v_source_union_vector_bound_skippable(
+    psql_bm25s_bm25v_score_source *score_source,
+    const psql_bm25s_bm25v_source_order_item *vector_order,
+    uint64_t vector_order_count,
+    uint64_t current_vector_count,
+    uint64_t new_vector_count,
+    const psql_bm25s_bm25v_source_order_item *bm25_order,
+    uint64_t bm25_order_count,
+    uint64_t current_bm25_count,
+    const psql_bm25s_bm25v_source_union_probe *current_probe,
+    uint8_t *seen,
+    bool *score_seen,
+    float *score_cache,
+    uint64_t *score_evaluations,
+    psql_bm25s_bm25v_row_float_cache *vector_upper_cache
+)
+{
+    bool skippable = false;
+    const psql_bm25s_bm25v_fused_candidate *worst;
+
+    if (new_vector_count <= current_vector_count)
+    {
+        return true;
+    }
+    if (score_source == NULL || vector_order == NULL || seen == NULL ||
+        score_seen == NULL || score_cache == NULL || score_evaluations == NULL ||
+        current_probe == NULL || current_probe->len == 0 ||
+        current_probe->candidates == NULL)
+    {
+        return false;
+    }
+    if (new_vector_count > vector_order_count ||
+        current_vector_count > vector_order_count ||
+        current_bm25_count > bm25_order_count)
+    {
+        return false;
+    }
+    worst = current_probe->candidates + current_probe->len - 1;
+    if (!isfinite(worst->score))
+    {
+        return false;
+    }
+    if (score_source->kind != PSQL_BM25S_BM25V_SCORE_SOURCE_VECTOR_L2 &&
+        score_source->kind != PSQL_BM25S_BM25V_SCORE_SOURCE_LEXICAL_ROW_VECTOR)
+    {
+        return false;
+    }
+    if (current_bm25_count > 0 && bm25_order == NULL)
+    {
+        return false;
+    }
+
+    for (uint64_t index = 0; index < current_vector_count; index++)
+    {
+        uint64_t row = vector_order[index].row;
+
+        if (row >= score_source->score_count)
+        {
+            goto cleanup;
+        }
+        seen[row] = 1;
+    }
+    for (uint64_t index = 0; index < current_bm25_count; index++)
+    {
+        uint64_t row = bm25_order[index].row;
+
+        if (row >= score_source->score_count)
+        {
+            goto cleanup;
+        }
+        seen[row] = 1;
+    }
+
+    for (uint64_t index = 0; index < new_vector_count; index++)
+    {
+        uint64_t row = vector_order[index].row;
+        float vector_upper;
+        float lexical_score = 0.0f;
+        float fused_upper;
+
+        if (row >= score_source->score_count)
+        {
+            goto cleanup;
+        }
+        if (seen[row])
+        {
+            continue;
+        }
+        if (score_seen[row])
+        {
+            if (isfinite(score_cache[row]) &&
+                psql_bm25s_bm25v_score_item_better(
+                    &(psql_bm25s_bm25v_score_heap_item) {
+                        .score = score_cache[row],
+                        .doc_id = vector_order[index].doc_id,
+                    },
+                    &(psql_bm25s_bm25v_score_heap_item) {
+                        .score = worst->score,
+                        .doc_id = worst->doc_id,
+                    }))
+            {
+                goto cleanup;
+            }
+            continue;
+        }
+        if (score_source->kind ==
+            PSQL_BM25S_BM25V_SCORE_SOURCE_LEXICAL_ROW_VECTOR)
+        {
+            lexical_score =
+                psql_bm25s_bm25v_score_source_lookup_lexical_row_component(
+                    score_source,
+                    row
+                );
+        }
+        if (vector_upper_cache != NULL &&
+            psql_bm25s_bm25v_row_float_cache_lookup(
+                vector_upper_cache,
+                row,
+                &vector_upper))
+        {
+            /* Reuse a vector upper loaded by a previous BM25 tail proof. */
+        }
+        else
+        {
+            vector_upper =
+                psql_bm25s_bm25v_score_source_vector_upper_l2(
+                    score_source,
+                    row
+                );
+            if (vector_upper_cache != NULL)
+            {
+                psql_bm25s_bm25v_row_float_cache_store(
+                    vector_upper_cache,
+                    row,
+                    vector_upper
+                );
+            }
+        }
+        fused_upper = lexical_score + vector_upper;
+        if (!isfinite(fused_upper))
+        {
+            goto cleanup;
+        }
+        if (psql_bm25s_bm25v_score_item_better(
+                &(psql_bm25s_bm25v_score_heap_item) {
+                    .score = fused_upper,
+                    .doc_id = vector_order[index].doc_id,
+                },
+                &(psql_bm25s_bm25v_score_heap_item) {
+                    .score = worst->score,
+                    .doc_id = worst->doc_id,
+                }))
+        {
+            score_cache[row] = psql_bm25s_bm25v_score_source_lookup(
+                score_source,
+                row
+            );
+            score_seen[row] = true;
+            (*score_evaluations)++;
+            if (isfinite(score_cache[row]) &&
+                psql_bm25s_bm25v_score_item_better(
+                    &(psql_bm25s_bm25v_score_heap_item) {
+                        .score = score_cache[row],
+                        .doc_id = vector_order[index].doc_id,
+                    },
+                    &(psql_bm25s_bm25v_score_heap_item) {
+                        .score = worst->score,
+                        .doc_id = worst->doc_id,
+                    }))
+            {
+                goto cleanup;
+            }
+        }
+    }
+    skippable = true;
+
+cleanup:
+    for (uint64_t index = 0; index < current_vector_count; index++)
+    {
+        uint64_t row = vector_order[index].row;
+
+        if (row < score_source->score_count)
+        {
+            seen[row] = 0;
+        }
+    }
+    for (uint64_t index = 0; index < current_bm25_count; index++)
+    {
+        uint64_t row = bm25_order[index].row;
+
+        if (row < score_source->score_count)
+        {
+            seen[row] = 0;
+        }
+    }
+    return skippable;
+}
+
 static psql_bm25s_bm25v_source_union_probe *
 psql_bm25s_bm25v_source_union_probe_run_counts(
     const psql_bm25s_bm25v_source_order_item *vector_order,
@@ -19148,9 +19347,11 @@ psql_bm25s_bm25v_index_query_source_union_result(
             verify_vector_multiplier,
             UINT64_MAX
         );
+        uint64_t vector_probe_prefix;
         uint64_t vector_probe_score_delta;
         uint64_t before_probe_score_evaluations;
-        psql_bm25s_bm25v_source_union_probe *vector_probe;
+        psql_bm25s_bm25v_source_union_probe *vector_probe = NULL;
+        bool seed_signature_verified;
 
         if (vector_order_count < vector_source_count ||
             required_prefix > vector_order_count)
@@ -19182,34 +19383,60 @@ psql_bm25s_bm25v_index_query_source_union_result(
             vector_source_ms += collect_timing ?
                 psql_bm25s_bm25v_elapsed_ms(source_start) : 0.0;
         }
-        before_probe_score_evaluations = score_evaluations;
-        vector_probe = psql_bm25s_bm25v_source_union_probe_run_counts(
-            vector_order,
+        vector_probe_prefix =
             psql_bm25s_bm25v_source_prefix_count(
                 k,
                 verify_vector_multiplier,
                 vector_order_count
-            ),
-            bm25_order,
-            final_probe->bm25_candidate_count,
-            &score_source,
-            doc_ids,
-            seen,
-            score_seen,
-            score_cache,
-            &score_evaluations,
-            k
-        );
+            );
+        before_probe_score_evaluations = score_evaluations;
+        seed_signature_verified =
+            psql_bm25s_bm25v_source_union_vector_bound_skippable(
+                &score_source,
+                vector_order,
+                vector_order_count,
+                final_probe->vector_candidate_count,
+                vector_probe_prefix,
+                bm25_order,
+                bm25_order_count,
+                final_probe->bm25_candidate_count,
+                final_probe,
+                seen,
+                score_seen,
+                score_cache,
+                &score_evaluations,
+                &vector_upper_cache
+            );
         vector_probe_score_delta =
             score_evaluations - before_probe_score_evaluations;
         vector_probe_score_evaluations += vector_probe_score_delta;
-        expansions++;
+        if (!seed_signature_verified)
         {
-            bool seed_signature_verified =
+            before_probe_score_evaluations = score_evaluations;
+            vector_probe = psql_bm25s_bm25v_source_union_probe_run_counts(
+                vector_order,
+                vector_probe_prefix,
+                bm25_order,
+                final_probe->bm25_candidate_count,
+                &score_source,
+                doc_ids,
+                seen,
+                score_seen,
+                score_cache,
+                &score_evaluations,
+                k
+            );
+            vector_probe_score_delta =
+                score_evaluations - before_probe_score_evaluations;
+            vector_probe_score_evaluations += vector_probe_score_delta;
+            expansions++;
+            seed_signature_verified =
                 psql_bm25s_bm25v_source_signature_equal(
                     final_probe,
                     vector_probe
                 );
+        }
+        {
             float verify_bm25_multiplier = exact_eval_preverify_bm25 ?
                 exact_eval_verify_bm25_multiplier :
                 Min(current_bm25_multiplier * growth, max_multiplier);
@@ -19276,6 +19503,35 @@ psql_bm25s_bm25v_index_query_source_union_result(
                     bm25_bound_skippable_score_evaluations +=
                         score_evaluations - before_bound_score_evaluations;
                 }
+            }
+            if (!bm25_tail_skippable &&
+                source_aware_scheduler &&
+                vector_probe == NULL)
+            {
+                before_probe_score_evaluations = score_evaluations;
+                vector_probe = psql_bm25s_bm25v_source_union_probe_run_counts(
+                    vector_order,
+                    vector_probe_prefix,
+                    bm25_order,
+                    final_probe->bm25_candidate_count,
+                    &score_source,
+                    doc_ids,
+                    seen,
+                    score_seen,
+                    score_cache,
+                    &score_evaluations,
+                    k
+                );
+                vector_probe_score_delta +=
+                    score_evaluations - before_probe_score_evaluations;
+                vector_probe_score_evaluations +=
+                    score_evaluations - before_probe_score_evaluations;
+                expansions++;
+                seed_signature_verified =
+                    psql_bm25s_bm25v_source_signature_equal(
+                        final_probe,
+                        vector_probe
+                    );
             }
             if (!bm25_tail_skippable &&
                 !skip_adaptive_loop &&
@@ -19932,6 +20188,29 @@ psql_bm25s_bm25v_index_query_source_union_result(
         const char *chosen;
 
         next_bm25_multiplier_override = 0.0f;
+        if (final_probe == NULL)
+        {
+            uint64_t before_recover_score_evaluations = score_evaluations;
+
+            final_probe = psql_bm25s_bm25v_source_union_probe_run(
+                vector_order,
+                vector_order_count,
+                bm25_order,
+                bm25_order_count,
+                &score_source,
+                doc_ids,
+                seen,
+                score_seen,
+                score_cache,
+                &score_evaluations,
+                current_vector_multiplier,
+                current_bm25_multiplier,
+                k
+            );
+            vector_discarded_probe_score_evaluations +=
+                score_evaluations - before_recover_score_evaluations;
+            expansions++;
+        }
 
         if (next_vector_multiplier > current_vector_multiplier)
         {

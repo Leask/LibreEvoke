@@ -2176,6 +2176,19 @@ certificate source.
   lexical rows. This reduces fixed exact-score pressure on ordinary
   source-aware queries without changing the final exact rerank semantics; broad
   guard results remain exact/full-oracle exact.
+- The source-aware seed now has a vector-bound early convergence proof before
+  materializing the full verification vector probe. For rows that would be
+  newly admitted by the deeper vector prefix, the scheduler first combines the
+  exact lexical component with the safe vector upper bound. If that fused upper
+  cannot beat the current top-k boundary, the full vector probe is skipped. If
+  the BM25 tail certificate later fails and a fallback branch needs a concrete
+  vector probe, the scheduler materializes that probe before continuing; this
+  keeps the fast path from transferring NULL probe ownership into the adaptive
+  loop. On local Quora5k q0-q9 production-path runs, exact score evaluations
+  dropped from `28.2` to `21.9`, vector probe evaluations dropped from `7.2`
+  to `0.9`, and the result stayed successful. A `1x` BM25 seed was rejected:
+  it increased promoted fallbacks and score evaluations, so the source-aware
+  BM25 seed remains `2x`.
 
 ## Open Questions
 
