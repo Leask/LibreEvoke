@@ -934,8 +934,8 @@ Five-dataset mean:
 | super size 4 | `6.152` | `5958.5` | `5834.4` | `1306.4` |
 | super size 64 | `3.910` | `1776.4` | `7236.5` | `1877.0` |
 
-The next read-only attempt should move to impact-ordered skipping rather than
-another document-range size sweep:
+Phase 4.6 tests exact impact-ordered threshold skipping rather than another
+document-range size sweep:
 
 ```text
 dimension range
@@ -945,8 +945,21 @@ dimension range
   -> exact visible top-k stop condition
 ```
 
-Do not start delta overlay or mutable maintenance until this impact-ordered
-read-only skip layer is measured.
+The result is also negative as a direct native-reader target. It is exact, but
+the residual frontier remains too loose with broad 64-dimension queries:
+
+| Query dims | Mean visit ratio | Mean unique docs |
+| ---: | ---: | ---: |
+| 16 | `0.960` | `1045.1` |
+| 32 | `0.967` | `1517.0` |
+| 48 | `0.972` | `1745.1` |
+| 64 | `0.975` | `1863.8` |
+
+Do not start delta overlay or mutable maintenance yet, and do not port this
+exact impact-ordered threshold algorithm to C as-is. The next useful step is a
+representation-aware candidate-budget design: train or encode queries so they
+activate fewer, sharper high-value latent dimensions, then use approximate
+high-impact candidate generation plus exact doc-bound rerank.
 
 Implementation and diagnostics:
 
@@ -954,12 +967,13 @@ Implementation and diagnostics:
 scripts/research_sae_large_scale_entry_profile.py
 sae-block-max-phase44-entry-visitation-report.md
 sae-block-max-phase45-superblock-skip-report.md
+sae-block-max-phase46-impact-ordered-skip-report.md
 ```
 
 ### Phase 5: Mutable policy integration
 
-Only after the read-only surface, opened-doc selectivity, and impact-ordered
-high-DF entry-visitation skip layer are stable, add:
+Only after the read-only surface, opened-doc selectivity, and
+candidate-budget-aware query representation are stable, add:
 
 - delta records;
 - delete tombstones;

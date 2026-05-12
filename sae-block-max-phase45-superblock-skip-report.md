@@ -96,8 +96,8 @@ until most ranges have been opened.
 
 ## Next Direction
 
-The next attempt should not be another doc-range size sweep. The useful
-direction is impact-ordered skipping:
+The next attempt should not be another doc-range size sweep. Phase 4.6 tests
+impact-ordered skipping:
 
 - keep doc-bound entries as the exact scoring unit;
 - store per-dimension entries ordered by impact, or add a compact impact-order
@@ -108,6 +108,11 @@ direction is impact-ordered skipping:
 
 That is closer to MaxScore / WAND over latent sparse postings and attacks the
 real Phase 4.4 bottleneck: high-DF dimensions with many low-impact entries.
+
+Phase 4.6 shows this exact threshold route is also not enough as-is. The
+residual frontier remains too loose with broad query fanout. The next direction
+should combine candidate-budget-aware query representation with approximate
+high-impact candidate generation and exact rerank.
 
 ## Verification
 
