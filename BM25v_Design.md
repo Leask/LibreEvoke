@@ -2272,6 +2272,16 @@ certificate source.
   profile. The idea remains valid only if backed by a true O(1) sparse cache or
   by a tighter source-order path that avoids emitting candidate rows rather
   than making the same row set more expensive to look up.
+- The O(1) sparse score cache validates that narrower workspace can also be a
+  hot-path win when lookup remains constant time. The C source-union path now
+  uses an open-addressed row-keyed cache for exact fused scores instead of
+  allocating dense `score_seen[]` and `score_cache[]` arrays for every base row.
+  The duplicate-row `seen` bitmap is intentionally unchanged for now. Quora500
+  q0-q4 exact/full-oracle smoke stayed exact, and the Quora5k q0-q24 repeat-10
+  no-split run improved from `2.393ms` to `2.169ms` while preserving the same
+  `15.08` exact score-evaluation profile. The next workspace target is the
+  remaining dense duplicate-row bitmap or a source-order layout that needs even
+  fewer candidate rows.
 
 ## Open Questions
 
