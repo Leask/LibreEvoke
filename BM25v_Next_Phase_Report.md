@@ -114,6 +114,8 @@ about `9.3%` despite preserving exactness. This reinforces the same design
 direction: do not keep adding fixed threshold scheduler tweaks; reduce full
 fused score materialization through source-aware convergence proof or a
 physical layout that lowers source-order record fanout.
+The completed short-term phase review is summarized in
+[BM25v_Phase6_Report.md](BM25v_Phase6_Report.md).
 
 ## 1. Benchmark Contract
 

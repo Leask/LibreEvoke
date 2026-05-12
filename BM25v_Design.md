@@ -12,6 +12,8 @@ Benchmark/oracle guide: [BM25v_Benchmark_Guide.md](BM25v_Benchmark_Guide.md)
 
 V1 status: [BM25v_V1_Status.md](BM25v_V1_Status.md)
 
+Short-term phase 6 report: [BM25v_Phase6_Report.md](BM25v_Phase6_Report.md)
+
 Next tail-aware physical-source plan:
 [BM25v_Tail_Aware_Physical_Source_Plan.md](BM25v_Tail_Aware_Physical_Source_Plan.md)
 

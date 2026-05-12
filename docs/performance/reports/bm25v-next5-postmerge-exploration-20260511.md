@@ -272,3 +272,7 @@ negative evidence: fixed threshold reduction is not the next high-leverage
 path. The next scheduler work should reduce score materialization through a
 source-aware convergence proof or a physical layout that lowers source-order
 record fanout, not by shrinking the initial BM25 source window blindly.
+
+The full short-term phase assessment, including the full-overlay rejection and
+C telemetry smoke, is recorded in
+[BM25v_Phase6_Report.md](../../../BM25v_Phase6_Report.md).
