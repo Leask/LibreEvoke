@@ -13789,7 +13789,6 @@ psql_bm25s_bm25v_source_union_bm25_bound_skippable(
     uint64_t prefetch_slot_capacity = 0;
     uint64_t prefetch_active_slot_count = 0;
     uint64_t prefetch_active_slot_capacity = 0;
-    uint64_t active_slot = 0;
     bool can_use_active_gather_slots;
 
     if (bm25_order == NULL || new_count <= old_count)
@@ -13810,31 +13809,12 @@ psql_bm25s_bm25v_source_union_bm25_bound_skippable(
     can_use_active_gather_slots =
         use_tail_vector_upper_prefetch &&
         score_source->has_tail_vector_upper_active_gather &&
-        score_source->lexical_row_query_mask != NULL &&
-        score_source->lexical_row_query_mask_complete;
+        score_source->bm25_weight > 0.0f;
 
     if (!skip_vector_upper_prefetch &&
         vector_upper_cache != NULL &&
         vector_upper > 0.0f)
     {
-        if (can_use_active_gather_slots)
-        {
-            for (uint64_t index = 0; index < old_count; index++)
-            {
-                uint64_t row = bm25_order[index].row;
-
-                if (row < score_source->lexical_row_query_mask_count &&
-                    score_source->lexical_row_query_mask[row] != 0)
-                {
-                    active_slot++;
-                }
-            }
-            if (active_slot >=
-                score_source->tail_vector_upper_active_gather_record_count)
-            {
-                can_use_active_gather_slots = false;
-            }
-        }
         for (uint64_t index = old_count;
              index < new_count &&
                 prefetch_row_count <
@@ -13889,14 +13869,18 @@ psql_bm25s_bm25v_source_union_bm25_bound_skippable(
             }
             if (can_use_active_gather_slots)
             {
-                if (row < score_source->lexical_row_query_mask_count &&
-                    score_source->lexical_row_query_mask[row] != 0 &&
-                    active_slot <
-                        score_source
-                        ->tail_vector_upper_active_gather_record_count)
+                /*
+                 * BM25VU4 stores exactly the active lexical rows in BM25
+                 * source order.  bm25_order has the same order, so the source
+                 * index is also the active-gather slot.  Keep the query-mask
+                 * table explain-only; production queries should not allocate
+                 * it just to address VU4 records.
+                 */
+                if (index <
+                    score_source
+                    ->tail_vector_upper_active_gather_record_count)
                 {
-                    active_slot_for_row = active_slot;
-                    active_slot++;
+                    active_slot_for_row = index;
                 }
                 else
                 {

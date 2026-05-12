@@ -1523,3 +1523,19 @@ Next:
     falling from about `84KB` to about `64KB`. The remaining full-row scoring
     cost in the harness is now the oracle guard and source-coverage diagnostics;
     the production-style source-union SQL path remains candidate-scoring based.
+45. Make BM25VU4 active-gather usable by the production source-union path. The
+    previous C guard required the explain-only `lexical_row_query_mask` before
+    using active-gather slots, which meant ordinary source-union queries could
+    publish BM25VU4 metadata but still fall back to heavier row-upper readers.
+    BM25VU4 records are already stored in the same BM25 source order used by
+    `bm25_order`, so the source-order index is the active-gather slot when
+    `bm25_weight > 0`. The hot path now uses that ordering contract directly
+    and keeps the query-mask table diagnostic-only. Quora5k q0-q24 under
+    `--active-gather-only --split-publish-overlay` stayed `25/25`
+    exact/full-oracle exact with mean query latency `2.350ms`, SQL phase
+    `11.85ms`, and overlay payload `43.5KB`. The ordinary split-overlay
+    q0-q24 control also stayed exact/full-oracle exact; it is intentionally
+    heavier because it still carries the full VU3 gather overlay, measuring
+    about `49.1ms` mean latency, `245.7ms` SQL phase, and `5.0MB` overlay.
+    This keeps the ordinary compatibility path valid while making the compact
+    active-gather path practical for non-explain queries.
