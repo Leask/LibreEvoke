@@ -117,6 +117,9 @@ physical layout that lowers source-order record fanout.
 The completed short-term phase review is summarized in
 [BM25v_Phase6_Report.md](BM25v_Phase6_Report.md).
 
+The pre-SQL engine exploration closeout is summarized in
+[BM25v_Engine_Exploration_Closeout.md](BM25v_Engine_Exploration_Closeout.md).
+
 ## 1. Benchmark Contract
 
 The source-union benchmark contract is now executable through:

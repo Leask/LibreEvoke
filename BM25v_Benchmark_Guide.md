@@ -2378,3 +2378,9 @@ Proceed to BM25v internal fusion only if the benchmark/oracle harness can:
 - run a repeated local comparison against `main`.
 
 If this gate is not met, implementation work would be premature.
+
+The current engine-exploration closeout is
+[BM25v_Engine_Exploration_Closeout.md](BM25v_Engine_Exploration_Closeout.md).
+It records the accepted source-union / active-gather split-overlay baseline,
+the rejected scheduler and layout directions, and the next gate for entering a
+mainstream implementation phase.

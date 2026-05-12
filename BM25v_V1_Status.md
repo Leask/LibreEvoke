@@ -23,6 +23,11 @@ remaining bottleneck is structural: exact source-aware queries still spend
 work proving that threatened BM25 tail rows cannot beat the current fused
 top-k threshold.
 
+The full pre-SQL exploration closeout is recorded in
+[BM25v_Engine_Exploration_Closeout.md](BM25v_Engine_Exploration_Closeout.md).
+That document is the current decision point for whether BM25v should continue
+engine work or move into SQL/API productization.
+
 ## Stable V1 Components
 
 | Area | Current status |

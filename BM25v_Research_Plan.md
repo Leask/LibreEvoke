@@ -144,6 +144,13 @@ Current practical status:
 - the remaining blocker for LAION and DEEP is acquiring their public source
   files and budgeting larger local runs, not score semantics.
 
+The engine-only exploration closeout is now recorded in
+[BM25v_Engine_Exploration_Closeout.md](BM25v_Engine_Exploration_Closeout.md).
+It classifies the explored directions as accepted, rejected, or parked before
+any mainstream SQL/API work. The conclusion is that broad exploration is done:
+the next phase should focus on a production-candidate compact proof section
+before entering SQL/API productization.
+
 ## Research Questions
 
 1. Can BM25v avoid fixed hybrid candidate windows while preserving final top-k

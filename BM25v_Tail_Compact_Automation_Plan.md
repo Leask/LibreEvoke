@@ -1,6 +1,6 @@
 # BM25v Tail-Compact Automation Plan
 
-Status: active plan, Stage 2 current-layout filtered probe rejected
+Status: completed no-go diagnostic pass
 
 Branch: `bm25v`
 
@@ -18,23 +18,19 @@ evidence shows a stable selectivity and work-reduction signal.
 
 ## Completion Estimate
 
-From the current branch state, this optimization family needs five remaining
-stages to reach a clear engineering decision:
+This optimization family reached a clear engineering decision:
 
-1. Finish and record the medium guard for the diagnostic wiring.
-2. Add a threatened-tail projection oracle that compares C-decoded `BM25VT1`
-   rows against the scheduler's actual BM25 proof tail.
-3. If the oracle is selective, add a guarded scheduler prototype that uses the
-   projection only as a batching/source proposal, not as a correctness
-   certificate.
-4. Run repeat-stable medium and broad non-interference guards.
-5. Either productize the source with documentation and regression tests, or
-   reject it with benchmark evidence and keep `BM25VT1` diagnostic-only.
+1. The diagnostic wiring guard passed.
+2. The threatened-tail projection oracle was implemented.
+3. Full-label projection was rejected as too broad.
+4. Tail-filtered C projection was also rejected because it touched too many
+   label/block refs.
+5. The Stage 3 scheduler prototype was intentionally not built.
 
-Stage 2 is the main go/no-go point. Full query-label projection is now proven
-too broad, while reconstructed BM25 prefix windows show that the needed rows
-are present inside that broad projection. A C filtered probe also shows that
-the current label/block layout needs too many label-block refs for those tail
+Stage 2 was the go/no-go point. Full query-label projection is proven too
+broad, while reconstructed BM25 prefix windows show that the needed rows are
+present inside that broad projection. A C filtered probe also shows that the
+current label/block layout needs too many label-block refs for those tail
 windows, so this layout must stay diagnostic-only unless the physical layout is
 redesigned.
 
@@ -153,6 +149,8 @@ Revised next action:
 
 ## Stage 3: Guarded Scheduler Prototype
 
+Status: skipped by design after Stage 2 no-go.
+
 Objective:
 
 - If Stage 2 passes, add an opt-in scheduler mode that uses `BM25VT1` only to
@@ -177,6 +175,9 @@ Acceptance:
 - Quora q15/q21/q24 non-interference remains green.
 
 ## Stage 4: Medium And Broad Guards
+
+Status: skipped because the current `BM25VT1` layout failed the Stage 2
+selectivity gate.
 
 Medium target:
 
@@ -217,6 +218,8 @@ Broad guard before productization:
 
 ## Stage 5: Productize Or Reject
 
+Status: rejected as a scheduler source; retained as diagnostic evidence.
+
 Productize only if Stage 4 is green and the source reduces measured tail work.
 
 Productization checklist:
@@ -235,13 +238,11 @@ Reject if:
 - improvements are only wall-clock noise;
 - scheduler complexity exceeds the observed tail-work reduction.
 
-## Execution Order
+## Final Decision
 
-1. Wait for the active medium guard to finish.
-2. Record Stage 1 result.
-3. Implement Stage 2 analyzer.
-4. Run q11/q14/q20 projection comparison.
-5. Decide whether Stage 3 is justified.
+Do not productize the current `BM25VT1` label/block layout.
 
-The next unattended implementation step is Stage 2, but only after Stage 1
-finishes cleanly.
+Keep the diagnostic reader and filtered-projection analyzer as evidence. A
+future retry should not start from broad query labels. It should start from a
+threatened BM25 tail window and store per-row or tail-window proof payloads in
+the order the scheduler actually consumes.

@@ -14,6 +14,9 @@ V1 status: [BM25v_V1_Status.md](BM25v_V1_Status.md)
 
 Short-term phase 6 report: [BM25v_Phase6_Report.md](BM25v_Phase6_Report.md)
 
+Engine exploration closeout:
+[BM25v_Engine_Exploration_Closeout.md](BM25v_Engine_Exploration_Closeout.md)
+
 Next tail-aware physical-source plan:
 [BM25v_Tail_Aware_Physical_Source_Plan.md](BM25v_Tail_Aware_Physical_Source_Plan.md)
 
