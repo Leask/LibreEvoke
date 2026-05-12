@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import math
 import random
 import statistics
 import time
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Sequence
@@ -65,7 +67,16 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--score-mode', default='normalized_idf_dot')
     parser.add_argument('--top-k', type=int, default=100)
     parser.add_argument('--block-sizes', default='8,16,32,64,128')
-    parser.add_argument('--layouts', default='natural,sae_primary,sae_pair,random')
+    parser.add_argument(
+        '--layouts',
+        default=(
+            'natural,sae_primary,sae_pair,sae_signature,simhash,sae_tree,'
+            'random'
+        ),
+    )
+    parser.add_argument('--signature-dims', type=int, default=4)
+    parser.add_argument('--simhash-bits', type=int, default=16)
+    parser.add_argument('--tree-min-balance', type=float, default=0.05)
     parser.add_argument('--seed', type=int, default=37)
     return parser.parse_args()
 
@@ -123,6 +134,121 @@ def dominant_dims(records: Sequence[LatentRecord]) -> list[tuple[int, int]]:
     return output
 
 
+def latent_signature(record: LatentRecord, *, width: int) -> tuple[int, ...]:
+    pairs = sorted(
+        zip(record.weights, record.dimensions),
+        key=lambda item: (-item[0], item[1]),
+    )
+    dims = [int(dim) for _, dim in pairs[:width]]
+    while len(dims) < width:
+        dims.append(-1)
+    return tuple(dims)
+
+
+def stable_sign(*, dim: int, bit: int, seed: int) -> int:
+    payload = f'{seed}:{bit}:{dim}'.encode('utf-8')
+    return 1 if zlib.crc32(payload) & 1 else -1
+
+
+def simhash_signature(
+    record: LatentRecord,
+    *,
+    bits: int,
+    seed: int,
+) -> int:
+    scores = [0.0] * bits
+    for dim, weight in zip(record.dimensions, record.weights):
+        dim_int = int(dim)
+        for bit in range(bits):
+            scores[bit] += stable_sign(dim=dim_int, bit=bit, seed=seed) * weight
+    signature = 0
+    for bit, score in enumerate(scores):
+        if score >= 0.0:
+            signature |= 1 << bit
+    return signature
+
+
+def fallback_signature_order(
+    indices: Sequence[int],
+    *,
+    documents: Sequence[EmbeddingRecord],
+    doc_latents: Sequence[LatentRecord],
+    signature_dims: int,
+) -> list[int]:
+    return sorted(
+        indices,
+        key=lambda index: (
+            latent_signature(doc_latents[index], width=signature_dims),
+            documents[index].record_id,
+        ),
+    )
+
+
+def sae_tree_order(
+    *,
+    documents: Sequence[EmbeddingRecord],
+    doc_latents: Sequence[LatentRecord],
+    block_size: int,
+    min_balance: float,
+    signature_dims: int,
+) -> list[int]:
+    dim_sets = [
+        {int(dim) for dim in record.dimensions}
+        for record in doc_latents
+    ]
+    weights = [
+        {
+            int(dim): abs(float(weight))
+            for dim, weight in zip(record.dimensions, record.weights)
+        }
+        for record in doc_latents
+    ]
+
+    def recurse(indices: list[int]) -> list[int]:
+        if len(indices) <= block_size:
+            return fallback_signature_order(
+                indices,
+                documents=documents,
+                doc_latents=doc_latents,
+                signature_dims=signature_dims,
+            )
+
+        stats: dict[int, list[float]] = {}
+        for index in indices:
+            for dim, weight in weights[index].items():
+                row = stats.setdefault(dim, [0.0, 0.0])
+                row[0] += 1.0
+                row[1] += weight
+
+        best_dim = None
+        best_score = -1.0
+        total = float(len(indices))
+        for dim, (count, weight_sum) in stats.items():
+            if count <= 0.0 or count >= total:
+                continue
+            balance = min(count, total - count) / total
+            if balance < min_balance:
+                continue
+            score = balance * math.log1p(weight_sum)
+            if score > best_score:
+                best_dim = dim
+                best_score = score
+
+        if best_dim is None:
+            return fallback_signature_order(
+                indices,
+                documents=documents,
+                doc_latents=doc_latents,
+                signature_dims=signature_dims,
+            )
+
+        present = [index for index in indices if best_dim in dim_sets[index]]
+        absent = [index for index in indices if best_dim not in dim_sets[index]]
+        return recurse(present) + recurse(absent)
+
+    return recurse(list(range(len(documents))))
+
+
 def build_layout(
     *,
     name: str,
@@ -130,6 +256,9 @@ def build_layout(
     doc_latents: Sequence[LatentRecord],
     block_size: int,
     seed: int,
+    signature_dims: int,
+    simhash_bits: int,
+    tree_min_balance: float,
 ) -> BlockLayout:
     order = list(range(len(documents)))
     if name == 'natural':
@@ -151,6 +280,32 @@ def build_layout(
                     documents[index].record_id,
                 )
             )
+    elif name == 'sae_signature':
+        order.sort(
+            key=lambda index: (
+                latent_signature(doc_latents[index], width=signature_dims),
+                documents[index].record_id,
+            )
+        )
+    elif name == 'simhash':
+        order.sort(
+            key=lambda index: (
+                simhash_signature(
+                    doc_latents[index],
+                    bits=simhash_bits,
+                    seed=seed,
+                ),
+                documents[index].record_id,
+            )
+        )
+    elif name == 'sae_tree':
+        order = sae_tree_order(
+            documents=documents,
+            doc_latents=doc_latents,
+            block_size=block_size,
+            min_balance=tree_min_balance,
+            signature_dims=signature_dims,
+        )
     elif name == 'random':
         rng = random.Random(seed)
         rng.shuffle(order)
@@ -401,6 +556,9 @@ def run_dataset(dataset: str, args: argparse.Namespace) -> dict[str, Any]:
                 doc_latents=doc_latents,
                 block_size=block_size,
                 seed=args.seed,
+                signature_dims=args.signature_dims,
+                simhash_bits=args.simhash_bits,
+                tree_min_balance=args.tree_min_balance,
             )
             runs.append(
                 simulate_layout(
@@ -517,6 +675,9 @@ def main() -> int:
             'top_k': args.top_k,
             'block_sizes': parse_int_list(args.block_sizes),
             'layouts': parse_str_list(args.layouts),
+            'signature_dims': args.signature_dims,
+            'simhash_bits': args.simhash_bits,
+            'tree_min_balance': args.tree_min_balance,
         },
         'results': {},
     }

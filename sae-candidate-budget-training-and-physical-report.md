@@ -251,6 +251,45 @@ docs are still `0.490`, not the `0.05-0.20` range needed for an extreme native
 index. The next breakthrough is therefore block layout and representation
 selectivity, not score fusion.
 
+## SAE Layout Learning Follow-Up
+
+I added three stronger layout candidates to the same simulator:
+
+- `sae_signature`: sort by the top latent signature instead of only top one or
+  two dimensions.
+- `simhash`: sort by a stable weighted SimHash over latent dimensions.
+- `sae_tree`: recursively split documents by balanced latent presence and
+  weight, with signature ordering as the leaf fallback.
+
+The new layout sweep keeps the same exact block-max scoring contract.
+
+Aggregate comparison:
+
+| Path | Layout set | Recall@100 | MRR@20 | Opened docs | Scored docs | Exact candidates | Exact |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| baseline | dominant only | `0.9260` | `0.7737` | `0.524` | `0.434` | `0.651` | `500/500` |
+| baseline | + learned layouts | `0.9260` | `0.7737` | `0.471` | `0.403` | `0.651` | `500/500` |
+| candidate-budget `0.010` | dominant only | `0.9242` | `0.7709` | `0.505` | `0.410` | `0.619` | `500/500` |
+| candidate-budget `0.010` | + learned layouts | `0.9242` | `0.7709` | `0.454` | `0.382` | `0.619` | `500/500` |
+| retention `50`, 2 epochs | dominant only | `0.9234` | `0.7676` | `0.490` | `0.389` | `0.585` | `500/500` |
+| retention `50`, 2 epochs | + learned layouts | `0.9234` | `0.7676` | `0.435` | `0.358` | `0.585` | `500/500` |
+
+Retention `50` learned-layout per-dataset best runs:
+
+| Dataset | Layout | Block | Recall@100 | MRR@20 | Opened docs | Scored docs | Exact candidates |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `arguana` | `sae_primary` | `8` | `1.0000` | `0.6119` | `0.227` | `0.151` | `0.333` |
+| `fiqa` | `sae_tree` | `8` | `0.9550` | `0.8084` | `0.455` | `0.425` | `0.791` |
+| `nfcorpus` | `sae_tree` | `8` | `0.7521` | `0.8272` | `0.707` | `0.690` | `0.942` |
+| `scidocs` | `sae_tree` | `8` | `0.9100` | `0.8032` | `0.397` | `0.263` | `0.428` |
+| `scifact` | `sae_tree` | `8` | `1.0000` | `0.7874` | `0.387` | `0.262` | `0.428` |
+
+This is the strongest physical-index result so far. Layout learning is an
+independent win: it improves baseline, post-training budget, and retention
+queries without changing quality or exactness. `sae_tree` is the most useful
+new layout; `simhash` was not competitive in the SciDocs smoke and should stay
+as a negative control for now.
+
 ## Current Direction
 
 The strongest current path is:
@@ -259,11 +298,11 @@ The strongest current path is:
 baseline document SAE
 + post-training incremental query candidate-budget gate as the safest default
 + retention-aware query training as the cost-favoring candidate
-+ SAE block-max metadata and dominant-dim document layout
++ SAE block-max metadata and recursive latent-tree document layout
 ```
 
 Do not replace the current post-training gate as the default yet:
 `retention_weight=50` still gives up some Recall@100. It is now the best
 training-aware cost branch, so the next productive iteration should focus on
-better block layout, query-aware block ordering, and retention-first curricula,
-not another plain dense-teacher training run.
+block layout training, query-aware block ordering, and retention-first
+curricula, not another plain dense-teacher training run.

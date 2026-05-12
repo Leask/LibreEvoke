@@ -977,3 +977,19 @@ dimension layout plus block-max metadata can prune safely and materially. It
 does not yet make the system extreme: NFCorpus still opens about `0.828` of
 the corpus, so representation selectivity and better block layout remain the
 main bottlenecks.
+
+The next layout iteration added `sae_signature`, `simhash`, and `sae_tree`.
+`sae_tree` recursively splits documents by balanced latent presence and weight,
+then uses top-latent signatures as a leaf fallback.
+
+Updated five-dataset aggregate:
+
+| Path | Layout set | Recall@100 | MRR@20 | Opened docs | Scored docs | Exact |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| baseline | learned layouts | `0.9260` | `0.7737` | `0.471` | `0.403` | `500/500` |
+| candidate-budget `0.010` | learned layouts | `0.9242` | `0.7709` | `0.454` | `0.382` | `500/500` |
+| retention `50`, 2 epochs | learned layouts | `0.9234` | `0.7676` | `0.435` | `0.358` | `500/500` |
+
+This is now the strongest physical-index signal. The improvement is independent
+of the query encoder: learned layouts reduce opened docs for baseline, budget,
+and retention paths without changing exactness.
