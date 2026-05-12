@@ -555,6 +555,17 @@ impact_postings
 
 This validates the physical shape and query algorithm on real SQL joins.
 
+Current implementation:
+
+```text
+scripts/research_sae_block_max_sql_sidecar.py
+scripts/test_research_sae_block_max_sql_sidecar.py
+sae-block-max-sql-sidecar-report.md
+```
+
+The SQL sidecar computes block upper bounds and exact prefix stopping. It is a
+correctness bridge, not the final fast executor.
+
 ### Phase 2: C in-memory reader
 
 Build a standalone C reader over an exported binary sparse-impact payload:

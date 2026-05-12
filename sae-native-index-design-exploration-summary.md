@@ -309,6 +309,21 @@ impact_postings
 
 The SQL sidecar proves the layout and traversal before C code.
 
+Implemented research harness:
+
+```text
+scripts/research_sae_block_max_sql_sidecar.py
+scripts/test_research_sae_block_max_sql_sidecar.py
+sae-block-max-sql-sidecar-report.md
+```
+
+The sidecar materializes `doc_table`, `dimension_dictionary`,
+`block_directory`, `dimension_block_entries`, `impact_postings`,
+`query_dimensions`, and `expected_rankings`. SQL traversal computes block upper
+bounds, finds the first safe prefix where `next_bound <= kth_score`, and then
+returns exact top-k rows plus traversal diagnostics. This keeps the SQL phase
+native-shaped instead of falling back to a plain postings `GROUP BY`.
+
 ### Phase 2: Standalone C Reader
 
 Export the same payload to a binary file and implement:
