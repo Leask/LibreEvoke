@@ -169,6 +169,86 @@ def assert_resident_tid_mapping(
         raise AssertionError(f'expected resident diagnostics: {rows}')
 
 
+def assert_resident_visibility_continuation(
+    conn: psycopg.Connection,
+    schema: str,
+    summary: dict,
+) -> None:
+    dims, weights = query_dims(summary, 'query-alpha')
+    full_rows = conn.execute(
+        sql.SQL(
+            """
+            SELECT r.doc_ord, r.score
+            FROM {}.psql_bm25s_sae_readonly_index_query(
+                'sae_generations'::regclass,
+                %s::text,
+                %s::int4[],
+                %s::real[],
+                %s::int4,
+                NULL::tid[]
+            ) AS r
+            ORDER BY r.rank
+            """
+        ).format(sql.Identifier(schema)),
+        ('resident-smoke', dims, weights, 3),
+    ).fetchall()
+    if len(full_rows) < 3:
+        raise AssertionError(f'expected enough rows for MVCC smoke: {full_rows}')
+
+    hidden = [int(full_rows[0][0])]
+    expected = [
+        int(row[0])
+        for row in full_rows
+        if int(row[0]) not in hidden
+    ][:2]
+    conn.execute('DROP TABLE IF EXISTS sae_pg_docs')
+    conn.execute(
+        'CREATE TEMP TABLE sae_pg_docs AS '
+        'SELECT generate_series(0, %s)::int AS doc_ord',
+        (summary['index']['documents'] - 1,),
+    )
+    rows = conn.execute(
+        sql.SQL(
+            """
+            WITH doc_tids AS (
+                SELECT array_agg(
+                    CASE
+                        WHEN doc_ord = ANY(%s::int4[]) THEN NULL::tid
+                        ELSE ctid
+                    END
+                    ORDER BY doc_ord
+                ) AS tids
+                FROM sae_pg_docs
+            )
+            SELECT r.rank, r.ctid::text, r.doc_ord, r.opened_docs
+            FROM doc_tids,
+                 {}.psql_bm25s_sae_readonly_index_query(
+                     'sae_generations'::regclass,
+                     %s::text,
+                     %s::int4[],
+                     %s::real[],
+                     %s::int4,
+                     doc_tids.tids
+                 ) AS r
+            ORDER BY r.rank
+            """
+        ).format(sql.Identifier(schema)),
+        (hidden, 'resident-smoke', dims, weights, 2),
+    ).fetchall()
+    actual = [int(row[2]) for row in rows]
+    if actual != expected:
+        raise AssertionError(
+            f'visible continuation mismatch: hidden={hidden} '
+            f'expected={expected} actual={actual}'
+        )
+    if any(row[1] is None for row in rows):
+        raise AssertionError(f'visible rows should have non-null TIDs: {rows}')
+    if rows[0][3] <= 2:
+        raise AssertionError(
+            f'expected continuation past invisible high-score docs: {rows}'
+        )
+
+
 def run_smoke(
     base: Path,
     repo_root: Path,
@@ -314,6 +394,7 @@ def run_smoke(
                     f'{resident}'
                 )
         assert_resident_tid_mapping(conn, args.schema, summary)
+        assert_resident_visibility_continuation(conn, args.schema, summary)
         assert_tid_mapping(conn, args.schema, summary)
 
     print('resident PostgreSQL SAE generation smoke passed')

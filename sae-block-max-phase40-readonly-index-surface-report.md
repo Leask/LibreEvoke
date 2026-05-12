@@ -1,4 +1,4 @@
-# SAE Block-Max Phase 4.0-4.3 Read-Only Index Surface Report
+# SAE Block-Max Phase 4.0-4.4 Read-Only Index Surface Report
 
 Date: 2026-05-12
 
@@ -14,7 +14,8 @@ The implemented steps are:
 1. stable resident generation management API;
 2. block-bound selectivity sweep for physical-layout decisions;
 3. read-only index-facade query function over resident generations.
-4. doc-bound fast path for one-document micro-block generations.
+4. doc-bound fast path for one-document micro-block generations;
+5. larger-scale entry-visitation profiling and MVCC-visible continuation.
 
 ## Resident Generation API
 
@@ -178,6 +179,22 @@ resident prototype: the exact path now opens roughly `top_k` documents instead
 of `15-22%` of the corpus on these 2k-document slices. Do not move to mutable
 delta overlay yet; the next bottleneck is now large-scale posting-entry
 visitation and MVCC-visible continuation, not opened-doc selectivity.
+
+Phase 4.4 completes that follow-up. A deterministic 1x/2x/4x scaled profile
+over `scifact`, `scidocs`, `nfcorpus`, `arguana`, and `fiqa` remains exact and
+keeps `opened_docs` near `top_k`, but `block_entry_visits` scales almost
+linearly with corpus size. The read-only facade also now treats NULL `doc_tids`
+entries as invisible documents and continues traversal until visible top-k is
+safe. The resulting next step is a read-only high-DF dimension skip layer, not
+mutable delta overlay.
+
+Detailed results are recorded in:
+
+```text
+scripts/research_sae_large_scale_entry_profile.py
+results/sae/phase44/entry-visitation/summary.md
+sae-block-max-phase44-entry-visitation-report.md
+```
 
 ## Verification
 

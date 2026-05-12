@@ -188,6 +188,9 @@ typedef struct SaeTidMap
 
 static const SaePayload *sae_sort_payload = NULL;
 
+static bool
+sae_doc_visible(const SaeTidMap *map, uint32 doc_ord);
+
 static void
 sae_payload_error(const char *message)
 {
@@ -1419,6 +1422,7 @@ sae_current_threshold(
 static void
 sae_consider_topk_row(
     const SaePayload *payload,
+    const SaeTidMap *visible_map,
     SaeScoreRow *top_rows,
     uint32 *top_count,
     uint32 top_k,
@@ -1429,6 +1433,10 @@ sae_consider_topk_row(
     uint32 worst;
 
     if (top_k == 0u || score <= 0.0)
+    {
+        return;
+    }
+    if (!sae_doc_visible(visible_map, doc_ord))
     {
         return;
     }
@@ -1454,6 +1462,7 @@ sae_consider_topk_row(
 static void
 sae_update_topk_from_block(
     const SaePayload *payload,
+    const SaeTidMap *visible_map,
     uint32 block_id,
     const double *scores,
     const bool *seen,
@@ -1474,6 +1483,7 @@ sae_update_topk_from_block(
         {
             sae_consider_topk_row(
                 payload,
+                visible_map,
                 top_rows,
                 top_count,
                 top_k,
@@ -1484,7 +1494,10 @@ sae_update_topk_from_block(
 }
 
 static SaeQueryResult
-sae_run_doc_bound_query(const SaePayload *payload, const SaeQueryRow *query)
+sae_run_doc_bound_query(
+    const SaePayload *payload,
+    const SaeQueryRow *query,
+    const SaeTidMap *visible_map)
 {
     SaeBlockBound *bounds = palloc0(
         (Size) payload->block_count * sizeof(*bounds));
@@ -1553,9 +1566,13 @@ sae_run_doc_bound_query(const SaePayload *payload, const SaeQueryRow *query)
         }
         result.trace.opened_blocks++;
         result.trace.opened_docs++;
-        result.trace.scored_docs++;
+        if (sae_doc_visible(visible_map, doc_ord))
+        {
+            result.trace.scored_docs++;
+        }
         sae_consider_topk_row(
             payload,
+            visible_map,
             top_rows,
             &top_count,
             payload->top_k,
@@ -1572,7 +1589,10 @@ sae_run_doc_bound_query(const SaePayload *payload, const SaeQueryRow *query)
 }
 
 static SaeQueryResult
-sae_run_query(const SaePayload *payload, const SaeQueryRow *query)
+sae_run_query(
+    const SaePayload *payload,
+    const SaeQueryRow *query,
+    const SaeTidMap *visible_map)
 {
     SaeBlockBound *bounds;
     SaeScoreRow *top_rows;
@@ -1589,7 +1609,7 @@ sae_run_query(const SaePayload *payload, const SaeQueryRow *query)
 
     if (payload->packed_generation && payload->micro_block_size == 1u)
     {
-        return sae_run_doc_bound_query(payload, query);
+        return sae_run_doc_bound_query(payload, query, visible_map);
     }
 
     bounds = palloc0((Size) payload->block_count * sizeof(*bounds));
@@ -1637,7 +1657,7 @@ sae_run_query(const SaePayload *payload, const SaeQueryRow *query)
             top_count,
             payload->top_k);
 
-        if (seen_count >= payload->top_k && bounds[i].upper_bound <= threshold)
+        if (top_count >= payload->top_k && bounds[i].upper_bound < threshold)
         {
             break;
         }
@@ -1658,6 +1678,7 @@ sae_run_query(const SaePayload *payload, const SaeQueryRow *query)
             &result.trace);
         sae_update_topk_from_block(
             payload,
+            visible_map,
             bounds[i].block_id,
             scores,
             seen,
@@ -2137,6 +2158,24 @@ sae_tid_for_doc_ord(const SaeTidMap *map, uint32 doc_ord, Datum *datum_out)
     return true;
 }
 
+static bool
+sae_doc_visible(const SaeTidMap *map, uint32 doc_ord)
+{
+    if (map == NULL || map->datums == NULL)
+    {
+        return true;
+    }
+    if (doc_ord >= (uint32) map->count)
+    {
+        return false;
+    }
+    if (map->nulls != NULL && map->nulls[doc_ord])
+    {
+        return false;
+    }
+    return true;
+}
+
 static void
 sae_emit_row(
     Tuplestorestate *tupstore,
@@ -2278,7 +2317,7 @@ psql_bm25s_sae_block_max_query(PG_FUNCTION_ARGS)
         {
             continue;
         }
-        result = sae_run_query(payload, query);
+        result = sae_run_query(payload, query, &tid_map);
         for (uint32 rank = 0; rank < result.row_count; rank++)
         {
             sae_emit_row(
@@ -2364,7 +2403,7 @@ psql_bm25s_sae_block_max_query_generation(PG_FUNCTION_ARGS)
     rsinfo->setResult = tupstore;
     rsinfo->setDesc = tupdesc;
 
-    result = sae_run_query(payload, &query);
+    result = sae_run_query(payload, &query, &tid_map);
     for (uint32 rank = 0; rank < result.row_count; rank++)
     {
         sae_emit_generation_row(
@@ -2460,7 +2499,7 @@ psql_bm25s_sae_block_max_query_generation_by_id(PG_FUNCTION_ARGS)
     rsinfo->setResult = tupstore;
     rsinfo->setDesc = tupdesc;
 
-    result = sae_run_query(payload, &query);
+    result = sae_run_query(payload, &query, &tid_map);
     for (uint32 rank = 0; rank < result.row_count; rank++)
     {
         sae_emit_generation_row(

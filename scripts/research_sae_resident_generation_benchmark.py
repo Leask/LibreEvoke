@@ -263,6 +263,7 @@ def run_dataset(
     exact_matches = 0
     query_times: list[float] = []
     traces: list[dict[str, Any]] = []
+    query_term_counts: list[float] = []
     for query_id, expected in summary['expected_doc_ords'].items():
         actual, diagnostics, elapsed = query_resident(
             conn,
@@ -284,6 +285,9 @@ def run_dataset(
         exact_matches += 1
         query_times.append(elapsed)
         traces.append(diagnostics)
+        query_term_counts.append(
+            float(len(summary['query_dimensions'].get(query_id, [])))
+        )
 
     def mean_trace(key: str) -> float:
         return mean([float(trace[key]) for trace in traces])
@@ -315,6 +319,7 @@ def run_dataset(
             'posting_slice_hits': mean_trace('posting_slice_hits'),
             'decoded_postings': mean_trace('decoded_postings'),
             'memory_bytes': mean_trace('memory_bytes'),
+            'query_terms': mean(query_term_counts),
         },
     }
 
@@ -327,8 +332,9 @@ def render_markdown(payload: dict[str, Any], output_path: Path) -> None:
         'table and queries them by id through the read-only index facade.',
         '',
         '| Dataset | Exact | PG mean query ms | Memory bytes | '
-        'Opened docs | Decoded postings | Binary steps |',
-        '| --- | ---: | ---: | ---: | ---: | ---: | ---: |',
+        'Payload bytes | Query terms | Block-entry visits | Opened docs | '
+        'Decoded postings |',
+        '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
     ]
     for dataset, result in payload['datasets'].items():
         timings = result['timings_seconds']
@@ -337,9 +343,11 @@ def render_markdown(payload: dict[str, Any], output_path: Path) -> None:
             f"| `{dataset}` | {result['exact_matches']}/{result['queries']} | "
             f"{timings['query_mean'] * 1000.0:.3f} | "
             f"{trace['memory_bytes']:.0f} | "
+            f"{result['payload']['bytes']} | "
+            f"{trace['query_terms']:.2f} | "
+            f"{trace['block_entry_visits']:.2f} | "
             f"{trace['opened_docs']:.2f} | "
-            f"{trace['decoded_postings']:.2f} | "
-            f"{trace['block_entry_binary_steps']:.2f} |"
+            f"{trace['decoded_postings']:.2f} |"
         )
     output_path.write_text('\n'.join(lines) + '\n', encoding='utf-8')
 

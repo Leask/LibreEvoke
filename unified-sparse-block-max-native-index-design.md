@@ -893,9 +893,49 @@ scripts/research_sae_bound_selectivity_sweep.py
 sae-block-max-phase40-readonly-index-surface-report.md
 ```
 
+Phase 4.4 validates the next bottleneck with deterministic 1x/2x/4x scaled
+resident profiles. The result is exact across all tested configurations and
+`opened_docs` remains near `top_k`, but `block_entry_visits` scales almost
+linearly with corpus size:
+
+| Dataset | Docs at 4x | Exact | Mean query ms | Visits/term | Opened docs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `scifact` | `8000` | `100/100` | `7.001` | `485.12` | `100.00` |
+| `scidocs` | `8000` | `100/100` | `6.918` | `457.45` | `100.00` |
+| `nfcorpus` | `8252` | `100/100` | `6.806` | `424.14` | `100.00` |
+| `arguana` | `8000` | `100/100` | `7.040` | `482.48` | `100.00` |
+| `fiqa` | `8000` | `100/100` | `6.770` | `413.80` | `100.00` |
+
+The read-only facade also now simulates MVCC continuation by treating NULL
+`doc_tids` entries as invisible documents. Top-k filling skips invisible docs
+and keeps traversing until the visible threshold is safe.
+
+The next Phase 4 step should add a read-only dimension-local skip directory
+over doc-bound entries:
+
+```text
+dimension range
+  -> high-DF super-block directory with max impact bounds
+     -> doc-bound entries
+        -> exact one-doc contribution
+```
+
+This keeps one-document entries as the exact scoring unit, while allowing
+high-frequency dimensions to skip groups whose maximum possible contribution
+cannot affect the visible top-k threshold. Do not start delta overlay or
+mutable maintenance until this read-only skip layer is measured.
+
+Implementation and diagnostics:
+
+```text
+scripts/research_sae_large_scale_entry_profile.py
+sae-block-max-phase44-entry-visitation-report.md
+```
+
 ### Phase 5: Mutable policy integration
 
-Only after the read-only surface and opened-doc selectivity are stable, add:
+Only after the read-only surface, opened-doc selectivity, and high-DF
+entry-visitation skip layer are stable, add:
 
 - delta records;
 - delete tombstones;
