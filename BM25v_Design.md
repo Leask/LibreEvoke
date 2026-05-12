@@ -2237,6 +2237,13 @@ certificate source.
   useful next design is therefore a conditional source scheduler, not another
   fixed multiplier: query telemetry should decide when the `0.5x` vector seed
   is safe and likely cheaper.
+- A first hand-tuned conditional half-vector gate was tested and rejected. It
+  selected the `0.5x` vector seed only for small field/term stream footprints,
+  passed exact/full-oracle smoke validation, but regressed the production-style
+  q0-q24 repeat-10 run on Quora5k, FiQA5k, and SciDocs5k. This means the next
+  source-scheduler step should not be another fixed threshold. Either the
+  scheduler needs a broader learned/query-telemetry classifier, or it should
+  pivot toward reducing candidate materialization directly.
 
 ## Open Questions
 

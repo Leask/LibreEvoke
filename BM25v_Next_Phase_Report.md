@@ -1627,3 +1627,16 @@ Next:
     step should be conditional: choose the smaller vector seed only when query
     telemetry predicts that the vector prefix is mostly redundant, instead of
     applying it unconditionally.
+52. Test and reject a first conditional half-vector gate. The prototype chose
+    the `0.5x` vector seed only for small stream-footprint queries
+    (`decoded_block_ref_count <= 500` and `decoded_stream_bytes <= 2700`) and
+    otherwise fell back to the current `source_aware_verify` behavior. It
+    passed a Quora500 q0-q4 exact/full-oracle smoke, but the production-style
+    q0-q24 repeat-10 run was worse than the current scheduler on all three
+    datasets: Quora5k `2.537ms -> 2.704ms` (`+6.6%`), FiQA5k
+    `2.413ms -> 2.649ms` (`+9.8%`), and SciDocs5k
+    `2.579ms -> 2.649ms` (`+2.7%`). The code path was removed rather than
+    exposing another weak scheduler option. The useful next direction is not a
+    hand-tuned one-threshold classifier; it should either learn from broader
+    per-query telemetry or move scheduler work toward reducing candidate
+    materialization directly.
