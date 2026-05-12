@@ -465,6 +465,208 @@ def leave_one_dataset_out(
     return folds
 
 
+def feature_names(rows: list[QueryRow], feature_group: str) -> list[str]:
+    names: set[str] = set()
+    for row in rows:
+        names.update(select_feature_group(row, feature_group))
+    return sorted(names)
+
+
+@dataclasses.dataclass(frozen=True)
+class FeatureScaler:
+    """Train-only feature centering, scaling, and missing-value fill."""
+
+    names: list[str]
+    fill: dict[str, float]
+    center: dict[str, float]
+    scale: dict[str, float]
+
+    @classmethod
+    def fit(
+        cls,
+        rows: list[QueryRow],
+        feature_group: str,
+        names: list[str],
+    ) -> FeatureScaler:
+        fill: dict[str, float] = {}
+        center: dict[str, float] = {}
+        scale: dict[str, float] = {}
+        for name in names:
+            values = [
+                select_feature_group(row, feature_group)[name]
+                for row in rows
+                if name in select_feature_group(row, feature_group)
+            ]
+            if values:
+                fill_value = float(statistics.median(values))
+                mean_value = float(statistics.fmean(values))
+                stdev_value = float(statistics.pstdev(values))
+            else:
+                fill_value = 0.0
+                mean_value = 0.0
+                stdev_value = 0.0
+            fill[name] = fill_value
+            center[name] = mean_value
+            scale[name] = stdev_value if stdev_value > 0.0 else 1.0
+        return cls(names=names, fill=fill, center=center, scale=scale)
+
+    def vector(self, row: QueryRow, feature_group: str) -> list[float]:
+        features = select_feature_group(row, feature_group)
+        result = [1.0]
+        for name in self.names:
+            value = features.get(name, self.fill[name])
+            result.append((value - self.center[name]) / self.scale[name])
+        return result
+
+
+def solve_linear_system(matrix: list[list[float]], rhs: list[float]) -> list[float]:
+    size = len(rhs)
+    augmented = [
+        [float(matrix[row][col]) for col in range(size)] + [float(rhs[row])]
+        for row in range(size)
+    ]
+    for col in range(size):
+        pivot = max(range(col, size), key=lambda row: abs(augmented[row][col]))
+        if abs(augmented[pivot][col]) < 1.0e-12:
+            continue
+        if pivot != col:
+            augmented[col], augmented[pivot] = augmented[pivot], augmented[col]
+        pivot_value = augmented[col][col]
+        for idx in range(col, size + 1):
+            augmented[col][idx] /= pivot_value
+        for row in range(size):
+            if row == col:
+                continue
+            factor = augmented[row][col]
+            if factor == 0.0:
+                continue
+            for idx in range(col, size + 1):
+                augmented[row][idx] -= factor * augmented[col][idx]
+    return [augmented[row][size] for row in range(size)]
+
+
+def train_ridge_delta_model(
+    train: list[QueryRow],
+    feature_group: str,
+    names: list[str],
+    ridge_lambda: float = 1.0,
+) -> tuple[FeatureScaler, list[float]]:
+    scaler = FeatureScaler.fit(train, feature_group, names)
+    dim = len(names) + 1
+    xtx = [[0.0 for _ in range(dim)] for _ in range(dim)]
+    xty = [0.0 for _ in range(dim)]
+    for row in train:
+        x = scaler.vector(row, feature_group)
+        y = row.candidate_ms - row.baseline_ms
+        for i in range(dim):
+            xty[i] += x[i] * y
+            for j in range(dim):
+                xtx[i][j] += x[i] * x[j]
+    for idx in range(1, dim):
+        xtx[idx][idx] += ridge_lambda
+    return scaler, solve_linear_system(xtx, xty)
+
+
+def dot(left: list[float], right: list[float]) -> float:
+    return sum(a * b for a, b in zip(left, right, strict=True))
+
+
+def learned_policy_summary(
+    rows: list[QueryRow],
+    name: str,
+    predicted_delta: list[float],
+) -> dict[str, Any]:
+    selected = [delta < 0.0 for delta in predicted_delta]
+    predicted = [
+        row.candidate_ms if is_selected else row.baseline_ms
+        for row, is_selected in zip(rows, selected, strict=True)
+    ]
+    result = policy_summary(rows, name, predicted, selected)
+    if predicted_delta:
+        result['predicted_delta_mean_ms'] = mean(predicted_delta)
+        result['predicted_delta_min_ms'] = min(predicted_delta)
+        result['predicted_delta_max_ms'] = max(predicted_delta)
+    return result
+
+
+def leave_one_dataset_out_ridge(
+    rows: list[QueryRow],
+    feature_group: str,
+) -> list[dict[str, Any]]:
+    datasets = sorted({row.dataset for row in rows})
+    names = feature_names(rows, feature_group)
+    folds: list[dict[str, Any]] = []
+    for dataset in datasets:
+        train = [row for row in rows if row.dataset != dataset]
+        test = [row for row in rows if row.dataset == dataset]
+        scaler, weights = train_ridge_delta_model(train, feature_group, names)
+        predicted_delta = [
+            dot(scaler.vector(row, feature_group), weights)
+            for row in test
+        ]
+        folds.append(
+            {
+                'held_out': dataset,
+                'feature_group': feature_group,
+                'feature_count': len(names),
+                'test': learned_policy_summary(
+                    test,
+                    'ridge_delta_predictor',
+                    predicted_delta,
+                ),
+            }
+        )
+    return folds
+
+
+def squared_distance(left: list[float], right: list[float]) -> float:
+    return sum((a - b) * (a - b) for a, b in zip(left, right, strict=True))
+
+
+def leave_one_dataset_out_knn(
+    rows: list[QueryRow],
+    feature_group: str,
+    k: int = 5,
+) -> list[dict[str, Any]]:
+    datasets = sorted({row.dataset for row in rows})
+    names = feature_names(rows, feature_group)
+    folds: list[dict[str, Any]] = []
+    for dataset in datasets:
+        train = [row for row in rows if row.dataset != dataset]
+        test = [row for row in rows if row.dataset == dataset]
+        scaler = FeatureScaler.fit(train, feature_group, names)
+        train_vectors = [
+            (
+                scaler.vector(row, feature_group),
+                row.candidate_ms - row.baseline_ms,
+            )
+            for row in train
+        ]
+        neighbor_count = min(k, len(train_vectors))
+        predicted_delta: list[float] = []
+        for row in test:
+            vector = scaler.vector(row, feature_group)
+            neighbors = sorted(
+                train_vectors,
+                key=lambda item: squared_distance(vector, item[0]),
+            )[:neighbor_count]
+            predicted_delta.append(mean([delta for _, delta in neighbors]))
+        folds.append(
+            {
+                'held_out': dataset,
+                'feature_group': feature_group,
+                'feature_count': len(names),
+                'neighbors': neighbor_count,
+                'test': learned_policy_summary(
+                    test,
+                    f'knn_{neighbor_count}_delta_predictor',
+                    predicted_delta,
+                ),
+            }
+        )
+    return folds
+
+
 def dataset_summaries(rows: list[QueryRow], candidate_name: str) -> list[Any]:
     result = []
     for dataset in sorted({row.dataset for row in rows}):
@@ -487,6 +689,10 @@ def analyze(rows: list[QueryRow], candidate_name: str) -> dict[str, Any]:
         feature_groups[group] = {
             'global_best_stump': best_rule(rows, group),
             'leave_one_dataset_out': leave_one_dataset_out(rows, group),
+            'learned_leave_one_dataset_out': {
+                'ridge_delta': leave_one_dataset_out_ridge(rows, group),
+                'knn_delta': leave_one_dataset_out_knn(rows, group),
+            },
         }
     return {
         'candidate_name': candidate_name,
@@ -517,6 +723,27 @@ def recommendation(
             'reason': (
                 'Pre-query leave-one-dataset-out rules improved every held-out '
                 'dataset without selecting regressing candidate queries.'
+            ),
+        }
+    learned_groups = feature_groups['prequery']['learned_leave_one_dataset_out']
+    learned_folds = (
+        learned_groups['ridge_delta'] +
+        learned_groups['knn_delta']
+    )
+    learned_improves_all = all(
+        fold['test']['delta_vs_baseline_ms'] < 0.0
+        for fold in learned_folds
+    )
+    learned_regresses_none = all(
+        fold['test']['candidate_regress_count'] == 0
+        for fold in learned_folds
+    )
+    if learned_improves_all and learned_regresses_none:
+        return {
+            'decision': 'prototype_learned_classifier',
+            'reason': (
+                'Pre-query learned models improved every held-out dataset '
+                'without selecting regressing candidate queries.'
             ),
         }
     oracle_delta = global_policies['oracle']['delta_vs_baseline_pct']
@@ -638,6 +865,24 @@ def render_report(payload: dict[str, Any]) -> str:
                 f'{test.get("candidate_win_count", 0)} | '
                 f'{test.get("candidate_regress_count", 0)} |'
             )
+        lines.extend(['', f'### {group_name} learned selectors', ''])
+        lines.extend([
+            '| Model | Held out | Test mean ms | Test delta | Selected | '
+            'Wins | Regressions |',
+            '| --- | --- | ---: | ---: | ---: | ---: | ---: |',
+        ])
+        learned = group['learned_leave_one_dataset_out']
+        for model_name, folds in learned.items():
+            for fold in folds:
+                test = fold['test']
+                lines.append(
+                    f'| {model_name} | {fold["held_out"]} | '
+                    f'{fmt_ms(test.get("mean_ms"))} | '
+                    f'{fmt_pct(test.get("delta_vs_baseline_pct"))} | '
+                    f'{test.get("candidate_selected", 0)} | '
+                    f'{test.get("candidate_win_count", 0)} | '
+                    f'{test.get("candidate_regress_count", 0)} |'
+                )
     rec = payload['recommendation']
     lines.extend([
         '',

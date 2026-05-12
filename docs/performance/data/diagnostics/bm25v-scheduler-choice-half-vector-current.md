@@ -33,6 +33,17 @@ The `prequery` feature group uses query metadata available before scheduler sele
 | quora5k | `stream_best_block_ref_count >= 1083` | 2.492 | -1.8% | 4 | 4 | 0 |
 | scidocs5k | `stream_best_block_ref_count <= 590` | 2.585 | +0.2% | 1 | 0 | 1 |
 
+### prequery learned selectors
+
+| Model | Held out | Test mean ms | Test delta | Selected | Wins | Regressions |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| ridge_delta | fiqa5k | 2.576 | +6.7% | 19 | 7 | 12 |
+| ridge_delta | quora5k | 2.303 | -9.2% | 18 | 13 | 5 |
+| ridge_delta | scidocs5k | 2.564 | -0.6% | 17 | 9 | 8 |
+| knn_delta | fiqa5k | 2.605 | +8.0% | 23 | 8 | 15 |
+| knn_delta | quora5k | 2.512 | -1.0% | 3 | 2 | 1 |
+| knn_delta | scidocs5k | 2.582 | +0.1% | 9 | 4 | 5 |
+
 ### diagnostic
 
 | Held out | Train rule | Test mean ms | Test delta | Selected | Wins | Regressions |
@@ -40,6 +51,17 @@ The `prequery` feature group uses query metadata available before scheduler sele
 | fiqa5k | `baseline_stream_decoded_bytes <= 8069` | 2.626 | +8.8% | 21 | 7 | 14 |
 | quora5k | `baseline_exact_score_evaluations <= 11` | 2.485 | -2.1% | 3 | 3 | 0 |
 | scidocs5k | `baseline_bound_skipped_rows >= 7` | 2.551 | -1.1% | 24 | 12 | 12 |
+
+### diagnostic learned selectors
+
+| Model | Held out | Test mean ms | Test delta | Selected | Wins | Regressions |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| ridge_delta | fiqa5k | 2.566 | +6.3% | 20 | 7 | 13 |
+| ridge_delta | quora5k | 2.494 | -1.7% | 4 | 3 | 1 |
+| ridge_delta | scidocs5k | 2.562 | -0.7% | 25 | 12 | 13 |
+| knn_delta | fiqa5k | 2.566 | +6.3% | 20 | 7 | 13 |
+| knn_delta | quora5k | 2.406 | -5.2% | 7 | 6 | 1 |
+| knn_delta | scidocs5k | 2.525 | -2.1% | 16 | 8 | 8 |
 
 ## Recommendation
 

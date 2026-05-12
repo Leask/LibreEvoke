@@ -2246,13 +2246,14 @@ certificate source.
   pivot toward reducing candidate materialization directly.
 - The first offline learned-selector check reinforces that caution. A
   reusable analyzer now compares paired per-query scheduler outputs and tests
-  simple leave-one-dataset-out telemetry rules before any hot-path change. The
-  current Quora5k/FiQA5k/SciDocs5k repeat-10 evidence shows real oracle
-  headroom (`2.510ms` baseline mean versus `2.189ms` per-query oracle), but
-  simple pre-query stumps do not generalize safely across datasets. This keeps
-  learned scheduling in the "needs broader telemetry" bucket and makes
-  candidate-materialization reduction the cleaner near-term implementation
-  target.
+  simple leave-one-dataset-out telemetry rules, ridge delta predictors, and
+  kNN delta predictors before any hot-path change. The current
+  Quora5k/FiQA5k/SciDocs5k repeat-10 evidence shows real oracle headroom
+  (`2.510ms` baseline mean versus `2.189ms` per-query oracle), but neither
+  one-threshold rules nor these small learned probes generalize safely across
+  datasets. This keeps learned scheduling in the "needs broader telemetry"
+  bucket and makes candidate-materialization reduction the cleaner near-term
+  implementation target.
 - The first candidate-materialization reduction removes the temporary
   source-union `rows[]` array from the C hot path. The probe now de-duplicates
   source rows and scores accepted rows in source order, using the `doc_id`

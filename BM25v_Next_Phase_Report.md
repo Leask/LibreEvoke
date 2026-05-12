@@ -1655,11 +1655,15 @@ Next:
     SciDocs holdout was slightly worse than baseline. The tracked analyzer
     output is
     `docs/performance/data/diagnostics/bm25v-scheduler-choice-half-vector-current.json`
-    with the readable report beside it. The current decision is therefore not
-    to add another fixed-threshold scheduler branch. Either collect broader
-    query telemetry before trying a learned selector, or more directly reduce
-    candidate materialization so the scheduler has less full-row work to
-    choose between.
+    with the readable report beside it. The analyzer now also checks offline
+    ridge and kNN delta predictors under the same leave-one-dataset-out split.
+    These learned probes did not clear the bar either: pre-query ridge still
+    regressed FiQA by `+6.7%` and selected `12` regressing FiQA queries, while
+    pre-query kNN regressed FiQA by `+8.0%` and SciDocs by `+0.1%`. The current
+    decision is therefore not to add another scheduler branch from this small
+    telemetry set. Either collect broader query telemetry first, or more
+    directly reduce candidate materialization so the scheduler has less
+    full-row work to choose between.
 54. Reduce source-union candidate materialization on the hot path. The
     source-union probe no longer builds a separate `rows[]` array and then
     performs a second scoring pass. It now de-duplicates source rows, scores
