@@ -174,6 +174,10 @@ PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_source_union_overlay);
     1.0f
 #define PSQL_BM25S_BM25V_SOURCE_UNION_SOURCE_AWARE_HALF_VECTOR_MULTIPLIER \
     0.5f
+#define PSQL_BM25S_BM25V_SOURCE_UNION_DOC_ID_FULL_READ_MAX_BYTES \
+    UINT64_C(262144)
+#define PSQL_BM25S_BM25V_SOURCE_UNION_DOC_ID_CACHE_BLOCK_ROWS \
+    UINT64_C(4096)
 #define PSQL_BM25S_BM25V_ROW_UPPER_PREFETCH_BATCH UINT64_C(64)
 #define PSQL_BM25S_BM25V_ROW_UPPER_PREFETCH_MAX_SPAN_FACTOR UINT64_C(4)
 #define PSQL_BM25S_BM25V_FIELD_TERM_COMPACT_OPTION_COUNT 4
@@ -537,6 +541,20 @@ typedef struct psql_bm25s_bm25v_source_order_item
     uint64_t doc_id;
     float value;
 } psql_bm25s_bm25v_source_order_item;
+
+typedef struct psql_bm25s_bm25v_doc_id_reader
+{
+    Relation indexRelation;
+    const psql_bm25s_bm25v_index_directory_page *directory;
+    uint64_t doc_ids_offset;
+    uint64_t record_count;
+    uint8_t *full_doc_ids;
+    uint64_t full_doc_id_bytes;
+    uint8_t *block_doc_ids;
+    uint64_t block_start;
+    uint64_t block_count;
+    uint64_t block_rows;
+} psql_bm25s_bm25v_doc_id_reader;
 
 typedef struct psql_bm25s_bm25v_source_scan_range
 {
@@ -3815,6 +3833,143 @@ psql_bm25s_bm25v_read_index_range_alloc(
         dest
     );
     return dest;
+}
+
+static void
+psql_bm25s_bm25v_doc_id_reader_init(
+    psql_bm25s_bm25v_doc_id_reader *reader,
+    Relation indexRelation,
+    const psql_bm25s_bm25v_index_directory_page *directory,
+    uint64_t doc_ids_offset,
+    uint64_t record_count
+)
+{
+    uint64_t doc_id_bytes;
+    uint64_t block_bytes;
+
+    memset(reader, 0, sizeof(*reader));
+    reader->indexRelation = indexRelation;
+    reader->directory = directory;
+    reader->doc_ids_offset = doc_ids_offset;
+    reader->record_count = record_count;
+    reader->block_start = UINT64_MAX;
+    reader->block_rows = PSQL_BM25S_BM25V_SOURCE_UNION_DOC_ID_CACHE_BLOCK_ROWS;
+
+    if (!psql_bm25s_bm25v_mul_u64(
+            record_count,
+            sizeof(uint64_t),
+            &doc_id_bytes))
+    {
+        ereport(ERROR, (errmsg("BM25v doc_id section overflows")));
+    }
+    if (doc_id_bytes <=
+        PSQL_BM25S_BM25V_SOURCE_UNION_DOC_ID_FULL_READ_MAX_BYTES)
+    {
+        reader->full_doc_ids = psql_bm25s_bm25v_read_index_range_alloc(
+            indexRelation,
+            directory,
+            doc_ids_offset,
+            doc_id_bytes,
+            "BM25v source-union doc ids"
+        );
+        reader->full_doc_id_bytes = doc_id_bytes;
+        return;
+    }
+    if (reader->block_rows > record_count)
+    {
+        reader->block_rows = record_count;
+    }
+    if (!psql_bm25s_bm25v_mul_u64(
+            reader->block_rows,
+            sizeof(uint64_t),
+            &block_bytes))
+    {
+        ereport(ERROR, (errmsg("BM25v doc_id cache block overflows")));
+    }
+    reader->block_doc_ids = palloc(psql_bm25s_bm25v_alloc_size(
+        block_bytes,
+        "BM25v source-union doc_id cache block"
+    ));
+}
+
+static inline uint64_t
+psql_bm25s_bm25v_doc_id_reader_get(
+    psql_bm25s_bm25v_doc_id_reader *reader,
+    uint64_t row
+)
+{
+    if (row >= reader->record_count)
+    {
+        ereport(ERROR, (errmsg("BM25v doc_id row is out of range")));
+    }
+    if (reader->full_doc_ids != NULL)
+    {
+        return psql_bm25s_bm25v_read_u64_le(
+            reader->full_doc_ids + row * sizeof(uint64_t)
+        );
+    }
+    if (reader->block_doc_ids == NULL)
+    {
+        ereport(ERROR, (errmsg("BM25v doc_id reader is not initialized")));
+    }
+    if (reader->block_start == UINT64_MAX ||
+        row < reader->block_start ||
+        row >= reader->block_start + reader->block_count)
+    {
+        uint64_t block_start = (row / reader->block_rows) *
+            reader->block_rows;
+        uint64_t block_count = Min(
+            reader->block_rows,
+            reader->record_count - block_start
+        );
+        uint64_t block_offset;
+        uint64_t block_bytes;
+
+        if (!psql_bm25s_bm25v_mul_u64(
+                block_start,
+                sizeof(uint64_t),
+                &block_offset) ||
+            !psql_bm25s_bm25v_add_u64(
+                reader->doc_ids_offset,
+                block_offset,
+                &block_offset) ||
+            !psql_bm25s_bm25v_mul_u64(
+                block_count,
+                sizeof(uint64_t),
+                &block_bytes))
+        {
+            ereport(ERROR, (errmsg("BM25v doc_id cache range overflows")));
+        }
+        psql_bm25s_bm25v_read_index_range(
+            reader->indexRelation,
+            reader->directory,
+            block_offset,
+            block_bytes,
+            reader->block_doc_ids
+        );
+        reader->block_start = block_start;
+        reader->block_count = block_count;
+    }
+    return psql_bm25s_bm25v_read_u64_le(
+        reader->block_doc_ids + (row - reader->block_start) * sizeof(uint64_t)
+    );
+}
+
+static void
+psql_bm25s_bm25v_doc_id_reader_finish(
+    psql_bm25s_bm25v_doc_id_reader *reader
+)
+{
+    if (reader->full_doc_ids != NULL)
+    {
+        pfree(reader->full_doc_ids);
+        reader->full_doc_ids = NULL;
+    }
+    if (reader->block_doc_ids != NULL)
+    {
+        pfree(reader->block_doc_ids);
+        reader->block_doc_ids = NULL;
+    }
 }
 
 static bool
@@ -9036,7 +9191,7 @@ psql_bm25s_bm25v_build_vector_pq_order(
     const float *query,
     char **query_labels,
     int query_label_count,
-    const uint8_t *doc_ids,
+    psql_bm25s_bm25v_doc_id_reader *doc_ids,
     uint64_t max_items,
     uint64_t *source_count_out,
     uint64_t *count_out,
@@ -9144,9 +9299,8 @@ psql_bm25s_bm25v_build_vector_pq_order(
                     (size_t) order_limit,
                     (psql_bm25s_bm25v_source_order_item) {
                         .row = row,
-                        .doc_id = psql_bm25s_bm25v_read_u64_le(
-                            doc_ids + row * sizeof(uint64_t)
-                        ),
+                        .doc_id =
+                            psql_bm25s_bm25v_doc_id_reader_get(doc_ids, row),
                         .value = squared_distance,
                     },
                     true
@@ -9172,9 +9326,8 @@ psql_bm25s_bm25v_build_vector_pq_order(
                 (size_t) order_limit,
                 (psql_bm25s_bm25v_source_order_item) {
                     .row = row,
-                    .doc_id = psql_bm25s_bm25v_read_u64_le(
-                        doc_ids + row * sizeof(uint64_t)
-                    ),
+                    .doc_id =
+                        psql_bm25s_bm25v_doc_id_reader_get(doc_ids, row),
                     .value = squared_distance,
                 },
                 true
@@ -13505,7 +13658,7 @@ psql_bm25s_bm25v_score_source_lookup(
 static psql_bm25s_bm25v_source_order_item *
 psql_bm25s_bm25v_build_exact_vector_source_order(
     psql_bm25s_bm25v_score_source *source,
-    const uint8_t *doc_ids,
+    psql_bm25s_bm25v_doc_id_reader *doc_ids,
     uint64_t max_items,
     uint64_t *source_count_out,
     uint64_t *count_out
@@ -13631,9 +13784,8 @@ psql_bm25s_bm25v_build_exact_vector_source_order(
                 (size_t) order_limit,
                 (psql_bm25s_bm25v_source_order_item) {
                     .row = row,
-                    .doc_id = psql_bm25s_bm25v_read_u64_le(
-                        doc_ids + row * sizeof(uint64_t)
-                    ),
+                    .doc_id =
+                        psql_bm25s_bm25v_doc_id_reader_get(doc_ids, row),
                     .value = score,
                 },
                 false
@@ -13655,7 +13807,7 @@ psql_bm25s_bm25v_build_exact_vector_source_order(
 static psql_bm25s_bm25v_source_order_item *
 psql_bm25s_bm25v_build_bm25_source_order_sparse(
     psql_bm25s_bm25v_score_source *source,
-    const uint8_t *doc_ids,
+    psql_bm25s_bm25v_doc_id_reader *doc_ids,
     uint64_t max_items,
     uint64_t *source_count_out,
     uint64_t *count_out
@@ -13712,9 +13864,7 @@ psql_bm25s_bm25v_build_bm25_source_order_sparse(
 
             items[item_count++] = (psql_bm25s_bm25v_source_order_item) {
                 .row = row,
-                .doc_id = psql_bm25s_bm25v_read_u64_le(
-                    doc_ids + row * sizeof(uint64_t)
-                ),
+                .doc_id = psql_bm25s_bm25v_doc_id_reader_get(doc_ids, row),
                 .value = query->field_weight * query->scores[posting],
             };
         }
@@ -13792,7 +13942,7 @@ psql_bm25s_bm25v_build_bm25_source_order_sparse(
 static psql_bm25s_bm25v_source_order_item *
 psql_bm25s_bm25v_build_bm25_source_order(
     psql_bm25s_bm25v_score_source *source,
-    const uint8_t *doc_ids,
+    psql_bm25s_bm25v_doc_id_reader *doc_ids,
     uint64_t max_items,
     uint64_t *source_count_out,
     uint64_t *count_out
@@ -13870,9 +14020,8 @@ psql_bm25s_bm25v_build_bm25_source_order(
                 (size_t) order_limit,
                 (psql_bm25s_bm25v_source_order_item) {
                     .row = row,
-                    .doc_id = psql_bm25s_bm25v_read_u64_le(
-                        doc_ids + row * sizeof(uint64_t)
-                    ),
+                    .doc_id =
+                        psql_bm25s_bm25v_doc_id_reader_get(doc_ids, row),
                     .value = source->lexical_row_dense_scores[row],
                 },
                 false
@@ -13892,7 +14041,7 @@ psql_bm25s_bm25v_build_bm25_source_order(
 static void
 psql_bm25s_bm25v_ensure_bm25_source_order_prefix(
     psql_bm25s_bm25v_score_source *source,
-    const uint8_t *doc_ids,
+    psql_bm25s_bm25v_doc_id_reader *doc_ids,
     uint64_t required_prefix,
     psql_bm25s_bm25v_source_order_item **bm25_order,
     uint64_t *bm25_source_count,
@@ -14676,7 +14825,6 @@ psql_bm25s_bm25v_source_union_probe_run_counts(
     const psql_bm25s_bm25v_source_order_item *bm25_order,
     uint64_t bm25_count,
     psql_bm25s_bm25v_score_source *score_source,
-    const uint8_t *doc_ids,
     uint8_t *seen,
     psql_bm25s_bm25v_score_cache *score_cache,
     uint64_t *score_evaluations,
@@ -14694,7 +14842,6 @@ psql_bm25s_bm25v_source_union_probe_run_counts(
     size_t topk_count = 0;
     size_t k_size = (size_t) k;
 
-    (void) doc_ids;
     if (k <= 0)
     {
         ereport(ERROR, (errmsg("k must be positive")));
@@ -14817,7 +14964,6 @@ psql_bm25s_bm25v_source_union_probe_run(
     const psql_bm25s_bm25v_source_order_item *bm25_order,
     uint64_t bm25_source_count,
     psql_bm25s_bm25v_score_source *score_source,
-    const uint8_t *doc_ids,
     uint8_t *seen,
     psql_bm25s_bm25v_score_cache *score_cache,
     uint64_t *score_evaluations,
@@ -14843,7 +14989,6 @@ psql_bm25s_bm25v_source_union_probe_run(
             bm25_source_count
         ),
         score_source,
-        doc_ids,
         seen,
         score_cache,
         score_evaluations,
@@ -19039,7 +19184,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
     psql_bm25s_bm25v_row_upper_prefetch_stats vector_upper_prefetch_stats =
         {0};
     psql_bm25s_bm25v_field_term_block_stream_stats block_stream_stats = {0};
-    uint8_t *doc_ids;
+    psql_bm25s_bm25v_doc_id_reader doc_ids;
     uint8_t *seen;
     psql_bm25s_bm25v_score_cache score_cache = {0};
     float *query;
@@ -19050,7 +19195,6 @@ psql_bm25s_bm25v_index_query_source_union_result(
     int query_term_count = 0;
     int field_count = 0;
     int query_label_count = 0;
-    uint64_t doc_id_bytes;
     uint64_t seen_bytes;
     uint64_t vector_source_count = 0;
     uint64_t vector_order_count = 0;
@@ -19252,21 +19396,17 @@ psql_bm25s_bm25v_index_query_source_union_result(
     }
     if (!psql_bm25s_bm25v_mul_u64(
             segment.base_records,
-            sizeof(uint64_t),
-            &doc_id_bytes) ||
-        !psql_bm25s_bm25v_mul_u64(
-            segment.base_records,
             sizeof(uint8_t),
             &seen_bytes))
     {
         ereport(ERROR, (errmsg("BM25v source-union workspace overflows")));
     }
-    doc_ids = psql_bm25s_bm25v_read_index_range_alloc(
+    psql_bm25s_bm25v_doc_id_reader_init(
+        &doc_ids,
         indexRelation,
         &directory,
         segment.doc_ids_offset,
-        doc_id_bytes,
-        "BM25v source-union doc ids"
+        segment.base_records
     );
     seen = palloc0(psql_bm25s_bm25v_alloc_size(
         seen_bytes,
@@ -19626,7 +19766,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
             vector_order =
                 psql_bm25s_bm25v_build_exact_vector_source_order(
                     &score_source,
-                    doc_ids,
+                    &doc_ids,
                     vector_materialized_source_prefix,
                     &vector_source_count,
                     &vector_order_count
@@ -19644,7 +19784,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
                 query,
                 query_labels,
                 query_label_count,
-                doc_ids,
+                &doc_ids,
                 vector_materialized_source_prefix,
                 &vector_source_count,
                 &vector_order_count,
@@ -19664,7 +19804,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
         }
         bm25_order = psql_bm25s_bm25v_build_bm25_source_order(
             &score_source,
-            doc_ids,
+            &doc_ids,
             bm25_materialized_source_prefix,
             &bm25_source_count,
             &bm25_order_count
@@ -19684,7 +19824,6 @@ psql_bm25s_bm25v_index_query_source_union_result(
         bm25_order,
         bm25_order_count,
         &score_source,
-        doc_ids,
         seen,
         &score_cache,
         &score_evaluations,
@@ -19728,7 +19867,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
                 query,
                 query_labels,
                 query_label_count,
-                doc_ids,
+                &doc_ids,
                 required_prefix,
                 &vector_source_count,
                 &vector_order_count,
@@ -19774,7 +19913,6 @@ psql_bm25s_bm25v_index_query_source_union_result(
                 bm25_order,
                 final_probe->bm25_candidate_count,
                 &score_source,
-                doc_ids,
                 seen,
                 &score_cache,
                 &score_evaluations,
@@ -19814,7 +19952,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
 
                 psql_bm25s_bm25v_ensure_bm25_source_order_prefix(
                     &score_source,
-                    doc_ids,
+                    &doc_ids,
                     required_bm25_prefix,
                     &bm25_order,
                     &bm25_source_count,
@@ -19871,7 +20009,6 @@ psql_bm25s_bm25v_index_query_source_union_result(
                     bm25_order,
                     final_probe->bm25_candidate_count,
                     &score_source,
-                    doc_ids,
                     seen,
                     &score_cache,
                     &score_evaluations,
@@ -19921,7 +20058,6 @@ psql_bm25s_bm25v_index_query_source_union_result(
                             bm25_order,
                             final_probe->bm25_candidate_count,
                             &score_source,
-                            doc_ids,
                             seen,
                             &score_cache,
                             &score_evaluations,
@@ -19960,7 +20096,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
 
                         psql_bm25s_bm25v_ensure_bm25_source_order_prefix(
                             &score_source,
-                            doc_ids,
+                            &doc_ids,
                             required_bm25_prefix,
                             &bm25_order,
                             &bm25_source_count,
@@ -20097,7 +20233,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
 
                     psql_bm25s_bm25v_ensure_bm25_source_order_prefix(
                         &score_source,
-                        doc_ids,
+                        &doc_ids,
                         promoted_bm25_prefix,
                         &bm25_order,
                         &bm25_source_count,
@@ -20120,7 +20256,6 @@ psql_bm25s_bm25v_index_query_source_union_result(
                             bm25_order,
                             promoted_bm25_prefix,
                             &score_source,
-                            doc_ids,
                             seen,
                             &score_cache,
                             &score_evaluations,
@@ -20140,7 +20275,6 @@ psql_bm25s_bm25v_index_query_source_union_result(
                             bm25_order,
                             promoted_bm25_prefix,
                             &score_source,
-                            doc_ids,
                             seen,
                             &score_cache,
                             &score_evaluations,
@@ -20179,7 +20313,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
 
                         psql_bm25s_bm25v_ensure_bm25_source_order_prefix(
                             &score_source,
-                            doc_ids,
+                            &doc_ids,
                             required_bm25_prefix,
                             &bm25_order,
                             &bm25_source_count,
@@ -20280,7 +20414,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
 
                             psql_bm25s_bm25v_ensure_bm25_source_order_prefix(
                                 &score_source,
-                                doc_ids,
+                                &doc_ids,
                                 ladder_bm25_prefix,
                                 &bm25_order,
                                 &bm25_source_count,
@@ -20304,7 +20438,6 @@ psql_bm25s_bm25v_index_query_source_union_result(
                                     bm25_order,
                                     ladder_bm25_prefix,
                                     &score_source,
-                                    doc_ids,
                                     seen,
                                     &score_cache,
                                     &score_evaluations,
@@ -20326,7 +20459,6 @@ psql_bm25s_bm25v_index_query_source_union_result(
                                     bm25_order,
                                     ladder_bm25_prefix,
                                     &score_source,
-                                    doc_ids,
                                     seen,
                                     &score_cache,
                                     &score_evaluations,
@@ -20367,7 +20499,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
 
                                 psql_bm25s_bm25v_ensure_bm25_source_order_prefix(
                                     &score_source,
-                                    doc_ids,
+                                    &doc_ids,
                                     required_bm25_prefix,
                                     &bm25_order,
                                     &bm25_source_count,
@@ -20563,7 +20695,6 @@ psql_bm25s_bm25v_index_query_source_union_result(
                 bm25_order,
                 bm25_order_count,
                 &score_source,
-                doc_ids,
                 seen,
                 &score_cache,
                 &score_evaluations,
@@ -20607,7 +20738,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
                     vector_order =
                         psql_bm25s_bm25v_build_exact_vector_source_order(
                             &score_source,
-                            doc_ids,
+                            &doc_ids,
                             required_prefix,
                             &vector_source_count,
                             &vector_order_count
@@ -20625,7 +20756,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
                         query,
                         query_labels,
                         query_label_count,
-                        doc_ids,
+                        &doc_ids,
                         required_prefix,
                         &vector_source_count,
                         &vector_order_count,
@@ -20644,7 +20775,6 @@ psql_bm25s_bm25v_index_query_source_union_result(
                 bm25_order,
                 bm25_order_count,
                 &score_source,
-                doc_ids,
                 seen,
                 &score_cache,
                 &score_evaluations,
@@ -20675,7 +20805,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
             {
                 psql_bm25s_bm25v_ensure_bm25_source_order_prefix(
                     &score_source,
-                    doc_ids,
+                    &doc_ids,
                     required_prefix,
                     &bm25_order,
                     &bm25_source_count,
@@ -20730,7 +20860,6 @@ psql_bm25s_bm25v_index_query_source_union_result(
                     bm25_order,
                     bm25_order_count,
                     &score_source,
-                    doc_ids,
                     seen,
                     &score_cache,
                     &score_evaluations,
@@ -20970,7 +21099,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
         pfree(bm25_order);
     }
     pfree(seen);
-    pfree(doc_ids);
+    psql_bm25s_bm25v_doc_id_reader_finish(&doc_ids);
     psql_bm25s_bm25v_score_cache_finish(&score_cache);
     psql_bm25s_bm25v_row_float_cache_finish(&vector_upper_cache);
     psql_bm25s_bm25v_score_source_finish(&score_source);

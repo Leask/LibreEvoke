@@ -1725,3 +1725,19 @@ Next:
     code change was reverted. The remaining `doc_id` cost should be solved by
     physical layout, for example storing `doc_id` directly in source-order or
     active-gather sections, not by adding more per-row hot-loop prefilters.
+59. Add a bounded lazy `doc_id` reader for source-union builders. The accepted
+    implementation preserves the small-segment fast path by reading the full
+    `doc_ids` section when it is at most `256KiB`, and switches larger
+    generations to a single `4096`-row cache block. This bounds source-union
+    `doc_id` workspace without changing the current source-order comparators or
+    public diagnostic schema. A first non-inline accessor regressed the
+    Quora5k q0-q24 repeat-10 no-split run to `2.544ms` with the same exact
+    profile, so it was rejected. The final inline accessor/no-counter version
+    keeps the same `15.08` exact score evaluations, `18.2` bound-checked rows,
+    and `15.4` bound-skipped rows, and measured `2.1605ms` against the saved
+    O(1) score-cache baseline of `2.1687ms`. A synthetic 50k vector-only
+    source-union run, whose `doc_ids` section is above the lazy threshold,
+    completed successfully with `5.111ms` source-union mean latency and
+    `40` exact score evaluations. This is a transitional workspace guard; the
+    cleaner long-term fix is still to carry `doc_id` directly in physical
+    source-order or active-gather sections.

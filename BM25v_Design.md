@@ -2295,6 +2295,15 @@ certificate source.
   the same score-evaluation profile. The better direction is a physical
   source-order layout that carries `doc_id` with source candidates, not extra
   per-row checks in the current hot loops.
+- Source-union `doc_id` reads now use a bounded lazy reader as a transitional
+  workspace guard. Small generations still read the full `doc_ids` section in
+  one contiguous buffer, while generations above `256KiB` use one `4096`-row
+  cache block. The accepted inline path keeps Quora5k q0-q24 repeat-10
+  no-split performance at `2.1605ms` versus the saved `2.1687ms` baseline and
+  validates a 50k synthetic vector-only source-union run above the lazy
+  threshold. This does not replace the preferred physical-layout direction:
+  future source-order or active-gather sections should store `doc_id` beside the
+  source candidate so the reader does not need a separate doc-id section lookup.
 
 ## Open Questions
 
