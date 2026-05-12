@@ -68,6 +68,42 @@ def run_query(
     return [int(row[0]) for row in rows]
 
 
+def assert_packed_diagnostics(
+    conn: psycopg.Connection,
+    schema: str,
+    query_id: str,
+    summary: dict,
+) -> None:
+    dims, weights = query_dims(summary, query_id)
+    rows = conn.execute(
+        sql.SQL(
+            """
+            SELECT
+                r.block_entry_binary_steps,
+                r.memory_bytes,
+                r.decoded_postings
+            FROM sae_generations AS g,
+                 {}.psql_bm25s_sae_block_max_query_generation(
+                     g.generation,
+                     %s::int4[],
+                     %s::real[],
+                     %s::int4,
+                     NULL::tid[]
+                 ) AS r
+            WHERE g.generation_id = 'packed-smoke'
+            ORDER BY r.rank
+            """
+        ).format(sql.Identifier(schema)),
+        (dims, weights, int(summary['top_k'])),
+    ).fetchall()
+    if not rows:
+        raise AssertionError('expected packed diagnostic rows')
+    if any(int(row[0]) != 0 for row in rows):
+        raise AssertionError(f'expected query-plan lookup path: {rows}')
+    if any(int(row[1]) <= 0 or int(row[2]) <= 0 for row in rows):
+        raise AssertionError(f'expected populated diagnostics: {rows}')
+
+
 def run_smoke(
     base: Path,
     repo_root: Path,
@@ -147,6 +183,12 @@ def run_smoke(
                     f'packed generation mismatch for {query_id}: '
                     f'expected={expected} actual={actual}'
                 )
+        assert_packed_diagnostics(
+            conn,
+            args.schema,
+            next(iter(summary['expected_doc_ords'])),
+            summary,
+        )
         assert_tid_mapping(conn, args.schema, summary)
 
     print('packed PostgreSQL SAE generation smoke passed')

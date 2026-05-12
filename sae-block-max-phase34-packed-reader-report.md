@@ -58,11 +58,11 @@ The benchmark used `/tmp/psql_bm25s_sae_quality_matrix`, run `sae_8192_64`, `top
 
 | Dataset | Docs | Queries | Exact | Generation bytes/posting | Payload bytes/posting | C seconds | Opened docs | Scored docs |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `scifact` | 2000 | 100 | 100/100 | 8.089 | 9.125 | 0.241447 | 504.34 | 501.78 |
-| `scidocs` | 2000 | 100 | 100/100 | 8.132 | 9.197 | 0.039263 | 476.10 | 472.91 |
-| `nfcorpus` | 2063 | 100 | 100/100 | 8.023 | 9.031 | 0.036305 | 447.83 | 443.90 |
-| `arguana` | 2000 | 100 | 100/100 | 8.006 | 9.064 | 0.035891 | 379.36 | 376.57 |
-| `fiqa` | 2000 | 100 | 100/100 | 8.147 | 9.184 | 0.036419 | 405.84 | 400.77 |
+| `scifact` | 2000 | 100 | 100/100 | 8.089 | 9.125 | 0.186282 | 504.34 | 501.78 |
+| `scidocs` | 2000 | 100 | 100/100 | 8.132 | 9.197 | 0.036792 | 476.10 | 472.91 |
+| `nfcorpus` | 2063 | 100 | 100/100 | 8.023 | 9.031 | 0.036274 | 447.83 | 443.90 |
+| `arguana` | 2000 | 100 | 100/100 | 8.006 | 9.064 | 0.035073 | 379.36 | 376.57 |
+| `fiqa` | 2000 | 100 | 100/100 | 8.147 | 9.184 | 0.034754 | 405.84 | 400.77 |
 
 Lookup diagnostics:
 
@@ -89,10 +89,10 @@ The remaining bottleneck is not correctness or on-disk generation size. It is qu
 - opened-doc ratios are still governed by the representation/layout problem;
 - per-opened-block binary lookup is removable; the standalone packed reader now proves this by reducing binary lookup steps to zero with a per-block query plan.
 
-## Next Step
+## Follow-Up
 
-Phase 3.5 should port the per-block query plan into the PostgreSQL generation path and then attack resident-memory expansion:
+Phase 3.5 has now ported the per-block query plan into the PostgreSQL generation path and reduced packed resident decode memory by avoiding full posting-row expansion. See:
 
-1. Reuse matched entry references in `src/psql_bm25s_sae_blockmax.c` so PostgreSQL diagnostics also report near-zero binary lookup work.
-2. Keep `SBMXM001` as the compact generation input and preserve exact parity against the standalone reader.
-3. Move the decoded resident layout closer to the packed generation bytes instead of expanding to full posting rows.
+```text
+sae-block-max-phase35-pg-query-plan-report.md
+```

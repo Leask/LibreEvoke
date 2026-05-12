@@ -740,8 +740,9 @@ The current packed reader deliberately decodes into a normal in-memory
 block-entry table. This validates the disk/shared-generation shape but does
 not yet solve the resident-memory shape.
 
-The first Phase 3.5 traversal improvement is also implemented in the
-standalone packed reader. It builds a per-query opened-block plan:
+The first Phase 3.5 traversal improvement is implemented in both the
+standalone packed reader and the PostgreSQL generation path. It builds a
+per-query opened-block plan:
 
 ```text
 while building block bounds:
@@ -750,10 +751,27 @@ when opening a block:
     score the already collected entry references
 ```
 
-This preserves exactness while reducing standalone reader binary lookup steps
-to zero on the five benchmark slices. The next implementation step is to port
-the same per-block query plan into the PostgreSQL generation path, then
-compress the resident decode closer to the packed generation bytes.
+This preserves exactness while reducing binary lookup steps to zero on the
+standalone benchmark and the packed PostgreSQL smoke test.
+
+Phase 3.5 also stops expanding packed generations into full posting rows:
+
+```text
+SBMXM001 resident decode:
+    SaeBlockEntry[]
+    packed_entry_masks[]
+    packed_impacts[]
+```
+
+The implementation and diagnostic are recorded in:
+
+```text
+sae-block-max-phase35-pg-query-plan-report.md
+```
+
+The next memory step is to compress the resident block-entry state itself so
+the PostgreSQL resident generation approaches the packed on-disk shape more
+closely.
 
 ### Phase 4: Mutable policy integration
 
