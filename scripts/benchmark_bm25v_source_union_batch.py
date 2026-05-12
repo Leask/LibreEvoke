@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import heapq
 import json
 import math
 import platform
@@ -383,6 +384,12 @@ class SourceUnionSqlBatchContext:
 
 
 @dataclass(frozen=True)
+class SourceUnionQueryArtifacts:
+    bm25_upper_by_row: list[float]
+    expected_doc_ids: tuple[int, ...]
+
+
+@dataclass(frozen=True)
 class FixtureState:
     documents: list[oracle.Document]
     queries: list[oracle.QuerySpec]
@@ -613,15 +620,69 @@ def fused_row_scores_from_cache(
     return row_scores, bm25_upper_by_row, ranked
 
 
-def source_union_fused_payload_from_cache(
+def query_artifacts_from_cache(
     state: FixtureState,
     query: oracle.QuerySpec,
+) -> SourceUnionQueryArtifacts:
+    cache = state.vector_hivf_cache
+    if cache is None or cache.stats is None:
+        raise ValueError('source-union query artifacts require vector cache')
+
+    lexical_enabled = oracle.has_lexical_component(query)
+    vector_enabled = (
+        not math.isclose(query.vector_weight, 0.0, abs_tol=1e-12) and
+        bool(query.query_vector)
+    )
+    bm25_upper_by_row: list[float] = []
+    topk: list[tuple[tuple[float, int], int]] = []
+
+    for record in cache.ordered_records:
+        bm25_score, vector_score, _title_score, _body_score = (
+            oracle.raw_components_for_doc(
+                record.doc,
+                query,
+                cache.stats,
+                'l2',
+                lexical_enabled=lexical_enabled,
+                vector_enabled=vector_enabled,
+            )
+        )
+        bm25_norm = oracle.fixed_bm25_norm(
+            bm25_score,
+            oracle.DEFAULT_BM25_FIXED_PIVOT,
+        )
+        vector_norm = oracle.fixed_vector_norm(vector_score, 'l2')
+        score = (
+            query.bm25_weight * bm25_norm +
+            query.vector_weight * vector_norm
+        )
+        doc_id = int(record.doc.doc_id)
+
+        bm25_upper_by_row.append(float(query.bm25_weight * bm25_norm))
+        item = ((float(score), -doc_id), doc_id)
+        if len(topk) < query.k:
+            heapq.heappush(topk, item)
+        elif item[0] > topk[0][0]:
+            heapq.heapreplace(topk, item)
+
+    expected_doc_ids = tuple(
+        doc_id
+        for (_score_key, doc_id) in sorted(
+            topk,
+            key=lambda item: (-item[0][0], item[1]),
+        )
+    )
+    return SourceUnionQueryArtifacts(
+        bm25_upper_by_row=bm25_upper_by_row,
+        expected_doc_ids=expected_doc_ids,
+    )
+
+
+def query_artifacts_from_fused_scores(
+    query: oracle.QuerySpec,
     fused_scores: tuple[list[float], list[float], list[tuple[float, int]]],
-    args: argparse.Namespace,
-) -> segment_bench.FusedDiagnosticPayload:
-    if state.vector_hivf_cache is None:
-        raise ValueError('source-union fused payload requires vector cache')
-    row_scores, _bm25_upper_by_row, ranked = fused_scores
+) -> SourceUnionQueryArtifacts:
+    _row_scores, bm25_upper_by_row, ranked = fused_scores
     expected_doc_ids = tuple(
         doc_id
         for _score, doc_id in sorted(
@@ -629,15 +690,23 @@ def source_union_fused_payload_from_cache(
             key=lambda item: (-item[0], item[1]),
         )[:query.k]
     )
-    source_coverage = source_coverage_from_cache(
-        state,
-        query,
-        expected_doc_ids,
-        args,
+    return SourceUnionQueryArtifacts(
+        bm25_upper_by_row=bm25_upper_by_row,
+        expected_doc_ids=expected_doc_ids,
     )
+
+
+def source_union_fused_payload_from_cache(
+    state: FixtureState,
+    query: oracle.QuerySpec,
+    artifacts: SourceUnionQueryArtifacts,
+    args: argparse.Namespace,
+) -> segment_bench.FusedDiagnosticPayload:
+    if state.vector_hivf_cache is None:
+        raise ValueError('source-union fused payload requires vector cache')
     return segment_bench.FusedDiagnosticPayload(
         node_bm25_upper=(),
-        row_scores=tuple(row_scores),
+        row_scores=(),
         query_terms=tuple(query.query_tokens),
         field_names=tuple(
             name
@@ -657,9 +726,14 @@ def source_union_fused_payload_from_cache(
         ),
         bm25_weight=float(query.bm25_weight),
         vector_weight=float(query.vector_weight),
-        expected_doc_ids=expected_doc_ids,
+        expected_doc_ids=artifacts.expected_doc_ids,
         upper_model={'mode': 'batch-source-union-cache'},
-        source_coverage=source_coverage,
+        source_coverage=source_coverage_from_cache(
+            state,
+            query,
+            artifacts.expected_doc_ids,
+            args,
+        ),
     )
 
 
@@ -936,23 +1010,18 @@ def pack_active_gather_metadata_from_cache(
 def build_query_section_overlay_from_cache(
     state: FixtureState,
     query_spec: oracle.QuerySpec,
-    fused_scores: tuple[list[float], list[float], list[tuple[float, int]]],
+    artifacts: SourceUnionQueryArtifacts,
     args: argparse.Namespace,
 ) -> bytes:
     cache = state.vector_hivf_cache
     if cache is None or cache.field_term_postings is None:
         raise ValueError('section overlay requires cached field-term postings')
-    row_scores, bm25_upper_by_row, _ranked = fused_scores
-    sections: dict[bytes, bytes] = {
-        segment_format.SCORE_TABLE_MAGIC: (
-            segment_format.pack_score_table_metadata(row_scores)
-        ),
-    }
+    sections: dict[bytes, bytes] = {}
     if args.index_source_union_diagnostic:
         if not args.index_source_union_active_gather_only:
             tail_vector_order = segment_bench.tail_vector_upper_gather_order(
                 cache.ordered_records,
-                bm25_upper_by_row,
+                artifacts.bm25_upper_by_row,
             )
             sections[segment_format.TAIL_VECTOR_UPPER_GATHER_MAGIC] = (
                 segment_format.pack_tail_vector_upper_gather_metadata(
@@ -969,7 +1038,7 @@ def build_query_section_overlay_from_cache(
                 pack_active_gather_metadata_from_cache(
                     cache.ordered_records,
                     active_rows,
-                    bm25_upper_by_row,
+                    artifacts.bm25_upper_by_row,
                     query_spec,
                 )
             )
@@ -1008,22 +1077,33 @@ def write_query_segment(
         if segment_bench.needs_generation_fusion_metadata(args)
         else None
     )
-    fused_scores = (
-        fused_row_scores_from_cache(state, query_spec)
-        if state.vector_hivf_cache is not None and score_query is not None
-        else None
-    )
+    query_artifacts: SourceUnionQueryArtifacts | None = None
+    fused_scores: (
+        tuple[list[float], list[float], list[tuple[float, int]]] | None
+    ) = None
+    if state.vector_hivf_cache is not None and score_query is not None:
+        if split_publish_overlay:
+            query_artifacts = query_artifacts_from_cache(
+                state,
+                query_spec,
+            )
+        else:
+            fused_scores = fused_row_scores_from_cache(state, query_spec)
+            query_artifacts = query_artifacts_from_fused_scores(
+                query_spec,
+                fused_scores,
+            )
     overlay_only = False
     if (
         split_publish_overlay and
         state.vector_hivf_cache is not None and
         state.base_shard_forest is not None and
-        fused_scores is not None
+        query_artifacts is not None
     ):
         overlay_metadata = build_query_section_overlay_from_cache(
             state,
             query_spec,
-            fused_scores,
+            query_artifacts,
             args,
         )
         metadata_ms = (time.perf_counter() - phase_start) * 1000.0
@@ -1093,11 +1173,11 @@ def write_query_segment(
         )
         shard_forest_summary = shard_forest.summary
     phase_start = time.perf_counter()
-    if fused_scores is not None:
+    if query_artifacts is not None:
         fused = source_union_fused_payload_from_cache(
             state,
             query_spec,
-            fused_scores,
+            query_artifacts,
             args,
         )
     else:

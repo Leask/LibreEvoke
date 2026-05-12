@@ -1508,3 +1508,18 @@ Next:
     materially drop yet because the dominant work is still per-row raw component
     scoring; the next useful optimization target is candidate-source scheduling
     or reducing the number of rows that need fused score materialization.
+44. Separate source-union overlay data from full score-table diagnostics. The
+    C source-union path scores candidate rows from the lexical-row/vector score
+    source and does not read the `BM25VS1` full score table, so the batch
+    overlay no longer emits `BM25VS1` and the source-union fused payload no
+    longer materializes `row_scores`. It still computes an exact top-k oracle
+    for regression safety, but that is now clearly a validation/reporting cost
+    instead of query overlay payload. Quora5k q0 smoke stayed exact/full-oracle
+    exact, with overlay payload falling from `66.8KB` to `46.7KB` and SQL
+    staying stable at `11.2ms`. Quora5k q0-q24 stayed `25/25`
+    exact/full-oracle exact, with overlay payload `63.1KB -> 43.5KB`, wall
+    time `29.3s -> 28.7s`, and mean query latency `2.24ms`. SciDocs5k q0-q9
+    and FiQA5k q0-q9 also stayed exact/full-oracle exact, with overlay payloads
+    falling from about `84KB` to about `64KB`. The remaining full-row scoring
+    cost in the harness is now the oracle guard and source-coverage diagnostics;
+    the production-style source-union SQL path remains candidate-scoring based.
