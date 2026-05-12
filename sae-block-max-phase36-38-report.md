@@ -145,3 +145,12 @@ resident representation: SaePackedBlockEntry[] + float32 impacts
 
 This is exact, compact enough for the prototype, and directly portable toward
 a PostgreSQL-resident generation table.
+
+## Follow-Up
+
+Phase 3.9 completed the PostgreSQL-resident generation table prototype and the
+next resident memory compression step. See:
+
+```text
+sae-block-max-phase39-resident-generation-report.md
+```

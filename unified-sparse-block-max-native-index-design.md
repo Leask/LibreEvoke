@@ -798,6 +798,46 @@ The implementation and diagnostics are recorded in:
 sae-block-max-phase36-38-report.md
 ```
 
+Phase 3.9 adds the first PostgreSQL-resident generation table path. Instead of
+passing the packed generation as a query `bytea`, the caller stores the
+generation once and queries it by id:
+
+```text
+sae_generations(generation_id text primary key, generation bytea, metadata jsonb)
+psql_bm25s_sae_block_max_query_generation_by_id(regclass, text, dims, weights)
+```
+
+The packed resident decode also moves closer to the on-disk `SBMXM001` shape:
+
+```text
+SaePackedEntry[]           -- uint16 block_delta, uint8 doc_mask, uint8 count
+packed_entry_max_impacts[] -- float4
+packed_impacts[]           -- float4
+```
+
+The per-block query plan captures the exact posting slice metadata during
+bound construction, so scoring opened blocks still uses
+`block_entry_binary_steps = 0`.
+
+The five-dataset resident benchmark remains exact (`500/500`) with mean
+PostgreSQL by-id query time around `2.2-2.6 ms` on the local scalar build:
+
+| Dataset | Exact | PG mean query ms | Memory bytes | Opened docs |
+| --- | ---: | ---: | ---: | ---: |
+| `scifact` | `100/100` | `2.624` | `1523340` | `437.74` |
+| `scidocs` | `100/100` | `2.197` | `1542860` | `420.00` |
+| `nfcorpus` | `100/100` | `2.249` | `1533148` | `365.13` |
+| `arguana` | `100/100` | `2.245` | `1472348` | `305.42` |
+| `fiqa` | `100/100` | `2.199` | `1552708` | `362.46` |
+
+The implementation and diagnostics are recorded in:
+
+```text
+scripts/test_research_sae_resident_generation_pg.py
+scripts/research_sae_resident_generation_benchmark.py
+sae-block-max-phase39-resident-generation-report.md
+```
+
 ### Phase 4: Mutable policy integration
 
 Add:

@@ -66,6 +66,36 @@ def register_function(conn: psycopg.Connection, schema: str, library: Path) -> N
             """
         ).format(sql.Identifier(schema), sql.Literal(str(library)))
     )
+    conn.execute(
+        sql.SQL(
+            """
+            CREATE FUNCTION {}.psql_bm25s_sae_block_max_query_generation_by_id(
+                generation_table regclass,
+                generation_id text,
+                query_dims int4[],
+                query_weights real[],
+                k int4 DEFAULT 100,
+                doc_tids tid[] DEFAULT NULL
+            )
+            RETURNS TABLE(
+                rank int4,
+                ctid tid,
+                doc_ord int4,
+                score float8,
+                opened_blocks int4,
+                opened_docs int4,
+                scored_docs int4,
+                block_entry_visits int8,
+                block_entry_binary_steps int8,
+                posting_slice_hits int8,
+                decoded_postings int8,
+                memory_bytes int8
+            )
+            AS {}, 'psql_bm25s_sae_block_max_query_generation_by_id'
+            LANGUAGE C STABLE
+            """
+        ).format(sql.Identifier(schema), sql.Literal(str(library)))
+    )
 
 
 def query_dims(summary: dict, query_id: str) -> tuple[list[int], list[float]]:
