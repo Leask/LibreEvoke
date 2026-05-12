@@ -920,7 +920,12 @@ RETURNS TABLE(
     bm25_bound_vector_upper_prefetch_field_term_stream_rows int8,
     bm25_bound_vector_upper_prefetch_field_term_stream_over_cap int8,
     bm25_bound_vector_upper_prefetch_gather_map_reads int8,
-    bm25_bound_vector_upper_prefetch_gather_record_reads int8
+    bm25_bound_vector_upper_prefetch_gather_record_reads int8,
+    source_union_probe_bound_checked_rows int8,
+    source_union_probe_bound_skipped_rows int8,
+    source_union_probe_bound_vector_upper_cache_hits int8,
+    source_union_probe_bound_vector_upper_cache_misses int8,
+    source_union_probe_bound_ms float8
 )
 AS 'MODULE_PATHNAME',
    'psql_bm25s_bm25v_index_query_source_union_explain'

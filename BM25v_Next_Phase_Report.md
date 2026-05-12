@@ -1571,3 +1571,18 @@ Next:
     the C query semantics; it makes the harness measure the production path
     without charging every candidate-scheduler experiment for full-table oracle
     materialization. Exact validation remains available as the default mode.
+48. Add final-probe bound telemetry and validate the current source-union
+    direction with repeated local runs. The C source-union explain path now
+    reports how many uncached final-union rows reached the bound check, how many
+    were skipped, vector-upper cache hit/miss counts, and bound-check time.
+    Quora5k q0-q24 `repeat=3` on the current branch averaged `2.283ms`,
+    `15.08` exact score evaluations, `18.2` bound-checked rows, `15.4`
+    bound-skipped rows, and about `0.0065ms/query` in bound checks. A
+    same-machine baseline at `d014959` averaged `2.318ms` and `24.04` exact
+    score evaluations, so the change materially reduces concrete score
+    materialization without adding visible latency. Broader
+    SciDocs10k-trunc1536 q0-q9 `repeat=2` averaged `3.142ms`, `13.6` exact
+    score evaluations, `10.8` bound-skipped rows, and about `0.006ms/query`
+    bound-check time. The result supports keeping the bound-aware final probe,
+    but it also shows the remaining wall-clock work is mostly scheduler/setup
+    and candidate convergence, not the bound check itself.

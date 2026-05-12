@@ -1034,7 +1034,12 @@ def assert_index_fused_frontier_query(
             union_candidate_count,
             final_vector_multiplier,
             final_bm25_multiplier,
-            stop_reason
+            stop_reason,
+            source_union_probe_bound_checked_rows,
+            source_union_probe_bound_skipped_rows,
+            source_union_probe_bound_vector_upper_cache_hits,
+            source_union_probe_bound_vector_upper_cache_misses,
+            source_union_probe_bound_ms
         FROM psql_bm25s_bm25v_index_query_source_union_explain(
             'bm25v_index_storage_idx'::regclass,
             %s::real[],
@@ -1071,6 +1076,11 @@ def assert_index_fused_frontier_query(
         final_vector_multiplier,
         final_bm25_multiplier,
         stop_reason,
+        source_union_probe_bound_checked_rows,
+        source_union_probe_bound_skipped_rows,
+        source_union_probe_bound_vector_upper_cache_hits,
+        source_union_probe_bound_vector_upper_cache_misses,
+        source_union_probe_bound_ms,
     ) = source_union_explain
     stable_prefix = min(k * 2, local_docs)
     # Bound-aware probes can skip rows whose safe upper bound cannot enter the
@@ -1085,6 +1095,12 @@ def assert_index_fused_frontier_query(
         vector_candidate_count != stable_prefix or
         bm25_candidate_count != stable_prefix or
         union_candidate_count != stable_prefix or
+        source_union_probe_bound_checked_rows <
+            source_union_probe_bound_skipped_rows or
+        source_union_probe_bound_vector_upper_cache_hits +
+            source_union_probe_bound_vector_upper_cache_misses >
+            source_union_probe_bound_checked_rows or
+        float(source_union_probe_bound_ms) < 0.0 or
         float(final_vector_multiplier) < 2.0 or
         float(final_bm25_multiplier) < 2.0 or
         stop_reason != 'adaptive_source_axis_stable'

@@ -2200,6 +2200,20 @@ certificate source.
   while the full-oracle Quora500 q0-q4 smoke stayed exact. A broader Quora5k
   q0-q24 production sanity run stayed successful with
   `mean_exact_score_evaluations = 15.08`.
+- Source-union explain output now reports final-probe bound telemetry:
+  checked rows, skipped rows, vector-upper cache hits/misses, and bound-check
+  time. On local Quora5k q0-q24 `repeat=3`, the current bound-aware branch
+  averaged `2.283ms` and `15.08` exact score evaluations, compared with
+  `2.318ms` and `24.04` exact score evaluations for the same-machine
+  `d014959` baseline. The improvement is modest in wall-clock terms but large
+  in score-materialization terms, and the bound check itself averaged only
+  about `0.0065ms/query` while skipping about `15.4` rows/query. Broader
+  SciDocs10k-trunc1536 q0-q9 `repeat=2` validation averaged `3.142ms`,
+  `13.6` exact score evaluations, `10.8` bound-skipped rows, and about
+  `0.006ms/query` bound-check time. This means the current bound path is cheap
+  and useful, but the next meaningful gains should come from scheduler-level
+  early convergence and benchmark setup reuse rather than more per-row bound
+  micro-optimizations.
 
 ## Open Questions
 

@@ -1046,6 +1046,32 @@ def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
             results,
             ('source_summary', 'bm25_bound_vector_upper_prefetch_ms'),
         ),
+        'mean_source_union_probe_bound_checked_rows': metric_mean(
+            results,
+            ('source_summary', 'source_union_probe_bound_checked_rows'),
+        ),
+        'mean_source_union_probe_bound_skipped_rows': metric_mean(
+            results,
+            ('source_summary', 'source_union_probe_bound_skipped_rows'),
+        ),
+        'mean_source_union_probe_bound_vector_upper_cache_hits': metric_mean(
+            results,
+            (
+                'source_summary',
+                'source_union_probe_bound_vector_upper_cache_hits',
+            ),
+        ),
+        'mean_source_union_probe_bound_vector_upper_cache_misses': metric_mean(
+            results,
+            (
+                'source_summary',
+                'source_union_probe_bound_vector_upper_cache_misses',
+            ),
+        ),
+        'mean_source_union_probe_bound_ms': metric_mean(
+            results,
+            ('source_summary', 'source_union_probe_bound_ms'),
+        ),
         'mean_vector_discarded_probe_score_evaluations': metric_mean(
             results,
             ('source_summary', 'vector_discarded_probe_score_evaluations'),

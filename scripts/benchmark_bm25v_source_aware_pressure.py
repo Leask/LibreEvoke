@@ -199,6 +199,18 @@ def compact_case_output(path: Path) -> dict[str, Any]:
             (int, float),
         )
     ]
+
+    def source_summary_mean(key: str) -> float | None:
+        values = [
+            float((query.get('source_summary') or {}).get(key))
+            for query in queries
+            if isinstance(
+                (query.get('source_summary') or {}).get(key),
+                (int, float),
+            )
+        ]
+        return statistics.fmean(values) if values else None
+
     return {
         'query_count': summary.get('query_count'),
         'all_exact': summary.get('all_exact'),
@@ -206,6 +218,32 @@ def compact_case_output(path: Path) -> dict[str, Any]:
         'mean_ms': summary.get('mean_ms'),
         'mean_exact_score_evaluations': (
             summary.get('mean_exact_score_evaluations')
+        ),
+        'mean_source_union_probe_bound_checked_rows': (
+            summary.get('mean_source_union_probe_bound_checked_rows') or
+            source_summary_mean('source_union_probe_bound_checked_rows')
+        ),
+        'mean_source_union_probe_bound_skipped_rows': (
+            summary.get('mean_source_union_probe_bound_skipped_rows') or
+            source_summary_mean('source_union_probe_bound_skipped_rows')
+        ),
+        'mean_source_union_probe_bound_vector_upper_cache_hits': (
+            summary.get(
+                'mean_source_union_probe_bound_vector_upper_cache_hits'
+            ) or source_summary_mean(
+                'source_union_probe_bound_vector_upper_cache_hits'
+            )
+        ),
+        'mean_source_union_probe_bound_vector_upper_cache_misses': (
+            summary.get(
+                'mean_source_union_probe_bound_vector_upper_cache_misses'
+            ) or source_summary_mean(
+                'source_union_probe_bound_vector_upper_cache_misses'
+            )
+        ),
+        'mean_source_union_probe_bound_ms': (
+            summary.get('mean_source_union_probe_bound_ms') or
+            source_summary_mean('source_union_probe_bound_ms')
         ),
         'mean_actual_source_prefix_sum': (
             summary.get('mean_actual_source_prefix_sum')
@@ -433,6 +471,19 @@ def run_case(args: argparse.Namespace, case: str) -> dict[str, Any]:
         'mean_ms': 'mean_ms',
         'mean_stream_decode_ms': 'stream_decode_ms',
         'mean_exact_score_evaluations': 'exact_score_evaluations',
+        'mean_source_union_probe_bound_checked_rows': (
+            'source_union_probe_bound_checked_rows'
+        ),
+        'mean_source_union_probe_bound_skipped_rows': (
+            'source_union_probe_bound_skipped_rows'
+        ),
+        'mean_source_union_probe_bound_vector_upper_cache_hits': (
+            'source_union_probe_bound_vector_upper_cache_hits'
+        ),
+        'mean_source_union_probe_bound_vector_upper_cache_misses': (
+            'source_union_probe_bound_vector_upper_cache_misses'
+        ),
+        'mean_source_union_probe_bound_ms': 'source_union_probe_bound_ms',
         'mean_actual_source_prefix_sum': 'actual_source_prefix_sum',
         'mean_batch_metadata_ms': 'batch_metadata_ms',
         'mean_batch_segment_write_ms': 'batch_segment_write_ms',
@@ -605,13 +656,16 @@ def render_report(payload: dict[str, Any]) -> str:
             '## Repeat Stability',
             '',
             '| Case | Runs | Mean ms | Median ms | Min ms | Max ms | '
-            'Mean exact evals | Median exact evals |',
-            '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
+            'Mean exact evals | Median exact evals | Bound skipped | '
+            'Bound ms |',
+            '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | '
+            '---: | ---: |',
         ])
         for row in repeated_rows:
             lines.append(
                 '| {case} | {runs} | {mean_ms} | {median_ms} | {min_ms} | '
-                '{max_ms} | {mean_eval} | {median_eval} |'.format(
+                '{max_ms} | {mean_eval} | {median_eval} | '
+                '{bound_skipped} | {bound_ms} |'.format(
                     case=row['case'],
                     runs=fmt(row.get('repeat_count')),
                     mean_ms=fmt(row.get('mean_ms_mean')),
@@ -622,6 +676,10 @@ def render_report(payload: dict[str, Any]) -> str:
                     median_eval=fmt(
                         row.get('exact_score_evaluations_median')
                     ),
+                    bound_skipped=fmt(
+                        row.get('source_union_probe_bound_skipped_rows_mean')
+                    ),
+                    bound_ms=fmt(row.get('source_union_probe_bound_ms_mean')),
                 )
             )
     lines.append('')

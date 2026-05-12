@@ -736,6 +736,31 @@ def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
                 'mean_exact_score_evaluations': (
                     result['summary'].get('mean_exact_score_evaluations')
                 ),
+                'mean_source_union_probe_bound_checked_rows': (
+                    result['summary'].get(
+                        'mean_source_union_probe_bound_checked_rows'
+                    )
+                ),
+                'mean_source_union_probe_bound_skipped_rows': (
+                    result['summary'].get(
+                        'mean_source_union_probe_bound_skipped_rows'
+                    )
+                ),
+                'mean_source_union_probe_bound_vector_upper_cache_hits': (
+                    result['summary'].get(
+                        'mean_source_union_probe_bound_'
+                        'vector_upper_cache_hits'
+                    )
+                ),
+                'mean_source_union_probe_bound_vector_upper_cache_misses': (
+                    result['summary'].get(
+                        'mean_source_union_probe_bound_'
+                        'vector_upper_cache_misses'
+                    )
+                ),
+                'mean_source_union_probe_bound_ms': (
+                    result['summary'].get('mean_source_union_probe_bound_ms')
+                ),
                 'output': result['output'],
             }
             for result in results

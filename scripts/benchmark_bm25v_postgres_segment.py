@@ -3428,6 +3428,24 @@ def source_union_summary(
                             'bm25_bound_vector_upper_prefetch_'
                             'gather_record_reads'
                         ] = int(explain[85])
+                    if len(explain) >= 91:
+                        summary[
+                            'source_union_probe_bound_checked_rows'
+                        ] = int(explain[86])
+                        summary[
+                            'source_union_probe_bound_skipped_rows'
+                        ] = int(explain[87])
+                        summary[
+                            'source_union_probe_bound_'
+                            'vector_upper_cache_hits'
+                        ] = int(explain[88])
+                        summary[
+                            'source_union_probe_bound_'
+                            'vector_upper_cache_misses'
+                        ] = int(explain[89])
+                        summary['source_union_probe_bound_ms'] = float(
+                            explain[90]
+                        )
                 else:
                     summary['bm25_bound_vector_upper_prefetch_ms'] = float(
                         explain[72]
