@@ -355,3 +355,25 @@ Use SAE as the first research focus. Keep the extension design generic enough
 to support SPLADE/BGE-M3-style sparse vectors later. This gives us the best
 chance to reuse the current embedding pipeline while avoiding a model-specific
 dead end.
+
+## Design Exploration Closure: 2026-05-12
+
+The first research loop has reached its intended design output. The current
+implementation-facing closure is:
+
+```text
+sae-native-index-design-exploration-summary.md
+unified-sparse-block-max-native-index-design.md
+```
+
+The posture above remains correct, but the concrete target has narrowed:
+
+```text
+generic sparse-impact native payload
++ BM25 and SAE source adapters
++ exact block-max traversal
++ immutable generation plus exact delta overlay
+```
+
+Future model work should now be judged by whether it improves the native
+payload's quality/cost frontier, not by isolated SAE reconstruction quality.

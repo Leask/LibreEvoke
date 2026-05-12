@@ -523,3 +523,18 @@ is the most strategically aligned with our current architecture. It should be
 the first research focus. The implementation should remain a generic weighted
 sparse index so that SPLADE, BGE-M3, and future sparse encoders can reuse the
 same database layer.
+
+## Design Exploration Closure: 2026-05-12
+
+The later prototypes confirmed the most important systems lesson from this
+survey: the database layer should be a generic weighted sparse-impact engine,
+not an SAE-specific runtime.
+
+The current design record is:
+
+```text
+sae-native-index-design-exploration-summary.md
+```
+
+The reference projects remain useful, but implementation should now prioritize
+the concrete native payload and exact block-max traversal defined there.

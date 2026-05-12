@@ -298,6 +298,12 @@ unified-sparse-block-max-native-index-design.md
 
 ## Current Direction
 
+This report is now an input to the final design-exploration closure:
+
+```text
+sae-native-index-design-exploration-summary.md
+```
+
 The strongest current path is:
 
 ```text

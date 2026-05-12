@@ -823,3 +823,32 @@ quality/cost frontier:
 3. arxiv-style semantic evaluation;
 4. testing whether full `768`-dimensional Snowflake input improves SAE enough
    to justify the extra model size.
+
+## Native Design Exploration Closure
+
+The SAE-over-dense exploration has now reached a native-index design decision.
+The current implementation-facing record is:
+
+```text
+sae-native-index-design-exploration-summary.md
+unified-sparse-block-max-native-index-design.md
+```
+
+The accepted direction is a generic sparse-impact block-max payload, not an
+SAE-specific index and not another Python late-fusion layer. SAE remains an
+external encoder over dense embeddings. PostgreSQL receives weighted sparse
+dimensions and searches them together with BM25 impacts.
+
+The first native implementation should use the current systems profile:
+
+```text
+Snowflake 768-dimensional input
+SAE 8192/64 normalized_idf_dot
+post-training incremental candidate-budget query gate
+raw weighted impact or fixed source-level saturation scoring
+sae_tree layout
+block_size = 8
+```
+
+The current production BM25 path should remain untouched until the new payload
+proves BM25-only parity, SAE-only exactness, and BM25+SAE exactness.

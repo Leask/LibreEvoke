@@ -280,6 +280,12 @@ remaining selective enough for MaxScore/WAND-style pruning.
 
 ## Recommended Next Direction
 
+This section is now superseded by
+`sae-native-index-design-exploration-summary.md`. The recommendations below
+were executed far enough to justify a native sparse-impact design draft:
+candidate-budget training, query gating, learned block layout, and block-max
+physical simulation.
+
 The next phase should focus on three changes.
 
 1. Retrieval-aware SAE training

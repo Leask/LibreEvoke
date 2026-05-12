@@ -40,6 +40,15 @@ production access method immediately. The remaining gap is still large:
 `opened_docs=0.435` is a strong simulator improvement, but an extreme native
 index target should eventually be closer to `0.05-0.20` on selective queries.
 
+The full design-exploration closure is recorded in:
+
+```text
+sae-native-index-design-exploration-summary.md
+```
+
+This file is the lower-level physical design. The summary file is the decision
+record that explains which alternatives are accepted, rejected, or deferred.
+
 ## Non-Goals
 
 - Do not replace the current canonical exact BM25 APIs in this phase.

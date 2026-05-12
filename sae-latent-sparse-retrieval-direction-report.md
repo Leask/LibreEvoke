@@ -362,3 +362,20 @@ BM25 lexical candidates
 This aligns with psql_bm25s as a PostgreSQL-native retrieval and fusion
 extension. The first implementation step should be an offline SAE retrieval
 harness, not C index work.
+
+## Design Exploration Closure: 2026-05-12
+
+This early recommendation has now been refined by the follow-up prototypes.
+The offline harness, SQL sidecar, unified sparse scorer, candidate-budget
+training, and block-max simulator have all been explored far enough to define
+the next native index target.
+
+The current target is no longer a third late-fusion candidate source. It is a
+generic sparse-impact native index where BM25 and SAE impacts share one
+dimension namespace and one exact block-max top-k traversal.
+
+The current decision record is:
+
+```text
+sae-native-index-design-exploration-summary.md
+```

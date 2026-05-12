@@ -224,6 +224,15 @@ native pruning contract. A native block-max implementation should start with
 raw weighted impacts or fixed source-level saturation so block upper bounds are
 valid before opening candidate blocks.
 
+The overall design exploration has now been closed in:
+
+```text
+sae-native-index-design-exploration-summary.md
+```
+
+Treat this document as the historical unified sparse-impact design and the
+summary file as the current decision record for implementation sequencing.
+
 ## PostgreSQL API Sketch
 
 Initial SQL-facing function:
@@ -522,3 +531,19 @@ The revised implementation stages are:
   larger and less lexically easy.
 - The current arxiv sanity test uses self-retrieval labels and is only a
   pipeline check. It must not be used as quality evidence.
+
+## Design Exploration Closure
+
+The current exploration phase is complete. The next work is no longer another
+late-fusion or static weight sweep. The accepted implementation direction is:
+
+```text
+generic sparse-impact payload
++ immutable block-max generation
++ exact delta overlay
++ boundable raw or fixed-saturation score contract
++ BM25-only parity before production API routing
+```
+
+The detailed closure and implementation contract are in
+`sae-native-index-design-exploration-summary.md`.
