@@ -1,6 +1,6 @@
 # BM25v Phase 9 Report
 
-Generated at: `2026-05-13T17:36:02+00:00`
+Generated at: `2026-05-13T17:38:26+00:00`
 
 ## Scope
 
@@ -35,7 +35,7 @@ This comparison uses four 5k fixtures, queries q0-q24, five timing repeats per
 query, and disables full-oracle/source-coverage diagnostics. It measures the
 intended production path rather than the diagnostic oracle path.
 
-| Case | Phase 8 metadata ms | Phase 9 metadata ms | Metadata delta | Phase 8 overlay | Phase 9 overlay | Overlay delta | Phase 9 query ms | Phase 9 SQL ms | Phase 9 fused payload ms |
+| Case | Phase 8 metadata ms | Phase 9 metadata ms | Metadata delta | Phase 8 overlay | Phase 9 overlay | Overlay delta | Phase 9 query ms | Phase 9 SQL batch ms | Phase 9 fused payload ms |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | fiqa5k | 219.9 | 20.5 | 10.7x | 63.6 KB | 1452 B | 44.8x | 2.433 | 12.3 | 0.0208 |
 | quora5k | 151.4 | 13.0 | 11.6x | 43.5 KB | 1452 B | 30.7x | 2.378 | 12.0 | 0.0185 |
@@ -52,8 +52,9 @@ The remaining costs are not full fused-score materialization anymore:
 
 - Fused diagnostic payload is about 0.02 ms in the production-like run.
 - Segment write is 0.0 ms because the static base segment is reused.
-- The visible residual cost is query metadata construction and PostgreSQL
-  setup per query.
+- The visible residual cost is query metadata construction. The `SQL batch ms`
+  column covers five repeated SQL calls for each query index, while the
+  per-call timing is represented by `query ms`.
 
 ## SQL Integration Readiness
 
@@ -68,5 +69,5 @@ integration preserves these constraints:
   materialization.
 
 The next engineering phase should target a persistent generation handle or
-prepared query context so PostgreSQL setup and query metadata construction can
-be amortized without changing the source-aware top-k kernel.
+prepared query context so query metadata construction can be amortized without
+changing the source-aware top-k kernel.

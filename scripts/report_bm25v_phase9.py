@@ -180,7 +180,7 @@ def production_delta_table(
             'Phase 9 overlay',
             'Overlay delta',
             'Phase 9 query ms',
-            'Phase 9 SQL ms',
+            'Phase 9 SQL batch ms',
             'Phase 9 fused payload ms',
         ],
         rows,
@@ -242,8 +242,9 @@ The remaining costs are not full fused-score materialization anymore:
 
 - Fused diagnostic payload is about 0.02 ms in the production-like run.
 - Segment write is 0.0 ms because the static base segment is reused.
-- The visible residual cost is query metadata construction and PostgreSQL
-  setup per query.
+- The visible residual cost is query metadata construction. The `SQL batch ms`
+  column covers five repeated SQL calls for each query index, while the
+  per-call timing is represented by `query ms`.
 
 ## SQL Integration Readiness
 
@@ -258,8 +259,8 @@ integration preserves these constraints:
   materialization.
 
 The next engineering phase should target a persistent generation handle or
-prepared query context so PostgreSQL setup and query metadata construction can
-be amortized without changing the source-aware top-k kernel.
+prepared query context so query metadata construction can be amortized without
+changing the source-aware top-k kernel.
 """
 
 
