@@ -561,6 +561,62 @@ This changes the recommended order:
    explicit candidate-budget objective instead of only reweighting existing
    SAE atoms.
 
+## Milestone 3 Fusion/Training Update
+
+The next pass is saved in:
+
+```text
+sae-milestone3-fusion-training-report.md
+scripts/research_sae_milestone3_fusion_training.py
+results/sae/milestone3/fusion-training/summary.md
+```
+
+It tested a native-like payload proxy and a pseudo-query-trained mixed
+token-latent atom line.
+
+The technical path converged further:
+
+```text
+base_head16:
+  Recall@100       0.7964
+  MRR@20           0.6790
+  postings touched 1381.7
+  candidate docs   852.9
+```
+
+This remains the first native target: source-blind evidence atoms, impact-head
+candidate collection, and exact sparse rerank over the candidate pool.
+
+The mixed atom training result is narrower:
+
+```text
+mixed_candidate_base_score_head8:
+  Recall@100       0.7875
+  MRR@20           0.6791
+
+mixed_expand_candidate_base_score_head8:
+  Recall@100       0.7879
+  MRR@20           0.6790
+
+mixed_score_head16:
+  Recall@100       0.7945
+  MRR@20           0.5657
+```
+
+Mixed atoms can be candidate-only boosters, especially for low-cost head8
+profiles, but they are not safe as direct final-score atoms yet. Their scale is
+not calibrated against base token and SAE atoms, and parent suppression does
+not fix the MRR loss.
+
+Updated implementation order:
+
+1. Port the base evidence-atom impact-head payload first.
+2. Keep mixed atoms out of the final scorer until calibration is solved.
+3. If mixed atoms are used, use them only to widen candidates before base
+   rerank.
+4. Move future training toward retrieval-atom generation with explicit
+   candidate coverage, fanout, and calibration losses.
+
 ## Native Index Implication
 
 The native storage should not bake in `bm25` and `sae` as permanent scoring

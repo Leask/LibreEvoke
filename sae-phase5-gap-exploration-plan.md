@@ -358,6 +358,26 @@ generation with an explicit candidate-budget/fanout term. The next native
 systems direction should treat impact-head or impact-ordered traversal as the
 first execution path for source-blind evidence atoms.
 
+The milestone-3 fusion/training pass is saved in:
+
+```text
+sae-milestone3-fusion-training-report.md
+```
+
+Result: the technical integration route is now clearer. The first native path
+should be the base source-blind evidence-atom impact-head payload followed by
+exact sparse rerank. Pseudo-query-trained mixed token-latent atoms are not
+calibrated enough for final scoring: direct mixed scoring drops mean MRR@20
+from `0.6790` to `0.5657`, and token-expanded mixed scoring is worse. Mixed
+atoms are only safe as candidate-only expansion followed by base rerank. That
+candidate-only route gives a small head8 Recall@100 lift (`0.7856` ->
+`0.7879`), but it does not displace `base_head16`.
+
+Decision: do not block SQL/native integration on mixed atoms. Use mixed atoms
+as an optional candidate-booster research line. The next training line should
+learn retrieval atoms with separate candidate coverage, fanout, and calibration
+objectives instead of manually reweighting current mixed atoms.
+
 ## First Unattended Exploration Result
 
 Script:
