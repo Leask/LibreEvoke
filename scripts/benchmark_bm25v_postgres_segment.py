@@ -3815,7 +3815,7 @@ def source_union_coverage_summary(
     coverage: dict[str, Any] | None,
     source_summary: dict[str, Any] | None,
 ) -> dict[str, Any] | None:
-    if coverage is None or source_summary is None:
+    if coverage is None or not source_summary:
         return None
     vector_prefix = int(source_summary.get('vector_candidate_count') or 0)
     bm25_prefix = int(source_summary.get('bm25_candidate_count') or 0)

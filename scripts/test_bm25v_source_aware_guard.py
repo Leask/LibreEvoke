@@ -209,10 +209,13 @@ def parse_args() -> argparse.Namespace:
             '0' if args.query_limit == 1 else f'0-{args.query_limit - 1}'
         )
     if args.require_stream_decode is None:
-        args.require_stream_decode = args.scheduler in (
-            'source_aware_verify',
-            'source_aware_verify_exact_eval',
-            'source_aware_verify_half_vector',
+        args.require_stream_decode = (
+            not args.split_publish_overlay and
+            args.scheduler in (
+                'source_aware_verify',
+                'source_aware_verify_exact_eval',
+                'source_aware_verify_half_vector',
+            )
         )
     if (args.skip_full_oracle or args.skip_source_coverage) and not args.batch:
         raise ValueError('skip oracle/coverage modes require --batch')
@@ -443,6 +446,26 @@ def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
                 'mean_score_source_lexical_decode_ms': (
                     result['summary'].get(
                         'mean_score_source_lexical_decode_ms'
+                    )
+                ),
+                'mean_batch_sql_ms': (
+                    result['summary'].get('mean_batch_sql_ms')
+                ),
+                'mean_batch_metadata_ms': (
+                    result['summary'].get('mean_batch_metadata_ms')
+                ),
+                'mean_batch_segment_write_ms': (
+                    result['summary'].get('mean_batch_segment_write_ms')
+                ),
+                'mean_batch_fused_payload_ms': (
+                    result['summary'].get('mean_batch_fused_payload_ms')
+                ),
+                'mean_split_overlay_payload_bytes': (
+                    result['summary'].get('mean_split_overlay_payload_bytes')
+                ),
+                'mean_split_estimated_publish_savings_ratio': (
+                    result['summary'].get(
+                        'mean_split_estimated_publish_savings_ratio'
                     )
                 ),
                 'mean_tail_vector_upper_compact_proof_metadata_bytes': (
