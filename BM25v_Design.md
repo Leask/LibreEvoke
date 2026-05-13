@@ -32,6 +32,9 @@ Index-relation storage design:
 Pre-productization report:
 [BM25v_PreProductization_Report.md](BM25v_PreProductization_Report.md)
 
+Deep engine exploration report:
+[BM25v_Deep_Engine_Exploration_Report.md](BM25v_Deep_Engine_Exploration_Report.md)
+
 ## Purpose
 
 BM25v is an exploratory next-generation PostgreSQL index design for RAG
