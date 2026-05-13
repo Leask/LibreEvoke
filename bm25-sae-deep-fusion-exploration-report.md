@@ -680,11 +680,77 @@ contain lexical token atoms as well as SAE atoms, doc-row exact rerank scans
 many more terms than the earlier SAE-only v4 payload. The next implementation
 step should therefore be:
 
-1. standalone C reader for `EATMH001`;
-2. C parity against the Python payload;
-3. PostgreSQL read-only resident function;
-4. rerank optimization and doc-row compression;
-5. only after that, mutable maintenance design.
+1. PostgreSQL read-only resident function;
+2. reusable query-local scan state or merge fallback;
+3. doc-row compression;
+4. only after that, mutable maintenance design.
+
+## Milestone 5 Evidence C Reader Update
+
+The standalone C reader is now implemented and measured:
+
+```text
+tests/research_sae_evidence_payload_reader.c
+scripts/research_sae_milestone5_evidence_c_reader.py
+sae-milestone5-evidence-c-reader-report.md
+results/sae/milestone5/evidence-c-reader/summary.md
+```
+
+It reads the `EATMH001` payload plus an `EATMQ001` query/expected-answer file
+and verifies exact doc-order parity against the Python payload.
+
+Five-dataset result:
+
+| Run | Exact ratio | Mean ms | Touched postings | Candidate docs |
+| --- | ---: | ---: | ---: | ---: |
+| `head8_scan` | 1.0000 | 0.1431 | 705.4 | 516.8 |
+| `head16_scan` | 1.0000 | 0.2300 | 1381.7 | 852.9 |
+| `head32_scan` | 1.0000 | 0.3485 | 2652.3 | 1268.1 |
+
+`head16_scan` is roughly 33x faster than the Python payload reader on the
+current five-dataset slice while preserving the same Recall@100 and MRR@20.
+
+Three exact rerank strategies were tested:
+
+```text
+scan  = fastest current C path;
+merge = scale-up fallback without an atom_count-sized query array;
+seek  = slower and not the default direction.
+```
+
+This shifts the next bottleneck. The C traversal itself is not the immediate
+blocker anymore. PostgreSQL residency, query-local memory reuse, and doc-row
+compression are now the primary implementation tasks.
+
+## Milestone 6 PostgreSQL Evidence-Atom Update
+
+The `EATMH001` evidence-atom payload is now exposed through PostgreSQL:
+
+```text
+psql_bm25s_evidence_atom_query
+psql_bm25s_evidence_atom_query_by_id
+scripts/test_research_sae_evidence_atom_pg_generation.py
+sae-milestone6-pg-evidence-atom-report.md
+```
+
+The SQL surface accepts atom ordinals and weights, runs impact-head candidate
+generation plus exact doc-row scan rerank inside the extension, and returns
+ranked `doc_ord`, optional `ctid`, score, and diagnostics.
+
+Verification status:
+
+```text
+direct bytea query: passed
+generation-table by-id query: passed
+TID visibility continuation: passed
+existing SBMXM resident smoke: still passed
+```
+
+The key limitation is now explicit: the by-id function fetches and decodes the
+bytea generation on each call. That is correct for the read-only SQL contract,
+but it is not the final performance model. The next implementation target is a
+parsed payload cache keyed by generation table relation and generation id, with
+invalidation on upsert/delete.
 
 ## Native Index Implication
 

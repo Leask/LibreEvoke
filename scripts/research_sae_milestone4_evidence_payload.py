@@ -39,6 +39,7 @@ from research_sae_pre_sql_unified_exploration import (
 
 
 MAGIC = b'EATMH001'
+QUERY_MAGIC = b'EATMQ001'
 VERSION = 1
 DEFAULT_OUTPUT_DIR = Path('results') / 'sae' / 'milestone4' / 'evidence-payload'
 
@@ -467,6 +468,50 @@ def payload_summary(payload: EvidencePayload, payload_path: Path) -> dict[str, A
         'head_pairs': len(payload.head_doc_ords),
         'source_atoms': dict(source_counts),
     }
+
+
+def write_query_file(
+    *,
+    path: Path,
+    payload: EvidencePayload,
+    bundle: DatasetBundle,
+    top_k: int,
+) -> None:
+    atom_to_ord = payload.atom_to_ord
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open('wb') as handle:
+        handle.write(QUERY_MAGIC)
+        write_u32(handle, VERSION)
+        write_u32(handle, top_k)
+        write_u32(handle, len(bundle.queries))
+        for query in bundle.queries:
+            query_atoms = base_query_atoms(bundle, query)
+            terms = sorted(
+                (
+                    atom_to_ord[atom],
+                    float(weight),
+                )
+                for atom, weight in query_atoms.items()
+                if atom in atom_to_ord and weight != 0.0
+            )
+            ranking, _counters = payload.query(query_atoms, top_k=top_k)
+            doc_ord_by_id = {
+                doc_id: doc_ord
+                for doc_ord, doc_id in enumerate(payload.doc_ids)
+            }
+            expected = [
+                (doc_ord_by_id[doc_id], float(score))
+                for doc_id, score in ranking
+            ]
+            write_string(handle, query.record_id)
+            write_u32(handle, len(terms))
+            write_u32(handle, len(expected))
+            for atom_ord, weight in terms:
+                write_u32(handle, atom_ord)
+                write_f32(handle, weight)
+            for doc_ord, score in expected:
+                write_u32(handle, doc_ord)
+                write_f32(handle, score)
 
 
 def build_rows_for_dataset(dataset: str, args: argparse.Namespace) -> tuple[Any, AtomRows, dict[str, Any]]:

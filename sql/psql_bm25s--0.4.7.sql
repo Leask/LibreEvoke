@@ -1677,6 +1677,42 @@ COMMENT ON FUNCTION psql_bm25s_sae_candidate_rerank_generation(
 ) IS
 'Experimental read-only SAE v4 impact-head candidate generation with exact doc-vector rerank.';
 
+CREATE FUNCTION psql_bm25s_evidence_atom_query(
+    generation bytea,
+    query_atoms int4[],
+    query_weights real[],
+    k int4 DEFAULT 100,
+    doc_tids tid[] DEFAULT NULL
+)
+RETURNS TABLE(
+    rank int4,
+    ctid tid,
+    doc_ord int4,
+    score float8,
+    selected_terms int4,
+    candidate_docs int4,
+    scored_docs int4,
+    generator_entry_visits int8,
+    generator_decoded_postings int8,
+    candidate_postings int8,
+    rerank_binary_steps int8,
+    rerank_slice_hits int8,
+    rerank_score_terms int8,
+    rerank_doc_terms int8,
+    memory_bytes int8
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_evidence_atom_query'
+LANGUAGE C STABLE PARALLEL SAFE;
+
+COMMENT ON FUNCTION psql_bm25s_evidence_atom_query(
+    bytea,
+    int4[],
+    real[],
+    int4,
+    tid[]
+) IS
+'Experimental read-only EATMH001 evidence-atom payload query with impact-head candidate generation and exact doc-row rerank.';
+
 CREATE FUNCTION psql_bm25s_sae_generation_create_table(
     schema_name text,
     table_name text
@@ -1808,6 +1844,44 @@ COMMENT ON FUNCTION psql_bm25s_sae_candidate_rerank_generation_by_id(
     tid[]
 ) IS
 'Query an experimental SAE v4 candidate-rerank resident payload by id.';
+
+CREATE FUNCTION psql_bm25s_evidence_atom_query_by_id(
+    generation_table regclass,
+    generation_id text,
+    query_atoms int4[],
+    query_weights real[],
+    k int4 DEFAULT 100,
+    doc_tids tid[] DEFAULT NULL
+)
+RETURNS TABLE(
+    rank int4,
+    ctid tid,
+    doc_ord int4,
+    score float8,
+    selected_terms int4,
+    candidate_docs int4,
+    scored_docs int4,
+    generator_entry_visits int8,
+    generator_decoded_postings int8,
+    candidate_postings int8,
+    rerank_binary_steps int8,
+    rerank_slice_hits int8,
+    rerank_score_terms int8,
+    rerank_doc_terms int8,
+    memory_bytes int8
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_evidence_atom_query_by_id'
+LANGUAGE C STABLE PARALLEL SAFE;
+
+COMMENT ON FUNCTION psql_bm25s_evidence_atom_query_by_id(
+    regclass,
+    text,
+    int4[],
+    real[],
+    int4,
+    tid[]
+) IS
+'Query an experimental EATMH001 evidence-atom resident payload by id.';
 
 CREATE FUNCTION psql_bm25s_sae_readonly_index_query(
     generation_table regclass,

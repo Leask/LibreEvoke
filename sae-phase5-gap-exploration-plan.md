@@ -259,6 +259,52 @@ stronger checkpoints, larger active budgets, or real workload evidence.
 The detailed reason this result is not a general rejection of SPLADE is saved
 in `sae-splade-baseline-report.md`.
 
+## Milestone 5 Native Reader Status
+
+The evidence-atom payload now has a standalone C reader checkpoint:
+
+```text
+sae-milestone5-evidence-c-reader-report.md
+tests/research_sae_evidence_payload_reader.c
+scripts/research_sae_milestone5_evidence_c_reader.py
+results/sae/milestone5/evidence-c-reader/summary.md
+```
+
+Current five-dataset guardrail:
+
+| Path | Recall@100 | MRR@20 | Mean query ms |
+| --- | ---: | ---: | ---: |
+| Python `head16` payload | 0.7964 | 0.6790 | 7.6516 |
+| C `head16_scan` payload | 0.7964 | 0.6790 | 0.2300 |
+
+The C reader keeps exact doc-order parity for every query. `scan` is the
+fastest current native strategy; `merge` is slower on the research slices but
+remains the large-dictionary fallback because it avoids an atom-count-sized
+query array.
+
+Updated active implementation order:
+
+1. Add parsed-payload cache ownership for generation-table reads.
+2. Add cache invalidation on generation upsert/delete.
+3. Keep scan semantics first, with reusable/touched query-local state.
+4. Keep merge fallback available for large atom dictionaries.
+5. Measure resident memory and SQL-call overhead before changing the payload
+   scorer.
+6. Defer mutable deltas and maintenance until read-only residency is stable.
+
+The first item from the previous plan is complete:
+
+```text
+sae-milestone6-pg-evidence-atom-report.md
+psql_bm25s_evidence_atom_query
+psql_bm25s_evidence_atom_query_by_id
+scripts/test_research_sae_evidence_atom_pg_generation.py
+```
+
+The PostgreSQL path is now correct and SQL-visible. It is not yet the final
+performance model because the by-id function still decodes the bytea payload
+per call.
+
 ## Pre-SQL Unified Exploration Checkpoint
 
 The follow-up pass has now pushed the remaining pre-SQL questions far enough

@@ -19,7 +19,9 @@
 #define SBMX_MAGIC_LEN 8
 #define SBMX_GENERATION_MAGIC "SBMXG001"
 #define SBMX_PACKED_GENERATION_MAGIC "SBMXM001"
+#define EATM_EVIDENCE_MAGIC "EATMH001"
 #define SBMX_VERSION 1u
+#define EATM_EVIDENCE_VERSION 1u
 #define SBMX_PACKED_SUPER_VERSION 2u
 #define SBMX_PACKED_DOC_VECTOR_VERSION 3u
 #define SBMX_PACKED_IMPACT_HEAD_VERSION 4u
@@ -1463,6 +1465,126 @@ sae_load_generation(bytea *raw_generation)
     return payload;
 }
 
+static SaePayload *
+sae_load_evidence_generation(bytea *raw_generation)
+{
+    SaeCursor cursor;
+    SaePayload *payload = palloc0(sizeof(*payload));
+    const uint8 *magic;
+    uint32 version;
+    uint32 atom_count;
+    uint32 doc_pair_count;
+    uint32 head_pair_count;
+    uint32 previous_start;
+
+    cursor.data = (const uint8 *) VARDATA_ANY(raw_generation);
+    cursor.len = VARSIZE_ANY_EXHDR(raw_generation);
+    cursor.pos = 0;
+    magic = sae_read_bytes(&cursor, SBMX_MAGIC_LEN);
+    if (memcmp(magic, EATM_EVIDENCE_MAGIC, SBMX_MAGIC_LEN) != 0)
+    {
+        sae_payload_error("bad evidence-atom generation magic");
+    }
+    version = sae_read_u32(&cursor);
+    if (version != EATM_EVIDENCE_VERSION)
+    {
+        sae_payload_error("unsupported evidence-atom generation version");
+    }
+
+    payload->impact_head_size = sae_read_u32(&cursor);
+    payload->doc_count = sae_read_u32(&cursor);
+    atom_count = sae_read_u32(&cursor);
+    doc_pair_count = sae_read_u32(&cursor);
+    head_pair_count = sae_read_u32(&cursor);
+    if (atom_count == 0u)
+    {
+        sae_payload_error("evidence-atom generation must contain atoms");
+    }
+    payload->dimension_count = atom_count;
+    payload->max_global_dim_id = atom_count - 1u;
+    payload->doc_vector_pair_count = doc_pair_count;
+    payload->impact_head_pair_count = head_pair_count;
+
+    payload->docs = palloc0((Size) payload->doc_count * sizeof(*payload->docs));
+    for (uint32 i = 0; i < payload->doc_count; i++)
+    {
+        payload->docs[i].doc_ord = i;
+        payload->docs[i].tie_ord = i;
+        payload->docs[i].document_id = sae_read_string(&cursor);
+    }
+    for (uint32 i = 0; i < atom_count; i++)
+    {
+        (void) sae_read_u8(&cursor);
+        sae_skip_string(&cursor);
+    }
+
+    payload->doc_vector_starts = palloc0(
+        ((Size) payload->doc_count + 1u)
+        * sizeof(*payload->doc_vector_starts));
+    previous_start = 0;
+    for (uint32 i = 0; i <= payload->doc_count; i++)
+    {
+        uint32 start = sae_read_u32(&cursor);
+
+        if (start < previous_start || start > doc_pair_count)
+        {
+            sae_payload_error("evidence doc-vector start out of bounds");
+        }
+        payload->doc_vector_starts[i] = start;
+        previous_start = start;
+    }
+    if (payload->doc_vector_starts[payload->doc_count] != doc_pair_count)
+    {
+        sae_payload_error("evidence doc vectors do not cover all pairs");
+    }
+    payload->doc_vectors = palloc0(
+        (Size) doc_pair_count * sizeof(*payload->doc_vectors));
+    for (uint32 i = 0; i < doc_pair_count; i++)
+    {
+        payload->doc_vectors[i].global_dim_id = sae_read_u32(&cursor);
+        payload->doc_vectors[i].impact = sae_read_f32(&cursor);
+        if (payload->doc_vectors[i].global_dim_id >= atom_count)
+        {
+            sae_payload_error("evidence doc-vector atom out of range");
+        }
+    }
+
+    payload->impact_head_starts = palloc0(
+        ((Size) atom_count + 1u) * sizeof(*payload->impact_head_starts));
+    previous_start = 0;
+    for (uint32 i = 0; i <= atom_count; i++)
+    {
+        uint32 start = sae_read_u32(&cursor);
+
+        if (start < previous_start || start > head_pair_count)
+        {
+            sae_payload_error("evidence impact-head start out of bounds");
+        }
+        payload->impact_head_starts[i] = start;
+        previous_start = start;
+    }
+    if (payload->impact_head_starts[atom_count] != head_pair_count)
+    {
+        sae_payload_error("evidence impact heads do not cover all pairs");
+    }
+    payload->impact_heads = palloc0(
+        (Size) head_pair_count * sizeof(*payload->impact_heads));
+    for (uint32 i = 0; i < head_pair_count; i++)
+    {
+        payload->impact_heads[i].doc_ord = sae_read_u32(&cursor);
+        payload->impact_heads[i].impact = sae_read_f32(&cursor);
+        if (payload->impact_heads[i].doc_ord >= payload->doc_count)
+        {
+            sae_payload_error("evidence impact-head doc_ord out of range");
+        }
+    }
+    if (cursor.pos != cursor.len)
+    {
+        sae_payload_error("evidence generation has trailing bytes");
+    }
+    return payload;
+}
+
 static uint32
 sae_count_query_plan_refs(
     const SaePayload *payload,
@@ -2359,6 +2481,136 @@ sae_run_candidate_query(
     pfree(candidate_docs);
     pfree(candidate_seen);
     pfree(selected);
+    return result;
+}
+
+static double
+sae_score_doc_vector_scan(
+    const SaePayload *payload,
+    const float4 *query_weights,
+    uint32 doc_ord,
+    SaeCandidateTrace *trace)
+{
+    uint32 start;
+    uint32 end;
+    double score = 0.0;
+
+    if (doc_ord >= payload->doc_count)
+    {
+        sae_payload_error("evidence scoring doc_ord out of range");
+    }
+    start = payload->doc_vector_starts[doc_ord];
+    end = payload->doc_vector_starts[doc_ord + 1u];
+    for (uint32 i = start; i < end; i++)
+    {
+        const SaeDocVectorPair *pair = &payload->doc_vectors[i];
+        float4 weight;
+
+        trace->rerank_doc_terms++;
+        if (pair->global_dim_id > payload->max_global_dim_id)
+        {
+            sae_payload_error("evidence doc-vector atom out of range");
+        }
+        weight = query_weights[pair->global_dim_id];
+        if (weight != 0.0f)
+        {
+            score += (double) weight * (double) pair->impact;
+            trace->rerank_score_terms++;
+        }
+    }
+    return score;
+}
+
+static SaeCandidateResult
+sae_run_evidence_atom_query(
+    const SaePayload *payload,
+    const SaeQueryRow *query,
+    const SaeTidMap *visible_map)
+{
+    bool *candidate_seen = palloc0((Size) payload->doc_count * sizeof(bool));
+    uint32 *candidate_docs = palloc0((Size) payload->doc_count * sizeof(uint32));
+    double *scores = palloc0((Size) payload->doc_count * sizeof(double));
+    bool *scored_seen = palloc0((Size) payload->doc_count * sizeof(bool));
+    float4 *query_weights = palloc0(
+        ((Size) payload->max_global_dim_id + 1u) * sizeof(float4));
+    SaeCandidateResult result;
+    uint32 candidate_count = 0;
+    uint32 scored_count = 0;
+
+    memset(&result, 0, sizeof(result));
+    if (payload->top_k == 0u || payload->impact_head_size == 0u)
+    {
+        result.rows = palloc0(0);
+        pfree(query_weights);
+        pfree(scored_seen);
+        pfree(scores);
+        pfree(candidate_docs);
+        pfree(candidate_seen);
+        return result;
+    }
+    if (payload->doc_vector_starts == NULL || payload->impact_head_starts == NULL)
+    {
+        sae_payload_error("evidence query requires doc vectors and impact heads");
+    }
+
+    result.trace.query_terms = query->dim_count;
+    result.trace.selected_terms = query->dim_count;
+    for (uint32 i = 0; i < query->dim_count; i++)
+    {
+        uint32 dim = query->dims[i].global_dim_id;
+
+        if (dim > payload->max_global_dim_id)
+        {
+            continue;
+        }
+        query_weights[dim] += query->dims[i].query_weight;
+        sae_collect_candidates_for_dim(
+            payload,
+            dim,
+            payload->impact_head_size,
+            candidate_seen,
+            candidate_docs,
+            &candidate_count,
+            &result.trace);
+    }
+    result.trace.candidate_docs = candidate_count;
+
+    for (uint32 i = 0; i < candidate_count; i++)
+    {
+        uint32 doc_ord = candidate_docs[i];
+        double score;
+
+        if (!sae_doc_visible(visible_map, doc_ord))
+        {
+            continue;
+        }
+        score = sae_score_doc_vector_scan(
+            payload,
+            query_weights,
+            doc_ord,
+            &result.trace);
+        if (score > 0.0)
+        {
+            scores[doc_ord] = score;
+            scored_seen[doc_ord] = true;
+            scored_count++;
+        }
+    }
+    result.trace.scored_docs = scored_count;
+    result.rows = sae_collect_ranked_rows(
+        payload,
+        scores,
+        scored_seen,
+        scored_count);
+    result.row_count = scored_count < payload->top_k
+        ? scored_count
+        : payload->top_k;
+
+    pfree(query_weights);
+    pfree(scored_seen);
+    pfree(scores);
+    pfree(candidate_docs);
+    pfree(candidate_seen);
     return result;
 }
 
@@ -3624,6 +3876,90 @@ psql_bm25s_sae_candidate_rerank_generation(PG_FUNCTION_ARGS)
     return (Datum) 0;
 }
 
+PG_FUNCTION_INFO_V1(psql_bm25s_evidence_atom_query);
+Datum
+psql_bm25s_evidence_atom_query(PG_FUNCTION_ARGS)
+{
+    bytea *raw_generation;
+    ArrayType *dims_array;
+    ArrayType *weights_array;
+    int32 top_k;
+    ArrayType *tid_array = NULL;
+    SaePayload *payload;
+    SaeQueryRow query;
+    SaeCandidateResult result;
+    SaeTidMap tid_map;
+    ReturnSetInfo *rsinfo = (ReturnSetInfo *) fcinfo->resultinfo;
+    TupleDesc tupdesc;
+    Tuplestorestate *tupstore;
+    MemoryContext oldcontext;
+    uint64 memory_bytes;
+
+    if (PG_ARGISNULL(0) || PG_ARGISNULL(1) || PG_ARGISNULL(2))
+    {
+        ereport(
+            ERROR,
+            (errmsg("generation, query_atoms, and query_weights are required"))
+        );
+    }
+    if (rsinfo == NULL || !IsA(rsinfo, ReturnSetInfo))
+    {
+        ereport(ERROR, (errmsg("set-valued function called in context "
+                               "that cannot accept a set")));
+    }
+    if ((rsinfo->allowedModes & SFRM_Materialize) == 0)
+    {
+        ereport(ERROR, (errmsg("materialize mode is required")));
+    }
+    if (get_call_result_type(fcinfo, NULL, &tupdesc) != TYPEFUNC_COMPOSITE)
+    {
+        ereport(ERROR, (errmsg("could not resolve result record type")));
+    }
+
+    top_k = PG_GETARG_INT32(3);
+    if (top_k < 0)
+    {
+        ereport(ERROR, (errmsg("k must be non-negative")));
+    }
+
+    oldcontext = MemoryContextSwitchTo(rsinfo->econtext->ecxt_per_query_memory);
+    raw_generation = PG_GETARG_BYTEA_PP(0);
+    dims_array = PG_GETARG_ARRAYTYPE_P(1);
+    weights_array = PG_GETARG_ARRAYTYPE_P(2);
+    if (!PG_ARGISNULL(4))
+    {
+        tid_array = PG_GETARG_ARRAYTYPE_P(4);
+    }
+
+    payload = sae_load_evidence_generation(raw_generation);
+    payload->top_k = (uint32) top_k;
+    memory_bytes = sae_payload_memory_bytes(payload);
+    query = sae_query_from_arrays(dims_array, weights_array);
+    sae_deconstruct_tid_map(tid_array, &tid_map);
+
+    tupdesc = BlessTupleDesc(CreateTupleDescCopy(tupdesc));
+    tupstore = tuplestore_begin_heap(true, false, work_mem);
+    rsinfo->returnMode = SFRM_Materialize;
+    rsinfo->setResult = tupstore;
+    rsinfo->setDesc = tupdesc;
+
+    result = sae_run_evidence_atom_query(payload, &query, &tid_map);
+    for (uint32 rank = 0; rank < result.row_count; rank++)
+    {
+        sae_emit_candidate_row(
+            tupstore,
+            tupdesc,
+            &result,
+            &tid_map,
+            rank,
+            memory_bytes);
+    }
+    pfree(result.rows);
+
+    MemoryContextSwitchTo(oldcontext);
+    return (Datum) 0;
+}
+
 PG_FUNCTION_INFO_V1(psql_bm25s_sae_block_max_query_generation_by_id);
 Datum
 psql_bm25s_sae_block_max_query_generation_by_id(PG_FUNCTION_ARGS)
@@ -3816,6 +4152,102 @@ psql_bm25s_sae_candidate_rerank_generation_by_id(PG_FUNCTION_ARGS)
         &tid_map,
         (uint32) active_dims,
         (uint32) postings_per_dim);
+    for (uint32 rank = 0; rank < result.row_count; rank++)
+    {
+        sae_emit_candidate_row(
+            tupstore,
+            tupdesc,
+            &result,
+            &tid_map,
+            rank,
+            memory_bytes);
+    }
+    pfree(result.rows);
+
+    MemoryContextSwitchTo(oldcontext);
+    return (Datum) 0;
+}
+
+PG_FUNCTION_INFO_V1(psql_bm25s_evidence_atom_query_by_id);
+Datum
+psql_bm25s_evidence_atom_query_by_id(PG_FUNCTION_ARGS)
+{
+    Oid generation_relation;
+    text *generation_id;
+    bytea *raw_generation;
+    ArrayType *dims_array;
+    ArrayType *weights_array;
+    int32 top_k;
+    ArrayType *tid_array = NULL;
+    SaePayload *payload;
+    SaeQueryRow query;
+    SaeCandidateResult result;
+    SaeTidMap tid_map;
+    ReturnSetInfo *rsinfo = (ReturnSetInfo *) fcinfo->resultinfo;
+    TupleDesc tupdesc;
+    Tuplestorestate *tupstore;
+    MemoryContext oldcontext;
+    uint64 memory_bytes;
+
+    if (
+        PG_ARGISNULL(0)
+        || PG_ARGISNULL(1)
+        || PG_ARGISNULL(2)
+        || PG_ARGISNULL(3))
+    {
+        ereport(
+            ERROR,
+            (errmsg(
+                "generation table, generation id, query_atoms, and "
+                "query_weights are required"))
+        );
+    }
+    if (rsinfo == NULL || !IsA(rsinfo, ReturnSetInfo))
+    {
+        ereport(ERROR, (errmsg("set-valued function called in context "
+                               "that cannot accept a set")));
+    }
+    if ((rsinfo->allowedModes & SFRM_Materialize) == 0)
+    {
+        ereport(ERROR, (errmsg("materialize mode is required")));
+    }
+    if (get_call_result_type(fcinfo, NULL, &tupdesc) != TYPEFUNC_COMPOSITE)
+    {
+        ereport(ERROR, (errmsg("could not resolve result record type")));
+    }
+
+    top_k = PG_GETARG_INT32(4);
+    if (top_k < 0)
+    {
+        ereport(ERROR, (errmsg("k must be non-negative")));
+    }
+
+    oldcontext = MemoryContextSwitchTo(rsinfo->econtext->ecxt_per_query_memory);
+    generation_relation = PG_GETARG_OID(0);
+    generation_id = PG_GETARG_TEXT_PP(1);
+    raw_generation = sae_fetch_generation_by_id(
+        generation_relation,
+        generation_id);
+    dims_array = PG_GETARG_ARRAYTYPE_P(2);
+    weights_array = PG_GETARG_ARRAYTYPE_P(3);
+    if (!PG_ARGISNULL(5))
+    {
+        tid_array = PG_GETARG_ARRAYTYPE_P(5);
+    }
+
+    payload = sae_load_evidence_generation(raw_generation);
+    payload->top_k = (uint32) top_k;
+    memory_bytes = sae_payload_memory_bytes(payload);
+    query = sae_query_from_arrays(dims_array, weights_array);
+    sae_deconstruct_tid_map(tid_array, &tid_map);
+
+    tupdesc = BlessTupleDesc(CreateTupleDescCopy(tupdesc));
+    tupstore = tuplestore_begin_heap(true, false, work_mem);
+    rsinfo->returnMode = SFRM_Materialize;
+    rsinfo->setResult = tupstore;
+    rsinfo->setDesc = tupdesc;
+
+    result = sae_run_evidence_atom_query(payload, &query, &tid_map);
     for (uint32 rank = 0; rank < result.row_count; rank++)
     {
         sae_emit_candidate_row(

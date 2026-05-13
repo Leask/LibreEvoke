@@ -173,25 +173,27 @@ more terms.
 This is acceptable for proving the payload contract, but it is the first
 native optimization target.
 
-## Next Step
+## Follow-Up Status
 
-The next technical step should be a C reader over `EATMH001`:
+The next technical step has been completed in:
 
 ```text
-decode payload
--> build or read atom/head/doc-row ranges
--> execute payload_head8/head16/head32
--> emit ranking + diagnostics
--> compare against Python payload parity
+sae-milestone5-evidence-c-reader-report.md
+tests/research_sae_evidence_payload_reader.c
+scripts/research_sae_milestone5_evidence_c_reader.py
 ```
 
-After C parity, port the same payload into the PostgreSQL read-only resident
-surface. Do not add mutable deltas or maintenance yet.
+The C reader keeps 100% doc-order parity and reduces `head16` mean query time
+from about 7.65 ms in Python to about 0.23 ms in standalone C on the
+five-dataset slice.
 
-The next storage/query optimization should evaluate exact rerank alternatives:
+The next implementation step is to port the same payload into the PostgreSQL
+read-only resident surface. Do not add mutable deltas or maintenance yet.
+
+The remaining storage/query optimization list is:
 
 1. doc-row scan, current baseline;
-2. binary search only query atom ids inside each sorted doc row;
+2. reusable query-local scan state or merge fallback for large atom dictionaries;
 3. compressed doc-row ids and quantized impacts;
 4. optional query-local temporary hash/bitmap for atom ids;
 5. optional candidate-only mixed atom booster, still reranked by base atoms.
