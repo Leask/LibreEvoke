@@ -3543,6 +3543,24 @@ def pack_tail_vector_upper_compact_proof_metadata(
     vector_upper_by_row: list[float] | tuple[float, ...],
 ) -> bytes:
     row_count = len(records)
+    if len(vector_upper_by_row) != row_count:
+        raise ValueError(
+            'tail vector-upper compact proof vector upper length mismatch'
+        )
+    return pack_tail_vector_upper_compact_proof_metadata_for_rows(
+        records,
+        row_order_prefix,
+        [float(vector_upper_by_row[int(row_id)])
+         for row_id in row_order_prefix],
+    )
+
+
+def pack_tail_vector_upper_compact_proof_metadata_for_rows(
+    records: list[Any] | tuple[Any, ...],
+    row_order_prefix: list[int] | tuple[int, ...],
+    vector_upper_by_prefix: list[float] | tuple[float, ...],
+) -> bytes:
+    row_count = len(records)
     if row_count == 0:
         raise ValueError(
             'tail vector-upper compact proof metadata requires records'
@@ -3560,9 +3578,9 @@ def pack_tail_vector_upper_compact_proof_metadata(
         raise ValueError(
             'tail vector-upper compact proof row is outside records'
         )
-    if len(vector_upper_by_row) != row_count:
+    if len(vector_upper_by_prefix) != len(prefix):
         raise ValueError(
-            'tail vector-upper compact proof vector upper length mismatch'
+            'tail vector-upper compact proof prefix vector upper mismatch'
         )
 
     first_code = bytes(records[0].code)
@@ -3591,8 +3609,8 @@ def pack_tail_vector_upper_compact_proof_metadata(
         total_bytes=total_bytes,
     )
     row_payloads: list[bytes] = []
-    for row_id in prefix:
-        vector_upper = float(vector_upper_by_row[row_id])
+    for row_id, vector_upper_value in zip(prefix, vector_upper_by_prefix):
+        vector_upper = float(vector_upper_value)
         if not math.isfinite(vector_upper) or vector_upper < 0.0:
             raise ValueError(
                 'tail vector-upper compact proof vector upper is invalid'

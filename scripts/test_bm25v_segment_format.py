@@ -1314,6 +1314,35 @@ def test_tail_vector_upper_compact_proof_rows_decode() -> None:
     )
 
 
+def test_tail_vector_upper_compact_proof_prefix_values() -> None:
+    payload = (
+        segment_format.pack_tail_vector_upper_compact_proof_metadata_for_rows(
+            small_generation().base_index.records,
+            row_order_prefix=[2, 0],
+            vector_upper_by_prefix=[0.75, 0.5],
+        )
+    )
+    projection = (
+        segment_format.read_tail_vector_upper_compact_proof_rows_from_blob(
+            payload,
+            0,
+            len(payload),
+            base_records=3,
+            dimensions=3,
+            slots=[0, 1],
+        )
+    )
+
+    assert_true(
+        [row['row_id'] for row in projection['rows']] == [2, 0],
+        'compact proof prefix helper preserves row ids',
+    )
+    assert_true(
+        [row['vector_upper'] for row in projection['rows']] == [0.75, 0.5],
+        'compact proof prefix helper uses prefix values',
+    )
+
+
 def test_vector_pq_metadata_arrays_decode() -> None:
     payload = small_vector_pq_blob()
     header, centroids, codes = (
@@ -1478,6 +1507,7 @@ def main() -> None:
     test_tail_vector_upper_active_gather_rows_decode()
     test_segment_header_roundtrip_with_compact_proof_metadata()
     test_tail_vector_upper_compact_proof_rows_decode()
+    test_tail_vector_upper_compact_proof_prefix_values()
     test_vector_pq_metadata_arrays_decode()
     test_vector_pq_metadata_rejects_bad_row_count()
     test_segment_header_roundtrip_with_shard_forest_without_layout()

@@ -791,6 +791,23 @@ def active_bm25_artifacts_from_cache(
     )
 
 
+def vector_upper_scores_for_rows(
+    records: list[oracle.QuantizedVectorRecord],
+    query: oracle.QuerySpec,
+    rows: tuple[int, ...] | list[int],
+) -> list[float]:
+    scores: list[float] = []
+    for row_id in rows:
+        lower, _upper = oracle.quantized_l2_bounds(
+            records[int(row_id)],
+            query.query_vector,
+        )
+        scores.append(
+            query.vector_weight * oracle.fixed_vector_norm(lower, 'l2')
+        )
+    return scores
+
+
 def query_artifacts_from_fused_scores(
     query: oracle.QuerySpec,
     fused_scores: tuple[list[float], list[float], list[tuple[float, int]]],
@@ -1188,12 +1205,14 @@ def build_query_section_overlay_from_cache(
                 sections[
                     segment_format.TAIL_VECTOR_UPPER_COMPACT_PROOF_MAGIC
                 ] = (
-                    segment_format.pack_tail_vector_upper_compact_proof_metadata(
+                    segment_format
+                    .pack_tail_vector_upper_compact_proof_metadata_for_rows(
                         cache.ordered_records,
                         active_order[:compact_proof_count],
-                        segment_bench.tail_vector_upper_scores_for_query(
+                        vector_upper_scores_for_rows(
                             cache.ordered_records,
                             query_spec,
+                            active_order[:compact_proof_count],
                         ),
                     )
                 )
