@@ -325,6 +325,19 @@ Result: Route 1 source-calibrated single atoms are the strongest immediate
 direction. Route 2 graph expansion is noisy, Route 2 mixed atoms are worth
 narrowing, and the current Route 3 global reliability proxy is not sufficient.
 
+The second milestone-2 pass is saved in:
+
+```text
+sae-milestone2-followup-experiments-report.md
+```
+
+Result: impact-head candidate generation over Route 1 source-blind atoms is
+the strongest systems route. `impact_head_16` slightly improves mean
+Recall@100 while reducing touched postings from about `17656` to `1382` and
+candidate docs from about `1981` to `853`. Retrieval-aware SAE atom training
+remains promising, but the current global atom-reweighting proxy should be
+replaced by a query-conditioned selector.
+
 ## First Unattended Exploration Result
 
 Script:

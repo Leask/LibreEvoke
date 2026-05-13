@@ -602,3 +602,32 @@ Current decision:
 - Keep only the selective mixed-atom part of Route 2.
 - Stop the current global-reliability form of Route 3; replace it with a
   query-conditioned mixed sparse encoder if this route is reopened.
+
+## Milestone 2 Follow-Up Results
+
+The five follow-up directions are recorded in:
+
+```text
+scripts/research_sae_milestone2_followup_experiments.py
+sae-milestone2-followup-experiments-report.md
+results/sae/milestone2/followup-experiments/summary.md
+```
+
+The strongest result is no longer a new fusion formula. It is impact-head
+candidate generation over Route 1 source-blind atoms:
+
+| Run | Recall@100 | MRR@20 | Postings touched | Candidate docs |
+| --- | ---: | ---: | ---: | ---: |
+| Route 1 scaled atom | 0.7951 | 0.6790 | 17655.8 | 1980.9 |
+| impact head 16 | 0.7964 | 0.6790 | 1381.7 | 852.9 |
+| impact head 8 | 0.7856 | 0.6791 | 705.4 | 516.8 |
+
+Current decision:
+
+- Route 1 source-blind atoms remain the primary scoring abstraction.
+- Impact-head candidate generation is the primary systems path.
+- Atom-local calibration should next be applied to impact-head selection, not
+  only final scoring.
+- Retrieval-aware SAE atom training is still interesting, but the first global
+  atom-reweighting version is not robust enough; the next model must be
+  query-conditioned.
