@@ -1253,6 +1253,17 @@ current block layout. It should focus on source-aware impact-ordered traversal,
 tighter upper bounds, and candidate-budget profiles such as `q32_d64` or
 `q64_d48`.
 
+A post-milestone branch point now explores a more radical evidence-atom model:
+
+```text
+bm25-sae-deep-fusion-exploration-report.md
+```
+
+That line asks whether token atoms, SAE latent atoms, and token-latent mixed
+atoms can share one source-blind scorer. If it succeeds, the native payload
+should become a generic evidence-atom index rather than a BM25+SAE-specific
+source-fusion index.
+
 ### Phase 5: Mutable policy integration
 
 Only after the read-only surface, opened-doc selectivity, and

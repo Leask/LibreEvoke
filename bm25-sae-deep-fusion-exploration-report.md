@@ -1,0 +1,577 @@
+# BM25 + SAE Deep Fusion Exploration Report
+
+Date: 2026-05-12
+
+Milestone base:
+
+```text
+sae-milestone-1
+```
+
+## Purpose
+
+This report starts the post-milestone-1 exploration. The previous line proved a
+useful but still source-aware shape:
+
+```text
+BM25 source score
++ SAE source score
+  -> fixed-saturation fusion
+```
+
+That is already much better than late fusion, but it still treats lexical
+matching and SAE semantic matching as two different score families.
+
+The new question is more aggressive:
+
+```text
+Can BM25 tokens and SAE latent activations become the same kind of retrieval
+evidence, stored and traversed by one physical inverted index, without a
+source-level fusion step?
+```
+
+This is not guaranteed to be interpretable, and it may fail. The value of this
+checkpoint is to define concrete experiments before touching the native index
+hot path.
+
+## Core Abstraction: Evidence Atoms
+
+The most useful abstraction is an `evidence atom`.
+
+An atom is any sparse feature that can support retrieval:
+
+```text
+token:cuda
+token:graph
+token:optimization
+latent:4310
+latent:917
+mixed:cuda@4310
+mixed:graph-neural-network@917
+```
+
+The index does not need to know whether an atom came from a token, an SAE
+latent, or a learned mixed feature. At query time, scoring can collapse to:
+
+```text
+score(doc) = sum(query_impact(atom) * doc_impact(atom))
+```
+
+This is the real deep-fusion target:
+
+```text
+text matching
++ abstract semantic matching
+  -> same atom namespace
+  -> same postings format
+  -> same traversal and pruning algorithm
+```
+
+Source metadata should still exist for debugging, calibration, and rebuilds,
+but the runtime scorer should be able to run without separate BM25 and SAE
+accumulators.
+
+## Difference From The Current Unified Sparse Index
+
+The current unified sparse index keeps one physical postings space, but the
+score is still source-aware:
+
+```text
+bm25_raw(doc) = sum(token impacts)
+sae_raw(doc) = sum(latent impacts)
+score(doc) = f(bm25_raw, sae_raw)
+```
+
+Deep fusion asks whether we can instead do:
+
+```text
+score(doc) = sum(all atom impacts)
+```
+
+This matters because:
+
+- one accumulator is simpler for WAND/MaxScore;
+- block and posting upper bounds become atom-local instead of source-local;
+- token and latent features can compete directly;
+- candidate generation no longer depends on a source weight policy;
+- future sources can be added as atoms rather than separate retrievers.
+
+The risk is calibration. Token atoms and SAE atoms have different statistical
+distributions. If their impacts are not calibrated into the same confidence
+space, broad SAE atoms can behave like stopwords or lexical atoms can dominate
+semantic recall.
+
+## Route 1: Single Atom Namespace
+
+### Hypothesis
+
+BM25 tokens and SAE latent dimensions can be mapped into one atom namespace
+with calibrated impacts. The runtime query path can be fully source-blind.
+
+### Build Shape
+
+Offline indexing:
+
+```text
+document text
+  -> BM25 token atoms
+  -> dense embedding
+  -> SAE latent atoms
+  -> calibrated atom impacts
+  -> one postings table
+```
+
+Query:
+
+```text
+query text
+  -> BM25 token atoms
+  -> dense embedding
+  -> SAE latent atoms
+  -> calibrated query impacts
+  -> one sparse query vector
+```
+
+### Impact Calibration
+
+A first source-blind impact contract can normalize every atom family into the
+same range before indexing:
+
+```text
+doc_impact(atom, doc) =
+    atom_idf(atom)
+  * local_strength(atom, doc)
+  * reliability(atom)
+
+query_impact(atom, query) =
+    query_strength(atom, query)
+```
+
+Possible local strengths:
+
+```text
+token local strength = BM25 tf saturation without source-level final weight
+SAE local strength = normalized latent activation
+```
+
+Possible reliability terms:
+
+```text
+rare useful atoms          -> higher reliability
+high-DF broad atoms        -> lower reliability
+atoms with qrel lift       -> higher reliability
+atoms that add noise       -> lower reliability
+```
+
+The important change is that `reliability(atom)` is atom-local, not
+source-local. That lets a highly useful SAE latent beat a weak token and lets a
+precise token beat a broad latent.
+
+### Why It Could Work
+
+- It turns SAE latents into semantic tokens.
+- It keeps the physical engine simple.
+- It allows exact MaxScore/WAND with one upper-bound model.
+- It can reuse the existing sparse-impact payload direction.
+
+### Why It Could Fail
+
+- BM25 impacts and SAE activations may not share a stable scale.
+- SAE high-DF latents may create huge fanout even after IDF.
+- Source-blind scoring may lose useful source-level debugging and policy
+  control.
+- If all useful SAE dimensions are broad, the atom namespace still opens too
+  many documents.
+
+### First Experiment
+
+Add an offline scorer:
+
+```text
+single_atom_score =
+    sum(token_atom_query_weight * token_atom_doc_impact)
+  + sum(sae_atom_query_weight * sae_atom_doc_impact)
+```
+
+but with one shared calibration table:
+
+```text
+atom_id, df, idf, impact_tau, reliability
+```
+
+Compare against milestone-1 fixed-saturation BM25+SAE:
+
+- Recall@20/100
+- MRR@20
+- posting fanout
+- opened doc fraction
+- source contribution distribution
+
+Success condition:
+
+```text
+quality within 1-2 points of fixed-saturation BM25+SAE
+and materially better bound/opened-doc behavior
+```
+
+## Route 2: Token-Latent Co-Activation Graph
+
+### Hypothesis
+
+Tokens and SAE latents should not merely coexist. They should translate into
+each other through a corpus-derived co-activation graph.
+
+Example:
+
+```text
+token:cuda               -> latent:gpu_acceleration
+token:graph-neural-net   -> latent:gnn_training
+latent:4310              -> token:cuda, token:gpu, token:kernel
+```
+
+This route is still index-light: it does not require training a new encoder.
+It learns relations between existing token atoms and SAE atoms.
+
+### Build Shape
+
+Offline:
+
+```text
+for each document:
+  collect lexical atoms
+  collect SAE latent atoms
+  update token-latent co-activation statistics
+
+derive edges:
+  token -> latent
+  latent -> token
+  token+latent -> mixed atom
+```
+
+At query time:
+
+```text
+initial query atoms
+  -> graph expansion
+  -> expanded query atom vector
+  -> same postings traversal
+```
+
+At index time, two variants are possible:
+
+1. Query-only expansion:
+
+```text
+index stores token atoms + SAE atoms
+query expands token atoms into latent atoms and latent atoms into token atoms
+```
+
+2. Mixed atom materialization:
+
+```text
+index also stores mixed atoms such as token@latent
+query can hit a mixed atom when both sides are active
+```
+
+### Edge Weighting
+
+Good edge weights should not be raw co-occurrence counts. Raw counts will favor
+broad, noisy atoms.
+
+Better candidates:
+
+```text
+PMI(token, latent)
+normalized PMI
+chi-square / lift
+qrel-aware lift when qrels exist
+asymmetric P(latent | token) and P(token | latent)
+```
+
+The asymmetry matters:
+
+```text
+token -> latent
+```
+
+helps lexical queries gain semantic recall.
+
+```text
+latent -> token
+```
+
+helps semantic queries regain precise lexical anchors.
+
+### Why It Could Work
+
+- It uses corpus structure instead of only embedding geometry.
+- It may reduce SAE broad-latent fanout by anchoring latents to lexical
+  contexts.
+- It can create more selective mixed atoms.
+- It is easier to debug than a fully learned mixed encoder.
+
+### Why It Could Fail
+
+- Co-activation may mostly recover obvious lexical correlations.
+- Mixed atoms can explode the dictionary and postings size.
+- Query expansion can add noise and hurt MRR.
+- It may overfit a corpus slice and generalize poorly.
+
+### First Experiment
+
+Build a token-latent graph over the current five-dataset artifacts:
+
+```text
+token min_df
+latent min_df
+edge min_count
+edge score = normalized PMI or lift
+top_edges_per_atom = 8..32
+```
+
+Evaluate:
+
+```text
+BM25
+BM25+SAE fixed saturation
+single atom namespace
+single atom + query graph expansion
+single atom + materialized mixed atoms
+```
+
+Success condition:
+
+```text
+same or better Recall@100 than fixed-saturation BM25+SAE
+with lower SAE fanout or lower opened-doc fraction
+```
+
+The main signal to watch is not only quality. It is whether graph expansion
+replaces broad SAE postings with more selective mixed evidence.
+
+## Route 3: Mixed Sparse Encoder
+
+### Hypothesis
+
+The cleanest long-term design may be a trained encoder that outputs retrieval
+atoms directly. The atoms are not necessarily tokens or SAE dimensions. They
+are learned retrieval features whose training objective includes lexical and
+semantic evidence.
+
+This is the most disruptive route:
+
+```text
+text
+  -> dense embedding
+  -> lexical sketch
+  -> mixed sparse encoder
+  -> retrieval atoms
+```
+
+The atom dictionary may contain:
+
+- copied lexical atoms for exact matching;
+- SAE-like semantic atoms;
+- mixed atoms that are not directly interpretable;
+- field-sensitive atoms if we add field context later.
+
+### Training Inputs
+
+The encoder can consume:
+
+```text
+dense embedding
+BM25 token sketch
+token IDF sketch
+optional field flags
+```
+
+The output is a sparse vector:
+
+```text
+top-k atom ids + weights
+```
+
+### Training Objective
+
+A useful objective should include both retrieval quality and fanout control:
+
+```text
+loss =
+    dense-teacher listwise loss
+  + qrel supervised loss when available
+  + lexical anchor preservation loss
+  + candidate-budget penalty
+  + atom DF / entropy regularization
+```
+
+Lexical anchor preservation matters. If the mixed encoder ignores exact tokens,
+it becomes a sparse dense-vector clone and loses one of the main reasons BM25 is
+useful.
+
+Candidate-budget penalty matters because milestone 1 showed the main systems
+problem: broad SAE latents open too many documents.
+
+### Why It Could Work
+
+- It can learn atoms that are more selective than raw SAE latents.
+- It can preserve exact lexical anchors and semantic abstraction in one vector.
+- It can make source-blind scoring natural.
+- It offers the best chance to remove dense vector search from the online
+  retrieval path.
+
+### Why It Could Fail
+
+- It needs training data and careful validation.
+- It may overfit benchmark qrels.
+- It can become hard to explain.
+- It may require a larger model or online encoder than a simple SAE adapter.
+- If the learned atoms are unstable, every model update is a full reindex.
+
+### First Experiment
+
+Do not start with a new large model. Start with a small adapter over existing
+artifacts:
+
+```text
+input = concat(
+    Snowflake dense embedding,
+    compact lexical sketch,
+    existing SAE top-k vector
+)
+
+output = top-k mixed atom vector
+```
+
+Teacher:
+
+```text
+dense top-k list
+BM25+SAE fixed-saturation top-k list
+available qrels
+```
+
+Metrics:
+
+- Recall@20/100
+- MRR@20
+- atom fanout
+- opened-doc fraction
+- number of atoms per query/document
+- overlap with lexical-only and SAE-only hits
+
+Success condition:
+
+```text
+matches BM25+SAE quality
+and reduces opened-doc fraction substantially
+```
+
+This route is the most likely to create a true next-generation index, but it
+should come after Route 1 and Route 2 provide the baseline atom vocabulary and
+fanout diagnostics.
+
+## Comparison
+
+| Route | Integration cost | Model risk | Explainability | Chance of better pruning | Best use |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Single atom namespace | Low | Low | Medium | Medium | Fastest proof of source-blind scoring |
+| Token-latent graph | Medium | Low-Medium | Medium-High | Medium-High | Test whether corpus structure can make SAE selective |
+| Mixed sparse encoder | High | High | Low-Medium | High | Best long-term chance to replace dense retrieval |
+
+## Recommended Order
+
+### Step 1: Source-Blind Atom Scorer
+
+Implement an offline source-blind atom scorer over current artifacts.
+
+Question:
+
+```text
+Can atom-local calibration match fixed-saturation BM25+SAE quality?
+```
+
+If no, deep fusion is probably not ready. Keep source-aware fixed saturation.
+
+### Step 2: Token-Latent Graph
+
+Add graph expansion and optional mixed atom materialization.
+
+Question:
+
+```text
+Can co-activation reduce broad SAE fanout while preserving semantic recall?
+```
+
+If yes, this may become the first SQL/native deep-fusion path because it does
+not require training a new model.
+
+### Step 3: Mixed Sparse Encoder
+
+Train a small retrieval-aware mixed atom encoder.
+
+Question:
+
+```text
+Can learned atoms beat raw SAE latents on the quality/cost frontier?
+```
+
+If yes, the native index should target generic evidence atoms, not BM25+SAE as
+special source families.
+
+## Native Index Implication
+
+The native storage should not bake in `bm25` and `sae` as permanent scoring
+families if this line works. It should store:
+
+```text
+atom_id
+doc_ord / tid
+impact
+block or impact-head metadata
+optional source/debug tag
+```
+
+The query API can accept:
+
+```text
+atom_ids[]
+atom_weights[]
+k
+diagnostic_flags
+```
+
+BM25, SAE, SPLADE, BGE-M3 sparse, graph-expanded atoms, and mixed encoder atoms
+then become producers of the same physical payload.
+
+This is more general than `BM25+SAE`. The extension becomes a PostgreSQL-native
+evidence-atom retrieval engine.
+
+## Open Questions
+
+1. Can atom-local calibration remove the need for source-level saturation?
+2. Which atom reliability metric best predicts retrieval value?
+3. Do mixed token-latent atoms reduce fanout or only increase storage?
+4. Can graph expansion improve recall without hurting first-page ranking?
+5. Can a mixed sparse encoder preserve exact lexical anchors?
+6. How much online query encoding cost is acceptable for AI RAG and memory
+   retrieval?
+7. Can atom-level upper bounds be made tight enough for exact traversal?
+
+## Decision Gate
+
+Continue toward deep fusion only if at least one route shows:
+
+```text
+BM25+SAE-level quality
++ lower opened-doc fraction
++ source-blind or source-light scoring
+```
+
+If none of the three routes improves the systems frontier, return to:
+
+```text
+sae-milestone-1
+```
+
+and continue the fixed-saturation BM25+SAE native path.

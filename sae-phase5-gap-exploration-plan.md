@@ -289,6 +289,32 @@ systems work is a tighter source-aware/impact-ordered native traversal and a
 better physical representation. The next useful product-validation work is a
 small real arxiv/pubmed/commons qrels matrix.
 
+## Milestone 1 And Deep-Fusion Branch Point
+
+The current stable checkpoint is tagged as:
+
+```text
+sae-milestone-1
+```
+
+Use it as the rollback point if the post-milestone deep-fusion line fails.
+
+The new exploratory question is whether BM25 tokens and SAE latent activations
+can be collapsed into the same evidence-atom abstraction, instead of keeping a
+source-level BM25 score and SAE score.
+
+The first report for that line is:
+
+```text
+bm25-sae-deep-fusion-exploration-report.md
+```
+
+It studies three routes:
+
+1. a source-blind single atom namespace;
+2. a token-latent co-activation graph;
+3. a retrieval-aware mixed sparse encoder.
+
 ## First Unattended Exploration Result
 
 Script:
