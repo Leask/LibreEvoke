@@ -1234,6 +1234,25 @@ semantic signal and slightly beats BM25+dense on mean recall/NDCG/MAP, but the
 full Python SAE scorer is too expensive to be the production path. The v4
 impact-head candidate design remains the correct route for Phase 5.
 
+Phase 5.1 closes the pre-SQL unified questions:
+
+```text
+scripts/research_sae_pre_sql_unified_exploration.py
+sae-pre-sql-unified-exploration-report.md
+results/sae/phase5/pre-sql-unified-exploration/summary.md
+```
+
+The important update is that fixed-saturation BM25+SAE remains the right
+native score contract, but simple mixed-source block layouts are not selective
+enough. The corrected five-dataset probe reaches about `0.7934..0.7937`
+Recall@100 in the `sae_weight=2.0..2.5` range, while the tested layouts still
+open about `98%` of documents.
+
+Therefore the next implementation stage should not be a naive SQL port of the
+current block layout. It should focus on source-aware impact-ordered traversal,
+tighter upper bounds, and candidate-budget profiles such as `q32_d64` or
+`q64_d48`.
+
 ### Phase 5: Mutable policy integration
 
 Only after the read-only surface, opened-doc selectivity, and

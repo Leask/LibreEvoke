@@ -259,6 +259,36 @@ stronger checkpoints, larger active budgets, or real workload evidence.
 The detailed reason this result is not a general rejection of SPLADE is saved
 in `sae-splade-baseline-report.md`.
 
+## Pre-SQL Unified Exploration Checkpoint
+
+The follow-up pass has now pushed the remaining pre-SQL questions far enough
+to decide the next implementation direction:
+
+```text
+scripts/research_sae_pre_sql_unified_exploration.py
+sae-pre-sql-unified-exploration-report.md
+results/sae/phase5/pre-sql-unified-exploration/summary.md
+```
+
+This pass covered the eight open questions that matter before SQL/native
+integration:
+
+| Question | Current result |
+| --- | --- |
+| Mixed-source bound tightness | Exact, but still opens about `98%` of documents with simple layouts. |
+| Impact calibration | Fixed saturation remains the first native scorer contract; `sae_weight=2.0..2.5` is the current range. |
+| BM25+SAE block layout | Natural, SAE-first, BM25-first, mixed, and random layouts do not solve selectivity by themselves. |
+| Budgeted exactness | `q32_d64` is a useful systems profile, but it is not exact; `q16_d64` is too lossy as a default. |
+| Real workload qrels | No canonical arxiv/pubmed/commons qrels are wired into the runner yet. |
+| BGE-M3 sparse baseline | Local BGE-M3 artifacts are dense-vector profiles; sparse weights still need an export pass. |
+| Stronger SPLADE / larger active dims | Current SPLADE v2-distil does not justify SQL integration; active-128 is a quality profile, not the first systems profile. |
+| Real-scale payload size | Raw payload estimate is about `1.74 GB / 1M docs` before production metadata and alignment overhead. |
+
+Decision: do not spend the next phase on late-fusion tuning. The next useful
+systems work is a tighter source-aware/impact-ordered native traversal and a
+better physical representation. The next useful product-validation work is a
+small real arxiv/pubmed/commons qrels matrix.
+
 ## First Unattended Exploration Result
 
 Script:

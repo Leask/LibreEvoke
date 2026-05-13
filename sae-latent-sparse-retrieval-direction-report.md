@@ -378,4 +378,5 @@ The current decision record is:
 
 ```text
 sae-native-index-design-exploration-summary.md
+sae-pre-sql-unified-exploration-report.md
 ```
