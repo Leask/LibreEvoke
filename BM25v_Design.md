@@ -35,6 +35,9 @@ Pre-productization report:
 Deep engine exploration report:
 [BM25v_Deep_Engine_Exploration_Report.md](BM25v_Deep_Engine_Exploration_Report.md)
 
+Milestone 2 planning:
+[BM25v_Milestone2_Planning.md](BM25v_Milestone2_Planning.md)
+
 ## Purpose
 
 BM25v is an exploratory next-generation PostgreSQL index design for RAG
