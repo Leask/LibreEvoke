@@ -29,6 +29,7 @@
 #define SBMX_GENERATION_RESULT_COLS 12
 #define SBMX_CANDIDATE_RESULT_COLS 15
 #define SBMX_GENERATION_LIST_COLS 4
+#define SAE_GENERATION_CACHE_STATE_COLS 7
 #define SAE_PLAN_REF_NONE UINT32_MAX
 
 typedef struct SaeDocRow
@@ -263,7 +264,28 @@ typedef struct SaeTidMap
     int count;
 } SaeTidMap;
 
+typedef enum SaeGenerationPayloadKind
+{
+    SAE_GENERATION_PAYLOAD_BLOCK_MAX,
+    SAE_GENERATION_PAYLOAD_EVIDENCE_ATOM
+} SaeGenerationPayloadKind;
+
+typedef struct SaeGenerationCacheEntry
+{
+    Oid relation_oid;
+    SaeGenerationPayloadKind payload_kind;
+    char *generation_id;
+    char *revision;
+    MemoryContext mcxt;
+    SaePayload *payload;
+    uint64 memory_bytes;
+    uint64 hits;
+    struct SaeGenerationCacheEntry *next;
+} SaeGenerationCacheEntry;
+
 static const SaePayload *sae_sort_payload = NULL;
+static MemoryContext sae_generation_cache_context = NULL;
+static SaeGenerationCacheEntry *sae_generation_cache_entries = NULL;
 
 static bool
 sae_doc_visible(const SaeTidMap *map, uint32 doc_ord);
@@ -3142,12 +3164,170 @@ sae_relation_name(Oid relation_oid)
     return psprintf("%s.%s", quoted_namespace, quoted_relation);
 }
 
-static bytea *
-sae_fetch_generation_by_id(Oid relation_oid, text *generation_id)
+static const char *
+sae_generation_payload_kind_name(SaeGenerationPayloadKind payload_kind)
+{
+    if (payload_kind == SAE_GENERATION_PAYLOAD_EVIDENCE_ATOM)
+    {
+        return "evidence_atom";
+    }
+    return "block_max";
+}
+
+static void
+sae_generation_cache_init(void)
+{
+    if (sae_generation_cache_context != NULL)
+    {
+        return;
+    }
+    sae_generation_cache_context = AllocSetContextCreate(
+        TopMemoryContext,
+        "psql_bm25s SAE generation cache",
+        ALLOCSET_DEFAULT_SIZES);
+}
+
+static bool
+sae_generation_cache_key_matches(
+    const SaeGenerationCacheEntry *entry,
+    Oid relation_oid,
+    const char *generation_id,
+    SaeGenerationPayloadKind payload_kind,
+    bool all_payload_kinds)
+{
+    return entry->relation_oid == relation_oid
+        && strcmp(entry->generation_id, generation_id) == 0
+        && (all_payload_kinds || entry->payload_kind == payload_kind);
+}
+
+static void
+sae_generation_cache_invalidate_cstring(
+    Oid relation_oid,
+    const char *generation_id,
+    SaeGenerationPayloadKind payload_kind,
+    bool all_payload_kinds)
+{
+    SaeGenerationCacheEntry **link = &sae_generation_cache_entries;
+
+    while (*link != NULL)
+    {
+        SaeGenerationCacheEntry *entry = *link;
+
+        if (
+            sae_generation_cache_key_matches(
+                entry,
+                relation_oid,
+                generation_id,
+                payload_kind,
+                all_payload_kinds))
+        {
+            *link = entry->next;
+            MemoryContextDelete(entry->mcxt);
+            continue;
+        }
+        link = &entry->next;
+    }
+}
+
+static void
+sae_generation_cache_invalidate(
+    Oid relation_oid,
+    text *generation_id,
+    bool all_payload_kinds)
+{
+    char *generation_id_cstr = text_to_cstring(generation_id);
+
+    sae_generation_cache_invalidate_cstring(
+        relation_oid,
+        generation_id_cstr,
+        SAE_GENERATION_PAYLOAD_BLOCK_MAX,
+        all_payload_kinds);
+}
+
+static void
+sae_generation_cache_clear_all(void)
+{
+    if (sae_generation_cache_context != NULL)
+    {
+        MemoryContextDelete(sae_generation_cache_context);
+    }
+    sae_generation_cache_context = NULL;
+    sae_generation_cache_entries = NULL;
+}
+
+static char *
+sae_fetch_generation_revision(Oid relation_oid, text *generation_id)
 {
     char *relation_name = sae_relation_name(relation_oid);
     char *query = psprintf(
-        "SELECT generation FROM %s WHERE generation_id = $1",
+        "SELECT xmin::text FROM %s WHERE generation_id = $1",
+        relation_name);
+    Oid argtypes[1] = {TEXTOID};
+    Datum values[1] = {PointerGetDatum(generation_id)};
+    char nulls[1] = {' '};
+    int spi_result;
+    bool isnull = false;
+    Datum revision_datum;
+    char *revision;
+    MemoryContext caller_context = CurrentMemoryContext;
+    MemoryContext oldcontext;
+
+    spi_result = SPI_connect();
+    if (spi_result != SPI_OK_CONNECT)
+    {
+        ereport(ERROR, (errmsg("could not connect to SPI")));
+    }
+    spi_result = SPI_execute_with_args(
+        query,
+        1,
+        argtypes,
+        values,
+        nulls,
+        true,
+        2);
+    if (spi_result < 0)
+    {
+        SPI_finish();
+        ereport(ERROR, (errmsg("could not read SAE generation revision")));
+    }
+    if (SPI_processed != 1)
+    {
+        uint64 processed = SPI_processed;
+
+        SPI_finish();
+        ereport(
+            ERROR,
+            (errmsg(
+                "expected exactly one SAE generation row, found %llu",
+                (unsigned long long) processed))
+        );
+    }
+    revision_datum = SPI_getbinval(
+        SPI_tuptable->vals[0],
+        SPI_tuptable->tupdesc,
+        1,
+        &isnull);
+    if (isnull)
+    {
+        SPI_finish();
+        ereport(ERROR, (errmsg("SAE generation revision must not be null")));
+    }
+    oldcontext = MemoryContextSwitchTo(caller_context);
+    revision = TextDatumGetCString(revision_datum);
+    MemoryContextSwitchTo(oldcontext);
+    SPI_finish();
+    return revision;
+}
+
+static bytea *
+sae_fetch_generation_by_id_with_revision(
+    Oid relation_oid,
+    text *generation_id,
+    char **revision_out)
+{
+    char *relation_name = sae_relation_name(relation_oid);
+    char *query = psprintf(
+        "SELECT generation, xmin::text FROM %s WHERE generation_id = $1",
         relation_name);
     Oid argtypes[1] = {TEXTOID};
     Datum values[1] = {PointerGetDatum(generation_id)};
@@ -3155,7 +3335,9 @@ sae_fetch_generation_by_id(Oid relation_oid, text *generation_id)
     int spi_result;
     bool isnull = false;
     Datum generation_datum;
+    Datum revision_datum;
     bytea *generation;
+    char *revision;
     MemoryContext caller_context = CurrentMemoryContext;
     MemoryContext oldcontext;
 
@@ -3202,8 +3384,178 @@ sae_fetch_generation_by_id(Oid relation_oid, text *generation_id)
     oldcontext = MemoryContextSwitchTo(caller_context);
     generation = DatumGetByteaPCopy(generation_datum);
     MemoryContextSwitchTo(oldcontext);
+
+    revision_datum = SPI_getbinval(
+        SPI_tuptable->vals[0],
+        SPI_tuptable->tupdesc,
+        2,
+        &isnull);
+    if (isnull)
+    {
+        SPI_finish();
+        ereport(ERROR, (errmsg("SAE generation revision must not be null")));
+    }
+    oldcontext = MemoryContextSwitchTo(caller_context);
+    revision = TextDatumGetCString(revision_datum);
+    MemoryContextSwitchTo(oldcontext);
     SPI_finish();
+    *revision_out = revision;
     return generation;
+}
+
+static SaeGenerationCacheEntry *
+sae_generation_cache_find(
+    Oid relation_oid,
+    const char *generation_id,
+    SaeGenerationPayloadKind payload_kind)
+{
+    for (
+        SaeGenerationCacheEntry *entry = sae_generation_cache_entries;
+        entry != NULL;
+        entry = entry->next)
+    {
+        if (
+            sae_generation_cache_key_matches(
+                entry,
+                relation_oid,
+                generation_id,
+                payload_kind,
+                false))
+        {
+            return entry;
+        }
+    }
+    return NULL;
+}
+
+static SaePayload *
+sae_generation_cache_get_payload(
+    Oid relation_oid,
+    text *generation_id,
+    SaeGenerationPayloadKind payload_kind,
+    uint64 *memory_bytes_out)
+{
+    char *generation_id_cstr = text_to_cstring(generation_id);
+    SaeGenerationCacheEntry *entry;
+    char *revision = NULL;
+    bytea *raw_generation;
+    MemoryContext entry_context;
+    MemoryContext oldcontext;
+
+    entry = sae_generation_cache_find(
+        relation_oid,
+        generation_id_cstr,
+        payload_kind);
+    if (entry != NULL)
+    {
+        revision = sae_fetch_generation_revision(relation_oid, generation_id);
+        if (strcmp(entry->revision, revision) == 0)
+        {
+            entry->hits++;
+            *memory_bytes_out = entry->memory_bytes;
+            return entry->payload;
+        }
+        sae_generation_cache_invalidate_cstring(
+            relation_oid,
+            generation_id_cstr,
+            payload_kind,
+            false);
+    }
+
+    raw_generation = sae_fetch_generation_by_id_with_revision(
+        relation_oid,
+        generation_id,
+        &revision);
+    sae_generation_cache_init();
+    entry_context = AllocSetContextCreate(
+        sae_generation_cache_context,
+        "psql_bm25s SAE parsed generation",
+        ALLOCSET_DEFAULT_SIZES);
+    oldcontext = MemoryContextSwitchTo(entry_context);
+    entry = palloc0(sizeof(*entry));
+    entry->relation_oid = relation_oid;
+    entry->payload_kind = payload_kind;
+    entry->generation_id = pstrdup(generation_id_cstr);
+    entry->revision = pstrdup(revision);
+    entry->mcxt = entry_context;
+    if (payload_kind == SAE_GENERATION_PAYLOAD_EVIDENCE_ATOM)
+    {
+        entry->payload = sae_load_evidence_generation(raw_generation);
+    }
+    else
+    {
+        entry->payload = sae_load_generation(raw_generation);
+    }
+    entry->memory_bytes = sae_payload_memory_bytes(entry->payload);
+    entry->next = sae_generation_cache_entries;
+    sae_generation_cache_entries = entry;
+    MemoryContextSwitchTo(oldcontext);
+
+    *memory_bytes_out = entry->memory_bytes;
+    return entry->payload;
+}
+
+PG_FUNCTION_INFO_V1(psql_bm25s_sae_generation_cache_clear);
+Datum
+psql_bm25s_sae_generation_cache_clear(PG_FUNCTION_ARGS)
+{
+    sae_generation_cache_clear_all();
+    PG_RETURN_VOID();
+}
+
+PG_FUNCTION_INFO_V1(psql_bm25s_sae_generation_cache_state);
+Datum
+psql_bm25s_sae_generation_cache_state(PG_FUNCTION_ARGS)
+{
+    ReturnSetInfo *rsinfo = (ReturnSetInfo *) fcinfo->resultinfo;
+    TupleDesc tupdesc;
+    Tuplestorestate *tupstore;
+    MemoryContext oldcontext;
+
+    if (rsinfo == NULL || !IsA(rsinfo, ReturnSetInfo))
+    {
+        ereport(ERROR, (errmsg("set-valued function called in context "
+                               "that cannot accept a set")));
+    }
+    if ((rsinfo->allowedModes & SFRM_Materialize) == 0)
+    {
+        ereport(ERROR, (errmsg("materialize mode is required")));
+    }
+    if (get_call_result_type(fcinfo, NULL, &tupdesc) != TYPEFUNC_COMPOSITE)
+    {
+        ereport(ERROR, (errmsg("could not resolve result record type")));
+    }
+
+    oldcontext = MemoryContextSwitchTo(rsinfo->econtext->ecxt_per_query_memory);
+    tupdesc = BlessTupleDesc(CreateTupleDescCopy(tupdesc));
+    tupstore = tuplestore_begin_heap(true, false, work_mem);
+    rsinfo->returnMode = SFRM_Materialize;
+    rsinfo->setResult = tupstore;
+    rsinfo->setDesc = tupdesc;
+
+    for (
+        SaeGenerationCacheEntry *entry = sae_generation_cache_entries;
+        entry != NULL;
+        entry = entry->next)
+    {
+        Datum values[SAE_GENERATION_CACHE_STATE_COLS];
+        bool nulls[SAE_GENERATION_CACHE_STATE_COLS] = {false};
+
+        values[0] = ObjectIdGetDatum(entry->relation_oid);
+        values[1] = CStringGetTextDatum(entry->generation_id);
+        values[2] = CStringGetTextDatum(
+            sae_generation_payload_kind_name(entry->payload_kind));
+        values[3] = CStringGetTextDatum(entry->revision);
+        values[4] = Int64GetDatum((int64) entry->memory_bytes);
+        values[5] = Int64GetDatum((int64) entry->hits);
+        values[6] = Int32GetDatum(
+            entry->payload == NULL
+                ? 0
+                : (int32) entry->payload->doc_count);
+        tuplestore_putvalues(tupstore, tupdesc, values, nulls);
+    }
+    MemoryContextSwitchTo(oldcontext);
+    return (Datum) 0;
 }
 
 PG_FUNCTION_INFO_V1(psql_bm25s_sae_generation_create_table);
@@ -3320,6 +3672,7 @@ psql_bm25s_sae_generation_upsert(PG_FUNCTION_ARGS)
         ereport(ERROR, (errmsg("could not upsert SAE generation")));
     }
     SPI_finish();
+    sae_generation_cache_invalidate(generation_relation, generation_id, true);
     PG_RETURN_VOID();
 }
 
@@ -3369,6 +3722,10 @@ psql_bm25s_sae_generation_delete(PG_FUNCTION_ARGS)
     }
     deleted = SPI_processed > 0;
     SPI_finish();
+    if (deleted)
+    {
+        sae_generation_cache_invalidate(generation_relation, generation_id, true);
+    }
     PG_RETURN_BOOL(deleted);
 }
 
@@ -3966,7 +4323,6 @@ psql_bm25s_sae_block_max_query_generation_by_id(PG_FUNCTION_ARGS)
 {
     Oid generation_relation;
     text *generation_id;
-    bytea *raw_generation;
     ArrayType *dims_array;
     ArrayType *weights_array;
     int32 top_k;
@@ -4017,9 +4373,6 @@ psql_bm25s_sae_block_max_query_generation_by_id(PG_FUNCTION_ARGS)
     oldcontext = MemoryContextSwitchTo(rsinfo->econtext->ecxt_per_query_memory);
     generation_relation = PG_GETARG_OID(0);
     generation_id = PG_GETARG_TEXT_PP(1);
-    raw_generation = sae_fetch_generation_by_id(
-        generation_relation,
-        generation_id);
     dims_array = PG_GETARG_ARRAYTYPE_P(2);
     weights_array = PG_GETARG_ARRAYTYPE_P(3);
     if (!PG_ARGISNULL(5))
@@ -4027,9 +4380,12 @@ psql_bm25s_sae_block_max_query_generation_by_id(PG_FUNCTION_ARGS)
         tid_array = PG_GETARG_ARRAYTYPE_P(5);
     }
 
-    payload = sae_load_generation(raw_generation);
+    payload = sae_generation_cache_get_payload(
+        generation_relation,
+        generation_id,
+        SAE_GENERATION_PAYLOAD_BLOCK_MAX,
+        &memory_bytes);
     payload->top_k = (uint32) top_k;
-    memory_bytes = sae_payload_memory_bytes(payload);
     query = sae_query_from_arrays(dims_array, weights_array);
     sae_deconstruct_tid_map(tid_array, &tid_map);
 
@@ -4062,7 +4418,6 @@ psql_bm25s_sae_candidate_rerank_generation_by_id(PG_FUNCTION_ARGS)
 {
     Oid generation_relation;
     text *generation_id;
-    bytea *raw_generation;
     ArrayType *dims_array;
     ArrayType *weights_array;
     int32 top_k;
@@ -4124,9 +4479,6 @@ psql_bm25s_sae_candidate_rerank_generation_by_id(PG_FUNCTION_ARGS)
     oldcontext = MemoryContextSwitchTo(rsinfo->econtext->ecxt_per_query_memory);
     generation_relation = PG_GETARG_OID(0);
     generation_id = PG_GETARG_TEXT_PP(1);
-    raw_generation = sae_fetch_generation_by_id(
-        generation_relation,
-        generation_id);
     dims_array = PG_GETARG_ARRAYTYPE_P(2);
     weights_array = PG_GETARG_ARRAYTYPE_P(3);
     if (!PG_ARGISNULL(7))
@@ -4134,9 +4486,12 @@ psql_bm25s_sae_candidate_rerank_generation_by_id(PG_FUNCTION_ARGS)
         tid_array = PG_GETARG_ARRAYTYPE_P(7);
     }
 
-    payload = sae_load_generation(raw_generation);
+    payload = sae_generation_cache_get_payload(
+        generation_relation,
+        generation_id,
+        SAE_GENERATION_PAYLOAD_BLOCK_MAX,
+        &memory_bytes);
     payload->top_k = (uint32) top_k;
-    memory_bytes = sae_payload_memory_bytes(payload);
     query = sae_query_from_arrays(dims_array, weights_array);
     sae_deconstruct_tid_map(tid_array, &tid_map);
 
@@ -4174,7 +4529,6 @@ psql_bm25s_evidence_atom_query_by_id(PG_FUNCTION_ARGS)
 {
     Oid generation_relation;
     text *generation_id;
-    bytea *raw_generation;
     ArrayType *dims_array;
     ArrayType *weights_array;
     int32 top_k;
@@ -4225,9 +4579,6 @@ psql_bm25s_evidence_atom_query_by_id(PG_FUNCTION_ARGS)
     oldcontext = MemoryContextSwitchTo(rsinfo->econtext->ecxt_per_query_memory);
     generation_relation = PG_GETARG_OID(0);
     generation_id = PG_GETARG_TEXT_PP(1);
-    raw_generation = sae_fetch_generation_by_id(
-        generation_relation,
-        generation_id);
     dims_array = PG_GETARG_ARRAYTYPE_P(2);
     weights_array = PG_GETARG_ARRAYTYPE_P(3);
     if (!PG_ARGISNULL(5))
@@ -4235,9 +4586,12 @@ psql_bm25s_evidence_atom_query_by_id(PG_FUNCTION_ARGS)
         tid_array = PG_GETARG_ARRAYTYPE_P(5);
     }
 
-    payload = sae_load_evidence_generation(raw_generation);
+    payload = sae_generation_cache_get_payload(
+        generation_relation,
+        generation_id,
+        SAE_GENERATION_PAYLOAD_EVIDENCE_ATOM,
+        &memory_bytes);
     payload->top_k = (uint32) top_k;
-    memory_bytes = sae_payload_memory_bytes(payload);
     query = sae_query_from_arrays(dims_array, weights_array);
     sae_deconstruct_tid_map(tid_array, &tid_map);
 

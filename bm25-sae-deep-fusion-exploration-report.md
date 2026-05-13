@@ -752,6 +752,44 @@ but it is not the final performance model. The next implementation target is a
 parsed payload cache keyed by generation table relation and generation id, with
 invalidation on upsert/delete.
 
+## Milestone 7 PostgreSQL Generation Cache Update
+
+The per-query decode bottleneck has been removed for by-id generation reads:
+
+```text
+sae-milestone7-pg-generation-cache-report.md
+scripts/research_sae_milestone7_pg_cache_benchmark.py
+psql_bm25s_sae_generation_cache_clear
+psql_bm25s_sae_generation_cache_state
+```
+
+The cache is backend-local and keyed by:
+
+```text
+generation table OID
+generation_id
+payload kind
+row xmin revision
+```
+
+It supports both existing `SBMXM001` SAE generations and the new `EATMH001`
+evidence-atom generations. Same-backend upsert/delete invalidates immediately;
+cross-backend changes are detected by comparing the cached revision with the
+current row `xmin`.
+
+`scifact` `head16` benchmark over 50 queries:
+
+| Path | Mean ms |
+| --- | ---: |
+| `direct_bytea` | 2.8116 |
+| `by_id_cold_clear_each` | 1.4916 |
+| `by_id_cached` | 0.5180 |
+
+All paths kept exact doc-order parity. The next bottleneck is now the
+query-local working set (`candidate_seen`, `candidate_docs`, `scores`,
+`scored_seen`, and `query_weights`), which is still allocated and zeroed per
+SQL call.
+
 ## Native Index Implication
 
 The native storage should not bake in `bm25` and `sae` as permanent scoring

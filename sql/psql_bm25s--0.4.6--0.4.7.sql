@@ -189,6 +189,30 @@ LANGUAGE C STABLE;
 COMMENT ON FUNCTION psql_bm25s_sae_generation_list(regclass) IS
 'List experimental SAE resident generations and metadata.';
 
+CREATE FUNCTION psql_bm25s_sae_generation_cache_clear()
+RETURNS void
+AS 'MODULE_PATHNAME', 'psql_bm25s_sae_generation_cache_clear'
+LANGUAGE C VOLATILE;
+
+COMMENT ON FUNCTION psql_bm25s_sae_generation_cache_clear() IS
+'Clear the backend-local parsed SAE/evidence generation cache.';
+
+CREATE FUNCTION psql_bm25s_sae_generation_cache_state()
+RETURNS TABLE(
+    relation_oid oid,
+    generation_id text,
+    payload_kind text,
+    revision text,
+    memory_bytes int8,
+    hits int8,
+    doc_count int4
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_sae_generation_cache_state'
+LANGUAGE C STABLE;
+
+COMMENT ON FUNCTION psql_bm25s_sae_generation_cache_state() IS
+'Inspect the backend-local parsed SAE/evidence generation cache.';
+
 CREATE FUNCTION psql_bm25s_sae_block_max_query_generation_by_id(
     generation_table regclass,
     generation_id text,

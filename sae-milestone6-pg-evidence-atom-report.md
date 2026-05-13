@@ -155,18 +155,14 @@ systems bottlenecks.
 3. The payload stores full doc-row sparse vectors without compression.
 4. The function is read-only; there is no delta overlay or maintenance path.
 
-## Next Step
+## Follow-Up Status
 
-The next milestone should focus on resident/cache ownership:
+The next milestone has implemented resident/cache ownership:
 
 ```text
-generation table row
-  -> parsed payload cache keyed by relation OID + generation id
-  -> invalidation on upsert/delete
-  -> no per-query payload decode
-  -> same exact result contract
+sae-milestone7-pg-generation-cache-report.md
 ```
 
-Only after that should we invest in doc-row compression or mutable
-maintenance. The current result is enough to prove the SQL-facing contract and
-the correctness of the unified evidence-atom runtime path.
+The by-id path now reuses parsed payloads when the generation row `xmin`
+revision matches. Upsert/delete invalidate same-backend cache entries. The next
+bottleneck is query-local workspace allocation/reset, not bytea decode.

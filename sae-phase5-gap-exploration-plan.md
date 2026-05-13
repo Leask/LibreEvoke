@@ -284,13 +284,13 @@ query array.
 
 Updated active implementation order:
 
-1. Add parsed-payload cache ownership for generation-table reads.
-2. Add cache invalidation on generation upsert/delete.
-3. Keep scan semantics first, with reusable/touched query-local state.
-4. Keep merge fallback available for large atom dictionaries.
-5. Measure resident memory and SQL-call overhead before changing the payload
+1. Add reusable/touched query-local workspace for candidate and score arrays.
+2. Keep scan semantics first, but stop allocating and zeroing doc/atom-sized
+   arrays on every SQL call.
+3. Keep merge fallback available for large atom dictionaries.
+4. Measure resident memory and SQL-call overhead before changing the payload
    scorer.
-6. Defer mutable deltas and maintenance until read-only residency is stable.
+5. Defer mutable deltas and maintenance until read-only residency is stable.
 
 The first item from the previous plan is complete:
 
@@ -304,6 +304,27 @@ scripts/test_research_sae_evidence_atom_pg_generation.py
 The PostgreSQL path is now correct and SQL-visible. It is not yet the final
 performance model because the by-id function still decodes the bytea payload
 per call.
+
+The decoded-payload bottleneck is now also complete:
+
+```text
+sae-milestone7-pg-generation-cache-report.md
+psql_bm25s_sae_generation_cache_clear
+psql_bm25s_sae_generation_cache_state
+scripts/research_sae_milestone7_pg_cache_benchmark.py
+```
+
+Benchmark on a 4.38 MB `scifact` `head16` evidence payload:
+
+| Path | Mean ms |
+| --- | ---: |
+| `direct_bytea` | 2.8116 |
+| `by_id_cold_clear_each` | 1.4916 |
+| `by_id_cached` | 0.5180 |
+
+The cache keeps exact parity and invalidates on upsert/delete. The remaining
+Phase 5 systems bottleneck is now query-local workspace allocation and reset,
+not payload decode.
 
 ## Pre-SQL Unified Exploration Checkpoint
 
