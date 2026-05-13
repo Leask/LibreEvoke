@@ -301,6 +301,60 @@ This keeps the stage intentionally broad. The priority is to exhaust the
 deep-fusion design space before committing to a product API or mutable index
 maintenance model.
 
+## M9-M13 Consolidated Exploration Update
+
+The broader unattended exploration is saved in:
+
+```text
+sae-m9-m13-exploration-report.md
+scripts/research_sae_m9_m13_exploration.py
+results/sae/m9-m13/exploration/summary.md
+```
+
+The most important finding is that the current best quality/cost point is still
+the simple evidence-atom baseline:
+
+```text
+h16_qb0_weight
+Recall@100 = 0.7964
+MRR@20     = 0.6790
+candidates = 852.8940
+```
+
+The strict M10 selectivity frontier did not improve on that row. This is a
+useful negative result: simple query budgets and DF/IDF-cost query selectors do
+not yet preserve enough quality to replace the unlimited query path.
+
+M11 found a better near-term systems direction:
+
+```text
+h16_qball_doc128
+Recall@100 = 0.7937
+MRR@20     = 0.6840
+rerank terms = 106,998.4100
+```
+
+This reduces rerank terms by about 27% versus the full doc-row path while
+keeping Recall@100 close and improving MRR/NDCG in the current matrix. Treat
+`doc128` as the next compact-rerank candidate, but verify with repeated runs
+before encoding it as a payload contract.
+
+M12 still blocks productization:
+
+```text
+canonical_ready = false
+```
+
+No canonical arxiv/pubmed/commons query plus qrel pair was found in the scan.
+The next stage should therefore be:
+
+1. M14 selectivity frontier 2: learned or teacher-derived atom reliability,
+   token-latent candidate expansion, mixed atoms candidate-only.
+2. M15 compact doc-row rerank: make top-128 doc rows a real C/PG payload
+   variant and verify quality stability.
+3. M16 real workload matrix: build arxiv/pubmed/commons qrels or proxy-qrels.
+4. M17 SQL model draft only after the above gates pass.
+
 ## Milestone 5 Native Reader Status
 
 The evidence-atom payload now has a standalone C reader checkpoint:

@@ -846,6 +846,49 @@ before productization. The SQL surface should stay experimental until we know
 whether atom reliability, impact-head selection, mixed candidate-only atoms, or
 doc-row compression can improve the recall/cost frontier further.
 
+## M9-M13 Consolidated Exploration Update
+
+The M9-M13 batch pushed the exploration beyond a single PostgreSQL latency
+checkpoint:
+
+```text
+sae-m9-m13-exploration-report.md
+scripts/research_sae_m9_m13_exploration.py
+results/sae/m9-m13/exploration/summary.md
+```
+
+The quality/cost matrix confirms that the current best evidence-atom baseline
+is still:
+
+```text
+h16_qb0_weight
+Recall@100 = 0.7964
+MRR@20     = 0.6790
+candidate_docs = 852.8940
+```
+
+The strict selectivity frontier did not find a cheaper configuration within
+0.005 Recall@100 of that row. `h8_qb0_weight` is still strategically
+interesting because it cuts candidate and rerank work heavily, but the recall
+drop is too large for the first exact default.
+
+The strongest new systems signal is compact doc-row rerank:
+
+```text
+h16_qball_doc128
+Recall@100 = 0.7937
+MRR@20     = 0.6840
+rerank_doc_terms = 106,998.4100
+```
+
+This keeps quality close while reducing rerank terms by about 27% versus the
+full doc-row path. It suggests the next payload/layout experiment should be a
+compact top-128 doc vector, not another round of query-budget heuristics.
+
+The M13 gate remains closed for productization because no canonical
+arxiv/pubmed/commons real-workload qrels were found. Continue the deep-fusion
+research path before freezing SQL/API or mutable index design.
+
 ## Native Index Implication
 
 The native storage should not bake in `bm25` and `sae` as permanent scoring
