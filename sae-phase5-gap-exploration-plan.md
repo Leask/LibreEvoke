@@ -338,6 +338,26 @@ candidate docs from about `1981` to `853`. Retrieval-aware SAE atom training
 remains promising, but the current global atom-reweighting proxy should be
 replaced by a query-conditioned selector.
 
+The consolidated milestone-2.5 pass is saved in:
+
+```text
+sae-milestone25-consolidated-results-report.md
+```
+
+Result: larger query-conditioned selector training over the current pseudo
+query artifacts does not generalize enough to replace Route 1. The safe
+selector variant, which preserves baseline high-impact SAE atoms before using
+trained weights, reduces the regression but still trails `head16_route1` on
+the five-dataset mean. `head16_route1` remains the best quality/cost point:
+mean Recall@100 `0.7964`, MRR@20 `0.6790`, touched postings about `1382`, and
+candidate docs about `853`.
+
+Decision: pause further selector-weight tuning over fixed SAE atoms. The next
+learned direction should be retrieval-aware atom training or mixed atom
+generation with an explicit candidate-budget/fanout term. The next native
+systems direction should treat impact-head or impact-ordered traversal as the
+first execution path for source-blind evidence atoms.
+
 ## First Unattended Exploration Result
 
 Script:

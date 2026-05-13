@@ -519,6 +519,48 @@ Can learned atoms beat raw SAE latents on the quality/cost frontier?
 If yes, the native index should target generic evidence atoms, not BM25+SAE as
 special source families.
 
+## Milestone 2.5 Consolidated Update
+
+The consolidated follow-up is saved in:
+
+```text
+sae-milestone25-consolidated-results-report.md
+scripts/research_sae_milestone25_consolidated.py
+results/sae/milestone25/consolidated/summary.md
+```
+
+The result narrows the route choice:
+
+```text
+head16_route1:
+  Recall@100       0.7964
+  MRR@20           0.6790
+  postings touched 1381.7
+  candidate docs   852.9
+
+route1 full:
+  Recall@100       0.7951
+  MRR@20           0.6790
+  postings touched 17655.8
+  candidate docs   1980.9
+```
+
+The larger retrieval-aware selector training pass did not become the new
+default. It helped `scifact`, but failed to generalize across `scidocs`,
+`nfcorpus`, `arguana`, and `fiqa`. A safer selector that preserves original
+high-impact SAE atoms reduced the loss, but still did not beat `head16_route1`.
+
+This changes the recommended order:
+
+1. Keep the source-blind atom scorer.
+2. Promote impact-head or impact-ordered candidate generation to the first
+   native execution target.
+3. Treat learned selector weights as a research branch, not as the next SQL
+   integration target.
+4. If training continues, train new retrieval atoms or mixed atoms with an
+   explicit candidate-budget objective instead of only reweighting existing
+   SAE atoms.
+
 ## Native Index Implication
 
 The native storage should not bake in `bm25` and `sae` as permanent scoring
