@@ -790,6 +790,62 @@ query-local working set (`candidate_seen`, `candidate_docs`, `scores`,
 `scored_seen`, and `query_weights`), which is still allocated and zeroed per
 SQL call.
 
+## Milestone 8 PostgreSQL Workspace And Exploration Update
+
+The next bottleneck has been pushed forward, but the result is not a simple
+replacement of the old path:
+
+```text
+sae-milestone8-pg-workspace-and-exploration-report.md
+scripts/research_sae_milestone8_pg_exploration.py
+```
+
+The evidence-atom query path now uses an adaptive strategy:
+
+```text
+small payload:
+  original palloc/zeroing path
+
+larger payload:
+  backend-local workspace
+  epoch-marked candidate de-duplication
+  touched-list query weight reset
+  scored-doc ranking without scanning all doc ordinals
+```
+
+The adaptive split matters because the current five-dataset research payloads
+are only about 2k documents. On that shape, full zeroing is cheap and mark
+branches can dominate. Synthetic 10k-document expansion forces the workspace
+path and shows the intended scaling behavior:
+
+| Dataset | Docs | Cached ms | Candidates | Rerank doc terms | Direct->cached |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `scifact` x1 | 2,000 | 0.5184 | 788.9000 | 146,487.0667 | 5.5546x |
+| `scifact` x5 | 10,000 | 0.7341 | 1,057.2333 | 195,137.1333 | 11.6811x |
+| `fiqa` x1 | 2,000 | 0.5077 | 755.3000 | 113,341.6000 | 4.5819x |
+| `fiqa` x5 | 10,000 | 0.6557 | 1,018.5000 | 152,530.9667 | 9.7723x |
+
+All rows kept exact parity. This makes the next systems frontier more precise:
+
+```text
+candidate_docs
+rerank_doc_terms
+```
+
+A first head-size sweep confirms that impact-head selection is the cleanest
+immediate selectivity lever:
+
+| SciFact head size | Cached ms | Candidates | Rerank doc terms |
+| ---: | ---: | ---: | ---: |
+| 8 | 0.4712 | 463.9333 | 86,069.2333 |
+| 16 | 0.5265 | 788.9000 | 146,487.0667 |
+| 32 | 0.6469 | 1,208.0667 | 224,995.4667 |
+
+The deep-fusion question is therefore still open and still worth exploring
+before productization. The SQL surface should stay experimental until we know
+whether atom reliability, impact-head selection, mixed candidate-only atoms, or
+doc-row compression can improve the recall/cost frontier further.
+
 ## Native Index Implication
 
 The native storage should not bake in `bm25` and `sae` as permanent scoring

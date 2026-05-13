@@ -259,6 +259,48 @@ stronger checkpoints, larger active budgets, or real workload evidence.
 The detailed reason this result is not a general rejection of SPLADE is saved
 in `sae-splade-baseline-report.md`.
 
+## Milestone 8 Exploration-First Update
+
+The next stage should not be treated as productization. The current read-only
+PostgreSQL path is a laboratory for deciding whether the evidence-atom route is
+strong enough to become the next-generation SQL/index model.
+
+The latest implementation and benchmark are saved in:
+
+```text
+sae-milestone8-pg-workspace-and-exploration-report.md
+scripts/research_sae_milestone8_pg_exploration.py
+results/sae/milestone8/pg-exploration/summary.md
+```
+
+What changed:
+
+- The EATMH001 query path now has an adaptive backend-local workspace for
+  larger payloads.
+- Small 2k-document research payloads keep the original palloc/zeroing path
+  because the workspace mark branches are not free.
+- Synthetic 10k-document expansion keeps cached by-id latency below 1 ms on
+  the sampled `scifact` and `fiqa` runs while preserving exact parity.
+- The benchmark now records query trace means such as `candidate_docs`,
+  `candidate_postings`, and `rerank_doc_terms`.
+- A SciFact head-size sweep confirms that impact-head size directly controls
+  the candidate/rerank cost frontier and should be optimized together with
+  recall, not as a fixed constant.
+
+Current medium-term exploration matrix:
+
+| Track | Goal | Current status | Next evidence needed |
+| --- | --- | --- | --- |
+| Workspace and memory lifecycle | Remove per-query full-size allocation/zeroing without hurting small payloads | Adaptive path implemented | Larger non-synthetic payloads and threshold sweep |
+| Cross-dataset PostgreSQL benchmark | Separate native SQL path cost from Python scorer cost | M8 runner covers multi-dataset synthetic expansion | All five datasets plus real commons/arxiv/pubmed qrels |
+| Candidate selectivity | Keep impact-head candidate count low while preserving recall | Trace counters are now collected | Sweep head size, atom reliability, and candidate-only mixed atoms |
+| Exact rerank cost | Reduce doc-row term scans after candidate generation | Rerank doc terms are now visible | Doc-vector compression and selective rerank layout experiments |
+| SQL model gate | Avoid freezing an API before the index direction is settled | Current functions remain experimental | Gate on quality, latency, memory, and exact parity |
+
+This keeps the stage intentionally broad. The priority is to exhaust the
+deep-fusion design space before committing to a product API or mutable index
+maintenance model.
+
 ## Milestone 5 Native Reader Status
 
 The evidence-atom payload now has a standalone C reader checkpoint:

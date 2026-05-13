@@ -49,6 +49,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--sae-weight', type=float, default=2.0)
     parser.add_argument('--head-size', type=int, default=16)
     parser.add_argument('--max-queries', type=int, default=50)
+    parser.add_argument('--doc-expansion-factor', type=int, default=1)
     parser.add_argument('--dsn', default='dbname=postgres')
     parser.add_argument('--library', type=Path)
     parser.add_argument('--schema', default='sae_evidence_atom_pg_cache_bench')
@@ -59,6 +60,26 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument('--keep-output', action='store_true')
     return parser.parse_args()
+
+
+def expand_doc_rows(
+    rows: list[dict[str, float]],
+    doc_ids: list[str],
+    factor: int,
+) -> tuple[list[dict[str, float]], list[str]]:
+    if factor < 1:
+        raise ValueError('doc expansion factor must be >= 1')
+    if factor == 1:
+        return rows, doc_ids
+
+    expanded_rows: list[dict[str, float]] = []
+    expanded_doc_ids: list[str] = []
+    for copy_index in range(factor):
+        suffix = f'#copy{copy_index}'
+        for doc_id, row in zip(doc_ids, rows):
+            expanded_doc_ids.append(f'{doc_id}{suffix}')
+            expanded_rows.append(row)
+    return expanded_rows, expanded_doc_ids
 
 
 def query_rows(
@@ -141,6 +162,73 @@ def fetch_by_id(
     return [int(row[0]) for row in rows]
 
 
+def fetch_by_id_trace(
+    conn: psycopg.Connection,
+    schema: str,
+    dims: list[int],
+    weights: list[float],
+    top_k: int,
+) -> tuple[int, int, int, int, int, int] | None:
+    row = conn.execute(
+        sql.SQL(
+            """
+            SELECT
+                r.selected_terms,
+                r.candidate_docs,
+                r.scored_docs,
+                r.candidate_postings,
+                r.rerank_score_terms,
+                r.rerank_doc_terms
+            FROM {}.psql_bm25s_evidence_atom_query_by_id(
+                'evidence_generations'::regclass,
+                %s::text,
+                %s::int4[],
+                %s::real[],
+                %s::int4,
+                NULL::tid[]
+            ) AS r
+            ORDER BY r.rank
+            LIMIT 1
+            """
+        ).format(sql.Identifier(schema)),
+        ('bench', dims, weights, top_k),
+    ).fetchone()
+    if row is None:
+        return None
+    return tuple(int(value) for value in row)
+
+
+def trace_summary(
+    conn: psycopg.Connection,
+    schema: str,
+    query_terms: list[tuple[str, list[int], list[float]]],
+    top_k: int,
+) -> dict[str, float]:
+    labels = [
+        'selected_terms',
+        'candidate_docs',
+        'scored_docs',
+        'candidate_postings',
+        'rerank_score_terms',
+        'rerank_doc_terms',
+    ]
+    totals = {label: 0.0 for label in labels}
+    count = 0
+    for _query_id, dims, weights in query_terms:
+        row = fetch_by_id_trace(conn, schema, dims, weights, top_k)
+        if row is None:
+            continue
+        for label, value in zip(labels, row):
+            totals[label] += float(value)
+        count += 1
+    if count == 0:
+        return {label: 0.0 for label in labels}
+    return {
+        label: value / count
+        for label, value in totals.items()
+    }
+
+
 def clear_cache(conn: psycopg.Connection, schema: str) -> None:
     conn.execute(
         sql.SQL('SELECT {}.psql_bm25s_sae_generation_cache_clear()')
@@ -190,6 +278,9 @@ def render_markdown(summary: dict[str, Any], path: Path) -> None:
         f"- `dataset`: `{summary['config']['dataset']}`",
         f"- `queries`: `{summary['config']['queries']}`",
         f"- `head_size`: `{summary['config']['head_size']}`",
+        f"- `doc_expansion_factor`: "
+        f"`{summary['config']['doc_expansion_factor']}`",
+        f"- `docs`: `{summary['config']['docs']}`",
         f"- `payload_bytes`: `{summary['config']['payload_bytes']}`",
         '',
         '## Query Timing',
@@ -204,6 +295,15 @@ def render_markdown(summary: dict[str, Any], path: Path) -> None:
             f"{format_float(row['mean_ms'])} | "
             f"{format_float(row['total_ms'])} |"
         )
+    lines.extend([
+        '',
+        '## Trace Means',
+        '',
+        '| Counter | Mean |',
+        '| --- | ---: |',
+    ])
+    for key, value in summary.get('trace_means', {}).items():
+        lines.append(f"| `{key}` | {format_float(float(value))} |")
     lines.extend([
         '',
         '## Cache State',
@@ -224,10 +324,15 @@ def run_benchmark(base: Path, repo_root: Path, args: argparse.Namespace, dsn: st
     args.output_dir.mkdir(parents=True, exist_ok=True)
     payload_path = base / 'evidence_head.bin'
     bundle, rows, _config = build_rows_for_dataset(args.dataset, args)
+    rows, doc_ids = expand_doc_rows(
+        rows,
+        bundle.doc_ids,
+        args.doc_expansion_factor,
+    )
     query_bundle = limit_bundle_queries(bundle, args.max_queries)
     payload = build_payload(
         rows=rows,
-        doc_ids=bundle.doc_ids,
+        doc_ids=doc_ids,
         head_size=args.head_size,
     )
     payload.write(payload_path)
@@ -314,15 +419,24 @@ def run_benchmark(base: Path, repo_root: Path, args: argparse.Namespace, dsn: st
             'checksum': float(sum(sum(rows[:10]) for rows in cold_expected)),
         }
         final_cache_state = cache_state(conn, args.schema)
+        final_trace_summary = trace_summary(
+            conn,
+            args.schema,
+            terms,
+            args.top_k,
+        )
 
     summary = {
         'config': {
             'dataset': args.dataset,
             'queries': len(terms),
             'head_size': args.head_size,
+            'doc_expansion_factor': args.doc_expansion_factor,
+            'docs': len(doc_ids),
             'payload_bytes': len(generation),
         },
         'timings': [direct_timing, cold_timing, cached_timing],
+        'trace_means': final_trace_summary,
         'direct_vs_cached_exact': direct_expected == cached_expected,
         'cold_vs_cached_exact': cold_expected == cached_expected,
         'cache_state': [
