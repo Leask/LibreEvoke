@@ -315,6 +315,16 @@ It studies three routes:
 2. a token-latent co-activation graph;
 3. a retrieval-aware mixed sparse encoder.
 
+The first milestone-2 matrix is now saved in:
+
+```text
+sae-milestone2-deep-fusion-results-report.md
+```
+
+Result: Route 1 source-calibrated single atoms are the strongest immediate
+direction. Route 2 graph expansion is noisy, Route 2 mixed atoms are worth
+narrowing, and the current Route 3 global reliability proxy is not sufficient.
+
 ## First Unattended Exploration Result
 
 Script:

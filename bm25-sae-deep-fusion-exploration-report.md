@@ -575,3 +575,30 @@ sae-milestone-1
 ```
 
 and continue the fixed-saturation BM25+SAE native path.
+
+## Milestone 2 First Results
+
+The first three-route run is recorded in:
+
+```text
+scripts/research_sae_milestone2_deep_fusion.py
+sae-milestone2-deep-fusion-results-report.md
+results/sae/milestone2/deep-fusion/summary.md
+```
+
+Mean five-dataset result:
+
+| Route | Recall@100 | MRR@20 | Cost signal |
+| --- | ---: | ---: | --- |
+| milestone-1 fixed saturation | 0.7934 | 0.6742 | baseline fanout |
+| Route 1 scaled single atom | 0.7951 | 0.6790 | same fanout |
+| Route 2 graph expansion | 0.7992 | 0.6090 | much higher fanout |
+| Route 2 mixed atoms | 0.7954 | 0.6681 | same fanout |
+| Route 3 learned budget 64 | 0.7927 | 0.6550 | slightly lower fanout |
+
+Current decision:
+
+- Continue Route 1 as the primary milestone-2 line.
+- Keep only the selective mixed-atom part of Route 2.
+- Stop the current global-reliability form of Route 3; replace it with a
+  query-conditioned mixed sparse encoder if this route is reopened.
