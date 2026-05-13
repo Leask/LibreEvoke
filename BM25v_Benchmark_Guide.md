@@ -69,8 +69,13 @@ The standard family should include:
     algorithm is mature enough;
 - hybrid IR datasets for BM25/vector/rerank behavior:
   - BEIR FiQA, Quora, SCIDOCS, and SciFact as the first local hybrid set;
-  - BGE-M3 dense embeddings for BEIR, matching the VectorChord hybrid-search
-    tutorial pattern;
+  - Snowflake Arctic Embed v2.0 dense embeddings for the primary Commons-shaped
+    path: embed documents without a prefix, embed queries with the Snowflake
+    retrieval prompt (`query: ` in the TEI/raw-transformers path), truncate to
+    256 dimensions, then renormalize before the VectorChord `rabitq8(256)`
+    shape;
+  - BGE-M3 dense embeddings as a sensitivity control, using the same
+    256-dimensional shape when compared with Snowflake;
   - NDCG@10, recall@k, latency, build time, and index size as the minimum
     reported metrics.
 
@@ -78,18 +83,27 @@ Current implementation status:
 
 - prepared JSONL fixture mode is now implemented for the BM25v benchmark
   scripts;
-- `scripts/prepare_bm25v_standard_datasets.py` can materialize BEIR+BGE-M3
-  fixtures locally. On Apple Silicon, use `--embedding-device mps`, or leave
+- `scripts/prepare_bm25v_standard_datasets.py` can materialize qrels-aware
+  BEIR+Snowflake 256 fixtures locally. On Apple Silicon, use
+  `--embedding-device mps`, or leave
   the default `auto`, to run SentenceTransformers through PyTorch MPS instead
-  of CPU. A local SciDocs smoke measured BGE-M3 encode at about `29 docs/s` on
-  MPS versus about `5.4 docs/s` on CPU for the same 256-text batch. For
-  larger local fixture preparation, `--max-text-chars` can cap long BEIR texts
-  before embedding so a few very long rows do not dominate MPS batch latency;
+  of CPU. For larger local fixture preparation, `--max-text-chars` can cap
+  long BEIR texts before embedding so a few very long rows do not dominate MPS
+  batch latency;
+- the same preparation script still supports BGE-M3 fixture profiles for
+  embedding-model sensitivity checks;
+- `scripts/benchmark_bm25v_embedding_sensitivity.py` compares Snowflake 256
+  against BGE-M3 256 on the same qrels-aware fixtures, and can add a
+  `rabitq8(256)` full-scan quantization guard with `--include-rabitq8`;
+- `scripts/benchmark_bm25v_rabitq8_ann.py` measures the actual
+  `rabitq8(256)` + `vchordrq` ANN candidate path against the quantized
+  full-scan oracle, so we can separate embedding quality, quantization quality,
+  and ANN candidate-window loss;
 - the same preparation script can now materialize vector-only fixtures from
   BigANN-style binary sources (`.fbin`, `.u8bin`, `.i8bin`) and optional
   HDF5 inputs;
 - the first runnable standard hybrid baseline is
-  `beir-scifact-bge-m3`;
+  `beir-scifact-snowflake-256`;
 - a second standard hybrid baseline, `beir-fiqa-bge-m3`, is now measured on
   the same 500-document / 25-query local slice;
 - a third standard hybrid baseline, `beir-quora-bge-m3`, is now measured on
@@ -708,8 +722,9 @@ Shape:
 
 Candidate datasets:
 
-- prepared BEIR+BGE-M3 fixtures, starting with `scifact`, then `fiqa`,
-  `scidocs`, and `quora`;
+- prepared qrels-aware BEIR+Snowflake 256 fixtures, starting with `scifact`,
+  then `fiqa`, `scidocs`, and `quora`;
+- matching BEIR+BGE-M3 256 fixtures as embedding-model sensitivity controls;
 - SQL slices from arXiv/PubMed/policy tables when local embeddings are
   available, but only after the standard baselines are stable.
 

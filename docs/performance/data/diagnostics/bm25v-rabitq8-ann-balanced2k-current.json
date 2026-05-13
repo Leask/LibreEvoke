@@ -1,0 +1,3239 @@
+{
+  "candidate_ks": [
+    50,
+    100,
+    300
+  ],
+  "created_at": "2026-05-12 22:29:30",
+  "datasets": [
+    "scifact",
+    "fiqa",
+    "scidocs",
+    "quora"
+  ],
+  "docs_limit": 2000,
+  "fixture_root": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_balanced_2k",
+  "lists": 256,
+  "models": [
+    "snowflake-256",
+    "bge-m3-256"
+  ],
+  "probes": [
+    16,
+    32,
+    64,
+    128
+  ],
+  "query_limit": 50,
+  "results": {
+    "fiqa": {
+      "bge-m3-256": {
+        "by_probe": {
+          "128": {
+            "ann_latency_ms": {
+              "count": 50,
+              "mean_ms": 1.862287528347224,
+              "p50_ms": 1.8603124772198498,
+              "p95_ms": 2.0348376594483852,
+              "p99_ms": 2.1013436920475215,
+              "qps": 536.9740089960748
+            },
+            "candidate_windows": {
+              "100": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 175.58,
+                  "ndcg_at_k": 0.9971166723350686,
+                  "oracle_miss_count": 9.78,
+                  "topk_overlap": 0.9022
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.5845356438920837,
+                    "ndcg@10": 0.6400789610855303,
+                    "precision@10": 0.18599999999999992,
+                    "recall@100": 0.9237777777777778
+                  }
+                },
+                "vector_candidate_recall": 0.9762000000000001
+              },
+              "300": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 504.86,
+                  "ndcg_at_k": 0.9999823751966069,
+                  "oracle_miss_count": 0.08,
+                  "topk_overlap": 0.9992
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.5838933778579548,
+                    "ndcg@10": 0.6400789610855303,
+                    "precision@10": 0.18599999999999992,
+                    "recall@100": 0.9113968253968254
+                  }
+                },
+                "vector_candidate_recall": 0.9416
+              },
+              "50": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 88.34,
+                  "ndcg_at_k": 0.9041239803587733,
+                  "oracle_miss_count": 36.82,
+                  "topk_overlap": 0.6318
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.5831933528932193,
+                    "ndcg@10": 0.6400789610855303,
+                    "precision@10": 0.18599999999999992,
+                    "recall@100": 0.8908968253968252
+                  }
+                },
+                "vector_candidate_recall": 0.9852
+              }
+            }
+          },
+          "16": {
+            "ann_latency_ms": {
+              "count": 50,
+              "mean_ms": 1.1583707109093666,
+              "p50_ms": 1.1679584858939052,
+              "p95_ms": 1.3659911055583507,
+              "p99_ms": 1.3878417981322855,
+              "qps": 863.2814957959017
+            },
+            "candidate_windows": {
+              "100": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 178.36,
+                  "ndcg_at_k": 0.9899191862946394,
+                  "oracle_miss_count": 17.8,
+                  "topk_overlap": 0.8220000000000001
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.5835794059058845,
+                    "ndcg@10": 0.6400789610855303,
+                    "precision@10": 0.18599999999999992,
+                    "recall@100": 0.890063492063492
+                  }
+                },
+                "vector_candidate_recall": 0.5446
+              },
+              "300": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 460.26,
+                  "ndcg_at_k": 0.9984852335459482,
+                  "oracle_miss_count": 3.94,
+                  "topk_overlap": 0.9606
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.5836663241279971,
+                    "ndcg@10": 0.6400789610855303,
+                    "precision@10": 0.18599999999999992,
+                    "recall@100": 0.8913968253968254
+                  }
+                },
+                "vector_candidate_recall": 0.3664
+              },
+              "50": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 89.74,
+                  "ndcg_at_k": 0.9030625090609525,
+                  "oracle_miss_count": 39.98,
+                  "topk_overlap": 0.6002000000000001
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.5828379830251688,
+                    "ndcg@10": 0.6400789610855303,
+                    "precision@10": 0.18599999999999992,
+                    "recall@100": 0.8680396825396826
+                  }
+                },
+                "vector_candidate_recall": 0.6404000000000001
+              }
+            }
+          },
+          "32": {
+            "ann_latency_ms": {
+              "count": 50,
+              "mean_ms": 1.4284633682109416,
+              "p50_ms": 1.4104795409366488,
+              "p95_ms": 1.5785461873747408,
+              "p99_ms": 1.66937698260881,
+              "qps": 700.0529535821669
+            },
+            "candidate_windows": {
+              "100": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 176.8,
+                  "ndcg_at_k": 0.9939391774347791,
+                  "oracle_miss_count": 13.2,
+                  "topk_overlap": 0.868
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.5839977206723581,
+                    "ndcg@10": 0.6400789610855303,
+                    "precision@10": 0.18599999999999992,
+                    "recall@100": 0.8957777777777777
+                  }
+                },
+                "vector_candidate_recall": 0.722
+              },
+              "300": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 515.92,
+                  "ndcg_at_k": 0.9991147880566144,
+                  "oracle_miss_count": 2.46,
+                  "topk_overlap": 0.9753999999999999
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.5838076878152636,
+                    "ndcg@10": 0.6400789610855303,
+                    "precision@10": 0.18599999999999992,
+                    "recall@100": 0.8942539682539682
+                  }
+                },
+                "vector_candidate_recall": 0.5532666666666667
+              },
+              "50": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 89.1,
+                  "ndcg_at_k": 0.9052533189337276,
+                  "oracle_miss_count": 37.8,
+                  "topk_overlap": 0.622
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.5832499985797124,
+                    "ndcg@10": 0.6400789610855303,
+                    "precision@10": 0.18599999999999992,
+                    "recall@100": 0.8737539682539682
+                  }
+                },
+                "vector_candidate_recall": 0.7892
+              }
+            }
+          },
+          "64": {
+            "ann_latency_ms": {
+              "count": 50,
+              "mean_ms": 1.5985141671262681,
+              "p50_ms": 1.5861039864830673,
+              "p95_ms": 1.7863749992102385,
+              "p99_ms": 1.8465902260504663,
+              "qps": 625.5809429563905
+            },
+            "candidate_windows": {
+              "100": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 176.0,
+                  "ndcg_at_k": 0.9960065814391951,
+                  "oracle_miss_count": 10.98,
+                  "topk_overlap": 0.8902
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.5845738817054414,
+                    "ndcg@10": 0.6400789610855303,
+                    "precision@10": 0.18599999999999992,
+                    "recall@100": 0.9237777777777778
+                  }
+                },
+                "vector_candidate_recall": 0.8812000000000001
+              },
+              "300": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 508.22,
+                  "ndcg_at_k": 0.9997804673628982,
+                  "oracle_miss_count": 0.84,
+                  "topk_overlap": 0.9915999999999999
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.5838999916145685,
+                    "ndcg@10": 0.6400789610855303,
+                    "precision@10": 0.18599999999999992,
+                    "recall@100": 0.9113968253968254
+                  }
+                },
+                "vector_candidate_recall": 0.7724
+              },
+              "50": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 88.52,
+                  "ndcg_at_k": 0.9040523884613267,
+                  "oracle_miss_count": 37.18,
+                  "topk_overlap": 0.6282
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.5834827367736465,
+                    "ndcg@10": 0.6400789610855303,
+                    "precision@10": 0.18599999999999992,
+                    "recall@100": 0.8937539682539682
+                  }
+                },
+                "vector_candidate_recall": 0.9192
+              }
+            }
+          }
+        },
+        "candidate_ks": [
+          50,
+          100,
+          300
+        ],
+        "dataset_name": "beir-fiqa-bge-m3-256",
+        "dimension": 256,
+        "documents": 2000,
+        "fixture_dir": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_balanced_2k/beir-fiqa-bge-m3-256",
+        "metadata": {
+          "docs_path": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_balanced_2k/beir-fiqa-bge-m3-256/docs.jsonl",
+          "documents": 2000,
+          "embedding_device": "mps:0",
+          "embedding_dim": 256,
+          "embedding_model": "BAAI/bge-m3",
+          "max_text_chars": 1536,
+          "prepared_at_source": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/beir_official/fiqa",
+          "profile": {
+            "beir_dataset": "fiqa",
+            "embedding_dim": 256,
+            "embedding_model": "BAAI/bge-m3",
+            "family": "beir-hybrid",
+            "name": "beir-fiqa-bge-m3-256",
+            "note": "Embedding-model sensitivity baseline with Commons vector shape.",
+            "query_prefix": "",
+            "source": "BEIR official + BGE-M3 truncated to Commons 256d path",
+            "status": "ready",
+            "vector_metric": "cosine"
+          },
+          "qrels_aware": true,
+          "qrels_coverage": {
+            "full_corpus_documents": 57638,
+            "full_queries": 6648,
+            "qrels_split": "test",
+            "requested_documents": 2000,
+            "requested_queries": 50,
+            "selected_documents": 2000,
+            "selected_positive_documents": 142,
+            "selected_queries": 50
+          },
+          "queries": 50,
+          "queries_path": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_balanced_2k/beir-fiqa-bge-m3-256/queries.jsonl",
+          "query_prefix": "",
+          "source_vector_dim": 1024,
+          "vector_dim": 256,
+          "vector_metric": "cosine"
+        },
+        "probes": [
+          16,
+          32,
+          64,
+          128
+        ],
+        "queries": 50,
+        "setup": {
+          "build_ms": 81.40933304093778,
+          "index_bytes": 9428992,
+          "initial_probes": 16,
+          "lists": 256
+        }
+      },
+      "snowflake-256": {
+        "by_probe": {
+          "128": {
+            "ann_latency_ms": {
+              "count": 50,
+              "mean_ms": 1.832969980314374,
+              "p50_ms": 1.8297704518772662,
+              "p95_ms": 2.086604223586619,
+              "p99_ms": 2.2351394384168084,
+              "qps": 545.5626719148391
+            },
+            "candidate_windows": {
+              "100": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 169.86,
+                  "ndcg_at_k": 0.9976751572954692,
+                  "oracle_miss_count": 7.74,
+                  "topk_overlap": 0.9226000000000001
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.6016554213505462,
+                    "ndcg@10": 0.6657586344021251,
+                    "precision@10": 0.19999999999999996,
+                    "recall@100": 0.9402539682539682
+                  }
+                },
+                "vector_candidate_recall": 0.9723999999999999
+              },
+              "300": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 494.4,
+                  "ndcg_at_k": 0.9999522102920089,
+                  "oracle_miss_count": 0.22,
+                  "topk_overlap": 0.9978
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.601638611172727,
+                    "ndcg@10": 0.6657586344021251,
+                    "precision@10": 0.19999999999999996,
+                    "recall@100": 0.9402539682539682
+                  }
+                },
+                "vector_candidate_recall": 0.9380666666666667
+              },
+              "50": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 85.9,
+                  "ndcg_at_k": 0.8963401915070929,
+                  "oracle_miss_count": 35.16,
+                  "topk_overlap": 0.6484000000000001
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.6021977440488206,
+                    "ndcg@10": 0.6657586344021251,
+                    "precision@10": 0.19999999999999996,
+                    "recall@100": 0.9542539682539681
+                  }
+                },
+                "vector_candidate_recall": 0.9828
+              }
+            }
+          },
+          "16": {
+            "ann_latency_ms": {
+              "count": 50,
+              "mean_ms": 1.1041724681854248,
+              "p50_ms": 1.1050414759665728,
+              "p95_ms": 1.232825021725148,
+              "p99_ms": 1.311834406806156,
+              "qps": 905.655618857605
+            },
+            "candidate_windows": {
+              "100": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 174.24,
+                  "ndcg_at_k": 0.9911249359550632,
+                  "oracle_miss_count": 15.38,
+                  "topk_overlap": 0.8462000000000001
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.6006743575869882,
+                    "ndcg@10": 0.6657586344021251,
+                    "precision@10": 0.19999999999999996,
+                    "recall@100": 0.9169206349206349
+                  }
+                },
+                "vector_candidate_recall": 0.5816
+              },
+              "300": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 430.5,
+                  "ndcg_at_k": 0.9987554634686859,
+                  "oracle_miss_count": 3.12,
+                  "topk_overlap": 0.9688
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.6009029720088963,
+                    "ndcg@10": 0.6657586344021251,
+                    "precision@10": 0.19999999999999996,
+                    "recall@100": 0.9302539682539682
+                  }
+                },
+                "vector_candidate_recall": 0.3682
+              },
+              "50": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 87.28,
+                  "ndcg_at_k": 0.8954832592175848,
+                  "oracle_miss_count": 37.26,
+                  "topk_overlap": 0.6274000000000001
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.6009020904624144,
+                    "ndcg@10": 0.6657586344021251,
+                    "precision@10": 0.19999999999999996,
+                    "recall@100": 0.9202539682539682
+                  }
+                },
+                "vector_candidate_recall": 0.6888
+              }
+            }
+          },
+          "32": {
+            "ann_latency_ms": {
+              "count": 50,
+              "mean_ms": 1.463876678608358,
+              "p50_ms": 1.454374985769391,
+              "p95_ms": 1.64814394665882,
+              "p99_ms": 1.678962365258485,
+              "qps": 683.1176523357523
+            },
+            "candidate_windows": {
+              "100": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 172.16,
+                  "ndcg_at_k": 0.9946529879112959,
+                  "oracle_miss_count": 11.5,
+                  "topk_overlap": 0.885
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.6011773018480318,
+                    "ndcg@10": 0.6657586344021251,
+                    "precision@10": 0.19999999999999996,
+                    "recall@100": 0.9202539682539682
+                  }
+                },
+                "vector_candidate_recall": 0.757
+              },
+              "300": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 511.14,
+                  "ndcg_at_k": 0.9993696522070716,
+                  "oracle_miss_count": 1.74,
+                  "topk_overlap": 0.9826
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.601638611172727,
+                    "ndcg@10": 0.6657586344021251,
+                    "precision@10": 0.19999999999999996,
+                    "recall@100": 0.9402539682539682
+                  }
+                },
+                "vector_candidate_recall": 0.5666666666666667
+              },
+              "50": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 86.56,
+                  "ndcg_at_k": 0.8961069097844129,
+                  "oracle_miss_count": 36.18,
+                  "topk_overlap": 0.6382
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.6021316613892741,
+                    "ndcg@10": 0.6657586344021251,
+                    "precision@10": 0.19999999999999996,
+                    "recall@100": 0.9371111111111111
+                  }
+                },
+                "vector_candidate_recall": 0.8292
+              }
+            }
+          },
+          "64": {
+            "ann_latency_ms": {
+              "count": 50,
+              "mean_ms": 1.631227475591004,
+              "p50_ms": 1.6327499761246145,
+              "p95_ms": 1.802637183573097,
+              "p99_ms": 1.8642327131237835,
+              "qps": 613.035284755545
+            },
+            "candidate_windows": {
+              "100": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 170.9,
+                  "ndcg_at_k": 0.9968335575185842,
+                  "oracle_miss_count": 8.66,
+                  "topk_overlap": 0.9134
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.6016581573286583,
+                    "ndcg@10": 0.6657586344021251,
+                    "precision@10": 0.19999999999999996,
+                    "recall@100": 0.9402539682539682
+                  }
+                },
+                "vector_candidate_recall": 0.8918
+              },
+              "300": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 499.84,
+                  "ndcg_at_k": 0.9997730017420721,
+                  "oracle_miss_count": 0.86,
+                  "topk_overlap": 0.9914000000000001
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.601638611172727,
+                    "ndcg@10": 0.6657586344021251,
+                    "precision@10": 0.19999999999999996,
+                    "recall@100": 0.9402539682539682
+                  }
+                },
+                "vector_candidate_recall": 0.7754000000000001
+              },
+              "50": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 86.26,
+                  "ndcg_at_k": 0.897107118330654,
+                  "oracle_miss_count": 35.48,
+                  "topk_overlap": 0.6452
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.6022001860512627,
+                    "ndcg@10": 0.6657586344021251,
+                    "precision@10": 0.19999999999999996,
+                    "recall@100": 0.9542539682539681
+                  }
+                },
+                "vector_candidate_recall": 0.9259999999999999
+              }
+            }
+          }
+        },
+        "candidate_ks": [
+          50,
+          100,
+          300
+        ],
+        "dataset_name": "beir-fiqa-snowflake-256",
+        "dimension": 256,
+        "documents": 2000,
+        "fixture_dir": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_balanced_2k/beir-fiqa-snowflake-256",
+        "metadata": {
+          "docs_path": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_balanced_2k/beir-fiqa-snowflake-256/docs.jsonl",
+          "documents": 2000,
+          "embedding_device": "mps:0",
+          "embedding_dim": 256,
+          "embedding_model": "Snowflake/snowflake-arctic-embed-m-v2.0",
+          "max_text_chars": 1536,
+          "prepared_at_source": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/beir_official/fiqa",
+          "profile": {
+            "beir_dataset": "fiqa",
+            "embedding_dim": 256,
+            "embedding_model": "Snowflake/snowflake-arctic-embed-m-v2.0",
+            "family": "beir-hybrid",
+            "name": "beir-fiqa-snowflake-256",
+            "note": "Commons-aligned primary hybrid baseline.",
+            "query_prefix": "query: ",
+            "source": "BEIR official + Snowflake Arctic Embed v2.0, Commons 256d path",
+            "status": "ready",
+            "vector_metric": "cosine"
+          },
+          "qrels_aware": true,
+          "qrels_coverage": {
+            "full_corpus_documents": 57638,
+            "full_queries": 6648,
+            "qrels_split": "test",
+            "requested_documents": 2000,
+            "requested_queries": 50,
+            "selected_documents": 2000,
+            "selected_positive_documents": 142,
+            "selected_queries": 50
+          },
+          "queries": 50,
+          "queries_path": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_balanced_2k/beir-fiqa-snowflake-256/queries.jsonl",
+          "query_prefix": "query: ",
+          "source_vector_dim": 768,
+          "vector_dim": 256,
+          "vector_metric": "cosine"
+        },
+        "probes": [
+          16,
+          32,
+          64,
+          128
+        ],
+        "queries": 50,
+        "setup": {
+          "build_ms": 83.71129108127207,
+          "index_bytes": 9428992,
+          "initial_probes": 16,
+          "lists": 256
+        }
+      }
+    },
+    "quora": {
+      "bge-m3-256": {
+        "by_probe": {
+          "128": {
+            "ann_latency_ms": {
+              "count": 50,
+              "mean_ms": 1.7338725924491882,
+              "p50_ms": 1.734313031192869,
+              "p95_ms": 1.8964350630994886,
+              "p99_ms": 2.0227067358791824,
+              "qps": 576.7436456143795
+            },
+            "candidate_windows": {
+              "100": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 175.82,
+                  "ndcg_at_k": 0.9969469747673498,
+                  "oracle_miss_count": 10.26,
+                  "topk_overlap": 0.8974
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.9374039119908686,
+                    "ndcg@10": 0.9531098707382807,
+                    "precision@10": 0.20599999999999985,
+                    "recall@100": 1.0
+                  }
+                },
+                "vector_candidate_recall": 0.977
+              },
+              "300": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 513.68,
+                  "ndcg_at_k": 0.999950917607271,
+                  "oracle_miss_count": 0.2,
+                  "topk_overlap": 0.998
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.9374039119908686,
+                    "ndcg@10": 0.9531098707382807,
+                    "precision@10": 0.20599999999999985,
+                    "recall@100": 1.0
+                  }
+                },
+                "vector_candidate_recall": 0.9402666666666667
+              },
+              "50": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 87.24,
+                  "ndcg_at_k": 0.9078177081532646,
+                  "oracle_miss_count": 37.1,
+                  "topk_overlap": 0.629
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.9374726247714458,
+                    "ndcg@10": 0.9531098707382807,
+                    "precision@10": 0.20599999999999985,
+                    "recall@100": 1.0
+                  }
+                },
+                "vector_candidate_recall": 0.988
+              }
+            }
+          },
+          "16": {
+            "ann_latency_ms": {
+              "count": 50,
+              "mean_ms": 1.040780779439956,
+              "p50_ms": 1.0192085173912346,
+              "p95_ms": 1.2603833747562019,
+              "p99_ms": 1.3201345864217728,
+              "qps": 960.8171285965715
+            },
+            "candidate_windows": {
+              "100": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 177.86,
+                  "ndcg_at_k": 0.9916827350119796,
+                  "oracle_miss_count": 16.82,
+                  "topk_overlap": 0.8318000000000001
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.937407614323338,
+                    "ndcg@10": 0.9531098707382807,
+                    "precision@10": 0.20599999999999985,
+                    "recall@100": 1.0
+                  }
+                },
+                "vector_candidate_recall": 0.579
+              },
+              "300": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 455.1,
+                  "ndcg_at_k": 0.9982512476369143,
+                  "oracle_miss_count": 4.58,
+                  "topk_overlap": 0.9542
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.9374039119908686,
+                    "ndcg@10": 0.9531098707382807,
+                    "precision@10": 0.20599999999999985,
+                    "recall@100": 1.0
+                  }
+                },
+                "vector_candidate_recall": 0.3716
+              },
+              "50": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 87.8,
+                  "ndcg_at_k": 0.90332051633737,
+                  "oracle_miss_count": 39.68,
+                  "topk_overlap": 0.6032
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.9374726247714458,
+                    "ndcg@10": 0.9531098707382807,
+                    "precision@10": 0.20599999999999985,
+                    "recall@100": 1.0
+                  }
+                },
+                "vector_candidate_recall": 0.7068000000000001
+              }
+            }
+          },
+          "32": {
+            "ann_latency_ms": {
+              "count": 50,
+              "mean_ms": 1.359503313433379,
+              "p50_ms": 1.3473540311679244,
+              "p95_ms": 1.5653313312213866,
+              "p99_ms": 1.66180228930898,
+              "qps": 735.5627530428994
+            },
+            "candidate_windows": {
+              "100": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 176.82,
+                  "ndcg_at_k": 0.9948004720588435,
+                  "oracle_miss_count": 12.96,
+                  "topk_overlap": 0.8704000000000001
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.9374039119908686,
+                    "ndcg@10": 0.9531098707382807,
+                    "precision@10": 0.20599999999999985,
+                    "recall@100": 1.0
+                  }
+                },
+                "vector_candidate_recall": 0.7528
+              },
+              "300": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 521.3,
+                  "ndcg_at_k": 0.9992248426652255,
+                  "oracle_miss_count": 2.5,
+                  "topk_overlap": 0.975
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.9374039119908686,
+                    "ndcg@10": 0.9531098707382807,
+                    "precision@10": 0.20599999999999985,
+                    "recall@100": 1.0
+                  }
+                },
+                "vector_candidate_recall": 0.5631333333333334
+              },
+              "50": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 87.78,
+                  "ndcg_at_k": 0.9077434669679536,
+                  "oracle_miss_count": 38.04,
+                  "topk_overlap": 0.6196
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.9374669750539316,
+                    "ndcg@10": 0.9531098707382807,
+                    "precision@10": 0.20599999999999985,
+                    "recall@100": 1.0
+                  }
+                },
+                "vector_candidate_recall": 0.8452
+              }
+            }
+          },
+          "64": {
+            "ann_latency_ms": {
+              "count": 50,
+              "mean_ms": 1.4910008921287954,
+              "p50_ms": 1.4981254935264587,
+              "p95_ms": 1.6947000985965133,
+              "p99_ms": 1.7247456486802548,
+              "qps": 670.6904102332477
+            },
+            "candidate_windows": {
+              "100": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 175.82,
+                  "ndcg_at_k": 0.9964076245262742,
+                  "oracle_miss_count": 11.02,
+                  "topk_overlap": 0.8898
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.9374039119908686,
+                    "ndcg@10": 0.9531098707382807,
+                    "precision@10": 0.20599999999999985,
+                    "recall@100": 1.0
+                  }
+                },
+                "vector_candidate_recall": 0.8956000000000001
+              },
+              "300": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 515.88,
+                  "ndcg_at_k": 0.9997759146259341,
+                  "oracle_miss_count": 1.0,
+                  "topk_overlap": 0.99
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.9374039119908686,
+                    "ndcg@10": 0.9531098707382807,
+                    "precision@10": 0.20599999999999985,
+                    "recall@100": 1.0
+                  }
+                },
+                "vector_candidate_recall": 0.7728
+              },
+              "50": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 87.38,
+                  "ndcg_at_k": 0.9076476328594342,
+                  "oracle_miss_count": 37.5,
+                  "topk_overlap": 0.625
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.9374726247714458,
+                    "ndcg@10": 0.9531098707382807,
+                    "precision@10": 0.20599999999999985,
+                    "recall@100": 1.0
+                  }
+                },
+                "vector_candidate_recall": 0.94
+              }
+            }
+          }
+        },
+        "candidate_ks": [
+          50,
+          100,
+          300
+        ],
+        "dataset_name": "beir-quora-bge-m3-256",
+        "dimension": 256,
+        "documents": 2000,
+        "fixture_dir": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_balanced_2k/beir-quora-bge-m3-256",
+        "metadata": {
+          "docs_path": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_balanced_2k/beir-quora-bge-m3-256/docs.jsonl",
+          "documents": 2000,
+          "embedding_device": "mps:0",
+          "embedding_dim": 256,
+          "embedding_model": "BAAI/bge-m3",
+          "max_text_chars": 1536,
+          "prepared_at_source": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/beir_official/quora",
+          "profile": {
+            "beir_dataset": "quora",
+            "embedding_dim": 256,
+            "embedding_model": "BAAI/bge-m3",
+            "family": "beir-hybrid",
+            "name": "beir-quora-bge-m3-256",
+            "note": "Embedding-model sensitivity baseline with Commons vector shape.",
+            "query_prefix": "",
+            "source": "BEIR official + BGE-M3 truncated to Commons 256d path",
+            "status": "ready",
+            "vector_metric": "cosine"
+          },
+          "qrels_aware": true,
+          "qrels_coverage": {
+            "full_corpus_documents": 522931,
+            "full_queries": 15000,
+            "qrels_split": "test",
+            "requested_documents": 2000,
+            "requested_queries": 50,
+            "selected_documents": 2000,
+            "selected_positive_documents": 118,
+            "selected_queries": 50
+          },
+          "queries": 50,
+          "queries_path": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_balanced_2k/beir-quora-bge-m3-256/queries.jsonl",
+          "query_prefix": "",
+          "source_vector_dim": 1024,
+          "vector_dim": 256,
+          "vector_metric": "cosine"
+        },
+        "probes": [
+          16,
+          32,
+          64,
+          128
+        ],
+        "queries": 50,
+        "setup": {
+          "build_ms": 100.23541597183794,
+          "index_bytes": 9428992,
+          "initial_probes": 16,
+          "lists": 256
+        }
+      },
+      "snowflake-256": {
+        "by_probe": {
+          "128": {
+            "ann_latency_ms": {
+              "count": 50,
+              "mean_ms": 1.6311924904584885,
+              "p50_ms": 1.6438124584965408,
+              "p95_ms": 1.9412520341575146,
+              "p99_ms": 2.2976988099981086,
+              "qps": 613.0484328792639
+            },
+            "candidate_windows": {
+              "100": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 174.08,
+                  "ndcg_at_k": 0.9965295682039564,
+                  "oracle_miss_count": 10.6,
+                  "topk_overlap": 0.894
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.9318660707852439,
+                    "ndcg@10": 0.9497460500820474,
+                    "precision@10": 0.20599999999999985,
+                    "recall@100": 1.0
+                  }
+                },
+                "vector_candidate_recall": 0.9638
+              },
+              "300": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 508.62,
+                  "ndcg_at_k": 0.9999725631700936,
+                  "oracle_miss_count": 0.22,
+                  "topk_overlap": 0.9978
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.9318660707852439,
+                    "ndcg@10": 0.9497460500820474,
+                    "precision@10": 0.20599999999999985,
+                    "recall@100": 1.0
+                  }
+                },
+                "vector_candidate_recall": 0.9236
+              },
+              "50": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 86.26,
+                  "ndcg_at_k": 0.9046780686713679,
+                  "oracle_miss_count": 37.66,
+                  "topk_overlap": 0.6234000000000001
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.9318660707852439,
+                    "ndcg@10": 0.9497460500820474,
+                    "precision@10": 0.20599999999999985,
+                    "recall@100": 1.0
+                  }
+                },
+                "vector_candidate_recall": 0.9784
+              }
+            }
+          },
+          "16": {
+            "ann_latency_ms": {
+              "count": 50,
+              "mean_ms": 0.9122809185646474,
+              "p50_ms": 0.9067290229722857,
+              "p95_ms": 1.0918046231381595,
+              "p99_ms": 1.159927542321384,
+              "qps": 1096.153585644833
+            },
+            "candidate_windows": {
+              "100": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 177.28,
+                  "ndcg_at_k": 0.9888672693937994,
+                  "oracle_miss_count": 18.7,
+                  "topk_overlap": 0.813
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.9318660707852439,
+                    "ndcg@10": 0.9497460500820474,
+                    "precision@10": 0.20599999999999985,
+                    "recall@100": 1.0
+                  }
+                },
+                "vector_candidate_recall": 0.547
+              },
+              "300": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 448.88,
+                  "ndcg_at_k": 0.9978892953906993,
+                  "oracle_miss_count": 4.78,
+                  "topk_overlap": 0.9521999999999999
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.9318660707852439,
+                    "ndcg@10": 0.9497460500820474,
+                    "precision@10": 0.20599999999999985,
+                    "recall@100": 1.0
+                  }
+                },
+                "vector_candidate_recall": 0.35340000000000005
+              },
+              "50": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 87.16,
+                  "ndcg_at_k": 0.8997331327396239,
+                  "oracle_miss_count": 41.06,
+                  "topk_overlap": 0.5893999999999999
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.9318660707852439,
+                    "ndcg@10": 0.9497460500820474,
+                    "precision@10": 0.20599999999999985,
+                    "recall@100": 1.0
+                  }
+                },
+                "vector_candidate_recall": 0.6751999999999999
+              }
+            }
+          },
+          "32": {
+            "ann_latency_ms": {
+              "count": 50,
+              "mean_ms": 1.2905481806956232,
+              "p50_ms": 1.289020525291562,
+              "p95_ms": 1.4626732736360282,
+              "p99_ms": 1.4931643742602319,
+              "qps": 774.8645226565553
+            },
+            "candidate_windows": {
+              "100": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 176.0,
+                  "ndcg_at_k": 0.9929761040746274,
+                  "oracle_miss_count": 14.78,
+                  "topk_overlap": 0.8522
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.9318660707852439,
+                    "ndcg@10": 0.9497460500820474,
+                    "precision@10": 0.20599999999999985,
+                    "recall@100": 1.0
+                  }
+                },
+                "vector_candidate_recall": 0.7006
+              },
+              "300": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 521.6,
+                  "ndcg_at_k": 0.9989120997141748,
+                  "oracle_miss_count": 3.32,
+                  "topk_overlap": 0.9667999999999999
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.9318660707852439,
+                    "ndcg@10": 0.9497460500820474,
+                    "precision@10": 0.20599999999999985,
+                    "recall@100": 1.0
+                  }
+                },
+                "vector_candidate_recall": 0.5306000000000001
+              },
+              "50": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 86.86,
+                  "ndcg_at_k": 0.9021049272100504,
+                  "oracle_miss_count": 39.84,
+                  "topk_overlap": 0.6015999999999999
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.9318660707852439,
+                    "ndcg@10": 0.9497460500820474,
+                    "precision@10": 0.20599999999999985,
+                    "recall@100": 1.0
+                  }
+                },
+                "vector_candidate_recall": 0.7976000000000001
+              }
+            }
+          },
+          "64": {
+            "ann_latency_ms": {
+              "count": 50,
+              "mean_ms": 1.5336808818392456,
+              "p50_ms": 1.5225414535962045,
+              "p95_ms": 1.7289582407101989,
+              "p99_ms": 1.9560152385383842,
+              "qps": 652.0261234532466
+            },
+            "candidate_windows": {
+              "100": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 174.56,
+                  "ndcg_at_k": 0.9954430261677137,
+                  "oracle_miss_count": 12.02,
+                  "topk_overlap": 0.8798
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.9318660707852439,
+                    "ndcg@10": 0.9497460500820474,
+                    "precision@10": 0.20599999999999985,
+                    "recall@100": 1.0
+                  }
+                },
+                "vector_candidate_recall": 0.8592
+              },
+              "300": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 511.96,
+                  "ndcg_at_k": 0.9995985548645833,
+                  "oracle_miss_count": 1.4,
+                  "topk_overlap": 0.986
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.9318660707852439,
+                    "ndcg@10": 0.9497460500820474,
+                    "precision@10": 0.20599999999999985,
+                    "recall@100": 1.0
+                  }
+                },
+                "vector_candidate_recall": 0.7345999999999999
+              },
+              "50": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 86.46,
+                  "ndcg_at_k": 0.9042296046551155,
+                  "oracle_miss_count": 38.2,
+                  "topk_overlap": 0.618
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.9318660707852439,
+                    "ndcg@10": 0.9497460500820474,
+                    "precision@10": 0.20599999999999985,
+                    "recall@100": 1.0
+                  }
+                },
+                "vector_candidate_recall": 0.9168
+              }
+            }
+          }
+        },
+        "candidate_ks": [
+          50,
+          100,
+          300
+        ],
+        "dataset_name": "beir-quora-snowflake-256",
+        "dimension": 256,
+        "documents": 2000,
+        "fixture_dir": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_balanced_2k/beir-quora-snowflake-256",
+        "metadata": {
+          "docs_path": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_balanced_2k/beir-quora-snowflake-256/docs.jsonl",
+          "documents": 2000,
+          "embedding_device": "mps:0",
+          "embedding_dim": 256,
+          "embedding_model": "Snowflake/snowflake-arctic-embed-m-v2.0",
+          "max_text_chars": 1536,
+          "prepared_at_source": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/beir_official/quora",
+          "profile": {
+            "beir_dataset": "quora",
+            "embedding_dim": 256,
+            "embedding_model": "Snowflake/snowflake-arctic-embed-m-v2.0",
+            "family": "beir-hybrid",
+            "name": "beir-quora-snowflake-256",
+            "note": "Commons-aligned primary hybrid baseline.",
+            "query_prefix": "query: ",
+            "source": "BEIR official + Snowflake Arctic Embed v2.0, Commons 256d path",
+            "status": "ready",
+            "vector_metric": "cosine"
+          },
+          "qrels_aware": true,
+          "qrels_coverage": {
+            "full_corpus_documents": 522931,
+            "full_queries": 15000,
+            "qrels_split": "test",
+            "requested_documents": 2000,
+            "requested_queries": 50,
+            "selected_documents": 2000,
+            "selected_positive_documents": 118,
+            "selected_queries": 50
+          },
+          "queries": 50,
+          "queries_path": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_balanced_2k/beir-quora-snowflake-256/queries.jsonl",
+          "query_prefix": "query: ",
+          "source_vector_dim": 768,
+          "vector_dim": 256,
+          "vector_metric": "cosine"
+        },
+        "probes": [
+          16,
+          32,
+          64,
+          128
+        ],
+        "queries": 50,
+        "setup": {
+          "build_ms": 88.42829102650285,
+          "index_bytes": 9428992,
+          "initial_probes": 16,
+          "lists": 256
+        }
+      }
+    },
+    "scidocs": {
+      "bge-m3-256": {
+        "by_probe": {
+          "128": {
+            "ann_latency_ms": {
+              "count": 50,
+              "mean_ms": 1.8889916595071554,
+              "p50_ms": 1.868437451776117,
+              "p95_ms": 2.1024017711170018,
+              "p99_ms": 2.3327984195202585,
+              "qps": 529.3829620512478
+            },
+            "candidate_windows": {
+              "100": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 176.98,
+                  "ndcg_at_k": 0.9978007098033789,
+                  "oracle_miss_count": 8.7,
+                  "topk_overlap": 0.9129999999999999
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.25717119160244795,
+                    "ndcg@10": 0.34015984141642713,
+                    "precision@10": 0.16799999999999998,
+                    "recall@100": 0.6110000000000001
+                  }
+                },
+                "vector_candidate_recall": 0.9689999999999999
+              },
+              "300": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 509.38,
+                  "ndcg_at_k": 0.999970882092105,
+                  "oracle_miss_count": 0.24,
+                  "topk_overlap": 0.9976
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.25786627431355547,
+                    "ndcg@10": 0.34015984141642713,
+                    "precision@10": 0.16799999999999998,
+                    "recall@100": 0.63
+                  }
+                },
+                "vector_candidate_recall": 0.9389333333333333
+              },
+              "50": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 89.0,
+                  "ndcg_at_k": 0.9134207736982265,
+                  "oracle_miss_count": 34.8,
+                  "topk_overlap": 0.652
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.25766966401368685,
+                    "ndcg@10": 0.34015984141642713,
+                    "precision@10": 0.16799999999999998,
+                    "recall@100": 0.6110000000000001
+                  }
+                },
+                "vector_candidate_recall": 0.9767999999999999
+              }
+            }
+          },
+          "16": {
+            "ann_latency_ms": {
+              "count": 50,
+              "mean_ms": 1.1975724343210459,
+              "p50_ms": 1.1922080302610993,
+              "p95_ms": 1.3668105995748192,
+              "p99_ms": 1.4644146047066893,
+              "qps": 835.0225600900225
+            },
+            "candidate_windows": {
+              "100": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 180.3,
+                  "ndcg_at_k": 0.9894422456124873,
+                  "oracle_miss_count": 18.64,
+                  "topk_overlap": 0.8136
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.25618607953788497,
+                    "ndcg@10": 0.34015984141642713,
+                    "precision@10": 0.16799999999999998,
+                    "recall@100": 0.609
+                  }
+                },
+                "vector_candidate_recall": 0.5094
+              },
+              "300": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 472.66,
+                  "ndcg_at_k": 0.9977441236805451,
+                  "oracle_miss_count": 5.46,
+                  "topk_overlap": 0.9453999999999999
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.2580082772885912,
+                    "ndcg@10": 0.34015984141642713,
+                    "precision@10": 0.16799999999999998,
+                    "recall@100": 0.63
+                  }
+                },
+                "vector_candidate_recall": 0.35960000000000003
+              },
+              "50": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 90.16,
+                  "ndcg_at_k": 0.9098414287538987,
+                  "oracle_miss_count": 39.26,
+                  "topk_overlap": 0.6074
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.2570888265433094,
+                    "ndcg@10": 0.34015984141642713,
+                    "precision@10": 0.16799999999999998,
+                    "recall@100": 0.613
+                  }
+                },
+                "vector_candidate_recall": 0.5936
+              }
+            }
+          },
+          "32": {
+            "ann_latency_ms": {
+              "count": 50,
+              "mean_ms": 1.4790691435337067,
+              "p50_ms": 1.4674584963358939,
+              "p95_ms": 1.6428853617981076,
+              "p99_ms": 1.67948666960001,
+              "qps": 676.1009141268796
+            },
+            "candidate_windows": {
+              "100": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 178.52,
+                  "ndcg_at_k": 0.9941842562254349,
+                  "oracle_miss_count": 13.38,
+                  "topk_overlap": 0.8662000000000001
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.25690519421871055,
+                    "ndcg@10": 0.34015984141642713,
+                    "precision@10": 0.16799999999999998,
+                    "recall@100": 0.617
+                  }
+                },
+                "vector_candidate_recall": 0.6938
+              },
+              "300": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 518.1,
+                  "ndcg_at_k": 0.9988037333444786,
+                  "oracle_miss_count": 3.22,
+                  "topk_overlap": 0.9678
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.25793483332170636,
+                    "ndcg@10": 0.34015984141642713,
+                    "precision@10": 0.16799999999999998,
+                    "recall@100": 0.63
+                  }
+                },
+                "vector_candidate_recall": 0.5634
+              },
+              "50": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 89.24,
+                  "ndcg_at_k": 0.9110384081184614,
+                  "oracle_miss_count": 36.62,
+                  "topk_overlap": 0.6338
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.2573940551320862,
+                    "ndcg@10": 0.34015984141642713,
+                    "precision@10": 0.16799999999999998,
+                    "recall@100": 0.612
+                  }
+                },
+                "vector_candidate_recall": 0.7604
+              }
+            }
+          },
+          "64": {
+            "ann_latency_ms": {
+              "count": 50,
+              "mean_ms": 1.6182866739109159,
+              "p50_ms": 1.6090624849312007,
+              "p95_ms": 1.7525561270304024,
+              "p99_ms": 1.813273043371737,
+              "qps": 617.937486677375
+            },
+            "candidate_windows": {
+              "100": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 177.5,
+                  "ndcg_at_k": 0.9965545054203391,
+                  "oracle_miss_count": 10.42,
+                  "topk_overlap": 0.8957999999999999
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.25665330915381335,
+                    "ndcg@10": 0.34015984141642713,
+                    "precision@10": 0.16799999999999998,
+                    "recall@100": 0.608
+                  }
+                },
+                "vector_candidate_recall": 0.8640000000000001
+              },
+              "300": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 512.22,
+                  "ndcg_at_k": 0.9995607403385145,
+                  "oracle_miss_count": 1.32,
+                  "topk_overlap": 0.9867999999999999
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.25789510540860505,
+                    "ndcg@10": 0.34015984141642713,
+                    "precision@10": 0.16799999999999998,
+                    "recall@100": 0.63
+                  }
+                },
+                "vector_candidate_recall": 0.7862
+              },
+              "50": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 88.96,
+                  "ndcg_at_k": 0.9121037058916738,
+                  "oracle_miss_count": 35.48,
+                  "topk_overlap": 0.6452
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.25698196055874034,
+                    "ndcg@10": 0.34015984141642713,
+                    "precision@10": 0.16799999999999998,
+                    "recall@100": 0.6030000000000001
+                  }
+                },
+                "vector_candidate_recall": 0.8944
+              }
+            }
+          }
+        },
+        "candidate_ks": [
+          50,
+          100,
+          300
+        ],
+        "dataset_name": "beir-scidocs-bge-m3-256",
+        "dimension": 256,
+        "documents": 2000,
+        "fixture_dir": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_balanced_2k/beir-scidocs-bge-m3-256",
+        "metadata": {
+          "docs_path": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_balanced_2k/beir-scidocs-bge-m3-256/docs.jsonl",
+          "documents": 2000,
+          "embedding_device": "mps:0",
+          "embedding_dim": 256,
+          "embedding_model": "BAAI/bge-m3",
+          "max_text_chars": 1536,
+          "prepared_at_source": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/beir_official/scidocs",
+          "profile": {
+            "beir_dataset": "scidocs",
+            "embedding_dim": 256,
+            "embedding_model": "BAAI/bge-m3",
+            "family": "beir-hybrid",
+            "name": "beir-scidocs-bge-m3-256",
+            "note": "Embedding-model sensitivity baseline with Commons vector shape.",
+            "query_prefix": "",
+            "source": "BEIR official + BGE-M3 truncated to Commons 256d path",
+            "status": "ready",
+            "vector_metric": "cosine"
+          },
+          "qrels_aware": true,
+          "qrels_coverage": {
+            "full_corpus_documents": 25657,
+            "full_queries": 1000,
+            "qrels_split": "test",
+            "requested_documents": 2000,
+            "requested_queries": 50,
+            "selected_documents": 2000,
+            "selected_positive_documents": 243,
+            "selected_queries": 50
+          },
+          "queries": 50,
+          "queries_path": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_balanced_2k/beir-scidocs-bge-m3-256/queries.jsonl",
+          "query_prefix": "",
+          "source_vector_dim": 1024,
+          "vector_dim": 256,
+          "vector_metric": "cosine"
+        },
+        "probes": [
+          16,
+          32,
+          64,
+          128
+        ],
+        "queries": 50,
+        "setup": {
+          "build_ms": 100.35258310381323,
+          "index_bytes": 9428992,
+          "initial_probes": 16,
+          "lists": 256
+        }
+      },
+      "snowflake-256": {
+        "by_probe": {
+          "128": {
+            "ann_latency_ms": {
+              "count": 50,
+              "mean_ms": 1.8644358776509762,
+              "p50_ms": 1.8579374882392585,
+              "p95_ms": 2.0154715050011873,
+              "p99_ms": 2.139482263009995,
+              "qps": 536.3552654113862
+            },
+            "candidate_windows": {
+              "100": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 167.02,
+                  "ndcg_at_k": 0.9985505192052401,
+                  "oracle_miss_count": 6.0,
+                  "topk_overlap": 0.94
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.2672549365594507,
+                    "ndcg@10": 0.36071938313806506,
+                    "precision@10": 0.18400000000000002,
+                    "recall@100": 0.6500000000000001
+                  }
+                },
+                "vector_candidate_recall": 0.9672
+              },
+              "300": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 486.32,
+                  "ndcg_at_k": 0.9999591453970457,
+                  "oracle_miss_count": 0.16,
+                  "topk_overlap": 0.9984000000000001
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.2676269341455079,
+                    "ndcg@10": 0.36071938313806506,
+                    "precision@10": 0.18400000000000002,
+                    "recall@100": 0.6580000000000003
+                  }
+                },
+                "vector_candidate_recall": 0.9291333333333333
+              },
+              "50": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 83.3,
+                  "ndcg_at_k": 0.8927037424145128,
+                  "oracle_miss_count": 32.86,
+                  "topk_overlap": 0.6714
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.2671182632537858,
+                    "ndcg@10": 0.36071938313806506,
+                    "precision@10": 0.18400000000000002,
+                    "recall@100": 0.634
+                  }
+                },
+                "vector_candidate_recall": 0.9792000000000001
+              }
+            }
+          },
+          "16": {
+            "ann_latency_ms": {
+              "count": 50,
+              "mean_ms": 1.00427835714072,
+              "p50_ms": 0.9902290184982121,
+              "p95_ms": 1.160070620244369,
+              "p99_ms": 1.248846286907792,
+              "qps": 995.7398692202222
+            },
+            "candidate_windows": {
+              "100": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 172.12,
+                  "ndcg_at_k": 0.9911986423223961,
+                  "oracle_miss_count": 15.78,
+                  "topk_overlap": 0.8422
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.2681305284716567,
+                    "ndcg@10": 0.36071938313806506,
+                    "precision@10": 0.18400000000000002,
+                    "recall@100": 0.6660000000000003
+                  }
+                },
+                "vector_candidate_recall": 0.5442
+              },
+              "300": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 412.28,
+                  "ndcg_at_k": 0.9986045889010261,
+                  "oracle_miss_count": 3.78,
+                  "topk_overlap": 0.9621999999999999
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.26770048855945094,
+                    "ndcg@10": 0.36071938313806506,
+                    "precision@10": 0.18400000000000002,
+                    "recall@100": 0.6580000000000003
+                  }
+                },
+                "vector_candidate_recall": 0.35306666666666664
+              },
+              "50": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 84.5,
+                  "ndcg_at_k": 0.8898247907269399,
+                  "oracle_miss_count": 36.58,
+                  "topk_overlap": 0.6342
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.26851760094398464,
+                    "ndcg@10": 0.36071938313806506,
+                    "precision@10": 0.18400000000000002,
+                    "recall@100": 0.662
+                  }
+                },
+                "vector_candidate_recall": 0.6512
+              }
+            }
+          },
+          "32": {
+            "ann_latency_ms": {
+              "count": 50,
+              "mean_ms": 1.359509159810841,
+              "p50_ms": 1.3481875066645443,
+              "p95_ms": 1.4818853058386594,
+              "p99_ms": 1.5311181580182165,
+              "qps": 735.5595898589883
+            },
+            "candidate_windows": {
+              "100": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 168.68,
+                  "ndcg_at_k": 0.995156178752493,
+                  "oracle_miss_count": 10.66,
+                  "topk_overlap": 0.8934000000000001
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.2678498334513933,
+                    "ndcg@10": 0.36071938313806506,
+                    "precision@10": 0.18400000000000002,
+                    "recall@100": 0.6580000000000001
+                  }
+                },
+                "vector_candidate_recall": 0.7265999999999999
+              },
+              "300": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 501.24,
+                  "ndcg_at_k": 0.9991645367730153,
+                  "oracle_miss_count": 2.32,
+                  "topk_overlap": 0.9767999999999999
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.2676744078001518,
+                    "ndcg@10": 0.36071938313806506,
+                    "precision@10": 0.18400000000000002,
+                    "recall@100": 0.6580000000000003
+                  }
+                },
+                "vector_candidate_recall": 0.5445333333333333
+              },
+              "50": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 83.84,
+                  "ndcg_at_k": 0.891817764145098,
+                  "oracle_miss_count": 34.26,
+                  "topk_overlap": 0.6574
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.26726343320323226,
+                    "ndcg@10": 0.36071938313806506,
+                    "precision@10": 0.18400000000000002,
+                    "recall@100": 0.638
+                  }
+                },
+                "vector_candidate_recall": 0.8088
+              }
+            }
+          },
+          "64": {
+            "ann_latency_ms": {
+              "count": 50,
+              "mean_ms": 1.6001733462326229,
+              "p50_ms": 1.5930829686112702,
+              "p95_ms": 1.7466206452809274,
+              "p99_ms": 1.81586685590446,
+              "qps": 624.9322939632482
+            },
+            "candidate_windows": {
+              "100": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 167.58,
+                  "ndcg_at_k": 0.9975485210310632,
+                  "oracle_miss_count": 7.42,
+                  "topk_overlap": 0.9258
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.2670900364585158,
+                    "ndcg@10": 0.36071938313806506,
+                    "precision@10": 0.18400000000000002,
+                    "recall@100": 0.6460000000000001
+                  }
+                },
+                "vector_candidate_recall": 0.8828
+              },
+              "300": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 490.08,
+                  "ndcg_at_k": 0.9996681034242089,
+                  "oracle_miss_count": 0.98,
+                  "topk_overlap": 0.9902
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.2676419222606328,
+                    "ndcg@10": 0.36071938313806506,
+                    "precision@10": 0.18400000000000002,
+                    "recall@100": 0.6580000000000003
+                  }
+                },
+                "vector_candidate_recall": 0.7574666666666667
+              },
+              "50": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 83.48,
+                  "ndcg_at_k": 0.8928345190881086,
+                  "oracle_miss_count": 33.28,
+                  "topk_overlap": 0.6672
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.2672215711163892,
+                    "ndcg@10": 0.36071938313806506,
+                    "precision@10": 0.18400000000000002,
+                    "recall@100": 0.6380000000000001
+                  }
+                },
+                "vector_candidate_recall": 0.93
+              }
+            }
+          }
+        },
+        "candidate_ks": [
+          50,
+          100,
+          300
+        ],
+        "dataset_name": "beir-scidocs-snowflake-256",
+        "dimension": 256,
+        "documents": 2000,
+        "fixture_dir": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_balanced_2k/beir-scidocs-snowflake-256",
+        "metadata": {
+          "docs_path": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_balanced_2k/beir-scidocs-snowflake-256/docs.jsonl",
+          "documents": 2000,
+          "embedding_device": "mps:0",
+          "embedding_dim": 256,
+          "embedding_model": "Snowflake/snowflake-arctic-embed-m-v2.0",
+          "max_text_chars": 1536,
+          "prepared_at_source": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/beir_official/scidocs",
+          "profile": {
+            "beir_dataset": "scidocs",
+            "embedding_dim": 256,
+            "embedding_model": "Snowflake/snowflake-arctic-embed-m-v2.0",
+            "family": "beir-hybrid",
+            "name": "beir-scidocs-snowflake-256",
+            "note": "Commons-aligned primary hybrid baseline.",
+            "query_prefix": "query: ",
+            "source": "BEIR official + Snowflake Arctic Embed v2.0, Commons 256d path",
+            "status": "ready",
+            "vector_metric": "cosine"
+          },
+          "qrels_aware": true,
+          "qrels_coverage": {
+            "full_corpus_documents": 25657,
+            "full_queries": 1000,
+            "qrels_split": "test",
+            "requested_documents": 2000,
+            "requested_queries": 50,
+            "selected_documents": 2000,
+            "selected_positive_documents": 243,
+            "selected_queries": 50
+          },
+          "queries": 50,
+          "queries_path": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_balanced_2k/beir-scidocs-snowflake-256/queries.jsonl",
+          "query_prefix": "query: ",
+          "source_vector_dim": 768,
+          "vector_dim": 256,
+          "vector_metric": "cosine"
+        },
+        "probes": [
+          16,
+          32,
+          64,
+          128
+        ],
+        "queries": 50,
+        "setup": {
+          "build_ms": 80.85416606627405,
+          "index_bytes": 9428992,
+          "initial_probes": 16,
+          "lists": 256
+        }
+      }
+    },
+    "scifact": {
+      "bge-m3-256": {
+        "by_probe": {
+          "128": {
+            "ann_latency_ms": {
+              "count": 50,
+              "mean_ms": 1.9264825340360403,
+              "p50_ms": 1.91679154522717,
+              "p95_ms": 2.0878979412373155,
+              "p99_ms": 2.1799297479446977,
+              "qps": 519.0807507114893
+            },
+            "candidate_windows": {
+              "100": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 178.28,
+                  "ndcg_at_k": 0.9976312412965126,
+                  "oracle_miss_count": 8.26,
+                  "topk_overlap": 0.9174
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.807017747157991,
+                    "ndcg@10": 0.8454452656820703,
+                    "precision@10": 0.11199999999999996,
+                    "recall@100": 0.96
+                  }
+                },
+                "vector_candidate_recall": 0.961
+              },
+              "300": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 510.02,
+                  "ndcg_at_k": 0.9997577361997186,
+                  "oracle_miss_count": 0.7,
+                  "topk_overlap": 0.993
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.807017747157991,
+                    "ndcg@10": 0.8454452656820703,
+                    "precision@10": 0.11199999999999996,
+                    "recall@100": 0.96
+                  }
+                },
+                "vector_candidate_recall": 0.9317333333333333
+              },
+              "50": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 89.76,
+                  "ndcg_at_k": 0.9189765500626378,
+                  "oracle_miss_count": 33.2,
+                  "topk_overlap": 0.6679999999999999
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.8068002125502126,
+                    "ndcg@10": 0.8454452656820703,
+                    "precision@10": 0.11199999999999996,
+                    "recall@100": 0.976
+                  }
+                },
+                "vector_candidate_recall": 0.9732
+              }
+            }
+          },
+          "16": {
+            "ann_latency_ms": {
+              "count": 50,
+              "mean_ms": 1.1150441505014896,
+              "p50_ms": 1.1099164839833975,
+              "p95_ms": 1.2395770696457475,
+              "p99_ms": 1.3194457639474422,
+              "qps": 896.8254750722214
+            },
+            "candidate_windows": {
+              "100": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 181.24,
+                  "ndcg_at_k": 0.9863813028195048,
+                  "oracle_miss_count": 21.86,
+                  "topk_overlap": 0.7814
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.807017747157991,
+                    "ndcg@10": 0.8454452656820703,
+                    "precision@10": 0.11199999999999996,
+                    "recall@100": 0.96
+                  }
+                },
+                "vector_candidate_recall": 0.4938
+              },
+              "300": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 442.54,
+                  "ndcg_at_k": 0.9955246751906519,
+                  "oracle_miss_count": 9.52,
+                  "topk_overlap": 0.9048
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.807017747157991,
+                    "ndcg@10": 0.8454452656820703,
+                    "precision@10": 0.11199999999999996,
+                    "recall@100": 0.96
+                  }
+                },
+                "vector_candidate_recall": 0.3342666666666667
+              },
+              "50": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 90.64,
+                  "ndcg_at_k": 0.9123780413809065,
+                  "oracle_miss_count": 39.12,
+                  "topk_overlap": 0.6088
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.8070704828204829,
+                    "ndcg@10": 0.8454452656820703,
+                    "precision@10": 0.11199999999999996,
+                    "recall@100": 0.96
+                  }
+                },
+                "vector_candidate_recall": 0.5871999999999999
+              }
+            }
+          },
+          "32": {
+            "ann_latency_ms": {
+              "count": 50,
+              "mean_ms": 1.4950875588692725,
+              "p50_ms": 1.4568119659088552,
+              "p95_ms": 1.6306477366015315,
+              "p99_ms": 2.1221375023014826,
+              "qps": 668.8571475748853
+            },
+            "candidate_windows": {
+              "100": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 179.84,
+                  "ndcg_at_k": 0.9922326957045281,
+                  "oracle_miss_count": 14.7,
+                  "topk_overlap": 0.853
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.807017747157991,
+                    "ndcg@10": 0.8454452656820703,
+                    "precision@10": 0.11199999999999996,
+                    "recall@100": 0.96
+                  }
+                },
+                "vector_candidate_recall": 0.6801999999999999
+              },
+              "300": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 518.06,
+                  "ndcg_at_k": 0.9973768139313638,
+                  "oracle_miss_count": 6.04,
+                  "topk_overlap": 0.9396
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.807017747157991,
+                    "ndcg@10": 0.8454452656820703,
+                    "precision@10": 0.11199999999999996,
+                    "recall@100": 0.96
+                  }
+                },
+                "vector_candidate_recall": 0.5277333333333334
+              },
+              "50": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 90.34,
+                  "ndcg_at_k": 0.9171837200012942,
+                  "oracle_miss_count": 35.42,
+                  "topk_overlap": 0.6457999999999999
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.8070704828204829,
+                    "ndcg@10": 0.8454452656820703,
+                    "precision@10": 0.11199999999999996,
+                    "recall@100": 0.96
+                  }
+                },
+                "vector_candidate_recall": 0.7524
+              }
+            }
+          },
+          "64": {
+            "ann_latency_ms": {
+              "count": 50,
+              "mean_ms": 1.621616582851857,
+              "p50_ms": 1.6042289789766073,
+              "p95_ms": 1.783366163726896,
+              "p99_ms": 1.8546484271064398,
+              "qps": 616.6685828047894
+            },
+            "candidate_windows": {
+              "100": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 178.56,
+                  "ndcg_at_k": 0.9959196505253994,
+                  "oracle_miss_count": 10.26,
+                  "topk_overlap": 0.8974
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.8072305131154378,
+                    "ndcg@10": 0.8454452656820703,
+                    "precision@10": 0.11199999999999996,
+                    "recall@100": 0.98
+                  }
+                },
+                "vector_candidate_recall": 0.8492000000000001
+              },
+              "300": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 511.46,
+                  "ndcg_at_k": 0.9988442025606764,
+                  "oracle_miss_count": 2.88,
+                  "topk_overlap": 0.9712000000000001
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.807017747157991,
+                    "ndcg@10": 0.8454452656820703,
+                    "precision@10": 0.11199999999999996,
+                    "recall@100": 0.96
+                  }
+                },
+                "vector_candidate_recall": 0.7472666666666666
+              },
+              "50": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 89.82,
+                  "ndcg_at_k": 0.9176621725249361,
+                  "oracle_miss_count": 34.0,
+                  "topk_overlap": 0.66
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.8068116324207874,
+                    "ndcg@10": 0.8454452656820703,
+                    "precision@10": 0.11199999999999996,
+                    "recall@100": 0.976
+                  }
+                },
+                "vector_candidate_recall": 0.892
+              }
+            }
+          }
+        },
+        "candidate_ks": [
+          50,
+          100,
+          300
+        ],
+        "dataset_name": "beir-scifact-bge-m3-256",
+        "dimension": 256,
+        "documents": 2000,
+        "fixture_dir": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_balanced_2k/beir-scifact-bge-m3-256",
+        "metadata": {
+          "docs_path": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_balanced_2k/beir-scifact-bge-m3-256/docs.jsonl",
+          "documents": 2000,
+          "embedding_device": "mps:0",
+          "embedding_dim": 256,
+          "embedding_model": "BAAI/bge-m3",
+          "max_text_chars": 1536,
+          "prepared_at_source": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/beir_official/scifact",
+          "profile": {
+            "beir_dataset": "scifact",
+            "embedding_dim": 256,
+            "embedding_model": "BAAI/bge-m3",
+            "family": "beir-hybrid",
+            "name": "beir-scifact-bge-m3-256",
+            "note": "Embedding-model sensitivity baseline with Commons vector shape.",
+            "query_prefix": "",
+            "source": "BEIR official + BGE-M3 truncated to Commons 256d path",
+            "status": "ready",
+            "vector_metric": "cosine"
+          },
+          "qrels_aware": true,
+          "qrels_coverage": {
+            "full_corpus_documents": 5183,
+            "full_queries": 1109,
+            "qrels_split": "test",
+            "requested_documents": 2000,
+            "requested_queries": 50,
+            "selected_documents": 2000,
+            "selected_positive_documents": 51,
+            "selected_queries": 50
+          },
+          "queries": 50,
+          "queries_path": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_balanced_2k/beir-scifact-bge-m3-256/queries.jsonl",
+          "query_prefix": "",
+          "source_vector_dim": 1024,
+          "vector_dim": 256,
+          "vector_metric": "cosine"
+        },
+        "probes": [
+          16,
+          32,
+          64,
+          128
+        ],
+        "queries": 50,
+        "setup": {
+          "build_ms": 94.17637495789677,
+          "index_bytes": 9428992,
+          "initial_probes": 16,
+          "lists": 256
+        }
+      },
+      "snowflake-256": {
+        "by_probe": {
+          "128": {
+            "ann_latency_ms": {
+              "count": 50,
+              "mean_ms": 1.823225887492299,
+              "p50_ms": 1.8183745560236275,
+              "p95_ms": 2.0174277655314654,
+              "p99_ms": 2.095525710610673,
+              "qps": 548.4783903411002
+            },
+            "candidate_windows": {
+              "100": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 171.5,
+                  "ndcg_at_k": 0.9981640757589088,
+                  "oracle_miss_count": 7.36,
+                  "topk_overlap": 0.9264
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.7831306637806638,
+                    "ndcg@10": 0.8236881668027891,
+                    "precision@10": 0.11199999999999996,
+                    "recall@100": 0.98
+                  }
+                },
+                "vector_candidate_recall": 0.963
+              },
+              "300": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 498.0,
+                  "ndcg_at_k": 0.9998134015937847,
+                  "oracle_miss_count": 0.42,
+                  "topk_overlap": 0.9958
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.7831306637806638,
+                    "ndcg@10": 0.8236881668027891,
+                    "precision@10": 0.11199999999999996,
+                    "recall@100": 0.98
+                  }
+                },
+                "vector_candidate_recall": 0.9255333333333333
+              },
+              "50": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 85.94,
+                  "ndcg_at_k": 0.9053484570781972,
+                  "oracle_miss_count": 33.2,
+                  "topk_overlap": 0.6679999999999999
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.7831306637806638,
+                    "ndcg@10": 0.8236881668027891,
+                    "precision@10": 0.11199999999999996,
+                    "recall@100": 0.98
+                  }
+                },
+                "vector_candidate_recall": 0.9764
+              }
+            }
+          },
+          "16": {
+            "ann_latency_ms": {
+              "count": 50,
+              "mean_ms": 1.04917325777933,
+              "p50_ms": 1.066853990778327,
+              "p95_ms": 1.222989137750119,
+              "p99_ms": 1.3184670184273273,
+              "qps": 953.1314228467759
+            },
+            "candidate_windows": {
+              "100": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 175.6,
+                  "ndcg_at_k": 0.9897276879535919,
+                  "oracle_miss_count": 18.32,
+                  "topk_overlap": 0.8168000000000001
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.7825246031746032,
+                    "ndcg@10": 0.8236881668027891,
+                    "precision@10": 0.11199999999999996,
+                    "recall@100": 0.96
+                  }
+                },
+                "vector_candidate_recall": 0.5092
+              },
+              "300": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 416.92,
+                  "ndcg_at_k": 0.9969839347960259,
+                  "oracle_miss_count": 6.6,
+                  "topk_overlap": 0.934
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.7831697644649257,
+                    "ndcg@10": 0.8236881668027891,
+                    "precision@10": 0.11199999999999996,
+                    "recall@100": 0.98
+                  }
+                },
+                "vector_candidate_recall": 0.3342666666666667
+              },
+              "50": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 87.6,
+                  "ndcg_at_k": 0.9046607402068858,
+                  "oracle_miss_count": 36.9,
+                  "topk_overlap": 0.631
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.7828062933154482,
+                    "ndcg@10": 0.8236881668027891,
+                    "precision@10": 0.11199999999999996,
+                    "recall@100": 0.98
+                  }
+                },
+                "vector_candidate_recall": 0.6103999999999999
+              }
+            }
+          },
+          "32": {
+            "ann_latency_ms": {
+              "count": 50,
+              "mean_ms": 1.4152791420929134,
+              "p50_ms": 1.4022295363247395,
+              "p95_ms": 1.5689171152189374,
+              "p99_ms": 1.6941883496474475,
+              "qps": 706.5743924701674
+            },
+            "candidate_windows": {
+              "100": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 173.1,
+                  "ndcg_at_k": 0.9943055608236727,
+                  "oracle_miss_count": 12.7,
+                  "topk_overlap": 0.873
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.7825246031746032,
+                    "ndcg@10": 0.8236881668027891,
+                    "precision@10": 0.11199999999999996,
+                    "recall@100": 0.96
+                  }
+                },
+                "vector_candidate_recall": 0.6866
+              },
+              "300": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 506.84,
+                  "ndcg_at_k": 0.9983554954005449,
+                  "oracle_miss_count": 4.14,
+                  "topk_overlap": 0.9586
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.7831496031746031,
+                    "ndcg@10": 0.8236881668027891,
+                    "precision@10": 0.11199999999999996,
+                    "recall@100": 0.98
+                  }
+                },
+                "vector_candidate_recall": 0.5151333333333333
+              },
+              "50": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 86.52,
+                  "ndcg_at_k": 0.9045791548993349,
+                  "oracle_miss_count": 34.68,
+                  "topk_overlap": 0.6531999999999999
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.7827810134310134,
+                    "ndcg@10": 0.8236881668027891,
+                    "precision@10": 0.11199999999999996,
+                    "recall@100": 0.98
+                  }
+                },
+                "vector_candidate_recall": 0.7692
+              }
+            }
+          },
+          "64": {
+            "ann_latency_ms": {
+              "count": 50,
+              "mean_ms": 1.5870399703271687,
+              "p50_ms": 1.5877290279604495,
+              "p95_ms": 1.7333335243165493,
+              "p99_ms": 1.933594853617251,
+              "qps": 630.1038528940451
+            },
+            "candidate_windows": {
+              "100": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 172.16,
+                  "ndcg_at_k": 0.9969189545353693,
+                  "oracle_miss_count": 9.2,
+                  "topk_overlap": 0.9079999999999999
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.7831496031746031,
+                    "ndcg@10": 0.8236881668027891,
+                    "precision@10": 0.11199999999999996,
+                    "recall@100": 0.98
+                  }
+                },
+                "vector_candidate_recall": 0.8548
+              },
+              "300": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 499.22,
+                  "ndcg_at_k": 0.9993328995594939,
+                  "oracle_miss_count": 1.92,
+                  "topk_overlap": 0.9808
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.7831496031746031,
+                    "ndcg@10": 0.8236881668027891,
+                    "precision@10": 0.11199999999999996,
+                    "recall@100": 0.98
+                  }
+                },
+                "vector_candidate_recall": 0.7380666666666668
+              },
+              "50": {
+                "hybrid_vs_quantized_exact": {
+                  "candidate_count": 86.1,
+                  "ndcg_at_k": 0.9055255494539499,
+                  "oracle_miss_count": 33.44,
+                  "topk_overlap": 0.6656
+                },
+                "qrels": {
+                  "evaluated_queries": 50,
+                  "metric_query_counts": {
+                    "map@100": 50,
+                    "ndcg@10": 50,
+                    "precision@10": 50,
+                    "recall@100": 50
+                  },
+                  "metrics": {
+                    "map@100": 0.7833996495223969,
+                    "ndcg@10": 0.8236881668027891,
+                    "precision@10": 0.11199999999999996,
+                    "recall@100": 1.0
+                  }
+                },
+                "vector_candidate_recall": 0.8992
+              }
+            }
+          }
+        },
+        "candidate_ks": [
+          50,
+          100,
+          300
+        ],
+        "dataset_name": "beir-scifact-snowflake-256",
+        "dimension": 256,
+        "documents": 2000,
+        "fixture_dir": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_balanced_2k/beir-scifact-snowflake-256",
+        "metadata": {
+          "docs_path": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_balanced_2k/beir-scifact-snowflake-256/docs.jsonl",
+          "documents": 2000,
+          "embedding_device": "mps:0",
+          "embedding_dim": 256,
+          "embedding_model": "Snowflake/snowflake-arctic-embed-m-v2.0",
+          "max_text_chars": 1536,
+          "prepared_at_source": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/beir_official/scifact",
+          "profile": {
+            "beir_dataset": "scifact",
+            "embedding_dim": 256,
+            "embedding_model": "Snowflake/snowflake-arctic-embed-m-v2.0",
+            "family": "beir-hybrid",
+            "name": "beir-scifact-snowflake-256",
+            "note": "Commons-aligned primary hybrid baseline.",
+            "query_prefix": "query: ",
+            "source": "BEIR official + Snowflake Arctic Embed v2.0, Commons 256d path",
+            "status": "ready",
+            "vector_metric": "cosine"
+          },
+          "qrels_aware": true,
+          "qrels_coverage": {
+            "full_corpus_documents": 5183,
+            "full_queries": 1109,
+            "qrels_split": "test",
+            "requested_documents": 2000,
+            "requested_queries": 50,
+            "selected_documents": 2000,
+            "selected_positive_documents": 51,
+            "selected_queries": 50
+          },
+          "queries": 50,
+          "queries_path": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_balanced_2k/beir-scifact-snowflake-256/queries.jsonl",
+          "query_prefix": "query: ",
+          "source_vector_dim": 768,
+          "vector_dim": 256,
+          "vector_metric": "cosine"
+        },
+        "probes": [
+          16,
+          32,
+          64,
+          128
+        ],
+        "queries": 50,
+        "setup": {
+          "build_ms": 75.75737498700619,
+          "index_bytes": 9428992,
+          "initial_probes": 16,
+          "lists": 256
+        }
+      }
+    }
+  },
+  "top_k": 100
+}
