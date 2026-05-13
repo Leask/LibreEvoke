@@ -378,6 +378,26 @@ as an optional candidate-booster research line. The next training line should
 learn retrieval atoms with separate candidate coverage, fanout, and calibration
 objectives instead of manually reweighting current mixed atoms.
 
+The milestone-4 evidence payload pass is saved in:
+
+```text
+sae-milestone4-evidence-payload-report.md
+```
+
+Result: the base source-blind evidence atom route now has a concrete binary
+payload prototype, `EATMH001`. It serializes one atom dictionary for BM25 token
+atoms and SAE latent atoms, plus impact-head candidate lists and doc-row sparse
+vectors for exact candidate rerank. The payload reader matches the in-memory
+reference with `100%` exact doc-order parity across the five datasets and
+head8/head16/head32. Mean head16 quality remains Recall@100 `0.7964`, MRR@20
+`0.6790`, touched postings about `1382`, and candidate docs about `853`.
+
+Decision: the next mainline engineering step is a standalone C reader for
+`EATMH001`, followed by a PostgreSQL read-only resident function. The next
+optimization concern is exact rerank cost: head16 rerank scans about `146k`
+doc-row terms per query in the Python prototype because lexical token atoms
+are now part of each document vector.
+
 ## First Unattended Exploration Result
 
 Script:

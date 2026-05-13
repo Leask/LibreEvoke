@@ -617,6 +617,75 @@ Updated implementation order:
 4. Move future training toward retrieval-atom generation with explicit
    candidate coverage, fanout, and calibration losses.
 
+## Milestone 4 Evidence Payload Update
+
+The base evidence-atom payload is now implemented as an experimental binary
+format:
+
+```text
+EATMH001
+```
+
+Artifacts:
+
+```text
+sae-milestone4-evidence-payload-report.md
+scripts/research_sae_milestone4_evidence_payload.py
+scripts/test_research_sae_evidence_payload.py
+results/sae/milestone4/evidence-payload/summary.md
+```
+
+The payload stores one shared atom dictionary for BM25 token atoms and SAE
+latent atoms, plus:
+
+```text
+impact-head lists:
+  atom_id -> [(doc_ord, impact)]
+
+doc-row sparse vectors:
+  doc_ord -> [(atom_id, impact)]
+```
+
+The query path is:
+
+```text
+query atoms
+  -> atom ids
+  -> impact-head candidate union
+  -> exact candidate rerank through doc-row sparse vectors
+```
+
+Five-dataset result:
+
+```text
+payload_head16:
+  Recall@100       0.7964
+  MRR@20           0.6790
+  touched postings 1381.7
+  candidate docs   852.9
+  rerank doc terms 146385.1
+```
+
+The important implementation result is parity:
+
+```text
+EATMH001 binary payload doc-order parity with the in-memory reference = 100%
+```
+
+This confirms that the deep-fusion abstraction is no longer only a Python
+scoring experiment. It now has a concrete read-only payload contract.
+
+The remaining systems bottleneck is exact rerank cost. Since documents now
+contain lexical token atoms as well as SAE atoms, doc-row exact rerank scans
+many more terms than the earlier SAE-only v4 payload. The next implementation
+step should therefore be:
+
+1. standalone C reader for `EATMH001`;
+2. C parity against the Python payload;
+3. PostgreSQL read-only resident function;
+4. rerank optimization and doc-row compression;
+5. only after that, mutable maintenance design.
+
 ## Native Index Implication
 
 The native storage should not bake in `bm25` and `sae` as permanent scoring
