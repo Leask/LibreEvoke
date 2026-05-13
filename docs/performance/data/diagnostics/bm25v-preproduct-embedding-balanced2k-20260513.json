@@ -1,0 +1,924 @@
+{
+  "created_at": "2026-05-13 13:44:34",
+  "datasets": [
+    "scifact",
+    "fiqa",
+    "scidocs",
+    "quora"
+  ],
+  "fixture_root": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_balanced_2k",
+  "include_rabitq8": true,
+  "models": [
+    "snowflake-256",
+    "bge-m3-256"
+  ],
+  "rabitq8_dim": 0,
+  "rabitq8_dsn": "dbname=postgres",
+  "results": {
+    "fiqa": {
+      "bge-m3-256": {
+        "delta_rabitq8_vs_float": {
+          "map@100": 0.00837444409675725,
+          "ndcg@10": 0.008265081202289193,
+          "precision@10": 0.0040000000000000036,
+          "recall@100": 0.0
+        },
+        "delta_vs_lexical": {
+          "map@100": 0.14768733731787642,
+          "ndcg@10": 0.14800082582355567,
+          "precision@10": 0.04599999999999993,
+          "recall@100": 0.11257142857142866
+        },
+        "fixture_dir": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_balanced_2k/beir-fiqa-bge-m3-256",
+        "hybrid": {
+          "dataset_name": "beir-fiqa-bge-m3-256",
+          "documents": 2000,
+          "elapsed_ms": 3179.379666922614,
+          "evaluated_queries": 50,
+          "metric_query_counts": {
+            "map@100": 50,
+            "ndcg@10": 50,
+            "precision@10": 50,
+            "recall@100": 50
+          },
+          "metrics": {
+            "map@100": 0.5755189337611976,
+            "ndcg@10": 0.6318138798832411,
+            "precision@10": 0.1819999999999999,
+            "recall@100": 0.9113968253968254
+          },
+          "queries": 50
+        },
+        "lexical": {
+          "dataset_name": "beir-fiqa-bge-m3-256",
+          "documents": 2000,
+          "elapsed_ms": 1242.3765000421554,
+          "evaluated_queries": 50,
+          "metric_query_counts": {
+            "map@100": 50,
+            "ndcg@10": 50,
+            "precision@10": 50,
+            "recall@100": 50
+          },
+          "metrics": {
+            "map@100": 0.42783159644332114,
+            "ndcg@10": 0.48381305405968544,
+            "precision@10": 0.13599999999999998,
+            "recall@100": 0.7988253968253968
+          },
+          "queries": 50
+        },
+        "metadata": {
+          "docs_path": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_balanced_2k/beir-fiqa-bge-m3-256/docs.jsonl",
+          "documents": 2000,
+          "embedding_device": "mps:0",
+          "embedding_dim": 256,
+          "embedding_model": "BAAI/bge-m3",
+          "max_text_chars": 1536,
+          "prepared_at_source": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/beir_official/fiqa",
+          "profile": {
+            "beir_dataset": "fiqa",
+            "embedding_dim": 256,
+            "embedding_model": "BAAI/bge-m3",
+            "family": "beir-hybrid",
+            "name": "beir-fiqa-bge-m3-256",
+            "note": "Embedding-model sensitivity baseline with Commons vector shape.",
+            "query_prefix": "",
+            "source": "BEIR official + BGE-M3 truncated to Commons 256d path",
+            "status": "ready",
+            "vector_metric": "cosine"
+          },
+          "qrels_aware": true,
+          "qrels_coverage": {
+            "full_corpus_documents": 57638,
+            "full_queries": 6648,
+            "qrels_split": "test",
+            "requested_documents": 2000,
+            "requested_queries": 50,
+            "selected_documents": 2000,
+            "selected_positive_documents": 142,
+            "selected_queries": 50
+          },
+          "queries": 50,
+          "queries_path": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_balanced_2k/beir-fiqa-bge-m3-256/queries.jsonl",
+          "query_prefix": "",
+          "source_vector_dim": 1024,
+          "vector_dim": 256,
+          "vector_metric": "cosine"
+        },
+        "rabitq8_hybrid_fullscan": {
+          "dataset_name": "beir-fiqa-bge-m3-256",
+          "distance": "l2_over_quantized_normalized_vectors",
+          "documents": 2000,
+          "elapsed_ms": 1598.2762080384418,
+          "evaluated_queries": 50,
+          "metric_query_counts": {
+            "map@100": 50,
+            "ndcg@10": 50,
+            "precision@10": 50,
+            "recall@100": 50
+          },
+          "metrics": {
+            "map@100": 0.5838933778579548,
+            "ndcg@10": 0.6400789610855303,
+            "precision@10": 0.18599999999999992,
+            "recall@100": 0.9113968253968254
+          },
+          "queries": 50,
+          "rabitq8_dimension": 256
+        }
+      },
+      "snowflake-256": {
+        "delta_rabitq8_vs_float": {
+          "map@100": 0.005036014486881957,
+          "ndcg@10": 0.00649262633406289,
+          "precision@10": 0.0040000000000000036,
+          "recall@100": 0.0
+        },
+        "delta_vs_lexical": {
+          "map@100": 0.1690307405022642,
+          "ndcg@10": 0.1754529540083768,
+          "precision@10": 0.05999999999999997,
+          "recall@100": 0.15142857142857147
+        },
+        "fixture_dir": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_balanced_2k/beir-fiqa-snowflake-256",
+        "hybrid": {
+          "dataset_name": "beir-fiqa-snowflake-256",
+          "documents": 2000,
+          "elapsed_ms": 3145.737959071994,
+          "evaluated_queries": 50,
+          "metric_query_counts": {
+            "map@100": 50,
+            "ndcg@10": 50,
+            "precision@10": 50,
+            "recall@100": 50
+          },
+          "metrics": {
+            "map@100": 0.5968623369455853,
+            "ndcg@10": 0.6592660080680622,
+            "precision@10": 0.19599999999999995,
+            "recall@100": 0.9502539682539682
+          },
+          "queries": 50
+        },
+        "lexical": {
+          "dataset_name": "beir-fiqa-snowflake-256",
+          "documents": 2000,
+          "elapsed_ms": 1253.6384159466252,
+          "evaluated_queries": 50,
+          "metric_query_counts": {
+            "map@100": 50,
+            "ndcg@10": 50,
+            "precision@10": 50,
+            "recall@100": 50
+          },
+          "metrics": {
+            "map@100": 0.42783159644332114,
+            "ndcg@10": 0.48381305405968544,
+            "precision@10": 0.13599999999999998,
+            "recall@100": 0.7988253968253968
+          },
+          "queries": 50
+        },
+        "metadata": {
+          "docs_path": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_balanced_2k/beir-fiqa-snowflake-256/docs.jsonl",
+          "documents": 2000,
+          "embedding_device": "mps:0",
+          "embedding_dim": 256,
+          "embedding_model": "Snowflake/snowflake-arctic-embed-m-v2.0",
+          "max_text_chars": 1536,
+          "prepared_at_source": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/beir_official/fiqa",
+          "profile": {
+            "beir_dataset": "fiqa",
+            "embedding_dim": 256,
+            "embedding_model": "Snowflake/snowflake-arctic-embed-m-v2.0",
+            "family": "beir-hybrid",
+            "name": "beir-fiqa-snowflake-256",
+            "note": "Commons-aligned primary hybrid baseline.",
+            "query_prefix": "query: ",
+            "source": "BEIR official + Snowflake Arctic Embed v2.0, Commons 256d path",
+            "status": "ready",
+            "vector_metric": "cosine"
+          },
+          "qrels_aware": true,
+          "qrels_coverage": {
+            "full_corpus_documents": 57638,
+            "full_queries": 6648,
+            "qrels_split": "test",
+            "requested_documents": 2000,
+            "requested_queries": 50,
+            "selected_documents": 2000,
+            "selected_positive_documents": 142,
+            "selected_queries": 50
+          },
+          "queries": 50,
+          "queries_path": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_balanced_2k/beir-fiqa-snowflake-256/queries.jsonl",
+          "query_prefix": "query: ",
+          "source_vector_dim": 768,
+          "vector_dim": 256,
+          "vector_metric": "cosine"
+        },
+        "rabitq8_hybrid_fullscan": {
+          "dataset_name": "beir-fiqa-snowflake-256",
+          "distance": "l2_over_quantized_normalized_vectors",
+          "documents": 2000,
+          "elapsed_ms": 1591.6331249754876,
+          "evaluated_queries": 50,
+          "metric_query_counts": {
+            "map@100": 50,
+            "ndcg@10": 50,
+            "precision@10": 50,
+            "recall@100": 50
+          },
+          "metrics": {
+            "map@100": 0.6018983514324673,
+            "ndcg@10": 0.6657586344021251,
+            "precision@10": 0.19999999999999996,
+            "recall@100": 0.9502539682539682
+          },
+          "queries": 50,
+          "rabitq8_dimension": 256
+        }
+      }
+    },
+    "quora": {
+      "bge-m3-256": {
+        "delta_rabitq8_vs_float": {
+          "map@100": 0.00834214505410158,
+          "ndcg@10": 0.005532179256955039,
+          "precision@10": 0.0,
+          "recall@100": 0.0
+        },
+        "delta_vs_lexical": {
+          "map@100": 0.04947740617225915,
+          "ndcg@10": 0.039896698181809076,
+          "precision@10": 0.006000000000000005,
+          "recall@100": 0.014761904761904643
+        },
+        "fixture_dir": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_balanced_2k/beir-quora-bge-m3-256",
+        "hybrid": {
+          "dataset_name": "beir-quora-bge-m3-256",
+          "documents": 2000,
+          "elapsed_ms": 2254.4746251078323,
+          "evaluated_queries": 50,
+          "metric_query_counts": {
+            "map@100": 50,
+            "ndcg@10": 50,
+            "precision@10": 50,
+            "recall@100": 50
+          },
+          "metrics": {
+            "map@100": 0.929061766936767,
+            "ndcg@10": 0.9475776914813256,
+            "precision@10": 0.20599999999999985,
+            "recall@100": 1.0
+          },
+          "queries": 50
+        },
+        "lexical": {
+          "dataset_name": "beir-quora-bge-m3-256",
+          "documents": 2000,
+          "elapsed_ms": 357.04566701315343,
+          "evaluated_queries": 50,
+          "metric_query_counts": {
+            "map@100": 50,
+            "ndcg@10": 50,
+            "precision@10": 50,
+            "recall@100": 50
+          },
+          "metrics": {
+            "map@100": 0.8795843607645079,
+            "ndcg@10": 0.9076809932995166,
+            "precision@10": 0.19999999999999984,
+            "recall@100": 0.9852380952380954
+          },
+          "queries": 50
+        },
+        "metadata": {
+          "docs_path": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_balanced_2k/beir-quora-bge-m3-256/docs.jsonl",
+          "documents": 2000,
+          "embedding_device": "mps:0",
+          "embedding_dim": 256,
+          "embedding_model": "BAAI/bge-m3",
+          "max_text_chars": 1536,
+          "prepared_at_source": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/beir_official/quora",
+          "profile": {
+            "beir_dataset": "quora",
+            "embedding_dim": 256,
+            "embedding_model": "BAAI/bge-m3",
+            "family": "beir-hybrid",
+            "name": "beir-quora-bge-m3-256",
+            "note": "Embedding-model sensitivity baseline with Commons vector shape.",
+            "query_prefix": "",
+            "source": "BEIR official + BGE-M3 truncated to Commons 256d path",
+            "status": "ready",
+            "vector_metric": "cosine"
+          },
+          "qrels_aware": true,
+          "qrels_coverage": {
+            "full_corpus_documents": 522931,
+            "full_queries": 15000,
+            "qrels_split": "test",
+            "requested_documents": 2000,
+            "requested_queries": 50,
+            "selected_documents": 2000,
+            "selected_positive_documents": 118,
+            "selected_queries": 50
+          },
+          "queries": 50,
+          "queries_path": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_balanced_2k/beir-quora-bge-m3-256/queries.jsonl",
+          "query_prefix": "",
+          "source_vector_dim": 1024,
+          "vector_dim": 256,
+          "vector_metric": "cosine"
+        },
+        "rabitq8_hybrid_fullscan": {
+          "dataset_name": "beir-quora-bge-m3-256",
+          "distance": "l2_over_quantized_normalized_vectors",
+          "documents": 2000,
+          "elapsed_ms": 705.3787499899045,
+          "evaluated_queries": 50,
+          "metric_query_counts": {
+            "map@100": 50,
+            "ndcg@10": 50,
+            "precision@10": 50,
+            "recall@100": 50
+          },
+          "metrics": {
+            "map@100": 0.9374039119908686,
+            "ndcg@10": 0.9531098707382807,
+            "precision@10": 0.20599999999999985,
+            "recall@100": 1.0
+          },
+          "queries": 50,
+          "rabitq8_dimension": 256
+        }
+      },
+      "snowflake-256": {
+        "delta_rabitq8_vs_float": {
+          "map@100": 0.002031200100373165,
+          "ndcg@10": 0.0014391375436407783,
+          "precision@10": 0.0,
+          "recall@100": 0.0
+        },
+        "delta_vs_lexical": {
+          "map@100": 0.05025050992036284,
+          "ndcg@10": 0.04062591923889003,
+          "precision@10": 0.006000000000000005,
+          "recall@100": 0.014761904761904643
+        },
+        "fixture_dir": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_balanced_2k/beir-quora-snowflake-256",
+        "hybrid": {
+          "dataset_name": "beir-quora-snowflake-256",
+          "documents": 2000,
+          "elapsed_ms": 2219.108249992132,
+          "evaluated_queries": 50,
+          "metric_query_counts": {
+            "map@100": 50,
+            "ndcg@10": 50,
+            "precision@10": 50,
+            "recall@100": 50
+          },
+          "metrics": {
+            "map@100": 0.9298348706848707,
+            "ndcg@10": 0.9483069125384066,
+            "precision@10": 0.20599999999999985,
+            "recall@100": 1.0
+          },
+          "queries": 50
+        },
+        "lexical": {
+          "dataset_name": "beir-quora-snowflake-256",
+          "documents": 2000,
+          "elapsed_ms": 346.4071670314297,
+          "evaluated_queries": 50,
+          "metric_query_counts": {
+            "map@100": 50,
+            "ndcg@10": 50,
+            "precision@10": 50,
+            "recall@100": 50
+          },
+          "metrics": {
+            "map@100": 0.8795843607645079,
+            "ndcg@10": 0.9076809932995166,
+            "precision@10": 0.19999999999999984,
+            "recall@100": 0.9852380952380954
+          },
+          "queries": 50
+        },
+        "metadata": {
+          "docs_path": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_balanced_2k/beir-quora-snowflake-256/docs.jsonl",
+          "documents": 2000,
+          "embedding_device": "mps:0",
+          "embedding_dim": 256,
+          "embedding_model": "Snowflake/snowflake-arctic-embed-m-v2.0",
+          "max_text_chars": 1536,
+          "prepared_at_source": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/beir_official/quora",
+          "profile": {
+            "beir_dataset": "quora",
+            "embedding_dim": 256,
+            "embedding_model": "Snowflake/snowflake-arctic-embed-m-v2.0",
+            "family": "beir-hybrid",
+            "name": "beir-quora-snowflake-256",
+            "note": "Commons-aligned primary hybrid baseline.",
+            "query_prefix": "query: ",
+            "source": "BEIR official + Snowflake Arctic Embed v2.0, Commons 256d path",
+            "status": "ready",
+            "vector_metric": "cosine"
+          },
+          "qrels_aware": true,
+          "qrels_coverage": {
+            "full_corpus_documents": 522931,
+            "full_queries": 15000,
+            "qrels_split": "test",
+            "requested_documents": 2000,
+            "requested_queries": 50,
+            "selected_documents": 2000,
+            "selected_positive_documents": 118,
+            "selected_queries": 50
+          },
+          "queries": 50,
+          "queries_path": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_balanced_2k/beir-quora-snowflake-256/queries.jsonl",
+          "query_prefix": "query: ",
+          "source_vector_dim": 768,
+          "vector_dim": 256,
+          "vector_metric": "cosine"
+        },
+        "rabitq8_hybrid_fullscan": {
+          "dataset_name": "beir-quora-snowflake-256",
+          "distance": "l2_over_quantized_normalized_vectors",
+          "documents": 2000,
+          "elapsed_ms": 705.1521670073271,
+          "evaluated_queries": 50,
+          "metric_query_counts": {
+            "map@100": 50,
+            "ndcg@10": 50,
+            "precision@10": 50,
+            "recall@100": 50
+          },
+          "metrics": {
+            "map@100": 0.9318660707852439,
+            "ndcg@10": 0.9497460500820474,
+            "precision@10": 0.20599999999999985,
+            "recall@100": 1.0
+          },
+          "queries": 50,
+          "rabitq8_dimension": 256
+        }
+      }
+    },
+    "scidocs": {
+      "bge-m3-256": {
+        "delta_rabitq8_vs_float": {
+          "map@100": 0.0023979139285137396,
+          "ndcg@10": 0.0009839444775389117,
+          "precision@10": 0.0,
+          "recall@100": 0.0040000000000000036
+        },
+        "delta_vs_lexical": {
+          "map@100": 0.057799982633218394,
+          "ndcg@10": 0.056525519967919546,
+          "precision@10": 0.020000000000000018,
+          "recall@100": 0.1050000000000001
+        },
+        "fixture_dir": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_balanced_2k/beir-scidocs-bge-m3-256",
+        "hybrid": {
+          "dataset_name": "beir-scidocs-bge-m3-256",
+          "documents": 2000,
+          "elapsed_ms": 3410.601875046268,
+          "evaluated_queries": 50,
+          "metric_query_counts": {
+            "map@100": 50,
+            "ndcg@10": 50,
+            "precision@10": 50,
+            "recall@100": 50
+          },
+          "metrics": {
+            "map@100": 0.25546607257904763,
+            "ndcg@10": 0.3391758969388882,
+            "precision@10": 0.16799999999999998,
+            "recall@100": 0.626
+          },
+          "queries": 50
+        },
+        "lexical": {
+          "dataset_name": "beir-scidocs-bge-m3-256",
+          "documents": 2000,
+          "elapsed_ms": 1508.7072919122875,
+          "evaluated_queries": 50,
+          "metric_query_counts": {
+            "map@100": 50,
+            "ndcg@10": 50,
+            "precision@10": 50,
+            "recall@100": 50
+          },
+          "metrics": {
+            "map@100": 0.19766608994582924,
+            "ndcg@10": 0.2826503769709687,
+            "precision@10": 0.14799999999999996,
+            "recall@100": 0.5209999999999999
+          },
+          "queries": 50
+        },
+        "metadata": {
+          "docs_path": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_balanced_2k/beir-scidocs-bge-m3-256/docs.jsonl",
+          "documents": 2000,
+          "embedding_device": "mps:0",
+          "embedding_dim": 256,
+          "embedding_model": "BAAI/bge-m3",
+          "max_text_chars": 1536,
+          "prepared_at_source": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/beir_official/scidocs",
+          "profile": {
+            "beir_dataset": "scidocs",
+            "embedding_dim": 256,
+            "embedding_model": "BAAI/bge-m3",
+            "family": "beir-hybrid",
+            "name": "beir-scidocs-bge-m3-256",
+            "note": "Embedding-model sensitivity baseline with Commons vector shape.",
+            "query_prefix": "",
+            "source": "BEIR official + BGE-M3 truncated to Commons 256d path",
+            "status": "ready",
+            "vector_metric": "cosine"
+          },
+          "qrels_aware": true,
+          "qrels_coverage": {
+            "full_corpus_documents": 25657,
+            "full_queries": 1000,
+            "qrels_split": "test",
+            "requested_documents": 2000,
+            "requested_queries": 50,
+            "selected_documents": 2000,
+            "selected_positive_documents": 243,
+            "selected_queries": 50
+          },
+          "queries": 50,
+          "queries_path": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_balanced_2k/beir-scidocs-bge-m3-256/queries.jsonl",
+          "query_prefix": "",
+          "source_vector_dim": 1024,
+          "vector_dim": 256,
+          "vector_metric": "cosine"
+        },
+        "rabitq8_hybrid_fullscan": {
+          "dataset_name": "beir-scidocs-bge-m3-256",
+          "distance": "l2_over_quantized_normalized_vectors",
+          "documents": 2000,
+          "elapsed_ms": 1869.0009580459446,
+          "evaluated_queries": 50,
+          "metric_query_counts": {
+            "map@100": 50,
+            "ndcg@10": 50,
+            "precision@10": 50,
+            "recall@100": 50
+          },
+          "metrics": {
+            "map@100": 0.25786398650756137,
+            "ndcg@10": 0.34015984141642713,
+            "precision@10": 0.16799999999999998,
+            "recall@100": 0.63
+          },
+          "queries": 50,
+          "rabitq8_dimension": 256
+        }
+      },
+      "snowflake-256": {
+        "delta_rabitq8_vs_float": {
+          "map@100": 0.003679078094613708,
+          "ndcg@10": 0.007258431206720539,
+          "precision@10": 0.003999999999999976,
+          "recall@100": 0.0
+        },
+        "delta_vs_lexical": {
+          "map@100": 0.0662813275085738,
+          "ndcg@10": 0.07081057496037585,
+          "precision@10": 0.032000000000000084,
+          "recall@100": 0.13700000000000034
+        },
+        "fixture_dir": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_balanced_2k/beir-scidocs-snowflake-256",
+        "hybrid": {
+          "dataset_name": "beir-scidocs-snowflake-256",
+          "documents": 2000,
+          "elapsed_ms": 3400.96054202877,
+          "evaluated_queries": 50,
+          "metric_query_counts": {
+            "map@100": 50,
+            "ndcg@10": 50,
+            "precision@10": 50,
+            "recall@100": 50
+          },
+          "metrics": {
+            "map@100": 0.26394741745440303,
+            "ndcg@10": 0.3534609519313445,
+            "precision@10": 0.18000000000000005,
+            "recall@100": 0.6580000000000003
+          },
+          "queries": 50
+        },
+        "lexical": {
+          "dataset_name": "beir-scidocs-snowflake-256",
+          "documents": 2000,
+          "elapsed_ms": 1517.6747920922935,
+          "evaluated_queries": 50,
+          "metric_query_counts": {
+            "map@100": 50,
+            "ndcg@10": 50,
+            "precision@10": 50,
+            "recall@100": 50
+          },
+          "metrics": {
+            "map@100": 0.19766608994582924,
+            "ndcg@10": 0.2826503769709687,
+            "precision@10": 0.14799999999999996,
+            "recall@100": 0.5209999999999999
+          },
+          "queries": 50
+        },
+        "metadata": {
+          "docs_path": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_balanced_2k/beir-scidocs-snowflake-256/docs.jsonl",
+          "documents": 2000,
+          "embedding_device": "mps:0",
+          "embedding_dim": 256,
+          "embedding_model": "Snowflake/snowflake-arctic-embed-m-v2.0",
+          "max_text_chars": 1536,
+          "prepared_at_source": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/beir_official/scidocs",
+          "profile": {
+            "beir_dataset": "scidocs",
+            "embedding_dim": 256,
+            "embedding_model": "Snowflake/snowflake-arctic-embed-m-v2.0",
+            "family": "beir-hybrid",
+            "name": "beir-scidocs-snowflake-256",
+            "note": "Commons-aligned primary hybrid baseline.",
+            "query_prefix": "query: ",
+            "source": "BEIR official + Snowflake Arctic Embed v2.0, Commons 256d path",
+            "status": "ready",
+            "vector_metric": "cosine"
+          },
+          "qrels_aware": true,
+          "qrels_coverage": {
+            "full_corpus_documents": 25657,
+            "full_queries": 1000,
+            "qrels_split": "test",
+            "requested_documents": 2000,
+            "requested_queries": 50,
+            "selected_documents": 2000,
+            "selected_positive_documents": 243,
+            "selected_queries": 50
+          },
+          "queries": 50,
+          "queries_path": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_balanced_2k/beir-scidocs-snowflake-256/queries.jsonl",
+          "query_prefix": "query: ",
+          "source_vector_dim": 768,
+          "vector_dim": 256,
+          "vector_metric": "cosine"
+        },
+        "rabitq8_hybrid_fullscan": {
+          "dataset_name": "beir-scidocs-snowflake-256",
+          "distance": "l2_over_quantized_normalized_vectors",
+          "documents": 2000,
+          "elapsed_ms": 1878.4167090198025,
+          "evaluated_queries": 50,
+          "metric_query_counts": {
+            "map@100": 50,
+            "ndcg@10": 50,
+            "precision@10": 50,
+            "recall@100": 50
+          },
+          "metrics": {
+            "map@100": 0.26762649554901674,
+            "ndcg@10": 0.36071938313806506,
+            "precision@10": 0.18400000000000002,
+            "recall@100": 0.6580000000000003
+          },
+          "queries": 50,
+          "rabitq8_dimension": 256
+        }
+      }
+    },
+    "scifact": {
+      "bge-m3-256": {
+        "delta_rabitq8_vs_float": {
+          "map@100": 0.0013650793650792359,
+          "ndcg@10": 0.0013096928649458661,
+          "precision@10": 0.0,
+          "recall@100": 0.0
+        },
+        "delta_vs_lexical": {
+          "map@100": 0.0918501705808571,
+          "ndcg@10": 0.09102494435423314,
+          "precision@10": 0.010000000000000009,
+          "recall@100": 0.0
+        },
+        "fixture_dir": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_balanced_2k/beir-scifact-bge-m3-256",
+        "hybrid": {
+          "dataset_name": "beir-scifact-bge-m3-256",
+          "documents": 2000,
+          "elapsed_ms": 3679.6844579512253,
+          "evaluated_queries": 50,
+          "metric_query_counts": {
+            "map@100": 50,
+            "ndcg@10": 50,
+            "precision@10": 50,
+            "recall@100": 50
+          },
+          "metrics": {
+            "map@100": 0.8056526677929118,
+            "ndcg@10": 0.8441355728171245,
+            "precision@10": 0.11199999999999996,
+            "recall@100": 0.96
+          },
+          "queries": 50
+        },
+        "lexical": {
+          "dataset_name": "beir-scifact-bge-m3-256",
+          "documents": 2000,
+          "elapsed_ms": 1780.9781660325825,
+          "evaluated_queries": 50,
+          "metric_query_counts": {
+            "map@100": 50,
+            "ndcg@10": 50,
+            "precision@10": 50,
+            "recall@100": 50
+          },
+          "metrics": {
+            "map@100": 0.7138024972120547,
+            "ndcg@10": 0.7531106284628913,
+            "precision@10": 0.10199999999999995,
+            "recall@100": 0.96
+          },
+          "queries": 50
+        },
+        "metadata": {
+          "docs_path": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_balanced_2k/beir-scifact-bge-m3-256/docs.jsonl",
+          "documents": 2000,
+          "embedding_device": "mps:0",
+          "embedding_dim": 256,
+          "embedding_model": "BAAI/bge-m3",
+          "max_text_chars": 1536,
+          "prepared_at_source": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/beir_official/scifact",
+          "profile": {
+            "beir_dataset": "scifact",
+            "embedding_dim": 256,
+            "embedding_model": "BAAI/bge-m3",
+            "family": "beir-hybrid",
+            "name": "beir-scifact-bge-m3-256",
+            "note": "Embedding-model sensitivity baseline with Commons vector shape.",
+            "query_prefix": "",
+            "source": "BEIR official + BGE-M3 truncated to Commons 256d path",
+            "status": "ready",
+            "vector_metric": "cosine"
+          },
+          "qrels_aware": true,
+          "qrels_coverage": {
+            "full_corpus_documents": 5183,
+            "full_queries": 1109,
+            "qrels_split": "test",
+            "requested_documents": 2000,
+            "requested_queries": 50,
+            "selected_documents": 2000,
+            "selected_positive_documents": 51,
+            "selected_queries": 50
+          },
+          "queries": 50,
+          "queries_path": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_balanced_2k/beir-scifact-bge-m3-256/queries.jsonl",
+          "query_prefix": "",
+          "source_vector_dim": 1024,
+          "vector_dim": 256,
+          "vector_metric": "cosine"
+        },
+        "rabitq8_hybrid_fullscan": {
+          "dataset_name": "beir-scifact-bge-m3-256",
+          "distance": "l2_over_quantized_normalized_vectors",
+          "documents": 2000,
+          "elapsed_ms": 2145.19179193303,
+          "evaluated_queries": 50,
+          "metric_query_counts": {
+            "map@100": 50,
+            "ndcg@10": 50,
+            "precision@10": 50,
+            "recall@100": 50
+          },
+          "metrics": {
+            "map@100": 0.807017747157991,
+            "ndcg@10": 0.8454452656820703,
+            "precision@10": 0.11199999999999996,
+            "recall@100": 0.96
+          },
+          "queries": 50,
+          "rabitq8_dimension": 256
+        }
+      },
+      "snowflake-256": {
+        "delta_rabitq8_vs_float": {
+          "map@100": 0.0010372294372293922,
+          "ndcg@10": 0.002581655494648505,
+          "precision@10": 0.0020000000000000018,
+          "recall@100": 0.0
+        },
+        "delta_vs_lexical": {
+          "map@100": 0.06829093713137968,
+          "ndcg@10": 0.06799588284524927,
+          "precision@10": 0.008000000000000007,
+          "recall@100": 0.020000000000000018
+        },
+        "fixture_dir": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_balanced_2k/beir-scifact-snowflake-256",
+        "hybrid": {
+          "dataset_name": "beir-scifact-snowflake-256",
+          "documents": 2000,
+          "elapsed_ms": 3648.990915971808,
+          "evaluated_queries": 50,
+          "metric_query_counts": {
+            "map@100": 50,
+            "ndcg@10": 50,
+            "precision@10": 50,
+            "recall@100": 50
+          },
+          "metrics": {
+            "map@100": 0.7820934343434344,
+            "ndcg@10": 0.8211065113081406,
+            "precision@10": 0.10999999999999996,
+            "recall@100": 0.98
+          },
+          "queries": 50
+        },
+        "lexical": {
+          "dataset_name": "beir-scifact-snowflake-256",
+          "documents": 2000,
+          "elapsed_ms": 1787.7365000313148,
+          "evaluated_queries": 50,
+          "metric_query_counts": {
+            "map@100": 50,
+            "ndcg@10": 50,
+            "precision@10": 50,
+            "recall@100": 50
+          },
+          "metrics": {
+            "map@100": 0.7138024972120547,
+            "ndcg@10": 0.7531106284628913,
+            "precision@10": 0.10199999999999995,
+            "recall@100": 0.96
+          },
+          "queries": 50
+        },
+        "metadata": {
+          "docs_path": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_balanced_2k/beir-scifact-snowflake-256/docs.jsonl",
+          "documents": 2000,
+          "embedding_device": "mps:0",
+          "embedding_dim": 256,
+          "embedding_model": "Snowflake/snowflake-arctic-embed-m-v2.0",
+          "max_text_chars": 1536,
+          "prepared_at_source": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/beir_official/scifact",
+          "profile": {
+            "beir_dataset": "scifact",
+            "embedding_dim": 256,
+            "embedding_model": "Snowflake/snowflake-arctic-embed-m-v2.0",
+            "family": "beir-hybrid",
+            "name": "beir-scifact-snowflake-256",
+            "note": "Commons-aligned primary hybrid baseline.",
+            "query_prefix": "query: ",
+            "source": "BEIR official + Snowflake Arctic Embed v2.0, Commons 256d path",
+            "status": "ready",
+            "vector_metric": "cosine"
+          },
+          "qrels_aware": true,
+          "qrels_coverage": {
+            "full_corpus_documents": 5183,
+            "full_queries": 1109,
+            "qrels_split": "test",
+            "requested_documents": 2000,
+            "requested_queries": 50,
+            "selected_documents": 2000,
+            "selected_positive_documents": 51,
+            "selected_queries": 50
+          },
+          "queries": 50,
+          "queries_path": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_balanced_2k/beir-scifact-snowflake-256/queries.jsonl",
+          "query_prefix": "query: ",
+          "source_vector_dim": 768,
+          "vector_dim": 256,
+          "vector_metric": "cosine"
+        },
+        "rabitq8_hybrid_fullscan": {
+          "dataset_name": "beir-scifact-snowflake-256",
+          "distance": "l2_over_quantized_normalized_vectors",
+          "documents": 2000,
+          "elapsed_ms": 2164.574792026542,
+          "evaluated_queries": 50,
+          "metric_query_counts": {
+            "map@100": 50,
+            "ndcg@10": 50,
+            "precision@10": 50,
+            "recall@100": 50
+          },
+          "metrics": {
+            "map@100": 0.7831306637806638,
+            "ndcg@10": 0.8236881668027891,
+            "precision@10": 0.11199999999999996,
+            "recall@100": 0.98
+          },
+          "queries": 50,
+          "rabitq8_dimension": 256
+        }
+      }
+    }
+  },
+  "top_k": 100
+}
