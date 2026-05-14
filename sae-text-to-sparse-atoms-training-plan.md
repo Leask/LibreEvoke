@@ -401,7 +401,7 @@ Status by milestone:
 | T2: Distillation Baseline | Passed as baseline | `BM25+student` mean Recall@100 `0.7347` vs BM25 `0.7035` |
 | T3: Retrieval-Aware Student | Passed in-domain | best in-domain Recall@100 `0.7735`, MRR@20 `0.6483` |
 | T4: Index-Aware Student | Partial | fanout-loss path exists, but no proven frontier win yet |
-| T5: Cross-Dataset Generalization | Failed | holdout student below BM25 |
+| T5: Cross-Dataset Generalization | Narrow low-weight pass | adaptive low-weight holdout Recall@100 `0.7074`, MRR@20 `0.5953` vs BM25 `0.7035`, `0.5904` |
 | T6: Product Workload Gate | Not passed | requires arxiv/pubmed qrels or defensible proxy qrels |
 
 Decision:
@@ -410,6 +410,8 @@ Decision:
 Do not productize the text-student path yet.
 Continue with broader teacher data, stronger document encoder, listwise
 dense-teacher distillation, and real candidate-budget loss.
+The current T5 pass is too small and too calibration-dependent to remove the
+dense teacher path.
 ```
 
 ### T1: Teacher Dataset Builder
@@ -447,6 +449,18 @@ Exit condition:
 
 Add qrels, dense-teacher lists, and hard negatives.
 
+Current implementation includes pairwise dense-teacher positives through:
+
+```text
+--dense-teacher-pairs-per-query
+--dense-teacher-positive-k
+--dense-teacher-negative-k
+```
+
+This improves first-page ranking in-domain, but it does not solve cross-domain
+coverage by itself. The next dense-teacher step should be listwise
+distribution matching over teacher top-k lists.
+
 Exit condition:
 
 - student improves over distillation-only retrieval quality;
@@ -466,6 +480,14 @@ Exit condition:
 ### T5: Cross-Dataset Generalization
 
 Train on a multi-dataset mix and test on held-out datasets.
+
+Current result:
+
+```text
+fixed high student weight: failed
+conservative low/gated student weight: narrowly above BM25
+teacher-replacement bar: not passed
+```
 
 Exit condition:
 

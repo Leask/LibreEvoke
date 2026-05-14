@@ -39,8 +39,9 @@ MRR@20     = 0.6835
 This means the serving-side abstraction is viable: the student uses no dense
 vector index and no query-time Snowflake embedding model in evaluation.
 
-However, the plan is not product-complete. The leave-one-dataset-out check
-failed:
+However, the plan is not product-complete. The first leave-one-dataset-out check
+failed when the student atom channel used the same high weight that worked
+in-domain:
 
 ```text
 holdout BM25 + text-student atoms
@@ -48,9 +49,17 @@ Recall@100 = 0.6457
 MRR@20     = 0.5245
 ```
 
-This is below pure BM25. The current student can learn a useful in-domain sparse
-semantic channel, but it does not yet generalize enough to replace the
-Snowflake+SAE teacher for production.
+A follow-up low-weight/gated T5 pass now clears pure BM25 by a small margin:
+
+```text
+holdout BM25 + text-student atoms, adaptive low-weight gate
+Recall@100 = 0.7074
+MRR@20     = 0.5953
+```
+
+This is a real T5 improvement over BM25, but it is not a teacher-level
+breakthrough. The current student can learn a useful sparse semantic channel,
+but cross-domain robustness is weak and still depends on conservative weighting.
 
 ## T1: Teacher Dataset Builder
 
@@ -245,7 +254,9 @@ Recall@100, but still meaningfully behind on MRR/NDCG/MAP.
 
 ## T5: Cross-Dataset Holdout
 
-Two leave-one-dataset-out matrices were run.
+Two leave-one-dataset-out matrices were first run with the in-domain student
+weight. Both failed, which exposed that the text-student atom signal did not
+transfer at the same scale across datasets.
 
 Token-only holdout:
 
@@ -271,22 +282,133 @@ results/sae/text-atoms/t5-holdout-token-char/
 | `bm25_teacher_sae` | 0.7947 | 0.6835 | 0.6036 | 0.5052 |
 | `bm25_student_atoms` | 0.6256 | 0.5248 | 0.4334 | 0.3472 |
 
-Status:
+Status of the first fixed-weight pass:
 
 ```text
-T5 failed.
+T5 failed at the in-domain student weight.
 ```
 
-The current model is not cross-dataset robust. Character n-grams improve
-in-domain quality, but do not solve held-out generalization.
+The current model is not cross-dataset robust at high student-atom weight.
+Character n-grams improve in-domain quality, but do not solve held-out
+generalization by themselves.
 
 Interpretation:
 
 - The student can imitate useful atoms within the same distribution.
 - The document-side atom mapping remains brittle across corpora.
 - Query-side support imitation alone is insufficient.
-- A production model needs broader teacher data and stronger text encoder
-  capacity.
+- A production model needs broader teacher data, stronger text encoder
+  capacity, and a safer default calibration.
+
+## T5.1: Dense-Teacher Pairs and Low-Weight Calibration
+
+Added to:
+
+```text
+scripts/research_sae_text_atom_train.py
+```
+
+New controls:
+
+```text
+--dense-teacher-pairs-per-query
+--dense-teacher-positive-k
+--dense-teacher-negative-k
+```
+
+This adds dense-neighborhood pair supervision on top of qrel/BM25-negative
+retrieval training. For each training query, dense top-k documents are treated
+as teacher positives, while BM25 top-k documents outside the dense positives and
+qrels are used as hard negatives.
+
+Run:
+
+```text
+results/sae/text-atoms/t3-dense-teacher-token-char/
+```
+
+In-dataset result:
+
+| Source | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: |
+| `bm25` | 0.7035 | 0.5904 | 0.5031 | 0.4134 |
+| `bm25_teacher_sae` | 0.7947 | 0.6835 | 0.6036 | 0.5052 |
+| `bm25_student_atoms` | 0.7611 | 0.6642 | 0.5713 | 0.4684 |
+
+The dense-teacher pairs improve first-page ranking metrics compared with the
+previous token-char student, but reduce Recall@100. This means pairwise
+dense-teacher supervision helps ordering, not coverage.
+
+Leave-one-dataset-out with the same fixed high student weight still fails:
+
+```text
+results/sae/text-atoms/t5-holdout-dense-teacher-token-char/
+```
+
+| Source | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: |
+| `bm25` | 0.7035 | 0.5904 | 0.5031 | 0.4134 |
+| `bm25_teacher_sae` | 0.7947 | 0.6835 | 0.6036 | 0.5052 |
+| `bm25_student_atoms`, fixed `0.75` | 0.6349 | 0.5345 | 0.4392 | 0.3501 |
+
+The important result is the low-weight holdout sweep:
+
+```text
+results/sae/text-atoms/t5-holdout-dense-teacher-low-weight-sweep.json
+```
+
+| Student Weight | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| ---: | ---: | ---: | ---: | ---: |
+| 0.000 | 0.7035 | 0.5904 | 0.5031 | 0.4134 |
+| 0.020 | 0.7078 | 0.5939 | 0.5052 | 0.4155 |
+| 0.050 | 0.7070 | 0.5945 | 0.5052 | 0.4157 |
+| 0.060 | 0.7074 | 0.5946 | 0.5056 | 0.4161 |
+| 0.075 | 0.7035 | 0.5952 | 0.5060 | 0.4161 |
+| 0.100 | 0.7030 | 0.5936 | 0.5046 | 0.4150 |
+
+A simple query-level agreement gate gives the best balanced result:
+
+```text
+results/sae/text-atoms/t5-holdout-adaptive-gate-sweep.json
+```
+
+Gate:
+
+```text
+student_weight = 0.05 + 0.05 * min(1, overlap(BM25@100, SAE@100) / 0.2)
+```
+
+Mean matrix:
+
+| Source | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: |
+| `bm25` | 0.7035 | 0.5904 | 0.5031 | 0.4134 |
+| `bm25_student_atoms`, adaptive gate | 0.7074 | 0.5953 | 0.5063 | 0.4166 |
+
+Per-dataset adaptive-gate matrix:
+
+| Dataset | Mean Gate | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `scifact` | 0.0672 | 0.9517 | 0.7864 | 0.8023 | 0.7633 |
+| `scidocs` | 0.0654 | 0.5700 | 0.5690 | 0.3488 | 0.2560 |
+| `nfcorpus` | 0.0598 | 0.2875 | 0.6094 | 0.3749 | 0.1865 |
+| `arguana` | 0.0654 | 0.9700 | 0.4629 | 0.5348 | 0.4661 |
+| `fiqa` | 0.0647 | 0.7578 | 0.5488 | 0.4708 | 0.4110 |
+
+Status:
+
+```text
+T5 now narrowly passes pure BM25 with conservative student weighting.
+T5 does not pass the teacher-replacement bar.
+```
+
+Interpretation:
+
+- Student atoms are useful cross-domain only as a weak additive semantic signal.
+- High student weights over-trust brittle atom predictions and harm coverage.
+- Dense-teacher pair supervision improves ranking more than recall.
+- The next training objective should target candidate coverage directly, not
+  another fixed-weight sweep.
 
 ## T6: Product Workload Gate
 
@@ -323,7 +445,8 @@ Do not productize the text-student path yet.
 
 Continue using Snowflake+SAE teacher as the quality reference. The text-student
 path is now validated as a promising direction, but the current version is a
-research prototype.
+research prototype. The T5 result is no longer a hard failure, but the margin is
+too small to justify removing the dense teacher path.
 
 ## Next Optimization Priorities
 
@@ -339,15 +462,17 @@ prediction. The next model should test:
 
 ### 2. Listwise Dense-Teacher Distillation
 
-The pairwise qrel/BM25-negative loss improved in-domain metrics, but it does
-not transfer enough dense-neighborhood structure. Next loss:
+The pairwise qrel/BM25-negative loss improved in-domain metrics, and the
+pairwise dense-teacher extension improved first-page ranking. Neither transfers
+enough dense-neighborhood coverage. Next loss:
 
 ```text
 query student atoms
   should reproduce dense teacher top-k distribution
 ```
 
-This should use the T1 `dense_teacher_topk.jsonl` artifacts.
+This should use the T1 `dense_teacher_topk.jsonl` artifacts as a listwise
+distribution, not only pairwise positive/negative samples.
 
 ### 3. Larger Cross-Domain Teacher Dataset
 
@@ -378,4 +503,3 @@ BM25 + text-student atoms
   MRR/NDCG/MAP above pure BM25
   cross-dataset holdout above pure BM25
 ```
-

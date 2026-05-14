@@ -22,6 +22,7 @@ from research_sae_common import (
     EmbeddingRecord,
     LatentRecord,
     bm25_rankings,
+    dense_rankings,
     ensure_dir,
     evaluate_rankings,
     latent_density_report,
@@ -302,6 +303,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--retrieval-batch-size', type=int, default=64)
     parser.add_argument('--max-retrieval-pairs', type=int, default=0)
     parser.add_argument('--hard-negative-k', type=int, default=100)
+    parser.add_argument('--dense-teacher-pairs-per-query', type=int, default=0)
+    parser.add_argument('--dense-teacher-positive-k', type=int, default=10)
+    parser.add_argument('--dense-teacher-negative-k', type=int, default=100)
     parser.add_argument('--fanout-loss-weight', type=float, default=0.0)
     parser.add_argument('--value-scale', type=float, default=1.0)
     parser.add_argument('--score-mode', default='normalized_idf_dot')
@@ -527,6 +531,82 @@ def build_retrieval_pairs(
     rng.shuffle(pairs)
     if limit > 0:
         pairs = pairs[:limit]
+    return pairs
+
+
+def build_dense_teacher_pairs(
+    *,
+    documents: Sequence[EmbeddingRecord],
+    queries: Sequence[EmbeddingRecord],
+    quality_qrels: dict[str, dict[str, float]],
+    pairs_per_query: int,
+    positive_k: int,
+    negative_k: int,
+    seed: int,
+) -> list[RetrievalPair]:
+    if pairs_per_query <= 0:
+        return []
+
+    rng = random.Random(seed)
+    doc_by_id = {record.record_id: record for record in documents}
+    query_by_id = {record.record_id: record for record in queries}
+    doc_ids = [record.record_id for record in documents]
+    dense = dense_rankings(
+        documents,
+        queries,
+        top_k=max(positive_k, 1),
+    )
+    bm25 = bm25_rankings(
+        documents,
+        queries,
+        top_k=max(negative_k, 1),
+    )
+    pairs: list[RetrievalPair] = []
+
+    for query in queries:
+        query_id = query.record_id
+        relevant = {
+            doc_id
+            for doc_id, score in quality_qrels.get(query_id, {}).items()
+            if score > 0.0 and doc_id in doc_by_id
+        }
+        positives = [
+            doc_id
+            for doc_id, _score in dense.get(query_id, [])[:positive_k]
+            if doc_id in doc_by_id
+        ]
+        if not positives:
+            continue
+        positive_set = set(positives) | relevant
+        negatives = [
+            doc_id
+            for doc_id, _score in bm25.get(query_id, [])[:negative_k]
+            if doc_id not in positive_set and doc_id in doc_by_id
+        ]
+        if not negatives:
+            negatives = [
+                doc_id
+                for doc_id in doc_ids
+                if doc_id not in positive_set
+            ]
+        if not negatives:
+            continue
+
+        for index in range(pairs_per_query):
+            positive_id = positives[index % len(positives)]
+            negative_id = negatives[index % len(negatives)]
+            pairs.append(
+                RetrievalPair(
+                    query_id=query_id,
+                    positive_id=positive_id,
+                    negative_id=negative_id,
+                    query_text=query_by_id[query_id].text,
+                    positive_text=doc_by_id[positive_id].text,
+                    negative_text=doc_by_id[negative_id].text,
+                )
+            )
+
+    rng.shuffle(pairs)
     return pairs
 
 
@@ -1085,6 +1165,17 @@ def main() -> int:
                     hard_negative_k=args.hard_negative_k,
                 )
             )
+            all_retrieval_pairs.extend(
+                build_dense_teacher_pairs(
+                    documents=documents,
+                    queries=queries,
+                    quality_qrels=quality_qrels,
+                    pairs_per_query=args.dense_teacher_pairs_per_query,
+                    positive_k=args.dense_teacher_positive_k,
+                    negative_k=args.dense_teacher_negative_k,
+                    seed=args.seed,
+                )
+            )
 
     vocab = build_vocab(
         all_examples,
@@ -1136,6 +1227,9 @@ def main() -> int:
             'retrieval_batch_size': args.retrieval_batch_size,
             'max_retrieval_pairs': args.max_retrieval_pairs,
             'hard_negative_k': args.hard_negative_k,
+            'dense_teacher_pairs_per_query': args.dense_teacher_pairs_per_query,
+            'dense_teacher_positive_k': args.dense_teacher_positive_k,
+            'dense_teacher_negative_k': args.dense_teacher_negative_k,
             'fanout_loss_weight': args.fanout_loss_weight,
             'value_scale': args.value_scale,
             'score_mode': args.score_mode,
