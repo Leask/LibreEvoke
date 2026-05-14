@@ -394,6 +394,7 @@ sae-text-to-sparse-atoms-plan-execution-report.md
 sae-full-beir-shared-teacher-training-report.md
 sae-full15-gap-adaptive-gate-report.md
 sae-full15-candidate-budget-training-report.md
+sae-full15-candidate-budget-physical-cost-report.md
 ```
 
 Status by milestone:
@@ -408,6 +409,7 @@ Status by milestone:
 | T6: Product Workload Gate | Not passed | arxiv/pubmed unlabeled helps teacher formation, but direct student distillation trails pure BEIR training |
 | T7: Adaptive Student Weight Gate | Diagnostic only | per-query oracle is strong, but LODO threshold/learned gates do not beat fixed `student_w0p5` enough |
 | T8: Candidate-Budget Training | New frontier | budget16 loss `0.04` improves all four main metrics over dense-pair baseline |
+| T9: Physical Candidate Cost | Promising SAE-only baseline | `d16_p128` preserves near-exact SAE quality with about 969 candidates/query |
 
 Decision:
 
@@ -474,6 +476,20 @@ frontier. Loss `0.08` gives a tiny Recall@100 gain but loses MRR@20 and MAP@100,
 so it is the first observed balance tradeoff. This supports the current product
 direction: optimize the query atom representation under the same kind of atom
 budget the unified sparse index will use at query-time.
+
+Physical candidate follow-up:
+
+| Config | Recall@100 | MRR@20 | Candidates | Postings | Exact@100 Overlap |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Full exact SAE student | 0.7278 | 0.4870 | all docs | all postings | 1.0000 |
+| Candidate `d16_p128` | 0.7250 | 0.4864 | 968.7 | 1443.7 | 0.9534 |
+| Candidate `d32_p128` | 0.7279 | 0.4904 | 1326.6 | 2263.6 | 0.9745 |
+
+This evaluator measures the SAE candidate path alone, not the final BM25+SAE
+unified sparse ranking. The result is still important: the trained query atoms
+can preserve near-exact SAE quality while opening a bounded candidate set.
+The next engineering question is whether BM25 token postings fill the residual
+misses without expanding candidate cost too much.
 
 ### T1: Teacher Dataset Builder
 
