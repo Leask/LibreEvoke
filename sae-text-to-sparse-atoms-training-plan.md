@@ -407,7 +407,7 @@ Status by milestone:
 | T5: Cross-Dataset Generalization | Reframed as 15-BEIR qrels-backed matrix | all 15 datasets now share one atom id space |
 | T6: Product Workload Gate | Not passed | arxiv/pubmed unlabeled helps teacher formation, but direct student distillation trails pure BEIR training |
 | T7: Adaptive Student Weight Gate | Diagnostic only | per-query oracle is strong, but LODO threshold/learned gates do not beat fixed `student_w0p5` enough |
-| T8: Candidate-Budget Training | New frontier | budget16 run improves all four main metrics over dense-pair baseline |
+| T8: Candidate-Budget Training | New frontier | budget16 loss `0.04` improves all four main metrics over dense-pair baseline |
 
 Decision:
 
@@ -422,7 +422,7 @@ qrels-backed matrix.
 
 The current best balanced run is:
 
-results/sae/text-atoms/full15-shared-dense-teacher-token-char/
+results/sae/text-atoms/full15-shared-dense-budget16-w0p04-token-char/
 ```
 
 Full15 mean references:
@@ -431,7 +431,7 @@ Full15 mean references:
 | --- | ---: | ---: | ---: | ---: |
 | `bm25` | 0.7838 | 0.7863 | 0.6675 | 0.6254 |
 | `bm25_teacher_sae` | 0.8425 | 0.8458 | 0.7507 | 0.7249 |
-| `bm25_student_atoms` best balanced | 0.8240 | 0.8231 | 0.7111 | 0.6827 |
+| `bm25_student_atoms` best balanced | 0.8324 | 0.8291 | 0.7225 | 0.6913 |
 
 Commons unlabeled follow-up:
 
@@ -464,13 +464,16 @@ Candidate-budget training follow-up:
 | --- | ---: | ---: | ---: | ---: |
 | Previous dense-pair frontier | 0.8240 | 0.8231 | 0.7111 | 0.6827 |
 | Candidate budget top-8 | 0.8239 | 0.8195 | 0.7110 | 0.6819 |
-| Candidate budget top-16 | 0.8280 | 0.8264 | 0.7154 | 0.6837 |
+| Candidate budget top-16, loss `0.01` | 0.8280 | 0.8264 | 0.7154 | 0.6837 |
+| Candidate budget top-16, loss `0.04` | 0.8324 | 0.8291 | 0.7225 | 0.6913 |
+| Candidate budget top-16, loss `0.08` | 0.8327 | 0.8255 | 0.7223 | 0.6891 |
 | Candidate budget top-32 | 0.8277 | 0.8247 | 0.7162 | 0.6833 |
 
-Candidate-budget top-16 is the new best balanced training frontier. This
-supports the current product direction: optimize the query atom representation
-under the same kind of atom budget the unified sparse index will use at
-query-time.
+Candidate-budget top-16 with loss `0.04` is the new best balanced training
+frontier. Loss `0.08` gives a tiny Recall@100 gain but loses MRR@20 and MAP@100,
+so it is the first observed balance tradeoff. This supports the current product
+direction: optimize the query atom representation under the same kind of atom
+budget the unified sparse index will use at query-time.
 
 ### T1: Teacher Dataset Builder
 
