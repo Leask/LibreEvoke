@@ -474,6 +474,25 @@ static listwise distribution matching to candidate-coverage training: measure
 whether the query atom set can open the dense-teacher positives inside a fixed
 candidate budget, then optimize that coverage directly.
 
+Five-step follow-up status:
+
+```text
+sae-text-to-sparse-atoms-five-step-training-report.md
+```
+
+The first coverage objective is implemented and evaluated. It is better than
+static listwise distribution matching, but it does not beat the existing
+retrieval-aware/dense-pair frontier. The next candidate-coverage iteration
+should train against the physical candidate generator:
+
+```text
+query atom scores -> selected atom budget -> opened document set -> coverage
+```
+
+The small randomly initialized transformer encoder underperformed BM25, so the
+next stronger-encoder attempt should use a pretrained retrieval backbone or
+SPLADE-style encoder rather than a from-scratch transformer.
+
 Exit condition:
 
 - student improves over distillation-only retrieval quality;

@@ -523,6 +523,46 @@ Interpretation:
   teacher documents under a fixed candidate budget, and optimize the query atom
   set for coverage before final score calibration.
 
+### 2.2 Five-Step Training Follow-Up
+
+Detailed report:
+
+```text
+sae-text-to-sparse-atoms-five-step-training-report.md
+```
+
+This follow-up implemented and tested:
+
+- candidate-coverage training;
+- BM25 plus dense near-miss hard negatives;
+- teacher top-k coverage loss;
+- a small transformer encoder;
+- larger cross-domain teacher-data readiness.
+
+Mean sampled five-dataset matrix:
+
+| Run | Best/Eval Weight | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `t3-retrieval-aware-token-char` | 0.750 | 0.7735 | 0.6483 | 0.5549 | 0.4539 |
+| `t3-dense-teacher-token-char` | 0.750 | 0.7611 | 0.6642 | 0.5713 | 0.4684 |
+| `t4-coverage-token-char` | 0.750 | 0.7540 | 0.6433 | 0.5551 | 0.4522 |
+| `t4-dense-coverage-token-char` | 0.500 | 0.7591 | 0.6472 | 0.5659 | 0.4606 |
+| `t4-transformer-dense-coverage-token-char` | 0.500 | 0.6949 | 0.5758 | 0.4918 | 0.4055 |
+
+Status:
+
+```text
+coverage objective is useful infrastructure but not a new frontier
+```
+
+The main learning is that candidate coverage should be trained closer to the
+physical query atom selection process. The current differentiable approximation
+still scores all candidate documents in the batch. The next version should train:
+
+```text
+query atom scores -> top atom budget -> opened document set -> teacher-positive coverage
+```
+
 ### 3. Larger Cross-Domain Teacher Dataset
 
 Five sampled BEIR datasets are too small. The next training corpus should mix:

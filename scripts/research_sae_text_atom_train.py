@@ -72,6 +72,15 @@ class ListwiseTeacherExample:
     target_scores: list[float]
 
 
+@dataclass(frozen=True)
+class CoverageTeacherExample:
+    query_id: str
+    query_text: str
+    doc_ids: list[str]
+    doc_texts: list[str]
+    positive_mask: list[bool]
+
+
 def text_features(text: str, mode: str) -> list[str]:
     tokens = tokenize(text)
     if mode == 'token':
@@ -282,6 +291,76 @@ class ListwiseTeacherCollator:
         }
 
 
+class CoverageTeacherDataset(Dataset[CoverageTeacherExample]):
+    def __init__(
+        self,
+        examples: Sequence[CoverageTeacherExample],
+        *,
+        vocab: dict[str, int],
+        max_tokens: int,
+        feature_mode: str,
+    ):
+        self.examples = list(examples)
+        self.encoder = TextAtomDataset(
+            [],
+            vocab=vocab,
+            max_tokens=max_tokens,
+            feature_mode=feature_mode,
+        )
+
+    def __len__(self) -> int:
+        return len(self.examples)
+
+    def __getitem__(self, index: int) -> CoverageTeacherExample:
+        return self.examples[index]
+
+    def token_ids(self, text: str) -> list[int]:
+        return self.encoder.token_ids(text)
+
+
+class CoverageTeacherCollator:
+    def __init__(self, dataset: CoverageTeacherDataset):
+        self.dataset = dataset
+
+    def __call__(
+        self,
+        rows: Sequence[CoverageTeacherExample],
+    ) -> dict[str, Any]:
+        query_tokens = padded_tokens(
+            [self.dataset.token_ids(row.query_text) for row in rows]
+        )
+        doc_token_rows: list[list[int]] = []
+        candidate_mask_rows: list[list[bool]] = []
+        positive_mask_rows: list[list[bool]] = []
+        max_candidates = max(len(row.doc_texts) for row in rows)
+
+        for row in rows:
+            for text in row.doc_texts:
+                doc_token_rows.append(self.dataset.token_ids(text))
+            pad_count = max_candidates - len(row.doc_texts)
+            for _index in range(pad_count):
+                doc_token_rows.append([0])
+            candidate_mask_rows.append(
+                [True] * len(row.doc_texts) + [False] * pad_count
+            )
+            positive_mask_rows.append(row.positive_mask + [False] * pad_count)
+
+        return {
+            'query_ids': [row.query_id for row in rows],
+            'query_tokens': query_tokens,
+            'doc_tokens': padded_tokens(doc_token_rows),
+            'candidate_mask': torch.tensor(
+                candidate_mask_rows,
+                dtype=torch.bool,
+            ),
+            'positive_mask': torch.tensor(
+                positive_mask_rows,
+                dtype=torch.bool,
+            ),
+            'candidate_count': max_candidates,
+        }
+
+
 class TextAtomEncoder(nn.Module):
     def __init__(
         self,
@@ -290,15 +369,39 @@ class TextAtomEncoder(nn.Module):
         hidden_dim: int,
         latent_dims: int,
         value_scale: float,
+        encoder_mode: str,
+        transformer_layers: int,
+        transformer_heads: int,
+        dropout: float,
+        max_tokens: int,
     ):
         super().__init__()
         self.latent_dims = latent_dims
         self.value_scale = value_scale
+        self.encoder_mode = encoder_mode
         self.embeddings = nn.Embedding(
             vocab_size,
             hidden_dim,
             padding_idx=0,
         )
+        self.position_embeddings = nn.Embedding(max_tokens, hidden_dim)
+        self.transformer = None
+        if encoder_mode == 'transformer':
+            layer = nn.TransformerEncoderLayer(
+                d_model=hidden_dim,
+                nhead=transformer_heads,
+                dim_feedforward=hidden_dim * 4,
+                dropout=dropout,
+                activation='gelu',
+                batch_first=True,
+                norm_first=True,
+            )
+            self.transformer = nn.TransformerEncoder(
+                layer,
+                num_layers=transformer_layers,
+            )
+        elif encoder_mode != 'mean':
+            raise ValueError(f'Unsupported encoder mode: {encoder_mode}')
         self.trunk = nn.Sequential(
             nn.LayerNorm(hidden_dim),
             nn.Linear(hidden_dim, hidden_dim),
@@ -315,8 +418,19 @@ class TextAtomEncoder(nn.Module):
         token_ids: torch.Tensor,
         kinds: torch.Tensor,
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        mask = token_ids.ne(0).unsqueeze(-1)
+        token_mask = token_ids.ne(0)
+        mask = token_mask.unsqueeze(-1)
         embedded = self.embeddings(token_ids)
+        if self.transformer is not None:
+            positions = torch.arange(
+                token_ids.shape[1],
+                device=token_ids.device,
+            ).unsqueeze(0)
+            embedded = embedded + self.position_embeddings(positions)
+            embedded = self.transformer(
+                embedded,
+                src_key_padding_mask=~token_mask,
+            )
         counts = mask.sum(dim=1).clamp_min(1)
         pooled = (embedded * mask).sum(dim=1) / counts
         hidden = self.trunk(pooled)
@@ -367,6 +481,14 @@ def parse_args() -> argparse.Namespace:
         default='token',
     )
     parser.add_argument('--hidden-dim', type=int, default=256)
+    parser.add_argument(
+        '--encoder-mode',
+        choices=('mean', 'transformer'),
+        default='mean',
+    )
+    parser.add_argument('--transformer-layers', type=int, default=1)
+    parser.add_argument('--transformer-heads', type=int, default=4)
+    parser.add_argument('--dropout', type=float, default=0.1)
     parser.add_argument('--epochs', type=int, default=12)
     parser.add_argument('--batch-size', type=int, default=96)
     parser.add_argument('--learning-rate', type=float, default=2.0e-3)
@@ -393,6 +515,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--listwise-teacher-batch-size', type=int, default=16)
     parser.add_argument('--listwise-teacher-temperature', type=float, default=0.1)
     parser.add_argument('--listwise-teacher-negative-margin', type=float, default=1.0)
+    parser.add_argument('--coverage-teacher-loss-weight', type=float, default=0.0)
+    parser.add_argument('--coverage-teacher-positive-k', type=int, default=10)
+    parser.add_argument('--coverage-teacher-bm25-negative-k', type=int, default=20)
+    parser.add_argument('--coverage-teacher-dense-negative-k', type=int, default=20)
+    parser.add_argument('--coverage-teacher-batch-size', type=int, default=16)
+    parser.add_argument('--coverage-teacher-margin', type=float, default=0.25)
     parser.add_argument('--fanout-loss-weight', type=float, default=0.0)
     parser.add_argument('--value-scale', type=float, default=1.0)
     parser.add_argument('--score-mode', default='normalized_idf_dot')
@@ -768,11 +896,81 @@ def build_listwise_teacher_examples(
     return examples
 
 
+def build_coverage_teacher_examples(
+    *,
+    documents: Sequence[EmbeddingRecord],
+    queries: Sequence[EmbeddingRecord],
+    quality_qrels: dict[str, dict[str, float]],
+    positive_k: int,
+    bm25_negative_k: int,
+    dense_negative_k: int,
+) -> list[CoverageTeacherExample]:
+    if positive_k <= 0:
+        return []
+
+    doc_by_id = {record.record_id: record for record in documents}
+    dense = dense_rankings(
+        documents,
+        queries,
+        top_k=max(positive_k + dense_negative_k, positive_k),
+    )
+    bm25 = bm25_rankings(
+        documents,
+        queries,
+        top_k=max(bm25_negative_k, 1),
+    )
+    examples: list[CoverageTeacherExample] = []
+
+    for query in queries:
+        query_id = query.record_id
+        dense_rows = [
+            doc_id
+            for doc_id, _score in dense.get(query_id, [])
+            if doc_id in doc_by_id
+        ]
+        positives = dense_rows[:positive_k]
+        if not positives:
+            continue
+
+        relevant = {
+            doc_id
+            for doc_id, score in quality_qrels.get(query_id, {}).items()
+            if score > 0.0 and doc_id in doc_by_id
+        }
+        positive_set = set(positives) | relevant
+        negatives: list[str] = []
+        for doc_id in dense_rows[positive_k:positive_k + dense_negative_k]:
+            if doc_id not in positive_set and doc_id not in negatives:
+                negatives.append(doc_id)
+        for doc_id, _score in bm25.get(query_id, [])[:bm25_negative_k]:
+            if doc_id not in positive_set and doc_id not in negatives:
+                negatives.append(doc_id)
+        if not negatives:
+            continue
+
+        doc_ids = positives + negatives
+        examples.append(
+            CoverageTeacherExample(
+                query_id=query_id,
+                query_text=query.text,
+                doc_ids=doc_ids,
+                doc_texts=[doc_by_id[doc_id].text for doc_id in doc_ids],
+                positive_mask=(
+                    [True] * len(positives)
+                    + [False] * len(negatives)
+                ),
+            )
+        )
+
+    return examples
+
+
 def train_model(
     *,
     examples: Sequence[TextAtomExample],
     retrieval_pairs: Sequence[RetrievalPair],
     listwise_examples: Sequence[ListwiseTeacherExample],
+    coverage_examples: Sequence[CoverageTeacherExample],
     vocab: dict[str, int],
     args: argparse.Namespace,
     output_dir: Path,
@@ -810,6 +1008,11 @@ def train_model(
         hidden_dim=args.hidden_dim,
         latent_dims=args.latent_dims,
         value_scale=args.value_scale,
+        encoder_mode=args.encoder_mode,
+        transformer_layers=args.transformer_layers,
+        transformer_heads=args.transformer_heads,
+        dropout=args.dropout,
+        max_tokens=args.max_tokens,
     ).to(device)
     listwise_loader = None
     if listwise_examples and args.listwise_teacher_loss_weight > 0.0:
@@ -824,6 +1027,20 @@ def train_model(
             batch_size=args.listwise_teacher_batch_size,
             shuffle=True,
             collate_fn=ListwiseTeacherCollator(listwise_dataset),
+        )
+    coverage_loader = None
+    if coverage_examples and args.coverage_teacher_loss_weight > 0.0:
+        coverage_dataset = CoverageTeacherDataset(
+            coverage_examples,
+            vocab=vocab,
+            max_tokens=args.max_tokens,
+            feature_mode=args.feature_mode,
+        )
+        coverage_loader = DataLoader(
+            coverage_dataset,
+            batch_size=args.coverage_teacher_batch_size,
+            shuffle=True,
+            collate_fn=CoverageTeacherCollator(coverage_dataset),
         )
     optimizer = torch.optim.AdamW(
         model.parameters(),
@@ -851,6 +1068,7 @@ def train_model(
         fanout_losses: list[float] = []
         retrieval_losses: list[float] = []
         listwise_losses: list[float] = []
+        coverage_losses: list[float] = []
         model.train()
         for batch in loader:
             token_ids = batch['token_ids'].to(device)
@@ -984,6 +1202,55 @@ def train_model(
                 optimizer.step()
                 listwise_losses.append(float(listwise_loss.detach().cpu()))
 
+        if coverage_loader is not None:
+            for batch in coverage_loader:
+                query_tokens = batch['query_tokens'].to(device)
+                doc_tokens = batch['doc_tokens'].to(device)
+                candidate_mask = batch['candidate_mask'].to(device)
+                positive_mask = batch['positive_mask'].to(device)
+                batch_size = int(query_tokens.shape[0])
+                candidate_count = int(batch['candidate_count'])
+                query_kind = torch.ones(
+                    batch_size,
+                    dtype=torch.long,
+                    device=device,
+                )
+                doc_kind = torch.zeros(
+                    int(doc_tokens.shape[0]),
+                    dtype=torch.long,
+                    device=device,
+                )
+
+                optimizer.zero_grad(set_to_none=True)
+                query_atoms = model.soft_atoms(query_tokens, query_kind)
+                doc_atoms = model.soft_atoms(doc_tokens, doc_kind)
+                doc_atoms = doc_atoms.reshape(
+                    batch_size,
+                    candidate_count,
+                    args.latent_dims,
+                )
+                scores = torch.sum(
+                    query_atoms.unsqueeze(1) * doc_atoms,
+                    dim=2,
+                )
+                negative_mask = candidate_mask & ~positive_mask
+                positive_scores = scores.masked_fill(~positive_mask, -1.0e9)
+                negative_scores = scores.masked_fill(~negative_mask, -1.0e9)
+                negative_bound = torch.logsumexp(negative_scores, dim=1)
+                per_positive = torch.nn.functional.softplus(
+                    args.coverage_teacher_margin
+                    + negative_bound.unsqueeze(1)
+                    - positive_scores
+                )
+                coverage_loss = (
+                    per_positive.masked_fill(~positive_mask, 0.0).sum(dim=1)
+                    / positive_mask.sum(dim=1).clamp_min(1)
+                ).mean()
+                loss = args.coverage_teacher_loss_weight * coverage_loss
+                loss.backward()
+                optimizer.step()
+                coverage_losses.append(float(coverage_loss.detach().cpu()))
+
         epoch_rows.append(
             {
                 'epoch': float(epoch + 1),
@@ -1001,6 +1268,11 @@ def train_model(
                     if listwise_losses
                     else 0.0
                 ),
+                'coverage_loss': (
+                    statistics.fmean(coverage_losses)
+                    if coverage_losses
+                    else 0.0
+                ),
             }
         )
         print(
@@ -1011,7 +1283,8 @@ def train_model(
             f'value={epoch_rows[-1]["value_loss"]:.6f} '
             f'fanout={epoch_rows[-1]["fanout_loss"]:.6f} '
             f'retrieval={epoch_rows[-1]["retrieval_loss"]:.6f} '
-            f'listwise={epoch_rows[-1]["listwise_loss"]:.6f}',
+            f'listwise={epoch_rows[-1]["listwise_loss"]:.6f} '
+            f'coverage={epoch_rows[-1]["coverage_loss"]:.6f}',
             flush=True,
         )
 
@@ -1019,6 +1292,7 @@ def train_model(
         'elapsed_seconds': time.perf_counter() - started,
         'retrieval_pairs': len(retrieval_pairs),
         'listwise_examples': len(listwise_examples),
+        'coverage_examples': len(coverage_examples),
         'epochs': epoch_rows,
         'final_loss': epoch_rows[-1]['loss'] if epoch_rows else None,
     }
@@ -1029,6 +1303,10 @@ def train_model(
                 'latent_dims': args.latent_dims,
                 'student_active_dims': args.student_active_dims,
                 'hidden_dim': args.hidden_dim,
+                'encoder_mode': args.encoder_mode,
+                'transformer_layers': args.transformer_layers,
+                'transformer_heads': args.transformer_heads,
+                'dropout': args.dropout,
                 'value_scale': args.value_scale,
                 'max_tokens': args.max_tokens,
                 'feature_mode': args.feature_mode,
@@ -1374,6 +1652,7 @@ def main() -> int:
     all_examples: list[TextAtomExample] = []
     all_retrieval_pairs: list[RetrievalPair] = []
     all_listwise_examples: list[ListwiseTeacherExample] = []
+    all_coverage_examples: list[CoverageTeacherExample] = []
     for dataset in train_datasets:
         dataset_dir = args.data_root / dataset
         teacher_dir = dataset_dir / args.teacher_run
@@ -1423,6 +1702,17 @@ def main() -> int:
                     negative_margin=args.listwise_teacher_negative_margin,
                 )
             )
+        if args.coverage_teacher_loss_weight > 0.0:
+            all_coverage_examples.extend(
+                build_coverage_teacher_examples(
+                    documents=documents,
+                    queries=queries,
+                    quality_qrels=quality_qrels,
+                    positive_k=args.coverage_teacher_positive_k,
+                    bm25_negative_k=args.coverage_teacher_bm25_negative_k,
+                    dense_negative_k=args.coverage_teacher_dense_negative_k,
+                )
+            )
 
     vocab = build_vocab(
         all_examples,
@@ -1434,6 +1724,7 @@ def main() -> int:
         examples=all_examples,
         retrieval_pairs=all_retrieval_pairs,
         listwise_examples=all_listwise_examples,
+        coverage_examples=all_coverage_examples,
         vocab=vocab,
         args=args,
         output_dir=args.output_dir,
@@ -1462,6 +1753,10 @@ def main() -> int:
             'max_tokens': args.max_tokens,
             'feature_mode': args.feature_mode,
             'hidden_dim': args.hidden_dim,
+            'encoder_mode': args.encoder_mode,
+            'transformer_layers': args.transformer_layers,
+            'transformer_heads': args.transformer_heads,
+            'dropout': args.dropout,
             'epochs': args.epochs,
             'batch_size': args.batch_size,
             'learning_rate': args.learning_rate,
@@ -1486,6 +1781,16 @@ def main() -> int:
             'listwise_teacher_negative_margin': (
                 args.listwise_teacher_negative_margin
             ),
+            'coverage_teacher_loss_weight': args.coverage_teacher_loss_weight,
+            'coverage_teacher_positive_k': args.coverage_teacher_positive_k,
+            'coverage_teacher_bm25_negative_k': (
+                args.coverage_teacher_bm25_negative_k
+            ),
+            'coverage_teacher_dense_negative_k': (
+                args.coverage_teacher_dense_negative_k
+            ),
+            'coverage_teacher_batch_size': args.coverage_teacher_batch_size,
+            'coverage_teacher_margin': args.coverage_teacher_margin,
             'fanout_loss_weight': args.fanout_loss_weight,
             'value_scale': args.value_scale,
             'score_mode': args.score_mode,
