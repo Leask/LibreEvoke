@@ -75,6 +75,42 @@ def test_deterministic_traversal() -> None:
     assert_equal(result.ranked_doc_ids, [4, 5, 2], 'ranking changed')
 
 
+def test_source_aware_traversal() -> None:
+    doc_ids = [1, 2, 3, 4, 5]
+    graph = {
+        1: [2, 3],
+        2: [4],
+        3: [5],
+        4: [],
+        5: [],
+    }
+    edge_classes = {
+        (1, 2): graph_segment.EdgeClass.TITLE,
+        (1, 3): graph_segment.EdgeClass.DENSE,
+        (2, 4): graph_segment.EdgeClass.LEXICAL,
+        (3, 5): graph_segment.EdgeClass.DENSE,
+    }
+    score_hints = {
+        (1, 2): 4.0,
+        (2, 4): 2.0,
+    }
+    blob = graph_segment.pack_hybrid_graph_segment(
+        doc_ids,
+        graph,
+        edge_classes=edge_classes,
+        lexical_hints={2: 3.0, 4: 2.0},
+        score_hints=score_hints,
+    )
+    segment = graph_segment.HybridGraphSegment(blob)
+    result = segment.traverse_source_aware(
+        {1: 10.0},
+        visit_budget=5,
+        top_k=3,
+    )
+    assert_equal(result.visited_doc_ids, [1, 2, 3, 4, 5], 'visited changed')
+    assert_equal(result.ranked_doc_ids[:2], [1, 2], 'source order changed')
+
+
 def test_invalid_magic() -> None:
     blob = bytearray(graph_segment.pack_hybrid_graph_segment([1], {1: []}))
     blob[0:4] = b'NOPE'
@@ -89,6 +125,7 @@ def test_invalid_magic() -> None:
 def main() -> None:
     test_round_trip()
     test_deterministic_traversal()
+    test_source_aware_traversal()
     test_invalid_magic()
     print('BM25v hybrid graph segment tests passed')
 

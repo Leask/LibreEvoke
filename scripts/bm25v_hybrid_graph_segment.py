@@ -209,12 +209,16 @@ class HybridGraphSegment:
             self._doc_ids.append(node.doc_id)
             self._slot_by_doc_id[node.doc_id] = slot
         self._neighbors_by_slot: list[list[int]] = []
+        self._edges_by_slot: list[list[GraphEdge]] = []
         for node in self._nodes:
             neighbors: list[int] = []
+            edges: list[GraphEdge] = []
             for offset in range(node.edge_count):
                 edge = self.edge(node.first_edge + offset)
                 neighbors.append(self._doc_ids[edge.target_slot])
+                edges.append(edge)
             self._neighbors_by_slot.append(neighbors)
+            self._edges_by_slot.append(edges)
 
     @classmethod
     def open(cls, path: Path) -> HybridGraphSegment:
@@ -268,6 +272,26 @@ class HybridGraphSegment:
             return []
         return self._neighbors_by_slot[slot]
 
+    def _source_aware_edge_priority(
+        self,
+        current_priority: float,
+        edge: GraphEdge,
+    ) -> float:
+        target_node = self._nodes[edge.target_slot]
+        if edge.edge_class == int(EdgeClass.TITLE):
+            class_bonus = 1.20
+        elif edge.edge_class == int(EdgeClass.LEXICAL):
+            class_bonus = 1.00
+        elif edge.edge_class == int(EdgeClass.DENSE):
+            class_bonus = 0.85
+        elif edge.edge_class == int(EdgeClass.MUTABLE_TAIL):
+            class_bonus = 1.10
+        else:
+            class_bonus = 0.95
+        source_hint = min(max(edge.score_hint, 0.0), 16.0) * 0.05
+        lexical_hint = min(max(target_node.lexical_hint, 0.0), 16.0) * 0.01
+        return current_priority * 0.82 + class_bonus + source_hint + lexical_hint
+
     def traverse(
         self,
         entry_doc_ids: list[int],
@@ -305,6 +329,63 @@ class HybridGraphSegment:
         ranked = sorted(
             visited,
             key=lambda doc_id: (-score_by_doc_id.get(doc_id, 0.0), doc_id),
+        )[:top_k]
+        return GraphTraversalResult(
+            ranked_doc_ids=ranked,
+            visited_doc_ids=sorted(visited),
+            candidate_count=len(visited),
+        )
+
+    def traverse_source_aware(
+        self,
+        entry_priorities: dict[int, float],
+        *,
+        visit_budget: int,
+        top_k: int,
+    ) -> GraphTraversalResult:
+        visited: set[int] = set()
+        expanded: set[int] = set()
+        queued: set[int] = set()
+        priority_by_doc_id: dict[int, float] = {}
+        heap: list[tuple[float, int]] = []
+        for doc_id, priority in entry_priorities.items():
+            if doc_id in queued:
+                continue
+            if self.slot_for_doc_id(doc_id) is None:
+                continue
+            priority_by_doc_id[doc_id] = float(priority)
+            heapq.heappush(heap, (-float(priority), doc_id))
+            queued.add(doc_id)
+            if len(visited) < visit_budget:
+                visited.add(doc_id)
+
+        while heap and len(visited) < visit_budget:
+            negative_priority, doc_id = heapq.heappop(heap)
+            if doc_id in expanded:
+                continue
+            expanded.add(doc_id)
+            slot = self.slot_for_doc_id(doc_id)
+            if slot is None:
+                continue
+            current_priority = -negative_priority
+            for edge in self._edges_by_slot[slot]:
+                neighbor = self._doc_ids[edge.target_slot]
+                priority = self._source_aware_edge_priority(
+                    current_priority,
+                    edge,
+                )
+                previous = priority_by_doc_id.get(neighbor)
+                if previous is not None and previous >= priority:
+                    continue
+                priority_by_doc_id[neighbor] = priority
+                heapq.heappush(heap, (-priority, neighbor))
+                queued.add(neighbor)
+                if neighbor not in visited and len(visited) < visit_budget:
+                    visited.add(neighbor)
+
+        ranked = sorted(
+            visited,
+            key=lambda doc_id: (-priority_by_doc_id.get(doc_id, 0.0), doc_id),
         )[:top_k]
         return GraphTraversalResult(
             ranked_doc_ids=ranked,

@@ -10,6 +10,9 @@ Converged input:
 Phase 1 result:
 [BM25v Milestone 2 Phase 1 Report](BM25v_Milestone2_Phase1_Report.md)
 
+Phase 2 result:
+[BM25v Milestone 2 Phase 2 Report](BM25v_Milestone2_Phase2_Report.md)
+
 ## Purpose
 
 Milestone 1 proved that BM25v has a credible pre-productization baseline:
@@ -318,6 +321,8 @@ Exit condition:
 - segment prototype reaches the same top100 overlap as the Python graph at 2k.
 
 ### Phase 2: Source-Aware Entry Selection
+
+Status: completed at 2k scale.
 
 Outputs:
 
