@@ -392,6 +392,7 @@ Current execution reports:
 ```text
 sae-text-to-sparse-atoms-plan-execution-report.md
 sae-full-beir-shared-teacher-training-report.md
+sae-full15-gap-adaptive-gate-report.md
 ```
 
 Status by milestone:
@@ -404,6 +405,7 @@ Status by milestone:
 | T4: Index-Aware Student | Useful but not frontier | coverage run Recall@100 `0.8223`, MRR@20 `0.8218` |
 | T5: Cross-Dataset Generalization | Reframed as 15-BEIR qrels-backed matrix | all 15 datasets now share one atom id space |
 | T6: Product Workload Gate | Not passed | arxiv/pubmed unlabeled helps teacher formation, but direct student distillation trails pure BEIR training |
+| T7: Adaptive Student Weight Gate | Diagnostic only | per-query oracle is strong, but LODO threshold/learned gates do not beat fixed `student_w0p5` enough |
 
 Decision:
 
@@ -440,6 +442,19 @@ Direct unweighted arxiv/pubmed doc-side distillation does not beat the pure
 BEIR dense-pair student. Keep unlabeled commons text in the shared teacher path,
 but require pseudo-query, dense-neighborhood, or low-weight curriculum work
 before using it as a default student-training input.
+
+Adaptive gate follow-up:
+
+| Gate | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: |
+| Best fixed weight | 0.8240 | 0.8227 | 0.7111 | 0.6827 |
+| Best threshold diagnostic | 0.8261 | 0.8237 | 0.7111 | 0.6812 |
+| Best learned centroid/kNN by metric | 0.8222 | 0.8238 | 0.7071 | 0.6758 |
+
+Per-query oracle can almost close the Recall@100/NDCG@10 teacher gap, but the
+available runtime-safe query features do not generalize well enough in
+leave-one-dataset-out evaluation. Treat adaptive weighting as a diagnostic, not
+the next main product route.
 
 ### T1: Teacher Dataset Builder
 
