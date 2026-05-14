@@ -393,6 +393,7 @@ Current execution reports:
 sae-text-to-sparse-atoms-plan-execution-report.md
 sae-full-beir-shared-teacher-training-report.md
 sae-full15-gap-adaptive-gate-report.md
+sae-full15-candidate-budget-training-report.md
 ```
 
 Status by milestone:
@@ -406,6 +407,7 @@ Status by milestone:
 | T5: Cross-Dataset Generalization | Reframed as 15-BEIR qrels-backed matrix | all 15 datasets now share one atom id space |
 | T6: Product Workload Gate | Not passed | arxiv/pubmed unlabeled helps teacher formation, but direct student distillation trails pure BEIR training |
 | T7: Adaptive Student Weight Gate | Diagnostic only | per-query oracle is strong, but LODO threshold/learned gates do not beat fixed `student_w0p5` enough |
+| T8: Candidate-Budget Training | New frontier | budget16 run improves all four main metrics over dense-pair baseline |
 
 Decision:
 
@@ -455,6 +457,20 @@ Per-query oracle can almost close the Recall@100/NDCG@10 teacher gap, but the
 available runtime-safe query features do not generalize well enough in
 leave-one-dataset-out evaluation. Treat adaptive weighting as a diagnostic, not
 the next main product route.
+
+Candidate-budget training follow-up:
+
+| Run | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: |
+| Previous dense-pair frontier | 0.8240 | 0.8231 | 0.7111 | 0.6827 |
+| Candidate budget top-8 | 0.8239 | 0.8195 | 0.7110 | 0.6819 |
+| Candidate budget top-16 | 0.8280 | 0.8264 | 0.7154 | 0.6837 |
+| Candidate budget top-32 | 0.8277 | 0.8247 | 0.7162 | 0.6833 |
+
+Candidate-budget top-16 is the new best balanced training frontier. This
+supports the current product direction: optimize the query atom representation
+under the same kind of atom budget the unified sparse index will use at
+query-time.
 
 ### T1: Teacher Dataset Builder
 

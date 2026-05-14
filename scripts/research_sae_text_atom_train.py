@@ -521,6 +521,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--coverage-teacher-dense-negative-k', type=int, default=20)
     parser.add_argument('--coverage-teacher-batch-size', type=int, default=16)
     parser.add_argument('--coverage-teacher-margin', type=float, default=0.25)
+    parser.add_argument('--candidate-budget-loss-weight', type=float, default=0.0)
+    parser.add_argument('--candidate-budget-top-dims', type=int, default=32)
+    parser.add_argument('--candidate-budget-margin', type=float, default=0.25)
     parser.add_argument('--fanout-loss-weight', type=float, default=0.0)
     parser.add_argument('--value-scale', type=float, default=1.0)
     parser.add_argument('--score-mode', default='normalized_idf_dot')
@@ -1062,7 +1065,11 @@ def train_model(
             collate_fn=ListwiseTeacherCollator(listwise_dataset),
         )
     coverage_loader = None
-    if coverage_examples and args.coverage_teacher_loss_weight > 0.0:
+    use_coverage_loader = (
+        args.coverage_teacher_loss_weight > 0.0
+        or args.candidate_budget_loss_weight > 0.0
+    )
+    if coverage_examples and use_coverage_loader:
         coverage_dataset = CoverageTeacherDataset(
             coverage_examples,
             vocab=vocab,
@@ -1102,6 +1109,7 @@ def train_model(
         retrieval_losses: list[float] = []
         listwise_losses: list[float] = []
         coverage_losses: list[float] = []
+        candidate_budget_losses: list[float] = []
         model.train()
         for batch in loader:
             token_ids = batch['token_ids'].to(device)
@@ -1267,22 +1275,76 @@ def train_model(
                     dim=2,
                 )
                 negative_mask = candidate_mask & ~positive_mask
-                positive_scores = scores.masked_fill(~positive_mask, -1.0e9)
-                negative_scores = scores.masked_fill(~negative_mask, -1.0e9)
-                negative_bound = torch.logsumexp(negative_scores, dim=1)
-                per_positive = torch.nn.functional.softplus(
-                    args.coverage_teacher_margin
-                    + negative_bound.unsqueeze(1)
-                    - positive_scores
+                coverage_loss = torch.zeros((), device=device)
+                if args.coverage_teacher_loss_weight > 0.0:
+                    positive_scores = scores.masked_fill(~positive_mask, -1.0e9)
+                    negative_scores = scores.masked_fill(~negative_mask, -1.0e9)
+                    negative_bound = torch.logsumexp(negative_scores, dim=1)
+                    per_positive = torch.nn.functional.softplus(
+                        args.coverage_teacher_margin
+                        + negative_bound.unsqueeze(1)
+                        - positive_scores
+                    )
+                    coverage_loss = (
+                        per_positive.masked_fill(~positive_mask, 0.0).sum(dim=1)
+                        / positive_mask.sum(dim=1).clamp_min(1)
+                    ).mean()
+
+                candidate_budget_loss = torch.zeros((), device=device)
+                if args.candidate_budget_loss_weight > 0.0:
+                    # Approximate the inverted-index query budget: only the
+                    # strongest query atoms can open postings. Gradients still
+                    # flow through selected atom values, but the objective is
+                    # evaluated under a fixed top-dim traversal budget.
+                    budget = min(
+                        max(1, args.candidate_budget_top_dims),
+                        args.latent_dims,
+                    )
+                    budget_values, budget_indices = torch.topk(
+                        query_atoms,
+                        k=budget,
+                        dim=1,
+                    )
+                    budget_query_atoms = torch.zeros_like(query_atoms)
+                    budget_query_atoms.scatter_(
+                        1,
+                        budget_indices,
+                        budget_values,
+                    )
+                    budget_scores = torch.sum(
+                        budget_query_atoms.unsqueeze(1) * doc_atoms,
+                        dim=2,
+                    )
+                    positive_scores = budget_scores.masked_fill(
+                        ~positive_mask,
+                        -1.0e9,
+                    )
+                    negative_scores = budget_scores.masked_fill(
+                        ~negative_mask,
+                        -1.0e9,
+                    )
+                    negative_bound = torch.logsumexp(negative_scores, dim=1)
+                    per_positive = torch.nn.functional.softplus(
+                        args.candidate_budget_margin
+                        + negative_bound.unsqueeze(1)
+                        - positive_scores
+                    )
+                    candidate_budget_loss = (
+                        per_positive.masked_fill(~positive_mask, 0.0).sum(dim=1)
+                        / positive_mask.sum(dim=1).clamp_min(1)
+                    ).mean()
+
+                loss = (
+                    args.coverage_teacher_loss_weight * coverage_loss
+                    + args.candidate_budget_loss_weight
+                    * candidate_budget_loss
                 )
-                coverage_loss = (
-                    per_positive.masked_fill(~positive_mask, 0.0).sum(dim=1)
-                    / positive_mask.sum(dim=1).clamp_min(1)
-                ).mean()
-                loss = args.coverage_teacher_loss_weight * coverage_loss
                 loss.backward()
                 optimizer.step()
                 coverage_losses.append(float(coverage_loss.detach().cpu()))
+                candidate_budget_losses.append(
+                    float(candidate_budget_loss.detach().cpu())
+                )
 
         epoch_rows.append(
             {
@@ -1306,6 +1368,11 @@ def train_model(
                     if coverage_losses
                     else 0.0
                 ),
+                'candidate_budget_loss': (
+                    statistics.fmean(candidate_budget_losses)
+                    if candidate_budget_losses
+                    else 0.0
+                ),
             }
         )
         print(
@@ -1317,7 +1384,8 @@ def train_model(
             f'fanout={epoch_rows[-1]["fanout_loss"]:.6f} '
             f'retrieval={epoch_rows[-1]["retrieval_loss"]:.6f} '
             f'listwise={epoch_rows[-1]["listwise_loss"]:.6f} '
-            f'coverage={epoch_rows[-1]["coverage_loss"]:.6f}',
+            f'coverage={epoch_rows[-1]["coverage_loss"]:.6f} '
+            f'budget={epoch_rows[-1]["candidate_budget_loss"]:.6f}',
             flush=True,
         )
 
@@ -1799,7 +1867,10 @@ def main() -> int:
                     negative_margin=args.listwise_teacher_negative_margin,
                 )
             )
-        if args.coverage_teacher_loss_weight > 0.0:
+        if (
+            args.coverage_teacher_loss_weight > 0.0
+            or args.candidate_budget_loss_weight > 0.0
+        ):
             all_coverage_examples.extend(
                 build_coverage_teacher_examples(
                     documents=documents,
@@ -1908,6 +1979,11 @@ def main() -> int:
             ),
             'coverage_teacher_batch_size': args.coverage_teacher_batch_size,
             'coverage_teacher_margin': args.coverage_teacher_margin,
+            'candidate_budget_loss_weight': (
+                args.candidate_budget_loss_weight
+            ),
+            'candidate_budget_top_dims': args.candidate_budget_top_dims,
+            'candidate_budget_margin': args.candidate_budget_margin,
             'fanout_loss_weight': args.fanout_loss_weight,
             'value_scale': args.value_scale,
             'score_mode': args.score_mode,
