@@ -6,6 +6,7 @@ import argparse
 import re
 import subprocess
 from collections import defaultdict
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -16,9 +17,13 @@ from research_sae_bm25_sae_matrix_report import (
 from research_sae_common import write_json
 from research_sae_milestone2_followup_experiments import format_float
 from research_sae_milestone4_evidence_payload import (
+    COMPACT_MAGIC,
     EvidencePayload,
+    MAGIC,
     build_payload,
     build_rows_for_dataset,
+    payload_summary,
+    prune_doc_rows,
     run_payload_queries,
     write_query_file,
 )
@@ -31,7 +36,7 @@ KEY_VALUE_RE = re.compile(r'([a-zA-Z_]+)=([^ ]+)')
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description='Benchmark the EATMH001 standalone C reader.',
+        description='Benchmark EATMH001/EATMH002 standalone C readers.',
     )
     parser.add_argument('--data-root', type=Path, default=DEFAULT_DATA_ROOT)
     parser.add_argument('--datasets', nargs='+', default=DEFAULT_DATASETS)
@@ -47,6 +52,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--bm25-weight', type=float, default=1.0)
     parser.add_argument('--sae-weight', type=float, default=2.0)
     parser.add_argument('--head-sizes', default='8,16,32')
+    parser.add_argument(
+        '--doc-row-budgets',
+        default='',
+        help='Optional EATMH002 compact doc-row budgets to benchmark.',
+    )
     parser.add_argument('--max-queries', type=int, default=0)
     parser.add_argument('--strategies', default='scan,merge,seek')
     return parser.parse_args()
@@ -57,6 +67,12 @@ def parse_int_csv(value: str) -> list[int]:
     if not rows:
         raise ValueError('expected at least one integer')
     return rows
+
+
+def parse_optional_int_csv(value: str) -> list[int]:
+    if not value.strip():
+        return []
+    return parse_int_csv(value)
 
 
 def parse_str_csv(value: str) -> list[str]:
@@ -139,46 +155,61 @@ def run_dataset(
     runs: dict[str, Any] = {}
     quality: dict[str, Any] = {}
     for head_size in parse_int_csv(args.head_sizes):
-        payload = build_payload(
-            rows=rows,
-            doc_ids=bundle.doc_ids,
-            head_size=head_size,
-        )
-        payload_path = dataset_dir / f'evidence_head{head_size}.bin'
-        query_path = dataset_dir / f'evidence_head{head_size}_queries.bin'
-        payload.write(payload_path)
-        decoded = EvidencePayload.read(payload_path)
-        write_query_file(
-            path=query_path,
-            payload=decoded,
-            bundle=query_bundle,
-            top_k=args.top_k,
-        )
-        rankings, performance, profile = run_payload_queries(
-            bundle=query_bundle,
-            payload=decoded,
-            top_k=args.top_k,
-        )
-        evaluated = evaluate_run(
-            bundle=query_bundle,
-            rankings=rankings,
-            performance=performance,
-            top_k=args.top_k,
-        )
-        quality[f'head{head_size}'] = {
-            'metrics': evaluated.metrics,
-            'performance': evaluated.performance,
-            'profile': profile,
-        }
-        payloads[f'head{head_size}'] = payload_summary(decoded, payload_path)
-        for strategy in parse_str_csv(args.strategies):
-            run_name = f'head{head_size}_{strategy}'
-            runs[run_name] = run_reader(
-                reader=reader,
-                payload_path=payload_path,
-                query_path=query_path,
-                strategy=strategy,
+        configs: list[tuple[str, Any, int, bytes]] = [
+            (f'head{head_size}', rows, 0, MAGIC),
+        ]
+        for budget in parse_optional_int_csv(args.doc_row_budgets):
+            configs.append((
+                f'head{head_size}_doc{budget}',
+                prune_doc_rows(rows, budget),
+                budget,
+                COMPACT_MAGIC,
+            ))
+        for payload_name, score_rows, doc_budget, magic in configs:
+            payload = build_payload(
+                rows=score_rows,
+                candidate_rows=rows,
+                doc_ids=bundle.doc_ids,
+                head_size=head_size,
+                doc_row_budget=doc_budget,
+                magic=magic,
             )
+            payload_path = dataset_dir / f'evidence_{payload_name}.bin'
+            query_path = dataset_dir / f'evidence_{payload_name}_queries.bin'
+            payload.write(payload_path)
+            decoded = EvidencePayload.read(payload_path)
+            decoded = replace(decoded, doc_row_budget=doc_budget)
+            write_query_file(
+                path=query_path,
+                payload=decoded,
+                bundle=query_bundle,
+                top_k=args.top_k,
+            )
+            rankings, performance, profile = run_payload_queries(
+                bundle=query_bundle,
+                payload=decoded,
+                top_k=args.top_k,
+            )
+            evaluated = evaluate_run(
+                bundle=query_bundle,
+                rankings=rankings,
+                performance=performance,
+                top_k=args.top_k,
+            )
+            quality[payload_name] = {
+                'metrics': evaluated.metrics,
+                'performance': evaluated.performance,
+                'profile': profile,
+            }
+            payloads[payload_name] = payload_summary(decoded, payload_path)
+            for strategy in parse_str_csv(args.strategies):
+                run_name = f'{payload_name}_{strategy}'
+                runs[run_name] = run_reader(
+                    reader=reader,
+                    payload_path=payload_path,
+                    query_path=query_path,
+                    strategy=strategy,
+                )
     return {
         'dataset': dataset,
         'config': {
@@ -258,6 +289,7 @@ def render_markdown(payload: dict[str, Any], path: Path) -> None:
         '',
         f"- `datasets`: `{payload['config']['datasets']}`",
         f"- `head_sizes`: `{payload['config']['head_sizes']}`",
+        f"- `doc_row_budgets`: `{payload['config']['doc_row_budgets']}`",
         f"- `strategies`: `{payload['config']['strategies']}`",
         f"- `max_queries`: `{payload['config']['max_queries']}`",
         '',
@@ -330,6 +362,7 @@ def main() -> int:
             'run_name': args.run_name,
             'top_k': args.top_k,
             'head_sizes': args.head_sizes,
+            'doc_row_budgets': args.doc_row_budgets,
             'strategies': args.strategies,
             'max_queries': args.max_queries,
         },

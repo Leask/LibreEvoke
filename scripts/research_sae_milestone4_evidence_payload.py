@@ -39,6 +39,8 @@ from research_sae_pre_sql_unified_exploration import (
 
 
 MAGIC = b'EATMH001'
+COMPACT_MAGIC = b'EATMH002'
+SUPPORTED_MAGICS = (MAGIC, COMPACT_MAGIC)
 QUERY_MAGIC = b'EATMQ001'
 VERSION = 1
 DEFAULT_OUTPUT_DIR = Path('results') / 'sae' / 'milestone4' / 'evidence-payload'
@@ -46,6 +48,7 @@ DEFAULT_OUTPUT_DIR = Path('results') / 'sae' / 'milestone4' / 'evidence-payload'
 
 @dataclass(frozen=True)
 class EvidencePayload:
+    magic: bytes
     doc_ids: list[str]
     atoms: list[str]
     sources: list[int]
@@ -56,6 +59,7 @@ class EvidencePayload:
     head_doc_ords: list[int]
     head_impacts: list[float]
     head_size: int
+    doc_row_budget: int = 0
 
     @property
     def atom_to_ord(self) -> dict[str, int]:
@@ -67,7 +71,7 @@ class EvidencePayload:
     def write(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open('wb') as handle:
-            handle.write(MAGIC)
+            handle.write(self.magic)
             write_u32(handle, VERSION)
             write_u32(handle, self.head_size)
             write_u32(handle, len(self.doc_ids))
@@ -94,11 +98,11 @@ class EvidencePayload:
     def read(cls, path: Path) -> EvidencePayload:
         with path.open('rb') as handle:
             magic = handle.read(len(MAGIC))
-            if magic != MAGIC:
+            if magic not in SUPPORTED_MAGICS:
                 raise ValueError(f'unexpected payload magic: {magic!r}')
             version = read_u32(handle)
             if version != VERSION:
-                raise ValueError(f'unsupported EATMH001 version: {version}')
+                raise ValueError(f'unsupported evidence payload version: {version}')
             head_size = read_u32(handle)
             doc_count = read_u32(handle)
             atom_count = read_u32(handle)
@@ -123,6 +127,7 @@ class EvidencePayload:
                 head_doc_ords.append(read_u32(handle))
                 head_impacts.append(read_f32(handle))
         return cls(
+            magic=magic,
             doc_ids=doc_ids,
             atoms=atoms,
             sources=sources,
@@ -133,6 +138,7 @@ class EvidencePayload:
             head_doc_ords=head_doc_ords,
             head_impacts=head_impacts,
             head_size=head_size,
+            doc_row_budget=0,
         )
 
     def query(
@@ -204,6 +210,15 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--bm25-weight', type=float, default=1.0)
     parser.add_argument('--sae-weight', type=float, default=2.0)
     parser.add_argument('--head-sizes', default='8,16,32')
+    parser.add_argument(
+        '--doc-row-budgets',
+        default='',
+        help=(
+            'Optional compact doc-row budgets. Each budget builds an EATMH002 '
+            'payload whose impact-head directory still uses full rows while '
+            'exact rerank uses top-N doc-row atoms.'
+        ),
+    )
     parser.add_argument('--max-queries', type=int, default=0)
     return parser.parse_args()
 
@@ -252,6 +267,12 @@ def parse_int_csv(value: str) -> list[int]:
     return rows
 
 
+def parse_optional_int_csv(value: str) -> list[int]:
+    if not value.strip():
+        return []
+    return parse_int_csv(value)
+
+
 def percentile(values: Sequence[float], pct: float) -> float:
     if not values:
         return 0.0
@@ -273,8 +294,22 @@ def build_payload(
     rows: AtomRows,
     doc_ids: Sequence[str],
     head_size: int,
+    candidate_rows: AtomRows | None = None,
+    doc_row_budget: int = 0,
+    magic: bytes = MAGIC,
 ) -> EvidencePayload:
-    atoms = sorted({atom for row in rows for atom in row})
+    if magic not in SUPPORTED_MAGICS:
+        raise ValueError(f'unsupported evidence payload magic: {magic!r}')
+    if doc_row_budget < 0:
+        raise ValueError('doc_row_budget must be non-negative')
+    if candidate_rows is None:
+        candidate_rows = rows
+    doc_rows = prune_doc_rows(rows, doc_row_budget) if doc_row_budget else rows
+    atom_set: set[str] = set()
+    for row_set in (candidate_rows, doc_rows):
+        for row in row_set:
+            atom_set.update(row)
+    atoms = sorted(atom_set)
     atom_to_ord = {
         atom: index
         for index, atom in enumerate(atoms)
@@ -282,7 +317,7 @@ def build_payload(
     doc_starts = [0]
     doc_atom_ids: list[int] = []
     doc_impacts: list[float] = []
-    for row in rows:
+    for row in doc_rows:
         pairs = sorted(
             (atom_to_ord[atom], float(impact))
             for atom, impact in row.items()
@@ -293,7 +328,7 @@ def build_payload(
             doc_impacts.append(impact)
         doc_starts.append(len(doc_atom_ids))
 
-    postings, _stats = build_postings(rows)
+    postings, _stats = build_postings(candidate_rows)
     head_by_atom: dict[int, list[tuple[int, float]]] = {}
     for atom, posting_rows in postings.items():
         atom_ord = atom_to_ord[atom]
@@ -316,6 +351,7 @@ def build_payload(
         head_starts.append(len(head_doc_ords))
 
     return EvidencePayload(
+        magic=magic,
         doc_ids=list(doc_ids),
         atoms=atoms,
         sources=[source_code(atom) for atom in atoms],
@@ -326,7 +362,25 @@ def build_payload(
         head_doc_ords=head_doc_ords,
         head_impacts=head_impacts,
         head_size=head_size,
+        doc_row_budget=doc_row_budget,
     )
+
+
+def prune_doc_rows(rows: AtomRows, budget: int) -> AtomRows:
+    if budget <= 0:
+        return rows
+    output: AtomRows = []
+    for row in rows:
+        selected = sorted(
+            row.items(),
+            key=lambda item: (-abs(float(item[1])), item[0]),
+        )[:budget]
+        output.append({
+            atom: float(impact)
+            for atom, impact in selected
+            if impact > 0.0
+        })
+    return output
 
 
 def run_payload_queries(
@@ -362,11 +416,12 @@ def run_payload_queries(
 def reference_head_rankings(
     *,
     bundle: DatasetBundle,
-    rows: AtomRows,
+    candidate_rows: AtomRows,
+    score_rows: AtomRows,
     head_size: int,
     top_k: int,
 ) -> Rankings:
-    postings, _stats = build_postings(rows)
+    postings, _stats = build_postings(candidate_rows)
     heads = {
         atom: sorted(
             posting_rows,
@@ -382,7 +437,7 @@ def reference_head_rankings(
             candidates.update(doc_index for doc_index, _impact in heads.get(atom, []))
         ranking: Ranking = []
         for doc_index in candidates:
-            row = rows[doc_index]
+            row = score_rows[doc_index]
             score = sum(
                 query_weight * row.get(atom, 0.0)
                 for atom, query_weight in query_atoms.items()
@@ -429,28 +484,69 @@ def ranking_doc_ids(rankings: Rankings, query_id: str) -> list[str]:
     return [doc_id for doc_id, _score in rankings.get(query_id, [])]
 
 
-def parity_stats(*, payload_rankings: Rankings, reference_rankings: Rankings) -> dict[str, Any]:
+def parity_stats(
+    *,
+    payload_rankings: Rankings,
+    reference_rankings: Rankings,
+    tie_tolerance: float = 1.0e-5,
+) -> dict[str, Any]:
     query_ids = sorted(reference_rankings)
     exact = 0
+    exact_or_tied = 0
     max_score_delta = 0.0
+    max_order_tie_gap = 0.0
     for query_id in query_ids:
         payload_rows = payload_rankings.get(query_id, [])
         reference_rows = reference_rankings.get(query_id, [])
-        if ranking_doc_ids(payload_rankings, query_id) == ranking_doc_ids(
-            reference_rankings,
-            query_id,
-        ):
+        payload_ids = ranking_doc_ids(payload_rankings, query_id)
+        reference_ids = ranking_doc_ids(reference_rankings, query_id)
+        payload_score_by_doc = dict(payload_rows)
+        reference_score_by_doc = dict(reference_rows)
+        for doc_id in set(payload_score_by_doc) & set(reference_score_by_doc):
+            max_score_delta = max(
+                max_score_delta,
+                abs(payload_score_by_doc[doc_id] - reference_score_by_doc[doc_id]),
+            )
+        if payload_ids == reference_ids:
             exact += 1
-        for (_payload_doc, payload_score), (_ref_doc, ref_score) in zip(
-            payload_rows,
-            reference_rows,
-        ):
-            max_score_delta = max(max_score_delta, abs(payload_score - ref_score))
+            exact_or_tied += 1
+            continue
+        same_docs = set(payload_ids) == set(reference_ids)
+        order_tie_gap = 0.0
+        for payload_doc, reference_doc in zip(payload_ids, reference_ids):
+            if payload_doc == reference_doc:
+                continue
+            if (
+                payload_doc not in payload_score_by_doc
+                or payload_doc not in reference_score_by_doc
+                or reference_doc not in payload_score_by_doc
+                or reference_doc not in reference_score_by_doc
+            ):
+                order_tie_gap = float('inf')
+                break
+            order_tie_gap = max(
+                order_tie_gap,
+                abs(
+                    payload_score_by_doc[payload_doc]
+                    - payload_score_by_doc[reference_doc]
+                ),
+                abs(
+                    reference_score_by_doc[payload_doc]
+                    - reference_score_by_doc[reference_doc]
+                ),
+            )
+        max_order_tie_gap = max(max_order_tie_gap, order_tie_gap)
+        if same_docs and order_tie_gap <= tie_tolerance:
+            exact_or_tied += 1
     return {
         'queries': len(query_ids),
         'exact_doc_order_queries': exact,
         'exact_doc_order_ratio': exact / max(1, len(query_ids)),
+        'exact_or_tied_doc_order_queries': exact_or_tied,
+        'exact_or_tied_doc_order_ratio': exact_or_tied / max(1, len(query_ids)),
         'max_score_delta': max_score_delta,
+        'max_order_tie_gap': max_order_tie_gap,
+        'tie_tolerance': tie_tolerance,
     }
 
 
@@ -460,10 +556,12 @@ def payload_summary(payload: EvidencePayload, payload_path: Path) -> dict[str, A
         source_counts[atom_source(atom)] += 1
     return {
         'path': str(payload_path),
+        'magic': payload.magic.decode('ascii'),
         'bytes': payload_path.stat().st_size,
         'docs': len(payload.doc_ids),
         'atoms': len(payload.atoms),
         'head_size': payload.head_size,
+        'doc_row_budget': payload.doc_row_budget,
         'doc_pairs': len(payload.doc_atom_ids),
         'head_pairs': len(payload.head_doc_ords),
         'source_atoms': dict(source_counts),
@@ -550,41 +648,64 @@ def run_dataset(dataset: str, args: argparse.Namespace) -> dict[str, Any]:
     payloads: dict[str, Any] = {}
     parity: dict[str, Any] = {}
     for head_size in parse_int_csv(args.head_sizes):
-        payload = build_payload(
-            rows=rows,
-            doc_ids=bundle.doc_ids,
-            head_size=head_size,
-        )
-        payload_path = dataset_dir / f'evidence_head{head_size}.bin'
-        payload.write(payload_path)
-        decoded = EvidencePayload.read(payload_path)
-        payload_rankings, performance, profile = run_payload_queries(
-            bundle=query_bundle,
-            payload=decoded,
-            top_k=args.top_k,
-        )
-        reference_rankings = reference_head_rankings(
-            bundle=query_bundle,
-            rows=rows,
-            head_size=head_size,
-            top_k=args.top_k,
-        )
-        parity[f'head{head_size}'] = parity_stats(
-            payload_rankings=payload_rankings,
-            reference_rankings=reference_rankings,
-        )
-        result = evaluate_run(
-            bundle=query_bundle,
-            rankings=payload_rankings,
-            performance=performance,
-            top_k=args.top_k,
-        )
-        runs[f'payload_head{head_size}'] = {
-            'metrics': result.metrics,
-            'performance': result.performance,
-            'profile': profile,
-        }
-        payloads[f'head{head_size}'] = payload_summary(decoded, payload_path)
+        configs: list[tuple[str, str, AtomRows, int, bytes]] = [
+            (
+                f'payload_head{head_size}',
+                f'head{head_size}',
+                rows,
+                0,
+                MAGIC,
+            ),
+        ]
+        for budget in parse_optional_int_csv(args.doc_row_budgets):
+            configs.append((
+                f'payload_head{head_size}_doc{budget}',
+                f'head{head_size}_doc{budget}',
+                prune_doc_rows(rows, budget),
+                budget,
+                COMPACT_MAGIC,
+            ))
+        for run_name, payload_name, score_rows, doc_budget, magic in configs:
+            payload = build_payload(
+                rows=score_rows,
+                candidate_rows=rows,
+                doc_ids=bundle.doc_ids,
+                head_size=head_size,
+                doc_row_budget=doc_budget,
+                magic=magic,
+            )
+            payload_path = dataset_dir / f'evidence_{payload_name}.bin'
+            payload.write(payload_path)
+            decoded = EvidencePayload.read(payload_path)
+            decoded = replace(decoded, doc_row_budget=doc_budget)
+            payload_rankings, performance, profile = run_payload_queries(
+                bundle=query_bundle,
+                payload=decoded,
+                top_k=args.top_k,
+            )
+            reference_rankings = reference_head_rankings(
+                bundle=query_bundle,
+                candidate_rows=rows,
+                score_rows=score_rows,
+                head_size=head_size,
+                top_k=args.top_k,
+            )
+            parity[payload_name] = parity_stats(
+                payload_rankings=payload_rankings,
+                reference_rankings=reference_rankings,
+            )
+            result = evaluate_run(
+                bundle=query_bundle,
+                rankings=payload_rankings,
+                performance=performance,
+                top_k=args.top_k,
+            )
+            runs[run_name] = {
+                'metrics': result.metrics,
+                'performance': result.performance,
+                'profile': profile,
+            }
+            payloads[payload_name] = payload_summary(decoded, payload_path)
     return {
         'dataset': dataset,
         'config': {
@@ -638,6 +759,7 @@ def summarize_payloads(results: dict[str, Any]) -> dict[str, Any]:
     output: dict[str, Any] = {}
     for name in names:
         values: dict[str, list[float]] = defaultdict(list)
+        strings: dict[str, set[str]] = defaultdict(set)
         for dataset_result in results.values():
             payload = dataset_result['payloads'].get(name)
             if payload is None:
@@ -645,10 +767,17 @@ def summarize_payloads(results: dict[str, Any]) -> dict[str, Any]:
             for key, value in payload.items():
                 if isinstance(value, (int, float)):
                     values[key].append(float(value))
+                elif isinstance(value, str):
+                    strings[key].add(value)
         output[name] = {
             key: mean(rows)
             for key, rows in sorted(values.items())
         }
+        for key, rows in sorted(strings.items()):
+            if len(rows) == 1:
+                output[name][key] = next(iter(rows))
+            elif rows:
+                output[name][key] = ','.join(sorted(rows))
     return output
 
 
@@ -661,6 +790,7 @@ def render_markdown(payload: dict[str, Any], path: Path) -> None:
         f"- `datasets`: `{payload['config']['datasets']}`",
         f"- `run_name`: `{payload['config']['run_name']}`",
         f"- `head_sizes`: `{payload['config']['head_sizes']}`",
+        f"- `doc_row_budgets`: `{payload['config']['doc_row_budgets']}`",
         f"- `max_queries`: `{payload['config']['max_queries']}`",
         '',
         '## Mean Quality Matrix',
@@ -702,30 +832,35 @@ def render_markdown(payload: dict[str, Any], path: Path) -> None:
         '',
         '## Mean Payload Shape',
         '',
-        '| Payload | Bytes | Atoms | Doc pairs | Head pairs |',
-        '| --- | ---: | ---: | ---: | ---: |',
+        '| Payload | Magic | Bytes | Atoms | Doc budget | Doc pairs | Head pairs |',
+        '| --- | --- | ---: | ---: | ---: | ---: | ---: |',
     ])
     for name, row in payload['payload_summary'].items():
         lines.append(
             f'| `{name}` | '
+            f"`{row.get('magic', '')}` | "
             f"{format_float(row.get('bytes', 0.0))} | "
             f"{format_float(row.get('atoms', 0.0))} | "
+            f"{format_float(row.get('doc_row_budget', 0.0))} | "
             f"{format_float(row.get('doc_pairs', 0.0))} | "
             f"{format_float(row.get('head_pairs', 0.0))} |"
         )
 
     lines.extend(['', '## Parity', ''])
     lines.append(
-        '| Dataset | Head | Queries | Exact doc-order ratio | Max score delta |'
+        '| Dataset | Head | Queries | Strict exact | Tie-tolerated exact | '
+        'Max score delta | Max order tie gap |'
     )
-    lines.append('| --- | --- | ---: | ---: | ---: |')
+    lines.append('| --- | --- | ---: | ---: | ---: | ---: | ---: |')
     for dataset, result in payload['results'].items():
         for head_name, row in sorted(result['parity'].items()):
             lines.append(
                 f'| `{dataset}` | `{head_name}` | '
                 f"{int(row.get('queries', 0))} | "
                 f"{format_float(row.get('exact_doc_order_ratio', 0.0))} | "
-                f"{format_float(row.get('max_score_delta', 0.0))} |"
+                f"{format_float(row.get('exact_or_tied_doc_order_ratio', 0.0))} | "
+                f"{format_float(row.get('max_score_delta', 0.0))} | "
+                f"{format_float(row.get('max_order_tie_gap', 0.0))} |"
             )
     path.write_text('\n'.join(lines), encoding='utf-8')
 
@@ -744,6 +879,7 @@ def main() -> int:
             'run_name': args.run_name,
             'top_k': args.top_k,
             'head_sizes': args.head_sizes,
+            'doc_row_budgets': args.doc_row_budgets,
             'max_queries': args.max_queries,
         },
         'results': results,

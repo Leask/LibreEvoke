@@ -2,6 +2,16 @@
 
 Date: 2026-05-13
 
+Current canonical status report:
+
+```text
+sae-current-status-and-engineering-readiness-report.md
+```
+
+That report consolidates the prior phase documents into the current readiness
+decision. This file remains the active milestone plan; the status report is the
+best entry point for the latest direction, gates, metrics, and remaining risk.
+
 ## Current Position
 
 The exploration has converged enough to narrow the next phase, but not enough
@@ -68,8 +78,9 @@ PG cached by-id latency
 - Stop using DF/IDF-cost query selectors as the primary improvement route.
 - Stop treating `head32` as a likely default; it is too expensive for the
   quality gain observed so far.
-- Stop any product API or mutable index design until real workload validation
-  exists.
+- Stop stable product API or mutable index design until real workload quality
+  validation exists. Read-only engineering prototypes can continue behind an
+  experimental contract.
 
 ### Reopen Only With New Evidence
 
@@ -148,17 +159,17 @@ Exit condition:
 - `doc128` reduces rerank terms by at least 20%.
 - C and PostgreSQL paths keep deterministic parity with the Python reference.
 
-## M16: Real Workload Matrix
+## M16: Real Workload Quality Readiness
 
 Goal:
 
 ```text
-Make arxiv/pubmed/commons validation first-class.
+Make arxiv/pubmed/commons quality validation first-class when labels exist.
 ```
 
 Required artifacts:
 
-- arxiv query set plus qrels or dense-teacher proxy qrels;
+- arxiv query set plus qrels or defensible proxy qrels;
 - pubmed query set plus qrels or citation/MeSH/proxy qrels;
 - commons policy query set only if its workflow is representative enough;
 - fixed corpus snapshot and reproducible generation scripts.
@@ -181,9 +192,17 @@ Exit condition:
 - Real workload matrix confirms the same direction as the five-dataset matrix.
 - If real workload contradicts the benchmark matrix, real workload wins.
 
+M16 is a quality-readiness gate, not an efficiency gate. If no qrels or
+defensible proxy qrels exist, do not report Recall/MRR/NDCG/MAP for the real
+workload. The engineering path can still measure operational cost on real
+corpora, but those measurements must not be presented as quality evidence.
+
 ## M17: SQL Model Draft
 
-Only start M17 after M14-M16 gates pass.
+Only start M17 after M14-M16 gates pass. After the M14-M17 pass, this milestone
+is superseded by the narrower M18-M21 route below: read-only SQL engineering can
+advance with efficiency evidence, while product-quality claims remain blocked
+until M16 quality readiness is solved.
 
 Work:
 
@@ -216,13 +235,17 @@ Exit condition:
 
 ## Productization Gate
 
-Do not productize until all are true:
+Do not productize quality claims or a stable public API until all are true:
 
 - `h16` or a better selectivity frontier remains above Recall@100 0.7930.
 - Compact rerank has stable repeated-run quality.
 - Real workload qrels/proxy-qrels exist and confirm the route.
 - PostgreSQL cached by-id latency remains within the target envelope.
 - Diagnostics are sufficient for API-level monitoring.
+
+A read-only experimental SQL model is allowed earlier if the engineering gates
+pass. It must be documented as an experimental path and must not claim real
+workload quality without qrels/proxy-qrels.
 
 Until then, the correct state is:
 
@@ -232,3 +255,124 @@ research-grade read-only generation path
 + no frozen product API
 + no mutable native index
 ```
+
+## M14-M17 Result Update
+
+The full M14-M17 exploration is saved in:
+
+```text
+sae-m14-m17-exploration-report.md
+scripts/research_sae_m14_m17_exploration.py
+results/sae/m14-m17/exploration/summary.md
+```
+
+Result:
+
+```text
+M14 selectivity frontier 2: failed
+M15 compact doc-row rerank: passed
+M16 real workload readiness: failed
+M17 SQL model gate: blocked
+```
+
+### M14 Decision
+
+The current qrel/dense reliability selectors and graph/mixed candidate-only
+expansions did not produce a better selectivity frontier:
+
+```text
+best quality/cost row remains h16_base_full
+```
+
+`h8_graph_candidate` nearly preserved quality but was too expensive.
+`h8_mixed_candidate` was safe but did not materially improve over `h8_base`.
+Reliability query budgets lost too much quality.
+
+Conclusion:
+
+```text
+Do not keep M14 as the engineering blocker.
+Keep selectivity frontier research as a side track.
+```
+
+### M15 Decision
+
+`doc128` passed:
+
+```text
+Recall@100 = 0.7937
+MRR@20     = 0.6840
+rerank terms = 106,998.4100
+rerank reduction = 26.9%
+```
+
+Conclusion:
+
+```text
+Promote compact top-128 doc rows to the primary engineering path.
+```
+
+### Updated Next Milestones
+
+| Milestone | Purpose | Gate |
+| --- | --- | --- |
+| M18 EATMH002 payload | Implemented compact top-128 doc-row payload candidate | Closed, passed |
+| M19 C/PG compact parity | Implemented C reader and PostgreSQL by-id smoke path | Closed for read-only parity |
+| M20 efficiency runner | Implemented efficiency-only runner | Closed on benchmark artifacts |
+| M20 real workload efficiency matrix | Run arxiv/pubmed/commons workloads for latency, fanout, payload, memory, and cache behavior | efficiency envelope passes; no quality claim |
+| M20b real workload quality matrix | Future qrel/proxy-qrel construction for arxiv/pubmed/commons | canonical_quality_ready = true |
+| M21 SQL model draft | Draft read-only SQL model after M19 and real-corpus M20 efficiency pass | no mutable maintenance, no public API freeze |
+
+M20 can validate runtime feasibility, but it cannot validate retrieval quality
+without a control set. Productization-quality claims remain blocked until M20b
+or equivalent real-workload qrels/proxy-qrels exist.
+
+## M18-M20 Engineering Result Update
+
+The M18-M20 implementation pass is saved in:
+
+```text
+sae-m18-m20-engineering-report.md
+scripts/research_sae_m20_efficiency_matrix.py
+results/sae/m18/eatmh002/summary.md
+results/sae/m19/eatmh002-c/summary.md
+results/sae/m20/efficiency-matrix/summary.md
+```
+
+Result:
+
+```text
+M18 EATMH002 payload: implemented
+M19 C reader: implemented
+M19 PostgreSQL by-id smoke: implemented
+M20 efficiency-only runner: implemented
+```
+
+The current compact payload keeps impact-head candidate generation on full
+rows and compacts only doc-row rerank vectors:
+
+| Run | Recall@100 | MRR@20 | Candidates | Rerank terms |
+| --- | ---: | ---: | ---: | ---: |
+| `payload_head16` | 0.7964 | 0.6790 | 852.8940 | 146,385.0740 |
+| `payload_head16_doc128` | 0.7937 | 0.6840 | 852.8940 | 106,998.4100 |
+
+The standalone C scan path preserves expected-order parity:
+
+| Run | Exact ratio | Mean ms |
+| --- | ---: | ---: |
+| `head16_scan` | 1.0000 | 0.2350 |
+| `head16_doc128_scan` | 1.0000 | 0.1726 |
+
+The PostgreSQL smoke also passed for both `EATMH001` and `EATMH002` through
+direct bytea and resident by-id generation queries.
+
+Updated milestone state:
+
+| Milestone | Status | Next action |
+| --- | --- | --- |
+| M18 | Closed, passed | Keep `EATMH002/doc128` as compact candidate |
+| M19 | Closed for read-only smoke | Keep C/PG parity tests as regression gates |
+| M20 runner | Closed, implemented | Use it for real arxiv/pubmed/commons artifacts |
+| M20 real corpus run | Open | Dump/prepare local real workload artifacts |
+| M20b quality | Open | Build qrels/proxy-qrels before quality claims |
+| M21 SQL model | Blocked | Wait for real-corpus M20 efficiency evidence |

@@ -2,6 +2,15 @@
 
 Date: 2026-05-12
 
+Current status has been consolidated in:
+
+```text
+sae-current-status-and-engineering-readiness-report.md
+```
+
+Use that report as the current readiness snapshot. This file remains the
+historical deep-fusion exploration record.
+
 Milestone base:
 
 ```text
@@ -910,8 +919,54 @@ engineering:
   C/PostgreSQL parity and repeated benchmark stability
 ```
 
-Real workload qrels/proxy-qrels are the third gate. Without M16, the SQL model
-must remain read-only and experimental.
+Real workload qrels/proxy-qrels are the third gate for quality claims. Without
+M16, the SQL model must remain read-only and experimental, but engineering
+latency/fanout validation can still proceed on real corpora.
+
+## M14-M17 Exploration Update
+
+The M14-M17 pass is saved in:
+
+```text
+sae-m14-m17-exploration-report.md
+scripts/research_sae_m14_m17_exploration.py
+results/sae/m14-m17/exploration/summary.md
+```
+
+The result changes the next implementation priority:
+
+```text
+M14 selectivity frontier 2: failed
+M15 compact doc-row rerank: passed
+M16 real workload readiness: failed
+M17 SQL model gate: blocked
+```
+
+The best selectivity row is still the original `h16_base_full`. The current
+qrel/dense reliability selectors, graph expansion, and mixed candidate-only
+expansion do not beat that frontier.
+
+The systems breakthrough is instead `doc128`:
+
+```text
+h16_doc128
+Recall@100 = 0.7937
+MRR@20     = 0.6840
+rerank_doc_terms = 106,998.4100
+```
+
+This passes the compact-rerank gate and becomes the next engineering target.
+The next physical payload should therefore test:
+
+```text
+EATMH002 = compact top-128 doc-row evidence payload
+```
+
+Product-quality claims remain blocked until a real workload qrel/proxy-qrel
+matrix exists. M20 can still run real arxiv/pubmed/commons efficiency tests to
+measure latency, fanout, payload size, memory, cache behavior, and result-shape
+sanity, but those tests must not be reported as Recall/MRR quality evidence
+without labels.
 
 ## Native Index Implication
 

@@ -7,6 +7,7 @@
 #include <time.h>
 
 #define EATMH_MAGIC "EATMH001"
+#define EATMH_COMPACT_MAGIC "EATMH002"
 #define EATMQ_MAGIC "EATMQ001"
 #define EAT_VERSION 1u
 
@@ -211,7 +212,8 @@ static void load_payload(const char *path, Payload *payload)
     }
     memset(payload, 0, sizeof(*payload));
     read_exact(file, magic, sizeof(magic));
-    if (memcmp(magic, EATMH_MAGIC, sizeof(magic)) != 0)
+    if (memcmp(magic, EATMH_MAGIC, sizeof(magic)) != 0
+        && memcmp(magic, EATMH_COMPACT_MAGIC, sizeof(magic)) != 0)
     {
         die("invalid evidence payload magic");
     }

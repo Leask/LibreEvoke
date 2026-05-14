@@ -1,0 +1,450 @@
+# SAE Current Status And Engineering Readiness Report
+
+Date: 2026-05-13
+
+## Executive Decision
+
+The project has enough evidence to start the next product-shaped engineering
+stage, but only as a read-only experimental path.
+
+Allowed now:
+
+- M18: use the implemented `EATMH002` compact top-128 doc-row payload as the
+  first compact read-only engineering candidate.
+- M19: use the implemented standalone C and PostgreSQL read-only by-id paths
+  for deterministic EATMH001/EATMH002 parity testing.
+- M20: use the implemented efficiency-only matrix runner for latency, fanout,
+  payload size, memory, cache behavior, and diagnostics.
+
+Not allowed yet:
+
+- stable product API freeze;
+- mutable access method or maintenance design;
+- dense-vector removal claims;
+- real-workload Recall/MRR/NDCG/MAP claims without qrels or defensible
+  proxy-qrels.
+
+The current technical direction is no longer generic late fusion. It is a
+single source-blind sparse evidence-atom engine:
+
+```text
+BM25 token atoms
++ SAE latent atoms
+  -> one atom namespace
+  -> impact-head candidate generation
+  -> exact candidate rerank through doc-row sparse vectors
+```
+
+This direction remains attractive because it can eventually express lexical
+matching and semantic latent matching inside one sparse-impact physical engine.
+The main unsolved product question is not whether the signal exists. It is
+whether the source-blind sparse engine can keep enough semantic recall on real
+RAG workloads while staying faster and simpler than a BM25+dense two-index
+hybrid.
+
+## Current Evidence Chain
+
+### 1. Quality Signal Exists
+
+The current five-dataset matrix uses:
+
+```text
+datasets = scifact, scidocs, nfcorpus, arguana, fiqa
+top_k = 100
+sae = Snowflake 768-dim embeddings -> 8192/64 SAE profile
+score mode = normalized_idf_dot
+```
+
+Mean quality:
+
+| Path | Recall@20 | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| BM25 | 0.6025 | 0.7035 | 0.5904 | 0.5031 | 0.4134 |
+| BM25+dense | 0.6947 | 0.7817 | 0.6860 | 0.5984 | 0.5010 |
+| BM25+SAE | 0.7045 | 0.7947 | 0.6835 | 0.6036 | 0.5052 |
+
+Mean delta versus BM25:
+
+| Path | Recall@20 | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| BM25+dense | +0.0922 | +0.0782 | +0.0956 | +0.0953 | +0.0877 |
+| BM25+SAE | +0.1020 | +0.0912 | +0.0931 | +0.1005 | +0.0918 |
+
+Interpretation:
+
+- BM25+SAE beats BM25 clearly on the five-dataset matrix.
+- BM25+SAE slightly beats BM25+dense on Recall@20, Recall@100, NDCG@10, and
+  MAP@100.
+- BM25+dense slightly beats BM25+SAE on MRR@20.
+- A three-way BM25+dense+SAE path is best in the research matrix, but it keeps a
+  dense side channel and therefore does not answer the single-index question.
+
+### 2. Current Python Research Cost Is Too High
+
+Mean query performance from the same matrix:
+
+| Path | Mean ms | P95 ms | QPS |
+| --- | ---: | ---: | ---: |
+| BM25 | 1.9422 | 3.5483 | 1166.5 |
+| BM25+dense | 2.4125 | 3.8083 | 536.2 |
+| BM25+SAE | 5.4446 | 8.1954 | 214.8 |
+
+Interpretation:
+
+- The Python research BM25+SAE path is not production-shaped.
+- The quality signal is real, but the product value depends on native/resident
+  execution and compact payloads.
+- These timings must not be treated as final PostgreSQL access-method
+  performance.
+
+### 3. Unified Evidence Payload Is Proven
+
+`EATMH001` proved that BM25 token atoms and SAE latent atoms can share one
+serialized physical payload:
+
+```text
+doc ids
+atom dictionary
+doc-row sparse vectors
+impact-head directory
+```
+
+Mean five-dataset payload frontier:
+
+| Payload | Recall@100 | MRR@20 | Touched postings | Candidate docs | Rerank doc terms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| head8 | 0.7856 | 0.6791 | 705.4 | 516.8 | 88,089.6 |
+| head16 | 0.7964 | 0.6790 | 1,381.7 | 852.9 | 146,385.1 |
+| head32 | 0.7948 | 0.6790 | 2,652.3 | 1,268.1 | 219,228.3 |
+
+The selected quality guardrail remains:
+
+```text
+h16_qb0_weight / payload_head16
+Recall@100 = 0.7964
+MRR@20     = 0.6790
+candidate docs = 852.8940
+rerank terms   = 146,385.0740
+```
+
+Payload scale from the first source-blind evidence payload:
+
+```text
+head16 ~= 4.06 MB / 2k docs ~= 2.03 GB / 1M docs
+```
+
+That is plausible for a resident server-side research index, but the doc-row
+section needs compression before mutable production design.
+
+### 4. Native And PostgreSQL Feasibility Is Proven
+
+The standalone C evidence payload reader preserved 100% doc-order parity and
+reduced the head16 research path from about 7.65 ms in Python to about 0.23 ms
+in standalone C on the five-dataset slice.
+
+The PostgreSQL read-only/resident path established the implementation boundary:
+
+```text
+application stores generation once
+query passes generation_id + sparse query atoms
+PostgreSQL returns top-k rows with diagnostics
+```
+
+Key systems evidence:
+
+- Parsed generation cache removed repeated bytea fetch/decode.
+- Adaptive workspace kept synthetic 10k-document cached by-id latency below
+  1 ms on the EATMH path while preserving exact parity.
+- Existing PostgreSQL resident prototypes return diagnostics such as candidate
+  docs, rerank terms, memory bytes, cache state, and payload revision.
+
+Important caveat:
+
+The older `SBMXM001` v4 PostgreSQL candidate path is SAE-dimension oriented,
+not the final source-blind `EATMH` path. It is still useful systems evidence:
+impact-head candidate generation plus row-wise doc-vector rerank can run inside
+PostgreSQL with stable diagnostics.
+
+Representative `SBMXM001` v4 PostgreSQL candidate result:
+
+```text
+PG ms/query = 1.688
+Exact@100 overlap = 0.6874
+Candidate docs = 292.96
+Generator visits = 12
+Rerank doc-vector terms = 35,136.11
+Resident memory = 3.08 MB
+```
+
+This validates the mechanics of impact-head candidate generation and row-wise
+doc-vector rerank, but it is not the final BM25+SAE evidence-atom product path.
+
+### 5. M14-M17 Closed The Last Broad Exploration Round
+
+M14 tested whether reliability selectors, graph expansion, or mixed
+candidate-only atoms could produce a better selectivity frontier.
+
+Result:
+
+| Run | Recall@100 | MRR@20 | NDCG@10 | Candidates | Rerank terms | Mean ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| h16_base_full | 0.7964 | 0.6790 | 0.6030 | 852.8940 | 146,385.0740 | 6.7631 |
+| h8_graph_candidate | 0.7951 | 0.6789 | 0.6029 | 1,212.4680 | 211,860.5960 | 9.7916 |
+| h16_doc128 | 0.7937 | 0.6840 | 0.6104 | 852.8940 | 106,998.4100 | 6.3904 |
+| h8_mixed_candidate | 0.7858 | 0.6791 | 0.6034 | 517.3120 | 88,162.8640 | 4.2069 |
+| h8_base_full | 0.7856 | 0.6791 | 0.6034 | 516.8160 | 88,089.6020 | 4.2418 |
+
+M14 decision:
+
+```text
+selectivity frontier 2: failed
+selected quality/cost row remains h16_base_full
+```
+
+M15 tested compact doc-row rerank:
+
+| Run | Recall@100 | MRR@20 | NDCG@10 | Candidates | Rerank terms | Mean ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| h16_doc160 | 0.7968 | 0.6891 | 0.6117 | 852.8940 | 126,629.1360 | 6.6549 |
+| h16_doc128 | 0.7937 | 0.6840 | 0.6104 | 852.8940 | 106,998.4100 | 6.4705 |
+| h16_doc96 | 0.7919 | 0.6760 | 0.6013 | 852.8940 | 81,717.6840 | 5.9854 |
+
+M15 decision:
+
+```text
+doc128 passed
+Recall drop = 0.0027
+MRR delta   = +0.0050
+rerank term reduction = 26.9%
+```
+
+M16/M17 decision:
+
+```text
+canonical arxiv/pubmed/commons qrels = not found
+stable product SQL/API = blocked
+read-only engineering path = allowed
+```
+
+## Product Engineering Readiness
+
+### Can We Start Engineering?
+
+Yes, but the scope must be narrow:
+
+```text
+read-only experimental PostgreSQL path
+compact source-blind evidence payload
+no stable public API
+no mutable maintenance
+no dense-removal claim
+```
+
+The basis is strong enough:
+
+- BM25+SAE quality is competitive with BM25+dense on the five-dataset matrix.
+- The evidence-atom abstraction unifies lexical and latent sparse features in
+  one payload.
+- C and PostgreSQL read-only prototypes have already demonstrated parity,
+  residency, diagnostics, and cache/workspace patterns.
+- `doc128` gives the first concrete cost reduction without breaking the
+  quality band.
+
+### What Engineering Should Start
+
+M18:
+
+```text
+EATMH002 = compact top-128 doc-row evidence payload
+```
+
+Gate:
+
+- exact parity with current `h16_doc128` simulation;
+- same doc ordering within f32 score tolerance;
+- diagnostics expose candidate docs, query atoms, rerank doc terms, payload
+  kind, payload revision, and memory bytes.
+
+M19:
+
+```text
+standalone C reader + PostgreSQL read-only by-id path for EATMH002
+```
+
+Gate:
+
+- deterministic parity versus Python simulation;
+- repeated benchmark pass over the five-dataset matrix;
+- cached by-id behavior reuses parsed payloads;
+- no public API freeze.
+
+M20:
+
+```text
+real workload efficiency matrix
+```
+
+This should use real arxiv/pubmed/commons-style corpora and real query shapes,
+but only measure runtime feasibility:
+
+- cached latency;
+- cold/decode latency;
+- payload bytes;
+- resident memory;
+- candidate docs;
+- rerank doc terms;
+- head-list touches;
+- cache hit state;
+- result-shape sanity and overlap against current production retrieval if
+  useful.
+
+M20 must not report Recall/MRR/NDCG/MAP unless labels or defensible proxy labels
+exist.
+
+M20b:
+
+```text
+real workload quality matrix
+```
+
+This is a separate data task:
+
+- arxiv query set plus qrels or defensible proxy qrels;
+- pubmed query set plus qrels or citation/MeSH/proxy qrels;
+- commons policy query set only if representative enough;
+- fixed corpus snapshots and reproducible generation scripts.
+
+M21:
+
+```text
+read-only SQL model draft
+```
+
+Allowed only after M19 parity and real-corpus M20 efficiency pass. Product
+quality claims still require M20b.
+
+## Residual Exploration
+
+### Still Worth Exploring
+
+- Real workload qrels/proxy-qrels. This is the only way to answer whether SAE
+  can replace dense recall in the target RAG workloads.
+- `EATMH002` doc-row compression. The doc-row sparse vector section dominates
+  payload size and rerank cost.
+- Candidate selectivity. The current `h16` row preserves quality but touches
+  about 853 candidate docs; `h8` is much cheaper but loses too much Recall@100.
+- Atom reliability or retrieval-aware training, but only as a side track until
+  it beats the current `h16` frontier.
+- Mixed token-latent atoms as candidate-only expansion. They are not calibrated
+  enough for final scoring.
+- BGE-M3/SPLADE stronger sparse baselines. Current SPLADE exploration did not
+  beat the SAE path, but a stronger export/checkpoint could still be useful.
+- Tri-hybrid BM25+dense+SAE as a quality oracle. It should guide analysis, not
+  become the first single-index product design.
+
+### Not Worth Blocking M18-M20 On
+
+- More global fusion-weight tuning.
+- More query-budget tuning without a new signal.
+- Mutable index maintenance.
+- Stable product API naming.
+- External field signals such as time/recency.
+- Direct mixed-atom final scoring.
+
+## Current Product Risk
+
+The major risk is not implementation feasibility. It is product relevance:
+
+```text
+Does source-blind BM25+SAE preserve enough semantic recall on arxiv/pubmed/
+commons RAG and memory-retrieval workloads to justify removing or shrinking
+the dense vector layer?
+```
+
+The current answer is:
+
+```text
+promising, but not proven on target workload quality
+```
+
+That is why the correct next step is not full productization. It is a
+read-only engineering prototype plus real workload efficiency validation.
+
+## Current Canonical Roadmap
+
+| Milestone | Status | Decision |
+| --- | --- | --- |
+| M14 selectivity frontier 2 | Closed, failed | Keep h16 baseline; continue selectivity research as side track |
+| M15 compact doc-row rerank | Closed, passed | Promote doc128 to the next payload candidate |
+| M16 real workload quality readiness | Blocked | No canonical qrels/proxy-qrels found |
+| M17 old SQL model gate | Superseded | Do not freeze product API |
+| M18 EATMH002 payload | Implemented, passed | Compact top-128 doc-row payload is the current candidate |
+| M19 C/PG compact parity | Implemented, passed | C reader and PostgreSQL by-id smoke accept EATMH002 |
+| M20 efficiency runner | Implemented, benchmark pass | Measure efficiency only, no quality claim |
+| M20 real workload corpus run | Pending data artifact | Dump/prepare arxiv/pubmed/commons artifacts before final efficiency claim |
+| M20b real workload quality matrix | Future | Build qrels/proxy-qrels before product quality claims |
+| M21 read-only SQL model draft | Conditional | Start after M19 and real-corpus M20 efficiency pass |
+
+## Bottom Line
+
+Start the next engineering stage now, but label it correctly:
+
+```text
+experimental read-only BM25+SAE evidence-atom engine
+```
+
+Do not present it as:
+
+```text
+production replacement for dense retrieval
+```
+
+The current evidence supports building the product-shaped engine to measure
+real efficiency. It does not yet support making final product quality claims on
+our target workloads.
+
+## M18-M20 Engineering Update
+
+The current engineering update is saved in:
+
+```text
+sae-m18-m20-engineering-report.md
+scripts/research_sae_m20_efficiency_matrix.py
+results/sae/m18/eatmh002/summary.md
+results/sae/m19/eatmh002-c/summary.md
+results/sae/m20/efficiency-matrix/summary.md
+```
+
+Result:
+
+```text
+M18 EATMH002 compact payload: implemented and passed
+M19 standalone C reader: implemented and passed
+M19 PostgreSQL read-only by-id smoke: implemented and passed
+M20 efficiency matrix runner: implemented and passed on benchmark artifacts
+M20 real arxiv/pubmed/commons corpus run: still requires a prepared artifact
+```
+
+Five-dataset quality/cost guardrail:
+
+| Run | Recall@100 | MRR@20 | Candidates | Rerank terms | Payload bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `payload_head16` | 0.7964 | 0.6790 | 852.8940 | 146,385.0740 | 4,056,935.2000 |
+| `payload_head16_doc128` | 0.7937 | 0.6840 | 852.8940 | 106,998.4100 | 3,279,632.8000 |
+
+Standalone C read-only result:
+
+| Run | Exact ratio | Mean ms | Rerank terms |
+| --- | ---: | ---: | ---: |
+| `head16_scan` | 1.0000 | 0.2350 | 146,385.0740 |
+| `head16_doc128_scan` | 1.0000 | 0.1726 | 106,998.4100 |
+
+PostgreSQL smoke:
+
+```text
+PostgreSQL EATMH001/EATMH002 evidence-atom smoke passed
+```
+
+The current M20 runner is an efficiency-only harness. It intentionally does
+not report Recall/MRR/NDCG/MAP. The real arxiv/pubmed/commons quality gate is
+still blocked until qrels or defensible proxy-qrels exist.

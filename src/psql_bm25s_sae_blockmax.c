@@ -20,6 +20,7 @@
 #define SBMX_GENERATION_MAGIC "SBMXG001"
 #define SBMX_PACKED_GENERATION_MAGIC "SBMXM001"
 #define EATM_EVIDENCE_MAGIC "EATMH001"
+#define EATM_EVIDENCE_COMPACT_MAGIC "EATMH002"
 #define SBMX_VERSION 1u
 #define EATM_EVIDENCE_VERSION 1u
 #define SBMX_PACKED_SUPER_VERSION 2u
@@ -1527,7 +1528,8 @@ sae_load_evidence_generation(bytea *raw_generation)
     cursor.len = VARSIZE_ANY_EXHDR(raw_generation);
     cursor.pos = 0;
     magic = sae_read_bytes(&cursor, SBMX_MAGIC_LEN);
-    if (memcmp(magic, EATM_EVIDENCE_MAGIC, SBMX_MAGIC_LEN) != 0)
+    if (memcmp(magic, EATM_EVIDENCE_MAGIC, SBMX_MAGIC_LEN) != 0
+        && memcmp(magic, EATM_EVIDENCE_COMPACT_MAGIC, SBMX_MAGIC_LEN) != 0)
     {
         sae_payload_error("bad evidence-atom generation magic");
     }

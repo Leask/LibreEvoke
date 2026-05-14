@@ -9,13 +9,13 @@ from pathlib import Path
 import psycopg
 from psycopg import sql
 
-from research_sae_milestone4_evidence_payload import build_payload
+from research_sae_milestone4_evidence_payload import COMPACT_MAGIC, build_payload
 from test_research_sae_block_max_pg_readonly import TempPostgres
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description='Run a PostgreSQL EATMH001 evidence-atom smoke test.',
+        description='Run a PostgreSQL EATMH001/EATMH002 evidence-atom smoke.',
     )
     parser.add_argument('--dsn', default='dbname=postgres')
     parser.add_argument('--keep-output', action='store_true')
@@ -182,6 +182,8 @@ def make_payload(
     variant: str = 'base',
 ) -> tuple[bytes, list[int], list[float], list[int]]:
     doc_ids = ['doc-a', 'doc-b', 'doc-c', 'doc-d']
+    doc_row_budget = 0
+    magic = None
     if variant == 'updated':
         rows = [
             {'latent:gpu': 0.10, 'token:cuda': 0.05, 'token:kernel': 0.40},
@@ -196,7 +198,17 @@ def make_payload(
             {'latent:graph': 0.80, 'token:graph': 1.10, 'token:neural': 0.70},
             {'latent:gpu': 0.40, 'token:optimization': 0.95},
         ]
-    payload = build_payload(rows=rows, doc_ids=doc_ids, head_size=3)
+    if variant == 'compact':
+        doc_row_budget = 1
+        magic = COMPACT_MAGIC
+    payload = build_payload(
+        rows=rows,
+        candidate_rows=rows,
+        doc_ids=doc_ids,
+        head_size=3,
+        doc_row_budget=doc_row_budget,
+        **({'magic': magic} if magic is not None else {}),
+    )
     payload.write(path)
     query_atoms = {
         'latent:gpu': 2.0,
@@ -390,6 +402,13 @@ def run_smoke(base: Path, repo_root: Path, args: argparse.Namespace, dsn: str) -
         updated_weights,
         updated_expected,
     ) = make_payload(updated_payload_path, variant='updated')
+    compact_payload_path = base / 'evidence_compact.bin'
+    (
+        compact_generation,
+        compact_dims,
+        compact_weights,
+        compact_expected,
+    ) = make_payload(compact_payload_path, variant='compact')
     library = args.library or repo_root / 'psql_bm25s.dylib'
     if not library.exists():
         raise SystemExit(f'extension library does not exist: {library}')
@@ -417,6 +436,20 @@ def run_smoke(base: Path, repo_root: Path, args: argparse.Namespace, dsn: str) -
             )
         if direct[0][2] <= 0 or direct[0][3] <= 0 or direct[0][4] <= 0:
             raise AssertionError(f'expected populated diagnostics: {direct}')
+        compact_direct = query_direct(
+            conn,
+            args.schema,
+            compact_generation,
+            compact_dims,
+            compact_weights,
+            k=3,
+        )
+        compact_doc_ords = [row[0] for row in compact_direct]
+        if compact_doc_ords != compact_expected:
+            raise AssertionError(
+                f'compact direct mismatch: expected={compact_expected} '
+                f'actual={compact_doc_ords}'
+            )
 
         conn.execute(
             sql.SQL('SELECT {}.psql_bm25s_sae_generation_create_table(%s, %s)')
@@ -446,6 +479,42 @@ def run_smoke(base: Path, repo_root: Path, args: argparse.Namespace, dsn: str) -
                 f'resident cache-hit mismatch: {resident_again} {direct}'
             )
         assert_cache_state(conn, args.schema, expected_rows=1, min_hits=1)
+        conn.execute(
+            sql.SQL(
+                'SELECT {}.psql_bm25s_sae_generation_upsert('
+                '%s::regclass, %s, %s, %s::jsonb)'
+            ).format(sql.Identifier(args.schema)),
+            (
+                f'{args.schema}.evidence_generations',
+                'evidence-compact',
+                compact_generation,
+                '{"purpose": "evidence-atom-compact-smoke"}',
+            ),
+        )
+        compact_resident = conn.execute(
+            sql.SQL(
+                """
+                SELECT r.doc_ord, r.score
+                FROM {}.psql_bm25s_evidence_atom_query_by_id(
+                    'evidence_generations'::regclass,
+                    %s::text,
+                    %s::int4[],
+                    %s::real[],
+                    %s::int4,
+                    NULL::tid[]
+                ) AS r
+                ORDER BY r.rank
+                """
+            ).format(sql.Identifier(args.schema)),
+            ('evidence-compact', compact_dims, compact_weights, 3),
+        ).fetchall()
+        compact_resident_doc_ords = [int(row[0]) for row in compact_resident]
+        if compact_resident_doc_ords != compact_expected:
+            raise AssertionError(
+                f'compact resident mismatch: expected={compact_expected} '
+                f'actual={compact_resident_doc_ords}'
+            )
+        assert_cache_state(conn, args.schema, expected_rows=2)
 
         updated_direct = query_direct(
             conn,
@@ -475,7 +544,7 @@ def run_smoke(base: Path, repo_root: Path, args: argparse.Namespace, dsn: str) -
                 '{"purpose": "evidence-atom-updated"}',
             ),
         )
-        assert_cache_state(conn, args.schema, expected_rows=0)
+        assert_cache_state(conn, args.schema, expected_rows=1)
         updated_resident = query_by_id(
             conn,
             args.schema,
@@ -488,7 +557,7 @@ def run_smoke(base: Path, repo_root: Path, args: argparse.Namespace, dsn: str) -
                 f'updated resident/direct mismatch: '
                 f'{updated_resident} {updated_direct}'
             )
-        assert_cache_state(conn, args.schema, expected_rows=1)
+        assert_cache_state(conn, args.schema, expected_rows=2)
 
         deleted = conn.execute(
             sql.SQL(
@@ -499,7 +568,7 @@ def run_smoke(base: Path, repo_root: Path, args: argparse.Namespace, dsn: str) -
         ).fetchone()[0]
         if not deleted:
             raise AssertionError('expected evidence-smoke generation delete')
-        assert_cache_state(conn, args.schema, expected_rows=0)
+        assert_cache_state(conn, args.schema, expected_rows=1)
         conn.execute(
             sql.SQL('SELECT {}.psql_bm25s_sae_generation_cache_clear()')
             .format(sql.Identifier(args.schema))
@@ -508,7 +577,7 @@ def run_smoke(base: Path, repo_root: Path, args: argparse.Namespace, dsn: str) -
 
         assert_tid_visibility(conn, args.schema, generation, dims, weights, expected)
 
-    print('PostgreSQL EATMH001 evidence-atom smoke passed')
+    print('PostgreSQL EATMH001/EATMH002 evidence-atom smoke passed')
 
 
 def main() -> int:

@@ -2,6 +2,15 @@
 
 Date: 2026-05-12
 
+Current status has been consolidated in:
+
+```text
+sae-current-status-and-engineering-readiness-report.md
+```
+
+Use that report as the current readiness snapshot. This file remains useful for
+the historical Phase 5 exploration backlog and supporting evidence.
+
 ## Purpose
 
 Phase 4 proved that SAE-derived sparse impacts can be stored and queried from a
@@ -352,7 +361,8 @@ The next stage should therefore be:
    token-latent candidate expansion, mixed atoms candidate-only.
 2. M15 compact doc-row rerank: make top-128 doc rows a real C/PG payload
    variant and verify quality stability.
-3. M16 real workload matrix: build arxiv/pubmed/commons qrels or proxy-qrels.
+3. M16 real workload quality readiness: build arxiv/pubmed/commons qrels or
+   proxy-qrels before making quality claims.
 4. M17 SQL model draft only after the above gates pass.
 
 The detailed converged plan is now maintained in:
@@ -412,8 +422,42 @@ Do not spend the next phase on:
 | --- | --- | --- |
 | M14 selectivity frontier 2 | Keep h16 quality while moving cost toward h8 | Recall@100 >= 0.7930, MRR@20 >= 0.6750, candidates <= 650 |
 | M15 compact doc-row rerank | Turn doc128 into a C/PG payload candidate | Recall drop <= 0.005, rerank terms down >= 20%, parity preserved |
-| M16 real workload matrix | Validate arxiv/pubmed/commons style RAG retrieval | canonical query/qrel or proxy-qrel sets exist |
+| M16 real workload quality readiness | Validate arxiv/pubmed/commons style RAG retrieval quality | canonical query/qrel or proxy-qrel sets exist |
 | M17 SQL model draft | Draft read-only API only after M14-M16 | no research-only knobs frozen into public API |
+
+## M14-M17 Result Update
+
+The M14-M17 exploration is saved in:
+
+```text
+sae-m14-m17-exploration-report.md
+scripts/research_sae_m14_m17_exploration.py
+results/sae/m14-m17/exploration/summary.md
+```
+
+Outcome:
+
+- M14 selectivity frontier 2 did not pass. The baseline `h16_base_full`
+  remains the selected quality/cost row.
+- M15 compact doc-row rerank passed. `h16_doc128` reduced rerank terms by
+  about 26.9%, kept Recall@100 within 0.005, and improved MRR@20.
+- M16 still did not find canonical arxiv/pubmed/commons query/qrel artifacts.
+- M17 product SQL/API remains blocked, but the read-only engineering path can
+  continue with efficiency-only validation.
+
+The active route is therefore updated:
+
+1. M18: implement `EATMH002` compact top-128 doc-row payload candidate.
+2. M19: add C and PostgreSQL read-only parity/benchmark for `EATMH002`.
+3. M20: run a real-workload efficiency matrix for latency, fanout, payload,
+   memory, cache behavior, and result-shape sanity. Do not report Recall/MRR
+   without labels.
+4. M20b: construct real workload qrels or proxy-qrels for future quality
+   validation.
+5. M21: draft the read-only SQL model after M19 and M20 efficiency pass.
+
+M14-style selectivity work can continue in parallel, but it is not the next
+engineering blocker.
 
 ## Milestone 5 Native Reader Status
 
@@ -502,15 +546,16 @@ integration:
 | Impact calibration | Fixed saturation remains the first native scorer contract; `sae_weight=2.0..2.5` is the current range. |
 | BM25+SAE block layout | Natural, SAE-first, BM25-first, mixed, and random layouts do not solve selectivity by themselves. |
 | Budgeted exactness | `q32_d64` is a useful systems profile, but it is not exact; `q16_d64` is too lossy as a default. |
-| Real workload qrels | No canonical arxiv/pubmed/commons qrels are wired into the runner yet. |
+| Real workload qrels | No canonical arxiv/pubmed/commons qrels are wired into the runner yet; real-workload M20 can only validate efficiency until this changes. |
 | BGE-M3 sparse baseline | Local BGE-M3 artifacts are dense-vector profiles; sparse weights still need an export pass. |
 | Stronger SPLADE / larger active dims | Current SPLADE v2-distil does not justify SQL integration; active-128 is a quality profile, not the first systems profile. |
 | Real-scale payload size | Raw payload estimate is about `1.74 GB / 1M docs` before production metadata and alignment overhead. |
 
 Decision: do not spend the next phase on late-fusion tuning. The next useful
 systems work is a tighter source-aware/impact-ordered native traversal and a
-better physical representation. The next useful product-validation work is a
-small real arxiv/pubmed/commons qrels matrix.
+better physical representation. The next useful real-workload work is split:
+first measure efficiency on arxiv/pubmed/commons corpora, then add qrels or
+proxy-qrels before making quality claims.
 
 ## Milestone 1 And Deep-Fusion Branch Point
 
@@ -723,5 +768,30 @@ mutable maintenance.
 2. Add query top-16/top-32 budget modes to the native candidate path and
    measure exact overlap against full BM25+SAE.
 3. Add document top-48 or compressed doc-vector payload generation.
-4. Build real arxiv/pubmed/commons qrels so the dense-removal question can be
-   answered on the target workload rather than only sampled BEIR datasets.
+4. Run real arxiv/pubmed/commons efficiency tests first. Build qrels or
+   proxy-qrels separately before using that workload to answer quality questions
+   such as whether dense fallback can be removed.
+
+## M18-M20 Implementation Update
+
+The active implementation result is now:
+
+```text
+sae-m18-m20-engineering-report.md
+```
+
+Key updates:
+
+- `EATMH002` compact doc-row payload is implemented.
+- Standalone C and PostgreSQL read-only by-id paths accept both `EATMH001` and
+  `EATMH002`.
+- `doc128` keeps the full impact-head candidate pool and reduces rerank doc
+  terms from `146,385.0740` to `106,998.4100` on the five-dataset mean.
+- The M20 efficiency-only runner is implemented, but the real
+  arxiv/pubmed/commons corpus run still requires a prepared local artifact.
+- Quality claims for real workloads remain blocked until qrels or defensible
+  proxy-qrels exist.
+
+The Phase 5 backlog should now treat `doc128` compact rerank as the current
+engineering candidate and focus any further exploration on real workload
+artifact preparation, candidate selectivity, or atom training improvements.
