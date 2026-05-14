@@ -889,6 +889,30 @@ The M13 gate remains closed for productization because no canonical
 arxiv/pubmed/commons real-workload qrels were found. Continue the deep-fusion
 research path before freezing SQL/API or mutable index design.
 
+The route is now narrowed in:
+
+```text
+sae-converged-research-and-engineering-plan.md
+```
+
+The next work is no longer broad exploration across every idea. It is a
+two-track convergence:
+
+```text
+research:
+  M14 selectivity frontier 2
+  learned/teacher-derived atom reliability
+  token-latent and mixed atoms as candidate-only expansion
+
+engineering:
+  M15 compact doc-row rerank
+  top-128 doc vector payload candidate
+  C/PostgreSQL parity and repeated benchmark stability
+```
+
+Real workload qrels/proxy-qrels are the third gate. Without M16, the SQL model
+must remain read-only and experimental.
+
 ## Native Index Implication
 
 The native storage should not bake in `bm25` and `sae` as permanent scoring

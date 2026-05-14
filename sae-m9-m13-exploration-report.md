@@ -167,6 +167,14 @@ selectivity frontier
 
 ## Medium-Term Plan
 
+The detailed active roadmap is now maintained in:
+
+```text
+sae-converged-research-and-engineering-plan.md
+```
+
+The plan below is the condensed version.
+
 ### M14: Selectivity Frontier 2
 
 Goal:
@@ -183,6 +191,15 @@ Work:
 - Keep mixed atoms candidate-only.
 - Compare against `h16_qb0_weight`, `h8_qb0_weight`, and `h16_qb64_weight`.
 
+Gate:
+
+```text
+Recall@100 >= 0.7930
+MRR@20     >= 0.6750
+candidate_docs <= 650
+rerank_doc_terms <= 110,000
+```
+
 ### M15: Compact Doc-Row Rerank
 
 Goal:
@@ -198,6 +215,14 @@ Work:
 - Benchmark doc128 against full doc rows in C and PostgreSQL.
 - Confirm MRR/NDCG improvement across repeated runs.
 
+Gate:
+
+```text
+Recall@100 drop <= 0.005
+rerank_doc_terms reduction >= 20%
+C and PostgreSQL parity preserved
+```
+
 ### M16: Real Workload Matrix
 
 Goal:
@@ -212,6 +237,13 @@ Work:
 - Reuse the same matrix runner on real workload data.
 - Do not move to product API until this exists.
 
+Gate:
+
+```text
+canonical_ready = true
+real workload direction agrees with five-dataset matrix
+```
+
 ### M17: SQL Model Draft
 
 Only after M14-M16:
@@ -220,3 +252,10 @@ Only after M14-M16:
 - Define payload versioning for compact doc rows.
 - Define diagnostics required by the planner/API layer.
 - Still defer mutable maintenance until the read-only model is stable.
+
+Explicitly do not start:
+
+- mutable index maintenance;
+- public API stabilization;
+- final-score mixed atoms;
+- dense fallback removal.

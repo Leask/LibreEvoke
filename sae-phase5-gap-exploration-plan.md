@@ -355,6 +355,66 @@ The next stage should therefore be:
 3. M16 real workload matrix: build arxiv/pubmed/commons qrels or proxy-qrels.
 4. M17 SQL model draft only after the above gates pass.
 
+The detailed converged plan is now maintained in:
+
+```text
+sae-converged-research-and-engineering-plan.md
+```
+
+That plan supersedes the broad Phase 5 exploration list as the active roadmap.
+The older list remains useful as historical context, but the next work should
+be judged against the narrower gates below.
+
+## Converged Active Roadmap
+
+### Active Baselines
+
+Quality guardrail:
+
+```text
+h16_qb0_weight
+Recall@100 = 0.7964
+MRR@20     = 0.6790
+candidates = 852.8940
+```
+
+Engineering candidate:
+
+```text
+h16_qball_doc128
+Recall@100 = 0.7937
+MRR@20     = 0.6840
+rerank terms = 106,998.4100
+```
+
+Low-cost reference:
+
+```text
+h8_qb0_weight
+Recall@100 = 0.7856
+MRR@20     = 0.6791
+candidates = 516.8160
+```
+
+### Stop Conditions
+
+Do not spend the next phase on:
+
+- simple global query-budget tuning as the primary selectivity path;
+- DF/IDF-cost query selectors without a new signal;
+- head32 as a default candidate path;
+- product SQL/API stabilization;
+- mutable native index maintenance.
+
+### Next Milestones
+
+| Milestone | Purpose | Gate |
+| --- | --- | --- |
+| M14 selectivity frontier 2 | Keep h16 quality while moving cost toward h8 | Recall@100 >= 0.7930, MRR@20 >= 0.6750, candidates <= 650 |
+| M15 compact doc-row rerank | Turn doc128 into a C/PG payload candidate | Recall drop <= 0.005, rerank terms down >= 20%, parity preserved |
+| M16 real workload matrix | Validate arxiv/pubmed/commons style RAG retrieval | canonical query/qrel or proxy-qrel sets exist |
+| M17 SQL model draft | Draft read-only API only after M14-M16 | no research-only knobs frozen into public API |
+
 ## Milestone 5 Native Reader Status
 
 The evidence-atom payload now has a standalone C reader checkpoint:
