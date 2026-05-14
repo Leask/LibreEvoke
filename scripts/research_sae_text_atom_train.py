@@ -1,0 +1,806 @@
+#!/usr/bin/env python3
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import statistics
+import time
+from collections import Counter
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Sequence
+
+import torch
+from torch import nn
+from torch.utils.data import DataLoader, Dataset
+
+from benchmark_sae_quality_matrix import quality_metrics
+from research_sae_common import (
+    EmbeddingRecord,
+    LatentRecord,
+    bm25_rankings,
+    ensure_dir,
+    evaluate_rankings,
+    latent_density_report,
+    load_embedding_records,
+    load_latent_records,
+    qrels_from_queries,
+    tokenize,
+    write_json,
+    write_latent_records,
+)
+from research_sae_unified_sparse_eval import (
+    build_bm25_postings_for_mode,
+    build_sae_postings,
+    run_unified_sparse,
+)
+
+
+DEFAULT_DATA_ROOT = Path('/tmp') / 'psql_bm25s_sae_quality_matrix'
+DEFAULT_DATASETS = ['scifact', 'scidocs', 'nfcorpus', 'arguana', 'fiqa']
+
+
+@dataclass(frozen=True)
+class TextAtomExample:
+    record_id: str
+    text: str
+    kind: int
+    dimensions: list[int]
+    weights: list[float]
+
+
+class TextAtomDataset(Dataset[TextAtomExample]):
+    def __init__(
+        self,
+        examples: Sequence[TextAtomExample],
+        *,
+        vocab: dict[str, int],
+        max_tokens: int,
+    ):
+        self.examples = list(examples)
+        self.vocab = vocab
+        self.max_tokens = max_tokens
+
+    def __len__(self) -> int:
+        return len(self.examples)
+
+    def __getitem__(self, index: int) -> TextAtomExample:
+        return self.examples[index]
+
+    def token_ids(self, text: str) -> list[int]:
+        ids = [
+            self.vocab.get(token, 1)
+            for token in tokenize(text)
+        ][: self.max_tokens]
+        return ids or [1]
+
+
+class TextAtomCollator:
+    def __init__(self, dataset: TextAtomDataset):
+        self.dataset = dataset
+
+    def __call__(self, rows: Sequence[TextAtomExample]) -> dict[str, Any]:
+        encoded_rows: list[list[int]] = []
+        kinds: list[int] = []
+        dims: list[list[int]] = []
+        weights: list[list[float]] = []
+        record_ids: list[str] = []
+
+        for row in rows:
+            encoded = self.dataset.token_ids(row.text)
+            encoded_rows.append(encoded)
+            kinds.append(row.kind)
+            dims.append(row.dimensions)
+            weights.append(row.weights)
+            record_ids.append(row.record_id)
+
+        max_len = max(len(row) for row in encoded_rows)
+        token_ids = [
+            row + [0] * (max_len - len(row))
+            for row in encoded_rows
+        ]
+        return {
+            'token_ids': torch.tensor(token_ids, dtype=torch.long),
+            'kinds': torch.tensor(kinds, dtype=torch.long),
+            'dims': dims,
+            'weights': weights,
+            'record_ids': record_ids,
+        }
+
+
+class TextAtomEncoder(nn.Module):
+    def __init__(
+        self,
+        *,
+        vocab_size: int,
+        hidden_dim: int,
+        latent_dims: int,
+        value_scale: float,
+    ):
+        super().__init__()
+        self.latent_dims = latent_dims
+        self.value_scale = value_scale
+        self.embeddings = nn.Embedding(
+            vocab_size,
+            hidden_dim,
+            padding_idx=0,
+        )
+        self.trunk = nn.Sequential(
+            nn.LayerNorm(hidden_dim),
+            nn.Linear(hidden_dim, hidden_dim),
+            nn.GELU(),
+            nn.LayerNorm(hidden_dim),
+        )
+        self.doc_support = nn.Linear(hidden_dim, latent_dims)
+        self.doc_value = nn.Linear(hidden_dim, latent_dims)
+        self.query_support = nn.Linear(hidden_dim, latent_dims)
+        self.query_value = nn.Linear(hidden_dim, latent_dims)
+
+    def forward(
+        self,
+        token_ids: torch.Tensor,
+        kinds: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        mask = token_ids.ne(0).unsqueeze(-1)
+        embedded = self.embeddings(token_ids)
+        counts = mask.sum(dim=1).clamp_min(1)
+        pooled = (embedded * mask).sum(dim=1) / counts
+        hidden = self.trunk(pooled)
+        doc_support = self.doc_support(hidden)
+        query_support = self.query_support(hidden)
+        doc_value = self.doc_value(hidden)
+        query_value = self.query_value(hidden)
+        is_query = kinds.bool().unsqueeze(1)
+        support_logits = torch.where(is_query, query_support, doc_support)
+        value_raw = torch.where(is_query, query_value, doc_value)
+        values = torch.sigmoid(value_raw) * self.value_scale
+        return support_logits, values
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description='Train a text-to-sparse-atoms student encoder.',
+    )
+    parser.add_argument('--data-root', type=Path, default=DEFAULT_DATA_ROOT)
+    parser.add_argument('--datasets', nargs='+', default=DEFAULT_DATASETS)
+    parser.add_argument(
+        '--output-dir',
+        type=Path,
+        default=Path('results') / 'sae' / 'text-atoms' / 't2-baseline',
+    )
+    parser.add_argument('--teacher-run', default='sae_8192_64')
+    parser.add_argument('--latent-dims', type=int, default=8192)
+    parser.add_argument('--student-active-dims', type=int, default=64)
+    parser.add_argument('--max-vocab', type=int, default=50000)
+    parser.add_argument('--max-tokens', type=int, default=256)
+    parser.add_argument('--hidden-dim', type=int, default=256)
+    parser.add_argument('--epochs', type=int, default=12)
+    parser.add_argument('--batch-size', type=int, default=96)
+    parser.add_argument('--learning-rate', type=float, default=2.0e-3)
+    parser.add_argument('--support-loss-weight', type=float, default=1.0)
+    parser.add_argument('--value-loss-weight', type=float, default=8.0)
+    parser.add_argument('--pos-weight', type=float, default=32.0)
+    parser.add_argument('--value-scale', type=float, default=1.0)
+    parser.add_argument('--score-mode', default='normalized_idf_dot')
+    parser.add_argument('--bm25-mode', choices=('plain', 'field_aware'), default='plain')
+    parser.add_argument('--bm25-weight', type=float, default=1.0)
+    parser.add_argument('--sae-weight', type=float, default=2.0)
+    parser.add_argument(
+        '--student-sae-weight',
+        type=float,
+        default=None,
+        help=(
+            'Optional student atom weight. Teacher SAE keeps --sae-weight; '
+            'student atoms often need separate calibration.'
+        ),
+    )
+    parser.add_argument('--top-k', type=int, default=100)
+    parser.add_argument('--device', default='mps')
+    parser.add_argument('--seed', type=int, default=37)
+    return parser.parse_args()
+
+
+def load_quality_qrels(path: Path) -> dict[str, dict[str, float]]:
+    return json.loads(path.read_text(encoding='utf-8'))
+
+
+def records_by_id(records: Sequence[LatentRecord]) -> dict[str, LatentRecord]:
+    return {record.record_id: record for record in records}
+
+
+def make_examples(
+    *,
+    documents: Sequence[EmbeddingRecord],
+    queries: Sequence[EmbeddingRecord],
+    doc_latents: Sequence[LatentRecord],
+    query_latents: Sequence[LatentRecord],
+) -> list[TextAtomExample]:
+    doc_by_id = records_by_id(doc_latents)
+    query_by_id = records_by_id(query_latents)
+    examples: list[TextAtomExample] = []
+    for record in documents:
+        latent = doc_by_id.get(record.record_id)
+        if latent is None:
+            continue
+        examples.append(
+            TextAtomExample(
+                record_id=record.record_id,
+                text=record.text,
+                kind=0,
+                dimensions=latent.dimensions,
+                weights=latent.weights,
+            )
+        )
+    for record in queries:
+        latent = query_by_id.get(record.record_id)
+        if latent is None:
+            continue
+        examples.append(
+            TextAtomExample(
+                record_id=record.record_id,
+                text=record.text,
+                kind=1,
+                dimensions=latent.dimensions,
+                weights=latent.weights,
+            )
+        )
+    return examples
+
+
+def build_vocab(
+    examples: Sequence[TextAtomExample],
+    *,
+    max_vocab: int,
+) -> dict[str, int]:
+    counter: Counter[str] = Counter()
+    for example in examples:
+        counter.update(tokenize(example.text))
+    vocab = {'<pad>': 0, '<unk>': 1}
+    for token, _count in counter.most_common(max(0, max_vocab - 2)):
+        vocab[token] = len(vocab)
+    return vocab
+
+
+def make_targets(
+    *,
+    dims: Sequence[Sequence[int]],
+    weights: Sequence[Sequence[float]],
+    latent_dims: int,
+    device: torch.device,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    batch_size = len(dims)
+    support = torch.zeros(
+        (batch_size, latent_dims),
+        dtype=torch.float32,
+        device=device,
+    )
+    values = torch.zeros_like(support)
+    active_mask = torch.zeros_like(support, dtype=torch.bool)
+    for row_index, (row_dims, row_weights) in enumerate(zip(dims, weights)):
+        if not row_dims:
+            continue
+        index = torch.tensor(row_dims, dtype=torch.long, device=device)
+        value = torch.tensor(row_weights, dtype=torch.float32, device=device)
+        support[row_index, index] = 1.0
+        values[row_index, index] = value
+        active_mask[row_index, index] = True
+    return support, values, active_mask
+
+
+def train_model(
+    *,
+    examples: Sequence[TextAtomExample],
+    vocab: dict[str, int],
+    args: argparse.Namespace,
+    output_dir: Path,
+) -> tuple[TextAtomEncoder, dict[str, Any]]:
+    torch.manual_seed(args.seed)
+    device = torch.device(args.device)
+    dataset = TextAtomDataset(
+        examples,
+        vocab=vocab,
+        max_tokens=args.max_tokens,
+    )
+    loader = DataLoader(
+        dataset,
+        batch_size=args.batch_size,
+        shuffle=True,
+        collate_fn=TextAtomCollator(dataset),
+    )
+    model = TextAtomEncoder(
+        vocab_size=len(vocab),
+        hidden_dim=args.hidden_dim,
+        latent_dims=args.latent_dims,
+        value_scale=args.value_scale,
+    ).to(device)
+    optimizer = torch.optim.AdamW(
+        model.parameters(),
+        lr=args.learning_rate,
+        weight_decay=1.0e-5,
+    )
+    pos_weight = torch.full(
+        (args.latent_dims,),
+        float(args.pos_weight),
+        device=device,
+    )
+    bce = nn.BCEWithLogitsLoss(pos_weight=pos_weight)
+    epoch_rows: list[dict[str, float]] = []
+    started = time.perf_counter()
+
+    for epoch in range(args.epochs):
+        losses: list[float] = []
+        support_losses: list[float] = []
+        value_losses: list[float] = []
+        model.train()
+        for batch in loader:
+            token_ids = batch['token_ids'].to(device)
+            kinds = batch['kinds'].to(device)
+            support, values, active_mask = make_targets(
+                dims=batch['dims'],
+                weights=batch['weights'],
+                latent_dims=args.latent_dims,
+                device=device,
+            )
+            optimizer.zero_grad(set_to_none=True)
+            support_logits, value_pred = model(token_ids, kinds)
+            support_loss = bce(support_logits, support)
+            if torch.any(active_mask):
+                value_loss = torch.mean(
+                    (value_pred[active_mask] - values[active_mask]) ** 2
+                )
+            else:
+                value_loss = torch.zeros((), device=device)
+            loss = (
+                args.support_loss_weight * support_loss
+                + args.value_loss_weight * value_loss
+            )
+            loss.backward()
+            optimizer.step()
+            losses.append(float(loss.detach().cpu()))
+            support_losses.append(float(support_loss.detach().cpu()))
+            value_losses.append(float(value_loss.detach().cpu()))
+
+        epoch_rows.append(
+            {
+                'epoch': float(epoch + 1),
+                'loss': statistics.fmean(losses),
+                'support_loss': statistics.fmean(support_losses),
+                'value_loss': statistics.fmean(value_losses),
+            }
+        )
+        print(
+            'epoch '
+            f'{epoch + 1}/{args.epochs} '
+            f'loss={epoch_rows[-1]["loss"]:.6f} '
+            f'support={epoch_rows[-1]["support_loss"]:.6f} '
+            f'value={epoch_rows[-1]["value_loss"]:.6f}',
+            flush=True,
+        )
+
+    metrics = {
+        'elapsed_seconds': time.perf_counter() - started,
+        'epochs': epoch_rows,
+        'final_loss': epoch_rows[-1]['loss'] if epoch_rows else None,
+    }
+    ensure_dir(output_dir)
+    torch.save(
+        {
+            'config': {
+                'latent_dims': args.latent_dims,
+                'student_active_dims': args.student_active_dims,
+                'hidden_dim': args.hidden_dim,
+                'value_scale': args.value_scale,
+                'max_tokens': args.max_tokens,
+                'vocab_size': len(vocab),
+            },
+            'vocab': vocab,
+            'state_dict': model.state_dict(),
+        },
+        output_dir / 'text_atom_student.pt',
+    )
+    write_json(output_dir / 'training_metrics.json', metrics)
+    return model, metrics
+
+
+def encode_records(
+    *,
+    model: TextAtomEncoder,
+    records: Sequence[EmbeddingRecord],
+    kind: int,
+    vocab: dict[str, int],
+    args: argparse.Namespace,
+) -> list[LatentRecord]:
+    device = torch.device(args.device)
+    examples = [
+        TextAtomExample(
+            record_id=record.record_id,
+            text=record.text,
+            kind=kind,
+            dimensions=[],
+            weights=[],
+        )
+        for record in records
+    ]
+    dataset = TextAtomDataset(
+        examples,
+        vocab=vocab,
+        max_tokens=args.max_tokens,
+    )
+    loader = DataLoader(
+        dataset,
+        batch_size=args.batch_size,
+        shuffle=False,
+        collate_fn=TextAtomCollator(dataset),
+    )
+    output: list[LatentRecord] = []
+    model.eval()
+    with torch.no_grad():
+        for batch in loader:
+            token_ids = batch['token_ids'].to(device)
+            kinds = batch['kinds'].to(device)
+            support_logits, value_pred = model(token_ids, kinds)
+            k = min(args.student_active_dims, args.latent_dims)
+            _scores, indices = torch.topk(support_logits, k=k, dim=1)
+            values = torch.gather(value_pred, dim=1, index=indices)
+            for row_id, row_dims, row_values in zip(
+                batch['record_ids'],
+                indices.cpu().tolist(),
+                values.cpu().tolist(),
+            ):
+                pairs = sorted(
+                    (
+                        (int(dim), float(weight))
+                        for dim, weight in zip(row_dims, row_values)
+                        if weight > 0.0
+                    ),
+                    key=lambda item: item[0],
+                )
+                weights = [weight for _dim, weight in pairs]
+                output.append(
+                    LatentRecord(
+                        record_id=row_id,
+                        dimensions=[dim for dim, _weight in pairs],
+                        weights=weights,
+                        norm=math.sqrt(sum(weight * weight for weight in weights)),
+                        metadata={'source': 'text_atom_student'},
+                    )
+                )
+    return output
+
+
+def mean_support_overlap(
+    left: Sequence[LatentRecord],
+    right: Sequence[LatentRecord],
+) -> dict[str, float]:
+    right_by_id = records_by_id(right)
+    overlaps: list[float] = []
+    recalls: list[float] = []
+    for row in left:
+        other = right_by_id.get(row.record_id)
+        if other is None:
+            continue
+        left_dims = set(row.dimensions)
+        right_dims = set(other.dimensions)
+        if not right_dims:
+            continue
+        overlaps.append(
+            len(left_dims & right_dims) / max(1, len(left_dims | right_dims))
+        )
+        recalls.append(len(left_dims & right_dims) / len(right_dims))
+    return {
+        'records': float(len(overlaps)),
+        'mean_jaccard': statistics.fmean(overlaps) if overlaps else 0.0,
+        'mean_teacher_recall': statistics.fmean(recalls) if recalls else 0.0,
+    }
+
+
+def evaluate_dataset(
+    *,
+    dataset: str,
+    model: TextAtomEncoder,
+    vocab: dict[str, int],
+    args: argparse.Namespace,
+    output_dir: Path,
+) -> dict[str, Any]:
+    dataset_dir = args.data_root / dataset
+    teacher_dir = dataset_dir / args.teacher_run
+    documents = load_embedding_records(dataset_dir / 'documents.jsonl')
+    queries = load_embedding_records(dataset_dir / 'queries.jsonl')
+    teacher_doc_latents = load_latent_records(teacher_dir / 'doc_latents.jsonl')
+    teacher_query_latents = load_latent_records(
+        teacher_dir / 'query_latents.jsonl',
+    )
+    quality_qrels = load_quality_qrels(dataset_dir / 'quality_qrels.json')
+    query_ids = [query.record_id for query in queries]
+    set_qrels = qrels_from_queries(queries)
+
+    student_doc_latents = encode_records(
+        model=model,
+        records=documents,
+        kind=0,
+        vocab=vocab,
+        args=args,
+    )
+    student_query_latents = encode_records(
+        model=model,
+        records=queries,
+        kind=1,
+        vocab=vocab,
+        args=args,
+    )
+    write_latent_records(
+        output_dir / dataset / 'student_doc_latents.jsonl',
+        student_doc_latents,
+    )
+    write_latent_records(
+        output_dir / dataset / 'student_query_latents.jsonl',
+        student_query_latents,
+    )
+
+    bm25_postings, bm25_stats = build_bm25_postings_for_mode(
+        documents,
+        mode=args.bm25_mode,
+        k1=1.2,
+        b=0.75,
+    )
+    teacher_sae_postings, teacher_sae_stats = build_sae_postings(
+        teacher_doc_latents,
+        score_mode=args.score_mode,
+    )
+    student_sae_postings, student_sae_stats = build_sae_postings(
+        student_doc_latents,
+        score_mode=args.score_mode,
+    )
+    teacher_weights = {
+        'bm25': args.bm25_weight,
+        'sae': args.sae_weight,
+    }
+    student_weights = {
+        'bm25': args.bm25_weight,
+        'sae': (
+            args.student_sae_weight
+            if args.student_sae_weight is not None
+            else args.sae_weight
+        ),
+    }
+
+    bm25 = bm25_rankings(documents, queries, top_k=args.top_k)
+    teacher_postings = {}
+    teacher_postings.update(bm25_postings)
+    teacher_postings.update(teacher_sae_postings)
+    student_postings = {}
+    student_postings.update(bm25_postings)
+    student_postings.update(student_sae_postings)
+    teacher_bm25_sae = run_unified_sparse(
+        documents=documents,
+        queries=queries,
+        query_latents=teacher_query_latents,
+        postings=teacher_postings,
+        combos=(('bm25', 'sae'),),
+        weights=teacher_weights,
+        final_k=args.top_k,
+        bm25_mode=args.bm25_mode,
+    )['bm25+sae']
+    student_bm25_sae = run_unified_sparse(
+        documents=documents,
+        queries=queries,
+        query_latents=student_query_latents,
+        postings=student_postings,
+        combos=(('bm25', 'sae'),),
+        weights=student_weights,
+        final_k=args.top_k,
+        bm25_mode=args.bm25_mode,
+    )['bm25+sae']
+
+    rankings = {
+        'bm25': bm25,
+        'bm25_teacher_sae': teacher_bm25_sae,
+        'bm25_student_atoms': student_bm25_sae,
+    }
+    metrics = {}
+    for name, rows in rankings.items():
+        quality = quality_metrics(rows, query_ids, quality_qrels)
+        quality['research_metrics'] = evaluate_rankings(
+            rows,
+            set_qrels,
+            ks=(20, args.top_k),
+        )
+        metrics[name] = quality
+
+    return {
+        'dataset': dataset,
+        'stats': {
+            'documents': len(documents),
+            'queries': len(queries),
+            'qrels': sum(len(qrel) for qrel in quality_qrels.values()),
+        },
+        'index': {
+            'bm25': bm25_stats,
+            'teacher_sae': teacher_sae_stats,
+            'student_sae': student_sae_stats,
+        },
+        'density': {
+            'teacher_docs': latent_density_report(teacher_doc_latents),
+            'teacher_queries': latent_density_report(teacher_query_latents),
+            'student_docs': latent_density_report(student_doc_latents),
+            'student_queries': latent_density_report(student_query_latents),
+        },
+        'support_overlap': {
+            'docs': mean_support_overlap(
+                student_doc_latents,
+                teacher_doc_latents,
+            ),
+            'queries': mean_support_overlap(
+                student_query_latents,
+                teacher_query_latents,
+            ),
+        },
+        'rankings': metrics,
+    }
+
+
+def metric_value(row: dict[str, Any], key: str) -> float:
+    if key == 'mrr@20':
+        return float(row['research_metrics']['mrr_at_20'])
+    return float(row['metrics'][key])
+
+
+def render_markdown(payload: dict[str, Any], path: Path) -> None:
+    lines = [
+        '# Text-To-Sparse-Atoms Training Run',
+        '',
+        f"- `created_at`: `{payload['created_at']}`",
+        f"- `teacher_run`: `{payload['config']['teacher_run']}`",
+        f"- `datasets`: `{', '.join(payload['datasets'])}`",
+        f"- `epochs`: `{payload['config']['epochs']}`",
+        f"- `student_active_dims`: `{payload['config']['student_active_dims']}`",
+        f"- `teacher_sae_weight`: `{payload['config']['sae_weight']}`",
+        f"- `student_sae_weight`: `{payload['config']['student_sae_weight']}`",
+        '',
+        '## Quality Matrix',
+        '',
+        '| Dataset | Source | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |',
+        '| --- | --- | ---: | ---: | ---: | ---: |',
+    ]
+    for dataset, result in payload['results'].items():
+        for source in ['bm25', 'bm25_teacher_sae', 'bm25_student_atoms']:
+            row = result['rankings'][source]
+            lines.append(
+                f'| `{dataset}` | `{source}` | '
+                f'{metric_value(row, "recall@100"):.4f} | '
+                f'{metric_value(row, "mrr@20"):.4f} | '
+                f'{metric_value(row, "ndcg@10"):.4f} | '
+                f'{metric_value(row, "map@100"):.4f} |'
+            )
+
+    lines.extend(
+        [
+            '',
+            '## Teacher Support Overlap',
+            '',
+            '| Dataset | Split | Mean Jaccard | Mean Teacher Recall |',
+            '| --- | --- | ---: | ---: |',
+        ]
+    )
+    for dataset, result in payload['results'].items():
+        for split in ['docs', 'queries']:
+            row = result['support_overlap'][split]
+            lines.append(
+                f'| `{dataset}` | `{split}` | '
+                f'{row["mean_jaccard"]:.4f} | '
+                f'{row["mean_teacher_recall"]:.4f} |'
+            )
+
+    means = payload['means']
+    lines.extend(
+        [
+            '',
+            '## Mean Metrics',
+            '',
+            '| Source | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |',
+            '| --- | ---: | ---: | ---: | ---: |',
+        ]
+    )
+    for source in ['bm25', 'bm25_teacher_sae', 'bm25_student_atoms']:
+        row = means[source]
+        lines.append(
+            f'| `{source}` | {row["recall@100"]:.4f} | '
+            f'{row["mrr@20"]:.4f} | {row["ndcg@10"]:.4f} | '
+            f'{row["map@100"]:.4f} |'
+        )
+    path.write_text('\n'.join(lines) + '\n', encoding='utf-8')
+
+
+def compute_means(results: dict[str, Any]) -> dict[str, dict[str, float]]:
+    means: dict[str, dict[str, float]] = {}
+    for source in ['bm25', 'bm25_teacher_sae', 'bm25_student_atoms']:
+        means[source] = {}
+        for metric in ['recall@100', 'mrr@20', 'ndcg@10', 'map@100']:
+            values = [
+                metric_value(result['rankings'][source], metric)
+                for result in results.values()
+            ]
+            means[source][metric] = statistics.fmean(values)
+    return means
+
+
+def main() -> int:
+    args = parse_args()
+    ensure_dir(args.output_dir)
+    all_examples: list[TextAtomExample] = []
+    for dataset in args.datasets:
+        dataset_dir = args.data_root / dataset
+        teacher_dir = dataset_dir / args.teacher_run
+        documents = load_embedding_records(dataset_dir / 'documents.jsonl')
+        queries = load_embedding_records(dataset_dir / 'queries.jsonl')
+        doc_latents = load_latent_records(teacher_dir / 'doc_latents.jsonl')
+        query_latents = load_latent_records(teacher_dir / 'query_latents.jsonl')
+        all_examples.extend(
+            make_examples(
+                documents=documents,
+                queries=queries,
+                doc_latents=doc_latents,
+                query_latents=query_latents,
+            )
+        )
+
+    vocab = build_vocab(all_examples, max_vocab=args.max_vocab)
+    write_json(args.output_dir / 'vocab.json', vocab)
+    model, training_metrics = train_model(
+        examples=all_examples,
+        vocab=vocab,
+        args=args,
+        output_dir=args.output_dir,
+    )
+
+    results = {
+        dataset: evaluate_dataset(
+            dataset=dataset,
+            model=model,
+            vocab=vocab,
+            args=args,
+            output_dir=args.output_dir,
+        )
+        for dataset in args.datasets
+    }
+    payload = {
+        'created_at': time.strftime('%Y-%m-%d %H:%M:%S'),
+        'datasets': args.datasets,
+        'data_root': str(args.data_root),
+        'config': {
+            'teacher_run': args.teacher_run,
+            'latent_dims': args.latent_dims,
+            'student_active_dims': args.student_active_dims,
+            'max_vocab': args.max_vocab,
+            'max_tokens': args.max_tokens,
+            'hidden_dim': args.hidden_dim,
+            'epochs': args.epochs,
+            'batch_size': args.batch_size,
+            'learning_rate': args.learning_rate,
+            'support_loss_weight': args.support_loss_weight,
+            'value_loss_weight': args.value_loss_weight,
+            'pos_weight': args.pos_weight,
+            'value_scale': args.value_scale,
+            'score_mode': args.score_mode,
+            'bm25_mode': args.bm25_mode,
+            'bm25_weight': args.bm25_weight,
+            'sae_weight': args.sae_weight,
+            'student_sae_weight': args.student_sae_weight,
+            'top_k': args.top_k,
+            'device': args.device,
+            'seed': args.seed,
+        },
+        'training': training_metrics,
+        'results': results,
+        'means': compute_means(results),
+    }
+    write_json(args.output_dir / 'text_atom_training_matrix.json', payload)
+    render_markdown(payload, args.output_dir / 'summary.md')
+    print(f'wrote text-to-atoms training run -> {args.output_dir}')
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
