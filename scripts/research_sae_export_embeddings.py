@@ -106,9 +106,18 @@ def embed_texts(
     batch_size: int = 32,
     query: bool = False,
     output_dim: int = 256,
+    max_seq_length: int = 512,
+    max_chars: int = 12000,
 ) -> list[list[float]]:
     model = load_sentence_transformer(model_name)
-    values = [f'query: {text}' for text in texts] if query else texts
+    if hasattr(model, 'max_seq_length'):
+        # Some BEIR rows contain very long StackExchange answers. Without a
+        # hard model-side cap, eager attention can allocate tens of GiB on MPS.
+        current = int(getattr(model, 'max_seq_length') or max_seq_length)
+        model.max_seq_length = min(current, max_seq_length)
+
+    clipped = [text[:max_chars] for text in texts]
+    values = [f'query: {text}' for text in clipped] if query else clipped
     embeddings = model.encode(
         values,
         batch_size=batch_size,

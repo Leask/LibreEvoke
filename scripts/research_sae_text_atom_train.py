@@ -536,6 +536,39 @@ def parse_args() -> argparse.Namespace:
             'student atoms often need separate calibration.'
         ),
     )
+    parser.add_argument(
+        '--student-sae-weight-grid',
+        nargs='+',
+        type=float,
+        default=None,
+        help=(
+            'Optional qrels-aware evaluation grid for the trained student. '
+            'This reruns final ranking with different student atom weights '
+            'without retraining the text encoder.'
+        ),
+    )
+    parser.add_argument(
+        '--extra-distill-embeddings-jsonl',
+        nargs='+',
+        type=Path,
+        default=[],
+        help=(
+            'Optional unlabeled document text rows for teacher-atom '
+            'distillation. Each path must align with the corresponding '
+            '--extra-distill-latents-jsonl path.'
+        ),
+    )
+    parser.add_argument(
+        '--extra-distill-latents-jsonl',
+        nargs='+',
+        type=Path,
+        default=[],
+        help=(
+            'Teacher atom labels for --extra-distill-embeddings-jsonl. '
+            'These examples train doc-side atom prediction only and are not '
+            'used for qrels-backed quality claims.'
+        ),
+    )
     parser.add_argument('--top-k', type=int, default=100)
     parser.add_argument('--device', default='mps')
     parser.add_argument('--seed', type=int, default=37)
@@ -1414,6 +1447,11 @@ def mean_support_overlap(
     }
 
 
+def format_weight(value: float) -> str:
+    text = f'{value:.4f}'.rstrip('0').rstrip('.')
+    return text.replace('-', 'm').replace('.', 'p')
+
+
 def evaluate_dataset(
     *,
     dataset: str,
@@ -1501,22 +1539,32 @@ def evaluate_dataset(
         final_k=args.top_k,
         bm25_mode=args.bm25_mode,
     )['bm25+sae']
-    student_bm25_sae = run_unified_sparse(
-        documents=documents,
-        queries=queries,
-        query_latents=student_query_latents,
-        postings=student_postings,
-        combos=(('bm25', 'sae'),),
-        weights=student_weights,
-        final_k=args.top_k,
-        bm25_mode=args.bm25_mode,
-    )['bm25+sae']
-
     rankings = {
         'bm25': bm25,
         'bm25_teacher_sae': teacher_bm25_sae,
-        'bm25_student_atoms': student_bm25_sae,
     }
+    ranking_sources = ['bm25', 'bm25_teacher_sae']
+    default_student_weight = float(student_weights['sae'])
+    weight_grid = args.student_sae_weight_grid or [default_student_weight]
+    canonical_used = False
+    for weight in weight_grid:
+        weight = float(weight)
+        source = f'bm25_student_atoms_w{format_weight(weight)}'
+        if not canonical_used and weight == default_student_weight:
+            source = 'bm25_student_atoms'
+            canonical_used = True
+        rankings[source] = run_unified_sparse(
+            documents=documents,
+            queries=queries,
+            query_latents=student_query_latents,
+            postings=student_postings,
+            combos=(('bm25', 'sae'),),
+            weights={'bm25': args.bm25_weight, 'sae': weight},
+            final_k=args.top_k,
+            bm25_mode=args.bm25_mode,
+        )['bm25+sae']
+        ranking_sources.append(source)
+
     metrics = {}
     for name, rows in rankings.items():
         quality = quality_metrics(rows, query_ids, quality_qrels)
@@ -1556,6 +1604,7 @@ def evaluate_dataset(
             ),
         },
         'rankings': metrics,
+        'ranking_sources': ranking_sources,
     }
 
 
@@ -1566,6 +1615,11 @@ def metric_value(row: dict[str, Any], key: str) -> float:
 
 
 def render_markdown(payload: dict[str, Any], path: Path) -> None:
+    sources = payload.get('sources') or [
+        'bm25',
+        'bm25_teacher_sae',
+        'bm25_student_atoms',
+    ]
     lines = [
         '# Text-To-Sparse-Atoms Training Run',
         '',
@@ -1584,7 +1638,7 @@ def render_markdown(payload: dict[str, Any], path: Path) -> None:
         '| --- | --- | ---: | ---: | ---: | ---: |',
     ]
     for dataset, result in payload['results'].items():
-        for source in ['bm25', 'bm25_teacher_sae', 'bm25_student_atoms']:
+        for source in sources:
             row = result['rankings'][source]
             lines.append(
                 f'| `{dataset}` | `{source}` | '
@@ -1622,19 +1676,55 @@ def render_markdown(payload: dict[str, Any], path: Path) -> None:
             '| --- | ---: | ---: | ---: | ---: |',
         ]
     )
-    for source in ['bm25', 'bm25_teacher_sae', 'bm25_student_atoms']:
+    for source in sources:
         row = means[source]
         lines.append(
             f'| `{source}` | {row["recall@100"]:.4f} | '
             f'{row["mrr@20"]:.4f} | {row["ndcg@10"]:.4f} | '
             f'{row["map@100"]:.4f} |'
         )
+
+    student_sources = [
+        source
+        for source in sources
+        if source.startswith('bm25_student_atoms')
+    ]
+    if len(student_sources) > 1:
+        lines.extend(
+            [
+                '',
+                '## Best Student Weight By Dataset',
+                '',
+                '| Dataset | Metric | Source | Value |',
+                '| --- | --- | --- | ---: |',
+            ]
+        )
+        for dataset, result in payload['results'].items():
+            for metric in ['recall@100', 'mrr@20', 'ndcg@10', 'map@100']:
+                best_source = max(
+                    student_sources,
+                    key=lambda source: metric_value(
+                        result['rankings'][source],
+                        metric,
+                    ),
+                )
+                best_value = metric_value(
+                    result['rankings'][best_source],
+                    metric,
+                )
+                lines.append(
+                    f'| `{dataset}` | `{metric}` | `{best_source}` | '
+                    f'{best_value:.4f} |'
+                )
     path.write_text('\n'.join(lines) + '\n', encoding='utf-8')
 
 
-def compute_means(results: dict[str, Any]) -> dict[str, dict[str, float]]:
+def compute_means(
+    results: dict[str, Any],
+    sources: Sequence[str],
+) -> dict[str, dict[str, float]]:
     means: dict[str, dict[str, float]] = {}
-    for source in ['bm25', 'bm25_teacher_sae', 'bm25_student_atoms']:
+    for source in sources:
         means[source] = {}
         for metric in ['recall@100', 'mrr@20', 'ndcg@10', 'map@100']:
             values = [
@@ -1648,6 +1738,13 @@ def compute_means(results: dict[str, Any]) -> dict[str, dict[str, float]]:
 def main() -> int:
     args = parse_args()
     ensure_dir(args.output_dir)
+    if len(args.extra_distill_embeddings_jsonl) != len(
+        args.extra_distill_latents_jsonl
+    ):
+        raise ValueError(
+            '--extra-distill-embeddings-jsonl and '
+            '--extra-distill-latents-jsonl must have the same length.'
+        )
     train_datasets = args.train_datasets or args.datasets
     all_examples: list[TextAtomExample] = []
     all_retrieval_pairs: list[RetrievalPair] = []
@@ -1714,6 +1811,24 @@ def main() -> int:
                 )
             )
 
+    for embeddings_path, latents_path in zip(
+        args.extra_distill_embeddings_jsonl,
+        args.extra_distill_latents_jsonl,
+    ):
+        # These rows are unlabeled product-domain documents. They can improve
+        # doc-side text-to-atom mimicry, but must not enter qrels-backed
+        # evaluation or retrieval-pair construction.
+        extra_documents = load_embedding_records(embeddings_path)
+        extra_doc_latents = load_latent_records(latents_path)
+        all_examples.extend(
+            make_examples(
+                documents=extra_documents,
+                queries=[],
+                doc_latents=extra_doc_latents,
+                query_latents=[],
+            )
+        )
+
     vocab = build_vocab(
         all_examples,
         max_vocab=args.max_vocab,
@@ -1740,10 +1855,12 @@ def main() -> int:
         )
         for dataset in args.datasets
     }
+    sources = next(iter(results.values()))['ranking_sources']
     payload = {
         'created_at': time.strftime('%Y-%m-%d %H:%M:%S'),
         'datasets': args.datasets,
         'train_datasets': train_datasets,
+        'sources': sources,
         'data_root': str(args.data_root),
         'config': {
             'teacher_run': args.teacher_run,
@@ -1798,13 +1915,22 @@ def main() -> int:
             'bm25_weight': args.bm25_weight,
             'sae_weight': args.sae_weight,
             'student_sae_weight': args.student_sae_weight,
+            'student_sae_weight_grid': args.student_sae_weight_grid,
+            'extra_distill_embeddings_jsonl': [
+                str(path)
+                for path in args.extra_distill_embeddings_jsonl
+            ],
+            'extra_distill_latents_jsonl': [
+                str(path)
+                for path in args.extra_distill_latents_jsonl
+            ],
             'top_k': args.top_k,
             'device': args.device,
             'seed': args.seed,
         },
         'training': training_metrics,
         'results': results,
-        'means': compute_means(results),
+        'means': compute_means(results, sources),
     }
     write_json(args.output_dir / 'text_atom_training_matrix.json', payload)
     render_markdown(payload, args.output_dir / 'summary.md')

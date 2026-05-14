@@ -387,32 +387,59 @@ training corpus hashes
 
 ## Execution Status: 2026-05-14
 
-Current execution report:
+Current execution reports:
 
 ```text
 sae-text-to-sparse-atoms-plan-execution-report.md
+sae-full-beir-shared-teacher-training-report.md
 ```
 
 Status by milestone:
 
 | Milestone | Status | Current Evidence |
 | --- | --- | --- |
-| T1: Teacher Dataset Builder | Passed for sampled BEIR | `results/sae/text-atoms/teacher-dataset/` |
-| T2: Distillation Baseline | Passed as baseline | `BM25+student` mean Recall@100 `0.7347` vs BM25 `0.7035` |
-| T3: Retrieval-Aware Student | Passed in-domain | best in-domain Recall@100 `0.7735`, MRR@20 `0.6483` |
-| T4: Index-Aware Student | Partial | fanout-loss path exists, but no proven frontier win yet |
-| T5: Cross-Dataset Generalization | Narrow low-weight pass | adaptive low-weight holdout Recall@100 `0.7074`, MRR@20 `0.5953` vs BM25 `0.7035`, `0.5904` |
-| T6: Product Workload Gate | Not passed | requires arxiv/pubmed qrels or defensible proxy qrels |
+| T1: Teacher Dataset Builder | Passed for full 15-BEIR shared teacher | `shared_sae_8192_64`, 59,059 training records, 10k unlabeled commons rows |
+| T2: Distillation Baseline | Passed as stronger baseline | best student Recall@100 `0.7955` vs BM25 `0.7838` |
+| T3: Retrieval-Aware Student | Current frontier | dense-pair run Recall@100 `0.8240`, MRR@20 `0.8231` |
+| T4: Index-Aware Student | Useful but not frontier | coverage run Recall@100 `0.8223`, MRR@20 `0.8218` |
+| T5: Cross-Dataset Generalization | Reframed as 15-BEIR qrels-backed matrix | all 15 datasets now share one atom id space |
+| T6: Product Workload Gate | Not passed | arxiv/pubmed unlabeled helps teacher formation, but direct student distillation trails pure BEIR training |
 
 Decision:
 
 ```text
-Do not productize the text-student path yet.
-Continue with broader teacher data, stronger document encoder, listwise
-dense-teacher distillation, and real candidate-budget loss.
-The current T5 pass is too small and too calibration-dependent to remove the
-dense teacher path.
+Promote the full15 shared-teacher path as the new text-to-atoms research
+baseline.
+
+Do not productize the text-only student as a dense-teacher replacement yet.
+The student now consistently beats BM25, but still trails the Snowflake-derived
+SAE teacher by about 0.0185 Recall@100 and 0.0227 MRR@20 on the 15-BEIR
+qrels-backed matrix.
+
+The current best balanced run is:
+
+results/sae/text-atoms/full15-shared-dense-teacher-token-char/
 ```
+
+Full15 mean references:
+
+| Source | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: |
+| `bm25` | 0.7838 | 0.7863 | 0.6675 | 0.6254 |
+| `bm25_teacher_sae` | 0.8425 | 0.8458 | 0.7507 | 0.7249 |
+| `bm25_student_atoms` best balanced | 0.8240 | 0.8231 | 0.7111 | 0.6827 |
+
+Commons unlabeled follow-up:
+
+| Run | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: |
+| `full15-shared-dense-teacher-commons2k-distill-token-char` | 0.8223 | 0.8182 | 0.7065 | 0.6795 |
+| `full15-shared-dense-teacher-commons-distill-token-char` | 0.8196 | 0.8142 | 0.7033 | 0.6733 |
+
+Direct unweighted arxiv/pubmed doc-side distillation does not beat the pure
+BEIR dense-pair student. Keep unlabeled commons text in the shared teacher path,
+but require pseudo-query, dense-neighborhood, or low-weight curriculum work
+before using it as a default student-training input.
 
 ### T1: Teacher Dataset Builder
 
