@@ -385,6 +385,33 @@ training corpus hashes
 
 ## Milestones
 
+## Execution Status: 2026-05-14
+
+Current execution report:
+
+```text
+sae-text-to-sparse-atoms-plan-execution-report.md
+```
+
+Status by milestone:
+
+| Milestone | Status | Current Evidence |
+| --- | --- | --- |
+| T1: Teacher Dataset Builder | Passed for sampled BEIR | `results/sae/text-atoms/teacher-dataset/` |
+| T2: Distillation Baseline | Passed as baseline | `BM25+student` mean Recall@100 `0.7347` vs BM25 `0.7035` |
+| T3: Retrieval-Aware Student | Passed in-domain | best in-domain Recall@100 `0.7735`, MRR@20 `0.6483` |
+| T4: Index-Aware Student | Partial | fanout-loss path exists, but no proven frontier win yet |
+| T5: Cross-Dataset Generalization | Failed | holdout student below BM25 |
+| T6: Product Workload Gate | Not passed | requires arxiv/pubmed qrels or defensible proxy qrels |
+
+Decision:
+
+```text
+Do not productize the text-student path yet.
+Continue with broader teacher data, stronger document encoder, listwise
+dense-teacher distillation, and real candidate-budget loss.
+```
+
 ### T1: Teacher Dataset Builder
 
 Build a reproducible pipeline that exports:
@@ -541,4 +568,3 @@ Start PostgreSQL/API product integration only when the following are true:
 
 If these fail, keep the current Snowflake+SAE teacher path as the research
 baseline and continue model-side work before changing the database API.
-

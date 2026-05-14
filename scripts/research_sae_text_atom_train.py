@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import random
 import statistics
 import time
 from collections import Counter
@@ -51,6 +52,34 @@ class TextAtomExample:
     weights: list[float]
 
 
+@dataclass(frozen=True)
+class RetrievalPair:
+    query_id: str
+    positive_id: str
+    negative_id: str
+    query_text: str
+    positive_text: str
+    negative_text: str
+
+
+def text_features(text: str, mode: str) -> list[str]:
+    tokens = tokenize(text)
+    if mode == 'token':
+        return tokens
+    if mode != 'token_char':
+        raise ValueError(f'Unsupported feature mode: {mode}')
+
+    features = list(tokens)
+    for token in tokens:
+        padded = f'^{token}$'
+        for size in (3, 4, 5):
+            if len(padded) < size:
+                continue
+            for start in range(0, len(padded) - size + 1):
+                features.append(f'c:{padded[start:start + size]}')
+    return features
+
+
 class TextAtomDataset(Dataset[TextAtomExample]):
     def __init__(
         self,
@@ -58,10 +87,12 @@ class TextAtomDataset(Dataset[TextAtomExample]):
         *,
         vocab: dict[str, int],
         max_tokens: int,
+        feature_mode: str,
     ):
         self.examples = list(examples)
         self.vocab = vocab
         self.max_tokens = max_tokens
+        self.feature_mode = feature_mode
 
     def __len__(self) -> int:
         return len(self.examples)
@@ -72,7 +103,7 @@ class TextAtomDataset(Dataset[TextAtomExample]):
     def token_ids(self, text: str) -> list[int]:
         ids = [
             self.vocab.get(token, 1)
-            for token in tokenize(text)
+            for token in text_features(text, self.feature_mode)
         ][: self.max_tokens]
         return ids or [1]
 
@@ -107,6 +138,65 @@ class TextAtomCollator:
             'dims': dims,
             'weights': weights,
             'record_ids': record_ids,
+        }
+
+
+class RetrievalPairDataset(Dataset[RetrievalPair]):
+    def __init__(
+        self,
+        pairs: Sequence[RetrievalPair],
+        *,
+        vocab: dict[str, int],
+        max_tokens: int,
+        feature_mode: str,
+    ):
+        self.pairs = list(pairs)
+        self.encoder = TextAtomDataset(
+            [],
+            vocab=vocab,
+            max_tokens=max_tokens,
+            feature_mode=feature_mode,
+        )
+
+    def __len__(self) -> int:
+        return len(self.pairs)
+
+    def __getitem__(self, index: int) -> RetrievalPair:
+        return self.pairs[index]
+
+    def token_ids(self, text: str) -> list[int]:
+        return self.encoder.token_ids(text)
+
+
+def padded_tokens(rows: Sequence[list[int]]) -> torch.Tensor:
+    max_len = max(len(row) for row in rows)
+    return torch.tensor(
+        [
+            row + [0] * (max_len - len(row))
+            for row in rows
+        ],
+        dtype=torch.long,
+    )
+
+
+class RetrievalPairCollator:
+    def __init__(self, dataset: RetrievalPairDataset):
+        self.dataset = dataset
+
+    def __call__(self, rows: Sequence[RetrievalPair]) -> dict[str, Any]:
+        return {
+            'query_ids': [row.query_id for row in rows],
+            'positive_ids': [row.positive_id for row in rows],
+            'negative_ids': [row.negative_id for row in rows],
+            'query_tokens': padded_tokens(
+                [self.dataset.token_ids(row.query_text) for row in rows]
+            ),
+            'positive_tokens': padded_tokens(
+                [self.dataset.token_ids(row.positive_text) for row in rows]
+            ),
+            'negative_tokens': padded_tokens(
+                [self.dataset.token_ids(row.negative_text) for row in rows]
+            ),
         }
 
 
@@ -158,6 +248,14 @@ class TextAtomEncoder(nn.Module):
         values = torch.sigmoid(value_raw) * self.value_scale
         return support_logits, values
 
+    def soft_atoms(
+        self,
+        token_ids: torch.Tensor,
+        kinds: torch.Tensor,
+    ) -> torch.Tensor:
+        support_logits, values = self(token_ids, kinds)
+        return torch.sigmoid(support_logits) * values
+
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
@@ -165,6 +263,12 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument('--data-root', type=Path, default=DEFAULT_DATA_ROOT)
     parser.add_argument('--datasets', nargs='+', default=DEFAULT_DATASETS)
+    parser.add_argument(
+        '--train-datasets',
+        nargs='+',
+        default=None,
+        help='Datasets used for training. Defaults to --datasets.',
+    )
     parser.add_argument(
         '--output-dir',
         type=Path,
@@ -175,13 +279,30 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--student-active-dims', type=int, default=64)
     parser.add_argument('--max-vocab', type=int, default=50000)
     parser.add_argument('--max-tokens', type=int, default=256)
+    parser.add_argument(
+        '--feature-mode',
+        choices=('token', 'token_char'),
+        default='token',
+    )
     parser.add_argument('--hidden-dim', type=int, default=256)
     parser.add_argument('--epochs', type=int, default=12)
     parser.add_argument('--batch-size', type=int, default=96)
     parser.add_argument('--learning-rate', type=float, default=2.0e-3)
     parser.add_argument('--support-loss-weight', type=float, default=1.0)
+    parser.add_argument(
+        '--support-loss-mode',
+        choices=('dense', 'sampled'),
+        default='dense',
+    )
+    parser.add_argument('--negative-dims', type=int, default=512)
     parser.add_argument('--value-loss-weight', type=float, default=8.0)
     parser.add_argument('--pos-weight', type=float, default=32.0)
+    parser.add_argument('--retrieval-loss-weight', type=float, default=0.0)
+    parser.add_argument('--retrieval-margin', type=float, default=0.25)
+    parser.add_argument('--retrieval-batch-size', type=int, default=64)
+    parser.add_argument('--max-retrieval-pairs', type=int, default=0)
+    parser.add_argument('--hard-negative-k', type=int, default=100)
+    parser.add_argument('--fanout-loss-weight', type=float, default=0.0)
     parser.add_argument('--value-scale', type=float, default=1.0)
     parser.add_argument('--score-mode', default='normalized_idf_dot')
     parser.add_argument('--bm25-mode', choices=('plain', 'field_aware'), default='plain')
@@ -253,10 +374,11 @@ def build_vocab(
     examples: Sequence[TextAtomExample],
     *,
     max_vocab: int,
+    feature_mode: str,
 ) -> dict[str, int]:
     counter: Counter[str] = Counter()
     for example in examples:
-        counter.update(tokenize(example.text))
+        counter.update(text_features(example.text, feature_mode))
     vocab = {'<pad>': 0, '<unk>': 1}
     for token, _count in counter.most_common(max(0, max_vocab - 2)):
         vocab[token] = len(vocab)
@@ -289,9 +411,129 @@ def make_targets(
     return support, values, active_mask
 
 
+def make_df_penalty(
+    *,
+    examples: Sequence[TextAtomExample],
+    latent_dims: int,
+    device: torch.device,
+) -> torch.Tensor:
+    counts = torch.zeros(latent_dims, dtype=torch.float32, device=device)
+    doc_count = 0
+    for example in examples:
+        if example.kind != 0:
+            continue
+        doc_count += 1
+        for dim in set(example.dimensions):
+            counts[int(dim)] += 1.0
+    if doc_count <= 0:
+        return counts
+    return counts / float(doc_count)
+
+
+def sampled_support_loss(
+    *,
+    logits: torch.Tensor,
+    dims: Sequence[Sequence[int]],
+    latent_dims: int,
+    negative_dims: int,
+    pos_weight: float,
+    device: torch.device,
+) -> torch.Tensor:
+    losses: list[torch.Tensor] = []
+    for row_index, row_dims in enumerate(dims):
+        positives = sorted({int(dim) for dim in row_dims})
+        if positives:
+            pos_index = torch.tensor(
+                positives,
+                dtype=torch.long,
+                device=device,
+            )
+            pos_logits = logits[row_index, pos_index]
+            losses.append(torch.nn.functional.softplus(-pos_logits).mean() * pos_weight)
+
+        if negative_dims > 0:
+            positive_set = set(positives)
+            negative_values: list[int] = []
+            while len(negative_values) < negative_dims:
+                value = random.randrange(latent_dims)
+                if value not in positive_set:
+                    negative_values.append(value)
+            neg_index = torch.tensor(
+                negative_values,
+                dtype=torch.long,
+                device=device,
+            )
+            neg_logits = logits[row_index, neg_index]
+            losses.append(torch.nn.functional.softplus(neg_logits).mean())
+
+    if not losses:
+        return torch.zeros((), dtype=torch.float32, device=device)
+    return torch.stack(losses).mean()
+
+
+def build_retrieval_pairs(
+    *,
+    documents: Sequence[EmbeddingRecord],
+    queries: Sequence[EmbeddingRecord],
+    quality_qrels: dict[str, dict[str, float]],
+    limit: int,
+    seed: int,
+    hard_negative_k: int = 100,
+) -> list[RetrievalPair]:
+    rng = random.Random(seed)
+    doc_by_id = {record.record_id: record for record in documents}
+    query_by_id = {record.record_id: record for record in queries}
+    doc_ids = [record.record_id for record in documents]
+    bm25 = bm25_rankings(documents, queries, top_k=hard_negative_k)
+    pairs: list[RetrievalPair] = []
+
+    for query_id, qrel in quality_qrels.items():
+        query = query_by_id.get(query_id)
+        if query is None:
+            continue
+        relevant = {
+            doc_id
+            for doc_id, score in qrel.items()
+            if score > 0.0 and doc_id in doc_by_id
+        }
+        if not relevant:
+            continue
+        hard_negatives = [
+            doc_id
+            for doc_id, _score in bm25.get(query_id, [])
+            if doc_id not in relevant and doc_id in doc_by_id
+        ]
+        if not hard_negatives:
+            hard_negatives = [
+                doc_id
+                for doc_id in doc_ids
+                if doc_id not in relevant
+            ]
+        if not hard_negatives:
+            continue
+        for positive_id in sorted(relevant):
+            negative_id = hard_negatives[len(pairs) % len(hard_negatives)]
+            pairs.append(
+                RetrievalPair(
+                    query_id=query_id,
+                    positive_id=positive_id,
+                    negative_id=negative_id,
+                    query_text=query.text,
+                    positive_text=doc_by_id[positive_id].text,
+                    negative_text=doc_by_id[negative_id].text,
+                )
+            )
+
+    rng.shuffle(pairs)
+    if limit > 0:
+        pairs = pairs[:limit]
+    return pairs
+
+
 def train_model(
     *,
     examples: Sequence[TextAtomExample],
+    retrieval_pairs: Sequence[RetrievalPair],
     vocab: dict[str, int],
     args: argparse.Namespace,
     output_dir: Path,
@@ -302,6 +544,7 @@ def train_model(
         examples,
         vocab=vocab,
         max_tokens=args.max_tokens,
+        feature_mode=args.feature_mode,
     )
     loader = DataLoader(
         dataset,
@@ -309,6 +552,20 @@ def train_model(
         shuffle=True,
         collate_fn=TextAtomCollator(dataset),
     )
+    retrieval_loader = None
+    if retrieval_pairs and args.retrieval_loss_weight > 0.0:
+        retrieval_dataset = RetrievalPairDataset(
+            retrieval_pairs,
+            vocab=vocab,
+            max_tokens=args.max_tokens,
+            feature_mode=args.feature_mode,
+        )
+        retrieval_loader = DataLoader(
+            retrieval_dataset,
+            batch_size=args.retrieval_batch_size,
+            shuffle=True,
+            collate_fn=RetrievalPairCollator(retrieval_dataset),
+        )
     model = TextAtomEncoder(
         vocab_size=len(vocab),
         hidden_dim=args.hidden_dim,
@@ -326,6 +583,11 @@ def train_model(
         device=device,
     )
     bce = nn.BCEWithLogitsLoss(pos_weight=pos_weight)
+    df_penalty = make_df_penalty(
+        examples=examples,
+        latent_dims=args.latent_dims,
+        device=device,
+    )
     epoch_rows: list[dict[str, float]] = []
     started = time.perf_counter()
 
@@ -333,6 +595,8 @@ def train_model(
         losses: list[float] = []
         support_losses: list[float] = []
         value_losses: list[float] = []
+        fanout_losses: list[float] = []
+        retrieval_losses: list[float] = []
         model.train()
         for batch in loader:
             token_ids = batch['token_ids'].to(device)
@@ -345,22 +609,72 @@ def train_model(
             )
             optimizer.zero_grad(set_to_none=True)
             support_logits, value_pred = model(token_ids, kinds)
-            support_loss = bce(support_logits, support)
+            if args.support_loss_mode == 'dense':
+                support_loss = bce(support_logits, support)
+            else:
+                support_loss = sampled_support_loss(
+                    logits=support_logits,
+                    dims=batch['dims'],
+                    latent_dims=args.latent_dims,
+                    negative_dims=args.negative_dims,
+                    pos_weight=args.pos_weight,
+                    device=device,
+                )
             if torch.any(active_mask):
                 value_loss = torch.mean(
                     (value_pred[active_mask] - values[active_mask]) ** 2
                 )
             else:
                 value_loss = torch.zeros((), device=device)
+            fanout_loss = torch.mean(
+                torch.sigmoid(support_logits) * df_penalty.unsqueeze(0)
+            )
             loss = (
                 args.support_loss_weight * support_loss
                 + args.value_loss_weight * value_loss
+                + args.fanout_loss_weight * fanout_loss
             )
             loss.backward()
             optimizer.step()
             losses.append(float(loss.detach().cpu()))
             support_losses.append(float(support_loss.detach().cpu()))
             value_losses.append(float(value_loss.detach().cpu()))
+            fanout_losses.append(float(fanout_loss.detach().cpu()))
+
+        if retrieval_loader is not None:
+            query_kind = None
+            doc_kind = None
+            for batch in retrieval_loader:
+                query_tokens = batch['query_tokens'].to(device)
+                positive_tokens = batch['positive_tokens'].to(device)
+                negative_tokens = batch['negative_tokens'].to(device)
+                batch_size = int(query_tokens.shape[0])
+                if query_kind is None or len(query_kind) != batch_size:
+                    query_kind = torch.ones(
+                        batch_size,
+                        dtype=torch.long,
+                        device=device,
+                    )
+                    doc_kind = torch.zeros(
+                        batch_size,
+                        dtype=torch.long,
+                        device=device,
+                    )
+                optimizer.zero_grad(set_to_none=True)
+                query_atoms = model.soft_atoms(query_tokens, query_kind)
+                positive_atoms = model.soft_atoms(positive_tokens, doc_kind)
+                negative_atoms = model.soft_atoms(negative_tokens, doc_kind)
+                positive_scores = torch.sum(query_atoms * positive_atoms, dim=1)
+                negative_scores = torch.sum(query_atoms * negative_atoms, dim=1)
+                retrieval_loss = torch.nn.functional.softplus(
+                    args.retrieval_margin
+                    - positive_scores
+                    + negative_scores
+                ).mean()
+                loss = args.retrieval_loss_weight * retrieval_loss
+                loss.backward()
+                optimizer.step()
+                retrieval_losses.append(float(retrieval_loss.detach().cpu()))
 
         epoch_rows.append(
             {
@@ -368,6 +682,12 @@ def train_model(
                 'loss': statistics.fmean(losses),
                 'support_loss': statistics.fmean(support_losses),
                 'value_loss': statistics.fmean(value_losses),
+                'fanout_loss': statistics.fmean(fanout_losses),
+                'retrieval_loss': (
+                    statistics.fmean(retrieval_losses)
+                    if retrieval_losses
+                    else 0.0
+                ),
             }
         )
         print(
@@ -375,12 +695,15 @@ def train_model(
             f'{epoch + 1}/{args.epochs} '
             f'loss={epoch_rows[-1]["loss"]:.6f} '
             f'support={epoch_rows[-1]["support_loss"]:.6f} '
-            f'value={epoch_rows[-1]["value_loss"]:.6f}',
+            f'value={epoch_rows[-1]["value_loss"]:.6f} '
+            f'fanout={epoch_rows[-1]["fanout_loss"]:.6f} '
+            f'retrieval={epoch_rows[-1]["retrieval_loss"]:.6f}',
             flush=True,
         )
 
     metrics = {
         'elapsed_seconds': time.perf_counter() - started,
+        'retrieval_pairs': len(retrieval_pairs),
         'epochs': epoch_rows,
         'final_loss': epoch_rows[-1]['loss'] if epoch_rows else None,
     }
@@ -393,6 +716,7 @@ def train_model(
                 'hidden_dim': args.hidden_dim,
                 'value_scale': args.value_scale,
                 'max_tokens': args.max_tokens,
+                'feature_mode': args.feature_mode,
                 'vocab_size': len(vocab),
             },
             'vocab': vocab,
@@ -427,6 +751,7 @@ def encode_records(
         examples,
         vocab=vocab,
         max_tokens=args.max_tokens,
+        feature_mode=args.feature_mode,
     )
     loader = DataLoader(
         dataset,
@@ -654,6 +979,7 @@ def render_markdown(payload: dict[str, Any], path: Path) -> None:
         f"- `created_at`: `{payload['created_at']}`",
         f"- `teacher_run`: `{payload['config']['teacher_run']}`",
         f"- `datasets`: `{', '.join(payload['datasets'])}`",
+        f"- `train_datasets`: `{', '.join(payload['train_datasets'])}`",
         f"- `epochs`: `{payload['config']['epochs']}`",
         f"- `student_active_dims`: `{payload['config']['student_active_dims']}`",
         f"- `teacher_sae_weight`: `{payload['config']['sae_weight']}`",
@@ -729,12 +1055,15 @@ def compute_means(results: dict[str, Any]) -> dict[str, dict[str, float]]:
 def main() -> int:
     args = parse_args()
     ensure_dir(args.output_dir)
+    train_datasets = args.train_datasets or args.datasets
     all_examples: list[TextAtomExample] = []
-    for dataset in args.datasets:
+    all_retrieval_pairs: list[RetrievalPair] = []
+    for dataset in train_datasets:
         dataset_dir = args.data_root / dataset
         teacher_dir = dataset_dir / args.teacher_run
         documents = load_embedding_records(dataset_dir / 'documents.jsonl')
         queries = load_embedding_records(dataset_dir / 'queries.jsonl')
+        quality_qrels = load_quality_qrels(dataset_dir / 'quality_qrels.json')
         doc_latents = load_latent_records(teacher_dir / 'doc_latents.jsonl')
         query_latents = load_latent_records(teacher_dir / 'query_latents.jsonl')
         all_examples.extend(
@@ -745,11 +1074,27 @@ def main() -> int:
                 query_latents=query_latents,
             )
         )
+        if args.retrieval_loss_weight > 0.0:
+            all_retrieval_pairs.extend(
+                build_retrieval_pairs(
+                    documents=documents,
+                    queries=queries,
+                    quality_qrels=quality_qrels,
+                    limit=args.max_retrieval_pairs,
+                    seed=args.seed,
+                    hard_negative_k=args.hard_negative_k,
+                )
+            )
 
-    vocab = build_vocab(all_examples, max_vocab=args.max_vocab)
+    vocab = build_vocab(
+        all_examples,
+        max_vocab=args.max_vocab,
+        feature_mode=args.feature_mode,
+    )
     write_json(args.output_dir / 'vocab.json', vocab)
     model, training_metrics = train_model(
         examples=all_examples,
+        retrieval_pairs=all_retrieval_pairs,
         vocab=vocab,
         args=args,
         output_dir=args.output_dir,
@@ -768,6 +1113,7 @@ def main() -> int:
     payload = {
         'created_at': time.strftime('%Y-%m-%d %H:%M:%S'),
         'datasets': args.datasets,
+        'train_datasets': train_datasets,
         'data_root': str(args.data_root),
         'config': {
             'teacher_run': args.teacher_run,
@@ -775,13 +1121,22 @@ def main() -> int:
             'student_active_dims': args.student_active_dims,
             'max_vocab': args.max_vocab,
             'max_tokens': args.max_tokens,
+            'feature_mode': args.feature_mode,
             'hidden_dim': args.hidden_dim,
             'epochs': args.epochs,
             'batch_size': args.batch_size,
             'learning_rate': args.learning_rate,
             'support_loss_weight': args.support_loss_weight,
+            'support_loss_mode': args.support_loss_mode,
+            'negative_dims': args.negative_dims,
             'value_loss_weight': args.value_loss_weight,
             'pos_weight': args.pos_weight,
+            'retrieval_loss_weight': args.retrieval_loss_weight,
+            'retrieval_margin': args.retrieval_margin,
+            'retrieval_batch_size': args.retrieval_batch_size,
+            'max_retrieval_pairs': args.max_retrieval_pairs,
+            'hard_negative_k': args.hard_negative_k,
+            'fanout_loss_weight': args.fanout_loss_weight,
             'value_scale': args.value_scale,
             'score_mode': args.score_mode,
             'bm25_mode': args.bm25_mode,
