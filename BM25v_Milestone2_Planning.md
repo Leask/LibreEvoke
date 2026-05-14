@@ -1,11 +1,14 @@
 # BM25v Milestone 2 Planning
 
-Status: planned
+Status: in progress
 
 Baseline tag: `bm25v-milestone-1`
 
 Converged input:
 [BM25v Deep Engine Exploration Report](BM25v_Deep_Engine_Exploration_Report.md)
+
+Phase 1 result:
+[BM25v Milestone 2 Phase 1 Report](BM25v_Milestone2_Phase1_Report.md)
 
 ## Purpose
 
@@ -301,6 +304,8 @@ Exit condition:
 - no new engine direction can enter M2 without a written hypothesis and metric.
 
 ### Phase 1: Compact Segment Prototype
+
+Status: completed.
 
 Outputs:
 

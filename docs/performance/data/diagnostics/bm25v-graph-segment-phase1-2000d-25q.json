@@ -1,0 +1,1950 @@
+{
+  "created_at": "2026-05-14T00:46:35+00:00",
+  "fixture_root": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_balanced_2k",
+  "beir_dir": "/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/beir_official",
+  "datasets": [
+    "scifact",
+    "fiqa",
+    "scidocs",
+    "quora"
+  ],
+  "model": "snowflake-256",
+  "docs_limit": 2000,
+  "query_limit": 25,
+  "top_k": 100,
+  "visit_budget": 500,
+  "summary": {
+    "segment_bytes_per_doc": 396.1245,
+    "build_ms": 60.33759322599508,
+    "open_ms": 43.12959351227619,
+    "edges_per_doc": 31.006375,
+    "python_candidate_count": 500.0,
+    "segment_candidate_count": 500.0,
+    "python_topk_overlap_vs_exact": 0.9983,
+    "segment_topk_overlap_vs_exact": 0.9983,
+    "segment_overlap_vs_python": 1.0,
+    "python_ms": 1.1019141355063766,
+    "segment_ms": 1.179578717565164,
+    "exact_ms": 62.848660063464195,
+    "qrels_recall@100": 0.8829603174603174,
+    "qrels_ndcg@10": 0.7060217674947461
+  },
+  "results": {
+    "scifact": {
+      "dataset": "scifact",
+      "model": "snowflake-256",
+      "summary": {
+        "documents": 2000,
+        "queries": 25,
+        "segment_bytes": 832836,
+        "segment_bytes_per_doc": 416.418,
+        "build_ms": 63.66833299398422,
+        "open_ms": 44.98612508177757,
+        "edge_count": 65395,
+        "edges_per_doc": 32.6975,
+        "python_candidate_count": 500.0,
+        "segment_candidate_count": 500.0,
+        "python_topk_overlap_vs_exact": 1.0,
+        "segment_topk_overlap_vs_exact": 1.0,
+        "segment_overlap_vs_python": 1.0,
+        "ranked_matches_python_count": 25,
+        "candidate_count_matches_python_count": 25,
+        "ranked_set_matches_python_count": 25,
+        "python_ms": 1.1265100026503205,
+        "segment_ms": 1.223268243484199,
+        "exact_ms": 73.76172340940684,
+        "qrels_recall@100": 0.96,
+        "qrels_ndcg@10": 0.8071256703063944
+      },
+      "queries": [
+        {
+          "query": "beir_scifact_1",
+          "exact_ms": 71.49437500629574,
+          "python_ms": 1.1507919989526272,
+          "segment_ms": 1.242291065864265,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 0.0,
+            "ndcg@10": 0.0
+          }
+        },
+        {
+          "query": "beir_scifact_2",
+          "exact_ms": 77.71937502548099,
+          "python_ms": 1.1283749481663108,
+          "segment_ms": 1.225625048391521,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 0.6309297535714575
+          }
+        },
+        {
+          "query": "beir_scifact_3",
+          "exact_ms": 72.17966706957668,
+          "python_ms": 1.3663750141859055,
+          "segment_ms": 1.120000029914081,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 1.0
+          }
+        },
+        {
+          "query": "beir_scifact_4",
+          "exact_ms": 73.46250000409782,
+          "python_ms": 0.9923749603331089,
+          "segment_ms": 1.0358330328017473,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 0.0
+          }
+        },
+        {
+          "query": "beir_scifact_5",
+          "exact_ms": 74.5616250205785,
+          "python_ms": 1.0283750016242266,
+          "segment_ms": 1.0830420069396496,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 0.7977228895450266
+          }
+        },
+        {
+          "query": "beir_scifact_6",
+          "exact_ms": 74.73112503066659,
+          "python_ms": 1.0891250567510724,
+          "segment_ms": 1.4973330544307828,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 1.0
+          }
+        },
+        {
+          "query": "beir_scifact_7",
+          "exact_ms": 79.262875020504,
+          "python_ms": 1.095667015761137,
+          "segment_ms": 1.15837506018579,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 0.3010299956639812
+          }
+        },
+        {
+          "query": "beir_scifact_8",
+          "exact_ms": 73.17408395465463,
+          "python_ms": 1.1337499599903822,
+          "segment_ms": 1.2272079475224018,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 1.0
+          }
+        },
+        {
+          "query": "beir_scifact_9",
+          "exact_ms": 82.0899159880355,
+          "python_ms": 0.9856669930741191,
+          "segment_ms": 1.027249963954091,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 1.0
+          }
+        },
+        {
+          "query": "beir_scifact_10",
+          "exact_ms": 68.29695799387991,
+          "python_ms": 1.050541060976684,
+          "segment_ms": 1.05608394369483,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 1.0
+          }
+        },
+        {
+          "query": "beir_scifact_11",
+          "exact_ms": 69.26000001840293,
+          "python_ms": 1.0046670213341713,
+          "segment_ms": 1.1047499720007181,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 1.0
+          }
+        },
+        {
+          "query": "beir_scifact_12",
+          "exact_ms": 73.94037500489503,
+          "python_ms": 1.3670839834958315,
+          "segment_ms": 1.5674580354243517,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 0.43067655807339306
+          }
+        },
+        {
+          "query": "beir_scifact_13",
+          "exact_ms": 75.07550006266683,
+          "python_ms": 1.1609999928623438,
+          "segment_ms": 1.025875099003315,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 1.0
+          }
+        },
+        {
+          "query": "beir_scifact_14",
+          "exact_ms": 74.29912500083447,
+          "python_ms": 1.0682500433176756,
+          "segment_ms": 1.1252079857513309,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 1.0
+          }
+        },
+        {
+          "query": "beir_scifact_15",
+          "exact_ms": 71.68066699523479,
+          "python_ms": 1.1345830280333757,
+          "segment_ms": 1.5952920075505972,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 1.0
+          }
+        },
+        {
+          "query": "beir_scifact_16",
+          "exact_ms": 71.07466703746468,
+          "python_ms": 1.0505419922992587,
+          "segment_ms": 1.1559579288586974,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 0.38685280723454163
+          }
+        },
+        {
+          "query": "beir_scifact_17",
+          "exact_ms": 74.8626251006499,
+          "python_ms": 1.1064159916713834,
+          "segment_ms": 1.1084160069003701,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 1.0
+          }
+        },
+        {
+          "query": "beir_scifact_18",
+          "exact_ms": 71.00029196590185,
+          "python_ms": 0.9892499074339867,
+          "segment_ms": 1.029415987432003,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 0.6309297535714575
+          }
+        },
+        {
+          "query": "beir_scifact_19",
+          "exact_ms": 72.7455000160262,
+          "python_ms": 1.0543749667704105,
+          "segment_ms": 1.6031250124797225,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 1.0
+          }
+        },
+        {
+          "query": "beir_scifact_20",
+          "exact_ms": 71.88241695985198,
+          "python_ms": 1.1288750683888793,
+          "segment_ms": 1.2097499566152692,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 1.0
+          }
+        },
+        {
+          "query": "beir_scifact_21",
+          "exact_ms": 75.24108304642141,
+          "python_ms": 1.5119160525500774,
+          "segment_ms": 1.296458998695016,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 1.0
+          }
+        },
+        {
+          "query": "beir_scifact_22",
+          "exact_ms": 74.44033294450492,
+          "python_ms": 1.146957976743579,
+          "segment_ms": 1.5692909946665168,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 1.0
+          }
+        },
+        {
+          "query": "beir_scifact_23",
+          "exact_ms": 72.41416699253023,
+          "python_ms": 1.0987080167979002,
+          "segment_ms": 1.1697500012814999,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 1.0
+          }
+        },
+        {
+          "query": "beir_scifact_24",
+          "exact_ms": 74.56391700543463,
+          "python_ms": 1.1953749926760793,
+          "segment_ms": 1.223500003106892,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 1.0
+          }
+        },
+        {
+          "query": "beir_scifact_25",
+          "exact_ms": 74.58991697058082,
+          "python_ms": 1.1237090220674872,
+          "segment_ms": 1.1244169436395168,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 1.0
+          }
+        }
+      ]
+    },
+    "fiqa": {
+      "dataset": "fiqa",
+      "model": "snowflake-256",
+      "summary": {
+        "documents": 2000,
+        "queries": 25,
+        "segment_bytes": 758568,
+        "segment_bytes_per_doc": 379.284,
+        "build_ms": 57.15154099743813,
+        "open_ms": 38.83845801465213,
+        "edge_count": 59206,
+        "edges_per_doc": 29.603,
+        "python_candidate_count": 500.0,
+        "segment_candidate_count": 500.0,
+        "python_topk_overlap_vs_exact": 0.9984000000000001,
+        "segment_topk_overlap_vs_exact": 0.9984000000000001,
+        "segment_overlap_vs_python": 1.0,
+        "ranked_matches_python_count": 25,
+        "candidate_count_matches_python_count": 25,
+        "ranked_set_matches_python_count": 25,
+        "python_ms": 1.1105699045583606,
+        "segment_ms": 1.1809549294412136,
+        "exact_ms": 63.33785831928253,
+        "qrels_recall@100": 0.9438412698412698,
+        "qrels_ndcg@10": 0.6826811909113666
+      },
+      "queries": [
+        {
+          "query": "beir_fiqa_1",
+          "exact_ms": 61.58962496556342,
+          "python_ms": 1.6655840445309877,
+          "segment_ms": 1.4194590039551258,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 0.5933570872124875
+          }
+        },
+        {
+          "query": "beir_fiqa_2",
+          "exact_ms": 62.700833077542484,
+          "python_ms": 1.191916991956532,
+          "segment_ms": 1.0170830646529794,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 0.6131471927654584
+          }
+        },
+        {
+          "query": "beir_fiqa_3",
+          "exact_ms": 62.031792011111975,
+          "python_ms": 0.9459999855607748,
+          "segment_ms": 1.0259579867124557,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 0.45560514958746035
+          }
+        },
+        {
+          "query": "beir_fiqa_4",
+          "exact_ms": 60.478499974124134,
+          "python_ms": 1.0114999022334814,
+          "segment_ms": 1.0758329881355166,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 0.99,
+          "segment_topk_overlap_vs_exact": 0.99,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 0.5
+          }
+        },
+        {
+          "query": "beir_fiqa_5",
+          "exact_ms": 63.3018339285627,
+          "python_ms": 1.4219169970601797,
+          "segment_ms": 1.1030000168830156,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 0.98,
+          "segment_topk_overlap_vs_exact": 0.98,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 1.0
+          }
+        },
+        {
+          "query": "beir_fiqa_6",
+          "exact_ms": 62.117708032019436,
+          "python_ms": 1.0357080027461052,
+          "segment_ms": 1.1046250583603978,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 0.8571428571428571,
+            "ndcg@10": 0.3543334123470583
+          }
+        },
+        {
+          "query": "beir_fiqa_7",
+          "exact_ms": 60.38770801387727,
+          "python_ms": 1.3991669984534383,
+          "segment_ms": 1.269125030376017,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 1.0
+          }
+        },
+        {
+          "query": "beir_fiqa_8",
+          "exact_ms": 63.990124966949224,
+          "python_ms": 1.025417004711926,
+          "segment_ms": 1.0925419628620148,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 1.0
+          }
+        },
+        {
+          "query": "beir_fiqa_9",
+          "exact_ms": 61.278667068108916,
+          "python_ms": 0.9788329480215907,
+          "segment_ms": 1.3224580325186253,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 0.9469024295259745
+          }
+        },
+        {
+          "query": "beir_fiqa_10",
+          "exact_ms": 64.20654198154807,
+          "python_ms": 1.0189999593421817,
+          "segment_ms": 1.304541015997529,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 0.99,
+          "segment_topk_overlap_vs_exact": 0.99,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 1.0
+          }
+        },
+        {
+          "query": "beir_fiqa_11",
+          "exact_ms": 64.92508295923471,
+          "python_ms": 1.2119170278310776,
+          "segment_ms": 1.2410409981384873,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 1.0
+          }
+        },
+        {
+          "query": "beir_fiqa_12",
+          "exact_ms": 64.780667074956,
+          "python_ms": 1.0790829546749592,
+          "segment_ms": 1.1624160688370466,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 0.5,
+            "ndcg@10": 0.6131471927654584
+          }
+        },
+        {
+          "query": "beir_fiqa_13",
+          "exact_ms": 66.14620797336102,
+          "python_ms": 1.0240410920232534,
+          "segment_ms": 1.0642079869285226,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 0.6508205185601091
+          }
+        },
+        {
+          "query": "beir_fiqa_14",
+          "exact_ms": 62.5208750134334,
+          "python_ms": 1.0749170323833823,
+          "segment_ms": 1.1188749922439456,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 0.0
+          }
+        },
+        {
+          "query": "beir_fiqa_15",
+          "exact_ms": 61.85579195152968,
+          "python_ms": 1.0314160026609898,
+          "segment_ms": 1.2474580435082316,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 0.8888888888888888,
+            "ndcg@10": 0.7641675933748661
+          }
+        },
+        {
+          "query": "beir_fiqa_16",
+          "exact_ms": 65.52870897576213,
+          "python_ms": 1.271790941245854,
+          "segment_ms": 1.0862919734790921,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 1.0
+          }
+        },
+        {
+          "query": "beir_fiqa_17",
+          "exact_ms": 64.602707978338,
+          "python_ms": 1.0270839557051659,
+          "segment_ms": 1.44529202952981,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 0.6,
+            "ndcg@10": 0.1208113026994942
+          }
+        },
+        {
+          "query": "beir_fiqa_18",
+          "exact_ms": 63.02383402362466,
+          "python_ms": 1.0324160102754831,
+          "segment_ms": 1.105459057725966,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 0.0
+          }
+        },
+        {
+          "query": "beir_fiqa_19",
+          "exact_ms": 63.5637080995366,
+          "python_ms": 1.0336249833926558,
+          "segment_ms": 1.4081660192459822,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 1.0
+          }
+        },
+        {
+          "query": "beir_fiqa_20",
+          "exact_ms": 66.26883300486952,
+          "python_ms": 0.975040951743722,
+          "segment_ms": 1.1472499463707209,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 1.0
+          }
+        },
+        {
+          "query": "beir_fiqa_21",
+          "exact_ms": 61.49466591887176,
+          "python_ms": 0.9945000056177378,
+          "segment_ms": 1.2415829114615917,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 0.5415879285615246
+          }
+        },
+        {
+          "query": "beir_fiqa_22",
+          "exact_ms": 60.46095793135464,
+          "python_ms": 0.9139579487964511,
+          "segment_ms": 1.04975001886487,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 0.75,
+            "ndcg@10": 0.612119969720292
+          }
+        },
+        {
+          "query": "beir_fiqa_23",
+          "exact_ms": 62.99341702833772,
+          "python_ms": 1.0557499481365085,
+          "segment_ms": 1.1281250044703484,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 1.0
+          }
+        },
+        {
+          "query": "beir_fiqa_24",
+          "exact_ms": 71.3661250192672,
+          "python_ms": 1.142249908298254,
+          "segment_ms": 1.1377499904483557,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 1.0
+          }
+        },
+        {
+          "query": "beir_fiqa_25",
+          "exact_ms": 61.831541010178626,
+          "python_ms": 1.2014160165563226,
+          "segment_ms": 1.2055840343236923,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 0.3010299956639812
+          }
+        }
+      ]
+    },
+    "scidocs": {
+      "dataset": "scidocs",
+      "model": "snowflake-256",
+      "summary": {
+        "documents": 2000,
+        "queries": 25,
+        "segment_bytes": 850356,
+        "segment_bytes_per_doc": 425.178,
+        "build_ms": 63.88883292675018,
+        "open_ms": 50.71270791813731,
+        "edge_count": 66855,
+        "edges_per_doc": 33.4275,
+        "python_candidate_count": 500.0,
+        "segment_candidate_count": 500.0,
+        "python_topk_overlap_vs_exact": 0.9995999999999999,
+        "segment_topk_overlap_vs_exact": 0.9995999999999999,
+        "segment_overlap_vs_python": 1.0,
+        "ranked_matches_python_count": 25,
+        "candidate_count_matches_python_count": 25,
+        "ranked_set_matches_python_count": 25,
+        "python_ms": 1.1207017162814736,
+        "segment_ms": 1.2133099231868982,
+        "exact_ms": 69.78722175583243,
+        "qrels_recall@100": 0.628,
+        "qrels_ndcg@10": 0.3752192487637266
+      },
+      "queries": [
+        {
+          "query": "beir_scidocs_1",
+          "exact_ms": 86.74441697075963,
+          "python_ms": 1.0849160607904196,
+          "segment_ms": 1.4893329935148358,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 0.2,
+            "ndcg@10": 0.3391602052736161
+          }
+        },
+        {
+          "query": "beir_scidocs_2",
+          "exact_ms": 68.32445901818573,
+          "python_ms": 1.1024170089513063,
+          "segment_ms": 1.1971249477937818,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 0.6,
+            "ndcg@10": 0.21398626473452756
+          }
+        },
+        {
+          "query": "beir_scidocs_3",
+          "exact_ms": 70.56391704827547,
+          "python_ms": 1.1469590244814754,
+          "segment_ms": 1.1667499784380198,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 0.5,
+            "ndcg@10": 0.0
+          }
+        },
+        {
+          "query": "beir_scidocs_4",
+          "exact_ms": 71.14733289927244,
+          "python_ms": 1.0191249893978238,
+          "segment_ms": 1.10204191878438,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 0.2,
+            "ndcg@10": 0.3391602052736161
+          }
+        },
+        {
+          "query": "beir_scidocs_5",
+          "exact_ms": 67.88429105654359,
+          "python_ms": 1.3521669898182154,
+          "segment_ms": 1.3734160456806421,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 0.7668091220635322
+          }
+        },
+        {
+          "query": "beir_scidocs_6",
+          "exact_ms": 68.04933305829763,
+          "python_ms": 1.09570799395442,
+          "segment_ms": 1.0871250415220857,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 0.8,
+            "ndcg@10": 0.8051628502199797
+          }
+        },
+        {
+          "query": "beir_scidocs_7",
+          "exact_ms": 66.38291699346155,
+          "python_ms": 1.0140839731320739,
+          "segment_ms": 1.117624924518168,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 0.6,
+            "ndcg@10": 0.23819820987960558
+          }
+        },
+        {
+          "query": "beir_scidocs_8",
+          "exact_ms": 68.03641701117158,
+          "python_ms": 1.1495000217109919,
+          "segment_ms": 1.2691670563071966,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 0.6174310718287019
+          }
+        },
+        {
+          "query": "beir_scidocs_9",
+          "exact_ms": 71.856833063066,
+          "python_ms": 1.0625000577419996,
+          "segment_ms": 1.145250047557056,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 0.8,
+            "ndcg@10": 0.5043776700708298
+          }
+        },
+        {
+          "query": "beir_scidocs_10",
+          "exact_ms": 66.7999170254916,
+          "python_ms": 1.0733749950304627,
+          "segment_ms": 1.1308329412713647,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 0.6,
+            "ndcg@10": 0.13120507751234178
+          }
+        },
+        {
+          "query": "beir_scidocs_11",
+          "exact_ms": 66.50908396113664,
+          "python_ms": 1.0292920051142573,
+          "segment_ms": 1.12829206045717,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 0.6,
+            "ndcg@10": 0.6992148198508501
+          }
+        },
+        {
+          "query": "beir_scidocs_12",
+          "exact_ms": 70.2532499562949,
+          "python_ms": 1.4233329566195607,
+          "segment_ms": 1.4120000414550304,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 0.2,
+            "ndcg@10": 0.3391602052736161
+          }
+        },
+        {
+          "query": "beir_scidocs_13",
+          "exact_ms": 69.07412502914667,
+          "python_ms": 1.0573749896138906,
+          "segment_ms": 1.1372920125722885,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 0.7198329954996533
+          }
+        },
+        {
+          "query": "beir_scidocs_14",
+          "exact_ms": 68.30904202070087,
+          "python_ms": 1.1839170474559069,
+          "segment_ms": 1.166915986686945,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 0.5585075862632192
+          }
+        },
+        {
+          "query": "beir_scidocs_15",
+          "exact_ms": 73.07316595688462,
+          "python_ms": 1.104291994124651,
+          "segment_ms": 1.1581670260056853,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 0.6,
+            "ndcg@10": 0.4371994911049732
+          }
+        },
+        {
+          "query": "beir_scidocs_16",
+          "exact_ms": 65.79845899250358,
+          "python_ms": 1.0038330219686031,
+          "segment_ms": 1.0853749699890614,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 0.8,
+            "ndcg@10": 0.10699313236726378
+          }
+        },
+        {
+          "query": "beir_scidocs_17",
+          "exact_ms": 68.05837503634393,
+          "python_ms": 0.9345420403406024,
+          "segment_ms": 1.1138750705868006,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 0.8,
+            "ndcg@10": 0.5296347172140421
+          }
+        },
+        {
+          "query": "beir_scidocs_18",
+          "exact_ms": 67.76062492281199,
+          "python_ms": 1.0750408982858062,
+          "segment_ms": 1.163374981842935,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 0.6,
+            "ndcg@10": 0.3391602052736161
+          }
+        },
+        {
+          "query": "beir_scidocs_19",
+          "exact_ms": 70.36491704639047,
+          "python_ms": 1.368583063594997,
+          "segment_ms": 1.2310839956626296,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 0.99,
+          "segment_topk_overlap_vs_exact": 0.99,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 0.5681000400692752
+          }
+        },
+        {
+          "query": "beir_scidocs_20",
+          "exact_ms": 75.7518329191953,
+          "python_ms": 0.9519169107079506,
+          "segment_ms": 0.9893330279737711,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 0.5922216874835863
+          }
+        },
+        {
+          "query": "beir_scidocs_21",
+          "exact_ms": 70.37458405829966,
+          "python_ms": 1.0624999413266778,
+          "segment_ms": 1.4054999919608235,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 0.2,
+            "ndcg@10": 0.0
+          }
+        },
+        {
+          "query": "beir_scidocs_22",
+          "exact_ms": 69.23716596793383,
+          "python_ms": 1.1284169740974903,
+          "segment_ms": 1.1599160498008132,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 0.4,
+            "ndcg@10": 0.21398626473452756
+          }
+        },
+        {
+          "query": "beir_scidocs_23",
+          "exact_ms": 66.04416691698134,
+          "python_ms": 1.2145830551162362,
+          "segment_ms": 1.1809580028057098,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 0.2,
+            "ndcg@10": 0.0
+          }
+        },
+        {
+          "query": "beir_scidocs_24",
+          "exact_ms": 70.22279198281467,
+          "python_ms": 1.296916976571083,
+          "segment_ms": 1.367082935757935,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 0.8,
+            "ndcg@10": 0.32097939710179135
+          }
+        },
+        {
+          "query": "beir_scidocs_25",
+          "exact_ms": 68.05912498384714,
+          "python_ms": 1.0822499170899391,
+          "segment_ms": 1.5549160307273269,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 0.2,
+            "ndcg@10": 0.0
+          }
+        }
+      ]
+    },
+    "quora": {
+      "dataset": "quora",
+      "model": "snowflake-256",
+      "summary": {
+        "documents": 2000,
+        "queries": 25,
+        "segment_bytes": 727236,
+        "segment_bytes_per_doc": 363.618,
+        "build_ms": 56.64166598580778,
+        "open_ms": 37.98108303453773,
+        "edge_count": 56595,
+        "edges_per_doc": 28.2975,
+        "python_candidate_count": 500.0,
+        "segment_candidate_count": 500.0,
+        "python_topk_overlap_vs_exact": 0.9952,
+        "segment_topk_overlap_vs_exact": 0.9952,
+        "segment_overlap_vs_python": 1.0,
+        "ranked_matches_python_count": 25,
+        "candidate_count_matches_python_count": 25,
+        "ranked_set_matches_python_count": 25,
+        "python_ms": 1.0498749185353518,
+        "segment_ms": 1.100781774148345,
+        "exact_ms": 44.50783676933497,
+        "qrels_recall@100": 1.0,
+        "qrels_ndcg@10": 0.9590609599974969
+      },
+      "queries": [
+        {
+          "query": "beir_quora_1",
+          "exact_ms": 44.455124996602535,
+          "python_ms": 1.0649170726537704,
+          "segment_ms": 1.1181250447407365,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 0.9469024295259745
+          }
+        },
+        {
+          "query": "beir_quora_2",
+          "exact_ms": 42.435791925527155,
+          "python_ms": 0.9733750484883785,
+          "segment_ms": 1.0519999777898192,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 0.99,
+          "segment_topk_overlap_vs_exact": 0.99,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 0.6651992357924432
+          }
+        },
+        {
+          "query": "beir_quora_3",
+          "exact_ms": 44.33612490538508,
+          "python_ms": 0.9804581059142947,
+          "segment_ms": 1.0737500851973891,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 1.0
+          }
+        },
+        {
+          "query": "beir_quora_4",
+          "exact_ms": 46.47045803721994,
+          "python_ms": 1.03770790155977,
+          "segment_ms": 1.1465830029919744,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 1.0
+          }
+        },
+        {
+          "query": "beir_quora_5",
+          "exact_ms": 44.099625083617866,
+          "python_ms": 1.338458969257772,
+          "segment_ms": 1.0415830183774233,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 1.0
+          }
+        },
+        {
+          "query": "beir_quora_6",
+          "exact_ms": 43.8442500308156,
+          "python_ms": 0.9228329872712493,
+          "segment_ms": 1.0027500102296472,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 0.99,
+          "segment_topk_overlap_vs_exact": 0.99,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 1.0
+          }
+        },
+        {
+          "query": "beir_quora_7",
+          "exact_ms": 44.94029202032834,
+          "python_ms": 0.9796660160645843,
+          "segment_ms": 1.0283340234309435,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 0.98,
+          "segment_topk_overlap_vs_exact": 0.98,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 1.0
+          }
+        },
+        {
+          "query": "beir_quora_8",
+          "exact_ms": 44.36316608916968,
+          "python_ms": 1.0335419792681932,
+          "segment_ms": 1.1176250409334898,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 0.99,
+          "segment_topk_overlap_vs_exact": 0.99,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 1.0
+          }
+        },
+        {
+          "query": "beir_quora_9",
+          "exact_ms": 44.64883299078792,
+          "python_ms": 1.5157499583438039,
+          "segment_ms": 1.1675830464810133,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 0.99,
+          "segment_topk_overlap_vs_exact": 0.99,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 1.0
+          }
+        },
+        {
+          "query": "beir_quora_10",
+          "exact_ms": 45.23354198317975,
+          "python_ms": 0.8952909847721457,
+          "segment_ms": 1.264957943931222,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 1.0
+          }
+        },
+        {
+          "query": "beir_quora_11",
+          "exact_ms": 44.27616705652326,
+          "python_ms": 1.1760410852730274,
+          "segment_ms": 1.1037919903174043,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 0.43067655807339306
+          }
+        },
+        {
+          "query": "beir_quora_12",
+          "exact_ms": 45.07804207969457,
+          "python_ms": 1.323707983829081,
+          "segment_ms": 0.9879170684143901,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 1.0
+          }
+        },
+        {
+          "query": "beir_quora_13",
+          "exact_ms": 44.904750073328614,
+          "python_ms": 1.0075829923152924,
+          "segment_ms": 1.4465830754488707,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 1.0
+          }
+        },
+        {
+          "query": "beir_quora_14",
+          "exact_ms": 45.35408294759691,
+          "python_ms": 1.0027919197455049,
+          "segment_ms": 0.9814590448513627,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 0.98,
+          "segment_topk_overlap_vs_exact": 0.98,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 1.0
+          }
+        },
+        {
+          "query": "beir_quora_15",
+          "exact_ms": 42.33104200102389,
+          "python_ms": 0.9330000029876828,
+          "segment_ms": 1.0330419754609466,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 1.0
+          }
+        },
+        {
+          "query": "beir_quora_16",
+          "exact_ms": 44.35729200486094,
+          "python_ms": 0.9621670469641685,
+          "segment_ms": 1.0448750108480453,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 1.0
+          }
+        },
+        {
+          "query": "beir_quora_17",
+          "exact_ms": 45.41383404284716,
+          "python_ms": 1.0326659539714456,
+          "segment_ms": 1.1632089735940099,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 1.0
+          }
+        },
+        {
+          "query": "beir_quora_18",
+          "exact_ms": 45.46366701833904,
+          "python_ms": 1.4187090564519167,
+          "segment_ms": 1.0804999619722366,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 0.933745776545611
+          }
+        },
+        {
+          "query": "beir_quora_19",
+          "exact_ms": 44.40050001721829,
+          "python_ms": 1.0288329795002937,
+          "segment_ms": 1.1041669640690088,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 1.0
+          }
+        },
+        {
+          "query": "beir_quora_20",
+          "exact_ms": 44.47208403144032,
+          "python_ms": 0.9286249987781048,
+          "segment_ms": 1.4669171068817377,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 0.99,
+          "segment_topk_overlap_vs_exact": 0.99,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 1.0
+          }
+        },
+        {
+          "query": "beir_quora_21",
+          "exact_ms": 44.03074993751943,
+          "python_ms": 0.8937920210883021,
+          "segment_ms": 0.9746249997988343,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 1.0
+          }
+        },
+        {
+          "query": "beir_quora_22",
+          "exact_ms": 43.1269999826327,
+          "python_ms": 0.9214170277118683,
+          "segment_ms": 0.9382499847561121,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 0.99,
+          "segment_topk_overlap_vs_exact": 0.99,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 1.0
+          }
+        },
+        {
+          "query": "beir_quora_23",
+          "exact_ms": 43.36633300408721,
+          "python_ms": 0.9052499663084745,
+          "segment_ms": 0.9915829868987203,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 1.0
+          }
+        },
+        {
+          "query": "beir_quora_24",
+          "exact_ms": 45.238499995321035,
+          "python_ms": 0.9608329273760319,
+          "segment_ms": 1.095250016078353,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 1.0,
+          "segment_topk_overlap_vs_exact": 1.0,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 1.0
+          }
+        },
+        {
+          "query": "beir_quora_25",
+          "exact_ms": 46.05466697830707,
+          "python_ms": 1.009457977488637,
+          "segment_ms": 1.0940840002149343,
+          "python_candidate_count": 500,
+          "segment_candidate_count": 500,
+          "python_topk_overlap_vs_exact": 0.98,
+          "segment_topk_overlap_vs_exact": 0.98,
+          "segment_overlap_vs_python": 1.0,
+          "segment_ranked_matches_python": true,
+          "segment_candidate_count_matches_python": true,
+          "segment_ranked_set_matches_python": true,
+          "qrels": {
+            "recall@100": 1.0,
+            "ndcg@10": 1.0
+          }
+        }
+      ]
+    }
+  }
+}
