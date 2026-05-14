@@ -395,6 +395,7 @@ sae-full-beir-shared-teacher-training-report.md
 sae-full15-gap-adaptive-gate-report.md
 sae-full15-candidate-budget-training-report.md
 sae-full15-candidate-budget-physical-cost-report.md
+sae-full15-bm25-sae-candidate-union-report.md
 ```
 
 Status by milestone:
@@ -410,6 +411,7 @@ Status by milestone:
 | T7: Adaptive Student Weight Gate | Diagnostic only | per-query oracle is strong, but LODO threshold/learned gates do not beat fixed `student_w0p5` enough |
 | T8: Candidate-Budget Training | New frontier | budget16 loss `0.04` improves all four main metrics over dense-pair baseline |
 | T9: Physical Candidate Cost | Promising SAE-only baseline | `d16_p128` preserves near-exact SAE quality with about 969 candidates/query |
+| T10: BM25+SAE Candidate Union | New physical frontier | `d8_p128_bm25200` matches exact BM25+SAE with about 739 candidates/query |
 
 Decision:
 
@@ -490,6 +492,21 @@ unified sparse ranking. The result is still important: the trained query atoms
 can preserve near-exact SAE quality while opening a bounded candidate set.
 The next engineering question is whether BM25 token postings fill the residual
 misses without expanding candidate cost too much.
+
+BM25+SAE candidate union follow-up:
+
+| Config | Recall@100 | MRR@20 | NDCG@10 | MAP@100 | Candidates | SAE Postings |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Exact BM25+SAE | 0.8324 | 0.8291 | 0.7225 | 0.6913 | all docs | all postings |
+| `d8_p128_bm25200` | 0.8325 | 0.8291 | 0.7223 | 0.6913 | 739.1 | 781.7 |
+| `d16_p128_bm25100` | 0.8321 | 0.8291 | 0.7223 | 0.6910 | 1011.8 | 1443.7 |
+| `d8_p64_bm25200` | 0.8275 | 0.8291 | 0.7225 | 0.6909 | 531.7 | 454.4 |
+
+This is the first result that makes the unified physical engine direction more
+concrete. BM25 token candidates fill SAE-only misses, so the SAE side can use a
+smaller atom/posting budget without losing the exact BM25+SAE quality surface.
+The next implementation target should port this union path to the native
+payload simulator and read-only PostgreSQL generation.
 
 ### T1: Teacher Dataset Builder
 
