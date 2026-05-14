@@ -63,6 +63,15 @@ class RetrievalPair:
     negative_text: str
 
 
+@dataclass(frozen=True)
+class ListwiseTeacherExample:
+    query_id: str
+    query_text: str
+    doc_ids: list[str]
+    doc_texts: list[str]
+    target_scores: list[float]
+
+
 def text_features(text: str, mode: str) -> list[str]:
     tokens = tokenize(text)
     if mode == 'token':
@@ -201,6 +210,78 @@ class RetrievalPairCollator:
         }
 
 
+class ListwiseTeacherDataset(Dataset[ListwiseTeacherExample]):
+    def __init__(
+        self,
+        examples: Sequence[ListwiseTeacherExample],
+        *,
+        vocab: dict[str, int],
+        max_tokens: int,
+        feature_mode: str,
+    ):
+        self.examples = list(examples)
+        self.encoder = TextAtomDataset(
+            [],
+            vocab=vocab,
+            max_tokens=max_tokens,
+            feature_mode=feature_mode,
+        )
+
+    def __len__(self) -> int:
+        return len(self.examples)
+
+    def __getitem__(self, index: int) -> ListwiseTeacherExample:
+        return self.examples[index]
+
+    def token_ids(self, text: str) -> list[int]:
+        return self.encoder.token_ids(text)
+
+
+class ListwiseTeacherCollator:
+    def __init__(self, dataset: ListwiseTeacherDataset):
+        self.dataset = dataset
+
+    def __call__(
+        self,
+        rows: Sequence[ListwiseTeacherExample],
+    ) -> dict[str, Any]:
+        query_tokens = padded_tokens(
+            [self.dataset.token_ids(row.query_text) for row in rows]
+        )
+        doc_token_rows: list[list[int]] = []
+        candidate_mask_rows: list[list[bool]] = []
+        target_rows: list[list[float]] = []
+        doc_id_rows: list[list[str]] = []
+        max_candidates = max(len(row.doc_texts) for row in rows)
+
+        for row in rows:
+            doc_id_rows.append(row.doc_ids)
+            for text in row.doc_texts:
+                doc_token_rows.append(self.dataset.token_ids(text))
+            pad_count = max_candidates - len(row.doc_texts)
+            for _index in range(pad_count):
+                doc_token_rows.append([0])
+            candidate_mask_rows.append(
+                [True] * len(row.doc_texts) + [False] * pad_count
+            )
+            target_rows.append(
+                row.target_scores + [float('-inf')] * pad_count
+            )
+
+        return {
+            'query_ids': [row.query_id for row in rows],
+            'doc_ids': doc_id_rows,
+            'query_tokens': query_tokens,
+            'doc_tokens': padded_tokens(doc_token_rows),
+            'candidate_mask': torch.tensor(
+                candidate_mask_rows,
+                dtype=torch.bool,
+            ),
+            'target_scores': torch.tensor(target_rows, dtype=torch.float32),
+            'candidate_count': max_candidates,
+        }
+
+
 class TextAtomEncoder(nn.Module):
     def __init__(
         self,
@@ -306,6 +387,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--dense-teacher-pairs-per-query', type=int, default=0)
     parser.add_argument('--dense-teacher-positive-k', type=int, default=10)
     parser.add_argument('--dense-teacher-negative-k', type=int, default=100)
+    parser.add_argument('--listwise-teacher-loss-weight', type=float, default=0.0)
+    parser.add_argument('--listwise-teacher-positive-k', type=int, default=10)
+    parser.add_argument('--listwise-teacher-negative-k', type=int, default=20)
+    parser.add_argument('--listwise-teacher-batch-size', type=int, default=16)
+    parser.add_argument('--listwise-teacher-temperature', type=float, default=0.1)
+    parser.add_argument('--listwise-teacher-negative-margin', type=float, default=1.0)
     parser.add_argument('--fanout-loss-weight', type=float, default=0.0)
     parser.add_argument('--value-scale', type=float, default=1.0)
     parser.add_argument('--score-mode', default='normalized_idf_dot')
@@ -610,10 +697,82 @@ def build_dense_teacher_pairs(
     return pairs
 
 
+def build_listwise_teacher_examples(
+    *,
+    documents: Sequence[EmbeddingRecord],
+    queries: Sequence[EmbeddingRecord],
+    quality_qrels: dict[str, dict[str, float]],
+    positive_k: int,
+    negative_k: int,
+    negative_margin: float,
+) -> list[ListwiseTeacherExample]:
+    if positive_k <= 0:
+        return []
+
+    doc_by_id = {record.record_id: record for record in documents}
+    dense = dense_rankings(
+        documents,
+        queries,
+        top_k=max(positive_k, 1),
+    )
+    bm25 = bm25_rankings(
+        documents,
+        queries,
+        top_k=max(negative_k, 1),
+    )
+    examples: list[ListwiseTeacherExample] = []
+
+    for query in queries:
+        query_id = query.record_id
+        dense_rows = [
+            (doc_id, float(score))
+            for doc_id, score in dense.get(query_id, [])[:positive_k]
+            if doc_id in doc_by_id
+        ]
+        if not dense_rows:
+            continue
+
+        relevant = {
+            doc_id
+            for doc_id, score in quality_qrels.get(query_id, {}).items()
+            if score > 0.0 and doc_id in doc_by_id
+        }
+        positive_ids = {doc_id for doc_id, _score in dense_rows}
+        negative_rows = [
+            (doc_id, min(score for _doc_id, score in dense_rows) - negative_margin)
+            for doc_id, _score in bm25.get(query_id, [])[:negative_k]
+            if doc_id not in positive_ids
+            and doc_id not in relevant
+            and doc_id in doc_by_id
+        ]
+        candidate_rows = dense_rows + negative_rows
+        if len(candidate_rows) < 2:
+            continue
+
+        examples.append(
+            ListwiseTeacherExample(
+                query_id=query_id,
+                query_text=query.text,
+                doc_ids=[doc_id for doc_id, _score in candidate_rows],
+                doc_texts=[
+                    doc_by_id[doc_id].text
+                    for doc_id, _score in candidate_rows
+                ],
+                target_scores=[
+                    float(score)
+                    for _doc_id, score in candidate_rows
+                ],
+            )
+        )
+
+    return examples
+
+
 def train_model(
     *,
     examples: Sequence[TextAtomExample],
     retrieval_pairs: Sequence[RetrievalPair],
+    listwise_examples: Sequence[ListwiseTeacherExample],
     vocab: dict[str, int],
     args: argparse.Namespace,
     output_dir: Path,
@@ -652,6 +811,20 @@ def train_model(
         latent_dims=args.latent_dims,
         value_scale=args.value_scale,
     ).to(device)
+    listwise_loader = None
+    if listwise_examples and args.listwise_teacher_loss_weight > 0.0:
+        listwise_dataset = ListwiseTeacherDataset(
+            listwise_examples,
+            vocab=vocab,
+            max_tokens=args.max_tokens,
+            feature_mode=args.feature_mode,
+        )
+        listwise_loader = DataLoader(
+            listwise_dataset,
+            batch_size=args.listwise_teacher_batch_size,
+            shuffle=True,
+            collate_fn=ListwiseTeacherCollator(listwise_dataset),
+        )
     optimizer = torch.optim.AdamW(
         model.parameters(),
         lr=args.learning_rate,
@@ -677,6 +850,7 @@ def train_model(
         value_losses: list[float] = []
         fanout_losses: list[float] = []
         retrieval_losses: list[float] = []
+        listwise_losses: list[float] = []
         model.train()
         for batch in loader:
             token_ids = batch['token_ids'].to(device)
@@ -756,6 +930,60 @@ def train_model(
                 optimizer.step()
                 retrieval_losses.append(float(retrieval_loss.detach().cpu()))
 
+        if listwise_loader is not None:
+            for batch in listwise_loader:
+                query_tokens = batch['query_tokens'].to(device)
+                doc_tokens = batch['doc_tokens'].to(device)
+                candidate_mask = batch['candidate_mask'].to(device)
+                target_scores = batch['target_scores'].to(device)
+                batch_size = int(query_tokens.shape[0])
+                candidate_count = int(batch['candidate_count'])
+                query_kind = torch.ones(
+                    batch_size,
+                    dtype=torch.long,
+                    device=device,
+                )
+                doc_kind = torch.zeros(
+                    int(doc_tokens.shape[0]),
+                    dtype=torch.long,
+                    device=device,
+                )
+
+                optimizer.zero_grad(set_to_none=True)
+                query_atoms = model.soft_atoms(query_tokens, query_kind)
+                doc_atoms = model.soft_atoms(doc_tokens, doc_kind)
+                doc_atoms = doc_atoms.reshape(
+                    batch_size,
+                    candidate_count,
+                    args.latent_dims,
+                )
+                predicted = torch.sum(
+                    query_atoms.unsqueeze(1) * doc_atoms,
+                    dim=2,
+                )
+                predicted = predicted.masked_fill(~candidate_mask, -1.0e9)
+                target_logits = (
+                    target_scores
+                    / max(args.listwise_teacher_temperature, 1.0e-6)
+                )
+                target_logits = target_logits.masked_fill(
+                    ~candidate_mask,
+                    -1.0e9,
+                )
+                target_probs = torch.softmax(target_logits, dim=1)
+                log_probs = torch.nn.functional.log_softmax(
+                    predicted,
+                    dim=1,
+                )
+                listwise_loss = -torch.sum(
+                    target_probs * log_probs,
+                    dim=1,
+                ).mean()
+                loss = args.listwise_teacher_loss_weight * listwise_loss
+                loss.backward()
+                optimizer.step()
+                listwise_losses.append(float(listwise_loss.detach().cpu()))
+
         epoch_rows.append(
             {
                 'epoch': float(epoch + 1),
@@ -768,6 +996,11 @@ def train_model(
                     if retrieval_losses
                     else 0.0
                 ),
+                'listwise_loss': (
+                    statistics.fmean(listwise_losses)
+                    if listwise_losses
+                    else 0.0
+                ),
             }
         )
         print(
@@ -777,13 +1010,15 @@ def train_model(
             f'support={epoch_rows[-1]["support_loss"]:.6f} '
             f'value={epoch_rows[-1]["value_loss"]:.6f} '
             f'fanout={epoch_rows[-1]["fanout_loss"]:.6f} '
-            f'retrieval={epoch_rows[-1]["retrieval_loss"]:.6f}',
+            f'retrieval={epoch_rows[-1]["retrieval_loss"]:.6f} '
+            f'listwise={epoch_rows[-1]["listwise_loss"]:.6f}',
             flush=True,
         )
 
     metrics = {
         'elapsed_seconds': time.perf_counter() - started,
         'retrieval_pairs': len(retrieval_pairs),
+        'listwise_examples': len(listwise_examples),
         'epochs': epoch_rows,
         'final_loss': epoch_rows[-1]['loss'] if epoch_rows else None,
     }
@@ -1138,6 +1373,7 @@ def main() -> int:
     train_datasets = args.train_datasets or args.datasets
     all_examples: list[TextAtomExample] = []
     all_retrieval_pairs: list[RetrievalPair] = []
+    all_listwise_examples: list[ListwiseTeacherExample] = []
     for dataset in train_datasets:
         dataset_dir = args.data_root / dataset
         teacher_dir = dataset_dir / args.teacher_run
@@ -1176,6 +1412,17 @@ def main() -> int:
                     seed=args.seed,
                 )
             )
+        if args.listwise_teacher_loss_weight > 0.0:
+            all_listwise_examples.extend(
+                build_listwise_teacher_examples(
+                    documents=documents,
+                    queries=queries,
+                    quality_qrels=quality_qrels,
+                    positive_k=args.listwise_teacher_positive_k,
+                    negative_k=args.listwise_teacher_negative_k,
+                    negative_margin=args.listwise_teacher_negative_margin,
+                )
+            )
 
     vocab = build_vocab(
         all_examples,
@@ -1186,6 +1433,7 @@ def main() -> int:
     model, training_metrics = train_model(
         examples=all_examples,
         retrieval_pairs=all_retrieval_pairs,
+        listwise_examples=all_listwise_examples,
         vocab=vocab,
         args=args,
         output_dir=args.output_dir,
@@ -1230,6 +1478,14 @@ def main() -> int:
             'dense_teacher_pairs_per_query': args.dense_teacher_pairs_per_query,
             'dense_teacher_positive_k': args.dense_teacher_positive_k,
             'dense_teacher_negative_k': args.dense_teacher_negative_k,
+            'listwise_teacher_loss_weight': args.listwise_teacher_loss_weight,
+            'listwise_teacher_positive_k': args.listwise_teacher_positive_k,
+            'listwise_teacher_negative_k': args.listwise_teacher_negative_k,
+            'listwise_teacher_batch_size': args.listwise_teacher_batch_size,
+            'listwise_teacher_temperature': args.listwise_teacher_temperature,
+            'listwise_teacher_negative_margin': (
+                args.listwise_teacher_negative_margin
+            ),
             'fanout_loss_weight': args.fanout_loss_weight,
             'value_scale': args.value_scale,
             'score_mode': args.score_mode,

@@ -461,6 +461,19 @@ This improves first-page ranking in-domain, but it does not solve cross-domain
 coverage by itself. The next dense-teacher step should be listwise
 distribution matching over teacher top-k lists.
 
+First listwise implementation status:
+
+```text
+opt-in listwise dense-teacher loss implemented
+in-domain frontier not improved
+best listwise run Recall@100 0.7527, MRR@20 0.6408
+```
+
+This is a useful negative result. The next training target should move from
+static listwise distribution matching to candidate-coverage training: measure
+whether the query atom set can open the dense-teacher positives inside a fixed
+candidate budget, then optimize that coverage directly.
+
 Exit condition:
 
 - student improves over distillation-only retrieval quality;

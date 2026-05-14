@@ -474,6 +474,55 @@ query student atoms
 This should use the T1 `dense_teacher_topk.jsonl` artifacts as a listwise
 distribution, not only pairwise positive/negative samples.
 
+### 2.1 First Listwise Dense-Teacher Result
+
+Implemented an opt-in listwise teacher loss:
+
+```text
+--listwise-teacher-loss-weight
+--listwise-teacher-positive-k
+--listwise-teacher-negative-k
+--listwise-teacher-batch-size
+--listwise-teacher-temperature
+--listwise-teacher-negative-margin
+```
+
+The loss trains each query against a dense-teacher top-k candidate set plus BM25
+hard negatives. The target is a soft teacher distribution over the candidate
+set, rather than isolated pairwise positives.
+
+Runs:
+
+```text
+results/sae/text-atoms/t3-listwise-token-char/
+results/sae/text-atoms/t3-dense-listwise-token-char/
+```
+
+In-domain matrix at each run's best swept student weight:
+
+| Run | Best Weight | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `t3-retrieval-aware-token-char` | 0.750 | 0.7735 | 0.6483 | 0.5549 | 0.4539 |
+| `t3-dense-teacher-token-char` | 0.750 | 0.7611 | 0.6642 | 0.5713 | 0.4684 |
+| `t3-listwise-token-char` | 0.500 | 0.7527 | 0.6408 | 0.5473 | 0.4498 |
+| `t3-dense-listwise-token-char` | 0.500 | 0.7519 | 0.6157 | 0.5350 | 0.4371 |
+
+Status:
+
+```text
+first listwise dense-teacher attempt did not improve the frontier
+```
+
+Interpretation:
+
+- The implemented listwise loss is mechanically valid and loss decreases.
+- It does not improve the current quality frontier on the sampled matrix.
+- Pairwise dense-teacher supervision still gives better MRR/NDCG/MAP.
+- The next step should not be another static listwise-weight sweep. It should
+  change the objective toward candidate coverage: penalize missing dense top-k
+  teacher documents under a fixed candidate budget, and optimize the query atom
+  set for coverage before final score calibration.
+
 ### 3. Larger Cross-Domain Teacher Dataset
 
 Five sampled BEIR datasets are too small. The next training corpus should mix:
