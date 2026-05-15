@@ -192,6 +192,75 @@ Interpretation:
   should keep budget16 as the ranking baseline and add an explicit asymmetric
   objective or calibration term that recovers recall without giving up MRR.
 
+## Explicit Asymmetric Loss Follow-Up
+
+The next run added an opt-in asymmetric active-row loss:
+
+```text
+query atoms -> top 96
+doc atoms   -> top 128
+loss        -> positive docs must outrank dense/BM25 negatives after clipping
+```
+
+Run:
+
+```text
+results/sae/text-atoms/m22-token-lse-tokenchar-h256-asym96-five
+```
+
+Training signal:
+
+```text
+candidate_budget_loss: 2.9350 -> 1.1625
+asymmetric_active_loss: 2.9351 -> 0.8968
+```
+
+This is the first M22 run where the explicit product-shaped query/doc clipping
+objective clearly learned faster than the generic candidate-budget loss.
+
+Quality:
+
+| Run | Doc active | Query active | Best Recall@100 | Best MRR@20 | Best NDCG@10 | Best MAP@100 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| budget16 baseline | 128 | 96 | 0.7389 | 0.6626 | 0.5701 | 0.4748 |
+| asym96 loss | 128 | 96 | 0.7508 | 0.6657 | 0.5813 | 0.4790 |
+| asym96 loss | 128 | 128 | 0.7583 | 0.6728 | 0.5875 | 0.4839 |
+| asym96 loss | 192 | 96 | 0.7470 | 0.6704 | 0.5821 | 0.4796 |
+| asym96 loss | 192 | 192 | 0.7611 | 0.6746 | 0.5875 | 0.4867 |
+| Snowflake-SAE teacher | 64 | 64 | 0.7708 | 0.6610 | 0.5826 | 0.4886 |
+
+Interpretation:
+
+- The asymmetric loss fixed the main query96 problem. `doc=128/query=96`
+  improves all four metrics over the budget16 checkpoint.
+- The symmetric active128/192 rows now beat the teacher on MRR and NDCG, while
+  still trailing the teacher on Recall@100 and MAP.
+- `doc=192/query=96` gives the best low-query-fanout MRR (`0.6704`), but
+  `doc=128/query=96` is the cleaner deployment point until physical cost says
+  otherwise.
+
+## UBMX Physical-Cost Smoke
+
+The `doc=128/query=96` asym96 latents were exported to the `UBMXM001` C payload
+path with the same five-dataset, 50-query smoke shape used by earlier reports.
+
+| Run | SAE candidate dims | Recall@100 | NDCG@10 | MAP@100 | Candidates | SAE Posts | BM25 Posts | Payload MB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| current student smoke | 8 | 0.7641 | 0.5699 | 0.4659 | 710.3 | 764.2 | 1211.1 | 5.13 |
+| asym96 smoke | 8 | 0.7421 | 0.5771 | 0.4725 | 776.8 | 810.9 | 1211.1 | 6.53 |
+| asym96 smoke | 16 | 0.7445 | 0.5748 | 0.4724 | 1125.2 | 1583.3 | 1211.1 | 6.53 |
+
+Interpretation:
+
+- Exact C parity remains `1.0000`.
+- Active8 is the better physical point for the asym96 checkpoint. Active16
+  roughly doubles SAE postings but barely improves recall on this smoke.
+- Compared with the current student smoke, asym96 improves NDCG/MAP but loses
+  Recall@100 and increases payload size. This is a strong model signal, but it
+  is not yet a full physical-cost win.
+- The next training target should focus on candidate coverage under active8/96
+  traversal, not on larger traversal budgets.
+
 ## SPLADE Control
 
 The off-the-shelf SPLADE baseline remains a useful control:
@@ -226,6 +295,15 @@ for:
 doc active atoms:   128 or 192
 query active atoms: 96
 candidate-budget traversal atoms: 16, with budget32 as a recall-biased control
+```
+
+After the explicit asym96 loss, the next better target is:
+
+```text
+doc active atoms:        128
+query active atoms:      96
+candidate traversal:     8
+objective:               recover Recall@100 without losing MRR/NDCG
 ```
 
 The next engineering measurement should export M22 active-128/192 student

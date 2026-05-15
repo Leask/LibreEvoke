@@ -63,7 +63,10 @@ student atoms from 64 to 128 or 192. The first asymmetric sweep shows
 but it still needs physical sparse-cost gates before it can replace the current
 pooled text student. A budget32 follow-up improves recall slightly but hurts
 MRR/MAP, so budget16 remains the ranking baseline and budget32 is only a
-recall-biased control.
+recall-biased control. The explicit asym96 loss then improves the target
+`doc=128/query=96` row across all quality metrics, but the first UBMX physical
+smoke still trails the current student on Recall@100 while improving NDCG/MAP,
+so candidate coverage under active8 traversal is the next bottleneck.
 
 ## Paper Takeaways That Matter For This Project
 
@@ -361,8 +364,8 @@ labeled policy retrieval set.
 The immediate engineering order becomes:
 
 ```text
-1. query/document asymmetric active-budget training for token_lse atoms
-2. UBMX physical-cost export for M22 active 128/192 student latents
+1. active8 candidate-coverage training for asym96 token_lse atoms
+2. full15 repeat of the best asym96 checkpoint if active8 coverage improves
 3. larger UBMX SQL benchmark over BEIR payloads
 4. runtime-query UBMX SQL function
 5. QD-FLOPs / sparse-cost metrics in reports
