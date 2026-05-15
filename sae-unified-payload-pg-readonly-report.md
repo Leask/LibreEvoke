@@ -138,3 +138,14 @@ larger payload benchmark
 
 Mutable delta overlays and access-method integration should remain out of scope
 until the read-only runtime-query contract and larger-payload costs are stable.
+
+The model-side follow-up is now tracked separately in:
+
+```text
+sae-milestone22-sae-splade-concept-roadmap.md
+```
+
+That milestone incorporates the SAE-SPLADE paper direction: learned concept
+latents should be evaluated as a sparse output vocabulary, with TopK and
+QD-FLOPs-style cost gates, before we freeze a product-shaped query API around
+the current Snowflake-derived atom pipeline.

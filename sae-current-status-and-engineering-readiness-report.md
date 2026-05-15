@@ -383,7 +383,8 @@ read-only engineering prototype plus real workload efficiency validation.
 | M20 efficiency runner | Implemented, benchmark pass | Measure efficiency only, no quality claim |
 | M20 real workload corpus run | Pending data artifact | Dump/prepare arxiv/pubmed/commons artifacts before final efficiency claim |
 | M20b real workload quality matrix | Future | Build qrels/proxy-qrels before product quality claims |
-| M21 read-only SQL model draft | Conditional | Start after M19 and real-corpus M20 efficiency pass |
+| M21 read-only SQL model draft | Partially active | `UBMXM001` direct/by-id SQL surface exists; runtime-query atoms remain open |
+| M22 SAE-SPLADE concept vocabulary | Open | Use concept-vocabulary training and QD-FLOPs-style gates to evaluate the next model path |
 
 ## Bottom Line
 
@@ -448,3 +449,40 @@ PostgreSQL EATMH001/EATMH002 evidence-atom smoke passed
 The current M20 runner is an efficiency-only harness. It intentionally does
 not report Recall/MRR/NDCG/MAP. The real arxiv/pubmed/commons quality gate is
 still blocked until qrels or defensible proxy-qrels exist.
+
+## M21-M22 Planning Update
+
+The `UBMXM001` unified BM25+SAE payload now has a first PostgreSQL read-only
+surface:
+
+```text
+sae-unified-payload-pg-readonly-report.md
+psql_bm25s_unified_payload_query
+psql_bm25s_unified_payload_query_by_id
+```
+
+This moves M21 from blocked to partially active. The remaining SQL blocker is
+the runtime-query form: the current smoke uses query rows embedded in the
+payload, while a product-shaped path must accept query atoms emitted by an
+external encoder.
+
+The next model-side planning milestone is:
+
+```text
+sae-milestone22-sae-splade-concept-roadmap.md
+```
+
+The paper `From Tokens to Concepts: Leveraging SAE for SPLADE` supports a more
+direct concept-vocabulary route: use SAE latents as the sparse output
+vocabulary of a learned sparse retriever. The key operational changes are:
+
+- add QD-FLOPs-style and physical posting-read costs to every quality matrix;
+- build a TopK SAE-SPLADE-style control before larger model experiments;
+- compare concept atoms against the current Snowflake-SAE teacher and text
+  student atoms;
+- test larger latent vocabularies only under fanout and posting-read gates;
+- add multilingual/synonymy/polysemy diagnostics for policy and RAG workloads.
+
+This does not change the productization gate: no dense-removal claim, no stable
+API freeze, and no mutable access method until runtime-query SQL and model-side
+quality/cost evidence are both stronger.

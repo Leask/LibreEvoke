@@ -399,6 +399,8 @@ sae-full15-bm25-sae-candidate-union-report.md
 sae-full15-native-bm25-sae-union-readiness-report.md
 sae-full15-unified-native-payload-simulator-report.md
 sae-full15-unified-payload-c-readonly-report.md
+sae-unified-payload-pg-readonly-report.md
+sae-milestone22-sae-splade-concept-roadmap.md
 ```
 
 Status by milestone:
@@ -418,6 +420,8 @@ Status by milestone:
 | T11: Native/PG Union Readiness | Passed for SAE-side native counters | `d8_p128` SAE side is about 616 candidates and 1.13 ms/query in C, PG smoke about 1.01 ms/query |
 | T12: Unified Native Payload Simulator | New engineering frontier | `d8_p128_bm25200_bt64` keeps about 735 candidates/query and cuts BM25 postings to about 678/query |
 | T13: Unified Read-Only C Payload | Passed C/Python parity smoke | source-tagged BM25+SAE payload reaches 1.0 exact parity over 15 capped datasets |
+| T14: Unified PostgreSQL Payload | Passed first SQL smoke | `UBMXM001` direct bytea and by-id read-only functions pass parity, filter, TID, and diagnostics smoke |
+| T15: SAE-SPLADE Concept Encoder | New planning milestone | arXiv:2604.21511 motivates TopK concept-vocabulary training with QD-FLOPs-style sparse-cost gates |
 
 Decision:
 
@@ -572,6 +576,36 @@ postings/query. That result validated the SAE-side resident-generation
 mechanics. The new `UBMXM001` path is the more relevant integration target
 because it owns both BM25 token candidate heads and SAE atom candidate heads in
 one payload and exposes that unified path to SQL.
+
+SAE-SPLADE paper planning follow-up:
+
+```text
+sae-milestone22-sae-splade-concept-roadmap.md
+```
+
+The main planning change is that the next model-side experiment should not be
+another fusion-weight sweep. `From Tokens to Concepts: Leveraging SAE for
+SPLADE` shows a stronger route: train SAE latents as the sparse output
+vocabulary of a learned sparse retriever. For this project, the important
+translation is:
+
+```text
+token-level encoder hidden states
+-> TopK SAE concept vocabulary
+-> SPLADE-style max aggregation
+-> retrieval fine-tuning with candidate-budget / QD-FLOPs-style cost
+-> UBMX runtime query atoms
+```
+
+New training priorities:
+
+- add QD-FLOPs-style and physical posting-read metrics to the matrix;
+- build a DistilBERT paper-aligned control before trying larger encoders;
+- compare concept atoms against BM25, Snowflake-SAE teacher atoms, and current
+  text-student atoms;
+- test larger latent vocabularies only with fanout and posting-read gates;
+- add synonymy/polysemy and multilingual atom-overlap diagnostics before using
+  policy data as a quality benchmark.
 
 ### T1: Teacher Dataset Builder
 

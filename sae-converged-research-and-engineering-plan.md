@@ -1,6 +1,7 @@
 # SAE Converged Research And Engineering Plan
 
 Date: 2026-05-13
+Last updated: 2026-05-15
 
 Current canonical status report:
 
@@ -375,4 +376,64 @@ Updated milestone state:
 | M20 runner | Closed, implemented | Use it for real arxiv/pubmed/commons artifacts |
 | M20 real corpus run | Open | Dump/prepare local real workload artifacts |
 | M20b quality | Open | Build qrels/proxy-qrels before quality claims |
-| M21 SQL model | Blocked | Wait for real-corpus M20 efficiency evidence |
+| M21 SQL model | Partially unblocked | `UBMXM001` direct/by-id read-only SQL surface exists; runtime-query form still open |
+| M22 SAE-SPLADE concept vocabulary | Open | Use arXiv:2604.21511 to guide concept-encoder and sparse-cost planning |
+
+## M21-M22 Planning Update
+
+The first unified BM25+SAE PostgreSQL payload checkpoint is saved in:
+
+```text
+sae-unified-payload-pg-readonly-report.md
+scripts/test_research_sae_unified_payload_pg.py
+```
+
+Result:
+
+```text
+UBMXM001 direct bytea query: implemented
+UBMXM001 resident-table by-id query: implemented
+embedded-query parity smoke: passed
+query_filter smoke: passed
+doc_tids smoke: passed
+runtime query atoms: still open
+parsed UBMX cache: still deferred
+```
+
+This means M21 is no longer blocked at the basic SQL visibility layer. It is
+still not product-ready because the current query rows are embedded in the
+payload. The next SQL step is a runtime-query function that accepts query atom
+ids and weights from an external encoder.
+
+The next model-side milestone is saved in:
+
+```text
+sae-milestone22-sae-splade-concept-roadmap.md
+```
+
+`arXiv:2604.21511` changes the planning emphasis. It validates a direction very
+close to our target: replacing a token vocabulary with SAE-learned concept
+latents inside a learned sparse retrieval model. The most relevant lessons are:
+
+- concept latents can be treated as a sparse output vocabulary, not only as a
+  dense-embedding compression artifact;
+- SAE pretraining and IR fine-tuning should stay separated;
+- TopK activation budgets are stronger cost controls than late clipping alone;
+- QD-FLOPs-style sparse interaction cost should become a first-class benchmark
+  metric;
+- multilingual and synonymy/polysemy diagnostics are useful for policy/RAG
+  workloads even before labeled qrels exist.
+
+Updated immediate order:
+
+```text
+1. larger UBMX SQL benchmark over BEIR payloads
+2. runtime-query UBMX SQL function
+3. QD-FLOPs / sparse-cost metrics in the quality matrix
+4. SAE-SPLADE-style concept encoder control
+5. compare BM25, Snowflake-SAE teacher, text-student atoms, and concept atoms
+6. decide whether UBMX parsed cache or model redesign is the next bottleneck
+```
+
+Do not start mutable access-method integration until runtime-query SQL and the
+M22 concept-encoder comparison both have evidence.

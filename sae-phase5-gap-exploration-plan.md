@@ -795,3 +795,54 @@ Key updates:
 The Phase 5 backlog should now treat `doc128` compact rerank as the current
 engineering candidate and focus any further exploration on real workload
 artifact preparation, candidate selectivity, or atom training improvements.
+
+## M21-M22 Integration And SAE-SPLADE Planning Update
+
+The unified BM25+SAE read-only SQL surface is now documented in:
+
+```text
+sae-unified-payload-pg-readonly-report.md
+```
+
+This closes the first PostgreSQL-visible `UBMXM001` checkpoint:
+
+```text
+direct bytea query: passed smoke
+resident-table by-id query: passed smoke
+query_filter: passed smoke
+doc_tids: passed smoke
+runtime query atoms: still open
+parsed UBMX cache: deferred
+```
+
+The next planning milestone is:
+
+```text
+sae-milestone22-sae-splade-concept-roadmap.md
+```
+
+The new paper input, `From Tokens to Concepts: Leveraging SAE for SPLADE`,
+supports a stronger version of the current direction: instead of treating SAE
+only as a post-hoc dense teacher compression, train concept latents as the
+output vocabulary of a learned sparse retriever.
+
+Phase 5 should therefore split into two coordinated lines:
+
+1. SQL/runtime integration:
+
+```text
+larger UBMX SQL benchmark
+runtime query atom function
+optional parsed UBMX cache only if decode cost dominates
+```
+
+2. Model/index co-design:
+
+```text
+QD-FLOPs-style sparse-cost metrics
+TopK concept-vocabulary control model
+larger latent vocabulary tests under posting-read gates
+synonymy/polysemy and multilingual atom diagnostics
+```
+
+This supersedes further global fusion-weight tuning as the mainline work.
