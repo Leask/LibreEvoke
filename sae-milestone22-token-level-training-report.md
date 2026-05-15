@@ -445,6 +445,87 @@ Interpretation:
 - Post-hoc doc96 is still the best recall-oriented point and the best full
   quality matrix row, but it costs more payload and candidate fanout.
 
+### Full15 Deployment Sweep
+
+The five-dataset result was repeated on the full 15-BEIR shared matrix:
+
+```text
+results/sae/text-atoms/m22-token-lse-tokenchar-h256-asym96-budget8-full15-doc80-88-96-eval
+sae-milestone22-deployment-sweep-report.md
+```
+
+Full15 quality:
+
+| Active run | Best Recall@100 | Best MRR@20 | Best NDCG@10 | Best MAP@100 |
+| --- | ---: | ---: | ---: | ---: |
+| doc80/query96 | 0.7912 | 0.8069 | 0.6847 | 0.6385 |
+| doc88/query96 | 0.7905 | 0.8087 | 0.6862 | 0.6402 |
+| doc96/query96 | 0.7908 | 0.8088 | 0.6850 | 0.6398 |
+
+Full15 active8 C payload cost:
+
+| Active run | Exact match | Recall@100 | NDCG@10 | MAP@100 | Candidates | SAE posts | Payload MB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| doc80/query96 | 0.9993 | 0.7728 | 0.6643 | 0.5986 | 786.6 | 775.9 | 7.02 |
+| doc88/query96 | 0.9973 | 0.7735 | 0.6668 | 0.5994 | 792.7 | 785.8 | 7.33 |
+| doc96/query96 | 0.9973 | 0.7751 | 0.6652 | 0.5989 | 797.2 | 793.7 | 7.65 |
+
+Interpretation:
+
+- doc88/query96 is now the best default deployment point. It has the best
+  full15 NDCG/MAP and the best physical NDCG/MAP while staying below doc96
+  payload and posting cost.
+- doc80/query96 is the low-cost fallback. It gives up little quality and has
+  the smallest payload/posting surface.
+- doc96/query96 is recall-biased. Its recall lead is small and does not
+  dominate ranking quality or cost.
+- The C reader exact-match rate is below 1.0 on a few all-query rows. The
+  wrapper now records that as `exact_match_rate` instead of failing the whole
+  benchmark, because these rows are useful physical-cost evidence.
+
+The doc88/query96 query-slice diagnostic shows the remaining quality gap:
+
+| Slice | Queries | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| all | 1342 | 0.8111 | 0.7847 | 0.6842 | 0.6321 |
+| balanced_or_hard | 1133 | 0.8626 | 0.8284 | 0.7484 | 0.7036 |
+| lexical_heavy | 19 | 0.7842 | 0.6067 | 0.4066 | 0.2966 |
+| long_query | 912 | 0.8603 | 0.7742 | 0.7156 | 0.6584 |
+| semantic_heavy | 190 | 0.5065 | 0.5418 | 0.3292 | 0.2395 |
+| short_query | 113 | 0.5127 | 0.7468 | 0.4969 | 0.3931 |
+
+The next training target should therefore attack semantic-heavy and short-query
+coverage without opening materially more postings.
+
+The wider active-budget sweep confirms that this is not only a doc clipping
+choice:
+
+```text
+results/sae/text-atoms/m22-token-lse-tokenchar-h256-asym96-budget8-full15-active-sweep
+```
+
+| Doc active | Query active | Best Recall@100 | Best MRR@20 | Best NDCG@10 | Best MAP@100 |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 80 | 64 | 0.7875 | 0.8037 | 0.6822 | 0.6364 |
+| 80 | 80 | 0.7884 | 0.8033 | 0.6817 | 0.6365 |
+| 80 | 96 | 0.7912 | 0.8069 | 0.6847 | 0.6385 |
+| 88 | 64 | 0.7881 | 0.8063 | 0.6832 | 0.6370 |
+| 88 | 80 | 0.7889 | 0.8064 | 0.6831 | 0.6378 |
+| 88 | 96 | 0.7905 | 0.8087 | 0.6862 | 0.6402 |
+| 96 | 96 | 0.7908 | 0.8088 | 0.6850 | 0.6398 |
+| 128 | 96 | 0.7913 | 0.8093 | 0.6836 | 0.6366 |
+
+Interpretation:
+
+- Query 96 remains the default query budget. Query 64/80 are not catastrophic,
+  but they lose enough quality that they should be treated as cost-biased
+  controls.
+- Larger document rows do not automatically improve ranking. Doc128 wins tiny
+  Recall/MRR deltas but gives up NDCG/MAP versus doc88/query96, so it is not a
+  better default.
+- doc88/query96 remains the clean deployment point until a new training loss
+  produces a better quality/cost Pareto frontier.
+
 ### Direct Doc96 Training
 
 Run:
@@ -467,17 +548,71 @@ Interpretation:
 - Keep training with doc128 and deploy/export with post-hoc clipping for now.
   Treat doc80/doc88/doc96 as deployment knobs rather than new training targets.
 
-The next engineering measurement should repeat the full15 matrix for
-post-hoc doc80/doc88/doc96, then run larger UBMX physical-cost checks over the
-same points:
+That engineering measurement is now complete for the main deployment points and
+the active-budget sweep:
 
 ```text
-actual_candidate_docs
-actual_postings_read
-rerank_doc_terms
-payload size
-C traversal time
+results/sae/text-atoms/m22-token-lse-tokenchar-h256-asym96-budget8-full15-doc80-88-96-eval
+results/sae/text-atoms/m22-token-lse-tokenchar-h256-asym96-budget8-full15-active-sweep
+results/sae/text-atoms/m22-token-lse-tokenchar-h256-asym96-budget8-full15-doc88-query-slices-w0p25
+sae-milestone22-deployment-sweep-report.md
 ```
 
-Do not promote this model path until quality and physical sparse cost are both
-reported.
+The current promotion boundary is therefore clearer: doc88/query96 is the
+default deployment point for this checkpoint, but new training must improve
+semantic-heavy and short-query coverage without increasing posting fanout.
+
+### Teacher-Aware Layout Training Implementation
+
+The trainer now has three new opt-in controls:
+
+```text
+--listwise-candidate-budget-loss-weight
+--listwise-teacher-sae-negative-k
+--candidate-exposure-safe-dense-k
+```
+
+The purpose is to replace the failed raw exposure penalty with teacher-aware
+pressure:
+
+- dense-teacher and qrels neighborhoods are treated as safe exposure;
+- BM25 and SAE near-misses are mixed into the hard-negative set;
+- listwise distillation can be evaluated under the same small query-atom budget
+  that the native candidate path uses.
+
+Smoke run:
+
+```text
+results/sae/text-atoms/m22-teacher-aware-layout-smoke
+```
+
+The smoke proves the code path runs on MPS and produces eval output. It is not
+a quality claim because it is only one epoch on SciFact. The next decision
+point is the five-dataset run:
+
+```text
+results/sae/text-atoms/m22-token-lse-tokenchar-h256-asym96-budget8-teacher-aware-five-batch8
+```
+
+Five-dataset result:
+
+| Run | Best Recall@100 | Best MRR@20 | Best NDCG@10 | Best MAP@100 |
+| --- | ---: | ---: | ---: | ---: |
+| asym96 budget8 baseline | 0.7524 | 0.6848 | 0.5881 | 0.4898 |
+| teacher-aware layout | 0.7425 | 0.6486 | 0.5478 | 0.4540 |
+
+Interpretation:
+
+- Teacher-aware safe exposure and SAE near-miss mixing are valid code paths,
+  but this exact weighting is a negative result. It improves teacher support
+  overlap, yet hurts the ranking metrics that matter for promotion.
+- Do not promote this checkpoint to full15. Keep the implementation because it
+  gives us a safer replacement for raw exposure, but use it only for future
+  ablations.
+- The MPS path is active (`--device mps`), but this workload is not yet
+  GPU-efficient. The 8192-dim token-level graph is large, and repeated CPU/MPS
+  batch boundaries force command-buffer synchronization. Increasing coverage
+  batch size from 1 to 8 kept the run correct but still produced multi-minute
+  epochs, so future training work should either batch more coarsely, cache
+  token tensors more aggressively, or compare against CPU for small-listwise
+  losses before assuming MPS is faster.

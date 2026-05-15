@@ -55,6 +55,21 @@ def run_command(argv: list[str]) -> str:
     return completed.stdout
 
 
+def run_reader_command(argv: list[str]) -> str:
+    completed = subprocess.run(
+        argv,
+        check=False,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    if completed.stderr:
+        sys.stderr.write(completed.stderr)
+    if completed.returncode != 0 and not completed.stdout.strip():
+        completed.check_returncode()
+    return completed.stdout
+
+
 def compile_reader(*, repo_root: Path, output_path: Path) -> None:
     output_path.parent.mkdir(parents=True, exist_ok=True)
     run_command(
@@ -229,7 +244,9 @@ def main() -> int:
         if args.max_queries > 0:
             export_cmd.extend(['--max-queries', str(args.max_queries)])
         run_command(export_cmd)
-        reader_stdout = run_command([str(reader_path), str(payload_path)])
+        reader_stdout = run_reader_command(
+            [str(reader_path), str(payload_path)]
+        )
         reader = parse_reader_output(reader_stdout)
         summary = json.loads(summary_path.read_text(encoding='utf-8'))
         rows.append(

@@ -79,6 +79,7 @@ class CoverageTeacherExample:
     doc_ids: list[str]
     doc_texts: list[str]
     positive_mask: list[bool]
+    exposure_penalty_mask: list[bool]
 
 
 def text_features(text: str, mode: str) -> list[str]:
@@ -332,6 +333,7 @@ class CoverageTeacherCollator:
         doc_token_rows: list[list[int]] = []
         candidate_mask_rows: list[list[bool]] = []
         positive_mask_rows: list[list[bool]] = []
+        exposure_penalty_rows: list[list[bool]] = []
         max_candidates = max(len(row.doc_texts) for row in rows)
 
         for row in rows:
@@ -344,6 +346,9 @@ class CoverageTeacherCollator:
                 [True] * len(row.doc_texts) + [False] * pad_count
             )
             positive_mask_rows.append(row.positive_mask + [False] * pad_count)
+            exposure_penalty_rows.append(
+                row.exposure_penalty_mask + [False] * pad_count
+            )
 
         return {
             'query_ids': [row.query_id for row in rows],
@@ -355,6 +360,10 @@ class CoverageTeacherCollator:
             ),
             'positive_mask': torch.tensor(
                 positive_mask_rows,
+                dtype=torch.bool,
+            ),
+            'exposure_penalty_mask': torch.tensor(
+                exposure_penalty_rows,
                 dtype=torch.bool,
             ),
             'candidate_count': max_candidates,
@@ -611,13 +620,21 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--listwise-teacher-loss-weight', type=float, default=0.0)
     parser.add_argument('--listwise-teacher-positive-k', type=int, default=10)
     parser.add_argument('--listwise-teacher-negative-k', type=int, default=20)
+    parser.add_argument('--listwise-teacher-sae-negative-k', type=int, default=0)
     parser.add_argument('--listwise-teacher-batch-size', type=int, default=16)
     parser.add_argument('--listwise-teacher-temperature', type=float, default=0.1)
     parser.add_argument('--listwise-teacher-negative-margin', type=float, default=1.0)
+    parser.add_argument(
+        '--listwise-candidate-budget-loss-weight',
+        type=float,
+        default=0.0,
+    )
+    parser.add_argument('--listwise-candidate-budget-top-dims', type=int, default=8)
     parser.add_argument('--coverage-teacher-loss-weight', type=float, default=0.0)
     parser.add_argument('--coverage-teacher-positive-k', type=int, default=10)
     parser.add_argument('--coverage-teacher-bm25-negative-k', type=int, default=20)
     parser.add_argument('--coverage-teacher-dense-negative-k', type=int, default=20)
+    parser.add_argument('--coverage-teacher-sae-negative-k', type=int, default=0)
     parser.add_argument('--coverage-teacher-batch-size', type=int, default=16)
     parser.add_argument('--coverage-teacher-margin', type=float, default=0.25)
     parser.add_argument('--candidate-budget-loss-weight', type=float, default=0.0)
@@ -630,6 +647,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--query-active-df-loss-weight', type=float, default=0.0)
     parser.add_argument('--query-active-df-top-dims', type=int, default=8)
     parser.add_argument('--candidate-exposure-loss-weight', type=float, default=0.0)
+    parser.add_argument('--candidate-exposure-safe-dense-k', type=int, default=10)
     parser.add_argument('--candidate-exposure-query-dims', type=int, default=8)
     parser.add_argument('--candidate-exposure-doc-dims', type=int, default=96)
     parser.add_argument('--fanout-loss-weight', type=float, default=0.0)
@@ -832,7 +850,7 @@ def candidate_exposure_loss(
     *,
     query_logits: torch.Tensor,
     doc_logits: torch.Tensor,
-    negative_mask: torch.Tensor,
+    exposure_penalty_mask: torch.Tensor,
     batch_size: int,
     candidate_count: int,
     query_dims: int,
@@ -856,8 +874,8 @@ def candidate_exposure_loss(
     )
 
     exposure = torch.sum(active_query.unsqueeze(1) * active_doc, dim=2)
-    negative_exposure = exposure.masked_fill(~negative_mask, 0.0)
-    return negative_exposure.sum() / negative_mask.sum().clamp_min(1)
+    penalty_exposure = exposure.masked_fill(~exposure_penalty_mask, 0.0)
+    return penalty_exposure.sum() / exposure_penalty_mask.sum().clamp_min(1)
 
 
 def positive_negative_softplus_loss(
@@ -1060,9 +1078,13 @@ def build_listwise_teacher_examples(
     documents: Sequence[EmbeddingRecord],
     queries: Sequence[EmbeddingRecord],
     quality_qrels: dict[str, dict[str, float]],
+    doc_latents: Sequence[LatentRecord] | None,
+    query_latents: Sequence[LatentRecord] | None,
     positive_k: int,
     negative_k: int,
+    sae_negative_k: int,
     negative_margin: float,
+    score_mode: str,
 ) -> list[ListwiseTeacherExample]:
     if positive_k <= 0:
         return []
@@ -1078,6 +1100,21 @@ def build_listwise_teacher_examples(
         queries,
         top_k=max(negative_k, 1),
     )
+    sae_rankings: dict[str, list[tuple[str, float]]] = {}
+    if sae_negative_k > 0 and doc_latents is not None and query_latents is not None:
+        sae_postings, _stats = build_sae_postings(
+            doc_latents,
+            score_mode=score_mode,
+        )
+        sae_rankings = run_unified_sparse(
+            documents=documents,
+            queries=queries,
+            query_latents=query_latents,
+            postings=sae_postings,
+            combos=(('sae',),),
+            weights={'sae': 1.0},
+            final_k=sae_negative_k,
+        )['sae']
     examples: list[ListwiseTeacherExample] = []
 
     for query in queries:
@@ -1096,13 +1133,24 @@ def build_listwise_teacher_examples(
             if score > 0.0 and doc_id in doc_by_id
         }
         positive_ids = {doc_id for doc_id, _score in dense_rows}
-        negative_rows = [
-            (doc_id, min(score for _doc_id, score in dense_rows) - negative_margin)
-            for doc_id, _score in bm25.get(query_id, [])[:negative_k]
-            if doc_id not in positive_ids
-            and doc_id not in relevant
-            and doc_id in doc_by_id
-        ]
+        negative_score = (
+            min(score for _doc_id, score in dense_rows)
+            - negative_margin
+        )
+        negative_rows: list[tuple[str, float]] = []
+        seen_negatives: set[str] = set()
+
+        def add_negative_rows(rows: Sequence[tuple[str, float]]) -> None:
+            for doc_id, _score in rows:
+                if doc_id in positive_ids or doc_id in relevant:
+                    continue
+                if doc_id not in doc_by_id or doc_id in seen_negatives:
+                    continue
+                seen_negatives.add(doc_id)
+                negative_rows.append((doc_id, negative_score))
+
+        add_negative_rows(bm25.get(query_id, [])[:negative_k])
+        add_negative_rows(sae_rankings.get(query_id, [])[:sae_negative_k])
         candidate_rows = dense_rows + negative_rows
         if len(candidate_rows) < 2:
             continue
@@ -1131,9 +1179,14 @@ def build_coverage_teacher_examples(
     documents: Sequence[EmbeddingRecord],
     queries: Sequence[EmbeddingRecord],
     quality_qrels: dict[str, dict[str, float]],
+    doc_latents: Sequence[LatentRecord] | None,
+    query_latents: Sequence[LatentRecord] | None,
     positive_k: int,
     bm25_negative_k: int,
     dense_negative_k: int,
+    sae_negative_k: int,
+    exposure_safe_dense_k: int,
+    score_mode: str,
 ) -> list[CoverageTeacherExample]:
     if positive_k <= 0:
         return []
@@ -1142,13 +1195,32 @@ def build_coverage_teacher_examples(
     dense = dense_rankings(
         documents,
         queries,
-        top_k=max(positive_k + dense_negative_k, positive_k),
+        top_k=max(
+            positive_k + dense_negative_k,
+            positive_k,
+            exposure_safe_dense_k,
+        ),
     )
     bm25 = bm25_rankings(
         documents,
         queries,
         top_k=max(bm25_negative_k, 1),
     )
+    sae_rankings: dict[str, list[tuple[str, float]]] = {}
+    if sae_negative_k > 0 and doc_latents is not None and query_latents is not None:
+        sae_postings, _stats = build_sae_postings(
+            doc_latents,
+            score_mode=score_mode,
+        )
+        sae_rankings = run_unified_sparse(
+            documents=documents,
+            queries=queries,
+            query_latents=query_latents,
+            postings=sae_postings,
+            combos=(('sae',),),
+            weights={'sae': 1.0},
+            final_k=sae_negative_k,
+        )['sae']
     examples: list[CoverageTeacherExample] = []
 
     for query in queries:
@@ -1161,6 +1233,8 @@ def build_coverage_teacher_examples(
         positives = dense_rows[:positive_k]
         if not positives:
             continue
+        safe_dense_count = max(positive_k, exposure_safe_dense_k)
+        safe_dense_ids = set(dense_rows[:safe_dense_count])
 
         relevant = {
             doc_id
@@ -1168,13 +1242,21 @@ def build_coverage_teacher_examples(
             if score > 0.0 and doc_id in doc_by_id
         }
         positive_set = set(positives) | relevant
+        exposure_safe_set = safe_dense_ids | relevant
         negatives: list[str] = []
+
+        def add_negatives(rows: Sequence[tuple[str, float] | str]) -> None:
+            for row in rows:
+                doc_id = row[0] if isinstance(row, tuple) else row
+                if doc_id not in doc_by_id:
+                    continue
+                if doc_id not in positive_set and doc_id not in negatives:
+                    negatives.append(doc_id)
+
         for doc_id in dense_rows[positive_k:positive_k + dense_negative_k]:
-            if doc_id not in positive_set and doc_id not in negatives:
-                negatives.append(doc_id)
-        for doc_id, _score in bm25.get(query_id, [])[:bm25_negative_k]:
-            if doc_id not in positive_set and doc_id not in negatives:
-                negatives.append(doc_id)
+            add_negatives([doc_id])
+        add_negatives(bm25.get(query_id, [])[:bm25_negative_k])
+        add_negatives(sae_rankings.get(query_id, [])[:sae_negative_k])
         if not negatives:
             continue
 
@@ -1189,6 +1271,10 @@ def build_coverage_teacher_examples(
                     [True] * len(positives)
                     + [False] * len(negatives)
                 ),
+                exposure_penalty_mask=[
+                    doc_id not in exposure_safe_set
+                    for doc_id in doc_ids
+                ],
             )
         )
 
@@ -1245,7 +1331,11 @@ def train_model(
         max_tokens=args.max_tokens,
     ).to(device)
     listwise_loader = None
-    if listwise_examples and args.listwise_teacher_loss_weight > 0.0:
+    use_listwise_loader = (
+        args.listwise_teacher_loss_weight > 0.0
+        or args.listwise_candidate_budget_loss_weight > 0.0
+    )
+    if listwise_examples and use_listwise_loader:
         listwise_dataset = ListwiseTeacherDataset(
             listwise_examples,
             vocab=vocab,
@@ -1298,17 +1388,28 @@ def train_model(
     started = time.perf_counter()
 
     for epoch in range(args.epochs):
-        losses: list[float] = []
-        support_losses: list[float] = []
-        value_losses: list[float] = []
-        fanout_losses: list[float] = []
-        query_active_df_losses: list[float] = []
-        retrieval_losses: list[float] = []
-        listwise_losses: list[float] = []
-        coverage_losses: list[float] = []
-        candidate_budget_losses: list[float] = []
-        asymmetric_active_losses: list[float] = []
-        candidate_exposure_losses: list[float] = []
+        metric_sums: dict[str, torch.Tensor] = {}
+        metric_counts: dict[str, int] = {}
+
+        def record_metric(name: str, value: torch.Tensor) -> None:
+            # Do not call `.cpu()` / `.item()` per batch on MPS. That forces a
+            # Metal synchronization and makes the GPU path behave like a
+            # CPU-bound loop. Keep detached scalar sums on-device and sync once
+            # per metric at epoch end.
+            scalar = value.detach().float()
+            if name not in metric_sums:
+                metric_sums[name] = torch.zeros((), device=scalar.device)
+                metric_counts[name] = 0
+            metric_sums[name] = metric_sums[name] + scalar
+            metric_counts[name] += 1
+
+        def metric_mean(name: str) -> float:
+            count = metric_counts.get(name, 0)
+            if count <= 0:
+                return 0.0
+            mean_value = metric_sums[name] / float(count)
+            return float(mean_value.cpu())
+
         model.train()
         for batch in loader:
             token_ids = batch['token_ids'].to(device)
@@ -1360,11 +1461,11 @@ def train_model(
             )
             loss.backward()
             optimizer.step()
-            losses.append(float(loss.detach().cpu()))
-            support_losses.append(float(support_loss.detach().cpu()))
-            value_losses.append(float(value_loss.detach().cpu()))
-            fanout_losses.append(float(fanout_loss.detach().cpu()))
-            query_active_df_losses.append(float(active_df_loss.detach().cpu()))
+            record_metric('loss', loss)
+            record_metric('support_loss', support_loss)
+            record_metric('value_loss', value_loss)
+            record_metric('fanout_loss', fanout_loss)
+            record_metric('query_active_df_loss', active_df_loss)
 
         if retrieval_loader is not None:
             query_kind = None
@@ -1399,7 +1500,7 @@ def train_model(
                 loss = args.retrieval_loss_weight * retrieval_loss
                 loss.backward()
                 optimizer.step()
-                retrieval_losses.append(float(retrieval_loss.detach().cpu()))
+                record_metric('retrieval_loss', retrieval_loss)
 
         if listwise_loader is not None:
             for batch in listwise_loader:
@@ -1452,10 +1553,58 @@ def train_model(
                     target_probs * log_probs,
                     dim=1,
                 ).mean()
-                loss = args.listwise_teacher_loss_weight * listwise_loss
+
+                listwise_budget_loss = torch.zeros((), device=device)
+                if args.listwise_candidate_budget_loss_weight > 0.0:
+                    # Product retrieval first opens postings from a small
+                    # query-atom prefix, then reranks candidates. This
+                    # listwise variant distills the dense-teacher distribution
+                    # under that same online query budget instead of only
+                    # optimizing the full soft atom row.
+                    budget = min(
+                        max(1, args.listwise_candidate_budget_top_dims),
+                        args.latent_dims,
+                    )
+                    budget_values, budget_indices = torch.topk(
+                        query_atoms,
+                        k=budget,
+                        dim=1,
+                    )
+                    budget_query_atoms = torch.zeros_like(query_atoms)
+                    budget_query_atoms.scatter_(
+                        1,
+                        budget_indices,
+                        budget_values,
+                    )
+                    budget_predicted = torch.sum(
+                        budget_query_atoms.unsqueeze(1) * doc_atoms,
+                        dim=2,
+                    )
+                    budget_predicted = budget_predicted.masked_fill(
+                        ~candidate_mask,
+                        -1.0e9,
+                    )
+                    budget_log_probs = torch.nn.functional.log_softmax(
+                        budget_predicted,
+                        dim=1,
+                    )
+                    listwise_budget_loss = -torch.sum(
+                        target_probs * budget_log_probs,
+                        dim=1,
+                    ).mean()
+
+                loss = (
+                    args.listwise_teacher_loss_weight * listwise_loss
+                    + args.listwise_candidate_budget_loss_weight
+                    * listwise_budget_loss
+                )
                 loss.backward()
                 optimizer.step()
-                listwise_losses.append(float(listwise_loss.detach().cpu()))
+                record_metric('listwise_loss', listwise_loss)
+                record_metric(
+                    'listwise_candidate_budget_loss',
+                    listwise_budget_loss,
+                )
 
         if coverage_loader is not None:
             for batch in coverage_loader:
@@ -1463,6 +1612,9 @@ def train_model(
                 doc_tokens = batch['doc_tokens'].to(device)
                 candidate_mask = batch['candidate_mask'].to(device)
                 positive_mask = batch['positive_mask'].to(device)
+                exposure_penalty_mask = (
+                    batch['exposure_penalty_mask'].to(device)
+                )
                 batch_size = int(query_tokens.shape[0])
                 candidate_count = int(batch['candidate_count'])
                 query_kind = torch.ones(
@@ -1565,14 +1717,14 @@ def train_model(
 
                 exposure_loss = torch.zeros((), device=device)
                 if args.candidate_exposure_loss_weight > 0.0:
-                    # Candidate generation pays for any negative document that
-                    # shares a selected query atom, even when its final score is
-                    # too small to rank. Penalize that support-level overlap so
-                    # top query atoms open fewer irrelevant postings.
+                    # Candidate generation pays for documents sharing selected
+                    # query atoms. Penalize only candidates outside qrels and
+                    # dense-teacher safe neighborhoods; raw negative exposure
+                    # was too destructive for ranking quality.
                     exposure_loss = candidate_exposure_loss(
                         query_logits=query_logits,
                         doc_logits=doc_logits,
-                        negative_mask=negative_mask,
+                        exposure_penalty_mask=exposure_penalty_mask,
                         batch_size=batch_size,
                         candidate_count=candidate_count,
                         query_dims=args.candidate_exposure_query_dims,
@@ -1589,58 +1741,31 @@ def train_model(
                 )
                 loss.backward()
                 optimizer.step()
-                coverage_losses.append(float(coverage_loss.detach().cpu()))
-                candidate_budget_losses.append(
-                    float(candidate_budget_loss.detach().cpu())
-                )
-                asymmetric_active_losses.append(
-                    float(asymmetric_active_loss.detach().cpu())
-                )
-                candidate_exposure_losses.append(
-                    float(exposure_loss.detach().cpu())
-                )
+                record_metric('coverage_loss', coverage_loss)
+                record_metric('candidate_budget_loss', candidate_budget_loss)
+                record_metric('asymmetric_active_loss', asymmetric_active_loss)
+                record_metric('candidate_exposure_loss', exposure_loss)
 
         epoch_rows.append(
             {
                 'epoch': float(epoch + 1),
-                'loss': statistics.fmean(losses),
-                'support_loss': statistics.fmean(support_losses),
-                'value_loss': statistics.fmean(value_losses),
-                'fanout_loss': statistics.fmean(fanout_losses),
-                'query_active_df_loss': (
-                    statistics.fmean(query_active_df_losses)
-                    if query_active_df_losses
-                    else 0.0
+                'loss': metric_mean('loss'),
+                'support_loss': metric_mean('support_loss'),
+                'value_loss': metric_mean('value_loss'),
+                'fanout_loss': metric_mean('fanout_loss'),
+                'query_active_df_loss': metric_mean('query_active_df_loss'),
+                'retrieval_loss': metric_mean('retrieval_loss'),
+                'listwise_loss': metric_mean('listwise_loss'),
+                'listwise_candidate_budget_loss': metric_mean(
+                    'listwise_candidate_budget_loss'
                 ),
-                'retrieval_loss': (
-                    statistics.fmean(retrieval_losses)
-                    if retrieval_losses
-                    else 0.0
+                'coverage_loss': metric_mean('coverage_loss'),
+                'candidate_budget_loss': metric_mean('candidate_budget_loss'),
+                'asymmetric_active_loss': metric_mean(
+                    'asymmetric_active_loss'
                 ),
-                'listwise_loss': (
-                    statistics.fmean(listwise_losses)
-                    if listwise_losses
-                    else 0.0
-                ),
-                'coverage_loss': (
-                    statistics.fmean(coverage_losses)
-                    if coverage_losses
-                    else 0.0
-                ),
-                'candidate_budget_loss': (
-                    statistics.fmean(candidate_budget_losses)
-                    if candidate_budget_losses
-                    else 0.0
-                ),
-                'asymmetric_active_loss': (
-                    statistics.fmean(asymmetric_active_losses)
-                    if asymmetric_active_losses
-                    else 0.0
-                ),
-                'candidate_exposure_loss': (
-                    statistics.fmean(candidate_exposure_losses)
-                    if candidate_exposure_losses
-                    else 0.0
+                'candidate_exposure_loss': metric_mean(
+                    'candidate_exposure_loss'
                 ),
             }
         )
@@ -1654,6 +1779,8 @@ def train_model(
             f'qdf={epoch_rows[-1]["query_active_df_loss"]:.6f} '
             f'retrieval={epoch_rows[-1]["retrieval_loss"]:.6f} '
             f'listwise={epoch_rows[-1]["listwise_loss"]:.6f} '
+            f'listwise_budget='
+            f'{epoch_rows[-1]["listwise_candidate_budget_loss"]:.6f} '
             f'coverage={epoch_rows[-1]["coverage_loss"]:.6f} '
             f'budget={epoch_rows[-1]["candidate_budget_loss"]:.6f} '
             f'asym={epoch_rows[-1]["asymmetric_active_loss"]:.6f} '
@@ -2133,15 +2260,22 @@ def main() -> int:
                     seed=args.seed,
                 )
             )
-        if args.listwise_teacher_loss_weight > 0.0:
+        if (
+            args.listwise_teacher_loss_weight > 0.0
+            or args.listwise_candidate_budget_loss_weight > 0.0
+        ):
             all_listwise_examples.extend(
                 build_listwise_teacher_examples(
                     documents=documents,
                     queries=queries,
                     quality_qrels=quality_qrels,
+                    doc_latents=doc_latents,
+                    query_latents=query_latents,
                     positive_k=args.listwise_teacher_positive_k,
                     negative_k=args.listwise_teacher_negative_k,
+                    sae_negative_k=args.listwise_teacher_sae_negative_k,
                     negative_margin=args.listwise_teacher_negative_margin,
+                    score_mode=args.score_mode,
                 )
             )
         if (
@@ -2155,9 +2289,16 @@ def main() -> int:
                     documents=documents,
                     queries=queries,
                     quality_qrels=quality_qrels,
+                    doc_latents=doc_latents,
+                    query_latents=query_latents,
                     positive_k=args.coverage_teacher_positive_k,
                     bm25_negative_k=args.coverage_teacher_bm25_negative_k,
                     dense_negative_k=args.coverage_teacher_dense_negative_k,
+                    sae_negative_k=args.coverage_teacher_sae_negative_k,
+                    exposure_safe_dense_k=(
+                        args.candidate_exposure_safe_dense_k
+                    ),
+                    score_mode=args.score_mode,
                 )
             )
 
@@ -2245,10 +2386,19 @@ def main() -> int:
             'listwise_teacher_loss_weight': args.listwise_teacher_loss_weight,
             'listwise_teacher_positive_k': args.listwise_teacher_positive_k,
             'listwise_teacher_negative_k': args.listwise_teacher_negative_k,
+            'listwise_teacher_sae_negative_k': (
+                args.listwise_teacher_sae_negative_k
+            ),
             'listwise_teacher_batch_size': args.listwise_teacher_batch_size,
             'listwise_teacher_temperature': args.listwise_teacher_temperature,
             'listwise_teacher_negative_margin': (
                 args.listwise_teacher_negative_margin
+            ),
+            'listwise_candidate_budget_loss_weight': (
+                args.listwise_candidate_budget_loss_weight
+            ),
+            'listwise_candidate_budget_top_dims': (
+                args.listwise_candidate_budget_top_dims
             ),
             'coverage_teacher_loss_weight': args.coverage_teacher_loss_weight,
             'coverage_teacher_positive_k': args.coverage_teacher_positive_k,
@@ -2257,6 +2407,9 @@ def main() -> int:
             ),
             'coverage_teacher_dense_negative_k': (
                 args.coverage_teacher_dense_negative_k
+            ),
+            'coverage_teacher_sae_negative_k': (
+                args.coverage_teacher_sae_negative_k
             ),
             'coverage_teacher_batch_size': args.coverage_teacher_batch_size,
             'coverage_teacher_margin': args.coverage_teacher_margin,
@@ -2279,6 +2432,9 @@ def main() -> int:
             'query_active_df_top_dims': args.query_active_df_top_dims,
             'candidate_exposure_loss_weight': (
                 args.candidate_exposure_loss_weight
+            ),
+            'candidate_exposure_safe_dense_k': (
+                args.candidate_exposure_safe_dense_k
             ),
             'candidate_exposure_query_dims': (
                 args.candidate_exposure_query_dims

@@ -75,7 +75,15 @@ doc128-trained budget8 checkpoint is now the practical deployment knob:
 ranking/cost balance, and `doc=96/query=96` is the recall-oriented point.
 Query top8 DF penalty, raw candidate-exposure loss, and direct doc96 training
 all lose too much ranking quality for their small or uncertain cost
-improvements.
+improvements. The full15 deployment sweep confirms that doc88/query96 is the
+best default point: it wins NDCG/MAP in both full-quality and active8 physical
+payload checks, while doc80 remains the low-cost fallback and doc96 is only a
+small recall-biased option. A wider active-budget sweep also tested query
+`64/80/96` and document `80/88/96/128`; doc128 only wins tiny Recall/MRR
+deltas and loses NDCG/MAP, so larger document rows are not a better default.
+The teacher-aware layout loss is implemented, but the first five-dataset run
+regressed ranking quality despite valid MPS execution and better support
+overlap. Keep it as an ablation tool, not the mainline checkpoint.
 
 ## Paper Takeaways That Matter For This Project
 
@@ -373,12 +381,11 @@ labeled policy retrieval set.
 The immediate engineering order becomes:
 
 ```text
-1. full15 repeat of the post-hoc doc80/doc88/doc96 deployment sweep
-2. larger UBMX SQL benchmark over BEIR payloads for doc80/doc88/doc96
-3. decide whether more layout training is needed after physical-cost evidence
-4. runtime-query UBMX SQL function
-5. QD-FLOPs / sparse-cost metrics in reports
-6. only then decide on parsed UBMX cache and product-shaped API
+1. keep doc88/query96 as the current default deployment point
+2. keep teacher-aware layout training as an ablation, not a promoted checkpoint
+3. use query-slice diagnostics to target semantic-heavy and short-query gaps
+4. runtime-query UBMX SQL function after model-side evidence stabilizes
+5. only then decide on parsed UBMX cache and product-shaped API
 ```
 
 This order keeps SQL integration moving, but prevents us from prematurely
