@@ -8,10 +8,15 @@ import math
 import os
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from dataclasses import dataclass
 from pathlib import Path
+from queue import Empty
+from queue import Queue
 from typing import Any
+
+import requests
 
 import benchmark_bm25v_oracle as oracle
 from bm25v_vector_sources import AUTO_FILE_FORMAT
@@ -24,6 +29,7 @@ from bm25v_vector_sources import ensure_source_file
 from bm25v_vector_sources import load_bigann_binary_matrix
 from bm25v_vector_sources import load_vector_matrix
 from benchmark_beir_official import download_and_unpack_dataset
+from benchmark_beir_official import merge_cqadupstack
 
 
 DEFAULT_OUTPUT_ROOT = oracle.DEFAULT_FIXTURE_DIR
@@ -35,7 +41,26 @@ DEFAULT_DOCS_LIMIT = 5000
 DEFAULT_QUERY_LIMIT = 100
 DEFAULT_BATCH_SIZE = 64
 DEFAULT_PROGRESS_EVERY_BATCHES = 10
+TEI_MAX_BATCH_SIZE = 64
 BGE_M3_MODEL = 'BAAI/bge-m3'
+BEIR_STANDARD_DATASETS = (
+    'arguana',
+    'climate-fever',
+    'cqadupstack',
+    'dbpedia-entity',
+    'fever',
+    'fiqa',
+    'hotpotqa',
+    'msmarco',
+    'nfcorpus',
+    'nq',
+    'quora',
+    'scidocs',
+    'scifact',
+    'trec-covid',
+    'webis-touche2020',
+)
+BEIR_SENSITIVITY_DATASETS = ('scifact', 'fiqa', 'scidocs', 'quora')
 
 
 @dataclass(frozen=True)
@@ -80,7 +105,7 @@ def beir_profile(
 
 
 PROFILES: dict[str, DatasetProfile] = {}
-for beir_dataset in ('scifact', 'fiqa', 'scidocs', 'quora'):
+for beir_dataset in BEIR_STANDARD_DATASETS:
     PROFILES[f'beir-{beir_dataset}-snowflake-256'] = beir_profile(
         beir_dataset,
         'snowflake-256',
@@ -90,6 +115,8 @@ for beir_dataset in ('scifact', 'fiqa', 'scidocs', 'quora'):
         embedding_dim=DEFAULT_EMBEDDING_DIM,
         query_prefix=DEFAULT_QUERY_PREFIX,
     )
+
+for beir_dataset in BEIR_SENSITIVITY_DATASETS:
     PROFILES[f'beir-{beir_dataset}-bge-m3-256'] = beir_profile(
         beir_dataset,
         'bge-m3-256',
@@ -233,6 +260,35 @@ def parse_args() -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        '--embedding-backend',
+        default='sentence-transformers',
+        choices=('sentence-transformers', 'tei'),
+        help='Embedding backend used for BEIR profiles.',
+    )
+    parser.add_argument(
+        '--tei-url',
+        default=os.environ.get('BM25V_TEI_URL', ''),
+        help='TEI endpoint root or /embed URL used with --embedding-backend=tei.',
+    )
+    parser.add_argument(
+        '--tei-timeout-seconds',
+        type=float,
+        default=120.0,
+        help='HTTP timeout for TEI embedding requests.',
+    )
+    parser.add_argument(
+        '--tei-retries',
+        type=int,
+        default=5,
+        help='Retry count for TEI embedding requests.',
+    )
+    parser.add_argument(
+        '--tei-workers-per-endpoint',
+        type=int,
+        default=int(os.environ.get('BM25V_TEI_WORKERS_PER_ENDPOINT', '1')),
+        help='Concurrent TEI requests per endpoint. Each request stays <=64.',
+    )
+    parser.add_argument(
         '--docs-limit',
         type=int,
         default=DEFAULT_DOCS_LIMIT,
@@ -367,6 +423,241 @@ def load_sentence_transformer(model_name: str, device: str) -> Any:
     return SentenceTransformer(model_name, device=device)
 
 
+class TeiEmbeddingClient:
+    def __init__(
+        self,
+        url: str,
+        *,
+        timeout_seconds: float,
+        retries: int,
+    ) -> None:
+        if not url:
+            raise ValueError('--tei-url or BM25V_TEI_URL is required for TEI')
+        self.url = url.rstrip('/')
+        if not self.url.endswith('/embed'):
+            self.url = f'{self.url}/embed'
+        self.timeout_seconds = timeout_seconds
+        self.retries = max(retries, 0)
+        self.device = f'tei:{self.url}'
+        self.source_vector_dim = 0
+
+    def encode(self, texts: list[str]) -> list[list[float]]:
+        if len(texts) > TEI_MAX_BATCH_SIZE:
+            rows: list[list[float]] = []
+            for offset in range(0, len(texts), TEI_MAX_BATCH_SIZE):
+                rows.extend(self.encode(texts[offset:offset + TEI_MAX_BATCH_SIZE]))
+            return rows
+        try:
+            return self._encode_batch(texts)
+        except TeiEmbeddingError as exc:
+            if exc.status_code != 400:
+                raise
+            return self._encode_resilient(texts)
+
+    def _encode_resilient(self, texts: list[str]) -> list[list[float]]:
+        if len(texts) > 1:
+            split = len(texts) // 2
+            return (
+                self._encode_resilient(texts[:split]) +
+                self._encode_resilient(texts[split:])
+            )
+        if not texts:
+            return []
+
+        text = texts[0]
+        fallback_lengths = [1024, 768, 512, 256]
+        for length in fallback_lengths:
+            if len(text) <= length:
+                continue
+            try:
+                print(
+                    'tei: retrying oversized text with '
+                    f'{length} characters',
+                    file=sys.stderr,
+                    flush=True,
+                )
+                return self._encode_batch([text[:length].rstrip()])
+            except TeiEmbeddingError as exc:
+                if exc.status_code != 400:
+                    raise
+        return self._encode_batch([' '])
+
+    def _encode_batch(self, texts: list[str]) -> list[list[float]]:
+        safe_texts = [
+            text if text.strip() else ' '
+            for text in texts
+        ]
+        last_error: Exception | None = None
+        for attempt in range(self.retries + 1):
+            try:
+                response = requests.post(
+                    self.url,
+                    json={'inputs': safe_texts},
+                    timeout=self.timeout_seconds,
+                )
+                try:
+                    response.raise_for_status()
+                except requests.HTTPError as exc:
+                    detail = response.text[:500]
+                    raise TeiEmbeddingError(
+                        response.status_code,
+                        detail,
+                    ) from exc
+                payload = response.json()
+                if not isinstance(payload, list):
+                    raise ValueError('TEI response must be a list')
+                if (
+                    len(safe_texts) == 1 and
+                    payload and
+                    isinstance(payload[0], float)
+                ):
+                    payload = [payload]
+                if len(payload) != len(safe_texts):
+                    raise ValueError(
+                        'TEI response row count mismatch: '
+                        f'{len(payload)} vs {len(safe_texts)}'
+                    )
+                rows: list[list[float]] = []
+                for row in payload:
+                    if not isinstance(row, list):
+                        raise ValueError('TEI embedding row must be a list')
+                    vector = [float(value) for value in row]
+                    self.source_vector_dim = self.source_vector_dim or len(vector)
+                    rows.append(vector)
+                return rows
+            except TeiEmbeddingError as exc:
+                if exc.status_code == 400:
+                    raise
+                last_error = exc
+                if attempt >= self.retries:
+                    break
+                time.sleep(min(2.0 ** attempt, 30.0))
+            except Exception as exc:
+                last_error = exc
+                if attempt >= self.retries:
+                    break
+                time.sleep(min(2.0 ** attempt, 30.0))
+        assert last_error is not None
+        raise RuntimeError(f'TEI embedding request failed: {last_error}')
+
+
+class MultiTeiEmbeddingClient:
+    def __init__(
+        self,
+        urls: list[str],
+        *,
+        timeout_seconds: float,
+        retries: int,
+        workers_per_endpoint: int = 1,
+    ) -> None:
+        if not urls:
+            raise ValueError('--tei-url or BM25V_TEI_URL is required for TEI')
+        if workers_per_endpoint <= 0:
+            raise ValueError('--tei-workers-per-endpoint must be positive')
+        self.clients = [
+            TeiEmbeddingClient(
+                url,
+                timeout_seconds=timeout_seconds,
+                retries=retries,
+            )
+            for url in urls
+        ]
+        self.workers_per_endpoint = workers_per_endpoint
+        self.url = ','.join(client.url for client in self.clients)
+        self.device = f'tei:{self.url}'
+        self.source_vector_dim = 0
+
+    def encode(self, texts: list[str]) -> list[list[float]]:
+        if len(self.clients) == 1 or len(texts) <= TEI_MAX_BATCH_SIZE:
+            rows = self.clients[0].encode(texts)
+            self.source_vector_dim = max(
+                self.source_vector_dim,
+                self.clients[0].source_vector_dim,
+            )
+            return rows
+
+        client_slots = [
+            client
+            for client in self.clients
+            for _ in range(self.workers_per_endpoint)
+        ]
+        chunks = [
+            (offset, texts[offset:offset + TEI_MAX_BATCH_SIZE])
+            for offset in range(0, len(texts), TEI_MAX_BATCH_SIZE)
+        ]
+        work_queue: Queue[tuple[int, list[str]]] = Queue()
+        for chunk in chunks:
+            work_queue.put(chunk)
+
+        def encode_next_chunks(
+            client: TeiEmbeddingClient,
+        ) -> list[tuple[int, list[list[float]]]]:
+            encoded: list[tuple[int, list[list[float]]]] = []
+            while True:
+                try:
+                    start, chunk = work_queue.get_nowait()
+                except Empty:
+                    break
+                try:
+                    encoded.append((start, client.encode(chunk)))
+                finally:
+                    work_queue.task_done()
+            return encoded
+
+        results: list[list[float] | None] = [None] * len(texts)
+        with ThreadPoolExecutor(max_workers=len(client_slots)) as executor:
+            futures = [
+                (
+                    client,
+                    executor.submit(encode_next_chunks, client),
+                )
+                for client in client_slots[:len(chunks)]
+            ]
+            for client, future in futures:
+                self.source_vector_dim = max(
+                    self.source_vector_dim,
+                    client.source_vector_dim,
+                )
+                for start, rows in future.result():
+                    for offset, row in enumerate(rows):
+                        results[start + offset] = row
+                self.source_vector_dim = max(
+                    self.source_vector_dim,
+                    client.source_vector_dim,
+                )
+
+        missing = [index for index, row in enumerate(results) if row is None]
+        if missing:
+            raise RuntimeError(f'TEI multi-endpoint result gaps: {missing[:5]}')
+        return [row for row in results if row is not None]
+
+
+class TeiEmbeddingError(RuntimeError):
+    def __init__(self, status_code: int, detail: str) -> None:
+        self.status_code = status_code
+        super().__init__(f'TEI HTTP {status_code}: {detail}')
+
+
+def load_embedding_backend(
+    args: argparse.Namespace,
+    embedding_model: str,
+    embedding_device: str,
+) -> Any:
+    if args.embedding_backend == 'tei':
+        urls = [
+            item.strip()
+            for item in args.tei_url.split(',')
+            if item.strip()
+        ]
+        return MultiTeiEmbeddingClient(
+            urls,
+            timeout_seconds=args.tei_timeout_seconds,
+            retries=args.tei_retries,
+            workers_per_endpoint=args.tei_workers_per_endpoint,
+        )
+    return load_sentence_transformer(embedding_model, embedding_device)
+
+
 def configure_torch_threads(threads: int | None) -> None:
     if threads is None:
         return
@@ -425,16 +716,19 @@ def encode_texts(
     batch_size: int,
     embedding_dim: int | None,
 ) -> list[list[float]]:
-    embeddings = model.encode(
-        texts,
-        batch_size=batch_size,
-        normalize_embeddings=True,
-        convert_to_numpy=True,
-        show_progress_bar=False,
-    )
+    if isinstance(model, (TeiEmbeddingClient, MultiTeiEmbeddingClient)):
+        embeddings = model.encode(texts)
+    else:
+        embeddings = model.encode(
+            texts,
+            batch_size=batch_size,
+            normalize_embeddings=True,
+            convert_to_numpy=True,
+            show_progress_bar=False,
+        ).tolist()
     return [
         truncate_normalize_vector(vector, embedding_dim)
-        for vector in embeddings.tolist()
+        for vector in embeddings
     ]
 
 
@@ -515,14 +809,8 @@ def read_beir_rows_qrels_aware(
     query_limit: int,
     qrels_split: str,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
-    corpus_rows = oracle.read_jsonl(dataset_dir / 'corpus.jsonl', None)
     query_rows = oracle.read_jsonl(dataset_dir / 'queries.jsonl', None)
     qrels = read_beir_qrels(dataset_dir, qrels_split)
-    corpus_by_id = {
-        str(row.get('_id')): row
-        for row in corpus_rows
-        if row.get('_id') is not None
-    }
 
     required_doc_ids: set[str] = set()
     selected_queries: list[dict[str, Any]] = []
@@ -531,7 +819,7 @@ def read_beir_rows_qrels_aware(
         positives = {
             corpus_id
             for corpus_id, score in qrels.get(query_id, {}).items()
-            if score > 0.0 and corpus_id in corpus_by_id
+            if score > 0.0
         }
         if not positives:
             continue
@@ -543,30 +831,69 @@ def read_beir_rows_qrels_aware(
         if len(selected_queries) >= query_limit:
             break
 
-    selected_doc_ids: list[str] = []
-    for row in corpus_rows:
-        corpus_id = str(row.get('_id') or '')
-        if corpus_id in required_doc_ids:
-            selected_doc_ids.append(corpus_id)
-    for row in corpus_rows:
-        if len(selected_doc_ids) >= docs_limit:
-            break
-        corpus_id = str(row.get('_id') or '')
-        if corpus_id and corpus_id not in required_doc_ids:
-            selected_doc_ids.append(corpus_id)
+    required_rows: list[dict[str, Any]] = []
+    distractor_rows: list[dict[str, Any]] = []
+    seen_doc_ids: set[str] = set()
+    corpus_rows_seen = 0
+    with (dataset_dir / 'corpus.jsonl').open('r', encoding='utf-8') as handle:
+        for line in handle:
+            if not line.strip():
+                continue
+            corpus_rows_seen += 1
+            row = json.loads(line)
+            corpus_id = str(row.get('_id') or '')
+            if not corpus_id or corpus_id in seen_doc_ids:
+                continue
+            seen_doc_ids.add(corpus_id)
+            if corpus_id in required_doc_ids:
+                required_rows.append(row)
+            elif len(distractor_rows) < docs_limit:
+                distractor_rows.append(row)
+    selected_docs = required_rows + [
+        row for row in distractor_rows
+        if str(row.get('_id') or '') not in required_doc_ids
+    ][:max(docs_limit - len(required_rows), 0)]
+    selected_positive_ids = {
+        str(row.get('_id') or '')
+        for row in required_rows
+    }
+    missing_positive_ids = sorted(required_doc_ids - selected_positive_ids)
+    if len(selected_docs) < docs_limit:
+        # The dataset may be smaller than docs_limit. This is expected for
+        # small corpora such as NFCorpus.
+        pass
+    else:
+        selected_docs = selected_docs[:docs_limit]
 
-    selected_docs = [corpus_by_id[corpus_id] for corpus_id in selected_doc_ids]
+    selected_doc_ids = {
+        str(row.get('_id') or '')
+        for row in selected_docs
+    }
+    retained_query_rows: list[dict[str, Any]] = []
+    retained_positive_ids: set[str] = set()
+    for query in selected_queries:
+        query_id = str(query.get('_id') or '')
+        positives = {
+            corpus_id
+            for corpus_id, score in qrels.get(query_id, {}).items()
+            if score > 0.0 and corpus_id in selected_doc_ids
+        }
+        if positives:
+            retained_query_rows.append(query)
+            retained_positive_ids.update(positives)
+
     coverage = {
         'qrels_split': qrels_split,
-        'full_corpus_documents': len(corpus_rows),
+        'full_corpus_documents': corpus_rows_seen,
         'full_queries': len(query_rows),
-        'selected_positive_documents': len(required_doc_ids),
-        'selected_queries': len(selected_queries),
+        'selected_positive_documents': len(retained_positive_ids),
+        'missing_positive_documents': len(missing_positive_ids),
+        'selected_queries': len(retained_query_rows),
         'selected_documents': len(selected_docs),
         'requested_documents': docs_limit,
         'requested_queries': query_limit,
     }
-    return selected_docs, selected_queries, coverage
+    return selected_docs, retained_query_rows, coverage
 
 
 def prepare_bigann_fixture(
@@ -676,6 +1003,8 @@ def prepare_beir_fixture(
 ) -> dict[str, Any]:
     assert profile.beir_dataset is not None
     dataset_dir = download_and_unpack_dataset(profile.beir_dataset, args.beir_dir)
+    if profile.beir_dataset == 'cqadupstack':
+        merge_cqadupstack(dataset_dir)
     qrels_coverage = None
     if args.qrels_aware:
         corpus_rows, query_rows, qrels_coverage = read_beir_rows_qrels_aware(
@@ -728,7 +1057,7 @@ def prepare_beir_fixture(
         if args.document_prefix is not None
         else profile.document_prefix
     )
-    model = load_sentence_transformer(embedding_model, embedding_device)
+    model = load_embedding_backend(args, embedding_model, embedding_device)
     dimension_fn = getattr(model, 'get_sentence_embedding_dimension', None)
     source_vector_dim = (
         int(dimension_fn() or 0)
@@ -835,10 +1164,20 @@ def prepare_beir_fixture(
     metadata = {
         'profile': asdict(profile),
         'prepared_at_source': str(dataset_dir),
+        'embedding_backend': args.embedding_backend,
         'embedding_model': embedding_model,
         'embedding_device': str(model.device),
         'embedding_dim': embedding_dim,
-        'source_vector_dim': source_vector_dim or vector_dim,
+        'source_vector_dim': (
+            getattr(model, 'source_vector_dim', 0) or
+            source_vector_dim or
+            vector_dim
+        ),
+        'tei_url': (
+            model.url
+            if isinstance(model, (TeiEmbeddingClient, MultiTeiEmbeddingClient))
+            else None
+        ),
         'document_prefix': document_prefix,
         'query_prefix': query_prefix,
         'qrels_aware': bool(args.qrels_aware),

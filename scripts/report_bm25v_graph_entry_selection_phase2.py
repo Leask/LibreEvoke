@@ -20,7 +20,7 @@ SELECTOR_LABELS = {
     'lexical_postings_only': 'Lexical postings',
     'lexical_probe_only': 'Lexical BM25 probe',
     'vector_lsh_only': 'Vector LSH',
-    'vector_probe_only': 'Vector ANN-proxy probe',
+    'vector_probe_only': 'Vector rabitq8 probe',
     'source_aware': 'Source-aware combined',
 }
 
@@ -144,14 +144,14 @@ Implemented entry sources:
 - lexical postings as a cheap lexical seed;
 - lexical BM25 probe over the posting union;
 - vector LSH as a cheap but weak vector seed;
-- vector ANN-proxy probe as a stand-in for VectorChord/rabitq8 or a future
-  graph-native vector entry source;
+- rabitq8-style int8 vector probe as the first product-shaped vector entry
+  source;
 - source-aware combined mode.
 
-Important caveat: the Python `vector_probe_only` path currently uses a
-normalized vector scan to emulate a high-recall ANN entry source. Product code
-must replace this with VectorChord/rabitq8 or a graph-native vector source.
-It is not final product behavior.
+Important caveat: the Python `vector_probe_only` path now uses normalized
+int8 vector codes and integer dot products, but it still scans the local code
+table. Product code should replace that scan with VectorChord `vchordrq` or a
+graph-native ANN source when the dataset is larger than a development fixture.
 
 ## Benchmark
 
@@ -197,7 +197,7 @@ The ablation is clear:
 - static anchors are not enough;
 - raw vector LSH is not enough;
 - lexical postings alone recover qrels quality but lose exact top100 overlap;
-- lexical BM25 probe and vector ANN-proxy probe are both necessary;
+- lexical BM25 probe and vector rabitq8 probe are both necessary;
 - combining lexical and vector probes restores exact-guided quality while
   keeping exact rerank bounded to 500 candidates.
 
@@ -208,8 +208,8 @@ Proceed to Phase 3: mutable-tail graph overlay.
 The source-aware entry path is now strong enough at 2k to continue. The next
 risks are:
 
-1. replace the Python vector scan proxy with a real ANN or graph-native vector
-   entry source;
+1. replace the local rabitq8 code scan with `vchordrq` or graph-native ANN for
+   large-scale source probing;
 2. validate the same entry path at 5k and 10k;
 3. add mutable-tail entries and repaired edges without regressing this source
    admission behavior.

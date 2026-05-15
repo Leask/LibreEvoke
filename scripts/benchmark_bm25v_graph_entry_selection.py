@@ -17,6 +17,7 @@ from typing import Any
 import numpy as np
 
 import benchmark_bm25v_deep_engine_exploration as deep
+import bm25v_rabitq8_entry as rabitq8_entry
 import benchmark_bm25v_graph_segment as phase1
 import bm25v_hybrid_graph_segment as graph_segment
 
@@ -37,8 +38,8 @@ DEFAULT_DOCS_LIMIT = 2000
 DEFAULT_QUERY_LIMIT = 25
 DEFAULT_TOP_K = 100
 DEFAULT_VISIT_BUDGET = 500
-DEFAULT_ENTRY_LIMIT = 160
-DEFAULT_SOURCE_PROBE_LIMIT = 192
+DEFAULT_ENTRY_LIMIT = 384
+DEFAULT_SOURCE_PROBE_LIMIT = 256
 DEFAULT_QUERY_CLASSES = 'hybrid,lexical,vector'
 
 
@@ -181,28 +182,24 @@ def add_vector_entries(
 
 
 def add_vector_probe_entries(
-    context: deep.DatasetContext,
+    entry_index: rabitq8_entry.Rabitq8EntryIndex,
     query: deep.oracle.QuerySpec,
     priorities: Counter[int],
     probe_limit: int,
 ) -> int:
     if not deep.oracle.has_vector_component(query):
         return 0
-    query_matrix = deep.normalize_vectors([query.query_vector])
-    scores = context.vectors @ query_matrix[0]
-    limit = min(probe_limit, len(scores))
-    if limit <= 0:
-        return 0
-    top_rows = np.argpartition(-scores, limit - 1)[:limit]
-    ordered = sorted(top_rows, key=lambda row: -float(scores[row]))
-    for rank, row in enumerate(ordered, start=1):
-        doc_id = context.docs[int(row)].doc_id
-        priorities[doc_id] += 3.0 + float(scores[row]) + 1.0 / rank
-    return len(scores)
+    for hit in entry_index.topk(query.query_vector, probe_limit):
+        normalized_score = hit.score / float(
+            entry_index.dimensions * rabitq8_entry.RABITQ8_SCALE ** 2,
+        )
+        priorities[hit.doc_id] += 3.0 + normalized_score + 1.0 / hit.rank
+    return entry_index.row_count
 
 
 def entry_priorities(
     context: deep.DatasetContext,
+    entry_index: rabitq8_entry.Rabitq8EntryIndex,
     query: deep.oracle.QuerySpec,
     selector: str,
     entry_limit: int,
@@ -237,7 +234,7 @@ def entry_priorities(
         )
     if selector in ('vector_probe_only', 'source_aware'):
         source_counts['vector_probe_touched'] = add_vector_probe_entries(
-            context,
+            entry_index,
             query,
             priorities,
             source_probe_limit,
@@ -319,6 +316,7 @@ def build_segment(
 def evaluate_selector(
     context: deep.DatasetContext,
     segment: graph_segment.HybridGraphSegment,
+    entry_index: rabitq8_entry.Rabitq8EntryIndex,
     query: deep.oracle.QuerySpec,
     exact_ids: list[int],
     hits_by_doc_id: dict[int, deep.oracle.Hit],
@@ -330,6 +328,7 @@ def evaluate_selector(
 ) -> dict[str, Any]:
     priorities, source_counts = entry_priorities(
         context,
+        entry_index,
         query,
         selector,
         entry_limit,
@@ -457,6 +456,10 @@ def evaluate_dataset(
         args.query_limit,
         args.top_k,
     )
+    entry_index = rabitq8_entry.Rabitq8EntryIndex.from_vectors(
+        [doc.doc_id for doc in context.docs],
+        context.vectors,
+    )
     segment = build_segment(context, work_dir / f'{dataset}.bm25v-graph')
     selectors = [
         'exact_guided_control',
@@ -495,6 +498,7 @@ def evaluate_dataset(
                     evaluate_selector(
                         context,
                         segment,
+                        entry_index,
                         query,
                         exact_ids,
                         hits_by_doc_id,
@@ -510,6 +514,13 @@ def evaluate_dataset(
         'model': args.model,
         'documents': len(context.docs),
         'queries': len(context.queries),
+        'vector_entry_index': {
+            'kind': 'rabitq8_int8_scan',
+            'dimensions': entry_index.dimensions,
+            'rows': entry_index.row_count,
+            'bytes': entry_index.bytes,
+            'bytes_per_doc': entry_index.bytes_per_doc,
+        },
         'query_classes': {
             query_class: {
                 selector: {

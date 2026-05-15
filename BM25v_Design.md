@@ -44,6 +44,12 @@ Milestone 2 phase 1 report:
 Milestone 2 phase 2 report:
 [BM25v_Milestone2_Phase2_Report.md](BM25v_Milestone2_Phase2_Report.md)
 
+Milestone 2 phase 3 report:
+[BM25v_Milestone2_Phase3_Report.md](BM25v_Milestone2_Phase3_Report.md)
+
+Milestone 2 phase 4 report:
+[BM25v_Milestone2_Phase4_Report.md](BM25v_Milestone2_Phase4_Report.md)
+
 ## Purpose
 
 BM25v is an exploratory next-generation PostgreSQL index design for RAG

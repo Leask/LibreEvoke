@@ -13,6 +13,12 @@ Phase 1 result:
 Phase 2 result:
 [BM25v Milestone 2 Phase 2 Report](BM25v_Milestone2_Phase2_Report.md)
 
+Phase 3 result:
+[BM25v Milestone 2 Phase 3 Report](BM25v_Milestone2_Phase3_Report.md)
+
+Phase 4 result:
+[BM25v Milestone 2 Phase 4 Report](BM25v_Milestone2_Phase4_Report.md)
+
 ## Purpose
 
 Milestone 1 proved that BM25v has a credible pre-productization baseline:
@@ -336,6 +342,8 @@ Exit condition:
 
 ### Phase 3: Mutable Tail
 
+Status: completed at 2k scale.
+
 Outputs:
 
 - append-only tail overlay;
@@ -346,7 +354,17 @@ Exit condition:
 
 - 90/10 base/tail split remains near-exact and avoids whole-generation rebuild.
 
+Result:
+
+- 2k balanced BEIR matrix passed for hybrid, lexical-only, and vector-only
+  query classes;
+- 10% and 20% mutable-tail rows matched the 0% baseline top100 overlap;
+- the prototype still rewrites a full Python segment, so Phase 4 must separate
+  engine quality from append-only storage implementation work.
+
 ### Phase 4: 5k / 10k Engine Matrix
+
+Status: partially completed.
 
 Outputs:
 
@@ -357,6 +375,23 @@ Outputs:
 Exit condition:
 
 - integrated graph either passes the productization threshold or is demoted.
+
+Current result:
+
+- the main-equivalent qrels matrix is now implemented;
+- 2k Snowflake qrels-aware fixtures across `scifact`, `fiqa`, `scidocs`, and
+  `quora` show integrated graph tail 0/10/20% matching exact fused qrels
+  metrics;
+- existing 5k SciDocs+BGE-M3 fixture repeats the same pattern;
+- full Snowflake embeddings are being streamed into the local PostgreSQL
+  `bm25v_snowflake_full` store;
+- `scripts/export_bm25v_pg_fixture.py` can now export qrels-aware capped
+  fixtures from that full store, and a FIQA smoke confirmed those fixtures can
+  feed the phase-4 recall matrix harness;
+- `scripts/run_bm25v_pg_phase4_pipeline.py` wraps the export plus matrix run so
+  completed full-store datasets can be validated with one command;
+- full 5k/10k Snowflake validation is now blocked only on enough full-store
+  datasets completing, not on missing harness plumbing.
 
 ### Phase 5: Commons Slice
 
