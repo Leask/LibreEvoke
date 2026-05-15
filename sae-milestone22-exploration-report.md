@@ -4,9 +4,9 @@ Date: 2026-05-15
 
 ## Summary
 
-M22 is promising, but the current evidence says to keep the Snowflake-SAE teacher/student path as the quality baseline while building a paper-aligned SAE-SPLADE concept encoder as a controlled next experiment.
+M22 is promising, but the current evidence says to keep the Snowflake-SAE teacher/student path as the quality baseline while building a paper-aligned token-level concept encoder as a controlled next experiment.
 
-The useful result from this pass is that the evaluation gates are now concrete: current quality, off-the-shelf SPLADE control, sparse physical cost, PostgreSQL smoke status, and concept diagnostics are in one report.
+The useful result from the first pass was that the evaluation gates became concrete: current quality, off-the-shelf SPLADE control, sparse physical cost, PostgreSQL smoke status, and concept diagnostics are in one report. A follow-up token-level training pass now adds a real model signal: `token_lse + candidate-budget` can approach the teacher on ranking metrics at active 128/192, but physical sparse cost is still unproven.
 
 ## Validation Commands
 
@@ -69,7 +69,7 @@ The QD-FLOPs number here is a project-local proxy: SAE postings plus BM25 postin
 | Gate | Status | Evidence |
 | --- | --- | --- |
 | M22.1 sparse cost metrics | pass | UBMX C benchmark exposes query terms, postings, candidate docs, rerank terms, and payload memory. |
-| M22.2 SAE-SPLADE control | partial | Existing off-the-shelf SPLADE control beats BM25 but loses to BM25+SAE; paper-aligned TopK concept encoder remains the next training item. |
+| M22.2 SAE-SPLADE control | partial pass | `token_max` failed, but `token_lse + candidate-budget` reached useful ranking quality at active 128/192. See [SAE Milestone 22 Token-Level Concept Training Report](sae-milestone22-token-level-training-report.md). |
 | M22.3 current teacher/student comparison | pass | student recall lift over BM25 is 0.0487; gap to teacher is 0.0101 Recall@100 and 0.0168 MRR@20. |
 | M22.4 larger latent vocabularies | open | No new 16k/32k/64k TopK concept-vocabulary model was trained in this pass; require M22.2 first. |
 | M22.5 PostgreSQL runtime query shape | partial | Unified payload bytea/by-id smoke passed; lower-level evidence-atom runtime query smoke passed. A product-shaped unified BM25+concept query_atoms SQL function is still open. |
@@ -172,6 +172,6 @@ These diagnostics use current text-student atoms, not a new SAE-SPLADE encoder. 
 
 ## Decision
 
-Proceed with M22.2 as the next real model experiment: a small paper-aligned TopK SAE-SPLADE concept encoder on the five-dataset control. Do not promote ordinary SPLADE or start larger latent vocabulary sweeps before that control clears the quality/cost gates.
+Proceed with asymmetric active-budget training and physical-cost evaluation for the M22 `token_lse` checkpoint. Do not promote ordinary SPLADE, and do not move the token-level model into SQL until it proves that active 128/192 quality can be reached with bounded query fanout.
 
 The SQL side should stay read-only for now. The lower-level runtime atom path works, but the unified BM25+concept payload still needs a single product-shaped `query_atoms` function before API design should be frozen.

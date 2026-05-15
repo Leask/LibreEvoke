@@ -379,6 +379,20 @@ class TextAtomEncoder(nn.Module):
         self.latent_dims = latent_dims
         self.value_scale = value_scale
         self.encoder_mode = encoder_mode
+        self.token_max_pool = encoder_mode in (
+            'token_max',
+            'transformer_token_max',
+        )
+        self.token_lse_pool = encoder_mode in (
+            'token_lse',
+            'transformer_token_lse',
+        )
+        self.token_level_pool = self.token_max_pool or self.token_lse_pool
+        self.use_transformer = encoder_mode in (
+            'transformer',
+            'transformer_token_max',
+            'transformer_token_lse',
+        )
         self.embeddings = nn.Embedding(
             vocab_size,
             hidden_dim,
@@ -386,7 +400,7 @@ class TextAtomEncoder(nn.Module):
         )
         self.position_embeddings = nn.Embedding(max_tokens, hidden_dim)
         self.transformer = None
-        if encoder_mode == 'transformer':
+        if self.use_transformer:
             layer = nn.TransformerEncoderLayer(
                 d_model=hidden_dim,
                 nhead=transformer_heads,
@@ -400,7 +414,7 @@ class TextAtomEncoder(nn.Module):
                 layer,
                 num_layers=transformer_layers,
             )
-        elif encoder_mode != 'mean':
+        elif encoder_mode not in ('mean', 'token_max', 'token_lse'):
             raise ValueError(f'Unsupported encoder mode: {encoder_mode}')
         self.trunk = nn.Sequential(
             nn.LayerNorm(hidden_dim),
@@ -413,13 +427,11 @@ class TextAtomEncoder(nn.Module):
         self.query_support = nn.Linear(hidden_dim, latent_dims)
         self.query_value = nn.Linear(hidden_dim, latent_dims)
 
-    def forward(
+    def embed_tokens(
         self,
         token_ids: torch.Tensor,
-        kinds: torch.Tensor,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         token_mask = token_ids.ne(0)
-        mask = token_mask.unsqueeze(-1)
         embedded = self.embeddings(token_ids)
         if self.transformer is not None:
             positions = torch.arange(
@@ -431,6 +443,68 @@ class TextAtomEncoder(nn.Module):
                 embedded,
                 src_key_padding_mask=~token_mask,
             )
+        return embedded, token_mask
+
+    def token_logits(
+        self,
+        embedded: torch.Tensor,
+        kinds: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        token_hidden = self.trunk(embedded)
+        doc_support = self.doc_support(token_hidden)
+        query_support = self.query_support(token_hidden)
+        doc_value = self.doc_value(token_hidden)
+        query_value = self.query_value(token_hidden)
+        is_query = kinds.bool().view(-1, 1, 1)
+        support_logits = torch.where(is_query, query_support, doc_support)
+        value_raw = torch.where(is_query, query_value, doc_value)
+        return support_logits, value_raw
+
+    def aggregate_token_outputs(
+        self,
+        support_logits: torch.Tensor,
+        value_raw: torch.Tensor,
+        token_mask: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        mask = token_mask.unsqueeze(-1)
+        values = torch.sigmoid(value_raw) * self.value_scale
+        if self.token_max_pool:
+            support_logits = support_logits.masked_fill(~mask, -1.0e4)
+            values = values.masked_fill(~mask, 0.0)
+            return support_logits.max(dim=1).values, values.max(dim=1).values
+
+        # Smooth token-level concept aggregation. Plain max pooling produced
+        # an extreme-value effect over long rows and suppressed useful atom
+        # activations under BCE distillation. Length-normalized logsumexp keeps
+        # the SAE-SPLADE token-level idea while spreading gradients over
+        # multiple explanatory tokens.
+        masked_logits = support_logits.masked_fill(~mask, -1.0e4)
+        token_count = token_mask.sum(dim=1).clamp_min(1).float()
+        support_row = torch.logsumexp(masked_logits, dim=1)
+        support_row = support_row - torch.log(token_count).unsqueeze(1)
+        token_weights = torch.softmax(masked_logits, dim=1)
+        value_row = torch.sum(values * token_weights, dim=1)
+        return support_row, value_row
+
+    def forward(
+        self,
+        token_ids: torch.Tensor,
+        kinds: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        embedded, token_mask = self.embed_tokens(token_ids)
+        mask = token_mask.unsqueeze(-1)
+        if self.token_level_pool:
+            # M22 SAE-SPLADE-inspired path: predict atom activations at token
+            # granularity, then aggregate to one sparse row. This keeps the
+            # existing teacher target while testing whether token-level concept
+            # evidence is stronger than a single pooled text vector.
+            support_logits, value_raw = self.token_logits(embedded, kinds)
+            return self.aggregate_token_outputs(
+                support_logits,
+                value_raw,
+                token_mask,
+            )
+
         counts = mask.sum(dim=1).clamp_min(1)
         pooled = (embedded * mask).sum(dim=1) / counts
         hidden = self.trunk(pooled)
@@ -483,7 +557,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--hidden-dim', type=int, default=256)
     parser.add_argument(
         '--encoder-mode',
-        choices=('mean', 'transformer'),
+        choices=(
+            'mean',
+            'transformer',
+            'token_max',
+            'transformer_token_max',
+            'token_lse',
+            'transformer_token_lse',
+        ),
         default='mean',
     )
     parser.add_argument('--transformer-layers', type=int, default=1)

@@ -1,0 +1,167 @@
+# SAE Milestone 22 Token-Level Concept Training Report
+
+Date: 2026-05-15
+
+## Summary
+
+This pass turns the SAE-SPLADE paper idea into a local text-to-atom control:
+instead of pooling the whole text row before predicting atom support, the model
+can predict atom evidence at token granularity and then aggregate it into one
+sparse row.
+
+The result is mixed but useful:
+
+- `token_max` is a negative result. It creates an extreme-value effect over long
+  rows, gives poor support overlap, and falls back close to BM25 quality.
+- `token_lse` is the useful variant. Length-normalized logsumexp preserves
+  token-level concept evidence while spreading gradient over multiple tokens.
+- `token_lse + candidate-budget` reaches teacher-level ranking on the
+  five-dataset control when evaluated with 128 to 192 active student atoms, but
+  it is not yet a cheaper replacement for the current 64-active-dim student.
+
+The important conclusion is that M22 is no longer only a literature/planning
+item. The token-level path has a real quality signal, but the next question is
+physical cost: can we keep the better MRR/NDCG without opening too many
+postings?
+
+## Code Changes
+
+`scripts/research_sae_text_atom_train.py` now supports four opt-in token-level
+encoder modes:
+
+```text
+token_max
+transformer_token_max
+token_lse
+transformer_token_lse
+```
+
+The smooth `token_lse` path is the current preferred control. It computes
+token-level support/value predictions, aggregates support with
+length-normalized logsumexp, and aggregates values with token-level softmax
+weights. The max path remains available because it is a useful negative
+control.
+
+`scripts/research_sae_text_atom_eval_checkpoint.py` adds an eval-only runner for
+saved `text_atom_student.pt` checkpoints. This lets us sweep active dimensions
+without retraining:
+
+```bash
+PYTHONPATH=scripts python3 scripts/research_sae_text_atom_eval_checkpoint.py \
+    --checkpoint \
+        results/sae/text-atoms/m22-token-lse-tokenchar-h256-budget-five/text_atom_student.pt \
+    --data-root /tmp/psql_bm25s_sae_beir15_shared \
+    --teacher-run shared_sae_8192_64 \
+    --output-dir \
+        results/sae/text-atoms/m22-token-lse-tokenchar-h256-budget-five-eval-script \
+    --datasets scifact scidocs nfcorpus arguana fiqa \
+    --active-dims 128 \
+    --device mps \
+    --batch-size 32
+```
+
+## Training Runs
+
+All rows below are five-dataset means over:
+
+```text
+scifact, scidocs, nfcorpus, arguana, fiqa
+```
+
+For ablation rows, each metric is the best student-weight value within that
+run. The active-dim sweep below separates best-recall and best-MRR rows where
+that distinction matters.
+
+| Run | Encoder | Active dims | Recall@100 | MRR@20 | NDCG@10 | MAP@100 | Interpretation |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
+| BM25 baseline | n/a | n/a | 0.7035 | 0.5904 | 0.5031 | 0.4134 | Lexical floor. |
+| Snowflake-SAE teacher | dense teacher atoms | 64 | 0.7708 | 0.6610 | 0.5826 | 0.4886 | Current quality target on this subset. |
+| Current text student | pooled row | 64 | 0.7650 | 0.6543 | 0.5682 | 0.4651 | Current full15 student, restricted to this subset. |
+| M22 `token_max` + budget | token max | 64 | 0.6945 | 0.5804 | 0.4913 | 0.4044 | Negative result; below BM25 on recall and MRR. |
+| M22 `token_max` dense | token max | 64 | 0.6928 | 0.5933 | 0.5015 | 0.4121 | Still weak; max pooling is not the right aggregator. |
+| M22 transformer `token_max` | transformer token max | 64 | 0.7065 | 0.5908 | 0.5035 | 0.4140 | Mostly BM25-like; support overlap remains poor. |
+| M22 `token_lse` dense | token lse | 64 | 0.7254 | 0.6090 | 0.5266 | 0.4337 | First positive token-level signal. |
+| M22 `token_lse` + budget | token lse | 64 | 0.7105 | 0.6454 | 0.5489 | 0.4559 | Ranking improves, recall is still weak at 64 active atoms. |
+
+## Active-Dim Sweep
+
+The best M22 checkpoint is:
+
+```text
+results/sae/text-atoms/m22-token-lse-tokenchar-h256-budget-five/text_atom_student.pt
+```
+
+It was trained with `token_lse`, `token_char`, hidden size 256, dense support
+loss, retrieval loss `0.05`, candidate-budget loss `0.02`, and five-dataset
+training. Evaluating the same checkpoint with larger active rows changes the
+quality frontier:
+
+| Source | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: |
+| BM25 | 0.7035 | 0.5904 | 0.5031 | 0.4134 |
+| Snowflake-SAE teacher | 0.7708 | 0.6610 | 0.5826 | 0.4886 |
+| Current student, active 64, best recall weight | 0.7725 | 0.6430 | 0.5569 | 0.4527 |
+| Current student, active 64, best MRR weight | 0.7626 | 0.6593 | 0.5709 | 0.4698 |
+| M22, active 64, best recall weight | 0.7248 | 0.6400 | 0.5505 | 0.4566 |
+| M22, active 64, best MRR weight | 0.7105 | 0.6454 | 0.5489 | 0.4559 |
+| M22, active 96, best recall weight | 0.7394 | 0.6445 | 0.5603 | 0.4647 |
+| M22, active 96, best MRR weight | 0.7369 | 0.6499 | 0.5603 | 0.4626 |
+| M22, active 128, best recall weight | 0.7464 | 0.6633 | 0.5771 | 0.4778 |
+| M22, active 128, best MRR weight | 0.7398 | 0.6635 | 0.5755 | 0.4720 |
+| M22, active 192, best recall weight | 0.7606 | 0.6541 | 0.5730 | 0.4739 |
+| M22, active 192, best MRR weight | 0.7557 | 0.6636 | 0.5793 | 0.4770 |
+
+Interpretation:
+
+- Active 128 is the first useful point. It beats the current student on
+  `MRR@20`, `NDCG@10`, and `MAP@100` on this five-dataset subset, but recall is
+  still lower than the current student's best recall row.
+- Active 192 recovers most of the recall gap and slightly improves MRR/NDCG
+  versus the teacher, but it almost certainly increases query fanout.
+- The quality shape is promising, but it does not yet prove a product win
+  because the active-row cost is larger than the current 64-active-dim student.
+
+## SPLADE Control
+
+The off-the-shelf SPLADE baseline remains a useful control:
+
+| Source | Recall@100 | MRR@20 | NDCG@10 | MAP@100 | Mean ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| SPLADE | 0.7519 | 0.6324 | 0.5559 | 0.4615 | 6.3750 |
+| BM25 + SPLADE | 0.7431 | 0.6399 | 0.5539 | 0.4572 | 7.9785 |
+| BM25 + SAE + SPLADE | 0.7899 | 0.6814 | 0.6032 | 0.5043 | 7.6224 |
+
+M22 does not make ordinary SPLADE the preferred path. Its value is as a design
+signal: token-level semantic evidence is useful, but the current project wants
+that evidence to land in the unified BM25+SAE atom space rather than become a
+third independent sparse source.
+
+## Decision
+
+Continue training exploration before returning to SQL/product engineering.
+
+The next best model step is query/document asymmetric active budgets:
+
+```text
+doc active atoms:   128 or 192
+query active atoms: 64 or 96
+```
+
+The current M22 checkpoint gets better when both query and document active dims
+increase, but production cost is mostly driven by query fanout and atom DF. A
+split budget is the direct way to test whether the token-level model can keep
+the active-128/192 ranking benefits while querying with a smaller active set.
+
+The next engineering measurement should export M22 active-128/192 student
+latents into the UBMX physical-cost simulator and compare:
+
+```text
+actual_candidate_docs
+actual_postings_read
+rerank_doc_terms
+payload size
+C traversal time
+```
+
+Do not promote this model path until quality and physical sparse cost are both
+reported.

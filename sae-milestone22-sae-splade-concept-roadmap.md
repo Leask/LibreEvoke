@@ -28,6 +28,7 @@ This milestone is informed by:
 - [SAE-SPLADE code repository](https://github.com/yzong12138/sae_splade)
 - [SAE-SPLADE Vs Current Text-Atom Training Benefit Analysis](sae-splade-vs-current-training-benefit-analysis.md)
 - [SAE Milestone 22 Exploration Report](sae-milestone22-exploration-report.md)
+- [SAE Milestone 22 Token-Level Concept Training Report](sae-milestone22-token-level-training-report.md)
 
 ## Current Benefit Assessment
 
@@ -52,10 +53,13 @@ The expected benefit is therefore conditional:
 - do not move another learned sparse source into SQL unless it beats the
   current student or wins materially on candidate/posting cost.
 
-The first exploration checkpoint keeps that boundary. Current student atoms
+The latest exploration checkpoint keeps that boundary. Current student atoms
 remain close to the Snowflake-SAE teacher, ordinary SPLADE remains a negative
 control, UBMX physical-cost reporting is available, and a product-shaped
-unified `query_atoms` SQL function remains open.
+unified `query_atoms` SQL function remains open. The new token-level
+`token_lse` control is promising on quality, but only after increasing active
+student atoms from 64 to 128 or 192, so it must pass physical sparse-cost gates
+before it can replace the current pooled text student.
 
 ## Paper Takeaways That Matter For This Project
 
@@ -230,6 +234,15 @@ baseline on the five-dataset matrix, then scales to full15 only if fanout stays
 bounded.
 ```
 
+Status:
+
+```text
+partial pass. Plain token-max aggregation failed, but token-level
+length-normalized logsumexp plus candidate-budget training reached useful
+ranking quality at active 128/192. The missing evidence is physical sparse
+cost and query/document asymmetric active-budget training.
+```
+
 ### M22.3 Compare Against Current Snowflake-SAE Teacher
 
 Run an apples-to-apples matrix:
@@ -343,11 +356,11 @@ labeled policy retrieval set.
 The immediate engineering order becomes:
 
 ```text
-1. larger UBMX SQL benchmark over BEIR payloads
-2. runtime-query UBMX SQL function
-3. QD-FLOPs / sparse-cost metrics in reports
-4. SAE-SPLADE-style concept encoder control
-5. full matrix against BM25, Snowflake-SAE teacher, and text-student atoms
+1. query/document asymmetric active-budget training for token_lse atoms
+2. UBMX physical-cost export for M22 active 128/192 student latents
+3. larger UBMX SQL benchmark over BEIR payloads
+4. runtime-query UBMX SQL function
+5. QD-FLOPs / sparse-cost metrics in reports
 6. only then decide on parsed UBMX cache and product-shaped API
 ```
 
