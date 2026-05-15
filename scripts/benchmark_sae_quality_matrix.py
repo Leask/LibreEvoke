@@ -57,7 +57,7 @@ DEFAULT_DATASETS = [
     'fiqa',
 ]
 DEFAULT_OUTPUT = (
-    Path('/tmp')
+    Path('/Volumes/Betty/Tmp')
     / 'psql_bm25s_sae_quality_matrix'
     / 'sae_quality_matrix.json'
 )

@@ -150,7 +150,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         '--quality-data-root',
         type=Path,
-        default=Path('/tmp/psql_bm25s_sae_quality_matrix'),
+        default=Path('/Volumes/Betty/Tmp/psql_bm25s_sae_quality_matrix'),
     )
     parser.add_argument(
         '--diagnostic-datasets',

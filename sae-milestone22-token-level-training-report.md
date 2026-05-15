@@ -50,7 +50,7 @@ without retraining:
 PYTHONPATH=scripts python3 scripts/research_sae_text_atom_eval_checkpoint.py \
     --checkpoint \
         results/sae/text-atoms/m22-token-lse-tokenchar-h256-budget-five/text_atom_student.pt \
-    --data-root /tmp/psql_bm25s_sae_beir15_shared \
+    --data-root /Volumes/Betty/Tmp/psql_bm25s_sae_beir15_shared \
     --teacher-run shared_sae_8192_64 \
     --output-dir \
         results/sae/text-atoms/m22-token-lse-tokenchar-h256-budget-five-eval-script \
@@ -134,7 +134,7 @@ Command:
 PYTHONPATH=scripts python3 scripts/research_sae_text_atom_eval_checkpoint.py \
     --checkpoint \
         results/sae/text-atoms/m22-token-lse-tokenchar-h256-budget-five/text_atom_student.pt \
-    --data-root /tmp/psql_bm25s_sae_beir15_shared \
+    --data-root /Volumes/Betty/Tmp/psql_bm25s_sae_beir15_shared \
     --teacher-run shared_sae_8192_64 \
     --output-dir \
         results/sae/text-atoms/m22-token-lse-tokenchar-h256-budget-five-asym-eval \
@@ -616,3 +616,36 @@ Interpretation:
   epochs, so future training work should either batch more coarsely, cache
   token tensors more aggressively, or compare against CPU for small-listwise
   losses before assuming MPS is faster.
+
+### Full15 Miss Taxonomy Follow-Up
+
+The follow-up taxonomy run is recorded in:
+
+```text
+sae-milestone22-full15-miss-taxonomy-report.md
+results/sae/text-atoms/m22-token-lse-tokenchar-h256-asym96-budget8-full15-miss-taxonomy
+```
+
+It compares `bm25`, dense retrieval, full sparse student scoring, and the
+native active-row candidate traversal for the `doc88/query96` deployment
+profile.
+
+Key result:
+
+| Source | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: |
+| `bm25` | 0.8031 | 0.7633 | 0.6635 | 0.6145 |
+| `dense` | 0.8744 | 0.8575 | 0.7712 | 0.7293 |
+| `student_full` | 0.8111 | 0.7847 | 0.6842 | 0.6321 |
+| `native_active` | 0.8101 | 0.7856 | 0.6844 | 0.6297 |
+
+Only one query is a pure `native_traversal_loss`, while 30 queries are
+`student_encoder_loss`. This means the next pressure point is semantic coverage
+inside the text-to-atom student, not widening native traversal or retuning
+fusion weights.
+
+The shared rebuildable BEIR working root has also moved from `/tmp` to:
+
+```text
+/Volumes/Betty/Tmp/psql_bm25s_sae_beir15_shared
+```

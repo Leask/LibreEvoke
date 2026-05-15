@@ -42,7 +42,11 @@ def parse_args() -> argparse.Namespace:
         choices=sorted(BEIR_DATASETS),
         default='scifact',
     )
-    parser.add_argument('--cache-dir', type=Path, default=Path('/tmp/beir'))
+    parser.add_argument(
+        '--cache-dir',
+        type=Path,
+        default=Path('/Volumes/Betty/Tmp/beir'),
+    )
     parser.add_argument('--output-dir', type=Path, required=True)
     parser.add_argument('--embedding-model', default=DEFAULT_SNOWFLAKE_MODEL)
     parser.add_argument('--embedding-dim', type=int, default=256)

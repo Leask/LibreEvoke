@@ -47,7 +47,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         '--state-file',
         type=Path,
-        default=Path('/tmp/psql_bm25s_generation_churn_state.json'),
+        default=Path('/Volumes/Betty/Tmp/psql_bm25s_generation_churn_state.json'),
     )
     parser.add_argument(
         '--keep-db',

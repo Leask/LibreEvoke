@@ -28,7 +28,7 @@ from research_sae_unified_sparse_eval import (
 )
 
 
-DEFAULT_DATA_ROOT = Path('/tmp') / 'psql_bm25s_sae_quality_matrix'
+DEFAULT_DATA_ROOT = Path('/Volumes/Betty/Tmp') / 'psql_bm25s_sae_quality_matrix'
 DEFAULT_DATASETS = ['scifact', 'scidocs', 'nfcorpus', 'arguana', 'fiqa']
 
 
