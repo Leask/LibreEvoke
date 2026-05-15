@@ -61,7 +61,9 @@ unified `query_atoms` SQL function remains open. The new token-level
 student atoms from 64 to 128 or 192. The first asymmetric sweep shows
 `doc=128/query=96` keeps most active-128 ranking quality with fewer query atoms,
 but it still needs physical sparse-cost gates before it can replace the current
-pooled text student.
+pooled text student. A budget32 follow-up improves recall slightly but hurts
+MRR/MAP, so budget16 remains the ranking baseline and budget32 is only a
+recall-biased control.
 
 ## Paper Takeaways That Matter For This Project
 

@@ -164,6 +164,34 @@ Interpretation:
   training objective should target asymmetric query compactness directly, not
   only rely on post-training clipping.
 
+## Budget32 Follow-Up
+
+A follow-up run kept the same `token_lse + token_char` architecture and changed
+only the candidate-budget traversal atoms from 16 to 32:
+
+```text
+results/sae/text-atoms/m22-token-lse-tokenchar-h256-budget32-five
+```
+
+Training loss improved mechanically: final candidate-budget loss dropped from
+`1.6916` in the budget16 run to `1.4276` in the budget32 run. Quality did not
+improve uniformly:
+
+| Run | Doc active | Query active | Best Recall@100 | Best MRR@20 | Best NDCG@10 | Best MAP@100 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| budget16 | 128 | 128 | 0.7464 | 0.6635 | 0.5771 | 0.4778 |
+| budget32 | 128 | 128 | 0.7502 | 0.6607 | 0.5755 | 0.4694 |
+| budget16 | 128 | 96 | 0.7389 | 0.6626 | 0.5701 | 0.4748 |
+| budget32 | 128 | 96 | 0.7442 | 0.6533 | 0.5643 | 0.4593 |
+
+Interpretation:
+
+- Budget32 improves recall slightly, especially under query 96.
+- Budget32 hurts MRR/MAP, so it weakens ranking calibration.
+- The next model step should not simply increase candidate-budget top dims. It
+  should keep budget16 as the ranking baseline and add an explicit asymmetric
+  objective or calibration term that recovers recall without giving up MRR.
+
 ## SPLADE Control
 
 The off-the-shelf SPLADE baseline remains a useful control:
@@ -197,7 +225,7 @@ for:
 ```text
 doc active atoms:   128 or 192
 query active atoms: 96
-candidate-budget traversal atoms: 16 to 32
+candidate-budget traversal atoms: 16, with budget32 as a recall-biased control
 ```
 
 The next engineering measurement should export M22 active-128/192 student
