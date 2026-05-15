@@ -338,6 +338,89 @@ Interpretation:
   current student smoke and payload size is about 29% higher. The next model
   work should target atom/posting concentration, not only quality.
 
+## Concentration Follow-Ups
+
+The next pass tested two ways to reduce physical cost without giving up the
+budget8/asym96 quality gains.
+
+### Query Top8 DF Penalty
+
+Run:
+
+```text
+results/sae/text-atoms/m22-token-lse-tokenchar-h256-asym96-budget8-qdf-five
+```
+
+The new opt-in `query_active_df_loss` penalizes query top8 atoms that land on
+high-DF dimensions. This was a weak negative result:
+
+| Run | Recall@100 | MRR@20 | NDCG@10 | MAP@100 | Candidates | SAE Posts | Payload MB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| asym96 budget8 | 0.7524 | 0.6848 | 0.5881 | 0.4898 | 797.2 | 833.5 | 6.64 |
+| qdf penalty | 0.7472 | 0.6500 | 0.5658 | 0.4656 | 781.3 | 812.8 | 6.58 |
+
+Interpretation:
+
+- It reduced candidate docs by about 2% and SAE posts by about 2.5%.
+- The quality loss is much larger than the cost win.
+- The candidate problem is not just "query top8 picked high-DF atoms"; the atom
+  coverage layout itself is still too dispersed.
+
+### Post-Hoc Doc96 Deployment
+
+The best result came from keeping the asym96-budget8 model trained with
+`doc=128/query=96`, then clipping documents to 96 active atoms at export/eval
+time:
+
+```text
+results/sae/text-atoms/m22-token-lse-tokenchar-h256-asym96-budget8-doc96-eval
+```
+
+Quality:
+
+| Run | Doc active | Query active | Best Recall@100 | Best MRR@20 | Best NDCG@10 | Best MAP@100 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| asym96 budget8 | 128 | 96 | 0.7524 | 0.6848 | 0.5881 | 0.4898 |
+| post-hoc doc96 | 96 | 96 | 0.7565 | 0.6783 | 0.5874 | 0.4885 |
+
+Physical active8 smoke:
+
+| Run | SAE candidate dims | Recall@100 | NDCG@10 | MAP@100 | Candidates | SAE Posts | BM25 Posts | Payload MB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| current student smoke | 8 | 0.7641 | 0.5699 | 0.4659 | 710.3 | 764.2 | 1211.1 | 5.13 |
+| asym96 budget8 doc128 | 8 | 0.7557 | 0.5801 | 0.4788 | 797.2 | 833.5 | 1211.1 | 6.64 |
+| asym96 budget8 post-hoc doc96 | 8 | 0.7595 | 0.5823 | 0.4798 | 779.2 | 801.5 | 1211.1 | 5.79 |
+
+Interpretation:
+
+- Post-hoc doc96 is the best current deployment point.
+- It keeps the ranking gains, improves physical recall versus doc128, and cuts
+  payload from `6.64MB` to `5.79MB`.
+- It is still not cost-neutral against the current pooled student: candidates
+  are about 9.7% higher and payload is about 12.9% higher.
+
+### Direct Doc96 Training
+
+Run:
+
+```text
+results/sae/text-atoms/m22-token-lse-tokenchar-h256-asym96-budget8-doc96-five
+```
+
+Directly training with `doc=96/query=96` was negative:
+
+| Run | Recall@100 | MRR@20 | NDCG@10 | MAP@100 | Candidates | SAE Posts | Payload MB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| post-hoc doc96 | 0.7565 | 0.6783 | 0.5874 | 0.4885 | 779.2 | 801.5 | 5.79 |
+| direct doc96 training | 0.7472 | 0.6553 | 0.5676 | 0.4630 | 770.7 | 793.1 | 5.86 |
+
+Interpretation:
+
+- Direct doc96 training saves a small amount of candidate/posting cost but loses
+  too much ranking quality.
+- Keep training with doc128 and deploy/export with post-hoc doc96 clipping for
+  now.
+
 The next engineering measurement should export M22 active-128/192 student
 latents into the UBMX physical-cost simulator and compare:
 

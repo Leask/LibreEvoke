@@ -627,6 +627,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--asymmetric-query-active-dims', type=int, default=96)
     parser.add_argument('--asymmetric-doc-active-dims', type=int, default=128)
     parser.add_argument('--asymmetric-active-margin', type=float, default=0.25)
+    parser.add_argument('--query-active-df-loss-weight', type=float, default=0.0)
+    parser.add_argument('--query-active-df-top-dims', type=int, default=8)
     parser.add_argument('--fanout-loss-weight', type=float, default=0.0)
     parser.add_argument('--value-scale', type=float, default=1.0)
     parser.add_argument('--score-mode', default='normalized_idf_dot')
@@ -800,6 +802,27 @@ def keep_topk_atoms(
     output = torch.zeros_like(atoms)
     output.scatter_(1, indices, values)
     return output
+
+
+def query_active_df_loss(
+    *,
+    support_logits: torch.Tensor,
+    kinds: torch.Tensor,
+    df_penalty: torch.Tensor,
+    top_dims: int,
+) -> torch.Tensor:
+    query_rows = kinds.bool()
+    if not torch.any(query_rows):
+        return torch.zeros((), dtype=torch.float32, device=support_logits.device)
+    query_probs = torch.sigmoid(support_logits[query_rows])
+    k = min(max(1, top_dims), int(query_probs.shape[1]))
+    active_values, active_indices = torch.topk(query_probs, k=k, dim=1)
+    active_df = torch.gather(
+        df_penalty.unsqueeze(0).expand(query_probs.shape[0], -1),
+        dim=1,
+        index=active_indices,
+    )
+    return torch.mean(active_values * active_df)
 
 
 def positive_negative_softplus_loss(
@@ -1243,6 +1266,7 @@ def train_model(
         support_losses: list[float] = []
         value_losses: list[float] = []
         fanout_losses: list[float] = []
+        query_active_df_losses: list[float] = []
         retrieval_losses: list[float] = []
         listwise_losses: list[float] = []
         coverage_losses: list[float] = []
@@ -1280,10 +1304,22 @@ def train_model(
             fanout_loss = torch.mean(
                 torch.sigmoid(support_logits) * df_penalty.unsqueeze(0)
             )
+            active_df_loss = torch.zeros((), device=device)
+            if args.query_active_df_loss_weight > 0.0:
+                # Posting fanout is opened by the online query row, not by the
+                # full document row. This concentrates the top query atoms away
+                # from high-DF dimensions without changing the inference path.
+                active_df_loss = query_active_df_loss(
+                    support_logits=support_logits,
+                    kinds=kinds,
+                    df_penalty=df_penalty,
+                    top_dims=args.query_active_df_top_dims,
+                )
             loss = (
                 args.support_loss_weight * support_loss
                 + args.value_loss_weight * value_loss
                 + args.fanout_loss_weight * fanout_loss
+                + args.query_active_df_loss_weight * active_df_loss
             )
             loss.backward()
             optimizer.step()
@@ -1291,6 +1327,7 @@ def train_model(
             support_losses.append(float(support_loss.detach().cpu()))
             value_losses.append(float(value_loss.detach().cpu()))
             fanout_losses.append(float(fanout_loss.detach().cpu()))
+            query_active_df_losses.append(float(active_df_loss.detach().cpu()))
 
         if retrieval_loader is not None:
             query_kind = None
@@ -1510,6 +1547,11 @@ def train_model(
                 'support_loss': statistics.fmean(support_losses),
                 'value_loss': statistics.fmean(value_losses),
                 'fanout_loss': statistics.fmean(fanout_losses),
+                'query_active_df_loss': (
+                    statistics.fmean(query_active_df_losses)
+                    if query_active_df_losses
+                    else 0.0
+                ),
                 'retrieval_loss': (
                     statistics.fmean(retrieval_losses)
                     if retrieval_losses
@@ -1544,6 +1586,7 @@ def train_model(
             f'support={epoch_rows[-1]["support_loss"]:.6f} '
             f'value={epoch_rows[-1]["value_loss"]:.6f} '
             f'fanout={epoch_rows[-1]["fanout_loss"]:.6f} '
+            f'qdf={epoch_rows[-1]["query_active_df_loss"]:.6f} '
             f'retrieval={epoch_rows[-1]["retrieval_loss"]:.6f} '
             f'listwise={epoch_rows[-1]["listwise_loss"]:.6f} '
             f'coverage={epoch_rows[-1]["coverage_loss"]:.6f} '
@@ -2163,6 +2206,10 @@ def main() -> int:
             ),
             'asymmetric_doc_active_dims': args.asymmetric_doc_active_dims,
             'asymmetric_active_margin': args.asymmetric_active_margin,
+            'query_active_df_loss_weight': (
+                args.query_active_df_loss_weight
+            ),
+            'query_active_df_top_dims': args.query_active_df_top_dims,
             'fanout_loss_weight': args.fanout_loss_weight,
             'value_scale': args.value_scale,
             'score_mode': args.score_mode,

@@ -69,7 +69,11 @@ smoke still trails the current student on Recall@100 while improving NDCG/MAP,
 so candidate coverage under active8 traversal became the next bottleneck. The
 budget8/asym96 follow-up recovers most of that active8 recall gap and becomes
 the current best M22 checkpoint, but its payload and candidate count remain
-higher than the current pooled student.
+higher than the current pooled student. The best deployment point is currently
+post-hoc `doc=96/query=96` clipping from the doc128-trained budget8 checkpoint:
+it keeps the ranking gains and lowers payload, while query top8 DF penalty and
+direct doc96 training both lose too much ranking quality for their small cost
+improvements.
 
 ## Paper Takeaways That Matter For This Project
 
@@ -367,8 +371,8 @@ labeled policy retrieval set.
 The immediate engineering order becomes:
 
 ```text
-1. atom/posting concentration training for the asym96-budget8 checkpoint
-2. full15 repeat if candidate count and payload size improve
+1. atom/posting layout training that preserves the post-hoc doc96 quality
+2. full15 repeat of the post-hoc doc96 checkpoint if layout cost improves
 3. larger UBMX SQL benchmark over BEIR payloads
 4. runtime-query UBMX SQL function
 5. QD-FLOPs / sparse-cost metrics in reports
