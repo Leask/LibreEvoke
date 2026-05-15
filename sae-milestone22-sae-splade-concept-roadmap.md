@@ -66,7 +66,10 @@ MRR/MAP, so budget16 remains the ranking baseline and budget32 is only a
 recall-biased control. The explicit asym96 loss then improves the target
 `doc=128/query=96` row across all quality metrics, but the first UBMX physical
 smoke still trails the current student on Recall@100 while improving NDCG/MAP,
-so candidate coverage under active8 traversal is the next bottleneck.
+so candidate coverage under active8 traversal became the next bottleneck. The
+budget8/asym96 follow-up recovers most of that active8 recall gap and becomes
+the current best M22 checkpoint, but its payload and candidate count remain
+higher than the current pooled student.
 
 ## Paper Takeaways That Matter For This Project
 
@@ -364,8 +367,8 @@ labeled policy retrieval set.
 The immediate engineering order becomes:
 
 ```text
-1. active8 candidate-coverage training for asym96 token_lse atoms
-2. full15 repeat of the best asym96 checkpoint if active8 coverage improves
+1. atom/posting concentration training for the asym96-budget8 checkpoint
+2. full15 repeat if candidate count and payload size improve
 3. larger UBMX SQL benchmark over BEIR payloads
 4. runtime-query UBMX SQL function
 5. QD-FLOPs / sparse-cost metrics in reports

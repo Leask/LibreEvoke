@@ -306,6 +306,38 @@ candidate traversal:     8
 objective:               recover Recall@100 without losing MRR/NDCG
 ```
 
+The budget8/asym96 follow-up directly targeted that bottleneck:
+
+```text
+results/sae/text-atoms/m22-token-lse-tokenchar-h256-asym96-budget8-five
+```
+
+Quality:
+
+| Run | Doc active | Query active | Best Recall@100 | Best MRR@20 | Best NDCG@10 | Best MAP@100 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| asym96 budget16 | 128 | 96 | 0.7508 | 0.6657 | 0.5813 | 0.4790 |
+| asym96 budget8 | 128 | 96 | 0.7524 | 0.6848 | 0.5881 | 0.4898 |
+| Snowflake-SAE teacher | 64 | 64 | 0.7708 | 0.6610 | 0.5826 | 0.4886 |
+
+Physical active8 smoke:
+
+| Run | SAE candidate dims | Recall@100 | NDCG@10 | MAP@100 | Candidates | SAE Posts | BM25 Posts | Payload MB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| current student smoke | 8 | 0.7641 | 0.5699 | 0.4659 | 710.3 | 764.2 | 1211.1 | 5.13 |
+| asym96 budget16 smoke | 8 | 0.7421 | 0.5771 | 0.4725 | 776.8 | 810.9 | 1211.1 | 6.53 |
+| asym96 budget8 smoke | 8 | 0.7557 | 0.5801 | 0.4788 | 797.2 | 833.5 | 1211.1 | 6.64 |
+
+Interpretation:
+
+- Budget8 is now the best M22 model checkpoint on ranking quality. It beats
+  the teacher on MRR, NDCG, and MAP in the five-dataset matrix.
+- Budget8 also fixes most of the active8 physical recall regression from the
+  budget16 asym checkpoint.
+- The remaining gap is efficiency: candidate docs are about 12% higher than the
+  current student smoke and payload size is about 29% higher. The next model
+  work should target atom/posting concentration, not only quality.
+
 The next engineering measurement should export M22 active-128/192 student
 latents into the UBMX physical-cost simulator and compare:
 
