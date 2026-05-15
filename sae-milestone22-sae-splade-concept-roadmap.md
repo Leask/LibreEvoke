@@ -26,6 +26,30 @@ This milestone is informed by:
 - [From Tokens to Concepts: Leveraging SAE for SPLADE](https://arxiv.org/abs/2604.21511)
 - [II-Commons document page](https://commons.ii.inc/documents/arXiv%3A2604.21511)
 - [SAE-SPLADE code repository](https://github.com/yzong12138/sae_splade)
+- [SAE-SPLADE Vs Current Text-Atom Training Benefit Analysis](sae-splade-vs-current-training-benefit-analysis.md)
+
+## Current Benefit Assessment
+
+The immediate decision is not to replace the current text-to-atoms training
+with ordinary SPLADE. The existing `naver/splade_v2_distil` baseline did not
+beat the current BM25+SAE path on the five-dataset control. The paper is useful
+because it suggests a better concept-vocabulary training shape:
+
+```text
+contextual token states
+-> TopK SAE concept latents
+-> SPLADE-style aggregation
+-> retrieval fine-tuning with sparse-cost constraints
+```
+
+The expected benefit is therefore conditional:
+
+- use SAE-SPLADE as a paper-aligned control for the next text-to-atoms model;
+- keep the current full15 Snowflake-SAE teacher/student baseline as the quality
+  bar;
+- require physical sparse-cost reporting before promoting any concept encoder;
+- do not move another learned sparse source into SQL unless it beats the
+  current student or wins materially on candidate/posting cost.
 
 ## Paper Takeaways That Matter For This Project
 
@@ -195,7 +219,9 @@ DistilBERT token states
 Gate:
 
 ```text
-The control beats pure BM25 on the full15 matrix and reports bounded fanout.
+The control first beats pure BM25 and the existing off-the-shelf SPLADE
+baseline on the five-dataset matrix, then scales to full15 only if fanout stays
+bounded.
 ```
 
 ### M22.3 Compare Against Current Snowflake-SAE Teacher
@@ -214,6 +240,14 @@ Gate:
 ```text
 Concept atoms must either approach the Snowflake-SAE teacher, or clearly win on
 latency/fanout enough to justify the quality gap.
+```
+
+Practical threshold:
+
+```text
+The concept encoder should reach within 0.01 Recall@100 and 0.02 MRR@20 of the
+current text-student on the same subset, or show more than 30% lower sparse
+cost at comparable quality.
 ```
 
 ### M22.4 Test Larger Latent Vocabularies Under Physical Cost
