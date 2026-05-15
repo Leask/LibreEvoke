@@ -27,6 +27,7 @@ This milestone is informed by:
 - [II-Commons document page](https://commons.ii.inc/documents/arXiv%3A2604.21511)
 - [SAE-SPLADE code repository](https://github.com/yzong12138/sae_splade)
 - [SAE-SPLADE Vs Current Text-Atom Training Benefit Analysis](sae-splade-vs-current-training-benefit-analysis.md)
+- [SAE Milestone 22 Exploration Report](sae-milestone22-exploration-report.md)
 
 ## Current Benefit Assessment
 
@@ -50,6 +51,11 @@ The expected benefit is therefore conditional:
 - require physical sparse-cost reporting before promoting any concept encoder;
 - do not move another learned sparse source into SQL unless it beats the
   current student or wins materially on candidate/posting cost.
+
+The first exploration checkpoint keeps that boundary. Current student atoms
+remain close to the Snowflake-SAE teacher, ordinary SPLADE remains a negative
+control, UBMX physical-cost reporting is available, and a product-shaped
+unified `query_atoms` SQL function remains open.
 
 ## Paper Takeaways That Matter For This Project
 
