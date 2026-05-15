@@ -398,6 +398,7 @@ sae-full15-candidate-budget-physical-cost-report.md
 sae-full15-bm25-sae-candidate-union-report.md
 sae-full15-native-bm25-sae-union-readiness-report.md
 sae-full15-unified-native-payload-simulator-report.md
+sae-full15-unified-payload-c-readonly-report.md
 ```
 
 Status by milestone:
@@ -416,6 +417,7 @@ Status by milestone:
 | T10: BM25+SAE Candidate Union | New physical frontier | `d8_p128_bm25200` matches exact BM25+SAE with about 739 candidates/query |
 | T11: Native/PG Union Readiness | Passed for SAE-side native counters | `d8_p128` SAE side is about 616 candidates and 1.13 ms/query in C, PG smoke about 1.01 ms/query |
 | T12: Unified Native Payload Simulator | New engineering frontier | `d8_p128_bm25200_bt64` keeps about 735 candidates/query and cuts BM25 postings to about 678/query |
+| T13: Unified Read-Only C Payload | Passed C/Python parity smoke | source-tagged BM25+SAE payload reaches 1.0 exact parity over 15 capped datasets |
 
 Decision:
 
@@ -534,6 +536,20 @@ scans. `bt64` is the current balanced native simulator target: it reduces BM25
 posting reads by about 15x with about 0.001 Recall@100 loss versus
 `d8_p128_bm25200_bt0`. The next priority should be C/PG engineering
 integration for a unified read-only payload, not another training run.
+
+Unified read-only C payload follow-up:
+
+| Variant | Exact Match Rate | Candidates | SAE Postings | BM25 Postings |
+| --- | ---: | ---: | ---: | ---: |
+| all BM25 query terms | 1.0000 | 740.9 | 787.4 | 679.6 |
+| top-16 BM25 query terms | 1.0000 | 738.5 | 787.4 | 381.4 |
+
+The C payload now stores BM25 token dimensions and SAE atom dimensions in one
+source-tagged binary structure and reconstructs the same candidate union and
+source-aware rerank as Python. `bm25_active_terms=16` fixes the long-query
+posting spike observed on `arguana`, reducing its BM25 postings from about
+4,392/query to about 226/query in the capped smoke without changing Recall@100.
+The next engineering target is PostgreSQL read-only bytea payload integration.
 
 The read-only PostgreSQL smoke for `d8_p128` over 20 queries per dataset
 reported about `1.01 ms/query`, `602` candidates/query, and `765` decoded
