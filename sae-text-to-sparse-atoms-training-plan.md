@@ -549,14 +549,29 @@ source-tagged binary structure and reconstructs the same candidate union and
 source-aware rerank as Python. `bm25_active_terms=16` fixes the long-query
 posting spike observed on `arguana`, reducing its BM25 postings from about
 4,392/query to about 226/query in the capped smoke without changing Recall@100.
-The next engineering target is PostgreSQL read-only bytea payload integration.
+The first PostgreSQL read-only bytea payload integration is implemented.
 
-The read-only PostgreSQL smoke for `d8_p128` over 20 queries per dataset
+Unified PostgreSQL read-only payload follow-up:
+
+| Surface | Status | Coverage |
+| --- | --- | --- |
+| `psql_bm25s_unified_payload_query` | implemented | direct `bytea` query parity |
+| `psql_bm25s_unified_payload_query_by_id` | implemented | resident-table by-id parity |
+| `query_filter` | implemented | single-query smoke |
+| `doc_tids` | implemented | non-null TID mapping smoke |
+| UBMX parsed cache | deferred | larger-payload decode benchmark first |
+
+This closes the first SQL-visible integration checkpoint for the unified
+payload. The next engineering target is a larger BEIR payload benchmark that
+separates direct decode cost, by-id fetch/decode cost, traversal cost, and
+memory footprint.
+
+The older read-only PostgreSQL smoke for `d8_p128` over 20 queries per dataset
 reported about `1.01 ms/query`, `602` candidates/query, and `765` decoded
-postings/query. This confirms that the selected SAE-side candidate budget can
-run through the resident generation API. The next step should build a true
-unified native payload simulator that owns both BM25 token candidate heads and
-SAE atom candidate heads, then port that unified surface to PostgreSQL.
+postings/query. That result validated the SAE-side resident-generation
+mechanics. The new `UBMXM001` path is the more relevant integration target
+because it owns both BM25 token candidate heads and SAE atom candidate heads in
+one payload and exposes that unified path to SQL.
 
 ### T1: Teacher Dataset Builder
 

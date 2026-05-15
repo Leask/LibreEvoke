@@ -26,7 +26,7 @@ selected SAE atom heads
 ```
 
 This is still read-only research payload work. It does not add mutable index
-maintenance or PostgreSQL integration yet.
+maintenance yet.
 
 Artifacts:
 
@@ -34,6 +34,7 @@ Artifacts:
 scripts/research_sae_unified_payload_export.py
 scripts/research_sae_unified_payload_c_benchmark.py
 tests/research_sae_unified_payload_reader.c
+scripts/test_research_sae_unified_payload_pg.py
 results/sae/text-atoms/full15-shared-dense-budget16-w0p04-unified-payload-c-full15-smoke/
 results/sae/text-atoms/full15-shared-dense-budget16-w0p04-unified-payload-c-full15-bm25term16-smoke/
 ```
@@ -98,16 +99,35 @@ The engineering direction is now clearer:
 5. Port this read-only payload shape into PostgreSQL after the C reader grows
    larger-corpus memory and latency checks.
 
+## PostgreSQL Read-Only Follow-Up
+
+The first PostgreSQL integration now exists as:
+
+```text
+psql_bm25s_unified_payload_query(bytea, query_filter, tid[])
+psql_bm25s_unified_payload_query_by_id(regclass, generation_id, query_filter, tid[])
+```
+
+It keeps the same unified candidate-union and source-aware rerank path as the
+Python exporter and standalone C reader. The smoke test validates direct bytea
+query parity, resident-table by-id parity, query filtering, TID mapping, and
+diagnostic counters on an isolated temporary PostgreSQL instance.
+
+The PostgreSQL path intentionally decodes `UBMXM001` directly for now instead
+of adding a new backend cache kind. A cache should be added only after larger
+payload benchmarks show decode cost is the next bottleneck.
+
 ## Next Steps
 
-The next phase should focus on PostgreSQL read-only integration, not training:
+The next phase should focus on larger-payload SQL benchmarking and runtime
+query shape, not training:
 
 ```text
 Python exporter -> compact bytea payload -> C reader parity
-PostgreSQL bytea generation/loading -> SQL-callable read-only query
-larger corpus payload -> memory and p95 latency
+PostgreSQL bytea/by-id generation loading -> SQL-callable read-only query
+larger corpus payload -> memory, decode cost, traversal cost, and p95 latency
+runtime query atoms -> production-shaped read-only API draft
 ```
 
 Training should resume only if the PostgreSQL payload shows a representation
 gap that cannot be explained by candidate budget or payload traversal.
-

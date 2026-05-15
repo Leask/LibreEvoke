@@ -21,14 +21,19 @@
 #define SBMX_PACKED_GENERATION_MAGIC "SBMXM001"
 #define EATM_EVIDENCE_MAGIC "EATMH001"
 #define EATM_EVIDENCE_COMPACT_MAGIC "EATMH002"
+#define UBMX_UNIFIED_MAGIC "UBMXM001"
 #define SBMX_VERSION 1u
 #define EATM_EVIDENCE_VERSION 1u
+#define UBMX_UNIFIED_VERSION 1u
 #define SBMX_PACKED_SUPER_VERSION 2u
 #define SBMX_PACKED_DOC_VECTOR_VERSION 3u
 #define SBMX_PACKED_IMPACT_HEAD_VERSION 4u
+#define UBMX_SOURCE_BM25 1u
+#define UBMX_SOURCE_SAE 2u
 #define SBMX_RESULT_COLS 14
 #define SBMX_GENERATION_RESULT_COLS 12
 #define SBMX_CANDIDATE_RESULT_COLS 15
+#define UBMX_RESULT_COLS 18
 #define SBMX_GENERATION_LIST_COLS 4
 #define SAE_GENERATION_CACHE_STATE_COLS 7
 #define SAE_PLAN_REF_NONE UINT32_MAX
@@ -306,7 +311,111 @@ typedef struct SaeEvidenceQueryWorkspace
     float4 *query_weights;
 } SaeEvidenceQueryWorkspace;
 
+typedef struct UbmxDocRow
+{
+    uint32 doc_ord;
+    uint32 tie_ord;
+} UbmxDocRow;
+
+typedef struct UbmxDocVectorPair
+{
+    uint32 global_dim_id;
+    float4 impact;
+} UbmxDocVectorPair;
+
+typedef struct UbmxImpactHeadPair
+{
+    uint32 doc_ord;
+    float4 impact;
+} UbmxImpactHeadPair;
+
+typedef struct UbmxQueryDim
+{
+    uint32 global_dim_id;
+    float4 query_weight;
+} UbmxQueryDim;
+
+typedef struct UbmxExpectedRow
+{
+    uint32 doc_ord;
+    float4 score;
+} UbmxExpectedRow;
+
+typedef struct UbmxQueryRow
+{
+    char *query_id;
+    uint32 dim_count;
+    uint32 expected_count;
+    UbmxQueryDim *dims;
+    UbmxExpectedRow *expected;
+} UbmxQueryRow;
+
+typedef struct UbmxPayload
+{
+    uint32 top_k;
+    uint32 doc_count;
+    uint32 query_count;
+    uint32 max_global_dim_id;
+    uint32 doc_vector_pair_count;
+    uint32 impact_head_pair_count;
+    uint32 query_dim_count;
+    uint32 expected_count;
+    uint32 sae_active_dims;
+    uint32 sae_postings_per_dim;
+    uint32 bm25_active_terms;
+    uint32 bm25_postings_per_term;
+    uint32 bm25_candidate_k;
+    float4 bm25_weight;
+    float4 sae_weight;
+    UbmxDocRow *docs;
+    uint8 *dim_sources;
+    uint32 *doc_vector_starts;
+    UbmxDocVectorPair *doc_vectors;
+    uint32 *impact_head_starts;
+    UbmxImpactHeadPair *impact_heads;
+    UbmxQueryRow *queries;
+} UbmxPayload;
+
+typedef struct UbmxCandidateScore
+{
+    uint32 doc_ord;
+    double score;
+} UbmxCandidateScore;
+
+typedef struct UbmxScorePart
+{
+    uint32 doc_ord;
+    double bm25_score;
+    double sae_score;
+    double final_score;
+} UbmxScorePart;
+
+typedef struct UbmxQueryTrace
+{
+    uint32 query_terms;
+    uint32 selected_sae_terms;
+    uint32 bm25_terms;
+    uint32 sae_candidate_docs;
+    uint32 bm25_candidate_docs;
+    uint32 candidate_overlap_docs;
+    uint32 candidate_docs;
+    uint32 scored_docs;
+    uint64 sae_postings;
+    uint64 bm25_postings;
+    uint64 bm25_docs_touched;
+    uint64 rerank_doc_terms;
+    uint64 rerank_score_terms;
+} UbmxQueryTrace;
+
+typedef struct UbmxQueryResult
+{
+    UbmxScorePart *rows;
+    uint32 row_count;
+    UbmxQueryTrace trace;
+} UbmxQueryResult;
+
 static const SaePayload *sae_sort_payload = NULL;
+static const UbmxPayload *ubmx_sort_payload = NULL;
 static MemoryContext sae_generation_cache_context = NULL;
 static SaeGenerationCacheEntry *sae_generation_cache_entries = NULL;
 static MemoryContext sae_evidence_workspace_context = NULL;
@@ -4285,6 +4394,900 @@ sae_emit_candidate_row(
     values[13] = Int64GetDatum((int64) result->trace.rerank_doc_terms);
     values[14] = Int64GetDatum((int64) memory_bytes);
     tuplestore_putvalues(tupstore, tupdesc, values, nulls);
+}
+
+static void
+ubmx_payload_error(const char *message)
+{
+    ereport(ERROR, (errmsg("invalid unified BM25+SAE payload: %s", message)));
+}
+
+static uint64
+ubmx_payload_memory_bytes(const UbmxPayload *payload)
+{
+    uint64 total = 0;
+
+    total += (uint64) payload->doc_count * sizeof(*payload->docs);
+    total += ((uint64) payload->max_global_dim_id + 1u)
+        * sizeof(*payload->dim_sources);
+    total += ((uint64) payload->doc_count + 1u)
+        * sizeof(*payload->doc_vector_starts);
+    total += (uint64) payload->doc_vector_pair_count
+        * sizeof(*payload->doc_vectors);
+    total += ((uint64) payload->max_global_dim_id + 2u)
+        * sizeof(*payload->impact_head_starts);
+    total += (uint64) payload->impact_head_pair_count
+        * sizeof(*payload->impact_heads);
+    total += (uint64) payload->query_count * sizeof(*payload->queries);
+    for (uint32 i = 0; i < payload->query_count; i++)
+    {
+        const UbmxQueryRow *query = &payload->queries[i];
+
+        total += strlen(query->query_id) + 1u;
+        total += (uint64) query->dim_count * sizeof(*query->dims);
+        total += (uint64) query->expected_count * sizeof(*query->expected);
+    }
+    return total;
+}
+
+static int
+ubmx_compare_score_part(const void *left_ptr, const void *right_ptr)
+{
+    const UbmxScorePart *left = (const UbmxScorePart *) left_ptr;
+    const UbmxScorePart *right = (const UbmxScorePart *) right_ptr;
+
+    if (left->final_score > right->final_score)
+    {
+        return -1;
+    }
+    if (left->final_score < right->final_score)
+    {
+        return 1;
+    }
+    if (
+        ubmx_sort_payload->docs[left->doc_ord].tie_ord
+        < ubmx_sort_payload->docs[right->doc_ord].tie_ord)
+    {
+        return -1;
+    }
+    if (
+        ubmx_sort_payload->docs[left->doc_ord].tie_ord
+        > ubmx_sort_payload->docs[right->doc_ord].tie_ord)
+    {
+        return 1;
+    }
+    return 0;
+}
+
+static int
+ubmx_compare_candidate_score(const void *left_ptr, const void *right_ptr)
+{
+    const UbmxCandidateScore *left = (const UbmxCandidateScore *) left_ptr;
+    const UbmxCandidateScore *right = (const UbmxCandidateScore *) right_ptr;
+
+    if (left->score > right->score)
+    {
+        return -1;
+    }
+    if (left->score < right->score)
+    {
+        return 1;
+    }
+    if (
+        ubmx_sort_payload->docs[left->doc_ord].tie_ord
+        < ubmx_sort_payload->docs[right->doc_ord].tie_ord)
+    {
+        return -1;
+    }
+    if (
+        ubmx_sort_payload->docs[left->doc_ord].tie_ord
+        > ubmx_sort_payload->docs[right->doc_ord].tie_ord)
+    {
+        return 1;
+    }
+    return 0;
+}
+
+static int
+ubmx_compare_query_dim_weight(const void *left_ptr, const void *right_ptr)
+{
+    const UbmxQueryDim *left = (const UbmxQueryDim *) left_ptr;
+    const UbmxQueryDim *right = (const UbmxQueryDim *) right_ptr;
+    double left_abs = fabs((double) left->query_weight);
+    double right_abs = fabs((double) right->query_weight);
+
+    if (left_abs > right_abs)
+    {
+        return -1;
+    }
+    if (left_abs < right_abs)
+    {
+        return 1;
+    }
+    if (left->global_dim_id < right->global_dim_id)
+    {
+        return -1;
+    }
+    if (left->global_dim_id > right->global_dim_id)
+    {
+        return 1;
+    }
+    return 0;
+}
+
+static float4
+ubmx_dimension_head_impact(const UbmxPayload *payload, uint32 dim)
+{
+    uint32 start;
+    uint32 end;
+
+    if (dim > payload->max_global_dim_id)
+    {
+        return 0.0f;
+    }
+    start = payload->impact_head_starts[dim];
+    end = payload->impact_head_starts[dim + 1u];
+    if (start >= end)
+    {
+        return 0.0f;
+    }
+    return payload->impact_heads[start].impact;
+}
+
+static int
+ubmx_compare_query_dim_head(const void *left_ptr, const void *right_ptr)
+{
+    const UbmxQueryDim *left = (const UbmxQueryDim *) left_ptr;
+    const UbmxQueryDim *right = (const UbmxQueryDim *) right_ptr;
+    float4 left_impact = ubmx_dimension_head_impact(
+        ubmx_sort_payload,
+        left->global_dim_id);
+    float4 right_impact = ubmx_dimension_head_impact(
+        ubmx_sort_payload,
+        right->global_dim_id);
+
+    if (left_impact > right_impact)
+    {
+        return -1;
+    }
+    if (left_impact < right_impact)
+    {
+        return 1;
+    }
+    if (left->global_dim_id < right->global_dim_id)
+    {
+        return -1;
+    }
+    if (left->global_dim_id > right->global_dim_id)
+    {
+        return 1;
+    }
+    return 0;
+}
+
+static UbmxPayload *
+ubmx_load_payload(bytea *raw_generation)
+{
+    SaeCursor cursor;
+    UbmxPayload *payload = palloc0(sizeof(*payload));
+    const uint8 *magic;
+    uint32 version;
+    uint32 previous_start = 0;
+
+    cursor.data = (const uint8 *) VARDATA_ANY(raw_generation);
+    cursor.len = VARSIZE_ANY_EXHDR(raw_generation);
+    cursor.pos = 0;
+    magic = sae_read_bytes(&cursor, SBMX_MAGIC_LEN);
+    if (memcmp(magic, UBMX_UNIFIED_MAGIC, SBMX_MAGIC_LEN) != 0)
+    {
+        ubmx_payload_error("bad unified payload magic");
+    }
+    version = sae_read_u32(&cursor);
+    if (version != UBMX_UNIFIED_VERSION)
+    {
+        ubmx_payload_error("unsupported unified payload version");
+    }
+
+    payload->top_k = sae_read_u32(&cursor);
+    payload->doc_count = sae_read_u32(&cursor);
+    payload->query_count = sae_read_u32(&cursor);
+    payload->max_global_dim_id = sae_read_u32(&cursor);
+    payload->doc_vector_pair_count = sae_read_u32(&cursor);
+    payload->impact_head_pair_count = sae_read_u32(&cursor);
+    payload->query_dim_count = sae_read_u32(&cursor);
+    payload->expected_count = sae_read_u32(&cursor);
+    payload->sae_active_dims = sae_read_u32(&cursor);
+    payload->sae_postings_per_dim = sae_read_u32(&cursor);
+    payload->bm25_active_terms = sae_read_u32(&cursor);
+    payload->bm25_postings_per_term = sae_read_u32(&cursor);
+    payload->bm25_candidate_k = sae_read_u32(&cursor);
+    payload->bm25_weight = sae_read_f32(&cursor);
+    payload->sae_weight = sae_read_f32(&cursor);
+
+    payload->docs = palloc0((Size) payload->doc_count * sizeof(*payload->docs));
+    for (uint32 i = 0; i < payload->doc_count; i++)
+    {
+        uint32 doc_ord = sae_read_u32(&cursor);
+
+        if (doc_ord >= payload->doc_count)
+        {
+            ubmx_payload_error("doc_ord out of range");
+        }
+        payload->docs[doc_ord].doc_ord = doc_ord;
+        payload->docs[doc_ord].tie_ord = sae_read_u32(&cursor);
+    }
+
+    payload->dim_sources = palloc0(
+        ((Size) payload->max_global_dim_id + 1u)
+        * sizeof(*payload->dim_sources));
+    for (uint32 i = 0; i <= payload->max_global_dim_id; i++)
+    {
+        payload->dim_sources[i] = (uint8) sae_read_u8(&cursor);
+    }
+
+    payload->doc_vector_starts = palloc0(
+        ((Size) payload->doc_count + 1u)
+        * sizeof(*payload->doc_vector_starts));
+    previous_start = 0;
+    for (uint32 i = 0; i <= payload->doc_count; i++)
+    {
+        uint32 start = sae_read_u32(&cursor);
+
+        if (start < previous_start || start > payload->doc_vector_pair_count)
+        {
+            ubmx_payload_error("doc-vector start out of bounds");
+        }
+        payload->doc_vector_starts[i] = start;
+        previous_start = start;
+    }
+    payload->doc_vectors = palloc0(
+        (Size) payload->doc_vector_pair_count * sizeof(*payload->doc_vectors));
+    for (uint32 i = 0; i < payload->doc_vector_pair_count; i++)
+    {
+        payload->doc_vectors[i].global_dim_id = sae_read_u32(&cursor);
+        payload->doc_vectors[i].impact = sae_read_f32(&cursor);
+        if (payload->doc_vectors[i].global_dim_id > payload->max_global_dim_id)
+        {
+            ubmx_payload_error("doc-vector dimension out of range");
+        }
+    }
+
+    payload->impact_head_starts = palloc0(
+        ((Size) payload->max_global_dim_id + 2u)
+        * sizeof(*payload->impact_head_starts));
+    previous_start = 0;
+    for (uint32 i = 0; i <= payload->max_global_dim_id + 1u; i++)
+    {
+        uint32 start = sae_read_u32(&cursor);
+
+        if (start < previous_start || start > payload->impact_head_pair_count)
+        {
+            ubmx_payload_error("impact-head start out of bounds");
+        }
+        payload->impact_head_starts[i] = start;
+        previous_start = start;
+    }
+    payload->impact_heads = palloc0(
+        (Size) payload->impact_head_pair_count
+        * sizeof(*payload->impact_heads));
+    for (uint32 i = 0; i < payload->impact_head_pair_count; i++)
+    {
+        payload->impact_heads[i].doc_ord = sae_read_u32(&cursor);
+        payload->impact_heads[i].impact = sae_read_f32(&cursor);
+        if (payload->impact_heads[i].doc_ord >= payload->doc_count)
+        {
+            ubmx_payload_error("impact-head doc_ord out of range");
+        }
+    }
+
+    payload->queries = palloc0(
+        (Size) payload->query_count * sizeof(*payload->queries));
+    for (uint32 i = 0; i < payload->query_count; i++)
+    {
+        UbmxQueryRow *query = &payload->queries[i];
+
+        query->query_id = sae_read_string(&cursor);
+        query->dim_count = sae_read_u32(&cursor);
+        query->expected_count = sae_read_u32(&cursor);
+        query->dims = palloc0((Size) query->dim_count * sizeof(*query->dims));
+        query->expected = palloc0(
+            (Size) query->expected_count * sizeof(*query->expected));
+        for (uint32 j = 0; j < query->dim_count; j++)
+        {
+            query->dims[j].global_dim_id = sae_read_u32(&cursor);
+            query->dims[j].query_weight = sae_read_f32(&cursor);
+            if (query->dims[j].global_dim_id > payload->max_global_dim_id)
+            {
+                ubmx_payload_error("query dimension out of range");
+            }
+        }
+        for (uint32 j = 0; j < query->expected_count; j++)
+        {
+            query->expected[j].doc_ord = sae_read_u32(&cursor);
+            query->expected[j].score = sae_read_f32(&cursor);
+            if (query->expected[j].doc_ord >= payload->doc_count)
+            {
+                ubmx_payload_error("expected doc_ord out of range");
+            }
+        }
+    }
+    if (cursor.pos != cursor.len)
+    {
+        ubmx_payload_error("payload has trailing bytes");
+    }
+    return payload;
+}
+
+static void
+ubmx_add_candidate_doc(
+    uint32 doc_ord,
+    bool *seen,
+    uint32 *docs,
+    uint32 *count)
+{
+    if (!seen[doc_ord])
+    {
+        seen[doc_ord] = true;
+        docs[*count] = doc_ord;
+        (*count)++;
+    }
+}
+
+static uint32
+ubmx_collect_sae_dims(
+    const UbmxPayload *payload,
+    const UbmxQueryRow *query,
+    UbmxQueryDim *selected)
+{
+    uint32 count = 0;
+
+    for (uint32 i = 0; i < query->dim_count; i++)
+    {
+        uint32 dim = query->dims[i].global_dim_id;
+
+        if (payload->dim_sources[dim] == UBMX_SOURCE_SAE)
+        {
+            selected[count++] = query->dims[i];
+        }
+    }
+    qsort(selected, count, sizeof(*selected), ubmx_compare_query_dim_weight);
+    if (payload->sae_active_dims > 0u && payload->sae_active_dims < count)
+    {
+        count = payload->sae_active_dims;
+    }
+    return count;
+}
+
+static uint32
+ubmx_collect_bm25_dims(
+    const UbmxPayload *payload,
+    const UbmxQueryRow *query,
+    UbmxQueryDim *selected)
+{
+    uint32 count = 0;
+
+    for (uint32 i = 0; i < query->dim_count; i++)
+    {
+        uint32 dim = query->dims[i].global_dim_id;
+
+        if (payload->dim_sources[dim] == UBMX_SOURCE_BM25)
+        {
+            selected[count++] = query->dims[i];
+        }
+    }
+    ubmx_sort_payload = payload;
+    qsort(selected, count, sizeof(*selected), ubmx_compare_query_dim_head);
+    if (payload->bm25_active_terms > 0u && payload->bm25_active_terms < count)
+    {
+        count = payload->bm25_active_terms;
+    }
+    return count;
+}
+
+static void
+ubmx_collect_sae_candidates(
+    const UbmxPayload *payload,
+    const UbmxQueryRow *query,
+    bool *seen,
+    uint32 *docs,
+    uint32 *count,
+    UbmxQueryTrace *trace)
+{
+    UbmxQueryDim *selected = palloc0(
+        (Size) query->dim_count * sizeof(*selected));
+    uint32 selected_count = ubmx_collect_sae_dims(payload, query, selected);
+
+    trace->selected_sae_terms = selected_count;
+    for (uint32 i = 0; i < selected_count; i++)
+    {
+        uint32 dim = selected[i].global_dim_id;
+        uint32 start = payload->impact_head_starts[dim];
+        uint32 end = payload->impact_head_starts[dim + 1u];
+        uint32 item_count = end - start;
+
+        if (item_count > payload->sae_postings_per_dim)
+        {
+            item_count = payload->sae_postings_per_dim;
+        }
+        for (uint32 j = 0; j < item_count; j++)
+        {
+            const UbmxImpactHeadPair *pair =
+                &payload->impact_heads[start + j];
+
+            trace->sae_postings++;
+            ubmx_add_candidate_doc(pair->doc_ord, seen, docs, count);
+        }
+    }
+    pfree(selected);
+}
+
+static void
+ubmx_collect_bm25_candidates(
+    const UbmxPayload *payload,
+    const UbmxQueryRow *query,
+    bool *seen,
+    uint32 *docs,
+    uint32 *count,
+    UbmxQueryTrace *trace)
+{
+    double *scores = palloc0((Size) payload->doc_count * sizeof(*scores));
+    bool *touched = palloc0((Size) payload->doc_count * sizeof(*touched));
+    uint32 *touched_docs = palloc0(
+        (Size) payload->doc_count * sizeof(*touched_docs));
+    UbmxQueryDim *selected = palloc0(
+        (Size) query->dim_count * sizeof(*selected));
+    UbmxCandidateScore *ranked;
+    uint32 touched_count = 0;
+    uint32 ranked_count = 0;
+    uint32 selected_count = ubmx_collect_bm25_dims(payload, query, selected);
+
+    trace->bm25_terms = selected_count;
+    for (uint32 i = 0; i < selected_count; i++)
+    {
+        uint32 dim = selected[i].global_dim_id;
+        uint32 start = payload->impact_head_starts[dim];
+        uint32 end = payload->impact_head_starts[dim + 1u];
+        uint32 item_count = end - start;
+
+        if (item_count > payload->bm25_postings_per_term)
+        {
+            item_count = payload->bm25_postings_per_term;
+        }
+        for (uint32 j = 0; j < item_count; j++)
+        {
+            const UbmxImpactHeadPair *pair =
+                &payload->impact_heads[start + j];
+
+            trace->bm25_postings++;
+            if (!touched[pair->doc_ord])
+            {
+                touched[pair->doc_ord] = true;
+                touched_docs[touched_count++] = pair->doc_ord;
+            }
+            scores[pair->doc_ord] +=
+                (double) selected[i].query_weight * (double) pair->impact;
+        }
+    }
+    trace->bm25_docs_touched = touched_count;
+    ranked = palloc0((Size) touched_count * sizeof(*ranked));
+    for (uint32 i = 0; i < touched_count; i++)
+    {
+        uint32 doc_ord = touched_docs[i];
+
+        if (scores[doc_ord] > 0.0)
+        {
+            ranked[ranked_count].doc_ord = doc_ord;
+            ranked[ranked_count].score = scores[doc_ord];
+            ranked_count++;
+        }
+    }
+    ubmx_sort_payload = payload;
+    qsort(ranked, ranked_count, sizeof(*ranked), ubmx_compare_candidate_score);
+    if (ranked_count > payload->bm25_candidate_k)
+    {
+        ranked_count = payload->bm25_candidate_k;
+    }
+    for (uint32 i = 0; i < ranked_count; i++)
+    {
+        ubmx_add_candidate_doc(ranked[i].doc_ord, seen, docs, count);
+    }
+    pfree(ranked);
+    pfree(selected);
+    pfree(touched_docs);
+    pfree(touched);
+    pfree(scores);
+}
+
+static void
+ubmx_score_doc_sources(
+    const UbmxPayload *payload,
+    const UbmxQueryRow *query,
+    uint32 doc_ord,
+    double *bm25_score,
+    double *sae_score,
+    UbmxQueryTrace *trace)
+{
+    uint32 doc_index = payload->doc_vector_starts[doc_ord];
+    uint32 doc_end = payload->doc_vector_starts[doc_ord + 1u];
+    uint32 query_index = 0;
+
+    *bm25_score = 0.0;
+    *sae_score = 0.0;
+    while (doc_index < doc_end && query_index < query->dim_count)
+    {
+        const UbmxDocVectorPair *pair = &payload->doc_vectors[doc_index];
+        const UbmxQueryDim *dim = &query->dims[query_index];
+
+        trace->rerank_doc_terms++;
+        if (pair->global_dim_id < dim->global_dim_id)
+        {
+            doc_index++;
+        }
+        else if (pair->global_dim_id > dim->global_dim_id)
+        {
+            query_index++;
+        }
+        else
+        {
+            double contribution =
+                (double) dim->query_weight * (double) pair->impact;
+
+            if (payload->dim_sources[pair->global_dim_id] == UBMX_SOURCE_BM25)
+            {
+                *bm25_score += contribution;
+            }
+            else if (
+                payload->dim_sources[pair->global_dim_id] == UBMX_SOURCE_SAE)
+            {
+                *sae_score += contribution;
+            }
+            trace->rerank_score_terms++;
+            doc_index++;
+            query_index++;
+        }
+    }
+}
+
+static UbmxQueryResult
+ubmx_run_query(
+    const UbmxPayload *payload,
+    const UbmxQueryRow *query,
+    const SaeTidMap *visible_map)
+{
+    bool *sae_seen = palloc0((Size) payload->doc_count * sizeof(*sae_seen));
+    bool *bm25_seen = palloc0((Size) payload->doc_count * sizeof(*bm25_seen));
+    bool *candidate_seen = palloc0(
+        (Size) payload->doc_count * sizeof(*candidate_seen));
+    uint32 *sae_docs = palloc0((Size) payload->doc_count * sizeof(*sae_docs));
+    uint32 *bm25_docs = palloc0((Size) payload->doc_count * sizeof(*bm25_docs));
+    uint32 *candidate_docs = palloc0(
+        (Size) payload->doc_count * sizeof(*candidate_docs));
+    UbmxScorePart *scores = palloc0(
+        (Size) payload->doc_count * sizeof(*scores));
+    UbmxQueryResult result;
+    uint32 sae_count = 0;
+    uint32 bm25_count = 0;
+    uint32 candidate_count = 0;
+    uint32 scored_count = 0;
+    double max_bm25 = 0.0;
+    double max_sae = 0.0;
+
+    memset(&result, 0, sizeof(result));
+    result.trace.query_terms = query->dim_count;
+    ubmx_collect_sae_candidates(
+        payload,
+        query,
+        sae_seen,
+        sae_docs,
+        &sae_count,
+        &result.trace);
+    ubmx_collect_bm25_candidates(
+        payload,
+        query,
+        bm25_seen,
+        bm25_docs,
+        &bm25_count,
+        &result.trace);
+    for (uint32 i = 0; i < sae_count; i++)
+    {
+        ubmx_add_candidate_doc(
+            sae_docs[i],
+            candidate_seen,
+            candidate_docs,
+            &candidate_count);
+    }
+    for (uint32 i = 0; i < bm25_count; i++)
+    {
+        if (sae_seen[bm25_docs[i]])
+        {
+            result.trace.candidate_overlap_docs++;
+        }
+        ubmx_add_candidate_doc(
+            bm25_docs[i],
+            candidate_seen,
+            candidate_docs,
+            &candidate_count);
+    }
+    result.trace.sae_candidate_docs = sae_count;
+    result.trace.bm25_candidate_docs = bm25_count;
+    result.trace.candidate_docs = candidate_count;
+
+    for (uint32 i = 0; i < candidate_count; i++)
+    {
+        uint32 doc_ord = candidate_docs[i];
+
+        if (!sae_doc_visible(visible_map, doc_ord))
+        {
+            continue;
+        }
+        scores[scored_count].doc_ord = doc_ord;
+        ubmx_score_doc_sources(
+            payload,
+            query,
+            doc_ord,
+            &scores[scored_count].bm25_score,
+            &scores[scored_count].sae_score,
+            &result.trace);
+        if (scores[scored_count].bm25_score > max_bm25)
+        {
+            max_bm25 = scores[scored_count].bm25_score;
+        }
+        if (scores[scored_count].sae_score > max_sae)
+        {
+            max_sae = scores[scored_count].sae_score;
+        }
+        scored_count++;
+    }
+    for (uint32 i = 0; i < scored_count; i++)
+    {
+        if (max_bm25 > 0.0)
+        {
+            scores[i].final_score +=
+                (double) payload->bm25_weight
+                * scores[i].bm25_score / max_bm25;
+        }
+        if (max_sae > 0.0)
+        {
+            scores[i].final_score +=
+                (double) payload->sae_weight
+                * scores[i].sae_score / max_sae;
+        }
+    }
+    ubmx_sort_payload = payload;
+    qsort(scores, scored_count, sizeof(*scores), ubmx_compare_score_part);
+    result.rows = scores;
+    result.row_count = scored_count < payload->top_k
+        ? scored_count
+        : payload->top_k;
+    result.trace.scored_docs = scored_count;
+
+    pfree(candidate_docs);
+    pfree(bm25_docs);
+    pfree(sae_docs);
+    pfree(candidate_seen);
+    pfree(bm25_seen);
+    pfree(sae_seen);
+    return result;
+}
+
+static void
+ubmx_emit_row(
+    Tuplestorestate *tupstore,
+    TupleDesc tupdesc,
+    const UbmxQueryRow *query,
+    const UbmxQueryResult *result,
+    const SaeTidMap *tid_map,
+    uint32 rank,
+    uint64 memory_bytes)
+{
+    const UbmxScorePart *row = &result->rows[rank];
+    Datum values[UBMX_RESULT_COLS];
+    bool nulls[UBMX_RESULT_COLS] = {false};
+    Datum tid_datum;
+
+    values[0] = CStringGetTextDatum(query->query_id);
+    values[1] = Int32GetDatum((int32) rank + 1);
+    if (sae_tid_for_doc_ord(tid_map, row->doc_ord, &tid_datum))
+    {
+        values[2] = tid_datum;
+    }
+    else
+    {
+        nulls[2] = true;
+        values[2] = (Datum) 0;
+    }
+    values[3] = Int32GetDatum((int32) row->doc_ord);
+    values[4] = Float8GetDatum(row->final_score);
+    values[5] = Int32GetDatum((int32) result->trace.selected_sae_terms);
+    values[6] = Int32GetDatum((int32) result->trace.bm25_terms);
+    values[7] = Int32GetDatum((int32) result->trace.sae_candidate_docs);
+    values[8] = Int32GetDatum((int32) result->trace.bm25_candidate_docs);
+    values[9] = Int32GetDatum((int32) result->trace.candidate_overlap_docs);
+    values[10] = Int32GetDatum((int32) result->trace.candidate_docs);
+    values[11] = Int32GetDatum((int32) result->trace.scored_docs);
+    values[12] = Int64GetDatum((int64) result->trace.sae_postings);
+    values[13] = Int64GetDatum((int64) result->trace.bm25_postings);
+    values[14] = Int64GetDatum((int64) result->trace.bm25_docs_touched);
+    values[15] = Int64GetDatum((int64) result->trace.rerank_doc_terms);
+    values[16] = Int64GetDatum((int64) result->trace.rerank_score_terms);
+    values[17] = Int64GetDatum((int64) memory_bytes);
+    tuplestore_putvalues(tupstore, tupdesc, values, nulls);
+}
+
+PG_FUNCTION_INFO_V1(psql_bm25s_unified_payload_query);
+Datum
+psql_bm25s_unified_payload_query(PG_FUNCTION_ARGS)
+{
+    bytea *raw_payload;
+    char *query_filter = NULL;
+    ArrayType *tid_array = NULL;
+    UbmxPayload *payload;
+    SaeTidMap tid_map;
+    ReturnSetInfo *rsinfo = (ReturnSetInfo *) fcinfo->resultinfo;
+    TupleDesc tupdesc;
+    Tuplestorestate *tupstore;
+    MemoryContext oldcontext;
+    uint64 memory_bytes;
+
+    if (PG_ARGISNULL(0))
+    {
+        ereport(ERROR, (errmsg("payload must not be null")));
+    }
+    if (rsinfo == NULL || !IsA(rsinfo, ReturnSetInfo))
+    {
+        ereport(ERROR, (errmsg("set-valued function called in context "
+                               "that cannot accept a set")));
+    }
+    if ((rsinfo->allowedModes & SFRM_Materialize) == 0)
+    {
+        ereport(ERROR, (errmsg("materialize mode is required")));
+    }
+    if (get_call_result_type(fcinfo, NULL, &tupdesc) != TYPEFUNC_COMPOSITE)
+    {
+        ereport(ERROR, (errmsg("could not resolve result record type")));
+    }
+
+    oldcontext = MemoryContextSwitchTo(rsinfo->econtext->ecxt_per_query_memory);
+    raw_payload = PG_GETARG_BYTEA_PP(0);
+    if (!PG_ARGISNULL(1))
+    {
+        query_filter = text_to_cstring(PG_GETARG_TEXT_PP(1));
+    }
+    if (!PG_ARGISNULL(2))
+    {
+        tid_array = PG_GETARG_ARRAYTYPE_P(2);
+    }
+
+    payload = ubmx_load_payload(raw_payload);
+    memory_bytes = ubmx_payload_memory_bytes(payload);
+    sae_deconstruct_tid_map(tid_array, &tid_map);
+
+    tupdesc = BlessTupleDesc(CreateTupleDescCopy(tupdesc));
+    tupstore = tuplestore_begin_heap(true, false, work_mem);
+    rsinfo->returnMode = SFRM_Materialize;
+    rsinfo->setResult = tupstore;
+    rsinfo->setDesc = tupdesc;
+
+    for (uint32 i = 0; i < payload->query_count; i++)
+    {
+        UbmxQueryRow *query = &payload->queries[i];
+        UbmxQueryResult result;
+
+        if (query_filter != NULL && strcmp(query_filter, query->query_id) != 0)
+        {
+            continue;
+        }
+        result = ubmx_run_query(payload, query, &tid_map);
+        for (uint32 rank = 0; rank < result.row_count; rank++)
+        {
+            ubmx_emit_row(
+                tupstore,
+                tupdesc,
+                query,
+                &result,
+                &tid_map,
+                rank,
+                memory_bytes);
+        }
+        pfree(result.rows);
+    }
+    MemoryContextSwitchTo(oldcontext);
+    return (Datum) 0;
+}
+
+PG_FUNCTION_INFO_V1(psql_bm25s_unified_payload_query_by_id);
+Datum
+psql_bm25s_unified_payload_query_by_id(PG_FUNCTION_ARGS)
+{
+    Oid generation_relation;
+    text *generation_id;
+    bytea *raw_payload;
+    char *query_filter = NULL;
+    char *revision = NULL;
+    ArrayType *tid_array = NULL;
+    UbmxPayload *payload;
+    SaeTidMap tid_map;
+    ReturnSetInfo *rsinfo = (ReturnSetInfo *) fcinfo->resultinfo;
+    TupleDesc tupdesc;
+    Tuplestorestate *tupstore;
+    MemoryContext oldcontext;
+    uint64 memory_bytes;
+
+    if (PG_ARGISNULL(0) || PG_ARGISNULL(1))
+    {
+        ereport(ERROR, (errmsg("generation table and generation id are "
+                               "required")));
+    }
+    if (rsinfo == NULL || !IsA(rsinfo, ReturnSetInfo))
+    {
+        ereport(ERROR, (errmsg("set-valued function called in context "
+                               "that cannot accept a set")));
+    }
+    if ((rsinfo->allowedModes & SFRM_Materialize) == 0)
+    {
+        ereport(ERROR, (errmsg("materialize mode is required")));
+    }
+    if (get_call_result_type(fcinfo, NULL, &tupdesc) != TYPEFUNC_COMPOSITE)
+    {
+        ereport(ERROR, (errmsg("could not resolve result record type")));
+    }
+
+    oldcontext = MemoryContextSwitchTo(rsinfo->econtext->ecxt_per_query_memory);
+    generation_relation = PG_GETARG_OID(0);
+    generation_id = PG_GETARG_TEXT_PP(1);
+    if (!PG_ARGISNULL(2))
+    {
+        query_filter = text_to_cstring(PG_GETARG_TEXT_PP(2));
+    }
+    if (!PG_ARGISNULL(3))
+    {
+        tid_array = PG_GETARG_ARRAYTYPE_P(3);
+    }
+
+    raw_payload = sae_fetch_generation_by_id_with_revision(
+        generation_relation,
+        generation_id,
+        &revision);
+    payload = ubmx_load_payload(raw_payload);
+    memory_bytes = ubmx_payload_memory_bytes(payload);
+    sae_deconstruct_tid_map(tid_array, &tid_map);
+
+    tupdesc = BlessTupleDesc(CreateTupleDescCopy(tupdesc));
+    tupstore = tuplestore_begin_heap(true, false, work_mem);
+    rsinfo->returnMode = SFRM_Materialize;
+    rsinfo->setResult = tupstore;
+    rsinfo->setDesc = tupdesc;
+
+    for (uint32 i = 0; i < payload->query_count; i++)
+    {
+        UbmxQueryRow *query = &payload->queries[i];
+        UbmxQueryResult result;
+
+        if (query_filter != NULL && strcmp(query_filter, query->query_id) != 0)
+        {
+            continue;
+        }
+        result = ubmx_run_query(payload, query, &tid_map);
+        for (uint32 rank = 0; rank < result.row_count; rank++)
+        {
+            ubmx_emit_row(
+                tupstore,
+                tupdesc,
+                query,
+                &result,
+                &tid_map,
+                rank,
+                memory_bytes);
+        }
+        pfree(result.rows);
+    }
+
+    if (revision != NULL)
+    {
+        pfree(revision);
+    }
+    MemoryContextSwitchTo(oldcontext);
+    return (Datum) 0;
 }
 
 PG_FUNCTION_INFO_V1(psql_bm25s_sae_block_max_query);

@@ -1713,6 +1713,37 @@ COMMENT ON FUNCTION psql_bm25s_evidence_atom_query(
 ) IS
 'Experimental read-only EATMH001 evidence-atom payload query with impact-head candidate generation and exact doc-row rerank.';
 
+CREATE FUNCTION psql_bm25s_unified_payload_query(
+    payload bytea,
+    query_filter text DEFAULT NULL,
+    doc_tids tid[] DEFAULT NULL
+)
+RETURNS TABLE(
+    query_id text,
+    rank int4,
+    ctid tid,
+    doc_ord int4,
+    score float8,
+    selected_sae_terms int4,
+    bm25_terms int4,
+    sae_candidate_docs int4,
+    bm25_candidate_docs int4,
+    candidate_overlap_docs int4,
+    candidate_docs int4,
+    scored_docs int4,
+    sae_postings int8,
+    bm25_postings int8,
+    bm25_docs_touched int8,
+    rerank_doc_terms int8,
+    rerank_score_terms int8,
+    memory_bytes int8
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_unified_payload_query'
+LANGUAGE C STABLE PARALLEL SAFE;
+
+COMMENT ON FUNCTION psql_bm25s_unified_payload_query(bytea, text, tid[]) IS
+'Experimental read-only unified BM25+SAE payload query with shared candidate generation and doc-vector rerank.';
+
 CREATE FUNCTION psql_bm25s_sae_generation_create_table(
     schema_name text,
     table_name text
@@ -1906,6 +1937,43 @@ COMMENT ON FUNCTION psql_bm25s_evidence_atom_query_by_id(
     tid[]
 ) IS
 'Query an experimental EATMH001 evidence-atom resident payload by id.';
+
+CREATE FUNCTION psql_bm25s_unified_payload_query_by_id(
+    generation_table regclass,
+    generation_id text,
+    query_filter text DEFAULT NULL,
+    doc_tids tid[] DEFAULT NULL
+)
+RETURNS TABLE(
+    query_id text,
+    rank int4,
+    ctid tid,
+    doc_ord int4,
+    score float8,
+    selected_sae_terms int4,
+    bm25_terms int4,
+    sae_candidate_docs int4,
+    bm25_candidate_docs int4,
+    candidate_overlap_docs int4,
+    candidate_docs int4,
+    scored_docs int4,
+    sae_postings int8,
+    bm25_postings int8,
+    bm25_docs_touched int8,
+    rerank_doc_terms int8,
+    rerank_score_terms int8,
+    memory_bytes int8
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_unified_payload_query_by_id'
+LANGUAGE C STABLE PARALLEL SAFE;
+
+COMMENT ON FUNCTION psql_bm25s_unified_payload_query_by_id(
+    regclass,
+    text,
+    text,
+    tid[]
+) IS
+'Query an experimental unified BM25+SAE resident payload by id.';
 
 CREATE FUNCTION psql_bm25s_sae_readonly_index_query(
     generation_table regclass,
