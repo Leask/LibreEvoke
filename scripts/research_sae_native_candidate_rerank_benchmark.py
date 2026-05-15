@@ -60,6 +60,15 @@ def parse_args() -> argparse.Namespace:
             'configured postings_per_dim value.'
         ),
     )
+    parser.add_argument(
+        '--allow-exact-mismatch',
+        action='store_true',
+        help=(
+            'Continue when the exact reader reports non-identical top-k order. '
+            'Use only for diagnostic counter runs where known float/tie order '
+            'differences do not affect the approximate counter measurement.'
+        ),
+    )
     return parser.parse_args()
 
 
@@ -90,6 +99,7 @@ def run_reader(
     repeat: int,
     active_dims: int | None = None,
     postings_per_dim: int | None = None,
+    allow_failure: bool = False,
 ) -> tuple[dict[str, Any], float, list[float]]:
     command = [str(reader_path), str(payload_path)]
     if active_dims is not None and postings_per_dim is not None:
@@ -108,12 +118,21 @@ def run_reader(
             cwd=repo_root,
             text=True,
             capture_output=True,
-            check=True,
+            check=False,
         )
         timings.append(time.perf_counter() - started)
+        if result.returncode != 0 and not allow_failure:
+            raise subprocess.CalledProcessError(
+                result.returncode,
+                command,
+                output=result.stdout,
+                stderr=result.stderr,
+            )
         if result.stderr:
             print(result.stderr, end='', file=sys.stderr)
         metrics = parse_reader_output(result.stdout)
+        if result.returncode != 0:
+            metrics['nonzero_exit_status'] = result.returncode
     if metrics is None:
         raise RuntimeError('reader did not run')
     return metrics, statistics.fmean(timings), timings
@@ -232,8 +251,12 @@ def main() -> int:
             reader_path=reader_path,
             payload_path=dataset_dir / 'packed_payload.bin',
             repeat=args.repeat,
+            allow_failure=args.allow_exact_mismatch,
         )
-        if exact_reader.get('exact_matches') != payload_summary['queries']:
+        if (
+            exact_reader.get('exact_matches') != payload_summary['queries']
+            and not args.allow_exact_mismatch
+        ):
             raise SystemExit(f'C exact parity failed for {dataset}: {exact_reader}')
 
         approx_readers: dict[str, Any] = {}

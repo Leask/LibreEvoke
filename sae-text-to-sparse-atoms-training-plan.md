@@ -396,6 +396,7 @@ sae-full15-gap-adaptive-gate-report.md
 sae-full15-candidate-budget-training-report.md
 sae-full15-candidate-budget-physical-cost-report.md
 sae-full15-bm25-sae-candidate-union-report.md
+sae-full15-native-bm25-sae-union-readiness-report.md
 ```
 
 Status by milestone:
@@ -412,6 +413,7 @@ Status by milestone:
 | T8: Candidate-Budget Training | New frontier | budget16 loss `0.04` improves all four main metrics over dense-pair baseline |
 | T9: Physical Candidate Cost | Promising SAE-only baseline | `d16_p128` preserves near-exact SAE quality with about 969 candidates/query |
 | T10: BM25+SAE Candidate Union | New physical frontier | `d8_p128_bm25200` matches exact BM25+SAE with about 739 candidates/query |
+| T11: Native/PG Union Readiness | Passed for SAE-side native counters | `d8_p128` SAE side is about 616 candidates and 1.13 ms/query in C, PG smoke about 1.01 ms/query |
 
 Decision:
 
@@ -507,6 +509,21 @@ concrete. BM25 token candidates fill SAE-only misses, so the SAE side can use a
 smaller atom/posting budget without losing the exact BM25+SAE quality surface.
 The next implementation target should port this union path to the native
 payload simulator and read-only PostgreSQL generation.
+
+Native/PG readiness follow-up:
+
+| Config | R@100 | MAP@100 | Union Candidates | Native SAE Candidates | Native SAE Postings | C ms/query |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `d8_p128_bm25200` | 0.8325 | 0.6913 | 739.1 | 615.9 | 782.5 | 1.126 |
+| `d16_p128_bm25100` | 0.8321 | 0.6910 | 1011.8 | 971.4 | 1449.5 | 1.346 |
+| `d8_p64_bm25200` | 0.8275 | 0.6909 | 531.7 | 387.3 | 454.9 | 0.994 |
+
+The read-only PostgreSQL smoke for `d8_p128` over 20 queries per dataset
+reported about `1.01 ms/query`, `602` candidates/query, and `765` decoded
+postings/query. This confirms that the selected SAE-side candidate budget can
+run through the resident generation API. The next step should build a true
+unified native payload simulator that owns both BM25 token candidate heads and
+SAE atom candidate heads, then port that unified surface to PostgreSQL.
 
 ### T1: Teacher Dataset Builder
 
