@@ -649,3 +649,46 @@ The shared rebuildable BEIR working root has also moved from `/tmp` to:
 ```text
 /Volumes/Betty/Tmp/psql_bm25s_sae_beir15_shared
 ```
+
+### Focused Semantic Coverage Follow-Up
+
+The next run tested whether the taxonomy can directly drive training:
+
+```text
+sae-milestone22-focused-semantic-coverage-report.md
+results/sae/text-atoms/m22-token-lse-tokenchar-h256-asym96-budget8-beironly-baseline-five-train-full15-eval
+results/sae/text-atoms/m22-token-lse-tokenchar-h256-asym96-budget8-focus6-five-train-full15-eval
+```
+
+Because the original `/tmp` shared teacher artifact was gone, this pass rebuilt
+`shared_sae_8192_64` under `/Volumes/Betty/Tmp` using the 15-BEIR documents
+only. No old 10k commons unlabeled dump was found, so the valid comparison is
+`focus6` against the same-teacher BEIR-only baseline.
+
+Result:
+
+| Run | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: |
+| `beironly-baseline` | 0.7867 | 0.7899 | 0.6699 | 0.6282 |
+| `focus6` | 0.7865 | 0.7940 | 0.6734 | 0.6299 |
+
+Miss taxonomy improved in the intended place:
+
+```text
+student_encoder_loss: 37 -> 30
+semantic-heavy student_encoder_loss: 31 -> 26
+long-query student_encoder_loss: 26 -> 20
+```
+
+But physical active8 cost moved the wrong way:
+
+| Run | Recall@100 | NDCG@10 | MAP@100 | Candidates | SAE posts |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `beironly-baseline` | 0.7731 | 0.6575 | 0.6052 | 670.3 | 767.3 |
+| `focus6` | 0.7761 | 0.6589 | 0.6023 | 768.1 | 809.6 |
+
+Conclusion: focused repeat is a useful diagnostic, not a promotable checkpoint.
+It proves the taxonomy is actionable, but it is too blunt and increases
+candidate fanout. The next run should use focused queries inside a
+teacher-aware candidate-budget/listwise objective with safe exposure gating,
+rather than repeating examples directly.

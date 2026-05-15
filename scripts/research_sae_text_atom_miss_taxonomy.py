@@ -319,6 +319,7 @@ def evaluate_dataset(
         lambda: defaultdict(list)
     )
     examples: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    query_rows: list[dict[str, Any]] = []
     trace_by_query = {
         query.record_id: traces[index]
         for index, query in enumerate(queries)
@@ -363,6 +364,15 @@ def evaluate_dataset(
             for source, row in metrics.items():
                 label_metrics[label][source].append(row)
 
+        query_rows.append(
+            {
+                'dataset': dataset,
+                'query_id': query_id,
+                'category': category,
+                'labels': labels,
+                'metrics': metrics,
+            }
+        )
         add_example(
             examples,
             category=category,
@@ -415,6 +425,7 @@ def evaluate_dataset(
             for label, source_rows in sorted(label_metrics.items())
         },
         'native_trace': mean_trace,
+        'query_rows': query_rows,
         'examples': dict(examples),
     }
 
