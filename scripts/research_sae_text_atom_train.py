@@ -629,6 +629,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--asymmetric-active-margin', type=float, default=0.25)
     parser.add_argument('--query-active-df-loss-weight', type=float, default=0.0)
     parser.add_argument('--query-active-df-top-dims', type=int, default=8)
+    parser.add_argument('--candidate-exposure-loss-weight', type=float, default=0.0)
+    parser.add_argument('--candidate-exposure-query-dims', type=int, default=8)
+    parser.add_argument('--candidate-exposure-doc-dims', type=int, default=96)
     parser.add_argument('--fanout-loss-weight', type=float, default=0.0)
     parser.add_argument('--value-scale', type=float, default=1.0)
     parser.add_argument('--score-mode', default='normalized_idf_dot')
@@ -823,6 +826,38 @@ def query_active_df_loss(
         index=active_indices,
     )
     return torch.mean(active_values * active_df)
+
+
+def candidate_exposure_loss(
+    *,
+    query_logits: torch.Tensor,
+    doc_logits: torch.Tensor,
+    negative_mask: torch.Tensor,
+    batch_size: int,
+    candidate_count: int,
+    query_dims: int,
+    doc_dims: int,
+) -> torch.Tensor:
+    query_probs = torch.sigmoid(query_logits)
+    qk = min(max(1, query_dims), int(query_probs.shape[1]))
+    query_values, query_indices = torch.topk(query_probs, k=qk, dim=1)
+    active_query = torch.zeros_like(query_probs)
+    active_query.scatter_(1, query_indices, query_values)
+
+    doc_probs = torch.sigmoid(doc_logits)
+    dk = min(max(1, doc_dims), int(doc_probs.shape[1]))
+    doc_values, doc_indices = torch.topk(doc_probs, k=dk, dim=1)
+    active_doc = torch.zeros_like(doc_probs)
+    active_doc.scatter_(1, doc_indices, doc_values)
+    active_doc = active_doc.reshape(
+        batch_size,
+        candidate_count,
+        int(doc_probs.shape[1]),
+    )
+
+    exposure = torch.sum(active_query.unsqueeze(1) * active_doc, dim=2)
+    negative_exposure = exposure.masked_fill(~negative_mask, 0.0)
+    return negative_exposure.sum() / negative_mask.sum().clamp_min(1)
 
 
 def positive_negative_softplus_loss(
@@ -1228,6 +1263,7 @@ def train_model(
         args.coverage_teacher_loss_weight > 0.0
         or args.candidate_budget_loss_weight > 0.0
         or args.asymmetric_active_loss_weight > 0.0
+        or args.candidate_exposure_loss_weight > 0.0
     )
     if coverage_examples and use_coverage_loader:
         coverage_dataset = CoverageTeacherDataset(
@@ -1272,6 +1308,7 @@ def train_model(
         coverage_losses: list[float] = []
         candidate_budget_losses: list[float] = []
         asymmetric_active_losses: list[float] = []
+        candidate_exposure_losses: list[float] = []
         model.train()
         for batch in loader:
             token_ids = batch['token_ids'].to(device)
@@ -1384,9 +1421,11 @@ def train_model(
                 )
 
                 optimizer.zero_grad(set_to_none=True)
-                query_atoms = model.soft_atoms(query_tokens, query_kind)
-                doc_atoms = model.soft_atoms(doc_tokens, doc_kind)
-                doc_atoms = doc_atoms.reshape(
+                query_logits, query_values = model(query_tokens, query_kind)
+                doc_logits, doc_values = model(doc_tokens, doc_kind)
+                query_atoms = torch.sigmoid(query_logits) * query_values
+                flat_doc_atoms = torch.sigmoid(doc_logits) * doc_values
+                doc_atoms = flat_doc_atoms.reshape(
                     batch_size,
                     candidate_count,
                     args.latent_dims,
@@ -1438,9 +1477,11 @@ def train_model(
                 )
 
                 optimizer.zero_grad(set_to_none=True)
-                query_atoms = model.soft_atoms(query_tokens, query_kind)
-                doc_atoms = model.soft_atoms(doc_tokens, doc_kind)
-                doc_atoms = doc_atoms.reshape(
+                query_logits, query_values = model(query_tokens, query_kind)
+                doc_logits, doc_values = model(doc_tokens, doc_kind)
+                query_atoms = torch.sigmoid(query_logits) * query_values
+                flat_doc_atoms = torch.sigmoid(doc_logits) * doc_values
+                doc_atoms = flat_doc_atoms.reshape(
                     batch_size,
                     candidate_count,
                     args.latent_dims,
@@ -1502,7 +1543,6 @@ def train_model(
                         query_atoms,
                         k=args.asymmetric_query_active_dims,
                     )
-                    flat_doc_atoms = doc_atoms.reshape(-1, args.latent_dims)
                     active_doc_atoms = keep_topk_atoms(
                         flat_doc_atoms,
                         k=args.asymmetric_doc_active_dims,
@@ -1523,12 +1563,29 @@ def train_model(
                         margin=args.asymmetric_active_margin,
                     )
 
+                exposure_loss = torch.zeros((), device=device)
+                if args.candidate_exposure_loss_weight > 0.0:
+                    # Candidate generation pays for any negative document that
+                    # shares a selected query atom, even when its final score is
+                    # too small to rank. Penalize that support-level overlap so
+                    # top query atoms open fewer irrelevant postings.
+                    exposure_loss = candidate_exposure_loss(
+                        query_logits=query_logits,
+                        doc_logits=doc_logits,
+                        negative_mask=negative_mask,
+                        batch_size=batch_size,
+                        candidate_count=candidate_count,
+                        query_dims=args.candidate_exposure_query_dims,
+                        doc_dims=args.candidate_exposure_doc_dims,
+                    )
+
                 loss = (
                     args.coverage_teacher_loss_weight * coverage_loss
                     + args.candidate_budget_loss_weight
                     * candidate_budget_loss
                     + args.asymmetric_active_loss_weight
                     * asymmetric_active_loss
+                    + args.candidate_exposure_loss_weight * exposure_loss
                 )
                 loss.backward()
                 optimizer.step()
@@ -1538,6 +1595,9 @@ def train_model(
                 )
                 asymmetric_active_losses.append(
                     float(asymmetric_active_loss.detach().cpu())
+                )
+                candidate_exposure_losses.append(
+                    float(exposure_loss.detach().cpu())
                 )
 
         epoch_rows.append(
@@ -1577,6 +1637,11 @@ def train_model(
                     if asymmetric_active_losses
                     else 0.0
                 ),
+                'candidate_exposure_loss': (
+                    statistics.fmean(candidate_exposure_losses)
+                    if candidate_exposure_losses
+                    else 0.0
+                ),
             }
         )
         print(
@@ -1591,7 +1656,8 @@ def train_model(
             f'listwise={epoch_rows[-1]["listwise_loss"]:.6f} '
             f'coverage={epoch_rows[-1]["coverage_loss"]:.6f} '
             f'budget={epoch_rows[-1]["candidate_budget_loss"]:.6f} '
-            f'asym={epoch_rows[-1]["asymmetric_active_loss"]:.6f}',
+            f'asym={epoch_rows[-1]["asymmetric_active_loss"]:.6f} '
+            f'exposure={epoch_rows[-1]["candidate_exposure_loss"]:.6f}',
             flush=True,
         )
 
@@ -2082,6 +2148,7 @@ def main() -> int:
             args.coverage_teacher_loss_weight > 0.0
             or args.candidate_budget_loss_weight > 0.0
             or args.asymmetric_active_loss_weight > 0.0
+            or args.candidate_exposure_loss_weight > 0.0
         ):
             all_coverage_examples.extend(
                 build_coverage_teacher_examples(
@@ -2210,6 +2277,13 @@ def main() -> int:
                 args.query_active_df_loss_weight
             ),
             'query_active_df_top_dims': args.query_active_df_top_dims,
+            'candidate_exposure_loss_weight': (
+                args.candidate_exposure_loss_weight
+            ),
+            'candidate_exposure_query_dims': (
+                args.candidate_exposure_query_dims
+            ),
+            'candidate_exposure_doc_dims': args.candidate_exposure_doc_dims,
             'fanout_loss_weight': args.fanout_loss_weight,
             'value_scale': args.value_scale,
             'score_mode': args.score_mode,

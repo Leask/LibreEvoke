@@ -69,10 +69,12 @@ smoke still trails the current student on Recall@100 while improving NDCG/MAP,
 so candidate coverage under active8 traversal became the next bottleneck. The
 budget8/asym96 follow-up recovers most of that active8 recall gap and becomes
 the current best M22 checkpoint, but its payload and candidate count remain
-higher than the current pooled student. The best deployment point is currently
-post-hoc `doc=96/query=96` clipping from the doc128-trained budget8 checkpoint:
-it keeps the ranking gains and lowers payload, while query top8 DF penalty and
-direct doc96 training both lose too much ranking quality for their small cost
+higher than the current pooled student. Post-hoc clipping from the
+doc128-trained budget8 checkpoint is now the practical deployment knob:
+`doc=80/query=96` is the low-cost balance, `doc=88/query=96` is the best
+ranking/cost balance, and `doc=96/query=96` is the recall-oriented point.
+Query top8 DF penalty, raw candidate-exposure loss, and direct doc96 training
+all lose too much ranking quality for their small or uncertain cost
 improvements.
 
 ## Paper Takeaways That Matter For This Project
@@ -371,9 +373,9 @@ labeled policy retrieval set.
 The immediate engineering order becomes:
 
 ```text
-1. atom/posting layout training that preserves the post-hoc doc96 quality
-2. full15 repeat of the post-hoc doc96 checkpoint if layout cost improves
-3. larger UBMX SQL benchmark over BEIR payloads
+1. full15 repeat of the post-hoc doc80/doc88/doc96 deployment sweep
+2. larger UBMX SQL benchmark over BEIR payloads for doc80/doc88/doc96
+3. decide whether more layout training is needed after physical-cost evidence
 4. runtime-query UBMX SQL function
 5. QD-FLOPs / sparse-cost metrics in reports
 6. only then decide on parsed UBMX cache and product-shaped API

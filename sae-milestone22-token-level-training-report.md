@@ -340,8 +340,8 @@ Interpretation:
 
 ## Concentration Follow-Ups
 
-The next pass tested two ways to reduce physical cost without giving up the
-budget8/asym96 quality gains.
+The next pass tested several controls that might reduce physical cost without
+giving up the budget8/asym96 quality gains.
 
 ### Query Top8 DF Penalty
 
@@ -366,14 +366,49 @@ Interpretation:
 - The candidate problem is not just "query top8 picked high-DF atoms"; the atom
   coverage layout itself is still too dispersed.
 
-### Post-Hoc Doc96 Deployment
+### Negative Candidate Exposure Loss
 
-The best result came from keeping the asym96-budget8 model trained with
-`doc=128/query=96`, then clipping documents to 96 active atoms at export/eval
-time:
+Run:
 
 ```text
-results/sae/text-atoms/m22-token-lse-tokenchar-h256-asym96-budget8-doc96-eval
+results/sae/text-atoms/m22-token-lse-tokenchar-h256-asym96-budget8-exposure-five
+```
+
+The new opt-in `candidate_exposure_loss` penalizes selected query atoms that
+overlap selected support atoms from negative candidates. The intent was to
+teach the encoder to reduce posting fanout directly, not only final ranking
+loss. With weight `0.05`, the final epoch still had a high support exposure
+signal:
+
+```text
+budget=2.5565 asym=2.4692 exposure=0.3337
+```
+
+Quality:
+
+| Run | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: |
+| asym96 budget8 | 0.7524 | 0.6848 | 0.5881 | 0.4898 |
+| exposure loss | 0.7246 | 0.6464 | 0.5414 | 0.4475 |
+
+Interpretation:
+
+- Support-overlap exposure conflicts with the ranking and candidate-budget
+  objectives in this formulation.
+- It lowers quality much more than it can justify with a physical-cost win.
+- Do not continue this loss as a mainline control. If revisited, it needs a
+  teacher-aware or listwise exposure target rather than a raw negative-overlap
+  penalty.
+
+### Post-Hoc Doc-Active Deployment Sweep
+
+The best result came from keeping the asym96-budget8 model trained with
+`doc=128/query=96`, then clipping documents at export/eval time. The sweep
+tested `doc=64/72/80/88/96` with `query=96`.
+
+```text
+results/sae/text-atoms/m22-token-lse-tokenchar-h256-asym96-budget8-doc64-80-96-eval
+results/sae/text-atoms/m22-token-lse-tokenchar-h256-asym96-budget8-doc72-88-eval
 ```
 
 Quality:
@@ -381,6 +416,10 @@ Quality:
 | Run | Doc active | Query active | Best Recall@100 | Best MRR@20 | Best NDCG@10 | Best MAP@100 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | asym96 budget8 | 128 | 96 | 0.7524 | 0.6848 | 0.5881 | 0.4898 |
+| post-hoc doc64 | 64 | 96 | 0.7479 | 0.6660 | 0.5769 | 0.4795 |
+| post-hoc doc72 | 72 | 96 | 0.7477 | 0.6689 | 0.5800 | 0.4811 |
+| post-hoc doc80 | 80 | 96 | 0.7484 | 0.6690 | 0.5808 | 0.4830 |
+| post-hoc doc88 | 88 | 96 | 0.7509 | 0.6764 | 0.5868 | 0.4893 |
 | post-hoc doc96 | 96 | 96 | 0.7565 | 0.6783 | 0.5874 | 0.4885 |
 
 Physical active8 smoke:
@@ -389,15 +428,22 @@ Physical active8 smoke:
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | current student smoke | 8 | 0.7641 | 0.5699 | 0.4659 | 710.3 | 764.2 | 1211.1 | 5.13 |
 | asym96 budget8 doc128 | 8 | 0.7557 | 0.5801 | 0.4788 | 797.2 | 833.5 | 1211.1 | 6.64 |
+| asym96 budget8 post-hoc doc64 | 8 | 0.7476 | 0.5738 | 0.4719 | 756.7 | 761.5 | 1211.1 | 4.92 |
+| asym96 budget8 post-hoc doc72 | 8 | 0.7491 | 0.5738 | 0.4734 | 764.4 | 775.8 | 1211.1 | 5.14 |
+| asym96 budget8 post-hoc doc80 | 8 | 0.7550 | 0.5764 | 0.4766 | 769.6 | 785.4 | 1211.1 | 5.36 |
+| asym96 budget8 post-hoc doc88 | 8 | 0.7524 | 0.5833 | 0.4825 | 773.0 | 791.9 | 1211.1 | 5.57 |
 | asym96 budget8 post-hoc doc96 | 8 | 0.7595 | 0.5823 | 0.4798 | 779.2 | 801.5 | 1211.1 | 5.79 |
 
 Interpretation:
 
-- Post-hoc doc96 is the best current deployment point.
-- It keeps the ranking gains, improves physical recall versus doc128, and cuts
-  payload from `6.64MB` to `5.79MB`.
-- It is still not cost-neutral against the current pooled student: candidates
-  are about 9.7% higher and payload is about 12.9% higher.
+- Post-hoc doc64 is the smallest payload point and still improves NDCG/MAP
+  over the current student smoke, but Recall@100 is too low for the default.
+- Post-hoc doc80 is the best low-cost balance: it keeps most of the physical
+  recall gain while staying close to the current payload size.
+- Post-hoc doc88 is the best ranking/cost balance in this sweep. It improves
+  NDCG/MAP most strongly while keeping payload materially below doc96.
+- Post-hoc doc96 is still the best recall-oriented point and the best full
+  quality matrix row, but it costs more payload and candidate fanout.
 
 ### Direct Doc96 Training
 
@@ -418,11 +464,12 @@ Interpretation:
 
 - Direct doc96 training saves a small amount of candidate/posting cost but loses
   too much ranking quality.
-- Keep training with doc128 and deploy/export with post-hoc doc96 clipping for
-  now.
+- Keep training with doc128 and deploy/export with post-hoc clipping for now.
+  Treat doc80/doc88/doc96 as deployment knobs rather than new training targets.
 
-The next engineering measurement should export M22 active-128/192 student
-latents into the UBMX physical-cost simulator and compare:
+The next engineering measurement should repeat the full15 matrix for
+post-hoc doc80/doc88/doc96, then run larger UBMX physical-cost checks over the
+same points:
 
 ```text
 actual_candidate_docs
