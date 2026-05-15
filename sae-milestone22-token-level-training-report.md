@@ -121,6 +121,49 @@ Interpretation:
 - The quality shape is promising, but it does not yet prove a product win
   because the active-row cost is larger than the current 64-active-dim student.
 
+## Asymmetric Active-Budget Sweep
+
+The same checkpoint was then evaluated with separate document and query active
+budgets. This is the more product-relevant test because query active atoms open
+postings online, while larger document rows mostly affect resident payload size
+and rerank work.
+
+Command:
+
+```bash
+PYTHONPATH=scripts python3 scripts/research_sae_text_atom_eval_checkpoint.py \
+    --checkpoint \
+        results/sae/text-atoms/m22-token-lse-tokenchar-h256-budget-five/text_atom_student.pt \
+    --data-root /tmp/psql_bm25s_sae_beir15_shared \
+    --teacher-run shared_sae_8192_64 \
+    --output-dir \
+        results/sae/text-atoms/m22-token-lse-tokenchar-h256-budget-five-asym-eval \
+    --datasets scifact scidocs nfcorpus arguana fiqa \
+    --doc-active-dims 128 192 \
+    --query-active-dims 64 96 \
+    --device mps \
+    --batch-size 32
+```
+
+| Doc active | Query active | Best Recall@100 | Best MRR@20 | Best NDCG@10 | Best MAP@100 |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 128 | 64 | 0.7241 | 0.6493 | 0.5550 | 0.4599 |
+| 128 | 96 | 0.7389 | 0.6626 | 0.5701 | 0.4748 |
+| 192 | 64 | 0.7326 | 0.6474 | 0.5571 | 0.4616 |
+| 192 | 96 | 0.7431 | 0.6543 | 0.5712 | 0.4728 |
+
+Interpretation:
+
+- Query 64 is too tight for this checkpoint. Increasing doc active atoms cannot
+  recover enough quality when the query side is clipped to 64.
+- Query 96 is the current useful budget. `doc=128/query=96` nearly matches the
+  symmetric active-128 MRR row (`0.6626` vs `0.6635`) while using 25% fewer
+  query atoms.
+- `doc=192/query=96` gives the best asymmetric recall (`0.7431`) but does not
+  recover the symmetric active-192 recall (`0.7606`). This suggests the next
+  training objective should target asymmetric query compactness directly, not
+  only rely on post-training clipping.
+
 ## SPLADE Control
 
 The off-the-shelf SPLADE baseline remains a useful control:
@@ -147,10 +190,15 @@ doc active atoms:   128 or 192
 query active atoms: 64 or 96
 ```
 
-The current M22 checkpoint gets better when both query and document active dims
-increase, but production cost is mostly driven by query fanout and atom DF. A
-split budget is the direct way to test whether the token-level model can keep
-the active-128/192 ranking benefits while querying with a smaller active set.
+The first asymmetric sweep shows that query 96 is viable, while query 64 is too
+aggressive. The next model training pass should therefore optimize explicitly
+for:
+
+```text
+doc active atoms:   128 or 192
+query active atoms: 96
+candidate-budget traversal atoms: 16 to 32
+```
 
 The next engineering measurement should export M22 active-128/192 student
 latents into the UBMX physical-cost simulator and compare:

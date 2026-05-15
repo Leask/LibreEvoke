@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import itertools
 import time
 from pathlib import Path
 from typing import Any
@@ -38,7 +39,27 @@ def parse_args() -> argparse.Namespace:
         help='Directory for eval-only matrix output.',
     )
     parser.add_argument('--teacher-run', default='sae_8192_64')
-    parser.add_argument('--active-dims', nargs='+', type=int, required=True)
+    parser.add_argument(
+        '--active-dims',
+        nargs='+',
+        type=int,
+        default=None,
+        help='Shorthand for equal doc and query active atom budgets.',
+    )
+    parser.add_argument(
+        '--doc-active-dims',
+        nargs='+',
+        type=int,
+        default=None,
+        help='Doc-side active atom budgets for asymmetric sweeps.',
+    )
+    parser.add_argument(
+        '--query-active-dims',
+        nargs='+',
+        type=int,
+        default=None,
+        help='Query-side active atom budgets for asymmetric sweeps.',
+    )
     parser.add_argument('--batch-size', type=int, default=32)
     parser.add_argument('--score-mode', default='normalized_idf_dot')
     parser.add_argument(
@@ -57,7 +78,15 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument('--top-k', type=int, default=100)
     parser.add_argument('--device', default='mps')
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.active_dims is None and (
+        args.doc_active_dims is None or args.query_active_dims is None
+    ):
+        parser.error(
+            'provide either --active-dims or both --doc-active-dims and '
+            '--query-active-dims',
+        )
+    return args
 
 
 def load_checkpoint(
@@ -91,13 +120,16 @@ def make_eval_args(
     *,
     args: argparse.Namespace,
     checkpoint_config: dict[str, Any],
-    active_dims: int,
+    doc_active_dims: int,
+    query_active_dims: int,
 ) -> argparse.Namespace:
     return argparse.Namespace(
         data_root=args.data_root,
         teacher_run=args.teacher_run,
         latent_dims=int(checkpoint_config['latent_dims']),
-        student_active_dims=active_dims,
+        student_active_dims=max(doc_active_dims, query_active_dims),
+        student_doc_active_dims=doc_active_dims,
+        student_query_active_dims=query_active_dims,
         max_tokens=int(checkpoint_config['max_tokens']),
         feature_mode=str(checkpoint_config['feature_mode']),
         batch_size=args.batch_size,
@@ -143,13 +175,14 @@ def render_markdown(
         '',
         '## Active-Dim Sweep',
         '',
-        '| Active dims | Source | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |',
-        '| ---: | --- | ---: | ---: | ---: | ---: |',
+        '| Doc active | Query active | Source | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |',
+        '| ---: | ---: | --- | ---: | ---: | ---: | ---: |',
     ]
-    for active_dims, result in payload['runs'].items():
+    for _key, result in payload['runs'].items():
         for source, row in result['means'].items():
             lines.append(
-                f'| {active_dims} | `{source}` | '
+                f'| {result["doc_active_dims"]} | '
+                f'{result["query_active_dims"]} | `{source}` | '
                 f'{row["recall@100"]:.4f} | {row["mrr@20"]:.4f} | '
                 f'{row["ndcg@10"]:.4f} | {row["map@100"]:.4f} |'
             )
@@ -159,14 +192,16 @@ def render_markdown(
             '',
             '## Best Student Rows',
             '',
-            '| Active dims | Metric | Source | Value |',
-            '| ---: | --- | --- | ---: |',
+            '| Doc active | Query active | Metric | Source | Value |',
+            '| ---: | ---: | --- | --- | ---: |',
         ]
     )
-    for active_dims, result in payload['runs'].items():
+    for _key, result in payload['runs'].items():
         for metric, (source, value) in result['best_student'].items():
             lines.append(
-                f'| {active_dims} | `{metric}` | `{source}` | {value:.4f} |'
+                f'| {result["doc_active_dims"]} | '
+                f'{result["query_active_dims"]} | `{metric}` | '
+                f'`{source}` | {value:.4f} |'
             )
 
     output_path.write_text('\n'.join(lines) + '\n', encoding='utf-8')
@@ -178,14 +213,19 @@ def run_active_dim_eval(
     model: TextAtomEncoder,
     vocab: dict[str, int],
     checkpoint_config: dict[str, Any],
-    active_dims: int,
+    doc_active_dims: int,
+    query_active_dims: int,
 ) -> dict[str, Any]:
-    active_dir = args.output_dir / f'active-{active_dims}'
+    active_dir = (
+        args.output_dir
+        / f'doc-{doc_active_dims}-query-{query_active_dims}'
+    )
     ensure_dir(active_dir)
     eval_args = make_eval_args(
         args=args,
         checkpoint_config=checkpoint_config,
-        active_dims=active_dims,
+        doc_active_dims=doc_active_dims,
+        query_active_dims=query_active_dims,
     )
     results = {
         dataset: evaluate_dataset(
@@ -202,12 +242,15 @@ def run_active_dim_eval(
     payload = {
         'created_at': time.strftime('%Y-%m-%d %H:%M:%S'),
         'checkpoint': str(args.checkpoint),
-        'active_dims': active_dims,
+        'doc_active_dims': doc_active_dims,
+        'query_active_dims': query_active_dims,
         'datasets': args.datasets,
         'sources': sources,
         'config': {
             'teacher_run': args.teacher_run,
-            'student_active_dims': active_dims,
+            'student_active_dims': max(doc_active_dims, query_active_dims),
+            'student_doc_active_dims': doc_active_dims,
+            'student_query_active_dims': query_active_dims,
             'sae_weight': args.sae_weight,
             'student_sae_weight': args.student_sae_weight,
             'student_sae_weight_grid': args.student_sae_weight_grid,
@@ -223,11 +266,19 @@ def run_active_dim_eval(
             'checkpoint': str(args.checkpoint),
             'config': {'teacher_run': args.teacher_run},
             'datasets': args.datasets,
-            'runs': {str(active_dims): payload},
+            'runs': {
+                f'doc-{doc_active_dims}-query-{query_active_dims}': payload,
+            },
         },
         output_path=active_dir / 'summary.md',
     )
     return payload
+
+
+def budget_pairs(args: argparse.Namespace) -> list[tuple[int, int]]:
+    if args.active_dims is not None:
+        return [(value, value) for value in args.active_dims]
+    return list(itertools.product(args.doc_active_dims, args.query_active_dims))
 
 
 def main() -> int:
@@ -239,14 +290,15 @@ def main() -> int:
         device=device,
     )
     runs = {
-        str(active_dims): run_active_dim_eval(
+        f'doc-{doc_active_dims}-query-{query_active_dims}': run_active_dim_eval(
             args=args,
             model=model,
             vocab=vocab,
             checkpoint_config=checkpoint_config,
-            active_dims=active_dims,
+            doc_active_dims=doc_active_dims,
+            query_active_dims=query_active_dims,
         )
-        for active_dims in args.active_dims
+        for doc_active_dims, query_active_dims in budget_pairs(args)
     }
     payload = {
         'created_at': time.strftime('%Y-%m-%d %H:%M:%S'),
@@ -255,6 +307,8 @@ def main() -> int:
         'config': {
             'teacher_run': args.teacher_run,
             'active_dims': args.active_dims,
+            'doc_active_dims': args.doc_active_dims,
+            'query_active_dims': args.query_active_dims,
             'checkpoint_config': checkpoint_config,
         },
         'runs': runs,

@@ -547,6 +547,24 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--teacher-run', default='sae_8192_64')
     parser.add_argument('--latent-dims', type=int, default=8192)
     parser.add_argument('--student-active-dims', type=int, default=64)
+    parser.add_argument(
+        '--student-doc-active-dims',
+        type=int,
+        default=None,
+        help=(
+            'Optional doc-side active atom budget. Defaults to '
+            '--student-active-dims.'
+        ),
+    )
+    parser.add_argument(
+        '--student-query-active-dims',
+        type=int,
+        default=None,
+        help=(
+            'Optional query-side active atom budget. Defaults to '
+            '--student-active-dims.'
+        ),
+    )
     parser.add_argument('--max-vocab', type=int, default=50000)
     parser.add_argument('--max-tokens', type=int, default=256)
     parser.add_argument(
@@ -1541,7 +1559,12 @@ def encode_records(
             token_ids = batch['token_ids'].to(device)
             kinds = batch['kinds'].to(device)
             support_logits, value_pred = model(token_ids, kinds)
-            k = min(args.student_active_dims, args.latent_dims)
+            active_dims = args.student_active_dims
+            if kind == 0 and args.student_doc_active_dims is not None:
+                active_dims = args.student_doc_active_dims
+            if kind == 1 and args.student_query_active_dims is not None:
+                active_dims = args.student_query_active_dims
+            k = min(active_dims, args.latent_dims)
             _scores, indices = torch.topk(support_logits, k=k, dim=1)
             values = torch.gather(value_pred, dim=1, index=indices)
             for row_id, row_dims, row_values in zip(
@@ -2018,6 +2041,8 @@ def main() -> int:
             'teacher_run': args.teacher_run,
             'latent_dims': args.latent_dims,
             'student_active_dims': args.student_active_dims,
+            'student_doc_active_dims': args.student_doc_active_dims,
+            'student_query_active_dims': args.student_query_active_dims,
             'max_vocab': args.max_vocab,
             'max_tokens': args.max_tokens,
             'feature_mode': args.feature_mode,

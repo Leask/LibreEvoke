@@ -58,8 +58,10 @@ remain close to the Snowflake-SAE teacher, ordinary SPLADE remains a negative
 control, UBMX physical-cost reporting is available, and a product-shaped
 unified `query_atoms` SQL function remains open. The new token-level
 `token_lse` control is promising on quality, but only after increasing active
-student atoms from 64 to 128 or 192, so it must pass physical sparse-cost gates
-before it can replace the current pooled text student.
+student atoms from 64 to 128 or 192. The first asymmetric sweep shows
+`doc=128/query=96` keeps most active-128 ranking quality with fewer query atoms,
+but it still needs physical sparse-cost gates before it can replace the current
+pooled text student.
 
 ## Paper Takeaways That Matter For This Project
 
@@ -240,7 +242,8 @@ Status:
 partial pass. Plain token-max aggregation failed, but token-level
 length-normalized logsumexp plus candidate-budget training reached useful
 ranking quality at active 128/192. The missing evidence is physical sparse
-cost and query/document asymmetric active-budget training.
+cost and a training objective that directly targets query/document asymmetric
+active budgets.
 ```
 
 ### M22.3 Compare Against Current Snowflake-SAE Teacher
