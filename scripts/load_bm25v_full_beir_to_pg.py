@@ -8,6 +8,8 @@ import os
 import subprocess
 import sys
 import time
+from concurrent.futures import Future
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -25,12 +27,24 @@ from prepare_bm25v_standard_datasets import DEFAULT_QUERY_PREFIX
 from prepare_bm25v_standard_datasets import encode_texts
 from prepare_bm25v_standard_datasets import load_embedding_backend
 from prepare_bm25v_standard_datasets import maybe_truncate_text
+from prepare_bm25v_standard_datasets import parse_tei_max_batch_sizes
+from prepare_bm25v_standard_datasets import parse_tei_worker_counts
 from prepare_bm25v_standard_datasets import read_beir_qrels
 
 
 DEFAULT_DATABASE = 'bm25v_snowflake_full'
 DEFAULT_SCHEMA = 'bm25v'
-DEFAULT_TEI_URLS = 'http://100.86.174.112:38080,http://100.86.174.112:38081'
+DEFAULT_TEI_URLS = (
+    'http://100.86.174.112:38080,'
+    'http://100.86.174.112:38081,'
+    'http://100.79.155.97:38081,'
+    'http://100.123.2.95:38081,'
+    'http://192.168.1.132:38082,'
+    'http://127.0.0.1:38083'
+)
+DEFAULT_TEI_MAX_BATCH_SIZE = '256,256,256,256,64,64'
+DEFAULT_TEI_WORKERS_PER_ENDPOINT = '2,2,2,2,1,1'
+DEFAULT_TEI_SCHEDULER_WAVES = 3
 VECTOR_DIM = DEFAULT_EMBEDDING_DIM
 
 
@@ -83,14 +97,45 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         '--batch-size',
         type=int,
-        default=256,
-        help='Rows per embedding/insert batch across all TEI endpoints.',
+        default=0,
+        help=(
+            'Rows per embedding/insert batch across all TEI endpoints. '
+            '0 auto-sizes to sum(TEI max batch sizes) * workers * waves.'
+        ),
     )
     parser.add_argument(
         '--tei-workers-per-endpoint',
+        default=os.environ.get(
+            'BM25V_TEI_WORKERS_PER_ENDPOINT',
+            DEFAULT_TEI_WORKERS_PER_ENDPOINT,
+        ),
+        help=(
+            'Concurrent TEI requests per endpoint. Use one integer for all '
+            'endpoints, or a comma-separated list matching --tei-url.'
+        ),
+    )
+    parser.add_argument(
+        '--tei-max-batch-size',
+        default=os.environ.get(
+            'BM25V_TEI_MAX_BATCH_SIZE',
+            DEFAULT_TEI_MAX_BATCH_SIZE,
+        ),
+        help=(
+            'Maximum TEI request batch size. Use one integer for all '
+            'endpoints, or a comma-separated list matching --tei-url.'
+        ),
+    )
+    parser.add_argument(
+        '--tei-scheduler-waves',
         type=int,
-        default=int(os.environ.get('BM25V_TEI_WORKERS_PER_ENDPOINT', '2')),
-        help='Concurrent TEI requests per endpoint. Each request stays <=64.',
+        default=int(os.environ.get(
+            'BM25V_TEI_SCHEDULER_WAVES',
+            str(DEFAULT_TEI_SCHEDULER_WAVES),
+        )),
+        help=(
+            'Auto batch-size multiplier. Values above 1 leave enough queued '
+            'work for faster TEI workers to pull additional dynamic slots.'
+        ),
     )
     parser.add_argument(
         '--max-text-chars',
@@ -134,6 +179,46 @@ def parse_args() -> argparse.Namespace:
         help='Smoke-test cap for query rows. 0 means full queries.',
     )
     return parser.parse_args()
+
+
+def split_tei_urls(value: str) -> list[str]:
+    return [item.strip() for item in value.split(',') if item.strip()]
+
+
+def resolve_auto_batch_size(args: argparse.Namespace) -> None:
+    if args.batch_size > 0:
+        return
+    if args.tei_scheduler_waves <= 0:
+        raise ValueError('--tei-scheduler-waves must be positive')
+    urls = split_tei_urls(args.tei_url)
+    max_batch_sizes = parse_tei_max_batch_sizes(
+        args.tei_max_batch_size,
+        len(urls),
+    )
+    worker_counts = parse_tei_worker_counts(
+        args.tei_workers_per_endpoint,
+        len(urls),
+    )
+    args.batch_size = (
+        sum(
+            max_batch_size * worker_count
+            for max_batch_size, worker_count in zip(
+                max_batch_sizes,
+                worker_counts,
+            )
+        ) *
+        args.tei_scheduler_waves
+    )
+    print(
+        json.dumps({
+            'event': 'auto_batch_size',
+            'batch_size': args.batch_size,
+            'tei_max_batch_sizes': max_batch_sizes,
+            'tei_worker_counts': worker_counts,
+            'tei_scheduler_waves': args.tei_scheduler_waves,
+        }),
+        flush=True,
+    )
 
 
 def selected_datasets(datasets_arg: str, start_at: str) -> list[str]:
@@ -620,13 +705,38 @@ def load_documents(
     batches = 0
     docs_done = start_doc_id
 
-    def flush() -> None:
+    def submit_current(
+        encoder: ThreadPoolExecutor,
+    ) -> tuple[
+        list[tuple[int, dict[str, Any], str, str]],
+        Future[list[list[float]]],
+    ]:
+        nonlocal batch_rows, batch_texts
+        rows = batch_rows
+        texts = batch_texts
+        batch_rows = []
+        batch_texts = []
+        return (
+            rows,
+            encoder.submit(
+                encode_texts,
+                model,
+                texts,
+                args.batch_size,
+                VECTOR_DIM,
+            ),
+        )
+
+    def commit_encoded(
+        rows: list[tuple[int, dict[str, Any], str, str]],
+        future: Future[list[list[float]]],
+    ) -> None:
         nonlocal batches, docs_done
-        if not batch_rows:
+        if not rows:
             return
-        vectors = encode_texts(model, batch_texts, args.batch_size, VECTOR_DIM)
+        vectors = future.result()
         stage_rows = []
-        for (doc_id, row, title, body), vector in zip(batch_rows, vectors):
+        for (doc_id, row, title, body), vector in zip(rows, vectors):
             stage_rows.append(
                 (
                     dataset_id,
@@ -658,7 +768,7 @@ def load_documents(
                 stage_rows,
             )
             insert_document_stage(cur, schema_name)
-            docs_done = max(docs_done, batch_rows[-1][0])
+            docs_done = max(docs_done, rows[-1][0])
             update_dataset_counts(
                 cur,
                 schema_name,
@@ -676,24 +786,42 @@ def load_documents(
                 file=sys.stderr,
                 flush=True,
             )
-        batch_rows.clear()
-        batch_texts.clear()
 
-    for doc_id, row in iter_jsonl_rows(
-        path,
-        skip_rows=start_doc_id,
-        max_rows=args.max_docs,
-    ):
-        title, body = oracle.combine_beir_text(row)
-        text = maybe_truncate_text(
-            f'{title}\n{body}'.strip(),
-            args.max_text_chars,
-        )
-        batch_rows.append((doc_id, row, title, body))
-        batch_texts.append(text)
-        if len(batch_rows) >= args.batch_size:
-            flush()
-    flush()
+    pending: tuple[
+        list[tuple[int, dict[str, Any], str, str]],
+        Future[list[list[float]]],
+    ] | None = None
+
+    with ThreadPoolExecutor(max_workers=1) as encoder:
+        for doc_id, row in iter_jsonl_rows(
+            path,
+            skip_rows=start_doc_id,
+            max_rows=args.max_docs,
+        ):
+            title, body = oracle.combine_beir_text(row)
+            text = maybe_truncate_text(
+                f'{title}\n{body}'.strip(),
+                args.max_text_chars,
+            )
+            batch_rows.append((doc_id, row, title, body))
+            batch_texts.append(text)
+            if len(batch_rows) < args.batch_size:
+                continue
+            if pending is None:
+                pending = submit_current(encoder)
+                continue
+            previous = pending
+            pending = submit_current(encoder)
+            commit_encoded(*previous)
+        if batch_rows:
+            if pending is None:
+                pending = submit_current(encoder)
+            else:
+                previous = pending
+                pending = submit_current(encoder)
+                commit_encoded(*previous)
+        if pending is not None:
+            commit_encoded(*pending)
     return docs_done
 
 
@@ -720,13 +848,35 @@ def load_queries(
     batches = 0
     queries_done = start_query_id
 
-    def flush() -> None:
+    def submit_current(
+        encoder: ThreadPoolExecutor,
+    ) -> tuple[list[tuple[int, dict[str, Any], str]], Future[list[list[float]]]]:
+        nonlocal batch_rows, batch_texts
+        rows = batch_rows
+        texts = batch_texts
+        batch_rows = []
+        batch_texts = []
+        return (
+            rows,
+            encoder.submit(
+                encode_texts,
+                model,
+                texts,
+                args.batch_size,
+                VECTOR_DIM,
+            ),
+        )
+
+    def commit_encoded(
+        rows: list[tuple[int, dict[str, Any], str]],
+        future: Future[list[list[float]]],
+    ) -> None:
         nonlocal batches, queries_done
-        if not batch_rows:
+        if not rows:
             return
-        vectors = encode_texts(model, batch_texts, args.batch_size, VECTOR_DIM)
+        vectors = future.result()
         stage_rows = []
-        for (query_id, row, text), vector in zip(batch_rows, vectors):
+        for (query_id, row, text), vector in zip(rows, vectors):
             stage_rows.append(
                 (
                     dataset_id,
@@ -752,7 +902,7 @@ def load_queries(
                 stage_rows,
             )
             insert_query_stage(cur, schema_name)
-            queries_done = max(queries_done, batch_rows[-1][0])
+            queries_done = max(queries_done, rows[-1][0])
             update_dataset_counts(
                 cur,
                 schema_name,
@@ -770,23 +920,41 @@ def load_queries(
                 file=sys.stderr,
                 flush=True,
             )
-        batch_rows.clear()
-        batch_texts.clear()
 
-    for query_id, row in iter_jsonl_rows(
-        path,
-        skip_rows=start_query_id,
-        max_rows=args.max_queries,
-    ):
-        text = maybe_truncate_text(
-            str(row.get('text') or '').strip(),
-            args.max_text_chars,
-        )
-        batch_rows.append((query_id, row, text))
-        batch_texts.append(f'{DEFAULT_QUERY_PREFIX}{text}')
-        if len(batch_rows) >= args.batch_size:
-            flush()
-    flush()
+    pending: tuple[
+        list[tuple[int, dict[str, Any], str]],
+        Future[list[list[float]]],
+    ] | None = None
+
+    with ThreadPoolExecutor(max_workers=1) as encoder:
+        for query_id, row in iter_jsonl_rows(
+            path,
+            skip_rows=start_query_id,
+            max_rows=args.max_queries,
+        ):
+            text = maybe_truncate_text(
+                str(row.get('text') or '').strip(),
+                args.max_text_chars,
+            )
+            batch_rows.append((query_id, row, text))
+            batch_texts.append(f'{DEFAULT_QUERY_PREFIX}{text}')
+            if len(batch_rows) < args.batch_size:
+                continue
+            if pending is None:
+                pending = submit_current(encoder)
+                continue
+            previous = pending
+            pending = submit_current(encoder)
+            commit_encoded(*previous)
+        if batch_rows:
+            if pending is None:
+                pending = submit_current(encoder)
+            else:
+                previous = pending
+                pending = submit_current(encoder)
+                commit_encoded(*previous)
+        if pending is not None:
+            commit_encoded(*pending)
     return queries_done
 
 
@@ -797,6 +965,7 @@ def build_model(args: argparse.Namespace) -> Any:
         tei_timeout_seconds=120.0,
         tei_retries=5,
         tei_workers_per_endpoint=args.tei_workers_per_endpoint,
+        tei_max_batch_size=args.tei_max_batch_size,
     )
     return load_embedding_backend(
         backend_args,
@@ -890,6 +1059,7 @@ def run_dataset(
 
 def main() -> None:
     args = parse_args()
+    resolve_auto_batch_size(args)
     ensure_database(args.admin_dsn, args.database)
     dsn = target_dsn(args.admin_dsn, args.database)
     datasets = selected_datasets(args.datasets, args.start_at)

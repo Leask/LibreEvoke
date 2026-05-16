@@ -1,0 +1,230 @@
+#!/usr/bin/env python3
+"""Generate the BM25v PostgreSQL readiness-gate report."""
+
+from __future__ import annotations
+
+import argparse
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+DIAGNOSTICS = REPO_ROOT / 'docs' / 'performance' / 'data' / 'diagnostics'
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description='Generate BM25v PostgreSQL readiness matrix report.',
+    )
+    parser.add_argument(
+        '--input',
+        type=Path,
+        default=DIAGNOSTICS / 'bm25v-pg-readiness-q100-current.json',
+    )
+    parser.add_argument(
+        '--output',
+        type=Path,
+        default=REPO_ROOT / 'BM25v_Readiness_Gate_Report.md',
+    )
+    return parser.parse_args()
+
+
+def load_json(path: Path) -> dict[str, Any]:
+    with path.open('r', encoding='utf-8') as handle:
+        return json.load(handle)
+
+
+def fmt(value: Any, digits: int = 6) -> str:
+    if value is None:
+        return 'n/a'
+    return f'{float(value):.{digits}f}'
+
+
+def markdown_table(headers: list[str], rows: list[list[str]]) -> str:
+    lines = [
+        '| ' + ' | '.join(headers) + ' |',
+        '| ' + ' | '.join(['---'] * len(headers)) + ' |',
+    ]
+    lines.extend('| ' + ' | '.join(row) + ' |' for row in rows)
+    return '\n'.join(lines)
+
+
+def label_variant(variant: str) -> str:
+    labels = {
+        'main_bm25s_lexical': 'PG window lexical baseline',
+        'bm25v_exact_fused': 'BM25v exact fused oracle',
+    }
+    if variant.startswith('bm25v_integrated_tail_'):
+        ratio = variant.removeprefix('bm25v_integrated_tail_')
+        return f'BM25v integrated tail {ratio}'
+    return labels.get(variant, variant)
+
+
+def summary_rows(data: dict[str, Any]) -> list[list[str]]:
+    rows: list[list[str]] = []
+    for variant, values in data['summary'].items():
+        metrics = values['present_qrels']
+        rows.append([
+            label_variant(variant),
+            str(values.get('datasets', 'n/a')),
+            fmt(metrics.get('recall@100')),
+            fmt(metrics.get('ndcg@10')),
+            fmt(metrics.get('map@100')),
+            fmt(metrics.get('precision@10')),
+            fmt(values.get('overlap_vs_exact_hybrid')),
+        ])
+    return rows
+
+
+def dataset_rows(data: dict[str, Any]) -> list[list[str]]:
+    rows: list[list[str]] = []
+    for dataset, result in data['results'].items():
+        variants = result['variants']
+        lexical = variants['main_bm25s_lexical']['present_qrels']
+        exact = variants['bm25v_exact_fused']['present_qrels']
+        integrated = variants['bm25v_integrated_tail_0.10']['present_qrels']
+        rows.append([
+            dataset,
+            result['corpus_mode'],
+            str(result['stored_documents']),
+            str(result['documents']),
+            str(result['queries']),
+            fmt(lexical['recall@100']),
+            fmt(exact['recall@100']),
+            fmt(integrated['recall@100']),
+            fmt(integrated['recall@100'] - lexical['recall@100']),
+            fmt(integrated['ndcg@10'] - lexical['ndcg@10']),
+        ])
+    return rows
+
+
+def gate_status(data: dict[str, Any]) -> tuple[str, str]:
+    lexical = data['summary']['main_bm25s_lexical']['present_qrels']
+    integrated = data['summary']['bm25v_integrated_tail_0.10']['present_qrels']
+    overlap = data['summary']['bm25v_integrated_tail_0.10'].get(
+        'overlap_vs_exact_hybrid',
+    )
+    recall_delta = integrated['recall@100'] - lexical['recall@100']
+    if overlap is not None and float(overlap) >= 0.999999 and recall_delta > 0:
+        return (
+            'pass',
+            'quality improves over lexical and integrated output matches exact fused.',
+        )
+    if recall_delta > 0:
+        return (
+            'partial',
+            'quality improves over lexical, but integrated output does not yet '
+            'match exact fused at the hard parity threshold.',
+        )
+    return (
+        'fail',
+        'BM25v integrated output did not improve over lexical on the macro gate.',
+    )
+
+
+def render_report(data: dict[str, Any]) -> str:
+    now = datetime.now(timezone.utc).isoformat(timespec='seconds')
+    status, status_reason = gate_status(data)
+    return f"""# BM25v PostgreSQL Readiness Gate Report
+
+Generated at: `{now}`
+
+## Scope
+
+This report is the integration-readiness gate before BM25v public SQL/API
+productization. It reads qrels-aware query/document windows directly from the
+local PostgreSQL full store instead of relying on a persistent exported
+fixture as the benchmark boundary.
+
+This is still not the final PostgreSQL AM benchmark. Large datasets use a
+bounded qrels-aware document window, while datasets whose stored corpus is at
+or below `full_corpus_max_docs` are evaluated as true full-corpus windows.
+
+## Run Configuration
+
+| Field | Value |
+| --- | --- |
+| DSN | `{data['dsn']}` |
+| Schema | `{data['schema']}` |
+| Model | `{data['model']}` |
+| Datasets | `{', '.join(data['datasets'])}` |
+| Docs limit | `{data['docs_limit']}` |
+| Query limit | `{data['query_limit']}` |
+| Full-corpus max docs | `{data['full_corpus_max_docs']}` |
+| Tail ratios | `{', '.join(str(value) for value in data['tail_ratios'])}` |
+
+## Gate Decision
+
+Status: `{status}`
+
+Reason: {status_reason}
+
+The gate is intentionally strict. A `partial` result is enough to keep
+engineering the PostgreSQL-owned path, but it is not enough to start public API
+productization.
+
+## Macro Summary
+
+{markdown_table(
+    [
+        'Variant',
+        'Datasets',
+        'Recall@100',
+        'NDCG@10',
+        'MAP@100',
+        'P@10',
+        'Overlap vs exact',
+    ],
+    summary_rows(data),
+)}
+
+## Dataset Breakdown
+
+{markdown_table(
+    [
+        'Dataset',
+        'Mode',
+        'Stored docs',
+        'Eval docs',
+        'Eval queries',
+        'Lexical recall',
+        'Exact recall',
+        'Integrated recall',
+        'Recall delta',
+        'NDCG delta',
+    ],
+    dataset_rows(data),
+)}
+
+## Interpretation
+
+- The strict comparison here is within the same PostgreSQL-read window:
+  lexical baseline versus BM25v exact/integrated fused.
+- `BM25v integrated tail 0.10` is the default readiness signal because it
+  exercises the mutable-tail repair path that must preserve exact fused parity
+  before public API work.
+- If `Overlap vs exact` is below `1.0`, the next engineering task is to connect
+  the accepted `BM25VU5` compact-proof/source-union path to the readiness
+  evaluator or make the current integrated path exact before public API work.
+- This report should be updated before BM25v public API design starts. If the
+  q100 gate is stable, the next gate is the same script with
+  `--query-limit 300`.
+
+## Evidence Artifact
+
+- `{data.get('artifact_path', 'docs/performance/data/diagnostics/bm25v-pg-readiness-q100-current.json')}`
+"""
+
+
+def main() -> None:
+    args = parse_args()
+    data = load_json(args.input)
+    data.setdefault('artifact_path', str(args.input))
+    args.output.write_text(render_report(data), encoding='utf-8')
+    print(args.output)
+
+
+if __name__ == '__main__':
+    main()

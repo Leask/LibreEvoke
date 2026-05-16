@@ -12,8 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from dataclasses import dataclass
 from pathlib import Path
-from queue import Empty
-from queue import Queue
+from threading import Lock
 from typing import Any
 
 import requests
@@ -284,9 +283,19 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         '--tei-workers-per-endpoint',
-        type=int,
-        default=int(os.environ.get('BM25V_TEI_WORKERS_PER_ENDPOINT', '1')),
-        help='Concurrent TEI requests per endpoint. Each request stays <=64.',
+        default=os.environ.get('BM25V_TEI_WORKERS_PER_ENDPOINT', '1'),
+        help=(
+            'Concurrent TEI requests per endpoint. Use one integer for all '
+            'endpoints, or a comma-separated list matching --tei-url.'
+        ),
+    )
+    parser.add_argument(
+        '--tei-max-batch-size',
+        default=os.environ.get('BM25V_TEI_MAX_BATCH_SIZE', str(TEI_MAX_BATCH_SIZE)),
+        help=(
+            'Maximum TEI request batch size. Use one integer for all '
+            'endpoints, or a comma-separated list matching --tei-url.'
+        ),
     )
     parser.add_argument(
         '--docs-limit',
@@ -430,22 +439,26 @@ class TeiEmbeddingClient:
         *,
         timeout_seconds: float,
         retries: int,
+        max_batch_size: int = TEI_MAX_BATCH_SIZE,
     ) -> None:
         if not url:
             raise ValueError('--tei-url or BM25V_TEI_URL is required for TEI')
+        if max_batch_size <= 0:
+            raise ValueError('--tei-max-batch-size must be positive')
         self.url = url.rstrip('/')
         if not self.url.endswith('/embed'):
             self.url = f'{self.url}/embed'
         self.timeout_seconds = timeout_seconds
         self.retries = max(retries, 0)
+        self.max_batch_size = max_batch_size
         self.device = f'tei:{self.url}'
         self.source_vector_dim = 0
 
     def encode(self, texts: list[str]) -> list[list[float]]:
-        if len(texts) > TEI_MAX_BATCH_SIZE:
+        if len(texts) > self.max_batch_size:
             rows: list[list[float]] = []
-            for offset in range(0, len(texts), TEI_MAX_BATCH_SIZE):
-                rows.extend(self.encode(texts[offset:offset + TEI_MAX_BATCH_SIZE]))
+            for offset in range(0, len(texts), self.max_batch_size):
+                rows.extend(self.encode(texts[offset:offset + self.max_batch_size]))
             return rows
         try:
             return self._encode_batch(texts)
@@ -548,27 +561,43 @@ class MultiTeiEmbeddingClient:
         *,
         timeout_seconds: float,
         retries: int,
-        workers_per_endpoint: int = 1,
+        workers_per_endpoint: int | list[int] = 1,
+        max_batch_sizes: list[int] | None = None,
     ) -> None:
         if not urls:
             raise ValueError('--tei-url or BM25V_TEI_URL is required for TEI')
-        if workers_per_endpoint <= 0:
-            raise ValueError('--tei-workers-per-endpoint must be positive')
+        if isinstance(workers_per_endpoint, int):
+            worker_counts = [workers_per_endpoint] * len(urls)
+        else:
+            worker_counts = workers_per_endpoint
+        if len(worker_counts) != len(urls):
+            raise ValueError(
+                '--tei-workers-per-endpoint must be one integer or match --tei-url'
+            )
+        if any(worker_count <= 0 for worker_count in worker_counts):
+            raise ValueError('--tei-workers-per-endpoint values must be positive')
+        if max_batch_sizes is None:
+            max_batch_sizes = [TEI_MAX_BATCH_SIZE] * len(urls)
+        if len(max_batch_sizes) != len(urls):
+            raise ValueError(
+                '--tei-max-batch-size must be one integer or match --tei-url'
+            )
         self.clients = [
             TeiEmbeddingClient(
                 url,
                 timeout_seconds=timeout_seconds,
                 retries=retries,
+                max_batch_size=max_batch_size,
             )
-            for url in urls
+            for url, max_batch_size in zip(urls, max_batch_sizes)
         ]
-        self.workers_per_endpoint = workers_per_endpoint
+        self.worker_counts = worker_counts
         self.url = ','.join(client.url for client in self.clients)
         self.device = f'tei:{self.url}'
         self.source_vector_dim = 0
 
     def encode(self, texts: list[str]) -> list[list[float]]:
-        if len(self.clients) == 1 or len(texts) <= TEI_MAX_BATCH_SIZE:
+        if len(self.clients) == 1:
             rows = self.clients[0].encode(texts)
             self.source_vector_dim = max(
                 self.source_vector_dim,
@@ -578,30 +607,69 @@ class MultiTeiEmbeddingClient:
 
         client_slots = [
             client
-            for client in self.clients
-            for _ in range(self.workers_per_endpoint)
+            for client, worker_count in zip(self.clients, self.worker_counts)
+            for _ in range(worker_count)
         ]
-        chunks = [
-            (offset, texts[offset:offset + TEI_MAX_BATCH_SIZE])
-            for offset in range(0, len(texts), TEI_MAX_BATCH_SIZE)
-        ]
-        work_queue: Queue[tuple[int, list[str]]] = Queue()
-        for chunk in chunks:
-            work_queue.put(chunk)
+        next_offset = 0
+        next_offset_lock = Lock()
+        failed_urls: set[str] = set()
+        failed_urls_lock = Lock()
+
+        def client_failed(client: TeiEmbeddingClient) -> bool:
+            with failed_urls_lock:
+                return client.url in failed_urls
+
+        def mark_client_failed(
+            client: TeiEmbeddingClient,
+            exc: Exception,
+        ) -> None:
+            with failed_urls_lock:
+                if client.url in failed_urls:
+                    return
+                failed_urls.add(client.url)
+            print(
+                'tei: disabling endpoint for current encode call: '
+                f'{client.url}: {exc}',
+                file=sys.stderr,
+                flush=True,
+            )
+
+        def encode_with_fallback(
+            preferred: TeiEmbeddingClient,
+            chunk: list[str],
+        ) -> list[list[float]]:
+            try:
+                return preferred.encode(chunk)
+            except Exception as exc:
+                mark_client_failed(preferred, exc)
+
+            for fallback in self.clients:
+                if fallback is preferred or client_failed(fallback):
+                    continue
+                try:
+                    return fallback.encode(chunk)
+                except Exception as exc:
+                    mark_client_failed(fallback, exc)
+            raise RuntimeError('all TEI endpoints failed during encode')
 
         def encode_next_chunks(
             client: TeiEmbeddingClient,
         ) -> list[tuple[int, list[list[float]]]]:
+            nonlocal next_offset
             encoded: list[tuple[int, list[list[float]]]] = []
             while True:
-                try:
-                    start, chunk = work_queue.get_nowait()
-                except Empty:
+                if client_failed(client):
                     break
-                try:
-                    encoded.append((start, client.encode(chunk)))
-                finally:
-                    work_queue.task_done()
+                with next_offset_lock:
+                    start = next_offset
+                    if start >= len(texts):
+                        break
+                    end = min(start + client.max_batch_size, len(texts))
+                    next_offset = end
+                chunk = texts[start:end]
+                if not chunk:
+                    break
+                encoded.append((start, encode_with_fallback(client, chunk)))
             return encoded
 
         results: list[list[float] | None] = [None] * len(texts)
@@ -611,7 +679,7 @@ class MultiTeiEmbeddingClient:
                     client,
                     executor.submit(encode_next_chunks, client),
                 )
-                for client in client_slots[:len(chunks)]
+                for client in client_slots
             ]
             for client, future in futures:
                 self.source_vector_dim = max(
@@ -621,6 +689,11 @@ class MultiTeiEmbeddingClient:
                 for start, rows in future.result():
                     for offset, row in enumerate(rows):
                         results[start + offset] = row
+                self.source_vector_dim = max(
+                    self.source_vector_dim,
+                    client.source_vector_dim,
+                )
+            for client in self.clients:
                 self.source_vector_dim = max(
                     self.source_vector_dim,
                     client.source_vector_dim,
@@ -638,6 +711,49 @@ class TeiEmbeddingError(RuntimeError):
         super().__init__(f'TEI HTTP {status_code}: {detail}')
 
 
+def parse_tei_max_batch_sizes(value: str, endpoint_count: int) -> list[int]:
+    parts = [item.strip() for item in value.split(',') if item.strip()]
+    if not parts:
+        parts = [str(TEI_MAX_BATCH_SIZE)]
+    try:
+        sizes = [int(item) for item in parts]
+    except ValueError as exc:
+        raise ValueError('--tei-max-batch-size must contain integers') from exc
+    if any(size <= 0 for size in sizes):
+        raise ValueError('--tei-max-batch-size values must be positive')
+    if len(sizes) == 1:
+        return sizes * endpoint_count
+    if len(sizes) != endpoint_count:
+        raise ValueError(
+            '--tei-max-batch-size must be one integer or match --tei-url'
+        )
+    return sizes
+
+
+def parse_tei_worker_counts(value: str | int, endpoint_count: int) -> list[int]:
+    if isinstance(value, int):
+        parts = [str(value)]
+    else:
+        parts = [item.strip() for item in value.split(',') if item.strip()]
+    if not parts:
+        parts = ['1']
+    try:
+        counts = [int(item) for item in parts]
+    except ValueError as exc:
+        raise ValueError(
+            '--tei-workers-per-endpoint must contain integers'
+        ) from exc
+    if any(count <= 0 for count in counts):
+        raise ValueError('--tei-workers-per-endpoint values must be positive')
+    if len(counts) == 1:
+        return counts * endpoint_count
+    if len(counts) != endpoint_count:
+        raise ValueError(
+            '--tei-workers-per-endpoint must be one integer or match --tei-url'
+        )
+    return counts
+
+
 def load_embedding_backend(
     args: argparse.Namespace,
     embedding_model: str,
@@ -649,11 +765,20 @@ def load_embedding_backend(
             for item in args.tei_url.split(',')
             if item.strip()
         ]
+        max_batch_sizes = parse_tei_max_batch_sizes(
+            args.tei_max_batch_size,
+            len(urls),
+        )
+        worker_counts = parse_tei_worker_counts(
+            args.tei_workers_per_endpoint,
+            len(urls),
+        )
         return MultiTeiEmbeddingClient(
             urls,
             timeout_seconds=args.tei_timeout_seconds,
             retries=args.tei_retries,
-            workers_per_endpoint=args.tei_workers_per_endpoint,
+            workers_per_endpoint=worker_counts,
+            max_batch_sizes=max_batch_sizes,
         )
     return load_sentence_transformer(embedding_model, embedding_device)
 

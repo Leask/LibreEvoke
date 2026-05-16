@@ -27,7 +27,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         '--bm25v-input',
         type=Path,
-        default=DIAGNOSTICS / 'bm25v-phase4-recall-matrix-2k-snowflake.json',
+        default=DIAGNOSTICS / 'bm25v-phase4-pg-15x5k-q100-current.json',
     )
     parser.add_argument(
         '--output',
@@ -161,6 +161,42 @@ def overlapping_delta_rows(
     return rows
 
 
+def fixture_delta_rows(bm25v_data: dict[str, Any]) -> list[list[str]]:
+    rows: list[list[str]] = []
+    for dataset, result in bm25v_data['results'].items():
+        variants = result['variants']
+        lexical = variants['main_bm25s_lexical']['present_qrels']
+        exact = variants['bm25v_exact_fused']['present_qrels']
+        integrated = variants['bm25v_integrated_tail_0.10']['present_qrels']
+        rows.append([
+            dataset,
+            str(result.get('documents', 'n/a')),
+            str(result.get('queries', 'n/a')),
+            fmt(lexical['recall@100']),
+            fmt(exact['recall@100']),
+            fmt(integrated['recall@100']),
+            fmt(integrated['recall@100'] - lexical['recall@100']),
+            fmt(lexical['ndcg@10']),
+            fmt(integrated['ndcg@10']),
+            fmt(integrated['ndcg@10'] - lexical['ndcg@10']),
+        ])
+    return rows
+
+
+def summary_rows(bm25v_data: dict[str, Any]) -> list[list[str]]:
+    rows: list[list[str]] = []
+    for variant, values in bm25v_data['summary'].items():
+        metrics = values['present_qrels']
+        rows.append([
+            label_bm25v_variant(variant),
+            fmt(metrics['recall@100']),
+            fmt(metrics['ndcg@10']),
+            fmt(metrics['map@100']),
+            fmt(metrics['precision@10']),
+        ])
+    return rows
+
+
 def coverage_rows(
     main_data: dict[str, Any],
     bm25v_data: dict[str, Any],
@@ -195,10 +231,13 @@ Important distinction:
 
 - current main matrix is the existing PG18 BEIR matrix over the full local BEIR
   corpora: 15 datasets x 5 engines;
-- BM25v matrix currently covers qrels-aware Snowflake 2k fixtures for
-  `scifact`, `fiqa`, `scidocs`, and `quora`;
-- missing BM25v datasets are marked as not covered rather than filled with
-  synthetic numbers.
+- BM25v matrix covers qrels-aware PostgreSQL-exported Snowflake fixtures:
+  15 datasets, up to 5k docs per dataset, and up to 100 qrels-bearing queries
+  per dataset;
+- main full-corpus versus BM25v fixture rows are directional references, not a
+  strict apples-to-apples full-corpus replacement;
+- the strict comparison in this report is the within-fixture delta between
+  `BM25v fixture lexical baseline` and `BM25v integrated graph tail 0.10`.
 
 ## Coverage
 
@@ -241,10 +280,39 @@ Important distinction:
     bm25v_rows(bm25v_data),
 )}
 
-## Overlapping Dataset Delta
+## BM25v Fixture Macro Summary
+
+{markdown_table(
+    ['Variant', 'Recall@100', 'NDCG@10', 'MAP@100', 'P@10'],
+    summary_rows(bm25v_data),
+)}
+
+## Strict Within-Fixture Delta
+
+This is the apples-to-apples BM25v quality signal. Both columns use the same
+qrels-aware Snowflake fixture window.
+
+{markdown_table(
+    [
+        'Dataset',
+        'Docs',
+        'Eval queries',
+        'Fixture lexical recall',
+        'BM25v exact recall',
+        'BM25v integrated recall',
+        'Integrated recall delta',
+        'Fixture lexical NDCG',
+        'BM25v integrated NDCG',
+        'Integrated NDCG delta',
+    ],
+    fixture_delta_rows(bm25v_data),
+)}
+
+## Directional Main Full-Corpus Overlay
 
 Delta uses current main `psql_bm25s_text` versus BM25v integrated graph
-tail `0.10`.
+tail `0.10`. This table is useful for orientation, but it is not a strict
+apples-to-apples comparison because the corpora differ.
 
 {markdown_table(
     [
@@ -267,20 +335,21 @@ tail `0.10`.
 This report is the honest state of comparability:
 
 - main has a complete 15-dataset lexical quality matrix;
-- BM25v currently has strong qrels-aware evidence on four Snowflake fixtures;
-- the four overlapping dataset names are not corpus-identical because main
-  uses full BEIR corpora while BM25v uses qrels-aware 2k fixtures;
-- therefore the delta table is directional, not a strict apples-to-apples
-  replacement for a future full BM25v 15-dataset matrix.
+- BM25v now has qrels-aware Snowflake evidence across all 15 datasets in a
+  bounded PostgreSQL-exported fixture window;
+- the within-fixture table is the correctness-quality signal to use when
+  deciding whether BM25v improves lexical BM25s on the same candidate universe;
+- the main overlay remains directional until BM25v has a product-shaped
+  full-corpus PostgreSQL evaluator.
 
-The next required step for a strict comparison is to generate qrels-aware
-Snowflake fixtures for the remaining BEIR datasets, then run BM25v with the
-same 15-dataset coverage.
+The next required step is the readiness gate: run BM25v directly against the
+local `bm25v_snowflake_full` PostgreSQL store and record the same metrics
+without relying on persistent fixture export as the benchmark boundary.
 
 ## Evidence Artifacts
 
 - `docs/performance/data/diagnostics/pg18-beir-quality-matrix-current-2026-05-06.json`
-- `docs/performance/data/diagnostics/bm25v-phase4-recall-matrix-2k-snowflake.json`
+- `docs/performance/data/diagnostics/bm25v-phase4-pg-15x5k-q100-current.json`
 - `scripts/report_bm25v_main_full_matrix_comparison.py`
 """
 

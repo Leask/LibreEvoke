@@ -1,0 +1,815 @@
+#!/usr/bin/env python3
+"""Run the BM25v readiness matrix directly from the PostgreSQL full store.
+
+This is an integration-readiness harness, not the final PostgreSQL AM
+benchmark. It avoids the persistent fixture export step and samples qrels-aware
+query/document windows directly from the local Snowflake full-store database.
+Small datasets can be evaluated as true full-corpus windows; large datasets use
+the same explicit qrels-aware bounded window as the phase-4 fixture harness.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import statistics
+import tempfile
+import time
+from dataclasses import replace
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import psycopg
+
+import benchmark_bm25v_deep_engine_exploration as deep
+import benchmark_bm25v_graph_entry_selection as phase2
+import benchmark_bm25v_mutable_tail_overlay as phase3
+import benchmark_bm25v_oracle as oracle
+import bm25v_rabitq8_entry as rabitq8_entry
+from prepare_bm25v_standard_datasets import BEIR_STANDARD_DATASETS
+
+
+DEFAULT_DSN = 'dbname=bm25v_snowflake_full'
+DEFAULT_SCHEMA = 'bm25v'
+DEFAULT_OUTPUT = Path(
+    'docs/performance/data/diagnostics/'
+    'bm25v-pg-readiness-q100-current.json',
+)
+DEFAULT_DATASETS = ','.join(BEIR_STANDARD_DATASETS)
+DEFAULT_MODEL = 'snowflake-256'
+DEFAULT_DOCS_LIMIT = 5000
+DEFAULT_QUERY_LIMIT = 100
+DEFAULT_TOP_K = 100
+DEFAULT_VISIT_BUDGET = 500
+DEFAULT_ENTRY_LIMIT = 384
+DEFAULT_SOURCE_PROBE_LIMIT = 256
+DEFAULT_TAIL_RATIOS = '0,0.10,0.20'
+METRICS = ('ndcg@10', 'map@100', 'recall@100', 'precision@10')
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description='Run BM25v PostgreSQL full-store readiness matrix.',
+    )
+    parser.add_argument('--dsn', default=DEFAULT_DSN)
+    parser.add_argument('--schema', default=DEFAULT_SCHEMA)
+    parser.add_argument('--datasets', default=DEFAULT_DATASETS)
+    parser.add_argument('--model', default=DEFAULT_MODEL)
+    parser.add_argument('--docs-limit', type=int, default=DEFAULT_DOCS_LIMIT)
+    parser.add_argument('--query-limit', type=int, default=DEFAULT_QUERY_LIMIT)
+    parser.add_argument('--top-k', type=int, default=DEFAULT_TOP_K)
+    parser.add_argument('--visit-budget', type=int, default=DEFAULT_VISIT_BUDGET)
+    parser.add_argument('--entry-limit', type=int, default=DEFAULT_ENTRY_LIMIT)
+    parser.add_argument(
+        '--source-probe-limit',
+        type=int,
+        default=DEFAULT_SOURCE_PROBE_LIMIT,
+    )
+    parser.add_argument('--tail-ratios', default=DEFAULT_TAIL_RATIOS)
+    parser.add_argument(
+        '--full-corpus-max-docs',
+        type=int,
+        default=DEFAULT_DOCS_LIMIT,
+        help=(
+            'Evaluate a dataset as a true full-corpus window when its stored '
+            'document count is at or below this value. Larger datasets use a '
+            'qrels-aware bounded document window.'
+        ),
+    )
+    parser.add_argument('--output', type=Path, default=DEFAULT_OUTPUT)
+    return parser.parse_args()
+
+
+def split_csv(value: str) -> list[str]:
+    items = [item.strip() for item in value.split(',') if item.strip()]
+    if len(items) == 1 and items[0].lower() == 'all':
+        return list(BEIR_STANDARD_DATASETS)
+    return items
+
+
+def split_ratios(value: str) -> list[float]:
+    ratios: list[float] = []
+    for item in split_csv(value):
+        ratio = float(item)
+        if ratio < 0.0 or ratio >= 1.0:
+            raise ValueError('tail ratios must be in [0, 1)')
+        ratios.append(ratio)
+    return ratios
+
+
+def average(values: list[float]) -> float:
+    if not values:
+        return math.nan
+    return statistics.fmean(values)
+
+
+def vector_values(value: Any) -> tuple[float, ...]:
+    text = str(value or '').strip()
+    if not text:
+        raise ValueError('empty vector value')
+    return tuple(float(item) for item in json.loads(text))
+
+
+def profile_name(dataset: str) -> str:
+    return f'beir-{dataset}-snowflake-256-full'
+
+
+def dataset_row(
+    conn: psycopg.Connection[Any],
+    schema: str,
+    dataset: str,
+) -> dict[str, Any]:
+    with conn.cursor() as cur:
+        cur.execute(
+            f"""
+            SELECT dataset_id, status, documents, queries, qrels,
+                   vector_dim, source_vector_dim
+            FROM {schema}.datasets
+            WHERE profile = %s
+            """,
+            (profile_name(dataset),),
+        )
+        row = cur.fetchone()
+    if row is None:
+        raise ValueError(f'missing dataset profile: {profile_name(dataset)}')
+    if str(row[1]) != 'completed':
+        raise ValueError(f'{profile_name(dataset)} status is {row[1]}')
+    return {
+        'dataset_id': int(row[0]),
+        'status': str(row[1]),
+        'documents': int(row[2]),
+        'queries': int(row[3]),
+        'qrels': int(row[4]),
+        'vector_dim': int(row[5]),
+        'source_vector_dim': int(row[6]),
+    }
+
+
+def selected_queries(
+    conn: psycopg.Connection[Any],
+    schema: str,
+    dataset_id: int,
+    query_limit: int,
+    top_k: int,
+) -> tuple[list[oracle.QuerySpec], dict[str, str]]:
+    with conn.cursor() as cur:
+        cur.execute(
+            f"""
+            SELECT q.query_id, q.name, q.source_query_id, q.query_text,
+                   q.embedding::text
+            FROM {schema}.queries q
+            WHERE q.dataset_id = %s
+              AND EXISTS (
+                  SELECT 1
+                  FROM {schema}.qrels r
+                  WHERE r.dataset_id = q.dataset_id
+                    AND r.source_query_id = q.source_query_id
+                    AND r.score > 0
+              )
+            ORDER BY q.query_id
+            LIMIT %s
+            """,
+            (dataset_id, query_limit),
+        )
+        rows = cur.fetchall()
+
+    queries: list[oracle.QuerySpec] = []
+    source_ids: dict[str, str] = {}
+    for index, row in enumerate(rows, start=1):
+        query_name = str(row[1] or f'pg_query_{index}')
+        source_query_id = str(row[2])
+        queries.append(
+            oracle.QuerySpec(
+                name=query_name,
+                query_tokens=oracle.simple_tokenize(str(row[3] or '')),
+                query_vector=vector_values(row[4]),
+                title_weight=1.5,
+                body_weight=1.0,
+                bm25_weight=1.0,
+                vector_weight=1.0,
+                k=top_k,
+            )
+        )
+        source_ids[query_name] = source_query_id
+    return queries, source_ids
+
+
+def qrels_for_queries(
+    conn: psycopg.Connection[Any],
+    schema: str,
+    dataset_id: int,
+    source_query_ids: list[str],
+) -> dict[str, dict[str, float]]:
+    if not source_query_ids:
+        return {}
+    with conn.cursor() as cur:
+        cur.execute(
+            f"""
+            SELECT source_query_id, source_doc_id, score
+            FROM {schema}.qrels
+            WHERE dataset_id = %s
+              AND source_query_id = ANY(%s)
+            """,
+            (dataset_id, source_query_ids),
+        )
+        rows = cur.fetchall()
+    qrels: dict[str, dict[str, float]] = {}
+    for query_id, doc_id, score in rows:
+        qrels.setdefault(str(query_id), {})
+        qrels[str(query_id)][str(doc_id)] = float(score)
+    return qrels
+
+
+def positive_doc_ids(qrels: dict[str, dict[str, float]]) -> list[str]:
+    positive = {
+        doc_id
+        for per_query in qrels.values()
+        for doc_id, score in per_query.items()
+        if score > 0.0
+    }
+    return sorted(positive)
+
+
+def selected_documents(
+    conn: psycopg.Connection[Any],
+    schema: str,
+    dataset_id: int,
+    positive_ids: list[str],
+    docs_limit: int,
+    use_full_corpus: bool,
+) -> tuple[list[oracle.Document], dict[int, str]]:
+    rows: list[Any] = []
+    if use_full_corpus:
+        with conn.cursor() as cur:
+            cur.execute(
+                f"""
+                SELECT source_doc_id, title, body, embedding::text,
+                       year, category, deleted
+                FROM {schema}.documents
+                WHERE dataset_id = %s
+                ORDER BY doc_id
+                """,
+                (dataset_id,),
+            )
+            rows = cur.fetchall()
+    else:
+        if positive_ids:
+            with conn.cursor() as cur:
+                cur.execute(
+                    f"""
+                    SELECT source_doc_id, title, body, embedding::text,
+                           year, category, deleted
+                    FROM {schema}.documents
+                    WHERE dataset_id = %s
+                      AND source_doc_id = ANY(%s)
+                    ORDER BY doc_id
+                    """,
+                    (dataset_id, positive_ids),
+                )
+                rows.extend(cur.fetchall())
+        remaining = max(0, docs_limit - len(rows))
+        if remaining > 0:
+            with conn.cursor() as cur:
+                if positive_ids:
+                    cur.execute(
+                        f"""
+                        SELECT source_doc_id, title, body, embedding::text,
+                               year, category, deleted
+                        FROM {schema}.documents
+                        WHERE dataset_id = %s
+                          AND NOT (source_doc_id = ANY(%s))
+                        ORDER BY doc_id
+                        LIMIT %s
+                        """,
+                        (dataset_id, positive_ids, remaining),
+                    )
+                else:
+                    cur.execute(
+                        f"""
+                        SELECT source_doc_id, title, body, embedding::text,
+                               year, category, deleted
+                        FROM {schema}.documents
+                        WHERE dataset_id = %s
+                        ORDER BY doc_id
+                        LIMIT %s
+                        """,
+                        (dataset_id, remaining),
+                    )
+                rows.extend(cur.fetchall())
+        rows = rows[:docs_limit]
+
+    docs: list[oracle.Document] = []
+    source_ids: dict[int, str] = {}
+    for doc_id, row in enumerate(rows, start=1):
+        title = str(row[1] or '')
+        body = str(row[2] or '')
+        docs.append(
+            oracle.Document(
+                doc_id=doc_id,
+                title_tokens=oracle.simple_tokenize(title),
+                body_tokens=oracle.simple_tokenize(body),
+                vector=vector_values(row[3]),
+                year=int(row[4]) if row[4] is not None else 2020,
+                category=str(row[5] or ''),
+                deleted=bool(row[6]),
+            )
+        )
+        source_ids[doc_id] = str(row[0])
+    return docs, source_ids
+
+
+def build_context(
+    dataset: str,
+    model: str,
+    docs: list[oracle.Document],
+    queries: list[oracle.QuerySpec],
+    doc_source_ids: dict[int, str],
+    query_source_ids: dict[str, str],
+    qrels: dict[str, dict[str, float]],
+) -> deep.DatasetContext:
+    stats = oracle.build_bm25_stats(docs)
+    vectors = deep.normalize_vectors([doc.vector for doc in docs])
+    doc_index_by_id = {doc.doc_id: index for index, doc in enumerate(docs)}
+    inverted, title_inverted, token_sets = deep.build_inverted(docs)
+    token_lists = {doc.doc_id: deep.doc_tokens(doc) for doc in docs}
+    idf = deep.build_idf(inverted, len(docs))
+    dense_sparse_graph = deep.build_graph(
+        docs,
+        vectors,
+        inverted,
+        title_inverted,
+        idf,
+        dense_neighbors=12,
+        lexical_neighbors=8,
+        title_neighbors=0,
+    )
+    all_in_one_graph = deep.build_graph(
+        docs,
+        vectors,
+        inverted,
+        title_inverted,
+        idf,
+        dense_neighbors=16,
+        lexical_neighbors=16,
+        title_neighbors=8,
+    )
+    cutoff = int(len(docs) * 0.9)
+    base_doc_ids = {doc.doc_id for doc in docs[:cutoff]}
+    base_graph = {
+        doc_id: [
+            neighbor for neighbor in neighbors
+            if neighbor in base_doc_ids
+        ]
+        for doc_id, neighbors in all_in_one_graph.items()
+        if doc_id in base_doc_ids
+    }
+    fresh_graph = deep.build_fresh_graph(
+        docs,
+        base_doc_ids,
+        base_graph,
+        vectors,
+        doc_index_by_id,
+        inverted,
+        idf,
+    )
+    return deep.DatasetContext(
+        name=dataset,
+        model=model,
+        fixture_dir=Path(f'postgres://{dataset}'),
+        docs=docs,
+        queries=queries,
+        stats=stats,
+        vectors=vectors,
+        doc_index_by_id=doc_index_by_id,
+        doc_source_ids=doc_source_ids,
+        query_source_ids=query_source_ids,
+        token_sets=token_sets,
+        token_lists=token_lists,
+        inverted=inverted,
+        title_inverted=title_inverted,
+        idf=idf,
+        qrels=qrels,
+        dense_sparse_graph=dense_sparse_graph,
+        all_in_one_graph=all_in_one_graph,
+        lsh_buckets=deep.build_lsh_buckets(docs, vectors),
+        token_bucket_terms=deep.build_token_bucket_terms(idf),
+        base_doc_ids=base_doc_ids,
+        fresh_graph=fresh_graph,
+    )
+
+
+def metric_values(
+    ranked_ids: list[str],
+    qrel: dict[str, float],
+    top_k: int,
+) -> dict[str, float | None]:
+    return {
+        'ndcg@10': deep.ndcg_at(ranked_ids, qrel, min(10, top_k)),
+        'map@100': phase4_average_precision_at(ranked_ids, qrel, top_k),
+        'recall@100': deep.recall_at(ranked_ids, qrel, top_k),
+        'precision@10': phase4_precision_at(ranked_ids, qrel, min(10, top_k)),
+    }
+
+
+def phase4_average_precision_at(
+    ranked_ids: list[str],
+    qrel: dict[str, float],
+    top_k: int,
+) -> float | None:
+    relevant = {doc_id for doc_id, score in qrel.items() if score > 0.0}
+    if not relevant:
+        return None
+    hits = 0
+    precision_sum = 0.0
+    for rank, doc_id in enumerate(ranked_ids[:top_k], start=1):
+        if doc_id not in relevant:
+            continue
+        hits += 1
+        precision_sum += hits / rank
+    return precision_sum / min(len(relevant), top_k)
+
+
+def phase4_precision_at(
+    ranked_ids: list[str],
+    qrel: dict[str, float],
+    top_k: int,
+) -> float | None:
+    relevant = {doc_id for doc_id, score in qrel.items() if score > 0.0}
+    if not relevant:
+        return None
+    return len(set(ranked_ids[:top_k]) & relevant) / top_k
+
+
+def present_qrel(
+    qrel: dict[str, float],
+    present_source_ids: set[str],
+) -> dict[str, float]:
+    return {
+        doc_id: score
+        for doc_id, score in qrel.items()
+        if doc_id in present_source_ids
+    }
+
+
+def ranked_source_ids(
+    context: deep.DatasetContext,
+    ranked_doc_ids: list[int],
+) -> list[str]:
+    return [
+        context.doc_source_ids.get(doc_id, str(doc_id))
+        for doc_id in ranked_doc_ids
+    ]
+
+
+def add_variant_metrics(
+    rows: dict[str, list[dict[str, Any]]],
+    variant: str,
+    context: deep.DatasetContext,
+    query: oracle.QuerySpec,
+    ranked_doc_ids: list[int],
+    exact_hybrid_ids: list[int] | None,
+) -> None:
+    query_source_id = context.query_source_ids.get(query.name)
+    if query_source_id is None:
+        return
+    qrel = context.qrels.get(query_source_id)
+    if not qrel:
+        return
+    source_ids = ranked_source_ids(context, ranked_doc_ids)
+    present_ids = set(context.doc_source_ids.values())
+    full = metric_values(source_ids, qrel, len(ranked_doc_ids))
+    present = metric_values(
+        source_ids,
+        present_qrel(qrel, present_ids),
+        len(ranked_doc_ids),
+    )
+    rows.setdefault(variant, []).append({
+        'query': query.name,
+        'query_source_id': query_source_id,
+        'full_qrels': full,
+        'present_qrels': present,
+        'overlap_vs_exact_hybrid': (
+            None
+            if exact_hybrid_ids is None
+            else len(set(ranked_doc_ids) & set(exact_hybrid_ids)) /
+            float(len(exact_hybrid_ids))
+        ),
+    })
+
+
+def summarize_variant(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    summary: dict[str, Any] = {
+        'queries': len(rows),
+        'present_qrels': {},
+        'full_qrels': {},
+    }
+    for scope in ('present_qrels', 'full_qrels'):
+        for metric in METRICS:
+            values = [
+                row[scope][metric]
+                for row in rows
+                if row[scope].get(metric) is not None
+            ]
+            summary[scope][metric] = average([float(value) for value in values])
+            summary[scope][f'{metric}_queries'] = len(values)
+    overlaps = [
+        row['overlap_vs_exact_hybrid']
+        for row in rows
+        if row['overlap_vs_exact_hybrid'] is not None
+    ]
+    summary['overlap_vs_exact_hybrid'] = average([
+        float(value) for value in overlaps
+    ])
+    return summary
+
+
+def rank_tail_variant(
+    context: deep.DatasetContext,
+    segment: Any,
+    entry_index: rabitq8_entry.Rabitq8EntryIndex,
+    query: oracle.QuerySpec,
+    hits_by_doc_id: dict[int, oracle.Hit],
+    args: argparse.Namespace,
+) -> tuple[list[int], dict[str, Any]]:
+    priorities, source_counts = phase2.entry_priorities(
+        context,
+        entry_index,
+        query,
+        'source_aware',
+        args.entry_limit,
+        args.source_probe_limit,
+    )
+    started = time.perf_counter()
+    traversal = segment.traverse_source_aware(
+        priorities,
+        visit_budget=args.visit_budget,
+        top_k=args.top_k,
+    )
+    traversal_ms = (time.perf_counter() - started) * 1000.0
+    ranked = phase2.rerank_candidates(
+        traversal.visited_doc_ids,
+        hits_by_doc_id,
+        args.top_k,
+    )
+    return ranked, {
+        'entry_count': len(priorities),
+        'candidate_count': traversal.candidate_count,
+        'traversal_ms': traversal_ms,
+        'source_counts': source_counts,
+    }
+
+
+def evaluate_context(
+    args: argparse.Namespace,
+    context: deep.DatasetContext,
+    tail_ratios: list[float],
+    work_dir: Path,
+) -> dict[str, Any]:
+    entry_index = rabitq8_entry.Rabitq8EntryIndex.from_vectors(
+        [doc.doc_id for doc in context.docs],
+        context.vectors,
+    )
+    tail_segments: dict[float, Any] = {}
+    tail_graph_stats: dict[str, Any] = {}
+    for tail_ratio in tail_ratios:
+        graph, repair = phase3.build_mutable_tail_graph(context, tail_ratio)
+        segment, segment_bytes, write_ms = phase3.write_tail_segment(
+            context,
+            graph,
+            work_dir / f'{context.name}-{tail_ratio:.2f}.pg-readiness-tail',
+        )
+        tail_segments[tail_ratio] = segment
+        tail_graph_stats[f'{tail_ratio:.2f}'] = {
+            **repair,
+            'segment_bytes': segment_bytes,
+            'segment_bytes_per_doc': segment_bytes / float(len(context.docs)),
+            'segment_write_ms': write_ms,
+        }
+
+    rows: dict[str, list[dict[str, Any]]] = {}
+    runtime_rows: dict[str, list[dict[str, Any]]] = {}
+    for query in context.queries:
+        exact_hybrid_ids, hits_by_doc_id, _exact_ms = deep.exact_rank_map(
+            context,
+            query,
+            args.top_k,
+        )
+        lexical_query = replace(query, vector_weight=0.0, k=args.top_k)
+        lexical_ids, _lexical_hits, _lexical_ms = deep.exact_rank_map(
+            context,
+            lexical_query,
+            args.top_k,
+        )
+        add_variant_metrics(
+            rows,
+            'main_bm25s_lexical',
+            context,
+            query,
+            lexical_ids,
+            exact_hybrid_ids,
+        )
+        add_variant_metrics(
+            rows,
+            'bm25v_exact_fused',
+            context,
+            query,
+            exact_hybrid_ids,
+            exact_hybrid_ids,
+        )
+        for tail_ratio, segment in tail_segments.items():
+            variant = f'bm25v_integrated_tail_{tail_ratio:.2f}'
+            ranked, runtime = rank_tail_variant(
+                context,
+                segment,
+                entry_index,
+                query,
+                hits_by_doc_id,
+                args,
+            )
+            runtime_rows.setdefault(variant, []).append(runtime)
+            add_variant_metrics(
+                rows,
+                variant,
+                context,
+                query,
+                ranked,
+                exact_hybrid_ids,
+            )
+
+    variants = {variant: summarize_variant(items) for variant, items in rows.items()}
+    for variant, items in runtime_rows.items():
+        variants.setdefault(variant, {})
+        variants[variant]['runtime'] = {
+            'entry_count': average([
+                float(item['entry_count']) for item in items
+            ]),
+            'candidate_count': average([
+                float(item['candidate_count']) for item in items
+            ]),
+            'traversal_ms': average([
+                float(item['traversal_ms']) for item in items
+            ]),
+        }
+    return variants
+
+
+def cross_dataset_summary(results: dict[str, Any]) -> dict[str, Any]:
+    variants = sorted({
+        variant
+        for result in results.values()
+        for variant in result['variants']
+    })
+    summary: dict[str, Any] = {}
+    for variant in variants:
+        result_rows = [
+            result['variants'][variant]
+            for result in results.values()
+            if variant in result['variants']
+        ]
+        variant_summary: dict[str, Any] = {
+            'datasets': len(result_rows),
+            'present_qrels': {},
+            'full_qrels': {},
+        }
+        for scope in ('present_qrels', 'full_qrels'):
+            for metric in METRICS:
+                values = [
+                    float(row[scope][metric])
+                    for row in result_rows
+                    if scope in row and metric in row[scope]
+                ]
+                variant_summary[scope][metric] = average(values)
+        overlap_values = [
+            float(row['overlap_vs_exact_hybrid'])
+            for row in result_rows
+            if 'overlap_vs_exact_hybrid' in row
+        ]
+        variant_summary['overlap_vs_exact_hybrid'] = average(overlap_values)
+        summary[variant] = variant_summary
+    return summary
+
+
+def evaluate_dataset(
+    conn: psycopg.Connection[Any],
+    args: argparse.Namespace,
+    dataset: str,
+    tail_ratios: list[float],
+    work_dir: Path,
+) -> dict[str, Any]:
+    started = time.perf_counter()
+    print(
+        json.dumps({
+            'event': 'dataset_start',
+            'dataset': dataset,
+            'query_limit': args.query_limit,
+            'docs_limit': args.docs_limit,
+        }),
+        flush=True,
+    )
+    info = dataset_row(conn, args.schema, dataset)
+    queries, query_source_ids = selected_queries(
+        conn,
+        args.schema,
+        info['dataset_id'],
+        args.query_limit,
+        args.top_k,
+    )
+    qrels = qrels_for_queries(
+        conn,
+        args.schema,
+        info['dataset_id'],
+        list(query_source_ids.values()),
+    )
+    use_full_corpus = info['documents'] <= args.full_corpus_max_docs
+    docs, doc_source_ids = selected_documents(
+        conn,
+        args.schema,
+        info['dataset_id'],
+        positive_doc_ids(qrels),
+        args.docs_limit,
+        use_full_corpus,
+    )
+    load_ms = (time.perf_counter() - started) * 1000.0
+    context = build_context(
+        dataset,
+        args.model,
+        docs,
+        queries,
+        doc_source_ids,
+        query_source_ids,
+        qrels,
+    )
+    variants = evaluate_context(args, context, tail_ratios, work_dir)
+    elapsed_ms = (time.perf_counter() - started) * 1000.0
+    print(
+        json.dumps({
+            'event': 'dataset_done',
+            'dataset': dataset,
+            'corpus_mode': 'full_corpus' if use_full_corpus else 'qrels_window',
+            'documents': len(context.docs),
+            'queries': len(context.queries),
+            'elapsed_ms': elapsed_ms,
+        }),
+        flush=True,
+    )
+    return {
+        'dataset': dataset,
+        'profile': profile_name(dataset),
+        'model': args.model,
+        'stored_documents': info['documents'],
+        'stored_queries': info['queries'],
+        'stored_qrels': info['qrels'],
+        'documents': len(context.docs),
+        'queries': len(context.queries),
+        'corpus_mode': 'full_corpus' if use_full_corpus else 'qrels_window',
+        'load_ms': load_ms,
+        'elapsed_ms': elapsed_ms,
+        'variants': variants,
+    }
+
+
+def main() -> None:
+    args = parse_args()
+    datasets = split_csv(args.datasets)
+    tail_ratios = split_ratios(args.tail_ratios)
+    with psycopg.connect(args.dsn) as conn:
+        with tempfile.TemporaryDirectory(prefix='bm25v-pg-readiness-') as tmpdir:
+            work_dir = Path(tmpdir)
+            results = {
+                dataset: evaluate_dataset(
+                    conn,
+                    args,
+                    dataset,
+                    tail_ratios,
+                    work_dir,
+                )
+                for dataset in datasets
+            }
+    output = {
+        'created_at': datetime.now(timezone.utc).isoformat(timespec='seconds'),
+        'dsn': args.dsn,
+        'schema': args.schema,
+        'datasets': datasets,
+        'model': args.model,
+        'docs_limit': args.docs_limit,
+        'query_limit': args.query_limit,
+        'top_k': args.top_k,
+        'visit_budget': args.visit_budget,
+        'entry_limit': args.entry_limit,
+        'source_probe_limit': args.source_probe_limit,
+        'tail_ratios': tail_ratios,
+        'full_corpus_max_docs': args.full_corpus_max_docs,
+        'metrics': list(METRICS),
+        'summary': cross_dataset_summary(results),
+        'results': results,
+    }
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(json.dumps(output, indent=2), encoding='utf-8')
+    print(args.output)
+
+
+if __name__ == '__main__':
+    main()
