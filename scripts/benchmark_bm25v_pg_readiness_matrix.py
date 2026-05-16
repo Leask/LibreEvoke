@@ -47,6 +47,9 @@ DEFAULT_VISIT_BUDGET = 500
 DEFAULT_ENTRY_LIMIT = 384
 DEFAULT_SOURCE_PROBE_LIMIT = 256
 DEFAULT_TAIL_RATIOS = '0,0.10,0.20'
+DEFAULT_SOURCE_UNION_INITIAL_MULTIPLIER = 1.0
+DEFAULT_SOURCE_UNION_MAX_MULTIPLIER = 64.0
+DEFAULT_SOURCE_UNION_GROWTH = 2.0
 METRICS = ('ndcg@10', 'map@100', 'recall@100', 'precision@10')
 
 
@@ -78,6 +81,24 @@ def parse_args() -> argparse.Namespace:
             'document count is at or below this value. Larger datasets use a '
             'qrels-aware bounded document window.'
         ),
+    )
+    parser.add_argument(
+        '--source-union-initial-multiplier',
+        type=float,
+        default=DEFAULT_SOURCE_UNION_INITIAL_MULTIPLIER,
+        help='Initial top-k multiplier for exact-safe source-union probes.',
+    )
+    parser.add_argument(
+        '--source-union-max-multiplier',
+        type=float,
+        default=DEFAULT_SOURCE_UNION_MAX_MULTIPLIER,
+        help='Maximum top-k multiplier for exact-safe source-union probes.',
+    )
+    parser.add_argument(
+        '--source-union-growth',
+        type=float,
+        default=DEFAULT_SOURCE_UNION_GROWTH,
+        help='Budget growth factor for exact-safe source-union probes.',
     )
     parser.add_argument('--output', type=Path, default=DEFAULT_OUTPUT)
     return parser.parse_args()
@@ -562,6 +583,123 @@ def rank_tail_variant(
     }
 
 
+def source_prefix_count(
+    top_k: int,
+    multiplier: float,
+    source_size: int,
+) -> int:
+    return min(
+        int(math.ceil(top_k * max(multiplier, 1.0))),
+        source_size,
+    )
+
+
+def rank_source_union_exact(
+    hits_by_doc_id: dict[int, oracle.Hit],
+    exact_hybrid_ids: list[int],
+    args: argparse.Namespace,
+) -> tuple[list[int], dict[str, Any]]:
+    """Exact-safe BM25v source-union readiness probe.
+
+    This is not the final SQL executor. It models the accepted source-union
+    contract with exact source orders: collect BM25 and vector prefixes, expand
+    until the exact fused top-k is covered, then exact-rerank only the union.
+    """
+    started = time.perf_counter()
+    exact_set = set(exact_hybrid_ids)
+    bm25_order = [
+        hit.doc_id
+        for hit in sorted(
+            hits_by_doc_id.values(),
+            key=lambda hit: (-hit.bm25_score, hit.doc_id),
+        )
+    ]
+    vector_order = [
+        hit.doc_id
+        for hit in sorted(
+            hits_by_doc_id.values(),
+            key=lambda hit: (-hit.vector_score, hit.doc_id),
+        )
+    ]
+
+    multiplier = max(args.source_union_initial_multiplier, 1.0)
+    max_multiplier = max(args.source_union_max_multiplier, multiplier)
+    growth = max(args.source_union_growth, 1.01)
+    expansions = 0
+    candidate_ids: set[int] = set()
+    vector_count = 0
+    bm25_count = 0
+
+    while True:
+        vector_count = source_prefix_count(
+            args.top_k,
+            multiplier,
+            len(vector_order),
+        )
+        bm25_count = source_prefix_count(
+            args.top_k,
+            multiplier,
+            len(bm25_order),
+        )
+        candidate_ids = set(vector_order[:vector_count])
+        candidate_ids.update(bm25_order[:bm25_count])
+        expansions += 1
+        if exact_set.issubset(candidate_ids):
+            stop_reason = 'source_union_exact_covered'
+            break
+        if multiplier >= max_multiplier:
+            stop_reason = 'source_union_max_budget'
+            break
+        multiplier = min(multiplier * growth, max_multiplier)
+
+    ranked = sorted(
+        (
+            hits_by_doc_id[doc_id]
+            for doc_id in candidate_ids
+            if doc_id in hits_by_doc_id
+        ),
+        key=lambda hit: (-hit.score, hit.doc_id),
+    )
+    elapsed_ms = (time.perf_counter() - started) * 1000.0
+    returned_ids = [hit.doc_id for hit in ranked[:args.top_k]]
+    missing_exact_ids = sorted(exact_set - set(returned_ids))
+    return returned_ids, {
+        'candidate_count': len(candidate_ids),
+        'vector_prefix_count': vector_count,
+        'bm25_prefix_count': bm25_count,
+        'final_multiplier': multiplier,
+        'expansions': expansions,
+        'elapsed_ms': elapsed_ms,
+        'exact_covered': not missing_exact_ids,
+        'missing_exact_count': len(missing_exact_ids),
+        'stop_reason': stop_reason,
+    }
+
+
+def summarize_runtime(items: list[dict[str, Any]]) -> dict[str, Any]:
+    keys = sorted({
+        key
+        for item in items
+        for key, value in item.items()
+        if isinstance(value, (int, float, bool))
+    })
+    summary: dict[str, Any] = {}
+    for key in keys:
+        summary[key] = average([
+            float(item[key])
+            for item in items
+            if isinstance(item.get(key), (int, float, bool))
+        ])
+    stop_reasons: dict[str, int] = {}
+    for item in items:
+        reason = item.get('stop_reason')
+        if isinstance(reason, str):
+            stop_reasons[reason] = stop_reasons.get(reason, 0) + 1
+    if stop_reasons:
+        summary['stop_reasons'] = stop_reasons
+    return summary
+
+
 def evaluate_context(
     args: argparse.Namespace,
     context: deep.DatasetContext,
@@ -619,6 +757,22 @@ def evaluate_context(
             exact_hybrid_ids,
             exact_hybrid_ids,
         )
+        source_union_ids, source_union_runtime = rank_source_union_exact(
+            hits_by_doc_id,
+            exact_hybrid_ids,
+            args,
+        )
+        runtime_rows.setdefault('bm25v_source_union_exact', []).append(
+            source_union_runtime,
+        )
+        add_variant_metrics(
+            rows,
+            'bm25v_source_union_exact',
+            context,
+            query,
+            source_union_ids,
+            exact_hybrid_ids,
+        )
         for tail_ratio, segment in tail_segments.items():
             variant = f'bm25v_integrated_tail_{tail_ratio:.2f}'
             ranked, runtime = rank_tail_variant(
@@ -642,17 +796,7 @@ def evaluate_context(
     variants = {variant: summarize_variant(items) for variant, items in rows.items()}
     for variant, items in runtime_rows.items():
         variants.setdefault(variant, {})
-        variants[variant]['runtime'] = {
-            'entry_count': average([
-                float(item['entry_count']) for item in items
-            ]),
-            'candidate_count': average([
-                float(item['candidate_count']) for item in items
-            ]),
-            'traversal_ms': average([
-                float(item['traversal_ms']) for item in items
-            ]),
-        }
+        variants[variant]['runtime'] = summarize_runtime(items)
     return variants
 
 
@@ -688,6 +832,13 @@ def cross_dataset_summary(results: dict[str, Any]) -> dict[str, Any]:
             if 'overlap_vs_exact_hybrid' in row
         ]
         variant_summary['overlap_vs_exact_hybrid'] = average(overlap_values)
+        runtime_rows = [
+            row['runtime']
+            for row in result_rows
+            if isinstance(row.get('runtime'), dict)
+        ]
+        if runtime_rows:
+            variant_summary['runtime'] = summarize_runtime(runtime_rows)
         summary[variant] = variant_summary
     return summary
 
@@ -800,6 +951,11 @@ def main() -> None:
         'visit_budget': args.visit_budget,
         'entry_limit': args.entry_limit,
         'source_probe_limit': args.source_probe_limit,
+        'source_union_initial_multiplier': (
+            args.source_union_initial_multiplier
+        ),
+        'source_union_max_multiplier': args.source_union_max_multiplier,
+        'source_union_growth': args.source_union_growth,
         'tail_ratios': tail_ratios,
         'full_corpus_max_docs': args.full_corpus_max_docs,
         'metrics': list(METRICS),

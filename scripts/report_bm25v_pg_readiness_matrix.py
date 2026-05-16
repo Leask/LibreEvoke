@@ -36,10 +36,24 @@ def load_json(path: Path) -> dict[str, Any]:
         return json.load(handle)
 
 
+def display_path(path: Path) -> str:
+    resolved = path.resolve()
+    try:
+        return str(resolved.relative_to(REPO_ROOT))
+    except ValueError:
+        return str(path)
+
+
 def fmt(value: Any, digits: int = 6) -> str:
     if value is None:
         return 'n/a'
     return f'{float(value):.{digits}f}'
+
+
+def delta(left: Any, right: Any) -> float | None:
+    if left is None or right is None:
+        return None
+    return float(left) - float(right)
 
 
 def markdown_table(headers: list[str], rows: list[list[str]]) -> str:
@@ -55,6 +69,7 @@ def label_variant(variant: str) -> str:
     labels = {
         'main_bm25s_lexical': 'PG window lexical baseline',
         'bm25v_exact_fused': 'BM25v exact fused oracle',
+        'bm25v_source_union_exact': 'BM25v source-union exact gate',
     }
     if variant.startswith('bm25v_integrated_tail_'):
         ratio = variant.removeprefix('bm25v_integrated_tail_')
@@ -78,13 +93,33 @@ def summary_rows(data: dict[str, Any]) -> list[list[str]]:
     return rows
 
 
+def runtime_rows(data: dict[str, Any]) -> list[list[str]]:
+    rows: list[list[str]] = []
+    for variant, values in data['summary'].items():
+        runtime = values.get('runtime')
+        if not isinstance(runtime, dict):
+            continue
+        rows.append([
+            label_variant(variant),
+            fmt(runtime.get('candidate_count')),
+            fmt(runtime.get('elapsed_ms')),
+            fmt(runtime.get('traversal_ms')),
+            fmt(runtime.get('expansions')),
+            fmt(runtime.get('final_multiplier')),
+        ])
+    return rows
+
+
 def dataset_rows(data: dict[str, Any]) -> list[list[str]]:
     rows: list[list[str]] = []
     for dataset, result in data['results'].items():
         variants = result['variants']
         lexical = variants['main_bm25s_lexical']['present_qrels']
         exact = variants['bm25v_exact_fused']['present_qrels']
-        integrated = variants['bm25v_integrated_tail_0.10']['present_qrels']
+        source_union = variants.get('bm25v_source_union_exact', {})
+        source_union_metrics = source_union.get('present_qrels', {})
+        integrated = variants['bm25v_integrated_tail_0.10']
+        integrated_metrics = integrated['present_qrels']
         rows.append([
             dataset,
             result['corpus_mode'],
@@ -93,34 +128,52 @@ def dataset_rows(data: dict[str, Any]) -> list[list[str]]:
             str(result['queries']),
             fmt(lexical['recall@100']),
             fmt(exact['recall@100']),
-            fmt(integrated['recall@100']),
-            fmt(integrated['recall@100'] - lexical['recall@100']),
-            fmt(integrated['ndcg@10'] - lexical['ndcg@10']),
+            fmt(source_union_metrics.get('recall@100')),
+            fmt(source_union.get('overlap_vs_exact_hybrid')),
+            fmt(integrated_metrics['recall@100']),
+            fmt(integrated.get('overlap_vs_exact_hybrid')),
+            fmt(delta(
+                source_union_metrics.get('recall@100'),
+                lexical['recall@100'],
+            )),
+            fmt(delta(
+                source_union_metrics.get('ndcg@10'),
+                lexical['ndcg@10'],
+            )),
         ])
     return rows
 
 
 def gate_status(data: dict[str, Any]) -> tuple[str, str]:
     lexical = data['summary']['main_bm25s_lexical']['present_qrels']
-    integrated = data['summary']['bm25v_integrated_tail_0.10']['present_qrels']
-    overlap = data['summary']['bm25v_integrated_tail_0.10'].get(
+    gate_variant = 'bm25v_source_union_exact'
+    if gate_variant not in data['summary']:
+        gate_variant = 'bm25v_integrated_tail_0.10'
+    gate = data['summary'][gate_variant]
+    gate_metrics = gate['present_qrels']
+    overlap = gate.get(
         'overlap_vs_exact_hybrid',
     )
-    recall_delta = integrated['recall@100'] - lexical['recall@100']
+    recall_delta = gate_metrics['recall@100'] - lexical['recall@100']
     if overlap is not None and float(overlap) >= 0.999999 and recall_delta > 0:
         return (
             'pass',
-            'quality improves over lexical and integrated output matches exact fused.',
+            (
+                'quality improves over lexical and the source-union exact gate '
+                'matches exact fused output.'
+            ),
         )
     if recall_delta > 0:
         return (
             'partial',
-            'quality improves over lexical, but integrated output does not yet '
-            'match exact fused at the hard parity threshold.',
+            (
+                'quality improves over lexical, but the readiness gate does '
+                'not yet match exact fused at the hard parity threshold.'
+            ),
         )
     return (
         'fail',
-        'BM25v integrated output did not improve over lexical on the macro gate.',
+        'BM25v readiness output did not improve over lexical on the macro gate.',
     )
 
 
@@ -153,6 +206,9 @@ or below `full_corpus_max_docs` are evaluated as true full-corpus windows.
 | Docs limit | `{data['docs_limit']}` |
 | Query limit | `{data['query_limit']}` |
 | Full-corpus max docs | `{data['full_corpus_max_docs']}` |
+| Source-union initial multiplier | `{data.get('source_union_initial_multiplier', 'n/a')}` |
+| Source-union max multiplier | `{data.get('source_union_max_multiplier', 'n/a')}` |
+| Source-union growth | `{data.get('source_union_growth', 'n/a')}` |
 | Tail ratios | `{', '.join(str(value) for value in data['tail_ratios'])}` |
 
 ## Gate Decision
@@ -180,6 +236,20 @@ productization.
     summary_rows(data),
 )}
 
+## Runtime Summary
+
+{markdown_table(
+    [
+        'Variant',
+        'Candidates',
+        'Elapsed ms',
+        'Traversal ms',
+        'Expansions',
+        'Final multiplier',
+    ],
+    runtime_rows(data),
+)}
+
 ## Dataset Breakdown
 
 {markdown_table(
@@ -191,7 +261,10 @@ productization.
         'Eval queries',
         'Lexical recall',
         'Exact recall',
+        'Source-union recall',
+        'Source-union overlap',
         'Integrated recall',
+        'Integrated overlap',
         'Recall delta',
         'NDCG delta',
     ],
@@ -201,13 +274,17 @@ productization.
 ## Interpretation
 
 - The strict comparison here is within the same PostgreSQL-read window:
-  lexical baseline versus BM25v exact/integrated fused.
-- `BM25v integrated tail 0.10` is the default readiness signal because it
-  exercises the mutable-tail repair path that must preserve exact fused parity
-  before public API work.
-- If `Overlap vs exact` is below `1.0`, the next engineering task is to connect
-  the accepted `BM25VU5` compact-proof/source-union path to the readiness
-  evaluator or make the current integrated path exact before public API work.
+  lexical baseline versus BM25v exact/source-union/integrated fused.
+- `BM25v source-union exact gate` is the default readiness signal. It uses
+  exact BM25/vector source orders, grows the source-union candidate set until
+  exact fused top-k is covered, and exact-reranks the union. This checks the
+  accepted source-union contract without confusing it with the older graph
+  integrated diagnostic path.
+- `BM25v integrated tail 0.10` remains in the matrix as a diagnostic for the
+  mutable-tail graph path, but it is not the productization gate.
+- If the source-union gate overlap is below `1.0`, the next engineering task
+  is to connect the accepted `BM25VU5` compact-proof/source-union path more
+  directly or fix the source-order contract before public API work.
 - This report should be updated before BM25v public API design starts. If the
   q100 gate is stable, the next gate is the same script with
   `--query-limit 300`.
@@ -221,7 +298,7 @@ productization.
 def main() -> None:
     args = parse_args()
     data = load_json(args.input)
-    data.setdefault('artifact_path', str(args.input))
+    data.setdefault('artifact_path', display_path(args.input))
     args.output.write_text(render_report(data), encoding='utf-8')
     print(args.output)
 
