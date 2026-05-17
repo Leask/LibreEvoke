@@ -16,6 +16,8 @@ Allowed now:
   for deterministic EATMH001/EATMH002 parity testing.
 - M20: use the implemented efficiency-only matrix runner for latency, fanout,
   payload size, memory, cache behavior, and diagnostics.
+- M21: use the implemented runtime-query evidence-atom SQL path as the
+  read-only engineering mainline after full15 Python/C/PostgreSQL parity.
 
 Not allowed yet:
 
@@ -397,9 +399,9 @@ read-only engineering prototype plus real workload efficiency validation.
 | M20 efficiency runner | Implemented, benchmark pass | Measure efficiency only, no quality claim |
 | M20 real workload corpus run | Pending data artifact | Dump/prepare arxiv/pubmed/commons artifacts before final efficiency claim |
 | M20b real workload quality matrix | Future | Build qrels/proxy-qrels before product quality claims |
-| M21 read-only SQL model draft | Harness implemented | `EATMH001/EATMH002` runtime query by-id SQL is the mainline; full15 run is next |
+| M21 read-only SQL model draft | Full15 parity passed | `EATMH001/EATMH002` runtime query by-id SQL is the mainline; promote EATMH002/head16_doc128 for read-only engineering |
 | M22 SAE-SPLADE concept vocabulary | Open | Use concept-vocabulary training and QD-FLOPs-style gates to evaluate the next model path |
-| M26 adaptive sparse capacity | Open side track | Start with post-hoc dynamic budget simulation inspired by SoftSAE; do not block M21 |
+| M26 adaptive sparse capacity | Full15 simulation completed | First heuristics are cost-positive but not quality-promotable; keep as learned-selector side track |
 
 ## Bottom Line
 
@@ -500,7 +502,19 @@ scripts/research_sae_m21_runtime_evidence_atom_parity.py
 
 The first smoke used `scifact` with two queries and temporary PostgreSQL. It
 passed strict Python/C/PostgreSQL top-k parity for both `head16` and
-`head16_doc128`. The full15 run remains the next required evidence step.
+`head16_doc128`. The full15 run has now also passed.
+
+Full15 M21 result:
+
+| Payload | Recall@100 | MRR@20 | NDCG@10 | MAP@100 | C exact | PG strict | PG mean ms | Rerank terms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `head16` | 0.8365 | 0.8416 | 0.7506 | 0.7148 | 1.0000 | 1.0000 | 0.8112 | 109,857.3877 |
+| `head16_doc128` | 0.8354 | 0.8414 | 0.7492 | 0.7136 | 1.0000 | 1.0000 | 0.7460 | 84,820.7950 |
+
+This is the strongest engineering evidence so far: the product-shaped
+runtime-query SQL accepts external query atom ids and weights, preserves exact
+Python/C/PostgreSQL parity, and gives sub-millisecond cached by-id latency on
+the benchmark payloads.
 
 The next model-side planning milestone is:
 
@@ -550,5 +564,15 @@ The initial simulation runner is now implemented:
 scripts/research_sae_m26_dynamic_budget_sim.py
 ```
 
-The smoke verifies report generation only. It does not establish that adaptive
-budgets are better until full15 quality/cost rows are available.
+The full15 simulation is now available. It does not promote the initial
+adaptive heuristics:
+
+| Run | Recall@100 | MRR@20 | NDCG@10 | MAP@100 | Postings | Candidates | Rerank terms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `adaptive_fanout` | 0.8009 | 0.8235 | 0.7244 | 0.6638 | 624.5487 | 483.5170 | 39,447.6629 |
+| `fixed_q64_d96_h12` | 0.8197 | 0.8289 | 0.7352 | 0.6909 | 667.9452 | 523.8214 | 48,782.0034 |
+| `fixed_q96_d128_h16` | 0.8334 | 0.8387 | 0.7467 | 0.7110 | 985.1131 | 721.2118 | 81,994.6103 |
+
+`adaptive_fanout` proves there is cost headroom, but the quality loss is too
+large for promotion. The next M26 step should be a learned selector over fixed
+low/medium/high profiles, not adaptive-k SAE training.

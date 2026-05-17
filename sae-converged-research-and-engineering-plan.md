@@ -30,27 +30,35 @@ BM25 token atoms
   -> exact doc-row rerank
 ```
 
-The current quality baseline is:
+The current full15 runtime-query quality baseline is:
 
 ```text
-h16_qb0_weight
-Recall@100 = 0.7964
-MRR@20     = 0.6790
-candidates = 852.8940
-rerank terms = 146,385.0740
+EATMH001/head16
+Recall@100 = 0.8365
+MRR@20     = 0.8416
+NDCG@10    = 0.7506
+MAP@100    = 0.7148
+candidates = 743.5798
+rerank terms = 109,857.3877
 ```
 
-The most promising systems candidate is:
+The current read-only engineering candidate is:
 
 ```text
-h16_qball_doc128
-Recall@100 = 0.7937
-MRR@20     = 0.6840
-rerank terms = 106,998.4100
+EATMH002/head16_doc128
+Recall@100 = 0.8354
+MRR@20     = 0.8414
+NDCG@10    = 0.7492
+MAP@100    = 0.7136
+PG mean ms = 0.7460
+rerank terms = 84,820.7950
 ```
 
-This means the next stage should optimize around the `h16_qb0_weight` quality
-line while promoting `doc128` as the first compact-rerank engineering path.
+The older five-dataset `h16_qb0_weight` and `h16_qball_doc128` rows remain
+historical checkpoints, but M21 now gives the stronger full15 parity evidence.
+The next stage should promote `EATMH002/head16_doc128` as the read-only
+engineering path while keeping real-workload quality claims blocked on qrels or
+defensible proxy-qrels.
 
 ## Decisions
 
@@ -324,7 +332,7 @@ Promote compact top-128 doc rows to the primary engineering path.
 | M20 efficiency runner | Implemented efficiency-only runner | Closed on benchmark artifacts |
 | M20 real workload efficiency matrix | Run arxiv/pubmed/commons workloads for latency, fanout, payload, memory, and cache behavior | efficiency envelope passes; no quality claim |
 | M20b real workload quality matrix | Future qrel/proxy-qrel construction for arxiv/pubmed/commons | canonical_quality_ready = true |
-| M21 SQL model draft | Draft read-only SQL model after M19 and real-corpus M20 efficiency pass | no mutable maintenance, no public API freeze |
+| M21 SQL model draft | Runtime-query evidence-atom SQL and full15 parity harness are implemented | no mutable maintenance, no public API freeze |
 
 M20 can validate runtime feasibility, but it cannot validate retrieval quality
 without a control set. Productization-quality claims remain blocked until M20b
@@ -342,7 +350,7 @@ results/sae/m19/eatmh002-c/summary.md
 results/sae/m20/efficiency-matrix/summary.md
 ```
 
-Result:
+Prior result:
 
 ```text
 M18 EATMH002 payload: implemented
@@ -398,7 +406,7 @@ UBMXM001 direct/resident embedded-query control: implemented
 embedded-query parity smoke: passed
 query_filter smoke: passed
 doc_tids smoke: passed
-full15 runtime-query parity harness: open
+full15 runtime-query parity harness: passed
 parsed UBMX cache: deferred; not the mainline blocker
 ```
 
@@ -417,9 +425,16 @@ psql_bm25s_evidence_atom_query_by_id(
 )
 ```
 
-The next SQL step is therefore a full15 Python/C/PostgreSQL parity and
-diagnostics harness around that contract. `UBMXM001` remains useful as a
-source-aware control surface, but it should not define the mainline API.
+The full15 Python/C/PostgreSQL parity and diagnostics harness around that
+contract has now passed. `UBMXM001` remains useful as a source-aware control
+surface, but it should not define the mainline API.
+
+Full15 M21 result:
+
+| Payload | Recall@100 | MRR@20 | NDCG@10 | MAP@100 | PG strict parity | PG mean ms | Rerank terms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `head16` | 0.8365 | 0.8416 | 0.7506 | 0.7148 | 1.0000 | 0.8112 | 109,857.3877 |
+| `head16_doc128` | 0.8354 | 0.8414 | 0.7492 | 0.7136 | 1.0000 | 0.7460 | 84,820.7950 |
 
 The next model-side milestone is saved in:
 
@@ -440,16 +455,16 @@ latents inside a learned sparse retrieval model. The most relevant lessons are:
 - multilingual and synonymy/polysemy diagnostics are useful for policy/RAG
   workloads even before labeled qrels exist.
 
-Updated immediate order:
+Updated immediate order after the full15 M21 run:
 
 ```text
-1. full15 M21 runtime-query evidence-atom parity over BEIR payloads
-2. benchmark EATMH001/EATMH002 by-id PostgreSQL diagnostics
-3. QD-FLOPs / sparse-cost metrics in the quality matrix
-4. SAE-SPLADE-style concept encoder control
-5. compare BM25, Snowflake-SAE teacher, text-student atoms, and concept atoms
-6. decide whether parsed cache, M26 adaptive budgets, or model redesign is the
-   next bottleneck
+1. promote EATMH002/head16_doc128 as the read-only runtime-query candidate
+2. prepare M20 real-corpus efficiency artifacts for arxiv/pubmed/commons
+3. add QD-FLOPs / sparse-cost metrics to the quality matrix
+4. keep SAE-SPLADE-style concept encoder work as a model-side control
+5. use M26 adaptive budgets only as a learned-selector side track
+6. defer parsed-cache optimization until PG cached-by-id latency becomes the
+   measured bottleneck
 ```
 
 Do not start mutable access-method integration until runtime-query SQL and the
@@ -548,8 +563,13 @@ M26 dynamic budget simulation runner: implemented
 scifact temp-Postgres M21 smoke: passed
 EATMH001/EATMH002 PostgreSQL smoke: passed
 M26 dynamic budget smoke: passed
+full15 M21 Python/C/PostgreSQL parity: passed
+full15 M26 dynamic budget simulation: completed, not promoted
 ```
 
-The next milestone is to run the M21 harness on full15 and then decide whether
-the next bottleneck is PostgreSQL parsed-cache behavior, real-corpus M20 data
-preparation, or M26 adaptive budget quality/cost behavior.
+The M21 full15 run makes EATMH002/head16_doc128 the current read-only
+engineering candidate. The M26 full15 run did not promote adaptive budgets yet:
+`adaptive_fanout` cuts cost but loses too much ranking quality, while
+`fixed_q64_d96_h12` is the better medium-cost profile. The next bottleneck is
+therefore M20 real-corpus efficiency preparation, with M26 learned budget
+selection kept as a side track.

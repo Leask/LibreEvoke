@@ -1,7 +1,7 @@
 # SAE Milestone 26 SoftSAE Adaptive Sparsity Review
 
 Date: 2026-05-17
-Branch checkpoint: `sae` at `e7c4925`
+Branch checkpoint: `sae` at `5b2c94b`
 
 ## Scope
 
@@ -271,15 +271,53 @@ SoftSAE opens a model-side side track:
 M26 adaptive sparse capacity
 ```
 
-This side track should start with cheap simulation, not another expensive
-end-to-end student training run. If dynamic budgets fail to form a quality/cost
-frontier, stay on the current read-only teacher/payload engineering route. If
-dynamic budgets work, they become a principled replacement for fixed
-doc80/doc88/doc96/doc128 deployment knobs.
+This side track started with cheap simulation, not another expensive
+end-to-end student training run. The first simulation runner is implemented and
+now has full15 results.
 
-The first simulation runner is implemented and has passed a small `scifact`
-smoke. Full15 results are still required before promoting any adaptive budget
-policy.
+## M26a Full15 Result
+
+Command:
+
+```bash
+PYTHONPATH=scripts python3 \
+  scripts/research_sae_m26_dynamic_budget_sim.py \
+  --output-dir /Volumes/Betty/Tmp/psql_bm25s_sae_reports/m26-dynamic-budget-full15
+```
+
+Result:
+
+```text
+dynamic budget simulation completed on all 15 BEIR datasets
+```
+
+Mean quality and cost:
+
+| Run | Recall@100 | MRR@20 | NDCG@10 | MAP@100 | Query budget | Doc budget | Head | Postings | Candidates | Rerank terms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `adaptive_complexity` | 0.7987 | 0.8069 | 0.7068 | 0.6704 | 96.0000 | 64.0000 | 16.0000 | 985.1131 | 721.2118 | 46,157.5559 |
+| `adaptive_fanout` | 0.8009 | 0.8235 | 0.7244 | 0.6638 | 75.9824 | 83.4721 | 11.9171 | 624.5487 | 483.5170 | 39,447.6629 |
+| `fixed_q32_d80_h8` | 0.7520 | 0.8021 | 0.6985 | 0.6253 | 32.0000 | 80.0000 | 8.0000 | 236.4654 | 201.9434 | 16,042.7225 |
+| `fixed_q64_d96_h12` | 0.8197 | 0.8289 | 0.7352 | 0.6909 | 64.0000 | 96.0000 | 12.0000 | 667.9452 | 523.8214 | 48,782.0034 |
+| `fixed_q96_d128_h16` | 0.8334 | 0.8387 | 0.7467 | 0.7110 | 96.0000 | 128.0000 | 16.0000 | 985.1131 | 721.2118 | 81,994.6103 |
+
+Decision:
+
+```text
+do not promote adaptive budget as the mainline yet
+```
+
+`adaptive_fanout` is a useful cost signal, but it loses too much ranking
+quality versus `fixed_q96_d128_h16`: about -0.0325 Recall@100, -0.0152
+MRR@20, -0.0223 NDCG@10, and -0.0472 MAP@100. It does reduce postings by
+about 36.6%, candidates by about 33.0%, and rerank terms by about 51.9%, so
+the idea remains useful as a learned policy target.
+
+The cleaner near-term engineering profile is `fixed_q64_d96_h12`: it preserves
+more quality than the current adaptive policies while still cutting postings,
+candidates, and rerank terms substantially. The next M26 work should therefore
+not be expensive adaptive-k SAE training. It should first improve the budget
+selector by learning when to choose between fixed low/medium/high profiles.
 
 ## Bottom Line
 
@@ -292,4 +330,7 @@ coverage while reducing posting fanout and rerank cost?
 ```
 
 That question is directly aligned with the unified sparse index goal and should
-be explored after, or alongside, the M21 read-only runtime-query SQL path.
+continue as a side track, but the full15 simulation says the first adaptive
+heuristics are not yet better than fixed profiles. M21 read-only
+runtime-query SQL is therefore the mainline, while M26 should focus on a
+learned budget selector before any new adaptive-k SAE training.
