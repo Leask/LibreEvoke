@@ -32,6 +32,7 @@ Latest milestone snapshot:
 ```text
 sae-milestone26-softsae-adaptive-sparsity-report.md
 sae-m21-runtime-evidence-atom-mainline-report.md
+sae-m20-real-corpus-pilot-report.md
 ```
 
 M26 preserves the M24 training closure and adds one side-track research
@@ -397,7 +398,7 @@ read-only engineering prototype plus real workload efficiency validation.
 | M18 EATMH002 payload | Implemented, passed | Compact top-128 doc-row payload is the current candidate |
 | M19 C/PG compact parity | Implemented, passed | C reader and PostgreSQL by-id smoke accept EATMH002 |
 | M20 efficiency runner | Implemented, benchmark pass | Measure efficiency only, no quality claim |
-| M20 real workload corpus run | Pending data artifact | Dump/prepare arxiv/pubmed/commons artifacts before final efficiency claim |
+| M20 real workload corpus run | 5k-doc pilot passed | Scale after choosing 256 vs 768 embedding lineage |
 | M20b real workload quality matrix | Future | Build qrels/proxy-qrels before product quality claims |
 | M21 read-only SQL model draft | Full15 parity passed | `EATMH001/EATMH002` runtime query by-id SQL is the mainline; promote EATMH002/head16_doc128 for read-only engineering |
 | M22 SAE-SPLADE concept vocabulary | Open | Use concept-vocabulary training and QD-FLOPs-style gates to evaluate the next model path |
@@ -440,7 +441,7 @@ M18 EATMH002 compact payload: implemented and passed
 M19 standalone C reader: implemented and passed
 M19 PostgreSQL read-only by-id smoke: implemented and passed
 M20 efficiency matrix runner: implemented and passed on benchmark artifacts
-M20 real arxiv/pubmed/commons corpus run: still requires a prepared artifact
+M20 real arxiv/pubmed/commons corpus pilot: passed on 5k-doc artifacts
 ```
 
 Five-dataset quality/cost guardrail:
@@ -466,6 +467,20 @@ PostgreSQL EATMH001/EATMH002 evidence-atom smoke passed
 The current M20 runner is an efficiency-only harness. It intentionally does
 not report Recall/MRR/NDCG/MAP. The real arxiv/pubmed/commons quality gate is
 still blocked until qrels or defensible proxy-qrels exist.
+
+The first real-corpus pilot is now saved in:
+
+```text
+sae-m20-real-corpus-pilot-report.md
+```
+
+It used 5,000 records each from arxiv, pubmed, and policy CA chunks. The pilot
+found that elm commons vectors are 256-dimensional, while the full15 teacher is
+768-dimensional, so it trained a separate `shared_sae_4096_64` pilot model for
+efficiency validation only. The result keeps `EATMH002/head16_doc128` as the
+preferred payload shape: mean C reader latency was `0.2503 ms` versus
+`0.3577 ms` for the full doc-row payload, and mean rerank terms dropped from
+`210,656.7400` to `136,740.0833`.
 
 ## M21-M22 Planning Update
 

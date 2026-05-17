@@ -9,6 +9,7 @@ Current canonical status report:
 sae-current-status-and-engineering-readiness-report.md
 sae-milestone26-softsae-adaptive-sparsity-report.md
 sae-m21-runtime-evidence-atom-mainline-report.md
+sae-m20-real-corpus-pilot-report.md
 ```
 
 That report consolidates the prior phase documents into the current readiness
@@ -330,7 +331,7 @@ Promote compact top-128 doc rows to the primary engineering path.
 | M18 EATMH002 payload | Implemented compact top-128 doc-row payload candidate | Closed, passed |
 | M19 C/PG compact parity | Implemented C reader and PostgreSQL by-id smoke path | Closed for read-only parity |
 | M20 efficiency runner | Implemented efficiency-only runner | Closed on benchmark artifacts |
-| M20 real workload efficiency matrix | Run arxiv/pubmed/commons workloads for latency, fanout, payload, memory, and cache behavior | efficiency envelope passes; no quality claim |
+| M20 real workload efficiency matrix | 5k-doc arxiv/pubmed/policy pilot completed with 256-dim SAE | scale up after choosing 256 vs 768 embedding lineage |
 | M20b real workload quality matrix | Future qrel/proxy-qrel construction for arxiv/pubmed/commons | canonical_quality_ready = true |
 | M21 SQL model draft | Runtime-query evidence-atom SQL and full15 parity harness are implemented | no mutable maintenance, no public API freeze |
 
@@ -384,7 +385,7 @@ Updated milestone state:
 | M18 | Closed, passed | Keep `EATMH002/doc128` as compact candidate |
 | M19 | Closed for read-only smoke | Keep C/PG parity tests as regression gates |
 | M20 runner | Closed, implemented | Use it for real arxiv/pubmed/commons artifacts |
-| M20 real corpus run | Open | Dump/prepare local real workload artifacts |
+| M20 real corpus run | Pilot passed | Scale beyond 5k docs after embedding-lineage decision |
 | M20b quality | Open | Build qrels/proxy-qrels before quality claims |
 | M21 SQL model | Partially unblocked | `EATMH001/EATMH002` runtime query by-id SQL is the mainline; `UBMXM001` is a source-aware embedded-query control |
 | M22 SAE-SPLADE concept vocabulary | Open | Use arXiv:2604.21511 to guide concept-encoder and sparse-cost planning |
@@ -571,5 +572,36 @@ The M21 full15 run makes EATMH002/head16_doc128 the current read-only
 engineering candidate. The M26 full15 run did not promote adaptive budgets yet:
 `adaptive_fanout` cuts cost but loses too much ranking quality, while
 `fixed_q64_d96_h12` is the better medium-cost profile. The next bottleneck is
-therefore M20 real-corpus efficiency preparation, with M26 learned budget
-selection kept as a side track.
+therefore M20 scale-up and the 256-vs-768 embedding-lineage decision, with M26
+learned budget selection kept as a side track.
+
+## M20 Real-Corpus Pilot Update
+
+The first M20 real-corpus pilot is saved in:
+
+```text
+sae-m20-real-corpus-pilot-report.md
+```
+
+Result:
+
+```text
+arxiv/pubmed/policy_ca_chunks 5k-doc efficiency pilot: passed
+quality metrics: intentionally not reported
+```
+
+Important finding:
+
+```text
+commons stored vectors are 256-dimensional
+full15 shared_sae_8192_64 is 768-dimensional
+```
+
+The pilot therefore trained a separate 256-dimensional `shared_sae_4096_64`
+only to validate the physical path. On the 5k-doc real-corpus pilot,
+`EATMH002/head16_doc128` reduced mean rerank terms from `210,656.7400` to
+`136,740.0833` and C reader latency from `0.3577 ms` to `0.2503 ms`.
+
+The next engineering decision is whether the commons product path should keep a
+256-dimensional SAE lineage over current stored vectors or regenerate/store
+768-dimensional embeddings to match the full15 research teacher.

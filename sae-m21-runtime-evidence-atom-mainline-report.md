@@ -164,7 +164,21 @@ efficiency-only:
 quality_claim_allowed = false
 ```
 
-The next M20 work is data preparation, not a new ranking claim.
+The next M20 work is scale-up and representative query-shape preparation, not
+a new ranking claim.
+
+The first M20 pilot is now complete:
+
+```text
+sae-m20-real-corpus-pilot-report.md
+```
+
+It used 5k documents each from arxiv, pubmed, and policy CA chunks. Because
+commons stores 256-dimensional vectors while the full15 teacher is 768
+dimensional, the pilot trained a separate `shared_sae_4096_64` model only for
+efficiency validation. `EATMH002/head16_doc128` remains the better payload
+shape: C mean latency was `0.2503 ms`, and mean rerank terms dropped to
+`136,740.0833`.
 
 ## M26 Side Track
 
