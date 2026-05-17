@@ -13,6 +13,7 @@ The root directory is intentionally kept small:
 - `sae-current-status-and-engineering-readiness-report.md` remains the active
   state entrypoint.
 - `sae-m27-exploration-closure-report.md` remains the latest review report.
+- `sae-m28-post-m27-next-phase-plan.md` remains the active next-phase plan.
 
 Historical bare filenames in older notes should be read as paths under this
 archive unless the file still exists in the repository root.
