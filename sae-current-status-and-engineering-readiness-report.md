@@ -665,3 +665,16 @@ The next engineering-safe path is to keep EATMH/M21 as a read-only evaluation
 harness or teacher-path prototype. Productization of direct `text -> sparse
 atoms` should wait for a materially stronger model architecture or supervision
 source.
+
+## Report Archive Update
+
+Closed historical root-level `*report.md` files have been moved to:
+
+```text
+docs/research-reports/
+```
+
+Only the active status entrypoint and the latest M27 closure report remain in
+the repository root. Older sections that mention a bare report filename should
+be interpreted as referring to the archived file under `docs/research-reports`
+unless that filename still exists at the root.
