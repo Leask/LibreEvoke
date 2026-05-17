@@ -1,6 +1,7 @@
 # SAE Current Status And Engineering Readiness Report
 
 Date: 2026-05-13
+Last updated: 2026-05-17
 
 ## Executive Decision
 
@@ -23,6 +24,18 @@ Not allowed yet:
 - dense-vector removal claims;
 - real-workload Recall/MRR/NDCG/MAP claims without qrels or defensible
   proxy-qrels.
+
+Latest milestone snapshot:
+
+```text
+sae-milestone26-softsae-adaptive-sparsity-report.md
+```
+
+M26 preserves the M24 training closure and adds one side-track research
+direction from `arXiv:2605.06610`: adaptive sparse capacity. The mainline
+remains read-only engineering; the new model-side question is whether
+per-query and per-document active atom budgets can replace fixed doc/query
+clipping knobs while preserving retrieval quality and reducing fanout.
 
 The current technical direction is no longer generic late fusion. It is a
 single source-blind sparse evidence-atom engine:
@@ -385,6 +398,7 @@ read-only engineering prototype plus real workload efficiency validation.
 | M20b real workload quality matrix | Future | Build qrels/proxy-qrels before product quality claims |
 | M21 read-only SQL model draft | Partially active | `UBMXM001` direct/by-id SQL surface exists; runtime-query atoms remain open |
 | M22 SAE-SPLADE concept vocabulary | Open | Use concept-vocabulary training and QD-FLOPs-style gates to evaluate the next model path |
+| M26 adaptive sparse capacity | Open side track | Start with post-hoc dynamic budget simulation inspired by SoftSAE; do not block M21 |
 
 ## Bottom Line
 
@@ -486,3 +500,24 @@ vocabulary of a learned sparse retriever. The key operational changes are:
 This does not change the productization gate: no dense-removal claim, no stable
 API freeze, and no mutable access method until runtime-query SQL and model-side
 quality/cost evidence are both stronger.
+
+## M26 SoftSAE Update
+
+The SoftSAE paper adds a useful framing for the next model-side side track:
+fixed TopK is an avoidable global capacity constraint. For retrieval, the
+analog is that a short entity query, a multi-hop RAG query, a simple document,
+and a dense scientific abstract should not necessarily share one active atom
+budget.
+
+The actionable absorption path is:
+
+- simulate dynamic query/doc/head budgets over existing full15 artifacts;
+- train a lightweight budget predictor only if simulation shows a Pareto
+  frontier;
+- consider retrieval-aware adaptive-k SAE training only after the predictor
+  result is positive;
+- keep Soft Top-K out of PostgreSQL query execution and export hard sparse
+  atoms at inference.
+
+This is a side track, not a blocker. M21 runtime-query UBMX SQL remains the
+next engineering milestone.

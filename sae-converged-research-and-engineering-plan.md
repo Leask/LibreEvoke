@@ -1,12 +1,13 @@
 # SAE Converged Research And Engineering Plan
 
 Date: 2026-05-13
-Last updated: 2026-05-15
+Last updated: 2026-05-17
 
 Current canonical status report:
 
 ```text
 sae-current-status-and-engineering-readiness-report.md
+sae-milestone26-softsae-adaptive-sparsity-report.md
 ```
 
 That report consolidates the prior phase documents into the current readiness
@@ -474,3 +475,41 @@ external query atom ids and weights, preserve Python/C/PostgreSQL parity, and
 keep the API experimental. Further model-side work should only reopen if it
 changes the encoder architecture or supervision source, not by retuning the
 same larger-teacher loss family.
+
+## M26 SoftSAE Adaptive Sparsity Update
+
+The SoftSAE review is saved in:
+
+```text
+sae-milestone26-softsae-adaptive-sparsity-report.md
+```
+
+`arXiv:2605.06610` does not change the immediate engineering route, but it
+does identify a useful model-side side track. The paper's key transferable idea
+is input-dependent sparse capacity: each sample predicts its own active
+feature budget instead of using one global TopK. This maps directly to our
+current fixed deployment knobs:
+
+```text
+query active budget
+doc80/doc88/doc96/doc128 export clipping
+impact-head width
+rerank doc-row width
+```
+
+Updated decision:
+
+```text
+keep M21 runtime-query UBMX SQL as the mainline
+add M26 adaptive sparse capacity as a side track
+start M26 with post-hoc dynamic budget simulation, not expensive training
+```
+
+The first M26 experiment should simulate per-query and per-document budgets
+over existing full15 artifacts. Candidate signals include query length, BM25
+score concentration, SAE atom entropy, top atom mass, teacher coverage slope,
+and predicted posting fanout. Only if that simulation forms a clear quality/cost
+frontier should we train a retrieval-aware budget predictor or adaptive-k SAE.
+
+Do not put Soft Top-K into PostgreSQL query execution. If adopted, it is a
+training-time mechanism only; inference must still export hard sparse atoms.
