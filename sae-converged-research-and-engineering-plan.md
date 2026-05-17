@@ -437,3 +437,40 @@ Updated immediate order:
 
 Do not start mutable access-method integration until runtime-query SQL and the
 M22 concept-encoder comparison both have evidence.
+
+## M24 Training Closure Update
+
+The larger-teacher text-student checkpoint is saved in:
+
+```text
+sae-milestone24-16384-distillation-report.md
+scripts/research_sae_m24_teacher_distillation.py
+```
+
+Result:
+
+```text
+shared_sae_16384_64 student: cost-only, not promoted
+shared_sae_12288_64 student: cost-only, not promoted
+shared_sae_16384_64 h384 retry: cost-only, not promoted
+```
+
+M24 closes the high-value larger-teacher distillation check. The 12288/16384
+teachers remain strong representation signals, but the direct text-to-atoms
+student did not preserve their ranking quality. The best M24 rows reduce
+candidate/posting cost, but they fall below the current `budget16` text-student
+baseline by about five Recall@100 points and about seven MAP@100 points.
+
+Updated decision:
+
+```text
+freeze 12288/16384 text-student loss tuning
+do not claim dense-removal readiness
+return to read-only engineering and runtime-query UBMX SQL
+```
+
+The next implementation milestone is therefore M21 runtime-query SQL: accept
+external query atom ids and weights, preserve Python/C/PostgreSQL parity, and
+keep the API experimental. Further model-side work should only reopen if it
+changes the encoder architecture or supervision source, not by retuning the
+same larger-teacher loss family.

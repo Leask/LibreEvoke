@@ -1012,6 +1012,25 @@ def sampled_support_loss(
     return torch.stack(losses).mean()
 
 
+def sampled_value_loss(
+    *,
+    values: torch.Tensor,
+    dims: Sequence[Sequence[int]],
+    weights: Sequence[Sequence[float]],
+    device: torch.device,
+) -> torch.Tensor:
+    losses: list[torch.Tensor] = []
+    for row_index, (row_dims, row_weights) in enumerate(zip(dims, weights)):
+        if not row_dims:
+            continue
+        index = torch.tensor(row_dims, dtype=torch.long, device=device)
+        target = torch.tensor(row_weights, dtype=torch.float32, device=device)
+        losses.append(torch.mean((values[row_index, index] - target) ** 2))
+    if not losses:
+        return torch.zeros((), dtype=torch.float32, device=device)
+    return torch.stack(losses).mean()
+
+
 def build_retrieval_pairs(
     *,
     documents: Sequence[EmbeddingRecord],
@@ -1488,16 +1507,22 @@ def train_model(
         for batch in loader:
             token_ids = batch['token_ids'].to(device)
             kinds = batch['kinds'].to(device)
-            support, values, active_mask = make_targets(
-                dims=batch['dims'],
-                weights=batch['weights'],
-                latent_dims=args.latent_dims,
-                device=device,
-            )
             optimizer.zero_grad(set_to_none=True)
             support_logits, value_pred = model(token_ids, kinds)
             if args.support_loss_mode == 'dense':
+                support, values, active_mask = make_targets(
+                    dims=batch['dims'],
+                    weights=batch['weights'],
+                    latent_dims=args.latent_dims,
+                    device=device,
+                )
                 support_loss = bce(support_logits, support)
+                if torch.any(active_mask):
+                    value_loss = torch.mean(
+                        (value_pred[active_mask] - values[active_mask]) ** 2
+                    )
+                else:
+                    value_loss = torch.zeros((), device=device)
             else:
                 support_loss = sampled_support_loss(
                     logits=support_logits,
@@ -1507,12 +1532,12 @@ def train_model(
                     pos_weight=args.pos_weight,
                     device=device,
                 )
-            if torch.any(active_mask):
-                value_loss = torch.mean(
-                    (value_pred[active_mask] - values[active_mask]) ** 2
+                value_loss = sampled_value_loss(
+                    values=value_pred,
+                    dims=batch['dims'],
+                    weights=batch['weights'],
+                    device=device,
                 )
-            else:
-                value_loss = torch.zeros((), device=device)
             fanout_loss = torch.mean(
                 torch.sigmoid(support_logits) * df_penalty.unsqueeze(0)
             )

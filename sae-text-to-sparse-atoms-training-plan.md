@@ -815,3 +815,44 @@ Start PostgreSQL/API product integration only when the following are true:
 
 If these fail, keep the current Snowflake+SAE teacher path as the research
 baseline and continue model-side work before changing the database API.
+
+## M24 Execution Update: Larger Teacher Distillation
+
+The M24 run tested whether the stronger 12288/16384 SAE teachers could produce
+a better direct text-to-atoms student:
+
+```text
+sae-milestone24-16384-distillation-report.md
+scripts/research_sae_m24_teacher_distillation.py
+```
+
+Runs:
+
+| Run | Recall@100 | NDCG@10 | MAP@100 | Active8 Candidates | SAE Posts | Decision |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| `m24-16384-budget16-w0p04-token-lse` | 0.7829 | 0.6656 | 0.6216 | 393.3 | 235.3 | cost-only |
+| `m24-12288-budget16-w0p04-token-lse` | 0.7828 | 0.6638 | 0.6203 | 416.6 | 261.6 | cost-only |
+| `m24-16384-budget16-w0p04-token-lse-h384` | 0.7844 | 0.6644 | 0.6219 | 393.9 | 235.6 | cost-only |
+
+Current baseline:
+
+```text
+full15-shared-dense-budget16-w0p04-token-char
+Recall@100 = 0.8324
+NDCG@10    = 0.7225
+MAP@100    = 0.6913
+```
+
+Decision:
+
+```text
+do not promote larger-teacher text-student distillation
+freeze 12288/16384 loss tuning
+move the mainline back to read-only engineering
+```
+
+The failure mode is clear: larger teachers improve the teacher-side BM25+SAE
+signal, but direct text-student distillation collapses to very sparse,
+low-cost, low-quality rows. The next training attempt should require a changed
+architecture or stronger supervision, not another weight sweep over the same
+objective.
