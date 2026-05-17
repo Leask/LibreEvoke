@@ -54,6 +54,9 @@ DEFAULT_SOURCE_UNION_INITIAL_MULTIPLIER = 1.0
 DEFAULT_SOURCE_UNION_MAX_MULTIPLIER = 64.0
 DEFAULT_SOURCE_UNION_GROWTH = 2.0
 DEFAULT_FIELD_TERM_SHARDS = 256
+DEFAULT_FIELD_TERM_CELL_TARGET_SIZE = 64
+DEFAULT_FIELD_TERM_CELL_MAX_PER_SHARD = 8
+DEFAULT_FIELD_TERM_CELL_REFINEMENT_ITERATIONS = 3
 METRICS = ('ndcg@10', 'map@100', 'recall@100', 'precision@10')
 
 
@@ -71,8 +74,25 @@ class FieldTermShard:
 
 
 @dataclass(frozen=True)
+class FieldTermCell:
+    cell_id: int
+    parent_shard_id: int
+    local_cell_id: int
+    label: str
+    parent_label: str
+    doc_ids: tuple[int, ...]
+    kind: str
+    title_term_upper: dict[str, float]
+    body_term_upper: dict[str, float]
+    vector_centroid: tuple[float, ...]
+    vector_radius: float
+    metadata_bytes: int
+
+
+@dataclass(frozen=True)
 class FieldTermShardDirectory:
     shards: tuple[FieldTermShard, ...]
+    cells: tuple[FieldTermCell, ...]
     labels_by_shard: dict[str, int]
     metadata: dict[str, Any]
 
@@ -132,6 +152,24 @@ def parse_args() -> argparse.Namespace:
             'Static disjoint field/term-family shard count for the '
             'field/term fused-frontier diagnostic.'
         ),
+    )
+    parser.add_argument(
+        '--field-term-cell-target-size',
+        type=int,
+        default=DEFAULT_FIELD_TERM_CELL_TARGET_SIZE,
+        help='Target rows per stored-bound field/term vector cell.',
+    )
+    parser.add_argument(
+        '--field-term-cell-max-per-shard',
+        type=int,
+        default=DEFAULT_FIELD_TERM_CELL_MAX_PER_SHARD,
+        help='Maximum stored-bound vector cells inside one field/term shard.',
+    )
+    parser.add_argument(
+        '--field-term-cell-refinement-iterations',
+        type=int,
+        default=DEFAULT_FIELD_TERM_CELL_REFINEMENT_ITERATIONS,
+        help='Deterministic k-means refinement passes per field/term shard.',
     )
     parser.add_argument('--output', type=Path, default=DEFAULT_OUTPUT)
     return parser.parse_args()
@@ -751,6 +789,92 @@ def shard_vector_bound(
     return tuple(float(value) for value in centroid), radius
 
 
+def normalized_rows_for_docs(
+    context: deep.DatasetContext,
+    docs: list[oracle.Document],
+) -> np.ndarray:
+    rows = np.asarray(
+        [
+            context.vectors[context.doc_index_by_id[doc.doc_id]]
+            for doc in docs
+        ],
+        dtype=np.float32,
+    )
+    if rows.size == 0:
+        return rows
+    norms = np.linalg.norm(rows, axis=1, keepdims=True)
+    norms[norms <= 0.0] = 1.0
+    return rows / norms
+
+
+def farthest_point_seed_indices(
+    rows: np.ndarray,
+    cell_count: int,
+) -> list[int]:
+    seeds = [0]
+    nearest = np.full(rows.shape[0], np.inf, dtype=np.float32)
+    while len(seeds) < cell_count:
+        last = rows[seeds[-1]]
+        deltas = rows - last
+        distances = np.einsum('ij,ij->i', deltas, deltas)
+        nearest = np.minimum(nearest, distances)
+        seeds.append(int(np.argmax(nearest)))
+    return seeds
+
+
+def assign_vector_cells(
+    context: deep.DatasetContext,
+    docs: list[oracle.Document],
+    target_size: int,
+    max_per_shard: int,
+    refinement_iterations: int,
+) -> list[list[oracle.Document]]:
+    ordered_docs = sorted(docs, key=lambda doc: doc.doc_id)
+    if not ordered_docs:
+        return []
+    safe_target_size = max(target_size, 1)
+    safe_max_per_shard = max(max_per_shard, 1)
+    cell_count = min(
+        safe_max_per_shard,
+        max(1, math.ceil(len(ordered_docs) / safe_target_size)),
+    )
+    if cell_count <= 1:
+        return [ordered_docs]
+
+    rows = normalized_rows_for_docs(context, ordered_docs)
+    seed_indices = farthest_point_seed_indices(rows, cell_count)
+    centroids = rows[seed_indices].copy()
+    assignments = np.zeros(rows.shape[0], dtype=np.int32)
+    iterations = max(refinement_iterations, 0)
+
+    for iteration in range(iterations + 1):
+        scores = rows @ centroids.T
+        assignments = np.asarray(np.argmax(scores, axis=1), dtype=np.int32)
+        if iteration == iterations:
+            break
+        for cell_index in range(cell_count):
+            members = rows[assignments == cell_index]
+            if members.size == 0:
+                continue
+            centroid = members.mean(axis=0)
+            norm = float(np.linalg.norm(centroid))
+            if norm > 0.0:
+                centroid = centroid / norm
+            centroids[cell_index] = centroid
+
+    groups: list[list[oracle.Document]] = []
+    for cell_index in range(cell_count):
+        group = [
+            doc
+            for doc, assignment in zip(ordered_docs, assignments)
+            if int(assignment) == cell_index
+        ]
+        if group:
+            groups.append(group)
+    groups.sort(key=lambda group: group[0].doc_id)
+    return groups
+
+
 def shard_metadata_bytes(
     label: str,
     title_upper: dict[str, float],
@@ -802,6 +926,7 @@ def validate_field_term_shard_directory(
     seen_doc_ids: set[int] = set()
     metadata_bytes = 0
     largest_shard = 0
+    shard_doc_ids_by_id: dict[int, set[int]] = {}
 
     for ordinal, shard in enumerate(directory.shards):
         if shard.shard_id != ordinal:
@@ -839,6 +964,7 @@ def validate_field_term_shard_directory(
 
         metadata_bytes += shard.metadata_bytes
         largest_shard = max(largest_shard, len(shard.doc_ids))
+        shard_doc_ids_by_id[shard.shard_id] = set(shard.doc_ids)
 
     if seen_doc_ids != known_doc_ids:
         raise ValueError('inconsistent allocator metadata: missing document')
@@ -847,10 +973,73 @@ def validate_field_term_shard_directory(
     if directory.metadata.get('largest_shard_size') != largest_shard:
         raise ValueError('inconsistent allocator metadata: largest shard')
 
+    if directory.metadata.get('stored_cell_count') != len(directory.cells):
+        raise ValueError('inconsistent allocator metadata: cell count')
+
+    seen_cell_doc_ids: set[int] = set()
+    cell_metadata_bytes = 0
+    largest_cell = 0
+    for ordinal, cell in enumerate(directory.cells):
+        if cell.cell_id != ordinal:
+            raise ValueError('inconsistent allocator metadata: cell id order')
+        if cell.parent_shard_id not in shard_doc_ids_by_id:
+            raise ValueError('inconsistent allocator metadata: parent shard')
+        parent = directory.shards[cell.parent_shard_id]
+        if cell.parent_label != parent.label:
+            raise ValueError('inconsistent allocator metadata: parent label')
+        if cell.kind != parent.kind:
+            raise ValueError('inconsistent allocator metadata: cell kind')
+        if not cell.doc_ids:
+            raise ValueError('invalid cell range: empty cell')
+
+        parent_doc_ids = shard_doc_ids_by_id[cell.parent_shard_id]
+        for doc_id in cell.doc_ids:
+            if doc_id not in known_doc_ids:
+                raise ValueError('invalid cell range: unknown document')
+            if doc_id not in parent_doc_ids:
+                raise ValueError('invalid cell range: outside parent shard')
+            if doc_id in seen_cell_doc_ids:
+                raise ValueError('inconsistent allocator metadata: duplicate')
+            seen_cell_doc_ids.add(doc_id)
+
+        validate_upper_map(cell.title_term_upper, 'title cell upper section')
+        validate_upper_map(cell.body_term_upper, 'body cell upper section')
+
+        if len(cell.vector_centroid) != vector_dim:
+            raise ValueError('invalid cell upper section: centroid dimension')
+        if not math.isfinite(cell.vector_radius) or cell.vector_radius < 0.0:
+            raise ValueError('invalid cell upper section: vector radius')
+
+        expected_bytes = shard_metadata_bytes(
+            cell.label,
+            cell.title_term_upper,
+            cell.body_term_upper,
+            cell.vector_centroid,
+        )
+        if cell.metadata_bytes != expected_bytes:
+            raise ValueError('invalid cell upper section: metadata byte size')
+
+        cell_metadata_bytes += cell.metadata_bytes
+        largest_cell = max(largest_cell, len(cell.doc_ids))
+
+    if seen_cell_doc_ids != known_doc_ids:
+        raise ValueError('inconsistent allocator metadata: missing cell doc')
+    if directory.metadata.get('stored_cell_metadata_bytes') != (
+        cell_metadata_bytes
+    ):
+        raise ValueError('invalid cell upper section: directory byte size')
+    if directory.metadata.get('largest_cell_size') != largest_cell:
+        raise ValueError('inconsistent allocator metadata: largest cell')
+
 
 def build_field_term_shard_directory(
     context: deep.DatasetContext,
     shard_count: int,
+    cell_target_size: int = DEFAULT_FIELD_TERM_CELL_TARGET_SIZE,
+    cell_max_per_shard: int = DEFAULT_FIELD_TERM_CELL_MAX_PER_SHARD,
+    cell_refinement_iterations: int = (
+        DEFAULT_FIELD_TERM_CELL_REFINEMENT_ITERATIONS
+    ),
 ) -> FieldTermShardDirectory:
     """Build the generation-static disjoint field/term-family shard directory.
 
@@ -865,7 +1054,9 @@ def build_field_term_shard_directory(
         max(shard_count, 1),
     )
     shards: list[FieldTermShard] = []
+    cells: list[FieldTermCell] = []
     labels_by_shard: dict[str, int] = {}
+    cell_id = 0
     for shard_id, (label, docs) in enumerate(partitions):
         doc_ids = tuple(doc.doc_id for doc in docs)
         kind = 'family' if label.startswith('__family_') else 'explicit'
@@ -891,9 +1082,48 @@ def build_field_term_shard_directory(
         )
         shards.append(shard)
         labels_by_shard[label] = shard_id
+        for local_cell_id, cell_docs in enumerate(assign_vector_cells(
+            context,
+            docs,
+            cell_target_size,
+            cell_max_per_shard,
+            cell_refinement_iterations,
+        )):
+            cell_label = f'{label}#cell:{local_cell_id}'
+            cell_title_upper, cell_body_upper = shard_term_upper_maps(
+                cell_docs,
+                context.stats,
+            )
+            cell_vector_centroid, cell_vector_radius = shard_vector_bound(
+                context,
+                cell_docs,
+            )
+            cell = FieldTermCell(
+                cell_id=cell_id,
+                parent_shard_id=shard_id,
+                local_cell_id=local_cell_id,
+                label=cell_label,
+                parent_label=label,
+                doc_ids=tuple(doc.doc_id for doc in cell_docs),
+                kind=kind,
+                title_term_upper=cell_title_upper,
+                body_term_upper=cell_body_upper,
+                vector_centroid=cell_vector_centroid,
+                vector_radius=cell_vector_radius,
+                metadata_bytes=shard_metadata_bytes(
+                    cell_label,
+                    cell_title_upper,
+                    cell_body_upper,
+                    cell_vector_centroid,
+                ),
+            )
+            cells.append(cell)
+            cell_id += 1
 
     shard_sizes = [len(shard.doc_ids) for shard in shards]
     metadata_bytes = sum(shard.metadata_bytes for shard in shards)
+    cell_sizes = [len(cell.doc_ids) for cell in cells]
+    cell_metadata_bytes = sum(cell.metadata_bytes for cell in cells)
     metadata = {
         **metadata,
         'requested_shard_count': shard_count,
@@ -904,9 +1134,20 @@ def build_field_term_shard_directory(
         'stored_bound_metadata_bytes_per_doc': (
             metadata_bytes / float(max(len(context.docs), 1))
         ),
+        'stored_cell_count': len(cells),
+        'stored_cell_target_size': cell_target_size,
+        'stored_cell_max_per_shard': cell_max_per_shard,
+        'stored_cell_refinement_iterations': cell_refinement_iterations,
+        'stored_cell_metadata_bytes': cell_metadata_bytes,
+        'stored_cell_metadata_bytes_per_doc': (
+            cell_metadata_bytes / float(max(len(context.docs), 1))
+        ),
+        'largest_cell_size': max(cell_sizes, default=0),
+        'average_cell_size': average([float(size) for size in cell_sizes]),
     }
     directory = FieldTermShardDirectory(
         shards=tuple(shards),
+        cells=tuple(cells),
         labels_by_shard=labels_by_shard,
         metadata=metadata,
     )
@@ -999,6 +1240,84 @@ def shard_stored_fused_upper(
         query.vector_weight * vector_upper,
         query.bm25_weight * bm25_upper + query.vector_weight * vector_upper,
     )
+
+
+def cell_bm25_upper(
+    cell: FieldTermCell,
+    query: oracle.QuerySpec,
+) -> float:
+    title_upper = sum(
+        cell.title_term_upper.get(token, 0.0)
+        for token in query.query_tokens
+    )
+    body_upper = sum(
+        cell.body_term_upper.get(token, 0.0)
+        for token in query.query_tokens
+    )
+    return query.title_weight * title_upper + query.body_weight * body_upper
+
+
+def cell_vector_upper(
+    cell: FieldTermCell,
+    query: oracle.QuerySpec,
+) -> float:
+    if not cell.vector_centroid or not query.query_vector:
+        return 0.0
+    query_vector = np.asarray(query.query_vector, dtype=np.float32)
+    query_norm = float(np.linalg.norm(query_vector))
+    if query_norm <= 0.0:
+        return 0.0
+    unit_query = query_vector / query_norm
+    centroid = np.asarray(cell.vector_centroid, dtype=np.float32)
+    centroid_score = float(np.dot(unit_query, centroid))
+    return min(1.0, centroid_score + cell.vector_radius)
+
+
+def cell_stored_fused_upper(
+    cell: FieldTermCell,
+    query: oracle.QuerySpec,
+    bm25_range: tuple[float, float] | None,
+    vector_range: tuple[float, float] | None,
+) -> tuple[float, float, float]:
+    bm25_upper = 0.0
+    if oracle.has_lexical_component(query):
+        bm25_upper = oracle.normalize_range_value(
+            cell_bm25_upper(cell, query),
+            bm25_range,
+            higher_is_better=True,
+        )
+    vector_upper = 0.0
+    if oracle.has_vector_component(query):
+        vector_upper = oracle.normalize_range_value(
+            cell_vector_upper(cell, query),
+            vector_range,
+            higher_is_better=oracle.vector_metric_higher_is_better(
+                oracle.DEFAULT_VECTOR_METRIC,
+            ),
+        )
+    return (
+        query.bm25_weight * bm25_upper,
+        query.vector_weight * vector_upper,
+        query.bm25_weight * bm25_upper + query.vector_weight * vector_upper,
+    )
+
+
+def assert_stored_cell_bounds_cover_query(
+    directory: FieldTermShardDirectory,
+    query: oracle.QuerySpec,
+    hits_by_doc_id: dict[int, oracle.Hit],
+) -> None:
+    for cell in directory.cells:
+        bm25_upper = cell_bm25_upper(cell, query)
+        vector_upper = cell_vector_upper(cell, query)
+        for doc_id in cell.doc_ids:
+            hit = hits_by_doc_id.get(doc_id)
+            if hit is None:
+                continue
+            if hit.bm25_score > bm25_upper + 1e-5:
+                raise AssertionError('cell BM25 upper bound was violated')
+            if hit.vector_score > vector_upper + 1e-5:
+                raise AssertionError('cell vector upper bound was violated')
 
 
 def rank_field_term_fused_frontier(
@@ -1237,6 +1556,139 @@ def rank_field_term_stored_bound_frontier(
     }
 
 
+def rank_field_term_stored_cell_frontier(
+    directory: FieldTermShardDirectory,
+    query: oracle.QuerySpec,
+    hits_by_doc_id: dict[int, oracle.Hit],
+    exact_hybrid_ids: list[int],
+    args: argparse.Namespace,
+) -> tuple[list[int], dict[str, Any]]:
+    """Stored-bound frontier over query-independent vector cells.
+
+    This is the tighter follow-up to shard-level stored bounds. The frontier
+    is driven by generation-owned cell metadata only; exact row scores are
+    read after a cell is opened and used only for final top-k rerank.
+    """
+    started = time.perf_counter()
+    bm25_range, vector_range = raw_ranges_from_hits(hits_by_doc_id)
+    active_labels = query_field_term_frontier_labels(query, directory)
+    frontier: list[tuple[float, int, int, FieldTermCell, float, float]] = []
+    active_cells = 0
+    metadata_bytes = 0
+    bound_cells = 0
+    for cell in directory.cells:
+        if not cell.doc_ids:
+            continue
+        bm25_upper, vector_upper, fused_upper = cell_stored_fused_upper(
+            cell,
+            query,
+            bm25_range,
+            vector_range,
+        )
+        is_active = cell.parent_label in active_labels
+        if is_active:
+            active_cells += 1
+        metadata_bytes += cell.metadata_bytes
+        bound_cells += 1
+        frontier.append((
+            -fused_upper,
+            0 if is_active else 1,
+            cell.cell_id,
+            cell,
+            bm25_upper,
+            vector_upper,
+        ))
+    heapq.heapify(frontier)
+
+    top_heap: list[tuple[float, int, int]] = []
+    opened_cells = 0
+    active_opened_cells = 0
+    inactive_opened_cells = 0
+    opened_shard_ids: set[int] = set()
+    scored_rows = 0
+    skipped_by_certification = 0
+    frontier_upper_bound = None
+    topk_threshold = None
+    stop_reason = 'frontier_exhausted'
+    bm25_upper_sum = 0.0
+    vector_upper_sum = 0.0
+
+    while frontier:
+        (
+            negative_upper,
+            active_rank,
+            _cell_id,
+            cell,
+            bm25_upper,
+            vector_upper,
+        ) = frontier[0]
+        cell_upper = -negative_upper
+        if len(top_heap) >= args.top_k:
+            topk_threshold = top_heap[0][0]
+            if cell_upper < topk_threshold:
+                frontier_upper_bound = cell_upper
+                skipped_by_certification = len(frontier)
+                stop_reason = 'certified_topk'
+                break
+
+        heapq.heappop(frontier)
+        opened_cells += 1
+        opened_shard_ids.add(cell.parent_shard_id)
+        bm25_upper_sum += bm25_upper
+        vector_upper_sum += vector_upper
+        if active_rank == 0:
+            active_opened_cells += 1
+        else:
+            inactive_opened_cells += 1
+
+        for doc_id in cell.doc_ids:
+            hit = hits_by_doc_id.get(doc_id)
+            if hit is None:
+                continue
+            scored_rows += 1
+            item = (hit.score, -hit.doc_id, hit.doc_id)
+            if len(top_heap) < args.top_k:
+                heapq.heappush(top_heap, item)
+            elif item > top_heap[0]:
+                heapq.heapreplace(top_heap, item)
+
+    ranked = sorted(top_heap, key=lambda item: (-item[0], -item[1]))
+    returned_ids = [doc_id for _score, _negative_doc_id, doc_id in ranked]
+    missing_exact_ids = sorted(set(exact_hybrid_ids) - set(returned_ids))
+    remaining_parent_shards = {
+        cell.parent_shard_id
+        for _negative_upper, _active_rank, _cell_id, cell, _bm25, _vector
+        in frontier
+    }
+    elapsed_ms = (time.perf_counter() - started) * 1000.0
+    return returned_ids, {
+        'candidate_count': scored_rows,
+        'scored_rows': scored_rows,
+        'rerank_rows': scored_rows,
+        'opened_shards': len(opened_shard_ids),
+        'skipped_shards': len(remaining_parent_shards),
+        'opened_cells': opened_cells,
+        'skipped_cells': max(
+            len(directory.cells) - opened_cells,
+            skipped_by_certification,
+        ),
+        'active_cells': active_cells,
+        'active_opened_cells': active_opened_cells,
+        'inactive_opened_cells': inactive_opened_cells,
+        'frontier_upper_bound': frontier_upper_bound,
+        'topk_threshold': topk_threshold,
+        'bm25_upper_source_bytes': metadata_bytes,
+        'vector_bound_work': bound_cells,
+        'upper_bound_rows': 0,
+        'elapsed_ms': elapsed_ms,
+        'bm25_upper_sum': bm25_upper_sum,
+        'vector_upper_sum': vector_upper_sum,
+        'exact_covered': not missing_exact_ids,
+        'missing_exact_count': len(missing_exact_ids),
+        'stop_reason': stop_reason,
+    }
+
+
 def summarize_runtime(items: list[dict[str, Any]]) -> dict[str, Any]:
     keys = sorted({
         key
@@ -1270,6 +1722,9 @@ def evaluate_context(
     field_term_directory = build_field_term_shard_directory(
         context,
         args.field_term_shards,
+        args.field_term_cell_target_size,
+        args.field_term_cell_max_per_shard,
+        args.field_term_cell_refinement_iterations,
     )
     entry_index = rabitq8_entry.Rabitq8EntryIndex.from_vectors(
         [doc.doc_id for doc in context.docs],
@@ -1377,6 +1832,27 @@ def evaluate_context(
             stored_bound_ids,
             exact_hybrid_ids,
         )
+        stored_cell_ids, stored_cell_runtime = (
+            rank_field_term_stored_cell_frontier(
+                field_term_directory,
+                query,
+                hits_by_doc_id,
+                exact_hybrid_ids,
+                args,
+            )
+        )
+        runtime_rows.setdefault(
+            'bm25v_field_term_stored_cell_frontier',
+            [],
+        ).append(stored_cell_runtime)
+        add_variant_metrics(
+            rows,
+            'bm25v_field_term_stored_cell_frontier',
+            context,
+            query,
+            stored_cell_ids,
+            exact_hybrid_ids,
+        )
         for tail_ratio, segment in tail_segments.items():
             variant = f'bm25v_integrated_tail_{tail_ratio:.2f}'
             ranked, runtime = rank_tail_variant(
@@ -1407,6 +1883,10 @@ def evaluate_context(
     )
     variants.setdefault('bm25v_field_term_stored_bound_frontier', {})
     variants['bm25v_field_term_stored_bound_frontier']['shard_directory'] = (
+        field_term_directory.metadata
+    )
+    variants.setdefault('bm25v_field_term_stored_cell_frontier', {})
+    variants['bm25v_field_term_stored_cell_frontier']['shard_directory'] = (
         field_term_directory.metadata
     )
     return variants
@@ -1569,6 +2049,11 @@ def main() -> None:
         'source_union_max_multiplier': args.source_union_max_multiplier,
         'source_union_growth': args.source_union_growth,
         'field_term_shards': args.field_term_shards,
+        'field_term_cell_target_size': args.field_term_cell_target_size,
+        'field_term_cell_max_per_shard': args.field_term_cell_max_per_shard,
+        'field_term_cell_refinement_iterations': (
+            args.field_term_cell_refinement_iterations
+        ),
         'tail_ratios': tail_ratios,
         'full_corpus_max_docs': args.full_corpus_max_docs,
         'metrics': list(METRICS),

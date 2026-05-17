@@ -90,6 +90,39 @@ def main() -> None:
     if stored_runtime['vector_bound_work'] <= 0:
         raise AssertionError('stored-bound telemetry did not record bound work')
 
+    cell_directory = readiness.build_field_term_shard_directory(
+        context,
+        1,
+        cell_target_size=2,
+        cell_max_per_shard=4,
+        cell_refinement_iterations=3,
+    )
+    readiness.assert_stored_cell_bounds_cover_query(
+        cell_directory,
+        query,
+        hits_by_doc_id,
+    )
+    stored_cell_ranked, stored_cell_runtime = (
+        readiness.rank_field_term_stored_cell_frontier(
+            cell_directory,
+            query,
+            hits_by_doc_id,
+            exact_ids,
+            Namespace(top_k=3),
+        )
+    )
+    if stored_cell_ranked != exact_ids:
+        raise AssertionError(
+            'stored-cell frontier mismatch: '
+            f'{stored_cell_ranked} != {exact_ids}'
+        )
+    if stored_cell_runtime['missing_exact_count'] != 0:
+        raise AssertionError('stored-cell frontier must cover exact top-k')
+    if stored_cell_runtime['upper_bound_rows'] != 0:
+        raise AssertionError('stored-cell query path must not scan bounds')
+    if stored_cell_runtime['opened_cells'] <= 0:
+        raise AssertionError('stored-cell telemetry did not record work')
+
     bad_range = replace(
         directory,
         shards=(
@@ -127,6 +160,81 @@ def main() -> None:
         bad_allocator,
         context,
         'inconsistent allocator metadata',
+    )
+
+    duplicate_doc = cell_directory.cells[1].doc_ids[0]
+    bad_duplicate_cell = replace(
+        cell_directory,
+        cells=(
+            replace(
+                cell_directory.cells[0],
+                doc_ids=cell_directory.cells[0].doc_ids + (duplicate_doc,),
+            ),
+            *cell_directory.cells[1:],
+        ),
+    )
+    expect_validation_error(
+        bad_duplicate_cell,
+        context,
+        'inconsistent allocator metadata',
+    )
+
+    bad_missing_cell = replace(
+        cell_directory,
+        cells=(
+            replace(
+                cell_directory.cells[0],
+                doc_ids=cell_directory.cells[0].doc_ids[1:],
+            ),
+            *cell_directory.cells[1:],
+        ),
+    )
+    expect_validation_error(
+        bad_missing_cell,
+        context,
+        'missing cell doc',
+    )
+
+    bad_cell_radius = replace(
+        cell_directory,
+        cells=(
+            replace(cell_directory.cells[0], vector_radius=-1.0),
+            *cell_directory.cells[1:],
+        ),
+    )
+    expect_validation_error(
+        bad_cell_radius,
+        context,
+        'invalid cell upper section',
+    )
+
+    bad_cell_dim = replace(
+        cell_directory,
+        cells=(
+            replace(cell_directory.cells[0], vector_centroid=(1.0,)),
+            *cell_directory.cells[1:],
+        ),
+    )
+    expect_validation_error(
+        bad_cell_dim,
+        context,
+        'invalid cell upper section',
+    )
+
+    bad_cell_bytes = replace(
+        cell_directory,
+        cells=(
+            replace(
+                cell_directory.cells[0],
+                metadata_bytes=cell_directory.cells[0].metadata_bytes + 1,
+            ),
+            *cell_directory.cells[1:],
+        ),
+    )
+    expect_validation_error(
+        bad_cell_bytes,
+        context,
+        'invalid cell upper section',
     )
 
     print('BM25v PostgreSQL field/term frontier unit smoke passed')

@@ -1,5 +1,5 @@
 {
-  "created_at": "2026-05-17T03:00:35+00:00",
+  "created_at": "2026-05-17T05:57:18+00:00",
   "dsn": "dbname=bm25v_snowflake_full",
   "schema": "bm25v",
   "datasets": [
@@ -30,6 +30,9 @@
   "source_union_max_multiplier": 64.0,
   "source_union_growth": 2.0,
   "field_term_shards": 256,
+  "field_term_cell_target_size": 64,
+  "field_term_cell_max_per_shard": 8,
+  "field_term_cell_refinement_iterations": 3,
   "tail_ratios": [
     0.0,
     0.1,
@@ -79,7 +82,7 @@
         "active_shards": 23.624670358065707,
         "bm25_upper_source_bytes": 7208.733333333334,
         "candidate_count": 2160.4909512207983,
-        "elapsed_ms": 1.073803700370289,
+        "elapsed_ms": 1.0384771430077981,
         "exact_covered": 1.0,
         "frontier_upper_bound": 0.7612512761626,
         "inactive_opened_shards": 54.877075990085956,
@@ -114,7 +117,7 @@
         "bm25_upper_source_bytes": 5303830.6,
         "bm25_upper_sum": 94.29902599670434,
         "candidate_count": 4875.612791225018,
-        "elapsed_ms": 7.8179048945935286,
+        "elapsed_ms": 7.624701769365805,
         "exact_covered": 1.0,
         "frontier_upper_bound": 0.7561790119309052,
         "inactive_opened_shards": 224.37950746189946,
@@ -129,67 +132,105 @@
         "vector_upper_sum": 323.7553448131181
       }
     },
+    "bm25v_field_term_stored_cell_frontier": {
+      "datasets": 15,
+      "present_qrels": {
+        "ndcg@10": 0.6595058199044462,
+        "map@100": 0.6140325975649633,
+        "recall@100": 0.8331455179992856,
+        "precision@10": 0.3250123105024264
+      },
+      "full_qrels": {
+        "ndcg@10": 0.6506824402147373,
+        "map@100": 0.5929216081859348,
+        "recall@100": 0.7854550985831235,
+        "precision@10": 0.3239705109950957
+      },
+      "overlap_vs_exact_hybrid": 1.0,
+      "runtime": {
+        "active_cells": 23.632670358065706,
+        "active_opened_cells": 23.626468807678112,
+        "bm25_upper_source_bytes": 5306061.133333334,
+        "bm25_upper_sum": 94.31818422174605,
+        "candidate_count": 4875.612791225018,
+        "elapsed_ms": 7.39719643212987,
+        "exact_covered": 1.0,
+        "frontier_upper_bound": 0.7561790119309052,
+        "inactive_opened_cells": 224.43817412856615,
+        "missing_exact_count": 0.0,
+        "opened_cells": 248.06464293624424,
+        "opened_shards": 247.99797626957758,
+        "rerank_rows": 4875.612791225018,
+        "scored_rows": 4875.612791225018,
+        "skipped_cells": 8.002023730422401,
+        "skipped_shards": 8.002023730422401,
+        "topk_threshold": 0.7643714602376565,
+        "upper_bound_rows": 0.0,
+        "vector_bound_work": 256.06666666666666,
+        "vector_upper_sum": 323.8511237408101
+      }
+    },
     "bm25v_integrated_tail_0.00": {
       "datasets": 15,
       "present_qrels": {
         "ndcg@10": 0.6595133544661368,
-        "map@100": 0.6140609049778649,
+        "map@100": 0.6140610452813807,
         "recall@100": 0.8333881105918781,
         "precision@10": 0.3250123105024264
       },
       "full_qrels": {
         "ndcg@10": 0.6506899747764278,
-        "map@100": 0.5929499152711387,
+        "map@100": 0.5929500555746545,
         "recall@100": 0.7856976911757161,
         "precision@10": 0.3239705109950957
       },
-      "overlap_vs_exact_hybrid": 0.9942849686231081,
+      "overlap_vs_exact_hybrid": 0.9942941296208405,
       "runtime": {
         "candidate_count": 500.0,
         "entry_count": 372.85611010915994,
-        "traversal_ms": 0.5951561695974399
+        "traversal_ms": 0.5595339153185358
       }
     },
     "bm25v_integrated_tail_0.10": {
       "datasets": 15,
       "present_qrels": {
         "ndcg@10": 0.6595133544661368,
-        "map@100": 0.6140612830500135,
+        "map@100": 0.6140612116417296,
         "recall@100": 0.8333881105918781,
         "precision@10": 0.3250123105024264
       },
       "full_qrels": {
         "ndcg@10": 0.6506899747764278,
-        "map@100": 0.5929502932285933,
+        "map@100": 0.5929502219350035,
         "recall@100": 0.7856976911757161,
         "precision@10": 0.3239705109950957
       },
-      "overlap_vs_exact_hybrid": 0.9941494130675526,
+      "overlap_vs_exact_hybrid": 0.9941696851763961,
       "runtime": {
         "candidate_count": 500.0,
         "entry_count": 372.85611010915994,
-        "traversal_ms": 0.5581831172917958
+        "traversal_ms": 0.5412190384238629
       }
     },
     "bm25v_integrated_tail_0.20": {
       "datasets": 15,
       "present_qrels": {
         "ndcg@10": 0.6595133544661368,
-        "map@100": 0.6140594004656301,
+        "map@100": 0.6140593634655932,
         "recall@100": 0.8333325550363226,
         "precision@10": 0.3250123105024264
       },
       "full_qrels": {
         "ndcg@10": 0.6506899747764278,
-        "map@100": 0.5929484105266121,
+        "map@100": 0.592948373526575,
         "recall@100": 0.7856421356201605,
         "precision@10": 0.3239705109950957
       },
-      "overlap_vs_exact_hybrid": 0.9941049686231082,
+      "overlap_vs_exact_hybrid": 0.9941207962875073,
       "runtime": {
         "candidate_count": 500.0,
         "entry_count": 372.85611010915994,
-        "traversal_ms": 0.5508071646131423
+        "traversal_ms": 0.5348305895650677
       }
     },
     "bm25v_source_union_exact": {
@@ -210,7 +251,7 @@
       "runtime": {
         "bm25_prefix_count": 212.19851289352948,
         "candidate_count": 363.45197162896164,
-        "elapsed_ms": 3.7124472223885965,
+        "elapsed_ms": 3.5670769759352017,
         "exact_covered": 1.0,
         "expansions": 2.016541580973475,
         "final_multiplier": 2.121985128935295,
@@ -246,8 +287,8 @@
       "documents": 5000,
       "queries": 300,
       "corpus_mode": "qrels_window",
-      "load_ms": 451.16820800467394,
-      "elapsed_ms": 176051.61112500355,
+      "load_ms": 381.62237500364427,
+      "elapsed_ms": 180922.97741700895,
       "variants": {
         "main_bm25s_lexical": {
           "queries": 300,
@@ -323,7 +364,7 @@
           "runtime": {
             "bm25_prefix_count": 194.66666666666666,
             "candidate_count": 320.39666666666665,
-            "elapsed_ms": 3.7277682031951067,
+            "elapsed_ms": 3.8193087635348397,
             "exact_covered": 1.0,
             "expansions": 1.9466666666666668,
             "final_multiplier": 1.9466666666666668,
@@ -362,7 +403,7 @@
             "active_shards": 105.54,
             "bm25_upper_source_bytes": 7193.0,
             "candidate_count": 1747.3533333333332,
-            "elapsed_ms": 1.2362518227503945,
+            "elapsed_ms": 1.2122611204783122,
             "exact_covered": 1.0,
             "frontier_upper_bound": 0.5449478678668375,
             "inactive_opened_shards": 16.276666666666667,
@@ -398,7 +439,15 @@
             "actual_shard_count": 256,
             "average_shard_size": 19.53125,
             "stored_bound_metadata_bytes": 6776947,
-            "stored_bound_metadata_bytes_per_doc": 1355.3894
+            "stored_bound_metadata_bytes_per_doc": 1355.3894,
+            "stored_cell_count": 256,
+            "stored_cell_target_size": 64,
+            "stored_cell_max_per_shard": 8,
+            "stored_cell_refinement_iterations": 3,
+            "stored_cell_metadata_bytes": 6778739,
+            "stored_cell_metadata_bytes_per_doc": 1355.7478,
+            "largest_cell_size": 48,
+            "average_cell_size": 19.53125
           }
         },
         "bm25v_field_term_stored_bound_frontier": {
@@ -430,7 +479,7 @@
             "bm25_upper_source_bytes": 6776947.0,
             "bm25_upper_sum": 88.01893762231667,
             "candidate_count": 4999.866666666667,
-            "elapsed_ms": 15.648160703325024,
+            "elapsed_ms": 15.575820806746682,
             "exact_covered": 1.0,
             "frontier_upper_bound": 0.6192909388053212,
             "inactive_opened_shards": 150.43333333333334,
@@ -468,7 +517,95 @@
             "actual_shard_count": 256,
             "average_shard_size": 19.53125,
             "stored_bound_metadata_bytes": 6776947,
-            "stored_bound_metadata_bytes_per_doc": 1355.3894
+            "stored_bound_metadata_bytes_per_doc": 1355.3894,
+            "stored_cell_count": 256,
+            "stored_cell_target_size": 64,
+            "stored_cell_max_per_shard": 8,
+            "stored_cell_refinement_iterations": 3,
+            "stored_cell_metadata_bytes": 6778739,
+            "stored_cell_metadata_bytes_per_doc": 1355.7478,
+            "largest_cell_size": 48,
+            "average_cell_size": 19.53125
+          }
+        },
+        "bm25v_field_term_stored_cell_frontier": {
+          "queries": 300,
+          "present_qrels": {
+            "ndcg@10": 0.40205658017143675,
+            "ndcg@10_queries": 299,
+            "map@100": 0.2773352509564117,
+            "map@100_queries": 299,
+            "recall@100": 0.9966555183946488,
+            "recall@100_queries": 299,
+            "precision@10": 0.08294314381270904,
+            "precision@10_queries": 299
+          },
+          "full_qrels": {
+            "ndcg@10": 0.4007163915708653,
+            "ndcg@10_queries": 300,
+            "map@100": 0.27641080011989033,
+            "map@100_queries": 300,
+            "recall@100": 0.9933333333333333,
+            "recall@100_queries": 300,
+            "precision@10": 0.08266666666666667,
+            "precision@10_queries": 300
+          },
+          "overlap_vs_exact_hybrid": 1.0,
+          "runtime": {
+            "active_cells": 105.54,
+            "active_opened_cells": 105.54,
+            "bm25_upper_source_bytes": 6778739.0,
+            "bm25_upper_sum": 88.01893762231667,
+            "candidate_count": 4999.866666666667,
+            "elapsed_ms": 15.240232389672505,
+            "exact_covered": 1.0,
+            "frontier_upper_bound": 0.6192909388053212,
+            "inactive_opened_cells": 150.43333333333334,
+            "missing_exact_count": 0.0,
+            "opened_cells": 255.97333333333333,
+            "opened_shards": 255.97333333333333,
+            "rerank_rows": 4999.866666666667,
+            "scored_rows": 4999.866666666667,
+            "skipped_cells": 0.02666666666666667,
+            "skipped_shards": 0.02666666666666667,
+            "topk_threshold": 0.5468691711645558,
+            "upper_bound_rows": 0.0,
+            "vector_bound_work": 256.0,
+            "vector_upper_sum": 248.23929765614182,
+            "stop_reasons": {
+              "frontier_exhausted": 292,
+              "certified_topk": 8
+            }
+          },
+          "shard_directory": {
+            "selection_reason": "adaptive_sqrt_residual_family_size",
+            "effective_term_family_buckets": 128,
+            "kept_explicit_labels": 128,
+            "unique_candidate_labels": 3363,
+            "active_documents": 5000,
+            "total_shard_memberships": 5000,
+            "membership_duplication_ratio": 1.0,
+            "explicit_membership_ratio": 0.2068,
+            "family_bucket_count_used": 128,
+            "largest_family_bucket_size": 48,
+            "target_max_family_bucket_size": 70,
+            "family_entropy": 6.9701615207769585,
+            "normalized_family_entropy": 0.9957373601109941,
+            "largest_shard_size": 48,
+            "largest_shard_ratio": 0.0096,
+            "requested_shard_count": 256,
+            "actual_shard_count": 256,
+            "average_shard_size": 19.53125,
+            "stored_bound_metadata_bytes": 6776947,
+            "stored_bound_metadata_bytes_per_doc": 1355.3894,
+            "stored_cell_count": 256,
+            "stored_cell_target_size": 64,
+            "stored_cell_max_per_shard": 8,
+            "stored_cell_refinement_iterations": 3,
+            "stored_cell_metadata_bytes": 6778739,
+            "stored_cell_metadata_bytes_per_doc": 1355.7478,
+            "largest_cell_size": 48,
+            "average_cell_size": 19.53125
           }
         },
         "bm25v_integrated_tail_0.00": {
@@ -497,7 +634,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 322.64,
-            "traversal_ms": 0.6676598874037154
+            "traversal_ms": 0.6570212397976624
           }
         },
         "bm25v_integrated_tail_0.10": {
@@ -505,7 +642,7 @@
           "present_qrels": {
             "ndcg@10": 0.40205658017143675,
             "ndcg@10_queries": 299,
-            "map@100": 0.27733724171927204,
+            "map@100": 0.2773367255955675,
             "map@100_queries": 299,
             "recall@100": 0.9966555183946488,
             "recall@100_queries": 299,
@@ -515,18 +652,18 @@
           "full_qrels": {
             "ndcg@10": 0.4007163915708653,
             "ndcg@10_queries": 300,
-            "map@100": 0.2764127842468745,
+            "map@100": 0.27641226984358225,
             "map@100_queries": 300,
             "recall@100": 0.9933333333333333,
             "recall@100_queries": 300,
             "precision@10": 0.08266666666666667,
             "precision@10_queries": 300
           },
-          "overlap_vs_exact_hybrid": 0.9861,
+          "overlap_vs_exact_hybrid": 0.9861666666666667,
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 322.64,
-            "traversal_ms": 0.639737213399106
+            "traversal_ms": 0.6242866766115185
           }
         },
         "bm25v_integrated_tail_0.20": {
@@ -551,11 +688,11 @@
             "precision@10": 0.08266666666666667,
             "precision@10_queries": 300
           },
-          "overlap_vs_exact_hybrid": 0.9859333333333332,
+          "overlap_vs_exact_hybrid": 0.9860666666666666,
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 322.64,
-            "traversal_ms": 0.6355972271315599
+            "traversal_ms": 0.6196355330272733
           }
         }
       }
@@ -570,8 +707,8 @@
       "documents": 5000,
       "queries": 300,
       "corpus_mode": "qrels_window",
-      "load_ms": 1010.2302919985959,
-      "elapsed_ms": 99168.6361250031,
+      "load_ms": 298.50683399126865,
+      "elapsed_ms": 99337.65808399767,
       "variants": {
         "main_bm25s_lexical": {
           "queries": 300,
@@ -647,7 +784,7 @@
           "runtime": {
             "bm25_prefix_count": 202.33333333333334,
             "candidate_count": 335.9533333333333,
-            "elapsed_ms": 3.9917405732073044,
+            "elapsed_ms": 3.6712509766221046,
             "exact_covered": 1.0,
             "expansions": 1.9966666666666666,
             "final_multiplier": 2.0233333333333334,
@@ -686,7 +823,7 @@
             "active_shards": 31.513333333333332,
             "bm25_upper_source_bytes": 7217.0,
             "candidate_count": 2251.076666666667,
-            "elapsed_ms": 1.1483867936961663,
+            "elapsed_ms": 1.1032845807009533,
             "exact_covered": 1.0,
             "frontier_upper_bound": 0.8149929023076238,
             "inactive_opened_shards": 50.64666666666667,
@@ -722,7 +859,15 @@
             "actual_shard_count": 256,
             "average_shard_size": 19.53125,
             "stored_bound_metadata_bytes": 3917858,
-            "stored_bound_metadata_bytes_per_doc": 783.5716
+            "stored_bound_metadata_bytes_per_doc": 783.5716,
+            "stored_cell_count": 256,
+            "stored_cell_target_size": 64,
+            "stored_cell_max_per_shard": 8,
+            "stored_cell_refinement_iterations": 3,
+            "stored_cell_metadata_bytes": 3919650,
+            "stored_cell_metadata_bytes_per_doc": 783.93,
+            "largest_cell_size": 55,
+            "average_cell_size": 19.53125
           }
         },
         "bm25v_field_term_stored_bound_frontier": {
@@ -754,7 +899,7 @@
             "bm25_upper_source_bytes": 3917858.0,
             "bm25_upper_sum": 108.37394830250072,
             "candidate_count": 4988.69,
-            "elapsed_ms": 8.071550166787347,
+            "elapsed_ms": 7.794425286653374,
             "exact_covered": 1.0,
             "frontier_upper_bound": 0.7877125719680041,
             "inactive_opened_shards": 222.33666666666667,
@@ -792,7 +937,95 @@
             "actual_shard_count": 256,
             "average_shard_size": 19.53125,
             "stored_bound_metadata_bytes": 3917858,
-            "stored_bound_metadata_bytes_per_doc": 783.5716
+            "stored_bound_metadata_bytes_per_doc": 783.5716,
+            "stored_cell_count": 256,
+            "stored_cell_target_size": 64,
+            "stored_cell_max_per_shard": 8,
+            "stored_cell_refinement_iterations": 3,
+            "stored_cell_metadata_bytes": 3919650,
+            "stored_cell_metadata_bytes_per_doc": 783.93,
+            "largest_cell_size": 55,
+            "average_cell_size": 19.53125
+          }
+        },
+        "bm25v_field_term_stored_cell_frontier": {
+          "queries": 300,
+          "present_qrels": {
+            "ndcg@10": 0.4234064409624809,
+            "ndcg@10_queries": 300,
+            "map@100": 0.3525078383603236,
+            "map@100_queries": 300,
+            "recall@100": 0.8543888888888889,
+            "recall@100_queries": 300,
+            "precision@10": 0.14200000000000002,
+            "precision@10_queries": 300
+          },
+          "full_qrels": {
+            "ndcg@10": 0.4234064409624809,
+            "ndcg@10_queries": 300,
+            "map@100": 0.3525078383603236,
+            "map@100_queries": 300,
+            "recall@100": 0.8543888888888889,
+            "recall@100_queries": 300,
+            "precision@10": 0.14200000000000002,
+            "precision@10_queries": 300
+          },
+          "overlap_vs_exact_hybrid": 1.0,
+          "runtime": {
+            "active_cells": 31.513333333333332,
+            "active_opened_cells": 31.513333333333332,
+            "bm25_upper_source_bytes": 3919650.0,
+            "bm25_upper_sum": 108.37394830250072,
+            "candidate_count": 4988.69,
+            "elapsed_ms": 7.551073853537673,
+            "exact_covered": 1.0,
+            "frontier_upper_bound": 0.7877125719680041,
+            "inactive_opened_cells": 222.33666666666667,
+            "missing_exact_count": 0.0,
+            "opened_cells": 253.85,
+            "opened_shards": 253.85,
+            "rerank_rows": 4988.69,
+            "scored_rows": 4988.69,
+            "skipped_cells": 2.15,
+            "skipped_shards": 2.15,
+            "topk_threshold": 0.818966473224712,
+            "upper_bound_rows": 0.0,
+            "vector_bound_work": 256.0,
+            "vector_upper_sum": 375.60776458199365,
+            "stop_reasons": {
+              "certified_topk": 239,
+              "frontier_exhausted": 61
+            }
+          },
+          "shard_directory": {
+            "selection_reason": "adaptive_sqrt_residual_family_size",
+            "effective_term_family_buckets": 128,
+            "kept_explicit_labels": 128,
+            "unique_candidate_labels": 3059,
+            "active_documents": 5000,
+            "total_shard_memberships": 5000,
+            "membership_duplication_ratio": 1.0,
+            "explicit_membership_ratio": 0.153,
+            "family_bucket_count_used": 128,
+            "largest_family_bucket_size": 55,
+            "target_max_family_bucket_size": 70,
+            "family_entropy": 6.963276615356685,
+            "normalized_family_entropy": 0.9947538021938122,
+            "largest_shard_size": 55,
+            "largest_shard_ratio": 0.011,
+            "requested_shard_count": 256,
+            "actual_shard_count": 256,
+            "average_shard_size": 19.53125,
+            "stored_bound_metadata_bytes": 3917858,
+            "stored_bound_metadata_bytes_per_doc": 783.5716,
+            "stored_cell_count": 256,
+            "stored_cell_target_size": 64,
+            "stored_cell_max_per_shard": 8,
+            "stored_cell_refinement_iterations": 3,
+            "stored_cell_metadata_bytes": 3919650,
+            "stored_cell_metadata_bytes_per_doc": 783.93,
+            "largest_cell_size": 55,
+            "average_cell_size": 19.53125
           }
         },
         "bm25v_integrated_tail_0.00": {
@@ -800,7 +1033,7 @@
           "present_qrels": {
             "ndcg@10": 0.4235194593878374,
             "ndcg@10_queries": 300,
-            "map@100": 0.3529111452448824,
+            "map@100": 0.35291324979761984,
             "map@100_queries": 300,
             "recall@100": 0.8579999999999999,
             "recall@100_queries": 300,
@@ -810,18 +1043,18 @@
           "full_qrels": {
             "ndcg@10": 0.4235194593878374,
             "ndcg@10_queries": 300,
-            "map@100": 0.3529111452448824,
+            "map@100": 0.35291324979761984,
             "map@100_queries": 300,
             "recall@100": 0.8579999999999999,
             "recall@100_queries": 300,
             "precision@10": 0.14200000000000002,
             "precision@10_queries": 300
           },
-          "overlap_vs_exact_hybrid": 0.9823666666666666,
+          "overlap_vs_exact_hybrid": 0.9823,
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 381.8666666666667,
-            "traversal_ms": 0.6358612433056502
+            "traversal_ms": 0.6280046200360326
           }
         },
         "bm25v_integrated_tail_0.10": {
@@ -829,7 +1062,7 @@
           "present_qrels": {
             "ndcg@10": 0.4235194593878374,
             "ndcg@10_queries": 300,
-            "map@100": 0.3529163002034076,
+            "map@100": 0.35291574520285257,
             "map@100_queries": 300,
             "recall@100": 0.8579999999999999,
             "recall@100_queries": 300,
@@ -839,18 +1072,18 @@
           "full_qrels": {
             "ndcg@10": 0.4235194593878374,
             "ndcg@10_queries": 300,
-            "map@100": 0.3529163002034076,
+            "map@100": 0.35291574520285257,
             "map@100_queries": 300,
             "recall@100": 0.8579999999999999,
             "recall@100_queries": 300,
             "precision@10": 0.14200000000000002,
             "precision@10_queries": 300
           },
-          "overlap_vs_exact_hybrid": 0.9812333333333334,
+          "overlap_vs_exact_hybrid": 0.9812666666666666,
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 381.8666666666667,
-            "traversal_ms": 0.5515573560842313
+            "traversal_ms": 0.5570816802598225
           }
         },
         "bm25v_integrated_tail_0.20": {
@@ -858,7 +1091,7 @@
           "present_qrels": {
             "ndcg@10": 0.4235194593878374,
             "ndcg@10_queries": 300,
-            "map@100": 0.3528875322475297,
+            "map@100": 0.3528869772469747,
             "map@100_queries": 300,
             "recall@100": 0.8571666666666666,
             "recall@100_queries": 300,
@@ -868,18 +1101,18 @@
           "full_qrels": {
             "ndcg@10": 0.4235194593878374,
             "ndcg@10_queries": 300,
-            "map@100": 0.3528875322475297,
+            "map@100": 0.3528869772469747,
             "map@100_queries": 300,
             "recall@100": 0.8571666666666666,
             "recall@100_queries": 300,
             "precision@10": 0.14200000000000002,
             "precision@10_queries": 300
           },
-          "overlap_vs_exact_hybrid": 0.9808666666666667,
+          "overlap_vs_exact_hybrid": 0.9808333333333333,
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 381.8666666666667,
-            "traversal_ms": 0.5266294439691895
+            "traversal_ms": 0.5298670799432633
           }
         }
       }
@@ -894,8 +1127,8 @@
       "documents": 5000,
       "queries": 300,
       "corpus_mode": "qrels_window",
-      "load_ms": 602.2259169985773,
-      "elapsed_ms": 114950.03612501023,
+      "load_ms": 402.0144999958575,
+      "elapsed_ms": 115836.51962499425,
       "variants": {
         "main_bm25s_lexical": {
           "queries": 300,
@@ -971,7 +1204,7 @@
           "runtime": {
             "bm25_prefix_count": 201.66666666666666,
             "candidate_count": 335.18666666666667,
-            "elapsed_ms": 3.789717353259524,
+            "elapsed_ms": 3.670389033407749,
             "exact_covered": 1.0,
             "expansions": 1.9933333333333334,
             "final_multiplier": 2.0166666666666666,
@@ -1010,7 +1243,7 @@
             "active_shards": 17.356666666666666,
             "bm25_upper_source_bytes": 7260.0,
             "candidate_count": 2240.56,
-            "elapsed_ms": 1.1047766306243527,
+            "elapsed_ms": 1.0432290037473042,
             "exact_covered": 1.0,
             "frontier_upper_bound": 0.9229540034008533,
             "inactive_opened_shards": 61.78333333333333,
@@ -1046,7 +1279,15 @@
             "actual_shard_count": 256,
             "average_shard_size": 19.53125,
             "stored_bound_metadata_bytes": 4003212,
-            "stored_bound_metadata_bytes_per_doc": 800.6424
+            "stored_bound_metadata_bytes_per_doc": 800.6424,
+            "stored_cell_count": 256,
+            "stored_cell_target_size": 64,
+            "stored_cell_max_per_shard": 8,
+            "stored_cell_refinement_iterations": 3,
+            "stored_cell_metadata_bytes": 4005004,
+            "stored_cell_metadata_bytes_per_doc": 801.0008,
+            "largest_cell_size": 59,
+            "average_cell_size": 19.53125
           }
         },
         "bm25v_field_term_stored_bound_frontier": {
@@ -1078,7 +1319,7 @@
             "bm25_upper_source_bytes": 4003212.0,
             "bm25_upper_sum": 155.75372586217472,
             "candidate_count": 4996.2,
-            "elapsed_ms": 7.551799586508423,
+            "elapsed_ms": 7.2868566335334135,
             "exact_covered": 1.0,
             "frontier_upper_bound": 0.7372371299587358,
             "inactive_opened_shards": 237.47,
@@ -1116,7 +1357,95 @@
             "actual_shard_count": 256,
             "average_shard_size": 19.53125,
             "stored_bound_metadata_bytes": 4003212,
-            "stored_bound_metadata_bytes_per_doc": 800.6424
+            "stored_bound_metadata_bytes_per_doc": 800.6424,
+            "stored_cell_count": 256,
+            "stored_cell_target_size": 64,
+            "stored_cell_max_per_shard": 8,
+            "stored_cell_refinement_iterations": 3,
+            "stored_cell_metadata_bytes": 4005004,
+            "stored_cell_metadata_bytes_per_doc": 801.0008,
+            "largest_cell_size": 59,
+            "average_cell_size": 19.53125
+          }
+        },
+        "bm25v_field_term_stored_cell_frontier": {
+          "queries": 300,
+          "present_qrels": {
+            "ndcg@10": 0.5653493981936228,
+            "ndcg@10_queries": 300,
+            "map@100": 0.5017243859021455,
+            "map@100_queries": 300,
+            "recall@100": 0.8843888683147128,
+            "recall@100_queries": 300,
+            "precision@10": 0.14466666666666667,
+            "precision@10_queries": 300
+          },
+          "full_qrels": {
+            "ndcg@10": 0.5653493981936228,
+            "ndcg@10_queries": 300,
+            "map@100": 0.5017243859021455,
+            "map@100_queries": 300,
+            "recall@100": 0.8843888683147128,
+            "recall@100_queries": 300,
+            "precision@10": 0.14466666666666667,
+            "precision@10_queries": 300
+          },
+          "overlap_vs_exact_hybrid": 1.0,
+          "runtime": {
+            "active_cells": 17.356666666666666,
+            "active_opened_cells": 17.356666666666666,
+            "bm25_upper_source_bytes": 4005004.0,
+            "bm25_upper_sum": 155.75372586217472,
+            "candidate_count": 4996.2,
+            "elapsed_ms": 7.059338040126022,
+            "exact_covered": 1.0,
+            "frontier_upper_bound": 0.7372371299587358,
+            "inactive_opened_cells": 237.47,
+            "missing_exact_count": 0.0,
+            "opened_cells": 254.82666666666665,
+            "opened_shards": 254.82666666666665,
+            "rerank_rows": 4996.2,
+            "scored_rows": 4996.2,
+            "skipped_cells": 1.1733333333333333,
+            "skipped_shards": 1.1733333333333333,
+            "topk_threshold": 0.9263910444917436,
+            "upper_bound_rows": 0.0,
+            "vector_bound_work": 256.0,
+            "vector_upper_sum": 352.79249882154085,
+            "stop_reasons": {
+              "frontier_exhausted": 52,
+              "certified_topk": 248
+            }
+          },
+          "shard_directory": {
+            "selection_reason": "adaptive_sqrt_residual_family_size",
+            "effective_term_family_buckets": 128,
+            "kept_explicit_labels": 128,
+            "unique_candidate_labels": 3621,
+            "active_documents": 5000,
+            "total_shard_memberships": 5000,
+            "membership_duplication_ratio": 1.0,
+            "explicit_membership_ratio": 0.1106,
+            "family_bucket_count_used": 128,
+            "largest_family_bucket_size": 59,
+            "target_max_family_bucket_size": 70,
+            "family_entropy": 6.970618321739722,
+            "normalized_family_entropy": 0.9958026173913889,
+            "largest_shard_size": 59,
+            "largest_shard_ratio": 0.0118,
+            "requested_shard_count": 256,
+            "actual_shard_count": 256,
+            "average_shard_size": 19.53125,
+            "stored_bound_metadata_bytes": 4003212,
+            "stored_bound_metadata_bytes_per_doc": 800.6424,
+            "stored_cell_count": 256,
+            "stored_cell_target_size": 64,
+            "stored_cell_max_per_shard": 8,
+            "stored_cell_refinement_iterations": 3,
+            "stored_cell_metadata_bytes": 4005004,
+            "stored_cell_metadata_bytes_per_doc": 801.0008,
+            "largest_cell_size": 59,
+            "average_cell_size": 19.53125
           }
         },
         "bm25v_integrated_tail_0.00": {
@@ -1145,7 +1474,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 383.37,
-            "traversal_ms": 0.5369167900062166
+            "traversal_ms": 0.533257486919562
           }
         },
         "bm25v_integrated_tail_0.10": {
@@ -1174,7 +1503,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 383.37,
-            "traversal_ms": 0.5216611134528648
+            "traversal_ms": 0.5638963830036422
           }
         },
         "bm25v_integrated_tail_0.20": {
@@ -1203,7 +1532,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 383.37,
-            "traversal_ms": 0.523535120106923
+            "traversal_ms": 0.5407716733073661
           }
         }
       }
@@ -1218,8 +1547,8 @@
       "documents": 5000,
       "queries": 300,
       "corpus_mode": "qrels_window",
-      "load_ms": 776.5186660108157,
-      "elapsed_ms": 75695.42691600509,
+      "load_ms": 497.77566600823775,
+      "elapsed_ms": 77024.96420800162,
       "variants": {
         "main_bm25s_lexical": {
           "queries": 300,
@@ -1295,7 +1624,7 @@
           "runtime": {
             "bm25_prefix_count": 210.66666666666666,
             "candidate_count": 369.79333333333335,
-            "elapsed_ms": 3.8158254038232067,
+            "elapsed_ms": 3.8303197165563083,
             "exact_covered": 1.0,
             "expansions": 1.93,
             "final_multiplier": 2.1066666666666665,
@@ -1334,7 +1663,7 @@
             "active_shards": 11.4,
             "bm25_upper_source_bytes": 7154.0,
             "candidate_count": 2452.7433333333333,
-            "elapsed_ms": 1.0890697532643874,
+            "elapsed_ms": 1.1083493399686024,
             "exact_covered": 1.0,
             "frontier_upper_bound": 0.6741178387051489,
             "inactive_opened_shards": 65.34333333333333,
@@ -1370,7 +1699,15 @@
             "actual_shard_count": 256,
             "average_shard_size": 19.53125,
             "stored_bound_metadata_bytes": 3617721,
-            "stored_bound_metadata_bytes_per_doc": 723.5442
+            "stored_bound_metadata_bytes_per_doc": 723.5442,
+            "stored_cell_count": 256,
+            "stored_cell_target_size": 64,
+            "stored_cell_max_per_shard": 8,
+            "stored_cell_refinement_iterations": 3,
+            "stored_cell_metadata_bytes": 3619513,
+            "stored_cell_metadata_bytes_per_doc": 723.9026,
+            "largest_cell_size": 52,
+            "average_cell_size": 19.53125
           }
         },
         "bm25v_field_term_stored_bound_frontier": {
@@ -1402,7 +1739,7 @@
             "bm25_upper_source_bytes": 3617721.0,
             "bm25_upper_sum": 55.457543138645036,
             "candidate_count": 4985.093333333333,
-            "elapsed_ms": 6.91950376315314,
+            "elapsed_ms": 6.8891979166073725,
             "exact_covered": 1.0,
             "frontier_upper_bound": 0.6507474463520402,
             "inactive_opened_shards": 237.43666666666667,
@@ -1440,7 +1777,95 @@
             "actual_shard_count": 256,
             "average_shard_size": 19.53125,
             "stored_bound_metadata_bytes": 3617721,
-            "stored_bound_metadata_bytes_per_doc": 723.5442
+            "stored_bound_metadata_bytes_per_doc": 723.5442,
+            "stored_cell_count": 256,
+            "stored_cell_target_size": 64,
+            "stored_cell_max_per_shard": 8,
+            "stored_cell_refinement_iterations": 3,
+            "stored_cell_metadata_bytes": 3619513,
+            "stored_cell_metadata_bytes_per_doc": 723.9026,
+            "largest_cell_size": 52,
+            "average_cell_size": 19.53125
+          }
+        },
+        "bm25v_field_term_stored_cell_frontier": {
+          "queries": 300,
+          "present_qrels": {
+            "ndcg@10": 0.6029091505244751,
+            "ndcg@10_queries": 291,
+            "map@100": 0.6634329185229731,
+            "map@100_queries": 291,
+            "recall@100": 0.9119698576655481,
+            "recall@100_queries": 291,
+            "precision@10": 0.5116838487972509,
+            "precision@10_queries": 291
+          },
+          "full_qrels": {
+            "ndcg@10": 0.47549008927071346,
+            "ndcg@10_queries": 300,
+            "map@100": 0.3789899358967926,
+            "map@100_queries": 300,
+            "recall@100": 0.5004267709757875,
+            "recall@100_queries": 300,
+            "precision@10": 0.49633333333333335,
+            "precision@10_queries": 300
+          },
+          "overlap_vs_exact_hybrid": 1.0,
+          "runtime": {
+            "active_cells": 11.4,
+            "active_opened_cells": 11.4,
+            "bm25_upper_source_bytes": 3619513.0,
+            "bm25_upper_sum": 55.457543138645036,
+            "candidate_count": 4985.093333333333,
+            "elapsed_ms": 6.780032226524781,
+            "exact_covered": 1.0,
+            "frontier_upper_bound": 0.6507474463520402,
+            "inactive_opened_cells": 237.43666666666667,
+            "missing_exact_count": 0.0,
+            "opened_cells": 248.83666666666667,
+            "opened_shards": 248.83666666666667,
+            "rerank_rows": 4985.093333333333,
+            "scored_rows": 4985.093333333333,
+            "skipped_cells": 7.163333333333333,
+            "skipped_shards": 7.163333333333333,
+            "topk_threshold": 0.676682141267725,
+            "upper_bound_rows": 0.0,
+            "vector_bound_work": 256.0,
+            "vector_upper_sum": 331.193704732071,
+            "stop_reasons": {
+              "certified_topk": 286,
+              "frontier_exhausted": 14
+            }
+          },
+          "shard_directory": {
+            "selection_reason": "adaptive_sqrt_residual_family_size",
+            "effective_term_family_buckets": 128,
+            "kept_explicit_labels": 128,
+            "unique_candidate_labels": 4582,
+            "active_documents": 5000,
+            "total_shard_memberships": 5000,
+            "membership_duplication_ratio": 1.0,
+            "explicit_membership_ratio": 0.0648,
+            "family_bucket_count_used": 128,
+            "largest_family_bucket_size": 52,
+            "target_max_family_bucket_size": 70,
+            "family_entropy": 6.985012249554873,
+            "normalized_family_entropy": 0.9978588927935533,
+            "largest_shard_size": 52,
+            "largest_shard_ratio": 0.0104,
+            "requested_shard_count": 256,
+            "actual_shard_count": 256,
+            "average_shard_size": 19.53125,
+            "stored_bound_metadata_bytes": 3617721,
+            "stored_bound_metadata_bytes_per_doc": 723.5442,
+            "stored_cell_count": 256,
+            "stored_cell_target_size": 64,
+            "stored_cell_max_per_shard": 8,
+            "stored_cell_refinement_iterations": 3,
+            "stored_cell_metadata_bytes": 3619513,
+            "stored_cell_metadata_bytes_per_doc": 723.9026,
+            "largest_cell_size": 52,
+            "average_cell_size": 19.53125
           }
         },
         "bm25v_integrated_tail_0.00": {
@@ -1469,7 +1894,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 358.96,
-            "traversal_ms": 0.5818987542200679
+            "traversal_ms": 0.5769419428543188
           }
         },
         "bm25v_integrated_tail_0.10": {
@@ -1494,11 +1919,11 @@
             "precision@10": 0.49633333333333335,
             "precision@10_queries": 300
           },
-          "overlap_vs_exact_hybrid": 0.9945,
+          "overlap_vs_exact_hybrid": 0.9944666666666666,
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 358.96,
-            "traversal_ms": 0.5531974962893097
+            "traversal_ms": 0.5517604038080511
           }
         },
         "bm25v_integrated_tail_0.20": {
@@ -1523,11 +1948,11 @@
             "precision@10": 0.49633333333333335,
             "precision@10_queries": 300
           },
-          "overlap_vs_exact_hybrid": 0.9944,
+          "overlap_vs_exact_hybrid": 0.9943666666666666,
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 358.96,
-            "traversal_ms": 0.5441530532455848
+            "traversal_ms": 0.5453761403138438
           }
         }
       }
@@ -1542,8 +1967,8 @@
       "documents": 5000,
       "queries": 300,
       "corpus_mode": "qrels_window",
-      "load_ms": 433.5242500092136,
-      "elapsed_ms": 93903.46908300126,
+      "load_ms": 332.2094999894034,
+      "elapsed_ms": 94646.21433299908,
       "variants": {
         "main_bm25s_lexical": {
           "queries": 300,
@@ -1619,7 +2044,7 @@
           "runtime": {
             "bm25_prefix_count": 201.0,
             "candidate_count": 359.83,
-            "elapsed_ms": 3.8207233168941457,
+            "elapsed_ms": 3.7312353870947845,
             "exact_covered": 1.0,
             "expansions": 1.96,
             "final_multiplier": 2.01,
@@ -1658,7 +2083,7 @@
             "active_shards": 16.386666666666667,
             "bm25_upper_source_bytes": 7221.0,
             "candidate_count": 2271.9366666666665,
-            "elapsed_ms": 1.0824876498857823,
+            "elapsed_ms": 1.0735426160196464,
             "exact_covered": 1.0,
             "frontier_upper_bound": 0.5390724247004863,
             "inactive_opened_shards": 60.42,
@@ -1694,7 +2119,15 @@
             "actual_shard_count": 256,
             "average_shard_size": 19.53125,
             "stored_bound_metadata_bytes": 3554938,
-            "stored_bound_metadata_bytes_per_doc": 710.9876
+            "stored_bound_metadata_bytes_per_doc": 710.9876,
+            "stored_cell_count": 256,
+            "stored_cell_target_size": 64,
+            "stored_cell_max_per_shard": 8,
+            "stored_cell_refinement_iterations": 3,
+            "stored_cell_metadata_bytes": 3556730,
+            "stored_cell_metadata_bytes_per_doc": 711.346,
+            "largest_cell_size": 53,
+            "average_cell_size": 19.53125
           }
         },
         "bm25v_field_term_stored_bound_frontier": {
@@ -1726,7 +2159,7 @@
             "bm25_upper_source_bytes": 3554938.0,
             "bm25_upper_sum": 42.18546532955316,
             "candidate_count": 4995.426666666666,
-            "elapsed_ms": 7.16188331944674,
+            "elapsed_ms": 7.099268169452746,
             "exact_covered": 1.0,
             "frontier_upper_bound": 0.5512463683734451,
             "inactive_opened_shards": 238.77333333333334,
@@ -1764,7 +2197,95 @@
             "actual_shard_count": 256,
             "average_shard_size": 19.53125,
             "stored_bound_metadata_bytes": 3554938,
-            "stored_bound_metadata_bytes_per_doc": 710.9876
+            "stored_bound_metadata_bytes_per_doc": 710.9876,
+            "stored_cell_count": 256,
+            "stored_cell_target_size": 64,
+            "stored_cell_max_per_shard": 8,
+            "stored_cell_refinement_iterations": 3,
+            "stored_cell_metadata_bytes": 3556730,
+            "stored_cell_metadata_bytes_per_doc": 711.346,
+            "largest_cell_size": 53,
+            "average_cell_size": 19.53125
+          }
+        },
+        "bm25v_field_term_stored_cell_frontier": {
+          "queries": 300,
+          "present_qrels": {
+            "ndcg@10": 0.9881521380183184,
+            "ndcg@10_queries": 300,
+            "map@100": 0.9836194119061766,
+            "map@100_queries": 300,
+            "recall@100": 0.9988888888888889,
+            "recall@100_queries": 300,
+            "precision@10": 0.11466666666666667,
+            "precision@10_queries": 300
+          },
+          "full_qrels": {
+            "ndcg@10": 0.9881521380183184,
+            "ndcg@10_queries": 300,
+            "map@100": 0.9836194119061766,
+            "map@100_queries": 300,
+            "recall@100": 0.9988888888888889,
+            "recall@100_queries": 300,
+            "precision@10": 0.11466666666666667,
+            "precision@10_queries": 300
+          },
+          "overlap_vs_exact_hybrid": 1.0,
+          "runtime": {
+            "active_cells": 16.386666666666667,
+            "active_opened_cells": 16.386666666666667,
+            "bm25_upper_source_bytes": 3556730.0,
+            "bm25_upper_sum": 42.18546532955316,
+            "candidate_count": 4995.426666666666,
+            "elapsed_ms": 6.869263640255667,
+            "exact_covered": 1.0,
+            "frontier_upper_bound": 0.5512463683734451,
+            "inactive_opened_cells": 238.77333333333334,
+            "missing_exact_count": 0.0,
+            "opened_cells": 255.16,
+            "opened_shards": 255.16,
+            "rerank_rows": 4995.426666666666,
+            "scored_rows": 4995.426666666666,
+            "skipped_cells": 0.84,
+            "skipped_shards": 0.84,
+            "topk_threshold": 0.5412111762862704,
+            "upper_bound_rows": 0.0,
+            "vector_bound_work": 256.0,
+            "vector_upper_sum": 290.58669644563065,
+            "stop_reasons": {
+              "frontier_exhausted": 176,
+              "certified_topk": 124
+            }
+          },
+          "shard_directory": {
+            "selection_reason": "adaptive_sqrt_residual_family_size",
+            "effective_term_family_buckets": 128,
+            "kept_explicit_labels": 128,
+            "unique_candidate_labels": 2976,
+            "active_documents": 5000,
+            "total_shard_memberships": 5000,
+            "membership_duplication_ratio": 1.0,
+            "explicit_membership_ratio": 0.161,
+            "family_bucket_count_used": 128,
+            "largest_family_bucket_size": 53,
+            "target_max_family_bucket_size": 70,
+            "family_entropy": 6.95848048615791,
+            "normalized_family_entropy": 0.9940686408797015,
+            "largest_shard_size": 53,
+            "largest_shard_ratio": 0.0106,
+            "requested_shard_count": 256,
+            "actual_shard_count": 256,
+            "average_shard_size": 19.53125,
+            "stored_bound_metadata_bytes": 3554938,
+            "stored_bound_metadata_bytes_per_doc": 710.9876,
+            "stored_cell_count": 256,
+            "stored_cell_target_size": 64,
+            "stored_cell_max_per_shard": 8,
+            "stored_cell_refinement_iterations": 3,
+            "stored_cell_metadata_bytes": 3556730,
+            "stored_cell_metadata_bytes_per_doc": 711.346,
+            "largest_cell_size": 53,
+            "average_cell_size": 19.53125
           }
         },
         "bm25v_integrated_tail_0.00": {
@@ -1789,11 +2310,11 @@
             "precision@10": 0.11466666666666667,
             "precision@10_queries": 300
           },
-          "overlap_vs_exact_hybrid": 0.9971333333333333,
+          "overlap_vs_exact_hybrid": 0.9970666666666667,
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 381.89,
-            "traversal_ms": 0.5716062601519903
+            "traversal_ms": 0.5612091567794172
           }
         },
         "bm25v_integrated_tail_0.10": {
@@ -1822,7 +2343,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 381.89,
-            "traversal_ms": 0.5244023910199758
+            "traversal_ms": 0.5075330732991764
           }
         },
         "bm25v_integrated_tail_0.20": {
@@ -1851,7 +2372,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 381.89,
-            "traversal_ms": 0.4953669436023726
+            "traversal_ms": 0.48705176324195537
           }
         }
       }
@@ -1866,8 +2387,8 @@
       "documents": 5000,
       "queries": 300,
       "corpus_mode": "qrels_window",
-      "load_ms": 351.4382910070708,
-      "elapsed_ms": 130121.54758299585,
+      "load_ms": 316.13300000026356,
+      "elapsed_ms": 132220.13579199847,
       "variants": {
         "main_bm25s_lexical": {
           "queries": 300,
@@ -1943,7 +2464,7 @@
           "runtime": {
             "bm25_prefix_count": 210.66666666666666,
             "candidate_count": 357.12333333333333,
-            "elapsed_ms": 3.6866812503042943,
+            "elapsed_ms": 3.7093002466038647,
             "exact_covered": 1.0,
             "expansions": 2.046666666666667,
             "final_multiplier": 2.1066666666666665,
@@ -1982,7 +2503,7 @@
             "active_shards": 19.80666666666667,
             "bm25_upper_source_bytes": 6914.0,
             "candidate_count": 2367.7366666666667,
-            "elapsed_ms": 1.09536402640515,
+            "elapsed_ms": 1.1091004100065522,
             "exact_covered": 1.0,
             "frontier_upper_bound": 0.9684597193355478,
             "inactive_opened_shards": 62.23,
@@ -2018,7 +2539,15 @@
             "actual_shard_count": 256,
             "average_shard_size": 19.53125,
             "stored_bound_metadata_bytes": 5013458,
-            "stored_bound_metadata_bytes_per_doc": 1002.6916
+            "stored_bound_metadata_bytes_per_doc": 1002.6916,
+            "stored_cell_count": 256,
+            "stored_cell_target_size": 64,
+            "stored_cell_max_per_shard": 8,
+            "stored_cell_refinement_iterations": 3,
+            "stored_cell_metadata_bytes": 5015250,
+            "stored_cell_metadata_bytes_per_doc": 1003.05,
+            "largest_cell_size": 50,
+            "average_cell_size": 19.53125
           }
         },
         "bm25v_field_term_stored_bound_frontier": {
@@ -2050,7 +2579,7 @@
             "bm25_upper_source_bytes": 5013458.0,
             "bm25_upper_sum": 151.08029290057198,
             "candidate_count": 4988.44,
-            "elapsed_ms": 7.212931663185979,
+            "elapsed_ms": 7.3908231797880335,
             "exact_covered": 1.0,
             "frontier_upper_bound": 0.8937585197837117,
             "inactive_opened_shards": 232.04,
@@ -2088,7 +2617,95 @@
             "actual_shard_count": 256,
             "average_shard_size": 19.53125,
             "stored_bound_metadata_bytes": 5013458,
-            "stored_bound_metadata_bytes_per_doc": 1002.6916
+            "stored_bound_metadata_bytes_per_doc": 1002.6916,
+            "stored_cell_count": 256,
+            "stored_cell_target_size": 64,
+            "stored_cell_max_per_shard": 8,
+            "stored_cell_refinement_iterations": 3,
+            "stored_cell_metadata_bytes": 5015250,
+            "stored_cell_metadata_bytes_per_doc": 1003.05,
+            "largest_cell_size": 50,
+            "average_cell_size": 19.53125
+          }
+        },
+        "bm25v_field_term_stored_cell_frontier": {
+          "queries": 300,
+          "present_qrels": {
+            "ndcg@10": 0.5516963361042987,
+            "ndcg@10_queries": 300,
+            "map@100": 0.4940759921063464,
+            "map@100_queries": 300,
+            "recall@100": 0.8551216931216931,
+            "recall@100_queries": 300,
+            "precision@10": 0.15366666666666667,
+            "precision@10_queries": 300
+          },
+          "full_qrels": {
+            "ndcg@10": 0.5516963361042987,
+            "ndcg@10_queries": 300,
+            "map@100": 0.4940759921063464,
+            "map@100_queries": 300,
+            "recall@100": 0.8551216931216931,
+            "recall@100_queries": 300,
+            "precision@10": 0.15366666666666667,
+            "precision@10_queries": 300
+          },
+          "overlap_vs_exact_hybrid": 1.0,
+          "runtime": {
+            "active_cells": 19.80666666666667,
+            "active_opened_cells": 19.80666666666667,
+            "bm25_upper_source_bytes": 5015250.0,
+            "bm25_upper_sum": 151.08029290057198,
+            "candidate_count": 4988.44,
+            "elapsed_ms": 7.159541783864067,
+            "exact_covered": 1.0,
+            "frontier_upper_bound": 0.8937585197837117,
+            "inactive_opened_cells": 232.04,
+            "missing_exact_count": 0.0,
+            "opened_cells": 251.84666666666666,
+            "opened_shards": 251.84666666666666,
+            "rerank_rows": 4988.44,
+            "scored_rows": 4988.44,
+            "skipped_cells": 4.153333333333333,
+            "skipped_shards": 4.153333333333333,
+            "topk_threshold": 0.9710621451007232,
+            "upper_bound_rows": 0.0,
+            "vector_bound_work": 256.0,
+            "vector_upper_sum": 353.84146073000556,
+            "stop_reasons": {
+              "certified_topk": 288,
+              "frontier_exhausted": 12
+            }
+          },
+          "shard_directory": {
+            "selection_reason": "adaptive_sqrt_residual_family_size",
+            "effective_term_family_buckets": 128,
+            "kept_explicit_labels": 128,
+            "unique_candidate_labels": 4368,
+            "active_documents": 5000,
+            "total_shard_memberships": 5000,
+            "membership_duplication_ratio": 1.0,
+            "explicit_membership_ratio": 0.082,
+            "family_bucket_count_used": 128,
+            "largest_family_bucket_size": 50,
+            "target_max_family_bucket_size": 70,
+            "family_entropy": 6.981226581827795,
+            "normalized_family_entropy": 0.9973180831182564,
+            "largest_shard_size": 50,
+            "largest_shard_ratio": 0.01,
+            "requested_shard_count": 256,
+            "actual_shard_count": 256,
+            "average_shard_size": 19.53125,
+            "stored_bound_metadata_bytes": 5013458,
+            "stored_bound_metadata_bytes_per_doc": 1002.6916,
+            "stored_cell_count": 256,
+            "stored_cell_target_size": 64,
+            "stored_cell_max_per_shard": 8,
+            "stored_cell_refinement_iterations": 3,
+            "stored_cell_metadata_bytes": 5015250,
+            "stored_cell_metadata_bytes_per_doc": 1003.05,
+            "largest_cell_size": 50,
+            "average_cell_size": 19.53125
           }
         },
         "bm25v_integrated_tail_0.00": {
@@ -2117,7 +2734,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 383.1533333333333,
-            "traversal_ms": 0.5157554096270663
+            "traversal_ms": 0.5239283699969141
           }
         },
         "bm25v_integrated_tail_0.10": {
@@ -2146,7 +2763,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 383.1533333333333,
-            "traversal_ms": 0.510585009760689
+            "traversal_ms": 0.5039051131461747
           }
         },
         "bm25v_integrated_tail_0.20": {
@@ -2175,7 +2792,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 383.1533333333333,
-            "traversal_ms": 0.5278022500957983
+            "traversal_ms": 0.5170187530651068
           }
         }
       }
@@ -2190,8 +2807,8 @@
       "documents": 5000,
       "queries": 300,
       "corpus_mode": "qrels_window",
-      "load_ms": 394.7311669908231,
-      "elapsed_ms": 95834.40587499354,
+      "load_ms": 349.32875000231434,
+      "elapsed_ms": 97231.33620800218,
       "variants": {
         "main_bm25s_lexical": {
           "queries": 300,
@@ -2267,7 +2884,7 @@
           "runtime": {
             "bm25_prefix_count": 253.66666666666666,
             "candidate_count": 460.31,
-            "elapsed_ms": 3.6203568365211445,
+            "elapsed_ms": 3.448961249766095,
             "exact_covered": 1.0,
             "expansions": 2.2666666666666666,
             "final_multiplier": 2.5366666666666666,
@@ -2306,7 +2923,7 @@
             "active_shards": 28.013333333333332,
             "bm25_upper_source_bytes": 7102.0,
             "candidate_count": 2464.47,
-            "elapsed_ms": 1.0865956833489083,
+            "elapsed_ms": 1.0528615366880938,
             "exact_covered": 1.0,
             "frontier_upper_bound": 0.6435168852104722,
             "inactive_opened_shards": 55.013333333333335,
@@ -2342,7 +2959,15 @@
             "actual_shard_count": 256,
             "average_shard_size": 19.53125,
             "stored_bound_metadata_bytes": 4054054,
-            "stored_bound_metadata_bytes_per_doc": 810.8108
+            "stored_bound_metadata_bytes_per_doc": 810.8108,
+            "stored_cell_count": 256,
+            "stored_cell_target_size": 64,
+            "stored_cell_max_per_shard": 8,
+            "stored_cell_refinement_iterations": 3,
+            "stored_cell_metadata_bytes": 4055846,
+            "stored_cell_metadata_bytes_per_doc": 811.1692,
+            "largest_cell_size": 54,
+            "average_cell_size": 19.53125
           }
         },
         "bm25v_field_term_stored_bound_frontier": {
@@ -2374,7 +2999,7 @@
             "bm25_upper_source_bytes": 4054054.0,
             "bm25_upper_sum": 76.18478939300125,
             "candidate_count": 4977.756666666667,
-            "elapsed_ms": 7.502033032991069,
+            "elapsed_ms": 7.289583486514554,
             "exact_covered": 1.0,
             "frontier_upper_bound": 0.6494989271193107,
             "inactive_opened_shards": 219.69333333333333,
@@ -2412,7 +3037,95 @@
             "actual_shard_count": 256,
             "average_shard_size": 19.53125,
             "stored_bound_metadata_bytes": 4054054,
-            "stored_bound_metadata_bytes_per_doc": 810.8108
+            "stored_bound_metadata_bytes_per_doc": 810.8108,
+            "stored_cell_count": 256,
+            "stored_cell_target_size": 64,
+            "stored_cell_max_per_shard": 8,
+            "stored_cell_refinement_iterations": 3,
+            "stored_cell_metadata_bytes": 4055846,
+            "stored_cell_metadata_bytes_per_doc": 811.1692,
+            "largest_cell_size": 54,
+            "average_cell_size": 19.53125
+          }
+        },
+        "bm25v_field_term_stored_cell_frontier": {
+          "queries": 300,
+          "present_qrels": {
+            "ndcg@10": 0.9317196082266308,
+            "ndcg@10_queries": 300,
+            "map@100": 0.9024333213696332,
+            "map@100_queries": 300,
+            "recall@100": 0.9933333333333333,
+            "recall@100_queries": 300,
+            "precision@10": 0.189,
+            "precision@10_queries": 300
+          },
+          "full_qrels": {
+            "ndcg@10": 0.9317196082266308,
+            "ndcg@10_queries": 300,
+            "map@100": 0.9024333213696332,
+            "map@100_queries": 300,
+            "recall@100": 0.9933333333333333,
+            "recall@100_queries": 300,
+            "precision@10": 0.189,
+            "precision@10_queries": 300
+          },
+          "overlap_vs_exact_hybrid": 1.0,
+          "runtime": {
+            "active_cells": 28.013333333333332,
+            "active_opened_cells": 28.013333333333332,
+            "bm25_upper_source_bytes": 4055846.0,
+            "bm25_upper_sum": 76.18478939300125,
+            "candidate_count": 4977.756666666667,
+            "elapsed_ms": 7.021522943153589,
+            "exact_covered": 1.0,
+            "frontier_upper_bound": 0.6494989271193107,
+            "inactive_opened_cells": 219.69333333333333,
+            "missing_exact_count": 0.0,
+            "opened_cells": 247.70666666666668,
+            "opened_shards": 247.70666666666668,
+            "rerank_rows": 4977.756666666667,
+            "scored_rows": 4977.756666666667,
+            "skipped_cells": 8.293333333333333,
+            "skipped_shards": 8.293333333333333,
+            "topk_threshold": 0.645487661575054,
+            "upper_bound_rows": 0.0,
+            "vector_bound_work": 256.0,
+            "vector_upper_sum": 312.26096484818714,
+            "stop_reasons": {
+              "certified_topk": 242,
+              "frontier_exhausted": 58
+            }
+          },
+          "shard_directory": {
+            "selection_reason": "adaptive_sqrt_residual_family_size",
+            "effective_term_family_buckets": 128,
+            "kept_explicit_labels": 128,
+            "unique_candidate_labels": 4461,
+            "active_documents": 5000,
+            "total_shard_memberships": 5000,
+            "membership_duplication_ratio": 1.0,
+            "explicit_membership_ratio": 0.091,
+            "family_bucket_count_used": 128,
+            "largest_family_bucket_size": 54,
+            "target_max_family_bucket_size": 70,
+            "family_entropy": 6.981179024133661,
+            "normalized_family_entropy": 0.9973112891619517,
+            "largest_shard_size": 54,
+            "largest_shard_ratio": 0.0108,
+            "requested_shard_count": 256,
+            "actual_shard_count": 256,
+            "average_shard_size": 19.53125,
+            "stored_bound_metadata_bytes": 4054054,
+            "stored_bound_metadata_bytes_per_doc": 810.8108,
+            "stored_cell_count": 256,
+            "stored_cell_target_size": 64,
+            "stored_cell_max_per_shard": 8,
+            "stored_cell_refinement_iterations": 3,
+            "stored_cell_metadata_bytes": 4055846,
+            "stored_cell_metadata_bytes_per_doc": 811.1692,
+            "largest_cell_size": 54,
+            "average_cell_size": 19.53125
           }
         },
         "bm25v_integrated_tail_0.00": {
@@ -2441,7 +3154,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 384.0,
-            "traversal_ms": 0.5180734963505529
+            "traversal_ms": 0.516297067127501
           }
         },
         "bm25v_integrated_tail_0.10": {
@@ -2470,7 +3183,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 384.0,
-            "traversal_ms": 0.5071254169160966
+            "traversal_ms": 0.4968263898626901
           }
         },
         "bm25v_integrated_tail_0.20": {
@@ -2495,11 +3208,11 @@
             "precision@10": 0.189,
             "precision@10_queries": 300
           },
-          "overlap_vs_exact_hybrid": 0.9839000000000001,
+          "overlap_vs_exact_hybrid": 0.9838333333333332,
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 384.0,
-            "traversal_ms": 0.5040560033618627
+            "traversal_ms": 0.4932202303219431
           }
         }
       }
@@ -2514,8 +3227,8 @@
       "documents": 5000,
       "queries": 43,
       "corpus_mode": "qrels_window",
-      "load_ms": 426.15749999822583,
-      "elapsed_ms": 18258.034041005885,
+      "load_ms": 288.7104580004234,
+      "elapsed_ms": 17334.74937500432,
       "variants": {
         "main_bm25s_lexical": {
           "queries": 43,
@@ -2591,7 +3304,7 @@
           "runtime": {
             "bm25_prefix_count": 204.65116279069767,
             "candidate_count": 333.2093023255814,
-            "elapsed_ms": 3.878628906149547,
+            "elapsed_ms": 3.605748047215626,
             "exact_covered": 1.0,
             "expansions": 1.930232558139535,
             "final_multiplier": 2.046511627906977,
@@ -2630,7 +3343,7 @@
             "active_shards": 10.69767441860465,
             "bm25_upper_source_bytes": 7125.0,
             "candidate_count": 1929.2093023255813,
-            "elapsed_ms": 1.0238099998258443,
+            "elapsed_ms": 0.920185093702965,
             "exact_covered": 1.0,
             "frontier_upper_bound": 0.7683948524532231,
             "inactive_opened_shards": 54.7906976744186,
@@ -2666,7 +3379,15 @@
             "actual_shard_count": 256,
             "average_shard_size": 19.53125,
             "stored_bound_metadata_bytes": 2734212,
-            "stored_bound_metadata_bytes_per_doc": 546.8424
+            "stored_bound_metadata_bytes_per_doc": 546.8424,
+            "stored_cell_count": 256,
+            "stored_cell_target_size": 64,
+            "stored_cell_max_per_shard": 8,
+            "stored_cell_refinement_iterations": 3,
+            "stored_cell_metadata_bytes": 2736004,
+            "stored_cell_metadata_bytes_per_doc": 547.2008,
+            "largest_cell_size": 51,
+            "average_cell_size": 19.53125
           }
         },
         "bm25v_field_term_stored_bound_frontier": {
@@ -2698,7 +3419,7 @@
             "bm25_upper_source_bytes": 2734212.0,
             "bm25_upper_sum": 68.15367943985669,
             "candidate_count": 4717.2558139534885,
-            "elapsed_ms": 6.856519394543368,
+            "elapsed_ms": 6.178918558573567,
             "exact_covered": 1.0,
             "frontier_upper_bound": 0.7616524302317466,
             "inactive_opened_shards": 198.7674418604651,
@@ -2735,7 +3456,94 @@
             "actual_shard_count": 256,
             "average_shard_size": 19.53125,
             "stored_bound_metadata_bytes": 2734212,
-            "stored_bound_metadata_bytes_per_doc": 546.8424
+            "stored_bound_metadata_bytes_per_doc": 546.8424,
+            "stored_cell_count": 256,
+            "stored_cell_target_size": 64,
+            "stored_cell_max_per_shard": 8,
+            "stored_cell_refinement_iterations": 3,
+            "stored_cell_metadata_bytes": 2736004,
+            "stored_cell_metadata_bytes_per_doc": 547.2008,
+            "largest_cell_size": 51,
+            "average_cell_size": 19.53125
+          }
+        },
+        "bm25v_field_term_stored_cell_frontier": {
+          "queries": 43,
+          "present_qrels": {
+            "ndcg@10": 0.6826469659162022,
+            "ndcg@10_queries": 43,
+            "map@100": 0.9211047999350431,
+            "map@100_queries": 43,
+            "recall@100": 0.8103586151156091,
+            "recall@100_queries": 43,
+            "precision@10": 0.983720930232558,
+            "precision@10_queries": 43
+          },
+          "full_qrels": {
+            "ndcg@10": 0.6826469659162022,
+            "ndcg@10_queries": 43,
+            "map@100": 0.9211047999350431,
+            "map@100_queries": 43,
+            "recall@100": 0.8103586151156091,
+            "recall@100_queries": 43,
+            "precision@10": 0.983720930232558,
+            "precision@10_queries": 43
+          },
+          "overlap_vs_exact_hybrid": 1.0,
+          "runtime": {
+            "active_cells": 10.69767441860465,
+            "active_opened_cells": 10.604651162790697,
+            "bm25_upper_source_bytes": 2736004.0,
+            "bm25_upper_sum": 68.15367943985669,
+            "candidate_count": 4717.2558139534885,
+            "elapsed_ms": 6.000162812280144,
+            "exact_covered": 1.0,
+            "frontier_upper_bound": 0.7616524302317466,
+            "inactive_opened_cells": 198.7674418604651,
+            "missing_exact_count": 0.0,
+            "opened_cells": 209.37209302325581,
+            "opened_shards": 209.37209302325581,
+            "rerank_rows": 4717.2558139534885,
+            "scored_rows": 4717.2558139534885,
+            "skipped_cells": 46.627906976744185,
+            "skipped_shards": 46.627906976744185,
+            "topk_threshold": 0.7761253339005368,
+            "upper_bound_rows": 0.0,
+            "vector_bound_work": 256.0,
+            "vector_upper_sum": 238.72052126340583,
+            "stop_reasons": {
+              "certified_topk": 43
+            }
+          },
+          "shard_directory": {
+            "selection_reason": "adaptive_sqrt_residual_family_size",
+            "effective_term_family_buckets": 128,
+            "kept_explicit_labels": 128,
+            "unique_candidate_labels": 3572,
+            "active_documents": 5000,
+            "total_shard_memberships": 5000,
+            "membership_duplication_ratio": 1.0,
+            "explicit_membership_ratio": 0.1426,
+            "family_bucket_count_used": 128,
+            "largest_family_bucket_size": 51,
+            "target_max_family_bucket_size": 70,
+            "family_entropy": 6.968828916240576,
+            "normalized_family_entropy": 0.995546988034368,
+            "largest_shard_size": 51,
+            "largest_shard_ratio": 0.0102,
+            "requested_shard_count": 256,
+            "actual_shard_count": 256,
+            "average_shard_size": 19.53125,
+            "stored_bound_metadata_bytes": 2734212,
+            "stored_bound_metadata_bytes_per_doc": 546.8424,
+            "stored_cell_count": 256,
+            "stored_cell_target_size": 64,
+            "stored_cell_max_per_shard": 8,
+            "stored_cell_refinement_iterations": 3,
+            "stored_cell_metadata_bytes": 2736004,
+            "stored_cell_metadata_bytes_per_doc": 547.2008,
+            "largest_cell_size": 51,
+            "average_cell_size": 19.53125
           }
         },
         "bm25v_integrated_tail_0.00": {
@@ -2764,7 +3572,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 370.95348837209303,
-            "traversal_ms": 0.74444955714361
+            "traversal_ms": 0.6849176519777799
           }
         },
         "bm25v_integrated_tail_0.10": {
@@ -2793,7 +3601,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 370.95348837209303,
-            "traversal_ms": 0.7434882545778745
+            "traversal_ms": 0.6945407445147244
           }
         },
         "bm25v_integrated_tail_0.20": {
@@ -2822,7 +3630,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 370.95348837209303,
-            "traversal_ms": 0.7652673947484081
+            "traversal_ms": 0.6958159075259382
           }
         }
       }
@@ -2837,8 +3645,8 @@
       "documents": 3633,
       "queries": 300,
       "corpus_mode": "full_corpus",
-      "load_ms": 332.0505419978872,
-      "elapsed_ms": 92801.19783300324,
+      "load_ms": 314.1939580091275,
+      "elapsed_ms": 93152.65975000511,
       "variants": {
         "main_bm25s_lexical": {
           "queries": 300,
@@ -2914,7 +3722,7 @@
           "runtime": {
             "bm25_prefix_count": 162.0,
             "candidate_count": 283.20666666666665,
-            "elapsed_ms": 2.6256383001843155,
+            "elapsed_ms": 2.437549597088946,
             "exact_covered": 1.0,
             "expansions": 1.5766666666666667,
             "final_multiplier": 1.62,
@@ -2953,7 +3761,7 @@
             "active_shards": 6.416666666666667,
             "bm25_upper_source_bytes": 7246.0,
             "candidate_count": 1739.0566666666666,
-            "elapsed_ms": 0.8450126063932354,
+            "elapsed_ms": 0.8087779569905251,
             "exact_covered": 1.0,
             "frontier_upper_bound": 0.7298511281341877,
             "inactive_opened_shards": 67.46,
@@ -2989,7 +3797,15 @@
             "actual_shard_count": 256,
             "average_shard_size": 14.19140625,
             "stored_bound_metadata_bytes": 6851559,
-            "stored_bound_metadata_bytes_per_doc": 1885.9232039636663
+            "stored_bound_metadata_bytes_per_doc": 1885.9232039636663,
+            "stored_cell_count": 256,
+            "stored_cell_target_size": 64,
+            "stored_cell_max_per_shard": 8,
+            "stored_cell_refinement_iterations": 3,
+            "stored_cell_metadata_bytes": 6853351,
+            "stored_cell_metadata_bytes_per_doc": 1886.4164602257088,
+            "largest_cell_size": 39,
+            "average_cell_size": 14.19140625
           }
         },
         "bm25v_field_term_stored_bound_frontier": {
@@ -3021,7 +3837,7 @@
             "bm25_upper_source_bytes": 6851559.0,
             "bm25_upper_sum": 42.47648374870861,
             "candidate_count": 3601.8033333333333,
-            "elapsed_ms": 6.092059973161668,
+            "elapsed_ms": 5.795547336310847,
             "exact_covered": 1.0,
             "frontier_upper_bound": 0.6696585554141423,
             "inactive_opened_shards": 234.18,
@@ -3058,7 +3874,94 @@
             "actual_shard_count": 256,
             "average_shard_size": 14.19140625,
             "stored_bound_metadata_bytes": 6851559,
-            "stored_bound_metadata_bytes_per_doc": 1885.9232039636663
+            "stored_bound_metadata_bytes_per_doc": 1885.9232039636663,
+            "stored_cell_count": 256,
+            "stored_cell_target_size": 64,
+            "stored_cell_max_per_shard": 8,
+            "stored_cell_refinement_iterations": 3,
+            "stored_cell_metadata_bytes": 6853351,
+            "stored_cell_metadata_bytes_per_doc": 1886.4164602257088,
+            "largest_cell_size": 39,
+            "average_cell_size": 14.19140625
+          }
+        },
+        "bm25v_field_term_stored_cell_frontier": {
+          "queries": 300,
+          "present_qrels": {
+            "ndcg@10": 0.3453115720321231,
+            "ndcg@10_queries": 300,
+            "map@100": 0.1730947817130232,
+            "map@100_queries": 300,
+            "recall@100": 0.3135138974241622,
+            "recall@100_queries": 300,
+            "precision@10": 0.24766666666666665,
+            "precision@10_queries": 300
+          },
+          "full_qrels": {
+            "ndcg@10": 0.3453115720321231,
+            "ndcg@10_queries": 300,
+            "map@100": 0.1730947817130232,
+            "map@100_queries": 300,
+            "recall@100": 0.3135138974241622,
+            "recall@100_queries": 300,
+            "precision@10": 0.24766666666666665,
+            "precision@10_queries": 300
+          },
+          "overlap_vs_exact_hybrid": 1.0,
+          "runtime": {
+            "active_cells": 6.416666666666667,
+            "active_opened_cells": 6.416666666666667,
+            "bm25_upper_source_bytes": 6853351.0,
+            "bm25_upper_sum": 42.47648374870861,
+            "candidate_count": 3601.8033333333333,
+            "elapsed_ms": 5.60076430682481,
+            "exact_covered": 1.0,
+            "frontier_upper_bound": 0.6696585554141423,
+            "inactive_opened_cells": 234.18,
+            "missing_exact_count": 0.0,
+            "opened_cells": 240.59666666666666,
+            "opened_shards": 240.59666666666666,
+            "rerank_rows": 3601.8033333333333,
+            "scored_rows": 3601.8033333333333,
+            "skipped_cells": 15.403333333333334,
+            "skipped_shards": 15.403333333333334,
+            "topk_threshold": 0.7324557050924642,
+            "upper_bound_rows": 0.0,
+            "vector_bound_work": 256.0,
+            "vector_upper_sum": 414.6543243850792,
+            "stop_reasons": {
+              "certified_topk": 300
+            }
+          },
+          "shard_directory": {
+            "selection_reason": "adaptive_sqrt_residual_family_size",
+            "effective_term_family_buckets": 128,
+            "kept_explicit_labels": 128,
+            "unique_candidate_labels": 3219,
+            "active_documents": 3633,
+            "total_shard_memberships": 3633,
+            "membership_duplication_ratio": 1.0,
+            "explicit_membership_ratio": 0.08560418387007983,
+            "family_bucket_count_used": 128,
+            "largest_family_bucket_size": 39,
+            "target_max_family_bucket_size": 60,
+            "family_entropy": 6.966024090845691,
+            "normalized_family_entropy": 0.9951462986922416,
+            "largest_shard_size": 39,
+            "largest_shard_ratio": 0.010734929810074319,
+            "requested_shard_count": 256,
+            "actual_shard_count": 256,
+            "average_shard_size": 14.19140625,
+            "stored_bound_metadata_bytes": 6851559,
+            "stored_bound_metadata_bytes_per_doc": 1885.9232039636663,
+            "stored_cell_count": 256,
+            "stored_cell_target_size": 64,
+            "stored_cell_max_per_shard": 8,
+            "stored_cell_refinement_iterations": 3,
+            "stored_cell_metadata_bytes": 6853351,
+            "stored_cell_metadata_bytes_per_doc": 1886.4164602257088,
+            "largest_cell_size": 39,
+            "average_cell_size": 14.19140625
           }
         },
         "bm25v_integrated_tail_0.00": {
@@ -3087,7 +3990,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 331.48,
-            "traversal_ms": 0.9209475029395738
+            "traversal_ms": 0.5139709424111061
           }
         },
         "bm25v_integrated_tail_0.10": {
@@ -3116,7 +4019,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 331.48,
-            "traversal_ms": 0.6317732335204104
+            "traversal_ms": 0.49807750930388767
           }
         },
         "bm25v_integrated_tail_0.20": {
@@ -3145,7 +4048,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 331.48,
-            "traversal_ms": 0.6169292901176959
+            "traversal_ms": 0.4850772224987547
           }
         }
       }
@@ -3160,8 +4063,8 @@
       "documents": 5000,
       "queries": 300,
       "corpus_mode": "qrels_window",
-      "load_ms": 1092.9000839969376,
-      "elapsed_ms": 105682.22783399688,
+      "load_ms": 289.8577090090839,
+      "elapsed_ms": 105815.45616700896,
       "variants": {
         "main_bm25s_lexical": {
           "queries": 300,
@@ -3237,7 +4140,7 @@
           "runtime": {
             "bm25_prefix_count": 274.0,
             "candidate_count": 491.88,
-            "elapsed_ms": 3.718773033178877,
+            "elapsed_ms": 3.4506355597113725,
             "exact_covered": 1.0,
             "expansions": 2.35,
             "final_multiplier": 2.74,
@@ -3276,7 +4179,7 @@
             "active_shards": 16.10333333333333,
             "bm25_upper_source_bytes": 7142.0,
             "candidate_count": 2122.326666666667,
-            "elapsed_ms": 1.0724872970604338,
+            "elapsed_ms": 1.0011057137550476,
             "exact_covered": 1.0,
             "frontier_upper_bound": 0.6708014256237476,
             "inactive_opened_shards": 44.056666666666665,
@@ -3312,7 +4215,15 @@
             "actual_shard_count": 256,
             "average_shard_size": 19.53125,
             "stored_bound_metadata_bytes": 4396963,
-            "stored_bound_metadata_bytes_per_doc": 879.3926
+            "stored_bound_metadata_bytes_per_doc": 879.3926,
+            "stored_cell_count": 257,
+            "stored_cell_target_size": 64,
+            "stored_cell_max_per_shard": 8,
+            "stored_cell_refinement_iterations": 3,
+            "stored_cell_metadata_bytes": 4405333,
+            "stored_cell_metadata_bytes_per_doc": 881.0666,
+            "largest_cell_size": 63,
+            "average_cell_size": 19.455252918287936
           }
         },
         "bm25v_field_term_stored_bound_frontier": {
@@ -3344,7 +4255,7 @@
             "bm25_upper_source_bytes": 4396963.0,
             "bm25_upper_sum": 74.88860774463518,
             "candidate_count": 4970.016666666666,
-            "elapsed_ms": 7.2217319496364025,
+            "elapsed_ms": 6.788301113507866,
             "exact_covered": 1.0,
             "frontier_upper_bound": 0.6427295971645042,
             "inactive_opened_shards": 231.63,
@@ -3382,10 +4293,18 @@
             "actual_shard_count": 256,
             "average_shard_size": 19.53125,
             "stored_bound_metadata_bytes": 4396963,
-            "stored_bound_metadata_bytes_per_doc": 879.3926
+            "stored_bound_metadata_bytes_per_doc": 879.3926,
+            "stored_cell_count": 257,
+            "stored_cell_target_size": 64,
+            "stored_cell_max_per_shard": 8,
+            "stored_cell_refinement_iterations": 3,
+            "stored_cell_metadata_bytes": 4405333,
+            "stored_cell_metadata_bytes_per_doc": 881.0666,
+            "largest_cell_size": 63,
+            "average_cell_size": 19.455252918287936
           }
         },
-        "bm25v_integrated_tail_0.00": {
+        "bm25v_field_term_stored_cell_frontier": {
           "queries": 300,
           "present_qrels": {
             "ndcg@10": 0.8386410506202533,
@@ -3407,14 +4326,65 @@
             "precision@10": 0.11833333333333333,
             "precision@10_queries": 300
           },
-          "overlap_vs_exact_hybrid": 0.9858666666666667,
+          "overlap_vs_exact_hybrid": 1.0,
           "runtime": {
-            "candidate_count": 500.0,
-            "entry_count": 382.93,
-            "traversal_ms": 0.5211332266723426
+            "active_cells": 16.223333333333333,
+            "active_opened_cells": 16.223333333333333,
+            "bm25_upper_source_bytes": 4405333.0,
+            "bm25_upper_sum": 75.17598112026087,
+            "candidate_count": 4970.016666666666,
+            "elapsed_ms": 6.602343859752485,
+            "exact_covered": 1.0,
+            "frontier_upper_bound": 0.6427295971645042,
+            "inactive_opened_cells": 232.51,
+            "missing_exact_count": 0.0,
+            "opened_cells": 248.73333333333332,
+            "opened_shards": 247.73333333333332,
+            "rerank_rows": 4970.016666666666,
+            "scored_rows": 4970.016666666666,
+            "skipped_cells": 8.266666666666667,
+            "skipped_shards": 8.266666666666667,
+            "topk_threshold": 0.6745327523991811,
+            "upper_bound_rows": 0.0,
+            "vector_bound_work": 257.0,
+            "vector_upper_sum": 285.7516203182644,
+            "stop_reasons": {
+              "frontier_exhausted": 16,
+              "certified_topk": 284
+            }
+          },
+          "shard_directory": {
+            "selection_reason": "adaptive_sqrt_residual_family_size",
+            "effective_term_family_buckets": 64,
+            "kept_explicit_labels": 192,
+            "unique_candidate_labels": 3011,
+            "active_documents": 5000,
+            "total_shard_memberships": 5000,
+            "membership_duplication_ratio": 1.0,
+            "explicit_membership_ratio": 0.3876,
+            "family_bucket_count_used": 64,
+            "largest_family_bucket_size": 67,
+            "target_max_family_bucket_size": 70,
+            "family_entropy": 5.983016515577162,
+            "normalized_family_entropy": 0.9971694192628604,
+            "largest_shard_size": 67,
+            "largest_shard_ratio": 0.0134,
+            "requested_shard_count": 256,
+            "actual_shard_count": 256,
+            "average_shard_size": 19.53125,
+            "stored_bound_metadata_bytes": 4396963,
+            "stored_bound_metadata_bytes_per_doc": 879.3926,
+            "stored_cell_count": 257,
+            "stored_cell_target_size": 64,
+            "stored_cell_max_per_shard": 8,
+            "stored_cell_refinement_iterations": 3,
+            "stored_cell_metadata_bytes": 4405333,
+            "stored_cell_metadata_bytes_per_doc": 881.0666,
+            "largest_cell_size": 63,
+            "average_cell_size": 19.455252918287936
           }
         },
-        "bm25v_integrated_tail_0.10": {
+        "bm25v_integrated_tail_0.00": {
           "queries": 300,
           "present_qrels": {
             "ndcg@10": 0.8386410506202533,
@@ -3440,7 +4410,36 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 382.93,
-            "traversal_ms": 0.5033984103162462
+            "traversal_ms": 0.5018914064082006
+          }
+        },
+        "bm25v_integrated_tail_0.10": {
+          "queries": 300,
+          "present_qrels": {
+            "ndcg@10": 0.8386410506202533,
+            "ndcg@10_queries": 300,
+            "map@100": 0.7999415482811443,
+            "map@100_queries": 300,
+            "recall@100": 1.0,
+            "recall@100_queries": 300,
+            "precision@10": 0.11833333333333333,
+            "precision@10_queries": 300
+          },
+          "full_qrels": {
+            "ndcg@10": 0.8386410506202533,
+            "ndcg@10_queries": 300,
+            "map@100": 0.7999415482811443,
+            "map@100_queries": 300,
+            "recall@100": 1.0,
+            "recall@100_queries": 300,
+            "precision@10": 0.11833333333333333,
+            "precision@10_queries": 300
+          },
+          "overlap_vs_exact_hybrid": 0.9859333333333332,
+          "runtime": {
+            "candidate_count": 500.0,
+            "entry_count": 382.93,
+            "traversal_ms": 0.4771901602604582
           }
         },
         "bm25v_integrated_tail_0.20": {
@@ -3465,11 +4464,11 @@
             "precision@10": 0.11833333333333333,
             "precision@10_queries": 300
           },
-          "overlap_vs_exact_hybrid": 0.986,
+          "overlap_vs_exact_hybrid": 0.9860333333333333,
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 382.93,
-            "traversal_ms": 0.5014840164221823
+            "traversal_ms": 0.4940161364114222
           }
         }
       }
@@ -3484,8 +4483,8 @@
       "documents": 5000,
       "queries": 300,
       "corpus_mode": "qrels_window",
-      "load_ms": 1077.943416996277,
-      "elapsed_ms": 60547.02520799765,
+      "load_ms": 1135.3872920008143,
+      "elapsed_ms": 61437.81350000063,
       "variants": {
         "main_bm25s_lexical": {
           "queries": 300,
@@ -3561,7 +4560,7 @@
           "runtime": {
             "bm25_prefix_count": 239.0,
             "candidate_count": 420.95666666666665,
-            "elapsed_ms": 4.065629886899842,
+            "elapsed_ms": 3.812359876804597,
             "exact_covered": 1.0,
             "expansions": 2.1866666666666665,
             "final_multiplier": 2.39,
@@ -3600,7 +4599,7 @@
             "active_shards": 16.69,
             "bm25_upper_source_bytes": 7035.0,
             "candidate_count": 2112.88,
-            "elapsed_ms": 1.0613762634360075,
+            "elapsed_ms": 0.988572486336731,
             "exact_covered": 1.0,
             "frontier_upper_bound": 0.611274492158772,
             "inactive_opened_shards": 58.71666666666667,
@@ -3636,7 +4635,15 @@
             "actual_shard_count": 256,
             "average_shard_size": 19.53125,
             "stored_bound_metadata_bytes": 927042,
-            "stored_bound_metadata_bytes_per_doc": 185.4084
+            "stored_bound_metadata_bytes_per_doc": 185.4084,
+            "stored_cell_count": 256,
+            "stored_cell_target_size": 64,
+            "stored_cell_max_per_shard": 8,
+            "stored_cell_refinement_iterations": 3,
+            "stored_cell_metadata_bytes": 928834,
+            "stored_cell_metadata_bytes_per_doc": 185.7668,
+            "largest_cell_size": 53,
+            "average_cell_size": 19.53125
           }
         },
         "bm25v_field_term_stored_bound_frontier": {
@@ -3668,7 +4675,7 @@
             "bm25_upper_source_bytes": 927042.0,
             "bm25_upper_sum": 73.45653370865233,
             "candidate_count": 4965.346666666666,
-            "elapsed_ms": 6.616039189296619,
+            "elapsed_ms": 6.379018889905031,
             "exact_covered": 1.0,
             "frontier_upper_bound": 0.5953609222744635,
             "inactive_opened_shards": 230.12666666666667,
@@ -3706,7 +4713,95 @@
             "actual_shard_count": 256,
             "average_shard_size": 19.53125,
             "stored_bound_metadata_bytes": 927042,
-            "stored_bound_metadata_bytes_per_doc": 185.4084
+            "stored_bound_metadata_bytes_per_doc": 185.4084,
+            "stored_cell_count": 256,
+            "stored_cell_target_size": 64,
+            "stored_cell_max_per_shard": 8,
+            "stored_cell_refinement_iterations": 3,
+            "stored_cell_metadata_bytes": 928834,
+            "stored_cell_metadata_bytes_per_doc": 185.7668,
+            "largest_cell_size": 53,
+            "average_cell_size": 19.53125
+          }
+        },
+        "bm25v_field_term_stored_cell_frontier": {
+          "queries": 300,
+          "present_qrels": {
+            "ndcg@10": 0.963264233366964,
+            "ndcg@10_queries": 300,
+            "map@100": 0.9513603759589141,
+            "map@100_queries": 300,
+            "recall@100": 0.9999415204678364,
+            "recall@100_queries": 300,
+            "precision@10": 0.21433333333333332,
+            "precision@10_queries": 300
+          },
+          "full_qrels": {
+            "ndcg@10": 0.963264233366964,
+            "ndcg@10_queries": 300,
+            "map@100": 0.9513603759589141,
+            "map@100_queries": 300,
+            "recall@100": 0.9999415204678364,
+            "recall@100_queries": 300,
+            "precision@10": 0.21433333333333332,
+            "precision@10_queries": 300
+          },
+          "overlap_vs_exact_hybrid": 1.0,
+          "runtime": {
+            "active_cells": 16.69,
+            "active_opened_cells": 16.69,
+            "bm25_upper_source_bytes": 928834.0,
+            "bm25_upper_sum": 73.45653370865233,
+            "candidate_count": 4965.346666666666,
+            "elapsed_ms": 6.217284463248991,
+            "exact_covered": 1.0,
+            "frontier_upper_bound": 0.5953609222744635,
+            "inactive_opened_cells": 230.12666666666667,
+            "missing_exact_count": 0.0,
+            "opened_cells": 246.81666666666666,
+            "opened_shards": 246.81666666666666,
+            "rerank_rows": 4965.346666666666,
+            "scored_rows": 4965.346666666666,
+            "skipped_cells": 9.183333333333334,
+            "skipped_shards": 9.183333333333334,
+            "topk_threshold": 0.6132278499824512,
+            "upper_bound_rows": 0.0,
+            "vector_bound_work": 256.0,
+            "vector_upper_sum": 266.177460891957,
+            "stop_reasons": {
+              "certified_topk": 299,
+              "frontier_exhausted": 1
+            }
+          },
+          "shard_directory": {
+            "selection_reason": "adaptive_sqrt_residual_family_size",
+            "effective_term_family_buckets": 128,
+            "kept_explicit_labels": 128,
+            "unique_candidate_labels": 3726,
+            "active_documents": 5000,
+            "total_shard_memberships": 5000,
+            "membership_duplication_ratio": 1.0,
+            "explicit_membership_ratio": 0.1092,
+            "family_bucket_count_used": 128,
+            "largest_family_bucket_size": 53,
+            "target_max_family_bucket_size": 70,
+            "family_entropy": 6.9735194366677025,
+            "normalized_family_entropy": 0.9962170623811003,
+            "largest_shard_size": 53,
+            "largest_shard_ratio": 0.0106,
+            "requested_shard_count": 256,
+            "actual_shard_count": 256,
+            "average_shard_size": 19.53125,
+            "stored_bound_metadata_bytes": 927042,
+            "stored_bound_metadata_bytes_per_doc": 185.4084,
+            "stored_cell_count": 256,
+            "stored_cell_target_size": 64,
+            "stored_cell_max_per_shard": 8,
+            "stored_cell_refinement_iterations": 3,
+            "stored_cell_metadata_bytes": 928834,
+            "stored_cell_metadata_bytes_per_doc": 185.7668,
+            "largest_cell_size": 53,
+            "average_cell_size": 19.53125
           }
         },
         "bm25v_integrated_tail_0.00": {
@@ -3735,7 +4830,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 383.99,
-            "traversal_ms": 0.5864462335982049
+            "traversal_ms": 0.5692494768300094
           }
         },
         "bm25v_integrated_tail_0.10": {
@@ -3764,7 +4859,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 383.99,
-            "traversal_ms": 0.5727826503668135
+            "traversal_ms": 0.5483862598096797
           }
         },
         "bm25v_integrated_tail_0.20": {
@@ -3793,7 +4888,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 383.99,
-            "traversal_ms": 0.5676988698057054
+            "traversal_ms": 0.5404708659140548
           }
         }
       }
@@ -3808,8 +4903,8 @@
       "documents": 5000,
       "queries": 300,
       "corpus_mode": "qrels_window",
-      "load_ms": 403.23029199498706,
-      "elapsed_ms": 143827.4403749965,
+      "load_ms": 376.7710829997668,
+      "elapsed_ms": 144658.02775000338,
       "variants": {
         "main_bm25s_lexical": {
           "queries": 300,
@@ -3885,7 +4980,7 @@
           "runtime": {
             "bm25_prefix_count": 203.0,
             "candidate_count": 340.78333333333336,
-            "elapsed_ms": 3.786258583519763,
+            "elapsed_ms": 3.375490429752972,
             "exact_covered": 1.0,
             "expansions": 2.0,
             "final_multiplier": 2.03,
@@ -3924,7 +5019,7 @@
             "active_shards": 18.153333333333332,
             "bm25_upper_source_bytes": 7410.0,
             "candidate_count": 2432.2733333333335,
-            "elapsed_ms": 1.1422954133983392,
+            "elapsed_ms": 1.0163436365837697,
             "exact_covered": 1.0,
             "frontier_upper_bound": 0.8962596394224556,
             "inactive_opened_shards": 62.25333333333333,
@@ -3960,7 +5055,15 @@
             "actual_shard_count": 256,
             "average_shard_size": 19.53125,
             "stored_bound_metadata_bytes": 7479082,
-            "stored_bound_metadata_bytes_per_doc": 1495.8164
+            "stored_bound_metadata_bytes_per_doc": 1495.8164,
+            "stored_cell_count": 256,
+            "stored_cell_target_size": 64,
+            "stored_cell_max_per_shard": 8,
+            "stored_cell_refinement_iterations": 3,
+            "stored_cell_metadata_bytes": 7480874,
+            "stored_cell_metadata_bytes_per_doc": 1496.1748,
+            "largest_cell_size": 59,
+            "average_cell_size": 19.53125
           }
         },
         "bm25v_field_term_stored_bound_frontier": {
@@ -3992,7 +5095,7 @@
             "bm25_upper_source_bytes": 7479082.0,
             "bm25_upper_sum": 119.99307828018172,
             "candidate_count": 4994.36,
-            "elapsed_ms": 7.488326669990784,
+            "elapsed_ms": 7.0250349802760566,
             "exact_covered": 1.0,
             "frontier_upper_bound": 0.9061437194063673,
             "inactive_opened_shards": 235.09666666666666,
@@ -4030,7 +5133,95 @@
             "actual_shard_count": 256,
             "average_shard_size": 19.53125,
             "stored_bound_metadata_bytes": 7479082,
-            "stored_bound_metadata_bytes_per_doc": 1495.8164
+            "stored_bound_metadata_bytes_per_doc": 1495.8164,
+            "stored_cell_count": 256,
+            "stored_cell_target_size": 64,
+            "stored_cell_max_per_shard": 8,
+            "stored_cell_refinement_iterations": 3,
+            "stored_cell_metadata_bytes": 7480874,
+            "stored_cell_metadata_bytes_per_doc": 1496.1748,
+            "largest_cell_size": 59,
+            "average_cell_size": 19.53125
+          }
+        },
+        "bm25v_field_term_stored_cell_frontier": {
+          "queries": 300,
+          "present_qrels": {
+            "ndcg@10": 0.2916015183169626,
+            "ndcg@10_queries": 300,
+            "map@100": 0.21628690625805358,
+            "map@100_queries": 300,
+            "recall@100": 0.5370555555555556,
+            "recall@100_queries": 300,
+            "precision@10": 0.14766666666666667,
+            "precision@10_queries": 300
+          },
+          "full_qrels": {
+            "ndcg@10": 0.2916015183169626,
+            "ndcg@10_queries": 300,
+            "map@100": 0.21628690625805358,
+            "map@100_queries": 300,
+            "recall@100": 0.5370555555555556,
+            "recall@100_queries": 300,
+            "precision@10": 0.14766666666666667,
+            "precision@10_queries": 300
+          },
+          "overlap_vs_exact_hybrid": 1.0,
+          "runtime": {
+            "active_cells": 18.153333333333332,
+            "active_opened_cells": 18.153333333333332,
+            "bm25_upper_source_bytes": 7480874.0,
+            "bm25_upper_sum": 119.99307828018172,
+            "candidate_count": 4994.36,
+            "elapsed_ms": 6.7649561108555645,
+            "exact_covered": 1.0,
+            "frontier_upper_bound": 0.9061437194063673,
+            "inactive_opened_cells": 235.09666666666666,
+            "missing_exact_count": 0.0,
+            "opened_cells": 253.25,
+            "opened_shards": 253.25,
+            "rerank_rows": 4994.36,
+            "scored_rows": 4994.36,
+            "skipped_cells": 2.75,
+            "skipped_shards": 2.75,
+            "topk_threshold": 0.8994065619604228,
+            "upper_bound_rows": 0.0,
+            "vector_bound_work": 256.0,
+            "vector_upper_sum": 380.98614147288157,
+            "stop_reasons": {
+              "certified_topk": 211,
+              "frontier_exhausted": 89
+            }
+          },
+          "shard_directory": {
+            "selection_reason": "adaptive_sqrt_residual_family_size",
+            "effective_term_family_buckets": 128,
+            "kept_explicit_labels": 128,
+            "unique_candidate_labels": 4459,
+            "active_documents": 5000,
+            "total_shard_memberships": 5000,
+            "membership_duplication_ratio": 1.0,
+            "explicit_membership_ratio": 0.068,
+            "family_bucket_count_used": 128,
+            "largest_family_bucket_size": 59,
+            "target_max_family_bucket_size": 70,
+            "family_entropy": 6.97925591756887,
+            "normalized_family_entropy": 0.9970365596526957,
+            "largest_shard_size": 59,
+            "largest_shard_ratio": 0.0118,
+            "requested_shard_count": 256,
+            "actual_shard_count": 256,
+            "average_shard_size": 19.53125,
+            "stored_bound_metadata_bytes": 7479082,
+            "stored_bound_metadata_bytes_per_doc": 1495.8164,
+            "stored_cell_count": 256,
+            "stored_cell_target_size": 64,
+            "stored_cell_max_per_shard": 8,
+            "stored_cell_refinement_iterations": 3,
+            "stored_cell_metadata_bytes": 7480874,
+            "stored_cell_metadata_bytes_per_doc": 1496.1748,
+            "largest_cell_size": 59,
+            "average_cell_size": 19.53125
           }
         },
         "bm25v_integrated_tail_0.00": {
@@ -4059,7 +5250,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 383.4533333333333,
-            "traversal_ms": 0.531599476186481
+            "traversal_ms": 0.5044199967232998
           }
         },
         "bm25v_integrated_tail_0.10": {
@@ -4088,7 +5279,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 383.4533333333333,
-            "traversal_ms": 0.5283165296229223
+            "traversal_ms": 0.5159616704137685
           }
         },
         "bm25v_integrated_tail_0.20": {
@@ -4117,7 +5308,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 383.4533333333333,
-            "traversal_ms": 0.5255143063065285
+            "traversal_ms": 0.5165571868807698
           }
         }
       }
@@ -4132,8 +5323,8 @@
       "documents": 5000,
       "queries": 300,
       "corpus_mode": "qrels_window",
-      "load_ms": 391.7597499967087,
-      "elapsed_ms": 166996.5579999989,
+      "load_ms": 378.5217920085415,
+      "elapsed_ms": 168899.38724999956,
       "variants": {
         "main_bm25s_lexical": {
           "queries": 300,
@@ -4209,7 +5400,7 @@
           "runtime": {
             "bm25_prefix_count": 213.33333333333334,
             "candidate_count": 368.18333333333334,
-            "elapsed_ms": 3.6399595763456696,
+            "elapsed_ms": 3.5776223196201804,
             "exact_covered": 1.0,
             "expansions": 2.0633333333333335,
             "final_multiplier": 2.1333333333333333,
@@ -4248,7 +5439,7 @@
             "active_shards": 22.386666666666667,
             "bm25_upper_source_bytes": 7213.0,
             "candidate_count": 2511.88,
-            "elapsed_ms": 1.1153123698022682,
+            "elapsed_ms": 1.1009894296876155,
             "exact_covered": 1.0,
             "frontier_upper_bound": 0.8362550473260485,
             "inactive_opened_shards": 59.20666666666666,
@@ -4284,7 +5475,15 @@
             "actual_shard_count": 256,
             "average_shard_size": 19.53125,
             "stored_bound_metadata_bytes": 8778008,
-            "stored_bound_metadata_bytes_per_doc": 1755.6016
+            "stored_bound_metadata_bytes_per_doc": 1755.6016,
+            "stored_cell_count": 256,
+            "stored_cell_target_size": 64,
+            "stored_cell_max_per_shard": 8,
+            "stored_cell_refinement_iterations": 3,
+            "stored_cell_metadata_bytes": 8779800,
+            "stored_cell_metadata_bytes_per_doc": 1755.96,
+            "largest_cell_size": 53,
+            "average_cell_size": 19.53125
           }
         },
         "bm25v_field_term_stored_bound_frontier": {
@@ -4316,7 +5515,7 @@
             "bm25_upper_source_bytes": 8778008.0,
             "bm25_upper_sum": 112.7717379361312,
             "candidate_count": 4984.166666666667,
-            "elapsed_ms": 7.83776973708882,
+            "elapsed_ms": 7.679291396731666,
             "exact_covered": 1.0,
             "frontier_upper_bound": 0.8308105114006227,
             "inactive_opened_shards": 225.71666666666667,
@@ -4354,7 +5553,95 @@
             "actual_shard_count": 256,
             "average_shard_size": 19.53125,
             "stored_bound_metadata_bytes": 8778008,
-            "stored_bound_metadata_bytes_per_doc": 1755.6016
+            "stored_bound_metadata_bytes_per_doc": 1755.6016,
+            "stored_cell_count": 256,
+            "stored_cell_target_size": 64,
+            "stored_cell_max_per_shard": 8,
+            "stored_cell_refinement_iterations": 3,
+            "stored_cell_metadata_bytes": 8779800,
+            "stored_cell_metadata_bytes_per_doc": 1755.96,
+            "largest_cell_size": 53,
+            "average_cell_size": 19.53125
+          }
+        },
+        "bm25v_field_term_stored_cell_frontier": {
+          "queries": 300,
+          "present_qrels": {
+            "ndcg@10": 0.6887420777235118,
+            "ndcg@10_queries": 300,
+            "map@100": 0.6451496232308503,
+            "map@100_queries": 300,
+            "recall@100": 0.9516666666666667,
+            "recall@100_queries": 300,
+            "precision@10": 0.09300000000000001,
+            "precision@10_queries": 300
+          },
+          "full_qrels": {
+            "ndcg@10": 0.6887420777235118,
+            "ndcg@10_queries": 300,
+            "map@100": 0.6451496232308503,
+            "map@100_queries": 300,
+            "recall@100": 0.9516666666666667,
+            "recall@100_queries": 300,
+            "precision@10": 0.09300000000000001,
+            "precision@10_queries": 300
+          },
+          "overlap_vs_exact_hybrid": 1.0,
+          "runtime": {
+            "active_cells": 22.386666666666667,
+            "active_opened_cells": 22.386666666666667,
+            "bm25_upper_source_bytes": 8779800.0,
+            "bm25_upper_sum": 112.7717379361312,
+            "candidate_count": 4984.166666666667,
+            "elapsed_ms": 7.410763579925212,
+            "exact_covered": 1.0,
+            "frontier_upper_bound": 0.8308105114006227,
+            "inactive_opened_cells": 225.71666666666667,
+            "missing_exact_count": 0.0,
+            "opened_cells": 248.10333333333332,
+            "opened_shards": 248.10333333333332,
+            "rerank_rows": 4984.166666666667,
+            "scored_rows": 4984.166666666667,
+            "skipped_cells": 7.8966666666666665,
+            "skipped_shards": 7.8966666666666665,
+            "topk_threshold": 0.8389108069403817,
+            "upper_bound_rows": 0.0,
+            "vector_bound_work": 256.0,
+            "vector_upper_sum": 343.4706290983371,
+            "stop_reasons": {
+              "frontier_exhausted": 23,
+              "certified_topk": 277
+            }
+          },
+          "shard_directory": {
+            "selection_reason": "adaptive_sqrt_residual_family_size",
+            "effective_term_family_buckets": 128,
+            "kept_explicit_labels": 128,
+            "unique_candidate_labels": 4669,
+            "active_documents": 5000,
+            "total_shard_memberships": 5000,
+            "membership_duplication_ratio": 1.0,
+            "explicit_membership_ratio": 0.0552,
+            "family_bucket_count_used": 128,
+            "largest_family_bucket_size": 53,
+            "target_max_family_bucket_size": 70,
+            "family_entropy": 6.976561086066264,
+            "normalized_family_entropy": 0.996651583723752,
+            "largest_shard_size": 53,
+            "largest_shard_ratio": 0.0106,
+            "requested_shard_count": 256,
+            "actual_shard_count": 256,
+            "average_shard_size": 19.53125,
+            "stored_bound_metadata_bytes": 8778008,
+            "stored_bound_metadata_bytes_per_doc": 1755.6016,
+            "stored_cell_count": 256,
+            "stored_cell_target_size": 64,
+            "stored_cell_max_per_shard": 8,
+            "stored_cell_refinement_iterations": 3,
+            "stored_cell_metadata_bytes": 8779800,
+            "stored_cell_metadata_bytes_per_doc": 1755.96,
+            "largest_cell_size": 53,
+            "average_cell_size": 19.53125
           }
         },
         "bm25v_integrated_tail_0.00": {
@@ -4379,11 +5666,11 @@
             "precision@10": 0.09300000000000001,
             "precision@10_queries": 300
           },
-          "overlap_vs_exact_hybrid": 0.9977,
+          "overlap_vs_exact_hybrid": 0.9977333333333334,
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 383.7866666666667,
-            "traversal_ms": 0.5140275001273645
+            "traversal_ms": 0.5101919638400432
           }
         },
         "bm25v_integrated_tail_0.10": {
@@ -4412,7 +5699,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 383.7866666666667,
-            "traversal_ms": 0.5275068363213601
+            "traversal_ms": 0.5181219900259748
           }
         },
         "bm25v_integrated_tail_0.20": {
@@ -4441,7 +5728,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 383.7866666666667,
-            "traversal_ms": 0.5122139032755513
+            "traversal_ms": 0.5178673899596712
           }
         }
       }
@@ -4456,8 +5743,8 @@
       "documents": 5000,
       "queries": 50,
       "corpus_mode": "qrels_window",
-      "load_ms": 714.5892500120681,
-      "elapsed_ms": 40042.60312500992,
+      "load_ms": 739.2723749944707,
+      "elapsed_ms": 41413.557208987186,
       "variants": {
         "main_bm25s_lexical": {
           "queries": 50,
@@ -4533,7 +5820,7 @@
           "runtime": {
             "bm25_prefix_count": 196.0,
             "candidate_count": 319.62,
-            "elapsed_ms": 3.661232499871403,
+            "elapsed_ms": 3.517856639518868,
             "exact_covered": 1.0,
             "expansions": 1.94,
             "final_multiplier": 1.96,
@@ -4572,7 +5859,7 @@
             "active_shards": 20.62,
             "bm25_upper_source_bytes": 7526.0,
             "candidate_count": 2331.78,
-            "elapsed_ms": 1.048753461218439,
+            "elapsed_ms": 1.0371392412343994,
             "exact_covered": 1.0,
             "frontier_upper_bound": 1.1144808474003625,
             "inactive_opened_shards": 60.02,
@@ -4608,7 +5895,15 @@
             "actual_shard_count": 256,
             "average_shard_size": 19.53125,
             "stored_bound_metadata_bytes": 7898229,
-            "stored_bound_metadata_bytes_per_doc": 1579.6458
+            "stored_bound_metadata_bytes_per_doc": 1579.6458,
+            "stored_cell_count": 256,
+            "stored_cell_target_size": 64,
+            "stored_cell_max_per_shard": 8,
+            "stored_cell_refinement_iterations": 3,
+            "stored_cell_metadata_bytes": 7900021,
+            "stored_cell_metadata_bytes_per_doc": 1580.0042,
+            "largest_cell_size": 53,
+            "average_cell_size": 19.53125
           }
         },
         "bm25v_field_term_stored_bound_frontier": {
@@ -4640,7 +5935,7 @@
             "bm25_upper_source_bytes": 7898229.0,
             "bm25_upper_sum": 183.66198706020322,
             "candidate_count": 4987.3,
-            "elapsed_ms": 7.924590780166909,
+            "elapsed_ms": 7.877462500764523,
             "exact_covered": 1.0,
             "frontier_upper_bound": 1.120649160909431,
             "inactive_opened_shards": 231.4,
@@ -4678,7 +5973,95 @@
             "actual_shard_count": 256,
             "average_shard_size": 19.53125,
             "stored_bound_metadata_bytes": 7898229,
-            "stored_bound_metadata_bytes_per_doc": 1579.6458
+            "stored_bound_metadata_bytes_per_doc": 1579.6458,
+            "stored_cell_count": 256,
+            "stored_cell_target_size": 64,
+            "stored_cell_max_per_shard": 8,
+            "stored_cell_refinement_iterations": 3,
+            "stored_cell_metadata_bytes": 7900021,
+            "stored_cell_metadata_bytes_per_doc": 1580.0042,
+            "largest_cell_size": 53,
+            "average_cell_size": 19.53125
+          }
+        },
+        "bm25v_field_term_stored_cell_frontier": {
+          "queries": 50,
+          "present_qrels": {
+            "ndcg@10": 0.7606863752566495,
+            "ndcg@10_queries": 50,
+            "map@100": 0.48381640427300304,
+            "map@100_queries": 50,
+            "recall@100": 0.4208689909562092,
+            "recall@100_queries": 50,
+            "precision@10": 0.84,
+            "precision@10_queries": 50
+          },
+          "full_qrels": {
+            "ndcg@10": 0.7570949297653472,
+            "ndcg@10_queries": 50,
+            "map@100": 0.45251899705027654,
+            "map@100_queries": 50,
+            "recall@100": 0.12037797146485466,
+            "recall@100_queries": 50,
+            "precision@10": 0.84,
+            "precision@10_queries": 50
+          },
+          "overlap_vs_exact_hybrid": 1.0,
+          "runtime": {
+            "active_cells": 20.62,
+            "active_opened_cells": 20.62,
+            "bm25_upper_source_bytes": 7900021.0,
+            "bm25_upper_sum": 183.66198706020322,
+            "candidate_count": 4987.3,
+            "elapsed_ms": 7.5683909200597554,
+            "exact_covered": 1.0,
+            "frontier_upper_bound": 1.120649160909431,
+            "inactive_opened_cells": 231.4,
+            "missing_exact_count": 0.0,
+            "opened_cells": 252.02,
+            "opened_shards": 252.02,
+            "rerank_rows": 4987.3,
+            "scored_rows": 4987.3,
+            "skipped_cells": 3.98,
+            "skipped_shards": 3.98,
+            "topk_threshold": 1.1181343350342008,
+            "upper_bound_rows": 0.0,
+            "vector_bound_work": 256.0,
+            "vector_upper_sum": 353.019843654704,
+            "stop_reasons": {
+              "frontier_exhausted": 21,
+              "certified_topk": 29
+            }
+          },
+          "shard_directory": {
+            "selection_reason": "adaptive_sqrt_residual_family_size",
+            "effective_term_family_buckets": 128,
+            "kept_explicit_labels": 128,
+            "unique_candidate_labels": 4132,
+            "active_documents": 5000,
+            "total_shard_memberships": 5000,
+            "membership_duplication_ratio": 1.0,
+            "explicit_membership_ratio": 0.0882,
+            "family_bucket_count_used": 128,
+            "largest_family_bucket_size": 53,
+            "target_max_family_bucket_size": 70,
+            "family_entropy": 6.975244606668152,
+            "normalized_family_entropy": 0.9964635152383075,
+            "largest_shard_size": 53,
+            "largest_shard_ratio": 0.0106,
+            "requested_shard_count": 256,
+            "actual_shard_count": 256,
+            "average_shard_size": 19.53125,
+            "stored_bound_metadata_bytes": 7898229,
+            "stored_bound_metadata_bytes_per_doc": 1579.6458,
+            "stored_cell_count": 256,
+            "stored_cell_target_size": 64,
+            "stored_cell_max_per_shard": 8,
+            "stored_cell_refinement_iterations": 3,
+            "stored_cell_metadata_bytes": 7900021,
+            "stored_cell_metadata_bytes_per_doc": 1580.0042,
+            "largest_cell_size": 53,
+            "average_cell_size": 19.53125
           }
         },
         "bm25v_integrated_tail_0.00": {
@@ -4707,7 +6090,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 379.96,
-            "traversal_ms": 0.5256849798024632
+            "traversal_ms": 0.5329650599742308
           }
         },
         "bm25v_integrated_tail_0.10": {
@@ -4736,7 +6119,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 379.96,
-            "traversal_ms": 0.5240175008657388
+            "traversal_ms": 0.5306733382167295
           }
         },
         "bm25v_integrated_tail_0.20": {
@@ -4765,7 +6148,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 379.96,
-            "traversal_ms": 0.5002932797651738
+            "traversal_ms": 0.530945859500207
           }
         }
       }
@@ -4780,8 +6163,8 @@
       "documents": 5000,
       "queries": 49,
       "corpus_mode": "qrels_window",
-      "load_ms": 495.33912500191946,
-      "elapsed_ms": 49268.190415998106,
+      "load_ms": 492.3163749917876,
+      "elapsed_ms": 50437.721249996684,
       "variants": {
         "main_bm25s_lexical": {
           "queries": 49,
@@ -4857,7 +6240,7 @@
           "runtime": {
             "bm25_prefix_count": 216.3265306122449,
             "candidate_count": 355.3469387755102,
-            "elapsed_ms": 3.8577746124748065,
+            "elapsed_ms": 3.8481267957297174,
             "exact_covered": 1.0,
             "expansions": 2.061224489795918,
             "final_multiplier": 2.163265306122449,
@@ -4896,7 +6279,7 @@
             "active_shards": 13.285714285714286,
             "bm25_upper_source_bytes": 7373.0,
             "candidate_count": 1432.0816326530612,
-            "elapsed_ms": 0.9550757344446278,
+            "elapsed_ms": 1.0014149792164526,
             "exact_covered": 1.0,
             "frontier_upper_bound": 0.6833900683932327,
             "inactive_opened_shards": 44.93877551020408,
@@ -4932,7 +6315,15 @@
             "actual_shard_count": 256,
             "average_shard_size": 19.53125,
             "stored_bound_metadata_bytes": 9554176,
-            "stored_bound_metadata_bytes_per_doc": 1910.8352
+            "stored_bound_metadata_bytes_per_doc": 1910.8352,
+            "stored_cell_count": 256,
+            "stored_cell_target_size": 64,
+            "stored_cell_max_per_shard": 8,
+            "stored_cell_refinement_iterations": 3,
+            "stored_cell_metadata_bytes": 9555968,
+            "stored_cell_metadata_bytes_per_doc": 1911.1936,
+            "largest_cell_size": 49,
+            "average_cell_size": 19.53125
           }
         },
         "bm25v_field_term_stored_bound_frontier": {
@@ -4964,7 +6355,7 @@
             "bm25_upper_source_bytes": 9554176.0,
             "bm25_upper_sum": 62.02857948343257,
             "candidate_count": 4982.469387755102,
-            "elapsed_ms": 7.163673489620643,
+            "elapsed_ms": 7.320976285121347,
             "exact_covered": 1.0,
             "frontier_upper_bound": 0.9261883798017316,
             "inactive_opened_shards": 240.59183673469389,
@@ -5002,7 +6393,95 @@
             "actual_shard_count": 256,
             "average_shard_size": 19.53125,
             "stored_bound_metadata_bytes": 9554176,
-            "stored_bound_metadata_bytes_per_doc": 1910.8352
+            "stored_bound_metadata_bytes_per_doc": 1910.8352,
+            "stored_cell_count": 256,
+            "stored_cell_target_size": 64,
+            "stored_cell_max_per_shard": 8,
+            "stored_cell_refinement_iterations": 3,
+            "stored_cell_metadata_bytes": 9555968,
+            "stored_cell_metadata_bytes_per_doc": 1911.1936,
+            "largest_cell_size": 49,
+            "average_cell_size": 19.53125
+          }
+        },
+        "bm25v_field_term_stored_cell_frontier": {
+          "queries": 49,
+          "present_qrels": {
+            "ndcg@10": 0.8564038531327646,
+            "ndcg@10_queries": 49,
+            "map@100": 0.8446054047004078,
+            "map@100_queries": 49,
+            "recall@100": 0.9690304751955306,
+            "recall@100_queries": 49,
+            "precision@10": 0.8918367346938776,
+            "precision@10_queries": 49
+          },
+          "full_qrels": {
+            "ndcg@10": 0.8564038531327646,
+            "ndcg@10_queries": 49,
+            "map@100": 0.8446054047004078,
+            "map@100_queries": 49,
+            "recall@100": 0.9690304751955306,
+            "recall@100_queries": 49,
+            "precision@10": 0.8918367346938776,
+            "precision@10_queries": 49
+          },
+          "overlap_vs_exact_hybrid": 1.0,
+          "runtime": {
+            "active_cells": 13.285714285714286,
+            "active_opened_cells": 13.285714285714286,
+            "bm25_upper_source_bytes": 9555968.0,
+            "bm25_upper_sum": 62.02857948343257,
+            "candidate_count": 4982.469387755102,
+            "elapsed_ms": 7.112275551866778,
+            "exact_covered": 1.0,
+            "frontier_upper_bound": 0.9261883798017316,
+            "inactive_opened_cells": 240.59183673469389,
+            "missing_exact_count": 0.0,
+            "opened_cells": 253.87755102040816,
+            "opened_shards": 253.87755102040816,
+            "rerank_rows": 4982.469387755102,
+            "scored_rows": 4982.469387755102,
+            "skipped_cells": 2.122448979591837,
+            "skipped_shards": 2.122448979591837,
+            "topk_threshold": 0.6861087451444238,
+            "upper_bound_rows": 0.0,
+            "vector_bound_work": 256.0,
+            "vector_upper_sum": 310.4639272119516,
+            "stop_reasons": {
+              "frontier_exhausted": 41,
+              "certified_topk": 8
+            }
+          },
+          "shard_directory": {
+            "selection_reason": "adaptive_sqrt_residual_family_size",
+            "effective_term_family_buckets": 128,
+            "kept_explicit_labels": 128,
+            "unique_candidate_labels": 2099,
+            "active_documents": 5000,
+            "total_shard_memberships": 5000,
+            "membership_duplication_ratio": 1.0,
+            "explicit_membership_ratio": 0.2492,
+            "family_bucket_count_used": 128,
+            "largest_family_bucket_size": 49,
+            "target_max_family_bucket_size": 70,
+            "family_entropy": 6.933617919579897,
+            "normalized_family_entropy": 0.9905168456542709,
+            "largest_shard_size": 49,
+            "largest_shard_ratio": 0.0098,
+            "requested_shard_count": 256,
+            "actual_shard_count": 256,
+            "average_shard_size": 19.53125,
+            "stored_bound_metadata_bytes": 9554176,
+            "stored_bound_metadata_bytes_per_doc": 1910.8352,
+            "stored_cell_count": 256,
+            "stored_cell_target_size": 64,
+            "stored_cell_max_per_shard": 8,
+            "stored_cell_refinement_iterations": 3,
+            "stored_cell_metadata_bytes": 9555968,
+            "stored_cell_metadata_bytes_per_doc": 1911.1936,
+            "largest_cell_size": 49,
+            "average_cell_size": 19.53125
           }
         },
         "bm25v_integrated_tail_0.00": {
@@ -5027,11 +6506,11 @@
             "precision@10": 0.8918367346938776,
             "precision@10_queries": 49
           },
-          "overlap_vs_exact_hybrid": 0.9985714285714286,
+          "overlap_vs_exact_hybrid": 0.9987755102040816,
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 380.40816326530614,
-            "traversal_ms": 0.5552822264262989
+            "traversal_ms": 0.5787423481019593
           }
         },
         "bm25v_integrated_tail_0.10": {
@@ -5056,11 +6535,11 @@
             "precision@10": 0.8918367346938776,
             "precision@10_queries": 49
           },
-          "overlap_vs_exact_hybrid": 0.9985714285714286,
+          "overlap_vs_exact_hybrid": 0.9987755102040816,
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 380.40816326530614,
-            "traversal_ms": 0.5331973468632989
+            "traversal_ms": 0.5300441838216454
           }
         },
         "bm25v_integrated_tail_0.20": {
@@ -5085,11 +6564,11 @@
             "precision@10": 0.8918367346938776,
             "precision@10_queries": 49
           },
-          "overlap_vs_exact_hybrid": 0.9985714285714286,
+          "overlap_vs_exact_hybrid": 0.9987755102040816,
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 380.40816326530614,
-            "traversal_ms": 0.5155663672425993
+            "traversal_ms": 0.5087671015644446
           }
         }
       }

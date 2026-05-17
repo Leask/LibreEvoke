@@ -76,6 +76,9 @@ def label_variant(variant: str) -> str:
         'bm25v_field_term_stored_bound_frontier': (
             'BM25v field/term stored-bound frontier'
         ),
+        'bm25v_field_term_stored_cell_frontier': (
+            'BM25v field/term stored-cell frontier'
+        ),
     }
     if variant.startswith('bm25v_integrated_tail_'):
         ratio = variant.removeprefix('bm25v_integrated_tail_')
@@ -113,6 +116,11 @@ def runtime_rows(data: dict[str, Any]) -> list[list[str]]:
             fmt(runtime.get('traversal_ms')),
             fmt(runtime.get('opened_shards')),
             fmt(runtime.get('skipped_shards')),
+            fmt(runtime.get('opened_cells')),
+            fmt(runtime.get('skipped_cells')),
+            fmt(runtime.get('upper_bound_rows')),
+            fmt(runtime.get('bm25_upper_source_bytes')),
+            fmt(runtime.get('vector_bound_work')),
             fmt(runtime.get('expansions')),
             fmt(runtime.get('final_multiplier')),
         ])
@@ -134,6 +142,11 @@ def dataset_rows(data: dict[str, Any]) -> list[list[str]]:
             {},
         )
         stored_bound_metrics = stored_bound.get('present_qrels', {})
+        stored_cell = variants.get(
+            'bm25v_field_term_stored_cell_frontier',
+            {},
+        )
+        stored_cell_metrics = stored_cell.get('present_qrels', {})
         integrated = variants['bm25v_integrated_tail_0.10']
         integrated_metrics = integrated['present_qrels']
         rows.append([
@@ -150,6 +163,8 @@ def dataset_rows(data: dict[str, Any]) -> list[list[str]]:
             fmt(field_term.get('overlap_vs_exact_hybrid')),
             fmt(stored_bound_metrics.get('recall@100')),
             fmt(stored_bound.get('overlap_vs_exact_hybrid')),
+            fmt(stored_cell_metrics.get('recall@100')),
+            fmt(stored_cell.get('overlap_vs_exact_hybrid')),
             fmt(integrated_metrics['recall@100']),
             fmt(integrated.get('overlap_vs_exact_hybrid')),
             fmt(delta(
@@ -199,7 +214,9 @@ def gate_status(data: dict[str, Any]) -> tuple[str, str]:
 
 def field_term_promotion_status(data: dict[str, Any]) -> tuple[str, str]:
     summary = data['summary']
-    frontier_variant = 'bm25v_field_term_stored_bound_frontier'
+    frontier_variant = 'bm25v_field_term_stored_cell_frontier'
+    if frontier_variant not in summary:
+        frontier_variant = 'bm25v_field_term_stored_bound_frontier'
     if frontier_variant not in summary:
         frontier_variant = 'bm25v_field_term_frontier'
     if frontier_variant not in summary:
@@ -289,6 +306,9 @@ or below `full_corpus_max_docs` are evaluated as true full-corpus windows.
 | Source-union max multiplier | `{data.get('source_union_max_multiplier', 'n/a')}` |
 | Source-union growth | `{data.get('source_union_growth', 'n/a')}` |
 | Field/term shards | `{data.get('field_term_shards', 'n/a')}` |
+| Field/term cell target size | `{data.get('field_term_cell_target_size', 'n/a')}` |
+| Field/term cell max per shard | `{data.get('field_term_cell_max_per_shard', 'n/a')}` |
+| Field/term cell refinement iterations | `{data.get('field_term_cell_refinement_iterations', 'n/a')}` |
 | Tail ratios | `{', '.join(str(value) for value in data['tail_ratios'])}` |
 
 ## Gate Decision
@@ -331,6 +351,11 @@ productization.
         'Traversal ms',
         'Opened shards',
         'Skipped shards',
+        'Opened cells',
+        'Skipped cells',
+        'Upper rows',
+        'BM25 upper bytes',
+        'Vector bound work',
         'Expansions',
         'Final multiplier',
     ],
@@ -354,6 +379,8 @@ productization.
         'Field/term overlap',
         'Stored-bound recall',
         'Stored-bound overlap',
+        'Stored-cell recall',
+        'Stored-cell overlap',
         'Integrated recall',
         'Integrated overlap',
         'Recall delta',
@@ -380,6 +407,10 @@ productization.
   bound diagnostic. It uses per-shard BM25 term upper maps plus vector
   centroid/radius bounds for frontier ordering, and only uses exact row scores
   after a shard is opened.
+- `BM25v field/term stored-cell frontier` is the tighter stored-bound
+  diagnostic. It splits each field/term shard into deterministic vector cells
+  with their own lexical upper maps and centroid/radius bounds, then opens
+  cells instead of whole shards before exact rerank.
 - `BM25v integrated tail 0.10` remains in the matrix as a diagnostic for the
   mutable-tail graph path, but it is not the productization gate.
 - If the source-union gate overlap is below `1.0`, the next engineering task

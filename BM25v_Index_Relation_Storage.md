@@ -690,7 +690,7 @@ is a single generation-owned frontier over disjoint field/term-family shards:
 - certified stopping only when the remaining fused upper bound cannot beat the
   current top-k threshold.
 
-The 2026-05-16 readiness gate added two field/term diagnostic variants to
+The 2026-05-16 readiness gate added three field/term diagnostic variants to
 `scripts/benchmark_bm25v_pg_readiness_matrix.py`:
 
 - `bm25v_field_term_frontier` is the oracle-bound control. It builds a
@@ -702,13 +702,18 @@ The 2026-05-16 readiness gate added two field/term diagnostic variants to
   a Snowflake normalized-vector centroid/radius bound, and allocator metadata.
   The frontier uses only those stored bounds for shard ordering and stopping;
   exact row scores are read only after a shard is opened.
+- `bm25v_field_term_stored_cell_frontier` is the tightened stored-bound
+  diagnostic. It splits each field/term shard into deterministic vector cells
+  and gives each cell its own lexical upper maps, centroid/radius vector bound,
+  and allocator metadata. Exact row scores are still read only after a cell is
+  opened.
 
 Current q100/q300 results over the Snowflake 256-d PostgreSQL full store:
 
-| Gate | Source-union recall@100 | Source-union overlap | Source-union candidates | Oracle-bound field/term scored rows | Stored-bound field/term recall@100 | Stored-bound overlap | Stored-bound scored rows | Stored-bound opened shards | Stored-bound skipped shards | Decision |
+| Gate | Source-union recall@100 | Source-union overlap | Source-union candidates | Oracle-bound field/term scored rows | Stored-bound scored rows | Stored-cell recall@100 | Stored-cell overlap | Stored-cell scored rows | Stored-cell opened cells | Decision |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| q100 | 0.834483 | 1.000000 | 360.465 | 2109.081 | 0.834483 | 1.000000 | 4877.558 | 248.379 | 7.621 | hold |
-| q300 | 0.833146 | 1.000000 | 363.452 | 2160.491 | 0.833146 | 1.000000 | 4875.613 | 247.998 | 8.002 | hold |
+| q100 | 0.834483 | 1.000000 | 360.465 | 2109.081 | 4877.558 | 0.834483 | 1.000000 | 4877.558 | 248.379 | hold |
+| q300 | 0.833146 | 1.000000 | 363.452 | 2160.491 | 4875.613 | 0.833146 | 1.000000 | 4875.613 | 248.065 | hold |
 
 The result is deliberately conservative:
 
@@ -716,6 +721,11 @@ The result is deliberately conservative:
 - stored-bound field/term frontier proves that generation-owned shard metadata
   can preserve exact top-k parity without using per-row exact fused scores for
   shard upper bounds;
+- stored-cell frontier also preserves exact top-k parity, but the current
+  target cell size of 64 does not split enough shards in the 5k qrels-aware
+  windows. q100 has `256.0` average shards and `256.0` average cells; q300 has
+  `256.0` average shards and `256.07` average cells. The largest observed
+  shard is only 67 rows.
 - the stored vector centroid/radius bound plus lexical term upper maps are
   still too loose, so the frontier opens almost the entire 5k qrels window;
 - field/term frontier does not yet reduce candidate materialization versus the
@@ -726,7 +736,8 @@ The result is deliberately conservative:
   default executor.
 
 The next implementation step is not another source-union scheduler tweak. It is
-to tighten the stored-bound model itself. Candidate directions are multi-ball
-or subvector vector bounds, compressed per-shard exact lexical upper summaries,
-query-active field/term roots, and allocator changes that make shard ownership
-track fused score density instead of only field/term family membership.
+also not more 64-row cell splitting on top of the current allocator. Candidate
+directions are smaller query-active cells, multi-ball or subvector vector
+bounds, compressed per-shard exact lexical upper summaries, query-active
+field/term roots, and allocator changes that make shard ownership track fused
+score density instead of only field/term family membership.

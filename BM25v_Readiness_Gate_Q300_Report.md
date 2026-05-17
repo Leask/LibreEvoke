@@ -1,6 +1,6 @@
 # BM25v PostgreSQL Readiness Gate Report
 
-Generated at: `2026-05-17T03:00:43+00:00`
+Generated at: `2026-05-17T05:57:36+00:00`
 
 ## Scope
 
@@ -28,6 +28,9 @@ or below `full_corpus_max_docs` are evaluated as true full-corpus windows.
 | Source-union max multiplier | `64.0` |
 | Source-union growth | `2.0` |
 | Field/term shards | `256` |
+| Field/term cell target size | `64` |
+| Field/term cell max per shard | `8` |
+| Field/term cell refinement iterations | `3` |
 | Tail ratios | `0.0, 0.1, 0.2` |
 
 ## Gate Decision
@@ -38,7 +41,7 @@ Reason: quality improves over lexical and the source-union exact gate matches ex
 
 Field/term frontier status: `hold`
 
-Field/term frontier reason: BM25v field/term stored-bound frontier is correct, but it does not yet reduce materialization enough to replace source-union.
+Field/term frontier reason: BM25v field/term stored-cell frontier is correct, but it does not yet reduce materialization enough to replace source-union.
 
 The gate is intentionally strict. A `partial` result is enough to keep
 engineering the PostgreSQL-owned path, but it is not enough to start public API
@@ -51,42 +54,44 @@ productization.
 | BM25v exact fused oracle | 15 | 0.833146 | 0.659506 | 0.614033 | 0.325012 | 1.000000 |
 | BM25v field/term fused-frontier diagnostic | 15 | 0.833146 | 0.659506 | 0.614033 | 0.325012 | 1.000000 |
 | BM25v field/term stored-bound frontier | 15 | 0.833146 | 0.659506 | 0.614033 | 0.325012 | 1.000000 |
-| BM25v integrated tail 0.00 | 15 | 0.833388 | 0.659513 | 0.614061 | 0.325012 | 0.994285 |
-| BM25v integrated tail 0.10 | 15 | 0.833388 | 0.659513 | 0.614061 | 0.325012 | 0.994149 |
-| BM25v integrated tail 0.20 | 15 | 0.833333 | 0.659513 | 0.614059 | 0.325012 | 0.994105 |
+| BM25v field/term stored-cell frontier | 15 | 0.833146 | 0.659506 | 0.614033 | 0.325012 | 1.000000 |
+| BM25v integrated tail 0.00 | 15 | 0.833388 | 0.659513 | 0.614061 | 0.325012 | 0.994294 |
+| BM25v integrated tail 0.10 | 15 | 0.833388 | 0.659513 | 0.614061 | 0.325012 | 0.994170 |
+| BM25v integrated tail 0.20 | 15 | 0.833333 | 0.659513 | 0.614059 | 0.325012 | 0.994121 |
 | BM25v source-union exact gate | 15 | 0.833146 | 0.659506 | 0.614033 | 0.325012 | 1.000000 |
 | PG window lexical baseline | 15 | 0.754110 | 0.575710 | 0.526971 | 0.285587 | 0.603772 |
 
 ## Runtime Summary
 
-| Variant | Candidates | Scored rows | Elapsed ms | Traversal ms | Opened shards | Skipped shards | Expansions | Final multiplier |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| BM25v field/term fused-frontier diagnostic | 2160.490951 | 2160.490951 | 1.073804 | n/a | 66.918065 | 189.081935 | n/a | n/a |
-| BM25v field/term stored-bound frontier | 4875.612791 | 4875.612791 | 7.817905 | n/a | 247.997976 | 8.002024 | n/a | n/a |
-| BM25v integrated tail 0.00 | 500.000000 | n/a | n/a | 0.595156 | n/a | n/a | n/a | n/a |
-| BM25v integrated tail 0.10 | 500.000000 | n/a | n/a | 0.558183 | n/a | n/a | n/a | n/a |
-| BM25v integrated tail 0.20 | 500.000000 | n/a | n/a | 0.550807 | n/a | n/a | n/a | n/a |
-| BM25v source-union exact gate | 363.451972 | n/a | 3.712447 | n/a | n/a | n/a | 2.016542 | 2.121985 |
+| Variant | Candidates | Scored rows | Elapsed ms | Traversal ms | Opened shards | Skipped shards | Opened cells | Skipped cells | Upper rows | BM25 upper bytes | Vector bound work | Expansions | Final multiplier |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| BM25v field/term fused-frontier diagnostic | 2160.490951 | 2160.490951 | 1.038477 | n/a | 66.918065 | 189.081935 | n/a | n/a | 4908.866667 | 7208.733333 | 4908.866667 | n/a | n/a |
+| BM25v field/term stored-bound frontier | 4875.612791 | 4875.612791 | 7.624702 | n/a | 247.997976 | 8.002024 | n/a | n/a | 0.000000 | 5303830.600000 | 256.000000 | n/a | n/a |
+| BM25v field/term stored-cell frontier | 4875.612791 | 4875.612791 | 7.397196 | n/a | 247.997976 | 8.002024 | 248.064643 | 8.002024 | 0.000000 | 5306061.133333 | 256.066667 | n/a | n/a |
+| BM25v integrated tail 0.00 | 500.000000 | n/a | n/a | 0.559534 | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+| BM25v integrated tail 0.10 | 500.000000 | n/a | n/a | 0.541219 | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+| BM25v integrated tail 0.20 | 500.000000 | n/a | n/a | 0.534831 | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+| BM25v source-union exact gate | 363.451972 | n/a | 3.567077 | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | 2.016542 | 2.121985 |
 
 ## Dataset Breakdown
 
-| Dataset | Mode | Stored docs | Eval docs | Eval queries | Lexical recall | Exact recall | Source-union recall | Source-union overlap | Field/term recall | Field/term overlap | Stored-bound recall | Stored-bound overlap | Integrated recall | Integrated overlap | Recall delta | NDCG delta |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| arguana | qrels_window | 8674 | 5000 | 300 | 0.953177 | 0.996656 | 0.996656 | 1.000000 | 0.996656 | 1.000000 | 0.996656 | 1.000000 | 0.996656 | 0.986100 | 0.043478 | 0.077627 |
-| climate-fever | qrels_window | 5416593 | 5000 | 300 | 0.660167 | 0.854389 | 0.854389 | 1.000000 | 0.854389 | 1.000000 | 0.854389 | 1.000000 | 0.858000 | 0.981233 | 0.194222 | 0.094660 |
-| cqadupstack | qrels_window | 457199 | 5000 | 300 | 0.759683 | 0.884389 | 0.884389 | 1.000000 | 0.884389 | 1.000000 | 0.884389 | 1.000000 | 0.884389 | 0.999633 | 0.124706 | 0.108533 |
-| dbpedia-entity | qrels_window | 4635922 | 5000 | 300 | 0.749820 | 0.911970 | 0.911970 | 1.000000 | 0.911970 | 1.000000 | 0.911970 | 1.000000 | 0.911970 | 0.994500 | 0.162150 | 0.117925 |
-| fever | qrels_window | 5416568 | 5000 | 300 | 0.990000 | 0.998889 | 0.998889 | 1.000000 | 0.998889 | 1.000000 | 0.998889 | 1.000000 | 0.998889 | 0.996867 | 0.008889 | 0.017860 |
-| fiqa | qrels_window | 57638 | 5000 | 300 | 0.707499 | 0.855122 | 0.855122 | 1.000000 | 0.855122 | 1.000000 | 0.855122 | 1.000000 | 0.855122 | 0.999533 | 0.147623 | 0.131839 |
-| hotpotqa | qrels_window | 5233329 | 5000 | 300 | 0.958333 | 0.993333 | 0.993333 | 1.000000 | 0.993333 | 1.000000 | 0.993333 | 1.000000 | 0.993333 | 0.983867 | 0.035000 | 0.062487 |
-| msmarco | qrels_window | 8841823 | 5000 | 43 | 0.736178 | 0.810359 | 0.810359 | 1.000000 | 0.810359 | 1.000000 | 0.810359 | 1.000000 | 0.810359 | 0.999070 | 0.074181 | 0.104651 |
-| nfcorpus | full_corpus | 3633 | 3633 | 300 | 0.238166 | 0.313514 | 0.313514 | 1.000000 | 0.313514 | 1.000000 | 0.313514 | 1.000000 | 0.313542 | 0.998667 | 0.075347 | 0.041863 |
-| nq | qrels_window | 2681468 | 5000 | 300 | 0.961667 | 1.000000 | 1.000000 | 1.000000 | 1.000000 | 1.000000 | 1.000000 | 1.000000 | 1.000000 | 0.985900 | 0.038333 | 0.124383 |
-| quora | qrels_window | 522931 | 5000 | 300 | 0.987619 | 0.999942 | 0.999942 | 1.000000 | 0.999942 | 1.000000 | 0.999942 | 1.000000 | 0.999942 | 0.991733 | 0.012323 | 0.040815 |
-| scidocs | qrels_window | 25657 | 5000 | 300 | 0.466111 | 0.537056 | 0.537056 | 1.000000 | 0.537056 | 1.000000 | 0.537056 | 1.000000 | 0.537056 | 0.999533 | 0.070944 | 0.051747 |
-| scifact | qrels_window | 5183 | 5000 | 300 | 0.887556 | 0.951667 | 0.951667 | 1.000000 | 0.951667 | 1.000000 | 0.951667 | 1.000000 | 0.951667 | 0.997633 | 0.064111 | 0.078928 |
-| trec-covid | qrels_window | 171332 | 5000 | 50 | 0.323001 | 0.420869 | 0.420869 | 1.000000 | 0.420869 | 1.000000 | 0.420869 | 1.000000 | 0.420869 | 0.999400 | 0.097868 | 0.184045 |
-| webis-touche2020 | qrels_window | 382545 | 5000 | 49 | 0.932678 | 0.969030 | 0.969030 | 1.000000 | 0.969030 | 1.000000 | 0.969030 | 1.000000 | 0.969030 | 0.998571 | 0.036352 | 0.019575 |
+| Dataset | Mode | Stored docs | Eval docs | Eval queries | Lexical recall | Exact recall | Source-union recall | Source-union overlap | Field/term recall | Field/term overlap | Stored-bound recall | Stored-bound overlap | Stored-cell recall | Stored-cell overlap | Integrated recall | Integrated overlap | Recall delta | NDCG delta |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| arguana | qrels_window | 8674 | 5000 | 300 | 0.953177 | 0.996656 | 0.996656 | 1.000000 | 0.996656 | 1.000000 | 0.996656 | 1.000000 | 0.996656 | 1.000000 | 0.996656 | 0.986167 | 0.043478 | 0.077627 |
+| climate-fever | qrels_window | 5416593 | 5000 | 300 | 0.660167 | 0.854389 | 0.854389 | 1.000000 | 0.854389 | 1.000000 | 0.854389 | 1.000000 | 0.854389 | 1.000000 | 0.858000 | 0.981267 | 0.194222 | 0.094660 |
+| cqadupstack | qrels_window | 457199 | 5000 | 300 | 0.759683 | 0.884389 | 0.884389 | 1.000000 | 0.884389 | 1.000000 | 0.884389 | 1.000000 | 0.884389 | 1.000000 | 0.884389 | 0.999633 | 0.124706 | 0.108533 |
+| dbpedia-entity | qrels_window | 4635922 | 5000 | 300 | 0.749820 | 0.911970 | 0.911970 | 1.000000 | 0.911970 | 1.000000 | 0.911970 | 1.000000 | 0.911970 | 1.000000 | 0.911970 | 0.994467 | 0.162150 | 0.117925 |
+| fever | qrels_window | 5416568 | 5000 | 300 | 0.990000 | 0.998889 | 0.998889 | 1.000000 | 0.998889 | 1.000000 | 0.998889 | 1.000000 | 0.998889 | 1.000000 | 0.998889 | 0.996867 | 0.008889 | 0.017860 |
+| fiqa | qrels_window | 57638 | 5000 | 300 | 0.707499 | 0.855122 | 0.855122 | 1.000000 | 0.855122 | 1.000000 | 0.855122 | 1.000000 | 0.855122 | 1.000000 | 0.855122 | 0.999533 | 0.147623 | 0.131839 |
+| hotpotqa | qrels_window | 5233329 | 5000 | 300 | 0.958333 | 0.993333 | 0.993333 | 1.000000 | 0.993333 | 1.000000 | 0.993333 | 1.000000 | 0.993333 | 1.000000 | 0.993333 | 0.983867 | 0.035000 | 0.062487 |
+| msmarco | qrels_window | 8841823 | 5000 | 43 | 0.736178 | 0.810359 | 0.810359 | 1.000000 | 0.810359 | 1.000000 | 0.810359 | 1.000000 | 0.810359 | 1.000000 | 0.810359 | 0.999070 | 0.074181 | 0.104651 |
+| nfcorpus | full_corpus | 3633 | 3633 | 300 | 0.238166 | 0.313514 | 0.313514 | 1.000000 | 0.313514 | 1.000000 | 0.313514 | 1.000000 | 0.313514 | 1.000000 | 0.313542 | 0.998667 | 0.075347 | 0.041863 |
+| nq | qrels_window | 2681468 | 5000 | 300 | 0.961667 | 1.000000 | 1.000000 | 1.000000 | 1.000000 | 1.000000 | 1.000000 | 1.000000 | 1.000000 | 1.000000 | 1.000000 | 0.985933 | 0.038333 | 0.124383 |
+| quora | qrels_window | 522931 | 5000 | 300 | 0.987619 | 0.999942 | 0.999942 | 1.000000 | 0.999942 | 1.000000 | 0.999942 | 1.000000 | 0.999942 | 1.000000 | 0.999942 | 0.991733 | 0.012323 | 0.040815 |
+| scidocs | qrels_window | 25657 | 5000 | 300 | 0.466111 | 0.537056 | 0.537056 | 1.000000 | 0.537056 | 1.000000 | 0.537056 | 1.000000 | 0.537056 | 1.000000 | 0.537056 | 0.999533 | 0.070944 | 0.051747 |
+| scifact | qrels_window | 5183 | 5000 | 300 | 0.887556 | 0.951667 | 0.951667 | 1.000000 | 0.951667 | 1.000000 | 0.951667 | 1.000000 | 0.951667 | 1.000000 | 0.951667 | 0.997633 | 0.064111 | 0.078928 |
+| trec-covid | qrels_window | 171332 | 5000 | 50 | 0.323001 | 0.420869 | 0.420869 | 1.000000 | 0.420869 | 1.000000 | 0.420869 | 1.000000 | 0.420869 | 1.000000 | 0.420869 | 0.999400 | 0.097868 | 0.184045 |
+| webis-touche2020 | qrels_window | 382545 | 5000 | 49 | 0.932678 | 0.969030 | 0.969030 | 1.000000 | 0.969030 | 1.000000 | 0.969030 | 1.000000 | 0.969030 | 1.000000 | 0.969030 | 0.998776 | 0.036352 | 0.019575 |
 
 ## Interpretation
 
@@ -106,6 +111,10 @@ productization.
   bound diagnostic. It uses per-shard BM25 term upper maps plus vector
   centroid/radius bounds for frontier ordering, and only uses exact row scores
   after a shard is opened.
+- `BM25v field/term stored-cell frontier` is the tighter stored-bound
+  diagnostic. It splits each field/term shard into deterministic vector cells
+  with their own lexical upper maps and centroid/radius bounds, then opens
+  cells instead of whole shards before exact rerank.
 - `BM25v integrated tail 0.10` remains in the matrix as a diagnostic for the
   mutable-tail graph path, but it is not the productization gate.
 - If the source-union gate overlap is below `1.0`, the next engineering task
