@@ -1,7 +1,7 @@
 # SAE M28 Post-M27 Next Phase Plan
 
 Date: 2026-05-17
-Status: active next-phase plan
+Status: active next-phase plan; first implementation pass completed
 
 ## Summary
 
@@ -18,9 +18,11 @@ claim query-time dense embedding can be removed. Dense removal can only be
 reopened if a new text-to-atoms or concept-encoder path passes the same M27
 quality and cost gates.
 
-No M28 results report exists yet. Create
-`sae-m28-post-m27-results-report.md` only after the first M28 experiment has
-completed and produced comparable evidence.
+The first M28 implementation pass is recorded in
+`sae-m28-post-m27-results-report.md`. It did not pass the dense-removal gate:
+the teacher-path harness remains usable, but both the pretrained text-to-atoms
+reset and the concept-vocabulary control stayed below the current
+`baseline_budget16` ranking frontier.
 
 ## M27 Inputs
 
@@ -167,8 +169,8 @@ Every promoted M28 experiment must report both quality and physical cost:
    same full15/cost harness.
 4. Use T4 only for diagnostic reporting unless a new high-quality model needs
    fanout control.
-5. Generate `sae-m28-post-m27-results-report.md` only after the first completed
-   M28 experiment.
+5. Use `sae-m28-post-m27-results-report.md` as the first-pass decision
+   checkpoint before deciding whether to continue model research.
 
 ## Final Decision Rule
 

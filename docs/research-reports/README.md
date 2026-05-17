@@ -14,6 +14,7 @@ The root directory is intentionally kept small:
   state entrypoint.
 - `sae-m27-exploration-closure-report.md` remains the latest review report.
 - `sae-m28-post-m27-next-phase-plan.md` remains the active next-phase plan.
+- `sae-m28-post-m27-results-report.md` remains the latest M28 result report.
 
 Historical bare filenames in older notes should be read as paths under this
 archive unless the file still exists in the repository root.

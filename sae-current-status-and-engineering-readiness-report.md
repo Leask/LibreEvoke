@@ -41,15 +41,17 @@ sae-m21-runtime-evidence-atom-mainline-report.md
 sae-m20-real-corpus-pilot-report.md
 sae-m27-exploration-closure-report.md
 sae-m28-post-m27-next-phase-plan.md
+sae-m28-post-m27-results-report.md
 ```
 
 M26 preserves the M24 training closure and adds one side-track research
 direction from `arXiv:2605.06610`: adaptive sparse capacity. M27 has now
 closed the previous exploration frame: direct text-to-atoms failed the
 teacher-gap gate, SoftSAE is parked, and the SPLADE/concept control is parked.
-M28 is the next active frame: teacher-path harnesses are allowed, but
+M28 is the active frame: teacher-path harnesses are allowed, but
 dense-removal remains blocked until a materially stronger model line passes
-the inherited gate.
+the inherited gate. The first M28 implementation pass has now completed and
+did not unblock the product model.
 
 The current technical direction is no longer generic late fusion. It is a
 single source-blind sparse evidence-atom engine:
@@ -683,6 +685,12 @@ The active next-phase plan is:
 sae-m28-post-m27-next-phase-plan.md
 ```
 
+The first M28 results report is:
+
+```text
+sae-m28-post-m27-results-report.md
+```
+
 M28 is not a continuation of the same tiny text-student weight/budget sweeps.
 It separates the safe engineering line from the blocked product-model line:
 
@@ -699,9 +707,17 @@ Current M28 label:
 teacher-path harness allowed, dense-removal blocked
 ```
 
-Do not create `sae-m28-post-m27-results-report.md` until the first M28
-experiment has completed with comparable full15 quality, physical-cost, parity,
-and generalization evidence.
+First-pass result:
+
+| Track | Result |
+| --- | --- |
+| T1 teacher-path harness | still allowed; EATMH002 full15 PG strict parity remains `1.0000` and cached by-id mean latency remains sub-ms |
+| T2 pretrained text-to-atoms | failed current gate; full15-trained MiniLM projection reached Recall@100 `0.7998`, NDCG@10 `0.6803`, MAP@100 `0.6441` |
+| T3 concept vocabulary | parked after M28 control; best query-side concept route reached Recall@100 `0.8013`, NDCG@10 `0.6790`, MAP@100 `0.6461` |
+| T4 SoftSAE | diagnostic-only; no standalone selector loop |
+
+The current product gate remains blocked by model quality, not by the
+read-only PostgreSQL/runtime harness.
 
 ## Report Archive Update
 
@@ -713,7 +729,7 @@ docs/research-reports/
 ```
 
 Only the project `README.md`, the active status entrypoint, the latest M27
-closure review report, and the active M28 next-phase plan remain in the
+closure review report, and the active M28 plan/results files remain in the
 repository root. Older sections that mention a bare report or plan filename
 should be interpreted as referring to the archived file under
 `docs/research-reports` unless that filename still exists at the root.
@@ -726,3 +742,4 @@ Remaining root markdown files:
 | `sae-current-status-and-engineering-readiness-report.md` | active status entrypoint and current decision summary |
 | `sae-m27-exploration-closure-report.md` | latest closure report for current review |
 | `sae-m28-post-m27-next-phase-plan.md` | active post-M27 next-phase plan |
+| `sae-m28-post-m27-results-report.md` | latest M28 implementation result and blocker decision |
