@@ -150,3 +150,11 @@ productization.
 ## Evidence Artifact
 
 - `docs/performance/data/diagnostics/bm25v-pg-readiness-frontier-next-q100-current.json`
+
+## Q300 Decision
+
+The q300 frontier-next matrix is intentionally not run for this checkpoint:
+q100 already has no field/term promotion candidate, and the best q100
+generation-owned line is still an order of magnitude heavier than
+source-union. The next q300 work should be Source-Union V0 C/Python parity and
+storage safety, not another field/term frontier sweep.

@@ -30,6 +30,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--datasets', default=DEFAULT_DATASETS)
     parser.add_argument('--docs-limit', type=int, default=5000)
     parser.add_argument('--query-limit', type=int, default=100)
+    parser.add_argument(
+        '--top-k',
+        type=int,
+        default=10,
+        help='Top-k value written into exported query rows.',
+    )
     parser.add_argument('--overwrite', action='store_true')
     parser.add_argument(
         '--allow-loading',
@@ -100,6 +106,7 @@ def selected_queries(
     schema: str,
     dataset_id: int,
     query_limit: int,
+    top_k: int,
 ) -> list[dict[str, Any]]:
     with conn.cursor() as cur:
         cur.execute(
@@ -132,7 +139,7 @@ def selected_queries(
             'body_weight': 1.0,
             'bm25_weight': 1.0,
             'vector_weight': 1.0,
-            'k': 10,
+            'k': top_k,
         }
         for row in rows
     ]
@@ -239,6 +246,7 @@ def export_dataset(
         args.schema,
         dataset_info['dataset_id'],
         args.query_limit,
+        args.top_k,
     )
     source_query_ids = [row['source_query_id'] for row in queries]
     positive_ids = positive_doc_ids(

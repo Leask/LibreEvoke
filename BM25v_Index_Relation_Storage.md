@@ -798,3 +798,35 @@ frontier shape can work only if future generation metadata can provide much
 tighter certified bounds. Until that exists, source-union remains the
 PostgreSQL-owned V0 productization path and field/term frontier remains a
 research line.
+
+The q300 frontier-next matrix is deliberately skipped for this checkpoint:
+q100 already has no field/term promotion candidate. The next q300-scale gate
+belongs to Source-Union V0 C/Python parity and storage safety.
+
+## Source-Union V0 Engineering Gate
+
+The Source-Union V0 path now has a local parity harness:
+
+- `scripts/benchmark_bm25v_source_union_v0_parity.py`
+
+The harness exports qrels-aware windows from `bm25v_snowflake_full`, computes a
+Python fixed-L2 source-union oracle, then calls the C SQL diagnostic through
+`psql_bm25s_bm25v_index_query_source_union(_explain)`. This keeps the C/Python
+comparison on the same scoring contract as the current PostgreSQL diagnostic:
+fixed BM25 normalization, fixed L2 vector normalization, exact rerank over the
+source union, and generation-owned `BM25VP1`/`BM25VR2` metadata.
+
+Initial smoke:
+
+| Dataset | Docs | Queries | Top-k | C/Python overlap | C/exact overlap | Decision |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| scifact | 500 | 3 | 10 | 1.000000 | 1.000000 | pass |
+
+The smoke is intentionally small. Its purpose is to lock the parity contract
+before q100/q300. The next storage-shaped tasks are:
+
+- run q100 15-dataset C/Python source-union parity;
+- run q300 only if q100 C/Python overlap remains `1.0`;
+- reject silent `BM25VS1` fallback in the default diagnostic path;
+- harden immutable generation publish, scan pinning, rollback visibility, and
+  compact cleanup before any public API design.
