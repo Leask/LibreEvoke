@@ -70,6 +70,9 @@ def label_variant(variant: str) -> str:
         'main_bm25s_lexical': 'PG window lexical baseline',
         'bm25v_exact_fused': 'BM25v exact fused oracle',
         'bm25v_source_union_exact': 'BM25v source-union exact gate',
+        'bm25v_field_term_frontier': (
+            'BM25v field/term fused-frontier diagnostic'
+        ),
     }
     if variant.startswith('bm25v_integrated_tail_'):
         ratio = variant.removeprefix('bm25v_integrated_tail_')
@@ -102,8 +105,11 @@ def runtime_rows(data: dict[str, Any]) -> list[list[str]]:
         rows.append([
             label_variant(variant),
             fmt(runtime.get('candidate_count')),
+            fmt(runtime.get('scored_rows')),
             fmt(runtime.get('elapsed_ms')),
             fmt(runtime.get('traversal_ms')),
+            fmt(runtime.get('opened_shards')),
+            fmt(runtime.get('skipped_shards')),
             fmt(runtime.get('expansions')),
             fmt(runtime.get('final_multiplier')),
         ])
@@ -118,6 +124,8 @@ def dataset_rows(data: dict[str, Any]) -> list[list[str]]:
         exact = variants['bm25v_exact_fused']['present_qrels']
         source_union = variants.get('bm25v_source_union_exact', {})
         source_union_metrics = source_union.get('present_qrels', {})
+        field_term = variants.get('bm25v_field_term_frontier', {})
+        field_term_metrics = field_term.get('present_qrels', {})
         integrated = variants['bm25v_integrated_tail_0.10']
         integrated_metrics = integrated['present_qrels']
         rows.append([
@@ -130,6 +138,8 @@ def dataset_rows(data: dict[str, Any]) -> list[list[str]]:
             fmt(exact['recall@100']),
             fmt(source_union_metrics.get('recall@100')),
             fmt(source_union.get('overlap_vs_exact_hybrid')),
+            fmt(field_term_metrics.get('recall@100')),
+            fmt(field_term.get('overlap_vs_exact_hybrid')),
             fmt(integrated_metrics['recall@100']),
             fmt(integrated.get('overlap_vs_exact_hybrid')),
             fmt(delta(
@@ -177,9 +187,63 @@ def gate_status(data: dict[str, Any]) -> tuple[str, str]:
     )
 
 
+def field_term_promotion_status(data: dict[str, Any]) -> tuple[str, str]:
+    summary = data['summary']
+    if 'bm25v_field_term_frontier' not in summary:
+        return 'missing', 'the field/term fused-frontier diagnostic was not run.'
+    source = summary.get('bm25v_source_union_exact')
+    field_term = summary['bm25v_field_term_frontier']
+    if not source:
+        return 'hold', 'source-union gate data is missing.'
+
+    source_metrics = source['present_qrels']
+    field_metrics = field_term['present_qrels']
+    source_runtime = source.get('runtime') or {}
+    field_runtime = field_term.get('runtime') or {}
+    overlap = field_term.get('overlap_vs_exact_hybrid')
+    recall_ok = (
+        field_metrics.get('recall@100') is not None and
+        source_metrics.get('recall@100') is not None and
+        float(field_metrics['recall@100']) + 1e-12 >=
+        float(source_metrics['recall@100'])
+    )
+    overlap_ok = overlap is not None and float(overlap) >= 0.999999
+    source_candidates = source_runtime.get('candidate_count')
+    field_candidates = field_runtime.get('candidate_count')
+    work_ok = (
+        source_candidates is not None and
+        field_candidates is not None and
+        float(field_candidates) <= 0.90 * float(source_candidates)
+    )
+    if overlap_ok and recall_ok and work_ok:
+        return (
+            'promote-candidate',
+            (
+                'field/term frontier matches exact fused output and reduces '
+                'candidate materialization versus source-union.'
+            ),
+        )
+    if overlap_ok and recall_ok:
+        return (
+            'hold',
+            (
+                'field/term frontier is correct, but it does not yet reduce '
+                'materialization enough to replace source-union.'
+            ),
+        )
+    return (
+        'hold',
+        (
+            'field/term frontier is not yet a safe default candidate; keep it '
+            'as a diagnostic storage-layout line.'
+        ),
+    )
+
+
 def render_report(data: dict[str, Any]) -> str:
     now = datetime.now(timezone.utc).isoformat(timespec='seconds')
     status, status_reason = gate_status(data)
+    frontier_status, frontier_reason = field_term_promotion_status(data)
     return f"""# BM25v PostgreSQL Readiness Gate Report
 
 Generated at: `{now}`
@@ -209,6 +273,7 @@ or below `full_corpus_max_docs` are evaluated as true full-corpus windows.
 | Source-union initial multiplier | `{data.get('source_union_initial_multiplier', 'n/a')}` |
 | Source-union max multiplier | `{data.get('source_union_max_multiplier', 'n/a')}` |
 | Source-union growth | `{data.get('source_union_growth', 'n/a')}` |
+| Field/term shards | `{data.get('field_term_shards', 'n/a')}` |
 | Tail ratios | `{', '.join(str(value) for value in data['tail_ratios'])}` |
 
 ## Gate Decision
@@ -216,6 +281,10 @@ or below `full_corpus_max_docs` are evaluated as true full-corpus windows.
 Status: `{status}`
 
 Reason: {status_reason}
+
+Field/term frontier status: `{frontier_status}`
+
+Field/term frontier reason: {frontier_reason}
 
 The gate is intentionally strict. A `partial` result is enough to keep
 engineering the PostgreSQL-owned path, but it is not enough to start public API
@@ -242,8 +311,11 @@ productization.
     [
         'Variant',
         'Candidates',
+        'Scored rows',
         'Elapsed ms',
         'Traversal ms',
+        'Opened shards',
+        'Skipped shards',
         'Expansions',
         'Final multiplier',
     ],
@@ -263,6 +335,8 @@ productization.
         'Exact recall',
         'Source-union recall',
         'Source-union overlap',
+        'Field/term recall',
+        'Field/term overlap',
         'Integrated recall',
         'Integrated overlap',
         'Recall delta',
@@ -280,6 +354,11 @@ productization.
   exact fused top-k is covered, and exact-reranks the union. This checks the
   accepted source-union contract without confusing it with the older graph
   integrated diagnostic path.
+- `BM25v field/term fused-frontier diagnostic` is the next architecture line.
+  It opens disjoint field/term-family shards with an exact fused upper-bound
+  oracle in this harness. That makes correctness measurable now, but it is not
+  a product executor until the same bounds are backed by generation-owned
+  vector and lexical metadata.
 - `BM25v integrated tail 0.10` remains in the matrix as a diagnostic for the
   mutable-tail graph path, but it is not the productization gate.
 - If the source-union gate overlap is below `1.0`, the next engineering task

@@ -11,11 +11,13 @@ the same explicit qrels-aware bounded window as the phase-4 fixture harness.
 from __future__ import annotations
 
 import argparse
+import heapq
 import json
 import math
 import statistics
 import tempfile
 import time
+from dataclasses import dataclass
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -26,6 +28,7 @@ import psycopg
 
 import benchmark_bm25v_deep_engine_exploration as deep
 import benchmark_bm25v_graph_entry_selection as phase2
+import benchmark_bm25v_hivf_hybrid as hybrid
 import benchmark_bm25v_mutable_tail_overlay as phase3
 import benchmark_bm25v_oracle as oracle
 import bm25v_rabitq8_entry as rabitq8_entry
@@ -50,7 +53,23 @@ DEFAULT_TAIL_RATIOS = '0,0.10,0.20'
 DEFAULT_SOURCE_UNION_INITIAL_MULTIPLIER = 1.0
 DEFAULT_SOURCE_UNION_MAX_MULTIPLIER = 64.0
 DEFAULT_SOURCE_UNION_GROWTH = 2.0
+DEFAULT_FIELD_TERM_SHARDS = 256
 METRICS = ('ndcg@10', 'map@100', 'recall@100', 'precision@10')
+
+
+@dataclass(frozen=True)
+class FieldTermShard:
+    shard_id: int
+    label: str
+    doc_ids: tuple[int, ...]
+    kind: str
+
+
+@dataclass(frozen=True)
+class FieldTermShardDirectory:
+    shards: tuple[FieldTermShard, ...]
+    labels_by_shard: dict[str, int]
+    metadata: dict[str, Any]
 
 
 def parse_args() -> argparse.Namespace:
@@ -99,6 +118,15 @@ def parse_args() -> argparse.Namespace:
         type=float,
         default=DEFAULT_SOURCE_UNION_GROWTH,
         help='Budget growth factor for exact-safe source-union probes.',
+    )
+    parser.add_argument(
+        '--field-term-shards',
+        type=int,
+        default=DEFAULT_FIELD_TERM_SHARDS,
+        help=(
+            'Static disjoint field/term-family shard count for the '
+            'field/term fused-frontier diagnostic.'
+        ),
     )
     parser.add_argument('--output', type=Path, default=DEFAULT_OUTPUT)
     return parser.parse_args()
@@ -676,6 +704,180 @@ def rank_source_union_exact(
     }
 
 
+def build_field_term_shard_directory(
+    context: deep.DatasetContext,
+    shard_count: int,
+) -> FieldTermShardDirectory:
+    """Build the generation-static disjoint field/term-family shard directory.
+
+    The readiness harness uses the same adaptive allocator as the storage
+    prototype, but it does not build hIVF payloads here. This keeps the gate
+    focused on whether the physical shard ownership can support a single fused
+    frontier before the C/AM path owns the same section.
+    """
+    partitions, metadata = hybrid.partition_adaptive_field_term_family_shards(
+        context.docs,
+        context.stats,
+        max(shard_count, 1),
+    )
+    shards: list[FieldTermShard] = []
+    labels_by_shard: dict[str, int] = {}
+    for shard_id, (label, docs) in enumerate(partitions):
+        doc_ids = tuple(doc.doc_id for doc in docs)
+        kind = 'family' if label.startswith('__family_') else 'explicit'
+        if label == 'all':
+            kind = 'single'
+        shard = FieldTermShard(
+            shard_id=shard_id,
+            label=label,
+            doc_ids=doc_ids,
+            kind=kind,
+        )
+        shards.append(shard)
+        labels_by_shard[label] = shard_id
+
+    shard_sizes = [len(shard.doc_ids) for shard in shards]
+    metadata = {
+        **metadata,
+        'requested_shard_count': shard_count,
+        'actual_shard_count': len(shards),
+        'largest_shard_size': max(shard_sizes, default=0),
+        'average_shard_size': average([float(size) for size in shard_sizes]),
+    }
+    return FieldTermShardDirectory(
+        shards=tuple(shards),
+        labels_by_shard=labels_by_shard,
+        metadata=metadata,
+    )
+
+
+def query_field_term_frontier_labels(
+    query: oracle.QuerySpec,
+    directory: FieldTermShardDirectory,
+) -> set[str]:
+    labels: set[str] = set()
+    family_buckets = int(
+        directory.metadata.get('effective_term_family_buckets') or 1,
+    )
+    for token in dict.fromkeys(query.query_tokens):
+        for field_name in ('title', 'body'):
+            label = f'{field_name}:{token}'
+            labels.add(label)
+            labels.add(hybrid.stable_family_label(label, family_buckets))
+    return labels
+
+
+def rank_field_term_fused_frontier(
+    directory: FieldTermShardDirectory,
+    query: oracle.QuerySpec,
+    hits_by_doc_id: dict[int, oracle.Hit],
+    exact_hybrid_ids: list[int],
+    args: argparse.Namespace,
+) -> tuple[list[int], dict[str, Any]]:
+    """Exact-certified fused frontier over disjoint field/term shards.
+
+    This is a diagnostic bridge, not the final production bound
+    implementation. The upper-bound pass uses the exact fused score available
+    in the Python oracle to certify the frontier. Production code must replace
+    that with generation-owned vector bounds plus lexical upper metadata before
+    this path can be promoted.
+    """
+    started = time.perf_counter()
+    active_labels = query_field_term_frontier_labels(query, directory)
+    frontier: list[tuple[float, int, int, FieldTermShard, int]] = []
+    upper_bound_rows = 0
+    active_shards = 0
+    source_bytes = 0
+    for shard in directory.shards:
+        shard_hits = [
+            hits_by_doc_id[doc_id]
+            for doc_id in shard.doc_ids
+            if doc_id in hits_by_doc_id
+        ]
+        if not shard_hits:
+            continue
+        upper = max(hit.score for hit in shard_hits)
+        is_active = shard.label in active_labels
+        if is_active:
+            active_shards += 1
+        source_bytes += 16 + len(shard.label.encode('utf-8'))
+        upper_bound_rows += len(shard_hits)
+        frontier.append((
+            -upper,
+            0 if is_active else 1,
+            shard.shard_id,
+            shard,
+            len(shard_hits),
+        ))
+    heapq.heapify(frontier)
+
+    top_heap: list[tuple[float, int, int]] = []
+    opened_shards = 0
+    active_opened_shards = 0
+    inactive_opened_shards = 0
+    scored_rows = 0
+    skipped_by_certification = 0
+    frontier_upper_bound = None
+    topk_threshold = None
+    stop_reason = 'frontier_exhausted'
+
+    while frontier:
+        negative_upper, active_rank, _shard_id, shard, _hit_count = frontier[0]
+        shard_upper = -negative_upper
+        if len(top_heap) >= args.top_k:
+            topk_threshold = top_heap[0][0]
+            if shard_upper <= topk_threshold:
+                frontier_upper_bound = shard_upper
+                skipped_by_certification = len(frontier)
+                stop_reason = 'certified_topk'
+                break
+
+        heapq.heappop(frontier)
+        opened_shards += 1
+        if active_rank == 0:
+            active_opened_shards += 1
+        else:
+            inactive_opened_shards += 1
+
+        for doc_id in shard.doc_ids:
+            hit = hits_by_doc_id.get(doc_id)
+            if hit is None:
+                continue
+            scored_rows += 1
+            item = (hit.score, -hit.doc_id, hit.doc_id)
+            if len(top_heap) < args.top_k:
+                heapq.heappush(top_heap, item)
+            elif item > top_heap[0]:
+                heapq.heapreplace(top_heap, item)
+
+    ranked = sorted(top_heap, key=lambda item: (-item[0], -item[1]))
+    returned_ids = [doc_id for _score, _negative_doc_id, doc_id in ranked]
+    missing_exact_ids = sorted(set(exact_hybrid_ids) - set(returned_ids))
+    elapsed_ms = (time.perf_counter() - started) * 1000.0
+    return returned_ids, {
+        'candidate_count': scored_rows,
+        'scored_rows': scored_rows,
+        'rerank_rows': scored_rows,
+        'opened_shards': opened_shards,
+        'skipped_shards': max(
+            len(directory.shards) - opened_shards,
+            skipped_by_certification,
+        ),
+        'active_shards': active_shards,
+        'active_opened_shards': active_opened_shards,
+        'inactive_opened_shards': inactive_opened_shards,
+        'frontier_upper_bound': frontier_upper_bound,
+        'topk_threshold': topk_threshold,
+        'bm25_upper_source_bytes': source_bytes,
+        'vector_bound_work': upper_bound_rows,
+        'upper_bound_rows': upper_bound_rows,
+        'elapsed_ms': elapsed_ms,
+        'exact_covered': not missing_exact_ids,
+        'missing_exact_count': len(missing_exact_ids),
+        'stop_reason': stop_reason,
+    }
+
+
 def summarize_runtime(items: list[dict[str, Any]]) -> dict[str, Any]:
     keys = sorted({
         key
@@ -706,6 +908,10 @@ def evaluate_context(
     tail_ratios: list[float],
     work_dir: Path,
 ) -> dict[str, Any]:
+    field_term_directory = build_field_term_shard_directory(
+        context,
+        args.field_term_shards,
+    )
     entry_index = rabitq8_entry.Rabitq8EntryIndex.from_vectors(
         [doc.doc_id for doc in context.docs],
         context.vectors,
@@ -773,6 +979,24 @@ def evaluate_context(
             source_union_ids,
             exact_hybrid_ids,
         )
+        field_term_ids, field_term_runtime = rank_field_term_fused_frontier(
+            field_term_directory,
+            query,
+            hits_by_doc_id,
+            exact_hybrid_ids,
+            args,
+        )
+        runtime_rows.setdefault('bm25v_field_term_frontier', []).append(
+            field_term_runtime,
+        )
+        add_variant_metrics(
+            rows,
+            'bm25v_field_term_frontier',
+            context,
+            query,
+            field_term_ids,
+            exact_hybrid_ids,
+        )
         for tail_ratio, segment in tail_segments.items():
             variant = f'bm25v_integrated_tail_{tail_ratio:.2f}'
             ranked, runtime = rank_tail_variant(
@@ -797,6 +1021,10 @@ def evaluate_context(
     for variant, items in runtime_rows.items():
         variants.setdefault(variant, {})
         variants[variant]['runtime'] = summarize_runtime(items)
+    variants.setdefault('bm25v_field_term_frontier', {})
+    variants['bm25v_field_term_frontier']['shard_directory'] = (
+        field_term_directory.metadata
+    )
     return variants
 
 
@@ -956,6 +1184,7 @@ def main() -> None:
         ),
         'source_union_max_multiplier': args.source_union_max_multiplier,
         'source_union_growth': args.source_union_growth,
+        'field_term_shards': args.field_term_shards,
         'tail_ratios': tail_ratios,
         'full_corpus_max_docs': args.full_corpus_max_docs,
         'metrics': list(METRICS),

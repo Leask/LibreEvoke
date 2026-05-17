@@ -666,3 +666,55 @@ opened leaves. The permanent storage contract remains query-independent.
 The V1 goal is to prove PostgreSQL-owned, crash-safe, immutable generation
 storage without regressing the existing BM25 benchmark path. It is now a
 working storage prototype, not yet a stable product API.
+
+## Source-Union V0 And Field/Term Frontier Readiness
+
+The next-stage plan is now split into an engineering safety line and a
+deeper physical-layout line.
+
+Source-union V0 remains the engineering safety line. One immutable generation
+owns the lexical row-score source (`BM25VR2`), vector/PQ source (`BM25VP1`),
+doc-id mapping, BM25 stats, and vector metadata. Query execution still has two
+internal sources, but they are owned by one BM25v generation and exact-reranked
+inside the diagnostic executor. This is not an external hybrid index.
+
+Field/term-aware fused frontier is the deeper layout line. The intended shape
+is a single generation-owned frontier over disjoint field/term-family shards:
+
+- explicit field/term shards for high-value labels;
+- residual family shards for the rest of the field/term space;
+- per-shard document ranges, vector roots, BM25 upper metadata, and allocator
+  metadata;
+- query-time frontier expansion from query field/term roots and residual vector
+  roots;
+- certified stopping only when the remaining fused upper bound cannot beat the
+  current top-k threshold.
+
+The 2026-05-16 readiness gate added a diagnostic
+`bm25v_field_term_frontier` variant to
+`scripts/benchmark_bm25v_pg_readiness_matrix.py`. It builds a generation-static
+disjoint adaptive field/term-family directory and opens shards using an exact
+fused upper-bound oracle. That oracle keeps the correctness test meaningful
+before PostgreSQL-owned vector and lexical bound metadata are wired into the
+C executor.
+
+Current q100/q300 results over the Snowflake 256-d PostgreSQL full store:
+
+| Gate | Source-union recall@100 | Source-union overlap | Field/term recall@100 | Field/term overlap | Source-union candidates | Field/term scored rows | Decision |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| q100 | 0.834483 | 1.000000 | 0.834483 | 1.000000 | 360.465 | 2109.081 | hold |
+| q300 | 0.833146 | 1.000000 | 0.833146 | 1.000000 | 363.452 | 2160.491 | hold |
+
+The result is deliberately conservative:
+
+- correctness passes for both gates;
+- field/term frontier does not yet reduce candidate materialization versus the
+  source-union exact gate;
+- therefore source-union remains the V0 productization baseline;
+- field/term frontier remains the main research line, but it needs real
+  generation-owned bound metadata and a tighter shard allocator before it can
+  become the default executor.
+
+The next implementation step is not another source-union scheduler tweak. It is
+to replace the exact fused upper-bound oracle with stored per-shard vector
+bounds and lexical upper metadata, then rerun the same q100/q300 promotion gate.
