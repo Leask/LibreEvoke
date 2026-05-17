@@ -214,6 +214,7 @@ def evaluate_config(
         config.cell_target_size,
         config.cell_max_per_shard,
         args.field_term_cell_refinement_iterations,
+        0,
     )
     rows: dict[str, list[dict[str, Any]]] = {}
     runtime_rows: list[dict[str, Any]] = []

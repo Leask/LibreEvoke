@@ -96,6 +96,7 @@ def main() -> None:
         cell_target_size=2,
         cell_max_per_shard=4,
         cell_refinement_iterations=3,
+        microballs_per_cell=2,
     )
     readiness.assert_stored_cell_bounds_cover_query(
         cell_directory,
@@ -122,6 +123,91 @@ def main() -> None:
         raise AssertionError('stored-cell query path must not scan bounds')
     if stored_cell_runtime['opened_cells'] <= 0:
         raise AssertionError('stored-cell telemetry did not record work')
+
+    query_active_ranked, query_active_runtime = (
+        readiness.rank_field_term_query_active_frontier(
+            cell_directory,
+            query,
+            hits_by_doc_id,
+            exact_ids,
+            Namespace(top_k=3),
+        )
+    )
+    if query_active_ranked != exact_ids:
+        raise AssertionError(
+            'query-active frontier mismatch: '
+            f'{query_active_ranked} != {exact_ids}'
+        )
+    if query_active_runtime['missing_exact_count'] != 0:
+        raise AssertionError('query-active frontier must cover exact top-k')
+
+    readiness.assert_microball_bounds_cover_query(
+        cell_directory,
+        query,
+        hits_by_doc_id,
+    )
+    multiball_ranked, multiball_runtime = (
+        readiness.rank_field_term_multiball_frontier(
+            cell_directory,
+            query,
+            hits_by_doc_id,
+            exact_ids,
+            Namespace(top_k=3),
+        )
+    )
+    if multiball_ranked != exact_ids:
+        raise AssertionError(
+            'multiball frontier mismatch: '
+            f'{multiball_ranked} != {exact_ids}'
+        )
+    if multiball_runtime['missing_exact_count'] != 0:
+        raise AssertionError('multiball frontier must cover exact top-k')
+    if multiball_runtime['opened_microballs'] <= 0:
+        raise AssertionError('multiball telemetry did not record work')
+
+    readiness.assert_sparse_cell_bounds_cover_query(
+        cell_directory,
+        query,
+        hits_by_doc_id,
+        top_n=1,
+    )
+    sparse_ranked, sparse_runtime = (
+        readiness.rank_field_term_sparse_lexical_frontier(
+            cell_directory,
+            query,
+            hits_by_doc_id,
+            exact_ids,
+            Namespace(top_k=3, field_term_sparse_lexical_top_n=1),
+        )
+    )
+    if sparse_ranked != exact_ids:
+        raise AssertionError(
+            'sparse lexical frontier mismatch: '
+            f'{sparse_ranked} != {exact_ids}'
+        )
+    if sparse_runtime['missing_exact_count'] != 0:
+        raise AssertionError('sparse lexical frontier must cover exact top-k')
+    if sparse_runtime['lexical_bound_bytes'] <= 0:
+        raise AssertionError('sparse lexical telemetry did not record bytes')
+
+    density_docs = {exact_ids[0]}
+    density_ranked, density_runtime = (
+        readiness.rank_field_term_density_allocator_frontier(
+            cell_directory,
+            query,
+            hits_by_doc_id,
+            exact_ids,
+            density_docs,
+            Namespace(top_k=3),
+        )
+    )
+    if density_ranked != exact_ids:
+        raise AssertionError(
+            'density allocator frontier mismatch: '
+            f'{density_ranked} != {exact_ids}'
+        )
+    if density_runtime['missing_exact_count'] != 0:
+        raise AssertionError('density allocator must cover exact top-k')
 
     bad_range = replace(
         directory,

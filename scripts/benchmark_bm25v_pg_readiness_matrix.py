@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import numpy as np
 import psycopg
@@ -57,6 +57,9 @@ DEFAULT_FIELD_TERM_SHARDS = 256
 DEFAULT_FIELD_TERM_CELL_TARGET_SIZE = 64
 DEFAULT_FIELD_TERM_CELL_MAX_PER_SHARD = 8
 DEFAULT_FIELD_TERM_CELL_REFINEMENT_ITERATIONS = 3
+DEFAULT_FIELD_TERM_MICROBALLS_PER_CELL = 4
+DEFAULT_FIELD_TERM_SPARSE_LEXICAL_TOP_N = 16
+DEFAULT_FIELD_TERM_DENSITY_TRAIN_FRACTION = 0.5
 METRICS = ('ndcg@10', 'map@100', 'recall@100', 'precision@10')
 
 
@@ -90,11 +93,29 @@ class FieldTermCell:
 
 
 @dataclass(frozen=True)
+class FieldTermMicroball:
+    microball_id: int
+    parent_cell_id: int
+    parent_shard_id: int
+    local_microball_id: int
+    label: str
+    parent_label: str
+    doc_ids: tuple[int, ...]
+    kind: str
+    title_term_upper: dict[str, float]
+    body_term_upper: dict[str, float]
+    vector_centroid: tuple[float, ...]
+    vector_radius: float
+    metadata_bytes: int
+
+
+@dataclass(frozen=True)
 class FieldTermShardDirectory:
     shards: tuple[FieldTermShard, ...]
     cells: tuple[FieldTermCell, ...]
     labels_by_shard: dict[str, int]
     metadata: dict[str, Any]
+    microballs: tuple[FieldTermMicroball, ...] = ()
 
 
 def parse_args() -> argparse.Namespace:
@@ -170,6 +191,34 @@ def parse_args() -> argparse.Namespace:
         type=int,
         default=DEFAULT_FIELD_TERM_CELL_REFINEMENT_ITERATIONS,
         help='Deterministic k-means refinement passes per field/term shard.',
+    )
+    parser.add_argument(
+        '--field-term-microballs-per-cell',
+        type=int,
+        default=DEFAULT_FIELD_TERM_MICROBALLS_PER_CELL,
+        help=(
+            'Maximum deterministic vector microballs per stored field/term '
+            'cell for the multiball frontier diagnostic.'
+        ),
+    )
+    parser.add_argument(
+        '--field-term-sparse-lexical-top-n',
+        type=int,
+        default=DEFAULT_FIELD_TERM_SPARSE_LEXICAL_TOP_N,
+        help=(
+            'Top-N lexical upper entries retained per field in the sparse '
+            'lexical upper diagnostic.'
+        ),
+    )
+    parser.add_argument(
+        '--field-term-density-train-fraction',
+        type=float,
+        default=DEFAULT_FIELD_TERM_DENSITY_TRAIN_FRACTION,
+        help=(
+            'Prefix fraction of qrels-aware queries used to build the '
+            'diagnostic fused-score-density profile. The remaining queries '
+            'are used for held-out evaluation.'
+        ),
     )
     parser.add_argument('--output', type=Path, default=DEFAULT_OUTPUT)
     return parser.parse_args()
@@ -1031,6 +1080,85 @@ def validate_field_term_shard_directory(
     if directory.metadata.get('largest_cell_size') != largest_cell:
         raise ValueError('inconsistent allocator metadata: largest cell')
 
+    if directory.metadata.get('stored_microball_count') != (
+        len(directory.microballs)
+    ):
+        raise ValueError('inconsistent allocator metadata: microball count')
+
+    seen_microball_doc_ids: set[int] = set()
+    microball_metadata_bytes = 0
+    largest_microball = 0
+    cell_doc_ids_by_id = {
+        cell.cell_id: set(cell.doc_ids)
+        for cell in directory.cells
+    }
+    for ordinal, microball in enumerate(directory.microballs):
+        if microball.microball_id != ordinal:
+            raise ValueError('inconsistent allocator metadata: microball id')
+        if microball.parent_cell_id not in cell_doc_ids_by_id:
+            raise ValueError('inconsistent allocator metadata: parent cell')
+        parent = directory.cells[microball.parent_cell_id]
+        if microball.parent_label != parent.label:
+            raise ValueError('inconsistent allocator metadata: parent cell')
+        if microball.parent_shard_id != parent.parent_shard_id:
+            raise ValueError('inconsistent allocator metadata: parent shard')
+        if microball.kind != parent.kind:
+            raise ValueError('inconsistent allocator metadata: microball kind')
+        if not microball.doc_ids:
+            raise ValueError('invalid microball range: empty microball')
+
+        parent_doc_ids = cell_doc_ids_by_id[microball.parent_cell_id]
+        for doc_id in microball.doc_ids:
+            if doc_id not in known_doc_ids:
+                raise ValueError('invalid microball range: unknown document')
+            if doc_id not in parent_doc_ids:
+                raise ValueError('invalid microball range: outside parent')
+            if doc_id in seen_microball_doc_ids:
+                raise ValueError('inconsistent allocator metadata: duplicate')
+            seen_microball_doc_ids.add(doc_id)
+
+        validate_upper_map(
+            microball.title_term_upper,
+            'title microball upper section',
+        )
+        validate_upper_map(
+            microball.body_term_upper,
+            'body microball upper section',
+        )
+
+        if len(microball.vector_centroid) != vector_dim:
+            raise ValueError('invalid microball upper section: centroid dim')
+        if (
+            not math.isfinite(microball.vector_radius) or
+            microball.vector_radius < 0.0
+        ):
+            raise ValueError('invalid microball upper section: vector radius')
+
+        expected_bytes = shard_metadata_bytes(
+            microball.label,
+            microball.title_term_upper,
+            microball.body_term_upper,
+            microball.vector_centroid,
+        )
+        if microball.metadata_bytes != expected_bytes:
+            raise ValueError(
+                'invalid microball upper section: metadata byte size',
+            )
+
+        microball_metadata_bytes += microball.metadata_bytes
+        largest_microball = max(largest_microball, len(microball.doc_ids))
+
+    if directory.microballs and seen_microball_doc_ids != known_doc_ids:
+        raise ValueError(
+            'inconsistent allocator metadata: missing microball doc',
+        )
+    if directory.metadata.get('stored_microball_metadata_bytes') != (
+        microball_metadata_bytes
+    ):
+        raise ValueError('invalid microball upper section: directory bytes')
+    if directory.metadata.get('largest_microball_size') != largest_microball:
+        raise ValueError('inconsistent allocator metadata: largest microball')
+
 
 def build_field_term_shard_directory(
     context: deep.DatasetContext,
@@ -1040,6 +1168,7 @@ def build_field_term_shard_directory(
     cell_refinement_iterations: int = (
         DEFAULT_FIELD_TERM_CELL_REFINEMENT_ITERATIONS
     ),
+    microballs_per_cell: int = DEFAULT_FIELD_TERM_MICROBALLS_PER_CELL,
 ) -> FieldTermShardDirectory:
     """Build the generation-static disjoint field/term-family shard directory.
 
@@ -1055,8 +1184,10 @@ def build_field_term_shard_directory(
     )
     shards: list[FieldTermShard] = []
     cells: list[FieldTermCell] = []
+    microballs: list[FieldTermMicroball] = []
     labels_by_shard: dict[str, int] = {}
     cell_id = 0
+    microball_id = 0
     for shard_id, (label, docs) in enumerate(partitions):
         doc_ids = tuple(doc.doc_id for doc in docs)
         kind = 'family' if label.startswith('__family_') else 'explicit'
@@ -1118,12 +1249,72 @@ def build_field_term_shard_directory(
                 ),
             )
             cells.append(cell)
+            safe_microballs_per_cell = max(microballs_per_cell, 0)
+            if safe_microballs_per_cell > 0:
+                microball_target_size = max(
+                    1,
+                    math.ceil(len(cell_docs) / safe_microballs_per_cell),
+                )
+                for local_microball_id, microball_docs in enumerate(
+                    assign_vector_cells(
+                        context,
+                        cell_docs,
+                        microball_target_size,
+                        safe_microballs_per_cell,
+                        cell_refinement_iterations,
+                    )
+                ):
+                    microball_label = (
+                        f'{cell_label}#micro:{local_microball_id}'
+                    )
+                    micro_title_upper, micro_body_upper = (
+                        shard_term_upper_maps(
+                            microball_docs,
+                            context.stats,
+                        )
+                    )
+                    micro_centroid, micro_radius = shard_vector_bound(
+                        context,
+                        microball_docs,
+                    )
+                    microball = FieldTermMicroball(
+                        microball_id=microball_id,
+                        parent_cell_id=cell_id,
+                        parent_shard_id=shard_id,
+                        local_microball_id=local_microball_id,
+                        label=microball_label,
+                        parent_label=cell_label,
+                        doc_ids=tuple(
+                            doc.doc_id for doc in microball_docs
+                        ),
+                        kind=kind,
+                        title_term_upper=micro_title_upper,
+                        body_term_upper=micro_body_upper,
+                        vector_centroid=micro_centroid,
+                        vector_radius=micro_radius,
+                        metadata_bytes=shard_metadata_bytes(
+                            microball_label,
+                            micro_title_upper,
+                            micro_body_upper,
+                            micro_centroid,
+                        ),
+                    )
+                    microballs.append(microball)
+                    microball_id += 1
             cell_id += 1
 
     shard_sizes = [len(shard.doc_ids) for shard in shards]
     metadata_bytes = sum(shard.metadata_bytes for shard in shards)
     cell_sizes = [len(cell.doc_ids) for cell in cells]
     cell_metadata_bytes = sum(cell.metadata_bytes for cell in cells)
+    microball_sizes = [
+        len(microball.doc_ids)
+        for microball in microballs
+    ]
+    microball_metadata_bytes = sum(
+        microball.metadata_bytes
+        for microball in microballs
+    )
     metadata = {
         **metadata,
         'requested_shard_count': shard_count,
@@ -1144,12 +1335,24 @@ def build_field_term_shard_directory(
         ),
         'largest_cell_size': max(cell_sizes, default=0),
         'average_cell_size': average([float(size) for size in cell_sizes]),
+        'stored_microball_count': len(microballs),
+        'stored_microballs_per_cell': max(microballs_per_cell, 0),
+        'stored_microball_metadata_bytes': microball_metadata_bytes,
+        'stored_microball_metadata_bytes_per_doc': (
+            microball_metadata_bytes / float(max(len(context.docs), 1))
+        ),
+        'largest_microball_size': max(microball_sizes, default=0),
+        'average_microball_size': average([
+            float(size)
+            for size in microball_sizes
+        ]),
     }
     directory = FieldTermShardDirectory(
         shards=tuple(shards),
         cells=tuple(cells),
         labels_by_shard=labels_by_shard,
         metadata=metadata,
+        microballs=tuple(microballs),
     )
     validate_field_term_shard_directory(directory, context)
     return directory
@@ -1302,6 +1505,151 @@ def cell_stored_fused_upper(
     )
 
 
+def microball_bm25_upper(
+    microball: FieldTermMicroball,
+    query: oracle.QuerySpec,
+) -> float:
+    title_upper = sum(
+        microball.title_term_upper.get(token, 0.0)
+        for token in query.query_tokens
+    )
+    body_upper = sum(
+        microball.body_term_upper.get(token, 0.0)
+        for token in query.query_tokens
+    )
+    return query.title_weight * title_upper + query.body_weight * body_upper
+
+
+def microball_vector_upper(
+    microball: FieldTermMicroball,
+    query: oracle.QuerySpec,
+) -> float:
+    if not microball.vector_centroid or not query.query_vector:
+        return 0.0
+    query_vector = np.asarray(query.query_vector, dtype=np.float32)
+    query_norm = float(np.linalg.norm(query_vector))
+    if query_norm <= 0.0:
+        return 0.0
+    unit_query = query_vector / query_norm
+    centroid = np.asarray(microball.vector_centroid, dtype=np.float32)
+    centroid_score = float(np.dot(unit_query, centroid))
+    return min(1.0, centroid_score + microball.vector_radius)
+
+
+def microball_stored_fused_upper(
+    microball: FieldTermMicroball,
+    query: oracle.QuerySpec,
+    bm25_range: tuple[float, float] | None,
+    vector_range: tuple[float, float] | None,
+) -> tuple[float, float, float]:
+    bm25_upper = 0.0
+    if oracle.has_lexical_component(query):
+        bm25_upper = oracle.normalize_range_value(
+            microball_bm25_upper(microball, query),
+            bm25_range,
+            higher_is_better=True,
+        )
+    vector_upper = 0.0
+    if oracle.has_vector_component(query):
+        vector_upper = oracle.normalize_range_value(
+            microball_vector_upper(microball, query),
+            vector_range,
+            higher_is_better=oracle.vector_metric_higher_is_better(
+                oracle.DEFAULT_VECTOR_METRIC,
+            ),
+        )
+    return (
+        query.bm25_weight * bm25_upper,
+        query.vector_weight * vector_upper,
+        query.bm25_weight * bm25_upper + query.vector_weight * vector_upper,
+    )
+
+
+def sparse_upper_map(
+    upper_map: dict[str, float],
+    top_n: int,
+) -> tuple[dict[str, float], float, int]:
+    safe_top_n = max(top_n, 0)
+    ordered = sorted(
+        upper_map.items(),
+        key=lambda item: (-item[1], item[0]),
+    )
+    kept = dict(ordered[:safe_top_n])
+    fallback = max((value for _term, value in ordered[safe_top_n:]), default=0.0)
+    metadata_bytes = 16
+    metadata_bytes += sum(16 + len(term.encode('utf-8')) for term in kept)
+    return kept, fallback, metadata_bytes
+
+
+def sparse_field_upper(
+    upper_map: dict[str, float],
+    query_tokens: tuple[str, ...],
+    top_n: int,
+) -> tuple[float, int]:
+    kept, fallback, metadata_bytes = sparse_upper_map(upper_map, top_n)
+    upper = sum(
+        kept.get(token, fallback if fallback > 0.0 else 0.0)
+        for token in query_tokens
+    )
+    return upper, metadata_bytes
+
+
+def cell_sparse_bm25_upper(
+    cell: FieldTermCell,
+    query: oracle.QuerySpec,
+    top_n: int,
+) -> tuple[float, int]:
+    title_upper, title_bytes = sparse_field_upper(
+        cell.title_term_upper,
+        query.query_tokens,
+        top_n,
+    )
+    body_upper, body_bytes = sparse_field_upper(
+        cell.body_term_upper,
+        query.query_tokens,
+        top_n,
+    )
+    upper = query.title_weight * title_upper + query.body_weight * body_upper
+    return upper, title_bytes + body_bytes
+
+
+def cell_sparse_stored_fused_upper(
+    cell: FieldTermCell,
+    query: oracle.QuerySpec,
+    bm25_range: tuple[float, float] | None,
+    vector_range: tuple[float, float] | None,
+    top_n: int,
+) -> tuple[float, float, float, int]:
+    bm25_upper = 0.0
+    lexical_bytes = 0
+    if oracle.has_lexical_component(query):
+        raw_bm25_upper, lexical_bytes = cell_sparse_bm25_upper(
+            cell,
+            query,
+            top_n,
+        )
+        bm25_upper = oracle.normalize_range_value(
+            raw_bm25_upper,
+            bm25_range,
+            higher_is_better=True,
+        )
+    vector_upper = 0.0
+    if oracle.has_vector_component(query):
+        vector_upper = oracle.normalize_range_value(
+            cell_vector_upper(cell, query),
+            vector_range,
+            higher_is_better=oracle.vector_metric_higher_is_better(
+                oracle.DEFAULT_VECTOR_METRIC,
+            ),
+        )
+    return (
+        query.bm25_weight * bm25_upper,
+        query.vector_weight * vector_upper,
+        query.bm25_weight * bm25_upper + query.vector_weight * vector_upper,
+        lexical_bytes,
+    )
+
+
 def assert_stored_cell_bounds_cover_query(
     directory: FieldTermShardDirectory,
     query: oracle.QuerySpec,
@@ -1318,6 +1666,42 @@ def assert_stored_cell_bounds_cover_query(
                 raise AssertionError('cell BM25 upper bound was violated')
             if hit.vector_score > vector_upper + 1e-5:
                 raise AssertionError('cell vector upper bound was violated')
+
+
+def assert_microball_bounds_cover_query(
+    directory: FieldTermShardDirectory,
+    query: oracle.QuerySpec,
+    hits_by_doc_id: dict[int, oracle.Hit],
+) -> None:
+    for microball in directory.microballs:
+        bm25_upper = microball_bm25_upper(microball, query)
+        vector_upper = microball_vector_upper(microball, query)
+        for doc_id in microball.doc_ids:
+            hit = hits_by_doc_id.get(doc_id)
+            if hit is None:
+                continue
+            if hit.bm25_score > bm25_upper + 1e-5:
+                raise AssertionError('microball BM25 upper was violated')
+            if hit.vector_score > vector_upper + 1e-5:
+                raise AssertionError('microball vector upper was violated')
+
+
+def assert_sparse_cell_bounds_cover_query(
+    directory: FieldTermShardDirectory,
+    query: oracle.QuerySpec,
+    hits_by_doc_id: dict[int, oracle.Hit],
+    top_n: int,
+) -> None:
+    for cell in directory.cells:
+        bm25_upper, _metadata_bytes = cell_sparse_bm25_upper(
+            cell,
+            query,
+            top_n,
+        )
+        for doc_id in cell.doc_ids:
+            hit = hits_by_doc_id.get(doc_id)
+            if hit is not None and hit.bm25_score > bm25_upper + 1e-5:
+                raise AssertionError('sparse cell BM25 upper was violated')
 
 
 def rank_field_term_fused_frontier(
@@ -1689,6 +2073,475 @@ def rank_field_term_stored_cell_frontier(
     }
 
 
+CellUpperFunc = Callable[
+    [FieldTermCell],
+    tuple[float, float, float, int],
+]
+
+
+def rank_cell_frontier_with_diagnostic_widen(
+    directory: FieldTermShardDirectory,
+    query: oracle.QuerySpec,
+    hits_by_doc_id: dict[int, oracle.Hit],
+    exact_hybrid_ids: list[int],
+    args: argparse.Namespace,
+    active_cell: Callable[[FieldTermCell], bool],
+    upper_func: CellUpperFunc,
+    *,
+    variant_name: str,
+) -> tuple[list[int], dict[str, Any]]:
+    """Run a stored-cell frontier that may widen for diagnostic exactness.
+
+    The first frontier contains only cells selected by active_cell(). If the
+    diagnostic exact top-k is not covered, remaining cells are added as debt.
+    This is intentionally not a production stop rule; it measures whether a
+    narrower generation-owned root set can cover exact fused top-k before the
+    implementation commits to a C path.
+    """
+    started = time.perf_counter()
+    frontier: list[tuple[float, int, int, FieldTermCell, float, float, int]] = []
+    inactive_entries: list[
+        tuple[float, int, int, FieldTermCell, float, float, int]
+    ] = []
+    active_cells = 0
+    metadata_bytes = 0
+    lexical_bound_bytes = 0
+    bound_cells = 0
+    for cell in directory.cells:
+        if not cell.doc_ids:
+            continue
+        bm25_upper, vector_upper, fused_upper, extra_lexical_bytes = (
+            upper_func(cell)
+        )
+        is_active = active_cell(cell)
+        if is_active:
+            active_cells += 1
+        metadata_bytes += cell.metadata_bytes
+        lexical_bound_bytes += extra_lexical_bytes
+        bound_cells += 1
+        entry = (
+            -fused_upper,
+            0 if is_active else 1,
+            cell.cell_id,
+            cell,
+            bm25_upper,
+            vector_upper,
+            extra_lexical_bytes,
+        )
+        if is_active:
+            frontier.append(entry)
+        else:
+            inactive_entries.append(entry)
+
+    heapq.heapify(frontier)
+    inactive_entries.sort()
+    exact_set = set(exact_hybrid_ids)
+    top_heap: list[tuple[float, int, int]] = []
+    opened_cells = 0
+    active_opened_cells = 0
+    inactive_opened_cells = 0
+    opened_shard_ids: set[int] = set()
+    scored_rows = 0
+    skipped_by_certification = 0
+    frontier_upper_bound = None
+    topk_threshold = None
+    stop_reason = 'frontier_exhausted'
+    widen_steps = 0
+    miss_before_widen = 0
+    widened = False
+    bm25_upper_sum = 0.0
+    vector_upper_sum = 0.0
+
+    def current_returned_ids() -> list[int]:
+        ranked_heap = sorted(top_heap, key=lambda item: (-item[0], -item[1]))
+        return [doc_id for _score, _negative_doc_id, doc_id in ranked_heap]
+
+    while True:
+        if not frontier and not widened and inactive_entries:
+            frontier.extend(inactive_entries)
+            heapq.heapify(frontier)
+            inactive_entries = []
+            widened = True
+            widen_steps += 1
+            stop_reason = 'widened_after_active_exhausted'
+
+        if not frontier:
+            break
+
+        (
+            negative_upper,
+            active_rank,
+            _cell_id,
+            cell,
+            bm25_upper,
+            vector_upper,
+            _lexical_bytes,
+        ) = frontier[0]
+        cell_upper = -negative_upper
+        if len(top_heap) >= args.top_k:
+            topk_threshold = top_heap[0][0]
+            if cell_upper < topk_threshold:
+                returned_ids = current_returned_ids()
+                missing = exact_set - set(returned_ids)
+                if missing and not widened and inactive_entries:
+                    miss_before_widen = len(missing)
+                    frontier.extend(inactive_entries)
+                    heapq.heapify(frontier)
+                    inactive_entries = []
+                    widened = True
+                    widen_steps += 1
+                    stop_reason = 'widened_after_diagnostic_miss'
+                    continue
+                if not missing:
+                    frontier_upper_bound = cell_upper
+                    skipped_by_certification = len(frontier)
+                    stop_reason = 'certified_topk'
+                    break
+
+        heapq.heappop(frontier)
+        opened_cells += 1
+        opened_shard_ids.add(cell.parent_shard_id)
+        bm25_upper_sum += bm25_upper
+        vector_upper_sum += vector_upper
+        if active_rank == 0:
+            active_opened_cells += 1
+        else:
+            inactive_opened_cells += 1
+
+        for doc_id in cell.doc_ids:
+            hit = hits_by_doc_id.get(doc_id)
+            if hit is None:
+                continue
+            scored_rows += 1
+            item = (hit.score, -hit.doc_id, hit.doc_id)
+            if len(top_heap) < args.top_k:
+                heapq.heappush(top_heap, item)
+            elif item > top_heap[0]:
+                heapq.heapreplace(top_heap, item)
+
+    ranked = sorted(top_heap, key=lambda item: (-item[0], -item[1]))
+    returned_ids = [doc_id for _score, _negative_doc_id, doc_id in ranked]
+    missing_exact_ids = sorted(exact_set - set(returned_ids))
+    remaining_parent_shards = {
+        cell.parent_shard_id
+        for _negative_upper, _active_rank, _cell_id, cell, _bm25, _vector, _b
+        in frontier
+    }
+    elapsed_ms = (time.perf_counter() - started) * 1000.0
+    return returned_ids, {
+        'candidate_count': scored_rows,
+        'scored_rows': scored_rows,
+        'rerank_rows': scored_rows,
+        'exact_rerank_rows': scored_rows,
+        'opened_shards': len(opened_shard_ids),
+        'skipped_shards': len(remaining_parent_shards),
+        'opened_cells': opened_cells,
+        'skipped_cells': max(
+            len(directory.cells) - opened_cells,
+            skipped_by_certification,
+        ),
+        'active_cells': active_cells,
+        'active_opened_cells': active_opened_cells,
+        'inactive_opened_cells': inactive_opened_cells,
+        'frontier_upper_bound': frontier_upper_bound,
+        'topk_threshold': topk_threshold,
+        'bm25_upper_source_bytes': metadata_bytes,
+        'lexical_bound_bytes': lexical_bound_bytes,
+        'vector_bound_work': bound_cells,
+        'upper_bound_rows': 0,
+        'elapsed_ms': elapsed_ms,
+        'bm25_upper_sum': bm25_upper_sum,
+        'vector_upper_sum': vector_upper_sum,
+        'exact_covered': not missing_exact_ids,
+        'missing_exact_count': len(missing_exact_ids),
+        'miss_before_widen': miss_before_widen,
+        'widen_steps': widen_steps,
+        'stop_reason': stop_reason,
+        'diagnostic_variant': variant_name,
+    }
+
+
+def rank_field_term_query_active_frontier(
+    directory: FieldTermShardDirectory,
+    query: oracle.QuerySpec,
+    hits_by_doc_id: dict[int, oracle.Hit],
+    exact_hybrid_ids: list[int],
+    args: argparse.Namespace,
+) -> tuple[list[int], dict[str, Any]]:
+    bm25_range, vector_range = raw_ranges_from_hits(hits_by_doc_id)
+    active_labels = query_field_term_frontier_labels(query, directory)
+
+    def active_cell(cell: FieldTermCell) -> bool:
+        return cell.parent_label in active_labels
+
+    def upper_func(cell: FieldTermCell) -> tuple[float, float, float, int]:
+        bm25_upper, vector_upper, fused_upper = cell_stored_fused_upper(
+            cell,
+            query,
+            bm25_range,
+            vector_range,
+        )
+        return bm25_upper, vector_upper, fused_upper, 0
+
+    return rank_cell_frontier_with_diagnostic_widen(
+        directory,
+        query,
+        hits_by_doc_id,
+        exact_hybrid_ids,
+        args,
+        active_cell,
+        upper_func,
+        variant_name='bm25v_field_term_query_active_frontier',
+    )
+
+
+def rank_field_term_sparse_lexical_frontier(
+    directory: FieldTermShardDirectory,
+    query: oracle.QuerySpec,
+    hits_by_doc_id: dict[int, oracle.Hit],
+    exact_hybrid_ids: list[int],
+    args: argparse.Namespace,
+) -> tuple[list[int], dict[str, Any]]:
+    bm25_range, vector_range = raw_ranges_from_hits(hits_by_doc_id)
+    active_labels = query_field_term_frontier_labels(query, directory)
+    top_n = int(getattr(
+        args,
+        'field_term_sparse_lexical_top_n',
+        DEFAULT_FIELD_TERM_SPARSE_LEXICAL_TOP_N,
+    ))
+
+    def active_cell(cell: FieldTermCell) -> bool:
+        return cell.parent_label in active_labels
+
+    def upper_func(cell: FieldTermCell) -> tuple[float, float, float, int]:
+        return cell_sparse_stored_fused_upper(
+            cell,
+            query,
+            bm25_range,
+            vector_range,
+            top_n,
+        )
+
+    return rank_cell_frontier_with_diagnostic_widen(
+        directory,
+        query,
+        hits_by_doc_id,
+        exact_hybrid_ids,
+        args,
+        active_cell,
+        upper_func,
+        variant_name='bm25v_field_term_sparse_lexical_upper_frontier',
+    )
+
+
+def rank_field_term_density_allocator_frontier(
+    directory: FieldTermShardDirectory,
+    query: oracle.QuerySpec,
+    hits_by_doc_id: dict[int, oracle.Hit],
+    exact_hybrid_ids: list[int],
+    density_doc_ids: set[int],
+    args: argparse.Namespace,
+) -> tuple[list[int], dict[str, Any]]:
+    bm25_range, vector_range = raw_ranges_from_hits(hits_by_doc_id)
+    active_labels = query_field_term_frontier_labels(query, directory)
+
+    def active_cell(cell: FieldTermCell) -> bool:
+        if cell.parent_label in active_labels:
+            return True
+        return any(doc_id in density_doc_ids for doc_id in cell.doc_ids)
+
+    def upper_func(cell: FieldTermCell) -> tuple[float, float, float, int]:
+        bm25_upper, vector_upper, fused_upper = cell_stored_fused_upper(
+            cell,
+            query,
+            bm25_range,
+            vector_range,
+        )
+        return bm25_upper, vector_upper, fused_upper, 0
+
+    return rank_cell_frontier_with_diagnostic_widen(
+        directory,
+        query,
+        hits_by_doc_id,
+        exact_hybrid_ids,
+        args,
+        active_cell,
+        upper_func,
+        variant_name='bm25v_field_term_density_allocator',
+    )
+
+
+def rank_field_term_multiball_frontier(
+    directory: FieldTermShardDirectory,
+    query: oracle.QuerySpec,
+    hits_by_doc_id: dict[int, oracle.Hit],
+    exact_hybrid_ids: list[int],
+    args: argparse.Namespace,
+) -> tuple[list[int], dict[str, Any]]:
+    started = time.perf_counter()
+    bm25_range, vector_range = raw_ranges_from_hits(hits_by_doc_id)
+    active_labels = query_field_term_frontier_labels(query, directory)
+    frontier: list[
+        tuple[float, int, int, FieldTermMicroball, float, float]
+    ] = []
+    active_microballs = 0
+    metadata_bytes = 0
+    bound_microballs = 0
+    for microball in directory.microballs:
+        if not microball.doc_ids:
+            continue
+        bm25_upper, vector_upper, fused_upper = (
+            microball_stored_fused_upper(
+                microball,
+                query,
+                bm25_range,
+                vector_range,
+            )
+        )
+        parent_cell = directory.cells[microball.parent_cell_id]
+        is_active = parent_cell.parent_label in active_labels
+        if is_active:
+            active_microballs += 1
+        metadata_bytes += microball.metadata_bytes
+        bound_microballs += 1
+        frontier.append((
+            -fused_upper,
+            0 if is_active else 1,
+            microball.microball_id,
+            microball,
+            bm25_upper,
+            vector_upper,
+        ))
+    heapq.heapify(frontier)
+
+    top_heap: list[tuple[float, int, int]] = []
+    opened_microballs = 0
+    active_opened_microballs = 0
+    inactive_opened_microballs = 0
+    opened_cells: set[int] = set()
+    opened_shards: set[int] = set()
+    scored_rows = 0
+    skipped_by_certification = 0
+    frontier_upper_bound = None
+    topk_threshold = None
+    stop_reason = 'frontier_exhausted'
+    bm25_upper_sum = 0.0
+    vector_upper_sum = 0.0
+
+    while frontier:
+        (
+            negative_upper,
+            active_rank,
+            _microball_id,
+            microball,
+            bm25_upper,
+            vector_upper,
+        ) = frontier[0]
+        microball_upper = -negative_upper
+        if len(top_heap) >= args.top_k:
+            topk_threshold = top_heap[0][0]
+            if microball_upper < topk_threshold:
+                frontier_upper_bound = microball_upper
+                skipped_by_certification = len(frontier)
+                stop_reason = 'certified_topk'
+                break
+
+        heapq.heappop(frontier)
+        opened_microballs += 1
+        opened_cells.add(microball.parent_cell_id)
+        opened_shards.add(microball.parent_shard_id)
+        bm25_upper_sum += bm25_upper
+        vector_upper_sum += vector_upper
+        if active_rank == 0:
+            active_opened_microballs += 1
+        else:
+            inactive_opened_microballs += 1
+
+        for doc_id in microball.doc_ids:
+            hit = hits_by_doc_id.get(doc_id)
+            if hit is None:
+                continue
+            scored_rows += 1
+            item = (hit.score, -hit.doc_id, hit.doc_id)
+            if len(top_heap) < args.top_k:
+                heapq.heappush(top_heap, item)
+            elif item > top_heap[0]:
+                heapq.heapreplace(top_heap, item)
+
+    ranked = sorted(top_heap, key=lambda item: (-item[0], -item[1]))
+    returned_ids = [doc_id for _score, _negative_doc_id, doc_id in ranked]
+    exact_set = set(exact_hybrid_ids)
+    missing_exact_ids = sorted(exact_set - set(returned_ids))
+    elapsed_ms = (time.perf_counter() - started) * 1000.0
+    return returned_ids, {
+        'candidate_count': scored_rows,
+        'scored_rows': scored_rows,
+        'rerank_rows': scored_rows,
+        'exact_rerank_rows': scored_rows,
+        'opened_shards': len(opened_shards),
+        'skipped_shards': len({
+            microball.parent_shard_id
+            for _upper, _rank, _id, microball, _bm25, _vector in frontier
+        }),
+        'opened_cells': len(opened_cells),
+        'skipped_cells': len({
+            microball.parent_cell_id
+            for _upper, _rank, _id, microball, _bm25, _vector in frontier
+        }),
+        'opened_microballs': opened_microballs,
+        'skipped_microballs': max(
+            len(directory.microballs) - opened_microballs,
+            skipped_by_certification,
+        ),
+        'active_microballs': active_microballs,
+        'active_opened_microballs': active_opened_microballs,
+        'inactive_opened_microballs': inactive_opened_microballs,
+        'frontier_upper_bound': frontier_upper_bound,
+        'topk_threshold': topk_threshold,
+        'bm25_upper_source_bytes': metadata_bytes,
+        'lexical_bound_bytes': metadata_bytes,
+        'vector_bound_work': bound_microballs,
+        'upper_bound_rows': 0,
+        'elapsed_ms': elapsed_ms,
+        'bm25_upper_sum': bm25_upper_sum,
+        'vector_upper_sum': vector_upper_sum,
+        'exact_covered': not missing_exact_ids,
+        'missing_exact_count': len(missing_exact_ids),
+        'stop_reason': stop_reason,
+    }
+
+
+def density_profile_doc_ids(
+    context: deep.DatasetContext,
+    training_queries: list[oracle.QuerySpec],
+    args: argparse.Namespace,
+) -> set[int]:
+    density: dict[int, float] = {}
+    for query in training_queries:
+        exact_ids, hits_by_doc_id, _elapsed_ms = deep.exact_rank_map(
+            context,
+            query,
+            args.top_k,
+        )
+        for rank, doc_id in enumerate(exact_ids, start=1):
+            hit = hits_by_doc_id.get(doc_id)
+            if hit is None:
+                continue
+            density[doc_id] = density.get(doc_id, 0.0) + (
+                hit.score + 1.0 / float(rank)
+            )
+    if not density:
+        return set()
+    target = max(args.top_k, int(len(context.docs) * 0.10))
+    return {
+        doc_id
+        for doc_id, _score in sorted(
+            density.items(),
+            key=lambda item: (-item[1], item[0]),
+        )[:target]
+    }
+
+
 def summarize_runtime(items: list[dict[str, Any]]) -> dict[str, Any]:
     keys = sorted({
         key
@@ -1725,6 +2578,25 @@ def evaluate_context(
         args.field_term_cell_target_size,
         args.field_term_cell_max_per_shard,
         args.field_term_cell_refinement_iterations,
+        args.field_term_microballs_per_cell,
+    )
+    train_count = int(
+        len(context.queries) * max(
+            0.0,
+            min(args.field_term_density_train_fraction, 0.95),
+        )
+    )
+    if len(context.queries) > 1:
+        train_count = max(1, min(train_count, len(context.queries) - 1))
+    training_queries = context.queries[:train_count]
+    heldout_query_names = {
+        query.name
+        for query in context.queries[train_count:]
+    }
+    density_doc_ids = density_profile_doc_ids(
+        context,
+        training_queries,
+        args,
     )
     entry_index = rabitq8_entry.Rabitq8EntryIndex.from_vectors(
         [doc.doc_id for doc in context.docs],
@@ -1853,6 +2725,99 @@ def evaluate_context(
             stored_cell_ids,
             exact_hybrid_ids,
         )
+        query_active_ids, query_active_runtime = (
+            rank_field_term_query_active_frontier(
+                field_term_directory,
+                query,
+                hits_by_doc_id,
+                exact_hybrid_ids,
+                args,
+            )
+        )
+        runtime_rows.setdefault(
+            'bm25v_field_term_query_active_frontier',
+            [],
+        ).append(query_active_runtime)
+        add_variant_metrics(
+            rows,
+            'bm25v_field_term_query_active_frontier',
+            context,
+            query,
+            query_active_ids,
+            exact_hybrid_ids,
+        )
+        multiball_ids, multiball_runtime = (
+            rank_field_term_multiball_frontier(
+                field_term_directory,
+                query,
+                hits_by_doc_id,
+                exact_hybrid_ids,
+                args,
+            )
+        )
+        runtime_rows.setdefault(
+            'bm25v_field_term_multiball_frontier',
+            [],
+        ).append(multiball_runtime)
+        add_variant_metrics(
+            rows,
+            'bm25v_field_term_multiball_frontier',
+            context,
+            query,
+            multiball_ids,
+            exact_hybrid_ids,
+        )
+        sparse_ids, sparse_runtime = (
+            rank_field_term_sparse_lexical_frontier(
+                field_term_directory,
+                query,
+                hits_by_doc_id,
+                exact_hybrid_ids,
+                args,
+            )
+        )
+        runtime_rows.setdefault(
+            'bm25v_field_term_sparse_lexical_upper_frontier',
+            [],
+        ).append(sparse_runtime)
+        add_variant_metrics(
+            rows,
+            'bm25v_field_term_sparse_lexical_upper_frontier',
+            context,
+            query,
+            sparse_ids,
+            exact_hybrid_ids,
+        )
+        if query.name in heldout_query_names:
+            density_ids, density_runtime = (
+                rank_field_term_density_allocator_frontier(
+                    field_term_directory,
+                    query,
+                    hits_by_doc_id,
+                    exact_hybrid_ids,
+                    density_doc_ids,
+                    args,
+                )
+            )
+            density_runtime['density_training_queries'] = len(
+                training_queries,
+            )
+            density_runtime['density_heldout_queries'] = len(
+                heldout_query_names,
+            )
+            density_runtime['density_doc_count'] = len(density_doc_ids)
+            runtime_rows.setdefault(
+                'bm25v_field_term_density_allocator',
+                [],
+            ).append(density_runtime)
+            add_variant_metrics(
+                rows,
+                'bm25v_field_term_density_allocator',
+                context,
+                query,
+                density_ids,
+                exact_hybrid_ids,
+            )
         for tail_ratio, segment in tail_segments.items():
             variant = f'bm25v_integrated_tail_{tail_ratio:.2f}'
             ranked, runtime = rank_tail_variant(
@@ -1889,6 +2854,19 @@ def evaluate_context(
     variants['bm25v_field_term_stored_cell_frontier']['shard_directory'] = (
         field_term_directory.metadata
     )
+    for variant in (
+        'bm25v_field_term_query_active_frontier',
+        'bm25v_field_term_multiball_frontier',
+        'bm25v_field_term_sparse_lexical_upper_frontier',
+        'bm25v_field_term_density_allocator',
+    ):
+        variants.setdefault(variant, {})
+        variants[variant]['shard_directory'] = field_term_directory.metadata
+    variants['bm25v_field_term_density_allocator']['density_profile'] = {
+        'training_queries': len(training_queries),
+        'heldout_queries': len(heldout_query_names),
+        'density_doc_count': len(density_doc_ids),
+    }
     return variants
 
 
@@ -2053,6 +3031,15 @@ def main() -> None:
         'field_term_cell_max_per_shard': args.field_term_cell_max_per_shard,
         'field_term_cell_refinement_iterations': (
             args.field_term_cell_refinement_iterations
+        ),
+        'field_term_microballs_per_cell': (
+            args.field_term_microballs_per_cell
+        ),
+        'field_term_sparse_lexical_top_n': (
+            args.field_term_sparse_lexical_top_n
+        ),
+        'field_term_density_train_fraction': (
+            args.field_term_density_train_fraction
         ),
         'tail_ratios': tail_ratios,
         'full_corpus_max_docs': args.full_corpus_max_docs,

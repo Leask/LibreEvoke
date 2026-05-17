@@ -79,6 +79,18 @@ def label_variant(variant: str) -> str:
         'bm25v_field_term_stored_cell_frontier': (
             'BM25v field/term stored-cell frontier'
         ),
+        'bm25v_field_term_query_active_frontier': (
+            'BM25v field/term query-active frontier'
+        ),
+        'bm25v_field_term_multiball_frontier': (
+            'BM25v field/term multiball frontier'
+        ),
+        'bm25v_field_term_sparse_lexical_upper_frontier': (
+            'BM25v field/term sparse-lexical frontier'
+        ),
+        'bm25v_field_term_density_allocator': (
+            'BM25v field/term density allocator'
+        ),
     }
     if variant.startswith('bm25v_integrated_tail_'):
         ratio = variant.removeprefix('bm25v_integrated_tail_')
@@ -120,7 +132,12 @@ def runtime_rows(data: dict[str, Any]) -> list[list[str]]:
             fmt(runtime.get('skipped_cells')),
             fmt(runtime.get('upper_bound_rows')),
             fmt(runtime.get('bm25_upper_source_bytes')),
+            fmt(runtime.get('lexical_bound_bytes')),
             fmt(runtime.get('vector_bound_work')),
+            fmt(runtime.get('opened_microballs')),
+            fmt(runtime.get('skipped_microballs')),
+            fmt(runtime.get('widen_steps')),
+            fmt(runtime.get('miss_before_widen')),
             fmt(runtime.get('expansions')),
             fmt(runtime.get('final_multiplier')),
         ])
@@ -147,8 +164,17 @@ def dataset_rows(data: dict[str, Any]) -> list[list[str]]:
             {},
         )
         stored_cell_metrics = stored_cell.get('present_qrels', {})
-        integrated = variants['bm25v_integrated_tail_0.10']
-        integrated_metrics = integrated['present_qrels']
+        integrated_key = 'bm25v_integrated_tail_0.10'
+        if integrated_key not in variants:
+            integrated_key = next(
+                (
+                    key for key in sorted(variants)
+                    if key.startswith('bm25v_integrated_tail_')
+                ),
+                '',
+            )
+        integrated = variants.get(integrated_key, {})
+        integrated_metrics = integrated.get('present_qrels', {})
         rows.append([
             dataset,
             result['corpus_mode'],
@@ -165,7 +191,7 @@ def dataset_rows(data: dict[str, Any]) -> list[list[str]]:
             fmt(stored_bound.get('overlap_vs_exact_hybrid')),
             fmt(stored_cell_metrics.get('recall@100')),
             fmt(stored_cell.get('overlap_vs_exact_hybrid')),
-            fmt(integrated_metrics['recall@100']),
+            fmt(integrated_metrics.get('recall@100')),
             fmt(integrated.get('overlap_vs_exact_hybrid')),
             fmt(delta(
                 source_union_metrics.get('recall@100'),
@@ -214,53 +240,73 @@ def gate_status(data: dict[str, Any]) -> tuple[str, str]:
 
 def field_term_promotion_status(data: dict[str, Any]) -> tuple[str, str]:
     summary = data['summary']
-    frontier_variant = 'bm25v_field_term_stored_cell_frontier'
-    if frontier_variant not in summary:
-        frontier_variant = 'bm25v_field_term_stored_bound_frontier'
-    if frontier_variant not in summary:
-        frontier_variant = 'bm25v_field_term_frontier'
-    if frontier_variant not in summary:
+    frontier_variants = [
+        'bm25v_field_term_density_allocator',
+        'bm25v_field_term_multiball_frontier',
+        'bm25v_field_term_query_active_frontier',
+        'bm25v_field_term_sparse_lexical_upper_frontier',
+        'bm25v_field_term_stored_cell_frontier',
+        'bm25v_field_term_stored_bound_frontier',
+    ]
+    available = [
+        variant for variant in frontier_variants
+        if variant in summary
+    ]
+    if not available:
         return 'missing', 'the field/term frontier diagnostic was not run.'
     source = summary.get('bm25v_source_union_exact')
-    field_term = summary[frontier_variant]
     if not source:
         return 'hold', 'source-union gate data is missing.'
 
     source_metrics = source['present_qrels']
-    field_metrics = field_term['present_qrels']
     source_runtime = source.get('runtime') or {}
-    field_runtime = field_term.get('runtime') or {}
-    overlap = field_term.get('overlap_vs_exact_hybrid')
-    recall_ok = (
-        field_metrics.get('recall@100') is not None and
-        source_metrics.get('recall@100') is not None and
-        float(field_metrics['recall@100']) + 1e-12 >=
-        float(source_metrics['recall@100'])
-    )
-    overlap_ok = overlap is not None and float(overlap) >= 0.999999
     source_candidates = source_runtime.get('candidate_count')
-    field_candidates = field_runtime.get('candidate_count')
-    work_ok = (
+
+    best_variant = None
+    best_candidates = float('inf')
+    best_overlap_ok = False
+    best_recall_ok = False
+    for variant in available:
+        field_term = summary[variant]
+        field_metrics = field_term['present_qrels']
+        field_runtime = field_term.get('runtime') or {}
+        overlap = field_term.get('overlap_vs_exact_hybrid')
+        recall_ok = (
+            field_metrics.get('recall@100') is not None and
+            source_metrics.get('recall@100') is not None and
+            float(field_metrics['recall@100']) + 1e-12 >=
+            float(source_metrics['recall@100'])
+        )
+        overlap_ok = overlap is not None and float(overlap) >= 0.999999
+        field_candidates = field_runtime.get('candidate_count')
+        if field_candidates is None:
+            continue
+        candidate_value = float(field_candidates)
+        if overlap_ok and recall_ok and candidate_value < best_candidates:
+            best_variant = variant
+            best_candidates = candidate_value
+            best_overlap_ok = overlap_ok
+            best_recall_ok = recall_ok
+
+    if (
+        best_variant is not None and
         source_candidates is not None and
-        field_candidates is not None and
-        float(field_candidates) <= 0.90 * float(source_candidates)
-    )
-    if overlap_ok and recall_ok and work_ok:
+        best_candidates <= 0.90 * float(source_candidates)
+    ):
         return (
             'promote-candidate',
             (
-                f'{label_variant(frontier_variant)} matches exact fused '
-                'output and reduces candidate materialization versus '
-                'source-union.'
+                f'{label_variant(best_variant)} matches exact fused output '
+                'and reduces candidate materialization versus source-union.'
             ),
         )
-    if overlap_ok and recall_ok:
+    if best_variant is not None and best_overlap_ok and best_recall_ok:
         return (
             'hold',
             (
-                f'{label_variant(frontier_variant)} is correct, but it does '
-                'not yet reduce materialization enough to replace '
-                'source-union.'
+                f'{label_variant(best_variant)} is the strongest correct '
+                'field/term diagnostic, but it does not yet reduce '
+                'materialization enough to replace source-union.'
             ),
         )
     return (
@@ -276,6 +322,14 @@ def render_report(data: dict[str, Any]) -> str:
     now = datetime.now(timezone.utc).isoformat(timespec='seconds')
     status, status_reason = gate_status(data)
     frontier_status, frontier_reason = field_term_promotion_status(data)
+    refinement_iterations = data.get(
+        'field_term_cell_refinement_iterations',
+        'n/a',
+    )
+    artifact_path = data.get(
+        'artifact_path',
+        'docs/performance/data/diagnostics/bm25v-pg-readiness-q100-current.json',
+    )
     return f"""# BM25v PostgreSQL Readiness Gate Report
 
 Generated at: `{now}`
@@ -308,7 +362,10 @@ or below `full_corpus_max_docs` are evaluated as true full-corpus windows.
 | Field/term shards | `{data.get('field_term_shards', 'n/a')}` |
 | Field/term cell target size | `{data.get('field_term_cell_target_size', 'n/a')}` |
 | Field/term cell max per shard | `{data.get('field_term_cell_max_per_shard', 'n/a')}` |
-| Field/term cell refinement iterations | `{data.get('field_term_cell_refinement_iterations', 'n/a')}` |
+| Field/term cell refinement iterations | `{refinement_iterations}` |
+| Field/term microballs per cell | `{data.get('field_term_microballs_per_cell', 'n/a')}` |
+| Field/term sparse lexical top N | `{data.get('field_term_sparse_lexical_top_n', 'n/a')}` |
+| Field/term density train fraction | `{data.get('field_term_density_train_fraction', 'n/a')}` |
 | Tail ratios | `{', '.join(str(value) for value in data['tail_ratios'])}` |
 
 ## Gate Decision
@@ -355,7 +412,12 @@ productization.
         'Skipped cells',
         'Upper rows',
         'BM25 upper bytes',
+        'Lexical bytes',
         'Vector bound work',
+        'Opened microballs',
+        'Skipped microballs',
+        'Widen steps',
+        'Miss before widen',
         'Expansions',
         'Final multiplier',
     ],
@@ -411,8 +473,20 @@ productization.
   diagnostic. It splits each field/term shard into deterministic vector cells
   with their own lexical upper maps and centroid/radius bounds, then opens
   cells instead of whole shards before exact rerank.
-- `BM25v integrated tail 0.10` remains in the matrix as a diagnostic for the
-  mutable-tail graph path, but it is not the productization gate.
+- `BM25v field/term query-active frontier` measures whether only query-matched
+  field/term roots can cover exact fused top-k before widening to residual
+  cells. Widening is diagnostic-only and records missed exact rows before the
+  fallback.
+- `BM25v field/term multiball frontier` splits stored cells into smaller
+  deterministic vector microballs and keeps exact rerank as the only scoring
+  truth.
+- `BM25v field/term sparse-lexical frontier` tests compressed top-N lexical
+  upper summaries with conservative fallback upper bounds.
+- `BM25v field/term density allocator` is a held-out diagnostic that uses a
+  query-prefix density profile to test whether generation-time shard ownership
+  should track fused score density instead of only field/term families.
+- `BM25v integrated tail` variants remain in the matrix as diagnostics for
+  the mutable-tail graph path, but they are not the productization gate.
 - If the source-union gate overlap is below `1.0`, the next engineering task
   is to connect the accepted `BM25VU5` compact-proof/source-union path more
   directly or fix the source-order contract before public API work.
@@ -422,7 +496,7 @@ productization.
 
 ## Evidence Artifact
 
-- `{data.get('artifact_path', 'docs/performance/data/diagnostics/bm25v-pg-readiness-q100-current.json')}`
+- `{artifact_path}`
 """
 
 

@@ -765,3 +765,36 @@ change the bound model or ownership objective, not only the cell size:
   inflation;
 - an allocator trained or optimized for fused-score density rather than
   field/term family membership alone.
+
+The 2026-05-17 frontier-next q100 gate implemented those four diagnostics in
+the Python readiness harness before touching PostgreSQL/C:
+
+- `bm25v_field_term_query_active_frontier` starts with query-matched
+  field/term cells and widens to residual cells only when the diagnostic exact
+  top-k would otherwise be missed.
+- `bm25v_field_term_multiball_frontier` splits stored cells into deterministic
+  vector microballs and drives the frontier from microball-level
+  centroid/radius bounds.
+- `bm25v_field_term_sparse_lexical_upper_frontier` replaces full lexical upper
+  maps with top-N summaries plus conservative fallback upper values.
+- `bm25v_field_term_density_allocator` uses a query-prefix density profile to
+  test whether field/term ownership should track fused-score density.
+
+The q100 result keeps correctness but does not produce a promotion candidate:
+
+| Variant | Recall@100 | Overlap | Candidate rows | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Source-union exact gate | 0.834483 | 1.000000 | 360.465 | V0 baseline |
+| Query-active frontier | 0.834483 | 1.000000 | 4877.724 | hold |
+| Multiball frontier | 0.834483 | 1.000000 | 4530.149 | hold |
+| Sparse-lexical frontier | 0.834483 | 1.000000 | 4905.968 | hold |
+| Density allocator | 0.840815 | 1.000000 | 4882.898 | hold; held-out diagnostic |
+
+This closes the current stored-bound field/term frontier exploration for
+productization purposes. The best generation-owned variant, multiball, still
+materializes about `12.57x` more rows than source-union. The oracle-bound
+field/term control remains lower at about `2109` scored rows, which proves the
+frontier shape can work only if future generation metadata can provide much
+tighter certified bounds. Until that exists, source-union remains the
+PostgreSQL-owned V0 productization path and field/term frontier remains a
+research line.
