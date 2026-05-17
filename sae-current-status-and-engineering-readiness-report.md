@@ -668,13 +668,23 @@ source.
 
 ## Report Archive Update
 
-Closed historical root-level `*report.md` files have been moved to:
+Closed historical root-level reports, plans, roadmaps, and design summaries have
+been moved to:
 
 ```text
 docs/research-reports/
 ```
 
-Only the active status entrypoint and the latest M27 closure report remain in
-the repository root. Older sections that mention a bare report filename should
-be interpreted as referring to the archived file under `docs/research-reports`
-unless that filename still exists at the root.
+Only the project `README.md`, the active status entrypoint, and the latest M27
+closure review report remain in the repository root. Older sections that
+mention a bare report or plan filename should be interpreted as referring to
+the archived file under `docs/research-reports` unless that filename still
+exists at the root.
+
+Remaining root markdown files:
+
+| File | Why it remains at root |
+| --- | --- |
+| `README.md` | project entrypoint, not a research planning/report artifact |
+| `sae-current-status-and-engineering-readiness-report.md` | active status entrypoint and current decision summary |
+| `sae-m27-exploration-closure-report.md` | latest closure report for current review |

@@ -2,12 +2,14 @@
 
 Date: 2026-05-17
 
-This directory contains closed or superseded SAE research reports that were
-previously stored in the repository root. Each archived report already records a
-decision, negative result, benchmark result, or handoff into a later milestone.
+This directory contains closed or superseded SAE research reports, plans,
+roadmaps, design notes, and decision summaries that were previously stored in
+the repository root. Each archived file records a decision, negative result,
+benchmark result, design handoff, or supersession by a later milestone.
 
 The root directory is intentionally kept small:
 
+- `README.md` remains the project entrypoint.
 - `sae-current-status-and-engineering-readiness-report.md` remains the active
   state entrypoint.
 - `sae-m27-exploration-closure-report.md` remains the latest review report.
@@ -16,6 +18,21 @@ Historical bare filenames in older notes should be read as paths under this
 archive unless the file still exists in the repository root.
 
 ## Archived Reports
+
+### Closed Plans, Roadmaps, And Design Summaries
+
+- `sae-converged-research-and-engineering-plan.md`
+- `sae-latent-sparse-retrieval-research-plan.md`
+- `sae-m27-exploration-closure-plan.md`
+- `sae-milestone22-sae-splade-concept-roadmap.md`
+- `sae-native-index-design-exploration-summary.md`
+- `sae-over-dense-embeddings-implementation-plan.md`
+- `sae-phase5-archived-explorations.md`
+- `sae-phase5-gap-exploration-plan.md`
+- `sae-splade-vs-current-training-benefit-analysis.md`
+- `sae-text-to-sparse-atoms-training-plan.md`
+- `unified-sparse-block-max-native-index-design.md`
+- `unified-sparse-impact-index-design.md`
 
 ### Direction And Early Validation
 
