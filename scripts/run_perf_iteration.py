@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shlex
 import statistics
 import subprocess
 import sys
@@ -141,6 +142,15 @@ def parse_args() -> argparse.Namespace:
             'fresh-backend relation visibility races.'
         ),
     )
+    parser.add_argument(
+        '--restart-after-install-command',
+        default=os.environ.get('PSQL_BM25S_RESTART_AFTER_INSTALL', ''),
+        help=(
+            'Optional command to run after each make install. This is needed '
+            'when benchmarking a shared-preloaded extension, because the '
+            'server keeps using the old loaded library until restart.'
+        ),
+    )
     return parser.parse_args()
 
 
@@ -251,10 +261,45 @@ def median_query_payload(
     return payload
 
 
-def run_make_install(repo_root: Path, pg_config: Path) -> None:
+def run_make_install(
+    repo_root: Path,
+    pg_config: Path,
+    restart_after_install_command: str,
+) -> None:
+    command = ['make', f'PG_CONFIG={pg_config}']
+    pg_sysroot = os.environ.get('PG_SYSROOT')
+    if pg_sysroot:
+        command.append(f'PG_SYSROOT={pg_sysroot}')
+    command.append('install')
     run(
-        ['make', f'PG_CONFIG={pg_config}', 'install'],
+        command,
         cwd=repo_root,
+    )
+    if restart_after_install_command:
+        run(
+            shlex.split(restart_after_install_command),
+            cwd=repo_root,
+        )
+        wait_for_postgres_ready(pg_config)
+
+
+def wait_for_postgres_ready(pg_config: Path, timeout_seconds: float = 60.0) -> None:
+    pg_isready = pg_config.with_name('pg_isready')
+    deadline = time.monotonic() + timeout_seconds
+    last_error = ''
+    while time.monotonic() < deadline:
+        proc = subprocess.run(
+            [str(pg_isready), '-q'],
+            text=True,
+            capture_output=True,
+        )
+        if proc.returncode == 0:
+            return
+        last_error = proc.stderr or proc.stdout
+        time.sleep(0.5)
+    raise RuntimeError(
+        'PostgreSQL did not become ready after restart: '
+        f'{last_error.strip()}'
     )
 
 
@@ -458,10 +503,15 @@ def run_label(
     iterations: int,
     query_retries: int,
     keep_on_failure: bool,
+    restart_after_install_command: str,
 ) -> dict[str, dict[str, object]]:
     label_dir = output_dir / label
     label_dir.mkdir(parents=True, exist_ok=True)
-    run_make_install(repo_root, pg_config)
+    run_make_install(
+        repo_root,
+        pg_config,
+        restart_after_install_command,
+    )
     results: dict[str, dict[str, object]] = {}
     for dataset in datasets:
         state_file = label_dir / f'{sanitize_name(dataset)}.state.json'
@@ -649,6 +699,9 @@ def main() -> int:
             iterations=args.iterations,
             query_retries=args.query_retries,
             keep_on_failure=args.keep_on_failure,
+            restart_after_install_command=(
+                args.restart_after_install_command
+            ),
         )
         candidate_results = run_label(
             label=candidate_label,
@@ -663,9 +716,16 @@ def main() -> int:
             iterations=args.iterations,
             query_retries=args.query_retries,
             keep_on_failure=args.keep_on_failure,
+            restart_after_install_command=(
+                args.restart_after_install_command
+            ),
         )
     finally:
-        run_make_install(repo_root, args.pg_config)
+        run_make_install(
+            repo_root,
+            args.pg_config,
+            args.restart_after_install_command,
+        )
         if not args.no_worktree_cleanup:
             remove_worktree(repo_root, baseline_worktree)
 

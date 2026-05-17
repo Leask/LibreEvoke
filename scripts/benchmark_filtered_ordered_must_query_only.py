@@ -353,7 +353,9 @@ def prepare_state(
     with psycopg.connect(PG_DSN, autocommit=True) as conn:
         with conn.cursor() as cur:
             cur.execute(
-                sql.SQL('CREATE DATABASE {}').format(sql.Identifier(db_name))
+                sql.SQL('CREATE DATABASE {} TEMPLATE template0').format(
+                    sql.Identifier(db_name)
+                )
             )
 
     db_dsn = conninfo.make_conninfo(

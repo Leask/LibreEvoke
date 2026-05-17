@@ -830,3 +830,11 @@ before q100/q300. The next storage-shaped tasks are:
 - reject silent `BM25VS1` fallback in the default diagnostic path;
 - harden immutable generation publish, scan pinning, rollback visibility, and
   compact cleanup before any public API design.
+
+The index-relation smoke now pins a repeatable-read reader on generation `1`,
+publishes generation `2`, verifies the pinned reader still sees generation `1`
+while new readers see generation `2`, and then verifies compaction returns `0`
+until the old reader releases its snapshot. After the old reader commits,
+compaction may reclaim the old pages and new readers still see generation `2`.
+This is the V0 guard for scan-start generation pinning and compact cleanup
+safety.

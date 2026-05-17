@@ -36,7 +36,7 @@ The q300 frontier-next matrix is not run because q100 produced no field/term
 promotion candidate. The next q300 gate should measure source-union C/Python
 parity and storage safety.
 
-## New Parity Harness
+## Parity Harness
 
 `scripts/benchmark_bm25v_source_union_v0_parity.py` is the first local
 Source-Union V0 C/Python gate.
@@ -52,6 +52,23 @@ It performs this sequence:
    `scripts/benchmark_bm25v_postgres_segment.py`.
 4. Compare top-k doc ids, overlap, source multipliers, union candidate count,
    exact rerank count, and stop reason.
+
+The runner now supports the full q100/q300 gate workflow:
+
+- default 15-dataset Snowflake profile with `docs_limit=5000`,
+  `query_limit=100`, and `top_k=100`;
+- resumable per-dataset JSON artifacts under `--artifact-dir`;
+- query-level resume that skips completed exact-pass rows;
+- `--continue-on-failure` for broad failure collection;
+- `--max-load1` and `--min-memory-free-percent` resource gates before each
+  query;
+- fail-fast default behavior for mismatches unless `--allow-mismatch` is used
+  for diagnostic collection.
+
+`scripts/report_bm25v_source_union_v0_parity.py` renders the runner JSON into
+`BM25v_Source_Union_V0_Parity_Report.md`. That report is intentionally separate
+from the Python full-store readiness reports so C/Python implementation parity
+does not get mixed with public recall or quality claims.
 
 The harness deliberately uses fixed L2 normalization for Python parity because
 that is the current C diagnostic scoring contract. Earlier readiness matrix
@@ -69,7 +86,8 @@ python3 scripts/benchmark_bm25v_source_union_v0_parity.py \
   --query-limit 3 \
   --top-k 10 \
   --query-indices all \
-  --output /tmp/bm25v-source-union-v0-parity-smoke-q3.json
+  --artifact-dir /tmp/bm25v-su-v0-repo-smoke-artifacts \
+  --output docs/performance/data/diagnostics/bm25v-source-union-v0-parity-smoke.json
 ```
 
 Result:
@@ -89,6 +107,39 @@ Result:
 Evidence artifact:
 
 - `docs/performance/data/diagnostics/bm25v-source-union-v0-parity-smoke.json`
+
+Generated Markdown:
+
+- `BM25v_Source_Union_V0_Parity_Report.md`
+
+## q100 / q300 Gate Commands
+
+q100:
+
+```bash
+python3 scripts/benchmark_bm25v_source_union_v0_parity.py \
+  --artifact-dir /tmp/bm25v-source-union-v0-q100-artifacts \
+  --output docs/performance/data/diagnostics/bm25v-source-union-v0-parity-q100-current.json \
+  --continue-on-failure
+
+python3 scripts/report_bm25v_source_union_v0_parity.py \
+  --input docs/performance/data/diagnostics/bm25v-source-union-v0-parity-q100-current.json \
+  --output BM25v_Source_Union_V0_Parity_Report.md
+```
+
+q300 should only run after q100 passes:
+
+```bash
+python3 scripts/benchmark_bm25v_source_union_v0_parity.py \
+  --query-limit 300 \
+  --artifact-dir /tmp/bm25v-source-union-v0-q300-artifacts \
+  --output docs/performance/data/diagnostics/bm25v-source-union-v0-parity-q300-current.json \
+  --continue-on-failure
+
+python3 scripts/report_bm25v_source_union_v0_parity.py \
+  --input docs/performance/data/diagnostics/bm25v-source-union-v0-parity-q300-current.json \
+  --output BM25v_Source_Union_V0_Parity_Report.md
+```
 
 ## Interpretation
 

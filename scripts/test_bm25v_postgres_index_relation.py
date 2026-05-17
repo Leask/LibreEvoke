@@ -1392,6 +1392,7 @@ def run_index_relation_check(
 
     writer = psycopg.connect(target)
     observer = psycopg.connect(target)
+    pinned_reader = psycopg.connect(target)
     try:
         with writer.cursor() as cur:
             publish_generation(cur, 2, generation_segments[2])
@@ -1405,9 +1406,16 @@ def run_index_relation_check(
         with observer.cursor() as cur:
             assert_index_generation(cur, query, k, 1)
 
+        with pinned_reader.cursor() as cur:
+            cur.execute('BEGIN ISOLATION LEVEL REPEATABLE READ')
+            assert_index_generation(cur, query, k, 1)
+
         with writer.cursor() as cur:
             publish_generation(cur, 2, generation_segments[2])
         writer.commit()
+
+        with pinned_reader.cursor() as cur:
+            assert_index_generation(cur, query, k, 1)
 
         with observer.cursor() as cur:
             assert_index_generation(cur, query, k, 2)
@@ -1441,8 +1449,10 @@ def run_index_relation_check(
                 """
             )
             reclaimed_in_tx = int(cur.fetchone()[0])
-            if reclaimed_in_tx <= 0:
-                raise AssertionError('compaction did not reclaim pages')
+            if reclaimed_in_tx != 0:
+                raise AssertionError(
+                    'compaction reclaimed pages while old reader was pinned'
+                )
             assert_index_generation(cur, query, k, 2)
         writer.rollback()
 
@@ -1450,6 +1460,13 @@ def run_index_relation_check(
             assert_index_generation(cur, query, k, 2)
             if inspect_pages(cur) != pages_after_aborted_publish:
                 raise AssertionError('rolled-back compaction changed pages')
+
+        with pinned_reader.cursor() as cur:
+            assert_index_generation(cur, query, k, 1)
+            cur.execute('COMMIT')
+
+        with observer.cursor() as cur:
+            assert_index_generation(cur, query, k, 2)
 
         with writer.cursor() as cur:
             cur.execute(
@@ -1471,9 +1488,13 @@ def run_index_relation_check(
                 raise AssertionError(
                     'committed compaction did not reduce page count'
                 )
+
+        with observer.cursor() as cur:
+            assert_index_generation(cur, query, k, 2)
     finally:
         writer.close()
         observer.close()
+        pinned_reader.close()
 
     with psycopg.connect(target, autocommit=True) as conn:
         with conn.cursor() as cur:

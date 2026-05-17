@@ -16,8 +16,10 @@ enough to move toward PostgreSQL AM integration.
 from __future__ import annotations
 
 import argparse
+import collections
 import json
 import math
+import os
 import statistics
 import subprocess
 import sys
@@ -35,6 +37,26 @@ EXPORT_SCRIPT = REPO_ROOT / 'scripts' / 'export_bm25v_pg_fixture.py'
 SEGMENT_BENCHMARK = REPO_ROOT / 'scripts' / 'benchmark_bm25v_postgres_segment.py'
 DEFAULT_DSN = 'dbname=bm25v_snowflake_full'
 DEFAULT_SCHEMA = 'bm25v'
+DEFAULT_DATASETS = ','.join((
+    'arguana',
+    'climate-fever',
+    'cqadupstack',
+    'dbpedia-entity',
+    'fever',
+    'fiqa',
+    'hotpotqa',
+    'msmarco',
+    'nfcorpus',
+    'nq',
+    'quora',
+    'scidocs',
+    'scifact',
+    'trec-covid',
+    'webis-touche2020',
+))
+DEFAULT_DOCS_LIMIT = 5000
+DEFAULT_QUERY_LIMIT = 100
+DEFAULT_TOP_K = 100
 DEFAULT_OUTPUT = Path(
     'docs/performance/data/diagnostics/'
     'bm25v-source-union-v0-parity-current.json',
@@ -47,10 +69,10 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument('--dsn', default=DEFAULT_DSN)
     parser.add_argument('--schema', default=DEFAULT_SCHEMA)
-    parser.add_argument('--datasets', default='scifact')
-    parser.add_argument('--docs-limit', type=int, default=1000)
-    parser.add_argument('--query-limit', type=int, default=5)
-    parser.add_argument('--top-k', type=int, default=10)
+    parser.add_argument('--datasets', default=DEFAULT_DATASETS)
+    parser.add_argument('--docs-limit', type=int, default=DEFAULT_DOCS_LIMIT)
+    parser.add_argument('--query-limit', type=int, default=DEFAULT_QUERY_LIMIT)
+    parser.add_argument('--top-k', type=int, default=DEFAULT_TOP_K)
     parser.add_argument(
         '--query-indices',
         default='all',
@@ -67,6 +89,15 @@ def parse_args() -> argparse.Namespace:
         type=Path,
         default=DEFAULT_OUTPUT,
         help='Parity report JSON path.',
+    )
+    parser.add_argument(
+        '--artifact-dir',
+        type=Path,
+        default=None,
+        help=(
+            'Directory for resumable per-dataset reports and per-query C JSON. '
+            'Defaults to <output>.queries.'
+        ),
     )
     parser.add_argument(
         '--admin-dsn',
@@ -109,12 +140,48 @@ def parse_args() -> argparse.Namespace:
         help='Keep temporary work root when --work-root is omitted.',
     )
     parser.add_argument(
+        '--no-resume',
+        action='store_true',
+        help='Do not reuse successful rows from existing per-dataset reports.',
+    )
+    parser.add_argument(
+        '--continue-on-failure',
+        action='store_true',
+        help='Continue running later queries after a query failure.',
+    )
+    parser.add_argument(
         '--allow-mismatch',
         action='store_true',
         help=(
             'Write the report but return success even if C/Python parity '
             'does not pass. Default treats this script as a gate.'
         ),
+    )
+    parser.add_argument(
+        '--max-load1',
+        type=float,
+        default=0.0,
+        help='Wait before each query while load1 exceeds this value. 0 disables.',
+    )
+    parser.add_argument(
+        '--min-memory-free-percent',
+        type=float,
+        default=0.0,
+        help=(
+            'Wait before each query while free memory is below this percent. '
+            '0 disables.'
+        ),
+    )
+    parser.add_argument(
+        '--resource-check-sleep-seconds',
+        type=float,
+        default=15.0,
+    )
+    parser.add_argument(
+        '--resource-check-timeout-seconds',
+        type=float,
+        default=0.0,
+        help='Maximum resource-gate wait. 0 means wait indefinitely.',
     )
     return parser.parse_args()
 
@@ -174,6 +241,24 @@ def run_checked(command: list[str]) -> None:
         )
 
 
+def output_path_for_args(args: argparse.Namespace) -> Path:
+    output_path = args.output
+    if not output_path.is_absolute():
+        output_path = REPO_ROOT / output_path
+    return output_path
+
+
+def artifact_dir_for_args(args: argparse.Namespace) -> Path:
+    if args.artifact_dir is not None:
+        artifact_dir = args.artifact_dir
+    else:
+        output_path = output_path_for_args(args)
+        artifact_dir = output_path.parent / f'{output_path.stem}-queries'
+    if not artifact_dir.is_absolute():
+        artifact_dir = REPO_ROOT / artifact_dir
+    return artifact_dir
+
+
 def export_fixture(args: argparse.Namespace, work_root: Path) -> Path:
     export_root = work_root / 'fixtures'
     command = [
@@ -197,6 +282,133 @@ def export_fixture(args: argparse.Namespace, work_root: Path) -> Path:
     ]
     run_checked(command)
     return export_root
+
+
+def system_load1() -> float | None:
+    try:
+        return float(os.getloadavg()[0])
+    except (AttributeError, OSError):
+        return None
+
+
+def linux_memory_free_percent() -> float | None:
+    meminfo_path = Path('/proc/meminfo')
+    if not meminfo_path.exists():
+        return None
+    values: dict[str, float] = {}
+    for line in meminfo_path.read_text(encoding='utf-8').splitlines():
+        if ':' not in line:
+            continue
+        key, raw_value = line.split(':', 1)
+        parts = raw_value.strip().split()
+        if not parts:
+            continue
+        try:
+            values[key] = float(parts[0])
+        except ValueError:
+            continue
+    total = values.get('MemTotal')
+    available = values.get('MemAvailable')
+    if not total or available is None:
+        return None
+    return available * 100.0 / total
+
+
+def macos_memory_free_percent() -> float | None:
+    try:
+        completed = subprocess.run(
+            ['memory_pressure'],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if completed.returncode != 0:
+        return None
+    marker = 'System-wide memory free percentage:'
+    for line in completed.stdout.splitlines():
+        if marker not in line:
+            continue
+        raw_value = line.split(marker, 1)[1].strip().rstrip('%')
+        try:
+            return float(raw_value)
+        except ValueError:
+            return None
+    return None
+
+
+def system_memory_free_percent() -> float | None:
+    return linux_memory_free_percent() or macos_memory_free_percent()
+
+
+def resource_gate_satisfied(args: argparse.Namespace) -> tuple[bool, str]:
+    parts: list[str] = []
+    ok = True
+    if args.max_load1 > 0.0:
+        load1 = system_load1()
+        if load1 is None:
+            parts.append('load1=unknown')
+        else:
+            parts.append(f'load1={load1:.2f}/{args.max_load1:.2f}')
+            if load1 > args.max_load1:
+                ok = False
+    if args.min_memory_free_percent > 0.0:
+        free_percent = system_memory_free_percent()
+        if free_percent is None:
+            parts.append('memory_free=unknown')
+        else:
+            parts.append(
+                'memory_free='
+                f'{free_percent:.1f}%/{args.min_memory_free_percent:.1f}%'
+            )
+            if free_percent < args.min_memory_free_percent:
+                ok = False
+    return ok, ', '.join(parts)
+
+
+def wait_for_resource_gate(
+    args: argparse.Namespace,
+    dataset: str,
+    query_index: int,
+) -> None:
+    if args.max_load1 <= 0.0 and args.min_memory_free_percent <= 0.0:
+        return
+
+    deadline = (
+        time.monotonic() + args.resource_check_timeout_seconds
+        if args.resource_check_timeout_seconds > 0.0 else None
+    )
+    while True:
+        ok, status = resource_gate_satisfied(args)
+        if ok:
+            if status:
+                print(
+                    json.dumps({
+                        'event': 'source_union_v0_resource_gate_ok',
+                        'dataset': dataset,
+                        'query_index': query_index,
+                        'status': status,
+                    }),
+                    flush=True,
+                )
+            return
+        if deadline is not None and time.monotonic() >= deadline:
+            raise RuntimeError(
+                f'resource gate timed out for {dataset} q{query_index}: '
+                f'{status}'
+            )
+        print(
+            json.dumps({
+                'event': 'source_union_v0_resource_gate_wait',
+                'dataset': dataset,
+                'query_index': query_index,
+                'status': status,
+            }),
+            flush=True,
+        )
+        time.sleep(args.resource_check_sleep_seconds)
 
 
 def source_prefix_count(
@@ -472,6 +684,15 @@ def average(values: list[float]) -> float | None:
     return float(statistics.fmean(values))
 
 
+def stop_reason_counts(rows: list[dict[str, Any]]) -> dict[str, int]:
+    counts: collections.Counter[str] = collections.Counter()
+    for row in rows:
+        reason = row.get('parity', {}).get('c_stop_reason')
+        if isinstance(reason, str):
+            counts[reason] += 1
+    return dict(sorted(counts.items()))
+
+
 def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
     summary = {
         'queries': len(rows),
@@ -518,6 +739,7 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
             float(row['elapsed_ms'])
             for row in rows
         ]),
+        'stop_reasons': stop_reason_counts(rows),
     }
     summary['all_success'] = summary['success_count'] == summary['queries']
     summary['all_c_python_exact'] = (
@@ -534,25 +756,174 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
     return summary
 
 
-def run(args: argparse.Namespace, work_root: Path) -> dict[str, Any]:
-    export_root = export_fixture(args, work_root)
-    output_dir = work_root / 'query-results'
+def dataset_artifact_path(artifact_dir: Path, dataset: str) -> Path:
+    return artifact_dir / f'{dataset}.json'
+
+
+def query_output_dir(artifact_dir: Path, dataset: str) -> Path:
+    return artifact_dir / dataset / 'query-results'
+
+
+def run_parameters(args: argparse.Namespace) -> dict[str, Any]:
+    return {
+        'dsn': args.dsn,
+        'schema': args.schema,
+        'datasets': split_csv(args.datasets),
+        'docs_limit': args.docs_limit,
+        'query_limit': args.query_limit,
+        'top_k': args.top_k,
+        'query_indices': parse_query_indices(args.query_indices, args.query_limit),
+        'scheduler': args.scheduler,
+        'initial_multiplier': args.initial_multiplier,
+        'max_multiplier': args.max_multiplier,
+        'growth': args.growth,
+        'pq_subvectors': args.pq_subvectors,
+        'pq_centroids': args.pq_centroids,
+        'pq_iterations': args.pq_iterations,
+        'shard_forest_source': args.shard_forest_source,
+        'shard_selector_config': args.shard_selector_config,
+        'shard_hivf_config': args.shard_hivf_config,
+        'full_vector_rerank': not args.no_full_vector_rerank,
+    }
+
+
+def resumable_parameters(parameters: dict[str, Any]) -> dict[str, Any]:
+    return {
+        key: parameters[key]
+        for key in (
+            'dsn',
+            'schema',
+            'docs_limit',
+            'query_limit',
+            'top_k',
+            'scheduler',
+            'initial_multiplier',
+            'max_multiplier',
+            'growth',
+            'pq_subvectors',
+            'pq_centroids',
+            'pq_iterations',
+            'shard_forest_source',
+            'shard_selector_config',
+            'shard_hivf_config',
+            'full_vector_rerank',
+        )
+    }
+
+
+def load_resumable_rows(
+    path: Path,
+    dataset: str,
+    parameters: dict[str, Any],
+    args: argparse.Namespace,
+) -> dict[int, dict[str, Any]]:
+    if args.no_resume or not path.exists():
+        return {}
+    try:
+        payload = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    if payload.get('dataset') != dataset:
+        return {}
+    existing_parameters = payload.get('parameters')
+    if not isinstance(existing_parameters, dict):
+        return {}
+    if (
+        resumable_parameters(existing_parameters) !=
+        resumable_parameters(parameters)
+    ):
+        return {}
+    rows = {}
+    for row in payload.get('results') or []:
+        if not isinstance(row, dict):
+            continue
+        query_index = row.get('query_index')
+        if not isinstance(query_index, int):
+            continue
+        if not row.get('success'):
+            continue
+        parity = row.get('parity') or {}
+        if not (
+            parity.get('c_matches_python_source_union') and
+            parity.get('c_matches_exact_fused')
+        ):
+            continue
+        rows[query_index] = row
+    return rows
+
+
+def write_dataset_artifact(
+    path: Path,
+    dataset: str,
+    parameters: dict[str, Any],
+    rows: list[dict[str, Any]],
+    failures: list[dict[str, Any]],
+) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        'created_at_unix': time.time(),
+        'dataset': dataset,
+        'parameters': parameters,
+        'summary': summarize(rows),
+        'failure_count': len(failures),
+        'failures': failures,
+        'results': sorted(rows, key=lambda row: int(row['query_index'])),
+    }
+    path.write_text(
+        json.dumps(payload, indent=2, sort_keys=True) + '\n',
+        encoding='utf-8',
+    )
+
+
+def evaluate_dataset(
+    dataset: str,
+    fixture_dir: Path,
+    artifact_dir: Path,
+    query_indices: list[int],
+    parameters: dict[str, Any],
+    args: argparse.Namespace,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    docs_path = fixture_dir / fixture_name(dataset) / 'docs.jsonl'
+    queries_path = fixture_dir / fixture_name(dataset) / 'queries.jsonl'
+    dataset_path = dataset_artifact_path(artifact_dir, dataset)
+    existing_rows = load_resumable_rows(
+        dataset_path,
+        dataset,
+        parameters,
+        args,
+    )
+    output_dir = query_output_dir(artifact_dir, dataset)
     output_dir.mkdir(parents=True, exist_ok=True)
-    query_indices = parse_query_indices(args.query_indices, args.query_limit)
-    rows: list[dict[str, Any]] = []
-    for dataset in split_csv(args.datasets):
-        fixture_dir = export_root / fixture_name(dataset)
-        docs_path = fixture_dir / 'docs.jsonl'
-        queries_path = fixture_dir / 'queries.jsonl'
-        for query_index in query_indices:
+    rows: list[dict[str, Any]] = [
+        existing_rows[index]
+        for index in query_indices
+        if index in existing_rows
+    ]
+    failures: list[dict[str, Any]] = []
+
+    for query_index in query_indices:
+        if query_index in existing_rows:
             print(
                 json.dumps({
-                    'event': 'source_union_v0_query_start',
+                    'event': 'source_union_v0_query_skip',
                     'dataset': dataset,
                     'query_index': query_index,
+                    'reason': 'resume',
                 }),
                 flush=True,
             )
+            continue
+
+        print(
+            json.dumps({
+                'event': 'source_union_v0_query_start',
+                'dataset': dataset,
+                'query_index': query_index,
+            }),
+            flush=True,
+        )
+        try:
+            wait_for_resource_gate(args, dataset, query_index)
             row = evaluate_query(
                 dataset,
                 docs_path,
@@ -561,46 +932,108 @@ def run(args: argparse.Namespace, work_root: Path) -> dict[str, Any]:
                 output_dir,
                 args,
             )
-            rows.append(row)
+        except Exception as exc:
+            failure = {
+                'dataset': dataset,
+                'query_index': query_index,
+                'error': str(exc),
+                'error_type': type(exc).__name__,
+            }
+            failures.append(failure)
+            write_dataset_artifact(
+                dataset_path,
+                dataset,
+                parameters,
+                rows,
+                failures,
+            )
             print(
                 json.dumps({
-                    'event': 'source_union_v0_query_done',
-                    'dataset': dataset,
-                    'query_index': query_index,
-                    'c_matches_python': (
-                        row['parity']['c_matches_python_source_union']
-                    ),
-                    'c_matches_exact': row['parity']['c_matches_exact_fused'],
-                    'overlap_c_vs_python': (
-                        row['parity']['overlap_c_vs_python']
-                    ),
+                    'event': 'source_union_v0_query_error',
+                    **failure,
                 }),
                 flush=True,
             )
+            if not args.continue_on_failure:
+                raise
+            continue
+
+        rows.append(row)
+        write_dataset_artifact(
+            dataset_path,
+            dataset,
+            parameters,
+            rows,
+            failures,
+        )
+        print(
+            json.dumps({
+                'event': 'source_union_v0_query_done',
+                'dataset': dataset,
+                'query_index': query_index,
+                'c_matches_python': (
+                    row['parity']['c_matches_python_source_union']
+                ),
+                'c_matches_exact': row['parity']['c_matches_exact_fused'],
+                'overlap_c_vs_python': (
+                    row['parity']['overlap_c_vs_python']
+                ),
+            }),
+            flush=True,
+        )
+        if (
+            not args.allow_mismatch and
+            not args.continue_on_failure and
+            not (
+                row['parity']['c_matches_python_source_union'] and
+                row['parity']['c_matches_exact_fused']
+            )
+        ):
+            raise RuntimeError(
+                f'{dataset} q{query_index} failed Source-Union V0 parity'
+            )
+    write_dataset_artifact(dataset_path, dataset, parameters, rows, failures)
+    return rows, failures
+
+
+def run(args: argparse.Namespace, work_root: Path) -> dict[str, Any]:
+    export_root = export_fixture(args, work_root)
+    artifact_dir = artifact_dir_for_args(args)
+    artifact_dir.mkdir(parents=True, exist_ok=True)
+    query_indices = parse_query_indices(args.query_indices, args.query_limit)
+    parameters = run_parameters(args)
+    rows: list[dict[str, Any]] = []
+    failures: list[dict[str, Any]] = []
+    datasets = split_csv(args.datasets)
+    for dataset in split_csv(args.datasets):
+        dataset_rows, dataset_failures = evaluate_dataset(
+            dataset,
+            export_root,
+            artifact_dir,
+            query_indices,
+            parameters,
+            args,
+        )
+        rows.extend(dataset_rows)
+        failures.extend(dataset_failures)
+    summary = summarize(rows)
+    expected_queries = len(datasets) * len(query_indices)
+    summary['expected_queries'] = expected_queries
+    summary['completed_queries'] = len(rows)
+    summary['failure_count'] = len(failures)
+    summary['gate_passed'] = bool(
+        summary['gate_passed'] and
+        len(rows) == expected_queries and
+        not failures
+    )
     return {
         'created_at_unix': time.time(),
-        'parameters': {
-            'dsn': args.dsn,
-            'schema': args.schema,
-            'datasets': split_csv(args.datasets),
-            'docs_limit': args.docs_limit,
-            'query_limit': args.query_limit,
-            'top_k': args.top_k,
-            'query_indices': query_indices,
-            'scheduler': args.scheduler,
-            'initial_multiplier': args.initial_multiplier,
-            'max_multiplier': args.max_multiplier,
-            'growth': args.growth,
-            'pq_subvectors': args.pq_subvectors,
-            'pq_centroids': args.pq_centroids,
-            'pq_iterations': args.pq_iterations,
-            'shard_forest_source': args.shard_forest_source,
-            'shard_selector_config': args.shard_selector_config,
-            'shard_hivf_config': args.shard_hivf_config,
-            'full_vector_rerank': not args.no_full_vector_rerank,
-        },
+        'parameters': parameters,
         'work_root': str(work_root),
-        'summary': summarize(rows),
+        'artifact_dir': str(artifact_dir),
+        'summary': summary,
+        'failure_count': len(failures),
+        'failures': failures,
         'results': rows,
     }
 

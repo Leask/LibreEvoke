@@ -32,12 +32,15 @@
 #include "storage/bufmgr.h"
 #include "storage/bufpage.h"
 #include "storage/fd.h"
+#include "storage/procarray.h"
 #include "utils/acl.h"
 #include "utils/array.h"
 #include "utils/builtins.h"
 #include "utils/rel.h"
 #include "utils/relcache.h"
 #include "utils/selfuncs.h"
+#include "utils/snapmgr.h"
+#include "utils/snapshot.h"
 
 PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_segment_inspect);
 PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_segment_inspect_bytes);
@@ -3461,6 +3464,8 @@ psql_bm25s_bm25v_generation_visible(
     const psql_bm25s_bm25v_index_directory_page *directory
 )
 {
+    Snapshot snapshot;
+
     if (!TransactionIdIsValid(directory->publish_xid))
     {
         return false;
@@ -3468,6 +3473,13 @@ psql_bm25s_bm25v_generation_visible(
     if (TransactionIdIsCurrentTransactionId(directory->publish_xid))
     {
         return true;
+    }
+    snapshot = GetTransactionSnapshot();
+    if (snapshot != NULL && snapshot->snapshot_type == SNAPSHOT_MVCC &&
+        (!TransactionIdPrecedes(directory->publish_xid, snapshot->xmax) ||
+            XidInMVCCSnapshot(directory->publish_xid, snapshot)))
+    {
+        return false;
     }
     return TransactionIdDidCommit(directory->publish_xid);
 }
@@ -3481,38 +3493,41 @@ psql_bm25s_bm25v_visible_directory(
 )
 {
     psql_bm25s_bm25v_index_directory_page directory;
+    BlockNumber directory_block;
+    uint32_t depth = 0;
 
     if (BlockNumberIsValid(meta->active_directory_block))
     {
-        directory = psql_bm25s_bm25v_read_directory(
-            indexRelation,
-            meta->active_directory_block
-        );
-        if (psql_bm25s_bm25v_generation_visible(&directory))
-        {
-            *directory_out = directory;
-            if (directory_block_out != NULL)
-            {
-                *directory_block_out = meta->active_directory_block;
-            }
-            return true;
-        }
+        directory_block = meta->active_directory_block;
     }
-    if (BlockNumberIsValid(meta->previous_directory_block))
+    else
     {
+        directory_block = meta->previous_directory_block;
+    }
+
+    while (BlockNumberIsValid(directory_block))
+    {
+        if (depth++ > 1024)
+        {
+            ereport(
+                ERROR,
+                (errmsg("BM25v generation directory chain is too deep"))
+            );
+        }
         directory = psql_bm25s_bm25v_read_directory(
             indexRelation,
-            meta->previous_directory_block
+            directory_block
         );
         if (psql_bm25s_bm25v_generation_visible(&directory))
         {
             *directory_out = directory;
             if (directory_block_out != NULL)
             {
-                *directory_block_out = meta->previous_directory_block;
+                *directory_block_out = directory_block;
             }
             return true;
         }
+        directory_block = directory.previous_directory_block;
     }
 
     return false;
@@ -5463,6 +5478,25 @@ psql_bm25s_bm25v_compact_index(Relation indexRelation)
         &visible_directory,
         &segment
     );
+
+    if (BlockNumberIsValid(old_meta.previous_directory_block))
+    {
+        TransactionId oldest_nonremovable;
+
+        oldest_nonremovable = GetOldestNonRemovableTransactionId(
+            indexRelation
+        );
+        if (TransactionIdIsValid(visible_directory.publish_xid) &&
+            TransactionIdIsValid(oldest_nonremovable) &&
+            !TransactionIdPrecedes(
+                visible_directory.publish_xid,
+                oldest_nonremovable
+            ))
+        {
+            pfree(segment.data);
+            return 0;
+        }
+    }
 
     RelationSetNewRelfilenumber(
         indexRelation,
